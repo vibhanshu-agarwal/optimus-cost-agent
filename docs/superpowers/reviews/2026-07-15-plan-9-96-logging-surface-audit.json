@@ -7567,6 +7567,14 @@
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/tools/test_plan12_memory_m2c_launch.py::test_g2_refuses_without_its_release_before_anything_starts",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m2b_evaluate:_CauseRecorder.call:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: _CauseRecorder.call reads an unavailable index call's text only to keep it when it is a fixed store code (capital letters and underscores) or the route's own fixed message, else records 'other'; the cause chain is kept by exception type name only, and the original error is re-raised unchanged.",
+      "sanitizer": "allow-list match on fixed codes; free text becomes 'other'; the error is re-raised, not written",
+      "test_node": "tests/unit/tools/test_plan12_memory_m2c_qualification.py::test_an_unavailable_call_records_its_fixed_code_and_never_free_text",
+      "evidence_tier": "unit"
     }
   ]
 }
