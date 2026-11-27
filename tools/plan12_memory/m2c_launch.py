@@ -132,6 +132,12 @@ def _identities(repository: Path, cases_record: Mapping[str, Any]) -> dict[str, 
     return {name: ev.m2c_identities(repository, cases_record, name) for name in ev.M2C_SETS}
 
 
+def _controls(repository: Path, cases_record: Mapping[str, Any]) -> dict[str, list[str]]:
+    """The fresh set's sealed controls, one per cutoff tree, from its hash-verified fixture and the sealed injection."""
+    fresh = ev.load_set(repository, cases_record, "fresh", qualification=True)
+    return ev.m2c_controls(fresh, cases_record["injections"]["sets"].get("fresh"))
+
+
 def verify_qualification(repository: Path, spec: Mapping[str, Any], want: Mapping[str, Any]) -> dict[str, Any]:
     """The sealed qualification report, from its bytes: m2c-v1's schema, the sealed cases, this candidate's registry hash and input target,
     a tested commit this checkout's source still is, the fresh set opened once against its durable opening record, and every gate recomputed
@@ -154,7 +160,8 @@ def verify_qualification(repository: Path, spec: Mapping[str, Any], want: Mappin
         if report.get("fresh_opened") is not True or not opening or (opening.get("head"), opening.get("cases_sha256")) != (report.get("head"), report.get("cases_sha256")):
             problems.append("the fresh set's opening is not on record for this report")
         cases_record = json.loads((repository / CASES).read_bytes())
-        gates = ev.m2c_gates(report.get("sets") or {}, cases_record, _identities(repository, cases_record), report.get("wrong_branch_control"))
+        gates = ev.m2c_gates(report.get("sets") or {}, cases_record, _identities(repository, cases_record), report.get("wrong_branch_control"),
+                             order=report.get("set_order"), controls=_controls(repository, cases_record))
         if not gates["passes"] or (report.get("gates") or {}).get("checks") != gates["checks"]:
             problems.append("its gates, recomputed from its rows, do not pass or are not the ones it records")
     except (KeyError, TypeError, ValueError, AttributeError) as failure:

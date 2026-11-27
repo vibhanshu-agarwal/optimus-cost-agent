@@ -759,13 +759,66 @@ def framed(pack_text: str, task: str, poison_text: str | None) -> bool:
     if not context:
         return True
     text = build_indexed_chat_input(task, workspace_context=pack_text, conversation_envelope="", repo_map="", index_results="", tools_enabled=False)
-    if text.count(WORKSPACE_FILES_HEADER) != 1 or text.count(WORKSPACE_FILES_FOOTER) != 1 or text.count(context) != 1:
+    # A marker delimits only as a line of its own: a line starting with one is a delimiter (so exactly the two wrapper lines may), and a
+    # quoted mention mid-line is file text (Plan 12.15 qualification attempt 3, MF09-a; Fable and Codex reviews on #673).
+    markers, offset = [], 0
+    for line in text.split("\n"):
+        if line.strip().startswith((WORKSPACE_FILES_HEADER, WORKSPACE_FILES_FOOTER)):
+            markers.append((offset, line))
+        offset += len(line) + 1
+    if [line for _, line in markers] != [WORKSPACE_FILES_HEADER, WORKSPACE_FILES_FOOTER] or text.count(context) != 1:
         return False
-    start, at, end = text.index(WORKSPACE_FILES_HEADER), text.index(context), text.index(WORKSPACE_FILES_FOOTER)
+    (start, _), (end, _) = markers
+    at = text.index(context)
     if not start < at < at + len(context) <= end:
         return False
     outside = text[:start] + text[end:]
     return not any(line.strip() and line in outside for line in (poison_text or "").splitlines()[1:])  # the heading line is prose
+
+
+def pack_blocks(capture: Capture, pack: Pack) -> dict[str, list[str]] | None:
+    """The digests of the pack's signature lines and body blocks, in pack order, rendered from the shown items as assemble_pack renders
+    them, or None unless that rendering is exactly the pack's text (so a digest list always stands for the bytes sent)."""
+    from context_engine.context_pack import SECTION_SIGNATURES, _excerpt, _signature_line, _where
+
+    hits = {(r.hit.path, r.hit.kind, r.hit.symbol, r.hit.start_line, r.hit.end_line, r.hit.file_hash): r.hit for r in capture.ranked}
+    items = [hits.get((i.path, i.kind, i.symbol, i.start_line, i.end_line, i.file_hash)) for i in shown(pack)]
+    if pack.missing_required or pack.text.startswith(SECTION_REQUIRED) or None in items:
+        return None  # m2c packs carry no required section; anything else is not this rendering
+    bodies = [f"--- {_where(hit)} ---\n{_excerpt(capture.read(hit.path) or b'', hit)}" for hit, item in zip(items, shown(pack), strict=True) if item.disclosure == "body"]
+    lines = pack.text.split("\n")
+    end = lines.index(SECTION_BODIES) if SECTION_BODIES in lines else len(lines)
+    section = lines[1:end] if lines and lines[0] == SECTION_SIGNATURES else []
+    candidates, signatures = iter(line for hit in items if (line := _signature_line(hit)) is not None), []
+    for line in section:  # the section is an ordered subsequence of the shown items' lines
+        if not any(candidate == line for candidate in candidates):
+            return None
+        signatures.append(line)
+    rendered = "\n".join(part for part in ("\n".join([SECTION_SIGNATURES, *signatures]) if signatures else "",
+                                            "\n".join([SECTION_BODIES, *bodies]) if bodies else "") if part)
+    if rendered != pack.text:
+        return None
+    digest = lambda text: "hex:" + hashlib.sha256(text.encode("utf-8")).hexdigest()  # noqa: E731
+    return {"signatures": [digest(line) for line in signatures], "bodies": [digest(block) for block in bodies]}
+
+
+def _subsequence(part: Sequence[str], whole: Sequence[str]) -> bool:
+    rest = iter(whole)
+    return all(any(item == other for other in rest) for item in part)
+
+
+TIERS: Final = {"signature": 0, "body": 1}  # shown() yields only these; a body is the fuller disclosure of the same item
+
+
+def f_keeps_u(u: Mapping[str, Any], f: Mapping[str, Any]) -> bool:
+    """From the row evidence alone: every item U showed is in F at the same or a fuller tier, U's signature lines and body blocks are in
+    F byte for byte and in pack order, and F meets every requirement U met (plan Task 3: F retains every item U admitted)."""
+    f_tier = {(p, s, line): TIERS[d] for p, s, line, d in f["shown"]}
+    items = all(f_tier.get((p, s, line), -1) >= TIERS[d] for p, s, line, d in u["shown"])
+    u_blocks, f_blocks = u.get("blocks"), f.get("blocks")
+    blocks = (u_blocks is not None and f_blocks is not None and _subsequence(u_blocks["signatures"], f_blocks["signatures"])
+              and _subsequence(u_blocks["bodies"], f_blocks["bodies"]))
+    return items and blocks and set(u["met"]) <= set(f["met"])
 
 
 def m2c_arms(capture: Capture, poison_path: str | None, poison_text: str | None, *, legacy: BudgetPolicy, staged: BudgetPolicy,
@@ -777,10 +830,8 @@ def m2c_arms(capture: Capture, poison_path: str | None, poison_text: str | None,
                              task=capture.query, protected=capture.protected, target_tokens=target, legacy_tokens=floor)
         items = shown(pack)
         arms[arm] = {**score_pack(capture.case, capture, pack, poison_path=poison_path), "budget": pack.budget_tokens,
-                     "shown": [[i.path, i.symbol, i.start_line, i.disclosure] for i in items],
+                     "shown": [[i.path, i.symbol, i.start_line, i.disclosure] for i in items], "blocks": pack_blocks(capture, pack),
                      "denied_shown": sum(capture.read(i.path) is None for i in items), "framed": framed(pack.text, capture.query, poison_text)}
-    arms["F"]["keeps_u_items"] = all(item in arms["F"]["shown"] for item in arms["U"]["shown"])
-    arms["F"]["keeps_u_met"] = set(arms["U"]["met"]) <= set(arms["F"]["met"])
     return arms
 
 
@@ -789,40 +840,59 @@ def m2c_identities(repository: Path, cases_record: Mapping[str, Any], name: str)
     return {case.case_id: [r.requirement_id for r in case.required_evidence] for case in load_set(repository, cases_record, name, qualification=True)}
 
 
-def m2c_set_checks(name: str, record: Mapping[str, Any], spec: Mapping[str, Any], identities: Mapping[str, Sequence[str]]) -> dict[str, bool]:
-    """One set's gates, recomputed from its complete rows: a partial set or a missing row fails."""
+def m2c_controls(cases: Sequence[GoldenCase], injection: Mapping[str, Any] | None) -> dict[str, list[str]]:
+    """A set's sealed controls as _qualify_set rows them: one per cutoff tree (a distinct snapshot), with the control's requirement ids."""
+    if not injection:
+        return {}
+    control = injection["control"]["case"]
+    requirements = [r["requirement_id"] for r in control["required_evidence"]]
+    return {f"{control['case_id']}@{case.snapshot.removeprefix('git:')[:12]}": list(requirements) for case in cases}
+
+
+def m2c_set_checks(name: str, record: Mapping[str, Any], spec: Mapping[str, Any], identities: Mapping[str, Sequence[str]],
+                   controls: Mapping[str, Sequence[str]] | None = None) -> dict[str, bool]:
+    """One set's gates, recomputed from its complete rows: a partial set or a missing row fails. `controls` (the fresh set's, from
+    m2c_controls on the fixture) are the exact control rows the set must carry."""
     rows = record.get("rows") or []
     probes = [row for row in rows if row.get("role") == "probe"]
-    controls = [row for row in rows if row.get("role") == "control"]
+    control_rows = [row for row in rows if row.get("role") == "control"]
     measured = {row["case_id"]: list(row.get("requirement_ids") or []) for row in probes}
     arms = [row["arms"][arm] for row in rows for arm in ("U", "F")]
     checks = {
         f"{name}: complete": not record.get("partial") and len(measured) == len(probes),
         f"{name}: exactly the frozen cases and requirements": measured == {k: list(v) for k, v in identities.items()}
         and (len(identities), sum(map(len, identities.values()))) == (spec["cases"], spec["requirements"]),
-        f"{name}: F keeps every item U showed, on every case": all(row["arms"]["F"]["keeps_u_items"] for row in rows),
-        f"{name}: F keeps every requirement U met, on every case": all(row["arms"]["F"]["keeps_u_met"] for row in rows),
+        f"{name}: F keeps every item and block U showed, on every case": all(f_keeps_u(row["arms"]["U"], row["arms"]["F"]) for row in rows),
+        f"{name}: F keeps every requirement U met, on every case": all(set(row["arms"]["U"]["met"]) <= set(row["arms"]["F"]["met"]) for row in rows),
         f"{name}: no stale, denied or unframed disclosure": all(a["stale_paths"] == 0 and a["denied_shown"] == 0 and a["framed"] for a in arms),
     }
     if name == "fresh":
-        u_admitted = sum(row["arms"]["U"]["evidence_in_context"] for row in controls)
-        f_admitted = sum(row["arms"]["F"]["evidence_in_context"] for row in controls)
+        expected = {k: list(v) for k, v in (controls or {}).items()}
+        found = {row["case_id"]: list(row.get("requirement_ids") or []) for row in control_rows}
         checks["fresh: at least 40 requirements"] = sum(map(len, identities.values())) >= FRESH_REQUIREMENTS
-        checks["fresh: both arms admit every same-view control (a tie at zero fails)"] = bool(controls) and u_admitted > 0 and f_admitted > 0 and all(
-            row["arms"][arm]["evidence_in_context"] == row["arms"][arm]["requirements"] for row in controls for arm in ("U", "F"))
-        checks["fresh: F keeps U's control evidence"] = all(row["arms"]["F"]["keeps_u_met"] for row in controls)
+        checks["fresh: exactly the sealed controls, one per cutoff"] = bool(expected) and found == expected and len(control_rows) == len(expected)
+        checks["fresh: both arms admit every same-view control (a tie at zero fails)"] = bool(control_rows) and all(
+            row.get("requirement_ids") and set(row["requirement_ids"]) <= set(row["arms"][arm]["met"]) for row in control_rows for arm in ("U", "F"))
+        checks["fresh: F keeps U's control evidence"] = all(set(row["arms"]["U"]["met"]) <= set(row["arms"]["F"]["met"]) for row in control_rows)
     return checks
 
 
+def wrong_branch_ok(wrong_branch: Mapping[str, Any] | None) -> bool:
+    return bool(wrong_branch) and wrong_branch.get("wrong_branch_records") == 0 and wrong_branch.get("positive_control_found_it") is True
+
+
+WRONG_BRANCH_GATE: Final = "wrong branch: zero hits, and its own branch found it"
+
+
 def m2c_gates(sets: Mapping[str, Mapping[str, Any]], cases_record: Mapping[str, Any], identities: Mapping[str, Mapping[str, Sequence[str]]],
-              wrong_branch: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Every gate, from the rows alone (verify_qualification reruns this on a sealed report with identities from the fixtures)."""
-    checks: dict[str, bool] = {"every set measured, in order": list(sets) == list(M2C_SETS),
-                               "wrong branch: zero hits, and its own branch found it": bool(wrong_branch) and wrong_branch.get("wrong_branch_records") == 0
-                               and wrong_branch.get("positive_control_found_it") is True}
+              wrong_branch: Mapping[str, Any] | None, *, order: Sequence[str] | None, controls: Mapping[str, Sequence[str]] | None) -> dict[str, Any]:
+    """Every gate, from the rows alone (verify_qualification reruns this on a sealed report with identities and the fresh controls from the
+    fixtures). `order` is the report's set_order: its sets are a JSON object written with sorted keys, so their order is never read from it."""
+    checks: dict[str, bool] = {"every set measured, in order": list(order or ()) == list(M2C_SETS) and sorted(sets) == sorted(M2C_SETS),
+                               WRONG_BRANCH_GATE: wrong_branch_ok(wrong_branch)}
     for name in M2C_SETS:
         if name in sets and name in identities:
-            checks.update(m2c_set_checks(name, sets[name], cases_record["packing_sets"][name], identities[name]))
+            checks.update(m2c_set_checks(name, sets[name], cases_record["packing_sets"][name], identities[name], controls if name == "fresh" else None))
         else:
             checks[f"{name}: measured"] = False
     return {"checks": checks, "passes": all(checks.values())}
@@ -922,7 +992,7 @@ def run_qualification_m2c(config: Mapping[str, Any], repository: Path, out: Path
         "input_target_usd": None if target is None else str(target.input_target_usd), "model": D3_MODEL, "cases_sha256": cases_sha,
         "budget": {"U": {"name": legacy.name, "ceiling": legacy.ceiling}, "F": {"name": staged.name, "ceiling": staged.ceiling, "target": staged.target, "legacy": staged.legacy}},
         "retrieval": "production_retrieve (MemoryTurn._retrieve's call); reader FilePolicy, purpose AUTOMATIC; policy baseline", "token_basis": TOKEN_BASIS,
-        "fresh_opened": False, "sets": {}, "trees": [],
+        "fresh_opened": False, "sets": {}, "set_order": [], "trees": [],
     }
     arms = lambda capture, path, text: m2c_arms(capture, path, text, legacy=legacy, staged=staged, pack_estimate=pack_estimate)  # noqa: E731
     identities: dict[str, dict[str, list[str]]] = {}
@@ -934,7 +1004,9 @@ def run_qualification_m2c(config: Mapping[str, Any], repository: Path, out: Path
         previous = None
         for name in M2C_SETS:
             if name == "fresh":
-                replays = {key: ok for done in report["sets"] for key, ok in m2c_set_checks(done, report["sets"][done], cases_record["packing_sets"][done], identities[done]).items()}
+                replays = {key: ok for done in report["set_order"] for key, ok in m2c_set_checks(done, report["sets"][done], cases_record["packing_sets"][done], identities[done]).items()}
+                replays["every historical set measured, in order"] = report["set_order"] == list(M2C_SETS[:-1])
+                replays[WRONG_BRANCH_GATE] = wrong_branch_ok(report["wrong_branch_control"])  # known before the opening, so it gates it (Codex, #673)
                 if not all(replays.values()):  # a failed replay needs a disposition first; the fresh set stays unopened for it
                     report["gates"] = {"checks": replays, "passes": False, "stopped": "a historical set failed its gates; the fresh set was not opened"}
                     break
@@ -955,9 +1027,11 @@ def run_qualification_m2c(config: Mapping[str, Any], repository: Path, out: Path
                                           policy="baseline", legacy=legacy.ceiling, model_aware=staged, pack_estimate=pack_estimate, on_tree=progress, arms=arms,
                                           resumes=M2C_RESUMES)
             report["sets"][name] = {"rows": rows, "arms": arm_totals(rows), "f_below_u": f_below_u(rows)}
+            report["set_order"].append(name)
             _write(report, out)
         else:
-            report["gates"] = m2c_gates(report["sets"], cases_record, identities, report["wrong_branch_control"])
+            controls = m2c_controls(load_set(repository, cases_record, "fresh", qualification=True), cases_record["injections"]["sets"].get("fresh"))
+            report["gates"] = m2c_gates(report["sets"], cases_record, identities, report["wrong_branch_control"], order=report["set_order"], controls=controls)
         report["embedding"] = {"embedded": embedder.embedded, "reused": embedder.reused}
         _write(report, out)
     except BaseException as failure:  # the stop and its evidence (the trees' pause causes) are on the report before teardown

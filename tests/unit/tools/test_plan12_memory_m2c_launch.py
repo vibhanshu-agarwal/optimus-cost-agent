@@ -206,7 +206,7 @@ def test_the_paid_run_claims_its_release_before_provisioning_and_never_twice(tmp
 # --- the qualification and G2 it follows -----------------------------------------------------------------------------------------
 
 def _qualification(repo: Path, monkeypatch, **changes) -> tuple[dict, dict]:
-    from tests.unit.tools.test_plan12_memory_m2c_qualification import WB_OK, _identities, _record, _sets
+    from tests.unit.tools.test_plan12_memory_m2c_qualification import CONTROLS, WB_OK, _identities, _record, _sets
 
     record = {**_record(), "schema": ev.M2C_CASES_SCHEMA}
     data = json.dumps(record).encode()
@@ -214,13 +214,15 @@ def _qualification(repo: Path, monkeypatch, **changes) -> tuple[dict, dict]:
     (repo / m2c.CASES).write_bytes(data)
     monkeypatch.setattr(m2c, "SEALED_CASES_SHA256", m2b._bytes_sha(data))  # noqa: SLF001
     monkeypatch.setattr(m2c, "_identities", lambda repository, cases_record: _identities())
+    monkeypatch.setattr(m2c, "_controls", lambda repository, cases_record: dict(CONTROLS))
     head = "git:" + _git(repo, "rev-parse", "HEAD")
     sets = _sets()
+    order = list(ev.M2C_SETS)
     report = {"schema": ev.M2C_QUALIFICATION_SCHEMA, "contract": "m2c-v1", "cases_sha256": m2c.SEALED_CASES_SHA256, "registry_hash": "hex:r",
-              "input_target_usd": "0.012288", "head": head, "tree": "git:" + _git(repo, "rev-parse", "HEAD^{tree}"), "fresh_opened": True, "sets": sets, "wrong_branch_control": WB_OK,
-              "gates": ev.m2c_gates(sets, record, _identities(), WB_OK)}
+              "input_target_usd": "0.012288", "head": head, "tree": "git:" + _git(repo, "rev-parse", "HEAD^{tree}"), "fresh_opened": True, "sets": sets, "set_order": order,
+              "wrong_branch_control": WB_OK, "gates": ev.m2c_gates(sets, record, _identities(), WB_OK, order=order, controls=CONTROLS)}
     report.update(changes)
-    (repo / "reports/q.json").write_text(json.dumps(report), encoding="utf-8")
+    ev._write(report, repo / "reports/q.json")  # noqa: SLF001 -- the production writer, which sorts the sets' keys (Codex, #673)
     (repo / "reports/opening.json").write_text(json.dumps({"head": head, "cases_sha256": m2c.SEALED_CASES_SHA256}), encoding="utf-8")
     spec = {"path": "reports/q.json", "sha256": m2b._file_sha(repo / "reports/q.json"), "opening": "reports/opening.json"}  # noqa: SLF001
     return spec, {"registry_hash": "hex:r", "input_target_usd": "0.012288"}
