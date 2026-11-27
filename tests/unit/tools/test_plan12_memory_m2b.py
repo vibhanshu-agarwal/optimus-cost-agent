@@ -11,7 +11,7 @@ import pytest
 
 from context_engine.context_pack import assemble_pack
 from context_engine.retrieval import Hit, Ranked, Retrieval
-from optimus.context.context_budget import legacy_budget, plan_budget
+from optimus.context.context_budget import BudgetPolicy, legacy_budget, plan_budget
 from tools.plan12_memory import m2b_evaluate as ev
 from tools.plan12_memory.contracts import GoldenCase
 
@@ -81,8 +81,14 @@ def test_a_budget_case_records_both_arms_and_a_substantive_change():
     assert row["arms"]["BU"]["budget"] == 4_000 and row["arms"]["F"]["budget"] == 4_000  # C is the quarter here; T above it is clipped
     big_policy = plan_budget(ev.D3_USABLE_INPUT, input_target_usd=ev.D3_TARGET_USD, input_usd_per_million=ev.D3_INPUT_PRICE, cache_write=True)
     row = ev.budget_case(case, retrieval, files.get, policy="baseline", model_aware=big_policy, legacy=16_384, full_input=lambda text: len(text))
-    assert row["arms"]["F"]["budget"] == 13_107 and row["arms"]["BU"]["budget"] == 16_384
-    assert row["substantive_change"] and row["arms"]["F"]["complete"] and row["arms"]["F"]["optional_items"] < row["arms"]["BU"]["optional_items"]
+    # Plan 12.15 (m2c-v1): plan_budget now carries the legacy floor, so a target below legacy (12.14's 13,107) packs exactly the legacy
+    # pack; under m2b-v1 F packed fewer items than U here, which is what lost QF04-a's evidence.
+    assert big_policy.target == 13_107 and big_policy.legacy == 16_384
+    assert row["arms"]["F"]["budget"] == row["arms"]["BU"]["budget"] == 16_384
+    assert not row["substantive_change"] and row["arms"]["F"]["pack_sha256"] == row["arms"]["BU"]["pack_sha256"] and row["arms"]["F"]["complete"]
+    grown = BudgetPolicy("model-aware", 32_768, 19_660, 16_384)  # Plan 12.15's staged forecast: F adds over U and keeps it
+    row = ev.budget_case(case, retrieval, files.get, policy="baseline", model_aware=grown, legacy=16_384, full_input=lambda text: len(text))
+    assert row["substantive_change"] and row["arms"]["F"]["optional_items"] > row["arms"]["BU"]["optional_items"]
 
 
 def test_required_text_over_legacy_is_incomplete_for_bu_and_whole_for_f():

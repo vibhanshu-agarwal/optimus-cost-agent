@@ -207,3 +207,50 @@ def test_an_approved_stored_plan_applies_without_a_new_pack_or_request(workspace
     assert applied.status is not AgentRunStatus.AWAITING_APPROVAL
     assert len(gateway.calls) == 1 and len(packs) == 1, "application sends nothing and packs nothing"
     assert (workspace / "pkg" / "c.py").is_file()
+
+
+# --- the evaluator packs F as production does -------------------------------------------------------------------------------------
+
+def test_the_budget_pass_packs_f_exactly_as_productions_memory_turn_with_the_legacy_floor(workspace, packs):  # noqa: F811
+    """Plan 12.15 Task 2's growth check measures with m2b_evaluate.budget_case; under m2c-v1 its F arm must be production's own pack:
+    the same C, T and legacy floor L, so the digest it records is the digest of the pack the memory turn builds."""
+    import hashlib
+
+    from context_engine.retrieval import Retriever
+    from tools.plan12_memory import m2b_evaluate as ev
+
+    (workspace / "pkg" / "b.py").write_text(LOADER, encoding="utf-8", newline="\n")
+    case = {"case_id": "QX", "kind": "ordinary-fit", "task": TASK, "required_files": [{"path": "pkg/a.py"}]}
+    retrieval = ev.production_retrieve(Retriever(_SymbolsOnly(_records()), None), TASK, named=["pkg/a.py"])
+    row = ev.budget_case(case, retrieval, ev.policy_reader(workspace), policy="baseline", model_aware=SMALL, legacy=SMALL.legacy, full_input=len, pack_estimate=len)
+    _session(workspace, _SymbolsOnly(_records())).turn().assemble(run_id="r", task=TASK, selection_text=TASK, model_id="m", estimate=len,
+                                                                  usable_input_tokens=600, pack_budget=SMALL)
+    [pack] = packs
+    assert pack.legacy_text is not None, "the pack grew past the legacy one"
+    assert row["arms"]["F"]["pack_sha256"] == "hex:" + hashlib.sha256(pack.text.encode("utf-8")).hexdigest()
+    assert row["arms"]["BU"]["pack_sha256"] == "hex:" + hashlib.sha256(pack.legacy_text.encode("utf-8")).hexdigest(), "U is the legacy pack"
+
+
+def test_the_budget_pass_keeps_a_legacy_block_an_unanchored_f_would_evict(tmp_path):
+    """The eviction arrangement of test_additive_pack: a large hit ranks first, fits C but not L; the small one fits L. U keeps the small
+    one, and so must F: budget_case's F is production's anchored pack (C, T and L), never the unanchored pass that would evict it."""
+    from context_engine.context_pack import assemble_pack
+    from context_engine.retrieval import Hit, Ranked, Retrieval
+    from tests.unit.context_engine.test_additive_pack import DIGEST, LINES, SOURCE
+    from tools.plan12_memory import m2b_evaluate as ev
+
+    (tmp_path / "a.py").write_bytes(SOURCE)
+    big = Ranked(Hit(id="big", kind="symbol", path="a.py", file_hash=DIGEST, symbol=None, signature=None, start_line=1, end_line=60), 1.0, {"lexical": 1})
+    small = Ranked(Hit(id="small", kind="symbol", path="a.py", file_hash=DIGEST, symbol=None, signature=None, start_line=100, end_line=104), 0.5, {"lexical": 2})
+    size = lambda h: len(f"--- a.py:{h.hit.start_line}-{h.hit.end_line} ---\n" + "\n".join(LINES[h.hit.start_line - 1:h.hit.end_line]))  # noqa: E731
+    header = len(SECTION_BODIES) + 1
+    floor, ceiling = header + size(small) + 10, header + size(big) + 10
+    policy = BudgetPolicy("model-aware", ceiling, ceiling, floor)
+    case = {"case_id": "QE", "kind": "ordinary-fit", "task": "t", "required_files": []}
+    retrieval = Retrieval(state="ok", ranked=(big, small))
+    read = ev.policy_reader(tmp_path)
+    row = ev.budget_case(case, retrieval, read, policy="baseline", model_aware=policy, legacy=floor, full_input=len, pack_estimate=len)
+    production = assemble_pack(required=(), ranked=retrieval.ranked, read=read, estimate=len, budget_tokens=ceiling, policy="baseline", task="t",
+                               protected=(), target_tokens=ceiling, legacy_tokens=floor)
+    assert "a.py:100-104" in production.text
+    assert row["arms"]["F"]["pack_sha256"] == "hex:" + __import__("hashlib").sha256(production.text.encode("utf-8")).hexdigest()

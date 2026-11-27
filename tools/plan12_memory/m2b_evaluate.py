@@ -215,9 +215,10 @@ def budget_case(case: Mapping[str, Any], retrieval: Retrieval, read: Callable[[s
     out: dict[str, Any] = {"case_id": case["case_id"], "kind": case.get("kind"), "R": r, "C": model_aware.ceiling, "T": model_aware.target, "legacy": legacy}
     arms = {}
     overview = summary_target(case["task"]) if outline else None
-    for arm, ceiling, target in (("BU", legacy, None), ("F", model_aware.ceiling, model_aware.target)):  # F packs exactly as production: C and T
+    # F packs exactly as production: C, T and (Plan 12.15, m2c-v1) the legacy floor L that anchors the additive pack; None under m2b-v1.
+    for arm, ceiling, target, floor in (("BU", legacy, None, None), ("F", model_aware.ceiling, model_aware.target, model_aware.legacy)):
         pack = assemble_pack(required=required, ranked=retrieval.ranked, read=read, estimate=pack_estimate, budget_tokens=ceiling, policy=policy, task=case["task"],
-                             protected=retrieval.protected, target_tokens=target, overview_path=overview)
+                             protected=retrieval.protected, target_tokens=target, overview_path=overview, legacy_tokens=floor)
         budget = pack.budget_tokens
         optional = [(i.path, i.symbol, i.start_line, i.disclosure) for i in shown(pack)]
         v = pack.outline["section_tokens"] if pack.outline is not None else r  # an outline row's required cost is its outline, not R (Fable CP2 finding 6)
