@@ -1,0 +1,141 @@
+{
+ "schema": "plan12-memory-m2c.manifest.v1",
+ "plan": "12.15",
+ "issue": 673,
+ "recorded": "2026-11-27",
+ "recorded_by": "claude (Opus 5.5), Task 0",
+ "state": "Task 0 done: prerequisites recorded and the cases sealed (cases.json); Task 1 next",
+ "authority": {
+  "plan_file": "docs/superpowers/plans/2026-11-27-plan-12-15-model-aware-budgets-implementation.md",
+  "plan_sha256": "hex:964e68c4539466ac57163dbaf7d45642b548bf77e0d9443e002f40c70fe21855",
+  "bytes_verified_at": "git:e00162d864cd9563786e848266f50cc99718e78e",
+  "approval": "operator, 2026-11-27, Claude's chat: \"Approve hash + decisions\"; number: \"Yes, 12.15 is fine\"",
+  "filing": "PR #674, merged git:e00162d864cd9563786e848266f50cc99718e78e; issue #673 under #235, #243 under #673",
+  "task0_start": "operator, 2026-11-27: \"Start Task 0\"",
+  "sample_approval": "operator, 2026-11-27, Claude's chat: \"Approve the sample\" (26 cases, 53 requirements, Codex round 131 verified)",
+  "sampling": "operator, 2026-11-27: \"Approve sampling\" of optimus-handoff/p1215-task0/sampling-proposal.md, sha256 hex:47f187e480342fca2606b4e83d6b7465082ede5a49247e62bef504a8ee01f32b"
+ },
+ "checkout": {
+  "worktree": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-cost-agent-wt-claude-p1215",
+  "branch": "agent/claude/p1215-impl",
+  "base": "git:e00162d864cd9563786e848266f50cc99718e78e",
+  "base_tree": "git:f63fb7a1f904041475e1eb9dd2921126983b20af",
+  "base_committed": "2026-11-27T14:21:25+05:30",
+  "venv": "own .venv, uv sync --frozen --all-extras",
+  "lane_overlap": "no open PR touches context_pack, context_budget, shipped_policy, defaults.yaml, memory_session or the m2b tools (gh pr list, 2026-11-27)"
+ },
+ "labels": {
+  "issue": 673,
+  "values": [
+   "status:active",
+   "priority:high",
+   "difficulty:high",
+   "estimate:8d",
+   "handler:claude",
+   "kind:plan",
+   "product:optimus"
+  ],
+  "set": "2026-11-27 at Task 0 start"
+ },
+ "governance": {
+  "result": "no governing document conflicts with the plan",
+  "inspected": [
+   {
+    "path": "docs/Optimus-Cost-Agent-Architecture-v2.26.pdf",
+    "sha256": "hex:cb75f9d46613d91dc1fc6501bd651d99779ae2881307f77b44215ea1a5bcd9a6",
+    "note": "does not cover Plans 12.10 to 12.13's memory (docs/README.md row)"
+   },
+   {
+    "path": "docs/Optimus-Cost-Agent-LLD-v2.50.pdf",
+    "sha256": "hex:260ec305a2e7218085f91a42985731ffa7c5280a19bd3cef7a7f07ed0bfa5c75",
+    "note": "the same"
+   },
+   {
+    "path": "docs/decisions/ADR-025",
+    "note": "models are configuration: the plan names none"
+   },
+   {
+    "path": "docs/decisions/ADR-039 and ADR-041",
+    "note": "the cache breakpoint after the repository map is unchanged; the plan keeps the change after it"
+   },
+   {
+    "path": "docs/decisions/ADR-046",
+    "note": "leaves model-aware budgets to the M2b successor"
+   }
+  ],
+  "obligation_at_adoption": "ADR-038 (merged, frozen) states the pack budget as min(quarter of usable input, 16,384). Adoption needs a new decision record superseding that sentence, with its index rows; it is not a conflict before adoption (Task 6's decision-log step)."
+ },
+ "code_facts": [
+  {
+   "plan": "L = min(floor(0.25 x usable), 16,384); C = min(floor(0.25 x usable), 32,768)",
+   "found": "src/optimus/context/context_budget.py: PACK_SHARE 0.25, LEGACY_MAX_TOKENS 16_384, HARD_MAX_TOKENS 32_768"
+  },
+  {
+   "plan": "possible cache-write premium",
+   "found": "src/optimus_model_policy/registry.py:68 CACHE_WRITE_INPUT_MULTIPLIER = Decimal(\"1.25\")"
+  },
+  {
+   "plan": "T = 19,660 at USD 0.012288",
+   "found": "the shipped ordinary entry prices input at USD 0.50 per million (defaults.yaml); 1,000,000 x 0.012288 / (0.50 x 1.25) = 19,660.8, floored 19,660"
+  },
+  {
+   "plan": "shipped effective hash 4d2f637e...6338",
+   "found": "src/optimus_model_policy/experimental.py:47 HAIKU_ATTACHED_HASH; tests/unit/acp/test_launch_gate_model_registry.py:104; tests/unit/model_policy/test_binding.py:65"
+  },
+  {
+   "plan": "at most two physical attempts per send (paid Q bound)",
+   "found": "src/optimus_model_policy/binding.py:225 MAX_ROUTE_ATTEMPTS = 2, but src/optimus_gateway/upstream_client.py:39 _MODEL_MAX_UPSTREAM_ATTEMPTS = 3 retries transient statuses per route attempt",
+   "open": "Task 3 must establish the physical-attempt ceiling per send from both before any Q release; the USD bound uses it"
+  }
+ ],
+ "prerequisites": [
+  {
+   "prerequisite": "M2a and M2b custody, index, packer, registry, /why, accounting",
+   "now": "yes"
+  },
+  {
+   "prerequisite": "toolchain",
+   "now": "yes",
+   "evidence": "Python 3.14.4 (.venv), uv 0.11.29, Docker 29.9.3, Zed 1.30.2, acpx 0.12.0, Windows PowerShell 5.1.26100"
+  },
+  {
+   "prerequisite": "Redis and ports",
+   "now": "unprovisioned (needs its release)",
+   "evidence": "a foreign optimus-redis holds 127.0.0.1:6379; 12.14 used a dedicated container on 6401 with Gateway 8781; reuse that shape"
+  },
+  {
+   "prerequisite": "pinned embedder cache",
+   "now": "present",
+   "evidence": "optimus-cost-agent-wt-claude-p1214/tmp/plan12-m2b/embedding-cache.sqlite, 97,267,712 bytes, sha256 hex:56911a7ca1b50c3c0d22ad62fbe59e68802d7f72ed1c96be4af2e808d9e780d2; copy and re-verify before use"
+  },
+  {
+   "prerequisite": "fresh set",
+   "now": "sealed",
+   "evidence": "tests/fixtures/plan12_memory_m2c_fresh/localization.json sha256 hex:358424d841b540cc239d3beab7ee9aab2745cbd18fc49b9eb8219575ced6d58b (26 cases, 53 requirements); splits.json hex:dce3bf181f2fd70b55335f65371e2c7687920ba5bc976cf7972377b7ffe2da9b; reports/plan12-memory-m2c/cases.json hex:ba320f0aa2ac1bad93329af745b860f40bc1a376d545a6e4389249cdb89294e9"
+  },
+  {
+   "prerequisite": "reviewers",
+   "now": "yes",
+   "evidence": "Fable 5.2 (Agent model fable) and Codex CLI gpt-6.2-sol high both used 2026-11-27"
+  },
+  {
+   "prerequisite": "container, Zed, keyring and paid releases",
+   "now": "none granted"
+  }
+ ],
+ "releases": {
+  "granted": [],
+  "pending": [
+   "Task 4 index Redis and qualification",
+   "G2 rehearsal",
+   "Zed /why session",
+   "base Q (max USD 0.75)",
+   "optional QB3/QB4 (max USD 0.25)"
+  ]
+ },
+ "checkpoint_log": "docs/superpowers/reviews/plan-12-15-review-checkpoints.md (gitignored, Claude-owned, never staged)",
+ "evidence_roots": [
+  "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1215-*",
+  "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-<n>-p1215-*"
+ ]
+}
