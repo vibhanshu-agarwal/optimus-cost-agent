@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -29,7 +30,7 @@ from typing import Any, Final
 
 from context_engine.context_pack import SECTION_BODIES, SECTION_REQUIRED, Pack, assemble_pack
 from context_engine.file_outline import summary_target
-from context_engine.index_worker import StorageUnavailableError
+from context_engine.index_worker import StorageRefusedError, StorageUnavailableError
 from context_engine.pack_utility import POLICIES
 from context_engine.retrieval import Ranked, Retrieval, Retriever, read_catalogue, seed_map
 from optimus.context.context_budget import BudgetPolicy, legacy_budget, plan_budget
@@ -421,7 +422,8 @@ class _CauseRecorder:
             while cause is not None and len(chain) < 4:
                 chain.append(type(cause).__name__)
                 cause = cause.__cause__ or cause.__context__
-            self.unavailable.append({"op": op, "chain": chain})
+            code = str(error)  # the route's fixed message or the store's error code, never a transport error's own text
+            self.unavailable.append({"op": op, "code": code if re.fullmatch(r"[A-Z_]+|the index route cannot be reached", code) else "other", "chain": chain})
             raise
 
     def __getattr__(self, name: str) -> Any:
@@ -711,7 +713,7 @@ def _qualify_set(name: str, cases: Sequence[GoldenCase], injection: Mapping[str,
             row["capture_sha256"] = save_capture(work / "captures" / name / f"{row['case_id'].replace('@', '_')}.json", capture)
             rows.append(row)
         if previous is not None:
-            trees[-1]["drop_timeouts"] = drop_retrying(previous)
+            trees[-1]["drop_timeouts"] = drop_retrying(previous, **({"keep_lease": True} if resumes else {}))  # M2b's call unchanged
         previous = _rotate(None, index, work, tree)  # the previous line is dropped above, with its timeouts on the record
         on_tree(list(rows))
     return rows, previous
@@ -975,18 +977,37 @@ def run_qualification_m2c(config: Mapping[str, Any], repository: Path, out: Path
 DROP_ATTEMPTS: Final = 5
 
 
-def drop_retrying(index: Any, *, attempts: int = DROP_ATTEMPTS, pause: float = 2.0) -> int:
+LEASE_MS: Final = 60_000
+TRANSIENT_CODES: Final = frozenset({"INDEX_TIMEOUT", "INDEX_BUSY", "INDEX_UNAVAILABLE"})  # memory_index: the store or its admission, not a refusal
+
+
+def drop_retrying(index: Any, *, attempts: int = DROP_ATTEMPTS, pause: float = 2.0, keep_lease: bool = False) -> int:
     """m1_evaluate._drop, repeating a step the store timed out: an expired step changes nothing and the drop resumes from its cursor
-    (memory_index cleanup). Returns how many steps timed out; any other refusal, or a step timing out `attempts` times, stops the run."""
-    token = index.storage.call("lease", action="acquire", owner=index.owner, ttl_ms=60000, kind="scope")["token"]
+    (memory_index cleanup). Returns how many steps timed out; any other refusal, or a step timing out `attempts` times, stops the run.
+
+    With `keep_lease` (m2c-v1; Plan 12.15's qualification rerun lost its lease in a drop that, with one timed-out step, outlasted the 60 s
+    lease taken once): the lease is renewed before each step and taken again by the same owner if it lapsed (the store retires the old
+    fence), and the store's other transient codes are repeated too. The sealed cursor stays valid, so the drop resumes where it was."""
+    def acquire() -> int:
+        return index.storage.call("lease", action="acquire", owner=index.owner, ttl_ms=LEASE_MS, kind="scope")["token"]
+
+    transient = TRANSIENT_CODES if keep_lease else frozenset({"INDEX_TIMEOUT"})
+    token = acquire()
     cursor, timeouts = None, 0
     while True:
         for attempt in range(attempts):
             try:
+                if keep_lease:
+                    try:
+                        index.storage.call("lease", action="renew", owner=index.owner, token=token, ttl_ms=LEASE_MS, kind="scope")
+                    except StorageRefusedError as refused:
+                        if str(refused) != "LEASE_LOST":
+                            raise
+                        token = acquire()
                 reply = index.storage.call("cleanup", action="drop", token=token, **({} if cursor is None else {"cursor": cursor}))
                 break
             except StorageUnavailableError as error:
-                if str(error) != "INDEX_TIMEOUT" or attempt == attempts - 1:
+                if str(error) not in transient or attempt == attempts - 1:
                     raise
                 timeouts += 1
                 time.sleep(pause)

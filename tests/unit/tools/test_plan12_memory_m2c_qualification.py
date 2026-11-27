@@ -377,7 +377,7 @@ def test_a_paused_pass_resumes_as_production_does_and_keeps_its_causes(monkeypat
     ev._index(Path("t"), None, None, trees, "a" * 40, resumes=3, pause=0)  # noqa: SLF001
     [record] = trees
     assert (record["state"], record["pauses"], record["coverage"]) == ("complete", 2, {"complete": True})
-    assert record["unavailable"] == [{"op": "write", "chain": ["TimeoutError"]}] * 2  # types only, never the message
+    assert record["unavailable"] == [{"op": "write", "code": "the index route cannot be reached", "chain": ["TimeoutError"]}] * 2  # types only
 
 
 def test_a_pass_still_paused_after_its_resumes_stops_with_its_evidence_on_the_record(monkeypatch):
@@ -409,3 +409,75 @@ def test_a_stopped_run_records_why_before_teardown(tmp_path, monkeypatch):
         ev.run_qualification_m2c(_config(repo), repo, repo / "q.json")
     on_disk = json.loads((repo / "q.json").read_text(encoding="utf-8"))
     assert on_disk["stopped"].startswith("the worker stopped: paused") and not on_disk["fresh_opened"] and handle.calls == ["close", "kill", "wait"]
+
+
+# --- the drop keeps its lease ----------------------------------------------------------------------------------------------------
+
+class _LeasedDrop:
+    """A drop of `steps` steps whose lease lapses `ttl` calls after it was taken or renewed (the clock is the call count, so a timed-out
+    step and its retry age the lease as real time does); `fail` codes are raised once each, in order, before a step answers."""
+
+    def __init__(self, steps: int, ttl: int, fail: list[str]):
+        from context_engine.index_worker import StorageRefusedError, StorageUnavailableError
+
+        self.refused, self.unavailable = StorageRefusedError, StorageUnavailableError
+        self.steps, self.ttl, self.fail = steps, ttl, list(fail)
+        self.clock, self.token, self.expires, self.done, self.acquired = 0, 0, 0, 0, 0
+
+    def call(self, op, **body):
+        self.clock += 1
+        if op == "lease" and body["action"] == "acquire":
+            self.token, self.expires, self.acquired = self.token + 1, self.clock + self.ttl, self.acquired + 1
+            return {"token": self.token}
+        if body.get("token") != self.token or self.clock > self.expires:
+            raise self.refused("LEASE_LOST")
+        if op == "lease":  # renew
+            self.expires = self.clock + self.ttl
+            return {"status": "ok"}
+        if self.fail:
+            raise self.unavailable(self.fail.pop(0))
+        self.done += 1
+        return {"status": "ok", "cursor": None if self.done == self.steps else f"c{self.done}"}
+
+
+def test_a_drop_that_outlasts_its_lease_is_lost_unless_the_lease_is_kept():
+    from context_engine.index_worker import StorageRefusedError
+
+    store = _LeasedDrop(steps=5, ttl=4, fail=["INDEX_TIMEOUT"])
+    with pytest.raises(StorageRefusedError, match="LEASE_LOST"):  # M2b's drop: one lease, never renewed (the rerun's stop)
+        ev.drop_retrying(SimpleNamespace(storage=store, owner="o"), pause=0)
+    store = _LeasedDrop(steps=5, ttl=4, fail=["INDEX_TIMEOUT", "INDEX_BUSY"])
+    assert ev.drop_retrying(SimpleNamespace(storage=store, owner="o"), pause=0, keep_lease=True) == 2
+    assert store.done == 5 and store.acquired == 1
+
+
+def test_a_lapsed_lease_is_taken_again_and_the_drop_resumes_at_its_cursor():
+    store = _LeasedDrop(steps=3, ttl=1, fail=[])  # every renew finds the lease gone
+    assert ev.drop_retrying(SimpleNamespace(storage=store, owner="o"), pause=0, keep_lease=True) == 0
+    assert store.done == 3 and store.acquired > 1
+
+
+def test_a_kept_lease_still_stops_on_a_refusal_that_is_not_transient():
+    from context_engine.index_worker import StorageUnavailableError
+
+    store = _LeasedDrop(steps=3, ttl=10, fail=["SCOPE_UNKNOWN"])
+    with pytest.raises(StorageUnavailableError, match="SCOPE_UNKNOWN"):
+        ev.drop_retrying(SimpleNamespace(storage=store, owner="o"), pause=0, keep_lease=True)
+
+
+def test_an_unavailable_call_records_its_fixed_code_and_never_free_text():
+    from context_engine.index_worker import StorageUnavailableError
+
+    class Route:
+        def __init__(self, message):
+            self.message = message
+
+        def call(self, op, **fields):
+            raise StorageUnavailableError(self.message)
+
+    for message, code in (("INDEX_TIMEOUT", "INDEX_TIMEOUT"), ("the index route cannot be reached", "the index route cannot be reached"),
+                          ("timed out talking to host 10.0.0.1", "other")):
+        recorder = ev._CauseRecorder(Route(message))  # noqa: SLF001
+        with pytest.raises(StorageUnavailableError):
+            recorder.call("cleanup")
+        assert recorder.unavailable == [{"op": "cleanup", "code": code, "chain": []}]
