@@ -454,8 +454,9 @@ D3_OVERRIDE: Final = f'models:\n  {D3_MODEL}:\n    context_budget: {{input_targe
 
 
 def production_routes(work: Path) -> tuple[BudgetPolicy, BudgetPolicy, Callable[[str], int]]:
-    """The shipped route's legacy budget, the staged composition's model-aware budget and the route's own request estimator, all from
-    attachment_limits exactly as a launch computes them."""
+    """The route's legacy budget, the staged composition's model-aware budget and the route's own request estimator, all from
+    attachment_limits exactly as a launch computes them. Legacy is computed from the route's usable input, not read from the shipped
+    entry, so B stays legacy when a model-aware candidate is staged on the shipped entry (Plan 12.15)."""
     from optimus.context.shipped_policy import attachment_limits
     from optimus_model_policy.binding import packaged_defaults, trusted_snapshot
     from optimus_model_policy.registry import load_registry
@@ -465,7 +466,7 @@ def production_routes(work: Path) -> tuple[BudgetPolicy, BudgetPolicy, Callable[
     override.write_text(D3_OVERRIDE, encoding="utf-8")
     shipped = attachment_limits(trusted_snapshot(), D3_MODEL)
     staged = attachment_limits(load_registry(packaged_defaults(), override), D3_MODEL)
-    return shipped.pack_budget, staged.pack_budget, shipped.estimate_request
+    return BudgetPolicy("legacy", legacy_budget(shipped.usable_input_tokens), None), staged.pack_budget, shipped.estimate_request
 
 
 def production_estimator() -> Callable[[str], int]:

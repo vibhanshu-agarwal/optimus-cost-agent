@@ -75,17 +75,18 @@ def test_chosen_budget(ceiling, target, required, expected):
 # --- The route's budget, bound before preparation (Task 2 seam) ----------------------------------------------------------
 
 
-def test_the_shipped_route_keeps_the_legacy_budget_and_the_d3_target_gives_the_forecast(tmp_path):
+def test_the_staged_route_gives_the_plans_forecast_and_the_d3_target_its_own(tmp_path):
     from optimus.context.shipped_policy import attachment_limits
     from optimus_model_policy.binding import packaged_defaults, trusted_snapshot
     from optimus_model_policy.registry import load_registry
 
     haiku = "anthropic/claude-haiku-5.5"
-    assert attachment_limits(trusted_snapshot(), haiku).pack_budget == BudgetPolicy("legacy", 16_384, None)
+    # Plan 12.15 Task 2: the staged candidate, USD 0.012288 with a write priced (Haiku's route caches its prefix): T = 19,660, L kept.
+    assert attachment_limits(trusted_snapshot(), haiku).pack_budget == BudgetPolicy("model-aware", 32_768, 19_660, 16_384)
     override = tmp_path / "override.yaml"
     override.write_text(f'models:\n  {haiku}:\n    context_budget: {{input_target_usd: "0.008192"}}\n', encoding="utf-8")
-    staged = attachment_limits(load_registry(packaged_defaults(), override), haiku).pack_budget
-    assert staged == BudgetPolicy("model-aware", 32_768, 13_107, 16_384)  # Haiku's route caches its prefix, so a write is priced; L kept (Plan 12.15)
+    staged = attachment_limits(load_registry(packaged_defaults(), override), haiku).pack_budget  # a trusted layer, as the evaluator composes
+    assert staged == BudgetPolicy("model-aware", 32_768, 13_107, 16_384)
 
 
 def test_escalation_keeps_the_budget_the_pack_was_prepared_with():
