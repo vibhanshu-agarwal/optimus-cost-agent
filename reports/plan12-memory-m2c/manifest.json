@@ -4,7 +4,7 @@
  "issue": 673,
  "recorded": "2026-11-27",
  "recorded_by": "claude (Opus 5.5), Task 0",
- "state": "Task 0 done: prerequisites recorded and the cases sealed (cases.json); Task 1 next",
+ "state": "Tasks 0 and 1 done (7159414, a7c099f); CP1 review fixes applied (Fable 5.2 CP1 findings 1-10); Codex CP1 review next, then the separate safeguard PR",
  "authority": {
   "plan_file": "docs/superpowers/plans/2026-11-27-plan-12-15-model-aware-budgets-implementation.md",
   "plan_sha256": "hex:964e68c4539466ac57163dbaf7d45642b548bf77e0d9443e002f40c70fe21855",
@@ -101,7 +101,34 @@
   {
    "prerequisite": "Redis and ports",
    "now": "unprovisioned (needs its release)",
-   "evidence": "a foreign optimus-redis holds 127.0.0.1:6379; 12.14 used a dedicated container on 6401 with Gateway 8781; reuse that shape"
+   "evidence": "a foreign optimus-redis holds 127.0.0.1:6379; 12.14 used a dedicated container p1214-index-test-redis with its volume on 6401, Gateway 8781, maxmemory 1,024 MiB (two live index lines, about 70,000 records at most); Task 4 reuses that shape under new names"
+  },
+  {
+   "prerequisite": "Redis capacity for this plan",
+   "now": "UNKNOWN",
+   "owner": "claude",
+   "resolves_in": "Task 4 configuration: the largest fresh snapshot record count measured at the first released index run, checked against 1,024 MiB before the fresh set opens"
+  },
+  {
+   "prerequisite": "mypy-audit environment",
+   "now": "yes",
+   "evidence": ".pre-commit-config.yaml optimus-mypy-audit is language: system and runs python -m mypy --config-file tools/mypy_audit.ini; commits run with this worktree's .venv/Scripts first on PATH, so it uses this worktree's own venv (a borrowed venv fails it)"
+  },
+  {
+   "prerequisite": "route topology for Q",
+   "now": "UNKNOWN",
+   "owner": "claude",
+   "resolves_in": "Task 3: binding.py MAX_ROUTE_ATTEMPTS = 2 route attempts per send, and upstream_client.py _MODEL_MAX_UPSTREAM_ATTEMPTS = 3 transport attempts per route attempt on transient statuses; the physical-attempt ceiling per send is established from both before any Q release"
+  },
+  {
+   "prerequisite": "tariff source",
+   "now": "yes",
+   "evidence": "src/optimus_model_policy/defaults.yaml prices for the shipped ordinary entry (input USD 0.50, output USD 2.50 per million); Q seals one dated uncached tariff from this source at release"
+  },
+  {
+   "prerequisite": "Zed interaction",
+   "now": "yes (operator steps)",
+   "evidence": "as 12.14 zed-ui.json: the operator sends each prompt and /why in real Zed 1.30.2 opened with Zed.exe -n <folder>, one window, new threads with +; Claude drives setup and reads the evidence; each session needs its own release"
   },
   {
    "prerequisite": "pinned embedder cache",
@@ -111,7 +138,7 @@
   {
    "prerequisite": "fresh set",
    "now": "sealed",
-   "evidence": "tests/fixtures/plan12_memory_m2c_fresh/localization.json sha256 hex:358424d841b540cc239d3beab7ee9aab2745cbd18fc49b9eb8219575ced6d58b (26 cases, 53 requirements); splits.json hex:dce3bf181f2fd70b55335f65371e2c7687920ba5bc976cf7972377b7ffe2da9b; reports/plan12-memory-m2c/cases.json hex:ba320f0aa2ac1bad93329af745b860f40bc1a376d545a6e4389249cdb89294e9"
+   "evidence": "tests/fixtures/plan12_memory_m2c_fresh/localization.json sha256 hex:358424d841b540cc239d3beab7ee9aab2745cbd18fc49b9eb8219575ced6d58b (26 cases, 53 requirements); splits.json hex:dce3bf181f2fd70b55335f65371e2c7687920ba5bc976cf7972377b7ffe2da9b; reports/plan12-memory-m2c/cases.json hex:75d330ac504bbb757d0212e648554720e5d1bab71f9d2c1c3cd3e830864043c4 (v2 record after Fable CP1 findings 3-5 and 9; the sealed fixture is unchanged)"
   },
   {
    "prerequisite": "reviewers",

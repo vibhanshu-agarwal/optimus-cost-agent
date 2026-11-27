@@ -3,7 +3,7 @@
  "plan": "12.15",
  "issue": 673,
  "frozen_on": "2026-11-27",
- "state": "SEALED 2026-11-27 on the operator's approval of the sample (Claude's chat: \"Approve the sample\"), before Task 2; the fresh set is opened once, in Task 4",
+ "state": "SEALED 2026-11-27 on the operator's approval of the sample (Claude's chat: \"Approve the sample\"), before Task 2; the fresh set is opened once, under the plan's Task 3 condition, in the Task 4 run",
  "authority": "operator 2026-11-27 \"Approve sampling\" (Claude's chat) of optimus-handoff/p1215-task0/sampling-proposal.md, sha256 hex:47f187e480342fca2606b4e83d6b7465082ede5a49247e62bef504a8ee01f32b",
  "builders": {
   "pool": "optimus-handoff/p1215-task0/m2c_fresh_pool2.py (v2: the approved first-qualifying-commit rule)",
@@ -13,7 +13,7 @@
  "fresh_selection": {
   "rule": "Plan 12.15 Task 0 POOL under the approved sampling rule (operator 2026-11-27, \"Approve sampling\"; sampling-proposal.md sha256 47f187e4...f32b).\n\nUniverse: merged PRs on main e00162d's first-parent history that are not in Plan 12.14's pool universe (main 7abbaa2), less every gold-set PR,\n#475 and #664. A PR is a defect fix when an issue its title or body references carries kind:bug, or its title starts with fix/fixes/fixed/repair/\ncorrect, or it has a fix-subject commit (M1's rule). Its case, as the approved proposal says: the first first-parent non-merge commit\nchanging 1 to 6 src Python files that keeps a requirement after M1's old-side extraction (unchanged). v2: v1 preferred a fix-subject commit,\nwhich the proposal does not say (Codex round 131 attempt 1).\nEvery eligible PR. No retrieval result is read.",
   "pool": "optimus-handoff/p1215-task0/m2c-fresh-pool2.json",
-  "pool_sha256": "hex:3732a73b4f829207d26f46e247053f7ea48912ee342a69d33b50b3ebd5121b5a",
+  "pool_sha256": "hex:54ec60f8a2dfaf42a8034fcaa8635f0b0f85038d4dd0e62ca00ecd49d64bb3e1",
   "prs": [
    585,
    586,
@@ -43,7 +43,19 @@
    672
   ],
   "gold_verification": "Codex round 131 attempts 1 and 2 (sessions 01a21c5c-44c7-74b1-86b2-c1fd87adede2, 01a21c67-e0da-73d2-baf7-21f39a138173; #673 comments 7215117490, 7215198073): 22 queries replaced verbatim, #617 R2-R4 dropped as docstring-only, #641 and #668 re-selected at their first qualifying commits",
-  "limit": "historical holdout, not forward-time generalization"
+  "limit": "historical holdout, not forward-time generalization; families are separated by PR, not by locus: of 94 distinct loci, 10 recur across cases (at most 3 cases each; #588 and #592 share both loci), 48 distinct requirement sets among 53, and 18 loci are also gold in earlier sets; Task 4 reports distinct-locus coverage beside the 53 (Fable 5.2 CP1 finding 4; recorded, not re-selected)",
+  "inputs": {
+   "m2c_fresh_pool2.py": "hex:3bd817519be5c11020f11aaefdc1d7c73b880ba636fa773aabf5d279f1f8005b",
+   "m2c_fresh_build.py": "hex:00f33237c32a4d46f8d3a92534178d43432a12806bc147cdced740f3908289be",
+   "m2c_cases_build.py": "hex:897f708bcd1e341011a5574970771956e076779498cec687f631fccf47cfd009",
+   "queries-a.json": "hex:09b89aa455317cb0fbc9c7b5ba6239999244c8005e8f1cfebd05cb3dcbab89cd",
+   "queries-b.json": "hex:45e7d5337ef89c5f0cff10580e535a61e050ff3e733cf61634cd997ddb5996c6",
+   "query-overrides.json": "hex:c11a2389d4cd60b8f242a033b8f42992293ee06f540f296d8e3e681c761ae93d",
+   "m2c-fresh-pool2.json": "hex:54ec60f8a2dfaf42a8034fcaa8635f0b0f85038d4dd0e62ca00ecd49d64bb3e1",
+   "sampling-proposal.md": "hex:47f187e480342fca2606b4e83d6b7465082ede5a49247e62bef504a8ee01f32b",
+   "p465-cp1/m1_fresh_select.py": "hex:c45605b06d65c947c9422b868b5229aa5cb2b908f3c61cf3ed179db00facd711"
+  },
+  "inputs_custody": "every builder and input stays in optimus-handoff/p1215-task0 under the SHA-256 above (raw commit SHAs and query wording trip the repository's secret scan, so they are not committed); m2c-fresh-pool2.json records each referenced issue's labels and any label-lookup failure (none)"
  },
  "packing_sets": {
   "fresh": {
@@ -52,7 +64,7 @@
      "held_out"
     ]
    },
-   "use": "fresh qualification, opened once in Task 4 after historical gates pass; no tuning against it; a second use needs a recorded successor disposition",
+   "use": "fresh qualification, opened once, under the plan's condition: \"Open the fresh set only after historical gates pass and the opening has been durably recorded against the seal\" (Task 3; run in Task 4); no tuning against it; a second use needs a recorded successor disposition",
    "cases": 26,
    "requirements": 53,
    "fixture_sha256": {
@@ -569,6 +581,7 @@
    "QB3",
    "QB4"
   ],
+  "arm_note": "QB3 and QB4 carry Plan 12.14's arm-specific forced_refusal expectations verbatim (F: false); Task 3 restates them for the m2c-v1 arms (F sends the whole file, U and N refuse) before Q freezes",
   "growth_check": "QB1 and QB2 go to Task 2's zero-paid growth check; any that does not gain substantive context is replaced by a sealed ordinary-fit case chosen solely for that gain, before Q freezes"
  }
 }
