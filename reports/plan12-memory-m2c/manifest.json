@@ -84,7 +84,7 @@
   },
   {
    "plan": "at most two physical attempts per send (paid Q bound)",
-   "found": "src/optimus_model_policy/binding.py:225 MAX_ROUTE_ATTEMPTS = 2; the enforced completion loop (src/optimus_gateway/responses.py _run_enforced_completion) calls UpstreamClient.create_message_once, one provider attempt per route attempt (upstream_client.py:237); _MODEL_MAX_UPSTREAM_ATTEMPTS = 3 (upstream_client.py:39) belongs to the legacy retrying path (Codex CP1 round 132 finding 4 corrects the first record)",
+   "found": "src/optimus_model_policy/binding.py:225 MAX_ROUTE_ATTEMPTS = 2; the enforced completion loop (src/optimus_gateway/responses.py _run_enforced_completion) calls UpstreamClient.create_message_once, one provider attempt per route attempt (UpstreamClient.create_message_once, upstream_client.py:433, a single upstream dispatch); _MODEL_MAX_UPSTREAM_ATTEMPTS = 3 (upstream_client.py:39) belongs to the legacy retrying path (Codex CP1 round 132 finding 4 corrects the first record)",
    "open": "Task 3 still verifies the exact released route topology and physical-attempt ceiling per send before any Q release; the USD bound uses it"
   }
  ],
