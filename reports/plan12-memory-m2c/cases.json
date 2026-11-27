@@ -4,16 +4,13 @@
  "issue": 673,
  "frozen_on": "2026-11-27",
  "state": "SEALED 2026-11-27 on the operator's approval of the sample (Claude's chat: \"Approve the sample\"), before Task 2; the fresh set is opened once, under the plan's Task 3 condition, in the Task 4 run",
- "authority": "operator 2026-11-27 \"Approve sampling\" (Claude's chat) of optimus-handoff/p1215-task0/sampling-proposal.md, sha256 hex:47f187e480342fca2606b4e83d6b7465082ede5a49247e62bef504a8ee01f32b",
- "builders": {
-  "pool": "optimus-handoff/p1215-task0/m2c_fresh_pool2.py (v2: the approved first-qualifying-commit rule)",
-  "fresh": "optimus-handoff/p1215-task0/m2c_fresh_build.py with queries-a.json, queries-b.json and query-overrides.json",
-  "this_file": "optimus-handoff/p1215-task0/m2c_cases_build.py"
- },
+ "authority": "operator 2026-11-27 \"Approve sampling\" (Claude's chat) of docs/sources/plan-12-15-fresh-set/sampling-proposal.md, sha256 hex:47f187e480342fca2606b4e83d6b7465082ede5a49247e62bef504a8ee01f32b",
+ "builder": "docs/sources/plan-12-15-fresh-set/tools/fresh_set.py (pool, fixture, cases); it reproduces the sealed fixture byte for byte from the committed inputs",
  "fresh_selection": {
-  "rule": "Plan 12.15 Task 0 POOL under the approved sampling rule (operator 2026-11-27, \"Approve sampling\"; sampling-proposal.md sha256 47f187e4...f32b).\n\nUniverse: merged PRs on main e00162d's first-parent history that are not in Plan 12.14's pool universe (main 7abbaa2), less every gold-set PR,\n#475 and #664. A PR is a defect fix when an issue its title or body references carries kind:bug, or its title starts with fix/fixes/fixed/repair/\ncorrect, or it has a fix-subject commit (M1's rule). Its case, as the approved proposal says: the first first-parent non-merge commit\nchanging 1 to 6 src Python files that keeps a requirement after M1's old-side extraction (unchanged). v2: v1 preferred a fix-subject commit,\nwhich the proposal does not say (Codex round 131 attempt 1).\nEvery eligible PR. No retrieval result is read.",
-  "pool": "optimus-handoff/p1215-task0/m2c-fresh-pool2.json",
-  "pool_sha256": "hex:54ec60f8a2dfaf42a8034fcaa8635f0b0f85038d4dd0e62ca00ecd49d64bb3e1",
+  "pool": "docs/sources/plan-12-15-fresh-set/pool.json: every PR considered after the old universe, with its decision, reason and referenced issues' labels",
+  "pool_sha256": "hex:85a3f3cabada40c1e170843a940c4af2f5232556ad61878ac05dcd490e40adff",
+  "queries": "docs/sources/plan-12-15-fresh-set/queries.json",
+  "queries_sha256": "hex:983d1ab64794a7b38a9375fece09c3215b20a8178c9e67351c8aaefdbee271ee",
   "prs": [
    585,
    586,
@@ -44,18 +41,113 @@
   ],
   "gold_verification": "Codex round 131 attempts 1 and 2 (sessions 01a21c5c-44c7-74b1-86b2-c1fd87adede2, 01a21c67-e0da-73d2-baf7-21f39a138173; #673 comments 7215117490, 7215198073): 22 queries replaced verbatim, #617 R2-R4 dropped as docstring-only, #641 and #668 re-selected at their first qualifying commits",
   "limit": "historical holdout, not forward-time generalization; families are separated by PR, not by locus: of 94 distinct loci, 10 recur across cases (at most 3 cases each; #588 and #592 share both loci), 48 distinct requirement sets among 53, and 18 loci are also gold in earlier sets; Task 4 reports distinct-locus coverage beside the 53 (Fable 5.2 CP1 finding 4; recorded, not re-selected)",
-  "inputs": {
-   "m2c_fresh_pool2.py": "hex:3bd817519be5c11020f11aaefdc1d7c73b880ba636fa773aabf5d279f1f8005b",
-   "m2c_fresh_build.py": "hex:00f33237c32a4d46f8d3a92534178d43432a12806bc147cdced740f3908289be",
-   "m2c_cases_build.py": "hex:897f708bcd1e341011a5574970771956e076779498cec687f631fccf47cfd009",
-   "queries-a.json": "hex:09b89aa455317cb0fbc9c7b5ba6239999244c8005e8f1cfebd05cb3dcbab89cd",
-   "queries-b.json": "hex:45e7d5337ef89c5f0cff10580e535a61e050ff3e733cf61634cd997ddb5996c6",
-   "query-overrides.json": "hex:c11a2389d4cd60b8f242a033b8f42992293ee06f540f296d8e3e681c761ae93d",
-   "m2c-fresh-pool2.json": "hex:54ec60f8a2dfaf42a8034fcaa8635f0b0f85038d4dd0e62ca00ecd49d64bb3e1",
-   "sampling-proposal.md": "hex:47f187e480342fca2606b4e83d6b7465082ede5a49247e62bef504a8ee01f32b",
-   "p465-cp1/m1_fresh_select.py": "hex:c45605b06d65c947c9422b868b5229aa5cb2b908f3c61cf3ed179db00facd711"
-  },
-  "inputs_custody": "every builder and input stays in optimus-handoff/p1215-task0 under the SHA-256 above (raw commit SHAs and query wording trip the repository's secret scan, so they are not committed); m2c-fresh-pool2.json records each referenced issue's labels and any label-lookup failure (none)"
+  "blob_map": {
+   "QG01-a": {
+    "src/optimus/agent/edits.py": "git:7c2622de2ca1732e8fadc56db4321e5fe5900504"
+   },
+   "QG02-a": {
+    "src/optimus/telemetry/redis_adapter.py": "git:7037c7bb95abcc3ef6ce2deb41be6b4328a60675"
+   },
+   "QG03-a": {
+    "src/optimus/agent/directives.py": "git:2d18307b4ea811d45615299703efd6a594cfb76b",
+    "src/optimus/agent/planning_loop.py": "git:6a1895e78f0d65bf90cbce2c7e67f62d4850a24b"
+   },
+   "QG04-a": {
+    "src/optimus/agent/directives.py": "git:854b51c2a0669247a58833a1f586ce94e4845159",
+    "src/optimus/agent/planning_loop.py": "git:d858f9efef0bc381b15ee0b471fbf0f406b5eec0"
+   },
+   "QG05-a": {
+    "src/optimus/acp/spec.py": "git:6228764b5e0da7b6855934b9426e5388967bf4ff",
+    "src/optimus/agent/models.py": "git:112e6c4c24e0d98a3c88e9ecf7ab051cee5a176c",
+    "src/optimus/agent/runner.py": "git:79f34b4c253dac38dca485455532e01d1a60190b",
+    "src/optimus/agent/tools.py": "git:67e4f13bbd856e028a97c7f4f20c5d5976e09e41"
+   },
+   "QG06-a": {
+    "src/optimus/guardrails/network_safety.py": "git:2c9b07c0665666f9dab58675fbfcaedbba23281c"
+   },
+   "QG07-a": {
+    "src/optimus/acp/spec.py": "git:d03af1627168974f501e326376ffd0aef4fdbafa"
+   },
+   "QG08-a": {
+    "src/optimus/agent/directives.py": "git:e3269595b9473a73ab8dfd412b7db8281fa5c107"
+   },
+   "QG09-a": {
+    "src/optimus/agent/directives.py": "git:c78150d95bd640edfacf98bb297a51c7416507fb",
+    "src/optimus/agent/runner.py": "git:4e89d35e7a37e2fd0ae85faaa332e72735b9d3ad",
+    "src/optimus/agent/tools.py": "git:633df5682d5f0d8e65e7c36b5e97eb2499824198",
+    "src/optimus/agent/workspace_context.py": "git:09014ab09261c57315771d29732831c92be505cf"
+   },
+   "QG10-a": {
+    "src/optimus/acp/errors.py": "git:1ed5351e346c8cc07a8332f73d219a1788277949",
+    "src/optimus/acp/server.py": "git:9cd738247d4e40f6978b042f5f88f58077e14e57",
+    "src/optimus/acp/spec.py": "git:264540fda871a181000724227bde6a7c94033577"
+   },
+   "QG11-a": {
+    "src/optimus_gateway/tool_models.py": "git:e2e61f2104c05db650144dd1e144988dfa8552d2",
+    "src/optimus_gateway/tool_policy.py": "git:7c4d542d0037395d9d3027d17c7c5cb2e6077e76",
+    "src/optimus_gateway/tool_providers.py": "git:5036dc7a2a75feade6b55de9f3eb11c53531358f"
+   },
+   "QG12-a": {
+    "src/optimus/telemetry/redis_adapter.py": "git:76078be3039f4f0637ca221341fcda7d84e6d6c3"
+   },
+   "QG13-a": {
+    "src/optimus/guardrails/command_safety.py": "git:c5596d5cdfc0c4ac7a1a5a9cdf62b548851b9fa0",
+    "src/optimus/guardrails/unicode_confusables.py": "git:06a69e9a3341a6e6ba0e0dc06175771b31dd1cc8"
+   },
+   "QG14-a": {
+    "src/optimus_security/sanitization.py": "git:5db5b8152ba31a13682eed902cf562639b7dcbe5"
+   },
+   "QG15-a": {
+    "src/optimus/agent/directives.py": "git:93779b1bd9fe768a256549b47f53fcc390d2ac14",
+    "src/optimus/agent/planning_loop.py": "git:fd00e7b75e1db84b597f857622a70952cdab4b4e",
+    "src/optimus/agent/runner.py": "git:4211be72c167cce2c65dc40de073cb5daa45f0e6"
+   },
+   "QG16-a": {
+    "src/optimus/guardrails/unicode_confusables.py": "git:4ecbad81ffd4878bb3f6028c7da51ec30dcc3681"
+   },
+   "QG17-a": {
+    "src/evidence_handoff/redaction/text.py": "git:183ee4378544f585f93747d595ab27c37c88f153",
+    "src/optimus_security/sanitization.py": "git:a5bb18371c92af8729bc3e2c0f890733b4d579c4"
+   },
+   "QG18-a": {
+    "src/optimus/agent/workspace_context.py": "git:b24b532b92953a0809927e4b0f52ad0eb7e9e3f7",
+    "src/optimus/context/memory_session.py": "git:66978326e45a1660697797b41e7bbcf651da0458"
+   },
+   "QG19-a": {
+    "src/optimus_model_policy/stage_c.py": "git:7e27c4ff558cedc34a0f82f8f9de2f387b567920"
+   },
+   "QG20-a": {
+    "src/evidence_handoff_runtime/auth.py": "git:0c473e4be70ba76a2a746643f4c04a3dab78585c"
+   },
+   "QG21-a": {
+    "src/optimus/acp/spec.py": "git:224f86bef29c05716164d5450a96967dcdc44a9f",
+    "src/optimus/agent/models.py": "git:d6dbfdcfc378bd72a4892821144f8c29f724006c",
+    "src/optimus/agent/planning_loop.py": "git:cda828a907d6ce6f85b6d6ed542ccad6ccdc99ec",
+    "src/optimus/agent/prompts.py": "git:a9fd8bc781307b7f97b7674badd90b8c982a6a62",
+    "src/optimus/agent/runner.py": "git:13bcc4b694386cddea389c5d1b5836f354813017",
+    "src/optimus/context/memory_continuity.py": "git:7e0522ff88f7283d3e3f4e35969e333a7206c196"
+   },
+   "QG22-a": {
+    "src/evidence_handoff_runtime/service.py": "git:e4e0e77cc1ba08f0db2e546f61a698e9d7d7d18b",
+    "src/evidence_handoff_runtime/store.py": "git:2484de94f37c71f4ae56fc7e2fbb51a4849baf49"
+   },
+   "QG23-a": {
+    "src/optimus/acp/preflight.py": "git:7f6158aa59cd95a574a78fd0f37255149c7f61b6",
+    "src/optimus/acp/server.py": "git:de53808cb63f20526f40732328b57ec6466cba34",
+    "src/optimus/acp/session_retention.py": "git:90a7610c3fb2b90371beb8f4d43628292fe43ad2",
+    "src/optimus/context/memory_extraction.py": "git:77de37cd6a1a52f43fef1cb7617c2a2104765de0"
+   },
+   "QG24-a": {
+    "src/optimus/agent/state_store.py": "git:a9aadd1a4a903623c6c8027b26c52bcaff59f8b2"
+   },
+   "QG25-a": {
+    "src/optimus_security/outbox_drain.py": "git:c4c7962f70bb4f1b118b7a582b733f40190917ba"
+   },
+   "QG26-a": {
+    "src/optimus/context/memory_extraction.py": "git:77de37cd6a1a52f43fef1cb7617c2a2104765de0",
+    "src/optimus/context/memory_recovery.py": "git:63927378d29f95208c7c394461616546c3b18c2f"
+   }
+  }
  },
  "packing_sets": {
   "fresh": {
