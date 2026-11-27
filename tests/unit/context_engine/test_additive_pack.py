@@ -131,3 +131,13 @@ def test_an_anchored_pack_over_the_ceiling_is_a_capacity_stop_not_a_smaller_pack
     assert legacy.tokens > 600
     stopped = assemble_pack(required=required, ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=600, target_tokens=600, legacy_tokens=600)
     assert stopped.text == "" and stopped.missing_required == required
+
+
+def test_the_grown_packs_fallback_is_exactly_the_legacy_pack():
+    """Plan 12.15: the fit retry sends the legacy pack itself, byte for byte; a pack that did not grow carries no fallback."""
+    files = {"a.py": SOURCE, "r.py": b"required text\n"}
+    legacy = assemble_pack(required=("r.py",), ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=600)
+    grown = assemble_pack(required=("r.py",), ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=2_000, target_tokens=1_400, legacy_tokens=600)
+    assert grown.text != legacy.text and grown.legacy_text == legacy.text
+    same = assemble_pack(required=("r.py",), ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=2_000, target_tokens=100, legacy_tokens=1_900)
+    assert same.legacy_text is None

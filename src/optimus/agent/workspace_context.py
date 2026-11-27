@@ -157,6 +157,8 @@ class WorkspaceContextResult:
     # Coverage: the file policy revision, and how many workspace files each rule excluded (never their content).
     policy_revision: str = ""
     excluded_counts: Mapping[str, int] = field(default_factory=dict)
+    # Plan 12.15: the legacy pack's text when an index pack grew past it, tried once only if this text does not fit the route.
+    fallback_text: str | None = None
 
 
 @dataclass(frozen=True)

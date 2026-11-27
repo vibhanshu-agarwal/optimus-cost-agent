@@ -553,3 +553,12 @@ def test_a_model_aware_pack_shows_its_legacy_floor_and_allowance():
     legacy = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "legacy", "ceiling": 16384, "target": None, "legacy": None}}
     line = _plain(_text(_snapshot(index="used", manifest={"config": legacy, "budget": {"tokens": 1, "budget_tokens": 16384}})))
     assert "- pack budget: legacy, ceiling 16384 tokens (policy m2c-v1)" in line and "allowance" not in line
+
+
+def test_a_fit_retry_says_the_legacy_pack_was_sent():
+    """Plan 12.15: when the grown pack did not fit at dispatch, /why says the legacy pack from the same preparation was sent."""
+    config = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384}}
+    manifest = {"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 18000, "budget_tokens": 19660}, "fit_retry": "legacy"}
+    assert ("- fit retry: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation was sent"
+            in _plain(_text(_snapshot(index="used", manifest=manifest))))
+    assert "fit retry" not in _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": None})))

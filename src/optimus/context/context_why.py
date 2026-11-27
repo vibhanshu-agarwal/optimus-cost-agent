@@ -235,6 +235,8 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
     lines.append(f"- index pack: {show(budget['tokens'])} of {show(budget['budget_tokens'])} tokens" if budget else "- index pack: unavailable")
     if budget:
         lines.append(_budget_policy(((manifest or {}).get("config") or {}), show, ((manifest or {}).get("budget") or {}).get("budget_tokens")))
+        if (manifest or {}).get("fit_retry") == "legacy":  # Plan 12.15
+            lines.append("- fit retry: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation was sent")
     if snapshot.dispatches:
         tokens, capacity = max((item[0], item[1]) for item in snapshot.dispatches)
         lines.append(f"- largest request: about {tokens} of {capacity} usable input tokens")

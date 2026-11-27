@@ -1277,6 +1277,7 @@ class PlanningLoopRunner:
         task: str,
         initial_workspace_context: str = "",
         initial_workspace_file_sizes: dict[str, int] | None = None,
+        initial_workspace_fallback: str | None = None,
         client_mcp_service: object | None = None,
         mcp_permission_broker: object | None = None,
         conversation_envelope: str = "",
@@ -1298,6 +1299,7 @@ class PlanningLoopRunner:
             model=self._model,
             task=task,
             initial_workspace_context=initial_workspace_context,
+            initial_workspace_fallback=initial_workspace_fallback,
             initial_workspace_file_sizes=initial_workspace_file_sizes or {},
             required_file_sizes=required_file_sizes,
             initial_workspace_sha256s=initial_workspace_sha256s,
@@ -1411,6 +1413,7 @@ class _PlanningIterationRunner:
         initial_workspace_context: str,
         initial_workspace_file_sizes: dict[str, int],
         required_file_sizes: dict[str, int] | None = None,
+        initial_workspace_fallback: str | None = None,
         initial_workspace_sha256s: dict[str, str] | None = None,
         workspace_root: Path,
         run_id: str,
@@ -1477,6 +1480,7 @@ class _PlanningIterationRunner:
         self._memory_context = memory_context
         self._context_packer = context_packer
         self._initial_workspace_context = initial_workspace_context
+        self._initial_workspace_fallback = initial_workspace_fallback  # Plan 12.15: the legacy pack, tried once if the first round does not fit
         self._initial_workspace_file_sizes = initial_workspace_file_sizes
         self._required_file_sizes = required_file_sizes or {}
         self._initial_workspace_sha256s = initial_workspace_sha256s or {}
@@ -2028,6 +2032,15 @@ class _PlanningIterationRunner:
             # fitted to the route's usable input, repacking the history view when needed (Plan 12.2
             # Task 9). Nothing that does not fit is sent.
             fitted = self._context_packer.fit(build)
+            fallback = self._initial_workspace_fallback
+            if fitted is None and planning_turn == 1 and fallback is not None and not self._halt_requested():
+                # Plan 12.15: the grown pack does not fit the route (an escalation can shrink it): the legacy pack from the same
+                # preparation, once, before refusing; build() reads it at call time. It sends no extra request.
+                self._initial_workspace_context, self._initial_workspace_fallback = fallback, None
+                record = getattr(self._memory, "record_fit_retry", None)
+                if callable(record):
+                    record()
+                fitted = self._context_packer.fit(build)
             # Each round's preparation, sent or not, for /why (Plan 12.13, frozen case E09; Codex CP3 review 2, finding 1).
             # Packers that predate the fact (test doubles) have none.
             prepared = getattr(self._context_packer, "record_preparation", None)

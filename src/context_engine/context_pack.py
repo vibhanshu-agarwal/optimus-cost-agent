@@ -50,6 +50,7 @@ class Pack:
     missing_required: tuple[str, ...] = ()
     stale_paths: tuple[str, ...] = ()
     outline: Mapping[str, object] | None = None  # Plan 12.14: the overflow outline's body-free metadata, when the pack carries one
+    legacy_text: str | None = None  # Plan 12.15: the legacy selection alone, when the pack grew past it; sent only if this pack does not fit
 
     @property
     def complete(self) -> bool:
@@ -185,6 +186,7 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
         ids = {c.id for c in chosen}
         return estimate("\n".join([header, *[c.text for c in candidates if c.id in ids]])) if ids else 0
 
+    legacy_text: str | None = None
     if anchor_room is None:
         signatures = phase(SECTION_SIGNATURES, pool, signatures_room)
         bodies = phase(SECTION_BODIES, blocks_pool, room - section_tokens(SECTION_SIGNATURES, signatures, pool))
@@ -199,6 +201,9 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
         extra_signatures = int(extra * SIGNATURE_SHARE)
         signatures = phase(SECTION_SIGNATURES, pool, legacy_signature_tokens + extra_signatures, legacy_signatures)
         bodies = phase(SECTION_BODIES, blocks_pool, legacy_body_room + extra - extra_signatures, legacy_bodies)
+        if len(signatures) > len(legacy_signatures) or len(bodies) > len(legacy_bodies):
+            legacy_text = "\n".join(part for part in (required_text, _render(SECTION_SIGNATURES, legacy_signatures, pool),
+                                                      _render(SECTION_BODIES, legacy_bodies, blocks_pool)) if part)
     shown_signature = {c.id for c in signatures}
     signature_lines = [c.text for c in pool if c.id in shown_signature]
     signature_text = "\n".join([SECTION_SIGNATURES, *signature_lines]) if signature_lines else ""
@@ -224,7 +229,14 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
     if target_tokens is not None and text and estimate(text) > ceiling:
         return Pack("", 0, ceiling, tuple(selected), {}, tuple(required))  # Plan 12.15: the anchored pack itself exceeds C, a capacity stop
     return Pack(text, estimate(text) if text else 0, budget_tokens, tuple(selected), hashes, (), tuple(stale),
-                None if outline is None else {**outline.metadata(overview_path or ""), "section_tokens": used})  # V: the outline section's cost
+                None if outline is None else {**outline.metadata(overview_path or ""), "section_tokens": used},  # V: the outline section's cost
+                legacy_text)
+
+
+def _render(header: str, chosen: Sequence[Candidate], candidates: Sequence[Candidate]) -> str:
+    ids = {c.id for c in chosen}
+    lines = [c.text for c in candidates if c.id in ids]
+    return "\n".join([header, *lines]) if lines else ""
 
 
 def _reason(item: Ranked) -> str:

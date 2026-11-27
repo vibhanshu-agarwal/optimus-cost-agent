@@ -770,3 +770,64 @@ def test_an_exact_path_only_in_history_never_settles_the_prompts_bare_name_throu
     context, _gateway, _result = _run_and_observe(tmp_path, request, "It holds A." if mode is ExecutionMode.CHAT else "REFUSE: test")
 
     assert context.blocking_stop_reason == "AMBIGUOUS_WORKSPACE_REFERENCE"
+
+
+class _GrownMemory:
+    """Plan 12.15: an index whose pack grew past the legacy one; the legacy pack is the fallback."""
+
+    def __init__(self) -> None:
+        self.retries = 0
+
+    def assemble(self, **_kwargs):
+        from optimus.agent.workspace_context import WorkspaceContextResult
+
+        return WorkspaceContextResult(text="GROWN-PACK legacy-block extra-block", max_total_bytes=16_384, used_bytes=34, prioritized_paths=(),
+                                      omitted_paths=(), diagnostics=(), fallback_text="LEGACY-PACK legacy-block")
+
+    def repo_map(self) -> str:
+        return ""
+
+    def record_fit_retry(self) -> None:
+        self.retries += 1
+
+
+class _FitsOnlyTheLegacyPack(_FakePacker):
+    """The route's capacity after an escalation: the grown pack does not fit, the legacy pack does."""
+
+    def __init__(self, envelope: str, memory: _GrownMemory) -> None:
+        super().__init__(envelope)
+        self.memory, self.model_id, self.estimate_request, self.usable_input_tokens, self.pack_budget = memory, "m", len, 229_376, None
+
+    def fit(self, build):
+        text = build(self.envelope)
+        self.inputs.append(text)
+        return None if "GROWN-PACK" in text else text
+
+
+@pytest.mark.parametrize("mode", [ExecutionMode.AGENT, ExecutionMode.CHAT])
+def test_a_grown_pack_that_does_not_fit_is_retried_once_with_the_legacy_pack(tmp_path, mode):
+    """Plan 12.15: a fit failure with the grown pack tries the legacy pack from the same preparation once, before refusing; one request
+    is sent, it carries the legacy pack, and the turn records the retry for /why."""
+    gateway = _Gateway("ANSWER: done\n" if mode is ExecutionMode.AGENT else "done")
+    memory = _GrownMemory()
+    packer = _FitsOnlyTheLegacyPack("HISTORY-VIEW", memory)
+    request = _attached_request(tmp_path, mode, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW")
+
+    AgentRunner(gateway_client=gateway, model="m").run(request, context_packer=packer)
+
+    assert ["GROWN-PACK" in text for text in packer.inputs[:2]] == [True, False], "the grown pack first, then the legacy pack"
+    assert gateway.calls and "LEGACY-PACK" in gateway.calls[0]["input_text"] and "GROWN-PACK" not in gateway.calls[0]["input_text"]
+    assert memory.retries == 1
+
+
+@pytest.mark.parametrize("mode", [ExecutionMode.AGENT, ExecutionMode.CHAT])
+def test_without_a_fallback_a_request_that_does_not_fit_is_refused_as_before(tmp_path, mode):
+    gateway = _Gateway("unused")
+    memory = _GrownMemory()
+    memory.assemble = lambda **_k: __import__("optimus.agent.workspace_context", fromlist=["WorkspaceContextResult"]).WorkspaceContextResult(  # type: ignore[method-assign]
+        text="GROWN-PACK", max_total_bytes=16_384, used_bytes=10, prioritized_paths=(), omitted_paths=(), diagnostics=())
+    result = AgentRunner(gateway_client=gateway, model="m").run(
+        _attached_request(tmp_path, mode, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"),
+        context_packer=_FitsOnlyTheLegacyPack("HISTORY-VIEW", memory))
+    assert gateway.calls == [] and memory.retries == 0
+    assert result.stop_reason == ("CONTEXT_CAPACITY_EXCEEDED" if mode is ExecutionMode.AGENT else "CHAT_CONTEXT_CAPACITY_EXCEEDED")

@@ -633,8 +633,17 @@ class MemoryTurn:
         self._session.write_manifest(run_id, self.manifest)
         omitted = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure == "omitted"))
         shown = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure != "omitted"))  # Codex CP2 review 3, finding 3
+        fallback = None if pack.legacy_text is None else f"{pack.legacy_text}\n{coverage_line}"  # Plan 12.15: tried once if `text` does not fit
         return WorkspaceContextResult(text=text, max_total_bytes=DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES, used_bytes=len(text.encode("utf-8")), prioritized_paths=required, omitted_paths=omitted,
-                                      diagnostics=diagnostics, file_sha256s=dict(pack.file_sha256s), shown_paths=shown, policy_revision=policy.revision())
+                                      diagnostics=diagnostics, file_sha256s=dict(pack.file_sha256s), shown_paths=shown, policy_revision=policy.revision(),
+                                      fallback_text=fallback)
+
+    def record_fit_retry(self) -> None:
+        """Plan 12.15: the grown pack did not fit the route at dispatch, so the turn sent the legacy pack from the same preparation; the
+        manifest says so for /why (body-free). Lineage keeps the grown pack's files, a superset of the legacy pack's."""
+        if self.manifest:
+            self.manifest["fit_retry"] = "legacy"
+            self._session.write_manifest(self._run_id, self.manifest)
 
     def _capture_buffers(self, required: Sequence[str]) -> None:
         """The editor's text for the files this task names, where it differs from disk. The policy decides first, so a denied file is
