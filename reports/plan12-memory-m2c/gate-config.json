@@ -1,0 +1,20 @@
+{
+ "schema": "plan12-memory-m2c.gate-config.v1",
+ "contract": "m2c-v1",
+ "label": "plan12.15-task4-g2",
+ "authorization": "",
+ "authorization_rule": "empty until the operator releases G2 (a container release; zero paid: the rehearsal's upstream is a loopback stub)",
+ "cases": "reports/plan12-memory-m2c/cases.json",
+ "release_prefix": "p1215-",
+ "container": "p1215-index-test-redis",
+ "volume": "p1215-index-test-data",
+ "port": 6401,
+ "gateway_port": 8781,
+ "maxmemory_mb": 1024,
+ "work_dir": "tmp/plan12-m2c",
+ "artifact_cache": "C:/worktrees/optimus-cost-agent-worktrees/optimus-cost-agent-wt-claude-m1plan/tmp/plan12-m1-models/models--Qdrant--bge-small-en-v1.5-onnx-Q/snapshots",
+ "embedding_threads": 2,
+ "embedding_cache": "tmp/plan12-m2c/embedding-cache.sqlite",
+ "qualification": {"path": "reports/plan12-memory-m2c/qualification.json", "sha256": "", "opening": "reports/plan12-memory-m2c/fresh-opening.json",
+                   "rule": "the passing qualification report's digest, recorded after the Task 4 qualification run and before G2"}
+}
