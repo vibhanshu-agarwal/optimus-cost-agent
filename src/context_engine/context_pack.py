@@ -85,13 +85,15 @@ def _signature_line(hit: Hit) -> str | None:
 
 def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Callable[[str], bytes | None], estimate: Callable[[str], int], budget_tokens: int,
                   policy: str = "baseline", task: str = "", protected: Sequence[str] = (), target_tokens: int | None = None,
-                  overview_path: str | None = None) -> Pack:
+                  overview_path: str | None = None, legacy_tokens: int | None = None) -> Pack:
     """`read` returns the file's current bytes, or None when policy no longer admits it. `estimate` is the route's token estimator.
     `policy` chooses which optional items fill each phase (pack_utility); `task` gives its terms and `protected` the quota places.
     With `target_tokens` (Plan 12.14), `budget_tokens` is the hard ceiling C: required text that fits it is whole, and optional room is
     chosen_budget(C, target, required) less the required text. Without it, `budget_tokens` is the whole budget, as before.
     `overview_path` (Plan 12.14, D4; with a target only) names the one required file a direct summary task asked for: when it is the whole
-    required set and its text is over C, a disclosed outline of it (file_outline) stands in for it if one fits; otherwise, as before."""
+    required set and its text is over C, a disclosed outline of it (file_outline) stands in for it if one fits; otherwise, as before.
+    `legacy_tokens` (Plan 12.15; with a target only) is the legacy budget L: the pack's budget is never below it, and when the required
+    text fits L the exact legacy selection is made first and kept, so a larger budget only adds context."""
     selected: list[Selected] = []
     hashes: dict[str, str] = {}
     contents: dict[str, bytes | None] = {}
@@ -136,9 +138,15 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
         return Pack("", 0, budget_tokens, tuple(selected), {}, tuple(required))
     if missing:
         return Pack(required_text, used, budget_tokens, tuple(selected), hashes, tuple(missing))
+    ceiling = budget_tokens
     room = budget_tokens - used
+    anchor_room: int | None = None  # Plan 12.15: the legacy pack's own room, selected first and kept
     if target_tokens is not None:
         budget_tokens = chosen_budget(budget_tokens, target_tokens, used)
+        if legacy_tokens is not None:
+            budget_tokens = max(min(legacy_tokens, ceiling), budget_tokens)  # never below the legacy budget
+            if used <= legacy_tokens:
+                anchor_room = legacy_tokens - used
         # A hard ceiling holds for the whole pack: the two newlines joining its three sections are charged here (legacy is unchanged).
         room = max(0, budget_tokens - used - max(0, estimate("\n\n") - estimate("")))
     signatures_room = int(room * SIGNATURE_SHARE)
@@ -163,19 +171,38 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
     keep = frozenset(protected)
     lines_by_id = {item.hit.id: line for item in verified if (line := _signature_line(item.hit)) is not None}
     pool = [Candidate(item.hit.id, lines_by_id[item.hit.id], item.score, ordinal) for ordinal, item in enumerate(verified) if item.hit.id in lines_by_id]
-    shown_signature = {c.id for c in select(SECTION_SIGNATURES, pool, room=signatures_room, estimate=estimate, policy=policy, task_terms=task_terms, protected=keep)}
-    signature_lines = [c.text for c in pool if c.id in shown_signature]
-    signature_text = "\n".join([SECTION_SIGNATURES, *signature_lines]) if signature_lines else ""
-    used_signatures = estimate(signature_text) if signature_text else 0
-
-    bodies_room = room - used_signatures
     blocks_pool: list[Candidate] = []
     for ordinal, item in enumerate(verified):
         hit = item.hit
         excerpt = _excerpt(contents[hit.path] or b"", hit) if hit.kind != "file" else None
         if excerpt:
             blocks_pool.append(Candidate(hit.id, f"--- {_where(hit)} ---\n{excerpt}", item.score, ordinal))
-    shown_body = {c.id for c in select(SECTION_BODIES, blocks_pool, room=bodies_room, estimate=estimate, policy=policy, task_terms=task_terms, protected=keep)}
+
+    def phase(header: str, candidates: list[Candidate], phase_room: int, seed: Sequence[Candidate] = ()) -> list[Candidate]:
+        return select(header, candidates, room=phase_room, estimate=estimate, policy=policy, task_terms=task_terms, protected=keep, seed=seed)
+
+    def section_tokens(header: str, chosen: Sequence[Candidate], candidates: list[Candidate]) -> int:
+        ids = {c.id for c in chosen}
+        return estimate("\n".join([header, *[c.text for c in candidates if c.id in ids]])) if ids else 0
+
+    if anchor_room is None:
+        signatures = phase(SECTION_SIGNATURES, pool, signatures_room)
+        bodies = phase(SECTION_BODIES, blocks_pool, room - section_tokens(SECTION_SIGNATURES, signatures, pool))
+    else:
+        # Plan 12.15: the exact legacy selection first, then the same greedy pass over the rest with only the extra room, 25% to
+        # signatures and 75% to bodies, so every legacy block stays, byte for byte and in fused order, and the whole pack still fits.
+        legacy_signatures = phase(SECTION_SIGNATURES, pool, int(anchor_room * SIGNATURE_SHARE))
+        legacy_signature_tokens = section_tokens(SECTION_SIGNATURES, legacy_signatures, pool)
+        legacy_body_room = anchor_room - legacy_signature_tokens
+        legacy_bodies = phase(SECTION_BODIES, blocks_pool, legacy_body_room)
+        extra = max(0, room - anchor_room)
+        extra_signatures = int(extra * SIGNATURE_SHARE)
+        signatures = phase(SECTION_SIGNATURES, pool, legacy_signature_tokens + extra_signatures, legacy_signatures)
+        bodies = phase(SECTION_BODIES, blocks_pool, legacy_body_room + extra - extra_signatures, legacy_bodies)
+    shown_signature = {c.id for c in signatures}
+    signature_lines = [c.text for c in pool if c.id in shown_signature]
+    signature_text = "\n".join([SECTION_SIGNATURES, *signature_lines]) if signature_lines else ""
+    shown_body = {c.id for c in bodies}
     body_blocks = [c.text for c in blocks_pool if c.id in shown_body]
     for item in verified:
         if item.hit.id in shown_body:
@@ -194,6 +221,8 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
         selected.append(Selected(hit.path, hit.kind, hit.symbol, hit.file_hash, hit.start_line, hit.end_line, disclosure, item.score, dict(item.ranks), _reason(item)))
 
     text = "\n".join(part for part in (required_text, signature_text, body_text) if part)
+    if target_tokens is not None and text and estimate(text) > ceiling:
+        return Pack("", 0, ceiling, tuple(selected), {}, tuple(required))  # Plan 12.15: the anchored pack itself exceeds C, a capacity stop
     return Pack(text, estimate(text) if text else 0, budget_tokens, tuple(selected), hashes, (), tuple(stale),
                 None if outline is None else {**outline.metadata(overview_path or ""), "section_tokens": used})  # V: the outline section's cost
 

@@ -4,7 +4,7 @@
  "issue": 673,
  "recorded": "2026-11-27",
  "recorded_by": "claude (Opus 5.5), Task 0",
- "state": "Tasks 0 and 1 done (7159414, a7c099f); Fable 5.2 CP1 findings fixed (023d8b5, 6e27afc); Codex CP1 round 132 attempt 1 findings fixed at the next head; Codex attempt 2 next, then the separate safeguard PR",
+ "state": "Tasks 0 and 1 done (7159414, a7c099f); Fable 5.2 CP1 findings fixed (023d8b5, 6e27afc); Codex CP1 round 132 attempt 1 findings fixed at the next head; safeguard PR #677 merged as git:f401aeb with green PR and merge CI; Task 2 in progress",
  "authority": {
   "plan_file": "docs/superpowers/plans/2026-11-27-plan-12-15-model-aware-budgets-implementation.md",
   "plan_sha256": "hex:964e68c4539466ac57163dbaf7d45642b548bf77e0d9443e002f40c70fe21855",
@@ -155,6 +155,15 @@
    "now": "none granted"
   }
  ],
+ "safeguard": {
+  "pr": 677,
+  "head": "git:a76638c19797ad2445e740b2dae1f817cfd65228",
+  "merge": "git:f401aebae002acc8a03fdf82c645dfd54402285a",
+  "pr_ci": "verify, page-fixtures, clean-environment-recheck (42m50s) all passed on the head",
+  "merge_ci": "guardrails https://github.com/vibhanshu-agarwal/optimus-cost-agent/actions/runs/46010460598 and Work status page .../46010460616 passed on git:f401aeb",
+  "authority": "operator, 2026-11-27: \"Yes, push and PR\"; \"If CI is green, merge it\""
+ },
+ "task2_base": "git:e72cf3d (agent/claude/p1215-impl after merging main git:f401aeb)",
  "releases": {
   "granted": [],
   "pending": [
