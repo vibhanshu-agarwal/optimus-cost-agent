@@ -323,3 +323,89 @@ def test_main_runs_the_m2c_path_for_an_m2c_config_and_exits_non_zero_on_a_failed
     monkeypatch.setattr(ev, "run_qualification", lambda *a: pytest.fail("the M2b path ran an m2c config"))
     monkeypatch.setattr(ev, "run_qualification_m2c", lambda config, repository, out: {"gates": {"passes": passes}})
     assert ev.main(["--config", "config.json", "--phase", "qualification", "--output", "q.json"]) == code
+
+
+# --- a paused index pass ---------------------------------------------------------------------------------------------------------
+
+class _Outcome(SimpleNamespace):
+    pass
+
+
+def _fake_index(monkeypatch, states: list[str], *, fail_calls: int = 0):
+    """m1_scale._Index whose successive workers end in `states`; its route raises `fail_calls` unavailable errors (a timeout underneath)."""
+    from context_engine.index_worker import StorageUnavailableError
+
+    runs = iter(states)
+
+    class Storage:
+        def __init__(self):
+            self.left = fail_calls
+
+        def call(self, op, **fields):
+            if self.left:
+                self.left -= 1
+                try:
+                    raise TimeoutError("timed out talking to 127.0.0.1")
+                except TimeoutError as cause:
+                    raise StorageUnavailableError("the index route cannot be reached") from cause
+            return {"ok": True}
+
+    class Index:
+        def __init__(self, *a, **k):
+            self.storage = Storage()
+
+        def worker(self):
+            index = self
+
+            class Worker:
+                def run(self, _event):
+                    try:
+                        index.storage.call("write")
+                    except Exception:  # noqa: BLE001 - the worker pauses on an unavailable route
+                        return _Outcome(state="paused", detail="the index route cannot be reached", files_written=1, records_written=2, coverage={})
+                    state = next(runs)
+                    return _Outcome(state=state, detail="", files_written=3, records_written=4, coverage={"complete": state == "complete"})
+
+            return Worker()
+
+    monkeypatch.setattr(ev.m1_scale, "_Index", Index)
+
+
+def test_a_paused_pass_resumes_as_production_does_and_keeps_its_causes(monkeypatch):
+    _fake_index(monkeypatch, ["complete"], fail_calls=2)
+    trees: list = []
+    ev._index(Path("t"), None, None, trees, "a" * 40, resumes=3, pause=0)  # noqa: SLF001
+    [record] = trees
+    assert (record["state"], record["pauses"], record["coverage"]) == ("complete", 2, {"complete": True})
+    assert record["unavailable"] == [{"op": "write", "chain": ["TimeoutError"]}] * 2  # types only, never the message
+
+
+def test_a_pass_still_paused_after_its_resumes_stops_with_its_evidence_on_the_record(monkeypatch):
+    _fake_index(monkeypatch, [], fail_calls=10)
+    trees: list = []
+    with pytest.raises(SystemExit, match="paused"):
+        ev._index(Path("t"), None, None, trees, "a" * 40, resumes=3, pause=0)  # noqa: SLF001
+    assert trees[0]["state"] == "paused" and trees[0]["pauses"] == 3 and len(trees[0]["unavailable"]) == 4
+
+
+def test_without_resumes_a_pause_stops_the_run_as_m2b_did(monkeypatch):
+    _fake_index(monkeypatch, ["complete"], fail_calls=1)
+    trees: list = []
+    with pytest.raises(SystemExit, match="paused"):
+        ev._index(Path("t"), None, None, trees, "a" * 40)  # noqa: SLF001
+    assert "pauses" not in trees[0]
+
+
+def test_a_stopped_run_records_why_before_teardown(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+
+    def qualify(name, *a, **k):
+        if name == "replay_fresh":
+            raise SystemExit("the worker stopped: paused the index route cannot be reached, after 140 files and 1281 records")
+        return _sets()[name]["rows"], None
+
+    _commands, handle, _opened = _driver(monkeypatch, repo, qualify)
+    with pytest.raises(SystemExit):
+        ev.run_qualification_m2c(_config(repo), repo, repo / "q.json")
+    on_disk = json.loads((repo / "q.json").read_text(encoding="utf-8"))
+    assert on_disk["stopped"].startswith("the worker stopped: paused") and not on_disk["fresh_opened"] and handle.calls == ["close", "kill", "wait"]

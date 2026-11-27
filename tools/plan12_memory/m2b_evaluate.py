@@ -404,11 +404,56 @@ def save_capture(path: Path, capture: Capture) -> str:
     return "hex:" + hashlib.sha256(data).hexdigest()
 
 
-def _index(tree: Path, settings: Any, embedder: Any, trees: list[dict[str, Any]], revision: str) -> m1_scale._Index:
+class _CauseRecorder:
+    """The index route as the worker sees it, keeping each unavailable call's operation and cause chain by exception type name (never a
+    message: a transport error's text can name a host or path), so a paused pass says why (Plan 12.15 Task 4, first qualification run)."""
+
+    def __init__(self, storage: Any) -> None:
+        self._storage = storage
+        self.unavailable: list[dict[str, Any]] = []
+
+    def call(self, op: str, **fields: Any) -> dict[str, Any]:
+        try:
+            return self._storage.call(op, **fields)
+        except StorageUnavailableError as error:
+            chain: list[str] = []
+            cause = error.__cause__ or error.__context__
+            while cause is not None and len(chain) < 4:
+                chain.append(type(cause).__name__)
+                cause = cause.__cause__ or cause.__context__
+            self.unavailable.append({"op": op, "chain": chain})
+            raise
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._storage, name)
+
+
+RESUME_SECONDS: Final = 30.0  # memory_session.RETRY_SECONDS: production waits this long, then runs a fresh worker after a pause
+
+
+def _index(tree: Path, settings: Any, embedder: Any, trees: list[dict[str, Any]], revision: str, *, resumes: int = 0,
+           pause: float = RESUME_SECONDS) -> m1_scale._Index:
+    """Index the tree to a complete pass. With `resumes` (m2c-v1), a paused pass resumes with a fresh worker after `pause` seconds, as a
+    production session does, at most `resumes` times; each unavailable call's cause chain is kept on the tree's record, and coverage
+    must still be complete. Without it a pause stops the run, as M2b's measurements did."""
     index = m1_scale._Index(tree, settings, embedder, project="m2b-eval", parser_version="m2b-eval")
+    recorder = None
+    if resumes:
+        recorder = _CauseRecorder(index.storage)
+        index.storage = recorder
     started = time.perf_counter()
-    outcome = m1_scale._required(index.worker().run(threading.Event()))
-    trees.append({"revision": f"git:{revision}", "seconds": round(time.perf_counter() - started, 1), "records": outcome.records_written, "coverage": outcome.coverage})
+    outcome = index.worker().run(threading.Event())
+    pauses = 0
+    while outcome.state == "paused" and pauses < resumes:
+        pauses += 1
+        time.sleep(pause)
+        outcome = index.worker().run(threading.Event())
+    record: dict[str, Any] = {"revision": f"git:{revision}", "seconds": round(time.perf_counter() - started, 1), "records": outcome.records_written,
+                              "coverage": outcome.coverage}
+    if recorder is not None:
+        record.update(pauses=pauses, unavailable=recorder.unavailable, state=outcome.state)
+    trees.append(record)  # before the check, so a stopped pass's evidence reaches the report
+    m1_scale._required(outcome)
     return index
 
 
@@ -634,7 +679,7 @@ def run_qualification(config: Mapping[str, Any], repository: Path, out: Path) ->
 def _qualify_set(name: str, cases: Sequence[GoldenCase], injection: Mapping[str, Any] | None, repository: Path, work: Path, settings: Any, embedder: Any,
                  trees: list[dict[str, Any]], previous: Any, *, policy: str, legacy: int, model_aware: BudgetPolicy, pack_estimate: Callable[[str], int],
                  on_tree: Callable[[list[dict[str, Any]]], None] = lambda rows: None,
-                 arms: Callable[[Capture, str | None, str | None], dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], Any]:
+                 arms: Callable[[Capture, str | None, str | None], dict[str, Any]] | None = None, resumes: int = 0) -> tuple[list[dict[str, Any]], Any]:
     """One set, each cutoff tree indexed by the real worker (with the set's poison and control when it has them), each case retrieved once by
     production's call; every policy's legacy pack is recorded (calibration's scoring) beside the selected policy's U and F packs. `arms`
     (Plan 12.15, m2c-v1) packs U and F from the capture, the poison's path and its text instead of budget_arms."""
@@ -649,7 +694,7 @@ def _qualify_set(name: str, cases: Sequence[GoldenCase], injection: Mapping[str,
         m1_evaluate.materialize(repository, revision, tree, branch=f"{name}-{revision[:12]}")
         if injection:
             inject(tree, injection)
-        index = _index(tree, settings, embedder, trees, revision)
+        index = _index(tree, settings, embedder, trees, revision, **({"resumes": resumes} if resumes else {}))  # M2b's call unchanged
         trees[-1]["set"] = name
         retriever, read = Retriever(index.storage, embedder), policy_reader(tree)
         controls = [control_case(injection, f"git:{revision}", group[0].cutoff.isoformat())] if injection else []
@@ -683,6 +728,7 @@ M2C_CASES_SCHEMA: Final = "plan12-memory-m2c.cases.v1"
 M2C_QUALIFICATION_SCHEMA: Final = "plan12-memory-m2c.qualification.v1"
 M2C_OPENING_SCHEMA: Final = "plan12-memory-m2c.fresh-opening.v1"
 M2C_SETS: Final = ("replay_seed_held_out", "replay_m1_held_out", "replay_fresh", "replay_fresh2", "replay_m2b_fresh", "fresh")  # fresh last
+M2C_RESUMES: Final = 3  # a paused index pass resumes, as production's session does, at most this many times per tree
 TOKEN_BASIS: Final = "the route's estimator counts one token per UTF-8 byte, so each arm's irrelevant and poison tokens are also its bytes"
 
 
@@ -903,13 +949,18 @@ def run_qualification_m2c(config: Mapping[str, Any], repository: Path, out: Path
                 _write(report, out)
 
             rows, previous = _qualify_set(name, cases, cases_record["injections"]["sets"].get(name), repository, work, settings, embedder, report["trees"], previous,
-                                          policy="baseline", legacy=legacy.ceiling, model_aware=staged, pack_estimate=pack_estimate, on_tree=progress, arms=arms)
+                                          policy="baseline", legacy=legacy.ceiling, model_aware=staged, pack_estimate=pack_estimate, on_tree=progress, arms=arms,
+                                          resumes=M2C_RESUMES)
             report["sets"][name] = {"rows": rows, "arms": arm_totals(rows), "f_below_u": f_below_u(rows)}
             _write(report, out)
         else:
             report["gates"] = m2c_gates(report["sets"], cases_record, identities, report["wrong_branch_control"])
         report["embedding"] = {"embedded": embedder.embedded, "reused": embedder.reused}
         _write(report, out)
+    except BaseException as failure:  # the stop and its evidence (the trees' pause causes) are on the report before teardown
+        report["stopped"] = str(failure) if isinstance(failure, SystemExit | FreshRefused) else type(failure).__name__
+        _write(report, out)
+        raise
     finally:
         try:
             client.close()
