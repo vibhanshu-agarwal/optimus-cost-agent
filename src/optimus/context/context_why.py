@@ -160,12 +160,16 @@ def _rounds(snapshot: Snapshot) -> list[str]:
     return lines
 
 
-def _budget_policy(config: Mapping[str, Any], show: Callable[[Any], str]) -> str:
+def _budget_policy(config: Mapping[str, Any], show: Callable[[Any], str], allowance: Any = None) -> str:
     """Plan 12.14: a v2 manifest names its pack budget's policy; a v1 manifest predates budget versions, so it reads as legacy or unknown."""
     policy = config.get("budget_policy") if config.get("budget_policy_version") else None
     if not isinstance(policy, Mapping):
         return "- pack budget: legacy or unknown (recorded before budget versions)"
     target = "" if policy.get("target") is None else f", target {show(policy['target'])}"
+    if policy.get("legacy") is not None:  # Plan 12.15: the legacy floor the pack kept, and what this pack was allowed
+        target += f", legacy floor {show(policy['legacy'])}"
+        if isinstance(allowance, int):
+            target += f", allowance {show(allowance)}"
     return (f"- pack budget: {show(policy.get('name'))}, ceiling {show(policy.get('ceiling'))}{target} tokens (policy {show(config['budget_policy_version'])}); "
             "computed once before preparation for the route bound then, so after an Auto escalation it is the pre-escalation route's")
 
@@ -230,7 +234,7 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
     budget = (manifest or {}).get("budget")
     lines.append(f"- index pack: {show(budget['tokens'])} of {show(budget['budget_tokens'])} tokens" if budget else "- index pack: unavailable")
     if budget:
-        lines.append(_budget_policy(((manifest or {}).get("config") or {}), show))
+        lines.append(_budget_policy(((manifest or {}).get("config") or {}), show, ((manifest or {}).get("budget") or {}).get("budget_tokens")))
     if snapshot.dispatches:
         tokens, capacity = max((item[0], item[1]) for item in snapshot.dispatches)
         lines.append(f"- largest request: about {tokens} of {capacity} usable input tokens")

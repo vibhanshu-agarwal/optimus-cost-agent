@@ -542,3 +542,14 @@ def test_e12_130_entries_page_into_four_within_the_bounds_and_past_the_end_names
     assert why.parse("/why 0", attachments=False) == 0
     assert _text(snapshot, 0) == "Pages start at 1: the explanation has 4 page(s), `/why 1` to `/why 4`."
     assert _text(None, 0) == why.NO_SNAPSHOT
+
+
+def test_a_model_aware_pack_shows_its_legacy_floor_and_allowance():
+    """Plan 12.15: /why says the floor the pack kept (the legacy budget) and what this pack was allowed; a legacy line is unchanged."""
+    config = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384}}
+    text = _plain(_text(_snapshot(index="used", manifest={"schema": "optimus.context-manifest.v2", "config": config,
+                                                           "budget": {"tokens": 18000, "budget_tokens": 19660}})))
+    assert "- pack budget: model-aware, ceiling 32768, target 19660, legacy floor 16384, allowance 19660 tokens (policy m2c-v1)" in text
+    legacy = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "legacy", "ceiling": 16384, "target": None, "legacy": None}}
+    line = _plain(_text(_snapshot(index="used", manifest={"config": legacy, "budget": {"tokens": 1, "budget_tokens": 16384}})))
+    assert "- pack budget: legacy, ceiling 16384 tokens (policy m2c-v1)" in line and "allowance" not in line

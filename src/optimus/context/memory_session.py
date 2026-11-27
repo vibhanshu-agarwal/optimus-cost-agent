@@ -571,11 +571,12 @@ class MemorySession:
         return self._foreground()
 
 
-def pack_limits(pack_budget: BudgetPolicy | None, usable_input_tokens: int) -> tuple[int, int | None]:
-    """The pack's budget and soft target (Plan 12.14): the route's own, computed once before preparation; without one, M1's legacy budget."""
+def pack_limits(pack_budget: BudgetPolicy | None, usable_input_tokens: int) -> tuple[int, int | None, int | None]:
+    """The pack's budget, soft target and legacy floor (Plans 12.14, 12.15): the route's own, computed once before preparation; without
+    one, M1's legacy budget."""
     if pack_budget is None:
-        return min(int(usable_input_tokens * PACK_SHARE), PACK_MAX_TOKENS), None
-    return pack_budget.ceiling, pack_budget.target
+        return min(int(usable_input_tokens * PACK_SHARE), PACK_MAX_TOKENS), None, None
+    return pack_budget.ceiling, pack_budget.target, pack_budget.legacy
 
 
 class MemoryTurn:
@@ -610,7 +611,7 @@ class MemoryTurn:
         self._run_id = run_id
         policy = self._session.policy
         policy.forget_ignore_files()
-        budget, target = pack_limits(pack_budget, usable_input_tokens)
+        budget, target, legacy = pack_limits(pack_budget, usable_input_tokens)
         chosen = pack_budget or BudgetPolicy("legacy", budget, None)  # the policy this turn was prepared with, recorded on every manifest
         with self._session.foreground():
             named = extract_file_references(selection_text, on_disk(policy.root))  # whole paths decide whether the cached listing will do (#634)
@@ -621,7 +622,7 @@ class MemoryTurn:
                 return self._blocked(diagnostics, stop_reason, message)
             required = tuple(dict.fromkeys(item.candidates[0] for item in diagnostics if item.status is WorkspaceReferenceStatus.RESOLVED))
             self._capture_buffers(required)
-        retrieval, pack = self._retrieve(selection_text, required, estimate, budget, task, target, overview_path)
+        retrieval, pack = self._retrieve(selection_text, required, estimate, budget, task, target, overview_path, legacy)
         if retrieval.state != "ok" or pack is None:
             return self._today(task=selection_text, retrieval=retrieval, prompt=task, policy=chosen)
         if not pack.complete:
@@ -656,7 +657,7 @@ class MemoryTurn:
                 self._overlay[path] = data
 
     def _retrieve(self, text: str, required: Sequence[str], estimate: Callable[[str], int], budget: int, task: str, target: int | None = None,
-                  overview_path: str | None = None) -> tuple[Retrieval, Pack | None]:
+                  overview_path: str | None = None, legacy: int | None = None) -> tuple[Retrieval, Pack | None]:
         query = text[:_QUERY_CHARS]
         symbols = named_symbols(task)
         pack: Pack | None = None
@@ -666,7 +667,7 @@ class MemoryTurn:
                 if retrieval.state != "ok":
                     return retrieval, None
                 pack = assemble_pack(required=required, ranked=retrieval.ranked, read=self._read, estimate=estimate, budget_tokens=budget, target_tokens=target,
-                                     overview_path=overview_path)
+                                     overview_path=overview_path, legacy_tokens=legacy)
             # The wait below is outside: the worker gives way to a busy turn, so it could not do this repair while one was waiting for it.
             if not pack.stale_paths or attempt == _RECONCILE_ATTEMPTS or self._cancelled():
                 return retrieval, pack

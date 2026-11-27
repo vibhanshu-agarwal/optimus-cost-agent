@@ -365,9 +365,9 @@ def test_a_manifest_is_v2_and_records_the_budget_policy_the_pack_used(workspace)
                   pack_budget=BudgetPolicy("model-aware", 10_000, 2_000))
     aware = turn.manifest
     assert legacy["schema"] == aware["schema"] == "optimus.context-manifest.v2"
-    assert legacy["config"]["budget_policy_version"] == aware["config"]["budget_policy_version"] == "m2b-v1"
-    assert legacy["config"]["budget_policy"] == {"name": "legacy", "ceiling": 10_000, "target": None}
-    assert aware["config"]["budget_policy"] == {"name": "model-aware", "ceiling": 10_000, "target": 2_000}
+    assert legacy["config"]["budget_policy_version"] == aware["config"]["budget_policy_version"] == "m2c-v1"
+    assert legacy["config"]["budget_policy"] == {"name": "legacy", "ceiling": 10_000, "target": None, "legacy": None}
+    assert aware["config"]["budget_policy"] == {"name": "model-aware", "ceiling": 10_000, "target": 2_000, "legacy": None}
     assert aware["budget"]["budget_tokens"] <= 10_000
 
 
@@ -375,13 +375,13 @@ def test_an_index_fallback_manifest_still_records_the_turns_budget_policy(worksp
     """Codex CP2 A3: with no usable generation no pack is built, but the v2 record keeps the policy the turn was prepared with."""
     from optimus.context.context_budget import BudgetPolicy
 
-    for policy, expected in ((None, {"name": "legacy", "ceiling": 10_000, "target": None}),
-                             (BudgetPolicy("model-aware", 10_000, 2_000), {"name": "model-aware", "ceiling": 10_000, "target": 2_000})):
+    for policy, expected in ((None, {"name": "legacy", "ceiling": 10_000, "target": None, "legacy": None}),
+                             (BudgetPolicy("model-aware", 10_000, 2_000), {"name": "model-aware", "ceiling": 10_000, "target": 2_000, "legacy": None})):
         turn = _session(workspace, _Storage(current=False)).turn()
         turn.assemble(run_id="run-3", task="how does helper work", selection_text="how does helper work", model_id="m", estimate=len,
                       usable_input_tokens=40_000, pack_budget=policy)
         assert turn.manifest["schema"] == "optimus.context-manifest.v2" and "budget" not in turn.manifest, "the pack stays unavailable"
-        assert turn.manifest.get("config") == {"budget_policy_version": "m2b-v1", "budget_policy": expected}
+        assert turn.manifest.get("config") == {"budget_policy_version": "m2c-v1", "budget_policy": expected}
 
 
 def test_a_document_shown_only_by_its_signature_still_reaches_memory_lineage(workspace):

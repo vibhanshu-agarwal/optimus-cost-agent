@@ -85,7 +85,7 @@ def test_the_shipped_route_keeps_the_legacy_budget_and_the_d3_target_gives_the_f
     override = tmp_path / "override.yaml"
     override.write_text(f'models:\n  {haiku}:\n    context_budget: {{input_target_usd: "0.008192"}}\n', encoding="utf-8")
     staged = attachment_limits(load_registry(packaged_defaults(), override), haiku).pack_budget
-    assert staged == BudgetPolicy("model-aware", 32_768, 13_107)  # Haiku's route caches its prefix, so a write is priced
+    assert staged == BudgetPolicy("model-aware", 32_768, 13_107, 16_384)  # Haiku's route caches its prefix, so a write is priced; L kept (Plan 12.15)
 
 
 def test_escalation_keeps_the_budget_the_pack_was_prepared_with():
@@ -136,8 +136,8 @@ def test_required_text_between_legacy_and_the_ceiling_is_whole_with_a_floor_and_
 def test_the_memory_turn_takes_the_routes_ceiling_and_target_or_the_legacy_budget():
     from optimus.context.memory_session import pack_limits
 
-    assert pack_limits(None, 229_376) == (16_384, None)
-    assert pack_limits(BudgetPolicy("model-aware", 32_768, 13_107), 229_376) == (32_768, 13_107)
+    assert pack_limits(None, 229_376) == (16_384, None, None)
+    assert pack_limits(BudgetPolicy("model-aware", 32_768, 13_107, 16_384), 229_376) == (32_768, 13_107, 16_384)
 
 
 def test_the_memory_turn_hands_the_target_to_the_pack(monkeypatch):
@@ -158,8 +158,8 @@ def test_the_memory_turn_hands_the_target_to_the_pack(monkeypatch):
     turn._retriever = type("R", (), {"retrieve": staticmethod(lambda *_a, **_k: Retrieval("ok"))})()  # noqa: SLF001
     turn._read = lambda _p: None  # noqa: SLF001
     turn._cancelled = lambda: False  # noqa: SLF001
-    turn._retrieve("task", (), len, 32_768, "task", 13_107)  # noqa: SLF001
-    assert (seen["budget_tokens"], seen["target_tokens"]) == (32_768, 13_107)
+    turn._retrieve("task", (), len, 32_768, "task", 13_107, None, 16_384)  # noqa: SLF001
+    assert (seen["budget_tokens"], seen["target_tokens"], seen["legacy_tokens"]) == (32_768, 13_107, 16_384)
 
 
 def test_the_runner_hands_the_packers_budget_to_the_memory_turn(tmp_path):
@@ -203,15 +203,16 @@ def test_the_memory_turns_assemble_passes_the_target_to_retrieval(monkeypatch, t
     turn._scope = None  # noqa: SLF001
     turn._capture_buffers = lambda _r: None  # noqa: SLF001
 
-    def retrieve(text, required, estimate, budget, task, target=None, overview_path=None):
-        seen.update(budget=budget, target=target, overview=overview_path)
+    def retrieve(text, required, estimate, budget, task, target=None, overview_path=None, legacy=None):
+        seen.update(budget=budget, target=target, overview=overview_path, legacy=legacy)
         return Retrieval("unavailable"), None
 
     turn._retrieve = retrieve  # noqa: SLF001
     turn._today = lambda **_k: "today"  # noqa: SLF001
     assert turn.assemble(run_id="r", task="t", selection_text="t", model_id="m", estimate=len, usable_input_tokens=229_376,
-                         pack_budget=BudgetPolicy("model-aware", 32_768, 13_107), overview_path="big.py") == "today"
-    assert seen == {"budget": 32_768, "target": 13_107, "overview": "big.py"}  # Plan 12.14 Task 3: the summary target reaches the pack too
+                         pack_budget=BudgetPolicy("model-aware", 32_768, 13_107, 16_384), overview_path="big.py") == "today"
+    # Plan 12.14 Task 3: a summary target still reaches the pack when a caller names one; Plan 12.15: the legacy floor does too.
+    assert seen == {"budget": 32_768, "target": 13_107, "overview": "big.py", "legacy": 16_384}
 
 
 def test_the_model_aware_ceiling_holds_for_the_whole_pack_including_its_joiners():
