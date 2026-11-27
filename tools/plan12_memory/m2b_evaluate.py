@@ -692,7 +692,8 @@ def _qualify_set(name: str, cases: Sequence[GoldenCase], injection: Mapping[str,
     poison_text = injection["poison"]["text"] if injection else None
     rows: list[dict[str, Any]] = []
     for revision, group in snapshots.items():
-        tree = work / "trees" / f"{QUALIFICATION_SETS.index(name)}-{revision[:12]}"  # the set's number: one snapshot can appear in two sets
+        number = (QUALIFICATION_SETS if arms is None else M2C_SETS).index(name)  # the contract's own set list (m2c-v1 adds replay_m2b_fresh)
+        tree = work / "trees" / f"{number}-{revision[:12]}"  # the set's number: one snapshot can appear in two sets
         m1_evaluate.materialize(repository, revision, tree, branch=f"{name}-{revision[:12]}")
         if injection:
             inject(tree, injection)

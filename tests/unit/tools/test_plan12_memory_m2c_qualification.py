@@ -481,3 +481,64 @@ def test_an_unavailable_call_records_its_fixed_code_and_never_free_text():
         with pytest.raises(StorageUnavailableError):
             recorder.call("cleanup")
         assert recorder.unavailable == [{"op": "cleanup", "code": code, "chain": []}]
+
+
+# --- the whole path, dry, on the sealed cases --------------------------------------------------------------------------------------
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def test_every_set_loads_from_its_sealed_fixture_with_the_records_counts():
+    """The m2c fresh gold's provenance (a reviewer note, its basis) must load: a fixture that fails here would fail after the opening."""
+    record = json.loads((ROOT / "reports/plan12-memory-m2c/cases.json").read_text(encoding="utf-8"))
+    for name in ev.M2C_SETS:
+        identities = ev.m2c_identities(ROOT, record, name)
+        spec = record["packing_sets"][name]
+        assert (len(identities), sum(map(len, identities.values()))) == (spec["cases"], spec["requirements"]), name
+
+
+def test_the_whole_run_reaches_every_set_on_the_sealed_cases_without_an_index(tmp_path, monkeypatch):
+    """run_qualification_m2c end to end on the real sealed cases and fixtures, with only the container, the index and retrieval stubbed
+    (an empty retrieval): every set is measured, the opening is written, the fresh rows carry a control per tree, and the gates are
+    computed. With nothing retrieved the controls are not admitted, so exactly that gate fails."""
+    from context_engine.retrieval import Retrieval
+
+    record_path = ROOT / "reports/plan12-memory-m2c/cases.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    repo = tmp_path / "repo"
+    for rel in ["reports/plan12-memory-m2c/cases.json", *(f for spec in record["packing_sets"].values() for f in spec["fixtures"])]:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_bytes((ROOT / rel).read_bytes())
+    for args in (["init", "-q", "-b", "main"], ["config", "user.email", "t@example.invalid"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-q", "-m", "c"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    config = {**json.loads((ROOT / "reports/plan12-memory-m2c/qualification-config.json").read_text(encoding="utf-8")), "work_dir": "work"}
+    config.pop("rerun_disposition", None)
+    handle = _Handle()
+    monkeypatch.setattr(ev.m1_scale, "_provision", lambda *a, **k: (repo, SimpleNamespace(embedding=None), None, handle, handle, None, {"embedding": {"artifact_directory": "x"}}))
+    monkeypatch.setattr(ev, "FastembedEmbedder", lambda *a, **k: None)
+    monkeypatch.setattr(ev.m1_evaluate, "CachedEmbedder", lambda *a, **k: SimpleNamespace(embedded=0, reused=0))
+    monkeypatch.setattr(ev.m1_evaluate, "wrong_branch_control", lambda *a, **k: dict(WB_OK))
+    monkeypatch.setattr(ev.m1_evaluate, "materialize", lambda repository, revision, tree, *, branch: tree.mkdir(parents=True, exist_ok=True))
+    injected: list = []
+    monkeypatch.setattr(ev, "inject", lambda tree, injection: injected.append(injection["control"]["case"]["case_id"]))
+
+    def index(tree, settings, embedder, trees, revision, **kwargs):
+        assert kwargs == {"resumes": ev.M2C_RESUMES}
+        trees.append({"revision": f"git:{revision}", "state": "complete"})
+        return SimpleNamespace(storage=None)
+
+    monkeypatch.setattr(ev, "_index", index)
+    monkeypatch.setattr(ev, "Retriever", lambda storage, embedder: None)
+    monkeypatch.setattr(ev, "production_retrieve", lambda retriever, query, *, named: Retrieval("ok", 1, {}, None, (), {}))
+    monkeypatch.setattr(ev, "policy_reader", lambda tree: (lambda path: None))
+    monkeypatch.setattr(ev.m1_evaluate, "stale_or_missing_hits", lambda ranked, tree: 0)
+    monkeypatch.setattr(ev, "drop_retrying", lambda line, **kwargs: kwargs == {"keep_lease": True} and 0)
+    monkeypatch.setattr(ev, "_rotate", lambda previous, index, work, tree: index)
+
+    report = ev.run_qualification_m2c(config, repo, repo / config["output"])
+    assert list(report["sets"]) == list(ev.M2C_SETS) and report["fresh_opened"] and (repo / config["opening"]).is_file()
+    fresh_trees = len({c.snapshot for c in ev.load_set(repo, record, "fresh", qualification=True)})
+    assert sum(1 for row in report["sets"]["fresh"]["rows"] if row["role"] == "control") == fresh_trees == len(injected)
+    failed = sorted(k for k, ok in report["gates"]["checks"].items() if not ok)
+    assert failed == ["fresh: both arms admit every same-view control (a tie at zero fails)"], failed
+    assert handle.calls == ["close", "kill", "wait"]
