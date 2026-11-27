@@ -2,7 +2,7 @@
  "schema": "plan12-memory-m2c.qualification-config.v1",
  "contract": "m2c-v1",
  "label": "plan12.15-task4-qualification",
- "authorization": "",
+ "authorization": "operator, Claude's chat 2026-11-28: \"Yes, release it\" (the Task 4 qualification run: index Redis p1215-index-test-redis on 127.0.0.1:6401, 1,024 MiB, an index-only Gateway with an unroutable upstream, zero paid; it opens the fresh set once)",
  "authorization_rule": "empty until the operator releases the Task 4 qualification run (a container release); the run refuses without it",
  "cases": "reports/plan12-memory-m2c/cases.json",
  "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
