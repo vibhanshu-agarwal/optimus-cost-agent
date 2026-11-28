@@ -1,0 +1,506 @@
+"""#701: a listed workspace path whose name holds punctuation the reference pattern cannot spell ( ) [ ] & + , ; = @ # ! ' { } ~ is
+named whole when the prompt holds it literally, and a pattern match inside it is a piece of it, never a file of its own. Everything
+else reads as main reads it: main's extraction is unchanged, and a path that is not in the listing reads as before, tail included.
+The prompt-path tests go through `session/prompt` behind the real adapter and the real runner."""
+
+from __future__ import annotations
+
+import asyncio
+import string
+from pathlib import Path
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from optimus.acp.spec import AcpDuplexAdapter, InMemoryAcpSpecSessionStore
+from optimus.agent import workspace_context
+from optimus.agent.workspace_context import WorkspaceReferenceStatus, assemble_workspace_context_for_prompt
+from tests.support.contract_doubles import checked_agent_runner
+from tests.unit.acp.test_markdown_path_display import _live
+from tests.unit.acp.test_spec_protocol import _recording_outbound, _rpc
+from tests.unit.agent.test_directive_path_characters import _RealRunner, _SamePlan, _strings
+
+NAMED = "THE NAMED FILE"
+DECOY = "THE DECOY"
+Q = chr(39)  # an apostrophe, as a single quote
+BS = chr(92)  # a backslash
+SWEEP = ["(", ")", "[", "]", "&", "+", ",", ";", "=", "@", "#", "!", Q, "{", "}", "~"]
+KEPT = [chr(0xE9), chr(0x4E2D), " "]  # #634's: a non-ASCII letter, a CJK letter, a space
+CONTEXT_STOPS = {"AMBIGUOUS_WORKSPACE_REFERENCE", "WORKSPACE_REFERENCE_NOT_READABLE", "REQUIRED_WORKSPACE_FILE_TOO_LARGE"}
+H1 = "[README.md](/evil.example/x)/a.py"  # the Zed case from Bundle H's live check
+GENERATED = settings(derandomize=True, database=None, max_examples=150, deadline=None)
+
+
+@pytest.fixture(autouse=True)
+def required(monkeypatch) -> list[str]:
+    """Every path a turn's reference resolution bound, however the turn assembled its context (the chat and agent paths)."""
+    bound: list[str] = []
+    real = workspace_context._resolve_reference
+
+    def spy(reference, policy, index):
+        found = real(reference, policy, index)
+        if found is not None and found.status is WorkspaceReferenceStatus.RESOLVED:
+            bound.append(found.candidates[0])
+        return found
+
+    monkeypatch.setattr(workspace_context, "_resolve_reference", spy)
+    return bound
+
+
+def _write(root: Path, relative: str, text: str) -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text + chr(10), encoding="utf-8")
+
+
+def _main(text: str, listed=()) -> tuple[str, ...]:
+    """Main's reading: the same extraction with no listing, which is main's code path unchanged."""
+    return workspace_context.extract_file_references(text, set(listed).__contains__)
+
+
+def _new(text: str, listed) -> tuple[str, ...]:
+    return workspace_context.extract_file_references(text, set(listed).__contains__, listed)
+
+
+async def _turns(tmp_path: Path, *texts: str, mode: str = "chat"):
+    """Each text is one prompt in one session. Returns each prompt's result, what the model was sent first, and what was sent out."""
+    gateway = _SamePlan("WRITE a.py" + chr(10) + "x" + chr(10))
+    outbound = _recording_outbound()
+    adapter = AcpDuplexAdapter(runner=checked_agent_runner(_RealRunner(gateway)), workspace_root=tmp_path,
+                               sessions=InMemoryAcpSpecSessionStore(), outbound=outbound)
+    new = {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
+    session_id = (await _rpc(adapter, new))["result"]["sessionId"]
+    set_mode = {"jsonrpc": "2.0", "id": "m", "method": "session/set_mode", "params": {"sessionId": session_id, "modeId": mode}}
+    assert "result" in await _rpc(adapter, set_mode)
+    out = []
+    for number, text in enumerate(texts, start=2):
+        before = len(gateway.calls)
+        prompt = {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]}
+        task = asyncio.create_task(_rpc(adapter, {"jsonrpc": "2.0", "id": number, "method": "session/prompt", "params": prompt}))
+        permission = asyncio.create_task(outbound.wait_for_request("session/request_permission"))
+        await asyncio.wait({task, permission}, timeout=10, return_when=asyncio.FIRST_COMPLETED)
+        if permission.done():  # Agent mode asks before its WRITE; the context was assembled before it asked
+            outbound.respond(permission.result()["id"], {"outcome": {"outcome": "selected", "optionId": "cancel"}})
+        else:
+            permission.cancel()
+        response = await asyncio.wait_for(task, timeout=10)
+        out.append((response["result"], gateway.calls[before] if len(gateway.calls) > before else "", outbound))
+    return out
+
+
+async def _turn(tmp_path: Path, text: str, mode: str = "chat"):
+    [(result, sent, _)] = await _turns(tmp_path, text, mode=mode)
+    return result, sent
+
+
+# --- the named path is attached whole, never dropped and never replaced ------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["chat", "agent"])
+@pytest.mark.parametrize("quote", ["", '"', "`"])
+@pytest.mark.parametrize(("named", "decoy"), [
+    ("New folder (2)/a.py", "a.py"),
+    ("docs (old)/guide.md", "guide.md"),
+    ("file (1).txt", "other/file.txt"),
+    (H1, "README.md"),
+    ("a(c)b/x.py", "b/x.py"),
+], ids=["new-folder-2", "docs-old", "file-1", "markdown-h1", "tail-decoy"])
+async def test_a_punctuated_path_is_attached_whole_and_its_tail_never_stands_in(tmp_path, named, decoy, quote, mode, required):
+    _write(tmp_path, named, NAMED)
+    _write(tmp_path, decoy, DECOY)
+
+    result, sent = await _turn(tmp_path, f"Explain {quote}{named}{quote} now", mode)
+
+    assert result["_meta"].get("runStopReason") not in CONTEXT_STOPS  # Agent mode may then stop at its declined WRITE
+    assert named in required and decoy not in required and NAMED in sent
+
+
+async def test_the_exact_punctuated_path_settles_the_ambiguity_its_history_left(tmp_path, required):
+    _write(tmp_path, H1, NAMED)
+    _write(tmp_path, "a.py", DECOY)
+
+    [(first, _, _), (second, sent, _)] = await _turns(tmp_path, "Explain a.py", f'Explain "{H1}"')
+
+    assert first["_meta"]["runStopReason"] == "AMBIGUOUS_WORKSPACE_REFERENCE"
+    assert second["_meta"].get("runStopReason") is None
+    assert H1 in required and NAMED in sent
+
+
+@pytest.mark.parametrize("bare", ["file (1).txt", "a(c).py"])
+async def test_a_bare_punctuated_name_with_two_owners_is_main_s_ambiguity_stop_shown_inert(tmp_path, bare):
+    _write(tmp_path, f"one/{bare}", "one")
+    _write(tmp_path, f"two/{bare}", "two")
+
+    [(result, _, outbound)] = await _turns(tmp_path, f"Open {bare}")
+
+    assert result["_meta"]["runStopReason"] == "AMBIGUOUS_WORKSPACE_REFERENCE"
+    sent = _strings([n["params"] for n in outbound.notifications])
+    assert any("is ambiguous" in text for text in sent) and [text for text in sent if _live(text)] == []
+
+
+# --- condition a: a literal hit is an ordinary reference from there on ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(("punctuated", "plain"), [("New folder (2)/a.py", "docs/a.py"), (H1, "docs/b.py")])
+def test_a_literal_hit_the_policy_refuses_at_read_stops_exactly_as_an_expressible_name_does(tmp_path, monkeypatch, punctuated, plain):
+    for name in (punctuated, plain):
+        _write(tmp_path, name, "x")
+    real = workspace_context.FilePolicy.read
+
+    def read(self, relative, **kwargs):
+        decision, data = real(self, relative, **kwargs)
+        return (decision, None) if relative in (punctuated, plain) else (decision, data)
+
+    monkeypatch.setattr(workspace_context.FilePolicy, "read", read)
+
+    odd = assemble_workspace_context_for_prompt(tmp_path, task=f"Explain {punctuated}")
+    even = assemble_workspace_context_for_prompt(tmp_path, task=f"Explain {plain}")
+
+    assert odd.blocking_stop_reason == even.blocking_stop_reason == "WORKSPACE_REFERENCE_NOT_READABLE"
+    assert odd.blocking_message == even.blocking_message.replace(plain, punctuated)
+
+
+@pytest.mark.parametrize(("punctuated", "plain"), [("New folder (2)/a.py", "docs/a.py"), ("file (1).txt", "file.txt")])
+def test_a_literal_hit_too_large_stops_exactly_as_an_expressible_name_does(tmp_path, punctuated, plain):
+    for name in (punctuated, plain):
+        _write(tmp_path, name, "x" * 20_000)
+
+    odd = assemble_workspace_context_for_prompt(tmp_path, task=f"Explain {punctuated}")
+    even = assemble_workspace_context_for_prompt(tmp_path, task=f"Explain {plain}")
+
+    assert odd.blocking_stop_reason == even.blocking_stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
+    assert odd.blocking_message == even.blocking_message.replace(plain, punctuated)
+
+
+async def test_a_literal_hit_that_cannot_be_read_stops_with_its_name_shown_inert(tmp_path):
+    _write(tmp_path, H1, "x" * 20_000)
+
+    [(result, _, outbound)] = await _turns(tmp_path, f'Explain "{H1}"')
+
+    assert result["_meta"]["runStopReason"] == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
+    sent = _strings([n["params"] for n in outbound.notifications])
+    assert any("exceeds the available" in text for text in sent) and [text for text in sent if _live(text)] == []
+
+
+@pytest.mark.parametrize("listed", ["../out (1).py", "/abs (1).py", "C:/x (1).py", BS * 2 + "host" + BS + "s (1).py", "a/../../up (1).py"])
+def test_a_literal_hit_never_resolves_outside_the_workspace(tmp_path, listed):
+    """A real listing holds only paths under the root; even a hit on such a spelling goes through the safe-relative check."""
+    policy = workspace_context.FilePolicy(tmp_path)
+    index = workspace_context._build_eligible_file_index([], tmp_path)
+    references = workspace_context.extract_file_references(f"Explain {listed} now", None, [listed])
+
+    found = [workspace_context._resolve_reference(reference, policy, index) for reference in references]
+
+    assert [item for item in found if item is not None and item.status is WorkspaceReferenceStatus.RESOLVED] == []
+
+
+def test_a_name_with_a_character_windows_forbids_stops_by_its_own_name_and_never_binds_the_tail(tmp_path):
+    """'|' is legal on POSIX; #590 refuses such a name by name on every platform. The listing stands in for the file."""
+    found = workspace_context.resolve_task_references("Explain a|b/x.py", workspace_context.FilePolicy(tmp_path), ["a|b/x.py", "b/x.py"])
+
+    assert [(item.reference, item.status) for item in found] == [("a|b/x.py", WorkspaceReferenceStatus.NOT_READABLE)]
+
+
+# --- condition b: brackets are name characters; nothing globs ----------------------------------------------------------------
+
+
+def test_a_bracketed_name_is_itself_and_never_its_glob_reading(tmp_path):
+    for name, text in (("a[bc].py", NAMED), ("ab.py", DECOY), ("ac.py", DECOY)):
+        _write(tmp_path, name, text)
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task="Explain a[bc].py now")
+
+    assert result.prioritized_paths == ("a[bc].py",) and result.blocking_stop_reason is None
+
+
+def test_a_bracketed_reference_is_resolved_literally(tmp_path):
+    _write(tmp_path, "ab.py", DECOY)
+    policy = workspace_context.FilePolicy(tmp_path)
+    index = workspace_context._build_eligible_file_index([tmp_path / "ab.py"], tmp_path)
+
+    for reference in ("a[bc].py", "dir/a[bc].py"):
+        found = workspace_context._resolve_reference(reference, policy, index)
+        assert found is not None and found.status is WorkspaceReferenceStatus.NOT_FOUND and found.candidates == ()
+
+
+# --- condition c: the cap and the skip ---------------------------------------------------------------------------------------
+
+
+def test_over_the_cap_the_text_is_read_as_main_and_the_record_says_why(tmp_path, monkeypatch):
+    monkeypatch.setattr(workspace_context, "_MAX_LITERAL_PATHS", 2)
+    names = ["a(1).py", "b(1).py", "New folder (2)/a.py"]
+    for name in names:
+        _write(tmp_path, name, "x")
+    text = "Explain New folder (2)/a.py and a(1).py"
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task=text)
+
+    assert _new(text, names) == _main(text, names)
+    assert result.excluded_counts[workspace_context.LITERAL_SEARCH_SKIPPED] == 3
+    assert "New folder (2)/a.py" not in result.prioritized_paths
+
+
+def test_under_the_cap_the_record_has_no_such_entry(tmp_path):
+    _write(tmp_path, "New folder (2)/a.py", "x")
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task="Explain New folder (2)/a.py")
+
+    assert workspace_context.LITERAL_SEARCH_SKIPPED not in result.excluded_counts
+    assert result.prioritized_paths == ("New folder (2)/a.py",)
+
+
+def test_a_prompt_with_none_of_the_listed_names_characters_does_no_literal_work(monkeypatch):
+    def refuse(_odd):
+        raise AssertionError("the literal search ran")
+
+    monkeypatch.setattr(workspace_context, "_spellings", refuse)
+
+    assert _new("Explain docs/a.py and b.py please", ["New folder (2)/a.py", "docs/a.py"]) == ("docs/a.py", "b.py")
+    assert _new("Explain docs/a.py", ["plain/a.py", "docs/a.py", "spaced name/b.py"]) == ("docs/a.py",)
+
+
+# --- condition d: the boundary rule, table-driven ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("text", "name", "alone"), [
+    ("x (1).py", "x (1).py", True),  # the whole text
+    ("Explain x (1).py now", "x (1).py", True),
+    ("Explain x (1).py.", "x (1).py", True),  # a sentence's full stop
+    ("Explain x (1).py, then", "x (1).py", True),
+    ('"x (1).py"', "x (1).py", True),
+    ("`x (1).py`", "x (1).py", True),
+    ("(x (1).py)", "x (1).py", True),
+    ("Explain " + BS + '"x (1).py' + BS + '"', "x (1).py", True),  # exception 1: an escaped quote in history JSON
+    ("Explain " + Q + "x (1).py" + BS + Q, "x (1).py", True),
+    ("Explain x (1).py.gz", "x (1).py", False),  # exception 2: a '.' then a name character continues the name
+    ("Explain x (1).pyc", "x (1).py", False),
+    ("Explain ax (1).py", "x (1).py", False),
+    ("Explain _x (1).py", "x (1).py", False),
+    ("Explain 9x (1).py", "x (1).py", False),
+    ("Explain docs/x (1).py", "x (1).py", False),  # a separator before: part of a longer path
+    ("Explain docs" + BS + "x (1).py", "x (1).py", False),
+    ("Explain x (1).py/more", "x (1).py", False),  # a separator after
+    ("Explain x (1).py" + BS + "more", "x (1).py", False),
+    ("Explain x (1).py_old", "x (1).py", False),
+])
+def test_the_one_boundary_rule(text, name, alone):
+    at = text.index(name)
+
+    assert workspace_context._stands_alone(text, at, at + len(name)) is alone
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Explain New folder (2)/a.py", ("New folder (2)/a.py",)),
+    ("Explain New folder (2)" + BS + "a.py", ("New folder (2)/a.py",)),  # either separator names the listed path
+    ("Explain new folder (2)/a.py", ()),  # case is compared exactly on every platform, as the listing compares
+    ("Explain NEW FOLDER (2)/a.py", ()),
+])
+def test_separators_and_case(text, expected):
+    assert _new(text, ["New folder (2)/a.py"]) == expected
+
+
+# --- the character sweep ---------------------------------------------------------------------------------------------------
+
+
+def _sweep_paths(char: str) -> list[str]:
+    return [f"a{char}b/x.py", f"dir/a{char}b.py"]  # in a folder name, and in a file name
+
+
+@pytest.mark.parametrize("quoted", [False, True])
+@pytest.mark.parametrize("char", SWEEP + KEPT, ids=lambda c: f"U+{ord(c):04X}")
+async def test_sweep_every_character_resolves_whole_through_the_prompt_and_never_the_decoy(tmp_path, char, quoted, required):
+    for number, named in enumerate(_sweep_paths(char)):
+        root = tmp_path / str(number)
+        root.mkdir()
+        _write(root, named, NAMED)
+        _write(root, "b/x.py" if named.startswith("a") else "b.py", DECOY)
+        text = f'"{named}"' if quoted else named
+
+        required.clear()
+        result, sent = await _turn(root, f"Explain {text} now")
+
+        if char == "@" and named.startswith("dir/"):  # "a@b.py" is masked as an e-mail address before selection reads it (_EMAIL_RE)
+            assert required == [], required
+            continue
+        assert required and set(required) == {named} and NAMED in sent, (named, required, result["_meta"].get("runStopReason"))
+
+
+@pytest.mark.parametrize("quoted", [False, True])
+@pytest.mark.parametrize("char", SWEEP, ids=lambda c: f"U+{ord(c):04X}")
+def test_sweep_a_name_that_is_not_listed_reads_as_main(char, quoted):
+    """Known limit 1: a named path that is not in the listing is read as main reads it, tail included."""
+    for named in _sweep_paths(char):
+        text = f'Explain "{named}" now' if quoted else f"Explain {named} now"
+        listed = ["b/x.py", "b.py", "other (1)/c.py"]
+
+        assert _new(text, listed) == _main(text, listed)
+
+
+# --- condition e: monotone over main -------------------------------------------------------------------------------------------
+
+PUNCTUATED = ["New folder (2)/a.py", "docs (old)/guide.md", "file (1).txt", H1, "a(c)b/x.py", "a[bc].py", "x&y/z.md", "notes;1.txt"]
+PLAIN = ["a.py", "b/x.py", "README.md", "guide.md", "docs/guide.md", "ab.py", "z.md"]
+PROSE = ["Explain", "see", "and", "then", "now", "(", ")", "[", "]", ",", ".", ";", "+", "&", '"', Q, "`", "=", ":", "foo(", "x)", "@", "#", "!"]
+CORPUS = [
+    "call foo(bar.py) now", "see [the guide](docs/guide.md) for more", "see docs/guide.md).", "Compare a.py (old) with docs/guide.md",
+    "check [README.md](https://example.com/x.md) first", "run it with --config=docs/guide.md", "look at @a.py and **docs/guide.md**",
+    "files a.py,docs/guide.md;a.py", "(see a.py) and [docs/guide.md]", "See:docs/guide.md", 'Compare "a.py"+b/x.py', "Compare a.py+b/x.py",
+    'Read "file (1).txt!"then go', f"It{Q}s time to read {Q}a(c)b/x.py{Q} now", 'Read "C:/x is on Windows, see a.py"', "Explain a(b/x.py",
+    '{"1":{"user_prompt":"Explain ' + BS + '"' + H1 + BS + '""}}', f"Explain {H1}", "Explain New folder (2)/a.py and file (1).txt",
+]
+
+
+def _assert_monotone(text: str, listed: list[str]) -> None:
+    new, main = _new(text, listed), _main(text, listed)
+    gained = [reference for reference in new if reference not in main]
+    lost = [reference for reference in main if reference not in new]
+    for reference in gained:  # (ii): anything main does not return is a listed name the text holds literally
+        assert reference in listed or any(path.rsplit("/", 1)[-1] == reference for path in listed), (text, reference)
+        assert reference in text or reference.replace("/", BS) in text, (text, reference)
+    for reference in lost:  # (i): main's matches are kept unless they lie inside a longer listed name the text holds
+        assert any(reference in hit or reference.replace("/", BS) in hit for hit in gained), (text, reference, gained)
+    assert [reference for reference in new if reference in main] == [reference for reference in main if reference in new]
+
+
+@pytest.mark.parametrize("text", CORPUS)
+def test_monotone_over_main_on_the_corpus(text):
+    _assert_monotone(text, PUNCTUATED + PLAIN)
+    _assert_monotone(text, PLAIN)
+    assert _new(text, PLAIN) == _main(text, PLAIN)  # no punctuated listing: exactly main
+
+
+@GENERATED
+@given(st.lists(st.sampled_from(PUNCTUATED + PLAIN + PROSE + [" "] * 6), min_size=1, max_size=14),
+       st.lists(st.sampled_from(PUNCTUATED + PLAIN), max_size=6), st.text(alphabet=string.ascii_letters + "(). ", max_size=8))
+def test_monotone_over_main_on_generated_prompts(pieces, listed, noise):
+    text = "".join(pieces) + noise
+    _assert_monotone(text, list(dict.fromkeys(listed)))
+
+
+# --- ordinary prose keeps what it names --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("task", "expected"), [
+    ("call foo(bar.py) now", ("bar.py",)),
+    ("see [the guide](docs/guide.md) for more", ("docs/guide.md",)),
+    ("see docs/guide.md).", ("docs/guide.md",)),
+    ("Compare bar.py (old) with docs/guide.md", ("bar.py", "docs/guide.md")),
+    ("check [bar.py](https://example.com/x.md) first", ("bar.py",)),
+    ("run it with --config=docs/guide.md", ("docs/guide.md",)),
+    ("look at @bar.py and **docs/guide.md**", ("bar.py", "docs/guide.md")),
+    ("files bar.py,docs/guide.md;bar.py", ("bar.py", "docs/guide.md")),
+    ("(see bar.py) and [docs/guide.md]", ("bar.py", "docs/guide.md")),
+    ("See:docs/guide.md", ("docs/guide.md",)),  # Codex review 3, finding 1
+    ('Compare "bar.py"+docs/guide.md', ("bar.py", "docs/guide.md")),
+    ("Compare bar.py+docs/guide.md", ("bar.py", "docs/guide.md")),
+])
+def test_prose_with_brackets_and_punctuation_names_what_it_named_before(tmp_path, task, expected):
+    for name in ("bar.py", "docs/guide.md", "other/x.md", "New folder (2)/a.py"):
+        _write(tmp_path, name, "x")
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task=task)
+
+    assert tuple(item.reference for item in result.diagnostics) == expected
+    assert [item.status for item in result.diagnostics] == [WorkspaceReferenceStatus.RESOLVED] * len(expected)
+
+
+def test_prose_around_a_spaced_name_costs_no_lookups(tmp_path, monkeypatch):
+    _write(tmp_path, "bar.py", "x")
+    looked: list[Path] = []
+    real = Path.exists
+    monkeypatch.setattr(Path, "exists", lambda self, **kwargs: looked.append(self) or real(self, **kwargs))
+
+    references = workspace_context.extract_file_references("see (old) [x](y) bar.py, file (1).txt " * 500,
+                                                           workspace_context.on_disk(tmp_path), ["file (1).txt", "bar.py"])
+
+    assert references == ("bar.py", "file (1).txt") and looked == []
+
+
+# --- the ruled cases that still apply ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("glue", ["+", "&", "#", ")", "!"])
+def test_names_on_both_sides_of_a_punctuation_character_are_both_named(tmp_path, glue):
+    _write(tmp_path, "a.py", "x")
+    _write(tmp_path, "b.py", "y")
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task=f"Compare a.py{glue}b.py now")
+
+    assert result.prioritized_paths == ("a.py", "b.py")
+
+
+@pytest.mark.parametrize("text", ["a(b/x.py", "foo(b/x.py)", "a,b/x.py", "--flag=b/x.py", "a@b/x.py", "a;b/x.py", "a[b/x.py", "a{b/x.py",
+                                  "a~b/x.py", "a(c)b/x.py", "a&b/x.py", "missing.py+b/x.py"])
+def test_known_limit_1_a_name_not_in_the_listing_reads_as_main_tail_included(tmp_path, text):
+    _write(tmp_path, "b/x.py", DECOY)
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task=f"Explain {text} now")
+
+    assert result.prioritized_paths == ("b/x.py",)
+
+
+def test_known_limit_4_a_name_the_policy_ignores_is_not_listed_and_reads_as_main(tmp_path):
+    """The old engine refused it by name; main and this read the text without it. Nothing else is attached."""
+    _write(tmp_path, "New folder (2)/a.py", NAMED)
+    _write(tmp_path, "a.py", DECOY)
+    _write(tmp_path, ".gitignore", "New folder (2)/" + chr(10))
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task="Explain New folder (2)/a.py")
+
+    assert result.diagnostics == () and result.prioritized_paths == ()
+
+
+def test_known_limit_4_an_extensionless_secret_under_a_punctuated_folder_reads_as_main(tmp_path):
+    _write(tmp_path, "certs (old)/id_rsa", "secret-free placeholder")
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task='Read "certs (old)/id_rsa" please')
+
+    assert result.prioritized_paths == () and "secret-free placeholder" not in result.text
+
+
+@pytest.mark.parametrize(("text", "listed_name"), [('Read "../a (1)/x.py"', "(1)/x.py"), ("Open file (1).txt", "(1).txt")])
+def test_known_limit_3_a_listed_name_that_begins_with_punctuation_is_found_where_the_text_holds_it(tmp_path, text, listed_name):
+    _write(tmp_path, listed_name, DECOY)
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task=text)
+
+    assert result.prioritized_paths == (listed_name,)
+
+
+@pytest.mark.parametrize("text", [f"Compare {Q}a.py{Q}+{Q}b.py{Q}", f"Compare {Q}a.py!{Q} with b.py"])
+def test_a_listed_name_the_text_holds_literally_is_named_whole_however_it_looks(tmp_path, text):
+    literal = text.removeprefix(f"Compare {Q}").removesuffix(Q) if text.endswith(Q) else text
+    for name in ("a.py", "b.py", "a.py!", literal):
+        _write(tmp_path, name, name)
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task=text)
+
+    assert literal in result.prioritized_paths
+
+
+def test_a_listed_name_an_escaped_quote_ends_in_history_json_is_read_whole(tmp_path):
+    for name, text in (("draft (1).tar.gz", NAMED), ("draft (1).tar", DECOY), (H1, NAMED), ("README.md", DECOY)):
+        _write(tmp_path, name, text)
+    history = '{"1":{"user_prompt":"Explain ' + BS + '"draft (1).tar.gz' + BS + '" and ' + BS + '"' + H1 + BS + '""}}'
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task=history)
+
+    assert result.prioritized_paths == ("draft (1).tar.gz", H1)
+
+
+@pytest.mark.parametrize(("files", "text", "expected"), [
+    (["guide.md!", "guide.md"], 'Read "guide.md!"then summarize it.', ("guide.md!",)),  # Codex review 3, finding 2
+    (["docs/draft (1).tar"], "Read docs/draft (1).tar.gz", ()),  # finding 4: a missing longer name never binds its prefix
+    (["pkg/a,b.py", "b.py"], 'Explain "a,b.py" now', ("pkg/a,b.py",)),  # a bare punctuated basename
+    (["a.py!", "a.py"], f"It{Q}s time to read {Q}a.py!{Q} now", ("a.py!",)),
+    (["a.py"], 'Read "C:/x is on Windows, see a.py"', ("a.py",)),
+    (["docs (old)/guide.md", "guide.md"], 'Read "docs (old)/guide.md" please', ("docs (old)/guide.md",)),
+])
+def test_reviewed_forms(tmp_path, files, text, expected):
+    for name in files:
+        _write(tmp_path, name, name)
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task=text)
+
+    assert result.prioritized_paths == expected

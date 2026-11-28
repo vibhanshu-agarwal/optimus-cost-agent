@@ -39,6 +39,7 @@ _KEY_FILE_NAMES = frozenset({"id_rsa", "id_ed25519"})
 # searching the text for it literally; the pattern's own reading is unchanged, except that a match inside such a hit is a piece of it.
 _PLAIN = frozenset("_.-/")
 _MAX_LITERAL_PATHS = 4096  # shortcut: past this many such listed paths the text is read as before; raise it if a workspace needs more
+LITERAL_SEARCH_SKIPPED = "literal-name-search-over-cap"  # excluded_counts key: how many such listed paths went unsearched
 
 
 class WorkspaceReferenceStatus(StrEnum):
@@ -233,6 +234,8 @@ def assemble_workspace_context_for_prompt(
         if not decision.allowed:
             excluded_counts[decision.reason] = excluded_counts.get(decision.reason, 0) + 1
     index = _build_eligible_file_index(candidate_paths, root)
+    if literal_search_skipped(index.by_relative):  # the text is read as before; the record says why (#701)
+        excluded_counts[LITERAL_SEARCH_SKIPPED] = len(_unspellable(index.by_relative))
     references = _extract_file_references(task, _exists_in(root, index), index.by_relative)
     diagnostics: list[WorkspaceReferenceDiagnostic] = []
     prioritized_paths: list[str] = []
@@ -402,21 +405,15 @@ def _extract_file_references(task: str, exists: Callable[[str], bool] | None = N
 def _literal_hits(text: str, listed: Iterable[str]) -> list[tuple[int, int, str]]:
     """#701: where the text holds a listed path, or the basename of one, that the pattern cannot spell, as a whole name: the character
     on either side is no word character and no separator. Overlapping hits keep the longest. Only the listing is read, never the disk."""
-    odd = [path for path in listed if any(not char.isalnum() and char not in _PLAIN for char in path)]
-    if not odd or len(odd) > _MAX_LITERAL_PATHS:
-        return []
-    names = {spelling: path for path in odd for spelling in (path, path.replace("/", "\\"))}
-    names.update({base: base for base in (path.rsplit("/", 1)[-1] for path in odd) if not _FILE_REFERENCE_RE.fullmatch(base)})  # a bare name
+    odd = _unspellable(listed)
+    if not odd or len(odd) > _MAX_LITERAL_PATHS or not {char for path in odd for char in path if _odd(char)} & set(text):
+        return []  # none listed, too many to search (the caller records it), or the text holds none of their characters
     hits: list[tuple[int, int, str]] = []
-    for spelling, reference in names.items():
+    for spelling, reference in _spellings(odd).items():
         at = text.find(spelling)
         while at >= 0:
-            end = at + len(spelling)
-            before, after = text[at - 1:at], text[end:end + 1]
-            escaped_quote = text[end:end + 2] in ('\\"', "\\'")  # a closing quote escaped in history JSON
-            longer = after == "." and _name_glued(text[end + 1:end + 2])  # "draft (1).tar" inside "draft (1).tar.gz"
-            if not _name_glued(before) and not longer and (escaped_quote or not _name_glued(after)):
-                hits.append((at, end, reference))
+            if _stands_alone(text, at, at + len(spelling)):
+                hits.append((at, at + len(spelling), reference))
             at = text.find(spelling, at + 1)
     chosen: list[tuple[int, int, str]] = []
     for hit in sorted(hits, key=lambda item: (item[0] - item[1], item[0])):  # longest first
@@ -425,8 +422,42 @@ def _literal_hits(text: str, listed: Iterable[str]) -> list[tuple[int, int, str]
     return chosen
 
 
-def _name_glued(char: str) -> bool:
-    return char != "" and (char.isalnum() or char in "_/\\")
+def _odd(char: str) -> bool:
+    return char.isascii() and not char.isalnum() and not char.isspace() and char not in _PLAIN  # #634 reads spaces and non-ASCII
+
+
+def _unspellable(listed: Iterable[str]) -> list[str]:
+    """The listed paths the reference pattern cannot spell: a character other than a letter, a digit or `_ . - /` (#701)."""
+    return [path for path in listed if any(_odd(char) for char in path)]
+
+
+def _spellings(odd: Sequence[str]) -> dict[str, str]:
+    """Each way the text may write such a path, and the reference it is: the path with either separator, and a bare name the
+    pattern cannot spell, which main's bare-name resolution then reads (one owner resolves, several are ambiguous)."""
+    names = {spelling: path for path in odd for spelling in (path, path.replace("/", "\\"))}
+    names.update({base: base for base in (path.rsplit("/", 1)[-1] for path in odd) if not _FILE_REFERENCE_RE.fullmatch(base)})
+    return names
+
+
+def _stands_alone(text: str, start: int, end: int) -> bool:
+    """The literal step's one syntax rule (#701): text[start:end] is a whole name when neither neighbour is a name character (a letter,
+    a digit, `_`) or a separator. Two exceptions, both on the right: an escaped quote (\\" in history JSON) ends it, and a `.` followed
+    by a name character continues it ("x (1).tar" inside "x (1).tar.gz"). Case is compared exactly, as the listing compares."""
+    def name_char(char: str) -> bool:
+        return char != "" and (char.isalnum() or char in "_/\\")
+
+    if name_char(text[start - 1:start] if start else ""):
+        return False
+    if text[end:end + 2] in ('\\"', "\\'"):
+        return True
+    if text[end:end + 1] == "." and name_char(text[end + 1:end + 2]):
+        return False
+    return not name_char(text[end:end + 1])
+
+
+def literal_search_skipped(listed: Iterable[str]) -> bool:
+    """Whether the listing holds more such paths than the literal step searches, so the text is read as before (#701)."""
+    return len(_unspellable(listed)) > _MAX_LITERAL_PATHS
 
 
 def _whole_path(text: str, start: int, end: int, exists: Callable[[str], bool] | None) -> tuple[int, str] | None:
