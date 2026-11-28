@@ -37,7 +37,8 @@ ApprovalMode = Literal["one-shot", "durable"]
 APPROVAL_SCHEMA_VERSION = 2
 LEGACY_APPROVAL_SCHEMA_VERSION = 1
 LAUNCH_POLICY_COMPATIBILITY = "P9.99-v1"
-MAX_APPROVAL_RECORD_BYTES = 1800
+# #289 (Bundle L): raised from 1,800 now that a record is stored as at most _MAX_PARTS bounded parts.
+MAX_APPROVAL_RECORD_BYTES = 6400
 # Windows CRED_MAX_CREDENTIAL_BLOB_SIZE; its keyring backend stores values as UTF-16-LE (#433). Applied on every
 # platform, so a record over this is split into bounded parts behind an authenticated manifest.
 MAX_KEYRING_VALUE_UTF16_BYTES = 2560
@@ -54,7 +55,7 @@ _MANIFEST_HMAC_DOMAIN = b"p433-approval-parts-manifest-v1"
 _MANIFEST_FIELDS = frozenset(
     {"approval_parts", "generation", "legacy_source_digest", "manifest_hmac", "part_lengths", "payload_sha256", "workspace_digest"}
 )
-_MAX_PARTS = 2
+_MAX_PARTS = 5  # 5 x 2,560 UTF-16-LE bytes holds MAX_APPROVAL_RECORD_BYTES of ASCII JSON
 _GENERATION_RE = re.compile(r"[0-9a-f]{32}")
 _LOCK_WAIT_SECONDS = 2.0
 _LOCK_POLL_SECONDS = 0.02
@@ -657,7 +658,7 @@ class DurableWriteIntent:
             if intent.generation is None:
                 if intent.part_digests:
                     raise ValueError
-            elif not _GENERATION_RE.fullmatch(intent.generation) or len(intent.part_digests) != _MAX_PARTS:
+            elif not _GENERATION_RE.fullmatch(intent.generation) or not 2 <= len(intent.part_digests) <= _MAX_PARTS:
                 raise ValueError
         except (KeyError, OSError, TypeError, ValueError) as exc:
             raise ApprovalError(code="APPROVAL_INTENT_INVALID") from exc
@@ -668,9 +669,11 @@ def _record_digest(serialized: str) -> str:
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def _part_payloads(serialized: str) -> tuple[str, str]:
-    middle = len(serialized) // 2
-    return serialized[:middle], serialized[middle:]
+def _part_payloads(serialized: str) -> tuple[str, ...]:
+    """The fewest even parts (at least two) that each fit one keyring value; two parts split as before #289."""
+    count = max(2, -(-_utf16_len(serialized) // MAX_KEYRING_VALUE_UTF16_BYTES))
+    bounds = [len(serialized) * index // count for index in range(count + 1)]
+    return tuple(serialized[start:end] for start, end in zip(bounds, bounds[1:], strict=False))
 
 
 class KeyringApprovalStore:

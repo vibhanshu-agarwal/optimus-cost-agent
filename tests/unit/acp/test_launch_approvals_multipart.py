@@ -162,7 +162,7 @@ def test_a_record_that_fits_one_blob_stays_a_single_inline_entry(tmp_path: Path)
     assert _store(tmp_path, keyring).read_durable(record.workspace_digest) == record
 
 
-@pytest.mark.parametrize("chars", [1281, 1500, MAX_APPROVAL_RECORD_BYTES])
+@pytest.mark.parametrize("chars", [1281, 1500, 2560])
 def test_a_record_over_one_blob_is_stored_as_two_bounded_parts_and_reads_back(tmp_path: Path, chars: int) -> None:
     keyring = WindowsLimitKeyring()
     record = _record(chars)
@@ -276,7 +276,7 @@ def test_a_manifest_moved_to_another_publication_key_fails_closed(tmp_path: Path
     [
         pytest.param(lambda m: m.update(extra="x"), id="extra-field"),
         pytest.param(lambda m: m.update(approval_parts=2), id="unknown-version"),
-        pytest.param(lambda m: m.update(part_lengths=[1, 1, 1]), id="three-parts"),
+        pytest.param(lambda m: m.update(part_lengths=[1] * 6), id="six-parts"),
         pytest.param(lambda m: m.update(part_lengths=[]), id="no-parts"),
         pytest.param(lambda m: m.update(generation="../x"), id="bad-generation"),
         pytest.param(lambda m: m.pop("payload_sha256"), id="missing-field"),

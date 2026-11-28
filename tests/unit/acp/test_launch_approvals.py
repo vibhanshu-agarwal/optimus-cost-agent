@@ -639,10 +639,10 @@ class TestOneShotConcurrency:
 
 
 class TestRecordSizeBoundary:
-    """Exact 1800-byte accept / 1801-byte reject boundary."""
+    """Exact policy-limit accept / one-over reject boundary (6,400 bytes since #289)."""
 
     def test_record_at_1800_bytes_is_accepted(self, tmp_path: Path) -> None:
-        """A record serialized to exactly 1800 UTF-8 bytes passes write."""
+        """A record serialized to exactly MAX_APPROVAL_RECORD_BYTES UTF-8 bytes passes write."""
         hmac_key = b"shared-test-hmac-key-32-bytes!!"
         keyring = FakeKeyring()
         store = KeyringApprovalStore(
@@ -650,16 +650,15 @@ class TestRecordSizeBoundary:
             runtime_root=tmp_path,
             hmac_key=hmac_key,
         )
-        # Build a record and pad security_literals to hit exactly 1800 bytes.
-        record = _build_padded_record(target_bytes=1800, hmac_key=hmac_key)
+        record = _build_padded_record(target_bytes=MAX_APPROVAL_RECORD_BYTES, hmac_key=hmac_key)
         serialized = serialize_approval_record(record)
-        assert len(serialized.encode("utf-8")) == 1800
+        assert len(serialized.encode("utf-8")) == MAX_APPROVAL_RECORD_BYTES
 
         # Should not raise.
         store.write_durable(record)
 
     def test_record_at_1801_bytes_is_rejected(self, tmp_path: Path) -> None:
-        """A record serialized to 1801 UTF-8 bytes is rejected at write."""
+        """A record one byte over MAX_APPROVAL_RECORD_BYTES is rejected at write."""
         hmac_key = b"shared-test-hmac-key-32-bytes!!"
         keyring = FakeKeyring()
         store = KeyringApprovalStore(
@@ -667,9 +666,9 @@ class TestRecordSizeBoundary:
             runtime_root=tmp_path,
             hmac_key=hmac_key,
         )
-        record = _build_padded_record(target_bytes=1801, hmac_key=hmac_key)
+        record = _build_padded_record(target_bytes=MAX_APPROVAL_RECORD_BYTES + 1, hmac_key=hmac_key)
         serialized = serialize_approval_record(record)
-        assert len(serialized.encode("utf-8")) == 1801
+        assert len(serialized.encode("utf-8")) == MAX_APPROVAL_RECORD_BYTES + 1
 
         with pytest.raises(ApprovalError) as exc_info:
             store.write_durable(record)
