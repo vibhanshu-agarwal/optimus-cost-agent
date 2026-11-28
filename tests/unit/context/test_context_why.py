@@ -555,10 +555,25 @@ def test_a_model_aware_pack_shows_its_legacy_floor_and_allowance():
     assert "- pack budget: legacy, ceiling 16384 tokens (policy m2c-v1)" in line and "allowance" not in line
 
 
-def test_a_fit_retry_says_the_legacy_pack_was_sent():
-    """Plan 12.15: when the grown pack did not fit at dispatch, /why says the legacy pack from the same preparation was sent."""
+def test_an_index_pack_reports_its_bytes_without_todays_byte_limit():
+    """Plan 12.15 (Zed check, Z3): an index pack is budgeted in tokens, so the automatic context line gives its bytes without today's
+    16 KiB selection limit, which a model-aware pack may pass; a turn without an index pack keeps today's limit."""
+    def context(used: int) -> SimpleNamespace:
+        return SimpleNamespace(used_bytes=used, max_total_bytes=16384, prioritized_paths=(), omitted_paths=(), diagnostics=(), blocking_stop_reason=None)
+    config = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384}}
+    manifest = {"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 23751, "budget_tokens": 24061}}
+    text = _text(_snapshot(index="used", contexts=(context(23784),), manifest=manifest))
+    assert ("- automatic context: 23784 bytes of prepared index context, budgeted in tokens (see the index pack line)" in text
+            and "of 16384 bytes" not in text)
+    assert "- automatic context: 900 of 16384 bytes" in _text(_snapshot(contexts=(context(900),)))
+    fallback = {"schema": "optimus.context-manifest.v2", "run_id": "s:1", "retrieval": {"state": "unpublished", "channels": {"all": "nothing has been published"}}, "config": config}  # no budget
+    assert "- automatic context: 900 of 16384 bytes" in _text(_snapshot(index="used", contexts=(context(900),), manifest=fallback))
+
+
+def test_a_fit_retry_says_the_legacy_pack_was_used():
+    """Plan 12.15: when the grown pack did not fit at dispatch, /why says the legacy pack from the same preparation was used."""
     config = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384}}
     manifest = {"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 18000, "budget_tokens": 19660}, "fit_retry": "legacy"}
-    assert ("- fit retry: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation was sent"
+    assert ("- fit retry: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation was used"
             in _plain(_text(_snapshot(index="used", manifest=manifest))))
     assert "fit retry" not in _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": None})))
