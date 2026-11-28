@@ -1,0 +1,12 @@
+{
+ "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+ "fixture_sha256": {
+  "tests/fixtures/plan12_memory_m2c_fresh/localization.json": "hex:358424d841b540cc239d3beab7ee9aab2745cbd18fc49b9eb8219575ced6d58b"
+ },
+ "head": "git:1e3b7c9ef29d0f5e0e866030808c529083bb8cea",
+ "opened_by": "plan12.15-task4-qualification",
+ "report": "reports/plan12-memory-m2c/qualification.json",
+ "rule": "the fresh set is consumed from this record on, however the run ends",
+ "schema": "plan12-memory-m2c.fresh-opening.v1",
+ "tree": "git:53ba72c04d1c46ad1ed9f4bb303d2dbdc161398d"
+}
