@@ -334,7 +334,7 @@ def test_toolbox_mcp_list_then_call_through_generics_only(tmp_path):
     assert list_call.summary == "listed 2 tools for tools"
     assert listed.text not in list_call.summary
     dumped = list_call.model_dump()
-    assert set(dumped) <= {"tool_name", "summary", "cost_usd", "authorization_outcome"}
+    assert set(dumped) <= {"tool_name", "summary", "cost_usd", "authorization_outcome", "status"}
 
     out, call = toolbox.mcp_call("tools", "lookup", {"q": "x"})
     assert out.untrusted is True
@@ -526,7 +526,7 @@ def test_runner_threads_keyword_only_mcp_runtime_and_keeps_them_off_request_resu
     assert "AgentMcpToolOutput" not in str(type(dumped.get("output_text")))
     for call in result.tool_calls:
         assert "arguments" not in call.model_dump()
-        assert set(call.model_dump()) <= {"tool_name", "summary", "cost_usd", "authorization_outcome"}
+        assert set(call.model_dump()) <= {"tool_name", "summary", "cost_usd", "authorization_outcome", "status"}
     # Service was used (list happened).
     assert service.list_calls == ["tools"]
     # No descriptor-named tools registered on result.

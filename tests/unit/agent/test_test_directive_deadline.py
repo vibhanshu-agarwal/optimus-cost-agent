@@ -64,7 +64,7 @@ def test_a_hung_test_times_out_and_the_later_directive_is_suppressed(tmp_path, l
 
     assert (result.status, result.stop_reason) == (AgentRunStatus.FAILED, "TEST_TIMED_OUT")
     assert launches == [["pytest", "tests/one", "-q"]]
-    assert "ran pytest tests/one -q: timed out after 1 s" in [call.summary for call in result.tool_calls]
+    assert ("ran pytest tests/one -q: timed out after 1 s", "failed") in [(call.summary, call.status) for call in result.tool_calls]  # #707
     assert "the later directives were not run" in result.output_text and "wrote a.py" in result.output_text
     assert control.directive_state(DirectiveKind.TEST, "run-1:approved:test:1") == "suppressed"
     assert elapsed < 1 + process_tree._CLEANUP_SECONDS

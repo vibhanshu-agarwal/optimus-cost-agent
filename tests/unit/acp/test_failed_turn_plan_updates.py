@@ -85,8 +85,9 @@ async def test_a_turn_that_did_not_complete_sends_no_completed_plan_and_no_prose
 
     assert result["stopReason"] == wire_stop
     assert [record.outcome for record in records.values()] == [outcome]  # committed: every declared message was sent
-    # Only the plan the person was asked to approve is shown, and still pending; the direct stop shows none.
-    assert _plans(updates) == ([plan_entries_from_text(PLAN)] if approve else [])
+    # The plan the person was asked to approve is shown pending, then cleared after the stop: the schema has no failed or
+    # not-run entry status (#707). The direct stop shows none.
+    assert _plans(updates) == ([plan_entries_from_text(PLAN), []] if approve else [])
     final = [u["content"]["text"] for u in updates if u["sessionUpdate"] == "agent_message_chunk"][-1]
     if wire_stop == "end_turn":  # the client keeps the turn: its text must say why it stopped, now that no plan does
         assert not final.startswith("Turn completed."), final
