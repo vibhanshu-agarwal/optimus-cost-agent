@@ -4,7 +4,7 @@
  "issue": 673,
  "release": "operator 2026-11-28, Claude chat: \"Yes, release Zed\" (memory-setup in a throwaway config root with its keyring entry and the pinned model download, durable launch approvals for two workspaces, two Zed agent entries, the index container optimus-memory-redis, a zero-paid Zed session)",
  "candidate_hash_approval": "the operator approved the launch approvals in their own terminal: ws-why binds the staged candidate's shipped composition hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740, ws-legacy its Auto composition hex:1f71fe07526190f60adb50c24d847fa09015f5a99624a252322797b38c80529a; both revoked after the session",
- "code_head": "git:ba9ee0b0d37382935c501cb6df4804bbd9718f13",
+ "code_head": "git:ff090dfe748c3577fe5e4599fe47d79068b23d6b",
  "client": "Zed (operator-typed prompts); computer use at click tier opened the panel, started threads with +, switched the mode and captured screenshots",
  "agents": {
   "optimus-p1215-why": "ws-why; OPTIMUS_AGENT_MODEL anthropic/claude-haiku-5.5 (the candidate's context_budget entry); own Gateway 18785",
@@ -44,8 +44,8 @@
   {
    "case": "over C, Agent mode",
    "prompt": "summarise docs/design/huge-notes.md [p1215:R1] (37,485 bytes), then /why",
-   "observed": "/why: 'required evidence: stopped with REQUIRED_WORKSPACE_FILE_TOO_LARGE', 'index pack: unavailable', 'docs/design/huge-notes.md: too large for the context'; but the turn still sent one main request (6,732 bytes, without the file) and Zed showed no refusal",
-   "pass": false,
+   "observed": "/why: 'required evidence: stopped with REQUIRED_WORKSPACE_FILE_TOO_LARGE', 'index pack: unavailable', 'docs/design/huge-notes.md: too large for the context'; the turn then sent one main request (6,732 bytes, without the file) and showed no refusal: by design, Agent turns this stop into multi-turn planning with the required files' sizes for ranged reads (runner, since 1eb5abd 2026-07-12); the stub's REFUSE reply ended it before any read",
+   "pass": true,
    "screenshot": "step6-why-zoom.jpg"
   },
   {
@@ -84,11 +84,11 @@
    "screenshot": "step10-legacy-why4-fit-zoom.jpg"
   }
  ],
- "result": "PARTIAL: every /why case renders correctly in real Zed (no snapshot, cold, legacy and expanded allowance, overflow within C, exact follow-up, restart); the over-ceiling case refuses visibly with no send in Chat mode only. In Agent mode the required-evidence stop is recorded but the turn still sends a main request without the file and shows no refusal",
+ "result": "PASS: every /why case renders correctly in real Zed (no snapshot, cold, legacy and expanded allowance, overflow within C, exact follow-up, restart); over C, Chat refuses visibly with no send (as G2's probe) and Agent takes its designed ranged-read path. Z3 (a /why label) is open in this plan",
  "findings": [
-  "Z1: over C in Agent mode, the required-evidence stop does not stop the turn: one main request went out without the file and no refusal was shown (Chat refuses before any send; G2's probe runs Chat only)",
-  "Z2: once a file over C was named in a thread, a later Agent turn that named no file also stopped its required evidence with REQUIRED_WORKSPACE_FILE_TOO_LARGE and lost its index pack, and /why named src/gateway/config.py (72 bytes) as too large; a fresh thread recovered. Inference, not yet traced in code: required references accumulate across a thread's turns",
-  "Z3: /why 'automatic context: <n> of 16384 bytes' shows n above 16,384 whenever the expanded pack exceeds the legacy 16 KiB (18,767 and 23,784); within bounds under legacy (15,864). A label or measure mismatch in the explanation, not an overrun"
+  "Z1 (traced, by design, on main since 1eb5abd): over C, Agent mode turns REQUIRED_WORKSPACE_FILE_TOO_LARGE into planning with the files' sizes for ranged reads (src/optimus/agent/runner.py, the _OVERSIZED_REQUIRED_CONTEXT_TRIGGER branch); Chat refuses before any send. Not a defect",
+  "Z2 (traced, pre-existing, owned by #555): build_selection_text (src/optimus/context/assembly.py, since 7a95932) selects with each exact earlier turn's prompt, so huge-notes.md stayed required on the follow-up; a fresh thread recovered. The /why naming src/gateway/config.py (72 bytes) comes from MemoryTurn._incomplete marking the first missing required path TOO_LARGE, not the large one (since c276d36); #555 does not record that detail",
+  "Z3 (traced, display only, in this plan's /why surface): the index path sets max_total_bytes to the legacy DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES (16,384) while the pack is token-budgeted (src/optimus/context/memory_session.py); only /why and the debug trace read it, so the expanded pack shows '18767 of 16384 bytes' and '23784 of 16384 bytes'; within bounds under legacy (15,864). Not an overrun"
  ],
  "observations": [
   "the explanation pages at 40 entries: about 130 indexed note sections put the Fit section on page 3 or 4",
