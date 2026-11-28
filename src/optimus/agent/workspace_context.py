@@ -473,6 +473,11 @@ def _stands_alone(text: str, start: int, end: int) -> bool:
     return not name_char(text[end:end + 1])
 
 
+def refused_by_name(reference: str) -> bool:
+    """Whether resolution refuses this reference by its name (#590: a device or a second name for a file), as `_resolve_reference` does."""
+    return ntpath.isreserved(reference)
+
+
 def literal_search_skipped(listed: Iterable[str]) -> bool:
     """Whether the listing holds more such paths than the literal step searches, so the text is read as before (#701)."""
     return len(_unspellable(listed)) > _MAX_LITERAL_PATHS

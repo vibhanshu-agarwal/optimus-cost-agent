@@ -40,6 +40,7 @@ from optimus.agent.workspace_context import (
     extract_file_references,
     on_disk,
     rank_ambiguity,
+    refused_by_name,
     resolve_task_references,
     verified_hints,
 )
@@ -753,7 +754,9 @@ class MemoryTurn:
         ambiguous: dict[str, None] = {}
         not_in_index: dict[str, None] = {}
         for reference in references:
-            if len(names.get(reference, ())) > 1:  # a bare name, even if one of its owners sits at the root
+            if refused_by_name(reference):  # resolution refuses it by name, so it is not what the answer read (#701)
+                unresolved.setdefault(reference)
+            elif len(names.get(reference, ())) > 1:  # a bare name, even if one of its owners sits at the root
                 ambiguous.setdefault(reference)
             elif reference in known:
                 resolved.setdefault(reference)

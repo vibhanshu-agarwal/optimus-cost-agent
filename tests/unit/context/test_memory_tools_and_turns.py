@@ -2033,3 +2033,14 @@ def test_the_exact_punctuated_path_settles_a_history_ambiguity_on_the_index_path
     result = _assemble(_session(workspace, _Storage()).turn(), task=prompt, selection_text=f"Explain a.py{chr(10)}{prompt}")
 
     assert result.blocking_stop_reason is None and named in result.prioritized_paths
+
+
+def test_grounding_never_reports_a_name_resolution_refuses_by_name(workspace, monkeypatch):
+    """Codex #701 verification check, F5: a listed POSIX name Windows would read as a device (aux) is refused by resolution, so grounding
+    does not call it read. The listing stands in for the file, which Windows cannot hold."""
+    session = _session(workspace, _Storage())
+    monkeypatch.setattr(session, "listing_for", lambda _references: ["docs(old)/aux.py", "pkg/a.py"])
+
+    report = session.turn().ground("I read docs(old)/aux.py and pkg/a.py.")
+
+    assert "docs(old)/aux.py" not in report.resolved and "pkg/a.py" in report.resolved

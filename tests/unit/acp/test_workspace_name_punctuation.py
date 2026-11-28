@@ -427,6 +427,11 @@ def _assert_monotone(text: str, listed: list[str]) -> None:
         if not any(first < end and start < last for first, last, _ in hits):
             assert reference in new, (text, reference, start)
     hit_names = {reference for _, _, reference in hits}
+    for reference in main:  # main's secret-token references have no occurrence span; they survive whole (Codex verification check)
+        if reference not in {name for _, _, name in occurrences}:
+            assert reference in new, (text, reference)
+    for reference in hit_names:  # and every validated hit is in the result
+        assert reference in new, (text, reference)
     assert [reference for reference in new if reference not in main and reference not in hit_names] == [], text  # (ii)
     assert [reference for reference in main if reference not in new and not any(  # a lost name lay only inside hits
         not any(first < end and start < last for first, last, _ in hits) for start, end, name in occurrences if name == reference)] == \
@@ -449,6 +454,20 @@ def test_main_s_reading_is_pinned_and_the_result_is_monotone_over_it():
 def test_monotone_over_main_on_generated_prompts(pieces, listed, noise):
     text = "".join(pieces) + noise
     _assert_monotone(text, list(dict.fromkeys(listed)))
+
+
+@pytest.mark.parametrize(("text", "listed", "faulty"), [
+    ("Read .env and a.py!", ["a.py!"], ("a.py!",)),  # main's secret reference dropped
+    ("Read a(b).py.", ["a(b).py"], ()),  # the validated hit dropped
+])
+def test_the_monotone_check_requires_secret_references_and_hits_to_survive(text, listed, faulty, monkeypatch):
+    """Codex verification check, F7: the check fails a result that drops either."""
+    _assert_monotone(text, listed)
+    real = workspace_context.extract_file_references
+    monkeypatch.setattr(workspace_context, "extract_file_references",
+                        lambda task, exists=None, names=(): faulty if names else real(task, exists, names))
+    with pytest.raises(AssertionError):
+        _assert_monotone(text, listed)
 
 
 def test_an_occurrence_outside_every_hit_is_kept_even_when_the_same_name_lies_inside_one():
