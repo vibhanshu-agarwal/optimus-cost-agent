@@ -651,3 +651,22 @@ def test_reviewed_forms(tmp_path, files, text, expected):
     result = assemble_workspace_context_for_prompt(tmp_path, task=text)
 
     assert result.prioritized_paths == expected
+
+
+@pytest.mark.parametrize("staging", [".optimus-write-0123456789abcdef.tmp", "New folder (2)/.optimus-write-0123456789abcdef.tmp",
+                                     "a(c)b/.optimus-write-fedcba9876543210.tmp"])
+def test_a_leftover_staging_file_is_never_a_literal_candidate_and_never_attached(tmp_path, staging):
+    """Orchestrator ruling (#704's staging writes): the file policy denies an unfinished Optimus write (deny.staging_file), so it is never
+    listed and the literal step never sees it, whatever folder it sits in. Named, it is refused by name (main's reading); never attached."""
+    _write(tmp_path, staging, "PARTIAL")
+    _write(tmp_path, "New folder (2)/a.py", NAMED)
+    policy = workspace_context.FilePolicy(tmp_path)
+    listed = [decision.relative_path for decision in policy.walk(purpose=workspace_context.FilePurpose.AUTOMATIC) if decision.allowed]
+
+    named = assemble_workspace_context_for_prompt(tmp_path, task=f"Explain {staging} and New folder (2)/a.py")
+    beside = assemble_workspace_context_for_prompt(tmp_path, task="Explain New folder (2)/a.py")
+
+    assert staging not in listed and workspace_context._unspellable(listed) == ["New folder (2)/a.py"]
+    assert "PARTIAL" not in named.text and staging not in named.prioritized_paths
+    assert named.blocking_stop_reason in (None, "WORKSPACE_REFERENCE_NOT_READABLE")
+    assert beside.prioritized_paths == ("New folder (2)/a.py",) and "PARTIAL" not in beside.text
