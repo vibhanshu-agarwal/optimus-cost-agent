@@ -4,7 +4,7 @@ import hashlib
 import ntpath
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -35,6 +35,13 @@ _WHOLE_PATH_WINDOW = 256  # shortcut: a whole path is looked for at most this fa
 _PATH_TOKEN_RE = re.compile(r"(?<![\w./\\-])[A-Za-z0-9_.\\/-]+(?![\w/\\-])")
 _QUOTED_TOKEN_RE = re.compile(r"([`'\"])([A-Za-z0-9_.\\/-]+)\1")
 _KEY_FILE_NAMES = frozenset({"id_rsa", "id_ed25519"})
+# #701: a listed path whose name holds punctuation the pattern cannot take ("New folder (2)/a.py", "file (1).txt") is found by
+# searching the text for it literally; the pattern's own reading is unchanged, except that a match inside such a hit is a piece of it.
+_PLAIN = frozenset("_.-/")
+_SEGMENT_CHAR = r"[\w.-]"  # what the pattern takes inside a segment; a test pins it to _FILE_REFERENCE_RE
+_SEGMENT_CHAR_RE = re.compile(_SEGMENT_CHAR)
+_MAX_LITERAL_PATHS = 4096  # shortcut: past this many such listed paths the text is read as before; raise it if a workspace needs more
+LITERAL_SEARCH_SKIPPED = "literal-name-search-over-cap"  # excluded_counts key: how many such listed paths went unsearched
 
 
 class WorkspaceReferenceStatus(StrEnum):
@@ -112,7 +119,8 @@ def verified_hints(candidates: Sequence[str], resolved: Sequence[str], *, files:
 
 
 def rank_ambiguity(diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], task: str,
-                   hints_for: Callable[[Sequence[str], Sequence[str]], RankingHints] | None = None) -> tuple[WorkspaceReferenceDiagnostic, ...]:
+                   hints_for: Callable[[Sequence[str], Sequence[str]], RankingHints] | None = None,
+                   listed: Iterable[str] = ()) -> tuple[WorkspaceReferenceDiagnostic, ...]:
     """Each ambiguous reference's candidates in ranked order, for ordinary assembly and the index's alike. `task` is the person's own
     prompt: what the host itself said earlier (a stop's candidate list) never adds terms. `hints_for(candidates, resolved paths)`
     gives the index's verified hints, anchored on the paths the prompt itself resolves; without one only folder names count.
@@ -124,7 +132,8 @@ def rank_ambiguity(diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], task: 
     names when the task does not name it (Codex CP3 review 1, finding 1)."""
     if not any(item.status is WorkspaceReferenceStatus.AMBIGUOUS for item in diagnostics):
         return diagnostics
-    own = set(_extract_file_references(task, {item.reference for item in diagnostics}.__contains__))  # a whole path resolved already (#634)
+    named = {item.reference for item in diagnostics}
+    own = set(_extract_file_references(task, named.__contains__, listed))  # #634; the first pass's listing, so its cap decision (#701)
     resolved = tuple(dict.fromkeys(item.candidates[0] for item in diagnostics
                                    if item.status is WorkspaceReferenceStatus.RESOLVED and item.reference in own))
     chosen = set(resolved)
@@ -227,7 +236,9 @@ def assemble_workspace_context_for_prompt(
         if not decision.allowed:
             excluded_counts[decision.reason] = excluded_counts.get(decision.reason, 0) + 1
     index = _build_eligible_file_index(candidate_paths, root)
-    references = _extract_file_references(task, _exists_in(root, index))
+    if literal_search_skipped(index.by_relative):  # the text is read as before; the record says why (#701)
+        excluded_counts[LITERAL_SEARCH_SKIPPED] = len(_unspellable(index.by_relative))
+    references = _extract_file_references(task, _exists_in(root, index), index.by_relative)
     diagnostics: list[WorkspaceReferenceDiagnostic] = []
     prioritized_paths: list[str] = []
     seen_resolved: set[str] = set()
@@ -244,7 +255,7 @@ def assemble_workspace_context_for_prompt(
                 prioritized_paths.append(resolved_path)
                 seen_resolved.add(resolved_path)
 
-    diagnostic_tuple = rank_ambiguity(tuple(diagnostics), task if prompt is None else prompt)
+    diagnostic_tuple = rank_ambiguity(tuple(diagnostics), task if prompt is None else prompt, listed=index.by_relative)
     blocking_stop_reason, blocking_message = _blocking_from_diagnostics(diagnostic_tuple)
 
     if blocking_stop_reason is not None:
@@ -320,12 +331,12 @@ def assemble_workspace_context_for_prompt(
 def resolve_task_references(task: str, policy: FilePolicy, listed: Sequence[str]) -> tuple[WorkspaceReferenceDiagnostic, ...]:
     """What the task names, resolved against an already known listing of admitted files, by the rules a full walk uses."""
     index = _build_eligible_file_index([policy.root / path for path in listed], policy.root)
-    found = (_resolve_reference(reference, policy, index) for reference in _extract_file_references(task, _exists_in(policy.root, index)))
+    found = (_resolve_reference(reference, policy, index) for reference in _extract_file_references(task, _exists_in(policy.root, index), index.by_relative))
     return tuple(item for item in found if item is not None)
 
 
-def extract_file_references(text: str, exists: Callable[[str], bool] | None = None) -> tuple[str, ...]:
-    return _extract_file_references(text, exists)
+def extract_file_references(text: str, exists: Callable[[str], bool] | None = None, listed: Iterable[str] = ()) -> tuple[str, ...]:
+    return _extract_file_references(text, exists, listed)
 
 
 def blocking_from_diagnostics(diagnostics: tuple[WorkspaceReferenceDiagnostic, ...]) -> tuple[str | None, str | None]:
@@ -366,18 +377,34 @@ def _blocking_from_diagnostics(
     return None, None
 
 
-def _extract_file_references(task: str, exists: Callable[[str], bool] | None = None) -> tuple[str, ...]:
-    """What the text names. `exists` says whether a workspace-relative path is there; without it only a quoted path is read whole."""
-    found: list[tuple[int, str]] = []
+def _extract_file_references(task: str, exists: Callable[[str], bool] | None = None, listed: Iterable[str] = ()) -> tuple[str, ...]:
+    """What the text names. `exists` says whether a workspace-relative path is there; without it only a quoted path is read whole.
+    `listed` is the workspace listing: a listed path the pattern cannot spell that the text holds literally is named whole (#701)."""
+    found = _main_matches(task, exists)
+    literal = _literal_hits(task, listed)
+    kept = [item for item in found if not any(start < item[1] and item[0] < end for start, end, _ in literal)]
+    first = {reference: start for start, _, reference in reversed(found)}  # main's names keep main's order (Codex review 4, F6)
+    references = list(dict.fromkeys(item[2] for item in sorted(kept + literal, key=lambda item: (first.get(item[2], item[0]), item[0]))))
+    return _with_secret_tokens(task, references)
+
+
+def _main_matches(task: str, exists: Callable[[str], bool] | None) -> list[tuple[int, int, str]]:
+    """Main's reading, unchanged: each pattern match, or the whole path #634 reads around it, with where it lies in the text."""
+    found: list[tuple[int, int, str]] = []
     for match in _FILE_REFERENCE_RE.finditer(task):
         whole = _whole_path(task, match.start(), match.end(), exists)
         if whole is None:
-            found.append((match.start(), match.group(0).replace("\\", "/")))
+            found.append((match.start(), match.end(), match.group(0).replace("\\", "/")))
         else:  # the earlier matches inside it are pieces of the one path, not files of their own (Codex review 1, finding 1)
             while found and found[-1][0] >= whole[0]:
                 found.pop()
-            found.append(whole)
-    references = list(dict.fromkeys(reference for _, reference in found))
+            found.append((whole[0], match.end(), whole[1]))
+    return found
+
+
+def _with_secret_tokens(task: str, found: list[str]) -> tuple[str, ...]:
+    """Main's secret-token passes, unchanged: dotfiles and key files the pattern misses are refused by name (#385)."""
+    references = list(found)
     for match in _PATH_TOKEN_RE.finditer(task):
         token = match.group(0).replace("\\", "/").rstrip(".")
         names_a_file = token.startswith(".") or "/" in token or token.lower() in _KEY_FILE_NAMES
@@ -388,6 +415,72 @@ def _extract_file_references(task: str, exists: Callable[[str], bool] | None = N
         if is_secret_path(token) and token not in references:
             references.append(token)
     return tuple(references)
+
+
+def _literal_hits(text: str, listed: Iterable[str]) -> list[tuple[int, int, str]]:
+    """#701: where the text holds a listed path, or the basename of one, that the pattern cannot spell, as a whole name: the character
+    on either side is no word character and no separator. Overlapping hits keep the longest. Only the listing is read, never the disk."""
+    odd = _unspellable(listed)
+    if not odd or len(odd) > _MAX_LITERAL_PATHS or not {char for path in odd for char in path if _odd(char)} & set(text):
+        return []  # none listed, too many to search (the caller records it), or the text holds none of their characters
+    hits: list[tuple[int, int, str]] = []
+    for spelling, reference in _spellings(odd).items():
+        at = text.find(spelling)
+        while at >= 0:
+            if _stands_alone(text, at, at + len(spelling)):
+                hits.append((at, at + len(spelling), reference))
+            at = text.find(spelling, at + 1)
+    chosen: list[tuple[int, int, str]] = []
+    for hit in sorted(hits, key=lambda item: (item[0] - item[1], item[0])):  # longest first
+        if not any(hit[0] < end and start < hit[1] for start, end, _ in chosen):
+            chosen.append(hit)
+    return chosen
+
+
+def _odd(char: str) -> bool:
+    return char.isascii() and not char.isalnum() and not char.isspace() and char not in _PLAIN  # #634 reads spaces and non-ASCII
+
+
+def _unspellable(listed: Iterable[str]) -> list[str]:
+    """The listed paths the reference pattern cannot spell: a character other than a letter, a digit or `_ . - /` (#701)."""
+    return [path for path in listed if any(_odd(char) for char in path) and _safe_relative_reference(path, listed=True) is not None]
+
+
+def _spellings(odd: Sequence[str]) -> dict[str, str]:
+    """Each way the text may write such a path, and the reference it is: the path with either separator, and a bare name the
+    pattern cannot spell, which main's bare-name resolution then reads (one owner resolves, several are ambiguous)."""
+    names = {spelling: path for path in odd for spelling in (path, path.replace("/", "\\"))}
+    names.update({base: base for base in (path.rsplit("/", 1)[-1] for path in odd) if any(_odd(char) for char in base)})
+    return names
+
+
+def _stands_alone(text: str, start: int, end: int) -> bool:
+    """The literal step's one syntax rule (#701): text[start:end] is a whole name when neither neighbour continues a name: a character
+    the pattern takes inside a segment (`_SEGMENT_CHAR`) or a separator. A leading `./` names the same path. On the right, an escaped
+    quote (\\" in history JSON) ends the name, and a `.` ends it only when no name character follows (a sentence's full stop), so
+    "x (1).tar" is not found inside "x (1).tar.gz". Case is compared exactly, as the listing compares."""
+    def name_char(char: str) -> bool:
+        return char != "" and (_SEGMENT_CHAR_RE.fullmatch(char) is not None or char in "/\\")
+
+    if text[max(0, start - 2):start] in ("./", ".\\") and not name_char(text[max(0, start - 3):max(0, start - 2)]):
+        start -= 2
+    if name_char(text[start - 1:start] if start else ""):
+        return False
+    if text[end:end + 2] in ('\\"', "\\'"):
+        return True
+    if text[end:end + 1] == ".":
+        return not name_char(text[end + 1:end + 2])
+    return not name_char(text[end:end + 1])
+
+
+def refused_by_name(reference: str) -> bool:
+    """Whether resolution refuses this reference by its name (#590: a device or a second name for a file), as `_resolve_reference` does."""
+    return ntpath.isreserved(reference)
+
+
+def literal_search_skipped(listed: Iterable[str]) -> bool:
+    """Whether the listing holds more such paths than the literal step searches, so the text is read as before (#701)."""
+    return len(_unspellable(listed)) > _MAX_LITERAL_PATHS
 
 
 def _whole_path(text: str, start: int, end: int, exists: Callable[[str], bool] | None) -> tuple[int, str] | None:
@@ -453,11 +546,11 @@ def _exists_in(root: Path, index: _EligibleFileIndex) -> Callable[[str], bool]:
     return lambda relative: relative in index.by_relative or disk(relative)
 
 
-def _safe_relative_reference(reference: str) -> Path | None:
+def _safe_relative_reference(reference: str, *, listed: bool = False) -> Path | None:
     candidate = Path(reference)
     if candidate.is_absolute() or ".." in candidate.parts or ":" in reference:
         return None
-    if any(char in reference for char in "*?[]"):
+    if any(char in reference for char in ("*?" if listed else "*?[]")):  # a listed name may hold brackets: no lookup globs (#701)
         return None
     return candidate
 
@@ -482,7 +575,7 @@ def _resolve_reference(
     policy: FilePolicy,
     index: _EligibleFileIndex,
 ) -> WorkspaceReferenceDiagnostic | None:
-    safe = _safe_relative_reference(reference)
+    safe = _safe_relative_reference(reference, listed=reference in index.by_relative or reference in index.by_basename)
     if safe is None:
         return None
     if ntpath.isreserved(reference):  # #590: a device or a second name for a file, refused by name and never looked up
