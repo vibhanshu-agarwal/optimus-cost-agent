@@ -1,0 +1,132 @@
+{
+ "schema": "plan12-memory-m2c.zed-ui.v1",
+ "plan": "12.15",
+ "issue": 673,
+ "release": "operator 2026-11-28, Claude chat: \"Yes, release Zed\" (memory-setup in a throwaway config root with its keyring entry and the pinned model download, durable launch approvals for two workspaces, two Zed agent entries, the index container optimus-memory-redis, a zero-paid Zed session)",
+ "candidate_hash_approval": "the operator approved the launch approvals in their own terminal: ws-why binds the staged candidate's shipped composition hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740, ws-legacy its Auto composition hex:1f71fe07526190f60adb50c24d847fa09015f5a99624a252322797b38c80529a; both revoked after the session",
+ "code_head": "git:ba9ee0b0d37382935c501cb6df4804bbd9718f13",
+ "client": "Zed (operator-typed prompts); computer use at click tier opened the panel, started threads with +, switched the mode and captured screenshots",
+ "agents": {
+  "optimus-p1215-why": "ws-why; OPTIMUS_AGENT_MODEL anthropic/claude-haiku-5.5 (the candidate's context_budget entry); own Gateway 18785",
+  "optimus-p1215-legacy": "ws-legacy; OPTIMUS_AGENT_MODEL auto (a fixed Gemini model is refused: only Haiku is an eligible agent model); the stub serves no classifier path, so Auto falls back to google/gemini-4-hydrogen, which has no context budget; own Gateway 18786"
+ },
+ "attach_gate": "before each session's first model prompt: one optimus-agent, started from that workspace's Zed window, its Gateway on its own port with the stub on 18797 as its only upstream URL, nothing on 8765; checked again after the restart",
+ "upstream": "local stub http://127.0.0.1:18797/api/v1 only, never forwards; provider key a dummy",
+ "paid_calls": "0",
+ "stub_requests": {
+  "total": 9,
+  "served_haiku": 5,
+  "served_gemini": 2,
+  "refused_classifier_unexpected_path": 2
+ },
+ "steps": [
+  {
+   "case": "no snapshot",
+   "prompt": "/why (first message of the ws-why thread)",
+   "observed": "'No context explanation is available for this session yet.' with the on-disk note; nothing at the stub",
+   "pass": true,
+   "screenshot": "step1-why-no-snapshot.jpg"
+  },
+  {
+   "case": "expanded allowance",
+   "prompt": "explain the timeout in src/gateway/config.py [p1215:R1], then /why 4",
+   "observed": "'index pack: 18735 of 19660 tokens'; 'pack budget: model-aware, ceiling 32768, target 19660, legacy floor 16384, allowance 19660 tokens (policy m2c-v1)'; stub request 24,963 bytes",
+   "pass": true,
+   "screenshot": "step3-why-page4-fit-zoom.jpg"
+  },
+  {
+   "case": "overflow within C",
+   "prompt": "summarise docs/design/long-notes.md [p1215:R1] (22,605 bytes), then /why 3",
+   "observed": "'index pack: 23751 of 24061 tokens'; allowance 24061 (required text plus 1,024, above T, within C); stub request 30,360 bytes; /why 4 named the valid range ('3 page(s)')",
+   "pass": true,
+   "screenshot": "step5-why3-fit-zoom.jpg"
+  },
+  {
+   "case": "over C, Agent mode",
+   "prompt": "summarise docs/design/huge-notes.md [p1215:R1] (37,485 bytes), then /why",
+   "observed": "/why: 'required evidence: stopped with REQUIRED_WORKSPACE_FILE_TOO_LARGE', 'index pack: unavailable', 'docs/design/huge-notes.md: too large for the context'; but the turn still sent one main request (6,732 bytes, without the file) and Zed showed no refusal",
+   "pass": false,
+   "screenshot": "step6-why-zoom.jpg"
+  },
+  {
+   "case": "over C, Chat mode",
+   "prompt": "the same prompt after switching the thread to Chat",
+   "observed": "visible refusal: \"Workspace reference 'docs/design/huge-notes.md' exceeds the available context budget. Retry with a smaller scope.\"; nothing at the stub (matches G2's probe)",
+   "pass": true,
+   "screenshot": "step6b-chat-visible-refusal.jpg"
+  },
+  {
+   "case": "exact follow-up",
+   "prompt": "and which setting there controls the second attempt? [p1215:R1] (Agent mode), then /why",
+   "observed": "the header names turn 5, this follow-up; but the turn stopped its required evidence with REQUIRED_WORKSPACE_FILE_TOO_LARGE, 'src/gateway/config.py: too large for the context' (72 bytes) and no index pack",
+   "pass": true,
+   "screenshot": "step7-why-turn5-zoom.jpg"
+  },
+  {
+   "case": "restart",
+   "prompt": "Zed quit and reopened on ws-why; a fresh thread (resume is unsupported); /why, then the step-2 prompt and /why 4",
+   "observed": "/why: no snapshot; then 'Context index: ready, 6 of 6 files', request 24,964 bytes, and the same model-aware line (generation 15)",
+   "pass": true,
+   "screenshot": "step9-why4-fit-zoom.jpg"
+  },
+  {
+   "case": "cold index (unavailable map)",
+   "prompt": "first turn on ws-legacy, then /why",
+   "observed": "'Context index: building, nothing published yet'; /why: 'index pack: unavailable', 'retrieval: unpublished; channels: all refused SCOPE_UNKNOWN', no budget line",
+   "pass": true,
+   "screenshot": "step10-legacy-why-cold.jpg"
+  },
+  {
+   "case": "legacy allowance",
+   "prompt": "the same prompt on the ready ws-legacy index (Auto fell back to Gemini), then /why 4",
+   "observed": "'index pack: 15831 of 16384 tokens'; 'pack budget: legacy, ceiling 16384 tokens (policy m2c-v1)'",
+   "pass": true,
+   "screenshot": "step10-legacy-why4-fit-zoom.jpg"
+  }
+ ],
+ "result": "PARTIAL: every /why case renders correctly in real Zed (no snapshot, cold, legacy and expanded allowance, overflow within C, exact follow-up, restart); the over-ceiling case refuses visibly with no send in Chat mode only. In Agent mode the required-evidence stop is recorded but the turn still sends a main request without the file and shows no refusal",
+ "findings": [
+  "Z1: over C in Agent mode, the required-evidence stop does not stop the turn: one main request went out without the file and no refusal was shown (Chat refuses before any send; G2's probe runs Chat only)",
+  "Z2: once a file over C was named in a thread, a later Agent turn that named no file also stopped its required evidence with REQUIRED_WORKSPACE_FILE_TOO_LARGE and lost its index pack, and /why named src/gateway/config.py (72 bytes) as too large; a fresh thread recovered. Inference, not yet traced in code: required references accumulate across a thread's turns",
+  "Z3: /why 'automatic context: <n> of 16384 bytes' shows n above 16,384 whenever the expanded pack exceeds the legacy 16 KiB (18,767 and 23,784); within bounds under legacy (15,864). A label or measure mismatch in the explanation, not an overrun"
+ ],
+ "observations": [
+  "the explanation pages at 40 entries: about 130 indexed note sections put the Fit section on page 3 or 4",
+  "Zed restored Bundle H's ws-2 window behind each launch; its agent entry was gone, so it never started an agent",
+  "Zed wrote default_config_options.mode into the optimus-p1215-why entry when the mode was switched; teardown restored the settings byte-exact from the backup"
+ ],
+ "evidence": {
+  "step0-thread-ready.jpg": "hex:b8f5d4148315405a3b137759936bdec38eb4c56a7960f53820f506aa6800ba0f",
+  "step1-why-no-snapshot.jpg": "hex:4eb86202b18cb86e5814a464ed1dfc5424358982e4f8ce2fb0ce3e290cf80298",
+  "step10-legacy-cold-turn.jpg": "hex:bdcf9b4013da7602b6ed2890d1e1cf3a5a9bc4aca6b304140e20a847356adab8",
+  "step10-legacy-ready-turn.jpg": "hex:9bcf6575b8893e86240d72abce34c7f1ac785eb0d62c4d9abcb518c5c96a7d00",
+  "step10-legacy-thread-ready.jpg": "hex:2d6062ae50dd434431d705f823f10952d169edb1b12d7b3be7efd0938db6b821",
+  "step10-legacy-why-cold.jpg": "hex:1132ff2963da5344b6fc01f268fa0f7384f306752a2f748875cd5296a310c1e2",
+  "step10-legacy-why4-fit-zoom.jpg": "hex:0f04aa5b11691fed2783bf551552b45446f4a6264841764b159794d780c1a28b",
+  "step10-legacy-why4.jpg": "hex:94a64bca3c6f69c4510ffe7a3a1243258cb5fa16e8686433118e11c239ae7c79",
+  "step2-first-turn.jpg": "hex:fcf89abd9b1b0dffcb9d7c35c1d491059cf83d9ee0d19cc5a468e9d42deb488e",
+  "step3-why-page1.jpg": "hex:91d513eef6e828edf85f411d37fcd6fac8440095a40d277eb7d6200ffd3b3f2b",
+  "step3-why-page4-fit-zoom.jpg": "hex:9170852bec5d66aff5d06fd2241118ee8ac9ecc21da1bf0fd8b6c2c5446ee328",
+  "step3-why-page4-model-aware.jpg": "hex:401652a67a25186735cbc500610afed35c03b163d24cd6dc3f6e0abe302846df",
+  "step5-overflow-turn.jpg": "hex:99a9fbaffdb591327995fa7084a5f881dd262ddfbf645597b3ca5e5c8fc5395c",
+  "step5-why3-fit-zoom.jpg": "hex:019da8b0079d65e0dcff3b5f5744e2772a1a76377c83ce3eb86a7f6154e1826b",
+  "step5-why3-overflow.jpg": "hex:dcb3d3ee6f5eabac767ee23187a26b1c6aa6ad54b795b7c2035264d9c703bdd2",
+  "step5-why4-page-range.jpg": "hex:2035f338252226633558acd6febba963528439b8fabe007a0f2ca16cef3f8417",
+  "step6-huge-turn-sent.jpg": "hex:650659ac2460f09f1a2a147d681d30a43e3500be7b3fadd99480d374a9f8d525",
+  "step6-why-required-stop.jpg": "hex:95517efcb65e4b710fe2916fb4bdb9f8825d78da3e3dfc46213b2fa107856d98",
+  "step6-why-zoom.jpg": "hex:08af7ae14e02f861f3278073f8708b6d78c59a2772345e9a477a62d7d6972060",
+  "step6b-chat-visible-refusal.jpg": "hex:4bea32d0d3b5b23a63d6e42bb620a8ddf7e7b3e3987f59a141ce3e5bbd165617",
+  "step7-follow-up-turn.jpg": "hex:402e22e18cbf0a5a8511f87b52c7bd77db00877a9a67dbd64ab2fcc2d7699010",
+  "step7-why-turn5-zoom.jpg": "hex:22edf97b592b34c35cbfa363b02aa396b3b2e7d1477d94cf3906064e51c01c49",
+  "step7-why-turn5.jpg": "hex:2d9cdd965d29e4a4a9a1fbb524a2a82625beacbe21564eb4683aaa299dbeae6f",
+  "step9-restart-fresh-thread.jpg": "hex:d69def85d9a0a1bede8cb47706bcba79452bc79a19aba8714dbd31d6ae4d671e",
+  "step9-restart-resume-unsupported.jpg": "hex:47caa56b4e033349b4c149df6f4b15975b0209098578c46fb22b22cf759669ba",
+  "step9-turn-after-restart.jpg": "hex:c7f7dec751adec9fb1dcc39024d35d50de0617ed1ced389fa93f1901761a248e",
+  "step9-why-no-snapshot-after-restart.jpg": "hex:a6c23d403a49647b87d3ee1652e4cb9ff8a6611bd7456fe109abd13b0b101e0f",
+  "step9-why4-fit-zoom.jpg": "hex:82cf9a210b0129d92cf663f76f2b6a991ede4203ffde747d922ebc12aaf8fce3",
+  "step9-why4-model-aware-after-restart.jpg": "hex:fd8704143ce3a3a04b61a67a673d714c955b678f9cf321df21b6a01ee25ec876",
+  "stub-requests.ndjson": "hex:57e9f33f69c467d883ca2d2bdccaef7d5a39b2ed602b8e79d4bf4b5b65202296"
+ },
+ "evidence_root": "optimus-handoff/p1215-zed/evidence (screenshots and the stub's request log: counts, paths and body digests, never bodies)",
+ "teardown": "Zed quit; the Zed entries removed (settings restored byte-exact from the backup); stub stopped; container optimus-memory-redis and volume optimus-memory-redis-data removed; both launch approvals revoked (check-config finds none); the keyring entry deletion by the operator"
+}
