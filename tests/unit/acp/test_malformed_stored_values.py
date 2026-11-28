@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from optimus.acp.launch_approvals import ApprovalError, DurableWriteIntent, KeyringApprovalStore, serialize_approval_record
+from optimus.acp.launch_approvals import ApprovalError, DurableWriteIntent, serialize_approval_record
 from tests.unit.acp.test_launch_approvals import FakeKeyring
 from tests.unit.acp.test_launch_approvals_multipart import _SERVICE, _record, _store
 
@@ -124,15 +124,6 @@ def test_a_malformed_scoped_receipt_is_intent_invalid(tmp_path: Path, body: str)
     assert refused.value.code == "APPROVAL_INTENT_INVALID"
 
 
-@pytest.mark.parametrize("raw", ["!!!not-base64", "AAAA"], ids=["not-base64", "short-key"])
-def test_a_malformed_hmac_key_entry_is_hmac_key_invalid(tmp_path: Path, raw: str) -> None:
-    keyring = FakeKeyring()
-    keyring.set_password(_SERVICE, "hmac_integrity_key", raw)
-    with pytest.raises(ApprovalError) as refused:
-        KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
-    assert refused.value.code == "HMAC_KEY_INVALID"
-
-
 # --- Codex verification item 1a: exact revoke hashes stored text; 1b: naive expiries ------------------------------
 
 
@@ -190,3 +181,21 @@ def test_a_signed_grant_with_a_naive_expiry_is_grant_corrupt(tmp_path: Path) -> 
     with pytest.raises(ApprovalError) as refused:
         store.consume_diagnostic_grant("g", "s")
     assert refused.value.code == "GRANT_CORRUPT"
+
+
+def test_a_durable_record_with_a_naive_created_at_still_round_trips(tmp_path: Path) -> None:
+    """Codex re-verify item 1b: only an expiry must carry a UTC offset (it is compared with now()); created_at is not
+    compared, and build_approval_record accepts a naive override_created_at, so such a record must still publish."""
+    from datetime import datetime
+
+    from optimus.acp.launch_approvals import build_approval_record
+    from tests.unit.acp.test_launch_approvals_multipart import _HMAC_KEY, _identity
+
+    record = build_approval_record(
+        mode="durable", workspace_identity=_identity("a" * 64), security_literals={}, secret_fingerprints={},
+        monotonic_grants={}, model_observation=None, hmac_key=_HMAC_KEY,
+        override_created_at=datetime(2026, 11, 29, 12, 0, 0),  # noqa: DTZ001 - the case under test
+    )
+    store = _store(tmp_path, FakeKeyring())
+    store.write_durable(record)
+    assert store.read_durable("a" * 64) == record

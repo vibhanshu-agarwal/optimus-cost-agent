@@ -21,6 +21,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from optimus.acp.launch_approvals import (
     LAUNCH_POLICY_COMPATIBILITY,
+    REVOKE_REACH,
     ApprovalError,
     ApprovalMode,
     ClientMcpReviewDisplay,
@@ -181,9 +182,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # revoke
     subparsers.add_parser(
         "revoke",
-        help=(
-            "Revoke this workspace's durable approval: this workspace's current durable entry (a scoped approval published there included; its receipt file is left alone), its current legacy entry, and the legacy source that the current entry names in authenticated provenance, if any."
-        ),
+        help="Revoke this workspace's durable approval. " + REVOKE_REACH,
     )
 
     # rotate-key
@@ -962,7 +961,7 @@ def _cmd_revoke(workspace_root: Path) -> int:
 
     store.revoke_workspace(state.identity.digest, legacy_digest=state.legacy_v2_digest)
     print(
-        "optimus-trust: durable approval revoked; confirmed absent: this workspace's current durable entry (a scoped approval published there included; its receipt file is left alone), its current legacy entry, and the legacy source that the current entry names in authenticated provenance, if any."
+        "optimus-trust: durable approval revoked; every address it reaches is confirmed absent. " + REVOKE_REACH
     )
     return 0
 
@@ -971,12 +970,8 @@ def _cmd_rotate_key(workspace_root: Path) -> int:
     """Rotate the HMAC integrity key."""
     _require_tty()
 
-    import keyring as keyring_backend
-
-    # Bundle L: the one command that opens the store without decoding the stored key, so it also repairs a malformed one.
-    KeyringApprovalStore.rotate_key_entry(
-        keyring_backend=keyring_backend, runtime_root=_resolve_trusted_roots().approval_runtime_root
-    )
+    store, _ = _resolve_store(workspace_root)
+    store.rotate_hmac_key()
     print("optimus-trust: HMAC key rotated. All existing approvals are invalidated.")
     return 0
 
