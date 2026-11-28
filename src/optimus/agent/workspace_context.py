@@ -4,7 +4,7 @@ import hashlib
 import ntpath
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -35,6 +35,10 @@ _WHOLE_PATH_WINDOW = 256  # shortcut: a whole path is looked for at most this fa
 _PATH_TOKEN_RE = re.compile(r"(?<![\w./\\-])[A-Za-z0-9_.\\/-]+(?![\w/\\-])")
 _QUOTED_TOKEN_RE = re.compile(r"([`'\"])([A-Za-z0-9_.\\/-]+)\1")
 _KEY_FILE_NAMES = frozenset({"id_rsa", "id_ed25519"})
+# #701: a listed path whose name holds punctuation the pattern cannot take ("New folder (2)/a.py", "file (1).txt") is found by
+# searching the text for it literally; the pattern's own reading is unchanged, except that a match inside such a hit is a piece of it.
+_PLAIN = frozenset("_.-/")
+_MAX_LITERAL_PATHS = 4096  # shortcut: past this many such listed paths the text is read as before; raise it if a workspace needs more
 
 
 class WorkspaceReferenceStatus(StrEnum):
@@ -124,7 +128,9 @@ def rank_ambiguity(diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], task: 
     names when the task does not name it (Codex CP3 review 1, finding 1)."""
     if not any(item.status is WorkspaceReferenceStatus.AMBIGUOUS for item in diagnostics):
         return diagnostics
-    own = set(_extract_file_references(task, {item.reference for item in diagnostics}.__contains__))  # a whole path resolved already (#634)
+    named = {item.reference for item in diagnostics}
+    own = set(_extract_file_references(task, named.__contains__, [item.candidates[0] for item in diagnostics
+                                                                  if item.status is WorkspaceReferenceStatus.RESOLVED]))  # #634, #701
     resolved = tuple(dict.fromkeys(item.candidates[0] for item in diagnostics
                                    if item.status is WorkspaceReferenceStatus.RESOLVED and item.reference in own))
     chosen = set(resolved)
@@ -227,7 +233,7 @@ def assemble_workspace_context_for_prompt(
         if not decision.allowed:
             excluded_counts[decision.reason] = excluded_counts.get(decision.reason, 0) + 1
     index = _build_eligible_file_index(candidate_paths, root)
-    references = _extract_file_references(task, _exists_in(root, index))
+    references = _extract_file_references(task, _exists_in(root, index), index.by_relative)
     diagnostics: list[WorkspaceReferenceDiagnostic] = []
     prioritized_paths: list[str] = []
     seen_resolved: set[str] = set()
@@ -320,12 +326,12 @@ def assemble_workspace_context_for_prompt(
 def resolve_task_references(task: str, policy: FilePolicy, listed: Sequence[str]) -> tuple[WorkspaceReferenceDiagnostic, ...]:
     """What the task names, resolved against an already known listing of admitted files, by the rules a full walk uses."""
     index = _build_eligible_file_index([policy.root / path for path in listed], policy.root)
-    found = (_resolve_reference(reference, policy, index) for reference in _extract_file_references(task, _exists_in(policy.root, index)))
+    found = (_resolve_reference(reference, policy, index) for reference in _extract_file_references(task, _exists_in(policy.root, index), index.by_relative))
     return tuple(item for item in found if item is not None)
 
 
-def extract_file_references(text: str, exists: Callable[[str], bool] | None = None) -> tuple[str, ...]:
-    return _extract_file_references(text, exists)
+def extract_file_references(text: str, exists: Callable[[str], bool] | None = None, listed: Iterable[str] = ()) -> tuple[str, ...]:
+    return _extract_file_references(text, exists, listed)
 
 
 def blocking_from_diagnostics(diagnostics: tuple[WorkspaceReferenceDiagnostic, ...]) -> tuple[str | None, str | None]:
@@ -366,18 +372,21 @@ def _blocking_from_diagnostics(
     return None, None
 
 
-def _extract_file_references(task: str, exists: Callable[[str], bool] | None = None) -> tuple[str, ...]:
-    """What the text names. `exists` says whether a workspace-relative path is there; without it only a quoted path is read whole."""
-    found: list[tuple[int, str]] = []
+def _extract_file_references(task: str, exists: Callable[[str], bool] | None = None, listed: Iterable[str] = ()) -> tuple[str, ...]:
+    """What the text names. `exists` says whether a workspace-relative path is there; without it only a quoted path is read whole.
+    `listed` is the workspace listing: a listed path the pattern cannot spell that the text holds literally is named whole (#701)."""
+    found: list[tuple[int, int, str]] = []
     for match in _FILE_REFERENCE_RE.finditer(task):
         whole = _whole_path(task, match.start(), match.end(), exists)
         if whole is None:
-            found.append((match.start(), match.group(0).replace("\\", "/")))
+            found.append((match.start(), match.end(), match.group(0).replace("\\", "/")))
         else:  # the earlier matches inside it are pieces of the one path, not files of their own (Codex review 1, finding 1)
             while found and found[-1][0] >= whole[0]:
                 found.pop()
-            found.append(whole)
-    references = list(dict.fromkeys(reference for _, reference in found))
+            found.append((whole[0], match.end(), whole[1]))
+    literal = _literal_hits(task, listed)
+    kept = [item for item in found if not any(start < item[1] and item[0] < end for start, end, _ in literal)]
+    references = list(dict.fromkeys(reference for _, _, reference in sorted(kept + literal)))
     for match in _PATH_TOKEN_RE.finditer(task):
         token = match.group(0).replace("\\", "/").rstrip(".")
         names_a_file = token.startswith(".") or "/" in token or token.lower() in _KEY_FILE_NAMES
@@ -388,6 +397,36 @@ def _extract_file_references(task: str, exists: Callable[[str], bool] | None = N
         if is_secret_path(token) and token not in references:
             references.append(token)
     return tuple(references)
+
+
+def _literal_hits(text: str, listed: Iterable[str]) -> list[tuple[int, int, str]]:
+    """#701: where the text holds a listed path, or the basename of one, that the pattern cannot spell, as a whole name: the character
+    on either side is no word character and no separator. Overlapping hits keep the longest. Only the listing is read, never the disk."""
+    odd = [path for path in listed if any(not char.isalnum() and char not in _PLAIN for char in path)]
+    if not odd or len(odd) > _MAX_LITERAL_PATHS:
+        return []
+    names = {spelling: path for path in odd for spelling in (path, path.replace("/", "\\"))}
+    names.update({base: base for base in (path.rsplit("/", 1)[-1] for path in odd) if not _FILE_REFERENCE_RE.fullmatch(base)})  # a bare name
+    hits: list[tuple[int, int, str]] = []
+    for spelling, reference in names.items():
+        at = text.find(spelling)
+        while at >= 0:
+            end = at + len(spelling)
+            before, after = text[at - 1:at], text[end:end + 1]
+            escaped_quote = text[end:end + 2] in ('\\"', "\\'")  # a closing quote escaped in history JSON
+            longer = after == "." and _name_glued(text[end + 1:end + 2])  # "draft (1).tar" inside "draft (1).tar.gz"
+            if not _name_glued(before) and not longer and (escaped_quote or not _name_glued(after)):
+                hits.append((at, end, reference))
+            at = text.find(spelling, at + 1)
+    chosen: list[tuple[int, int, str]] = []
+    for hit in sorted(hits, key=lambda item: (item[0] - item[1], item[0])):  # longest first
+        if not any(hit[0] < end and start < hit[1] for start, end, _ in chosen):
+            chosen.append(hit)
+    return chosen
+
+
+def _name_glued(char: str) -> bool:
+    return char != "" and (char.isalnum() or char in "_/\\")
 
 
 def _whole_path(text: str, start: int, end: int, exists: Callable[[str], bool] | None) -> tuple[int, str] | None:
@@ -457,7 +496,7 @@ def _safe_relative_reference(reference: str) -> Path | None:
     candidate = Path(reference)
     if candidate.is_absolute() or ".." in candidate.parts or ":" in reference:
         return None
-    if any(char in reference for char in "*?[]"):
+    if any(char in reference for char in "*?"):  # brackets are name characters: no lookup globs (#701)
         return None
     return candidate
 
