@@ -427,8 +427,8 @@ def _assert_monotone(text: str, listed: list[str]) -> None:
         if not any(first < end and start < last for first, last, _ in hits):
             assert reference in new, (text, reference, start)
     hit_names = {reference for _, _, reference in hits}
-    for reference in main:  # main's secret-token references have no occurrence span; they survive whole (Codex verification check)
-        if reference not in {name for _, _, name in occurrences}:
+    for reference in workspace_context._with_secret_tokens(text, []):  # main's secret-token references survive whole, every one
+        if reference in main:  # (Codex verification checks: also one a pattern match inside a hit shares, as .env.local in .env.local!)
             assert reference in new, (text, reference)
     for reference in hit_names:  # and every validated hit is in the result
         assert reference in new, (text, reference)
@@ -459,6 +459,7 @@ def test_monotone_over_main_on_generated_prompts(pieces, listed, noise):
 @pytest.mark.parametrize(("text", "listed", "faulty"), [
     ("Read .env and a.py!", ["a.py!"], ("a.py!",)),  # main's secret reference dropped
     ("Read a(b).py.", ["a(b).py"], ()),  # the validated hit dropped
+    ("Read .env.local!", [".env.local!"], (".env.local!",)),  # a secret reference whose name a hit also covers, dropped
 ])
 def test_the_monotone_check_requires_secret_references_and_hits_to_survive(text, listed, faulty, monkeypatch):
     """Codex verification check, F7: the check fails a result that drops either."""
