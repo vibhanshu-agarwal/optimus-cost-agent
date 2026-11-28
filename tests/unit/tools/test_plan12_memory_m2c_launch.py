@@ -384,6 +384,15 @@ def test_g2_refuses_without_its_release_before_anything_starts(tmp_path, monkeyp
         m2c.run_gate({"authorization": ""}, ROOT, tmp_path / "g2.json")
 
 
+def test_g2_refuses_an_unclean_tree_before_anything_starts(tmp_path, monkeypatch):
+    """Plan 12.15 CP2 (Fable 5.2, should-fix 2): G2's report stamps HEAD as the tested source, so uncommitted changes refuse it first."""
+    real = m2b._git  # noqa: SLF001
+    monkeypatch.setattr(m2b, "_git", lambda repository, *args: " M src/optimus/a.py" if args[:1] == ("status",) else real(repository, *args))
+    monkeypatch.setattr(m2b, "provisioned", lambda *a, **k: pytest.fail("provisioned from an unclean tree"))
+    with pytest.raises(m2c.LaunchRefused, match="clean checkout"):
+        m2c.run_gate({"authorization": "operator, test"}, ROOT, tmp_path / "g2.json")
+
+
 def test_the_digests_this_module_pins_exist():
     assert all((ROOT / rel).is_file() for rel in m2c.PINNED_FILES)
     assert hashlib.sha256((ROOT / m2c.CASES).read_bytes()).hexdigest() == m2c.SEALED_CASES_SHA256.removeprefix("hex:")

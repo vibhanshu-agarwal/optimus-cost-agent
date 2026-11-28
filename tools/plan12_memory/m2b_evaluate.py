@@ -807,7 +807,7 @@ def pack_blocks(capture: Capture, pack: Pack) -> dict[str, list[str]] | None:
         return None
     digest = lambda text: "hex:" + hashlib.sha256(text.encode("utf-8")).hexdigest()  # noqa: E731
     return {"signatures": [digest(line) for line in signatures], "bodies": [digest(block) for block in bodies],
-            "items": [[hit.id, item.disclosure] for hit, item in pairs]}
+            "items": [[f"hit:{hit.id}", item.disclosure] for hit, item in pairs]}  # prefixed: a bare hex id trips the secret scan (Plan 12.15)
 
 
 def _subsequence(part: Sequence[str], whole: Sequence[str]) -> bool:

@@ -321,6 +321,8 @@ def run_gate(config: Mapping[str, Any], repository: Path, out: Path) -> dict[str
     the rows' own session and its gates, the over-ceiling probe, then the rehearsal of every row in the plan's order."""
     if not config.get("authorization"):
         raise LaunchRefused("no recorded release for G2 (it provisions the index container)")
+    if m2b._git(repository, "status", "--porcelain", "--untracked-files=no"):  # noqa: SLF001 - its report stamps HEAD as the tested source (CP2)
+        raise LaunchRefused("G2 needs a clean checkout: its report records HEAD as the source it tested")
     m2b._no_provider_key()  # noqa: SLF001
     cases = _sealed(repository, CASES, SEALED_CASES_SHA256)
     if counts(cases, "g2") != G2_COUNTS:

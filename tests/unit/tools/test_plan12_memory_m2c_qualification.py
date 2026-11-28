@@ -92,7 +92,7 @@ def test_two_hits_with_one_key_pair_by_position():
     assert "a.py:1-2 f: one" in pack.text and "a.py:1-2 f: two" in pack.text, "the arrangement under test"
     blocks = ev.pack_blocks(capture, pack)
     assert blocks is not None and len(blocks["signatures"]) == 2 and len(blocks["bodies"]) == 2
-    assert blocks["items"] == [["one", "body"], ["two", "body"]], "each pack item keeps its own hit id"
+    assert blocks["items"] == [["hit:one", "body"], ["hit:two", "body"]], "each pack item keeps its own hit id, prefixed so a report never carries a bare hex id"
 
 
 def test_a_promotion_keeps_u_and_a_demotion_an_absence_or_a_lost_block_fails():
