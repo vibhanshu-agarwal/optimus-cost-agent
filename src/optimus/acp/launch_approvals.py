@@ -71,10 +71,14 @@ _LOCK_POLL_SECONDS = 0.02
 _LOCK_FILE_NAME = "approval-service.lock"
 # Errnos a non-blocking acquire reports when another holder has the lock (msvcrt: EACCES; flock: EWOULDBLOCK).
 _CREDENTIAL_FUNCTIONS = frozenset({"CredRead", "CredWrite", "CredDelete"})
+_KEY_REPAIR_DETAIL = (
+    "the approval store's HMAC key entry cannot be decoded; run optimus-trust rotate-key, then approve again "
+    "(rotation invalidates every existing approval)"
+)
 _LEGACY_PRESENT_DETAIL = (
     "a legacy (pre-v3) approval entry exists for this workspace and no longer authorizes; optimus-trust revoke with the "
     "same --workspace-root removes it, together with this workspace's current durable entry (approve again afterwards); "
-    "it does not touch scoped receipts or one-shot approvals"
+    "it leaves receipt files and one-shot approvals alone"
 )
 
 
@@ -501,6 +505,8 @@ def _deserialize_approval_record(raw: str, *, hmac_key: bytes) -> ApprovalRecord
         schema_version = data["schema_version"]
         created_at = datetime.fromisoformat(data["created_at"])
         expires_at = datetime.fromisoformat(data["expires_at"]) if data.get("expires_at") else None
+        if created_at.tzinfo is None or (expires_at is not None and expires_at.tzinfo is None):
+            raise ValueError("approval record times must carry a UTC offset")  # else comparing with now() raises
         if schema_version == LEGACY_APPROVAL_SCHEMA_VERSION:
             identity_format_version = 2
             provenance = None
@@ -716,7 +722,8 @@ class DurableWriteIntent:
 
 
 def _record_digest(serialized: str) -> str:
-    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+    # surrogatepass: stored text holding a lone surrogate hashes (and so fails to match) instead of raising (Bundle L).
+    return hashlib.sha256(serialized.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _part_payloads(serialized: str) -> tuple[str, ...]:
@@ -759,13 +766,35 @@ class KeyringApprovalStore:
 
     @staticmethod
     def _decode_key(raw: str) -> bytes:
+        """The stored key, or HMAC_KEY_INVALID naming the repair; never the entry's contents or length."""
         try:
             key = base64.b64decode(raw, altchars=b"-_", validate=True)
-        except ValueError as exc:
-            raise ApprovalError(code="HMAC_KEY_INVALID") from exc
+        except (TypeError, ValueError):
+            key = b""
         if len(key) != 32:
-            raise ApprovalError(code="HMAC_KEY_INVALID")
+            raise ApprovalError(code="HMAC_KEY_INVALID", detail=_KEY_REPAIR_DETAIL)
         return key
+
+    @classmethod
+    def rotate_key_entry(cls, *, keyring_backend: Any, runtime_root: Path) -> KeyringApprovalStore:
+        """Replace the HMAC key without decoding the existing one: the repair for a malformed key (Bundle L).
+
+        The only path that opens the store without decoding the stored key, and only to replace it. The entry is
+        read first so a backend read failure stays APPROVAL_STORE_READ_FAILED and nothing is rotated; its value is
+        never decoded or used, as in a normal rotation, which also only overwrites the old key.
+        """
+        store = cls(keyring_backend=keyring_backend, runtime_root=runtime_root, hmac_key=secrets.token_bytes(32))
+        with store._service_lock():
+            store._get(_HMAC_KEY_ENTRY)
+            store._write_key(store._hmac_key)
+        return store
+
+    def _write_key(self, key: bytes) -> None:
+        """Store `key` and confirm it by a read-back. The caller holds the service lock."""
+        encoded = base64.urlsafe_b64encode(key).decode("ascii")
+        self._set(_HMAC_KEY_ENTRY, encoded)
+        if self._get(_HMAC_KEY_ENTRY) != encoded:
+            raise ApprovalError(code="APPROVAL_STORE_WRITE_FAILED", detail="HMAC key read-back mismatch")
 
     def _check_scoped_key(self) -> None:
         if self._existing_only and not hmac.compare_digest(self._read_existing_key(), self._hmac_key):
@@ -1267,6 +1296,8 @@ class KeyringApprovalStore:
                 expires_at=datetime.fromisoformat(data["expires_at"]),
                 record_hmac=data["record_hmac"],
             )
+            if grant.expires_at.tzinfo is None:
+                raise ValueError("diagnostic grant expiry must carry a UTC offset")
             matches = hmac.compare_digest(grant.record_hmac, compute_grant_hmac(grant, hmac_key=self._hmac_key))
         except (ValueError, RecursionError, KeyError, OverflowError, TypeError) as exc:
             raise ApprovalError(code="GRANT_CORRUPT") from exc
@@ -1288,17 +1319,18 @@ class KeyringApprovalStore:
     def revoke_workspace(self, workspace_digest: str, *, legacy_digest: str) -> None:
         """Revoke a workspace's durable approval at the addresses below; on return each is confirmed absent.
 
-        It reaches exactly three addresses: the v3 entry, the current legacy address and a legacy source an
-        authenticated entry names. It cannot reach a legacy record at an address the workspace no longer resolves to
-        (inert: lookup never reads legacy addresses), scoped receipts' records under another digest, or one-shot
-        records.
+        It reaches exactly these addresses: the v3 entry (a scoped approval published there included; the receipt
+        file is not touched), the current legacy address, and the legacy source that the v3 entry names in
+        authenticated provenance, if any. It does not reach a legacy record at an address the workspace no longer
+        resolves to (inert: lookup never reads legacy addresses) or one-shot records.
 
         `legacy_digest` is the workspace's current legacy (identity v2) address, which the caller resolved from the
         workspace itself: it is deleted whatever it holds, authenticated or not, as is the legacy source an
         authenticated record names in its provenance. Deletion is the safe direction, and lookup never promotes legacy
-        approvals (#433 R1), so an entry that cannot be authenticated is deleted too. Legacy addresses go first: a
-        failure part-way leaves the v3 record active (revoke again), never a legacy record alone. A backend read
-        failure is raised as such and is never treated as damage.
+        approvals (#433 R1), so an entry that cannot be authenticated is deleted too. Legacy addresses go first, so a
+        failure while deleting them leaves the v3 entry in place (pinned by a test); any failure raises, and then
+        nothing is claimed about what remains (revoke again). A backend read failure is raised as such and is never
+        treated as damage.
         """
         entry_key = f"durable:{workspace_digest}"
         with self._service_lock():
@@ -1318,9 +1350,8 @@ class KeyringApprovalStore:
         WARNING: This invalidates all existing approval records.
         """
         key = secrets.token_bytes(32)
-        encoded = base64.urlsafe_b64encode(key).decode("ascii")
         with self._service_lock():
-            self._set(_HMAC_KEY_ENTRY, encoded)
+            self._write_key(key)
         self._hmac_key = key
 
 

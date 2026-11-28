@@ -131,3 +131,62 @@ def test_a_malformed_hmac_key_entry_is_hmac_key_invalid(tmp_path: Path, raw: str
     with pytest.raises(ApprovalError) as refused:
         KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
     assert refused.value.code == "HMAC_KEY_INVALID"
+
+
+# --- Codex verification item 1a: exact revoke hashes stored text; 1b: naive expiries ------------------------------
+
+
+@pytest.mark.parametrize("where", ["part", "inline-extra-field"])
+def test_exact_revoke_of_a_value_holding_a_lone_surrogate_is_a_typed_refusal(tmp_path: Path, where: str) -> None:
+    from tests.unit.acp.test_launch_approvals_multipart import WindowsLimitKeyring, _manifest
+
+    keyring = FakeKeyring() if where == "part" else WindowsLimitKeyring()
+    store = _store(tmp_path, keyring)
+    record = _record(6000 if where == "part" else 1000, digest="a" * 64)
+    intent = store.publish_durable_if_absent(record, "b" * 64, lambda _intent: None)
+    key = "durable:" + "a" * 64
+    if where == "part":
+        part = f"{key}#{_manifest(keyring, key)['generation']}:2"
+        keyring.set_password(_SERVICE, part, chr(0xD800) + keyring.get_password(_SERVICE, part)[1:])
+    else:  # an unauthenticated extra field: the record still verifies, but the stored text is not canonical
+        keyring._store[(_SERVICE, key)] = keyring.get_password(_SERVICE, key)[:-1] + ',"x":"' + chr(0xD800) + '"}'
+
+    with pytest.raises(ApprovalError) as refused:
+        store.revoke_exact_durable(intent)
+    assert refused.value.code in {"APPROVAL_PART_CONFLICT", "APPROVAL_RECORD_MISMATCH", "RECORD_CORRUPT"}
+
+
+def test_a_signed_one_shot_with_a_naive_expiry_is_record_corrupt(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from optimus.acp.launch_approvals import compute_record_hmac
+    from tests.unit.acp.test_launch_approvals_multipart import _HMAC_KEY
+
+    keyring = FakeKeyring()
+    store = _store(tmp_path, keyring)
+    record = _record(mode="one-shot")
+    naive = replace(record, expires_at=record.expires_at.replace(tzinfo=None))
+    naive = replace(naive, record_hmac=compute_record_hmac(naive, hmac_key=_HMAC_KEY))
+    keyring.set_password(_SERVICE, "oneshot:p996_naive", serialize_approval_record(naive))
+
+    with pytest.raises(ApprovalError) as refused:
+        store.consume_one_shot("p996_naive", record.security_snapshot_digest)
+    assert refused.value.code == "RECORD_CORRUPT"
+
+
+def test_a_signed_grant_with_a_naive_expiry_is_grant_corrupt(tmp_path: Path) -> None:
+    from datetime import datetime, timedelta
+
+    from optimus.acp.launch_approvals import DiagnosticGrant, compute_grant_hmac
+    from tests.unit.acp.test_launch_approvals_multipart import _HMAC_KEY
+
+    keyring = FakeKeyring()
+    store = _store(tmp_path, keyring)
+    grant = DiagnosticGrant("g", "w", "a", "s", datetime.now() + timedelta(minutes=5), "")  # noqa: DTZ005 - the defect
+    from dataclasses import replace
+
+    store.write_diagnostic_grant(replace(grant, record_hmac=compute_grant_hmac(grant, hmac_key=_HMAC_KEY)))
+
+    with pytest.raises(ApprovalError) as refused:
+        store.consume_diagnostic_grant("g", "s")
+    assert refused.value.code == "GRANT_CORRUPT"
