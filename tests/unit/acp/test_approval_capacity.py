@@ -244,3 +244,32 @@ def test_an_interrupted_five_part_publication_is_cleaned_up_by_its_receipt(tmp_p
     store = _store(tmp_path, keyring)
     assert store.revoke_exact_durable(DurableWriteIntent.read(receipt)) is True
     assert not keyring.keys() - {"hmac_integrity_key"}
+
+
+def test_a_receipt_and_publication_in_the_pre_change_shape_still_verify_and_revoke(tmp_path: Path) -> None:
+    """Round 2 finding 2: within the old 1,800-byte cap, written exactly as PR #435 wrote it (two halves, a two-digest
+    receipt signed with the unchanged intent signature), and persisted to a file before this build reads it."""
+    keyring = WindowsLimitKeyring()
+    store = _store(tmp_path, keyring)
+    record = _record(1700, digest="a" * 64)
+    assert len(serialize_approval_record(record)) <= 1800
+    key = "durable:" + "a" * 64
+    payload = serialize_approval_record(record)
+    halves = [payload[: len(payload) // 2], payload[len(payload) // 2 :]]
+    generation = "1" * 32
+    for index, half in enumerate(halves):
+        keyring.set_password(_SERVICE, f"{key}#{generation}:{index}", half)
+    keyring.set_password(_SERVICE, key, _sign(key, halves, generation))
+    old = DurableWriteIntent(
+        "a" * 64, "b" * 64, record.approval_id, hashlib.sha256(payload.encode()).hexdigest(), generation,
+        tuple(hashlib.sha256(half.encode()).hexdigest() for half in halves), "",
+    )
+    old = replace(old, signature=store._intent_signature(old))
+    receipt = tmp_path / "receipt.json"
+    old.persist(receipt)
+
+    intent = DurableWriteIntent.read(receipt)
+    store.verify_intent(intent)
+    assert store.read_exact_durable("a" * 64, "b" * 64, record.approval_id, intent.record_digest) == record
+    assert store.revoke_exact_durable(intent) is True
+    assert not keyring.keys() - {"hmac_integrity_key"}

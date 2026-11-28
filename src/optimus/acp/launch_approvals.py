@@ -57,6 +57,15 @@ _MANIFEST_FIELDS = frozenset(
 )
 _MAX_PARTS = 5  # 5 x 2,560 UTF-16-LE bytes holds MAX_APPROVAL_RECORD_BYTES of ASCII JSON
 _GENERATION_RE = re.compile(r"[0-9a-f]{32}")
+_HEX64_RE = re.compile(r"[0-9a-f]{64}")
+# Any malformed JSON, including nesting deeper than the parser's recursion limit (RecursionError).
+_JSON_FAILURES = (ValueError, RecursionError)
+_RECORD_STR_FIELDS = (
+    "approval_id", "ceremony_cli_version", "created_at", "creator_identity", "mode", "policy_compatibility",
+    "registry_version", "security_snapshot_digest", "workspace_digest",
+)
+_RECORD_MAP_FIELDS = ("security_literals", "secret_fingerprints", "monotonic_grants")
+_GRANT_STR_FIELDS = ("grant_id", "workspace_digest", "approval_id", "launch_session_id", "expires_at")
 _LOCK_WAIT_SECONDS = 2.0
 _LOCK_POLL_SECONDS = 0.02
 _LOCK_FILE_NAME = "approval-service.lock"
@@ -64,8 +73,8 @@ _LOCK_FILE_NAME = "approval-service.lock"
 _CREDENTIAL_FUNCTIONS = frozenset({"CredRead", "CredWrite", "CredDelete"})
 _LEGACY_PRESENT_DETAIL = (
     "a legacy (pre-v3) approval entry exists for this workspace and no longer authorizes; optimus-trust revoke with the "
-    "same --workspace-root removes it, together with any current durable approval of this workspace, which must then "
-    "be approved again"
+    "same --workspace-root removes it, together with this workspace's current durable entry (approve again afterwards); "
+    "it does not touch scoped receipts or one-shot approvals"
 )
 
 
@@ -436,14 +445,45 @@ def serialize_approval_record(record: ApprovalRecord) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
+def _is_hex64(value: object) -> bool:
+    return type(value) is str and _HEX64_RE.fullmatch(value) is not None
+
+
+def _require_record_shape(data: object) -> None:
+    """Raise TypeError unless `data` has exactly the JSON types a stored record is written with (Bundle L).
+
+    Exact types, so a float, bool, string or infinite number never reaches int() or the HMAC; the record HMAC must be
+    64 hex digits, so compare_digest only ever sees ASCII.
+    """
+    if not isinstance(data, dict):
+        raise TypeError("an approval record is an object")
+    if any(type(data[name]) is not str for name in _RECORD_STR_FIELDS) or not _is_hex64(data["record_hmac"]):
+        raise TypeError("approval record text fields")
+    if type(data["schema_version"]) is not int or type(data.get("consumed", False)) is not bool:
+        raise TypeError("approval record version or consumed flag")
+    if data["schema_version"] == APPROVAL_SCHEMA_VERSION and type(data["identity_format_version"]) is not int:
+        raise TypeError("approval record identity version")
+    if any(data.get(name) is not None and type(data[name]) is not str for name in ("expires_at", "model_observation")):
+        raise TypeError("approval record optional text fields")
+    for name in _RECORD_MAP_FIELDS:
+        entries = data.get(name, {})
+        if not isinstance(entries, dict) or any(type(k) is not str or type(v) is not str for k, v in entries.items()):
+            raise TypeError("approval record bound settings")
+
+
 def _parse_migration_provenance(raw: object) -> ApprovalMigrationProvenance | None:
     if raw is None:
         return None
     if not isinstance(raw, dict):
         raise TypeError("migration_provenance must be an object or null")
+    if (
+        any(type(raw[name]) is not str for name in ("disposition", "source_workspace_digest", "inherited_trust"))
+        or type(raw["source_identity_format_version"]) is not int or raw["source_identity_format_version"] != 2
+    ):
+        raise TypeError("migration_provenance field types")
     return ApprovalMigrationProvenance(
         disposition=raw["disposition"],
-        source_identity_format_version=raw["source_identity_format_version"],
+        source_identity_format_version=2,
         source_workspace_digest=raw["source_workspace_digest"],
         inherited_trust=raw["inherited_trust"],
     )
@@ -453,18 +493,19 @@ def _deserialize_approval_record(raw: str, *, hmac_key: bytes) -> ApprovalRecord
     """Deserialize and verify an approval record from JSON."""
     try:
         data = json.loads(raw)
-    except (json.JSONDecodeError, ValueError) as exc:
+    except _JSON_FAILURES as exc:
         raise ApprovalError(code="RECORD_CORRUPT", detail="invalid JSON") from exc
 
     try:
-        schema_version = int(data["schema_version"])
+        _require_record_shape(data)
+        schema_version = data["schema_version"]
         created_at = datetime.fromisoformat(data["created_at"])
         expires_at = datetime.fromisoformat(data["expires_at"]) if data.get("expires_at") else None
         if schema_version == LEGACY_APPROVAL_SCHEMA_VERSION:
             identity_format_version = 2
             provenance = None
         elif schema_version == APPROVAL_SCHEMA_VERSION:
-            identity_format_version = int(data["identity_format_version"])
+            identity_format_version = data["identity_format_version"]
             provenance = _parse_migration_provenance(data.get("migration_provenance"))
         else:
             raise ValueError("unsupported schema_version")
@@ -490,14 +531,13 @@ def _deserialize_approval_record(raw: str, *, hmac_key: bytes) -> ApprovalRecord
             record_hmac=data["record_hmac"],
             migration_provenance=provenance,
         )
-        if not isinstance(record.record_hmac, str):
-            raise TypeError("record_hmac must be a string")
-        # Inside the try: a well-formed record with mistyped fields is corruption, not a crash (Bundle L).
+        # Inside the try: a well-formed record whose text cannot be encoded is corruption, not a crash (Bundle L).
         expected_hmac = compute_record_hmac(record, hmac_key=hmac_key)
-    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        matches = hmac.compare_digest(record.record_hmac, expected_hmac)
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError) as exc:
         raise ApprovalError(code="RECORD_CORRUPT", detail="missing or invalid fields") from exc
 
-    if not hmac.compare_digest(record.record_hmac, expected_hmac):
+    if not matches:
         raise ApprovalError(code="INTEGRITY_FAILURE", detail="record HMAC mismatch")
 
     return record
@@ -540,7 +580,7 @@ def _parse_manifest(raw: str, *, publication_key: str, hmac_key: bytes) -> _Part
     """Return the verified manifest published at a key, or None when the value is a single-entry record."""
     try:
         data = json.loads(raw)
-    except ValueError:
+    except _JSON_FAILURES:
         return None
     if not isinstance(data, dict) or "approval_parts" not in data:
         return None
@@ -562,8 +602,8 @@ def _parse_manifest(raw: str, *, publication_key: str, hmac_key: bytes) -> _Part
             or not isinstance(lengths, list)
             or not 1 <= len(lengths) <= _MAX_PARTS
             or not all(type(length) is int and length > 0 for length in lengths)
-            or not all(isinstance(data[name], str) for name in ("payload_sha256", "workspace_digest", "manifest_hmac"))
-            or not isinstance(manifest.legacy_source_digest, (str, type(None)))
+            or not all(_is_hex64(data[name]) for name in ("payload_sha256", "workspace_digest", "manifest_hmac"))
+            or not (manifest.legacy_source_digest is None or _is_hex64(manifest.legacy_source_digest))
         ):
             raise ValueError("invalid approval manifest")
     except (KeyError, TypeError, ValueError) as exc:
@@ -578,7 +618,7 @@ def _part_generation(raw: str | None) -> str | None:
     """The generation a publication value names, unverified: used to delete parts, never to authorize."""
     try:
         generation = json.loads(raw)["generation"] if raw else None
-    except (ValueError, TypeError, KeyError):
+    except (ValueError, RecursionError, TypeError, KeyError):
         return None
     return generation if isinstance(generation, str) and _GENERATION_RE.fullmatch(generation) else None
 
@@ -670,7 +710,7 @@ class DurableWriteIntent:
                     raise ValueError
             elif not _GENERATION_RE.fullmatch(intent.generation) or not 2 <= len(intent.part_digests) <= _MAX_PARTS:
                 raise ValueError
-        except (KeyError, OSError, TypeError, ValueError) as exc:
+        except (KeyError, OSError, RecursionError, TypeError, ValueError) as exc:
             raise ApprovalError(code="APPROVAL_INTENT_INVALID") from exc
         return intent
 
@@ -715,6 +755,10 @@ class KeyringApprovalStore:
         raw = self._get(_HMAC_KEY_ENTRY)
         if raw is None:
             raise ApprovalError(code="HMAC_KEY_MISSING")
+        return self._decode_key(raw)
+
+    @staticmethod
+    def _decode_key(raw: str) -> bytes:
         try:
             key = base64.b64decode(raw, altchars=b"-_", validate=True)
         except ValueError as exc:
@@ -754,7 +798,7 @@ class KeyringApprovalStore:
                     key = secrets.token_bytes(32)
                     self._set(_HMAC_KEY_ENTRY, base64.urlsafe_b64encode(key).decode("ascii"))
                     return key
-        return base64.urlsafe_b64decode(raw)
+        return self._decode_key(raw)
 
     def read_durable(self, workspace_digest: str) -> ApprovalRecord | None:
         """Read a durable approval record for the given workspace digest."""
@@ -772,7 +816,7 @@ class KeyringApprovalStore:
                 code="APPROVAL_ALREADY_EXISTS",
                 detail=(
                     "this workspace already has a durable approval entry (current or legacy); optimus-trust revoke with "
-                    "the same --workspace-root removes every durable approval of this workspace"
+                    "the same --workspace-root removes this workspace's current and legacy durable entries"
                 ),
             )
 
@@ -950,13 +994,15 @@ class KeyringApprovalStore:
         if manifest is not None:
             parts = [self._get(_part_key(key, manifest.generation, index)) for index in range(len(manifest.part_lengths))]
             for part, length in zip(parts, manifest.part_lengths, strict=True):
-                if part is None or len(part) != length or _utf16_len(part) > MAX_KEYRING_VALUE_UTF16_BYTES:
+                if part is None or not part.isascii() or len(part) != length or _utf16_len(part) > MAX_KEYRING_VALUE_UTF16_BYTES:
                     raise ApprovalError(code="RECORD_CORRUPT", detail="approval part missing or invalid")
             payload = "".join(part for part in parts if part is not None)
             digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
             if not hmac.compare_digest(digest.encode(), manifest.payload_sha256.encode()):
                 raise ApprovalError(code="INTEGRITY_FAILURE", detail="approval parts do not match their manifest")
-        if len(payload.encode("utf-8")) > MAX_APPROVAL_RECORD_BYTES:
+        if not payload.isascii():
+            raise ApprovalError(code="RECORD_CORRUPT", detail="approval record is not canonical ASCII JSON")
+        if len(payload) > MAX_APPROVAL_RECORD_BYTES:
             raise ApprovalError(code="RECORD_CORRUPT", detail="approval record exceeds the size limit")
         return payload, manifest
 
@@ -1208,6 +1254,11 @@ class KeyringApprovalStore:
 
         try:
             data = json.loads(raw)
+            if (
+                not isinstance(data, dict) or any(type(data[name]) is not str for name in _GRANT_STR_FIELDS)
+                or not _is_hex64(data["record_hmac"])
+            ):
+                raise TypeError("diagnostic grant field types")
             grant = DiagnosticGrant(
                 grant_id=data["grant_id"],
                 workspace_digest=data["workspace_digest"],
@@ -1216,11 +1267,11 @@ class KeyringApprovalStore:
                 expires_at=datetime.fromisoformat(data["expires_at"]),
                 record_hmac=data["record_hmac"],
             )
-        except (json.JSONDecodeError, KeyError, ValueError) as exc:
+            matches = hmac.compare_digest(grant.record_hmac, compute_grant_hmac(grant, hmac_key=self._hmac_key))
+        except (ValueError, RecursionError, KeyError, OverflowError, TypeError) as exc:
             raise ApprovalError(code="GRANT_CORRUPT") from exc
 
-        expected_hmac = compute_grant_hmac(grant, hmac_key=self._hmac_key)
-        if not hmac.compare_digest(grant.record_hmac, expected_hmac):
+        if not matches:
             raise ApprovalError(code="GRANT_INTEGRITY_FAILURE", detail="grant HMAC mismatch")
 
         if grant.launch_session_id != launch_session_id:
@@ -1235,7 +1286,12 @@ class KeyringApprovalStore:
         return grant
 
     def revoke_workspace(self, workspace_digest: str, *, legacy_digest: str) -> None:
-        """Revoke every durable approval of a workspace; on return each address is confirmed absent.
+        """Revoke a workspace's durable approval at the addresses below; on return each is confirmed absent.
+
+        It reaches exactly three addresses: the v3 entry, the current legacy address and a legacy source an
+        authenticated entry names. It cannot reach a legacy record at an address the workspace no longer resolves to
+        (inert: lookup never reads legacy addresses), scoped receipts' records under another digest, or one-shot
+        records.
 
         `legacy_digest` is the workspace's current legacy (identity v2) address, which the caller resolved from the
         workspace itself: it is deleted whatever it holds, authenticated or not, as is the legacy source an

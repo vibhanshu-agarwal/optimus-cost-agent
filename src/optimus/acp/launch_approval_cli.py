@@ -179,7 +179,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     subparsers.add_parser("inspect", help="Display approval metadata (no secrets).")
 
     # revoke
-    subparsers.add_parser("revoke", help="Revoke the durable approval for this workspace.")
+    subparsers.add_parser(
+        "revoke",
+        help="Revoke this workspace's durable approval: its current durable entry, its current legacy entry and a legacy source an authenticated entry names.",
+    )
 
     # rotate-key
     subparsers.add_parser("rotate-key", help="Rotate the HMAC integrity key (invalidates all approvals).")
@@ -956,7 +959,7 @@ def _cmd_revoke(workspace_root: Path) -> int:
     store, _ = _resolve_store(workspace_root)
 
     store.revoke_workspace(state.identity.digest, legacy_digest=state.legacy_v2_digest)
-    print("optimus-trust: durable approval revoked (current and legacy entries confirmed absent).")
+    print("optimus-trust: durable approval revoked; confirmed absent: this workspace's current durable entry, its current legacy entry and a legacy source an authenticated entry names.")
     return 0
 
 

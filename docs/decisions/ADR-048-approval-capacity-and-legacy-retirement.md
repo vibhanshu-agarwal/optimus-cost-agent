@@ -44,12 +44,13 @@ The Bundle L design note set out every option with its costs and failure modes, 
 
 - **Users:** existing approvals keep working and no one approves again. The exception is a workspace whose only approval is a pre-2026-08-15 legacy one. That approval could not authorize a launch today anyway, and the workspace is now told to approve again.
 - **Downgrade:** an older build refuses a record stored in three or more parts, and any record over 1,800 bytes, as `RECORD_CORRUPT`. Its launch fails closed. An older build may also refuse a scoped receipt with more than two part digests, or leave higher-numbered parts behind when it replaces a record. To go back to an older build:
-  1. Before switching, use this build to remove every approval over 1,800 bytes. Ordinary approvals: `optimus-trust revoke`. Scoped approvals: the receipt-based revoke.
-  2. After switching, approve again under the older build's limit.
+  1. Before switching, use this build to revoke each **durable** approval over 1,800 bytes. Ordinary approvals: `optimus-trust revoke`. Scoped approvals: `optimus-trust scoped-revoke <receipt>`.
+  2. An outstanding one-shot approval over 1,800 bytes needs nothing: the older build refuses it and fails closed, and it expires within five minutes.
+  3. After switching, approve again under the older build's limit.
 
   A legacy entry that survived would authorize again on a build from before 2026-10-18; that is why revoke now deletes it.
 - **Keyring entries:** a five-part approval uses six keyring entries (five parts and the manifest), each within the Windows per-credential limit. Lock hold time on the fake keyring grew from 0.66 to 0.71 ms per write. Behaviour on the real Windows Credential Manager is not verified: a later live step is proposed in the PR, not run.
-- **Revoke's reach:** revoke can confirm absence only at the address the workspace resolves to today and at an authenticated provenance address. A legacy record at an address the workspace no longer resolves to stays in the keyring; lookup no longer reads legacy addresses, so it is inert.
+- **Revoke's reach:** `optimus-trust revoke` reaches exactly this workspace's current durable entry, its current legacy entry, and a legacy source an authenticated entry names. It does not reach scoped approvals (use `scoped-revoke <receipt>`) or one-shot approvals (single use, five-minute lifetime). A legacy record at an address the workspace no longer resolves to stays in the keyring; lookup no longer reads legacy addresses, so it is inert.
 - **Retired:** ADR-030's "Kept: the 1,800-byte UTF-8 policy limit", its two-part maximum, and its R1 residual statement are superseded. ADR-030's other decisions stand, including locking, typed failures and publication last.
 
 ## Decider and provenance

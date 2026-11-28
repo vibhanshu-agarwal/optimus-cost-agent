@@ -2280,7 +2280,7 @@ def test_a_legacy_only_approval_is_refused_before_audit_and_startup(monkeypatch,
     assert acp_main.main(["--workspace-root", str(workspace)]) != 0
     captured = capsys.readouterr()
     assert "no launch approval found" in captured.err and "approve --mode durable" in captured.err
-    assert "approval_migration" not in json.dumps(_read_audit_events(workspace))
+    assert _read_audit_events(workspace) == []  # neither a migration nor an authorization event
     assert started == []
 
 
