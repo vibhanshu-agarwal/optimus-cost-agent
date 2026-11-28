@@ -61,6 +61,7 @@ _LOCK_POLL_SECONDS = 0.02
 _LOCK_FILE_NAME = "approval-service.lock"
 # Errnos a non-blocking acquire reports when another holder has the lock (msvcrt: EACCES; flock: EWOULDBLOCK).
 _CREDENTIAL_FUNCTIONS = frozenset({"CredRead", "CredWrite", "CredDelete"})
+_LEGACY_PRESENT_DETAIL = "a legacy (pre-v3) approval entry for this workspace no longer authorizes; run optimus-trust revoke to remove it"
 
 
 # --- Error type ---
@@ -754,7 +755,10 @@ class KeyringApprovalStore:
 
     def _require_empty_durable(self, workspace_digest: str, legacy_digest: str) -> None:
         if any(self._get(f"durable:{digest}") is not None for digest in (workspace_digest, legacy_digest)):
-            raise ApprovalError(code="APPROVAL_ALREADY_EXISTS")
+            raise ApprovalError(
+                code="APPROVAL_ALREADY_EXISTS",
+                detail="this workspace already has a durable approval entry (current or legacy); run optimus-trust revoke first",
+            )
 
     def require_empty_durable(self, workspace_digest: str, legacy_digest: str) -> None:
         with self._service_lock():
@@ -780,7 +784,7 @@ class KeyringApprovalStore:
         with self._service_lock():
             self._check_scoped_key()
             if self._get(f"durable:{legacy_digest}") is not None:
-                raise ApprovalError(code="LEGACY_APPROVAL_PRESENT")
+                raise ApprovalError(code="LEGACY_APPROVAL_PRESENT", detail=_LEGACY_PRESENT_DETAIL)
             record = self._load(f"durable:{workspace_digest}")
             if record is None:
                 raise ApprovalError(code="NO_APPROVAL")
@@ -825,7 +829,7 @@ class KeyringApprovalStore:
             self._check_scoped_key()
             self.verify_intent(intent)
             if self._get(f"durable:{intent.legacy_digest}") is not None:
-                raise ApprovalError(code="LEGACY_APPROVAL_PRESENT")
+                raise ApprovalError(code="LEGACY_APPROVAL_PRESENT", detail=_LEGACY_PRESENT_DETAIL)
             published = self._get(key)
             if published is not None:
                 manifest = _parse_manifest(published, publication_key=key, hmac_key=self._hmac_key)
@@ -1096,96 +1100,25 @@ class KeyringApprovalStore:
         finally:
             lock.release()
 
-    def lookup_durable(
-        self,
-        *,
-        current_identity: WorkspaceIdentity,
-        legacy_workspace_digest: str,
-        expected_legacy_snapshot_digest: str,
-        current_security_snapshot_digest: str,
-    ) -> DurableApprovalLookup:
-        """Look up v3 first; promote exact legacy only when v3 is absent.
+    def lookup_durable(self, *, current_identity: WorkspaceIdentity) -> DurableApprovalLookup:
+        """The verified v3 record for this workspace, or "legacy_reapproval_required" when there is none.
 
-        Both steps run under the service lock in promote_legacy_durable, which reads v3 before any legacy record.
+        Legacy (identity v2) approvals are never promoted (#433 R1, Bundle L): they predate the model-registry binding,
+        so none can match today's snapshot, and promotion was the only way a revoked approval could come back. A record
+        an earlier build already migrated still authorizes and reports "migrated".
         """
-        return self.promote_legacy_durable(
-            current_identity=current_identity,
-            legacy_workspace_digest=legacy_workspace_digest,
-            expected_legacy_snapshot_digest=expected_legacy_snapshot_digest,
-            current_security_snapshot_digest=current_security_snapshot_digest,
-        )
-
-    def promote_legacy_durable(
-        self,
-        *,
-        current_identity: WorkspaceIdentity,
-        legacy_workspace_digest: str,
-        expected_legacy_snapshot_digest: str,
-        current_security_snapshot_digest: str,
-    ) -> DurableApprovalLookup:
-        """Promote an exact matching durable v1 record to schema v2 / identity v3."""
-        if legacy_workspace_digest.startswith("oneshot:") or current_identity.digest.startswith("oneshot:"):
-            raise ApprovalError(code="ONE_SHOT_VERSION_MISMATCH", detail="durable migration must not touch oneshot keys")
-
         with self._service_lock():
-            current_key = f"durable:{current_identity.digest}"
-            loaded_v3 = self._load(current_key)
-            if loaded_v3 is not None:
-                record = loaded_v3
-                if record.policy_compatibility != LAUNCH_POLICY_COMPATIBILITY:
-                    raise ApprovalError(code="POLICY_MISMATCH")
-                state: Literal["current", "migrated"] = (
-                    "migrated" if record.migration_provenance is not None else "current"
-                )
-                return DurableApprovalLookup(record=record, state=state)
+            record = self._load(f"durable:{current_identity.digest}")
+        if record is None:
+            return DurableApprovalLookup(record=None, state="legacy_reapproval_required")
+        if record.policy_compatibility != LAUNCH_POLICY_COMPATIBILITY:
+            raise ApprovalError(code="POLICY_MISMATCH")
+        return DurableApprovalLookup(record=record, state="migrated" if record.migration_provenance is not None else "current")
 
-            if not legacy_workspace_digest:
-                return DurableApprovalLookup(record=None, state="legacy_reapproval_required")
-
-            loaded_legacy = self._load(f"durable:{legacy_workspace_digest}")
-            if loaded_legacy is None:
-                return DurableApprovalLookup(record=None, state="legacy_reapproval_required")
-
-            legacy = loaded_legacy
-            if legacy.policy_compatibility != LAUNCH_POLICY_COMPATIBILITY:
-                raise ApprovalError(code="POLICY_MISMATCH")
-            if legacy.mode != "durable":
-                raise ApprovalError(code="POLICY_MISMATCH", detail="non-durable records are not promoted")
-            if legacy.workspace_digest != legacy_workspace_digest:
-                raise ApprovalError(code="INTEGRITY_FAILURE", detail="legacy workspace digest mismatch")
-            if legacy.security_snapshot_digest != expected_legacy_snapshot_digest:
-                raise ApprovalError(code="SNAPSHOT_MISMATCH")
-
-            promoted = ApprovalRecord(
-                schema_version=APPROVAL_SCHEMA_VERSION,
-                policy_compatibility=legacy.policy_compatibility,
-                approval_id=legacy.approval_id,
-                mode="durable",
-                identity_format_version=3,
-                workspace_digest=current_identity.digest,
-                created_at=legacy.created_at,
-                expires_at=None,
-                creator_identity=legacy.creator_identity,
-                ceremony_cli_version=legacy.ceremony_cli_version,
-                security_literals=dict(legacy.security_literals),
-                secret_fingerprints=dict(legacy.secret_fingerprints),
-                monotonic_grants=dict(legacy.monotonic_grants),
-                model_observation=legacy.model_observation,
-                registry_version=legacy.registry_version,
-                security_snapshot_digest=current_security_snapshot_digest,
-                consumed=False,
-                record_hmac="",
-                migration_provenance=ApprovalMigrationProvenance(
-                    disposition="legacy_v2_to_v3",
-                    source_identity_format_version=2,
-                    source_workspace_digest=legacy.workspace_digest,
-                    inherited_trust="pre_migration_assurance_not_upgraded",
-                ),
-            )
-            promoted = replace(promoted, record_hmac=compute_record_hmac(promoted, hmac_key=self._hmac_key))
-            # _publish verifies the v3 read-back, so its result is the verified record.
-            verified = _deserialize_approval_record(self._publish(current_key, promoted), hmac_key=self._hmac_key)
-            return DurableApprovalLookup(record=verified, state="migrated")
+    def durable_entry_present(self, workspace_digest: str) -> bool:
+        """Whether any value is stored at a durable address, authenticated or not (inspect reports legacy debris)."""
+        with self._service_lock():
+            return self._get(f"durable:{workspace_digest}") is not None
 
     def consume_one_shot(self, handle: str, expected_snapshot_digest: str) -> ApprovalRecord:
         """Consume a one-shot record: lock, verify, delete, return.
@@ -1284,37 +1217,26 @@ class KeyringApprovalStore:
         self._delete(entry_key)
         return grant
 
-    def revoke_workspace(self, workspace_digest: str) -> None:
-        """Revoke a durable approval for a workspace.
+    def revoke_workspace(self, workspace_digest: str, *, legacy_digest: str) -> None:
+        """Revoke every durable approval of a workspace; on return each address is confirmed absent.
 
-        A migrated record also deletes the authenticated legacy source key
-        recorded in provenance. Fresh v3 records do not search for legacy keys.
-        A multipart record names its legacy source in its HMAC-verified manifest,
-        so missing or damaged parts cannot hide it. The legacy source goes first:
-        a crash between the two deletes leaves the v3 record active (revoke again)
-        rather than a legacy record that the next launch would promote.
-        An entry that cannot be authenticated names no trustworthy legacy source,
-        so revocation refuses (REVOCATION_INCOMPLETE) and deletes nothing: the
-        entry keeps failing closed, and lookup never falls back to legacy while
-        it exists.
+        `legacy_digest` is the workspace's current legacy (identity v2) address, which the caller resolved from the
+        workspace itself: it is deleted whatever it holds, authenticated or not, as is the legacy source an
+        authenticated record names in its provenance. Deletion is the safe direction, and lookup never promotes legacy
+        approvals (#433 R1), so an entry that cannot be authenticated is deleted too. Legacy addresses go first: a
+        failure part-way leaves the v3 record active (revoke again), never a legacy record alone. A backend read
+        failure is raised as such and is never treated as damage.
         """
         entry_key = f"durable:{workspace_digest}"
         with self._service_lock():
             try:
-                legacy_digest = self._legacy_source(entry_key)
+                source = self._legacy_source(entry_key)
             except ApprovalError as exc:
                 if exc.code not in {"RECORD_CORRUPT", "INTEGRITY_FAILURE"}:
                     raise
-                raise ApprovalError(
-                    code="REVOCATION_INCOMPLETE",
-                    detail=(
-                        "the approval entry cannot be authenticated, so its legacy source is unknown; nothing was "
-                        "deleted and the entry keeps failing closed. Approving again replaces it, but a legacy approval "
-                        "it may have been migrated from can remain (#433)"
-                    ),
-                ) from None
-            if legacy_digest is not None:
-                self._unpublish(f"durable:{legacy_digest}")
+                source = None
+            for digest in dict.fromkeys(d for d in (legacy_digest, source) if d):
+                self._unpublish(f"durable:{digest}")
             self._unpublish(entry_key)
 
     def rotate_hmac_key(self) -> None:

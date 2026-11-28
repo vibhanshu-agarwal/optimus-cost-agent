@@ -368,7 +368,7 @@ class TestKeyringApprovalStore:
         store.write_durable(record)
         assert store.read_durable(ws_digest) is not None
 
-        store.revoke_workspace(ws_digest)
+        store.revoke_workspace(ws_digest, legacy_digest="0" * 64)
         assert store.read_durable(ws_digest) is None
 
     def test_corrupt_record_fails_with_integrity_error(self, tmp_path: Path) -> None:
@@ -1062,68 +1062,17 @@ class TestLegacyDurablePromotion:
         )
         return store, backend
 
-    def test_promotion_writes_verified_v3_and_reports_migrated(self, tmp_path: Path) -> None:
+    def test_a_valid_legacy_record_is_not_promoted_and_is_left_in_place(self, tmp_path: Path) -> None:
+        """#433 R1: promotion is retired; the golden v1 record now yields an explicit reapproval requirement."""
         store, keyring = self._store(tmp_path)
         keyring.set_password("optimus-cost-agent-approvals", f"durable:{_GOLDEN_V1_WORKSPACE_DIGEST}", _GOLDEN_V1_JSON)
         current = _v3_identity()
-        current_snapshot = "f" * 64
 
-        result = store.promote_legacy_durable(
-            current_identity=current,
-            legacy_workspace_digest=_GOLDEN_V1_WORKSPACE_DIGEST,
-            expected_legacy_snapshot_digest=_GOLDEN_V1_SNAPSHOT,
-            current_security_snapshot_digest=current_snapshot,
-        )
+        result = store.lookup_durable(current_identity=current)
 
-        assert result.state == "migrated"
-        assert result.record is not None
-        assert result.record.schema_version == 2
-        assert result.record.identity_format_version == 3
-        assert result.record.workspace_digest == current.digest
-        assert result.record.approval_id == "appr_golden_v1_fixture"
-        assert result.record.security_snapshot_digest == current_snapshot
-        assert result.record.migration_provenance is not None
-        assert result.record.migration_provenance.source_workspace_digest == _GOLDEN_V1_WORKSPACE_DIGEST
-        assert result.record.migration_provenance.inherited_trust == "pre_migration_assurance_not_upgraded"
-        v3_raw = keyring.get_password("optimus-cost-agent-approvals", f"durable:{current.digest}")
-        assert v3_raw is not None
+        assert result.state == "legacy_reapproval_required" and result.record is None
+        assert keyring.get_password("optimus-cost-agent-approvals", f"durable:{current.digest}") is None
         assert keyring.get_password("optimus-cost-agent-approvals", f"durable:{_GOLDEN_V1_WORKSPACE_DIGEST}") == _GOLDEN_V1_JSON
-        again = store.lookup_durable(
-            current_identity=current,
-            legacy_workspace_digest=_GOLDEN_V1_WORKSPACE_DIGEST,
-            expected_legacy_snapshot_digest=_GOLDEN_V1_SNAPSHOT,
-            current_security_snapshot_digest=current_snapshot,
-        )
-        assert again.state == "migrated"
-        assert again.record is not None
-        assert again.record.workspace_digest == current.digest
-
-    def test_legacy_hmac_failure_refuses_without_deleting_source(self, tmp_path: Path) -> None:
-        store, keyring = self._store(tmp_path)
-        tampered = _GOLDEN_V1_JSON.replace("fp_golden", "fp_tampered")
-        keyring.set_password("optimus-cost-agent-approvals", f"durable:{_GOLDEN_V1_WORKSPACE_DIGEST}", tampered)
-        with pytest.raises(ApprovalError):
-            store.promote_legacy_durable(
-                current_identity=_v3_identity(),
-                legacy_workspace_digest=_GOLDEN_V1_WORKSPACE_DIGEST,
-                expected_legacy_snapshot_digest=_GOLDEN_V1_SNAPSHOT,
-                current_security_snapshot_digest="f" * 64,
-            )
-        assert keyring.get_password("optimus-cost-agent-approvals", f"durable:{_GOLDEN_V1_WORKSPACE_DIGEST}") == tampered
-        assert keyring.get_password("optimus-cost-agent-approvals", f"durable:{'d' * 64}") is None
-
-    def test_legacy_snapshot_mismatch_refuses_promotion(self, tmp_path: Path) -> None:
-        store, keyring = self._store(tmp_path)
-        keyring.set_password("optimus-cost-agent-approvals", f"durable:{_GOLDEN_V1_WORKSPACE_DIGEST}", _GOLDEN_V1_JSON)
-        with pytest.raises(ApprovalError) as exc_info:
-            store.promote_legacy_durable(
-                current_identity=_v3_identity(),
-                legacy_workspace_digest=_GOLDEN_V1_WORKSPACE_DIGEST,
-                expected_legacy_snapshot_digest="0" * 64,
-                current_security_snapshot_digest="f" * 64,
-            )
-        assert exc_info.value.code == "SNAPSHOT_MISMATCH"
-        assert keyring.get_password("optimus-cost-agent-approvals", f"durable:{'d' * 64}") is None
 
     def test_present_v3_never_falls_back_to_legacy(self, tmp_path: Path) -> None:
         store, keyring = self._store(tmp_path)
@@ -1139,24 +1088,14 @@ class TestLegacyDurablePromotion:
             hmac_key=_GOLDEN_V1_HMAC_KEY,
         )
         store.write_durable(v3)
-        result = store.lookup_durable(
-            current_identity=current,
-            legacy_workspace_digest=_GOLDEN_V1_WORKSPACE_DIGEST,
-            expected_legacy_snapshot_digest=_GOLDEN_V1_SNAPSHOT,
-            current_security_snapshot_digest=v3.security_snapshot_digest,
-        )
+        result = store.lookup_durable(current_identity=current)
         assert result.state == "current"
         assert result.record is not None
         assert result.record.approval_id == v3.approval_id
 
     def test_unreachable_legacy_requires_explicit_reapproval(self, tmp_path: Path) -> None:
         store, _ = self._store(tmp_path)
-        result = store.lookup_durable(
-            current_identity=_v3_identity(),
-            legacy_workspace_digest=_GOLDEN_V1_WORKSPACE_DIGEST,
-            expected_legacy_snapshot_digest=_GOLDEN_V1_SNAPSHOT,
-            current_security_snapshot_digest="f" * 64,
-        )
+        result = store.lookup_durable(current_identity=_v3_identity())
         assert result.state == "legacy_reapproval_required"
         assert result.record is None
 
@@ -1179,21 +1118,9 @@ class TestLegacyDurablePromotion:
         assert exc_info.value.code == "ONE_SHOT_VERSION_MISMATCH"
         assert keyring.get_password("optimus-cost-agent-approvals", "oneshot:p996_old") == raw
 
-    def test_revoke_migrated_deletes_v3_and_authenticated_legacy_key(self, tmp_path: Path) -> None:
-        store, keyring = self._store(tmp_path)
-        keyring.set_password("optimus-cost-agent-approvals", f"durable:{_GOLDEN_V1_WORKSPACE_DIGEST}", _GOLDEN_V1_JSON)
-        current = _v3_identity()
-        store.promote_legacy_durable(
-            current_identity=current,
-            legacy_workspace_digest=_GOLDEN_V1_WORKSPACE_DIGEST,
-            expected_legacy_snapshot_digest=_GOLDEN_V1_SNAPSHOT,
-            current_security_snapshot_digest="f" * 64,
-        )
-        store.revoke_workspace(current.digest)
-        assert keyring.get_password("optimus-cost-agent-approvals", f"durable:{current.digest}") is None
-        assert keyring.get_password("optimus-cost-agent-approvals", f"durable:{_GOLDEN_V1_WORKSPACE_DIGEST}") is None
-
-    def test_revoke_fresh_v3_does_not_speculatively_delete_legacy(self, tmp_path: Path) -> None:
+    def test_revoke_deletes_v3_and_the_workspace_s_current_legacy_address(self, tmp_path: Path) -> None:
+        """#433 R1b: a fresh v3 record beside an unmigrated legacy one; revoke removes both (the legacy address is the
+        one the CLI resolves from the workspace, not a search)."""
         store, keyring = self._store(tmp_path)
         keyring.set_password("optimus-cost-agent-approvals", f"durable:{_GOLDEN_V1_WORKSPACE_DIGEST}", _GOLDEN_V1_JSON)
         current = _v3_identity()
@@ -1207,6 +1134,6 @@ class TestLegacyDurablePromotion:
             hmac_key=_GOLDEN_V1_HMAC_KEY,
         )
         store.write_durable(v3)
-        store.revoke_workspace(current.digest)
+        store.revoke_workspace(current.digest, legacy_digest=_GOLDEN_V1_WORKSPACE_DIGEST)
         assert keyring.get_password("optimus-cost-agent-approvals", f"durable:{current.digest}") is None
-        assert keyring.get_password("optimus-cost-agent-approvals", f"durable:{_GOLDEN_V1_WORKSPACE_DIGEST}") == _GOLDEN_V1_JSON
+        assert keyring.get_password("optimus-cost-agent-approvals", f"durable:{_GOLDEN_V1_WORKSPACE_DIGEST}") is None

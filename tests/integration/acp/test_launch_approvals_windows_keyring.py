@@ -92,7 +92,7 @@ def test_a_durable_record_round_trips_replaces_and_revokes(windows_store, chars:
     store.write_durable(replacement)
     assert store.read_durable(replacement.workspace_digest) == replacement
 
-    store.revoke_workspace(record.workspace_digest)
+    store.revoke_workspace(record.workspace_digest, legacy_digest="0" * 64)
     assert store.read_durable(record.workspace_digest) is None
     assert all(backend.get_password(store._service_name, key) is None for key in set(touched))
 

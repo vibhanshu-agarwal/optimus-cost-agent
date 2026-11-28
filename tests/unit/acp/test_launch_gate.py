@@ -1025,7 +1025,7 @@ class TestSingleReadCredentialResolution:
         # already returned -- simulating a same-user attacker (or, more
         # realistically, an operator running `optimus-trust revoke`)
         # racing the launch.
-        store.revoke_workspace(ws_identity.digest)
+        store.revoke_workspace(ws_identity.digest, legacy_digest="0" * 64)
 
         # The already-returned AuthorizedLaunch is unaffected: what reaches
         # the child is still exactly the snapshot-derived candidate.
@@ -2009,7 +2009,8 @@ def test_launch_candidate_carries_workspace_security_state(tmp_path: Path) -> No
     assert candidate.registry_version
 
 
-def test_authorize_launch_promotes_legacy_v1_and_reports_migrated(tmp_path: Path) -> None:
+def test_authorize_launch_refuses_a_legacy_v1_approval_and_leaves_it(tmp_path: Path) -> None:
+    """#433 R1: even a legacy record that matches today's snapshot is not promoted."""
     from dataclasses import replace
 
     from optimus.acp.launch_approvals import (
@@ -2084,8 +2085,8 @@ def test_authorize_launch_promotes_legacy_v1_and_reports_migrated(tmp_path: Path
         serialize_approval_record(legacy),
     )
 
-    authorized = authorize_launch(candidate=candidate, store=store, launch_session_id="sess_migration")
-    assert authorized.approval_record_state == "migrated"
-    assert authorized.approval_id == "appr_legacy_gate"
-    assert authorized.migration_provenance is not None
-    assert store.read_durable(state.identity.digest) is not None
+    with pytest.raises(LaunchGateError) as refused:
+        authorize_launch(candidate=candidate, store=store, launch_session_id="sess_migration")
+    assert refused.value.code == "NO_APPROVAL"
+    assert store.read_durable(state.identity.digest) is None
+    assert fake_keyring.get_password("optimus-cost-agent-approvals", f"durable:{state.legacy_v2_digest}") is not None

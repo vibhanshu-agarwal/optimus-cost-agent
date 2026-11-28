@@ -728,13 +728,13 @@ def _cmd_inspect(workspace_root: Path) -> int:
         print(f"  Snapshot digest: {current.security_snapshot_digest[:16]}...")
         return 0
 
-    legacy = store.read_durable(workspace_state.legacy_v2_digest)
-    if legacy is not None:
-        print("optimus-trust: approval record state: legacy")
-        print("  A reachable v1 durable approval exists; launch promotion is required to use it.")
-        print(f"  Approval ID: {legacy.approval_id}")
-        print(f"  Mode: {legacy.mode}")
-        return 0
+    if store.durable_entry_present(workspace_state.legacy_v2_digest):
+        print("optimus-trust: approval record state: legacy (no longer authorizes)")
+        print(
+            "  A pre-v3 durable approval entry exists for this workspace; it no longer authorizes a launch (#433)."
+            " Run optimus-trust revoke to remove it, then optimus-trust approve."
+        )
+        return 1
 
     print(
         "optimus-trust: no reachable current approval exists; "
@@ -952,10 +952,11 @@ def _cmd_revoke(workspace_root: Path) -> int:
     _require_tty()
 
     store, _ = _resolve_store(workspace_root)
-    workspace_identity = resolve_workspace_identity(workspace_root)
+    # #433 R1: an unresolvable workspace raises here, before anything is deleted.
+    state = resolve_workspace_security_state(workspace_root)
 
-    store.revoke_workspace(workspace_identity.digest)
-    print("optimus-trust: durable approval revoked.")
+    store.revoke_workspace(state.identity.digest, legacy_digest=state.legacy_v2_digest)
+    print("optimus-trust: durable approval revoked (current and legacy entries confirmed absent).")
     return 0
 
 

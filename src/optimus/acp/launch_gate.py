@@ -1013,19 +1013,8 @@ def authorize_launch(
             launch_session_id=launch_session_id,
         )
 
-    legacy_snapshot_digest = compute_security_snapshot_digest(
-        security_literals=candidate.security_literals,
-        secret_fingerprints=candidate.secret_fingerprints,
-        workspace_digest=candidate.workspace_state.legacy_v2_digest,
-        registry_version=candidate.registry_version,
-    )
     try:
-        lookup = store.lookup_durable(
-            current_identity=candidate.workspace_identity,
-            legacy_workspace_digest=candidate.workspace_state.legacy_v2_digest,
-            expected_legacy_snapshot_digest=legacy_snapshot_digest,
-            current_security_snapshot_digest=candidate.security_snapshot_digest,
-        )
+        lookup = store.lookup_durable(current_identity=candidate.workspace_identity)
     except ApprovalError as exc:
         raise LaunchGateError(code=exc.code, detail=exc.detail) from exc
 
