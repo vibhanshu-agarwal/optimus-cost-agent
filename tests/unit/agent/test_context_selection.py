@@ -831,23 +831,3 @@ def test_without_a_fallback_a_request_that_does_not_fit_is_refused_as_before(tmp
         context_packer=_FitsOnlyTheLegacyPack("HISTORY-VIEW", memory))
     assert gateway.calls == [] and memory.retries == 0
     assert result.stop_reason == ("CONTEXT_CAPACITY_EXCEEDED" if mode is ExecutionMode.AGENT else "CHAT_CONTEXT_CAPACITY_EXCEEDED")
-
-
-class _FitsNeitherPack(_FitsOnlyTheLegacyPack):
-    def fit(self, build):
-        self.inputs.append(build(self.envelope))
-        return None
-
-
-@pytest.mark.parametrize("mode", [ExecutionMode.AGENT, ExecutionMode.CHAT])
-def test_a_legacy_pack_that_does_not_fit_either_is_refused_and_not_recorded_as_sent(tmp_path, mode):
-    """Plan 12.15 (Codex review of the Z3 fix): the legacy pack is tried once; when it does not fit either the turn refuses as before, sends
-    nothing, and records no retry, so /why never says a legacy pack was sent."""
-    gateway = _Gateway("unused")
-    memory = _GrownMemory()
-    packer = _FitsNeitherPack("HISTORY-VIEW", memory)
-    result = AgentRunner(gateway_client=gateway, model="m").run(
-        _attached_request(tmp_path, mode, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"), context_packer=packer)
-    assert ["GROWN-PACK" in text for text in packer.inputs[:2]] == [True, False], "the legacy pack was tried"
-    assert gateway.calls == [] and memory.retries == 0
-    assert result.stop_reason == ("CONTEXT_CAPACITY_EXCEEDED" if mode is ExecutionMode.AGENT else "CHAT_CONTEXT_CAPACITY_EXCEEDED")

@@ -639,7 +639,7 @@ class MemoryTurn:
                                       fallback_text=fallback)
 
     def record_fit_retry(self) -> None:
-        """Plan 12.15: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation fitted and is used; the
+        """Plan 12.15: the grown pack did not fit the route at dispatch, so the turn sent the legacy pack from the same preparation; the
         manifest says so for /why (body-free). Lineage keeps the grown pack's files, a superset of the legacy pack's."""
         if self.manifest:
             self.manifest["fit_retry"] = "legacy"
