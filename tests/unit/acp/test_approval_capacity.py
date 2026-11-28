@@ -20,6 +20,9 @@ from tests.unit.acp.test_launch_approvals_multipart import (
     _HMAC_KEY,
     _SERVICE,
     WindowsLimitKeyring,
+    _Crash,
+    _CredWriteError,
+    _fail_on,
     _manifest,
     _part_keys,
     _record,
@@ -175,4 +178,69 @@ def test_a_scoped_five_part_publication_verifies_and_revokes_exactly(tmp_path: P
     assert intent == written[0] and len(intent.part_digests) == 5
     assert store.read_exact_durable("a" * 64, "b" * 64, record.approval_id, intent.record_digest) == record
     assert store.revoke_exact_durable(intent) is True
+    assert not keyring.keys() - {"hmac_integrity_key"}
+
+
+@pytest.mark.parametrize("chars", [2000, 6000], ids=["two-part-as-before", "five-part"])
+def test_a_signed_receipt_round_trips_through_its_file_and_revokes_exactly(tmp_path: Path, chars: int) -> None:
+    keyring = WindowsLimitKeyring()
+    record = _record(chars, digest="a" * 64)
+    store = _store(tmp_path, keyring)
+    receipt = tmp_path / "receipt.json"
+    store.publish_durable_if_absent(record, "b" * 64, lambda intent: intent.persist(receipt))
+
+    intent = DurableWriteIntent.read(receipt)
+    store.verify_intent(intent)
+    assert len(intent.part_digests) == (2 if chars <= 2560 else 5)
+    assert store.read_exact_durable("a" * 64, "b" * 64, record.approval_id, intent.record_digest) == record
+    assert store.revoke_exact_durable(intent) is True
+    assert not keyring.keys() - {"hmac_integrity_key"}
+
+
+def test_exact_revoke_refuses_a_receipt_whose_part_count_disagrees_with_the_manifest(tmp_path: Path) -> None:
+    keyring = WindowsLimitKeyring()
+    record = _record(6000, digest="a" * 64)
+    store = _store(tmp_path, keyring)
+    intent = store.publish_durable_if_absent(record, "b" * 64, lambda _intent: None)
+    short = replace(intent, part_digests=intent.part_digests[:4], signature="")
+    short = replace(short, signature=store._intent_signature(short))
+    before = dict(keyring._store)
+
+    with pytest.raises(ApprovalError) as refused:
+        store.revoke_exact_durable(short)
+
+    assert refused.value.code == "APPROVAL_RECORD_MISMATCH"
+    assert keyring._store == before
+
+
+def test_a_failed_five_part_replacement_keeps_the_previous_approval_and_removes_its_parts(tmp_path: Path) -> None:
+    keyring = WindowsLimitKeyring()
+    previous = _record(1700)
+    _store(tmp_path, keyring).write_durable(previous)
+    key = f"durable:{previous.workspace_digest}"
+    previous_parts = _part_keys(keyring, key)
+    _fail_on(keyring, "set", lambda k: k == key, error=_CredWriteError())
+
+    with pytest.raises(ApprovalError):
+        _store(tmp_path, keyring).write_durable(_record(6000))
+
+    keyring.hook = None
+    assert _store(tmp_path, keyring).read_durable(previous.workspace_digest) == previous
+    assert _part_keys(keyring, key) == previous_parts
+
+
+def test_an_interrupted_five_part_publication_is_cleaned_up_by_its_receipt(tmp_path: Path) -> None:
+    keyring = WindowsLimitKeyring()
+    record = _record(6000, digest="a" * 64)
+    receipt = tmp_path / "receipt.json"
+    key = "durable:" + "a" * 64
+    _fail_on(keyring, "set", lambda k: k == key, error=_Crash())  # parts written, then the process dies
+
+    with pytest.raises(_Crash):
+        _store(tmp_path, keyring).publish_durable_if_absent(record, "b" * 64, lambda intent: intent.persist(receipt))
+
+    keyring.hook = None
+    assert len(_part_keys(keyring, key)) == 5 and keyring.get_password(_SERVICE, key) is None
+    store = _store(tmp_path, keyring)
+    assert store.revoke_exact_durable(DurableWriteIntent.read(receipt)) is True
     assert not keyring.keys() - {"hmac_integrity_key"}

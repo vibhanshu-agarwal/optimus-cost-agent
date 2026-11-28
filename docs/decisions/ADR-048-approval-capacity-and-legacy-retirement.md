@@ -6,7 +6,7 @@ Status: Proposed. Drafted by Claude for [#433](https://github.com/vibhanshu-agar
 
 **#289: the record cap.** ADR-030 kept the 1,800-byte policy limit on a serialized approval record and stored a larger record as at most two parts. Records have grown since the Plan 12.2 CP1 measurement. Today a launch binds up to 29 classified variables plus derived values: the resolved provider and its credentials, the model registry, Auto or a test profile, and the accounting, memory-index and memory-store configuration. Approving such a launch fails with `RECORD_TOO_LARGE`.
 
-The Bundle L measurement ran through `resolve_launch_candidate` with fake dependencies and every classified variable set to a synthetic value. Its records were 3,872–3,935 bytes, durable and one-shot. A five-variable local-Gateway launch with memory and accounting configured is about 1,900 bytes, which is already over 1,800 (synthetic fixture). The evidence is in `optimus-handoff\sandbox-review-kit\bundle-l\` (`measure_289_candidate.py` and its output).
+The Bundle L measurement ran through `resolve_launch_candidate` with fake dependencies and every classified variable set to a synthetic value. The largest successful fixture was 3,935 bytes (one-shot, test profile); durable and one-shot records ranged from 3,872 to 3,935 bytes. Stage C is refused by today's gate for both of its profiles, so it is not a supported configuration. A five-variable local-Gateway launch with memory and accounting configured is about 1,900 bytes, which is already over 1,800 (synthetic fixture). The evidence is in `optimus-handoff\sandbox-review-kit\bundle-l\` (`measure_289_candidate.py` and its output).
 
 **#433 R1: revoke left legacy approvals behind.**
 - A legacy (identity v2) durable approval sits at a separate keyring address. Revoke removed it only when an authenticated, migrated v3 record named it in provenance.
@@ -15,7 +15,7 @@ The Bundle L measurement ran through `resolve_launch_candidate` with fake depend
 
 ## Decision
 
-- **Cap:** `MAX_APPROVAL_RECORD_BYTES` is 6,400 UTF-8 bytes. A record over it is refused with `RECORD_TOO_LARGE`, which names the bound settings and never their values. 6,400 bytes leaves 63% headroom over the largest measured supported configuration.
+- **Cap:** `MAX_APPROVAL_RECORD_BYTES` is 6,400 UTF-8 bytes. A record over it is refused with `RECORD_TOO_LARGE`, which names the bound settings and never their values. 6,400 bytes leaves 63% headroom over the largest successful fixture.
 - **Parts:** a record that does not fit one keyring value (2,560 UTF-16-LE bytes) is stored as the fewest even parts, at least two and at most five, under the same authenticated manifest:
 
   | Record length (characters) | Parts |
@@ -32,7 +32,7 @@ The Bundle L measurement ran through `resolve_launch_candidate` with fake depend
   - the legacy source named in authenticated provenance;
   - then the v3 entry, even when it cannot be authenticated.
 
-  It prints success only when all of them are confirmed absent. If the workspace cannot be resolved, it refuses and deletes nothing. A backend read failure is reported as such and is never treated as damage. `REVOCATION_INCOMPLETE` is retired. `inspect` and the scoped presence refusals say that a legacy entry no longer authorizes, and tell the user to revoke it.
+  It prints success only when all of them are confirmed absent. Removing the parts those entries named is best-effort: an orphan part authorizes nothing, because it is unreferenced. If the workspace cannot be resolved, it refuses and deletes nothing. A backend read failure is reported as such and is never treated as damage. `REVOCATION_INCOMPLETE` is retired. `inspect` and the scoped presence refusals say that a legacy entry no longer authorizes, and tell the user to revoke it.
 
 ## Options considered
 
@@ -43,7 +43,11 @@ The Bundle L design note set out every option with its costs and failure modes, 
 ## Consequences and limits
 
 - **Users:** existing approvals keep working and no one approves again. The exception is a workspace whose only approval is a pre-2026-08-15 legacy one. That approval could not authorize a launch today anyway, and the workspace is now told to approve again.
-- **Downgrade:** an older build refuses a record stored in three or more parts, and any record over 1,800 bytes, as `RECORD_CORRUPT`. Its launch fails closed. To go back to an older build, approve the workspace again under that build's limit. A legacy entry that survived would authorize again on a build from before 2026-10-18; that is why revoke now deletes it.
+- **Downgrade:** an older build refuses a record stored in three or more parts, and any record over 1,800 bytes, as `RECORD_CORRUPT`. Its launch fails closed. An older build may also refuse a scoped receipt with more than two part digests, or leave higher-numbered parts behind when it replaces a record. To go back to an older build:
+  1. Before switching, use this build to remove every approval over 1,800 bytes. Ordinary approvals: `optimus-trust revoke`. Scoped approvals: the receipt-based revoke.
+  2. After switching, approve again under the older build's limit.
+
+  A legacy entry that survived would authorize again on a build from before 2026-10-18; that is why revoke now deletes it.
 - **Keyring entries:** a five-part approval uses six keyring entries (five parts and the manifest), each within the Windows per-credential limit. Lock hold time on the fake keyring grew from 0.66 to 0.71 ms per write. Behaviour on the real Windows Credential Manager is not verified: a later live step is proposed in the PR, not run.
 - **Revoke's reach:** revoke can confirm absence only at the address the workspace resolves to today and at an authenticated provenance address. A legacy record at an address the workspace no longer resolves to stays in the keyring; lookup no longer reads legacy addresses, so it is inert.
 - **Retired:** ADR-030's "Kept: the 1,800-byte UTF-8 policy limit", its two-part maximum, and its R1 residual statement are superseded. ADR-030's other decisions stand, including locking, typed failures and publication last.

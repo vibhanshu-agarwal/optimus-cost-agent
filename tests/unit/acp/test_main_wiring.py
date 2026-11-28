@@ -2113,7 +2113,7 @@ def test_remediation_matrix_genuine_missing_approval_recommends_reapproval(
 
 
 def _seed_legacy_v1_approval(workspace: Path, env: dict[str, str], fake_keyring: FakeKeyring):
-    """Author only a schema-v1 durable record so launch must promote it."""
+    """Author only a schema-v1 durable record (legacy promotion is retired, #433 R1: launch refuses it)."""
     from dataclasses import replace
     from datetime import datetime, timezone
 
@@ -2188,6 +2188,27 @@ def _seed_legacy_v1_approval(workspace: Path, env: dict[str, str], fake_keyring:
     return candidate, store
 
 
+def _seed_migrated_approval(workspace: Path, env: dict[str, str], fake_keyring: FakeKeyring) -> None:
+    """Beside the legacy record, the v3 record an earlier build's promotion wrote: it carries provenance."""
+    from dataclasses import replace
+
+    from optimus.acp.launch_approvals import ApprovalMigrationProvenance, build_approval_record, compute_record_hmac
+    from optimus.acp.trusted_paths import resolve_workspace_security_state
+
+    candidate, store = _seed_legacy_v1_approval(workspace, env, fake_keyring)
+    state = resolve_workspace_security_state(workspace)
+    record = build_approval_record(
+        mode="durable", workspace_identity=candidate.workspace_identity, security_literals=candidate.security_literals,
+        secret_fingerprints=candidate.secret_fingerprints, monotonic_grants=candidate.monotonic_grants,
+        model_observation=candidate.model_observation, hmac_key=store.hmac_key,
+    )
+    record = replace(record, migration_provenance=ApprovalMigrationProvenance(
+        disposition="legacy_v2_to_v3", source_identity_format_version=2,
+        source_workspace_digest=state.legacy_v2_digest, inherited_trust="pre_migration_assurance_not_upgraded",
+    ))
+    store.write_durable(replace(record, record_hmac=compute_record_hmac(record, hmac_key=store.hmac_key)))
+
+
 def _read_audit_events(workspace: Path) -> list[dict[str, object]]:
     audit_path = workspace / ".optimus" / "launch-audit.ndjson"
     if not audit_path.is_file():
@@ -2202,7 +2223,7 @@ def test_migrated_authorization_appends_migration_event_before_authorization(
     workspace.mkdir()
     env = _base_env()
     fake_keyring = FakeKeyring()
-    _seed_legacy_v1_approval(workspace, env, fake_keyring)
+    _seed_migrated_approval(workspace, env, fake_keyring)
     monkeypatch.setattr(acp_main, "keyring", fake_keyring)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
@@ -2239,6 +2260,28 @@ def test_migrated_authorization_appends_migration_event_before_authorization(
     assert call_order.index("append_launch_audit_event") < call_order.index("revalidate_workspace_security_state")
     assert call_order.index("revalidate_workspace_security_state") < call_order.index("ensure_local_redis")
     assert call_order.index("ensure_local_redis") < call_order.index("ensure_local_gateway")
+
+
+def test_a_legacy_only_approval_is_refused_before_audit_and_startup(monkeypatch, tmp_path, capsys) -> None:
+    """#433 R1: legacy promotion is retired; a legacy-only workspace is refused with NO_APPROVAL."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    env = _base_env()
+    fake_keyring = FakeKeyring()
+    _seed_legacy_v1_approval(workspace, env, fake_keyring)
+    monkeypatch.setattr(acp_main, "keyring", fake_keyring)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    started: list[str] = []
+    monkeypatch.setattr(acp_main, "ensure_local_redis", lambda *a, **k: started.append("redis"))
+    monkeypatch.setattr(acp_main, "ensure_local_gateway", lambda **k: started.append("gateway") or None)
+    _patch_common(monkeypatch)
+
+    assert acp_main.main(["--workspace-root", str(workspace)]) != 0
+    captured = capsys.readouterr()
+    assert "no launch approval found" in captured.err and "approve --mode durable" in captured.err
+    assert "approval_migration" not in json.dumps(_read_audit_events(workspace))
+    assert started == []
 
 
 def test_fresh_v3_authorization_emits_no_migration_event(monkeypatch, tmp_path) -> None:

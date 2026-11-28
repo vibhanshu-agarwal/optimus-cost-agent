@@ -732,7 +732,7 @@ def _cmd_inspect(workspace_root: Path) -> int:
         print("optimus-trust: approval record state: legacy (no longer authorizes)")
         print(
             "  A pre-v3 durable approval entry exists for this workspace; it no longer authorizes a launch (#433)."
-            " Run optimus-trust revoke to remove it, then optimus-trust approve."
+            " Run optimus-trust revoke, then optimus-trust approve --mode durable, with the same --workspace-root."
         )
         return 1
 
@@ -951,9 +951,9 @@ def _cmd_revoke(workspace_root: Path) -> int:
     """Revoke the durable approval for this workspace."""
     _require_tty()
 
-    store, _ = _resolve_store(workspace_root)
-    # #433 R1: an unresolvable workspace raises here, before anything is deleted.
+    # #433 R1: resolve the workspace first; an unresolvable one raises before the store opens or anything is deleted.
     state = resolve_workspace_security_state(workspace_root)
+    store, _ = _resolve_store(workspace_root)
 
     store.revoke_workspace(state.identity.digest, legacy_digest=state.legacy_v2_digest)
     print("optimus-trust: durable approval revoked (current and legacy entries confirmed absent).")

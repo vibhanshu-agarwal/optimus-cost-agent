@@ -62,7 +62,11 @@ _LOCK_POLL_SECONDS = 0.02
 _LOCK_FILE_NAME = "approval-service.lock"
 # Errnos a non-blocking acquire reports when another holder has the lock (msvcrt: EACCES; flock: EWOULDBLOCK).
 _CREDENTIAL_FUNCTIONS = frozenset({"CredRead", "CredWrite", "CredDelete"})
-_LEGACY_PRESENT_DETAIL = "a legacy (pre-v3) approval entry for this workspace no longer authorizes; run optimus-trust revoke to remove it"
+_LEGACY_PRESENT_DETAIL = (
+    "a legacy (pre-v3) approval entry exists for this workspace and no longer authorizes; optimus-trust revoke with the "
+    "same --workspace-root removes it, together with any current durable approval of this workspace, which must then "
+    "be approved again"
+)
 
 
 # --- Error type ---
@@ -486,10 +490,13 @@ def _deserialize_approval_record(raw: str, *, hmac_key: bytes) -> ApprovalRecord
             record_hmac=data["record_hmac"],
             migration_provenance=provenance,
         )
-    except (KeyError, TypeError, ValueError) as exc:
+        if not isinstance(record.record_hmac, str):
+            raise TypeError("record_hmac must be a string")
+        # Inside the try: a well-formed record with mistyped fields is corruption, not a crash (Bundle L).
+        expected_hmac = compute_record_hmac(record, hmac_key=hmac_key)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise ApprovalError(code="RECORD_CORRUPT", detail="missing or invalid fields") from exc
 
-    expected_hmac = compute_record_hmac(record, hmac_key=hmac_key)
     if not hmac.compare_digest(record.record_hmac, expected_hmac):
         raise ApprovalError(code="INTEGRITY_FAILURE", detail="record HMAC mismatch")
 
@@ -592,7 +599,10 @@ def _policy_serialization(record: ApprovalRecord) -> str:
         names = ", ".join(sorted({*record.security_literals, *record.secret_fingerprints, *record.monotonic_grants}))
         raise ApprovalError(
             code="RECORD_TOO_LARGE",
-            detail=f"{byte_len} bytes exceeds {MAX_APPROVAL_RECORD_BYTES} limit; bound settings: {names or '(none)'}",
+            detail=(
+                f"{byte_len} bytes exceeds {MAX_APPROVAL_RECORD_BYTES} limit; bound settings: {names or '(none)'}; "
+                "unset a listed setting you do not need, or shorten its value, then approve again"
+            ),
         )
     return serialized
 
@@ -760,7 +770,10 @@ class KeyringApprovalStore:
         if any(self._get(f"durable:{digest}") is not None for digest in (workspace_digest, legacy_digest)):
             raise ApprovalError(
                 code="APPROVAL_ALREADY_EXISTS",
-                detail="this workspace already has a durable approval entry (current or legacy); run optimus-trust revoke first",
+                detail=(
+                    "this workspace already has a durable approval entry (current or legacy); optimus-trust revoke with "
+                    "the same --workspace-root removes every durable approval of this workspace"
+                ),
             )
 
     def require_empty_durable(self, workspace_digest: str, legacy_digest: str) -> None:
@@ -844,6 +857,7 @@ class KeyringApprovalStore:
                 elif (
                     manifest.generation != intent.generation or manifest.payload_sha256 != intent.record_digest
                     or manifest.workspace_digest != intent.workspace_digest or manifest.legacy_source_digest is not None
+                    or len(manifest.part_lengths) != len(intent.part_digests)
                 ):
                     raise ApprovalError(code="APPROVAL_RECORD_MISMATCH")
             parts = []

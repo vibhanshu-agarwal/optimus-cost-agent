@@ -231,6 +231,7 @@ def test_cli_revoke_deletes_nothing_when_the_workspace_does_not_resolve(
         raise TrustedPathError(code="WORKSPACE_IDENTITY_UNAVAILABLE", detail="git context unavailable")
 
     monkeypatch.setattr(cli, "resolve_workspace_security_state", unresolved)
+    monkeypatch.setattr(cli, "_resolve_store", lambda *_a, **_k: pytest.fail("the store must not open first"))
     with pytest.raises(TrustedPathError):
         cli._cmd_revoke(tmp_path)
     assert keyring._store == before
@@ -252,4 +253,27 @@ def test_cli_inspect_says_a_legacy_entry_no_longer_authorizes(
     assert cli._cmd_inspect(workspace) == 1
 
     out = capsys.readouterr().out
-    assert "no longer authorizes" in out and "optimus-trust revoke" in out and "stale entry" not in out
+    assert "no longer authorizes" in out and "optimus-trust revoke" in out and "approve --mode durable" in out
+    assert "stale entry" not in out
+
+
+def _mistyped(field: str) -> str:
+    data = json.loads(serialize_approval_record(_record(digest=_CURRENT)))
+    data[field] = {"record_hmac": 12345, "security_literals": {"OPTIMUS_AGENT_MODEL": 5}, "approval_id": ["x"]}[field]
+    return json.dumps(data, sort_keys=True, separators=(",", ":"))
+
+
+@pytest.mark.parametrize("field", ["record_hmac", "security_literals", "approval_id"])
+def test_a_well_formed_record_with_mistyped_fields_is_typed_corruption_and_revoke_removes_it(
+    tmp_path: Path, field: str
+) -> None:
+    keyring = WindowsLimitKeyring()
+    legacy = _seed_legacy(keyring)
+    keyring.set_password(_SERVICE, f"durable:{_CURRENT}", _mistyped(field))
+
+    with pytest.raises(ApprovalError) as refused:
+        _store(tmp_path, keyring).read_durable(_CURRENT)
+    assert refused.value.code == "RECORD_CORRUPT"
+
+    _store(tmp_path, keyring).revoke_workspace(_CURRENT, legacy_digest=legacy.workspace_digest)
+    assert keyring.keys() == set()

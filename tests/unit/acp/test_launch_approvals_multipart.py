@@ -663,7 +663,8 @@ def test_revoking_a_migrated_multipart_record_removes_it_and_its_legacy_source_f
     if damage_part:
         keyring.delete_password(_SERVICE, sorted(_part_keys(keyring, key))[0])
 
-    _store(tmp_path, keyring).revoke_workspace(current.digest, legacy_digest=legacy.workspace_digest)
+    # Today's legacy address differs from the provenance source, so only the authenticated manifest can name it.
+    _store(tmp_path, keyring).revoke_workspace(current.digest, legacy_digest="9" * 64)
 
     assert keyring.keys() == set()
     assert _promote(_store(tmp_path, keyring), legacy, current).state == "legacy_reapproval_required"
