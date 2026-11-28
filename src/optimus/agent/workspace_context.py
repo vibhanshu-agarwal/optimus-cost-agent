@@ -38,6 +38,8 @@ _KEY_FILE_NAMES = frozenset({"id_rsa", "id_ed25519"})
 # #701: a listed path whose name holds punctuation the pattern cannot take ("New folder (2)/a.py", "file (1).txt") is found by
 # searching the text for it literally; the pattern's own reading is unchanged, except that a match inside such a hit is a piece of it.
 _PLAIN = frozenset("_.-/")
+_SEGMENT_CHAR = r"[\w.-]"  # what the pattern takes inside a segment; a test pins it to _FILE_REFERENCE_RE
+_SEGMENT_CHAR_RE = re.compile(_SEGMENT_CHAR)
 _MAX_LITERAL_PATHS = 4096  # shortcut: past this many such listed paths the text is read as before; raise it if a workspace needs more
 LITERAL_SEARCH_SKIPPED = "literal-name-search-over-cap"  # excluded_counts key: how many such listed paths went unsearched
 
@@ -381,7 +383,8 @@ def _extract_file_references(task: str, exists: Callable[[str], bool] | None = N
     found = _main_matches(task, exists)
     literal = _literal_hits(task, listed)
     kept = [item for item in found if not any(start < item[1] and item[0] < end for start, end, _ in literal)]
-    references = list(dict.fromkeys(reference for _, _, reference in sorted(kept + literal)))
+    first = {reference: start for start, _, reference in reversed(found)}  # main's names keep main's order (Codex review 4, F6)
+    references = list(dict.fromkeys(item[2] for item in sorted(kept + literal, key=lambda item: (first.get(item[2], item[0]), item[0]))))
     return _with_secret_tokens(task, references)
 
 
@@ -452,18 +455,21 @@ def _spellings(odd: Sequence[str]) -> dict[str, str]:
 
 
 def _stands_alone(text: str, start: int, end: int) -> bool:
-    """The literal step's one syntax rule (#701): text[start:end] is a whole name when neither neighbour is a name character (a letter,
-    a digit, `_`) or a separator. Two exceptions, both on the right: an escaped quote (\\" in history JSON) ends it, and a `.` followed
-    by a name character continues it ("x (1).tar" inside "x (1).tar.gz"). Case is compared exactly, as the listing compares."""
+    """The literal step's one syntax rule (#701): text[start:end] is a whole name when neither neighbour continues a name: a character
+    the pattern takes inside a segment (`_SEGMENT_CHAR`) or a separator. A leading `./` names the same path. On the right, an escaped
+    quote (\\" in history JSON) ends the name, and a `.` ends it only when no name character follows (a sentence's full stop), so
+    "x (1).tar" is not found inside "x (1).tar.gz". Case is compared exactly, as the listing compares."""
     def name_char(char: str) -> bool:
-        return char != "" and (char.isalnum() or char in "_/\\")
+        return char != "" and (_SEGMENT_CHAR_RE.fullmatch(char) is not None or char in "/\\")
 
+    if text[max(0, start - 2):start] in ("./", ".\\") and not name_char(text[max(0, start - 3):max(0, start - 2)]):
+        start -= 2
     if name_char(text[start - 1:start] if start else ""):
         return False
     if text[end:end + 2] in ('\\"', "\\'"):
         return True
-    if text[end:end + 1] == "." and name_char(text[end + 1:end + 2]):
-        return False
+    if text[end:end + 1] == ".":
+        return not name_char(text[end + 1:end + 2])
     return not name_char(text[end:end + 1])
 
 

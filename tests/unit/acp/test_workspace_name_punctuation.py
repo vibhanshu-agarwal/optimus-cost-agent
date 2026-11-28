@@ -288,6 +288,19 @@ def test_a_prompt_with_none_of_the_listed_names_characters_does_no_literal_work(
     ("Explain x (1).py/more", "x (1).py", False),  # a separator after
     ("Explain x (1).py" + BS + "more", "x (1).py", False),
     ("Explain x (1).py_old", "x (1).py", False),
+    ("Explain x (1).py-v2", "x (1).py", False),  # "-" continues a name: the pattern takes it inside a segment
+    ("Explain a-x (1).py", "x (1).py", False),
+    ("Explain a.x (1).py", "x (1).py", False),
+    ("Explain x (1).py.md", "x (1).py", False),
+    ("Explain ./x (1).py", "x (1).py", True),  # a leading ./ names the same path
+    ("Explain ." + BS + "x (1).py", "x (1).py", True),
+    ("Explain ../x (1).py", "x (1).py", False),  # but ../ climbs out: part of a longer path
+    ("See:x (1).py", "x (1).py", True),
+    ("- x (1).py", "x (1).py", True),
+    ("=x (1).py", "x (1).py", True),
+    ("(x (1).py", "x (1).py", True),
+    ("`x (1).py", "x (1).py", True),
+    (Q + "x (1).py", "x (1).py", True),
 ])
 def test_the_one_boundary_rule(text, name, alone):
     at = text.index(name)
@@ -303,6 +316,27 @@ def test_the_one_boundary_rule(text, name, alone):
 ])
 def test_separators_and_case(text, expected):
     assert _new(text, ["New folder (2)/a.py"]) == expected
+
+
+@pytest.mark.parametrize("text", ["New folder (2)/a.py", "./New folder (2)/a.py", "." + BS + "New folder (2)" + BS + "a.py",
+                                  "(New folder (2)/a.py)", '"New folder (2)/a.py"', "`New folder (2)/a.py`", "--file=New folder (2)/a.py",
+                                  "See:New folder (2)/a.py", "- New folder (2)/a.py", "1. New folder (2)/a.py"])
+def test_every_ordinary_left_hand_spelling_still_hits(text):
+    """Orchestrator ruling on the boundary characters: the left-hand side is where an ordinary spelling could be lost."""
+    assert "New folder (2)/a.py" in _new(text, ["New folder (2)/a.py"])
+
+
+def test_the_boundary_s_name_characters_are_exactly_the_pattern_s_segment_characters():
+    assert workspace_context._FILE_REFERENCE_RE.pattern.count(workspace_context._SEGMENT_CHAR + "+") == 2
+    assert workspace_context._SEGMENT_CHAR == r"[\w.-]"
+
+
+def test_main_s_names_keep_main_s_order_beside_a_literal_hit():
+    """Codex review 4, F6: a.py, which main returns first, stays ahead of the names after it."""
+    listed = ["a.py!", "a.py"] + [f"b{n}.py" for n in range(1, 8)]
+    text = "Compare a.py! with " + " ".join(f"b{n}.py" for n in range(1, 8)) + " and a.py"
+
+    assert _new(text, listed)[:2] == ("a.py!", "a.py") and _main(text, listed)[0] == "a.py"
 
 
 # --- the character sweep ---------------------------------------------------------------------------------------------------
@@ -354,17 +388,19 @@ PROSE = ["Explain", "see", "and", "then", "now", "build", "(", ")", "[", "]", ",
 
 
 def _name_char(char: str) -> bool:
-    return char != "" and (char.isalnum() or char in "_/" + BS)
+    return char != "" and (char.isalnum() or char in "_.-/" + BS)
 
 
 def _alone(text: str, start: int, end: int) -> bool:
     """The boundary rule as the table above states it."""
+    if start >= 2 and text[start - 2:start] in ("./", "." + BS) and not (start >= 3 and _name_char(text[start - 3])):
+        start -= 2
     if start and _name_char(text[start - 1]):
         return False
     if text[end:end + 2] in (BS + '"', BS + Q):
         return True
-    if text[end:end + 1] == "." and _name_char(text[end + 1:end + 2]):
-        return False
+    if text[end:end + 1] == ".":
+        return not _name_char(text[end + 1:end + 2])
     return not _name_char(text[end:end + 1])
 
 
@@ -423,7 +459,7 @@ def test_an_occurrence_outside_every_hit_is_kept_even_when_the_same_name_lies_in
 @pytest.mark.parametrize(("text", "listed", "expected"), [
     ("Open docs [old] v1/guide.md._draft", ["docs [old] v1/guide.md", "v1/guide.md"], None),  # F1: no hit, so exactly main
     ("Read README.md and build the project.", ["README.md", "tools (old)/build", "scripts/build"], ("README.md",)),  # F2
-    ("Read docs/a-b.py!", ["docs/a-b.py", "b.py!"], ("b.py!",)),  # listed for the orchestrator: "-" is no name character in the rule
+    ("Read docs/a-b.py!", ["docs/a-b.py", "b.py!"], None),  # "-" continues a name, so b.py! is no hit (orchestrator ruling)
 ])
 def test_codex4_reading_matches_main_where_no_listed_name_stands_alone(text, listed, expected):
     assert _new(text, listed) == (expected if expected is not None else _main(text, listed))
@@ -453,14 +489,14 @@ def test_codex4_finding1_a_bracketed_spaced_name_main_does_not_read_stays_unread
 
 def test_codex4_finding3_ranking_keeps_the_first_pass_s_cap_decision(monkeypatch):
     monkeypatch.setattr(workspace_context, "_MAX_LITERAL_PATHS", 1)
-    named = "pkg/a.py! notes/b.md"
+    named = "pkg/a.py!"  # no space, so #634 reads no whole path and main's reading of the prompt holds pkg/a.py
     diagnostics = (
         workspace_context.WorkspaceReferenceDiagnostic(named, WorkspaceReferenceStatus.RESOLVED, (named,)),
         workspace_context.WorkspaceReferenceDiagnostic("pkg/a.py", WorkspaceReferenceStatus.RESOLVED, ("pkg/a.py",)),
         workspace_context.WorkspaceReferenceDiagnostic("a.py", WorkspaceReferenceStatus.AMBIGUOUS, ("other/a.py", "pkg/a.py")),
     )
 
-    ranked = workspace_context.rank_ambiguity(diagnostics, f"Read {named}-v2 now", listed=[named, "x(1).py", "pkg/a.py", "other/a.py"])
+    ranked = workspace_context.rank_ambiguity(diagnostics, f"Read {named} now", listed=[named, "x(1).py", "pkg/a.py", "other/a.py"])
 
     assert [item.status for item in ranked] == [WorkspaceReferenceStatus.RESOLVED] * 2  # main's pkg/a.py settled it, as on main
 
