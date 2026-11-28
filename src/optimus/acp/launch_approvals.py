@@ -73,9 +73,10 @@ _LOCK_FILE_NAME = "approval-service.lock"
 _CREDENTIAL_FUNCTIONS = frozenset({"CredRead", "CredWrite", "CredDelete"})
 # The one statement of what ordinary revoke reaches, shared by the refusals, the CLI and ADR-048 (Bundle L).
 REVOKE_REACH = (
-    "optimus-trust revoke reaches this workspace's resolved current durable address always, its current legacy addr"
-    "ess when the workspace identity resolves, and a legacy source only when the current record names one in authen"
-    "ticated provenance; it never touches a receipt file, and legacy records at other addresses are not reachable."
+    "optimus-trust revoke reaches this workspace's resolved current durable address always, its current legacy address "
+    "when the workspace identity resolves, and a legacy source only when the authenticated inline record or "
+    "authenticated multipart manifest names one; it never touches a receipt file, and legacy records at other "
+    "addresses are not reachable."
 )
 _LEGACY_PRESENT_DETAIL = (
     "a legacy (pre-v3) approval entry exists for this workspace and no longer authorizes; run optimus-trust revoke "
@@ -1294,10 +1295,10 @@ class KeyringApprovalStore:
     def revoke_workspace(self, workspace_digest: str, *, legacy_digest: str) -> None:
         """Revoke a workspace's durable approval at the addresses below; on return each is confirmed absent.
 
-        What it reaches is REVOKE_REACH: the resolved current durable address always; the current legacy address
-        when the workspace identity resolves; a legacy source only when the current record names one in authenticated
-        provenance. It never touches a receipt file, and legacy records at other addresses are not reachable (inert:
-        lookup never reads legacy addresses).
+        REVOKE_REACH, word for word: "optimus-trust revoke reaches this workspace's resolved current durable address
+        always, its current legacy address when the workspace identity resolves, and a legacy source only when the
+        authenticated inline record or authenticated multipart manifest names one; it never touches a receipt file, and
+        legacy records at other addresses are not reachable." Lookup never reads legacy addresses, so those are inert.
 
         `legacy_digest` is the workspace's current legacy (identity v2) address, which the caller resolved from the
         workspace itself: it is deleted whatever it holds, authenticated or not, as is the legacy source an
