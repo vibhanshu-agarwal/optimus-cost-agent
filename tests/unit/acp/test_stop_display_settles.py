@@ -20,7 +20,7 @@ from optimus.runtime import process_tree
 from tests.unit.acp.test_workspace_name_markdown import _prompt
 from tests.unit.agent import test_directive_path_characters as drive_module
 from tests.unit.agent.test_directive_failures import _LaunchingRunner
-from tests.unit.agent.test_directive_path_characters import _drive, _RealRunner, _SamePlan
+from tests.unit.agent.test_directive_path_characters import _drive, _RealRunner, _SamePlan, _strings
 
 _SCHEMA = json.loads((Path(__file__).resolve().parents[2] / "fixtures" / "acp" / "acp-v1-schema.json").read_text(encoding="utf-8"))
 TOOL_CALL_STATUSES = {choice["const"] for choice in _SCHEMA["$defs"]["ToolCallStatus"]["oneOf"]}
@@ -48,9 +48,8 @@ def _assert_pins(result, updates, code) -> None:
     assert result == {"stopReason": "end_turn", "_meta": {"runStopReason": code, "outcome": "failed" if code else "completed"}}
     assert {status for _, status in _cards(updates)} <= TOOL_CALL_STATUSES
     stop_text = _final_text(updates).strip()
-    for update in updates:
-        if update["sessionUpdate"] in ("plan", "tool_call", "tool_call_update"):
-            assert stop_text not in json.dumps(update, ensure_ascii=False)  # no stop prose outside the final message
+    shown = [text for u in updates if u["sessionUpdate"] in ("plan", "tool_call", "tool_call_update") for text in _strings(u)]
+    assert not [text for text in shown if stop_text in text]  # decoded text: the final message never enters a plan or card
 
 
 def _not_started(monkeypatch):
