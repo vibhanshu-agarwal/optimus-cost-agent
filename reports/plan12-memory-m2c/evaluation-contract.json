@@ -3,7 +3,7 @@
  "plan": "12.15",
  "issue": 673,
  "contract": "m2c-v1",
- "state": "frozen at Task 3; q_launch is completed in Task 4 from the passing qualification and G2 reports, then reviewed at CP2",
+ "state": "frozen at Task 3; q_launch completed in Task 4 from the passing qualification and G2 reports and checked with the launch's own verify_qualification, verify_g2 and preflight; reviewed at CP2",
  "commands": {
   "qualification": "uv run --no-sync python -m tools.plan12_memory.m2b_evaluate --phase qualification --config reports/plan12-memory-m2c/qualification-config.json --output reports/plan12-memory-m2c/qualification.json",
   "gate": "uv run --no-sync python -m tools.plan12_memory.m2b_launch --phase gate --config reports/plan12-memory-m2c/gate-config.json --output reports/plan12-memory-m2c/gate-g2.json",
@@ -160,5 +160,38 @@
    "usd_cap": "0.25"
   }
  },
- "q_launch": null
+ "q_launch": {
+  "qualification": {
+   "path": "reports/plan12-memory-m2c/qualification.json",
+   "sha256": "hex:14681b23a3b728986ca12acc4219df9e716e293f14ec1bc63cb18e9c89222d7f",
+   "opening": "reports/plan12-memory-m2c/fresh-opening.json"
+  },
+  "g2_report": {
+   "path": "reports/plan12-memory-m2c/gate-g2.json",
+   "sha256": "hex:cfdc473219482376413a964d132255473bc4395b3c68774f65b13886424dc1d8"
+  },
+  "q_config": {
+   "path": "reports/plan12-memory-m2c/q-config.json",
+   "sha256": "hex:daa6d1722bfdd6ecf9d1b7ad024d1161e4abbc66203ef31e3baa6bfe00342aae"
+  },
+  "g2_counts": [
+   12,
+   8,
+   4
+  ],
+  "digests": {
+   "tools/plan12_memory/m2b_paid.py": "hex:eb71722891b9296b001fcdf07d5eeaf9089de2fea0ba4af29a5109caa5dee225",
+   "tools/plan12_memory/m2b_launch.py": "hex:01c810f60c9828dd4a3fffef5e6b7954141e4ec0a3c3c964d789a16d390a1d5d",
+   "tools/plan12_memory/m2c_launch.py": "hex:77bfb6e1dc43eba34b9a7705535a5963e6539258d4573759b72fcba6d11f2134",
+   "tools/plan12_memory/m2b_score.py": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+   "tools/plan12_memory/m2b_evaluate.py": "hex:943fbc4fcd9bf7b5f1e39629879452c243a0c627ca7fff4003a6399f3698d3ee",
+   "reports/plan12-memory-m2c/cases.json": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c"
+  },
+  "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740",
+  "tariff": {
+   "id": "d3-haiku-5.5-uncached-2026-09-30",
+   "input_usd_per_million": "0.50",
+   "output_usd_per_million": "2.50"
+  }
+ }
 }
