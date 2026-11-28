@@ -118,7 +118,7 @@
  "configs": {
   "reports/plan12-memory-m2c/qualification-config.json": "hex:a73934c5073487faedc7a5ae9903765b5fffc1871dfc7f080168bf0f73143671",
   "reports/plan12-memory-m2c/gate-config.json": "hex:27661d69087a9d6d9f61088e85170b3f3d8edb0c5c41e97e1133ae3942218999",
-  "reports/plan12-memory-m2c/q-config.json": "hex:daa6d1722bfdd6ecf9d1b7ad024d1161e4abbc66203ef31e3baa6bfe00342aae"
+  "reports/plan12-memory-m2c/q-config.json": "hex:fb55c9c694677c19c7ea2bba701ac52d4444a4955dd8005f82b0c4b502834af4"
  },
  "rubric": {
   "check_rules": "reports/plan12-memory-m2c/cases.json paid_q.check_rules",
@@ -172,7 +172,7 @@
   },
   "q_config": {
    "path": "reports/plan12-memory-m2c/q-config.json",
-   "sha256": "hex:daa6d1722bfdd6ecf9d1b7ad024d1161e4abbc66203ef31e3baa6bfe00342aae"
+   "sha256": "hex:fb55c9c694677c19c7ea2bba701ac52d4444a4955dd8005f82b0c4b502834af4"
   },
   "g2_counts": [
    12,
