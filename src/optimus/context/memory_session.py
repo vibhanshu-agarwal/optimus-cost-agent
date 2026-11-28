@@ -614,8 +614,9 @@ class MemoryTurn:
         chosen = pack_budget or BudgetPolicy("legacy", budget, None)  # the policy this turn was prepared with, recorded on every manifest
         with self._session.foreground():
             named = extract_file_references(selection_text, on_disk(policy.root), self._session.listing_for(()))  # whole paths decide whether the cached listing will do (#634, #701)
-            diagnostics = resolve_task_references(selection_text, policy, self._session.listing_for(named))
-            diagnostics = rank_ambiguity(diagnostics, task, self._session.hints_for(self._scope))
+            listed = self._session.listing_for(named)
+            diagnostics = resolve_task_references(selection_text, policy, listed)
+            diagnostics = rank_ambiguity(diagnostics, task, self._session.hints_for(self._scope), listed)  # the same listing (#701)
             stop_reason, message = blocking_from_diagnostics(diagnostics)
             if stop_reason is not None:
                 return self._blocked(diagnostics, stop_reason, message)

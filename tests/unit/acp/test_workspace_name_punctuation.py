@@ -6,6 +6,7 @@ The prompt-path tests go through `session/prompt` behind the real adapter and th
 from __future__ import annotations
 
 import asyncio
+import json
 import string
 from pathlib import Path
 
@@ -214,14 +215,18 @@ def test_a_bracketed_name_is_itself_and_never_its_glob_reading(tmp_path):
     assert result.prioritized_paths == ("a[bc].py",) and result.blocking_stop_reason is None
 
 
-def test_a_bracketed_reference_is_resolved_literally(tmp_path):
-    _write(tmp_path, "ab.py", DECOY)
+def test_a_bracketed_reference_resolves_literally_when_listed_and_is_main_s_refusal_otherwise(tmp_path):
+    """Codex review 4, finding 1: main's bracket refusal stays for every name that is not listed."""
+    for name in ("ab.py", "dir/a[bc].py"):
+        _write(tmp_path, name, "x")
     policy = workspace_context.FilePolicy(tmp_path)
-    index = workspace_context._build_eligible_file_index([tmp_path / "ab.py"], tmp_path)
+    index = workspace_context._build_eligible_file_index([tmp_path / "ab.py", tmp_path / "dir" / "a[bc].py"], tmp_path)
 
-    for reference in ("a[bc].py", "dir/a[bc].py"):
-        found = workspace_context._resolve_reference(reference, policy, index)
-        assert found is not None and found.status is WorkspaceReferenceStatus.NOT_FOUND and found.candidates == ()
+    listed = workspace_context._resolve_reference("dir/a[bc].py", policy, index)
+    unlisted = workspace_context._resolve_reference("a[bc].py", policy, workspace_context._build_eligible_file_index([tmp_path / "ab.py"], tmp_path))
+
+    assert listed is not None and listed.status is WorkspaceReferenceStatus.RESOLVED and listed.candidates == ("dir/a[bc].py",)
+    assert unlisted is None
 
 
 # --- condition c: the cap and the skip ---------------------------------------------------------------------------------------
@@ -338,36 +343,68 @@ def test_sweep_a_name_that_is_not_listed_reads_as_main(char, quoted):
 
 
 # --- condition e: monotone over main -------------------------------------------------------------------------------------------
+# Main's reading is pinned: tests/fixtures/acp/p701-main-reading.json holds what origin/main's extract_file_references returned for each
+# case (made by the review kit's make_main_golden.py). The checks below are written apart from the code: spans, not substrings.
 
-PUNCTUATED = ["New folder (2)/a.py", "docs (old)/guide.md", "file (1).txt", H1, "a(c)b/x.py", "a[bc].py", "x&y/z.md", "notes;1.txt"]
-PLAIN = ["a.py", "b/x.py", "README.md", "guide.md", "docs/guide.md", "ab.py", "z.md"]
-PROSE = ["Explain", "see", "and", "then", "now", "(", ")", "[", "]", ",", ".", ";", "+", "&", '"', Q, "`", "=", ":", "foo(", "x)", "@", "#", "!"]
-CORPUS = [
-    "call foo(bar.py) now", "see [the guide](docs/guide.md) for more", "see docs/guide.md).", "Compare a.py (old) with docs/guide.md",
-    "check [README.md](https://example.com/x.md) first", "run it with --config=docs/guide.md", "look at @a.py and **docs/guide.md**",
-    "files a.py,docs/guide.md;a.py", "(see a.py) and [docs/guide.md]", "See:docs/guide.md", 'Compare "a.py"+b/x.py', "Compare a.py+b/x.py",
-    'Read "file (1).txt!"then go', f"It{Q}s time to read {Q}a(c)b/x.py{Q} now", 'Read "C:/x is on Windows, see a.py"', "Explain a(b/x.py",
-    '{"1":{"user_prompt":"Explain ' + BS + '"' + H1 + BS + '""}}', f"Explain {H1}", "Explain New folder (2)/a.py and file (1).txt",
-]
+GOLDEN = json.loads((Path(__file__).resolve().parents[2] / "fixtures" / "acp" / "p701-main-reading.json").read_text(encoding="utf-8"))
+PUNCTUATED = GOLDEN["listings"][1][: len(GOLDEN["listings"][1]) - len(GOLDEN["listings"][0])]
+PLAIN = GOLDEN["listings"][0]
+PROSE = ["Explain", "see", "and", "then", "now", "build", "(", ")", "[", "]", ",", ".", ";", "+", "&", '"', Q, "`", "=", ":", "foo(", "x)",
+         "@", "#", "!", BS, "/", "-", "._draft", BS + '"', BS + "n", "{", "}"]
+
+
+def _name_char(char: str) -> bool:
+    return char != "" and (char.isalnum() or char in "_/" + BS)
+
+
+def _alone(text: str, start: int, end: int) -> bool:
+    """The boundary rule as the table above states it."""
+    if start and _name_char(text[start - 1]):
+        return False
+    if text[end:end + 2] in (BS + '"', BS + Q):
+        return True
+    if text[end:end + 1] == "." and _name_char(text[end + 1:end + 2]):
+        return False
+    return not _name_char(text[end:end + 1])
+
+
+def _spellings(listed: list[str]) -> dict[str, str]:
+    odd = [path for path in listed if any(c.isascii() and not c.isalnum() and not c.isspace() and c not in "_.-/" for c in path)]
+    names = {spelling: path for path in odd for spelling in (path, path.replace("/", BS))}
+    for path in odd:
+        base = path.rsplit("/", 1)[-1]
+        if any(c.isascii() and not c.isalnum() and not c.isspace() and c not in "_.-/" for c in base):
+            names[base] = base
+    return names
 
 
 def _assert_monotone(text: str, listed: list[str]) -> None:
-    new, main = _new(text, listed), _main(text, listed)
-    gained = [reference for reference in new if reference not in main]
-    lost = [reference for reference in main if reference not in new]
-    for reference in gained:  # (ii): anything main does not return is a listed name the text holds literally
-        assert reference in listed or any(path.rsplit("/", 1)[-1] == reference for path in listed), (text, reference)
-        assert reference in text or reference.replace("/", BS) in text, (text, reference)
-    for reference in lost:  # (i): main's matches are kept unless they lie inside a longer listed name the text holds
-        assert any(reference in hit or reference.replace("/", BS) in hit for hit in gained), (text, reference, gained)
-    assert [reference for reference in new if reference in main] == [reference for reference in main if reference in new]
+    exists = set(listed).__contains__
+    new = workspace_context.extract_file_references(text, exists, listed)
+    main = workspace_context.extract_file_references(text, exists)
+    occurrences = workspace_context._main_matches(text, exists)
+    hits = workspace_context._literal_hits(text, listed)
+    allowed = _spellings(listed)
+    for start, end, reference in hits:  # every hit is a listed name's spelling, standing alone where the text holds it
+        assert allowed.get(text[start:end]) == reference and _alone(text, start, end), (text, start, end, reference)
+    for start, end, reference in occurrences:  # (i) each of main's occurrences survives unless it overlaps a hit
+        if not any(first < end and start < last for first, last, _ in hits):
+            assert reference in new, (text, reference, start)
+    hit_names = {reference for _, _, reference in hits}
+    assert [reference for reference in new if reference not in main and reference not in hit_names] == [], text  # (ii)
+    assert [reference for reference in main if reference not in new and not any(  # a lost name lay only inside hits
+        not any(first < end and start < last for first, last, _ in hits) for start, end, name in occurrences if name == reference)] == \
+        [reference for reference in main if reference not in new], text
 
 
-@pytest.mark.parametrize("text", CORPUS)
-def test_monotone_over_main_on_the_corpus(text):
-    _assert_monotone(text, PUNCTUATED + PLAIN)
-    _assert_monotone(text, PLAIN)
-    assert _new(text, PLAIN) == _main(text, PLAIN)  # no punctuated listing: exactly main
+def test_main_s_reading_is_pinned_and_the_result_is_monotone_over_it():
+    failures = []
+    for text, which, expected in GOLDEN["cases"]:
+        listed = GOLDEN["listings"][which]
+        if list(workspace_context.extract_file_references(text, set(listed).__contains__)) != expected:
+            failures.append(text)
+        _assert_monotone(text, listed)
+    assert failures == [], failures[:5]
 
 
 @GENERATED
@@ -376,6 +413,60 @@ def test_monotone_over_main_on_the_corpus(text):
 def test_monotone_over_main_on_generated_prompts(pieces, listed, noise):
     text = "".join(pieces) + noise
     _assert_monotone(text, list(dict.fromkeys(listed)))
+
+
+def test_an_occurrence_outside_every_hit_is_kept_even_when_the_same_name_lies_inside_one():
+    """Codex review 4, finding 7: the first a.py stands apart from the hit a.py! and is kept."""
+    assert _new("Read a.py and a.py!", ["a.py", "a.py!"]) == ("a.py", "a.py!")
+
+
+@pytest.mark.parametrize(("text", "listed", "expected"), [
+    ("Open docs [old] v1/guide.md._draft", ["docs [old] v1/guide.md", "v1/guide.md"], None),  # F1: no hit, so exactly main
+    ("Read README.md and build the project.", ["README.md", "tools (old)/build", "scripts/build"], ("README.md",)),  # F2
+    ("Read docs/a-b.py!", ["docs/a-b.py", "b.py!"], ("b.py!",)),  # listed for the orchestrator: "-" is no name character in the rule
+])
+def test_codex4_reading_matches_main_where_no_listed_name_stands_alone(text, listed, expected):
+    assert _new(text, listed) == (expected if expected is not None else _main(text, listed))
+
+
+def test_codex4_finding2_an_extensionless_word_is_not_a_bare_name(tmp_path):
+    for name in ("README.md", "tools (old)/build", "scripts/build"):
+        _write(tmp_path, name, "x")
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task="Read README.md and build the project.")
+
+    assert result.blocking_stop_reason is None and result.prioritized_paths == ("README.md",)
+
+
+def test_codex4_finding1_a_bracketed_spaced_name_main_does_not_read_stays_unread(tmp_path, monkeypatch):
+    for name in ("docs [old] v1/guide.md", "v1/guide.md"):
+        _write(tmp_path, name, "x")
+    looked: list[Path] = []
+    real = Path.exists
+    monkeypatch.setattr(Path, "exists", lambda self, **kwargs: looked.append(self) or real(self, **kwargs))
+
+    references = workspace_context.extract_file_references("Open docs [old] v1/guide.md._draft", workspace_context.on_disk(tmp_path),
+                                                           ["docs [old] v1/guide.md", "v1/guide.md"])
+
+    assert references == _main("Open docs [old] v1/guide.md._draft") and looked == []
+
+
+def test_codex4_finding3_ranking_keeps_the_first_pass_s_cap_decision(monkeypatch):
+    monkeypatch.setattr(workspace_context, "_MAX_LITERAL_PATHS", 1)
+    named = "pkg/a.py! notes/b.md"
+    diagnostics = (
+        workspace_context.WorkspaceReferenceDiagnostic(named, WorkspaceReferenceStatus.RESOLVED, (named,)),
+        workspace_context.WorkspaceReferenceDiagnostic("pkg/a.py", WorkspaceReferenceStatus.RESOLVED, ("pkg/a.py",)),
+        workspace_context.WorkspaceReferenceDiagnostic("a.py", WorkspaceReferenceStatus.AMBIGUOUS, ("other/a.py", "pkg/a.py")),
+    )
+
+    ranked = workspace_context.rank_ambiguity(diagnostics, f"Read {named}-v2 now", listed=[named, "x(1).py", "pkg/a.py", "other/a.py"])
+
+    assert [item.status for item in ranked] == [WorkspaceReferenceStatus.RESOLVED] * 2  # main's pkg/a.py settled it, as on main
+
+
+def test_codex4_finding5_a_name_the_resolver_refuses_is_never_a_literal_candidate():
+    assert workspace_context._unspellable(["a*b.py", "a?b.py", "a(b).py", "c[d].py", "C:/x (1).py"]) == ["a(b).py", "c[d].py"]
 
 
 # --- ordinary prose keeps what it names --------------------------------------------------------------------------------------

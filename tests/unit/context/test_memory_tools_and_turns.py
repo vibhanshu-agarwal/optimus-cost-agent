@@ -2020,3 +2020,16 @@ def test_assembly_with_a_warm_tail_listing_reads_a_new_spaced_whole_name_from_th
     result = _assemble(session.turn(), task="docs/(missing).py " * 300 + chr(10) + f"summarize {named}")
 
     assert "part/x.py" not in result.prioritized_paths
+
+
+def test_the_exact_punctuated_path_settles_a_history_ambiguity_on_the_index_path(workspace):
+    """#701: ranking reads the person's prompt with the same listing as the first pass, so the exact literal name settles it."""
+    named = "[README.md](/evil.example/x)/a.py"
+    for relative in (named, "a.py"):
+        (workspace / relative).parent.mkdir(parents=True, exist_ok=True)
+        (workspace / relative).write_text(relative + chr(10), encoding="utf-8")
+    prompt = f'Explain "{named}"'
+
+    result = _assemble(_session(workspace, _Storage()).turn(), task=prompt, selection_text=f"Explain a.py{chr(10)}{prompt}")
+
+    assert result.blocking_stop_reason is None and named in result.prioritized_paths
