@@ -227,16 +227,18 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
         lines.append("- none recorded")
 
     lines.append("**Fit**")
+    budget = (manifest or {}).get("budget")
     for facts in snapshot.contexts or ():
-        lines.append(f"- automatic context: {facts.used_bytes} of {facts.max_bytes} bytes")
+        # Plan 12.15 (Zed check, Z3): an index pack is budgeted in tokens; today's 16 KiB selection limit does not bound it
+        lines.append(f"- automatic context: {facts.used_bytes} bytes of prepared index context, budgeted in tokens (see the index pack line)" if budget
+                     else f"- automatic context: {facts.used_bytes} of {facts.max_bytes} bytes")
         if facts.stop:
             lines.append(f"- required evidence: stopped with {show(facts.stop)}")
-    budget = (manifest or {}).get("budget")
     lines.append(f"- index pack: {show(budget['tokens'])} of {show(budget['budget_tokens'])} tokens" if budget else "- index pack: unavailable")
     if budget:
         lines.append(_budget_policy(((manifest or {}).get("config") or {}), show, ((manifest or {}).get("budget") or {}).get("budget_tokens")))
         if (manifest or {}).get("fit_retry") == "legacy":  # Plan 12.15
-            lines.append("- fit retry: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation was sent")
+            lines.append("- fit retry: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation was used")
     if snapshot.dispatches:
         tokens, capacity = max((item[0], item[1]) for item in snapshot.dispatches)
         lines.append(f"- largest request: about {tokens} of {capacity} usable input tokens")
