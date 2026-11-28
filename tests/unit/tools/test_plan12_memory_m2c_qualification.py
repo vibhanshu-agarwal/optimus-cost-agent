@@ -57,19 +57,61 @@ def test_the_block_digests_stand_for_the_exact_pack_text():
     assert ev.pack_blocks(capture, replace(pack, text=pack.text.replace("def f0()", "def f0(x)"))) is None
 
 
+def test_a_body_whose_own_signature_line_was_left_out_still_digests():
+    """Attempt 4: a body item's signature line need not be in the section (its line did not fit the signature room); the section is
+    still an ordered subsequence of the shown items' lines, so the pack digests, and a section line no item renders still does not."""
+    import hashlib
+    from dataclasses import replace
+
+    source = b"def f():\n    return 1\n"
+    digest = hashlib.sha256(source).hexdigest()
+    long = Ranked(Hit(id="long", kind="symbol", path="a.py", file_hash=digest, symbol="f", signature="x" * 400, start_line=1, end_line=2), 1.0, {"lexical": 1})
+    short = Ranked(Hit(id="short", kind="symbol", path="a.py", file_hash=digest, symbol="g", signature="g()", start_line=None, end_line=None), 0.5, {"lexical": 2})
+    # A refused and a stale hit rank first: their omissions head pack.selected, so only its tail pairs with the verified hits.
+    refused = Ranked(Hit(id="refused", kind="symbol", path="denied.py", file_hash=digest, symbol="d", signature="d()", start_line=1, end_line=2), 2.0, {"lexical": 0})
+    stale = Ranked(Hit(id="stale", kind="symbol", path="a.py", file_hash="0" * 64, symbol="s", signature="s()", start_line=1, end_line=2), 1.5, {"lexical": 0})
+    capture = ev.Capture(_capture().case, "q", (refused, stale, long, short), (), {"a.py": source}.get)
+    pack = ev.assemble_pack(required=(), ranked=capture.ranked, read=capture.read, estimate=len, budget_tokens=400, policy="baseline", task="q", protected=())
+    assert [i.disclosure for i in pack.selected] == ["omitted", "omitted", "body", "signature"] and "x" * 400 not in pack.text, "the arrangement under test"
+    blocks = ev.pack_blocks(capture, pack)
+    assert blocks is not None and len(blocks["signatures"]) == 1 and len(blocks["bodies"]) == 1
+    assert ev.pack_blocks(capture, replace(pack, text=pack.text.replace("a.py g: g()", "a.py g: h()"))) is None
+
+
+def test_two_hits_with_one_key_pair_by_position():
+    """Two hits alike in path, kind, symbol, lines and hash but not in summary each render their own line: hits pair with the pack's
+    items by position, not by that key (a keyed lookup took the second hit's line for both and refused the pack)."""
+    import hashlib
+
+    source = b"def f():\n    return 1\n"
+    digest = hashlib.sha256(source).hexdigest()
+    one, two = (Ranked(Hit(id=name, kind="symbol", path="a.py", file_hash=digest, symbol="f", signature=name, start_line=1, end_line=2), score, {"lexical": 1})
+                for name, score in (("one", 1.0), ("two", 0.5)))
+    capture = ev.Capture(_capture().case, "q", (one, two), (), {"a.py": source}.get)
+    pack = ev.assemble_pack(required=(), ranked=capture.ranked, read=capture.read, estimate=len, budget_tokens=4_000, policy="baseline", task="q", protected=())
+    assert "a.py:1-2 f: one" in pack.text and "a.py:1-2 f: two" in pack.text, "the arrangement under test"
+    blocks = ev.pack_blocks(capture, pack)
+    assert blocks is not None and len(blocks["signatures"]) == 2 and len(blocks["bodies"]) == 2
+    assert blocks["items"] == [["one", "body"], ["two", "body"]], "each pack item keeps its own hit id"
+
+
 def test_a_promotion_keeps_u_and_a_demotion_an_absence_or_a_lost_block_fails():
     u = _arm(["R1"], ["R1"], [["a.py", "x", 1, "signature"]], blocks=U_BLOCKS)
     promoted = _arm(["R1"], ["R1"], [["a.py", "x", 1, "body"]], blocks=F_BLOCKS)
     assert ev.f_keeps_u(u, promoted), "a body is the fuller disclosure of the item U showed as a signature (attempt 3's 131 rows)"
     body_u = {**u, "shown": [["a.py", "x", 1, "body"]]}
     assert not ev.f_keeps_u(body_u, {**promoted, "shown": [["a.py", "x", 1, "signature"]]}), "a demotion"
+    twice = {**promoted, "shown": [["a.py", "x", 1, "body"], ["a.py", "x", 1, "signature"]]}
+    assert ev.f_keeps_u(body_u, twice), "a key F shows as a body and again as a signature counts at the body"
     assert not ev.f_keeps_u(u, {**promoted, "shown": [["b.py", "y", 2, "body"]]}), "an absent item"
-    assert not ev.f_keeps_u(u, {**promoted, "blocks": {"signatures": ["hex:s2"], "bodies": ["hex:b1"]}}), "U's signature line dropped"
-    assert not ev.f_keeps_u(u, {**promoted, "blocks": {"signatures": ["hex:s1"], "bodies": ["hex:b2"]}}), "U's body block dropped"
-    two = {**u, "blocks": {"signatures": [], "bodies": ["hex:b1", "hex:b2"]}}
-    assert not ev.f_keeps_u(two, {**promoted, "blocks": {"signatures": [], "bodies": ["hex:b2", "hex:b1"]}}), "U's blocks out of order"
+    assert not ev.f_keeps_u(u, {**promoted, "blocks": {**F_BLOCKS, "signatures": ["hex:s2"], "bodies": ["hex:b1"]}}), "U's signature line dropped"
+    assert not ev.f_keeps_u(u, {**promoted, "blocks": {**F_BLOCKS, "signatures": ["hex:s1"], "bodies": ["hex:b2"]}}), "U's body block dropped"
+    two = {**u, "blocks": {**U_BLOCKS, "signatures": [], "bodies": ["hex:b1", "hex:b2"]}}
+    assert not ev.f_keeps_u(two, {**promoted, "blocks": {**F_BLOCKS, "signatures": [], "bodies": ["hex:b2", "hex:b1"]}}), "U's blocks out of order"
     assert not ev.f_keeps_u(u, {**promoted, "blocks": None}), "blocks that did not render back to the pack"
     assert not ev.f_keeps_u(u, {**promoted, "met": []}), "a requirement U met"
+    swapped = {**promoted, "blocks": {**F_BLOCKS, "items": [["h3", "body"], ["h2", "signature"]]}}
+    assert not ev.f_keeps_u(u, swapped), "a distinct hit on the same path, symbol and line, with the same bytes, stands in for U's (Codex review)"
 
 
 def test_an_unanchored_f_would_lose_a_u_item_and_the_record_says_so(monkeypatch):
@@ -115,8 +157,8 @@ def _arm(reqs, met, shown, **over):
             "denied_shown": 0, "framed": True, "shown": shown, **over}
 
 
-U_BLOCKS = {"signatures": ["hex:s1"], "bodies": ["hex:b1"]}
-F_BLOCKS = {"signatures": ["hex:s1", "hex:s2"], "bodies": ["hex:b1", "hex:b2"]}
+U_BLOCKS = {"signatures": ["hex:s1"], "bodies": ["hex:b1"], "items": [["h1", "signature"]]}
+F_BLOCKS = {"signatures": ["hex:s1", "hex:s2"], "bodies": ["hex:b1", "hex:b2"], "items": [["h1", "body"], ["h2", "signature"]]}
 
 
 def _row(role, case_id, reqs, *, u=None, f=None, f_shown=None, u_shown=None, f_blocks=F_BLOCKS, **f_over):

@@ -781,25 +781,33 @@ def pack_blocks(capture: Capture, pack: Pack) -> dict[str, list[str]] | None:
     them, or None unless that rendering is exactly the pack's text (so a digest list always stands for the bytes sent)."""
     from context_engine.context_pack import SECTION_SIGNATURES, _excerpt, _signature_line, _where
 
-    hits = {(r.hit.path, r.hit.kind, r.hit.symbol, r.hit.start_line, r.hit.end_line, r.hit.file_hash): r.hit for r in capture.ranked}
-    items = [hits.get((i.path, i.kind, i.symbol, i.start_line, i.end_line, i.file_hash)) for i in shown(pack)]
-    if pack.missing_required or pack.text.startswith(SECTION_REQUIRED) or None in items:
+    def current(hit: Any) -> bool:
+        data = capture.read(hit.path)
+        return data is not None and hashlib.sha256(data).hexdigest() == hit.file_hash
+
+    # assemble_pack appends its verified hits last, in ranked order, so they pair by position: two hits with one key cannot be confused.
+    verified = [r.hit for r in capture.ranked if current(r.hit)]
+    tail = pack.selected[len(pack.selected) - len(verified):] if verified else ()
+    key = lambda x: (x.path, x.kind, x.symbol, x.start_line, x.end_line, x.file_hash)  # noqa: E731
+    if pack.missing_required or pack.text.startswith(SECTION_REQUIRED) or len(tail) != len(verified) or any(key(h) != key(i) for h, i in zip(verified, tail, strict=True)):
         return None  # m2c packs carry no required section; anything else is not this rendering
-    bodies = [f"--- {_where(hit)} ---\n{_excerpt(capture.read(hit.path) or b'', hit)}" for hit, item in zip(items, shown(pack), strict=True) if item.disclosure == "body"]
+    pairs = [(hit, item) for hit, item in zip(verified, tail, strict=True) if item.disclosure in {"body", "signature"}]
+    items = [hit for hit, _ in pairs]
+    bodies = [f"--- {_where(hit)} ---\n{_excerpt(capture.read(hit.path) or b'', hit)}" for hit, item in pairs if item.disclosure == "body"]
     lines = pack.text.split("\n")
     end = lines.index(SECTION_BODIES) if SECTION_BODIES in lines else len(lines)
     section = lines[1:end] if lines and lines[0] == SECTION_SIGNATURES else []
-    candidates, signatures = iter(line for hit in items if (line := _signature_line(hit)) is not None), []
-    for line in section:  # the section is an ordered subsequence of the shown items' lines
-        if not any(candidate == line for candidate in candidates):
-            return None
-        signatures.append(line)
+    # The section is an ordered subsequence of the shown items' lines: a body item's own line may be left out for room (attempt 4).
+    if not _subsequence(section, [text for text in map(_signature_line, items) if text is not None]):
+        return None
+    signatures = section
     rendered = "\n".join(part for part in ("\n".join([SECTION_SIGNATURES, *signatures]) if signatures else "",
                                             "\n".join([SECTION_BODIES, *bodies]) if bodies else "") if part)
     if rendered != pack.text:
         return None
     digest = lambda text: "hex:" + hashlib.sha256(text.encode("utf-8")).hexdigest()  # noqa: E731
-    return {"signatures": [digest(line) for line in signatures], "bodies": [digest(block) for block in bodies]}
+    return {"signatures": [digest(line) for line in signatures], "bodies": [digest(block) for block in bodies],
+            "items": [[hit.id, item.disclosure] for hit, item in pairs]}
 
 
 def _subsequence(part: Sequence[str], whole: Sequence[str]) -> bool:
@@ -813,12 +821,18 @@ TIERS: Final = {"signature": 0, "body": 1}  # shown() yields only these; a body 
 def f_keeps_u(u: Mapping[str, Any], f: Mapping[str, Any]) -> bool:
     """From the row evidence alone: every item U showed is in F at the same or a fuller tier, U's signature lines and body blocks are in
     F byte for byte and in pack order, and F meets every requirement U met (plan Task 3: F retains every item U admitted)."""
-    f_tier = {(p, s, line): TIERS[d] for p, s, line, d in f["shown"]}
+    f_tier: dict[tuple[Any, ...], int] = {}
+    for p, s, line, d in f["shown"]:  # a key F shows at two tiers counts at the fuller one
+        f_tier[(p, s, line)] = max(f_tier.get((p, s, line), -1), TIERS[d])
     items = all(f_tier.get((p, s, line), -1) >= TIERS[d] for p, s, line, d in u["shown"])
     u_blocks, f_blocks = u.get("blocks"), f.get("blocks")
     blocks = (u_blocks is not None and f_blocks is not None and _subsequence(u_blocks["signatures"], f_blocks["signatures"])
               and _subsequence(u_blocks["bodies"], f_blocks["bodies"]))
-    return items and blocks and set(u["met"]) <= set(f["met"])
+    f_hit: dict[str, int] = {}
+    for hit_id, d in (f_blocks or {}).get("items", ()):  # by hit id too: distinct hits can share a path, symbol and line (Codex review)
+        f_hit[hit_id] = max(f_hit.get(hit_id, -1), TIERS[d])
+    hits = u_blocks is not None and all(f_hit.get(hit_id, -1) >= TIERS[d] for hit_id, d in u_blocks["items"])
+    return items and blocks and hits and set(u["met"]) <= set(f["met"])
 
 
 def m2c_arms(capture: Capture, poison_path: str | None, poison_text: str | None, *, legacy: BudgetPolicy, staged: BudgetPolicy,
