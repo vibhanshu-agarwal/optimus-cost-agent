@@ -3,24 +3,25 @@
  "plan": "12.15",
  "issue": 673,
  "final": {
-  "code_head": "git:20facba83787b4bf7887c7c57fd62bfa41cba4bb",
+  "code_head": "git:14433db264f9cf358d1d5e1096bbca71a08a28dc",
   "host": "Windows 11, PowerShell, tools/check_product_coverage.py --run-full-suite (product-coverage groups)",
   "exit": 0,
-  "summary": "17361 passed, 80 skipped, 414 deselected, 2 warnings in 7543.49s (2:05:43)",
+  "summary": "17437 passed, 80 skipped, 414 deselected, 2 warnings in 8470.99s (2:21:10)",
   "datasets": [
-   "coverage dataset: git_head 20facba83787b4bf7887c7c57fd62bfa41cba4bb worktree_dirty False",
-   "coverage dataset after the run: git_head 20facba83787b4bf7887c7c57fd62bfa41cba4bb worktree_dirty False"
+   "coverage dataset: git_head 14433db264f9cf358d1d5e1096bbca71a08a28dc worktree_dirty False",
+   "coverage dataset after the run: git_head 14433db264f9cf358d1d5e1096bbca71a08a28dc worktree_dirty False"
   ],
   "coverage": [
-   "coverage optimus: 90% compared, 90.0723% measured (floor 80.0%, required) PASS",
+   "coverage optimus: 90% compared, 90.1077% measured (floor 80.0%, required) PASS",
    "coverage context_engine: 92% compared, 91.7296% measured (floor 80.0%, required) PASS",
    "coverage evidence_handoff: 70% compared, 70.2003% measured (floor 80.0%, informational) BELOW",
    "coverage optimus_model_policy: 96% compared, 95.7383% measured (floor 80.0%, required) PASS",
-   "coverage aggregate: 88% compared, 87.9754% measured (floor 80.0%, informational) PASS"
+   "coverage aggregate: 88% compared, 88.0080% measured (floor 80.0%, informational) PASS"
   ],
-  "coverage_json_sha256": "hex:474ce0d35652e4b46c9b75fcf847dfa95fcecddf559e192d2a3cd4a425cf3735",
+  "coverage_json_sha256": "hex:040661770bcac651108529c0c02d9016eaf519b4164be1c437bec8f970440805",
   "coverage_products_validate_exit": 0,
-  "log": "optimus-handoff/p1215-task4/full-suite-final-20facba.log"
+  "log": "optimus-handoff/p1215-task4/full-suite-final-14433db.log",
+  "merge": "14433db merges origin/main 42170bd (PR #719, #711 directive paths) into 01b6d4b; only the #334 report conflicted (main's taken, then refreshed: 12 rows); targeted 2,271 passed (targeted-merge3.log)"
  },
  "other_gates_at_final_head": {
   "ruff_src_tests_tools": "clean",
@@ -54,6 +55,11 @@
    "head": "git:e4cb7d4d6e3c46b1c5c716bae4655535905fb3a6",
    "attempt": 1,
    "result": "INCOMPLETE: stopped minutes after start to apply Fable 5.2's review (20facba)"
+  },
+  {
+   "head": "git:20facba83787b4bf7887c7c57fd62bfa41cba4bb",
+   "attempt": 1,
+   "result": "exit 0: 17361 passed, 80 skipped, 414 deselected, 2 warnings in 7543.49s (2:05:43); coverage validity established (validate exit 0); the final code head before main's PR #719 was merged (14433db)"
   }
  ]
 }
