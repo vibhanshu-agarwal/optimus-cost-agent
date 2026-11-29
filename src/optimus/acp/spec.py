@@ -148,7 +148,6 @@ from optimus.agent.planning_loop import (
     PlanningEscalationCallback,
     PlanningProgressEvent,
 )
-from optimus.agent.workspace_context import history_line
 from optimus.context import context_why, memory_serving
 from optimus.context.adapter import ApprovalFact, approval_fact_from_permission
 from optimus.context.assembly import AttachedTurn, ContextAttachment, records_selection_text
@@ -4204,8 +4203,9 @@ _UNAPPLIED_PLAN_STOP_REASONS = frozenset({"EDIT_NOT_APPLICABLE", "UNSAFE_TEST_DI
 
 
 def history_notice_text(count: int, *, why: bool) -> str:
-    """#555: the model's fixed line as the person reads it; with `why`, where the names are (an engine-absent turn records none)."""
-    sentence = history_line(count).removeprefix("--- ").removesuffix(" ---").replace("; name one", ". Name one", 1)
+    """#555: the person's one sentence; it names no file. With `why`, where the names are (an engine-absent turn records none)."""
+    files = "1 file" if count == 1 else f"{count} files"
+    sentence = f"{files} named in earlier messages {'is' if count == 1 else 'are'} not attached in full. Name one again to require it."
     return f"{sentence} `/why` shows which." if why else sentence
 
 

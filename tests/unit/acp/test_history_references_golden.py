@@ -44,21 +44,41 @@ TABLE = {
     "r2-too-large": {"texts": ["Explain big.txt", "What is a good name for a counter variable?"], "cells": AGENT},
     "r3-too-large": {"texts": ["Explain big.txt", "Explain b.py"], "cells": AGENT},
     "r5-too-large": {"texts": ["Explain c.py", "Now explain the second function."], "cells": AGENT, "between": _breaks},
+    "r1-too-large": {"texts": ["Explain big.txt"], "cells": AGENT},  # the control: the prompt's own too-large file, ranged reads as on main
+    "r2-ambiguous": {"texts": ["Explain a.py", "What is a good name for a counter variable?"], "cells": [("absent", "agent")]},
+    "r3-ambiguous": {"texts": ["Explain a.py", "Explain b.py"], "cells": [("absent", "agent")]},
+    "history-settles": {"texts": ["Explain one/a.py", "Explain a.py"], "cells": [("absent", "agent")]},
 }
+FACTS: list[list] = []
 
-# I1's closed list (orchestrator ruling, 2026-11-29): the cells where main sends a request and that request is #555 itself. Every
-# other compared cell must equal main byte for byte. Nothing joins this list without the orchestrator's word.
+# I1's closed list (orchestrator rulings, 2026-11-29): the cells where main sends a request and that request is #555 itself. Every other
+# compared cell must equal main byte for byte. Nothing joins this list without the orchestrator's word. Each entry states, per turn,
+# the run stop and the required files on main (checked against tests/fixtures/acp/p555-main-facts.json, captured on main) and on
+# this branch.
+A_STOP = ["AMBIGUOUS_WORKSPACE_REFERENCE", []]
 EXCEPTIONS = {
-    ("r4-retry", "absent", "chat"): "main also attaches two/a.py, the stop notice's second candidate; the branch attaches one/a.py only",
-    ("r4-retry", "absent", "agent"): "main also attaches two/a.py, the stop notice's second candidate; the branch attaches one/a.py only",
-    ("f4-newline", "absent", "chat"): "main attaches docs/nnotes.py, read through the envelope's escaped newline; the branch attaches nothing",
-    ("f4-newline", "absent", "agent"): "main attaches docs/nnotes.py, read through the envelope's escaped newline; the branch attaches nothing",
-    ("r2-too-large", "absent", "agent"): "main plans with an empty workspace section for a file only turn 1 named; the branch shows out.py",
-    ("r2-too-large", "attached", "agent"): "main plans with an empty workspace section for a file only turn 1 named; the branch shows out.py",
-    ("r3-too-large", "absent", "agent"): "main plans with nothing shown, b.py included; the branch shows b.py and out.py",
-    ("r3-too-large", "attached", "agent"): "main plans with nothing shown, b.py included; the branch shows b.py and out.py",
-    ("r5-too-large", "absent", "agent"): "main plans with nothing shown after c.py grew too large; the branch shows out.py",
-    ("r5-too-large", "attached", "agent"): "main plans with nothing shown after c.py grew too large; the branch shows out.py",
+    # The one exception where a turn that answered on main now stops: on the engine-absent shape main ranks over the whole envelope,
+    # so history settles the prompt's own ambiguity, which Plan 12.13 Task 4 (a570c94) forbids and the attached shape already
+    # refuses. The branch stops as the attached shape does; the stop names the candidates, so the person can type the exact path.
+    ("history-settles", "absent", "agent"): ("history settles the prompt's ambiguity", [[None, ["one/a.py"]], [None, ["one/a.py", "out.py"]]],
+                                             [[None, ["one/a.py"]], A_STOP]),
+    ("r4-retry", "absent", "chat"): ("the stop notice's second candidate attached", [A_STOP, [None, ["one/a.py", "two/a.py"]]],
+                                     [A_STOP, [None, ["one/a.py"]]]),
+    ("r4-retry", "absent", "agent"): ("the stop notice's second candidate attached", [A_STOP, [None, ["one/a.py", "two/a.py"]]],
+                                      [A_STOP, [None, ["one/a.py"]]]),
+    ("r2-ambiguous", "absent", "agent"): ("the stop notice's candidates attached", [A_STOP, [None, ["one/a.py", "two/a.py"]]], [A_STOP, [None, []]]),
+    ("r3-ambiguous", "absent", "agent"): ("the stop notice's candidates attached", [A_STOP, [None, ["one/a.py", "two/a.py", "b.py"]]],
+                                          [A_STOP, [None, ["b.py"]]]),
+    ("f4-newline", "absent", "chat"): ("a file selected through the envelope's escaped newline", [[None, []], [None, ["docs/nnotes.py"]]],
+                                       [[None, []], [None, []]]),
+    ("f4-newline", "absent", "agent"): ("a file selected through the envelope's escaped newline", [[None, []], [None, ["docs/nnotes.py", "out.py"]]],
+                                        [[None, []], [None, ["out.py"]]]),
+    ("r2-too-large", "absent", "agent"): ("nothing shown for a file only turn 1 named", [[None, []], [None, []]], [[None, []], [None, ["out.py"]]]),
+    ("r2-too-large", "attached", "agent"): ("nothing shown for a file only turn 1 named", [[None, []], [None, []]], [[None, []], [None, ["out.py"]]]),
+    ("r3-too-large", "absent", "agent"): ("nothing shown, b.py included", [[None, []], [None, []]], [[None, []], [None, ["b.py", "out.py"]]]),
+    ("r3-too-large", "attached", "agent"): ("nothing shown, b.py included", [[None, []], [None, []]], [[None, []], [None, ["b.py", "out.py"]]]),
+    ("r5-too-large", "absent", "agent"): ("nothing shown after c.py grew too large", [[None, ["c.py"]], [None, []]], [[None, ["c.py"]], [None, ["out.py"]]]),
+    ("r5-too-large", "attached", "agent"): ("nothing shown after c.py grew too large", [[None, ["c.py"]], [None, []]], [[None, ["c.py"]], [None, ["out.py"]]]),
 }
 
 
@@ -95,23 +115,38 @@ async def run_case(tmp_path: Path, shape: str, mode: str, texts: list[str], setu
 
         t._session = session  # type: ignore[assignment]
         try:
-            await t._turns(root, shape, mode, texts, [[]], between=None if between is None else between(root))
+            per_turn: list[list[str]] = [[]]
+            real_assemble = t.runner_module.assemble_workspace_context_for_prompt
+
+            def spy(*args, **kwargs):  # each turn's required files, as the runner assembled them (no index in these sessions)
+                result = real_assemble(*args, **kwargs)
+                per_turn[-1] = list(result.prioritized_paths)
+                return result
+
+            t.runner_module.assemble_workspace_context_for_prompt = spy  # type: ignore[assignment]
+            try:
+                out = await t._turns(root, shape, mode, texts, per_turn, between=None if between is None else between(root))
+            finally:
+                t.runner_module.assemble_workspace_context_for_prompt = real_assemble  # type: ignore[assignment]
         finally:
             t._session = real_session  # type: ignore[assignment]
     finally:
         t._SamePlan.create_response = real  # type: ignore[method-assign]
+    FACTS[:] = [[stop, paths] for stop, _sent, paths in out]  # each turn's stop and required files, for the exception cells
     return digests(root, captured, sessions)
 
 
 PARAMS = [(name, shape, mode) for name in CASES for shape in SHAPES_FOR.get(name, t.SHAPES) for mode in t.MODES]
 TABLE_PARAMS = [(name, shape, mode) for name, case in TABLE.items() for shape, mode in case["cells"]]
 MAIN = json.loads((Path(__file__).parents[2] / "fixtures" / "acp" / "p555-main-inputs.json").read_text(encoding="utf-8"))
+MAIN_FACTS = json.loads((Path(__file__).parents[2] / "fixtures" / "acp" / "p555-main-facts.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.skipif(bool(os.environ.get("P555_CAPTURE")), reason="capturing")
 def test_the_fixture_covers_every_case():
     assert sorted(MAIN) == sorted(f"{name}|{shape}|{mode}" for name, shape, mode in (*PARAMS, *TABLE_PARAMS))
     assert set(EXCEPTIONS) <= set(TABLE_PARAMS)  # every exception is a compared cell of the table
+    assert sorted(MAIN_FACTS) == sorted(f"{name}|{shape}|{mode}" for name, shape, mode in TABLE_PARAMS)
 
 
 @pytest.mark.parametrize(("name", "shape", "mode"), PARAMS)
@@ -137,9 +172,16 @@ async def test_every_table_cell_that_succeeds_on_main_is_mains_except_the_named_
         found = json.loads(Path(capture).read_text(encoding="utf-8")) if Path(capture).exists() else {}
         found[f"{name}|{shape}|{mode}"] = got
         Path(capture).write_text(json.dumps(found, indent=1, sort_keys=True) + chr(10), encoding="utf-8", newline=chr(10))
+        facts = os.environ.get("P555_FACTS")
+        if facts:
+            seen = json.loads(Path(facts).read_text(encoding="utf-8")) if Path(facts).exists() else {}
+            seen[f"{name}|{shape}|{mode}"] = FACTS
+            Path(facts).write_text(json.dumps(seen, indent=1, sort_keys=True) + chr(10), encoding="utf-8", newline=chr(10))
         return
     main = MAIN[f"{name}|{shape}|{mode}"]
     if (name, shape, mode) in EXCEPTIONS:
-        assert got != main, f"{name}|{shape}|{mode} now equals main: take it off EXCEPTIONS"
+        _why, on_main, on_branch = EXCEPTIONS[(name, shape, mode)]
+        assert MAIN_FACTS[f"{name}|{shape}|{mode}"] == on_main  # what main sends, as captured on main
+        assert FACTS == on_branch and got != main  # what this branch sends instead
     else:
         assert got == main

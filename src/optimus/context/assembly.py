@@ -855,7 +855,7 @@ class AttachedTurn:
         reported."""
         self._contexts.append(context)
         delivered = (*context.prioritized_paths, *getattr(context, "file_sha256s", {}), *getattr(context, "shown_paths", ()))
-        if context.text and not delivered and not _only_history_line(context):
+        if context.text and not delivered:
             self._context_unattributed = True
         self._context_paths = (*(self._context_paths or ()), *delivered)
 
@@ -917,9 +917,3 @@ class AttachedTurn:
             cost += min(self._attachment.parameters.summary_output_tokens, self._attachment.limits.maintenance_output_tokens)
         return cost
 
-
-def _only_history_line(context: Any) -> bool:
-    """#555: the host's fixed line saying earlier messages' files were left out, alone: no workspace text to attribute."""
-    from optimus.agent.workspace_context import history_line
-
-    return bool(getattr(context, "history_omissions", ())) and context.text == history_line(len(context.history_omissions))

@@ -39,7 +39,6 @@ from optimus.agent.workspace_context import (
     assemble_workspace_context_for_prompt,
     blocking_from_diagnostics,
     extract_file_references,
-    history_line,
     on_disk,
     rank_ambiguity,
     refused_by_name,
@@ -625,7 +624,8 @@ class MemoryTurn:
         first, answered = self._prepare(selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, chosen, overview_path)
         if task == selection_text or first.blocking_stop_reason is None or not answered:
             return first  # #555 I1: a turn that succeeds on main is main's; without the index, today's selection already did #555
-        # #555: at most two more calls, each main's own; the index's cancellation is checked before each, and cancelled work says nothing
+        # #555: at most two more calls, each main's own; the index's cancellation is checked before each, and cancelled work says nothing.
+        # What was dropped is known here, before any pack, and returned with the result for the notice and /why only.
         with self._session.foreground():
             own, history, dropped = resolve_by_origin(task, selection_text, policy, listed, self._session.hints_for(self._scope))
         if not history and not dropped or self._cancelled():
@@ -637,17 +637,15 @@ class MemoryTurn:
             kept = tuple(WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history)
             second, answered = self._attempt(run_id, task, selection_text, (*own, *kept), model_id, estimate, budget, target, chosen, overview_path)
             if not answered:
-                return second  # the index stopped answering: today's selection did #555 itself, with its own line
+                return second  # the index stopped answering: today's selection did #555 itself over the same text
             if second.blocking_stop_reason is None:
-                return self._with_history_line(second, dropped)
+                return replace(second, history_omissions=dropped)
         if self._cancelled():
             return first
         # a fresh thread's turn: the prompt's own references, and the prompt alone as the query (Codex shape 1, F4)
-        final, answered = self._attempt(run_id, task, task, own, model_id, estimate, budget, target, chosen, overview_path)
-        if not answered:
-            return final
+        final, _answered = self._attempt(run_id, task, task, own, model_id, estimate, budget, target, chosen, overview_path)
         left_out = (*dropped, *(HistoryOmission(path, "not_attached", resolved=True) for path in history))
-        return final if final.blocking_stop_reason is not None else self._with_history_line(final, left_out)
+        return final if final.blocking_stop_reason is not None else replace(final, history_omissions=left_out)  # known before the pack
 
     def _unattachable_alone(self, path: str, estimate: Callable[[str], int], budget: int) -> str | None:
         """#555 N1: main's own pack of one required file, on that file alone: "not_readable" if it cannot be read now (refused,
@@ -657,11 +655,6 @@ class MemoryTurn:
             return "not_readable"
         pack = assemble_pack(required=(path,), ranked=(), read=lambda _path: data, estimate=estimate, budget_tokens=budget)  # the same bytes
         return None if pack.complete else "too_large"
-
-    def _with_history_line(self, result: WorkspaceContextResult, omissions: tuple[HistoryOmission, ...]) -> WorkspaceContextResult:
-        """#555: the fixed line after the coverage line, charged to the whole request as the coverage line is (orchestrator ruling 2)."""
-        text = f"{result.text}\n{history_line(len(omissions))}" if result.text else history_line(len(omissions))
-        return replace(result, text=text, used_bytes=len(text.encode("utf-8")), history_omissions=omissions)
 
     def _attempt(self, run_id: str, task: str, selection_text: str, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], model_id: str,
                  estimate: Callable[[str], int], budget: int, target: int | None, chosen: BudgetPolicy, overview_path: str | None,

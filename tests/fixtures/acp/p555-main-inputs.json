@@ -47,6 +47,10 @@
   "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de",
   "sha256:79a058183cd12f6da88e74e2295090713e9284ce8b7628d6c784186821bfab69"
  ],
+ "history-settles|absent|agent": [
+  "sha256:71a269a8c187bc9bb62c394564842bf80bfd12ee646c95ecd00c52c7be342a0e",
+  "sha256:2577c23ccf2e7da7ebdcfc23db8e90b557c53b72d1a6d73bf7f26209a52ef03b"
+ ],
  "history-then-both|absent|agent": [
   "sha256:e0f55e4d49f18d52d07e35613f4b7a947a09738db24ee5d244548f3d7a0146ec",
   "sha256:a7bef57f4506a6391095b7ce64f864a34664a9ac13718b1a384dc6b131a6c28a"
@@ -95,6 +99,15 @@
   "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de",
   "sha256:e5c7b317589e91d1aeb4e2bfae7c2d11f8b0a1f6f3635e5fd8f75064b07e5125"
  ],
+ "r1-too-large|absent|agent": [
+  "sha256:0ada0c51bc9319add649a314f3cf6d962115fa8a21956c1ec3640667fc17f51f"
+ ],
+ "r1-too-large|attached|agent": [
+  "sha256:da09a559ca04ea4fbcce2c69403758211ad8dad953ab75bb4bb7e01c23aca89e"
+ ],
+ "r2-ambiguous|absent|agent": [
+  "sha256:5da990c5a604a9fb544eb1654ea8068dc792f1c5148a5ebd8f3e6f097cf34c91"
+ ],
  "r2-too-large|absent|agent": [
   "sha256:0ada0c51bc9319add649a314f3cf6d962115fa8a21956c1ec3640667fc17f51f",
   "sha256:3cb076daf18bd4b0b0616006c2526c6a649396e70f692bbf9b4a819ead64f747"
@@ -102,6 +115,9 @@
  "r2-too-large|attached|agent": [
   "sha256:da09a559ca04ea4fbcce2c69403758211ad8dad953ab75bb4bb7e01c23aca89e",
   "sha256:160aa8b186050d699ebfa43c3d54883126c24f2637de9f2785ca974f9f7b9fad"
+ ],
+ "r3-ambiguous|absent|agent": [
+  "sha256:200f2f2dabceda4669cee12331e0b03a9532258bf7361f425d53f62bb3e4d883"
  ],
  "r3-too-large|absent|agent": [
   "sha256:0ada0c51bc9319add649a314f3cf6d962115fa8a21956c1ec3640667fc17f51f",

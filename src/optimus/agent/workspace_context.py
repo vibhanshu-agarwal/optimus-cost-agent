@@ -159,25 +159,6 @@ class HistoryOmission:
     resolved: bool = False  # `reference` is a resolved workspace path (/why admits it as a file), not the name a message typed
 
 
-def history_line(count: int) -> str:
-    """#555: the model's one fixed line; it names no file. The person's notice is the same sentence."""
-    files = "1 file" if count == 1 else f"{count} files"
-    return f"--- {files} named in earlier messages {'is' if count == 1 else 'are'} not attached in full; name one again to require it. ---"
-
-
-HISTORY_LINE_PATTERN = re.compile(r"\n?--- \d+ files? named in earlier messages (?:is|are) not attached in full; name one again to require it\. ---")
-
-
-def without_history_line(text: str) -> str:
-    """#555 (I2): a complete request with the fixed line removed, for when the line alone would make it not fit."""
-    return HISTORY_LINE_PATTERN.sub("", text, count=1)
-
-
-def stripping_history_line(build: Callable[[str], str]) -> Callable[[str], str]:
-    """A request builder whose requests carry no fixed line (#555 I2)."""
-    return lambda envelope: without_history_line(build(envelope))
-
-
 @dataclass(frozen=True)
 class WorkspaceContextResult:
     text: str
@@ -195,7 +176,7 @@ class WorkspaceContextResult:
     # Coverage: the file policy revision, and how many workspace files each rule excluded (never their content).
     policy_revision: str = ""
     excluded_counts: Mapping[str, int] = field(default_factory=dict)
-    history_omissions: tuple[HistoryOmission, ...] = ()  # #555: for /why; the text holds only a count
+    history_omissions: tuple[HistoryOmission, ...] = ()  # #555: for the person's notice and /why; never in the text
 
 
 @dataclass(frozen=True)
@@ -285,8 +266,8 @@ def assemble_workspace_context_for_prompt(
                 prioritized_paths.append(resolved_path)
                 seen_resolved.add(resolved_path)
 
-    def attempt(diagnostic_tuple: tuple[WorkspaceReferenceDiagnostic, ...], prioritized_paths: Sequence[str], room: int = 0) -> WorkspaceContextResult:
-        """Main's selection and packing for one set of references, unchanged; a retry keeps `room` bytes for its fixed line."""
+    def attempt(diagnostic_tuple: tuple[WorkspaceReferenceDiagnostic, ...], prioritized_paths: Sequence[str]) -> WorkspaceContextResult:
+        """Main's selection and packing for one set of references, unchanged."""
         counts = dict(excluded_counts)
         blocking_stop_reason, blocking_message = _blocking_from_diagnostics(diagnostic_tuple)
 
@@ -309,7 +290,7 @@ def assemble_workspace_context_for_prompt(
         text, used_bytes, omitted_paths, pack_blocking = _pack_workspace_context(
             policy,
             candidate_paths,
-            max_total_bytes=max_total_bytes - room,
+            max_total_bytes=max_total_bytes,
             priority_relative=tuple(prioritized_paths),
             file_sha256s=file_sha256s,
             refused=refused,
@@ -362,9 +343,10 @@ def assemble_workspace_context_for_prompt(
     first = attempt(rank_ambiguity(tuple(diagnostics), task if prompt is None else prompt, listed=index.by_relative), prioritized_paths)
     if first.blocking_stop_reason is None or prompt is None or prompt == task:
         return first  # #555 I1: a turn that succeeds on main is main's turn
-    # #555: at most three more calls, each main's own: without the earlier references that cannot be attached (step 3), with the
-    # prompt's own alone (step 4), and that once more at the full cap without the line (step 5). Local packing only, no network,
-    # so they are not interruptible here; a cancelled turn's result is discarded and says nothing.
+    # #555: at most two more calls, each main's own: without the earlier references that cannot be attached, then with the prompt's
+    # own alone. Local packing only, no network, so they are not interruptible here; a cancelled turn's result is discarded and says
+    # nothing. The request is the pack that results: the model is told nothing new, as when an older turn's file is not selected.
+    # What was dropped is known here, before any pack, and returned for the person's notice and /why only.
     own, history, dropped = _by_origin(prompt, task, policy, index)
     if not history and not dropped:
         return first  # the stop is the prompt's own
@@ -374,15 +356,12 @@ def assemble_workspace_context_for_prompt(
     own_paths = list(dict.fromkeys(item.candidates[0] for item in own if item.status is WorkspaceReferenceStatus.RESOLVED))
     if dropped:  # the earlier references that cannot be attached go; the ones that can stay
         kept = tuple(WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history)
-        second = attempt((*own, *kept), [*own_paths, *history], _line_room(len(dropped)))
+        second = attempt((*own, *kept), [*own_paths, *history])
         if second.blocking_stop_reason is None:
-            return _with_history_line(second, dropped)
+            return replace(second, history_omissions=dropped)
     left_out = (*dropped, *(HistoryOmission(path, "not_attached", resolved=True) for path in history))
-    final = attempt(own, own_paths, _line_room(len(left_out)))  # what a fresh thread does with this prompt, less the line's room
-    if final.blocking_stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE":
-        fresh = attempt(own, own_paths)  # exactly a fresh thread's call; the line has no room, so it is left out
-        return fresh if fresh.blocking_stop_reason is not None else replace(fresh, history_omissions=left_out)
-    return final if final.blocking_stop_reason is not None else _with_history_line(final, left_out)
+    final = attempt(own, own_paths)  # exactly a fresh thread's call for this prompt
+    return final if final.blocking_stop_reason is not None else replace(final, history_omissions=left_out)
 
 
 def _unattachable_alone(policy: FilePolicy, relative: str, max_total_bytes: int) -> str | None:
@@ -392,20 +371,6 @@ def _unattachable_alone(policy: FilePolicy, relative: str, max_total_bytes: int)
     blocking = _pack_workspace_context(policy, [policy.root / relative], max_total_bytes=max_total_bytes, priority_relative=(relative,),
                                        file_sha256s={}, refused=refused)[3]
     return "not_readable" if refused else "too_large" if blocking else None
-
-
-def _line_room(count: int) -> int:
-    """The bytes the fixed line and its separator take."""
-    return len(history_line(count).encode("utf-8")) + 1
-
-
-def _with_history_line(result: WorkspaceContextResult, omissions: tuple[HistoryOmission, ...]) -> WorkspaceContextResult:
-    """#555: the result with the fixed line, if it fits; the omissions are kept for /why either way."""
-    line = history_line(len(omissions))
-    used = result.used_bytes + (1 if result.text else 0) + len(line.encode("utf-8"))
-    if used > result.max_total_bytes:
-        return replace(result, history_omissions=omissions)
-    return replace(result, text=f"{result.text}\n{line}" if result.text else line, used_bytes=used, history_omissions=omissions)
 
 
 def _by_origin(prompt: str, text: str, policy: FilePolicy, index: _EligibleFileIndex,

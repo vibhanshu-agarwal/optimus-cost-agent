@@ -1,16 +1,16 @@
 """#555 on the context index's path: the same calls as the ordinary path, each main's own `MemoryTurn` preparation. A reference only
-earlier turns made never stops the turn; the model gets one fixed line after the coverage line (charged to the whole request, as
-the coverage line is: orchestrator ruling 2); the index's cancellation is checked before each extra call."""
+earlier turns made never stops the turn, and the model is told nothing new; what was dropped is returned for the person's notice and
+/why. The index's cancellation is checked before each extra call."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from optimus.agent.workspace_context import history_line
 from tests.unit.context.test_memory_tools_and_turns import _assemble, _session, _Storage
 from tests.unit.context.test_memory_tools_and_turns import workspace as workspace  # noqa: F401 - the shared fixture
 
 NL = chr(10)
+NOTE = "named in earlier messages"
 
 
 def _write(root: Path, relative: str, text: str) -> None:
@@ -28,7 +28,7 @@ def test_an_earlier_too_large_file_is_dropped_alone_and_the_prompts_file_is_atta
     result = _assemble(_session(workspace, _Storage()).turn(), task="explain pkg/a.py", selection_text=f"explain big.txt and notes.md{NL}explain pkg/a.py")
     assert result.blocking_stop_reason is None
     assert result.prioritized_paths == ("pkg/a.py", "notes.md")  # N1: the earlier file that fits stays
-    assert _omitted(result) == [("big.txt", "too_large")] and result.text.endswith(NL + history_line(1))
+    assert _omitted(result) == [("big.txt", "too_large")] and NOTE not in result.text
 
 
 def test_an_earlier_ambiguous_name_is_never_a_stop_and_names_nothing(workspace):
@@ -36,7 +36,7 @@ def test_an_earlier_ambiguous_name_is_never_a_stop_and_names_nothing(workspace):
         _write(workspace, f"{folder}/x.py", "X = 1" + NL)
     result = _assemble(_session(workspace, _Storage()).turn(), task="what now?", selection_text=f"explain x.py{NL}what now?")
     assert result.blocking_stop_reason is None and result.prioritized_paths == ()
-    assert _omitted(result) == [("x.py", "ambiguous")] and "one/x.py" not in result.text and history_line(1) in result.text
+    assert _omitted(result) == [("x.py", "ambiguous")] and "one/x.py" not in result.text and NOTE not in result.text
 
 
 def test_the_prompts_own_too_large_file_still_stops_whatever_history_holds(workspace):
@@ -59,7 +59,7 @@ def test_earlier_files_that_fit_alone_but_not_together_leave_the_prompt_alone(wo
 
 def test_an_earlier_secret_is_never_named(workspace):
     result = _assemble(_session(workspace, _Storage()).turn(), task="explain pkg/a.py", selection_text=f"show me .env{NL}explain pkg/a.py")
-    assert result.blocking_stop_reason is None and ".env" not in result.text and result.text.endswith(NL + history_line(1))
+    assert result.blocking_stop_reason is None and ".env" not in result.text and _omitted(result) == [(".env", "not_readable")]
 
 
 def test_cancelled_work_makes_no_extra_call(workspace):
@@ -79,7 +79,7 @@ def test_cancelled_work_makes_no_extra_call(workspace):
 
 def test_an_index_that_does_not_answer_leaves_recovery_to_todays_selection_once(workspace):
     """F3: main's call stops before retrieval, so the first retry finds the index silent; today's selection then does #555 itself,
-    and nothing retries around it or adds a second line."""
+    and nothing retries around it."""
     for folder in ("one", "two"):
         _write(workspace, f"{folder}/x.py", "X = 1" + NL)
     turn = _session(workspace, _Storage(current=False)).turn()
@@ -87,7 +87,7 @@ def test_an_index_that_does_not_answer_leaves_recovery_to_todays_selection_once(
     real = turn._prepare  # noqa: SLF001
     turn._prepare = lambda *args, **kwargs: calls.append(1) or real(*args, **kwargs)  # noqa: SLF001
     result = _assemble(turn, task="explain pkg/a.py", selection_text=f"explain x.py{NL}explain pkg/a.py")
-    assert result.blocking_stop_reason is None and calls == [1, 1] and result.text.count("named in earlier messages") == 1
+    assert result.blocking_stop_reason is None and calls == [1, 1] and _omitted(result) == [("x.py", "ambiguous")]
 
 
 def test_the_prompt_only_retry_queries_with_the_prompt_alone(workspace):
@@ -111,3 +111,23 @@ def test_an_earlier_file_unreadable_now_is_dropped_alone_and_the_healthy_one_sta
     result = _assemble(turn, task="explain pkg/a.py", selection_text=f"see gone.py and notes.md{NL}explain pkg/a.py")
     assert result.blocking_stop_reason is None and result.prioritized_paths == ("pkg/a.py", "notes.md")
     assert _omitted(result) == [("gone.py", "not_readable")]
+
+
+def test_an_index_silent_on_the_last_retry_keeps_what_was_dropped(workspace):
+    """Codex re-verify, finding 4: what was dropped is known before any pack, so a silent index cannot lose it."""
+    from context_engine.retrieval import Retrieval
+
+    _write(workspace, "h1.py", "#" * 4_000)
+    _write(workspace, "h2.py", "#" * 4_000)
+    turn = _session(workspace, _Storage()).turn()
+    real = turn._retrieve  # noqa: SLF001
+    seen: list[int] = []
+
+    def retrieve(*args, **kwargs):
+        seen.append(1)
+        return (Retrieval("unavailable"), None) if len(seen) == 2 else real(*args, **kwargs)  # main's call answers; the last retry does not
+
+    turn._retrieve = retrieve  # noqa: SLF001
+    result = _assemble(turn, task="explain pkg/a.py", selection_text=f"compare h1.py and h2.py{NL}explain pkg/a.py", usable=20_000)
+    assert len(seen) == 2 and result.blocking_stop_reason is None
+    assert _omitted(result) == [("h1.py", "not_attached"), ("h2.py", "not_attached")]

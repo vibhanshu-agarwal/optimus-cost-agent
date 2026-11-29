@@ -21,13 +21,12 @@ from hypothesis import strategies as st
 from optimus.acp.dispatcher import JsonRpcDispatcher
 from optimus.acp.spec import AcpDuplexAdapter, AcpSpecSession, InMemoryAcpSpecSessionStore, history_notice_text
 from optimus.agent import runner as runner_module
-from optimus.agent.workspace_context import DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES, assemble_workspace_context_for_prompt, history_line
+from optimus.agent.workspace_context import DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES, assemble_workspace_context_for_prompt
 from tests.support.contract_doubles import checked_agent_runner
 from tests.unit.acp.test_context_engine_admission import SummarizerCall, make_attachment
 from tests.unit.acp.test_dispatcher import FakeAgentRunner
 from tests.unit.acp.test_spec_protocol import _recording_outbound, _rpc
 from tests.unit.agent.test_directive_path_characters import _RealRunner, _SamePlan
-from tests.unit.context.test_memory_extraction import _turn_with
 
 NL = chr(10)
 BS = chr(92)  # a backslash
@@ -40,7 +39,7 @@ FIRST = {  # turn 1's prompt and the stop it gives on its own
     "not_readable": ("Explain latin1.txt", "WORKSPACE_REFERENCE_NOT_READABLE"),
     "too_large": ("Explain big.txt", "REQUIRED_WORKSPACE_FILE_TOO_LARGE"),
 }
-NOTE = "named in earlier messages"  # the model's fixed line and the person's sentence share it
+NOTE = "named in earlier messages"  # the person's sentence; the model is told nothing new (orchestrator ruling)
 HISTORY_ONLY = {"one/a.py", "two/a.py", "latin1.txt", "big.txt"}
 
 
@@ -123,10 +122,6 @@ async def _turns(tmp_path: Path, shape: str, mode: str, texts, required, between
     return out
 
 
-def _line(sent: str) -> str:
-    return next((part for part in sent.split(NL) if NOTE in part), "")
-
-
 def _write(root: Path, files: dict[str, bytes]) -> Path:
     for relative, data in files.items():
         path = root / relative
@@ -162,7 +157,7 @@ async def test_row2_a_later_turn_that_names_no_file_is_not_stopped_by_history(tm
     text, _stop = FIRST[kind]
     [_, (got, sent, paths)] = await _turns(_workspace(tmp_path), shape, mode, [text, "What is a good name for a counter variable?"], required)
     assert got is None and not HISTORY_ONLY & set(paths)
-    assert _line(sent) == history_line(1)  # the model is told, by a count; it names no file
+    assert NOTE not in sent  # the model is told nothing new
     if mode == "agent" and kind == "too_large":  # only this turn 1 plans (ranged reads) and writes; the others stop
         assert "out.py" in paths  # N1: the file turn 1's plan wrote is still attached, beside the dropped one
 
@@ -173,7 +168,7 @@ async def test_row2_a_later_turn_that_names_no_file_is_not_stopped_by_history(tm
 async def test_row3_a_later_turn_naming_another_file_gets_that_file(tmp_path, kind, mode, shape, required):
     text, _stop = FIRST[kind]
     [_, (got, sent, paths)] = await _turns(_workspace(tmp_path), shape, mode, [text, "Explain b.py"], required)
-    assert got is None and paths[:1] == ["b.py"] and not HISTORY_ONLY & set(paths) and _line(sent) == history_line(1)
+    assert got is None and paths[:1] == ["b.py"] and not HISTORY_ONLY & set(paths) and NOTE not in sent
     if mode == "agent" and kind == "too_large":
         assert "out.py" in paths  # N1
 
@@ -199,7 +194,7 @@ async def test_row5_a_completed_turns_file_that_later_breaks_never_stops_the_fol
     [(first, _, first_paths), (got, sent, paths)] = await _turns(root, shape, mode, ["Explain c.py", "Now explain the second function."], required,
                                                                  between={1: breaks})
     assert first not in STOPS and "c.py" in first_paths
-    assert got is None and "c.py" not in paths and _line(sent) == history_line(1)
+    assert got is None and "c.py" not in paths and NOTE not in sent
     if mode == "agent":
         assert "out.py" in paths  # N1
 
@@ -257,16 +252,6 @@ def test_a_history_file_one_byte_over_the_single_file_limit_is_dropped_alone(tmp
 # --- N3: a prompt's own files that fit only without the line are a fresh thread's request ---------------------------------
 
 
-def test_a_prompts_files_that_fit_only_without_the_line_are_sent_as_a_fresh_thread_sends_them(tmp_path):
-    header = len("--- b.py ---\n")
-    root = _write(tmp_path, {"b.py": b"#" * (MAX - header - 40), "one/a.py": b"A" + NL.encode(), "two/a.py": b"A" + NL.encode()})
-    result = assemble_workspace_context_for_prompt(root, task=f"Explain a.py{NL}Explain b.py", prompt="Explain b.py")
-    fresh = assemble_workspace_context_for_prompt(root, task="Explain b.py")
-    assert result.blocking_stop_reason is None and result.prioritized_paths == ("b.py",)
-    assert result.text == fresh.text and NOTE not in result.text  # the line had no room, so it was left out
-    assert _omitted(result) == [("a.py", "ambiguous")]  # /why still says what was left out
-
-
 # --- I2: no reference only history makes ever yields a stop ---------------------------------------------------------------
 
 BAD = ["a.py", "latin1.txt", "big.txt", ".env", "pkg", "nope.py"]  # ambiguous, not readable, too large, secret, a folder, not found
@@ -277,7 +262,7 @@ GENERATED = settings(derandomize=True, database=None, max_examples=60, deadline=
 @GENERATED
 @given(history=st.lists(st.sampled_from([*BAD, *GOOD]), min_size=1, max_size=6),
        prompt=st.sampled_from(["What now?", "Explain b.py", "Explain c.py and b.py"]))
-def test_i2_no_history_only_reference_ever_stops_a_turn(tmp_path, history, prompt):
+def test_i2_and_i3_no_history_only_reference_stops_a_turn_or_adds_to_its_request(tmp_path, history, prompt):
     root = tmp_path / "i2"
     if not root.exists():
         _workspace(root)
@@ -286,6 +271,11 @@ def test_i2_no_history_only_reference_ever_stops_a_turn(tmp_path, history, promp
     result = assemble_workspace_context_for_prompt(root, task=f"{earlier}{NL}{prompt}", prompt=prompt)
     assert result.blocking_stop_reason is None, (history, prompt, result.blocking_message)
     assert "two/a.py" not in result.prioritized_paths  # an ambiguous name's candidates never attach on their own
+    if result.history_omissions:  # I3: the request is a fresh thread's for this prompt and the files kept, and nothing more
+        own = assemble_workspace_context_for_prompt(root, task=prompt).prioritized_paths
+        kept = [path for path in result.prioritized_paths if path not in own]
+        fresh = assemble_workspace_context_for_prompt(root, task=NL.join([prompt, *(f"Explain {path}" for path in kept)]))
+        assert result.text == fresh.text and result.prioritized_paths == fresh.prioritized_paths
 
 
 # --- I3: no file name reaches the model or the person beyond what main shows -----------------------------------------------
@@ -297,7 +287,7 @@ SENTINEL = "Sentinel7Q4x"
 @pytest.mark.parametrize("mode", MODES)
 async def test_i3_a_left_out_files_path_never_reaches_the_model_or_the_person(tmp_path, mode, shape, required):
     """An ambiguous name's candidate sits under a folder only the listing knows. Its path may reach the model only as main itself
-    sends it for this prompt in a fresh thread (a filler block); the line and the person's sentence never show it."""
+    sends it for this prompt in a fresh thread (a filler block); the person's sentence never shows it."""
     root = _write(tmp_path, {f"{SENTINEL}/x.py": b"X1" + NL.encode(), "other/x.py": b"X2" + NL.encode(), "b.py": b"B" + NL.encode()})
     chunks: list[list[str]] = []
     [(first, _, _), (got, sent, _)] = await _turns(root, shape, mode, ["Explain x.py", "Explain b.py"], required, chunks=chunks)
@@ -308,7 +298,7 @@ async def test_i3_a_left_out_files_path_never_reaches_the_model_or_the_person(tm
     filler = f"--- {SENTINEL}/x.py ---"
     assert filler in fresh.text  # main's own request for this prompt shows the file as filler
     workspace_section = sent.split("--- b.py ---", 1)[1]
-    assert workspace_section.count(SENTINEL) == workspace_section.count(filler) and _line(sent) == history_line(1)
+    assert workspace_section.count(SENTINEL) == workspace_section.count(filler) and NOTE not in sent
 
 
 # --- the person's sentence: once per session, after a confirmed flush; true wherever it is shown --------------------------
@@ -316,14 +306,14 @@ async def test_i3_a_left_out_files_path_never_reaches_the_model_or_the_person(tm
 
 @pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("mode", MODES)
-async def test_the_person_is_told_once_per_session_and_the_model_on_every_affected_turn(tmp_path, mode, shape, required):
+async def test_the_person_is_told_once_per_session_and_the_model_never(tmp_path, mode, shape, required):
     chunks: list[list[str]] = []
     texts = ["Explain big.txt", "What is a good name for a counter?", "And for a total?"]
     out = await _turns(_workspace(tmp_path), shape, mode, texts, required, chunks=chunks)
     told = [[chunk for chunk in turn if NOTE in chunk] for turn in chunks]
     assert told[0] == [] and told[2] == [] and len(told[1]) == 1
     assert ("`/why` shows which." in told[1][0]) is (shape == "attached")  # an engine-absent turn records nothing for /why
-    assert all(_line(sent) == history_line(1) for _stop, sent, _paths in out[1:])
+    assert all(NOTE not in sent for _stop, sent, _paths in out[1:])  # the model is never told
 
 
 class _Outbound:
@@ -385,17 +375,6 @@ async def test_why_names_what_an_earlier_message_named_and_the_turn_left_out(tmp
 # --- memory lineage, and the run's public RPC ------------------------------------------------------------------------------
 
 
-def test_a_context_that_is_only_the_line_leaves_lineage_resolved(tmp_path):
-    root = _write(tmp_path, {".env": b"X=1" + NL.encode()})  # a secret is never filler, so the line is all the context holds
-    context = assemble_workspace_context_for_prompt(root, task=f"Explain .env{NL}What now?", prompt="What now?")
-    assert context.text == history_line(1) and context.prioritized_paths == () and not context.file_sha256s
-    turn = _turn_with("What now?")
-    turn.record_context(context)  # type: ignore[attr-defined]
-    assert turn.memory_lineage("r") == ()  # type: ignore[attr-defined]
-    turn.record_context(SimpleNamespace(text="passages", prioritized_paths=()))  # type: ignore[attr-defined]  # the control
-    assert [item.ref for item in turn.memory_lineage("r")] == ["r:context:unreported"]  # type: ignore[attr-defined]
-
-
 def test_the_public_agent_run_refuses_a_workspace_selection_and_never_returns_the_count(tmp_path):
     runner = FakeAgentRunner()
     dispatcher = JsonRpcDispatcher(agent_runner=checked_agent_runner(runner), workspace_root=tmp_path)
@@ -408,21 +387,6 @@ def test_the_public_agent_run_refuses_a_workspace_selection_and_never_returns_th
 
 
 # --- Codex shape round 1 --------------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("mode", MODES)
-async def test_the_line_never_makes_a_complete_request_not_fit(tmp_path, mode, required, monkeypatch):
-    """F2 (I2): a request that fits without the fixed line and not with it is sent without it; the control stops as main does."""
-    from optimus.context.assembly import AttachedTurn
-
-    real = AttachedTurn.fit
-
-    def tight(self, build):
-        return None if NOTE in build(self._envelope) else real(self, build)  # the route holds the request only without the line
-
-    monkeypatch.setattr(AttachedTurn, "fit", tight)
-    [_, (got, sent, _)] = await _turns(_workspace(tmp_path), "attached", mode, ["Explain a.py", "Explain b.py"], required)
-    assert got is None and "B_BODY" in sent and NOTE not in sent
 
 
 @pytest.mark.parametrize("shape", SHAPES)
