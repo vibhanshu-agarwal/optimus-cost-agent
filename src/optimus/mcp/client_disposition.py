@@ -496,7 +496,7 @@ class ClientMcpDisposition:
                         identity=identity,
                         identity_fingerprint=fingerprint,
                     )
-                    # #713, ADR-050: under the approvals lock, on the loop. Under rare contention it waits up to the
+                    # #713, ADR-051: under the approvals lock, on the loop. Under rare contention it waits up to the
                     # lock's 2 s and then refuses typed (LOCK_CONTENTION); an accepted limit, moving it off is #730.
                     durable = self._lease_authority.lookup_durable(
                         self._workspace_digest,

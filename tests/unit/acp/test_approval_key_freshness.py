@@ -296,7 +296,7 @@ def test_a_rotation_whose_confirmation_read_fails_is_unconfirmed_not_a_read_fail
 
 @pytest.mark.asyncio
 async def test_a_contended_session_new_lookup_refuses_typed_within_the_lock_wait(tmp_path: Path) -> None:
-    """ADR-050's accepted limit: on the loop, a held approvals lock delays session/new by at most the lock's wait, then
+    """ADR-051's accepted limit: on the loop, a held approvals lock delays session/new by at most the lock's wait, then
     it refuses typed (LOCK_CONTENTION), never a hang and never a silent "no trusted servers"."""
     import asyncio
     import time

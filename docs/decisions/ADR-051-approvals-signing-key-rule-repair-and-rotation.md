@@ -1,4 +1,4 @@
-# ADR-050: The approvals signing key has one validity rule, rotate-key repairs it, and a rotation takes effect at the next locked operation
+# ADR-051: The approvals signing key has one validity rule, rotate-key repairs it, and a rotation takes effect at the next locked operation
 
 Status: Proposed. Drafted by Claude for [#712](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/712), [#713](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/713) and [#714](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/714) (Bundle M). Acceptance is the operator's. [ADR-030](ADR-030-approval-records-in-bounded-keyring-parts.md) and [ADR-048](ADR-048-approval-capacity-and-legacy-retirement.md) are not changed and stay frozen.
 
