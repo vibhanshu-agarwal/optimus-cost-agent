@@ -29,6 +29,7 @@ from typing import Any, Literal
 
 from optimus.acp.trusted_paths import WorkspaceIdentity
 from optimus_file_lock import FileLock, LockBusy, LockFault
+from optimus_security.launch_manifest import APPROVAL_KEY_REPAIR, decode_approval_key
 
 ApprovalMode = Literal["one-shot", "durable"]
 
@@ -723,6 +724,14 @@ class DurableWriteIntent:
         return intent
 
 
+def _decode_key(raw: object) -> bytes:
+    """The stored key under the one rule (decode_approval_key), or HMAC_KEY_INVALID naming the repair; never the value."""
+    key = decode_approval_key(raw)
+    if key is None:
+        raise ApprovalError(code="HMAC_KEY_INVALID", detail=APPROVAL_KEY_REPAIR)
+    return key
+
+
 def _record_digest(serialized: str) -> str:
     # surrogatepass: stored text holding a lone surrogate hashes (and so fails to match) instead of raising (Bundle L).
     return hashlib.sha256(serialized.encode("utf-8", "surrogatepass")).hexdigest()
@@ -764,13 +773,27 @@ class KeyringApprovalStore:
         raw = self._get(_HMAC_KEY_ENTRY)
         if raw is None:
             raise ApprovalError(code="HMAC_KEY_MISSING")
-        try:
-            key = base64.b64decode(raw, altchars=b"-_", validate=True)
-        except ValueError as exc:
-            raise ApprovalError(code="HMAC_KEY_INVALID") from exc
-        if len(key) != 32:
-            raise ApprovalError(code="HMAC_KEY_INVALID")
-        return key
+        return _decode_key(raw)
+
+    @classmethod
+    def rotate_key_entry(cls, *, keyring_backend: Any, runtime_root: Path) -> KeyringApprovalStore:
+        """rotate-key (#712): replace the key without decoding the stored one, so it also repairs a malformed entry.
+
+        The only path that opens the store without decoding the stored key, and only to replace it.
+        """
+        store = cls(keyring_backend=keyring_backend, runtime_root=runtime_root, hmac_key=secrets.token_bytes(32))
+        store.rotate_hmac_key()
+        return store
+
+    def _write_key(self, key: bytes) -> None:
+        """Store `key` and confirm it by a read-back. The caller holds the service lock."""
+        encoded = base64.urlsafe_b64encode(key).decode("ascii")
+        self._set(_HMAC_KEY_ENTRY, encoded)
+        if self._get(_HMAC_KEY_ENTRY) != encoded:
+            raise ApprovalError(
+                code="APPROVAL_STORE_WRITE_FAILED",
+                detail="the new approvals signing key was not confirmed by a read-back; run optimus-trust rotate-key again",
+            )
 
     def _check_scoped_key(self) -> None:
         if self._existing_only and not hmac.compare_digest(self._read_existing_key(), self._hmac_key):
@@ -796,14 +819,14 @@ class KeyringApprovalStore:
         service lock, so two first-time stores cannot install different keys.
         """
         raw = self._get(_HMAC_KEY_ENTRY)
-        if not raw:
+        if raw is None or raw == "":  # absent or empty: first run (#712 keeps this; nothing else creates a key)
             with self._service_lock():
                 raw = self._get(_HMAC_KEY_ENTRY)
-                if not raw:
+                if raw is None or raw == "":
                     key = secrets.token_bytes(32)
                     self._set(_HMAC_KEY_ENTRY, base64.urlsafe_b64encode(key).decode("ascii"))
                     return key
-        return base64.urlsafe_b64decode(raw)
+        return _decode_key(raw)
 
     def read_durable(self, workspace_digest: str) -> ApprovalRecord | None:
         """Read a durable approval record for the given workspace digest."""
@@ -1326,9 +1349,9 @@ class KeyringApprovalStore:
         WARNING: This invalidates all existing approval records.
         """
         key = secrets.token_bytes(32)
-        encoded = base64.urlsafe_b64encode(key).decode("ascii")
         with self._service_lock():
-            self._set(_HMAC_KEY_ENTRY, encoded)
+            self._get(_HMAC_KEY_ENTRY)  # a backend read failure stops the rotation; the old value is never decoded
+            self._write_key(key)
         self._hmac_key = key
 
 

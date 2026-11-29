@@ -970,8 +970,12 @@ def _cmd_rotate_key(workspace_root: Path) -> int:
     """Rotate the HMAC integrity key."""
     _require_tty()
 
-    store, _ = _resolve_store(workspace_root)
-    store.rotate_hmac_key()
+    import keyring as keyring_backend
+
+    # #712: the one command that opens the store without decoding the stored key, so it also repairs a malformed one.
+    KeyringApprovalStore.rotate_key_entry(
+        keyring_backend=keyring_backend, runtime_root=_resolve_trusted_roots().approval_runtime_root
+    )
     print("optimus-trust: HMAC key rotated. All existing approvals are invalidated.")
     return 0
 
