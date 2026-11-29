@@ -4,7 +4,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -43,6 +43,8 @@ class AgentToolCall(BaseModel):
     summary: str = Field(min_length=1)
     cost_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     authorization_outcome: str = "ALLOW"
+    # The ACP card status it ends with; a closed set inside the schema's ToolCallStatus. Only a stopped TEST is failed (#707).
+    status: Literal["completed", "failed"] = "completed"
 
 
 class AgentMcpToolOutput:

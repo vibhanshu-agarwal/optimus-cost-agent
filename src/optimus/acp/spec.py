@@ -2656,7 +2656,7 @@ class AcpDuplexAdapter:
             turn.result_stop = approved_result.stop_reason
             turn_control.record_outcome(Settlement(_conversation_outcome(approved_result).value))
             await self._emit_result_updates(session_id=session_id, result=approved_result, planning=False, turn=turn)
-            await self._emit_completion_message(session_id=session_id, result=approved_result, turn=turn)
+            await self._emit_completion_message(session_id=session_id, result=approved_result, turn=turn, approved_run=True)
             await self._commit_turn(
                 conversation=conversation,
                 turn=turn,
@@ -4019,6 +4019,7 @@ class AcpDuplexAdapter:
                 title=tool_call.tool_name,
                 summary=_shown(tool_call.summary),  # "read <path>", "ran <command>": the model's token, escaped (#591)
                 kind=tool_kind_for_name(tool_call.tool_name),
+                status=tool_call.status,  # a stopped TEST ends failed (#707)
             )
             # region agent log
             if debug_trace_enabled():
@@ -4038,17 +4039,14 @@ class AcpDuplexAdapter:
         session_id: str,
         result: AgentRunResult,
         turn: AcpPromptTurn | None = None,
+        approved_run: bool = False,
     ) -> None:
-        # On any other outcome a completed plan would claim undone work (#570); an answer had no plan (#512).
-        send_plan = result.status is AgentRunStatus.COMPLETED and result.stop_reason != PLANNING_ANSWERED
+        settling_plan = _settling_plan(session_id, result, approved_run=approved_run)
+        send_plan = settling_plan is not None
         if turn is not None:
             turn.turn_control.seal_final_delivery()
             turn.turn_control.declare_terminal_messages(("completed_plan", "final_text") if send_plan else ("final_text",))
-        completed_plan: dict[str, Any] = build_plan_session_update(
-            session_id=session_id,
-            plan_text=result.output_text,
-            entry_status="completed",
-        ) if send_plan else {"update": {"entries": []}}  # unsent; the diagnostic below counts no entries
+        completed_plan: dict[str, Any] = settling_plan or {"update": {"entries": []}}  # unsent; the diagnostic counts no entries
         if send_plan and turn is None:
             await self._outbound.notify("session/update", completed_plan)
         elif send_plan and turn is not None:
@@ -4107,6 +4105,21 @@ class AcpDuplexAdapter:
         finally:
             progress_submission.reset(token)
             admission.set()
+
+
+def _settling_plan(session_id: str, result: AgentRunResult, *, approved_run: bool) -> dict[str, Any] | None:
+    """The plan update that settles the client's plan at the end of a turn, or None to send none.
+
+    A completed run marks its plan done. On any other outcome a completed plan would claim undone work (#570), and an answer
+    had no plan (#512). After an approved run that did not complete, the pending plan it was shown is cleared (#707): the
+    schema has no failed or not-run entry status, and an entry is a plan line, not a directive. The client replaces the
+    whole plan with each update, so an empty one claims neither done nor still to do. A stop before approval sent no plan.
+    """
+    if result.status is AgentRunStatus.COMPLETED and result.stop_reason != PLANNING_ANSWERED:
+        return build_plan_session_update(session_id=session_id, plan_text=result.output_text, entry_status="completed")
+    if approved_run:
+        return {"sessionId": session_id, "update": {"sessionUpdate": "plan", "entries": []}}
+    return None
 
 
 _VISIBLE_WORKSPACE_CONTEXT_FAILURES = frozenset(
