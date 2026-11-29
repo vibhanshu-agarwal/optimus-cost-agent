@@ -160,12 +160,16 @@ def _rounds(snapshot: Snapshot) -> list[str]:
     return lines
 
 
-def _budget_policy(config: Mapping[str, Any], show: Callable[[Any], str]) -> str:
+def _budget_policy(config: Mapping[str, Any], show: Callable[[Any], str], allowance: Any = None) -> str:
     """Plan 12.14: a v2 manifest names its pack budget's policy; a v1 manifest predates budget versions, so it reads as legacy or unknown."""
     policy = config.get("budget_policy") if config.get("budget_policy_version") else None
     if not isinstance(policy, Mapping):
         return "- pack budget: legacy or unknown (recorded before budget versions)"
     target = "" if policy.get("target") is None else f", target {show(policy['target'])}"
+    if policy.get("legacy") is not None:  # Plan 12.15: the legacy floor the pack kept, and what this pack was allowed
+        target += f", legacy floor {show(policy['legacy'])}"
+        if isinstance(allowance, int):
+            target += f", allowance {show(allowance)}"
     return (f"- pack budget: {show(policy.get('name'))}, ceiling {show(policy.get('ceiling'))}{target} tokens (policy {show(config['budget_policy_version'])}); "
             "computed once before preparation for the route bound then, so after an Auto escalation it is the pre-escalation route's")
 
@@ -223,14 +227,28 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
         lines.append("- none recorded")
 
     lines.append("**Fit**")
+    budget = (manifest or {}).get("budget")
     for facts in snapshot.contexts or ():
-        lines.append(f"- automatic context: {facts.used_bytes} of {facts.max_bytes} bytes")
+        # Plan 12.15 (Zed check, Z3): an index pack is budgeted in tokens; today's 16 KiB selection limit does not bound it
+        lines.append(f"- automatic context: {facts.used_bytes} bytes of prepared index context, budgeted in tokens (see the index pack line)" if budget
+                     else f"- automatic context: {facts.used_bytes} of {facts.max_bytes} bytes")
         if facts.stop:
             lines.append(f"- required evidence: stopped with {show(facts.stop)}")
-    budget = (manifest or {}).get("budget")
-    lines.append(f"- index pack: {show(budget['tokens'])} of {show(budget['budget_tokens'])} tokens" if budget else "- index pack: unavailable")
+    retry = (manifest or {}).get("fit_retry")  # Plan 12.15; the wording says what fitted, and the requests line says whether it was sent
+    if not budget:
+        lines.append("- index pack: unavailable")
+    elif retry == "legacy":  # the tokens are the legacy pack's; the allowance was the grown preparation's (Codex review of the CP3 fix)
+        lines.append(f"- index pack: {show(budget['tokens'])} tokens in the legacy pack; the grown preparation was allowed {show(budget['budget_tokens'])}")
+    else:
+        lines.append(f"- index pack: {show(budget['tokens'])} of {show(budget['budget_tokens'])} tokens")
     if budget:
-        lines.append(_budget_policy(((manifest or {}).get("config") or {}), show))
+        lines.append(_budget_policy(((manifest or {}).get("config") or {}), show, ((manifest or {}).get("budget") or {}).get("budget_tokens")))
+        if retry == "legacy":
+            lines.append("- fit retry: the grown pack did not fit the route, so the request was rebuilt with the legacy pack from the same "
+                         "preparation, which fitted")
+        elif retry == "legacy-later":
+            lines.append("- fit retry: a later request in this turn did not fit with the grown pack, so it was rebuilt with the legacy pack "
+                         "from the same preparation, which fitted; the choices are what the earlier requests carried, which include the legacy pack's files")
     if snapshot.dispatches:
         tokens, capacity = max((item[0], item[1]) for item in snapshot.dispatches)
         lines.append(f"- largest request: about {tokens} of {capacity} usable input tokens")

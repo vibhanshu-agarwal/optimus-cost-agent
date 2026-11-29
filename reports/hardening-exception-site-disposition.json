@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:c7d5688c854d973e9d3b955ad97bf33f0a66f375816734b1f522ed789f76d20e",
+  "source_sha256": "sha256:fb9dc5d9a895e454e76ec4337123de01ada89a2b7612c39581de6baa13725382",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -5714,7 +5714,7 @@
       "path": "src/optimus/agent/planning_loop.py",
       "symbol": "optimus.agent.planning_loop.PlanningLoopRunner.run",
       "kind": "except",
-      "line": 1395,
+      "line": 1397,
       "column": 17,
       "fingerprint": "sha256:fd3c62dd7c53afb296c2e33e119814f259f18c3456d9ec18d8ad338945df7f8c",
       "occurrence": 1,
@@ -5741,7 +5741,7 @@
       "path": "src/optimus/agent/planning_loop.py",
       "symbol": "optimus.agent.planning_loop.PlanningLoopRunner.run",
       "kind": "except",
-      "line": 1409,
+      "line": 1411,
       "column": 13,
       "fingerprint": "sha256:48ae1a931d18a19981e61a7f827d01269ab5efd72619adadc10f6f6f400bbb95",
       "occurrence": 1,
@@ -5768,7 +5768,7 @@
       "path": "src/optimus/agent/planning_loop.py",
       "symbol": "optimus.agent.planning_loop._PlanningIterationRunner._invoke_planning_gateway.capture",
       "kind": "except",
-      "line": 1815,
+      "line": 1819,
       "column": 13,
       "fingerprint": "sha256:8afe82a6fa650aa32ba3a2a94cfc2fc81d27c9ce38efa3769d2b5a7e88018392",
       "occurrence": 1,
@@ -5795,7 +5795,7 @@
       "path": "src/optimus/agent/planning_loop.py",
       "symbol": "optimus.agent.planning_loop._PlanningIterationRunner._invoke_planning_gateway.operation",
       "kind": "except",
-      "line": 1923,
+      "line": 1927,
       "column": 13,
       "fingerprint": "sha256:b98eacc19bcac2c7a228a3c40ea187e4327865231b63ed9b4964643716149703",
       "occurrence": 1,
@@ -5817,7 +5817,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner._run_gated",
       "kind": "except",
-      "line": 311,
+      "line": 310,
       "column": 5,
       "fingerprint": "sha256:ec130aea4ca62dd242ddfe5cf064f141ff548e71c1e822f30887d3d45fc8ae8e",
       "occurrence": 1,
@@ -5861,7 +5861,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner.AgentRunner._account",
       "kind": "except",
-      "line": 1145,
+      "line": 1147,
       "column": 13,
       "fingerprint": "sha256:224d5578d660ab3a19a1589c4d6a21e1e25bf242797ed557260e3d3d66001db3",
       "occurrence": 1,
@@ -5888,7 +5888,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner.AgentRunner._account",
       "kind": "except",
-      "line": 1156,
+      "line": 1158,
       "column": 9,
       "fingerprint": "sha256:224d5578d660ab3a19a1589c4d6a21e1e25bf242797ed557260e3d3d66001db3",
       "occurrence": 2,
@@ -5915,7 +5915,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner.AgentRunner._observe_attempts",
       "kind": "suppress",
-      "line": 1181,
+      "line": 1183,
       "column": 14,
       "fingerprint": "sha256:435217e1b8cfc452035f2619aa0453555031710b64f1be6aa4482101eff95fb8",
       "occurrence": 1,
@@ -5937,7 +5937,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner.AgentRunner._record_ledger_entry",
       "kind": "except",
-      "line": 1221,
+      "line": 1223,
       "column": 9,
       "fingerprint": "sha256:be4ed588929e6f66a78f161df0dce20545d9806340d1e0ef3d5e43394361dda3",
       "occurrence": 1,
@@ -5959,7 +5959,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner.AgentRunner._report_receipts",
       "kind": "except",
-      "line": 1279,
+      "line": 1281,
       "column": 13,
       "fingerprint": "sha256:68503f71bc24697b88f8be274db1d041a568aac2b6d77ca6eba19d2404177d10",
       "occurrence": 1,
@@ -5986,7 +5986,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner.AgentRunner._chat_call",
       "kind": "except",
-      "line": 2206,
+      "line": 2225,
       "column": 9,
       "fingerprint": "sha256:a14b0d33b208187d030059c4c5f2db6a07b7d99d19cbb9dac8f42e5cf98fbf39",
       "occurrence": 1,
@@ -6013,7 +6013,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner.AgentRunner._chat_call",
       "kind": "except",
-      "line": 2214,
+      "line": 2233,
       "column": 13,
       "fingerprint": "sha256:490be45949bad420cc1b5134a002a0369a9b02c1290da58b46a197c49e55e8e4",
       "occurrence": 1,
@@ -9457,41 +9457,14 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:47f9994acdfe4c5fe84c0c7029c258803294c77a",
-    "previous_source_pin": "git-sha1:e7728816d21e1ebc1978eaf2d1bec989aab78da2",
-    "previous_report_sha256": "sha256:a322c454203589ed1c2dbabdedd07515557801bd2bfe03d9e93794c6f9b2f6bd",
-    "preserved_rows": 381,
-    "relocated_rows": 42,
-    "reviewed_successor_rows": 2,
-    "retired_with_no_successor": 1,
-    "branch_scope": "Rows describe the Bundle D branch (#670, #642) merged with main 47f9994. #642 retires the _handle_session_new suppress(BaseException) around the provisional retirement wait; its replacement catches only asyncio.CancelledError, which is not an inventoried site. Relocated rows took fresh source fields only. The #642 class sweep rebinds the two disposition_for_new_session rows in client_disposition.py (owner #334 kept, dispositions unchanged) after their rollback stopped swallowing a caller cancel.",
-    "branch_rebindings": [
-      {
-        "prior_key": "sha256:f24abeb29ad93bbdb19c1b416822d94d5783d04a4191616b398ea108606b33ec",
-        "current_key": "sha256:55cb95f56a4d6eeafbd667c987a0b991987d5f24e939f6a1885b6e60ba749301",
-        "owning_issue": 334,
-        "prompted_by_issue": 642
-      },
-      {
-        "prior_key": "sha256:30c4616c15f1a927c52eece8f5f9f08694f30b757958946f4246243812812701",
-        "current_key": "sha256:9e7b916a23d2251380668ebdf24e17335f697ae5c5e9797d6e31c6ba648e6039",
-        "owning_issue": 334,
-        "prompted_by_issue": 642
-      }
-    ],
-    "branch_retirements": [
-      {
-        "prior_key": "sha256:b477a7b3b41465e7f8c6b23e42c2e3d35e8cdae29f21e60cd8f0d25f053c10fd",
-        "owning_issue": 642,
-        "resolution": "The rollback waits, through SessionRetentionOwner.wait_retirement_ended, for the retirement job to end and then raises a caller cancel delivered meanwhile, unless this setup's own non-Exception failure is already unwinding; the job's own outcome stays with retention.",
-        "regression": [
-          "tests/unit/acp/test_session_retirement.py::test_a_cancel_while_session_new_rolls_back_waits_for_the_retirement_then_propagates",
-          "tests/unit/acp/test_session_retirement.py::test_a_process_exit_from_session_new_setup_unwinds_as_itself_past_a_rollback_cancel"
-        ]
-      }
-    ],
-    "upstream_rebindings": [],
-    "upstream_retirements": []
+    "source_pin": "git-sha1:01b6d4bf80e1385d9a097ac708513f8910e52e66",
+    "previous_source_pin": "git-sha1:47f9994acdfe4c5fe84c0c7029c258803294c77a",
+    "previous_report_sha256": "sha256:ba2c89468c014ca31cdbaed2242ddc4e3f9505b3aeb285e834e39b7041fa5aa0",
+    "preserved_rows": 369,
+    "relocated_rows": 12,
+    "reviewed_successor_rows": 0,
+    "retired_with_no_successor": 0,
+    "branch_scope": "Rows describe Plan 12.15's branch (#673, agent/claude/p1215-impl) merged with origin/main. Its edits to src/optimus/agent/runner.py and planning_loop.py (the fit retry, recorded only once the legacy pack fits, through the turn's own hook so lineage and /why show the legacy pack) moved 12 sites; relocated rows took fresh source fields only. No site was added or retired, and no disposition changed."
   },
   "inventory_refresh_history": [
     {
@@ -9704,6 +9677,43 @@
           "current_key": "sha256:f6c363128c4ba6fb11620833249bd6d99643de2e48150266f97ba5bf451ce4cc",
           "owning_issue": 652,
           "pr": 672
+        }
+      ],
+      "upstream_rebindings": [],
+      "upstream_retirements": []
+    },
+    {
+      "source_pin": "git-sha1:47f9994acdfe4c5fe84c0c7029c258803294c77a",
+      "previous_source_pin": "git-sha1:e7728816d21e1ebc1978eaf2d1bec989aab78da2",
+      "previous_report_sha256": "sha256:a322c454203589ed1c2dbabdedd07515557801bd2bfe03d9e93794c6f9b2f6bd",
+      "preserved_rows": 381,
+      "relocated_rows": 42,
+      "reviewed_successor_rows": 2,
+      "retired_with_no_successor": 1,
+      "branch_scope": "Rows describe the Bundle D branch (#670, #642) merged with main 47f9994. #642 retires the _handle_session_new suppress(BaseException) around the provisional retirement wait; its replacement catches only asyncio.CancelledError, which is not an inventoried site. Relocated rows took fresh source fields only. The #642 class sweep rebinds the two disposition_for_new_session rows in client_disposition.py (owner #334 kept, dispositions unchanged) after their rollback stopped swallowing a caller cancel.",
+      "branch_rebindings": [
+        {
+          "prior_key": "sha256:f24abeb29ad93bbdb19c1b416822d94d5783d04a4191616b398ea108606b33ec",
+          "current_key": "sha256:55cb95f56a4d6eeafbd667c987a0b991987d5f24e939f6a1885b6e60ba749301",
+          "owning_issue": 334,
+          "prompted_by_issue": 642
+        },
+        {
+          "prior_key": "sha256:30c4616c15f1a927c52eece8f5f9f08694f30b757958946f4246243812812701",
+          "current_key": "sha256:9e7b916a23d2251380668ebdf24e17335f697ae5c5e9797d6e31c6ba648e6039",
+          "owning_issue": 334,
+          "prompted_by_issue": 642
+        }
+      ],
+      "branch_retirements": [
+        {
+          "prior_key": "sha256:b477a7b3b41465e7f8c6b23e42c2e3d35e8cdae29f21e60cd8f0d25f053c10fd",
+          "owning_issue": 642,
+          "resolution": "The rollback waits, through SessionRetentionOwner.wait_retirement_ended, for the retirement job to end and then raises a caller cancel delivered meanwhile, unless this setup's own non-Exception failure is already unwinding; the job's own outcome stays with retention.",
+          "regression": [
+            "tests/unit/acp/test_session_retirement.py::test_a_cancel_while_session_new_rolls_back_waits_for_the_retirement_then_propagates",
+            "tests/unit/acp/test_session_retirement.py::test_a_process_exit_from_session_new_setup_unwinds_as_itself_past_a_rollback_cancel"
+          ]
         }
       ],
       "upstream_rebindings": [],

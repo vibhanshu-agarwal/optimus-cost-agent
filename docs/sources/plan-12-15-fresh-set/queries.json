@@ -1,0 +1,144 @@
+{
+ "schema": "plan12-memory-m2c.queries.v1",
+ "verified_by": "codex (round 131)",
+ "final": {
+  "585": {
+   "query": "When a planned edit fails, the editor shows an internal error code and wording that assumes the reader knows how the plan was written. The message gives no next step. Where is the explanation shown to the user put together?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:594e69eec10d6cac831cc7dd56bcd392f0b062ea948212ffbe9bbf8738650465"
+  },
+  "586": {
+   "query": "Resubmitting a Gateway usage record can be rejected as a conflicting duplicate when the only difference is a trailing zero in the price. The local ledgers accept the same replay. Where does Redis telemetry decide whether a previously recorded charge can be accepted again?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:56d8951d524991bebc9a6723023f68891a2587259397d6dd5ed591045a10688e"
+  },
+  "588": {
+   "query": "The model can name an extremely long file path or one containing invisible characters that change how it displays. The plan can still be accepted and the path shown in the editor. Where are file names checked in a finished plan, and where are they checked when the model asks to see only part of a file while planning?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:a9e1dc2b2c876c1caf2ed0d35bd3798c86418632560d96472126b9055bfef666"
+  },
+  "592": {
+   "query": "A file name the planner accepts as relative can refer to a drive or a separate data stream on Windows. Where do completed plans check the file names they use, and where are names checked when the model asks to read a portion of a file before finishing its plan?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:4c519a1709736a642cdefa4090024771bcd311c77065e4177e857c823c1118af"
+  },
+  "593": {
+   "query": "A safety check can reject a file change or test after the user has approved the plan, and the editor receives an unexpected error instead of a normal end to the turn. Where are the possible run outcomes and their user-facing wording defined, and where does the editor choose what to show? Where are approved steps carried out, and where do file operations report a safety denial?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:2caba357539d5089c59db9b4c1a74092a0f783394c4349d9cc5ca63a8d9fc3ea"
+  },
+  "601": {
+   "query": "A test command in a plan that holds a malformed URL, such as one with an unclosed bracket, makes the network guard raise an error out of the prompt handler instead of refusing the command. Where does the network safety check parse and judge a URL?",
+   "source": "claude draft, accepted by codex round 131",
+   "draft_sha256": "hex:f7f29a210f6069f8977da342e5692cdb99618a0a8835fa9a6b81795cd1f28fb2"
+  },
+  "602": {
+   "query": "A turn whose plan was refused as too large to store, or which had no plan hash, is checkpointed as if it ended waiting for an approval, although no permission request was ever sent. Where does the ACP adapter build the continuation checkpoint for a settled turn?",
+   "source": "claude draft, accepted by codex round 131",
+   "draft_sha256": "hex:52975734e5de98393a93ea0cfbc733b044be58130d8bacd625918521e6b8e7ba"
+  },
+  "604": {
+   "query": "An approved file change can create a different name on Windows when the planned name ends in a dot. A write to a reserved device name can also report success without creating a file. Where does a plan check whether its file names can be used consistently across operating systems?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:56f8e806e8fb3c65bbbad8419bcc01a41006c63e8b52db4d205f5c8a5af87ab9"
+  },
+  "605": {
+   "query": "Windows-reserved or ambiguous names can pass through as file arguments to tests, as targets of repository lookups, or as file references typed into a prompt. Approving an older saved plan that no longer passes validation can also abort the turn with an exception. Where are test arguments checked, where is the saved plan taken up after approval, where are repository lookups dispatched, and where does a file mentioned in the prompt become eligible for lookup?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:791fed2a4a8206c0700bf864db6ed39822678e71a71b22420fbc53015bfefba9"
+  },
+  "612": {
+   "query": "When the editor answers one of the agent's own requests, such as a permission request, with an error, the agent copies the peer's error code, message and data into its own error reply to the prompt, and the diagnostic log records the peer's raw error and result. A matching reply whose result is not an object and has no error leaves the request waiting. Where are the ACP wire errors defined, where does the stream server read, log and deliver inbound client replies to waiting requests, and where does the ACP adapter turn an outbound failure into the prompt's error reply and its log entry?",
+   "source": "claude draft, accepted by codex round 131",
+   "draft_sha256": "hex:ffdb082fe5b36c1f8e3d69444b8bf239a056ce0b1e2028e596715cb465586988"
+  },
+  "615": {
+   "query": "The Gateway can record and return a result link that the agent cannot read because it is too long. The agent can then reject the entire reply, including valid results. Where do providers choose which search results and package links to return, where are links screened before they are kept as evidence, and where does the Gateway decide whether a tool reply is valid?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:ad9cd05fa87aae3a46a11612a7a2fdb335cfc56ed70ebe8e39bed40e26133984"
+  },
+  "617": {
+   "query": "Redis telemetry can count one Gateway charge twice when it is reported under two runs. If the second report changes the amount, the discrepancy can also pass unnoticed. Where does telemetry decide whether that charge has already been recorded before adding it to a run's totals?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:8f3e0298859c2f7e26ddb066d40c54ad36815086b1ab2fb80ccfe23dbeed2a05"
+  },
+  "618": {
+   "query": "The shell guard refuses an approved test command that names a file in a non-Latin script, such as a Han or Arabic file name beside Latin text, as a Unicode confusable. Where does the shell guard validate a command, and where is the shared confusable-character check?",
+   "source": "claude draft, accepted by codex round 131",
+   "draft_sha256": "hex:f6fb3e344f2cf93ed7541d9cc8ea941f67a8f6aace99c289067b6ef77344ce53"
+  },
+  "621": {
+   "query": "Evidence or workspace text can lose ordinary words when a sentence contains a word like password or secret. Even the word 'not' can disappear from a sentence saying a credential was not created. Where are the rules for deciding what to mask in those two kinds of text defined?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:920adc3e697282c77ef9610ef70a98190afdc1be5f3fff120bbae74e4e33f09d"
+  },
+  "625": {
+   "query": "A test command can pass the safety check even though a character in it looks like an ordinary letter or punctuation mark and means something different. Where does the shell guard judge whether text could be mistaken for its familiar spelling?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:3b6696297ffb1d1e39ea5e5ac170e5080f0c13b633a6116a6b1609773133c3aa"
+  },
+  "626": {
+   "query": "Invisible control characters in a model's refusal can reach the user and saved history. Similar text in a repository lookup can reach the tool display and the next model call. A bad file name in a final plan gets a generic complaint about the reply format. Where are file names and lookup requests read from model replies, where does the planner decide how to interpret and report them, and where does Chat decide whether a reply is text or a tool request?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:be26e2d8480aff08873ce167a00caf45f1a4862f8a172465b227defe81fb7e9a"
+  },
+  "627": {
+   "query": "When an evidence artifact is masked a chunk at a time, a label can appear in one chunk and its sensitive value in the next. The saved artifact can then expose content that would be masked when the whole text is processed at once. Where does the masker decide when to release buffered text, and where does an evidence artifact go through that process before it is saved?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:5ccfdc594879402c8f11b88aa4a509e5fbef3175929210d0be2012fc40f4e7fa"
+  },
+  "641": {
+   "query": "A prompt naming a path with a space or a dash-like symbol can pull in a different file with the same name as required evidence. A path with an accented letter can be missed entirely. Where does the agent read file references in the prompt, use them to assemble workspace context, resolve named files and rank ambiguous matches? Where does it check file citations in the answer to a memory-enabled turn?",
+   "source": "codex round 131 attempt 2, verbatim",
+   "draft_sha256": "hex:f2bb7f098b20119b020c6fcaeabb2cc172d0b0c8d33a5919d1334c5b6688543c"
+  },
+  "655": {
+   "query": "When a Stage C run fails to start after opening its ledger for append, the lock is released but the file stays open. On Windows that can prevent the ledger from being deleted. Where does the run acquire its ledger resources and handle a startup failure?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:aa4024a36b99e7d06be7a0a7c1a1fef2b28ddea8e125591e9c7031c2fa15c59c"
+  },
+  "656": {
+   "query": "A signed ledger credential with an expiration date but no time-zone offset can cause an internal error during the time comparison instead of an invalid-credential response. Other malformed expiration values can appear in the chained error. Where are the credential's fields interpreted and its expiration checked?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:d76b5d49c497aa34bcce99be37702b705df4c0968d145e744fdc78effab834f8"
+  },
+  "657": {
+   "query": "In Agent mode, the model can give a useful answer to a question and the run is still recorded as a failed refusal. Where is the model told what forms its reply can take, and where does the planner interpret the reply and decide whether planning is finished? Where are the run outcomes defined and chosen, where does the editor receive the final text and run status, and where is the outcome saved for later conversation turns?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:d6787baa54e81a8e991977a4656718c8529456f6c85027a5dbbf78dcf1e55c95"
+  },
+  "658": {
+   "query": "Asking which readers are ready to receive a delivery can erase a reader's reported capabilities when their record cannot be read. It can also erase a report saved between the read and the later write. Where does the service gather this information for a delivery, and where does the database handle a write for a reader who already has a record?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:62f35d22ff6295b579e512882fe4135eb16a2023928f31bb3e947b55db37e661"
+  },
+  "660": {
+   "query": "Startup can mistake an unrelated error for a rejected Gateway credential because of digits in its message. Other unexpected errors can be repeated verbatim. A successful Redis capability check can be reported as unsupported when only its cleanup fails. A diagnostic write failure can prevent an editor error reply, a clock failure can produce missing or misleading session timing, and a reporting failure can relabel a finished memory job as failed. Where are startup check results decided and collected, where are editor request failures handled, where is session timing kept and reported, and where does the memory worker run jobs and report their outcomes?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:9a55da1802cb551e0c9edbf6545067171c9865aca4509e668fe36d7475a67486"
+  },
+  "662": {
+   "query": "Saving a plan to Redis can be reported as a total failure even when the plan record was already written. A lost reply can leave the actual outcome unknown, and a failed expiration can still be counted as successful. Where does the caller-facing save operation decide what happened, and where does the background operation write the record and its associated entries?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:50130991879195d1d6d4ca4f3b8cbdb001d1acce7ccf0af2234b3fc13dd982f0"
+  },
+  "668": {
+   "query": "If a pending notice cannot be saved, a committed memory change can go unannounced. This can happen when the command's card also fails to send or when the session is replaced before it can show a notice for an extracted memory. Where are pending notices saved, listed and removed, and where are memory extraction jobs wound down when the session closes?",
+   "source": "codex round 131 attempt 2, verbatim",
+   "draft_sha256": "hex:3907cd23c430100bf576a0870916f083c24ace8462036d37349c1dcfc854fbad"
+  },
+  "672": {
+   "query": "When a background delivery attempt raises unexpectedly, the status still shows the previous attempt and the operator receives no failure or recovery notice. Where are queued deliveries retried in the background, and where is their status assembled for the operator?",
+   "source": "codex round 131 attempt 1, verbatim",
+   "draft_sha256": "hex:cbc31c9ebf60ac65c2e2cb004fb08121dbf1b959e1dea4d80eeb83ff2bd70849"
+  }
+ },
+ "drop_requirements": {
+  "617": [
+   "R2",
+   "R3",
+   "R4"
+  ]
+ },
+ "note": "the final query per chosen PR; superseded drafts are kept outside the repository (optimus-handoff/p1215-task0/queries-a.json, queries-b.json) and named here by SHA-256 only, since one draft's wording trips the secret scan"
+}

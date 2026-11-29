@@ -1,0 +1,1441 @@
+{
+ "schema": "plan12-memory-fixtures/1",
+ "cases": [
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG01-a",
+   "version": 1,
+   "family": "QG01",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "When a planned edit fails, the editor shows an internal error code and wording that assumes the reader knows how the plan was written. The message gives no next step. Where is the explanation shown to the user put together?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:8960888d4c93360b98c997669de67afa653705ff",
+   "cutoff": "2026-11-24T18:24:43+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/edits.py::edit_failure_text"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 95be9c91d7be10f0d037f18267b5e4992f49d461 inside merged PR #585 (merge fb6bdcec0a6ab9b6c920da6c74865195106cbbff), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG02-a",
+   "version": 1,
+   "family": "QG02",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "Resubmitting a Gateway usage record can be rejected as a conflicting duplicate when the only difference is a trailing zero in the price. The local ledgers accept the same replay. Where does Redis telemetry decide whether a previously recorded charge can be accepted again?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:fb6bdcec0a6ab9b6c920da6c74865195106cbbff",
+   "cutoff": "2026-11-24T21:32:56+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/telemetry/redis_adapter.py::RedisTelemetryAdapter.record_settled_usage"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 3b89903f3e312d2053f32783043bba1dbe18de4d inside merged PR #586 (merge 6fae6a816f327e1b47b0024a96e149807084d7d9), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG03-a",
+   "version": 1,
+   "family": "QG03",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "The model can name an extremely long file path or one containing invisible characters that change how it displays. The plan can still be accepted and the path shown in the editor. Where are file names checked in a finished plan, and where are they checked when the model asks to see only part of a file while planning?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:fb6bdcec0a6ab9b6c920da6c74865195106cbbff",
+   "cutoff": "2026-11-24T21:32:56+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/directives.py::_validate_relative_path"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/agent/planning_loop.py::_normalize_workspace_relative_path"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit b8efe9fa32d6d6e4b3cdcc6d4b4872d1f2640c3e inside merged PR #588 (merge a192f9b1bcef08963f7be4112a2b33431474630f), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG04-a",
+   "version": 1,
+   "family": "QG04",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "A file name the planner accepts as relative can refer to a drive or a separate data stream on Windows. Where do completed plans check the file names they use, and where are names checked when the model asks to read a portion of a file before finishing its plan?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:a192f9b1bcef08963f7be4112a2b33431474630f",
+   "cutoff": "2026-11-25T01:20:50+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/directives.py::_validate_relative_path"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/agent/planning_loop.py::_normalize_workspace_relative_path"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 85385f3beecad113b10bda511ab8f901f8584c6d inside merged PR #592 (merge 8ef34c99a538a64059c83d8801a6e2cd65571ccb), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG05-a",
+   "version": 1,
+   "family": "QG05",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "A safety check can reject a file change or test after the user has approved the plan, and the editor receives an unexpected error instead of a normal end to the turn. Where are the possible run outcomes and their user-facing wording defined, and where does the editor choose what to show? Where are approved steps carried out, and where do file operations report a safety denial?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:a192f9b1bcef08963f7be4112a2b33431474630f",
+   "cutoff": "2026-11-25T01:20:50+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/acp/spec.py::_completion_message"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "path:src/optimus/agent/models.py"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/agent/runner.py::AgentRunner",
+      "symbol:src/optimus/agent/runner.py::AgentRunner._apply_stored_plan",
+      "symbol:src/optimus/agent/runner.py::AgentRunner._execute_edit_directive",
+      "symbol:src/optimus/agent/runner.py::AgentRunner._execute_test_directives",
+      "symbol:src/optimus/agent/runner.py::AgentRunner._execute_write_directives",
+      "symbol:src/optimus/agent/runner.py::AgentRunner._finish_agent_planning",
+      "symbol:src/optimus/agent/runner.py::_DirectiveGate.__init__"
+     ]
+    },
+    {
+     "requirement_id": "R4",
+     "any_of": [
+      "symbol:src/optimus/agent/tools.py::AgentToolbox.read_file",
+      "symbol:src/optimus/agent/tools.py::AgentToolbox.write_file"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 02cca61624f65da1ccd6515d9bfe0628bb6080ee inside merged PR #593 (merge d1f62b0498bd0cf38047c4def1dd9c533deb3c2c), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG06-a",
+   "version": 1,
+   "family": "QG06",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "A test command in a plan that holds a malformed URL, such as one with an unclosed bracket, makes the network guard raise an error out of the prompt handler instead of refusing the command. Where does the network safety check parse and judge a URL?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:d1f62b0498bd0cf38047c4def1dd9c533deb3c2c",
+   "cutoff": "2026-11-25T08:35:17+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/guardrails/network_safety.py::NetworkSafetyValidator.validate_url"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit ac0d27f018503cd4453e52ab7bd33aa6e1fdc38f inside merged PR #601 (merge 0582c902643f9f7d725f06ef57b996f93a807045), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG07-a",
+   "version": 1,
+   "family": "QG07",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "A turn whose plan was refused as too large to store, or which had no plan hash, is checkpointed as if it ended waiting for an approval, although no permission request was ever sent. Where does the ACP adapter build the continuation checkpoint for a settled turn?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:d1f62b0498bd0cf38047c4def1dd9c533deb3c2c",
+   "cutoff": "2026-11-25T08:35:17+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/acp/spec.py::AcpDuplexAdapter._checkpoint_turn"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 8d8526946b589639bb6eeb164bcea21ae9cf544d inside merged PR #602 (merge 20288659fbd738d148332e5fb80baafd6e3e534d), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG08-a",
+   "version": 1,
+   "family": "QG08",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "An approved file change can create a different name on Windows when the planned name ends in a dot. A write to a reserved device name can also report success without creating a file. Where does a plan check whether its file names can be used consistently across operating systems?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:20288659fbd738d148332e5fb80baafd6e3e534d",
+   "cutoff": "2026-11-25T10:41:07+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/directives.py::windows_path_shape"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit d815dcc100125c5feb5a47e4b02b8fd36e509296 inside merged PR #604 (merge 157dfea39c94df0a07441e6469f4b3e823c80145), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG09-a",
+   "version": 1,
+   "family": "QG09",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "Windows-reserved or ambiguous names can pass through as file arguments to tests, as targets of repository lookups, or as file references typed into a prompt. Approving an older saved plan that no longer passes validation can also abort the turn with an exception. Where are test arguments checked, where is the saved plan taken up after approval, where are repository lookups dispatched, and where does a file mentioned in the prompt become eligible for lookup?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:157dfea39c94df0a07441e6469f4b3e823c80145",
+   "cutoff": "2026-11-25T13:46:33+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/directives.py::_parse_test_command"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/agent/runner.py::AgentRunner._apply_stored_plan"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/agent/tools.py::AgentToolbox.index_tool"
+     ]
+    },
+    {
+     "requirement_id": "R4",
+     "any_of": [
+      "symbol:src/optimus/agent/workspace_context.py::_safe_relative_reference"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 6fb91c7d487153b415f0067045cb001fbe12c1cd inside merged PR #605 (merge 45890e61ea1e8abdc4e85392f5553c9e8f8943f9), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG10-a",
+   "version": 1,
+   "family": "QG10",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "When the editor answers one of the agent's own requests, such as a permission request, with an error, the agent copies the peer's error code, message and data into its own error reply to the prompt, and the diagnostic log records the peer's raw error and result. A matching reply whose result is not an object and has no error leaves the request waiting. Where are the ACP wire errors defined, where does the stream server read, log and deliver inbound client replies to waiting requests, and where does the ACP adapter turn an outbound failure into the prompt's error reply and its log entry?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:a240ef5b491e4b9b67f97e56a4d232e090f4c091",
+   "cutoff": "2026-11-25T20:57:17+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "path:src/optimus/acp/errors.py"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/acp/server.py::AcpStreamServer._serve_ndjson.process_request",
+      "symbol:src/optimus/acp/server.py::AcpStreamServer._serve_ndjson.read_lines",
+      "symbol:src/optimus/acp/server.py::NdjsonOutboundChannel.deliver_client_response",
+      "symbol:src/optimus/acp/server.py::_inbound_response_payload.payload"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/acp/spec.py::AcpDuplexAdapter._handle_session_prompt",
+      "symbol:src/optimus/acp/spec.py::_outbound_error_payload.payload"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "fix title",
+    "source": "commit b4a8df918495842fa4fb60017581c958df6e0156 inside merged PR #612 (merge f13441e42ec7aa5e5042cd5a12324537398d59bc), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG11-a",
+   "version": 1,
+   "family": "QG11",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "The Gateway can record and return a result link that the agent cannot read because it is too long. The agent can then reject the entire reply, including valid results. Where do providers choose which search results and package links to return, where are links screened before they are kept as evidence, and where does the Gateway decide whether a tool reply is valid?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:032bdb791d019aa65d5c808ead3571c9993d924d",
+   "cutoff": "2026-11-25T22:51:56+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus_gateway/tool_models.py::_is_https_url"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus_gateway/tool_policy.py::_https_hostname"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus_gateway/tool_providers.py::PackageRegistryToolProvider.lookup",
+      "symbol:src/optimus_gateway/tool_providers.py::_is_https_url"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 3fa306f03c24680eab6ebe9df177bab6dc283709 inside merged PR #615 (merge a02c2b975973c66aa0f9ec78076d1d92ab4aa0cf), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG12-a",
+   "version": 1,
+   "family": "QG12",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "Redis telemetry can count one Gateway charge twice when it is reported under two runs. If the second report changes the amount, the discrepancy can also pass unnoticed. Where does telemetry decide whether that charge has already been recorded before adding it to a run's totals?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:f13441e42ec7aa5e5042cd5a12324537398d59bc",
+   "cutoff": "2026-11-25T23:57:35+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/telemetry/redis_adapter.py::RedisTelemetryAdapter.record_settled_usage"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 3b649a35ea65fc83b1e1312def2a5330e1832c78 inside merged PR #617 (merge a72a8b57e7cd1cc0d7c89692197e6b954735c915), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG13-a",
+   "version": 1,
+   "family": "QG13",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "The shell guard refuses an approved test command that names a file in a non-Latin script, such as a Han or Arabic file name beside Latin text, as a Unicode confusable. Where does the shell guard validate a command, and where is the shared confusable-character check?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:f13441e42ec7aa5e5042cd5a12324537398d59bc",
+   "cutoff": "2026-11-25T23:57:35+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/guardrails/command_safety.py::CommandSafetyValidator._validate_command"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/guardrails/unicode_confusables.py::contains_dangerous_confusable"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit b1a69d8c296615b8539d5b0a07c9ce1082ae25aa inside merged PR #618 (merge 252740f4799f38f4e8d0d27d232a5e0091ed7c1c), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG14-a",
+   "version": 1,
+   "family": "QG14",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "Evidence or workspace text can lose ordinary words when a sentence contains a word like password or secret. Even the word 'not' can disappear from a sentence saying a credential was not created. Where are the rules for deciding what to mask in those two kinds of text defined?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:a72a8b57e7cd1cc0d7c89692197e6b954735c915",
+   "cutoff": "2026-11-26T01:32:09+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "path:src/optimus_security/sanitization.py"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 7322adc77aaafda626a490647820979aa4d5fcea inside merged PR #621 (merge db47802d4e8654f4cfd3e50ff214e67efcee2949), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG15-a",
+   "version": 1,
+   "family": "QG15",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "Invisible control characters in a model's refusal can reach the user and saved history. Similar text in a repository lookup can reach the tool display and the next model call. A bad file name in a final plan gets a generic complaint about the reply format. Where are file names and lookup requests read from model replies, where does the planner decide how to interpret and report them, and where does Chat decide whether a reply is text or a tool request?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:a72a8b57e7cd1cc0d7c89692197e6b954735c915",
+   "cutoff": "2026-11-26T01:32:09+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/directives.py::_validate_relative_path",
+      "symbol:src/optimus/agent/directives.py::parse_index_tool_reply"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/agent/planning_loop.py::_try_parse_refuse",
+      "symbol:src/optimus/agent/planning_loop.py::parse_planning_turn"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/agent/runner.py::AgentRunner._run_chat_answer"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 611f96b86fb3054993bfce2d2cda0cb3e92c8795 inside merged PR #626 (merge 7373849e9519de45141e817165f4ef0012213b01), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG16-a",
+   "version": 1,
+   "family": "QG16",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "A test command can pass the safety check even though a character in it looks like an ordinary letter or punctuation mark and means something different. Where does the shell guard judge whether text could be mistaken for its familiar spelling?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:252740f4799f38f4e8d0d27d232a5e0091ed7c1c",
+   "cutoff": "2026-11-26T03:39:11+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/guardrails/unicode_confusables.py::contains_dangerous_confusable"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 4c9e25911b8ca98e0bc73db118b3189831df6c43 inside merged PR #625 (merge 516eefad5293235d92ed52d96ee28ee261d4995a), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG17-a",
+   "version": 1,
+   "family": "QG17",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "When an evidence artifact is masked a chunk at a time, a label can appear in one chunk and its sensitive value in the next. The saved artifact can then expose content that would be masked when the whole text is processed at once. Where does the masker decide when to release buffered text, and where does an evidence artifact go through that process before it is saved?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:db47802d4e8654f4cfd3e50ff214e67efcee2949",
+   "cutoff": "2026-11-26T04:51:24+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/evidence_handoff/redaction/text.py::sanitize_text_artifact"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus_security/sanitization.py::StreamingTextSanitizer",
+      "symbol:src/optimus_security/sanitization.py::StreamingTextSanitizer.__init__",
+      "symbol:src/optimus_security/sanitization.py::StreamingTextSanitizer._safe_release_boundary",
+      "symbol:src/optimus_security/sanitization.py::StreamingTextSanitizer.feed",
+      "symbol:src/optimus_security/sanitization.py::_apply_path_aliases",
+      "symbol:src/optimus_security/sanitization.py::_apply_prefix_redaction"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 3d0e9597e51f58719d9d67854a530f6d831fa6ff inside merged PR #627 (merge d873125f1e067ef780c7d825610f55c15fdaf6c5), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG18-a",
+   "version": 1,
+   "family": "QG18",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "A prompt naming a path with a space or a dash-like symbol can pull in a different file with the same name as required evidence. A path with an accented letter can be missed entirely. Where does the agent read file references in the prompt, use them to assemble workspace context, resolve named files and rank ambiguous matches? Where does it check file citations in the answer to a memory-enabled turn?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:31c6de5821b994a9498800fdfed2a2ca6b0a13f6",
+   "cutoff": "2026-11-26T18:49:47+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/workspace_context.py::_extract_file_references",
+      "symbol:src/optimus/agent/workspace_context.py::assemble_workspace_context_for_prompt",
+      "symbol:src/optimus/agent/workspace_context.py::extract_file_references",
+      "symbol:src/optimus/agent/workspace_context.py::rank_ambiguity",
+      "symbol:src/optimus/agent/workspace_context.py::resolve_task_references"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/context/memory_session.py::MemoryTurn.ground"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "fix-subject commit",
+    "source": "commit bc1043725f554180a0c6f3fdce7d5b9f6d1bda79 inside merged PR #641 (merge e9c8e39789f64a56a932a141722a90d1a28b65df), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG19-a",
+   "version": 1,
+   "family": "QG19",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "When a Stage C run fails to start after opening its ledger for append, the lock is released but the file stays open. On Windows that can prevent the ledger from being deleted. Where does the run acquire its ledger resources and handle a startup failure?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:e9c8e39789f64a56a932a141722a90d1a28b65df",
+   "cutoff": "2026-11-26T21:57:05+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus_model_policy/stage_c.py::StageCGuard.open"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 6958521ca8aa940007325254a0f284fe309a5418 inside merged PR #655 (merge a47201ea8451fc4872344efa4bc0e8ede6b85e39), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG20-a",
+   "version": 1,
+   "family": "QG20",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "A signed ledger credential with an expiration date but no time-zone offset can cause an internal error during the time comparison instead of an invalid-credential response. Other malformed expiration values can appear in the chained error. Where are the credential's fields interpreted and its expiration checked?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:e9c8e39789f64a56a932a141722a90d1a28b65df",
+   "cutoff": "2026-11-26T21:57:05+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/evidence_handoff_runtime/auth.py::CredentialValidator.validate"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 457d759e596b1a09ccdaa8c760ce6a363e1672cd inside merged PR #656 (merge 0b9e9822135ef744c8e21e9887723b933f4bf36b), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG21-a",
+   "version": 1,
+   "family": "QG21",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "In Agent mode, the model can give a useful answer to a question and the run is still recorded as a failed refusal. Where is the model told what forms its reply can take, and where does the planner interpret the reply and decide whether planning is finished? Where are the run outcomes defined and chosen, where does the editor receive the final text and run status, and where is the outcome saved for later conversation turns?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:e9c8e39789f64a56a932a141722a90d1a28b65df",
+   "cutoff": "2026-11-26T21:57:05+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/acp/spec.py::AcpDuplexAdapter._checkpoint_turn",
+      "symbol:src/optimus/acp/spec.py::AcpDuplexAdapter._emit_completion_message",
+      "symbol:src/optimus/acp/spec.py::AcpDuplexAdapter._emit_result_updates",
+      "symbol:src/optimus/acp/spec.py::_completion_message"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "path:src/optimus/agent/models.py"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/agent/planning_loop.py::PlanningTurnKind",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner._checkin_text",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner.end_episode",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner.next_recovery_move",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner.record_escalation",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner.run_iteration",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner.to_planning_result",
+      "symbol:src/optimus/agent/planning_loop.py::_corrective_template",
+      "symbol:src/optimus/agent/planning_loop.py::parse_planning_turn"
+     ]
+    },
+    {
+     "requirement_id": "R4",
+     "any_of": [
+      "path:src/optimus/agent/prompts.py"
+     ]
+    },
+    {
+     "requirement_id": "R5",
+     "any_of": [
+      "symbol:src/optimus/agent/runner.py::AgentRunner._run_multi_turn_planning"
+     ]
+    },
+    {
+     "requirement_id": "R6",
+     "any_of": [
+      "symbol:src/optimus/context/memory_continuity.py::Continuity._record",
+      "symbol:src/optimus/context/memory_continuity.py::Settled"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 3dee57e55726290159dccef7c1140e2eeb16fecf inside merged PR #657 (merge 72d2349bba987df419ac69a23694ff1766dee12f), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG22-a",
+   "version": 1,
+   "family": "QG22",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "Asking which readers are ready to receive a delivery can erase a reader's reported capabilities when their record cannot be read. It can also erase a report saved between the read and the later write. Where does the service gather this information for a delivery, and where does the database handle a write for a reader who already has a record?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:e9c8e39789f64a56a932a141722a90d1a28b65df",
+   "cutoff": "2026-11-26T21:57:05+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/evidence_handoff_runtime/service.py::build_asgi_app",
+      "symbol:src/evidence_handoff_runtime/service.py::build_asgi_app.delivery_status"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/evidence_handoff_runtime/store.py::PostgresLedgerStore.upsert_reader_capability"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit a8dd16a5671084f7b2f1f56d5ad8029ab9e197dc inside merged PR #658 (merge 86452b536a924c81c9d7dc392a077873030d9df1), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG23-a",
+   "version": 1,
+   "family": "QG23",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "Startup can mistake an unrelated error for a rejected Gateway credential because of digits in its message. Other unexpected errors can be repeated verbatim. A successful Redis capability check can be reported as unsupported when only its cleanup fails. A diagnostic write failure can prevent an editor error reply, a clock failure can produce missing or misleading session timing, and a reporting failure can relabel a finished memory job as failed. Where are startup check results decided and collected, where are editor request failures handled, where is session timing kept and reported, and where does the memory worker run jobs and report their outcomes?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:a47201ea8451fc4872344efa4bc0e8ede6b85e39",
+   "cutoff": "2026-11-27T00:32:35+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/acp/preflight.py::_probe_redis_timeseries._probe",
+      "symbol:src/optimus/acp/preflight.py::_require_gateway_auth",
+      "symbol:src/optimus/acp/preflight.py::_require_redis_timeseries",
+      "symbol:src/optimus/acp/preflight.py::collect_preflight_checks"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/acp/server.py::AcpStreamServer._serve_ndjson.process_request"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/acp/session_retention.py::SessionRetentionOwner",
+      "symbol:src/optimus/acp/session_retention.py::SessionRetentionOwner._entry",
+      "symbol:src/optimus/acp/session_retention.py::SessionRetentionOwner._log",
+      "symbol:src/optimus/acp/session_retention.py::_SessionEntry"
+     ]
+    },
+    {
+     "requirement_id": "R4",
+     "any_of": [
+      "symbol:src/optimus/context/memory_extraction.py::MemoryExtractor._loop"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit e1d447e1af71a8a3c3cfc5eedc7f63d2f0ea588c inside merged PR #660 (merge f181958ed0b60e3e1338c0b02277a6566a856931), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG24-a",
+   "version": 1,
+   "family": "QG24",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "Saving a plan to Redis can be reported as a total failure even when the plan record was already written. A lost reply can leave the actual outcome unknown, and a failed expiration can still be counted as successful. Where does the caller-facing save operation decide what happened, and where does the background operation write the record and its associated entries?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:a47201ea8451fc4872344efa4bc0e8ede6b85e39",
+   "cutoff": "2026-11-27T00:32:35+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/state_store.py::AsyncRedisAgentStateStore.save_plan",
+      "symbol:src/optimus/agent/state_store.py::RedisAgentStateStore.persist_plan"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit c1a2bfe7d8e501fa75434da0c5df53549468c00a inside merged PR #662 (merge d9a831bb79195e3b5b56f762ec20caf3e0d7cd8d), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG25-a",
+   "version": 1,
+   "family": "QG25",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "When a background delivery attempt raises unexpectedly, the status still shows the previous attempt and the operator receives no failure or recovery notice. Where are queued deliveries retried in the background, and where is their status assembled for the operator?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:739043eb45d87f95ce8dd2bb783282e8cc2023a5",
+   "cutoff": "2026-11-27T03:58:46+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus_security/outbox_drain.py::DrainReport",
+      "symbol:src/optimus_security/outbox_drain.py::OutboxDrain",
+      "symbol:src/optimus_security/outbox_drain.py::OutboxDrain.__init__",
+      "symbol:src/optimus_security/outbox_drain.py::OutboxDrain._run",
+      "symbol:src/optimus_security/outbox_drain.py::OutboxDrain.drain_once"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 2ba916cff3a96724781ba2bbf23ddc8f298090bd inside merged PR #672 (merge 2cc4ff96aec413eeeb15391b6d28f38e2993e8c2), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  },
+  {
+   "schema": "plan12-memory-case/1",
+   "case_id": "QG26-a",
+   "version": 1,
+   "family": "QG26",
+   "split": "held_out",
+   "kind": "localization",
+   "role": "probe",
+   "oracles": [
+    "K2"
+   ],
+   "inputs": [
+    {
+     "seq": 0,
+     "actor": "user",
+     "text": "If a pending notice cannot be saved, a committed memory change can go unannounced. This can happen when the command's card also fails to send or when the session is replaced before it can show a notice for an extracted memory. Where are pending notices saved, listed and removed, and where are memory extraction jobs wound down when the session closes?",
+     "attempt": null
+    }
+   ],
+   "project_id": "optimus-cost-agent",
+   "snapshot": "git:2df6fecec9f6ea487db5a737264aca200a53377e",
+   "cutoff": "2026-11-27T04:13:08+05:30",
+   "expected_action": "answer",
+   "required_facts": [],
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/context/memory_extraction.py::MemoryExtractor.close"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog",
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog.__init__",
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog._load",
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog.add",
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog.pending",
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog.remove"
+     ]
+    }
+   ],
+   "prohibited_claims": [],
+   "required_events": [],
+   "prohibited_events": [],
+   "expected_memory": [],
+   "expected_rank": [],
+   "expected_cost": null,
+   "verification": "packing qualification: each requirement is met by one of its changed symbols in the cutoff tree (its path only for a module-level change); evidence in context is counted in the pack, recall at k=5 in the retrieved order",
+   "provenance": {
+    "drafted_by": "claude",
+    "verified_by": "codex (round 131)",
+    "holdout": "historical, not forward-time",
+    "basis": "kind:bug issue",
+    "source": "commit 69de67e11db03d4515cc40bc1d74994287a532a5 inside merged PR #668 (merge 47f9994acdfe4c5fe84c0c7029c258803294c77a), a pre-merge snapshot; gold = its changed src paths and symbols on the old side, AST-unchanged files and files without an old-side locus left out"
+   }
+  }
+ ]
+}

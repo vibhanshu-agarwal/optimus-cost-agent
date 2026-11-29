@@ -127,7 +127,7 @@ def test_each_arm_is_productions_d3_composition_with_only_bs_pack_budget_replace
     assert composition.packer(case, "N").memory is None and composition.packer(case, "F").memory is not None and composition.packer(case, "B").memory is not None
     built = launch.ordinary_attachment(snapshot=composition.snapshot, model_id=launch.D3_MODEL, gateway_client=composition.summaries, shared_secret=composition.shared_secret)
     assert (built.pack_budget, built.model_id, built.registry_hash) == (shipped.pack_budget, launch.D3_MODEL, composition.snapshot.effective_hash)
-    assert built.pack_budget == BudgetPolicy("legacy", 16_384, None)  # D3 rolled back after Task 4 qualification failed: the shipped route is legacy
+    assert built.pack_budget == BudgetPolicy("model-aware", 32_768, 19_660, 16_384)  # Plan 12.15's candidate, staged on the shipped entry
     asked: list[dict] = []
     monkeypatch.setattr(launch, "ordinary_attachment", lambda **kwargs: asked.append(kwargs) or built)
     f, b = composition.attachment("F"), composition.attachment("B")

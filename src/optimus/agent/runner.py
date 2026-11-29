@@ -12,7 +12,6 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from context_engine.file_outline import summary_target
 from optimus.agent.directives import (
     AgentDirectiveParseError,
     AgentDirectivePathError,
@@ -642,6 +641,7 @@ class AgentRunner:
                 context=context,
                 toolbox=toolbox,
                 initial_workspace_context=workspace_context.text,
+                initial_workspace_fallback=workspace_context.fallback_text,
                 initial_workspace_file_sizes=self._initial_workspace_file_sizes(
                     request.workspace_root,
                     workspace_context.prioritized_paths,
@@ -755,6 +755,7 @@ class AgentRunner:
         context: RuntimeContext,
         toolbox: AgentToolbox,
         initial_workspace_context: str = "",
+        initial_workspace_fallback: str | None = None,
         initial_workspace_file_sizes: dict[str, int] | None = None,
         required_file_sizes: dict[str, int] | None = None,
         initial_workspace_sha256s: dict[str, str] | None = None,
@@ -832,6 +833,7 @@ class AgentRunner:
             session_id=request.session_id,
             task=request.task,
             initial_workspace_context=initial_workspace_context,
+            initial_workspace_fallback=initial_workspace_fallback,
             initial_workspace_file_sizes=initial_workspace_file_sizes,
             required_file_sizes=required_file_sizes,
             initial_workspace_sha256s=initial_workspace_sha256s,
@@ -2056,15 +2058,33 @@ class AgentRunner:
                 tool_calls=tuple(calls),
             )
 
+        context_text = workspace_context.text
         while True:
             tools_open = memory is not None and rounds < MAX_INDEX_ROUNDS
             build = _chat_builder(
-                request, workspace_context.text, memory=memory, repo_map=repo_map, index_results=index_results, tools_open=tools_open
+                request, context_text, memory=memory, repo_map=repo_map, index_results=index_results, tools_open=tools_open
             )
             if context_packer is None:
                 chat_input = build(request.conversation_envelope)
             else:
                 fitted = context_packer.fit(build)
+                fallback = workspace_context.fallback_text
+                if fitted is None and fallback is not None and context_text != fallback and not (halt_requested is not None and halt_requested()):
+                    # Plan 12.15: the grown pack does not fit the route (an escalation can shrink it): the legacy pack from the same
+                    # preparation, once, before refusing. It sends no extra request.
+                    context_text = fallback
+                    fitted = context_packer.fit(_chat_builder(
+                        request, context_text, memory=memory, repo_map=repo_map, index_results=index_results, tools_open=tools_open
+                    ))
+                    # recorded only once the legacy pack fits (a halt or gateway failure may still follow); the turn's own hook also
+                    # records the legacy pack's files in lineage and /why (Codex CP3); a packer without one leaves it to the index
+                    record = getattr(context_packer, "record_fit_retry", None) or getattr(memory, "record_fit_retry", None)
+                    # Only before the first send: after one, a request already carried the grown pack, which holds every legacy block,
+                    # so its rows stay the files this turn sent (Fable review of the CP3 fix)
+                    if fitted is not None and rounds == 0 and callable(record):
+                        record()
+                    elif fitted is not None and rounds > 0 and callable(later := getattr(memory, "record_later_fit_retry", None)):
+                        later()  # marks the retry for /why and keeps the rows (Codex review of the CP3 fix)
                 if fitted is None:
                     if halt_requested is not None and halt_requested():
                         return fail(stop_reason="CHAT_HALTED", status=AgentRunStatus.TERMINATED)
@@ -2138,8 +2158,7 @@ class AgentRunner:
                 estimate=context_packer.estimate_request,  # type: ignore[union-attr]
                 usable_input_tokens=context_packer.usable_input_tokens,  # type: ignore[union-attr]
                 pack_budget=getattr(context_packer, "pack_budget", None),
-                # Plan 12.14 (D4): only a Chat turn's own task may ask for an outline; Agent keeps its ranged reads of a too-large file.
-                overview_path=summary_target(request.task) if request.execution_mode is ExecutionMode.CHAT else None,
+                # Plan 12.15: the overflow outline (Plan 12.14, D4) stays dormant; no task, summary wording or history can ask for one.
             )
         report = getattr(context_packer, "record_context", None)
         if report is not None:  # Plan 12.11: what the turn carried, for memory lineage
