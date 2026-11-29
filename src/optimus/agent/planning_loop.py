@@ -2052,8 +2052,11 @@ class _PlanningIterationRunner:
                 # recorded only once the legacy pack fits (a halt or gateway failure may still follow); the turn's own hook also records
                 # the legacy pack's files in lineage and /why (Codex CP3); a packer without one leaves it to the index
                 record = getattr(self._context_packer, "record_fit_retry", None) or getattr(self._memory, "record_fit_retry", None)
-                if fitted is not None and callable(record):
-                    record()
+                if fitted is not None:
+                    legacy = record() if callable(record) else None
+                    # turn 1's edit evidence is the files the legacy pack showed, never the grown pack's (Fable review of the CP3 fix);
+                    # without the legacy context nothing is claimed shown, so an edit must read its source first
+                    self._initial_workspace_sha256s = dict(getattr(legacy, "file_sha256s", None) or {})
             # Each round's preparation, sent or not, for /why (Plan 12.13, frozen case E09; Codex CP3 review 2, finding 1).
             # Packers that predate the fact (test doubles) have none.
             prepared = getattr(self._context_packer, "record_preparation", None)

@@ -893,3 +893,74 @@ def test_a_fit_retry_is_recorded_through_the_turn_in_both_modes_even_when_a_halt
             assert gateway.calls == [], "Chat sends nothing after a halt that follows the fit"
     else:
         assert gateway.calls and "LEGACY-PACK" in gateway.calls[0]["input_text"] and "GROWN-PACK" not in gateway.calls[0]["input_text"]
+
+
+class _RetryReturnsTheLegacyContext(_TurnRecordsTheRetry):
+    """Production's hook returns the legacy pack's context, whose hashes are the files the request showed."""
+
+    def record_fit_retry(self):
+        from optimus.agent.workspace_context import WorkspaceContextResult
+
+        super().record_fit_retry()
+        return WorkspaceContextResult(text="LEGACY-PACK legacy-block", max_total_bytes=16_384, used_bytes=24, prioritized_paths=(),
+                                      omitted_paths=(), diagnostics=(), file_sha256s={"legacy.py": "1" * 64})
+
+
+@pytest.mark.parametrize("returns_context", [True, False])
+def test_after_a_fit_retry_agent_edit_evidence_is_only_what_the_legacy_pack_showed(tmp_path, monkeypatch, returns_context):
+    """Fable review of the CP3 fix: turn 1's edit evidence (the EDIT_SOURCE_UNSEEN guard's input) is the legacy pack's hashes after a
+    retry, never the grown pack's; a hook that returns no context claims nothing shown."""
+    from optimus.agent import planning_loop
+
+    memory = _GrownMemory()
+    grown = memory.assemble
+    memory.assemble = lambda **k: __import__("dataclasses").replace(grown(**k), file_sha256s={"legacy.py": "1" * 64, "grown.py": "2" * 64})  # type: ignore[method-assign]
+    packer = (_RetryReturnsTheLegacyContext if returns_context else _TurnRecordsTheRetry)("HISTORY-VIEW", memory)
+    seen: list[dict[str, str]] = []
+    invoke = planning_loop._PlanningIterationRunner._invoke_planning_gateway  # noqa: SLF001
+
+    def capture(self, **kwargs):
+        seen.append(dict(self._initial_workspace_sha256s))  # noqa: SLF001
+        return invoke(self, **kwargs)
+
+    monkeypatch.setattr(planning_loop._PlanningIterationRunner, "_invoke_planning_gateway", capture)  # noqa: SLF001
+    AgentRunner(gateway_client=_Gateway("ANSWER: done\n"), model="m").run(
+        _attached_request(tmp_path, ExecutionMode.AGENT, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"), context_packer=packer)
+    assert packer.turn_retries == 1
+    assert seen[0] == ({"legacy.py": "1" * 64} if returns_context else {}), "the grown-only file is never edit evidence"
+
+
+class _ScriptedGateway(_Gateway):
+    def __init__(self, *replies: str) -> None:
+        super().__init__("")
+        self.replies = list(replies)
+
+    def create_response(self, *, model: str, input_text: str, metadata=None) -> GatewayResponse:
+        self.output_text = self.replies[len(self.calls)]
+        return super().create_response(model=model, input_text=input_text, metadata=metadata)
+
+
+class _GrownFitsUntilEvidence(_TurnRecordsTheRetry):
+    """The grown pack fits the first request; with a search round's evidence added only the legacy pack does."""
+
+    def fit(self, build):
+        text = build(self.envelope)
+        self.inputs.append(text)
+        return None if "GROWN-PACK" in text and "INDEX-EVIDENCE" in text else text
+
+
+def test_a_chat_retry_after_a_grown_send_keeps_the_grown_rows(tmp_path, monkeypatch):
+    """Fable review of the CP3 fix: once a Chat request carried the grown pack (which holds every legacy block), a later round's retry
+    sends the legacy pack but leaves /why and lineage with the grown rows, the files this turn did send."""
+    from optimus.agent import runner as runner_module
+    from optimus.agent.index_turn import IndexRound
+
+    monkeypatch.setattr(runner_module, "run_index_tools", lambda *a, **k: IndexRound(envelope="INDEX-EVIDENCE\n", calls=(), novel=True))
+    memory = _GrownMemory()
+    packer = _GrownFitsUntilEvidence("HISTORY-VIEW", memory)
+    gateway = _ScriptedGateway("LIST .", "done")
+    AgentRunner(gateway_client=gateway, model="m").run(
+        _attached_request(tmp_path, ExecutionMode.CHAT, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"), context_packer=packer)
+    assert len(gateway.calls) == 2
+    assert "GROWN-PACK" in gateway.calls[0]["input_text"] and "LEGACY-PACK" in gateway.calls[1]["input_text"]
+    assert (packer.turn_retries, memory.retries) == (0, 0), "a retry after a grown send rewrites neither /why nor lineage"

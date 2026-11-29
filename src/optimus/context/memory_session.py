@@ -611,6 +611,7 @@ class MemoryTurn:
         is the file a direct summary task asked for (file_outline.summary_target): with a model-aware budget, the pack may outline it when
         it alone is required and too large (Plan 12.14, D4), built from this turn's read, so an edit or unsaved buffer is current."""
         self._run_id = run_id
+        self._legacy = None  # every return below is this preparation's own; none may retry with an earlier one's legacy pack
         policy = self._session.policy
         policy.forget_ignore_files()
         budget, target, legacy = pack_limits(pack_budget, usable_input_tokens)
@@ -632,7 +633,6 @@ class MemoryTurn:
             return self._incomplete(diagnostics, pack)
         self.manifest = self._manifest(retrieval, pack, model_id=model_id, policy=chosen, task_terms=len(task.split()))
         self._session.write_manifest(run_id, self.manifest)
-        self._legacy = None
         if pack.legacy_text is not None and pack.legacy_selected is not None and pack.legacy_file_sha256s is not None:
             # Plan 12.15: the legacy selection as a pack of its own, so a fit retry records what it sent, not the grown pack (Codex CP3)
             legacy_pack = replace(pack, text=pack.legacy_text, tokens=estimate(pack.legacy_text), selected=pack.legacy_selected,

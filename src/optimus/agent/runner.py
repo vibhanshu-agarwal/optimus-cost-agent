@@ -2077,7 +2077,9 @@ class AgentRunner:
                     # recorded only once the legacy pack fits (a halt or gateway failure may still follow); the turn's own hook also
                     # records the legacy pack's files in lineage and /why (Codex CP3); a packer without one leaves it to the index
                     record = getattr(context_packer, "record_fit_retry", None) or getattr(memory, "record_fit_retry", None)
-                    if fitted is not None and callable(record):
+                    # Only before the first send: after one, a request already carried the grown pack, which holds every legacy block,
+                    # so its rows stay the files this turn sent (Fable review of the CP3 fix)
+                    if fitted is not None and rounds == 0 and callable(record):
                         record()
                 if fitted is None:
                     if halt_requested is not None and halt_requested():
