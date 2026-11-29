@@ -67,8 +67,47 @@ def test_cancelled_work_makes_no_extra_call(workspace):
         _write(workspace, f"{folder}/x.py", "X = 1" + NL)
     turn = _session(workspace, _Storage()).turn()
     calls: list[int] = []
-    real = turn._attempt  # noqa: SLF001
-    turn._attempt = lambda *args, **kwargs: calls.append(1) or real(*args, **kwargs)  # noqa: SLF001
+    real = turn._prepare  # noqa: SLF001
+    turn._prepare = lambda *args, **kwargs: calls.append(1) or real(*args, **kwargs)  # noqa: SLF001
     turn._cancelled = lambda: True  # noqa: SLF001
     result = _assemble(turn, task="what now?", selection_text=f"explain x.py{NL}what now?")
     assert calls == [1] and result.blocking_stop_reason == "AMBIGUOUS_WORKSPACE_REFERENCE"  # main's own call only; the turn is discarded
+
+
+# --- Codex shape round 1 --------------------------------------------------------------------------------------------------
+
+
+def test_an_index_that_does_not_answer_leaves_recovery_to_todays_selection_once(workspace):
+    """F3: main's call stops before retrieval, so the first retry finds the index silent; today's selection then does #555 itself,
+    and nothing retries around it or adds a second line."""
+    for folder in ("one", "two"):
+        _write(workspace, f"{folder}/x.py", "X = 1" + NL)
+    turn = _session(workspace, _Storage(current=False)).turn()
+    calls: list[int] = []
+    real = turn._prepare  # noqa: SLF001
+    turn._prepare = lambda *args, **kwargs: calls.append(1) or real(*args, **kwargs)  # noqa: SLF001
+    result = _assemble(turn, task="explain pkg/a.py", selection_text=f"explain x.py{NL}explain pkg/a.py")
+    assert result.blocking_stop_reason is None and calls == [1, 1] and result.text.count("named in earlier messages") == 1
+
+
+def test_the_prompt_only_retry_queries_with_the_prompt_alone(workspace):
+    """F4: step 3 is a fresh thread's turn, so its retrieval reads the prompt, never the earlier turns' terms."""
+    _write(workspace, "h1.py", "#" * 4_000)
+    _write(workspace, "h2.py", "#" * 4_000)
+    turn = _session(workspace, _Storage()).turn()
+    queries: list[str] = []
+    real = turn._retrieve  # noqa: SLF001
+    turn._retrieve = lambda text, *args, **kwargs: queries.append(text) or real(text, *args, **kwargs)  # noqa: SLF001
+    _assemble(turn, task="explain pkg/a.py", selection_text=f"compare h1.py and h2.py{NL}explain pkg/a.py", usable=20_000)
+    assert queries[-1] == "explain pkg/a.py" and queries[0] != queries[-1]
+
+
+def test_an_earlier_file_unreadable_now_is_dropped_alone_and_the_healthy_one_stays(workspace, monkeypatch):
+    """F7: a read refusal after listing costs only that file."""
+    _write(workspace, "gone.py", "G = 1" + NL)
+    turn = _session(workspace, _Storage()).turn()
+    real = turn._read  # noqa: SLF001
+    monkeypatch.setattr(turn, "_read", lambda path: None if path == "gone.py" else real(path))
+    result = _assemble(turn, task="explain pkg/a.py", selection_text=f"see gone.py and notes.md{NL}explain pkg/a.py")
+    assert result.blocking_stop_reason is None and result.prioritized_paths == ("pkg/a.py", "notes.md")
+    assert _omitted(result) == [("gone.py", "not_readable")]

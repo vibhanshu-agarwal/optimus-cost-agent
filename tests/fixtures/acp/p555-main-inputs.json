@@ -1,4 +1,20 @@
 {
+ "both-then-reversed|absent|agent": [
+  "sha256:caa581bdfd06c9ab8982f04b8c52f6c3b01a2f7e0ab2c1c5b6d4393cba14050e",
+  "sha256:68ff6e0c079212d440880e01af7d878782eef180ea6b4f983e632cc8e34f7d9e"
+ ],
+ "both-then-reversed|absent|chat": [
+  "sha256:730699e525ea8510fa622e329d2fd84b5c94b77d5fbc725aaf97c236c2aa79c7",
+  "sha256:c31912ac5eccbf61d74924f23f20c3cb484ebc6643cc10f4bfac3c4965391b66"
+ ],
+ "both-then-reversed|attached|agent": [
+  "sha256:54d799a09d9620054b780233a05306d57f71cbdd1e203c16b8a111f850fb5ec9",
+  "sha256:7fe1da751f7b259d32a0d27f79959639ee5d27fdda852d38ca1da5a75540ca24"
+ ],
+ "both-then-reversed|attached|chat": [
+  "sha256:077d2f7040f2ebed1b89975c0e7bac19c4d90cbe4b43902937ac767a363d51ed",
+  "sha256:158d19aae4ec9d35147a79796a528403003ec81125793c53b7d5ccd256e29363"
+ ],
  "follow-up|absent|agent": [
   "sha256:e0f55e4d49f18d52d07e35613f4b7a947a09738db24ee5d244548f3d7a0146ec",
   "sha256:b6e67338d297c206af22e83ca5f2c068698535d303785805d33425380ff9ed88"
@@ -15,6 +31,22 @@
   "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de",
   "sha256:79a058183cd12f6da88e74e2295090713e9284ce8b7628d6c784186821bfab69"
  ],
+ "history-then-both|absent|agent": [
+  "sha256:e0f55e4d49f18d52d07e35613f4b7a947a09738db24ee5d244548f3d7a0146ec",
+  "sha256:a7bef57f4506a6391095b7ce64f864a34664a9ac13718b1a384dc6b131a6c28a"
+ ],
+ "history-then-both|absent|chat": [
+  "sha256:bd469bf698968ca5bb366187a804ec6e13c5a419fce069e36b9d65ad9dd511e2",
+  "sha256:237658c678299f5b87e01f456ec6064759d23567752a7e9eea6da008105db954"
+ ],
+ "history-then-both|attached|agent": [
+  "sha256:180753b15c1840afdbdd94005c7ae84670372b0d2afdc6e1366485e663b3e697",
+  "sha256:f1b7520adcd3b2bcf60a2e11e02f886dd2e1ec2ae4ce4e82693aabcdd9cd736e"
+ ],
+ "history-then-both|attached|chat": [
+  "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de",
+  "sha256:c45196558e9d3d8525fb0862c1281ad283faadcb699348a7bc20502beff8fedd"
+ ],
  "no-file|absent|agent": [
   "sha256:d674e6891bd457092ff76d2d5f14e5750b3aab0cc8a91c7d359699dd70dd0130",
   "sha256:cf8f4410b02dc63512948d418c7aba1ed7b5c90cc36f4233b7e2bbda4408cba7"
@@ -30,6 +62,14 @@
  "no-file|attached|chat": [
   "sha256:c9081b455aa94b5b2f28605792ae33b8e76902ade92182e2eb0ac51d2a4127bf",
   "sha256:128f1d413f5e8b0169f53ffa84c7174b7d34bb3438b99e663504ecac5abc1f83"
+ ],
+ "prompt-and-history|absent|agent": [
+  "sha256:e0f55e4d49f18d52d07e35613f4b7a947a09738db24ee5d244548f3d7a0146ec",
+  "sha256:9e0cc58371fd416f2a800f9f44d1a41905ab40a46e75cb265379595af969db0b"
+ ],
+ "prompt-and-history|absent|chat": [
+  "sha256:bd469bf698968ca5bb366187a804ec6e13c5a419fce069e36b9d65ad9dd511e2",
+  "sha256:3d1c2865a0b4009a7d78a650c01f89866056353200b21be85cd7bcc75b256fcd"
  ],
  "prompt-and-history|attached|agent": [
   "sha256:180753b15c1840afdbdd94005c7ae84670372b0d2afdc6e1366485e663b3e697",

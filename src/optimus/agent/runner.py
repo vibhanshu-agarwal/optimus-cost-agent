@@ -44,9 +44,11 @@ from optimus.agent.state_store import (
 )
 from optimus.agent.tools import AgentToolbox, GuardDenied
 from optimus.agent.workspace_context import (
+    HISTORY_LINE_PATTERN,
     WorkspaceContextResult,
     WorkspaceReferenceStatus,
     assemble_workspace_context_for_prompt,
+    stripping_history_line,
 )
 from optimus.gateway.attempts import (
     ROUTE_STOPPED_NO_RETRY,
@@ -2068,6 +2070,8 @@ class AgentRunner:
                 chat_input = build(request.conversation_envelope)
             else:
                 fitted = context_packer.fit(build)
+                if fitted is None and HISTORY_LINE_PATTERN.search(workspace_context.text) and not (halt_requested is not None and halt_requested()):
+                    fitted = context_packer.fit(stripping_history_line(build))  # #555 I2: the line is informational
                 if fitted is None:
                     if halt_requested is not None and halt_requested():
                         return fail(stop_reason="CHAT_HALTED", status=AgentRunStatus.TERMINATED)

@@ -194,15 +194,15 @@ def build_selection_text(prompt: str, snapshot: HistorySnapshot, view: PreparedV
 
 
 def records_selection_text(prompt: str, records: Mapping[int, ConversationTurn]) -> str:
-    """#555: what selects workspace files on an engine-absent turn, by the attached rule: the prompt, then each committed turn's
-    prompt and plan, and its completion only when it completed (Codex round 120). The canonical values, never the JSON envelope,
-    where a newline is written as a backslash and an n and reads like a path separator (#701 F4)."""
-    parts = [prompt]
+    """#555: what selects workspace files on an engine-absent turn: each committed turn's prompt and plan, and its completion only
+    when it completed (the attached rule, Codex round 120), then the prompt, in the order main's envelope gives them. The canonical
+    values, never the JSON envelope, where a newline is written as a backslash and an n and reads like a path separator (#701 F4)."""
+    parts: list[str] = []
     for seq in sorted(records):
         turn = records[seq]
         completion = turn.completion_text if turn.outcome is ConversationOutcome.COMPLETED else ""
         parts.extend(text for text in (turn.user_prompt, turn.plan_text, completion) if text)
-    return "\n".join(parts)
+    return "\n".join((*parts, prompt))
 
 
 def full_history_view(snapshot: HistorySnapshot) -> PreparedView:

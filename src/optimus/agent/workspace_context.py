@@ -154,14 +154,28 @@ class HistoryOmission:
     """#555: a reference only earlier messages made, left out of this turn. For `/why` alone, which sanitizes and admits it."""
 
     reference: str
-    reason: str  # "ambiguous", "not_readable" or "not_attached" (dropped so the prompt's own files could be prepared)
+    reason: str  # "ambiguous", "not_readable", "too_large" or "not_attached" (dropped so the prompt's own files could be prepared)
     candidates: tuple[str, ...] = ()
+    resolved: bool = False  # `reference` is a resolved workspace path (/why admits it as a file), not the name a message typed
 
 
 def history_line(count: int) -> str:
     """#555: the model's one fixed line; it names no file. The person's notice is the same sentence."""
     files = "1 file" if count == 1 else f"{count} files"
-    return f"--- {files} named in earlier messages {'is' if count == 1 else 'are'} not attached; name one again to require it. ---"
+    return f"--- {files} named in earlier messages {'is' if count == 1 else 'are'} not attached in full; name one again to require it. ---"
+
+
+HISTORY_LINE_PATTERN = re.compile(r"\n?--- \d+ files? named in earlier messages (?:is|are) not attached in full; name one again to require it\. ---")
+
+
+def without_history_line(text: str) -> str:
+    """#555 (I2): a complete request with the fixed line removed, for when the line alone would make it not fit."""
+    return HISTORY_LINE_PATTERN.sub("", text, count=1)
+
+
+def stripping_history_line(build: Callable[[str], str]) -> Callable[[str], str]:
+    """A request builder whose requests carry no fixed line (#555 I2)."""
+    return lambda envelope: without_history_line(build(envelope))
 
 
 @dataclass(frozen=True)
@@ -354,16 +368,16 @@ def assemble_workspace_context_for_prompt(
     own, history, dropped = _by_origin(prompt, task, policy, index)
     if not history and not dropped:
         return first  # the stop is the prompt's own
-    oversized = tuple(path for path in history if _too_large_alone(policy, path, max_total_bytes))
-    history = tuple(path for path in history if path not in oversized)
-    dropped = (*dropped, *(HistoryOmission(path, "too_large") for path in oversized))
+    alone = {path: reason for path in history if (reason := _unattachable_alone(policy, path, max_total_bytes)) is not None}
+    history = tuple(path for path in history if path not in alone)
+    dropped = (*dropped, *(HistoryOmission(path, reason, resolved=True) for path, reason in alone.items()))
     own_paths = list(dict.fromkeys(item.candidates[0] for item in own if item.status is WorkspaceReferenceStatus.RESOLVED))
     if dropped:  # the earlier references that cannot be attached go; the ones that can stay
         kept = tuple(WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history)
         second = attempt((*own, *kept), [*own_paths, *history], _line_room(len(dropped)))
         if second.blocking_stop_reason is None:
             return _with_history_line(second, dropped)
-    left_out = (*dropped, *(HistoryOmission(path, "not_attached") for path in history))
+    left_out = (*dropped, *(HistoryOmission(path, "not_attached", resolved=True) for path in history))
     final = attempt(own, own_paths, _line_room(len(left_out)))  # what a fresh thread does with this prompt, less the line's room
     if final.blocking_stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE":
         fresh = attempt(own, own_paths)  # exactly a fresh thread's call; the line has no room, so it is left out
@@ -371,10 +385,13 @@ def assemble_workspace_context_for_prompt(
     return final if final.blocking_stop_reason is not None else _with_history_line(final, left_out)
 
 
-def _too_large_alone(policy: FilePolicy, relative: str, max_total_bytes: int) -> bool:
-    """#555 N1: main's own test for one required file too large for the context, run on that file alone."""
-    return _pack_workspace_context(policy, [policy.root / relative], max_total_bytes=max_total_bytes, priority_relative=(relative,),
-                                   file_sha256s={}, refused={})[3]
+def _unattachable_alone(policy: FilePolicy, relative: str, max_total_bytes: int) -> str | None:
+    """#555 N1: main's own packing of one required file, on that file alone: "not_readable" if the policy refuses it now,
+    "too_large" if it alone is over the cap, None if it can be attached."""
+    refused: dict[str, str] = {}
+    blocking = _pack_workspace_context(policy, [policy.root / relative], max_total_bytes=max_total_bytes, priority_relative=(relative,),
+                                       file_sha256s={}, refused=refused)[3]
+    return "not_readable" if refused else "too_large" if blocking else None
 
 
 def _line_room(count: int) -> int:

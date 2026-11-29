@@ -223,7 +223,8 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
                 lines.append(f"- from an earlier message, not attached: {name(item.reference)} was ambiguous; candidates:")
                 lines += [f"  - {path(candidate)}" for candidate in item.candidates]
             else:
-                lines.append(f"- from an earlier message, not attached: {name(item.reference)} ({_HISTORY_WORDS[item.reason]})")
+                shown = path(item.reference) if getattr(item, "resolved", False) else name(item.reference)
+                lines.append(f"- from an earlier message, not attached in full: {shown} ({_HISTORY_WORDS[item.reason]})")
         if not selected:
             lines += [f"- shown: {path(item)}" for item in facts.shown if item not in facts.required]
         lines += [f"- left out for size: {path(item)}" for item in facts.omitted]

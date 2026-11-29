@@ -46,7 +46,7 @@ from optimus.agent.models import PLANNING_ANSWERED, AgentMcpToolOutput, AgentToo
 from optimus.agent.operation_control import TurnOperationControl
 from optimus.agent.prompts import build_multi_turn_planner_input, format_mcp_evidence_envelope, indexed_planner_prefix
 from optimus.agent.tools import AgentToolbox
-from optimus.agent.workspace_context import DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES
+from optimus.agent.workspace_context import DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES, HISTORY_LINE_PATTERN, stripping_history_line
 from optimus.gateway.attempts import (
     ROUTE_STOPPED_NO_RETRY,
     AttemptIntegrityError,
@@ -2039,6 +2039,8 @@ class _PlanningIterationRunner:
             # fitted to the route's usable input, repacking the history view when needed (Plan 12.2
             # Task 9). Nothing that does not fit is sent.
             fitted = self._context_packer.fit(build)
+            if fitted is None and planning_turn == 1 and HISTORY_LINE_PATTERN.search(self._initial_workspace_context) and not self._halt_requested():
+                fitted = self._context_packer.fit(stripping_history_line(build))  # #555 I2: the line is informational
             # Each round's preparation, sent or not, for /why (Plan 12.13, frozen case E09; Codex CP3 review 2, finding 1).
             # Packers that predate the fact (test doubles) have none.
             prepared = getattr(self._context_packer, "record_preparation", None)

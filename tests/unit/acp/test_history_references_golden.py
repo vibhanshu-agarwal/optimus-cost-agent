@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -17,9 +18,11 @@ CASES = {
     "single-file": ["Explain c.py"],
     "follow-up": ["Explain c.py", "Now fix the second function."],
     "no-file": ["What is a good name for a counter?", "And for a total?"],
-    "prompt-and-history": ["Explain c.py", "Explain b.py"],  # attached only: the absent shape now reads the prompt first
+    "prompt-and-history": ["Explain c.py", "Explain b.py"],
+    "history-then-both": ["Explain c.py", "Explain b.py and c.py"],  # the required order is main's on both shapes (Codex shape 1, F1)
+    "both-then-reversed": ["Explain b.py and c.py", "Now compare c.py with b.py"],
 }
-SHAPES_FOR = {"prompt-and-history": ["attached"]}
+SHAPES_FOR: dict[str, list[str]] = {}
 
 
 def digests(tmp_path: Path, calls: list[str], session_ids: list[str]) -> list[str]:
@@ -65,10 +68,18 @@ PARAMS = [(name, shape, mode) for name in CASES for shape in SHAPES_FOR.get(name
 MAIN = json.loads((Path(__file__).parents[2] / "fixtures" / "acp" / "p555-main-inputs.json").read_text(encoding="utf-8"))
 
 
+@pytest.mark.skipif(bool(os.environ.get("P555_CAPTURE")), reason="capturing")
 def test_the_fixture_covers_every_case():
     assert sorted(MAIN) == sorted(f"{name}|{shape}|{mode}" for name, shape, mode in PARAMS)
 
 
 @pytest.mark.parametrize(("name", "shape", "mode"), PARAMS)
 async def test_a_turn_that_succeeds_today_sends_exactly_mains_model_inputs(tmp_path, name, shape, mode):
-    assert await run_case(tmp_path, shape, mode, CASES[name]) == MAIN[f"{name}|{shape}|{mode}"]
+    got = await run_case(tmp_path, shape, mode, CASES[name])
+    capture = os.environ.get("P555_CAPTURE")  # set only on main, to regenerate the fixture
+    if capture:
+        found = json.loads(Path(capture).read_text(encoding="utf-8")) if Path(capture).exists() else {}
+        found[f"{name}|{shape}|{mode}"] = got
+        Path(capture).write_text(json.dumps(found, indent=1, sort_keys=True) + chr(10), encoding="utf-8", newline=chr(10))
+        return
+    assert got == MAIN[f"{name}|{shape}|{mode}"]
