@@ -172,48 +172,45 @@ class _ByTerm(_Storage):
         return super().call(op, **fields)
 
 
-def _widget_turn(workspace):
+def _widget_turn(workspace, task: str):
+    """A session whose catalogue this thread has already read (one earlier turn), so the scope line's channel notes are pinned too."""
     from tests.unit.context.test_memory_tools_and_turns import _record, _sha
     from tests.unit.tools.test_plan12_memory_m2b_production_bytes import LOADER
 
     _write(workspace, "pkg/b.py", LOADER)  # the prompt names `Loader`: optional evidence both turns find, so the model-aware pack grows
     for folder in ("old", "new"):
         _write(workspace, f"{folder}/retired_widget.py", WIDGET)
-    return _session(workspace, _ByTerm([_record("w", "old/retired_widget.py", "retired_widget", _sha(WIDGET), lines=(1, 2),
-                                                 signature="def retired_widget():"),
-                                         _record("y", "pkg/b.py", "Loader", _sha(LOADER), lines=(1, 3), signature="class Loader:")])).turn()
+    session = _session(workspace, _ByTerm([_record("w", "old/retired_widget.py", "retired_widget", _sha(WIDGET), lines=(1, 2),
+                                                    signature="def retired_widget():"),
+                                            _record("y", "pkg/b.py", "Loader", _sha(LOADER), lines=(1, 3), signature="class Loader:")]))
+    session.turn().assemble(run_id="warm", task=task, selection_text=task, model_id="m", estimate=len, usable_input_tokens=50_000)
+    return session.turn()
 
 
-def _rows(turn) -> list[str]:
-    return [row["path"] for row in turn.manifest["selected"]]
-
-
-def _evidence(text: str | None) -> list[str] | None:
-    """The workspace section without its scope line, whose channel notes say only whether this session has read its catalogue yet."""
-    return None if text is None else [line for line in text.split(NL) if not line.startswith("--- scope:")]
+def _rows(turn) -> list[dict]:
+    return turn.manifest["selected"]
 
 
 def test_a_dropped_earlier_name_never_retrieves_evidence_a_fresh_thread_would_not(workspace):
     """Codex delta round (97fd0f2), I3: step 2 queries with the prompt alone, as a fresh thread naming the same files would. On the
-    model-aware route the grown pack and its legacy pack both equal a fresh preparation; the other route is pinned with it; and
-    /why's rows never name the excerpt only the dropped name found."""
+    model-aware route the grown pack and its legacy pack both equal a fresh preparation, text and manifest rows; the other route is
+    pinned with it; and /why's rows never name the excerpt only the dropped name found."""
     from optimus.context.context_budget import BudgetPolicy
 
     task = "Explain how pkg/a.py relates to `Loader`."
     earlier = f"explain retired_widget.py{NL}{task}"
     for policy in (BudgetPolicy("model-aware", 1_500, 1_200, 150), None):
-        retried, fresh = _widget_turn(workspace), _widget_turn(workspace)
+        retried, fresh = _widget_turn(workspace, task), _widget_turn(workspace, task)
         got = retried.assemble(run_id="run-1", task=task, selection_text=earlier, model_id="m", estimate=len, usable_input_tokens=50_000,
                                pack_budget=policy)
         want = fresh.assemble(run_id="run-2", task=task, selection_text=task, model_id="m", estimate=len, usable_input_tokens=50_000,
                               pack_budget=policy)
         assert got.blocking_stop_reason is None and _omitted(got) == [("retired_widget.py", "ambiguous")], policy
         assert got.prioritized_paths == want.prioritized_paths == ("pkg/a.py",), policy
-        assert _evidence(got.text) == _evidence(want.text) and _evidence(got.fallback_text) == _evidence(want.fallback_text), policy
-        assert _rows(retried) == _rows(fresh), policy
-        assert "retired_widget" not in got.text and "old/retired_widget.py" not in _rows(retried), policy
-        assert ("pkg/b.py" in _rows(retried)) and (got.fallback_text is not None) is (policy is not None), policy
+        assert got.text == want.text and got.fallback_text == want.fallback_text and _rows(retried) == _rows(fresh), policy
+        assert "retired_widget" not in got.text and all(row["path"] != "old/retired_widget.py" for row in _rows(retried)), policy
+        assert any(row["path"] == "pkg/b.py" for row in _rows(retried)) and (got.fallback_text is not None) is (policy is not None), policy
         if policy is not None:
-            legacy = retried.record_fit_retry()
-            assert legacy is not None and _evidence(legacy.text) == _evidence(want.fallback_text)
-            assert "old/retired_widget.py" not in _rows(retried) and _omitted(legacy) == [("retired_widget.py", "ambiguous")]
+            legacy, fresh_legacy = retried.record_fit_retry(), fresh.record_fit_retry()
+            assert legacy is not None and fresh_legacy is not None and legacy.text == fresh_legacy.text and _rows(retried) == _rows(fresh)
+            assert _omitted(legacy) == [("retired_widget.py", "ambiguous")]
