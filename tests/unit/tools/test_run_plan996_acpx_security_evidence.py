@@ -1689,7 +1689,7 @@ def test_drive_session_collects_external_evidence_before_promotion_scan(
     monkeypatch.setattr(
         capture_tool,
         "read_manifest_hmac_key",  # #714: the manifest is signed with the existing key; no store is opened
-        lambda _backend: b"test-hmac-key-32-bytes-long!!!!",
+        lambda _backend: b"test-hmac-key-32-bytes-long!!!!!",
     )
     monkeypatch.setattr(
         capture_tool,
@@ -1816,7 +1816,7 @@ def test_manifest_hmac_and_verify_cover_all_run_bound_session_evidence(tmp_path:
         tool_names=("file_reader", "write_file"),
         elevated_comparison_record_present=False,
     )
-    hmac_key = b"test-hmac-key-32-bytes-long!!!!"
+    hmac_key = b"test-hmac-key-32-bytes-long!!!!!"
 
     manifest_path = _write_evidence_manifest(
         tmp_path,
@@ -1864,7 +1864,7 @@ def test_manifest_omits_final_agent_state_without_the_bounded_completion_proof(
         tmp_path,
         rule_counts={},
         joined_scan_result={"hit": False, "rules_fired": [], "scanned_artifacts": []},
-        hmac_key=b"test-hmac-key-32-bytes-long!!!!",
+        hmac_key=b"test-hmac-key-32-bytes-long!!!!!",
         session_mode="ordinary",
         session_result=session,
         external_evidence=external,
@@ -1891,7 +1891,7 @@ def test_manifest_records_elevated_comparison_presence(tmp_path: Path) -> None:
         tmp_path,
         rule_counts={},
         joined_scan_result={"hit": False, "rules_fired": [], "scanned_artifacts": []},
-        hmac_key=b"test-hmac-key-32-bytes-long!!!!",
+        hmac_key=b"test-hmac-key-32-bytes-long!!!!!",
         session_mode="elevated",
         session_result=session,
         external_evidence=external,
@@ -1914,7 +1914,7 @@ def test_verify_rejects_tampered_evidence_run_nonce(
         tool_names=("file_reader", "write_file"),
         elevated_comparison_record_present=False,
     )
-    hmac_key = b"test-hmac-key-32-bytes-long!!!!"
+    hmac_key = b"test-hmac-key-32-bytes-long!!!!!"
     manifest_path = _write_evidence_manifest(
         tmp_path,
         rule_counts={},
@@ -2903,7 +2903,7 @@ def test_evidence_manifest_hmac_is_deterministic_and_domain_separated() -> None:
     same HMAC) and domain-separated (different from approval-record or grant
     HMACs — a different domain prefix means cross-type collisions are
     impossible)."""
-    hmac_key = b"test-hmac-key-32-bytes-long!!!!"
+    hmac_key = b"test-hmac-key-32-bytes-long!!!!!"
     fields = {
         "sanitizer_version": "p996-streaming-sanitizer-v1",
         "rule_counts": {"exact_secret_replacement": 1},
@@ -2929,7 +2929,7 @@ def test_evidence_manifest_contains_no_secret_material(tmp_path: Path) -> None:
     HMAC."""
     _write_clean_artifacts(tmp_path, stdout_text="safe output")
     canary = "secret-that-must-not-appear-in-manifest"
-    hmac_key = b"test-hmac-key-32-bytes-long!!!!"
+    hmac_key = b"test-hmac-key-32-bytes-long!!!!!"
 
     manifest_path = _write_evidence_manifest(
         tmp_path,
@@ -2976,7 +2976,7 @@ def test_joined_scan_passes_on_clean_output(tmp_path: Path) -> None:
 def test_verify_accepts_valid_manifest_and_artifacts(tmp_path: Path) -> None:
     """End-to-end: write clean artifacts + manifest, then verify passes."""
     _write_clean_artifacts(tmp_path, stdout_text="acpx 0.12.0")
-    hmac_key = b"test-hmac-key-32-bytes-long!!!!"
+    hmac_key = b"test-hmac-key-32-bytes-long!!!!!"
     scan_result = _joined_scan(tmp_path, known_secrets=())
     manifest_path = _write_evidence_manifest(
         tmp_path,
@@ -3022,7 +3022,7 @@ def test_verify_rejects_tampered_artifact_with_recomputed_digest(tmp_path: Path)
     SHA-256 no longer matches) must be rejected with EVIDENCE_DIGEST_MISMATCH
     and quarantined — even if the manifest HMAC is valid."""
     _write_clean_artifacts(tmp_path, stdout_text="original output")
-    hmac_key = b"test-hmac-key-32-bytes-long!!!!"
+    hmac_key = b"test-hmac-key-32-bytes-long!!!!!"
     scan_result = _joined_scan(tmp_path, known_secrets=())
     manifest_path = _write_evidence_manifest(
         tmp_path,
@@ -3050,7 +3050,7 @@ def test_verify_rejects_canary_planted_post_sanitization(tmp_path: Path) -> None
     # Write an artifact with a bearer token pattern that should have been
     # redacted by the sanitizer — simulating a post-sanitization plant.
     _write_clean_artifacts(tmp_path, stdout_text="Authorization: Bearer sk-leaked-token")
-    hmac_key = b"test-hmac-key-32-bytes-long!!!!"
+    hmac_key = b"test-hmac-key-32-bytes-long!!!!!"
     # Build a manifest that claims the scan passed (the scan at capture time
     # would have caught this, but we're testing the verify-time re-check)
     manifest_path = _write_evidence_manifest(
@@ -3076,7 +3076,7 @@ def test_verify_rejects_tampered_manifest_field(tmp_path: Path) -> None:
     canonicalization against a future subset-signing refactor.
     """
     _write_clean_artifacts(tmp_path, stdout_text="safe output")
-    hmac_key = b"test-hmac-key-32-bytes-long!!!!"
+    hmac_key = b"test-hmac-key-32-bytes-long!!!!!"
     scan_result = _joined_scan(tmp_path, known_secrets=())
     manifest_path = _write_evidence_manifest(
         tmp_path,
