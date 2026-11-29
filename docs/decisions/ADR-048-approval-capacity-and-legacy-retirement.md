@@ -1,6 +1,6 @@
 # ADR-048: Approval records up to 6,400 bytes in at most five parts; legacy approvals are no longer promoted, and revoke removes them
 
-Status: Proposed. Drafted by Claude for [#433](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/433) (residual R1) and [#289](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/289) (Bundle L). The operator's acceptance is recorded before merge. This record partly supersedes [ADR-030](ADR-030-approval-records-in-bounded-keyring-parts.md), which stays frozen. It also closes the compatibility window of the archived [identity design](../superpowers/specs/archive/2026-08-15-p11-fu-18-29-durable-approval-workspace-identity-design.md) §8.1, which is not edited.
+Status: Accepted — the operator accepted it on 2026-11-29 (see Decider and provenance). Drafted by Claude for [#433](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/433) (residual R1) and [#289](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/289) (Bundle L). This record partly supersedes [ADR-030](ADR-030-approval-records-in-bounded-keyring-parts.md), which stays frozen. It also closes the compatibility window of the archived [identity design](../superpowers/specs/archive/2026-08-15-p11-fu-18-29-durable-approval-workspace-identity-design.md) §8.1, which is not edited.
 
 ## Context
 
@@ -57,4 +57,4 @@ The Bundle L design note set out every option with its costs and failure modes, 
 
 - Mechanism: proposed by Claude in the Bundle L design note; recommended by Codex (CLI review round 1, gpt-6.2-sol high, session `01a223e6-b23c-7fc3-adaf-2c85bcbca30c`, verdict "agree with changes").
 - Rulings: relayed by the orchestrator session on 2026-11-29 under the operator's standing rule ("Codex-approved means operator-approved; confirmed, go ahead", 2026-10-03, reaffirmed 2026-10-28). The operator was informed in the orchestrator chat on 2026-11-29.
-- Operator acceptance of this record: pending; it is recorded before merge.
+- Operator acceptance of this record, 2026-11-29: asked by the orchestrator session (the issue-squashing session that started Bundle L), in the operator's Claude chat, together with the live Credential Manager test. The operator answered "Approved / 1.ADR-048 accepted / 2.run it before merge". The orchestrator relayed it to the Bundle L session, quoting those words.
