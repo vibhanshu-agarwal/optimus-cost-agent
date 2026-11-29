@@ -4184,8 +4184,9 @@ def _shown(text: str) -> str:
     """A model-authored token, or a one-line text that quotes one, as the person sees it (#591): escaped with `escape_text`,
     so a path or TEST argument written as Markdown renders as itself. Not shortened: these surfaces had no cap, and a cut
     could drop a TEST's exit code. Only what is shown: the run result, the committed history and memory extraction (which
-    parses "read <path>") keep the raw text."""
-    return memory_notices.escape_text(text, sys.maxsize)
+    parses "read <path>") keep the raw text. #711: each run of spaces is kept, so `Team  Notes/a.md` is not shown as
+    another file's name; the text between them is escaped as before."""
+    return " ".join(memory_notices.escape_text(part, sys.maxsize) for part in text.split(" "))
 
 
 def _shown_edit_failure(text: str, shown: Callable[[str], str]) -> str:

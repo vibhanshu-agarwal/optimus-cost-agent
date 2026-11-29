@@ -6,8 +6,9 @@ Run it once with main's sources first on the path, then once with this branch's:
     python -X utf8 tools/p711_directive_reading.py --src src --label branch --out branch.json
     python -X utf8 tools/p711_directive_reading.py --merge main.json branch.json --out tests/fixtures/agent/p711-main-reading.json
 
-The corpus is every string literal under tests/ that holds a directive-looking line (extracted mechanically, never picked),
-the cases the design review found, and plans from a seeded generator. Each reading is a repr or an exception's type and
+The corpus is every plain string literal under tests/ and every fenced block in docs/ Markdown that holds a
+directive-looking line (extracted mechanically, never picked; an f-string's pieces are not plans and are left out), the
+cases the design and code reviews found, and plans from a seeded generator. Each reading is a repr or an exception's type and
 message, so the fixture says exactly what each parser returned.
 """
 
@@ -24,7 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HEX = "0" * 64
-_KEYWORD_LINE = re.compile(r"(?m)^[ \t]*(?:[-*+][ \t]+)?(?:READ|WRITE|EDIT|OUTLINE|LIST|SYMBOLS|SEARCH|TEST|MCP_LIST|MCP_CALL|OBSERVE:)")
+_KEYWORD_LINE = re.compile(r"(?m)^[ \t]*(?:[-*+][ \t]+)?(?:READ|WRITE|EDIT|OUTLINE|LIST|SYMBOLS|SEARCH|TEST|MCP_LIST|MCP_CALL|OBSERVE:|ANSWER:)")
+_FENCED_BLOCK = re.compile(r"(?ms)^```[^\n]*\n(.*?)^```")
 _MAX_LITERAL = 20_000
 _GENERATED = 600
 
@@ -59,6 +61,14 @@ REVIEW_CASES = {
     "index-quoted-no-space": 'OUTLINE "a.py"\n',
     "index-leading-blank": 'LIST " docs"\n',
     "answer-quoted-read": 'ANSWER: see below\nREAD "a b.md"\n',
+    # Codex code review round 1
+    "code-r1-f1-nbsp": 'LIST "Team Docs' + chr(0xA0) + '"' + chr(10),  # a trailing no-break space
+    "code-r1-f2-mcp-in-body": "WRITE guide.md\nMCP_LIST is explained here\nWRITE the summary here\n",
+    "code-r1-f2-after-fence": "```\nREAD a.py\n```\nWRITE the summary here\n",
+    "code-r1-f3-doubled": 'WRITE "Team  Notes/a.md"\nx\n',
+    "code-r1-f4-read": "READ a.py\nREAD Team Notes.md\n",
+    "code-r1-f4-outline": "OUTLINE Team Notes.md\n",
+    "code-r1-f5-observe": 'WRITE guide.md\nbody\nREAD "Team Notes.md"\nOBSERVE: notes\n',
 }
 
 
@@ -73,6 +83,10 @@ def corpus() -> dict[str, str]:
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) <= _MAX_LITERAL:
                 if _KEYWORD_LINE.search(node.value):
                     cases.setdefault(f"literal:{hashlib.sha256(node.value.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}", node.value)
+    for path in sorted((ROOT / "docs").rglob("*.md")):
+        for block in _FENCED_BLOCK.findall(path.read_text(encoding="utf-8", errors="replace")):
+            if _KEYWORD_LINE.search(block) and len(block) <= _MAX_LITERAL:
+                cases.setdefault(f"doc:{hashlib.sha256(block.encode('utf-8')).hexdigest()[:16]}", block)
     rng = random.Random(711)
     heads = ["READ", "WRITE", "EDIT", "TEST", "OUTLINE", "LIST", "SYMBOLS", "SEARCH", "READ:", "OBSERVE:", "ANSWER:", "- READ", "* WRITE", "MCP_LIST"]
     paths = ["a.py", "a b.py", '"a b.py"', '"a.py"', '" a.py"', "New folder (2)/a.py", '"New folder (2)/a.py"', "a.py  # new", '"a.py" # x',

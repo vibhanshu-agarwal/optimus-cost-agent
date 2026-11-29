@@ -18,12 +18,12 @@ from tools.p711_directive_reading import reading, readings_sha256
 
 FIXTURE = json.loads((Path(__file__).resolve().parents[2] / "fixtures" / "agent" / "p711-main-reading.json").read_text(encoding="utf-8"))
 CASES = FIXTURE["cases"]
-MAIN_READINGS_SHA256 = "02308926804ede0ac4a347f519a825b7410cc08975219a07932ba748583b0240"  # pragma: allowlist secret - identity pin of main's corpus reading, not a credential
+MAIN_READINGS_SHA256 = "159349dd33b6c3beb63cadcf0f1cf05a509c40e0a0d30e07f96d9725fa16129d"  # pragma: allowlist secret - identity pin of main's corpus reading, not a credential
 
 # A line, under any split the parsers use, that names a spaced path in quotes, or without them (which changes only the
 # planning turn's notice).
 _QUOTED_SPACED = re.compile(r'^[ \t]*(?:[-*+][ \t]+)*(?:READ:?|WRITE|EDIT|OUTLINE|LIST)[ \t]+"[^"\s][^"]* [^"]*"')
-_UNQUOTED_SPACED = re.compile(r'^[ \t]*(?:[-*+][ \t]+)*(?:(?:READ|WRITE|EDIT)[ \t]+[^"\s]\S*[ \t]+\S|READ:\s+[^"\s]\S*[ \t].*#bytes=)')
+_UNQUOTED_SPACED = re.compile(r'^[ \t]*(?:[-*+][ \t]+)*(?:(?:READ|WRITE|EDIT|OUTLINE|LIST)[ \t]+[^"\s]\S*[ \t]+\S|READ:\s+[^"\s]\S*[ \t].*#bytes=)')
 
 
 def _branch() -> dict[str, dict[str, str]]:

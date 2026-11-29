@@ -99,6 +99,93 @@
    "changed": {},
    "input": "WRITE notes.md\nWRITE the summary here\n"
   },
+  "code-r1-f1-nbsp": {
+   "changed": {},
+   "input": "LIST \"Team Docs\u00a0\"\n"
+  },
+  "code-r1-f2-after-fence": {
+   "changed": {},
+   "input": "```\nREAD a.py\n```\nWRITE the summary here\n"
+  },
+  "code-r1-f2-mcp-in-body": {
+   "changed": {},
+   "input": "WRITE guide.md\nMCP_LIST is explained here\nWRITE the summary here\n"
+  },
+  "code-r1-f3-doubled": {
+   "changed": {
+    "bind": {
+     "branch": "!AgentDirectiveParseError:  no EDIT directive to bind",
+     "main": "!AgentDirectiveParseError:  no valid agent directives"
+    },
+    "lines": {
+     "branch": "[True, False]",
+     "main": "[False, False]"
+    },
+    "plan:any": {
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='Team  Notes/a.md', content='x\\n'), tests=())",
+     "main": "!AgentDirectiveParseError:  no valid agent directives"
+    },
+    "plan:forbidden": {
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='Team  Notes/a.md', content='x\\n'), tests=())",
+     "main": "!AgentDirectiveParseError:  no valid agent directives"
+    },
+    "plan:required": {
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='Team  Notes/a.md', content='x\\n'), tests=())",
+     "main": "!AgentDirectiveParseError:  no valid agent directives"
+    },
+    "turn": {
+     "branch": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='WRITE \"Team  Notes/a.md\"\\nx\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='Team  Notes/a.md', content='x\\n'), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "turn:index": {
+     "branch": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='WRITE \"Team  Notes/a.md\"\\nx\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='Team  Notes/a.md', content='x\\n'), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
+   "input": "WRITE \"Team  Notes/a.md\"\nx\n"
+  },
+  "code-r1-f4-outline": {
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
+   "input": "OUTLINE Team Notes.md\n"
+  },
+  "code-r1-f4-read": {
+   "changed": {},
+   "input": "READ a.py\nREAD Team Notes.md\n"
+  },
+  "code-r1-f5-observe": {
+   "changed": {
+    "lines": {
+     "branch": "[True, False, True, False]",
+     "main": "[True, False, False, False]"
+    },
+    "plan:any": {
+     "branch": "AgentPlanDirectives(read_paths=('Team Notes.md',), write=AgentWriteDirective(path='guide.md', content='body\\n'), tests=())",
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\nREAD \"Team Notes.md\"\\nOBSERVE: notes\\n'), tests=())"
+    },
+    "plan:forbidden": {
+     "branch": "AgentPlanDirectives(read_paths=('Team Notes.md',), write=AgentWriteDirective(path='guide.md', content='body\\n'), tests=())",
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\nREAD \"Team Notes.md\"\\nOBSERVE: notes\\n'), tests=())"
+    },
+    "plan:required": {
+     "branch": "AgentPlanDirectives(read_paths=('Team Notes.md',), write=AgentWriteDirective(path='guide.md', content='body\\n'), tests=())",
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\nREAD \"Team Notes.md\"\\nOBSERVE: notes\\n'), tests=())"
+    },
+    "turn": {
+     "branch": "!PlanningTurnParseError: INTERMEDIATE_UNSUPPORTED_DIRECTIVE intermediate planning turn contains unsupported directive",
+     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='WRITE guide.md\\nbody\\nREAD \"Team Notes.md\"\\nOBSERVE: notes\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\nREAD \"Team Notes.md\"\\nOBSERVE: notes\\n'), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())"
+    },
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: INTERMEDIATE_UNSUPPORTED_DIRECTIVE intermediate planning turn contains unsupported directive",
+     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='WRITE guide.md\\nbody\\nREAD \"Team Notes.md\"\\nOBSERVE: notes\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\nREAD \"Team Notes.md\"\\nOBSERVE: notes\\n'), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())"
+    }
+   },
+   "input": "WRITE guide.md\nbody\nREAD \"Team Notes.md\"\nOBSERVE: notes\n"
+  },
   "codex-f1": {
    "changed": {},
    "input": "READ observed.py\nx\rREAD \"a.py\"\n\u000bWRITE decoy\nEDIT target.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\r<<<<<<< OLD\rold\r======= NEW\rnew\r>>>>>>> END\n"
@@ -200,6 +287,47 @@
    },
    "input": "READ a.py\nWRITE a.py  # new file\nx = 1\n"
   },
+  "doc:14d4d182c49aad8b": {
+   "changed": {},
+   "input": "git diff --exit-code origin/main -- \\\n  docs/superpowers/plans/2026-07-07-plan-9-6-live-verification-and-lld-alignment.md \\\n  docs/superpowers/plans/2026-07-08-plan-9-7-local-dev-infra-autostart-and-setup.md \\\n  docs/superpowers/plans/2026-07-10-plan-9-8-task-aware-workspace-context.md \\\n  docs/superpowers/plans/2026-07-11-plan-9-85-multi-turn-read-observe-replan.md \\\n  docs/superpowers/plans/2026-07-12-plan-9-87-model-initiated-replanning-live-refusal.md \\\n  docs/superpowers/plans/2026-07-13-plan-9-88-fu4b-evidence-remediation-and-plan-9-87-closure.md\ngit diff --exit-code origin/main -- \\\n  reports \\\n  ':(exclude)reports/plan-9-9-operator-packaging-evidence.md'\nrg -n \"Plan 9\\.9|Plan 9\\.95|P9\\.9-FU-1|uv tool install --editable|\\.env\\.gateway|local-gateway\\.log\" \\\n  README.md \\\n  docs/superpowers/plans/2026-07-10-plan-9-6-phase-c-operator-runbook.md \\\n  docs/superpowers/plans/2026-07-01-phase-1-roadmap.md\ngit diff --check\n"
+  },
+  "doc:3c4cdeaae01421a3": {
+   "changed": {},
+   "input": "from __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom enum import StrEnum\nfrom typing import TYPE_CHECKING\n\nfrom optimus.runtime.modes import ExecutionMode\n\nif TYPE_CHECKING:\n    from optimus.runtime.state import RuntimeContext\n\nMUTATION_FORBIDDEN_CODE = -32002\n\n\nclass MutationKind(StrEnum):\n    WRITE_FILE = \"write_file\"\n    SHELL_EXEC = \"shell_exec\"\n    SHADOW_APPLY = \"shadow_apply\"\n\n\n@dataclass(frozen=True)\nclass MutationForbidden(Exception):\n    message: str\n    code: int = MUTATION_FORBIDDEN_CODE\n\n    def __str__(self) -> str:\n        return self.message\n\n\nclass MutationGuard:\n    def assert_allowed(self, context: RuntimeContext, kind: MutationKind) -> None:\n        from optimus.runtime.state import AgentState\n\n        if context.execution_mode in {ExecutionMode.PLAN, ExecutionMode.CHAT}:\n            raise MutationForbidden(\"mutation forbidden in Plan/Chat mode\")\n        if context.execution_mode is not ExecutionMode.AGENT:\n            raise MutationForbidden(f\"unknown execution mode: {context.execution_mode}\")\n        if not context.approval_granted or context.user_approval_id is None:\n            raise MutationForbidden(\"approval required before mutation\")\n        if context.state not in {AgentState.EXECUTING, AgentState.TOOL_CALLING, AgentState.VALIDATING}:\n            raise MutationForbidden(f\"mutation not allowed from state {context.state.value}\")\n\n\ndef assert_mutation_allowed(context: RuntimeContext, kind: MutationKind) -> None:\n    MutationGuard().assert_allowed(context, kind)\n"
+  },
+  "doc:81b54475a8e9493d": {
+   "changed": {},
+   "input": "rg -n \"P9\\.85-FU-6|P9\\.88-FU-2|P9\\.88-FU-3|P9\\.85-FU-7|P9\\.9-FU-1|P9\\.87-FU-1\" \\\n  README.md docs/superpowers/plans/2026-07-01-phase-1-roadmap.md\nrg -n \"must not absorb or be absorbed by Plan 11\" \\\n  docs/superpowers/plans/2026-07-01-phase-1-roadmap.md\ngit diff --quiet -- \\\n  docs/superpowers/plans/2026-07-13-plan-9-88-fu4b-evidence-remediation-and-plan-9-87-closure.md\n"
+  },
+  "doc:9ba73992a42a5b6b": {
+   "changed": {},
+   "input": "git add \\\n  README.md \\\n  docs/superpowers/plans/2026-07-10-plan-9-6-phase-c-operator-runbook.md \\\n  docs/superpowers/plans/2026-07-01-phase-1-roadmap.md \\\n  docs/superpowers/plans/2026-07-14-plan-9-9-operator-packaging-and-credential-diagnostics.md\ngit diff --cached --name-status\ngit diff --cached --check\ngit commit -m \"Close Plan 9.9 operator packaging\"\ngit rev-parse HEAD\n"
+  },
+  "doc:bfa115640d76dbba": {
+   "changed": {},
+   "input": "OBSERVE: <bounded observation text>\nREAD: <workspace-relative-path>#bytes=<start>:<end>\n[READ: ...]\n"
+  },
+  "doc:cb4edf1ed1d45d5d": {
+   "changed": {},
+   "input": "rg -n \"v2\\.15|v2\\.38|v1\\.4|gateway\\.optimus\\.ai|OpenAI direct|Anthropic-native|hosted gateway\" `\n  README.md .env.example .env.gateway.example\nrg -n \"^OPTIMUS_PRODUCTION_MODE=false$|temporary migration|current implementation\" `\n  README.md .env.example\n"
+  },
+  "doc:d31dd9ffd2074d88": {
+   "changed": {},
+   "input": "PLAN: <summary>\nREAD: <workspace-relative-path>\nWRITE: <workspace-relative-path>\nCONTENT:\n<replacement content>\nEND_CONTENT\n[TEST: <safe pytest command>]\n"
+  },
+  "doc:f9dad8b673641a57": {
+   "changed": {
+    "turn": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
+   "input": "from enum import StrEnum\n\n\nclass ShadowChangeKind(StrEnum):\n    WRITE = \"write\"\n    DELETE = \"delete\"\n\n\n@dataclass(frozen=True)\nclass ShadowChange:\n    relative_path: Path\n    kind: ShadowChangeKind\n\n\n@dataclass(frozen=True)\nclass ShadowPromotionPlan:\n    workspace_root: Path\n    shadow_root: Path\n    changes: tuple[ShadowChange, ...]\n\n    @property\n    def changed_paths(self) -> tuple[Path, ...]:\n        return tuple(change.relative_path for change in self.changes)\n"
+  },
   "edit-base": {
    "changed": {},
    "input": "EDIT a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n<<<<<<< OLD\nx\n======= NEW\ny\n>>>>>>> END\n"
@@ -255,7 +383,12 @@
    "input": "READ \"a b.py\"\n"
   },
   "generated:003": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "OUTLINE \ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nANSWER:\t\"x y\"#bytes=0:4\n- READ  \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:004": {
@@ -615,7 +748,12 @@
    "input": "<<<<<<< OLD\n>>>>>>> END\r"
   },
   "generated:056": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "new\nLIST\tNew folder (2)/a.py\nnew\nTEST  New folder (2)/a.py\u0085READ: \t\"x y\"#bytes=0:4\r"
   },
   "generated:057": {
@@ -772,7 +910,12 @@
    "input": "READ x#bytes=0:4\n"
   },
   "generated:081": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "OUTLINE \ta\tb.py\n"
   },
   "generated:082": {
@@ -943,7 +1086,12 @@
    "input": "- READ \"\"\nREAD \"in body.md\"\nTEST a b.py\n```\nREAD: \"a b.py\n"
   },
   "generated:106": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "```\r\nEDIT \"x y\"#bytes=0:4\nLIST\ta\tb.py\r\n* WRITE \t\"\"\u000bSEARCH  \"a b.py\r\n"
   },
   "generated:107": {
@@ -1196,7 +1344,12 @@
    "input": "OBSERVE: \tdocs/x.md\rWRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\rMCP_LIST  a b.py\n"
   },
   "generated:138": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "\nold\nANSWER:  x#bytes=0:4\nold\nOUTLINE  a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:139": {
@@ -1204,7 +1357,12 @@
    "input": "OBSERVE: \"a b.py\"\r\nREAD \t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nREAD inside body\n- READ \"a b.py\n"
   },
   "generated:140": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "======= NEW\nEDIT  docs/x.md\nLIST \ta b.py\n"
   },
   "generated:141": {
@@ -1409,7 +1567,12 @@
    "input": "SEARCH  a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:165": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "OUTLINE\t\"a b.py\n>>>>>>> END\u0085MCP_LIST\ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nLIST a b.py\n"
   },
   "generated:166": {
@@ -1614,7 +1777,12 @@
    "input": "READ  a.py\n* WRITE\tx#bytes=0:4\n"
   },
   "generated:190": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "LIST \tNew folder (2)/a.py\r\n======= NEW\n"
   },
   "generated:191": {
@@ -1721,7 +1889,12 @@
    "input": "MCP_LIST  \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nLIST  \"New folder (2)/a.py\"\nOUTLINE \t\"a.py\" # x\u000b- READ\tx#bytes=0:4\nOBSERVE: \ta.py  # new\nREAD: \tx#bytes=0:4\n"
   },
   "generated:207": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "LIST a.py  # new\nold\u0085ANSWER:  \"\"\nLIST\ta.py  # new\nx = 1\n"
   },
   "generated:208": {
@@ -1757,7 +1930,12 @@
    "input": "SEARCH\t\"New folder (2)/a.py\"\nMCP_LIST \t\"x y\"#bytes=0:4\nOUTLINE a.py  # new\r\nSYMBOLS  \"New folder (2)/a.py\"\n"
   },
   "generated:216": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "LIST\ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nSEARCH \" a.py\"\n"
   },
   "generated:217": {
@@ -1807,7 +1985,12 @@
    "input": "<<<<<<< OLD\u000b```\nnew\n"
   },
   "generated:224": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "- READ \t\"a.py\" # x\nLIST New folder (2)/a.py\n<<<<<<< OLD\nx = 1\n"
   },
   "generated:225": {
@@ -1914,7 +2097,12 @@
    "input": "OBSERVE:  \"a  b.py\"\nold\nREAD \tx#bytes=0:4\nOBSERVE: \"a.py\"\nANSWER: \ta.py  # new\n"
   },
   "generated:239": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "\nold\nnew\nLIST  New folder (2)/a.py\nTEST\ta b.py\n"
   },
   "generated:240": {
@@ -1947,11 +2135,21 @@
    "input": "READ inside body\nMCP_LIST  \"a  b.py\"\n"
   },
   "generated:242": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "SEARCH \ta.py\nREAD inside body\rEDIT\ta.py  # new\nOUTLINE\ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nSYMBOLS  a\tb.py\nSEARCH a.py  # new\n"
   },
   "generated:243": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "READ \t\"a b.py\nLIST\ta.py  # new\n"
   },
   "generated:244": {
@@ -2082,7 +2280,12 @@
    "input": "LIST \"a.py\"\nnew\nREAD: \"x y\"#bytes=0:4\nSEARCH  a b.py\nEDIT \t\"a.py\" # x\n"
   },
   "generated:264": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "LIST  a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nSEARCH a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:265": {
@@ -2357,6 +2560,10 @@
     "lines": {
      "branch": "[False, True, False, False]",
      "main": "[False, False, False, False]"
+    },
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
     }
    },
    "input": "OUTLINE a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nREAD \"in body.md\"\nnew\n>>>>>>> END\n"
@@ -2608,7 +2815,12 @@
    "input": "EDIT\ta\tb.py\nLIST\ta.py\n"
   },
   "generated:334": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "OUTLINE \ta b.py\nREAD \t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:335": {
@@ -2725,11 +2937,21 @@
    "input": "SEARCH  \"a.py\"\u0085READ a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:348": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "* WRITE  \"a b.py\nLIST  a.py  # new\nold\n- READ  \" a.py\"\n"
   },
   "generated:349": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "TEST  \"x y\"#bytes=0:4\nANSWER: a.py\nnew\nOUTLINE \ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n<<<<<<< OLD\n"
   },
   "generated:350": {
@@ -2951,7 +3173,12 @@
    "input": "WRITE docs/x.md\nOBSERVE:  \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n- READ  a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n<<<<<<< OLD\n"
   },
   "generated:369": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "EDIT \"x y\"#bytes=0:4\u0085\nEDIT \t\"a b.py\nOUTLINE\ta\tb.py\nSYMBOLS \tx#bytes=0:4\u000bSEARCH\ta b.py\n"
   },
   "generated:370": {
@@ -2996,7 +3223,12 @@
    "input": "old\nANSWER:  \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:378": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "OUTLINE a.py  # new\nWRITE \" a.py\"\rx = 1\nWRITE\t\"a.py\" # x\n"
   },
   "generated:379": {
@@ -3150,7 +3382,12 @@
    "input": "TEST \"New folder (2)/a.py\"\n>>>>>>> END\n======= NEW\nANSWER:\t\"a.py\"\nMCP_LIST\t\"a.py\"\r\n"
   },
   "generated:395": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "OUTLINE  a\tb.py\n<<<<<<< OLD\n- READ  \"a.py\" # x\nREAD inside body\nWRITE docs/x.md\u000bWRITE \"a.py\"\n"
   },
   "generated:396": {
@@ -3631,7 +3868,12 @@
    "input": "======= NEW\nTEST x#bytes=0:4\nx = 1\nold\nSEARCH a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:450": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "OUTLINE \ta.py  # new\nnew\r"
   },
   "generated:451": {
@@ -3697,7 +3939,12 @@
    "input": "\u0085"
   },
   "generated:463": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "OUTLINE \"\"\nOUTLINE\tNew folder (2)/a.py\n- READ \t\"\"\u000b"
   },
   "generated:464": {
@@ -4384,7 +4631,12 @@
    "input": "OUTLINE \t\"x y\"#bytes=0:4\nnew\nnew\nnew\n"
   },
   "generated:533": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "```\u000b\nLIST a\tb.py\n======= NEW\nANSWER:\t\"a.py\"\n"
   },
   "generated:534": {
@@ -4571,7 +4823,12 @@
    "input": "old\nREAD \t\"a  b.py\"\n>>>>>>> END\nSYMBOLS \"a b.py\nOBSERVE:  \"x y\"#bytes=0:4\n"
   },
   "generated:563": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "======= NEW\nREAD:\ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nOUTLINE\tNew folder (2)/a.py\n"
   },
   "generated:564": {
@@ -4609,7 +4866,12 @@
    "input": "```\n"
   },
   "generated:568": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "\r\nOUTLINE \ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nx = 1\n"
   },
   "generated:569": {
@@ -4915,6 +5177,10 @@
    "changed": {},
    "input": "WRITE new/module.py\n\"\"\"New module.\"\"\"\n\ndef create():\n    return \"ok\"\n"
   },
+  "literal:02fd8ea5603e231d": {
+   "changed": {},
+   "input": "ANSWER:"
+  },
   "literal:0373f3022c51e18b": {
    "changed": {
     "bind": {
@@ -4975,6 +5241,10 @@
   "literal:053da7617f404202": {
    "changed": {},
    "input": "READ example.py\nExplain it."
+  },
+  "literal:056b71c493c637c7": {
+   "changed": {},
+   "input": "ANSWER: <the answer, in plain prose>"
   },
   "literal:0595bb43e60cf85e": {
    "changed": {},
@@ -5272,7 +5542,12 @@
    "input": "READ:b.py#bytes=5:9|src/a.py#bytes=0:4"
   },
   "literal:22fb9ea04eeffb05": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "LIST of things to check"
   },
   "literal:2413bad4b76ef1a5": {
@@ -5348,6 +5623,10 @@
    "changed": {},
    "input": "\nREAD: a.py#bytes="
   },
+  "literal:29723d471fc22461": {
+   "changed": {},
+   "input": "ANSWER: again"
+  },
   "literal:2a75a86b6f4a88e1": {
    "changed": {},
    "input": "OBSERVE: poll\nREAD: "
@@ -5355,6 +5634,10 @@
   "literal:2a8dc2454a0c5485": {
    "changed": {},
    "input": "WRITE a.py\nx\n\t\nTEST pytest t.py"
+  },
+  "literal:2b00a3ba962a1500": {
+   "changed": {},
+   "input": "#707: after an approved plan stops, what the client is sent settles. Zed kept the plan strip pending after a stop and drew a\nTEST that never started as a completed card. The ACP schema has no failed or not-run plan-entry status, so a stop after approval\nclears the plan (an empty plan update: the client replaces the whole plan), and a stopped TEST's card ends ``failed``. A TEST\nthat ran, whatever its exit code, stays ``completed``; a guard-refused TEST still gets no card; a stop before any plan was sent\nsends no plan update at all. The stop prose stays out of plan and tool-call updates and ``_meta`` holds only the stop code and\noutcome (#565, #570).\n\nDriven through the real AcpDuplexAdapter and the real AgentRunner; only the gateway, the shell or ``Popen`` are doubles."
   },
   "literal:2b2e975799d86db8": {
    "changed": {},
@@ -5383,6 +5666,10 @@
   "literal:2d4dd4625aae506c": {
    "changed": {},
    "input": "TEST_GUARD_REFUSED"
+  },
+  "literal:2d69840f17f32244": {
+   "changed": {},
+   "input": "WRITE .optimus/state.txt\nnew\nTEST pytest -q\n"
   },
   "literal:2d6f4ed6bb4fc672": {
    "changed": {},
@@ -5468,6 +5755,10 @@
   "literal:34f235db0fac7f46": {
    "changed": {},
    "input": "TEST pytest "
+  },
+  "literal:35336df43e516765": {
+   "changed": {},
+   "input": "ANSWER: Here is my advice."
   },
   "literal:35a0e30b9a1ff5a3": {
    "changed": {},
@@ -5626,6 +5917,15 @@
    "changed": {},
    "input": "OBSERVE: first half\nREAD: large.py#bytes=0:"
   },
+  "literal:459c43099c99fdd7": {
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
+   "input": "OUTLINE Team Notes.md"
+  },
   "literal:45b280b15bbc8bf4": {
    "changed": {},
    "input": "EDIT small.py\n<<<<<<< OLD\nb = 2\n======= NEW\nb = 3\nc = 4\n>>>>>>> END\n"
@@ -5727,6 +6027,10 @@
    "changed": {},
    "input": "OBSERVE: note only\n"
   },
+  "literal:4ff3d74d86f3da0d": {
+   "changed": {},
+   "input": "ANSWER: It reads "
+  },
   "literal:53700f04e04e2cf7": {
    "changed": {},
    "input": "READ: a.py #bytes=0:10"
@@ -5807,6 +6111,10 @@
   "literal:5d41d11af12384db": {
    "changed": {},
    "input": "WRITE old.py\nnew text\n"
+  },
+  "literal:5d934b395ed0d4ec": {
+   "changed": {},
+   "input": "WRITE a.py\nA = 1\nTEST pytest tests/"
   },
   "literal:5e2c7156591d8bf4": {
    "changed": {},
@@ -5897,6 +6205,10 @@
    "changed": {},
    "input": "READ src/missing.py\nREAD src/a.py\nWRITE src/a.py\nx = 1\n"
   },
+  "literal:6498b46ec43da456": {
+   "changed": {},
+   "input": "WRITE guide.md"
+  },
   "literal:652a446c77718fa2": {
    "changed": {},
    "input": "WRITE old_calc.py"
@@ -5912,6 +6224,19 @@
   "literal:6575ca2724be1a39": {
    "changed": {},
    "input": "EDIT big.py\n<<<<<<< OLD\na\n<<<<<<< OLD\nb\n======= NEW\nc\n>>>>>>> END"
+  },
+  "literal:663b95a95bd2b32a": {
+   "changed": {
+    "turn": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
+   "input": "READ Team Notes.md"
   },
   "literal:66b01c84f49b3ee9": {
    "changed": {},
@@ -6102,12 +6427,21 @@
    "changed": {},
    "input": "TEST pytest tests/test_a.py::test_x"
   },
+  "literal:7d4517dfc2bbaf04": {
+   "changed": {},
+   "input": "ANSWER: Yes, run the tests before every push.\n"
+  },
   "literal:7dfc004f65eabfb0": {
    "changed": {},
    "input": "EDIT_TARGET_MISSING"
   },
   "literal:7e9616b71b01a838": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "OUTLINE two words"
   },
   "literal:7f192738349eeecc": {
@@ -6202,6 +6536,10 @@
    "changed": {},
    "input": "READ src/unresolvable.py\nREAD src/a.py\nWRITE src/a.py\nx = 1\n"
   },
+  "literal:89c5e93b8cd14757": {
+   "changed": {},
+   "input": "WRITE a.py\nA = 1\nTEST pytest -q\n"
+  },
   "literal:89fae08bfeb7b107": {
    "changed": {},
    "input": "MCP_CALL tools missing {}\n"
@@ -6294,6 +6632,10 @@
    "changed": {},
    "input": "READ src/example.py\nExplain the function."
   },
+  "literal:92daa762ac3ff689": {
+   "changed": {},
+   "input": "LIST \""
+  },
   "literal:92f22802460b0058": {
    "changed": {},
    "input": "OBSERVE: overlapping\nREAD: src/a.py#bytes=0:128\nREAD: src/a.py#bytes=64:192\n"
@@ -6365,6 +6707,10 @@
   "literal:9b275c51ccc271f2": {
    "changed": {},
    "input": "MCP_CALL\tserver"
+  },
+  "literal:9ba6d59880d106d4": {
+   "changed": {},
+   "input": "ANSWER:   "
   },
   "literal:9bc9d96e672833f8": {
    "changed": {},
@@ -6471,6 +6817,10 @@
    "changed": {},
    "input": "READ calc.py\nWRITE calc.py\nboom\nIt adds numbers."
   },
+  "literal:aa3c51bcc3cdfd8a": {
+   "changed": {},
+   "input": "LIST \"Team Docs"
+  },
   "literal:ab00fdc05e64ac9d": {
    "changed": {},
    "input": "TEST_DIRECTIVE"
@@ -6503,6 +6853,10 @@
    "changed": {},
    "input": "MCP_LIST down\n"
   },
+  "literal:afcdc6f884ac51d1": {
+   "changed": {},
+   "input": "MCP_LIST is explained here"
+  },
   "literal:afd87b90b9f0accd": {
    "changed": {
     "turn": {
@@ -6531,6 +6885,10 @@
   "literal:b1abe17b20a2dd4d": {
    "changed": {},
    "input": "SEARCH a\nSEARCH b\nSEARCH c\nSEARCH d\nSEARCH e"
+  },
+  "literal:b26c2b0d947db039": {
+   "changed": {},
+   "input": "ANSWER: Yes."
   },
   "literal:b2acd8748c2ee51c": {
    "changed": {},
@@ -6713,6 +7071,10 @@
   "literal:c0eadac130c28ec5": {
    "changed": {},
    "input": "/new_pkg/module.py\nVALUE = 1\nTEST pytest -q\n"
+  },
+  "literal:c167460c777f5745": {
+   "changed": {},
+   "input": "ANSWER: Yes"
   },
   "literal:c1b60d8010178521": {
    "changed": {
@@ -7128,6 +7490,10 @@
    "changed": {},
    "input": "MCP_CALL tools evil;rm {\"a\":1}\n"
   },
+  "literal:f3dc4df1a0cd2ad6": {
+   "changed": {},
+   "input": "READ \"a b.py \""
+  },
   "literal:f3e6ab57841d91b8": {
    "changed": {},
    "input": "TEST_PROFILE_INVALID"
@@ -7212,6 +7578,10 @@
   "literal:fbe2ddb18a376fd7": {
    "changed": {},
    "input": "OBSERVE: again\nREAD: a.py#bytes=5:10\n"
+  },
+  "literal:fc103f57b2572991": {
+   "changed": {},
+   "input": "ANSWER: "
   },
   "literal:fc657bee9b31f0c0": {
    "changed": {},

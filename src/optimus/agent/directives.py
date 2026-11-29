@@ -13,9 +13,10 @@ from optimus.mcp.client_config import MCP_NAME_RE
 
 # #410 R1: directive syntax, EDIT's included, is separated by spaces and tabs only.
 # #711: a path that holds a space is written in double quotes. No escape is needed: the path rule refuses a quote in every
-# part. The quoted form must hold a space, so READ "a.py" stays main's path error, and must not begin with a blank. Group 1
-# is a quoted path, group 2 a bare one; main's grammar (`_MAIN_GRAMMAR`) keeps the same groups with the quoted one never set.
-QUOTED_PATH = r'"([^"\s][^"]* [^"]*)"'
+# part. The quoted form must hold a space, so READ "a.py" stays main's path error, and must begin and end with a character
+# that is not whitespace (a tool that strips the path would read another one). Group 1 is a quoted path, group 2 a bare one;
+# main's grammar (`_MAIN_GRAMMAR`) keeps the same groups with the quoted one never set.
+QUOTED_PATH = r'"([^"\s][^"]* [^"]*[^"\s])"'
 _NO_QUOTED_PATH = r"(?!)()"
 
 
@@ -39,7 +40,7 @@ _MAIN_GRAMMAR = _Grammar(*_path_patterns(_NO_QUOTED_PATH))  # #711: a plan store
 READ_DIRECTIVE, WRITE_DIRECTIVE, _EDIT_DIRECTIVE = _GRAMMAR.read, _GRAMMAR.write, _GRAMMAR.edit
 _EDIT_PREFIX = re.compile(r"^EDIT(?:[ \t]|$)")
 # #711: a READ, WRITE or EDIT line whose bare path runs on past a blank; only chooses a correction notice, never a path.
-_UNQUOTED_SPACED_PATH = re.compile(r'^(READ|WRITE|EDIT)[ \t]+[^"\s]\S*[ \t]+\S')
+_UNQUOTED_SPACED_PATH = re.compile(r'^(READ|WRITE|EDIT|OUTLINE|LIST)[ \t]+[^"\s]\S*[ \t]+\S')
 
 
 def directive_path(match: re.Match[str]) -> str:
@@ -48,12 +49,34 @@ def directive_path(match: re.Match[str]) -> str:
 
 
 def unquoted_spaced_path_keyword(line: str) -> str | None:
-    """#711: READ, WRITE or EDIT when the line would name a path with a space without quotes; it is then no directive."""
+    """#711: the keyword (READ, WRITE, EDIT, OUTLINE or LIST) of a line that would name a path with a space without quotes;
+    such a line is no directive and no index tool line."""
     normalized = _normalize_directive_line(line)
     match = _UNQUOTED_SPACED_PATH.match(normalized)
-    if match is None or any(pattern.match(normalized) for pattern in (READ_DIRECTIVE, WRITE_DIRECTIVE, _EDIT_DIRECTIVE)):
+    if match is None or any(pattern.match(normalized) for pattern in (READ_DIRECTIVE, WRITE_DIRECTIVE, _EDIT_DIRECTIVE, _INDEX_TOOL_LINE)):
         return None
     return match.group(1)
+
+
+def unquoted_spaced_path_keywords(plan_text: str) -> frozenset[str]:
+    """#711: the keywords of the unquoted spaced-path lines the final-plan parser passes over, found by its own rules: inside
+    its fence, with WRITE bodies and EDIT blocks skipped as it skips them (Codex code review 2). Only chooses a notice."""
+    lines = plan_lines(_unwrap_markdown_code_fence(plan_text))
+    found: set[str] = set()
+    index = 0
+    while index < len(lines):
+        if WRITE_DIRECTIVE.match(_normalize_directive_line(lines[index])) is not None:
+            index += 1
+            while index < len(lines) and not is_directive_line(lines[index]):
+                index += 1
+            continue
+        if lines[index].strip() == EDIT_OLD_MARKER:
+            while index < len(lines) and lines[index].strip() != EDIT_END_MARKER:
+                index += 1
+        elif (keyword := unquoted_spaced_path_keyword(lines[index])) is not None:
+            found.add(keyword)
+        index += 1
+    return frozenset(found)
 
 
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")

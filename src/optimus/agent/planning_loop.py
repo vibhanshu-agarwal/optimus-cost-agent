@@ -40,7 +40,7 @@ from optimus.agent.directives import (
     plan_lines,
     split_cr_lf_keepends,
     strip_plan_text,
-    unquoted_spaced_path_keyword,
+    unquoted_spaced_path_keywords,
     unsafe_path_text,
     windows_path_shape,
 )
@@ -694,7 +694,7 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
 
     if final_decision is not None:
         # #711: an unquoted WRITE of a spaced path is no directive, so the plan would settle without it (Codex note review 4)
-        if _surface_names_unquoted_spaced_path(surface_lines, keywords=("WRITE",)):
+        if "WRITE" in unquoted_spaced_path_keywords(text):
             raise PlanningTurnParseError("PLAN_PATH_UNQUOTED", "a plan path with a space was not quoted")
         return final_decision
 
@@ -703,14 +703,9 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
 
     if _final_plan_path_refused(text):
         raise PlanningTurnParseError("PLAN_PATH_UNSAFE", "a plan path was refused")
-    if _surface_names_unquoted_spaced_path(surface_lines, keywords=("READ", "WRITE", "EDIT")):
+    if unquoted_spaced_path_keywords(text) & {"READ", "WRITE", "EDIT", *(("OUTLINE", "LIST") if index_tools else ())}:
         raise PlanningTurnParseError("PLAN_PATH_UNQUOTED", "a plan path with a space was not quoted")
     raise PlanningTurnParseError("GRAMMAR_UNRECOGNIZED", "no recognized planning-turn grammar")
-
-
-def _surface_names_unquoted_spaced_path(surface_lines: tuple[str, ...], *, keywords: tuple[str, ...]) -> bool:
-    """#711: a line outside WRITE bodies and EDIT blocks that would name a spaced path without quotes."""
-    return any(unquoted_spaced_path_keyword(line) in keywords for line in surface_lines)
 
 
 _TURN_MARKERS = ("OBSERVE:", "MCP_LIST", "MCP_CALL")
