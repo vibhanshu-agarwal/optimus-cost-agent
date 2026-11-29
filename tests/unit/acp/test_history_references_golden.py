@@ -32,6 +32,10 @@ def _docs(root: Path) -> None:
     (root / "docs" / "nnotes.py").write_bytes(b"SPURIOUS" + chr(10).encode())
 
 
+def _notes(root: Path) -> None:
+    (root / "notes.py").write_bytes(b"NOTES" + chr(10).encode())  # a real notes.py, and no docs/nnotes.py
+
+
 def _breaks(root: Path) -> dict:
     return {1: lambda: (root / "c.py").write_bytes(b"y" * (t.MAX + 1))}
 
@@ -48,6 +52,8 @@ TABLE = {
     "r2-ambiguous": {"texts": ["Explain a.py", "What is a good name for a counter variable?"], "cells": [("absent", "agent")]},
     "r3-ambiguous": {"texts": ["Explain a.py", "Explain b.py"], "cells": [("absent", "agent")]},
     "history-settles": {"texts": ["Explain one/a.py", "Explain a.py"], "cells": [("absent", "agent")]},
+    "f4-real-file": {"texts": ["Compare docs" + chr(10) + "notes.py please", "Explain b.py"],
+                     "cells": [(shape, mode) for shape in t.SHAPES for mode in t.MODES], "setup": _notes},
 }
 FACTS: list[list] = []
 
@@ -73,6 +79,10 @@ EXCEPTIONS = {
                                        [[None, []], [None, []]]),
     ("f4-newline", "absent", "agent"): ("a file selected through the envelope's escaped newline", [[None, []], [None, ["docs/nnotes.py", "out.py"]]],
                                         [[None, []], [None, ["out.py"]]]),
+    ("f4-real-file", "absent", "chat"): ("a named file dropped, read through the envelope's escaped newline as docs/nnotes.py",
+                                         [[None, ["notes.py"]], [None, ["b.py"]]], [[None, ["notes.py"]], [None, ["notes.py", "b.py"]]]),
+    ("f4-real-file", "absent", "agent"): ("a named file dropped, read through the envelope's escaped newline as docs/nnotes.py",
+                                          [[None, ["notes.py"]], [None, ["out.py", "b.py"]]], [[None, ["notes.py"]], [None, ["notes.py", "out.py", "b.py"]]]),
     ("r2-too-large", "absent", "agent"): ("nothing shown for a file only turn 1 named", [[None, []], [None, []]], [[None, []], [None, ["out.py"]]]),
     ("r2-too-large", "attached", "agent"): ("nothing shown for a file only turn 1 named", [[None, []], [None, []]], [[None, []], [None, ["out.py"]]]),
     ("r3-too-large", "absent", "agent"): ("nothing shown, b.py included", [[None, []], [None, []]], [[None, []], [None, ["b.py", "out.py"]]]),

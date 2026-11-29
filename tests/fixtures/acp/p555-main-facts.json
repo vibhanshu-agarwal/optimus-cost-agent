@@ -46,6 +46,66 @@
    []
   ]
  ],
+ "f4-real-file|absent|agent": [
+  [
+   null,
+   [
+    "notes.py"
+   ]
+  ],
+  [
+   null,
+   [
+    "out.py",
+    "b.py"
+   ]
+  ]
+ ],
+ "f4-real-file|absent|chat": [
+  [
+   null,
+   [
+    "notes.py"
+   ]
+  ],
+  [
+   null,
+   [
+    "b.py"
+   ]
+  ]
+ ],
+ "f4-real-file|attached|agent": [
+  [
+   null,
+   [
+    "notes.py"
+   ]
+  ],
+  [
+   null,
+   [
+    "b.py",
+    "notes.py",
+    "out.py"
+   ]
+  ]
+ ],
+ "f4-real-file|attached|chat": [
+  [
+   null,
+   [
+    "notes.py"
+   ]
+  ],
+  [
+   null,
+   [
+    "b.py",
+    "notes.py"
+   ]
+  ]
+ ],
  "history-settles|absent|agent": [
   [
    null,

@@ -252,7 +252,8 @@ def test_a_history_file_one_byte_over_the_single_file_limit_is_dropped_alone(tmp
 # --- N3: a prompt's own files that fit only without the line are a fresh thread's request ---------------------------------
 
 
-# --- I2: no reference only history makes ever yields a stop ---------------------------------------------------------------
+# --- I2: no reference only history makes yields a workspace-evidence stop (ambiguous, not readable, too large). A request-capacity
+# stop at the exact boundary can still involve a kept earlier file, as on main; that is a recorded limit, not tested here. ----------
 
 BAD = ["a.py", "latin1.txt", "big.txt", ".env", "pkg", "nope.py"]  # ambiguous, not readable, too large, secret, a folder, not found
 GOOD = ["b.py", "c.py", "one/a.py"]
@@ -262,7 +263,7 @@ GENERATED = settings(derandomize=True, database=None, max_examples=60, deadline=
 @GENERATED
 @given(history=st.lists(st.sampled_from([*BAD, *GOOD]), min_size=1, max_size=6),
        prompt=st.sampled_from(["What now?", "Explain b.py", "Explain c.py and b.py"]))
-def test_i2_and_i3_no_history_only_reference_stops_a_turn_or_adds_to_its_request(tmp_path, history, prompt):
+def test_i2_and_i3_no_history_only_reference_yields_a_workspace_evidence_stop_or_adds_to_the_workspace_section(tmp_path, history, prompt):
     root = tmp_path / "i2"
     if not root.exists():
         _workspace(root)
@@ -312,6 +313,7 @@ async def test_the_person_is_told_once_per_session_and_the_model_never(tmp_path,
     out = await _turns(_workspace(tmp_path), shape, mode, texts, required, chunks=chunks)
     told = [[chunk for chunk in turn if NOTE in chunk] for turn in chunks]
     assert told[0] == [] and told[2] == [] and len(told[1]) == 1
+    assert "1 file named in earlier messages may be missing from this message's context. Name one again to make sure it is included." in told[1][0]
     assert ("`/why` shows which." in told[1][0]) is (shape == "attached")  # an engine-absent turn records nothing for /why
     assert all(NOTE not in sent for _stop, sent, _paths in out[1:])  # the model is never told
 
@@ -367,8 +369,8 @@ async def test_why_names_what_an_earlier_message_named_and_the_turn_left_out(tmp
     chunks: list[list[str]] = []
     await _turns(root, "attached", mode, ["Explain big.txt and .env", "What is a good name for a counter?", "/why"], required, chunks=chunks)
     answer = NL.join(chunks[2])
-    assert f"- from an earlier message, not attached in full: big{BS}.txt (too large for the context)" in answer
-    assert ".env" not in answer and "not attached in full: (a file not disclosed now)" in answer  # /why's own admission
+    assert f"- from an earlier message, no longer required: big{BS}.txt (too large for the context)" in answer
+    assert ".env" not in answer and "no longer required: (a file not disclosed now)" in answer  # /why's own admission
     assert "required evidence: stopped" not in answer
 
 

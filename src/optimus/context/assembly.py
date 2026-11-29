@@ -916,4 +916,3 @@ class AttachedTurn:
         if view.checkpoint is not None:
             cost += min(self._attachment.parameters.summary_output_tokens, self._attachment.limits.maintenance_output_tokens)
         return cost
-
