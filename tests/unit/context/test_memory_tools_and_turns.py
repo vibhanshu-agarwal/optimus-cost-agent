@@ -351,6 +351,14 @@ def test_a_turn_shows_verified_excerpts_scope_and_writes_a_manifest_without_bodi
     assert "needle" not in written
 
 
+def test_a_whole_file_hit_with_no_summary_is_not_counted_as_left_out_by_the_budget(workspace):
+    """#670: the coverage line reaches the model, so it counts only real budget cuts."""
+    storage = _Storage([_record("x", "pkg/a.py", "helper", _sha(SOURCE), lines=(6, 7), signature="def helper():"),
+                        _record("f", "pkg/a.py", None, _sha(SOURCE), kind="file")])
+    result = _assemble(_session(workspace, storage).turn())
+    assert "return 'needle here'" in result.text and "left out by the budget" not in result.text
+
+
 def test_a_manifest_is_v2_and_records_the_budget_policy_the_pack_used(workspace):
     """Plan 12.14 Task 2: a new manifest names its budget policy, legacy when the route has none and the route's own otherwise."""
     from optimus.context.context_budget import BudgetPolicy
@@ -1910,3 +1918,129 @@ def test_a_whole_path_made_after_the_listing_was_cached_is_still_the_required_fi
 
     assert result.prioritized_paths == (named,) and "THE NAMED FILE" in result.text
     assert turn.ground(f"I read {named}.").resolved == (named,)
+
+
+# --- #701: a punctuated path is the pack's required file (assemble) and what an answer cites (ground) ---------------------------
+
+
+@pytest.mark.parametrize(("named", "decoy"), [("New folder (2)/a.py", "a.py"), ("a(c)b/x.py", "b/x.py"),
+                                              ("[README.md](/evil.example/x)/a.py", "README.md"), ("file (1).txt", "other/file.txt")])
+@pytest.mark.parametrize("quote", ["", '"'])
+def test_a_punctuated_path_is_the_packs_required_file_and_what_the_answer_cites(workspace, named, decoy, quote):
+    for relative, text in ((named, "THE NAMED FILE"), (decoy, "THE DECOY")):
+        (workspace / relative).parent.mkdir(parents=True, exist_ok=True)
+        (workspace / relative).write_text(text + chr(10), encoding="utf-8")
+
+    turn = _session(workspace, _Storage())
+    turn = turn.turn()
+    result = _assemble(turn, task=f"summarize {quote}{named}{quote} please")
+
+    assert result.prioritized_paths == (named,) and "THE NAMED FILE" in result.text
+    report = turn.ground(f"I read {quote}{named}{quote}.")
+    assert report.resolved == (named,) and decoy not in report.resolved
+
+
+def test_known_limit_1_an_answer_citing_a_name_not_in_the_listing_reads_as_main(workspace):
+    """#701 known limit 1: a named path that is not in the listing is read as main reads it, tail included."""
+    (workspace / "b").mkdir()
+    (workspace / "b" / "x.py").write_text("THE DECOY" + chr(10), encoding="utf-8")
+
+    report = _session(workspace, _Storage()).turn().ground("I read a(c)b/x.py.")
+
+    assert report.resolved == ("b/x.py",)
+
+
+def test_known_limit_2_a_punctuated_file_newer_than_a_warm_listing_reads_as_main_until_it_refreshes(workspace):
+    """#701 known limit 2: the cached listing holds the tail and not the new whole name, so the text is read as main reads it."""
+    (workspace / "b").mkdir()
+    (workspace / "b" / "x.py").write_text("THE DECOY" + chr(10), encoding="utf-8")
+    session = _session(workspace, _Storage())
+    _assemble(session.turn(), task="explain b/x.py")  # caches a listing with b/x.py in it
+    named = "a(c)b/x.py"
+    (workspace / named).parent.mkdir(parents=True)
+    (workspace / named).write_text("THE NAMED FILE" + chr(10), encoding="utf-8")
+
+    stale = _assemble(session.turn(), task=f"summarize {named}")
+    fresh = _assemble(session.turn(), task=f"summarize {named} and other.py")  # a bare name refreshes the listing, as on main
+
+    assert stale.prioritized_paths == ("b/x.py",)
+    assert named in fresh.prioritized_paths and "b/x.py" not in fresh.prioritized_paths
+
+
+def test_grounding_anchors_a_punctuated_basename_on_the_listing_and_keeps_a_whole_name_after_many_unknown_paths(workspace):
+    """#701: a bare punctuated name and a whole spaced one, far into a long answer."""
+    for relative, text in (("pkg/a,b.py", "THE NAMED FILE"), ("b.py", "THE DECOY"), ("docs/old name,part/x.py", "WHOLE"), ("part/x.py", "TAIL")):
+        (workspace / relative).parent.mkdir(parents=True, exist_ok=True)
+        (workspace / relative).write_text(text + chr(10), encoding="utf-8")
+    junk = "docs/(missing).py " * 300
+
+    report = _session(workspace, _Storage()).turn().ground(f"I read a,b.py and{chr(10)}{junk}{chr(10)}docs/old name,part/x.py.")
+
+    assert "pkg/a,b.py" in report.resolved and "b.py" not in report.resolved
+    assert "docs/old name,part/x.py" in report.resolved and "part/x.py" not in report.resolved
+
+
+@pytest.mark.parametrize("quote", ["", '"'])
+def test_a_punctuated_basename_added_after_the_listing_was_cached_is_ambiguous_in_both_callers(workspace, quote):
+    """Codex #701 review 2, finding 3: the cached listing must not decide that a bare punctuated name has one owner."""
+    (workspace / "pkg").mkdir(exist_ok=True)
+    (workspace / "pkg" / "a (1).py").write_text("one" + chr(10), encoding="utf-8")
+    session = _session(workspace, _Storage())
+    _assemble(session.turn(), task="explain pkg/a (1).py")  # caches a listing with only pkg/a (1).py
+    (workspace / "other").mkdir(exist_ok=True)
+    (workspace / "other" / "a (1).py").write_text("two" + chr(10), encoding="utf-8")
+
+    turn = session.turn()
+    result = _assemble(turn, task=f"explain {quote}a (1).py{quote}")
+
+    assert result.blocking_stop_reason == "AMBIGUOUS_WORKSPACE_REFERENCE"
+    assert "a (1).py" in turn.ground(f"I read {quote}a (1).py{quote}.").ambiguous
+
+
+def test_grounding_keeps_a_file_named_before_many_unknown_paths(workspace):
+    """#701: many unknown spaced paths after it never cost a named file."""
+    (workspace / "docs").mkdir()
+    (workspace / "docs" / "real (1).py").write_text("x" + chr(10), encoding="utf-8")
+
+    report = _session(workspace, _Storage()).turn().ground("I read docs/intro then docs/real (1).py." + chr(10) + "docs/(missing).py " * 300)
+
+    assert "docs/real (1).py" in report.resolved
+
+
+def test_assembly_with_a_warm_tail_listing_reads_a_new_spaced_whole_name_from_the_disk(workspace):
+    """#634's disk reading still finds a new whole spaced name the warm listing lacks, after many unknown paths."""
+    (workspace / "part").mkdir()
+    (workspace / "part" / "x.py").write_text("THE DECOY" + chr(10), encoding="utf-8")
+    session = _session(workspace, _Storage())
+    _assemble(session.turn(), task="explain part/x.py")
+    named = "docs/old name,part/x.py"
+    (workspace / named).parent.mkdir(parents=True)
+    (workspace / named).write_text("THE NAMED FILE" + chr(10), encoding="utf-8")
+
+    result = _assemble(session.turn(), task="docs/(missing).py " * 300 + chr(10) + f"summarize {named}")
+
+    assert "part/x.py" not in result.prioritized_paths
+
+
+def test_the_exact_punctuated_path_settles_a_history_ambiguity_on_the_index_path(workspace):
+    """#701: ranking reads the person's prompt with the same listing as the first pass, so the exact literal name settles it."""
+    named = "[README.md](/evil.example/x)/a.py"
+    for relative in (named, "a.py"):
+        (workspace / relative).parent.mkdir(parents=True, exist_ok=True)
+        (workspace / relative).write_text(relative + chr(10), encoding="utf-8")
+    prompt = f'Explain "{named}"'
+
+    result = _assemble(_session(workspace, _Storage()).turn(), task=prompt, selection_text=f"Explain a.py{chr(10)}{prompt}")
+
+    assert result.blocking_stop_reason is None and named in result.prioritized_paths
+
+
+def test_grounding_never_reports_a_name_resolution_refuses_by_name(workspace, monkeypatch):
+    """Codex #701 verification check, F5: a listed POSIX name Windows would read as a device (aux) is refused by resolution, so grounding
+    does not call it read. The listing stands in for the file, which Windows cannot hold."""
+    session = _session(workspace, _Storage())
+    monkeypatch.setattr(session, "listing_for", lambda _references: ["docs(old)/aux.py", "pkg/a.py"])
+
+    report = session.turn().ground("I read docs(old)/aux.py and pkg/a.py.")
+
+    assert "docs(old)/aux.py" not in report.resolved and "pkg/a.py" in report.resolved

@@ -13,6 +13,7 @@ import pytest
 from optimus.acp import __main__ as acp_main
 from optimus.acp import launch_approval_cli, local_infra
 from optimus.acp.gateway_refusal import GatewayRefusalServer
+from optimus.acp.launch_gate import require_gateway_tool_urls
 from optimus.acp.launch_policy import LAUNCH_VARIABLE_POLICIES
 from optimus.acp.local_gateway_secrets import CredentialLayer, CredentialProvenance, ProviderCredentialResolution, ProviderSecrets
 from optimus.acp.local_infra import LocalInfrastructureError
@@ -144,6 +145,67 @@ def test_a_launch_that_starts_nothing_confirms_its_redis_first(launch, monkeypat
         assert code == 0 and isinstance(launch["served"][0], GatewayRefusalServer)
 
 
+@pytest.mark.parametrize("flags", [[], ["--check-config", "--strict"]], ids=["serve", "strict-check"])
+def test_a_refusal_keeps_waiting_on_a_gateway_child_whose_stop_failed(launch, monkeypatch, tmp_path, capsys, flags) -> None:
+    """#692: a refusal that retains its own child (the stop failed and it still runs) is shown, and the launch then
+    waits for that child as the success path does, rather than returning while it runs on."""
+    events: list[str] = []
+
+    class StuckChild:
+        """A fake child that is still running for its first two polls; nothing is terminated or killed."""
+        polls = 0
+
+        def poll(self) -> int | None:
+            StuckChild.polls += 1
+            if StuckChild.polls > 2:
+                events.append("exited")
+                return 0
+            return None
+
+    refusal = LocalInfrastructureError(code="GATEWAY_IDENTITY_UNCONFIRMED", user_message="the child's reason")
+    refusal.__dict__["_optimus_pending_gateway"] = local_infra.LocalGatewayProcess(process=StuckChild(), log_path=None)
+
+    def refuse(**_kwargs: object) -> None:
+        raise refusal
+
+    async def serving(server: Any, **_kwargs: Any) -> int:
+        events.append("served")
+        return 0
+
+    monkeypatch.setattr(acp_main, "ensure_local_gateway", refuse)
+    monkeypatch.setattr(acp_main, "_run_serving_process", serving)
+    assert acp_main.main([*flags, "--workspace-root", str(tmp_path)]) == (2 if flags else 0)
+    assert events == (["exited"] if flags else ["served", "exited"])
+    assert "GATEWAY_IDENTITY_UNCONFIRMED: the child's reason" in capsys.readouterr().err
+
+
+def test_check_config_waits_on_the_retained_child_when_its_refusal_cannot_be_written(launch, monkeypatch, tmp_path) -> None:
+    """Codex #692 review 1: a stderr that is gone must not skip the wait on a child whose stop failed."""
+    polls: list[int] = []
+
+    class StuckChild:
+        def poll(self) -> int | None:
+            polls.append(1)
+            return 0 if len(polls) > 2 else None
+
+    refusal = LocalInfrastructureError(code="GATEWAY_IDENTITY_UNCONFIRMED", user_message="the child's reason")
+    refusal.__dict__["_optimus_pending_gateway"] = local_infra.LocalGatewayProcess(process=StuckChild(), log_path=None)
+
+    def refuse(**_kwargs: object) -> None:
+        raise refusal
+
+    def print_to_a_closed_pipe(*args: object, **kwargs: Any) -> None:
+        if args and "GATEWAY_IDENTITY_UNCONFIRMED" in str(args[0]):
+            raise BrokenPipeError
+        print(*args, **kwargs)
+
+    monkeypatch.setattr(acp_main, "ensure_local_gateway", refuse)
+    monkeypatch.setattr(acp_main, "print", print_to_a_closed_pipe, raising=False)
+    with pytest.raises(BrokenPipeError):
+        acp_main.main(["--check-config", "--strict", "--workspace-root", str(tmp_path)])
+    assert len(polls) == 3  # polled until the child exited
+
+
 def test_plain_check_config_makes_no_request_so_it_needs_no_confirmation(launch, monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(acp_main, "ensure_local_gateway", _refuse)
     monkeypatch.setattr(acp_main, "confirm_running_gateway", _refuse_running)
@@ -265,6 +327,7 @@ def test_what_a_launch_expects_is_what_the_gateway_it_starts_serves(monkeypatch,
     launch_inputs: dict[str, Any] = {
         "gateway_url": "http://127.0.0.1:8765", "provider_credentials": _credentials(), "shared_secret": _SECRET,
         "manifest_hmac_key": _KEY, "system_env": inherited, "config_root": tmp_path,
+        "tool_environ": require_gateway_tool_urls(tmp_path, inherited),  # what the launch gate hands on (#680)
         "model_registry": auto_approval_literal() if auto else trusted_approval_literal(),
         "auto_composition": auto, "usage_accounting": True, "approved_accounting_config": None,
     }
@@ -338,7 +401,8 @@ def test_an_agent_under_the_same_approval_can_reuse_what_run_gateway_starts(monk
     key = launch_approval_cli.KeyringApprovalStore(keyring_backend=keyring, runtime_root=roots.approval_runtime_root).hmac_key
     expected = local_infra.expected_gateway_identity(
         gateway_url="http://127.0.0.1:8765", provider_credentials=_credentials(), shared_secret=_SECRET, manifest_hmac_key=key,
-        system_env={"OPTIMUS_GATEWAY_TOOL_MAX_CALLS_PER_TOOL": "2"}, config_root=config, model_registry=registry,
+        tool_environ=require_gateway_tool_urls(config, {"OPTIMUS_GATEWAY_TOOL_MAX_CALLS_PER_TOOL": "2"}),
+        config_root=config, model_registry=registry,
         auto_composition=auto, usage_accounting=True, approved_accounting_config=None,
     )
     assert expected is not None

@@ -40,6 +40,7 @@ from optimus.agent.workspace_context import (
     extract_file_references,
     on_disk,
     rank_ambiguity,
+    refused_by_name,
     resolve_task_references,
     verified_hints,
 )
@@ -614,9 +615,10 @@ class MemoryTurn:
         budget, target, legacy = pack_limits(pack_budget, usable_input_tokens)
         chosen = pack_budget or BudgetPolicy("legacy", budget, None)  # the policy this turn was prepared with, recorded on every manifest
         with self._session.foreground():
-            named = extract_file_references(selection_text, on_disk(policy.root))  # whole paths decide whether the cached listing will do (#634)
-            diagnostics = resolve_task_references(selection_text, policy, self._session.listing_for(named))
-            diagnostics = rank_ambiguity(diagnostics, task, self._session.hints_for(self._scope))
+            named = extract_file_references(selection_text, on_disk(policy.root), self._session.listing_for(()))  # whole paths decide whether the cached listing will do (#634, #701)
+            listed = self._session.listing_for(named)
+            diagnostics = resolve_task_references(selection_text, policy, listed)
+            diagnostics = rank_ambiguity(diagnostics, task, self._session.hints_for(self._scope), listed)  # the same listing (#701)
             stop_reason, message = blocking_from_diagnostics(diagnostics)
             if stop_reason is not None:
                 return self._blocked(diagnostics, stop_reason, message)
@@ -751,8 +753,8 @@ class MemoryTurn:
     def ground(self, answer: str) -> GroundingReport:
         """Check what an answer cited against what exists now. An intended new file is #258's; here it only reads as not found."""
         self._session.policy.forget_ignore_files()
-        references = extract_file_references(answer, on_disk(self._session.policy.root))  # a whole path, never its tail (#634)
-        listed = list(self._session.listing_for(references))
+        listed = list(self._session.listing_for(extract_file_references(answer, on_disk(self._session.policy.root), self._session.listing_for(()))))
+        references = extract_file_references(answer, on_disk(self._session.policy.root), listed)  # a whole path, never its tail (#634, #701)
         names: dict[str, list[str]] = {}
         for path in listed:
             names.setdefault(path.rsplit("/", 1)[-1], []).append(path)
@@ -762,7 +764,9 @@ class MemoryTurn:
         ambiguous: dict[str, None] = {}
         not_in_index: dict[str, None] = {}
         for reference in references:
-            if len(names.get(reference, ())) > 1:  # a bare name, even if one of its owners sits at the root
+            if refused_by_name(reference):  # resolution refuses it by name, so it is not what the answer read (#701)
+                unresolved.setdefault(reference)
+            elif len(names.get(reference, ())) > 1:  # a bare name, even if one of its owners sits at the root
                 ambiguous.setdefault(reference)
             elif reference in known:
                 resolved.setdefault(reference)
