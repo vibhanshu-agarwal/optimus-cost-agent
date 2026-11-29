@@ -827,7 +827,9 @@ def _cmd_mcp_review(
     resolved = _resolve_store(workspace_root)
     launch_store = resolved[0] if isinstance(resolved, tuple) else resolved
     workspace_identity = resolve_workspace_identity(workspace_root)
-    client_store = ClientMcpDurableStore(keyring_backend=launch_store._keyring, hmac_key=launch_store.hmac_key)
+    client_store = ClientMcpDurableStore(
+        keyring_backend=launch_store._keyring, hmac_key=launch_store.hmac_key, locked_key=launch_store.locked_key
+    )
 
     snapshot: SafeCandidateSnapshot | None = None
     session_id = ""

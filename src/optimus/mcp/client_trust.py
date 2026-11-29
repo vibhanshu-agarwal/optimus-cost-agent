@@ -218,17 +218,19 @@ class ClientMcpDurableStore:
         return record
 
     def write(self, record: ClientMcpDurableRecord) -> None:
+        """Publish under the approvals lock with the key read there (#713 b): serialized with every approvals write."""
         if record.policy_compatibility != MCP_POLICY_COMPATIBILITY:
             raise ClientMcpTrustError("POLICY_MISMATCH")
-        expected = compute_record_hmac(record, hmac_key=self._hmac_key)
-        if not hmac.compare_digest(expected, record.record_hmac):
-            raise ClientMcpTrustError("INTEGRITY_FAILURE")
-        payload = json.dumps(record.to_safe_dict(), separators=(",", ":"), sort_keys=True)
-        self._keyring.set_password(
-            self.service_name,
-            self.entry_key(record.workspace_digest, record.server_name, record.identity_fingerprint),
-            payload,
-        )
+        with self._key() as hmac_key:
+            expected = compute_record_hmac(record, hmac_key=hmac_key)
+            if not hmac.compare_digest(expected, record.record_hmac):
+                raise ClientMcpTrustError("INTEGRITY_FAILURE")
+            payload = json.dumps(record.to_safe_dict(), separators=(",", ":"), sort_keys=True)
+            self._keyring.set_password(
+                self.service_name,
+                self.entry_key(record.workspace_digest, record.server_name, record.identity_fingerprint),
+                payload,
+            )
 
 
 class ClientMcpLeaseAuthority:
