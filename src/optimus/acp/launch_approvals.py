@@ -37,7 +37,8 @@ ApprovalMode = Literal["one-shot", "durable"]
 APPROVAL_SCHEMA_VERSION = 2
 LEGACY_APPROVAL_SCHEMA_VERSION = 1
 LAUNCH_POLICY_COMPATIBILITY = "P9.99-v1"
-MAX_APPROVAL_RECORD_BYTES = 1800
+# #289 (Bundle L): raised from 1,800 now that a record is stored as at most _MAX_PARTS bounded parts.
+MAX_APPROVAL_RECORD_BYTES = 6400
 # Windows CRED_MAX_CREDENTIAL_BLOB_SIZE; its keyring backend stores values as UTF-16-LE (#433). Applied on every
 # platform, so a record over this is split into bounded parts behind an authenticated manifest.
 MAX_KEYRING_VALUE_UTF16_BYTES = 2560
@@ -54,13 +55,33 @@ _MANIFEST_HMAC_DOMAIN = b"p433-approval-parts-manifest-v1"
 _MANIFEST_FIELDS = frozenset(
     {"approval_parts", "generation", "legacy_source_digest", "manifest_hmac", "part_lengths", "payload_sha256", "workspace_digest"}
 )
-_MAX_PARTS = 2
+_MAX_PARTS = 5  # 5 x 2,560 UTF-16-LE bytes holds MAX_APPROVAL_RECORD_BYTES of ASCII JSON
 _GENERATION_RE = re.compile(r"[0-9a-f]{32}")
+_HEX64_RE = re.compile(r"[0-9a-f]{64}")
+# Any malformed JSON, including nesting deeper than the parser's recursion limit (RecursionError).
+_JSON_FAILURES = (ValueError, RecursionError)
+_RECORD_STR_FIELDS = (
+    "approval_id", "ceremony_cli_version", "created_at", "creator_identity", "mode", "policy_compatibility",
+    "registry_version", "security_snapshot_digest", "workspace_digest",
+)
+_RECORD_MAP_FIELDS = ("security_literals", "secret_fingerprints", "monotonic_grants")
+_GRANT_STR_FIELDS = ("grant_id", "workspace_digest", "approval_id", "launch_session_id", "expires_at")
 _LOCK_WAIT_SECONDS = 2.0
 _LOCK_POLL_SECONDS = 0.02
 _LOCK_FILE_NAME = "approval-service.lock"
 # Errnos a non-blocking acquire reports when another holder has the lock (msvcrt: EACCES; flock: EWOULDBLOCK).
 _CREDENTIAL_FUNCTIONS = frozenset({"CredRead", "CredWrite", "CredDelete"})
+# The one statement of what ordinary revoke reaches, shared by the refusals, the CLI and ADR-048 (Bundle L).
+REVOKE_REACH = (
+    "optimus-trust revoke reaches this workspace's resolved current durable address always, its current legacy address "
+    "when the workspace identity resolves, and a legacy source only when the authenticated inline record or "
+    "authenticated multipart manifest names one; it never touches a receipt file, and legacy records at other "
+    "addresses are not reachable."
+)
+_LEGACY_PRESENT_DETAIL = (
+    "a legacy (pre-v3) approval entry exists for this workspace and no longer authorizes; run optimus-trust revoke "
+    "with the same --workspace-root, then approve again. " + REVOKE_REACH
+)
 
 
 # --- Error type ---
@@ -430,14 +451,45 @@ def serialize_approval_record(record: ApprovalRecord) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
+def _is_hex64(value: object) -> bool:
+    return type(value) is str and _HEX64_RE.fullmatch(value) is not None
+
+
+def _require_record_shape(data: object) -> None:
+    """Raise TypeError unless `data` has exactly the JSON types a stored record is written with (Bundle L).
+
+    Exact types, so a float, bool, string or infinite number never reaches int() or the HMAC; the record HMAC must be
+    64 hex digits, so compare_digest only ever sees ASCII.
+    """
+    if not isinstance(data, dict):
+        raise TypeError("an approval record is an object")
+    if any(type(data[name]) is not str for name in _RECORD_STR_FIELDS) or not _is_hex64(data["record_hmac"]):
+        raise TypeError("approval record text fields")
+    if type(data["schema_version"]) is not int or type(data.get("consumed", False)) is not bool:
+        raise TypeError("approval record version or consumed flag")
+    if data["schema_version"] == APPROVAL_SCHEMA_VERSION and type(data["identity_format_version"]) is not int:
+        raise TypeError("approval record identity version")
+    if any(data.get(name) is not None and type(data[name]) is not str for name in ("expires_at", "model_observation")):
+        raise TypeError("approval record optional text fields")
+    for name in _RECORD_MAP_FIELDS:
+        entries = data.get(name, {})
+        if not isinstance(entries, dict) or any(type(k) is not str or type(v) is not str for k, v in entries.items()):
+            raise TypeError("approval record bound settings")
+
+
 def _parse_migration_provenance(raw: object) -> ApprovalMigrationProvenance | None:
     if raw is None:
         return None
     if not isinstance(raw, dict):
         raise TypeError("migration_provenance must be an object or null")
+    if (
+        any(type(raw[name]) is not str for name in ("disposition", "source_workspace_digest", "inherited_trust"))
+        or type(raw["source_identity_format_version"]) is not int or raw["source_identity_format_version"] != 2
+    ):
+        raise TypeError("migration_provenance field types")
     return ApprovalMigrationProvenance(
         disposition=raw["disposition"],
-        source_identity_format_version=raw["source_identity_format_version"],
+        source_identity_format_version=2,
         source_workspace_digest=raw["source_workspace_digest"],
         inherited_trust=raw["inherited_trust"],
     )
@@ -447,18 +499,21 @@ def _deserialize_approval_record(raw: str, *, hmac_key: bytes) -> ApprovalRecord
     """Deserialize and verify an approval record from JSON."""
     try:
         data = json.loads(raw)
-    except (json.JSONDecodeError, ValueError) as exc:
+    except _JSON_FAILURES as exc:
         raise ApprovalError(code="RECORD_CORRUPT", detail="invalid JSON") from exc
 
     try:
-        schema_version = int(data["schema_version"])
+        _require_record_shape(data)
+        schema_version = data["schema_version"]
         created_at = datetime.fromisoformat(data["created_at"])
         expires_at = datetime.fromisoformat(data["expires_at"]) if data.get("expires_at") else None
+        if expires_at is not None and expires_at.tzinfo is None:
+            raise ValueError("an approval expiry must carry a UTC offset")  # else comparing it with now() raises
         if schema_version == LEGACY_APPROVAL_SCHEMA_VERSION:
             identity_format_version = 2
             provenance = None
         elif schema_version == APPROVAL_SCHEMA_VERSION:
-            identity_format_version = int(data["identity_format_version"])
+            identity_format_version = data["identity_format_version"]
             provenance = _parse_migration_provenance(data.get("migration_provenance"))
         else:
             raise ValueError("unsupported schema_version")
@@ -484,11 +539,13 @@ def _deserialize_approval_record(raw: str, *, hmac_key: bytes) -> ApprovalRecord
             record_hmac=data["record_hmac"],
             migration_provenance=provenance,
         )
-    except (KeyError, TypeError, ValueError) as exc:
+        # Inside the try: a well-formed record whose text cannot be encoded is corruption, not a crash (Bundle L).
+        expected_hmac = compute_record_hmac(record, hmac_key=hmac_key)
+        matches = hmac.compare_digest(record.record_hmac, expected_hmac)
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError) as exc:
         raise ApprovalError(code="RECORD_CORRUPT", detail="missing or invalid fields") from exc
 
-    expected_hmac = compute_record_hmac(record, hmac_key=hmac_key)
-    if not hmac.compare_digest(record.record_hmac, expected_hmac):
+    if not matches:
         raise ApprovalError(code="INTEGRITY_FAILURE", detail="record HMAC mismatch")
 
     return record
@@ -531,7 +588,7 @@ def _parse_manifest(raw: str, *, publication_key: str, hmac_key: bytes) -> _Part
     """Return the verified manifest published at a key, or None when the value is a single-entry record."""
     try:
         data = json.loads(raw)
-    except ValueError:
+    except _JSON_FAILURES:
         return None
     if not isinstance(data, dict) or "approval_parts" not in data:
         return None
@@ -553,8 +610,8 @@ def _parse_manifest(raw: str, *, publication_key: str, hmac_key: bytes) -> _Part
             or not isinstance(lengths, list)
             or not 1 <= len(lengths) <= _MAX_PARTS
             or not all(type(length) is int and length > 0 for length in lengths)
-            or not all(isinstance(data[name], str) for name in ("payload_sha256", "workspace_digest", "manifest_hmac"))
-            or not isinstance(manifest.legacy_source_digest, (str, type(None)))
+            or not all(_is_hex64(data[name]) for name in ("payload_sha256", "workspace_digest", "manifest_hmac"))
+            or not (manifest.legacy_source_digest is None or _is_hex64(manifest.legacy_source_digest))
         ):
             raise ValueError("invalid approval manifest")
     except (KeyError, TypeError, ValueError) as exc:
@@ -569,7 +626,7 @@ def _part_generation(raw: str | None) -> str | None:
     """The generation a publication value names, unverified: used to delete parts, never to authorize."""
     try:
         generation = json.loads(raw)["generation"] if raw else None
-    except (ValueError, TypeError, KeyError):
+    except (ValueError, RecursionError, TypeError, KeyError):
         return None
     return generation if isinstance(generation, str) and _GENERATION_RE.fullmatch(generation) else None
 
@@ -590,7 +647,10 @@ def _policy_serialization(record: ApprovalRecord) -> str:
         names = ", ".join(sorted({*record.security_literals, *record.secret_fingerprints, *record.monotonic_grants}))
         raise ApprovalError(
             code="RECORD_TOO_LARGE",
-            detail=f"{byte_len} bytes exceeds {MAX_APPROVAL_RECORD_BYTES} limit; bound settings: {names or '(none)'}",
+            detail=(
+                f"{byte_len} bytes exceeds {MAX_APPROVAL_RECORD_BYTES} limit; bound settings: {names or '(none)'}; "
+                "unset a listed setting you do not need, or shorten its value, then approve again"
+            ),
         )
     return serialized
 
@@ -656,20 +716,23 @@ class DurableWriteIntent:
             if intent.generation is None:
                 if intent.part_digests:
                     raise ValueError
-            elif not _GENERATION_RE.fullmatch(intent.generation) or len(intent.part_digests) != _MAX_PARTS:
+            elif not _GENERATION_RE.fullmatch(intent.generation) or not 2 <= len(intent.part_digests) <= _MAX_PARTS:
                 raise ValueError
-        except (KeyError, OSError, TypeError, ValueError) as exc:
+        except (KeyError, OSError, RecursionError, TypeError, ValueError) as exc:
             raise ApprovalError(code="APPROVAL_INTENT_INVALID") from exc
         return intent
 
 
 def _record_digest(serialized: str) -> str:
-    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+    # surrogatepass: stored text holding a lone surrogate hashes (and so fails to match) instead of raising (Bundle L).
+    return hashlib.sha256(serialized.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def _part_payloads(serialized: str) -> tuple[str, str]:
-    middle = len(serialized) // 2
-    return serialized[:middle], serialized[middle:]
+def _part_payloads(serialized: str) -> tuple[str, ...]:
+    """The fewest even parts (at least two) that each fit one keyring value; two parts split as before #289."""
+    count = max(2, -(-_utf16_len(serialized) // MAX_KEYRING_VALUE_UTF16_BYTES))
+    bounds = [len(serialized) * index // count for index in range(count + 1)]
+    return tuple(serialized[start:end] for start, end in zip(bounds, bounds[1:], strict=False))
 
 
 class KeyringApprovalStore:
@@ -754,7 +817,13 @@ class KeyringApprovalStore:
 
     def _require_empty_durable(self, workspace_digest: str, legacy_digest: str) -> None:
         if any(self._get(f"durable:{digest}") is not None for digest in (workspace_digest, legacy_digest)):
-            raise ApprovalError(code="APPROVAL_ALREADY_EXISTS")
+            raise ApprovalError(
+                code="APPROVAL_ALREADY_EXISTS",
+                detail=(
+                    "this workspace already has a durable approval entry (current or legacy); run optimus-trust revoke "
+                    "with the same --workspace-root first. " + REVOKE_REACH
+                ),
+            )
 
     def require_empty_durable(self, workspace_digest: str, legacy_digest: str) -> None:
         with self._service_lock():
@@ -780,7 +849,7 @@ class KeyringApprovalStore:
         with self._service_lock():
             self._check_scoped_key()
             if self._get(f"durable:{legacy_digest}") is not None:
-                raise ApprovalError(code="LEGACY_APPROVAL_PRESENT")
+                raise ApprovalError(code="LEGACY_APPROVAL_PRESENT", detail=_LEGACY_PRESENT_DETAIL)
             record = self._load(f"durable:{workspace_digest}")
             if record is None:
                 raise ApprovalError(code="NO_APPROVAL")
@@ -825,7 +894,7 @@ class KeyringApprovalStore:
             self._check_scoped_key()
             self.verify_intent(intent)
             if self._get(f"durable:{intent.legacy_digest}") is not None:
-                raise ApprovalError(code="LEGACY_APPROVAL_PRESENT")
+                raise ApprovalError(code="LEGACY_APPROVAL_PRESENT", detail=_LEGACY_PRESENT_DETAIL)
             published = self._get(key)
             if published is not None:
                 manifest = _parse_manifest(published, publication_key=key, hmac_key=self._hmac_key)
@@ -837,6 +906,7 @@ class KeyringApprovalStore:
                 elif (
                     manifest.generation != intent.generation or manifest.payload_sha256 != intent.record_digest
                     or manifest.workspace_digest != intent.workspace_digest or manifest.legacy_source_digest is not None
+                    or len(manifest.part_lengths) != len(intent.part_digests)
                 ):
                     raise ApprovalError(code="APPROVAL_RECORD_MISMATCH")
             parts = []
@@ -929,13 +999,15 @@ class KeyringApprovalStore:
         if manifest is not None:
             parts = [self._get(_part_key(key, manifest.generation, index)) for index in range(len(manifest.part_lengths))]
             for part, length in zip(parts, manifest.part_lengths, strict=True):
-                if part is None or len(part) != length or _utf16_len(part) > MAX_KEYRING_VALUE_UTF16_BYTES:
+                if part is None or not part.isascii() or len(part) != length or _utf16_len(part) > MAX_KEYRING_VALUE_UTF16_BYTES:
                     raise ApprovalError(code="RECORD_CORRUPT", detail="approval part missing or invalid")
             payload = "".join(part for part in parts if part is not None)
             digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
             if not hmac.compare_digest(digest.encode(), manifest.payload_sha256.encode()):
                 raise ApprovalError(code="INTEGRITY_FAILURE", detail="approval parts do not match their manifest")
-        if len(payload.encode("utf-8")) > MAX_APPROVAL_RECORD_BYTES:
+        if not payload.isascii():
+            raise ApprovalError(code="RECORD_CORRUPT", detail="approval record is not canonical ASCII JSON")
+        if len(payload) > MAX_APPROVAL_RECORD_BYTES:
             raise ApprovalError(code="RECORD_CORRUPT", detail="approval record exceeds the size limit")
         return payload, manifest
 
@@ -1096,96 +1168,25 @@ class KeyringApprovalStore:
         finally:
             lock.release()
 
-    def lookup_durable(
-        self,
-        *,
-        current_identity: WorkspaceIdentity,
-        legacy_workspace_digest: str,
-        expected_legacy_snapshot_digest: str,
-        current_security_snapshot_digest: str,
-    ) -> DurableApprovalLookup:
-        """Look up v3 first; promote exact legacy only when v3 is absent.
+    def lookup_durable(self, *, current_identity: WorkspaceIdentity) -> DurableApprovalLookup:
+        """The verified v3 record for this workspace, or "legacy_reapproval_required" when there is none.
 
-        Both steps run under the service lock in promote_legacy_durable, which reads v3 before any legacy record.
+        Legacy (identity v2) approvals are never promoted (#433 R1, Bundle L): they predate the model-registry binding,
+        so none can match today's snapshot, and promotion was the only way a revoked approval could come back. A record
+        an earlier build already migrated still authorizes and reports "migrated".
         """
-        return self.promote_legacy_durable(
-            current_identity=current_identity,
-            legacy_workspace_digest=legacy_workspace_digest,
-            expected_legacy_snapshot_digest=expected_legacy_snapshot_digest,
-            current_security_snapshot_digest=current_security_snapshot_digest,
-        )
-
-    def promote_legacy_durable(
-        self,
-        *,
-        current_identity: WorkspaceIdentity,
-        legacy_workspace_digest: str,
-        expected_legacy_snapshot_digest: str,
-        current_security_snapshot_digest: str,
-    ) -> DurableApprovalLookup:
-        """Promote an exact matching durable v1 record to schema v2 / identity v3."""
-        if legacy_workspace_digest.startswith("oneshot:") or current_identity.digest.startswith("oneshot:"):
-            raise ApprovalError(code="ONE_SHOT_VERSION_MISMATCH", detail="durable migration must not touch oneshot keys")
-
         with self._service_lock():
-            current_key = f"durable:{current_identity.digest}"
-            loaded_v3 = self._load(current_key)
-            if loaded_v3 is not None:
-                record = loaded_v3
-                if record.policy_compatibility != LAUNCH_POLICY_COMPATIBILITY:
-                    raise ApprovalError(code="POLICY_MISMATCH")
-                state: Literal["current", "migrated"] = (
-                    "migrated" if record.migration_provenance is not None else "current"
-                )
-                return DurableApprovalLookup(record=record, state=state)
+            record = self._load(f"durable:{current_identity.digest}")
+        if record is None:
+            return DurableApprovalLookup(record=None, state="legacy_reapproval_required")
+        if record.policy_compatibility != LAUNCH_POLICY_COMPATIBILITY:
+            raise ApprovalError(code="POLICY_MISMATCH")
+        return DurableApprovalLookup(record=record, state="migrated" if record.migration_provenance is not None else "current")
 
-            if not legacy_workspace_digest:
-                return DurableApprovalLookup(record=None, state="legacy_reapproval_required")
-
-            loaded_legacy = self._load(f"durable:{legacy_workspace_digest}")
-            if loaded_legacy is None:
-                return DurableApprovalLookup(record=None, state="legacy_reapproval_required")
-
-            legacy = loaded_legacy
-            if legacy.policy_compatibility != LAUNCH_POLICY_COMPATIBILITY:
-                raise ApprovalError(code="POLICY_MISMATCH")
-            if legacy.mode != "durable":
-                raise ApprovalError(code="POLICY_MISMATCH", detail="non-durable records are not promoted")
-            if legacy.workspace_digest != legacy_workspace_digest:
-                raise ApprovalError(code="INTEGRITY_FAILURE", detail="legacy workspace digest mismatch")
-            if legacy.security_snapshot_digest != expected_legacy_snapshot_digest:
-                raise ApprovalError(code="SNAPSHOT_MISMATCH")
-
-            promoted = ApprovalRecord(
-                schema_version=APPROVAL_SCHEMA_VERSION,
-                policy_compatibility=legacy.policy_compatibility,
-                approval_id=legacy.approval_id,
-                mode="durable",
-                identity_format_version=3,
-                workspace_digest=current_identity.digest,
-                created_at=legacy.created_at,
-                expires_at=None,
-                creator_identity=legacy.creator_identity,
-                ceremony_cli_version=legacy.ceremony_cli_version,
-                security_literals=dict(legacy.security_literals),
-                secret_fingerprints=dict(legacy.secret_fingerprints),
-                monotonic_grants=dict(legacy.monotonic_grants),
-                model_observation=legacy.model_observation,
-                registry_version=legacy.registry_version,
-                security_snapshot_digest=current_security_snapshot_digest,
-                consumed=False,
-                record_hmac="",
-                migration_provenance=ApprovalMigrationProvenance(
-                    disposition="legacy_v2_to_v3",
-                    source_identity_format_version=2,
-                    source_workspace_digest=legacy.workspace_digest,
-                    inherited_trust="pre_migration_assurance_not_upgraded",
-                ),
-            )
-            promoted = replace(promoted, record_hmac=compute_record_hmac(promoted, hmac_key=self._hmac_key))
-            # _publish verifies the v3 read-back, so its result is the verified record.
-            verified = _deserialize_approval_record(self._publish(current_key, promoted), hmac_key=self._hmac_key)
-            return DurableApprovalLookup(record=verified, state="migrated")
+    def durable_entry_present(self, workspace_digest: str) -> bool:
+        """Whether any value is stored at a durable address, authenticated or not (inspect reports legacy debris)."""
+        with self._service_lock():
+            return self._get(f"durable:{workspace_digest}") is not None
 
     def consume_one_shot(self, handle: str, expected_snapshot_digest: str) -> ApprovalRecord:
         """Consume a one-shot record: lock, verify, delete, return.
@@ -1258,6 +1259,11 @@ class KeyringApprovalStore:
 
         try:
             data = json.loads(raw)
+            if (
+                not isinstance(data, dict) or any(type(data[name]) is not str for name in _GRANT_STR_FIELDS)
+                or not _is_hex64(data["record_hmac"])
+            ):
+                raise TypeError("diagnostic grant field types")
             grant = DiagnosticGrant(
                 grant_id=data["grant_id"],
                 workspace_digest=data["workspace_digest"],
@@ -1266,11 +1272,13 @@ class KeyringApprovalStore:
                 expires_at=datetime.fromisoformat(data["expires_at"]),
                 record_hmac=data["record_hmac"],
             )
-        except (json.JSONDecodeError, KeyError, ValueError) as exc:
+            if grant.expires_at.tzinfo is None:
+                raise ValueError("diagnostic grant expiry must carry a UTC offset")
+            matches = hmac.compare_digest(grant.record_hmac, compute_grant_hmac(grant, hmac_key=self._hmac_key))
+        except (ValueError, RecursionError, KeyError, OverflowError, TypeError) as exc:
             raise ApprovalError(code="GRANT_CORRUPT") from exc
 
-        expected_hmac = compute_grant_hmac(grant, hmac_key=self._hmac_key)
-        if not hmac.compare_digest(grant.record_hmac, expected_hmac):
+        if not matches:
             raise ApprovalError(code="GRANT_INTEGRITY_FAILURE", detail="grant HMAC mismatch")
 
         if grant.launch_session_id != launch_session_id:
@@ -1284,37 +1292,32 @@ class KeyringApprovalStore:
         self._delete(entry_key)
         return grant
 
-    def revoke_workspace(self, workspace_digest: str) -> None:
-        """Revoke a durable approval for a workspace.
+    def revoke_workspace(self, workspace_digest: str, *, legacy_digest: str) -> None:
+        """Revoke a workspace's durable approval at the addresses below; on return each is confirmed absent.
 
-        A migrated record also deletes the authenticated legacy source key
-        recorded in provenance. Fresh v3 records do not search for legacy keys.
-        A multipart record names its legacy source in its HMAC-verified manifest,
-        so missing or damaged parts cannot hide it. The legacy source goes first:
-        a crash between the two deletes leaves the v3 record active (revoke again)
-        rather than a legacy record that the next launch would promote.
-        An entry that cannot be authenticated names no trustworthy legacy source,
-        so revocation refuses (REVOCATION_INCOMPLETE) and deletes nothing: the
-        entry keeps failing closed, and lookup never falls back to legacy while
-        it exists.
+        REVOKE_REACH, word for word: "optimus-trust revoke reaches this workspace's resolved current durable address
+        always, its current legacy address when the workspace identity resolves, and a legacy source only when the
+        authenticated inline record or authenticated multipart manifest names one; it never touches a receipt file, and
+        legacy records at other addresses are not reachable." Lookup never reads legacy addresses, so those are inert.
+
+        `legacy_digest` is the workspace's current legacy (identity v2) address, which the caller resolved from the
+        workspace itself: it is deleted whatever it holds, authenticated or not, as is the legacy source an
+        authenticated record names in its provenance. Deletion is the safe direction, and lookup never promotes legacy
+        approvals (#433 R1), so an entry that cannot be authenticated is deleted too. Legacy addresses go first, so a
+        failure while deleting them leaves the v3 entry in place (pinned by a test); any failure raises, and then
+        nothing is claimed about what remains (revoke again). A backend read failure is raised as such and is never
+        treated as damage.
         """
         entry_key = f"durable:{workspace_digest}"
         with self._service_lock():
             try:
-                legacy_digest = self._legacy_source(entry_key)
+                source = self._legacy_source(entry_key)
             except ApprovalError as exc:
                 if exc.code not in {"RECORD_CORRUPT", "INTEGRITY_FAILURE"}:
                     raise
-                raise ApprovalError(
-                    code="REVOCATION_INCOMPLETE",
-                    detail=(
-                        "the approval entry cannot be authenticated, so its legacy source is unknown; nothing was "
-                        "deleted and the entry keeps failing closed. Approving again replaces it, but a legacy approval "
-                        "it may have been migrated from can remain (#433)"
-                    ),
-                ) from None
-            if legacy_digest is not None:
-                self._unpublish(f"durable:{legacy_digest}")
+                source = None
+            for digest in dict.fromkeys(d for d in (legacy_digest, source) if d):
+                self._unpublish(f"durable:{digest}")
             self._unpublish(entry_key)
 
     def rotate_hmac_key(self) -> None:
