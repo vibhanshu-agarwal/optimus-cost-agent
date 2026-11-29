@@ -153,3 +153,67 @@ def test_a_fit_retry_onto_the_legacy_pack_keeps_what_was_dropped_for_why(workspa
     legacy = turn.record_fit_retry()
     assert legacy is not None and legacy.text == result.fallback_text
     assert _omitted(legacy) == [("x.py", "ambiguous")], "the legacy context /why reads after a fit retry keeps the omission"
+
+
+# --- Codex delta round on the 97fd0f2 merge: the step-2 query ---------------------------------------------------------------
+
+WIDGET = "def retired_widget():" + NL + "    return 'old'" + NL
+
+
+class _ByTerm(_Storage):
+    """Lexical search finds `old/retired_widget.py` only when the query carries that name; the catalogue omits it, so recency cannot."""
+
+    def call(self, op, **fields):
+        if fields.get("mode") == "lexical":
+            self.calls.append((op, fields))
+            return {"records": [record for record in self.records if any("retired" in term for term in fields["terms"])]}
+        if op == "catalogue":
+            return {"files": [], "cursor": None}
+        return super().call(op, **fields)
+
+
+def _widget_turn(workspace):
+    from tests.unit.context.test_memory_tools_and_turns import _record, _sha
+    from tests.unit.tools.test_plan12_memory_m2b_production_bytes import LOADER
+
+    _write(workspace, "pkg/b.py", LOADER)  # the prompt names `Loader`: optional evidence both turns find, so the model-aware pack grows
+    for folder in ("old", "new"):
+        _write(workspace, f"{folder}/retired_widget.py", WIDGET)
+    return _session(workspace, _ByTerm([_record("w", "old/retired_widget.py", "retired_widget", _sha(WIDGET), lines=(1, 2),
+                                                 signature="def retired_widget():"),
+                                         _record("y", "pkg/b.py", "Loader", _sha(LOADER), lines=(1, 3), signature="class Loader:")])).turn()
+
+
+def _rows(turn) -> list[str]:
+    return [row["path"] for row in turn.manifest["selected"]]
+
+
+def _evidence(text: str | None) -> list[str] | None:
+    """The workspace section without its scope line, whose channel notes say only whether this session has read its catalogue yet."""
+    return None if text is None else [line for line in text.split(NL) if not line.startswith("--- scope:")]
+
+
+def test_a_dropped_earlier_name_never_retrieves_evidence_a_fresh_thread_would_not(workspace):
+    """Codex delta round (97fd0f2), I3: step 2 queries with the prompt alone, as a fresh thread naming the same files would. On the
+    model-aware route the grown pack and its legacy pack both equal a fresh preparation; the other route is pinned with it; and
+    /why's rows never name the excerpt only the dropped name found."""
+    from optimus.context.context_budget import BudgetPolicy
+
+    task = "Explain how pkg/a.py relates to `Loader`."
+    earlier = f"explain retired_widget.py{NL}{task}"
+    for policy in (BudgetPolicy("model-aware", 1_500, 1_200, 150), None):
+        retried, fresh = _widget_turn(workspace), _widget_turn(workspace)
+        got = retried.assemble(run_id="run-1", task=task, selection_text=earlier, model_id="m", estimate=len, usable_input_tokens=50_000,
+                               pack_budget=policy)
+        want = fresh.assemble(run_id="run-2", task=task, selection_text=task, model_id="m", estimate=len, usable_input_tokens=50_000,
+                              pack_budget=policy)
+        assert got.blocking_stop_reason is None and _omitted(got) == [("retired_widget.py", "ambiguous")], policy
+        assert got.prioritized_paths == want.prioritized_paths == ("pkg/a.py",), policy
+        assert _evidence(got.text) == _evidence(want.text) and _evidence(got.fallback_text) == _evidence(want.fallback_text), policy
+        assert _rows(retried) == _rows(fresh), policy
+        assert "retired_widget" not in got.text and "old/retired_widget.py" not in _rows(retried), policy
+        assert ("pkg/b.py" in _rows(retried)) and (got.fallback_text is not None) is (policy is not None), policy
+        if policy is not None:
+            legacy = retried.record_fit_retry()
+            assert legacy is not None and _evidence(legacy.text) == _evidence(want.fallback_text)
+            assert "old/retired_widget.py" not in _rows(retried) and _omitted(legacy) == [("retired_widget.py", "ambiguous")]

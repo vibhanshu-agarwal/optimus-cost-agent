@@ -638,7 +638,10 @@ class MemoryTurn:
         dropped = (*dropped, *(HistoryOmission(path, reason, resolved=True) for path, reason in alone.items()))
         if dropped and not self._cancelled():  # the earlier references that cannot be attached go; the ones that can stay
             kept = tuple(WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history)
-            second, answered = self._attempt(run_id, task, selection_text, (*own, *kept), model_id, estimate, budget, target, legacy, chosen, overview_path)
+            # the prompt alone as the query, the kept files as named paths: a fresh thread naming them (Codex delta round, 97fd0f2);
+            # an index that does not answer still gives today's selection the whole text, so it does #555 itself
+            second, answered = self._attempt(run_id, task, selection_text, (*own, *kept), model_id, estimate, budget, target, legacy, chosen, overview_path,
+                                             query=task)
             if not answered:
                 return second  # the index stopped answering: today's selection did #555 itself over the same text
             if second.blocking_stop_reason is None:
@@ -667,12 +670,12 @@ class MemoryTurn:
 
     def _attempt(self, run_id: str, task: str, selection_text: str, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], model_id: str,
                  estimate: Callable[[str], int], budget: int, target: int | None, legacy: int | None, chosen: BudgetPolicy,
-                 overview_path: str | None,
+                 overview_path: str | None, query: str | None = None,
                  ) -> tuple[WorkspaceContextResult, bool]:
-        """A retry: main's preparation for one set of references, `selection_text` its query; False when the index did not answer."""
+        """A retry: main's preparation for one set of references, `query` (else `selection_text`) its query; False when the index did not answer."""
         with self._session.foreground():
             selected = self._select(diagnostics)
-        return self._prepare(selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, legacy, chosen, overview_path)
+        return self._prepare(selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, legacy, chosen, overview_path, query)
 
     def _select(self, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...]) -> WorkspaceContextResult | tuple[str, ...]:
         """Main's stop check and required set, with the editor's buffers for it; inside the caller's foreground scope."""
@@ -685,14 +688,14 @@ class MemoryTurn:
 
     def _prepare(self, selected: WorkspaceContextResult | tuple[str, ...], run_id: str, task: str, selection_text: str,
                  diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], model_id: str, estimate: Callable[[str], int], budget: int,
-                 target: int | None, legacy: int | None, chosen: BudgetPolicy, overview_path: str | None,
+                 target: int | None, legacy: int | None, chosen: BudgetPolicy, overview_path: str | None, query: str | None = None,
                  ) -> tuple[WorkspaceContextResult, bool]:
         """Main's retrieval and packing for a selected required set; False when the index did not answer (today's selection then)."""
         if isinstance(selected, WorkspaceContextResult):
             return selected, True
         policy = self._session.policy
         required = selected
-        retrieval, pack = self._retrieve(selection_text, required, estimate, budget, task, target, overview_path, legacy)
+        retrieval, pack = self._retrieve(selection_text if query is None else query, required, estimate, budget, task, target, overview_path, legacy)
         if retrieval.state != "ok" or pack is None:
             return self._today(task=selection_text, retrieval=retrieval, prompt=task, policy=chosen), False
         if not pack.complete:
