@@ -496,11 +496,13 @@ class ClientMcpDisposition:
                         identity=identity,
                         identity_fingerprint=fingerprint,
                     )
-                    # #713: the lookup may wait on the approvals lock, so it runs off the loop, but not in the timed
-                    # cleanup lane: a cancelled lookup is abandoned at once and only reads (it releases its own lock).
-                    durable = await asyncio.to_thread(partial(
-                        self._lease_authority.lookup_durable, self._workspace_digest, identity.server_name, fingerprint,
-                    ))
+                    # #713, ADR-050: under the approvals lock, on the loop. Under rare contention it waits up to the
+                    # lock's 2 s and then refuses typed (LOCK_CONTENTION); an accepted limit, moving it off is #730.
+                    durable = self._lease_authority.lookup_durable(
+                        self._workspace_digest,
+                        identity.server_name,
+                        fingerprint,
+                    )
                     if durable is not None:
                         lease = replace(lease, effect_ceiling=durable.effect_ceiling)
                     state._servers[identity.server_name] = _ServerEntry(

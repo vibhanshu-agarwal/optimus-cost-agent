@@ -295,8 +295,11 @@ def test_a_rotation_whose_confirmation_read_fails_is_unconfirmed_not_a_read_fail
 
 
 @pytest.mark.asyncio
-async def test_session_new_lookup_waits_off_the_loop_and_refuses_typed(tmp_path: Path) -> None:
+async def test_a_contended_session_new_lookup_refuses_typed_within_the_lock_wait(tmp_path: Path) -> None:
+    """ADR-050's accepted limit: on the loop, a held approvals lock delays session/new by at most the lock's wait, then
+    it refuses typed (LOCK_CONTENTION), never a hang and never a silent "no trusted servers"."""
     import asyncio
+    import time
 
     from optimus.mcp.client_config import ClientMcpConfigNormalizer
     from optimus.mcp.client_disposition import ClientMcpDisposition
@@ -317,89 +320,9 @@ async def test_session_new_lookup_waits_off_the_loop_and_refuses_typed(tmp_path:
     async def allow(_params: dict) -> str:
         return "allow"
 
-    ticks = 0
-
-    async def ticker() -> None:
-        nonlocal ticks
-        while True:
-            await asyncio.sleep(0.05)
-            ticks += 1
-
     holder = KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
-    task = asyncio.create_task(ticker())
-    try:
-        with holder._service_lock(), pytest.raises(ClientMcpTrustError) as refused:
-            await asyncio.wait_for(disposition.disposition_for_new_session("s1", tmp_path, [entry], allow), timeout=20)
-    finally:
-        task.cancel()
-    assert refused.value.code == "LOCK_CONTENTION"  # typed: not a hang, not a silent "no trusted servers"
-    assert ticks >= 10  # the loop kept running through the lock wait
-
-
-def _contended_disposition(tmp_path: Path):
-    from optimus.mcp.client_config import ClientMcpConfigNormalizer
-    from optimus.mcp.client_disposition import ClientMcpDisposition
-    from optimus.mcp.client_trust import ClientMcpLeaseAuthority
-
-    keyring = FakeKeyring()
-    approvals = KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
-    trust = ClientMcpDurableStore(keyring_backend=keyring, hmac_key=approvals.hmac_key, locked_key=approvals.locked_key)
-    disposition = ClientMcpDisposition(
-        normalizer=ClientMcpConfigNormalizer(),
-        lease_authority=ClientMcpLeaseAuthority(store=trust),
-        hmac_key=approvals.hmac_key,
-        controlled_path=str(tmp_path / "bin"),
-        workspace_digest="d" * 64,
-    )
-    holder = KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
-    entry = {"type": "http", "name": "tools", "url": "https://mcp.example.com/v1", "headers": []}
-    return disposition, holder, entry, keyring
-
-
-async def _allow(_params: dict) -> str:
-    return "allow"
-
-
-@pytest.mark.asyncio
-async def test_cancelling_session_new_during_a_contended_lookup_cancels_at_once(tmp_path: Path) -> None:
-    """Codex code round 2, item 1: the caller's cancel wins, and the abandoned lookup only reads and releases its lock."""
-    import asyncio
-    import time
-
-    disposition, holder, entry, keyring = _contended_disposition(tmp_path)
-    before = dict(keyring._store)
-    with holder._service_lock():
-        task = asyncio.create_task(disposition.disposition_for_new_session("s1", tmp_path, [entry], _allow))
-        await asyncio.sleep(0.3)  # the lookup is now waiting on the approvals lock in its thread
-        started = time.monotonic()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        assert time.monotonic() - started < 1.0  # not held for the lock wait
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:  # the abandoned lookup ends (contention or a read) and releases the lock
-        try:
-            with holder._service_lock(wait=False):
-                break
-        except ApprovalError:
-            await asyncio.sleep(0.05)
-    else:
-        pytest.fail("the abandoned lookup kept the approvals lock")
-    assert keyring._store == before  # it only read
-
-
-@pytest.mark.asyncio
-async def test_a_contended_lookup_stays_out_of_the_timed_cleanup_lane(tmp_path: Path) -> None:
-    """Codex code round 2, item 2: another session's close (run_blocking) is not delayed by a lookup waiting on the lock."""
-    import asyncio
-    import time
-
-    disposition, holder, entry, _keyring = _contended_disposition(tmp_path)
-    with holder._service_lock():
-        task = asyncio.create_task(disposition.disposition_for_new_session("s1", tmp_path, [entry], _allow))
-        await asyncio.sleep(0.3)
-        started = time.monotonic()
-        await disposition.run_blocking(lambda: None)  # what a close does
-        assert time.monotonic() - started < 0.5
-        with pytest.raises(ClientMcpTrustError):
-            await task
+    started = time.monotonic()
+    with holder._service_lock(), pytest.raises(ClientMcpTrustError) as refused:
+        await asyncio.wait_for(disposition.disposition_for_new_session("s1", tmp_path, [entry], allow), timeout=20)
+    assert refused.value.code == "LOCK_CONTENTION"
+    assert time.monotonic() - started < 5  # the lock's 2 s wait, not a hang
