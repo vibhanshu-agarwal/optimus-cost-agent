@@ -87,6 +87,7 @@ __all__ = [
     "build_selection_text",
     "full_history_view",
     "probe_floor",
+    "records_selection_text",
     "render_context_view",
 ]
 
@@ -189,6 +190,18 @@ def build_selection_text(prompt: str, snapshot: HistorySnapshot, view: PreparedV
         completion = turn.completion_text if outcome[seq] == ConversationOutcome.COMPLETED.value else ""
         parts.extend(text for text in (turn.user_prompt, turn.plan_text, completion) if text)
     parts.extend(render_protected_state(state) for state in view.protected)
+    return "\n".join(parts)
+
+
+def records_selection_text(prompt: str, records: Mapping[int, ConversationTurn]) -> str:
+    """#555: what selects workspace files on an engine-absent turn, by the attached rule: the prompt, then each committed turn's
+    prompt and plan, and its completion only when it completed (Codex round 120). The canonical values, never the JSON envelope,
+    where a newline is written as a backslash and an n and reads like a path separator (#701 F4)."""
+    parts = [prompt]
+    for seq in sorted(records):
+        turn = records[seq]
+        completion = turn.completion_text if turn.outcome is ConversationOutcome.COMPLETED else ""
+        parts.extend(text for text in (turn.user_prompt, turn.plan_text, completion) if text)
     return "\n".join(parts)
 
 
@@ -842,7 +855,7 @@ class AttachedTurn:
         reported."""
         self._contexts.append(context)
         delivered = (*context.prioritized_paths, *getattr(context, "file_sha256s", {}), *getattr(context, "shown_paths", ()))
-        if context.text and not delivered:
+        if context.text and not delivered and not _only_history_line(context):
             self._context_unattributed = True
         self._context_paths = (*(self._context_paths or ()), *delivered)
 
@@ -903,3 +916,10 @@ class AttachedTurn:
         if view.checkpoint is not None:
             cost += min(self._attachment.parameters.summary_output_tokens, self._attachment.limits.maintenance_output_tokens)
         return cost
+
+
+def _only_history_line(context: Any) -> bool:
+    """#555: the host's fixed line saying earlier messages' files were left out, alone: no workspace text to attribute."""
+    from optimus.agent.workspace_context import history_line
+
+    return bool(getattr(context, "history_omissions", ())) and context.text == history_line(len(context.history_omissions))

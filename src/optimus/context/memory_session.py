@@ -18,7 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -31,6 +31,7 @@ from optimus.acp.trusted_paths import TrustedPathError, resolve_workspace_identi
 from optimus.agent.workspace_context import (
     DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES,
     NO_HINTS,
+    HistoryOmission,
     RankingHints,
     WorkspaceContextResult,
     WorkspaceReferenceDiagnostic,
@@ -38,9 +39,11 @@ from optimus.agent.workspace_context import (
     assemble_workspace_context_for_prompt,
     blocking_from_diagnostics,
     extract_file_references,
+    history_line,
     on_disk,
     rank_ambiguity,
     refused_by_name,
+    resolve_by_origin,
     resolve_task_references,
     verified_hints,
 )
@@ -618,6 +621,35 @@ class MemoryTurn:
             listed = self._session.listing_for(named)
             diagnostics = resolve_task_references(selection_text, policy, listed)
             diagnostics = rank_ambiguity(diagnostics, task, self._session.hints_for(self._scope), listed)  # the same listing (#701)
+        first = self._attempt(run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, chosen, overview_path)
+        if first.blocking_stop_reason is None or task == selection_text:
+            return first  # #555 I1: a turn that succeeds on main is main's turn
+        with self._session.foreground():
+            own, history, dropped = resolve_by_origin(task, selection_text, policy, listed, self._session.hints_for(self._scope))
+        if not history and not dropped:
+            return first  # the stop is the prompt's own
+        if dropped and not self._cancelled():  # the earlier references that did not resolve go; the ones that resolved stay
+            kept = tuple(WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history)
+            second = self._attempt(run_id, task, selection_text, (*own, *kept), model_id, estimate, budget, target, chosen, overview_path)
+            if second.blocking_stop_reason is None:
+                return self._with_history_line(second, dropped)
+        if self._cancelled():
+            return first  # cancelled work prepares nothing more and says nothing
+        final = self._attempt(run_id, task, selection_text, own, model_id, estimate, budget, target, chosen, overview_path)  # a fresh thread's turn
+        left_out = (*dropped, *(HistoryOmission(path, "not_attached") for path in history))
+        return final if final.blocking_stop_reason is not None else self._with_history_line(final, left_out)
+
+    def _with_history_line(self, result: WorkspaceContextResult, omissions: tuple[HistoryOmission, ...]) -> WorkspaceContextResult:
+        """#555: the fixed line after the coverage line, charged to the whole request as the coverage line is (orchestrator ruling 2)."""
+        text = f"{result.text}\n{history_line(len(omissions))}" if result.text else history_line(len(omissions))
+        return replace(result, text=text, used_bytes=len(text.encode("utf-8")), history_omissions=omissions)
+
+    def _attempt(self, run_id: str, task: str, selection_text: str, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], model_id: str,
+                 estimate: Callable[[str], int], budget: int, target: int | None, chosen: BudgetPolicy, overview_path: str | None,
+                 ) -> WorkspaceContextResult:
+        """Main's preparation for one set of references, unchanged."""
+        policy = self._session.policy
+        with self._session.foreground():
             stop_reason, message = blocking_from_diagnostics(diagnostics)
             if stop_reason is not None:
                 return self._blocked(diagnostics, stop_reason, message)

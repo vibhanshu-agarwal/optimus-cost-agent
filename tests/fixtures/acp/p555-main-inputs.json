@@ -1,0 +1,54 @@
+{
+ "follow-up|absent|agent": [
+  "sha256:e0f55e4d49f18d52d07e35613f4b7a947a09738db24ee5d244548f3d7a0146ec",
+  "sha256:b6e67338d297c206af22e83ca5f2c068698535d303785805d33425380ff9ed88"
+ ],
+ "follow-up|absent|chat": [
+  "sha256:bd469bf698968ca5bb366187a804ec6e13c5a419fce069e36b9d65ad9dd511e2",
+  "sha256:4729db1dbd046df59bb6cd7d94e5c318bf360691eeb58824054ea0221cee99ea"
+ ],
+ "follow-up|attached|agent": [
+  "sha256:180753b15c1840afdbdd94005c7ae84670372b0d2afdc6e1366485e663b3e697",
+  "sha256:fb8c45dcbeb88ab8f4e4fdbcc7ce414dfbc348d335c11a58b8f8d721e00d7ac1"
+ ],
+ "follow-up|attached|chat": [
+  "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de",
+  "sha256:79a058183cd12f6da88e74e2295090713e9284ce8b7628d6c784186821bfab69"
+ ],
+ "no-file|absent|agent": [
+  "sha256:d674e6891bd457092ff76d2d5f14e5750b3aab0cc8a91c7d359699dd70dd0130",
+  "sha256:cf8f4410b02dc63512948d418c7aba1ed7b5c90cc36f4233b7e2bbda4408cba7"
+ ],
+ "no-file|absent|chat": [
+  "sha256:a17372c304b437d4a1c1d64b4a197563679f858f60863b0e830ece091329af7f",
+  "sha256:8f9cf45ba994ce3052b68d1204fc6d6947e8d37be21e56f023d68254e4f6147e"
+ ],
+ "no-file|attached|agent": [
+  "sha256:9f7608d0cc82d54279f2e63e2d3ddc3146a514849c8d81d22a931599d35124fb",
+  "sha256:8a1dd8131d4edc319ae9e99ca84668aed3dd83846fd5e666248b787ce1f2dd64"
+ ],
+ "no-file|attached|chat": [
+  "sha256:c9081b455aa94b5b2f28605792ae33b8e76902ade92182e2eb0ac51d2a4127bf",
+  "sha256:128f1d413f5e8b0169f53ffa84c7174b7d34bb3438b99e663504ecac5abc1f83"
+ ],
+ "prompt-and-history|attached|agent": [
+  "sha256:180753b15c1840afdbdd94005c7ae84670372b0d2afdc6e1366485e663b3e697",
+  "sha256:bb33cddb3c01244468600685365787eb390df5dec0082fcd2aca7f48a4eeb37b"
+ ],
+ "prompt-and-history|attached|chat": [
+  "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de",
+  "sha256:e5c7b317589e91d1aeb4e2bfae7c2d11f8b0a1f6f3635e5fd8f75064b07e5125"
+ ],
+ "single-file|absent|agent": [
+  "sha256:e0f55e4d49f18d52d07e35613f4b7a947a09738db24ee5d244548f3d7a0146ec"
+ ],
+ "single-file|absent|chat": [
+  "sha256:bd469bf698968ca5bb366187a804ec6e13c5a419fce069e36b9d65ad9dd511e2"
+ ],
+ "single-file|attached|agent": [
+  "sha256:180753b15c1840afdbdd94005c7ae84670372b0d2afdc6e1366485e663b3e697"
+ ],
+ "single-file|attached|chat": [
+  "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de"
+ ]
+}
