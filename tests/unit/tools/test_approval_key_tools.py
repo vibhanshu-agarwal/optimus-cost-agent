@@ -164,3 +164,33 @@ def test_t2_waits_on_the_shared_approvals_lock(tmp_path: Path, monkeypatch: pyte
     with _held(fake, root), pytest.raises(HostError) as refused:
         redaction_mod.authorize_redaction_launch(workspace_root=workspace, environ=env, keyring_backend=fake)
     assert refused.value.code == "redaction_approval_store_lock_contention"
+
+
+def test_t2_a_key_gone_before_the_locked_reread_is_still_no_approval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex code round 2, item 6: the key present at open but gone at the locked reread maps like a missing key."""
+    from tools.evidence_gather_support import redaction as redaction_mod
+    from tools.evidence_gather_support.common import HostError
+
+    _per_user(monkeypatch, redaction_mod, tmp_path)
+    workspace = (tmp_path / "workspace").resolve()
+    workspace.mkdir()
+
+    class _Vanishing(FakeKeyring):
+        reads = 0
+
+        def get_password(self, service: str, key: str) -> str | None:
+            if key == "hmac_integrity_key":
+                self.reads += 1
+                if self.reads > 1:  # present at open, gone at the locked reread
+                    return None
+            return super().get_password(service, key)
+
+    fake = _Vanishing()
+    launch_approvals.KeyringApprovalStore(keyring_backend=FakeKeyring(), runtime_root=tmp_path)  # no effect on `fake`
+    import base64
+
+    fake.set_password("optimus-cost-agent-approvals", "hmac_integrity_key", base64.urlsafe_b64encode(bytes(32)).decode())
+    env = {"OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765", "OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379/0"}
+    with pytest.raises(HostError) as refused:
+        redaction_mod.authorize_redaction_launch(workspace_root=workspace, environ=env, keyring_backend=fake)
+    assert refused.value.code == "REDACTION_AUTHORIZATION_NO_DURABLE_APPROVAL"

@@ -7,17 +7,22 @@ Runs only on Windows with `-m requires_os_keyring_write`, which no default run o
 
 WinVaultKeyring keeps the NEWEST entry of a service in its shared slot (target `<service>`) and re-saves the previous
 occupant to a compound target (`<key>@<service>`). The cases below place the key in each, and the race puts its victim in
-the shared slot, where a rotation's write would re-save it. Every created entry is deleted and its absence confirmed at
-both targets. The same cases run on a fake that models those semantics in tests/unit/acp/test_live_key_wrapper.py.
-Assertions show codes, types and lengths only.
+the shared slot, where a rotation's write re-saves it. Every created entry is deleted and its absence confirmed at both
+targets. The same cases run in tests/unit/acp/test_live_key_wrapper.py on the pinned WinVaultKeyring itself with only its
+native credential calls held in memory.
+
+Value-free by construction: no `assert` statement in this module compares stored text; checks go through `require`,
+whose failure message is fixed.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import secrets
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -37,12 +42,22 @@ ENTRY = "hmac_integrity_key"
 NAMESPACE = "optimus-bundle-m-test-"
 
 
+def require(ok: bool, what: str) -> None:
+    """A check whose failure shows only `what`, never an operand."""
+    if not ok:
+        raise AssertionError(what)
+
+
 class RedirectedApprovals:
-    """A keyring backend that maps the approvals service name to a throwaway service and refuses every other name."""
+    """A keyring backend that maps the approvals service name to a throwaway service and refuses every other name.
+
+    `pause_key_write`, when set, is called inside set_password of the key entry, before it is forwarded: the race case
+    uses it to hold a rotation mid-write, inside the service lock."""
 
     def __init__(self, backend: object, service: str) -> None:
-        assert service.startswith(NAMESPACE) and service != APPROVALS
+        require(service.startswith(NAMESPACE) and service != APPROVALS, "the throwaway service name is required")
         self._backend, self.service, self.touched = backend, service, set()
+        self.pause_key_write: Callable[[], None] | None = None
 
     def _map(self, svc: str) -> str:
         if svc != APPROVALS:
@@ -55,6 +70,8 @@ class RedirectedApprovals:
     def set_password(self, svc: str, key: str, value: str) -> None:
         target = self._map(svc)
         self.touched.add(key)
+        if key == ENTRY and self.pause_key_write is not None:
+            self.pause_key_write()
         self._backend.set_password(target, key, value)  # type: ignore[attr-defined]
 
     def delete_password(self, svc: str, key: str) -> None:
@@ -82,7 +99,8 @@ def absent_everywhere(holder: TargetHolder, service: str, key: str) -> bool:
 
 
 def cleanup(backend: object, wrapper: RedirectedApprovals, holder: TargetHolder) -> list[str]:
-    """Delete every touched entry; return the key names still present at either target (reported, never values)."""
+    """Delete every touched entry; return the key names still present at either target (names only, never values)."""
+    wrapper.pause_key_write = None
     for key in wrapper.touched | {ENTRY}:
         try:
             backend.delete_password(wrapper.service, key)  # type: ignore[attr-defined]  # both targets in one call
@@ -92,6 +110,10 @@ def cleanup(backend: object, wrapper: RedirectedApprovals, holder: TargetHolder)
     if holder(wrapper.service) is not None:
         left.append("<shared slot>")
     return left
+
+
+def _digest(value: str | None) -> str:
+    return "absent" if value is None else hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 @pytest.fixture
@@ -104,10 +126,10 @@ def live() -> Iterator[tuple[RedirectedApprovals, TargetHolder]]:
         yield wrapper, _windows_target_holder
     finally:
         left = cleanup(backend, wrapper, _windows_target_holder)
-        assert not left, f"test entries left behind: {left}"
+        require(not left, f"test entries left behind: {left}")  # key names only
 
 
-# --- The cases (each takes the redirecting backend and a target probe; the fake-backed copy runs them too) ----------
+# --- The cases (each takes the redirecting backend and a target probe; the in-memory copy runs them too) -----------
 
 
 def canonical_key_round_trip(redirect: RedirectedApprovals, holder: TargetHolder, slot: str) -> None:
@@ -115,24 +137,25 @@ def canonical_key_round_trip(redirect: RedirectedApprovals, holder: TargetHolder
     redirect.set_password(APPROVALS, ENTRY, encoded)
     if slot == "compound-target":
         redirect.set_password(APPROVALS, "occupant", "x")  # the newest entry takes the shared slot; the key moves
-    assert holder(redirect.service) == (ENTRY if slot == "shared-slot" else "occupant")
-    assert (holder(f"{ENTRY}@{redirect.service}") == ENTRY) == (slot == "compound-target")
+    require(holder(redirect.service) == (ENTRY if slot == "shared-slot" else "occupant"), "shared-slot occupant")
+    require((holder(f"{ENTRY}@{redirect.service}") == ENTRY) == (slot == "compound-target"), "compound target")
     stored = redirect.get_password(APPROVALS, ENTRY)
-    assert stored == encoded, f"read back {type(stored).__name__} of length {len(stored or '')}"
-    assert decode_approval_key(stored) is not None
-    assert read_manifest_hmac_key(redirect) == decode_approval_key(stored)
+    require(stored == encoded, "the key did not read back identical")
+    key = decode_approval_key(stored)
+    require(key is not None, "the stored key fails the rule")
+    require(read_manifest_hmac_key(redirect) == key, "the Gateway reader disagrees")
 
 
 def empty_entry(redirect: RedirectedApprovals, tmp_path: Path) -> str:
-    """Returns the backend's answer for an empty value; the store then follows the rule."""
+    """Returns the backend's answer for an empty value (type names only); the store then follows the rule."""
     try:
         redirect.set_password(APPROVALS, ENTRY, "")
     except Exception as exc:  # noqa: BLE001 - a refusal is one of the recorded outcomes
         return f"refused ({type(exc).__name__})"
     stored = redirect.get_password(APPROVALS, ENTRY)
-    assert stored in ("", None), f"an empty value read back as {type(stored).__name__} of length {len(stored or '')}"
+    require(stored is None or stored == "", "an empty value read back as something else")
     store = KeyringApprovalStore(keyring_backend=redirect, runtime_root=tmp_path)  # absent or empty: a key is created
-    assert decode_approval_key(redirect.get_password(APPROVALS, ENTRY)) == store.hmac_key
+    require(decode_approval_key(redirect.get_password(APPROVALS, ENTRY)) == store.hmac_key, "the created key")
     return f"reads back as {type(stored).__name__}"
 
 
@@ -142,48 +165,64 @@ def rotate_repairs(redirect: RedirectedApprovals, holder: TargetHolder, tmp_path
         redirect.set_password(APPROVALS, "occupant", "x")
     with pytest.raises(ApprovalError) as refused:
         KeyringApprovalStore(keyring_backend=redirect, runtime_root=tmp_path)
-    assert refused.value.code == "HMAC_KEY_INVALID"
+    require(refused.value.code == "HMAC_KEY_INVALID", "a malformed key is refused as HMAC_KEY_INVALID")
     repaired = KeyringApprovalStore.rotate_key_entry(keyring_backend=redirect, runtime_root=tmp_path)
-    assert decode_approval_key(redirect.get_password(APPROVALS, ENTRY)) == repaired.hmac_key  # logical replacement
-    assert holder(redirect.service) == ENTRY  # the rewritten key is now the newest entry
-    assert holder(f"{ENTRY}@{redirect.service}") in (None, ENTRY)  # a shadow copy, if any, is the same key name
+    require(decode_approval_key(redirect.get_password(APPROVALS, ENTRY)) == repaired.hmac_key, "logical replacement")
+    require(holder(redirect.service) == ENTRY, "the rewritten key is the newest entry")
+    require(holder(f"{ENTRY}@{redirect.service}") in (None, ENTRY), "a shadow copy, if any, holds the key name")
 
 
 def rotation_races_a_revoke(redirect: RedirectedApprovals, holder: TargetHolder, tmp_path: Path) -> None:
-    """ADR-030's slot re-save: a rotation's write re-saves the shared-slot occupant; the lock must keep a revoked
-    occupant from coming back. The victim is written last, so it holds the shared slot when both start."""
+    """ADR-030's slot re-save, made deterministic: a rotation is held mid-write inside the service lock, the revoke of
+    the shared-slot occupant starts then and must wait on the lock, and afterwards the occupant is gone at both targets."""
     KeyringApprovalStore.rotate_key_entry(keyring_backend=redirect, runtime_root=tmp_path)
     writer = KeyringApprovalStore(keyring_backend=redirect, runtime_root=tmp_path, hmac_key=_HMAC_KEY)
     writer.write_durable(_record(3000, digest="2" * 64))  # untouched: three parts and a manifest
-    untouched = {key: redirect.get_password(APPROVALS, key) for key in redirect.touched if key.startswith("durable:2")}
+    untouched = {key: _digest(redirect.get_password(APPROVALS, key)) for key in redirect.touched if key.startswith("durable:2")}
     victim = f"durable:{'1' * 64}"
     writer.write_durable(_record(digest="1" * 64))
-    assert holder(redirect.service) == victim
-    start, failures, done = threading.Barrier(2), [], []
+    require(holder(redirect.service) == victim, "the victim holds the shared slot")
 
-    def run(operation: Callable[[], object], name: str) -> None:
-        start.wait()
+    rotating, revoke_started = threading.Event(), threading.Event()
+    order: list[str] = []
+    failures: list[str] = []
+
+    def pause() -> None:  # inside the rotation's lock, before its write re-saves the slot occupant
+        redirect.pause_key_write = None
+        rotating.set()
+        require(revoke_started.wait(10), "the revoke did not start")
+        time.sleep(0.5)  # the revoke is now waiting on the service lock
+
+    def rotate() -> None:
         try:
-            operation()
+            KeyringApprovalStore.rotate_key_entry(keyring_backend=redirect, runtime_root=tmp_path)
         except ApprovalError as exc:
-            failures.append(f"{name}: {exc.code}")
-        done.append(name)
+            failures.append(f"rotate: {exc.code}")
+        order.append("rotate")
 
-    threads = [
-        threading.Thread(target=run, args=(lambda: writer.revoke_workspace("1" * 64, legacy_digest="0" * 64), "revoke")),
-        threading.Thread(
-            target=run,
-            args=(lambda: KeyringApprovalStore.rotate_key_entry(keyring_backend=redirect, runtime_root=tmp_path), "rotate"),
-        ),
-    ]
+    def revoke() -> None:
+        require(rotating.wait(10), "the rotation did not reach its write")
+        revoke_started.set()
+        started = time.monotonic()
+        try:
+            writer.revoke_workspace("1" * 64, legacy_digest="0" * 64)
+        except ApprovalError as exc:
+            failures.append(f"revoke: {exc.code}")
+        order.append("revoke" if time.monotonic() - started >= 0.4 else "revoke-did-not-wait")
+
+    redirect.pause_key_write = pause
+    threads = [threading.Thread(target=rotate), threading.Thread(target=revoke)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(timeout=30)
-    assert sorted(done) == ["revoke", "rotate"] and failures == []
-    assert absent_everywhere(holder, redirect.service, victim)  # neither the shared slot nor a compound copy
-    assert {key: redirect.get_password(APPROVALS, key) for key in untouched} == untouched
-    assert decode_approval_key(redirect.get_password(APPROVALS, ENTRY)) is not None
+    require(not any(thread.is_alive() for thread in threads), "a worker did not exit")
+    require(order == ["rotate", "revoke"], f"order {order}")  # names only
+    require(failures == [], f"failures {failures}")  # codes only
+    require(absent_everywhere(holder, redirect.service, victim), "the revoked victim survives at a target")
+    after = {key: _digest(redirect.get_password(APPROVALS, key)) for key in untouched}
+    require(after == untouched, "an untouched entry changed")  # digests only
+    require(decode_approval_key(redirect.get_password(APPROVALS, ENTRY)) is not None, "the rotated key fails the rule")
 
 
 # --- Live ------------------------------------------------------------------------------------------------------------

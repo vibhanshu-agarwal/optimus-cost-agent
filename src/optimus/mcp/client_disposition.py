@@ -496,7 +496,9 @@ class ClientMcpDisposition:
                         identity=identity,
                         identity_fingerprint=fingerprint,
                     )
-                    durable = await self.run_blocking(partial(  # #713: it may wait on the approvals lock
+                    # #713: the lookup may wait on the approvals lock, so it runs off the loop, but not in the timed
+                    # cleanup lane: a cancelled lookup is abandoned at once and only reads (it releases its own lock).
+                    durable = await asyncio.to_thread(partial(
                         self._lease_authority.lookup_durable, self._workspace_digest, identity.server_name, fingerprint,
                     ))
                     if durable is not None:
