@@ -104,6 +104,11 @@ def _attempt_result(completed: tuple[str, ...], *, uncertain: bool) -> PlanPersi
     return PlanPersistenceResult(outcome=PlanPersistenceOutcome.PERSISTENCE_FAILED)
 
 
+# #711: a version 3 record was stored with quoted directive paths; an older one is replayed only where main's grammar
+# reads its text the same way.
+QUOTED_PATHS_RECORD_VERSION = 3
+
+
 class AgentPlanRecord(BaseModel):
     model_config = ConfigDict(frozen=True)
 
