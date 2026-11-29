@@ -141,6 +141,13 @@ def test_a_grown_pack_that_fits_is_sent_whole_with_every_legacy_block(tmp_path, 
     assert "fit_retry" not in packer.memory.manifest
     assert packer.memory.manifest["config"]["budget_policy"] == {"name": "model-aware", "ceiling": 1_500, "target": 1_200, "legacy": 150}
 
+    # Fable review of the Codex nits: a later Chat request's retry marks the manifest and keeps the grown rows and tokens it sent
+    before = packer.memory.manifest
+    packer.memory.record_later_fit_retry()
+    after = packer.memory.manifest
+    assert after["fit_retry"] == "legacy-later"
+    assert (after["selected"], after["budget"]) == (before["selected"], before["budget"]), "the rows are what the turn sent"
+
 
 # --- the turn's other outcomes are legacy's ----------------------------------------------------------------------------------------
 

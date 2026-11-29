@@ -1,4 +1,4 @@
-# ADR-049: One registry entry, Haiku 5.5, packs to a cost target above ADR-038's 16,384-token budget, never below it
+# ADR-049: One registry entry, Haiku 5.5, packs toward a cost target above ADR-038's 16,384-token budget, never below it
 
 Status: Accepted-with-open-items. The operator adopted the qualified entry on 2026-11-29 (see Decider and provenance); open item 1 is
 the session export for the quoted words. Drafted by Claude for Plan 12.15 ([#673](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/673)),
@@ -23,7 +23,8 @@ operator.
 **Operator decision (verbatim, 2026-11-29, Claude chat for Plan 12.15):** "Adopt it". It adopts the exact qualified default and the
 reviewed pins below (`reports/plan12-memory-m2c/adoption.json`).
 
-**Mechanism (designed by Claude and Codex, approved through the plan; values are agent-selected unless stated):**
+**Mechanism (designed by Claude and Codex; the operator approved the plan that specifies it, v4, on 2026-11-27: "Approve hash +
+decisions"; values are agent-selected unless stated):**
 
 - Only the registry entry `anthropic/claude-haiku-5.5` carries `context_budget.input_target_usd: "0.012288"`
   (`src/optimus_model_policy/defaults.yaml`). Every other entry has none and keeps ADR-038's legacy budget unchanged.
@@ -33,11 +34,17 @@ reviewed pins below (`reports/plan12-memory-m2c/adoption.json`).
   - a soft target T = floor(1,000,000 × input_target_usd ÷ effective input price), with the cache-write multiplier applied; at the
     registry's price this is 19,660 tokens;
   - the legacy budget L = min(floor(0.25 × usable input), 16,384) as a floor: the pack never goes below it, and when the required text
-    fits L it keeps the exact legacy selection and only adds to it.
+    fits L it keeps the exact legacy selection and only adds to it;
+  - the pack's budget is min(C, max(V + min(1,024, C − V), T)), where V is the required text measured during preparation, so
+    required evidence can take the pack past T up to C (G2's QB3 and QB4 budgets were 19,823 and 22,077; the Zed check showed
+    24,061).
 - If the grown request does not fit the route (an escalation can shrink it), the legacy pack from the same preparation is tried once
   before refusing, and lineage and `/why` record the pack that was sent.
-- The tested compositions are pinned: shipped and attached registry `hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740`,
-  Auto `hex:1f71fe07526190f60adb50c24d847fa09015f5a99624a252322797b38c80529a`.
+- The tested compositions are pinned: the shipped and attached registry hash
+  `hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740` in `src/optimus_model_policy/experimental.py`
+  (`HAIKU_ATTACHED_HASH`, `SHIPPED_DEFAULTS_HASH`), and the Auto composition
+  `hex:1f71fe07526190f60adb50c24d847fa09015f5a99624a252322797b38c80529a` as a test pin
+  (`tests/unit/acp/test_auto_launch_composition.py`, `reports/plan12-memory-m2c/policy-checks.json`).
 
 ## Options considered
 
@@ -67,20 +74,25 @@ Interpretation (Claude's, unaudited): the QB1 answers state both facts correctly
 
 ## Consequences and limits
 
+- T is a target, not a cost bound: a pack at C costs about USD 0.0205 at the registry's price, above the USD 0.012288 target,
+  when required evidence needs it.
 - Billed spend per prepared request is below the target at ordinary sizes: OpenRouter bills Haiku 5.5 in tiers, and the registry
   and the sealed tariff use the upper tier (#706).
-- Changing the target, the price or the entry list changes request bytes and needs its own qualification; the pins above refuse an
-  untested composition.
+- Changing the target, the price or the entry list changes request bytes and needs its own qualification; the registry pin refuses
+  an untested shipped composition, and the Auto test pin fails the test suite.
 - The record does not commission work on other entries, and does not authorize implementation, publication, merge or paid calls.
 
 ## Decider and provenance
 
-- Decider: the operator (adoption, 2026-11-29; the successor plan, 2026-11-27; the plan number, 2026-11-27: "Yes, 12.15 is fine").
+- Decider: the operator (adoption, 2026-11-29: "Adopt it"; the successor plan, 2026-11-27: "Let us go with the successor plan in
+  that case"; the plan number, 2026-11-27: "Yes, 12.15 is fine"; the plan, v4, 2026-11-27: "Approve hash + decisions"). This
+  record's acceptance takes effect on the operator-approved merge of the PR that files it.
 - Mechanism: Claude and Codex through Plan 12.15, reviewed by Fable 5.2 and Codex CLI on #673; drafted by Claude.
 - Source of the quoted words: operator messages in the Claude Code session for Plan 12.15, also recorded in `adoption.json`,
   `closure.json` and #673.
 
 ## Open items
 
-1. The session export for the quotes above (source S21 in `docs/decisions/README.md`), produced by the operator through the app's
-   session Export and checked as S20 was. Until it is filed, the quotes rest on `adoption.json` and #673.
+1. The session export for the quotes above, to be filed as source S21 in `docs/decisions/README.md` (none is filed yet), produced
+   by the operator through the app's session Export and checked as S20 was. Until it is filed, the quotes rest on `adoption.json`,
+   the plan file and #673.

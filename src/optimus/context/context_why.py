@@ -248,7 +248,7 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
                          "preparation, which fitted")
         elif retry == "legacy-later":
             lines.append("- fit retry: a later request in this turn did not fit with the grown pack, so it was rebuilt with the legacy pack "
-                         "from the same preparation, which fitted; the choices are what the earlier requests carried, which include it")
+                         "from the same preparation, which fitted; the choices are what the earlier requests carried, which include the legacy pack's files")
     if snapshot.dispatches:
         tokens, capacity = max((item[0], item[1]) for item in snapshot.dispatches)
         lines.append(f"- largest request: about {tokens} of {capacity} usable input tokens")

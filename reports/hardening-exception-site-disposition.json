@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:b57f3e030a20167a3feb5f5a8b1e3d4f60ce4a557b61ab29d2a375c218581b07",
+  "source_sha256": "sha256:924c5bd3a0d20ef94c57c844f1c30b4203df9c8c2da81e868c0fcd47cb1d71d6",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -9473,14 +9473,14 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:cc86b5251a87973e9442608737964c99f8cea359",
-    "previous_source_pin": "git-sha1:bf69e10703196ac813c9c39a0a8e32432dcb3cab",
-    "previous_report_sha256": "sha256:cb73658546204777e70c3d97f472bf9ad37847eaceb4e8889d970d75283f5361",
-    "preserved_rows": 379,
-    "relocated_rows": 2,
+    "source_pin": "git-sha1:e4cb7d4d6e3c46b1c5c716bae4655535905fb3a6",
+    "previous_source_pin": "git-sha1:cc86b5251a87973e9442608737964c99f8cea359",
+    "previous_report_sha256": "sha256:d4ab1038304af6b8d591ef26babb3463766acefcbd5e271ded84b5a63532a692",
+    "preserved_rows": 381,
+    "relocated_rows": 0,
     "reviewed_successor_rows": 0,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe Plan 12.15's branch (#673, agent/claude/p1215-impl) merged with origin/main. Its edits to src/optimus/agent/runner.py and planning_loop.py (the fit retry, recorded only once the legacy pack fits, through the turn's own hook so lineage and /why show the legacy pack) moved 2 sites; relocated rows took fresh source fields only. No site was added or retired, and no disposition changed."
+    "branch_scope": "Rows describe Plan 12.15's branch (#673, agent/claude/p1215-impl) merged with origin/main. Its edits to src/optimus/agent/runner.py and planning_loop.py (the fit retry, recorded only once the legacy pack fits, through the turn's own hook so lineage and /why show the legacy pack) moved 0 sites; relocated rows took fresh source fields only. No site was added or retired, and no disposition changed."
   },
   "inventory_refresh_history": [
     {
@@ -9759,6 +9759,16 @@
       "source_pin": "git-sha1:bf69e10703196ac813c9c39a0a8e32432dcb3cab",
       "previous_source_pin": "git-sha1:11146150fb23958858626232a8ec1da727598a11",
       "previous_report_sha256": "sha256:47125e8476777f8843aef4190b07e1e7196b0865bb35fbf725caf4a7f4c36883",
+      "preserved_rows": 379,
+      "relocated_rows": 2,
+      "reviewed_successor_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.15's branch (#673, agent/claude/p1215-impl) merged with origin/main. Its edits to src/optimus/agent/runner.py and planning_loop.py (the fit retry, recorded only once the legacy pack fits, through the turn's own hook so lineage and /why show the legacy pack) moved 2 sites; relocated rows took fresh source fields only. No site was added or retired, and no disposition changed."
+    },
+    {
+      "source_pin": "git-sha1:cc86b5251a87973e9442608737964c99f8cea359",
+      "previous_source_pin": "git-sha1:bf69e10703196ac813c9c39a0a8e32432dcb3cab",
+      "previous_report_sha256": "sha256:cb73658546204777e70c3d97f472bf9ad37847eaceb4e8889d970d75283f5361",
       "preserved_rows": 379,
       "relocated_rows": 2,
       "reviewed_successor_rows": 0,

@@ -147,7 +147,8 @@
  },
  "cache_observations": [
   "cached_tokens is 5,843 on QB1/F, QB2/U and QB2/F and 0 elsewhere; the receipts' cache_hit flag is false on all six and cache_write_tokens is UNKNOWN, so cache reads are observed only through cached_tokens",
-  "QB1/F read 5,843 cached tokens and QB1/U none, so QB1's billed F-U delta understates F's uncached cost; compare QB1 on repriced_uncached_usd"
+  "QB1/F read 5,843 cached tokens and QB1/U none, so QB1's billed F-U delta understates F's uncached cost; compare QB1 on repriced_uncached_usd",
+  "inference (Claude's, from the numbers): QB1/U's bill equals a fifth of its repriced cost plus 5,843 tokens at a 25% write premium (USD 0.000146075), so U appears to have paid the cache write the later rows read; every billed delta pairs a row that wrote or read that cache with one that did not, so all billed deltas are order-confounded and repriced_uncached_usd is the fair comparison"
  ],
  "pricing_note": "billed_usd is OpenRouter's charge at its tiered Haiku 5.5 price (below 100k prompt tokens); repriced_uncached_usd uses the sealed uncached tariff, which is the upper tier (#706)"
 }
