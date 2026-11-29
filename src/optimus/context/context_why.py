@@ -18,7 +18,7 @@ from typing import Any, Final, cast
 from optimus.acp.memory_notices import escape_text
 from optimus.agent.workspace_context import HistoryOmission, RankedCandidate, WorkspaceReferenceStatus
 
-_HISTORY_WORDS: Final = {"not_readable": "cannot be read safely", "not_attached": "left out so this message's own files could be prepared"}
+_HISTORY_WORDS: Final = {"not_readable": "cannot be read safely", "too_large": "too large for the context", "not_attached": "left out so this message's own files could be prepared"}
 COMMAND: Final = "why"
 DESCRIPTION: Final = "Explain the context the last turn was prepared with"
 HINT: Final = "[page]"

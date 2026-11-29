@@ -348,18 +348,33 @@ def assemble_workspace_context_for_prompt(
     first = attempt(rank_ambiguity(tuple(diagnostics), task if prompt is None else prompt, listed=index.by_relative), prioritized_paths)
     if first.blocking_stop_reason is None or prompt is None or prompt == task:
         return first  # #555 I1: a turn that succeeds on main is main's turn
+    # #555: at most three more calls, each main's own: without the earlier references that cannot be attached (step 3), with the
+    # prompt's own alone (step 4), and that once more at the full cap without the line (step 5). Local packing only, no network,
+    # so they are not interruptible here; a cancelled turn's result is discarded and says nothing.
     own, history, dropped = _by_origin(prompt, task, policy, index)
     if not history and not dropped:
         return first  # the stop is the prompt's own
+    oversized = tuple(path for path in history if _too_large_alone(policy, path, max_total_bytes))
+    history = tuple(path for path in history if path not in oversized)
+    dropped = (*dropped, *(HistoryOmission(path, "too_large") for path in oversized))
     own_paths = list(dict.fromkeys(item.candidates[0] for item in own if item.status is WorkspaceReferenceStatus.RESOLVED))
-    if dropped:  # the earlier references that did not resolve go; the ones that resolved stay
+    if dropped:  # the earlier references that cannot be attached go; the ones that can stay
         kept = tuple(WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history)
         second = attempt((*own, *kept), [*own_paths, *history], _line_room(len(dropped)))
         if second.blocking_stop_reason is None:
             return _with_history_line(second, dropped)
     left_out = (*dropped, *(HistoryOmission(path, "not_attached") for path in history))
     final = attempt(own, own_paths, _line_room(len(left_out)))  # what a fresh thread does with this prompt, less the line's room
+    if final.blocking_stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE":
+        fresh = attempt(own, own_paths)  # exactly a fresh thread's call; the line has no room, so it is left out
+        return fresh if fresh.blocking_stop_reason is not None else replace(fresh, history_omissions=left_out)
     return final if final.blocking_stop_reason is not None else _with_history_line(final, left_out)
+
+
+def _too_large_alone(policy: FilePolicy, relative: str, max_total_bytes: int) -> bool:
+    """#555 N1: main's own test for one required file too large for the context, run on that file alone."""
+    return _pack_workspace_context(policy, [policy.root / relative], max_total_bytes=max_total_bytes, priority_relative=(relative,),
+                                   file_sha256s={}, refused={})[3]
 
 
 def _line_room(count: int) -> int:

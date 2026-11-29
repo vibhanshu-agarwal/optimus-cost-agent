@@ -1,0 +1,74 @@
+"""#555 on the context index's path: the same calls as the ordinary path, each main's own `MemoryTurn` preparation. A reference only
+earlier turns made never stops the turn; the model gets one fixed line after the coverage line (charged to the whole request, as
+the coverage line is: orchestrator ruling 2); the index's cancellation is checked before each extra call."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from optimus.agent.workspace_context import history_line
+from tests.unit.context.test_memory_tools_and_turns import _assemble, _session, _Storage
+from tests.unit.context.test_memory_tools_and_turns import workspace as workspace  # noqa: F401 - the shared fixture
+
+NL = chr(10)
+
+
+def _write(root: Path, relative: str, text: str) -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline=NL)
+
+
+def _omitted(result) -> list[tuple[str, str]]:
+    return [(item.reference, item.reason) for item in result.history_omissions]
+
+
+def test_an_earlier_too_large_file_is_dropped_alone_and_the_prompts_file_is_attached(workspace):
+    _write(workspace, "big.txt", "x" * 60_000)
+    result = _assemble(_session(workspace, _Storage()).turn(), task="explain pkg/a.py", selection_text=f"explain big.txt and notes.md{NL}explain pkg/a.py")
+    assert result.blocking_stop_reason is None
+    assert result.prioritized_paths == ("pkg/a.py", "notes.md")  # N1: the earlier file that fits stays
+    assert _omitted(result) == [("big.txt", "too_large")] and result.text.endswith(NL + history_line(1))
+
+
+def test_an_earlier_ambiguous_name_is_never_a_stop_and_names_nothing(workspace):
+    for folder in ("one", "two"):
+        _write(workspace, f"{folder}/x.py", "X = 1" + NL)
+    result = _assemble(_session(workspace, _Storage()).turn(), task="what now?", selection_text=f"explain x.py{NL}what now?")
+    assert result.blocking_stop_reason is None and result.prioritized_paths == ()
+    assert _omitted(result) == [("x.py", "ambiguous")] and "one/x.py" not in result.text and history_line(1) in result.text
+
+
+def test_the_prompts_own_too_large_file_still_stops_whatever_history_holds(workspace):
+    _write(workspace, "big.txt", "x" * 60_000)
+    for folder in ("one", "two"):
+        _write(workspace, f"{folder}/x.py", "X = 1" + NL)
+    result = _assemble(_session(workspace, _Storage()).turn(), task="explain big.txt", selection_text=f"explain x.py{NL}explain big.txt")
+    assert result.blocking_stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
+
+
+def test_earlier_files_that_fit_alone_but_not_together_leave_the_prompt_alone(workspace):
+    """Aggregate overflow of earlier files that each fit: step 4, a fresh thread's turn (the accepted coarseness)."""
+    _write(workspace, "h1.py", "#" * 4_000)
+    _write(workspace, "h2.py", "#" * 4_000)
+    result = _assemble(_session(workspace, _Storage()).turn(), task="explain pkg/a.py", selection_text=f"compare h1.py and h2.py{NL}explain pkg/a.py",
+                       usable=20_000)
+    assert result.blocking_stop_reason is None and result.prioritized_paths == ("pkg/a.py",)
+    assert _omitted(result) == [("h1.py", "not_attached"), ("h2.py", "not_attached")]
+
+
+def test_an_earlier_secret_is_never_named(workspace):
+    result = _assemble(_session(workspace, _Storage()).turn(), task="explain pkg/a.py", selection_text=f"show me .env{NL}explain pkg/a.py")
+    assert result.blocking_stop_reason is None and ".env" not in result.text and result.text.endswith(NL + history_line(1))
+
+
+def test_cancelled_work_makes_no_extra_call(workspace):
+    for folder in ("one", "two"):
+        _write(workspace, f"{folder}/x.py", "X = 1" + NL)
+    turn = _session(workspace, _Storage()).turn()
+    calls: list[int] = []
+    real = turn._attempt  # noqa: SLF001
+    turn._attempt = lambda *args, **kwargs: calls.append(1) or real(*args, **kwargs)  # noqa: SLF001
+    turn._cancelled = lambda: True  # noqa: SLF001
+    result = _assemble(turn, task="what now?", selection_text=f"explain x.py{NL}what now?")
+    assert calls == [1] and result.blocking_stop_reason == "AMBIGUOUS_WORKSPACE_REFERENCE"  # main's own call only; the turn is discarded

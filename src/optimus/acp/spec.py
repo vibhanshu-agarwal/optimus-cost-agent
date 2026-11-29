@@ -3139,7 +3139,7 @@ class AcpDuplexAdapter:
             return
         try:
             await self._outbound.notify("session/update", build_agent_message_chunk_notification(
-                session_id=turn.session_id, text=history_notice_text(result.history_dropped)), require_flushed=True)
+                session_id=turn.session_id, text=history_notice_text(result.history_dropped, why=turn.attached is not None)), require_flushed=True)
         except Exception:  # noqa: BLE001 - informational: an undelivered sentence is told on a later turn
             return
         session.history_told = True
@@ -4203,9 +4203,10 @@ _WRITE_NOT_EXECUTED_MESSAGE = (
 _UNAPPLIED_PLAN_STOP_REASONS = frozenset({"EDIT_NOT_APPLICABLE", "UNSAFE_TEST_DIRECTIVE", "WRITE_DIRECTIVE_NOT_EXECUTED", *GUARD_REFUSAL_TEXTS})
 
 
-def history_notice_text(count: int) -> str:
-    """#555: the model's fixed line as the person reads it, ending with where the names are."""
-    return history_line(count).removeprefix("--- ").removesuffix(" ---").replace("; name one", ". Name one", 1) + " `/why` shows which."
+def history_notice_text(count: int, *, why: bool) -> str:
+    """#555: the model's fixed line as the person reads it; with `why`, where the names are (an engine-absent turn records none)."""
+    sentence = history_line(count).removeprefix("--- ").removesuffix(" ---").replace("; name one", ". Name one", 1)
+    return f"{sentence} `/why` shows which." if why else sentence
 
 
 def _shown(text: str) -> str:

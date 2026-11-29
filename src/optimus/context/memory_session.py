@@ -624,11 +624,15 @@ class MemoryTurn:
         first = self._attempt(run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, chosen, overview_path)
         if first.blocking_stop_reason is None or task == selection_text:
             return first  # #555 I1: a turn that succeeds on main is main's turn
+        # #555: at most two more calls, each main's own; the index's cancellation is checked before each, and cancelled work says nothing
         with self._session.foreground():
             own, history, dropped = resolve_by_origin(task, selection_text, policy, listed, self._session.hints_for(self._scope))
         if not history and not dropped:
             return first  # the stop is the prompt's own
-        if dropped and not self._cancelled():  # the earlier references that did not resolve go; the ones that resolved stay
+        oversized = tuple(path for path in history if self._too_large_alone(path, estimate, budget))
+        history = tuple(path for path in history if path not in oversized)
+        dropped = (*dropped, *(HistoryOmission(path, "too_large") for path in oversized))
+        if dropped and not self._cancelled():  # the earlier references that cannot be attached go; the ones that can stay
             kept = tuple(WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history)
             second = self._attempt(run_id, task, selection_text, (*own, *kept), model_id, estimate, budget, target, chosen, overview_path)
             if second.blocking_stop_reason is None:
@@ -638,6 +642,12 @@ class MemoryTurn:
         final = self._attempt(run_id, task, selection_text, own, model_id, estimate, budget, target, chosen, overview_path)  # a fresh thread's turn
         left_out = (*dropped, *(HistoryOmission(path, "not_attached") for path in history))
         return final if final.blocking_stop_reason is not None else self._with_history_line(final, left_out)
+
+    def _too_large_alone(self, path: str, estimate: Callable[[str], int], budget: int) -> bool:
+        """#555 N1: main's own pack test for one required file over the budget, run on that file alone; an unreadable file is not."""
+        data = self._read(path)
+        return data is not None and _utf8(data) and not assemble_pack(required=(path,), ranked=(), read=self._read, estimate=estimate,
+                                                                    budget_tokens=budget).complete
 
     def _with_history_line(self, result: WorkspaceContextResult, omissions: tuple[HistoryOmission, ...]) -> WorkspaceContextResult:
         """#555: the fixed line after the coverage line, charged to the whole request as the coverage line is (orchestrator ruling 2)."""
@@ -904,3 +914,12 @@ def session_factory(*, memory_root: Path, config_root: Path, settings: OptimusGa
 
 
 __all__ = ["GroundingReport", "MemorySession", "MemoryTurn", "named_symbols", "session_factory"]
+
+
+def _utf8(data: bytes) -> bool:
+    """Whether `data` decodes as UTF-8 (an undecodable file is unreadable, never too large)."""
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
