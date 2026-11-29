@@ -79,7 +79,7 @@ def test_a_small_file_asked_for_by_a_summary_is_sent_whole(workspace):  # noqa: 
     (ExecutionMode.CHAT, 'Summarize "pkg/big.py" then fix it', None),
     (ExecutionMode.AGENT, TASK, None),
 ])
-def test_the_runner_names_a_target_only_for_a_chat_turns_own_summary_task(tmp_path, mode, task, expected):
+def test_the_runner_names_no_outline_target_for_any_turn(tmp_path, mode, task, expected):
     seen: dict = {}
 
     class Memory:
@@ -90,7 +90,9 @@ def test_the_runner_names_a_target_only_for_a_chat_turns_own_summary_task(tmp_pa
     packer = type("Packer", (), {"memory": Memory(), "model_id": "m", "estimate_request": staticmethod(len), "usable_input_tokens": 229_376, "pack_budget": AWARE})()
     request = AgentRunRequest(run_id="r", task=task, execution_mode=mode, workspace_root=tmp_path, max_cost_usd=Decimal("0"))
     AgentRunner(gateway_client=object(), model="m")._turn_context(request, f"earlier: Summarize \"other.py\"\n{task}", packer)  # noqa: SLF001
-    assert seen["overview_path"] == expected, "only the turn's own task counts, never the selection text's history"
+    # Plan 12.15: the outline stays dormant; the runner names no target for any mode, task or history (the parametrized cases keep
+    # Plan 12.14's inputs, where a Chat summary once named one).
+    assert seen.get("overview_path") is None
 
 
 def test_a_summary_target_is_the_one_reference_the_resolver_reads_from_the_same_task():
@@ -176,7 +178,8 @@ def test_an_agent_summary_of_the_oversized_file_plans_from_a_fresh_ranged_read(b
     assert "READ_BLOCK" not in first
 
 
-def test_a_chat_summary_halted_after_its_outline_is_built_sends_nothing(big):
-    """Codex CP2 A4: cancellation at the outline boundary. The outline is prepared, the halt wins, and no request is dispatched."""
+def test_a_chat_summary_of_a_file_over_the_ceiling_refuses_without_an_outline(big):
+    """Plan 12.15: the outline is dormant, so a direct Chat summary of a file over the ceiling is refused before any request is sent
+    (_NoCalls fails on a dispatch), with no outline prepared. Plan 12.14's version of this test checked a halt at the outline boundary."""
     result, packer = _run(big, TASK, ExecutionMode.CHAT, halt_requested=lambda: True)
-    assert result.stop_reason == "CHAT_HALTED" and packer.memory.manifest["outline"] is not None
+    assert result.stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE" and packer.memory.manifest.get("outline") is None

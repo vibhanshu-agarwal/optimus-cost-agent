@@ -1,0 +1,52 @@
+{
+ "schema": "plan12-memory-m2c.closure.v1",
+ "plan": "Plan 12.15 (model-aware context budgets, successor to #243), #673, docs/superpowers/plans/2026-11-27-plan-12-15-model-aware-budgets-implementation.md",
+ "issue": 673,
+ "state": "ADOPTION: the candidate passed qualification and G2, base Q completed and reconciled with two of six screen PASS, and the operator adopted it; Task 6's Windows full suite on the final code head git:14433db264f9cf358d1d5e1096bbca71a08a28dc PASSED with coverage validity established (final-gates.json); push, PR, Linux CI and merge owed; nothing pushed",
+ "identities": {
+  "code_head": "git:14433db264f9cf358d1d5e1096bbca71a08a28dc",
+  "full_suite_head": "git:14433db264f9cf358d1d5e1096bbca71a08a28dc",
+  "branch": "agent/claude/p1215-impl (unpushed)",
+  "qualification_head": "git:1e3b7c9ef29d0f5e0e866030808c529083bb8cea",
+  "g2_head": "git:9f24d606c577d9381603b655560d2adaee7939e3",
+  "base_q_head": "git:b241089dddd2c2c60b9a689c37ad1f069a63be68",
+  "records_commit": "the commit that adds final-gates.json and this rebind; it changes no executable byte"
+ },
+ "adopted": {
+  "decision": "operator, Claude chat 2026-11-29: \"Adopt it\" (reports/plan12-memory-m2c/adoption.json)",
+  "entry": "anthropic/claude-haiku-5.5, context_budget.input_target_usd \"0.012288\" (src/optimus_model_policy/defaults.yaml)",
+  "policy": "m2c-v1: ceiling C 32,768, target T 19,660, legacy floor L 16,384; the pack keeps the exact legacy selection and only adds",
+  "tested_composition": "shipped/attached registry hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740; Auto hex:1f71fe07526190f60adb50c24d847fa09015f5a99624a252322797b38c80529a (optimus-handoff/p1215-task2/census-after.json)"
+ },
+ "evidence": {
+  "qualification": "reports/plan12-memory-m2c/qualification-index.json: run 5 passed all 36 gates and opened the fresh set once; attempts 1-4 stopped before the fresh set, each fixed and dispositioned",
+  "g2": "reports/plan12-memory-m2c/gate-g2.json: smoke, budget gates, over-ceiling probe, rehearsal 12 rows / 8 sends / 4 refusals, zero paid",
+  "zed": "reports/plan12-memory-m2c/zed-ui.json: every /why case in real Zed; findings classified (Z1 by design, Z2 #555, Z3 fixed)",
+  "reversals": "optimus-handoff/p1215-task4/reversal-checks-attempt3.log: 14 of 14 reversals caught at git:670b9f7, each with its failing test named",
+  "q_launch_gate": "reports/plan12-memory-m2c/evaluation-contract.json q_launch (contract hex:cbc1541d... at the release)",
+  "q_dependencies": "reports/plan12-memory-m2c/q-dependencies.json: approved private storage on D: (operator 2026-11-29)",
+  "base_q": "reports/plan12-memory-m2c/q-results-index.json: release p1215-base-q-2026-11-29, 6/6 settled and reconciled, USD 0.007141765 against a USD 0.55296 worst case",
+  "score": "reports/plan12-memory-m2c/q-score.json and support-audit.json: base Q completed and reconciled, two of six screen PASS (QB2 U and F, both reviewers supported); QB2 N and QB1 N, U, F screen FAIL. Claude's unaudited reading: the QB1 answers state both facts correctly and fail on the screen's negation rule (#705)",
+  "cost_comparison": "reports/plan12-memory-m2c/q-cost-comparison.json: per-case input, cached, output and reasoning tokens, billed and repriced uncached USD, F-U, F-N and U-N deltas, cost per success; QB1/F read 5,843 cached tokens and QB1/U none, so QB1 is compared on repriced uncached cost",
+  "full_suite": "reports/plan12-memory-m2c/final-gates.json: git:14433db264f9cf358d1d5e1096bbca71a08a28dc exit 0, 17437 passed, 80 skipped, 414 deselected, 2 warnings in 8470.99s (2:21:10), validate exit 0; every earlier Windows run, complete or not, is kept there",
+  "cp3": "#673: Codex CP3 HOLD (7254289262) fixed by bf69e10, cc86b52 (Fable 7254309406), 3c42ff4 (Codex 7254755548), 20facba (Fable 7254938566); Codex APPROVE WITH NITS on the closeout (7255040917), nits applied in the records commit"
+ },
+ "unrun": {
+  "optional_q": "UNRUN: not elected; no further m2c release is possible after the post-adoption src changes"
+ },
+ "follow_ups": {
+  "#705": "the paid-Q scorer's negation rule fails correct answers",
+  "#706": "the registry prices Haiku 5.5 at its upper tier only; also owns the stale \"staged\" comment in defaults.yaml, deferred because a comment edit changes the pinned input digest",
+  "hld_lld_refresh": "HLD v2.26 and LLD v2.50 do not cover the model-aware budget (ADR-049); the gap is recorded in docs/README.md and the refresh is owned by #673 (Claude)",
+  "agent_halt_after_fit": "Agent dispatches a fitted request when a halt arrives after the fit (planning_loop.py checks the halt only after a failed fit); existing behaviour for every fitted Agent request, not introduced here; Fable 5.2 recommends its own issue (filing needs the operator)",
+  "#555": "comment 7245238691: live evidence and the TOO_LARGE misattribution"
+ },
+ "issue_custody": {
+  "#243": "close on acceptance once the remaining route and outline work is explicitly assigned to #235 (operator authority)",
+  "M2": "close only after the operator confirms every obligation has a disposition",
+  "#463": "custody preserved",
+  "#491": "custody preserved"
+ },
+ "paid_calls": "base Q only: six sends, USD 0.007141765 settled; every other run zero paid",
+ "fresh_set": "consumed once by qualification run 5 (reports/plan12-memory-m2c/fresh-opening.json)"
+}

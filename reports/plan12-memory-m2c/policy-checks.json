@@ -1,0 +1,127 @@
+{
+ "schema": "plan12-memory-m2c.policy-checks.v1",
+ "plan": "12.15",
+ "issue": 673,
+ "task": 2,
+ "head": "git:f6643b1b13cf0d11edc640156b1fec4e1adc5b99",
+ "defaults_yaml_sha256": "hex:8363823a67678643a6077a5fce348e7b7f7d6435d17963db4cb229b43d0db068",
+ "staged": {
+  "model": "anthropic/claude-haiku-5.5",
+  "field": "context_budget.input_target_usd",
+  "value": "0.012288",
+  "status": "staged on the shipped entry, not adopted; live use needs the operator's approval of these hashes (Task 4)"
+ },
+ "compositions": {
+  "shipped (ordinary)": {
+   "effective_hash": {
+    "before": "hex:4d2f637e822841c23ae617d352c81a6472d11771fd7cd7011b3052c12b506338",
+    "after": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740",
+    "moved": true
+   },
+   "approval_literal_sha256": {
+    "before": "hex:94397c942a8b68a5d131a7704b59e1ca868eba19bdb9ec98fdbf2f0b71197147",
+    "after": "hex:992635430ebd150c553bf7dc83dc584c2e7f8cbf4ff6a8face3bd846e6eae613"
+   },
+   "input_target_usd": "0.012288",
+   "pinned_in": [
+    "src/optimus_model_policy/experimental.py",
+    "tests/unit/acp/test_launch_gate_model_registry.py",
+    "tests/unit/model_policy/test_binding.py",
+    "tests/unit/model_policy/test_test_profiles.py",
+    "tests/unit/optimus_gateway/test_main_model_registry.py"
+   ]
+  },
+  "auto": {
+   "effective_hash": {
+    "before": "hex:526153c5c682d8ffbde091869ec83e72a4b1545c555356a77c8e84b1fc85b3d2",
+    "after": "hex:1f71fe07526190f60adb50c24d847fa09015f5a99624a252322797b38c80529a",
+    "moved": true
+   },
+   "approval_literal_sha256": {
+    "before": "hex:65d4f8cbd3867c17b829955634c7f2c35886c51db8953e3afbc1b447e5b522c5",
+    "after": "hex:2f49a4559ed5295e335fe8259ca1822af42a6d7c93e0d828d386f26c03ea77f1"
+   },
+   "input_target_usd": "0.012288",
+   "pinned_in": [
+    "tests/unit/acp/test_auto_launch_composition.py"
+   ]
+  },
+  "test_profile:attached": {
+   "effective_hash": {
+    "before": "hex:4d2f637e822841c23ae617d352c81a6472d11771fd7cd7011b3052c12b506338",
+    "after": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740",
+    "moved": true
+   },
+   "approval_literal_sha256": {
+    "before": "hex:94397c942a8b68a5d131a7704b59e1ca868eba19bdb9ec98fdbf2f0b71197147",
+    "after": "hex:992635430ebd150c553bf7dc83dc584c2e7f8cbf4ff6a8face3bd846e6eae613"
+   },
+   "input_target_usd": "0.012288",
+   "pinned_in": [
+    "src/optimus_model_policy/experimental.py",
+    "tests/unit/acp/test_launch_gate_model_registry.py",
+    "tests/unit/model_policy/test_binding.py",
+    "tests/unit/model_policy/test_test_profiles.py",
+    "tests/unit/optimus_gateway/test_main_model_registry.py"
+   ]
+  },
+  "test_profile:qualification": {
+   "effective_hash": {
+    "before": "hex:a015e40e341f304170048f5967146ebdbc0dafeeed5cbf2d20416fcf21fa3c73",
+    "after": "hex:6ae93a482c76ca9f09517c5a96ed52bb66699147183adda0ca684404bdfc6e43",
+    "moved": true
+   },
+   "approval_literal_sha256": {
+    "before": "hex:c52b3564ffef1cf22edc5af48fbc0a7b198f4bc0b18fa5e466af477c38822ef3",
+    "after": "hex:c785b2c2ef11b6db7c26051d3e3b36962f2a741265c65ab525bc59e1b5b27d43"
+   },
+   "input_target_usd": "0.012288",
+   "pinned_in": [
+    "src/optimus_model_policy/experimental.py",
+    "tests/unit/model_policy/test_test_profiles.py"
+   ]
+  },
+  "test_profile:evaluation": {
+   "effective_hash": {
+    "before": "hex:c235fb1af492a6f9215ba25a47ea8f5038d212f8815128b71e763bd7e49b7440",
+    "after": "hex:74f391be759de06af5d94b22a14b82cf46c0d3ad7be19bb7b4557e877f752f8f",
+    "moved": true
+   },
+   "approval_literal_sha256": {
+    "before": "hex:513bc847270dc8bcda9f1edc45479e7ebdea5c3e4f5b2ca54a3a0c2fc99a08d0",
+    "after": "hex:d4136d0f0e717a1ea56b6c504d1041b0866a93080cac646b8c4ef125c70165b9"
+   },
+   "input_target_usd": "0.012288",
+   "pinned_in": [
+    "src/optimus_model_policy/test_profiles.py",
+    "tests/unit/model_policy/test_test_profiles.py"
+   ]
+  }
+ },
+ "shared_hashes": {
+  "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740": [
+   "shipped (ordinary)",
+   "test_profile:attached"
+  ]
+ },
+ "golden_shipped_display_digest": {
+  "file": "tests/unit/acp/test_launch_gate.py",
+  "before": "hex:2b0cb8bc3042d2fe4d4750897690eb74d4674d3eb71a67721c3cacbb362d47a5",
+  "after": "hex:c61c4346a7317cdd651c484c6010b34ca9756fa77fcdac9197496453cc79bb39",
+  "verified_by": "TestMissingKeyNonDisclosureAndGoldenDigest::test_shipped_golden_digest_adds_only_the_registry_literal"
+ },
+ "rollback": {
+  "proof": "tests/unit/model_policy/test_context_budget_field.py::test_an_entry_without_the_field_keeps_its_canonical_form_and_the_pre_candidate_hash",
+  "pre_candidate_pins": {
+   "shipped (ordinary)": [
+    "tests/unit/model_policy/test_context_budget_field.py"
+   ],
+   "test_profile:attached": [
+    "tests/unit/model_policy/test_context_budget_field.py"
+   ]
+  }
+ },
+ "approvals": {
+  "stale_refused_by": "tests/unit/acp/test_staged_budget_approvals.py (launch gate, run-gateway and Gateway startup, ordinary and Auto)"
+ }
+}

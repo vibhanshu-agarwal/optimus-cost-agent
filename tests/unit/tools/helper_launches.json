@@ -551,6 +551,14 @@
     "git"
    ]
   },
+  "tools/plan12_memory/m2b_evaluate.py::run_qualification_m2c": {
+   "launches": 3,
+   "verdict": "non_python",
+   "tools": [
+    "docker",
+    "git"
+   ]
+  },
   "tools/plan12_memory/m2b_launch.py::_git": {
    "launches": 1,
    "verdict": "non_python",
@@ -562,6 +570,20 @@
    "launches": 3,
    "verdict": "not_reached",
    "reason": "Removes the M2b measurement container (docker, or a caller-built command) in an operator run; no default-selection test calls it."
+  },
+  "tools/plan12_memory/m2c_launch.py::tested_source": {
+   "launches": 2,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
+  },
+  "tools/plan12_memory/m2c_launch.py::verify_g2": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
   },
   "tools/plan12_memory/m3_evaluate.py::_git": {
    "launches": 1,

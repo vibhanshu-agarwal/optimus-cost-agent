@@ -18,7 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -572,11 +572,12 @@ class MemorySession:
         return self._foreground()
 
 
-def pack_limits(pack_budget: BudgetPolicy | None, usable_input_tokens: int) -> tuple[int, int | None]:
-    """The pack's budget and soft target (Plan 12.14): the route's own, computed once before preparation; without one, M1's legacy budget."""
+def pack_limits(pack_budget: BudgetPolicy | None, usable_input_tokens: int) -> tuple[int, int | None, int | None]:
+    """The pack's budget, soft target and legacy floor (Plans 12.14, 12.15): the route's own, computed once before preparation; without
+    one, M1's legacy budget."""
     if pack_budget is None:
-        return min(int(usable_input_tokens * PACK_SHARE), PACK_MAX_TOKENS), None
-    return pack_budget.ceiling, pack_budget.target
+        return min(int(usable_input_tokens * PACK_SHARE), PACK_MAX_TOKENS), None, None
+    return pack_budget.ceiling, pack_budget.target, pack_budget.legacy
 
 
 class MemoryTurn:
@@ -591,6 +592,7 @@ class MemoryTurn:
         self.tools = tools
         self._cancelled = cancelled
         self.manifest: dict[str, Any] = {}
+        self._legacy: tuple[Pack, WorkspaceContextResult] | None = None  # Plan 12.15: the legacy pack and its context, sent only on a fit retry
         self._run_id = ""
         self.on_tool: Callable[[str, str, str, str], None] | None = None  # the host's live tool cards
         self.read_buffer: Callable[[str], str | None] | None = None  # set only when the client advertised it can read its own buffers
@@ -609,9 +611,10 @@ class MemoryTurn:
         is the file a direct summary task asked for (file_outline.summary_target): with a model-aware budget, the pack may outline it when
         it alone is required and too large (Plan 12.14, D4), built from this turn's read, so an edit or unsaved buffer is current."""
         self._run_id = run_id
+        self._legacy = None  # every return below is this preparation's own; none may retry with an earlier one's legacy pack
         policy = self._session.policy
         policy.forget_ignore_files()
-        budget, target = pack_limits(pack_budget, usable_input_tokens)
+        budget, target, legacy = pack_limits(pack_budget, usable_input_tokens)
         chosen = pack_budget or BudgetPolicy("legacy", budget, None)  # the policy this turn was prepared with, recorded on every manifest
         with self._session.foreground():
             named = extract_file_references(selection_text, on_disk(policy.root), self._session.listing_for(()))  # whole paths decide whether the cached listing will do (#634, #701)
@@ -623,19 +626,49 @@ class MemoryTurn:
                 return self._blocked(diagnostics, stop_reason, message)
             required = tuple(dict.fromkeys(item.candidates[0] for item in diagnostics if item.status is WorkspaceReferenceStatus.RESOLVED))
             self._capture_buffers(required)
-        retrieval, pack = self._retrieve(selection_text, required, estimate, budget, task, target, overview_path)
+        retrieval, pack = self._retrieve(selection_text, required, estimate, budget, task, target, overview_path, legacy)
         if retrieval.state != "ok" or pack is None:
             return self._today(task=selection_text, retrieval=retrieval, prompt=task, policy=chosen)
         if not pack.complete:
             return self._incomplete(diagnostics, pack)
-        coverage_line = self._coverage_line(retrieval, pack)
-        text = f"{pack.text}\n{coverage_line}" if pack.text else coverage_line
         self.manifest = self._manifest(retrieval, pack, model_id=model_id, policy=chosen, task_terms=len(task.split()))
         self._session.write_manifest(run_id, self.manifest)
+        if pack.legacy_text is not None and pack.legacy_selected is not None and pack.legacy_file_sha256s is not None:
+            # Plan 12.15: the legacy selection as a pack of its own, so a fit retry records what it sent, not the grown pack (Codex CP3)
+            legacy_pack = replace(pack, text=pack.legacy_text, tokens=estimate(pack.legacy_text), selected=pack.legacy_selected,
+                                  file_sha256s=pack.legacy_file_sha256s, legacy_text=None, legacy_selected=None, legacy_file_sha256s=None)
+            self._legacy = (legacy_pack, self._result(retrieval, legacy_pack, required, diagnostics, policy, None))
+        return self._result(retrieval, pack, required, diagnostics, policy, None if self._legacy is None else self._legacy[1].text)
+
+    def _result(self, retrieval: Retrieval, pack: Pack, required: tuple[str, ...], diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], policy: Any,
+                fallback_text: str | None) -> WorkspaceContextResult:
+        """One pack as the turn's context: its text with its own scope line, the files it shows and leaves out, for lineage and /why."""
+        coverage_line = self._coverage_line(retrieval, pack)
+        text = f"{pack.text}\n{coverage_line}" if pack.text else coverage_line
         omitted = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure == "omitted"))
         shown = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure != "omitted"))  # Codex CP2 review 3, finding 3
         return WorkspaceContextResult(text=text, max_total_bytes=DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES, used_bytes=len(text.encode("utf-8")), prioritized_paths=required, omitted_paths=omitted,
-                                      diagnostics=diagnostics, file_sha256s=dict(pack.file_sha256s), shown_paths=shown, policy_revision=policy.revision())
+                                      diagnostics=diagnostics, file_sha256s=dict(pack.file_sha256s), shown_paths=shown, policy_revision=policy.revision(),
+                                      fallback_text=fallback_text)
+
+    def record_fit_retry(self) -> WorkspaceContextResult | None:
+        """Plan 12.15: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation fitted and is used. The
+        manifest becomes that pack's (its rows, tokens and the fit-retry mark, body-free, for /why), and its context is returned so the
+        turn's lineage records the files it actually carried (Codex CP3), never the grown pack's."""
+        if not self.manifest or self._legacy is None:
+            return None
+        legacy_pack, result = self._legacy
+        self.manifest = {**self.manifest, "budget": {**self.manifest["budget"], "tokens": legacy_pack.tokens},
+                         "selected": [asdict(item) for item in legacy_pack.selected], "fit_retry": "legacy"}
+        self._session.write_manifest(self._run_id, self.manifest)
+        return result
+
+    def record_later_fit_retry(self) -> None:
+        """Plan 12.15: a later Chat request in this turn was rebuilt with the legacy pack after an earlier one carried the grown pack, which
+        holds every legacy block. The rows stay the grown pack's (what the turn sent); only the mark is added for /why."""
+        if self.manifest and self._legacy is not None:
+            self.manifest = {**self.manifest, "fit_retry": "legacy-later"}
+            self._session.write_manifest(self._run_id, self.manifest)
 
     def _capture_buffers(self, required: Sequence[str]) -> None:
         """The editor's text for the files this task names, where it differs from disk. The policy decides first, so a denied file is
@@ -658,7 +691,7 @@ class MemoryTurn:
                 self._overlay[path] = data
 
     def _retrieve(self, text: str, required: Sequence[str], estimate: Callable[[str], int], budget: int, task: str, target: int | None = None,
-                  overview_path: str | None = None) -> tuple[Retrieval, Pack | None]:
+                  overview_path: str | None = None, legacy: int | None = None) -> tuple[Retrieval, Pack | None]:
         query = text[:_QUERY_CHARS]
         symbols = named_symbols(task)
         pack: Pack | None = None
@@ -668,7 +701,7 @@ class MemoryTurn:
                 if retrieval.state != "ok":
                     return retrieval, None
                 pack = assemble_pack(required=required, ranked=retrieval.ranked, read=self._read, estimate=estimate, budget_tokens=budget, target_tokens=target,
-                                     overview_path=overview_path)
+                                     overview_path=overview_path, legacy_tokens=legacy)
             # The wait below is outside: the worker gives way to a busy turn, so it could not do this repair while one was waiting for it.
             if not pack.stale_paths or attempt == _RECONCILE_ATTEMPTS or self._cancelled():
                 return retrieval, pack

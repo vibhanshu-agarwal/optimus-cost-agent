@@ -7497,6 +7497,78 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m2b_evaluate:_durable_write:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the fresh-set opening record, created once ('x' mode), flushed and synced before the fresh fixture is read; it holds the schema, the run label, git ids, the cases and fixture digests, the report's repository-relative path and a fixed rule string.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m2c_qualification.py::test_the_historical_sets_run_first_and_the_opening_is_durable_before_the_fresh_fixture_is_read",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m2b_evaluate:_durable_write:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the fresh-set opening record, created once ('x' mode), flushed and synced before the fresh fixture is read; it holds the schema, the run label, git ids, the cases and fixture digests, the report's repository-relative path and a fixed rule string.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m2c_qualification.py::test_the_historical_sets_run_first_and_the_opening_is_durable_before_the_fresh_fixture_is_read",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m2b_evaluate:_durable_write:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the fresh-set opening record, created once ('x' mode), flushed and synced before the fresh fixture is read; it holds the schema, the run label, git ids, the cases and fixture digests, the report's repository-relative path and a fixed rule string.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m2c_qualification.py::test_the_historical_sets_run_first_and_the_opening_is_durable_before_the_fresh_fixture_is_read",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m2b_evaluate:run_qualification_m2c:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: copies an earlier attempt's qualification report, byte for byte, beside itself before a disposed rerun; the report it writes goes through _write (counts, budgets, digests, git ids, case ids, repository-relative paths).",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m2c_qualification.py::test_an_earlier_attempt_is_kept_and_a_rerun_needs_its_disposition",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m2c_launch:_durable_claim:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the paid release's one-use record, created once ('x' mode) and synced before anything is provisioned; it holds the release id and kind, the head, the contract digest and the output's repository-relative path.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m2c_launch.py::test_the_paid_run_claims_its_release_before_provisioning_and_never_twice",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m2c_launch:_durable_claim:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the paid release's one-use record, created once ('x' mode) and synced before anything is provisioned; it holds the release id and kind, the head, the contract digest and the output's repository-relative path.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m2c_launch.py::test_the_paid_run_claims_its_release_before_provisioning_and_never_twice",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m2c_launch:_durable_claim:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the paid release's one-use record, created once ('x' mode) and synced before anything is provisioned; it holds the release id and kind, the head, the contract digest and the output's repository-relative path.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m2c_launch.py::test_the_paid_run_claims_its_release_before_provisioning_and_never_twice",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m2c_launch:run_gate:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the G2 report it writes goes through m2b_evaluate._write (counts, digests, git ids, case ids, arms, budgets, booleans and the launcher's own refusal texts or error type names); no file body, request or answer text, credential or exception text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m2c_launch.py::test_g2_refuses_without_its_release_before_anything_starts",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m2b_evaluate:_CauseRecorder.call:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: _CauseRecorder.call reads an unavailable index call's text only to keep it when it is a fixed store code (capital letters and underscores) or the route's own fixed message, else records 'other'; the cause chain is kept by exception type name only, and the original error is re-raised unchanged.",
+      "sanitizer": "allow-list match on fixed codes; free text becomes 'other'; the error is re-raised, not written",
+      "test_node": "tests/unit/tools/test_plan12_memory_m2c_qualification.py::test_an_unavailable_call_records_its_fixed_code_and_never_free_text",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan1126_runtime_audit.composite_report:_cell:json_serialization",
       "policy": "protocol-only",
       "rationale": "Formats values from the caller-supplied report model for the local Markdown artifact. This path does not collect runtime diagnostics or send data.",

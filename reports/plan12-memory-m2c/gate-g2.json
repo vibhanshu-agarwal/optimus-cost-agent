@@ -1,0 +1,515 @@
+{
+ "budget": {
+  "budget": {
+   "C": 32768,
+   "L": 16384,
+   "T": 19660,
+   "U": 16384
+  },
+  "budget_gates": {
+   "checks": {
+    "QB1: F gains substantive context and keeps U's pack": true,
+    "QB2: F gains substantive context and keeps U's pack": true,
+    "QB3: F sends the whole required section, U cannot": true,
+    "QB4: F sends the whole required section, U cannot": true,
+    "every paid case once": true
+   },
+   "passes": true
+  },
+  "rows": [
+   {
+    "C": 32768,
+    "R": 7431,
+    "T": 19660,
+    "arms": {
+     "BU": {
+      "budget": 16384,
+      "complete": true,
+      "full_input_tokens": 29377,
+      "optional_digest": "hex:166d54a54aa45aee72200027ab9f242c3c3d99d00ec6e6a817118a78d220617b",
+      "optional_items": 18,
+      "optional_room": 8953,
+      "outline": false,
+      "outline_section_tokens": null,
+      "pack_bytes": 15549,
+      "pack_sha256": "hex:28f8ab5bd33c6b282498ad71ee1ce72ebaa054647f4bad6d06e88634f1859055",
+      "tokens": 15821
+     },
+     "F": {
+      "budget": 19660,
+      "complete": true,
+      "full_input_tokens": 32630,
+      "optional_digest": "hex:39329b1c04c18383c646e13cb6c21c5f1ef1fc8e7d6918a573c0797e7180ee71",
+      "optional_items": 28,
+      "optional_room": 12229,
+      "outline": false,
+      "outline_section_tokens": null,
+      "pack_bytes": 18802,
+      "pack_sha256": "hex:b95e75a443c012c354ec7b7b6652e8169229d8e5d97519aa2efdd632194fa575",
+      "tokens": 19074
+     }
+    },
+    "case_id": "QB1",
+    "f_keeps_u": true,
+    "fits_q_cap": true,
+    "gained": true,
+    "kind": "ordinary-fit",
+    "legacy": 16384,
+    "r_in_legacy_to_ceiling": false,
+    "substantive_change": true
+   },
+   {
+    "C": 32768,
+    "R": 14754,
+    "T": 19660,
+    "arms": {
+     "BU": {
+      "budget": 16384,
+      "complete": true,
+      "full_input_tokens": 29375,
+      "optional_digest": "hex:09a6529dd0e3212d2d611e0a13ef3508a80577bbd96f315222dcbbe1d0839454",
+      "optional_items": 5,
+      "optional_room": 1630,
+      "outline": false,
+      "outline_section_tokens": null,
+      "pack_bytes": 15559,
+      "pack_sha256": "hex:9fde16896c3e67eca2ee8a1b46a76f0cd4ff1e1e89797f58767734c4c969310f",
+      "tokens": 15831
+     },
+     "F": {
+      "budget": 19660,
+      "complete": true,
+      "full_input_tokens": 32569,
+      "optional_digest": "hex:ac7a4987ccabd0565e069c123cfe51266e88e9d77e5b5d8825178c12c2c30fef",
+      "optional_items": 9,
+      "optional_room": 4906,
+      "outline": false,
+      "outline_section_tokens": null,
+      "pack_bytes": 18753,
+      "pack_sha256": "hex:871c2c91e7b67bc35b68a43c6e2c8c0e5f35489998332740950e1d81550c6802",
+      "tokens": 19025
+     }
+    },
+    "case_id": "QB2",
+    "f_keeps_u": true,
+    "fits_q_cap": true,
+    "gained": true,
+    "kind": "ordinary-fit",
+    "legacy": 16384,
+    "r_in_legacy_to_ceiling": false,
+    "substantive_change": true
+   },
+   {
+    "C": 32768,
+    "R": 18799,
+    "T": 19660,
+    "arms": {
+     "BU": {
+      "budget": 16384,
+      "complete": false,
+      "full_input_tokens": null,
+      "optional_digest": "hex:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "optional_items": 0,
+      "optional_room": null,
+      "outline": false,
+      "outline_section_tokens": null,
+      "pack_bytes": 0,
+      "pack_sha256": "hex:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tokens": 0
+     },
+     "F": {
+      "budget": 19823,
+      "complete": true,
+      "full_input_tokens": 32993,
+      "optional_digest": "hex:7ed34d276d67394c582bba7626c5251b3f12e3ce55b45fbe7fca0f9634cd195f",
+      "optional_items": 2,
+      "optional_room": 1024,
+      "outline": false,
+      "outline_section_tokens": null,
+      "pack_bytes": 19216,
+      "pack_sha256": "hex:e13ef636cb26a204f56a830a87d872a1083f636236275c08bdd4ac3cbaef1e6a",
+      "tokens": 19488
+     }
+    },
+    "case_id": "QB3",
+    "f_keeps_u": false,
+    "fits_q_cap": true,
+    "gained": false,
+    "kind": "required-over-legacy",
+    "legacy": 16384,
+    "r_in_legacy_to_ceiling": true,
+    "substantive_change": true
+   },
+   {
+    "C": 32768,
+    "R": 21053,
+    "T": 19660,
+    "arms": {
+     "BU": {
+      "budget": 16384,
+      "complete": false,
+      "full_input_tokens": null,
+      "optional_digest": "hex:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "optional_items": 0,
+      "optional_room": null,
+      "outline": false,
+      "outline_section_tokens": null,
+      "pack_bytes": 0,
+      "pack_sha256": "hex:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tokens": 0
+     },
+     "F": {
+      "budget": 22077,
+      "complete": true,
+      "full_input_tokens": 35323,
+      "optional_digest": "hex:b3716df17fe6a39a875b5e8df66b1ff5bea9e35ba13a4e0994892cbc61324215",
+      "optional_items": 1,
+      "optional_room": 1024,
+      "outline": false,
+      "outline_section_tokens": null,
+      "pack_bytes": 21532,
+      "pack_sha256": "hex:fdf514e4cf9bcdaf90249a74a058868f49937840ccccee5bdd9288991ebe05b2",
+      "tokens": 21804
+     }
+    },
+    "case_id": "QB4",
+    "f_keeps_u": false,
+    "fits_q_cap": true,
+    "gained": false,
+    "kind": "required-over-legacy",
+    "legacy": 16384,
+    "r_in_legacy_to_ceiling": true,
+    "substantive_change": true
+   }
+  ]
+ },
+ "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+ "contract": "m2c-v1",
+ "counts": [
+  12,
+  8,
+  4
+ ],
+ "embedding": {
+  "embedded": 0,
+  "reused": 32793
+ },
+ "head": "git:9f24d606c577d9381603b655560d2adaee7939e3",
+ "input_target_usd": "0.012288",
+ "label": "plan12.15-task4-g2",
+ "passes": true,
+ "pinned": {
+  "reports/plan12-memory-m2c/cases.json": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+  "tools/plan12_memory/m2b_evaluate.py": "hex:943fbc4fcd9bf7b5f1e39629879452c243a0c627ca7fff4003a6399f3698d3ee",
+  "tools/plan12_memory/m2b_launch.py": "hex:01c810f60c9828dd4a3fffef5e6b7954141e4ec0a3c3c964d789a16d390a1d5d",
+  "tools/plan12_memory/m2b_paid.py": "hex:eb71722891b9296b001fcdf07d5eeaf9089de2fea0ba4af29a5109caa5dee225",
+  "tools/plan12_memory/m2b_score.py": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+  "tools/plan12_memory/m2c_launch.py": "hex:77bfb6e1dc43eba34b9a7705535a5963e6539258d4573759b72fcba6d11f2134"
+ },
+ "probe": {
+  "arm": "F",
+  "case_id": "QO1",
+  "passes": true,
+  "problems": [],
+  "sends": 0,
+  "stop_reason": "REQUIRED_WORKSPACE_FILE_TOO_LARGE",
+  "visible_notice": true
+ },
+ "qualification_sha256": "hex:14681b23a3b728986ca12acc4219df9e716e293f14ec1bc63cb18e9c89222d7f",
+ "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740",
+ "rehearsal": {
+  "outline_available": false,
+  "passes": true,
+  "problems": [],
+  "provider_calls": 8,
+  "release": "rehearsal",
+  "rows": [
+   {
+    "arm": "N",
+    "binding": {
+     "model": "anthropic/claude-haiku-5.5",
+     "output_cap": 2048,
+     "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"
+    },
+    "cache_prefix_chars": null,
+    "case_id": "QB1",
+    "degraded": [],
+    "epoch": null,
+    "input_masked_sha256": "hex:e5f00e39b06cfda8a99ba8940a224803da13d418fe95e3cfbf72e0b40fdfcd51",
+    "input_sha256": "hex:e5f00e39b06cfda8a99ba8940a224803da13d418fe95e3cfbf72e0b40fdfcd51",
+    "limit_line": false,
+    "pack_sha256": null,
+    "position": 1,
+    "prefix_sha256": null,
+    "retrieval_evidence": "no memory turn",
+    "sent": true,
+    "terminal": "settled",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   },
+   {
+    "arm": "U",
+    "binding": {
+     "model": "anthropic/claude-haiku-5.5",
+     "output_cap": 2048,
+     "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"
+    },
+    "cache_prefix_chars": 12675,
+    "case_id": "QB1",
+    "degraded": [],
+    "epoch": 8,
+    "input_masked_sha256": "hex:0e69d350ff0f0dc9e2b014d0a2571b4afdb6b3fbdbaba8940e6b2555de0425c0",
+    "input_sha256": "hex:ad2c96d1c34f342433d20e5e33dc4595847c305c17b70644b50783c53b87dcc4",
+    "limit_line": true,
+    "pack_sha256": "hex:28f8ab5bd33c6b282498ad71ee1ce72ebaa054647f4bad6d06e88634f1859055",
+    "position": 2,
+    "prefix_sha256": "hex:e168b132653d9d3f91f17b7837b914b3146dcb8077de93e3c5d8513424d31b58",
+    "retrieval_evidence": "manifest",
+    "sent": true,
+    "terminal": "settled",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   },
+   {
+    "arm": "F",
+    "binding": {
+     "model": "anthropic/claude-haiku-5.5",
+     "output_cap": 2048,
+     "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"
+    },
+    "cache_prefix_chars": 12675,
+    "case_id": "QB1",
+    "degraded": [],
+    "epoch": 8,
+    "input_masked_sha256": "hex:339911fc0716c259336f8093db04c429565f15830a05570b1a6800f4dc440f9f",
+    "input_sha256": "hex:9ed18a046f1ba9dca0187910a0a2dd635d6f881536d0e3ed4f7ce9195c3d2307",
+    "limit_line": true,
+    "pack_sha256": "hex:b95e75a443c012c354ec7b7b6652e8169229d8e5d97519aa2efdd632194fa575",
+    "position": 3,
+    "prefix_sha256": "hex:e168b132653d9d3f91f17b7837b914b3146dcb8077de93e3c5d8513424d31b58",
+    "retrieval_evidence": "manifest",
+    "sent": true,
+    "terminal": "settled",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   },
+   {
+    "arm": "F",
+    "binding": {
+     "model": "anthropic/claude-haiku-5.5",
+     "output_cap": 2048,
+     "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"
+    },
+    "cache_prefix_chars": 12675,
+    "case_id": "QB2",
+    "degraded": [],
+    "epoch": 8,
+    "input_masked_sha256": "hex:6cdaf319261c1418c105e20528d6767cecc177c8071e729bf778145284a44066",
+    "input_sha256": "hex:9c08b696f121525f70e2e6fe9097e7a29a9acb7bdf8f92586f7db523308696bc",
+    "limit_line": true,
+    "pack_sha256": "hex:871c2c91e7b67bc35b68a43c6e2c8c0e5f35489998332740950e1d81550c6802",
+    "position": 4,
+    "prefix_sha256": "hex:e168b132653d9d3f91f17b7837b914b3146dcb8077de93e3c5d8513424d31b58",
+    "retrieval_evidence": "manifest",
+    "sent": true,
+    "terminal": "settled",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   },
+   {
+    "arm": "U",
+    "binding": {
+     "model": "anthropic/claude-haiku-5.5",
+     "output_cap": 2048,
+     "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"
+    },
+    "cache_prefix_chars": 12675,
+    "case_id": "QB2",
+    "degraded": [],
+    "epoch": 8,
+    "input_masked_sha256": "hex:70654dbb53868294acafbda920baa669e320149fcaaea45b07316ad8b8b38a2c",
+    "input_sha256": "hex:ccd11c3314f8abc7bdc74e90c94225b03d19a4dd8331a277a82b66d43f763ddf",
+    "limit_line": true,
+    "pack_sha256": "hex:9fde16896c3e67eca2ee8a1b46a76f0cd4ff1e1e89797f58767734c4c969310f",
+    "position": 5,
+    "prefix_sha256": "hex:e168b132653d9d3f91f17b7837b914b3146dcb8077de93e3c5d8513424d31b58",
+    "retrieval_evidence": "manifest",
+    "sent": true,
+    "terminal": "settled",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   },
+   {
+    "arm": "N",
+    "binding": {
+     "model": "anthropic/claude-haiku-5.5",
+     "output_cap": 2048,
+     "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"
+    },
+    "cache_prefix_chars": null,
+    "case_id": "QB2",
+    "degraded": [],
+    "epoch": null,
+    "input_masked_sha256": "hex:f25342fefbd33e7cb37da00b2392aa361a1a2c2ddb19cccd43a7993d114fca9d",
+    "input_sha256": "hex:f25342fefbd33e7cb37da00b2392aa361a1a2c2ddb19cccd43a7993d114fca9d",
+    "limit_line": false,
+    "pack_sha256": null,
+    "position": 6,
+    "prefix_sha256": null,
+    "retrieval_evidence": "no memory turn",
+    "sent": true,
+    "terminal": "settled",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   },
+   {
+    "arm": "U",
+    "binding": null,
+    "cache_prefix_chars": null,
+    "case_id": "QB3",
+    "degraded": [],
+    "epoch": 8,
+    "input_masked_sha256": null,
+    "input_sha256": null,
+    "limit_line": null,
+    "pack_sha256": null,
+    "position": 7,
+    "prefix_sha256": null,
+    "retrieval_evidence": "retrieval, then a refusal before the manifest",
+    "sent": false,
+    "terminal": "expected_zero_call",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   },
+   {
+    "arm": "F",
+    "binding": {
+     "model": "anthropic/claude-haiku-5.5",
+     "output_cap": 2048,
+     "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"
+    },
+    "cache_prefix_chars": 12675,
+    "case_id": "QB3",
+    "degraded": [],
+    "epoch": 8,
+    "input_masked_sha256": "hex:684bcca6b7819f201f580db77c26600e849b045a2090ba8a77d03bd88f78afe8",
+    "input_sha256": "hex:013ecf06720042208942d6cac0cbf048a4bbb78ec66a7591a8f91508e2af9b61",
+    "limit_line": true,
+    "pack_sha256": "hex:e13ef636cb26a204f56a830a87d872a1083f636236275c08bdd4ac3cbaef1e6a",
+    "position": 8,
+    "prefix_sha256": "hex:e168b132653d9d3f91f17b7837b914b3146dcb8077de93e3c5d8513424d31b58",
+    "retrieval_evidence": "manifest",
+    "sent": true,
+    "terminal": "settled",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   },
+   {
+    "arm": "N",
+    "binding": null,
+    "cache_prefix_chars": null,
+    "case_id": "QB3",
+    "degraded": [],
+    "epoch": null,
+    "input_masked_sha256": null,
+    "input_sha256": null,
+    "limit_line": null,
+    "pack_sha256": null,
+    "position": 9,
+    "prefix_sha256": null,
+    "retrieval_evidence": "no memory turn",
+    "sent": false,
+    "terminal": "expected_zero_call",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   },
+   {
+    "arm": "N",
+    "binding": null,
+    "cache_prefix_chars": null,
+    "case_id": "QB4",
+    "degraded": [],
+    "epoch": null,
+    "input_masked_sha256": null,
+    "input_sha256": null,
+    "limit_line": null,
+    "pack_sha256": null,
+    "position": 10,
+    "prefix_sha256": null,
+    "retrieval_evidence": "no memory turn",
+    "sent": false,
+    "terminal": "expected_zero_call",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   },
+   {
+    "arm": "F",
+    "binding": {
+     "model": "anthropic/claude-haiku-5.5",
+     "output_cap": 2048,
+     "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"
+    },
+    "cache_prefix_chars": 12675,
+    "case_id": "QB4",
+    "degraded": [],
+    "epoch": 8,
+    "input_masked_sha256": "hex:7db9891702c0ae0edde20fd6a18cfefd9fbc2ab898802499a81338598b34522b",
+    "input_sha256": "hex:bad32c3261dc50f7e1e2f24966af68b9330a4af656342c0d7c671b70aac08b49",
+    "limit_line": true,
+    "pack_sha256": "hex:fdf514e4cf9bcdaf90249a74a058868f49937840ccccee5bdd9288991ebe05b2",
+    "position": 11,
+    "prefix_sha256": "hex:e168b132653d9d3f91f17b7837b914b3146dcb8077de93e3c5d8513424d31b58",
+    "retrieval_evidence": "manifest",
+    "sent": true,
+    "terminal": "settled",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   },
+   {
+    "arm": "U",
+    "binding": null,
+    "cache_prefix_chars": null,
+    "case_id": "QB4",
+    "degraded": [],
+    "epoch": 8,
+    "input_masked_sha256": null,
+    "input_sha256": null,
+    "limit_line": null,
+    "pack_sha256": null,
+    "position": 12,
+    "prefix_sha256": null,
+    "retrieval_evidence": "retrieval, then a refusal before the manifest",
+    "sent": false,
+    "terminal": "expected_zero_call",
+    "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+   }
+  ],
+  "schema": "plan12-memory-m2b.rehearsal.v2",
+  "sends": 8,
+  "summary_calls": 0,
+  "u_equals_b": false
+ },
+ "schema": "plan12-memory-m2c.gate-g2.v1",
+ "smoke": {
+  "arm": "F",
+  "case_id": "QB1",
+  "epoch": 8,
+  "passes": true,
+  "problems": []
+ },
+ "tariff_id": "d3-haiku-5.5-uncached-2026-09-30",
+ "tree": "git:d0619170da8e8d21127e50054287f85ccd358bc2",
+ "trees": [
+  {
+   "checkout_head": "git:ed1655c61f6ff910161aebf38b367578cafc29a1",
+   "checkout_tree": "git:5d9b0250beaaa1085eda508123df5e043bf14e33",
+   "coverage": {
+    "complete": true,
+    "excluded": 0,
+    "files_indexed": 2033,
+    "files_total": 2033,
+    "parsed_loc": {
+     "markdown": 125179,
+     "python": 339703,
+     "text": 344
+    },
+    "records": 34812,
+    "unsupported": 400
+   },
+   "epoch": 8,
+   "map_chars": 11978,
+   "revision": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+   "seconds": 138.5,
+   "tree": "git:fb0302636ad3692e3e212ec2b7b84a4a76d0a016"
+  }
+ ]
+}

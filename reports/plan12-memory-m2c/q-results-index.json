@@ -1,0 +1,105 @@
+{
+ "schema": "plan12-memory-m2c.q-results-index.v1",
+ "plan": "12.15",
+ "issue": 673,
+ "release": {
+  "id": "p1215-base-q-2026-11-29",
+  "kind": "base",
+  "head": "git:b241089dddd2c2c60b9a689c37ad1f069a63be68",
+  "authorization": "operator, Claude's chat 2026-11-29: \"Release base Q\"; \"Yes, use 8765\""
+ },
+ "result": {
+  "stopped": null,
+  "rows": 6,
+  "attempts_used": 6,
+  "unknown_attempts": 0,
+  "usd_settled": "0.007141765",
+  "usd_worst_case": "0.55296",
+  "usd_cap": "0.75"
+ },
+ "rows": [
+  {
+   "case": "QB1",
+   "arm": "N",
+   "position": 1,
+   "logical_requests": 1,
+   "attempts": 1,
+   "outcome": "completed",
+   "emitted_answer": true,
+   "usd_actual": "0.0011657",
+   "reconciliation_problems": 0
+  },
+  {
+   "case": "QB1",
+   "arm": "U",
+   "position": 2,
+   "logical_requests": 1,
+   "attempts": 1,
+   "outcome": "completed",
+   "emitted_answer": true,
+   "usd_actual": "0.001886475",
+   "reconciliation_problems": 0
+  },
+  {
+   "case": "QB1",
+   "arm": "F",
+   "position": 3,
+   "logical_requests": 1,
+   "attempts": 1,
+   "outcome": "completed",
+   "emitted_answer": true,
+   "usd_actual": "0.00131623",
+   "reconciliation_problems": 0
+  },
+  {
+   "case": "QB2",
+   "arm": "F",
+   "position": 4,
+   "logical_requests": 1,
+   "attempts": 1,
+   "outcome": "completed",
+   "emitted_answer": true,
+   "usd_actual": "0.00099843",
+   "reconciliation_problems": 0
+  },
+  {
+   "case": "QB2",
+   "arm": "U",
+   "position": 5,
+   "logical_requests": 1,
+   "attempts": 1,
+   "outcome": "completed",
+   "emitted_answer": true,
+   "usd_actual": "0.00084783",
+   "reconciliation_problems": 0
+  },
+  {
+   "case": "QB2",
+   "arm": "N",
+   "position": 6,
+   "logical_requests": 1,
+   "attempts": 1,
+   "outcome": "completed",
+   "emitted_answer": true,
+   "usd_actual": "0.0009271",
+   "reconciliation_problems": 0
+  }
+ ],
+ "why_not_tracked": "the paid report and the release claim carry bare hex values (the registry hash, the head) that the local secret scan flags",
+ "files": [
+  {
+   "file": "reports/plan12-memory-m2c/paid-attempts.json",
+   "bytes": 25567,
+   "sha256": "hex:b2e46e02a802514a85fd908194ba92ca5309bbb15ffd9b4dc7102f938e21f6e6",
+   "sealed_copy": "D:/Projects/Development/Python/optimus-cost-agent-backup/plan12-15/q-results/paid-attempts.json",
+   "in_git": false
+  },
+  {
+   "file": "reports/plan12-memory-m2c/releases/p1215-base-q-2026-11-29.json",
+   "bytes": 269,
+   "sha256": "hex:76e10cc6f3fba51e8089b3ae061f23cd36cefbc6e068b219f79c198a417d4f8d",
+   "sealed_copy": "D:/Projects/Development/Python/optimus-cost-agent-backup/plan12-15/q-results/releases/p1215-base-q-2026-11-29.json",
+   "in_git": false
+  }
+ ]
+}

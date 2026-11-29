@@ -1,4 +1,4 @@
-"""Plan 12.14 (D3): ModelEntry.context_budget.input_target_usd. Omitted when absent, so every existing composition keeps its hash."""
+"""Plans 12.14 and 12.15: ModelEntry.context_budget.input_target_usd. Omitted when absent, so a composition without it keeps its hash."""
 
 from __future__ import annotations
 
@@ -20,11 +20,29 @@ def _override(tmp_path: Path, value: str) -> Path:
     return path
 
 
-def test_an_entry_without_the_field_keeps_its_canonical_form_and_the_shipped_hash():
+PRE_CANDIDATE_HASH = "4d2f637e822841c23ae617d352c81a6472d11771fd7cd7011b3052c12b506338"  # pragma: allowlist secret - registry identity, not a credential
+
+
+def test_the_staged_entry_carries_the_plan_12_15_target_and_the_shipped_hash():
+    """Plan 12.15 Task 2: the candidate is staged on the shipped entry (not adopted); the shipped hash is its composition's."""
     snapshot = trusted_snapshot()
     entry = snapshot.policy.models[HAIKU]
+    assert entry.context_budget is not None and entry.context_budget.input_target_usd == Decimal("0.012288")
+    assert entry.model_dump(mode="json")["context_budget"] == {"input_target_usd": "0.012288"}
+    assert snapshot.effective_hash == SHIPPED_DEFAULTS_HASH != PRE_CANDIDATE_HASH
+
+
+def test_an_entry_without_the_field_keeps_its_canonical_form_and_the_pre_candidate_hash(tmp_path):
+    """Field omission keeps the canonical form: removing the staged lines restores exactly the pre-change hash (the rollback proof)."""
+    text = packaged_defaults().read_text(encoding="utf-8")
+    staged = '    context_budget: {input_target_usd: "0.012288"}\n'
+    assert text.count(staged) == 1
+    rolled_back = tmp_path / "defaults.yaml"
+    rolled_back.write_text(text.replace(staged, ""), encoding="utf-8")
+    snapshot = load_registry(rolled_back)
+    entry = snapshot.policy.models[HAIKU]
     assert entry.context_budget is None and "context_budget" not in entry.model_dump(mode="json")
-    assert snapshot.effective_hash == SHIPPED_DEFAULTS_HASH
+    assert snapshot.effective_hash == PRE_CANDIDATE_HASH
 
 
 def test_the_field_is_a_positive_decimal_and_changes_the_hash(tmp_path):

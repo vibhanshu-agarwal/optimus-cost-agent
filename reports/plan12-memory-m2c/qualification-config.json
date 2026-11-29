@@ -1,0 +1,22 @@
+{
+ "schema": "plan12-memory-m2c.qualification-config.v1",
+ "contract": "m2c-v1",
+ "label": "plan12.15-task4-qualification",
+ "authorization": "operator, Claude's chat 2026-11-28: \"Yes, run it\" (the fifth Task 4 qualification run on the same released resources: index Redis p1215-index-test-redis on 127.0.0.1:6401, 1,024 MiB, an index-only Gateway with an unroutable upstream, zero paid; it opens the fresh set once). Earlier runs: \"Yes, release it\" (attempt 1), \"Yes, rerun it\" (attempt 2), \"Yes, run it\" (attempt 3) and \"Yes, run it\" (attempt 4), the same day",
+ "rerun_disposition": {"prior_report_sha256": "hex:f4bc318a71a5589bd598624274673897dca8ebb470e3d26e7d4bcf0b071e27c5", "by": "operator, Claude's chat 2026-11-28: \"Yes, run it\"", "reason": "attempt 4 (head bfdec01) measured all five historical sets and stopped before the fresh set, which was not opened: \"F keeps every item and block U showed\" failed on 20 of 57 rows, all because the evaluator could not rebuild a correct pack (a walrus in a generator rebound the signature loop's variable, so a body item whose signature line was left out gave a wrong rendering and no block evidence); items and met held on every row. 6c8af34 fixes it, pairs hits by position, takes F's fullest tier per key and also compares tiers by hit id. Earlier reports are kept as qualification.prior-<digest>.json; this one is kept beside the new report.", "earlier": [{"prior_report_sha256": "hex:5c41984735c58a15a9782a3f7c7d21c57be87dc008f75314a35ea6d84073cac5", "by": "operator, Claude's chat 2026-11-28: \"Yes, run it\"", "reason": "attempt 3 (head e128722): two gates coded stricter than the plan (tier in item identity; a footer quoted mid-line counted as framing); fixed by 4268baf"}, {"prior_report_sha256": "hex:39f6de515a6edd0743cff27385cb8d5cbd178ed81ee0ad2ef9745b6af779fbfa", "by": "operator, Claude's chat 2026-11-28: \"Yes, run it\"", "reason": "attempt 2 (head 95a7b43): the drop of the previous index line outlasted its single 60 s lease (LEASE_LOST); fixed by 47c7329, with 1ac1933"}, {"prior_report_sha256": "hex:c978888e147396d71880b3eb0ab800b55861f1d0219dec8d5d8b319e048fae44", "by": "operator, \"Yes, rerun it\"", "reason": "attempt 1 (head 34d7641): a paused index pass treated as fatal; fixed by 4dacf09"}]},
+ "authorization_rule": "empty until the operator releases the Task 4 qualification run (a container release); the run refuses without it",
+ "cases": "reports/plan12-memory-m2c/cases.json",
+ "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+ "release_prefix": "p1215-",
+ "container": "p1215-index-test-redis",
+ "volume": "p1215-index-test-data",
+ "port": 6401,
+ "gateway_port": 8781,
+ "maxmemory_mb": 1024,
+ "work_dir": "tmp/plan12-m2c",
+ "artifact_cache": "C:/worktrees/optimus-cost-agent-worktrees/optimus-cost-agent-wt-claude-m1plan/tmp/plan12-m1-models/models--Qdrant--bge-small-en-v1.5-onnx-Q/snapshots",
+ "embedding_threads": 2,
+ "embedding_cache": "tmp/plan12-m2c/embedding-cache.sqlite",
+ "output": "reports/plan12-memory-m2c/qualification.json",
+ "opening": "reports/plan12-memory-m2c/fresh-opening.json"
+}
