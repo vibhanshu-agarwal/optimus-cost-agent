@@ -234,11 +234,21 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
                      else f"- automatic context: {facts.used_bytes} of {facts.max_bytes} bytes")
         if facts.stop:
             lines.append(f"- required evidence: stopped with {show(facts.stop)}")
-    lines.append(f"- index pack: {show(budget['tokens'])} of {show(budget['budget_tokens'])} tokens" if budget else "- index pack: unavailable")
+    retry = (manifest or {}).get("fit_retry")  # Plan 12.15; the wording says what fitted, and the requests line says whether it was sent
+    if not budget:
+        lines.append("- index pack: unavailable")
+    elif retry == "legacy":  # the tokens are the legacy pack's; the allowance was the grown preparation's (Codex review of the CP3 fix)
+        lines.append(f"- index pack: {show(budget['tokens'])} tokens in the legacy pack; the grown preparation was allowed {show(budget['budget_tokens'])}")
+    else:
+        lines.append(f"- index pack: {show(budget['tokens'])} of {show(budget['budget_tokens'])} tokens")
     if budget:
         lines.append(_budget_policy(((manifest or {}).get("config") or {}), show, ((manifest or {}).get("budget") or {}).get("budget_tokens")))
-        if (manifest or {}).get("fit_retry") == "legacy":  # Plan 12.15
-            lines.append("- fit retry: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation was used")
+        if retry == "legacy":
+            lines.append("- fit retry: the grown pack did not fit the route, so the request was rebuilt with the legacy pack from the same "
+                         "preparation, which fitted")
+        elif retry == "legacy-later":
+            lines.append("- fit retry: a later request in this turn did not fit with the grown pack, so it was rebuilt with the legacy pack "
+                         "from the same preparation, which fitted; the choices are what the earlier requests carried, which include it")
     if snapshot.dispatches:
         tokens, capacity = max((item[0], item[1]) for item in snapshot.dispatches)
         lines.append(f"- largest request: about {tokens} of {capacity} usable input tokens")

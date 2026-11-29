@@ -570,10 +570,17 @@ def test_an_index_pack_reports_its_bytes_without_todays_byte_limit():
     assert "- automatic context: 900 of 16384 bytes" in _text(_snapshot(index="used", contexts=(context(900),), manifest=fallback))
 
 
-def test_a_fit_retry_says_the_legacy_pack_was_used():
-    """Plan 12.15: when the grown pack did not fit at dispatch, /why says the legacy pack from the same preparation was used."""
+def test_a_fit_retry_says_the_legacy_pack_fitted_and_whose_allowance_is_shown():
+    """Plan 12.15: when the grown pack did not fit, /why says the request was rebuilt with the legacy pack, which fitted, never that it
+    was sent (the requests line says that); the tokens are the legacy pack's and the allowance is labelled the grown preparation's; a
+    later Chat request's retry keeps the rows and says so (Codex review of the CP3 fix)."""
     config = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384}}
-    manifest = {"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 18000, "budget_tokens": 19660}, "fit_retry": "legacy"}
-    assert ("- fit retry: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation was used"
-            in _plain(_text(_snapshot(index="used", manifest=manifest))))
+    manifest = {"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 15000, "budget_tokens": 19660}, "fit_retry": "legacy"}
+    text = _plain(_text(_snapshot(index="used", manifest=manifest)))
+    assert ("- fit retry: the grown pack did not fit the route, so the request was rebuilt with the legacy pack from the same preparation, "
+            "which fitted") in text
+    assert "- index pack: 15000 tokens in the legacy pack; the grown preparation was allowed 19660" in text
+    assert "was used" not in text and "15000 of 19660" not in text
+    later = _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": "legacy-later"})))
+    assert "- fit retry: a later request in this turn did not fit with the grown pack" in later and "- index pack: 15000 of 19660 tokens" in later
     assert "fit retry" not in _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": None})))

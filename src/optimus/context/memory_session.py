@@ -663,6 +663,13 @@ class MemoryTurn:
         self._session.write_manifest(self._run_id, self.manifest)
         return result
 
+    def record_later_fit_retry(self) -> None:
+        """Plan 12.15: a later Chat request in this turn was rebuilt with the legacy pack after an earlier one carried the grown pack, which
+        holds every legacy block. The rows stay the grown pack's (what the turn sent); only the mark is added for /why."""
+        if self.manifest and self._legacy is not None:
+            self.manifest = {**self.manifest, "fit_retry": "legacy-later"}
+            self._session.write_manifest(self._run_id, self.manifest)
+
     def _capture_buffers(self, required: Sequence[str]) -> None:
         """The editor's text for the files this task names, where it differs from disk. The policy decides first, so a denied file is
         never asked for. Only the selected files, so there is no search across unsaved work, and an editor that does not answer costs

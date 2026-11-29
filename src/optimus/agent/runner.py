@@ -2081,6 +2081,8 @@ class AgentRunner:
                     # so its rows stay the files this turn sent (Fable review of the CP3 fix)
                     if fitted is not None and rounds == 0 and callable(record):
                         record()
+                    elif fitted is not None and rounds > 0 and callable(later := getattr(memory, "record_later_fit_retry", None)):
+                        later()  # marks the retry for /why and keeps the rows (Codex review of the CP3 fix)
                 if fitted is None:
                     if halt_requested is not None and halt_requested():
                         return fail(stop_reason="CHAT_HALTED", status=AgentRunStatus.TERMINATED)

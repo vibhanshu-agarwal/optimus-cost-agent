@@ -790,6 +790,9 @@ class _GrownMemory:
     def record_fit_retry(self) -> None:
         self.retries += 1
 
+    def record_later_fit_retry(self) -> None:
+        self.later_retries = getattr(self, "later_retries", 0) + 1
+
 
 class _FitsOnlyTheLegacyPack(_FakePacker):
     """The route's capacity after an escalation: the grown pack does not fit, the legacy pack does."""
@@ -964,3 +967,4 @@ def test_a_chat_retry_after_a_grown_send_keeps_the_grown_rows(tmp_path, monkeypa
     assert len(gateway.calls) == 2
     assert "GROWN-PACK" in gateway.calls[0]["input_text"] and "LEGACY-PACK" in gateway.calls[1]["input_text"]
     assert (packer.turn_retries, memory.retries) == (0, 0), "a retry after a grown send rewrites neither /why nor lineage"
+    assert getattr(memory, "later_retries", 0) == 1, "the later retry is still marked for /why"
