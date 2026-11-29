@@ -337,16 +337,7 @@
    "input": "- READ \tdocs/x.md\nMCP_LIST\ta.py  # new\nnew\r\nREAD inside body\nREAD \ta.py\u000b"
   },
   "generated:001": {
-   "changed": {
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "EDIT \ta\tb.py\nOUTLINE \t\"New folder (2)/a.py\"\n- READ\t\"a.py\" # x\nold\n"
   },
   "generated:002": {
@@ -582,16 +573,7 @@
    "input": "\nx = 1\r\nx = 1\u000b"
   },
   "generated:036": {
-   "changed": {
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "new\n* WRITE \ta\tb.py\n"
   },
   "generated:037": {
@@ -885,7 +867,16 @@
    "input": "old\nnew\n* WRITE  \"x y\"#bytes=0:4\n* WRITE\t\"x y\"#bytes=0:4\rOBSERVE:\t\"a.py\" # x\n"
   },
   "generated:076": {
-   "changed": {},
+   "changed": {
+    "turn": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "```\n<<<<<<< OLD\n- READ\tNew folder (2)/a.py\n```\n* WRITE\tdocs/x.md\n"
   },
   "generated:077": {
@@ -910,12 +901,7 @@
    "input": "READ x#bytes=0:4\n"
   },
   "generated:081": {
-   "changed": {
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "OUTLINE \ta\tb.py\n"
   },
   "generated:082": {
@@ -1044,7 +1030,16 @@
    "input": "- READ \" a.py\"\u000bOBSERVE: \"a b.py\"\n>>>>>>> END\n- READ \ta.py\n"
   },
   "generated:100": {
-   "changed": {},
+   "changed": {
+    "turn": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "READ \tdocs/x.md\n<<<<<<< OLD\nREAD inside body\nOBSERVE:  \"a  b.py\"\nREAD a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:101": {
@@ -1086,12 +1081,7 @@
    "input": "- READ \"\"\nREAD \"in body.md\"\nTEST a b.py\n```\nREAD: \"a b.py\n"
   },
   "generated:106": {
-   "changed": {
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "```\r\nEDIT \"x y\"#bytes=0:4\nLIST\ta\tb.py\r\n* WRITE \t\"\"\u000bSEARCH  \"a b.py\r\n"
   },
   "generated:107": {
@@ -1136,14 +1126,6 @@
     "plan:required": {
      "branch": "!AgentDirectiveParseError:  EDIT requires at least one OLD/NEW block",
      "main": "!AgentDirectiveParseError:  malformed EDIT directive"
-    },
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
     }
    },
    "input": "new\n* WRITE \ta\tb.py\nREAD \"in body.md\"\nEDIT  \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
@@ -1157,16 +1139,7 @@
    "input": "READ \"in body.md\"\u000bnew\nSYMBOLS  x#bytes=0:4\n>>>>>>> END\n- READ docs/x.md\n<<<<<<< OLD\n"
   },
   "generated:114": {
-   "changed": {
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "WRITE  a\tb.py\n"
   },
   "generated:115": {
@@ -1534,16 +1507,7 @@
    "input": "<<<<<<< OLD\n\n"
   },
   "generated:159": {
-   "changed": {
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "READ:  \" a.py\"\nx = 1\u0085======= NEW\nEDIT  a\tb.py\n"
   },
   "generated:160": {
@@ -1715,14 +1679,6 @@
     "lines": {
      "branch": "[True, False, False, False]",
      "main": "[False, False, False, False]"
-    },
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
     }
    },
    "input": "READ \"in body.md\"\n- READ  a\tb.py\n======= NEW\nold\u0085"
@@ -2448,11 +2404,25 @@
    "input": "LIST \t\"x y\"#bytes=0:4\nTEST\t\"a b.py\"\nx = 1\nx = 1\u0085x = 1\n======= NEW\n"
   },
   "generated:288": {
-   "changed": {},
+   "changed": {
+    "turn": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "======= NEW\nWRITE \tx#bytes=0:4\n<<<<<<< OLD\n* WRITE\ta.py  # new\n======= NEW\r\n```\n"
   },
   "generated:289": {
-   "changed": {},
+   "changed": {
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "old\n<<<<<<< OLD\n* WRITE\ta.py\nOUTLINE \ta.py  # new\n"
   },
   "generated:290": {
@@ -2527,7 +2497,16 @@
    "input": "new\nSEARCH\t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\u000bREAD\ta.py\n"
   },
   "generated:302": {
-   "changed": {},
+   "changed": {
+    "turn": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "<<<<<<< OLD\nREAD inside body\nLIST\t\"a b.py\"\nOBSERVE: \"a.py\"\nx = 1\r\nOBSERVE: a\tb.py\n"
   },
   "generated:303": {
@@ -2586,16 +2565,7 @@
    "input": "SEARCH\t\" a.py\"\nTEST a.py\nANSWER: New folder (2)/a.py\n======= NEW\nLIST \t\"a  b.py\"\nx = 1\n"
   },
   "generated:311": {
-   "changed": {
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "======= NEW\nREAD\ta\tb.py\u000b<<<<<<< OLD\nEDIT  a\tb.py\n"
   },
   "generated:312": {
@@ -2802,16 +2772,7 @@
    "input": "READ inside body\nx = 1\r"
   },
   "generated:333": {
-   "changed": {
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "EDIT\ta\tb.py\nLIST\ta.py\n"
   },
   "generated:334": {
@@ -3042,16 +3003,7 @@
    "input": "SEARCH\t\"\"\nOUTLINE\ta\tb.py\n>>>>>>> END\nREAD inside body\n"
   },
   "generated:355": {
-   "changed": {
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "EDIT\ta\tb.py\nSYMBOLS \ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:356": {
@@ -3173,12 +3125,7 @@
    "input": "WRITE docs/x.md\nOBSERVE:  \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n- READ  a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n<<<<<<< OLD\n"
   },
   "generated:369": {
-   "changed": {
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "EDIT \"x y\"#bytes=0:4\u0085\nEDIT \t\"a b.py\nOUTLINE\ta\tb.py\nSYMBOLS \tx#bytes=0:4\u000bSEARCH\ta b.py\n"
   },
   "generated:370": {
@@ -3383,6 +3330,10 @@
   },
   "generated:395": {
    "changed": {
+    "turn": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
     "turn:index": {
      "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
      "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
@@ -3931,7 +3882,16 @@
    "input": "EDIT\tx#bytes=0:4\r```\n"
   },
   "generated:461": {
-   "changed": {},
+   "changed": {
+    "turn": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    }
+   },
    "input": "<<<<<<< OLD\nREAD inside body\r\n- READ \ta b.py\nREAD \"a.py\" # x\n\r\nANSWER:\t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:462": {
@@ -4152,16 +4112,7 @@
    "input": "EDIT\t\"New folder (2)/a.py\"\n"
   },
   "generated:482": {
-   "changed": {
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "SYMBOLS  a.py\nREAD \ta\tb.py\nREAD: x#bytes=0:4\u000bANSWER: \"a b.py\"\u0085READ  New folder (2)/a.py\n>>>>>>> END\n"
   },
   "generated:483": {
@@ -4460,16 +4411,7 @@
    "input": "- READ  docs/x.md\nOBSERVE:  \"a  b.py\"\n* WRITE\t\" a.py\"\n"
   },
   "generated:516": {
-   "changed": {
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "READ: New folder (2)/a.py\nREAD a\tb.py\nnew\n"
   },
   "generated:517": {
@@ -4631,12 +4573,7 @@
    "input": "OUTLINE \t\"x y\"#bytes=0:4\nnew\nnew\nnew\n"
   },
   "generated:533": {
-   "changed": {
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    }
-   },
+   "changed": {},
    "input": "```\u000b\nLIST a\tb.py\n======= NEW\nANSWER:\t\"a.py\"\n"
   },
   "generated:534": {
@@ -5004,14 +4941,6 @@
     "lines": {
      "branch": "[False, True, False, False, True, False]",
      "main": "[False, False, False, False, False, False]"
-    },
-    "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
-    },
-    "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
     }
    },
    "input": "* WRITE \ta\tb.py\r\n- READ \t\"a b.py\"\nREAD  \"a b.py\nANSWER: \ta.py  # new\nREAD \"in body.md\"\r\n======= NEW\r"
@@ -5140,14 +5069,6 @@
    "changed": {},
    "input": "EDIT big.py\n<<<<<<< OLD\na\n======= NEW\nb\n<<<<<<< OLD\n>>>>>>> END"
   },
-  "literal:00a6a1da1845dcd9": {
-   "changed": {},
-   "input": "<<<<<<< OLD\nWRITE x.txt\n======= NEW\nb\n>>>>>>> END\nOBSERVE: x\nREAD: b.py#bytes=0:1\n"
-  },
-  "literal:00c3e3be49b3af69": {
-   "changed": {},
-   "input": "text\nWRITE a.txt\n>>>>>>> END"
-  },
   "literal:019dee936671a02d": {
    "changed": {
     "index": {
@@ -5168,10 +5089,6 @@
   "literal:0275098a94fdbecd": {
    "changed": {},
    "input": "WRITE foo.py"
-  },
-  "literal:028e016b09fed203": {
-   "changed": {},
-   "input": "WRITE small.py\nnew\nTEST pytest tests/"
   },
   "literal:02ac1e7a10a427c8": {
    "changed": {},
@@ -5222,10 +5139,6 @@
    "changed": {},
    "input": "WRITE reports/fixture/example.py\ndef answer():\n    return 42\n"
   },
-  "literal:03ec35025a820fde": {
-   "changed": {},
-   "input": "READ: large.py#bytes=0:"
-  },
   "literal:03eebf1a8e21a496": {
    "changed": {},
    "input": "WRITE old_calc.py\nrounding = 'HALF_UP'"
@@ -5254,10 +5167,6 @@
    "changed": {},
    "input": "body\nWRITE\nOBSERVE: x"
   },
-  "literal:061f6412e5017aca": {
-   "changed": {},
-   "input": "text\nWRITE a.txt\n```\n"
-  },
   "literal:06b327e802a3d2d7": {
    "changed": {},
    "input": "EDIT big.py\nREAD big.py"
@@ -5285,10 +5194,6 @@
   "literal:09f3f8fa24ff79ac": {
    "changed": {},
    "input": "READ: b.txt#bytes=0:1"
-  },
-  "literal:0a646509aaae0ab8": {
-   "changed": {},
-   "input": "x\nWRITE a.txt\n>>>>>>> END\r\nREAD b.txt\nOBSERVE: x\nREAD: c.txt#bytes=0:1\n"
   },
   "literal:0ac1892143d4bdbf": {
    "changed": {},
@@ -5411,10 +5316,6 @@
    "changed": {},
    "input": "TEST_CHILD_TRIPWIRE_KEYRING_NOT_FAIL"
   },
-  "literal:141061ff7998e89d": {
-   "changed": {},
-   "input": "WRITE \""
-  },
   "literal:145070128aff0add": {
    "changed": {},
    "input": "MCP_LIST tools"
@@ -5443,10 +5344,6 @@
    "changed": {},
    "input": "EDIT"
   },
-  "literal:18ffb025d5e8cae4": {
-   "changed": {},
-   "input": "EDIT a.py base_sha256="
-  },
   "literal:196339dd78f76a83": {
    "changed": {
     "turn": {
@@ -5460,25 +5357,13 @@
    },
    "input": "WRITE a.py  # new file"
   },
-  "literal:1a208dc7c69f5408": {
-   "changed": {},
-   "input": "OBSERVE: need large chunk\nREAD: large.py#bytes=0:"
-  },
   "literal:1a8a5bfef336e875": {
    "changed": {},
    "input": "READ example.py\n"
   },
-  "literal:1bf03a22125ecfb3": {
-   "changed": {},
-   "input": "OBSERVE: note\nREAD: "
-  },
   "literal:1c933360c8b4f5a1": {
    "changed": {},
    "input": "WRITE_GUARD_REFUSED"
-  },
-  "literal:1d34da5b4b4c3fe7": {
-   "changed": {},
-   "input": "READ \""
   },
   "literal:1d9d02b3a9d22ff5": {
    "changed": {
@@ -5521,10 +5406,6 @@
    "changed": {},
    "input": "TEST_PROFILE_HASH_MISMATCH"
   },
-  "literal:1f8149468cfc94f6": {
-   "changed": {},
-   "input": ".py\nTEST pytest -q"
-  },
   "literal:1fe241d2a8595707": {
    "changed": {},
    "input": "OUTLINE \"a.py\""
@@ -5562,10 +5443,6 @@
    "changed": {},
    "input": "TEST pytest ../outside -q"
   },
-  "literal:2532d82676b79363": {
-   "changed": {},
-   "input": "MCP_CALL tools "
-  },
   "literal:2582d349778882f3": {
    "changed": {
     "turn": {
@@ -5583,10 +5460,6 @@
    "changed": {},
    "input": "WRITE raced/z.py\nZ = 3\n"
   },
-  "literal:2603553ad521fbf7": {
-   "changed": {},
-   "input": "EDIT big.py\n<<<<<<< OLD\n"
-  },
   "literal:2680448d5e0c6a0e": {
    "changed": {},
    "input": "EDIT small.py\n<<<<<<< OLD\nb = 2\n======= NEW\nb = 3\n>>>>>>> END\n"
@@ -5603,10 +5476,6 @@
    "changed": {},
    "input": "WRITE example.py\nnew content\nTEST pytest -q"
   },
-  "literal:27f491d85520bbc4": {
-   "changed": {},
-   "input": "- EDIT big.py base_sha256="
-  },
   "literal:28593f4cc41be042": {
    "changed": {},
    "input": "MCP_LISTING things"
@@ -5619,17 +5488,9 @@
    "changed": {},
    "input": "WRITE notes.md"
   },
-  "literal:2962d94112d13505": {
-   "changed": {},
-   "input": "\nREAD: a.py#bytes="
-  },
   "literal:29723d471fc22461": {
    "changed": {},
    "input": "ANSWER: again"
-  },
-  "literal:2a75a86b6f4a88e1": {
-   "changed": {},
-   "input": "OBSERVE: poll\nREAD: "
   },
   "literal:2a8dc2454a0c5485": {
    "changed": {},
@@ -5639,10 +5500,6 @@
    "changed": {},
    "input": "#707: after an approved plan stops, what the client is sent settles. Zed kept the plan strip pending after a stop and drew a\nTEST that never started as a completed card. The ACP schema has no failed or not-run plan-entry status, so a stop after approval\nclears the plan (an empty plan update: the client replaces the whole plan), and a stopped TEST's card ends ``failed``. A TEST\nthat ran, whatever its exit code, stays ``completed``; a guard-refused TEST still gets no card; a stop before any plan was sent\nsends no plan update at all. The stop prose stays out of plan and tool-call updates and ``_meta`` holds only the stop code and\noutcome (#565, #570).\n\nDriven through the real AcpDuplexAdapter and the real AgentRunner; only the gateway, the shell or ``Popen`` are doubles."
   },
-  "literal:2b2e975799d86db8": {
-   "changed": {},
-   "input": "SEARCH round "
-  },
   "literal:2b7d9663077ff79c": {
    "changed": {},
    "input": "READ large.py\nWRITE large.py\nupdated\n"
@@ -5650,10 +5507,6 @@
   "literal:2b87f9a77f137db6": {
    "changed": {},
    "input": "WRITE\fa.txt"
-  },
-  "literal:2bbfdbee77221361": {
-   "changed": {},
-   "input": "LIST .\nSEARCH a"
   },
   "literal:2c5598a43974e116": {
    "changed": {},
@@ -5690,10 +5543,6 @@
   "literal:2f93d3549138874a": {
    "changed": {},
    "input": "READ .optimus/telemetry.ndjson\nWRITE src/a.py\nx = 1\n"
-  },
-  "literal:2fcb0570c82c9a6e": {
-   "changed": {},
-   "input": "WRITE a.txt\nbody\n"
   },
   "literal:2fcc0ce1f9da0613": {
    "changed": {},
@@ -5736,10 +5585,6 @@
    "changed": {},
    "input": "EDIT a.py base_sha256=zz\n"
   },
-  "literal:314b72ecb95b7534": {
-   "changed": {},
-   "input": "\nA = 1\nTEST pytest -q\n"
-  },
   "literal:31d72441e7b225df": {
    "changed": {},
    "input": "WRITE example.py\nexpired mutation\n"
@@ -5748,14 +5593,6 @@
    "changed": {},
    "input": "WRITE a.py\nx\u2028TEST pytest t.py\n"
   },
-  "literal:32abcc32f12c5219": {
-   "changed": {},
-   "input": "```\nMCP_LIST demo\n<<<<<<< OLD"
-  },
-  "literal:34f235db0fac7f46": {
-   "changed": {},
-   "input": "TEST pytest "
-  },
   "literal:35336df43e516765": {
    "changed": {},
    "input": "ANSWER: Here is my advice."
@@ -5763,14 +5600,6 @@
   "literal:35a0e30b9a1ff5a3": {
    "changed": {},
    "input": "READ large.py\nExplain"
-  },
-  "literal:35ad06159181e153": {
-   "changed": {},
-   "input": "OBSERVE: second half\nREAD: large.py#bytes="
-  },
-  "literal:37ae4ac1d2eff983": {
-   "changed": {},
-   "input": "text\nWRITE a.txt\n>>>>>>> END\nMCP_LIST demo\n"
   },
   "literal:3834d75deab16285": {
    "changed": {},
@@ -5787,10 +5616,6 @@
   "literal:3932be7343050efb": {
    "changed": {},
    "input": "WRITE a.py\nx\nTEST pytest t.py"
-  },
-  "literal:39a573c6ab0da9ad": {
-   "changed": {},
-   "input": "OBSERVE: the header\nREAD: "
   },
   "literal:3a70ec1de070f1c1": {
    "changed": {},
@@ -5820,10 +5645,6 @@
   "literal:3bcc4b6f2d935dc9": {
    "changed": {},
    "input": "WRITE src/example.py\ndef f():\n    \"\"\"Planned.\"\"\"\n    return 1\n"
-  },
-  "literal:3bdbcd7681f84884": {
-   "changed": {},
-   "input": "OBSERVE: part "
   },
   "literal:3cdb02917bafc0f9": {
    "changed": {},
@@ -5901,21 +5722,9 @@
    "changed": {},
    "input": "MCP_LIST canary388server\n"
   },
-  "literal:4413fd8203ce962f": {
-   "changed": {},
-   "input": "READ: a.py\n"
-  },
-  "literal:449eed6380f3b084": {
-   "changed": {},
-   "input": "EDIT a.py\n<<<<<<< OLD\nx\u2028"
-  },
   "literal:44d3e75bd41305af": {
    "changed": {},
    "input": "WRITE src/calc.py"
-  },
-  "literal:44f5bc49e8443b55": {
-   "changed": {},
-   "input": "OBSERVE: first half\nREAD: large.py#bytes=0:"
   },
   "literal:459c43099c99fdd7": {
    "changed": {
@@ -5959,10 +5768,6 @@
    "changed": {},
    "input": "MCP_LIST docs"
   },
-  "literal:48e4cc40d6a068f1": {
-   "changed": {},
-   "input": "WRITE a.txt\nx"
-  },
   "literal:4952c668955fc615": {
    "changed": {},
    "input": "READ big.py\n<<<<<<< OLD"
@@ -5978,14 +5783,6 @@
   "literal:49d79773c1d05fc9": {
    "changed": {},
    "input": "MCP_LIST is a directive"
-  },
-  "literal:4a9ba62b7d3d22fe": {
-   "changed": {},
-   "input": "OBSERVE: p\nREAD: a.py#bytes="
-  },
-  "literal:4cbdff08246b94f7": {
-   "changed": {},
-   "input": "READ: "
   },
   "literal:4d5bef2f52471cee": {
    "changed": {},
@@ -6030,10 +5827,6 @@
   "literal:4ff3d74d86f3da0d": {
    "changed": {},
    "input": "ANSWER: It reads "
-  },
-  "literal:53700f04e04e2cf7": {
-   "changed": {},
-   "input": "READ: a.py #bytes=0:10"
   },
   "literal:5389ded06058ae76": {
    "changed": {},
@@ -6112,21 +5905,9 @@
    "changed": {},
    "input": "WRITE old.py\nnew text\n"
   },
-  "literal:5d934b395ed0d4ec": {
-   "changed": {},
-   "input": "WRITE a.py\nA = 1\nTEST pytest tests/"
-  },
-  "literal:5e2c7156591d8bf4": {
-   "changed": {},
-   "input": "OBSERVE: the module header\nREAD: big.py#bytes=0:"
-  },
   "literal:5e68f25fdd118d33": {
    "changed": {},
    "input": "READ: a.py#bytes=0:2"
-  },
-  "literal:5e6f0591998383a6": {
-   "changed": {},
-   "input": "READ b.txt\nOBSERVE: x"
   },
   "literal:5e7f8de482c13cf4": {
    "changed": {},
@@ -6180,10 +5961,6 @@
   "literal:60eec372e355bafd": {
    "changed": {},
    "input": "MCP_LIST ../etc\n"
-  },
-  "literal:618f27f0a6d1258d": {
-   "changed": {},
-   "input": "MCP_LIST demo\n"
   },
   "literal:62ace9e8599d4dea": {
    "changed": {},
@@ -6255,6 +6032,10 @@
    },
    "input": "READ the docs first"
   },
+  "literal:67a07e04b25d572d": {
+   "changed": {},
+   "input": "OUTLINE a"
+  },
   "literal:67f568dab457d1ef": {
    "changed": {},
    "input": "WRITE .env\nnew\nTEST pytest -q\n"
@@ -6274,14 +6055,6 @@
   "literal:6a97ff38f1630673": {
    "changed": {},
    "input": "WRITE a.txt\n"
-  },
-  "literal:6b9f6f626fe49b74": {
-   "changed": {},
-   "input": "TEST pytest tests/"
-  },
-  "literal:6bc398eb9af20ac9": {
-   "changed": {},
-   "input": "OBSERVE: need the header"
   },
   "literal:6c1275cb1af1d088": {
    "changed": {},
@@ -6311,10 +6084,6 @@
    "changed": {},
    "input": "READ a.txt"
   },
-  "literal:709cef2d2804cba4": {
-   "changed": {},
-   "input": "OBSERVE: x\nWRITE a.txt\nbody\n"
-  },
   "literal:70b7f28a5734fbf3": {
    "changed": {},
    "input": "SEARCH needle"
@@ -6330,10 +6099,6 @@
   "literal:71fdf5cceeb43d41": {
    "changed": {},
    "input": "TEST_CONTAINMENT_FAILED"
-  },
-  "literal:722cc4c9105e7a68": {
-   "changed": {},
-   "input": "\nREAD: "
   },
   "literal:728296e99966d5a1": {
    "changed": {},
@@ -6366,10 +6131,6 @@
   "literal:7620214e20c06ee1": {
    "changed": {},
    "input": "READ \"a b\" c"
-  },
-  "literal:77b11eb0629132e3": {
-   "changed": {},
-   "input": "READ a"
   },
   "literal:783c97ddb1f81b24": {
    "changed": {},
@@ -6415,17 +6176,9 @@
    "changed": {},
    "input": "READ a.py\nREAD a.py\nWRITE a.py\nnew\nTEST pytest -q\nTEST pytest -q"
   },
-  "literal:7c409585f707222d": {
-   "changed": {},
-   "input": "SEARCH "
-  },
   "literal:7c9c9e84f039f794": {
    "changed": {},
    "input": "EDIT C:/abs.py"
-  },
-  "literal:7d2e6bcc0b86ff3f": {
-   "changed": {},
-   "input": "TEST pytest tests/test_a.py::test_x"
   },
   "literal:7d4517dfc2bbaf04": {
    "changed": {},
@@ -6468,9 +6221,9 @@
    "changed": {},
    "input": "OUTLINE pkg/a.py"
   },
-  "literal:8132e40a3e691a6b": {
+  "literal:80f03f60ed9bd11b": {
    "changed": {},
-   "input": "\nWRITE a.txt\nbody\n"
+   "input": "EDIT guide.md"
   },
   "literal:817ebe85c7751d42": {
    "changed": {},
@@ -6483,10 +6236,6 @@
   "literal:82d753f02098e1c6": {
    "changed": {},
    "input": "OBSERVE: a\nREAD: a.py#bytes=0:1\n"
-  },
-  "literal:837546268961b626": {
-   "changed": {},
-   "input": "\nREAD: src/\u00e4.py#bytes=0:128\n"
   },
   "literal:84782bdf45ed70ad": {
    "changed": {},
@@ -6524,10 +6273,6 @@
    "changed": {},
    "input": "EDIT big.py\n<<<<<<< OLD\na\n======= NEW\nb\n======= NEW\nc\n>>>>>>> END"
   },
-  "literal:888bc052b6c4b574": {
-   "changed": {},
-   "input": "\nbody\nOBSERVE: x"
-  },
   "literal:8896e9d9154a9f83": {
    "changed": {},
    "input": "READ src/example.py\nWRITE docs/example.md\nSome doc text.\nREAD: src/b.py#bytes=0:128\nMore doc text.\nTEST pytest tests/unit -q"
@@ -6544,10 +6289,6 @@
    "changed": {},
    "input": "MCP_CALL tools missing {}\n"
   },
-  "literal:8a32ce4db3618dc3": {
-   "changed": {},
-   "input": "OBSERVE: check "
-  },
   "literal:8a4cc8517fd73aa1": {
    "changed": {},
    "input": "EDIT a.py"
@@ -6555,10 +6296,6 @@
   "literal:8ae97b2c82bacbf0": {
    "changed": {},
    "input": "OBSERVE: need it\nREAD: target.py#bytes=0:5\n"
-  },
-  "literal:8b43eaa0a540329f": {
-   "changed": {},
-   "input": "READ a.txt\nWRITE a.txt\nx"
   },
   "literal:8c2834586bf9a786": {
    "changed": {},
@@ -6579,10 +6316,6 @@
   "literal:8e986523e4df861a": {
    "changed": {},
    "input": "WRITE a.py\nx = 2\n"
-  },
-  "literal:8f06996af68b9569": {
-   "changed": {},
-   "input": "OUTLINE \""
   },
   "literal:8f79a25bd13bb482": {
    "changed": {},
@@ -6672,10 +6405,6 @@
    "changed": {},
    "input": "MCP_CALL tools t1 {\"q\":\"x\"}\n"
   },
-  "literal:960cce2417957654": {
-   "changed": {},
-   "input": "READ a.txt\nWRITE a.txt\nx\n"
-  },
   "literal:960d10abd6ed8e33": {
    "changed": {},
    "input": "READ target.py\nWRITE target.py\nupdated\n"
@@ -6752,10 +6481,6 @@
    "changed": {},
    "input": "TEST pytest t.py"
   },
-  "literal:9ffd4002325288c5": {
-   "changed": {},
-   "input": "\nREAD: src/a.py#bytes=0:10\n"
-  },
   "literal:a0341f3ebdc79973": {
    "changed": {},
    "input": "READ_BLOCK path=src/a.py bytes=0:5 sha256=abc\nalpha\nEND_READ_BLOCK\n"
@@ -6763,10 +6488,6 @@
   "literal:a0f85e3cac6aca43": {
    "changed": {},
    "input": "OBSERVE: b\nREAD: a.py#bytes=1:2\n"
-  },
-  "literal:a326180266544d6e": {
-   "changed": {},
-   "input": "- READ \""
   },
   "literal:a34f1b310fabe1a4": {
    "changed": {},
@@ -6837,10 +6558,6 @@
    "changed": {},
    "input": "READ "
   },
-  "literal:ae953daeb8710702": {
-   "changed": {},
-   "input": "o\nREAD: src/\u00e4.py#bytes=0:128\n"
-  },
   "literal:af29cb497e717271": {
    "changed": {},
    "input": "MCP_LIST tools\n"
@@ -6874,10 +6591,6 @@
    "changed": {},
    "input": "- EDIT big.py\r\n"
   },
-  "literal:b10bcfc8455d80ca": {
-   "changed": {},
-   "input": "WRITE a.txt\nx\n"
-  },
   "literal:b1a1f7a02fb3583c": {
    "changed": {},
    "input": "WRITE .env\nnew\nTEST pytest -q"
@@ -6893,10 +6606,6 @@
   "literal:b2acd8748c2ee51c": {
    "changed": {},
    "input": "EDIT <relative-path>"
-  },
-  "literal:b2ebb4cb05473d5f": {
-   "changed": {},
-   "input": "READ a.py "
   },
   "literal:b335630551682c19": {
    "changed": {},
@@ -6922,10 +6631,6 @@
    "changed": {},
    "input": "WRITE legacy.txt\nnew\nTEST pytest -q\n"
   },
-  "literal:b7fd73f07a332e1b": {
-   "changed": {},
-   "input": "\nnew\nTEST pytest -q\n"
-  },
   "literal:b88c66ac9da53414": {
    "changed": {},
    "input": "EDIT\n"
@@ -6933,10 +6638,6 @@
   "literal:b95f46523d57791d": {
    "changed": {},
    "input": "OBSERVE: not a note\nREAD: big.py#bytes=0:10\nMCP_CALL srv tool {}\nREFUSE: no"
-  },
-  "literal:b96227911b9d51e7": {
-   "changed": {},
-   "input": "\nREAD: src/a.py#bytes=0:128\n"
   },
   "literal:ba941c5a28888078": {
    "changed": {},
@@ -6970,10 +6671,6 @@
     }
    },
    "input": "READ v3 \u00a76: the sentinel's bytes appear in no request, tool call, summary or audit capture. The runner keeps\n    only a plan READ's summary, so on R1-R3 and R5 this pins absence at both versions; where a route forwards read\n    bytes (R4, the next planning turn), it is what fails at baseline."
-  },
-  "literal:bd274e47b4065733": {
-   "changed": {},
-   "input": "WRITE f"
   },
   "literal:bd788e0790bcbc5f": {
    "changed": {},
@@ -7048,10 +6745,6 @@
    "changed": {},
    "input": "WRITE a.py\nx"
   },
-  "literal:bff1f069319a4108": {
-   "changed": {},
-   "input": "\nOBSERVE: x"
-  },
   "literal:bff8108feed67378": {
    "changed": {},
    "input": "WRITE a.py\na\u2028b"
@@ -7067,10 +6760,6 @@
   "literal:c0c3a7ccb522a6f0": {
    "changed": {},
    "input": "WRITE example.py\ndef f():\n    \"\"\"One.\"\"\"\n    return 1\n"
-  },
-  "literal:c0eadac130c28ec5": {
-   "changed": {},
-   "input": "/new_pkg/module.py\nVALUE = 1\nTEST pytest -q\n"
   },
   "literal:c167460c777f5745": {
    "changed": {},
@@ -7100,10 +6789,6 @@
   "literal:c2ef0e8544fe5bf7": {
    "changed": {},
    "input": "WRITE a.txt\n<<<<<<< OLD\nREAD b.txt\nOBSERVE: x\n"
-  },
-  "literal:c2fdc75ed850f75b": {
-   "changed": {},
-   "input": "TEST "
   },
   "literal:c324dcde2082dc39": {
    "changed": {},
@@ -7182,10 +6867,6 @@
    },
    "input": "READ THIS FIRST"
   },
-  "literal:ca9dd40ad0bf2dc0": {
-   "changed": {},
-   "input": "OBSERVE: note\n"
-  },
   "literal:cb9164f8827ba573": {
    "changed": {},
    "input": "EDIT a.py\n<<<<<<< OLD\nWRITE x.txt\n======= NEW\nb\n>>>>>>> END\nOBSERVE: y\n"
@@ -7222,17 +6903,9 @@
    "changed": {},
    "input": "SEARCH parse the text\nOUTLINE pkg/a.py\nSYMBOLS Parser.parse\nLIST ."
   },
-  "literal:d0c248b117a144e1": {
-   "changed": {},
-   "input": "\nREAD: large.py#bytes="
-  },
   "literal:d12da76c463a10fe": {
    "changed": {},
    "input": "READ pkg/a.py\nWRITE pkg/a.py\nowned\nSEARCH not a tool\n"
-  },
-  "literal:d15de8818b2adf20": {
-   "changed": {},
-   "input": "WRITE example.py\nnew\nTEST pytest tests/"
   },
   "literal:d17f8fa0d0a5f591": {
    "changed": {},
@@ -7278,10 +6951,6 @@
    "changed": {},
    "input": "TEST python -m pytest tests/unit"
   },
-  "literal:d718a8ff515288ee": {
-   "changed": {},
-   "input": "\nTEST pytest -q\n"
-  },
   "literal:d71f88d4130b26f8": {
    "changed": {},
    "input": "EDIT a.py\n"
@@ -7305,10 +6974,6 @@
   "literal:d9954f4214256c2e": {
    "changed": {},
    "input": "WRITE\ta.txt \t"
-  },
-  "literal:da7c77be9b0d937a": {
-   "changed": {},
-   "input": "WRITE notes.md\n"
   },
   "literal:db5749512495cb43": {
    "changed": {},
@@ -7334,10 +6999,6 @@
    "changed": {},
    "input": "MCP_CALL\tserver tool {}"
   },
-  "literal:df524da09bb299aa": {
-   "changed": {},
-   "input": "READ b.txt\n"
-  },
   "literal:df70c87aed4c97fa": {
    "changed": {},
    "input": "TEST can run safely"
@@ -7346,17 +7007,9 @@
    "changed": {},
    "input": "READ example.py\nExplain before stopping."
   },
-  "literal:e0ea8e61949bab9b": {
-   "changed": {},
-   "input": "WRITE a.md"
-  },
   "literal:e12b11b6e13e2eb2": {
    "changed": {},
    "input": "READ\u00a0a.txt"
-  },
-  "literal:e1505c3e9e2c36f7": {
-   "changed": {},
-   "input": "READ a.py\nnote\u2028"
   },
   "literal:e17b16b2a8e9e28d": {
    "changed": {},
@@ -7365,10 +7018,6 @@
   "literal:e1c770b66270d97b": {
    "changed": {},
    "input": "READ\fa.txt"
-  },
-  "literal:e1efdf671fd0f06d": {
-   "changed": {},
-   "input": "\nREAD: src/b.py#bytes=0:128\nREAD: src/a.py#bytes=128:256\n"
   },
   "literal:e27d7bbece24c3e7": {
    "changed": {},
@@ -7382,10 +7031,6 @@
    "changed": {},
    "input": "READ_PATH_NOT_RELATIVE"
   },
-  "literal:e379fcb5391e5e90": {
-   "changed": {},
-   "input": "LIST .\n"
-  },
   "literal:e412f77a0637eb90": {
    "changed": {},
    "input": "WRITE foo.py\n# not a live directive"
@@ -7393,10 +7038,6 @@
   "literal:e598363d73a50bdc": {
    "changed": {},
    "input": "READ: src/a.py#bytes=0"
-  },
-  "literal:e60b96629f13df91": {
-   "changed": {},
-   "input": "EDIT a.py\n<<<<<<< OLD\nx"
   },
   "literal:e71e2e09ba7b1a5a": {
    "changed": {},
@@ -7470,10 +7111,6 @@
    "changed": {},
    "input": "EDIT_BLOCKS_OVERLAP"
   },
-  "literal:f1b336f5a6d9e7de": {
-   "changed": {},
-   "input": ".py\nTEST pytest -q\n"
-  },
   "literal:f2a9494a2af595c0": {
    "changed": {},
    "input": "TEST_PROFILE_NOT_APPROVED"
@@ -7481,10 +7118,6 @@
   "literal:f30472b2d02beff0": {
    "changed": {},
    "input": "EDIT_NOT_UTF8"
-  },
-  "literal:f33f64cc0660f9e6": {
-   "changed": {},
-   "input": "OBSERVE: Need the current complete target before replacement.\nREAD: target.py#bytes=0:"
   },
   "literal:f3a7e205ffcc8b68": {
    "changed": {},
@@ -7497,10 +7130,6 @@
   "literal:f3e6ab57841d91b8": {
    "changed": {},
    "input": "TEST_PROFILE_INVALID"
-  },
-  "literal:f43372edcbb0dd32": {
-   "changed": {},
-   "input": "EDIT \"a.py base_sha256="
   },
   "literal:f46868582e883db5": {
    "changed": {},
@@ -7539,14 +7168,6 @@
    "changed": {},
    "input": "WRITE a.txt\r\n<<<<<<< OLD\r\nREAD b.txt\r\nMCP_LISTING things\r\n"
   },
-  "literal:f642a9cf93bd843f": {
-   "changed": {},
-   "input": "TEST pytest -k "
-  },
-  "literal:f7e30917d142879a": {
-   "changed": {},
-   "input": "EDIT \""
-  },
   "literal:f7ea013e6f6512b4": {
    "changed": {},
    "input": "WRITE large.py\nshould not run\n"
@@ -7554,10 +7175,6 @@
   "literal:f7f67fc5ad18a1e4": {
    "changed": {},
    "input": "WRITE link/new_pkg/module.py\nVALUE = 1\n"
-  },
-  "literal:f8c802a691abdcc2": {
-   "changed": {},
-   "input": "READ: \""
   },
   "literal:f93ef2d509f0ad21": {
    "changed": {},
@@ -7598,10 +7215,6 @@
   "literal:fcf70a3cdbdbc80b": {
    "changed": {},
    "input": "WRITE \"a.py\""
-  },
-  "literal:fdbf3dab34fba513": {
-   "changed": {},
-   "input": "OBSERVE: re-read target.py\nREAD: target.py#bytes=0:"
   },
   "literal:fe26c3baa15d5963": {
    "changed": {},

@@ -96,7 +96,7 @@ def test_a_malformed_quoted_line_is_no_directive(line):
         parse_agent_plan(line + LF)
 
 
-@pytest.mark.parametrize("path", ["", "a b.py.", "a b/c:d.py", "a b/../c.py", "a b" + chr(9) + "c.py", "C: a/b.py"])
+@pytest.mark.parametrize("path", ["", "a b.py.", "a b/c:d.py", "a b/../c.py", "C: a/b.py"])
 def test_the_path_rule_judges_the_quoted_path(path):
     with pytest.raises(AgentDirectivePathError):
         parse_agent_plan(f'WRITE "{path}"' + LF + "x" + LF)
@@ -428,3 +428,38 @@ async def test_every_shown_surface_escapes_a_spaced_markdown_path_whole(tmp_path
 def test_the_notice_never_refuses_a_plan_the_final_parser_accepts_by_its_own_boundaries(reply):
     """Codex code review 2: the notice found lines by the planning surface's rules, not the final parser's."""
     assert parse_planning_turn(reply).kind is PlanningTurnKind.FINAL_PLAN
+
+
+# --- Rule A and Rule B (orchestrator, after Codex code review round 2) ----------------------------------------------------
+
+
+@pytest.mark.parametrize(("path", "named"), [
+    ("a  b.py", True),  # doubled plain spaces are kept
+    ("New folder (2)/a b.py", True),
+    ("Team Docs" + chr(0xA0) + "/a b.md", False),  # a no-break space
+    ("a" + chr(9) + "b c.py", False),  # a tab
+    ("a b.py ", False),  # a trailing space
+    (" a b.py", False),  # a leading space
+    ("a /b c.py", False),  # a part ending with a space
+    ("a/ b.py", False),  # a part beginning with a space
+    ("./    notes.md", False),  # Codex code review round 2, finding 4
+    ("a b" + chr(0x2003) + "c.py", False),  # another Unicode space
+])
+def test_rule_b_a_quoted_path_holds_only_plain_spaces_and_no_part_begins_or_ends_with_one(path, named):
+    line = f'READ "{path}"'
+    assert is_directive_line(line) is named
+    if named:
+        assert parse_agent_plan(line + LF).read_paths == (path,)
+
+
+def test_rule_a_a_cr_split_edit_is_accepted_as_on_main():
+    """Codex code review round 2, finding 1: the exact parse finds this EDIT's OLD block after a bare CR."""
+    reply = "EDIT guide.md" + chr(13) + "<<<<<<< OLD" + LF + "WRITE the summary here" + LF + "======= NEW" + LF + "new text" + LF + ">>>>>>> END" + LF
+    assert isinstance(parse_planning_turn(reply).directives.write, AgentEditDirective)
+
+
+def test_a_tab_separated_operand_gets_no_quote_advice():
+    """Codex code review round 2, finding 5: quoting cannot name a tab, so the notice would mislead."""
+    with pytest.raises(PlanningTurnParseError) as caught:
+        parse_planning_turn("OUTLINE a" + chr(9) + "b.py" + LF, index_tools=True)
+    assert caught.value.code != "PLAN_PATH_UNQUOTED"

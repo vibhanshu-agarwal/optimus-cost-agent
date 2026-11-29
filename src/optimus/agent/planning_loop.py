@@ -102,8 +102,8 @@ _PLACEHOLDER_SOURCE_SHA256 = "0" * 64
 
 _OBSERVE_DIRECTIVE = re.compile(r"^OBSERVE:\s*(.*)$", re.DOTALL)
 _READ_RANGE_DIRECTIVE = re.compile(rf"^READ:\s+(?:{QUOTED_PATH}|(\S+))#bytes=(\d+):(\d+)\s*$")  # #711: a quoted path
-# #711: a ranged READ whose bare path runs on past a blank; it only chooses the correction notice.
-_UNQUOTED_SPACED_RANGE = re.compile(r'^READ:\s+[^"\s]\S*[ \t].*#bytes=\d+:\d+\s*$')
+# #711: a ranged READ whose bare path runs on past a plain space; it only chooses the correction notice.
+_UNQUOTED_SPACED_RANGE = re.compile(r'^READ:\s+[^"\s]\S* .*#bytes=\d+:\d+\s*$')
 _REFUSE_DIRECTIVE = re.compile(r"^REFUSE:\s*(.+)$")
 _DIRECTIVE_PREFIXES = ("OBSERVE:", "READ:", "WRITE", "TEST", "REFUSE:", "ANSWER:", "PLAN:", "MCP_LIST", "MCP_CALL")
 ANSWER_MAX_BYTES = 4096  # #512: an answer's bound; within MAX_PATH_CHARS code points, so only this bound measures length
@@ -693,8 +693,9 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
         return _parse_intermediate_turn(stripped)
 
     if final_decision is not None:
-        # #711: an unquoted WRITE of a spaced path is no directive, so the plan would settle without it (Codex note review 4)
-        if "WRITE" in unquoted_spaced_path_keywords(text):
+        # #711 Rule A: a plan with no WRITE and no EDIT whose top-level line is an unquoted spaced WRITE or EDIT would settle
+        # read-only without it (Codex note review 4); with no body or block, no line can be inside one. Nothing else is refused.
+        if final_decision.directives is not None and final_decision.directives.write is None and unquoted_spaced_path_keywords(text) & {"WRITE", "EDIT"}:
             raise PlanningTurnParseError("PLAN_PATH_UNQUOTED", "a plan path with a space was not quoted")
         return final_decision
 
@@ -703,6 +704,7 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
 
     if _final_plan_path_refused(text):
         raise PlanningTurnParseError("PLAN_PATH_UNSAFE", "a plan path was refused")
+    # #711: the reply failed to parse; this only picks the notice for it.
     if unquoted_spaced_path_keywords(text) & {"READ", "WRITE", "EDIT", *(("OUTLINE", "LIST") if index_tools else ())}:
         raise PlanningTurnParseError("PLAN_PATH_UNQUOTED", "a plan path with a space was not quoted")
     raise PlanningTurnParseError("GRAMMAR_UNRECOGNIZED", "no recognized planning-turn grammar")

@@ -79,7 +79,10 @@ def corpus() -> dict[str, str]:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
             continue
+        pieces = {id(value) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for value in node.values}
         for node in ast.walk(tree):
+            if id(node) in pieces:  # a piece of an f-string is no plan (Codex code review round 2, finding 6)
+                continue
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) <= _MAX_LITERAL:
                 if _KEYWORD_LINE.search(node.value):
                     cases.setdefault(f"literal:{hashlib.sha256(node.value.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}", node.value)
