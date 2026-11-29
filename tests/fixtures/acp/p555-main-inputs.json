@@ -15,6 +15,22 @@
   "sha256:077d2f7040f2ebed1b89975c0e7bac19c4d90cbe4b43902937ac767a363d51ed",
   "sha256:158d19aae4ec9d35147a79796a528403003ec81125793c53b7d5ccd256e29363"
  ],
+ "f4-newline|absent|agent": [
+  "sha256:bf9342844eab1ab136af1e136c39ccbf9575f2ba954025161ad2275aaa1c1946",
+  "sha256:4654eba125f154c23e9dddb7e1707c91efb5270987a56bd1b7c012cc4dccdb84"
+ ],
+ "f4-newline|absent|chat": [
+  "sha256:3c60ca82c2a5dceea16f21f0bba97f6d47b8622f629f9c12060ef6626ad15447",
+  "sha256:661c762bdcee6267296e6f2c024fdcd0c79acaede88576cc08738bb9a96931a6"
+ ],
+ "f4-newline|attached|agent": [
+  "sha256:760b59e97c139ccd2a0273352374c86118c3fa3475dcec43523e7cdd22085f55",
+  "sha256:6322a279d11800aaede4ac7d127062883aa987a62491170d4ade05650a081c4b"
+ ],
+ "f4-newline|attached|chat": [
+  "sha256:969decbd078a1bc42251493b327c345ef9559390fd62f36bbd7d53c8bdfbbaff",
+  "sha256:54f62aa558ce45af31f86087588399429dfde7aa537f68ef4f860d55cea0487b"
+ ],
  "follow-up|absent|agent": [
   "sha256:e0f55e4d49f18d52d07e35613f4b7a947a09738db24ee5d244548f3d7a0146ec",
   "sha256:b6e67338d297c206af22e83ca5f2c068698535d303785805d33425380ff9ed88"
@@ -78,6 +94,42 @@
  "prompt-and-history|attached|chat": [
   "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de",
   "sha256:e5c7b317589e91d1aeb4e2bfae7c2d11f8b0a1f6f3635e5fd8f75064b07e5125"
+ ],
+ "r2-too-large|absent|agent": [
+  "sha256:0ada0c51bc9319add649a314f3cf6d962115fa8a21956c1ec3640667fc17f51f",
+  "sha256:3cb076daf18bd4b0b0616006c2526c6a649396e70f692bbf9b4a819ead64f747"
+ ],
+ "r2-too-large|attached|agent": [
+  "sha256:da09a559ca04ea4fbcce2c69403758211ad8dad953ab75bb4bb7e01c23aca89e",
+  "sha256:160aa8b186050d699ebfa43c3d54883126c24f2637de9f2785ca974f9f7b9fad"
+ ],
+ "r3-too-large|absent|agent": [
+  "sha256:0ada0c51bc9319add649a314f3cf6d962115fa8a21956c1ec3640667fc17f51f",
+  "sha256:54bd19227f12ba8cbfc69989a753b091e170e8e27231d670fb6aea260148f398"
+ ],
+ "r3-too-large|attached|agent": [
+  "sha256:da09a559ca04ea4fbcce2c69403758211ad8dad953ab75bb4bb7e01c23aca89e",
+  "sha256:aeec02ba05edb2febbffd46d93244823d059763d89c75b1a614132bb33514a76"
+ ],
+ "r4-retry|absent|agent": [
+  "sha256:1783bd4a46894c67073c4bf646f8cb3b2fd1ebc7fd5f682afc9341f17646f84f"
+ ],
+ "r4-retry|absent|chat": [
+  "sha256:e5417169c413daba4c5e750021746ccbb8163932e0e0d89799906d11f5a9fa29"
+ ],
+ "r4-retry|attached|agent": [
+  "sha256:361cb9c6bb7758625a5db1e1c91139cbfada1b7dc77438338809de4d0652a9f8"
+ ],
+ "r4-retry|attached|chat": [
+  "sha256:440c416219ba85f2eb81cce8aa5a0ffde1feb9b2838c2cf5edd9bb8d1622cc1a"
+ ],
+ "r5-too-large|absent|agent": [
+  "sha256:e0f55e4d49f18d52d07e35613f4b7a947a09738db24ee5d244548f3d7a0146ec",
+  "sha256:d891bd3b01f5d7aa3f9b2a95e30035b8173d4997e8a6eac365c0aa73949ab26f"
+ ],
+ "r5-too-large|attached|agent": [
+  "sha256:180753b15c1840afdbdd94005c7ae84670372b0d2afdc6e1366485e663b3e697",
+  "sha256:424cb46b2f488f1784d4fa40d0542984861554959b6a90252edca436399148c8"
  ],
  "single-file|absent|agent": [
   "sha256:e0f55e4d49f18d52d07e35613f4b7a947a09738db24ee5d244548f3d7a0146ec"
