@@ -2074,8 +2074,11 @@ class AgentRunner:
                     fitted = context_packer.fit(_chat_builder(
                         request, context_text, memory=memory, repo_map=repo_map, index_results=index_results, tools_open=tools_open
                     ))
-                    if fitted is not None and memory is not None:  # recorded only once the legacy pack fits (a halt or gateway failure may still follow)
-                        memory.record_fit_retry()
+                    # recorded only once the legacy pack fits (a halt or gateway failure may still follow); the turn's own hook also
+                    # records the legacy pack's files in lineage and /why (Codex CP3); a packer without one leaves it to the index
+                    record = getattr(context_packer, "record_fit_retry", None) or getattr(memory, "record_fit_retry", None)
+                    if fitted is not None and callable(record):
+                        record()
                 if fitted is None:
                     if halt_requested is not None and halt_requested():
                         return fail(stop_reason="CHAT_HALTED", status=AgentRunStatus.TERMINATED)

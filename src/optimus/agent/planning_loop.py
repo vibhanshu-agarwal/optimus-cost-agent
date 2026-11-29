@@ -2049,8 +2049,10 @@ class _PlanningIterationRunner:
                 # preparation, once, before refusing; build() reads it at call time. It sends no extra request.
                 self._initial_workspace_context, self._initial_workspace_fallback = fallback, None
                 fitted = self._context_packer.fit(build)
-                record = getattr(self._memory, "record_fit_retry", None)
-                if fitted is not None and callable(record):  # recorded only once the legacy pack fits (a halt or gateway failure may still follow)
+                # recorded only once the legacy pack fits (a halt or gateway failure may still follow); the turn's own hook also records
+                # the legacy pack's files in lineage and /why (Codex CP3); a packer without one leaves it to the index
+                record = getattr(self._context_packer, "record_fit_retry", None) or getattr(self._memory, "record_fit_retry", None)
+                if fitted is not None and callable(record):
                     record()
             # Each round's preparation, sent or not, for /why (Plan 12.13, frozen case E09; Codex CP3 review 2, finding 1).
             # Packers that predate the fact (test doubles) have none.

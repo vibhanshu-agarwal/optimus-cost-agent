@@ -841,10 +841,25 @@ class AttachedTurn:
         or description too (review 3, finding 3). Context text with no file behind it cannot be attributed, and counts as never
         reported."""
         self._contexts.append(context)
+        self._attribute(context)
+
+    def _attribute(self, context: Any) -> None:
         delivered = (*context.prioritized_paths, *getattr(context, "file_sha256s", {}), *getattr(context, "shown_paths", ()))
         if context.text and not delivered:
             self._context_unattributed = True
         self._context_paths = (*(self._context_paths or ()), *delivered)
+
+    def record_fit_retry(self) -> None:
+        """Plan 12.15: the grown pack did not fit the route, so the legacy pack from the same preparation was used. The index records it
+        (its manifest becomes that pack's), and its context replaces the grown pack's here, so lineage and `/why` describe the files the
+        request actually carried, never the grown pack's (Codex CP3)."""
+        legacy = self.memory.record_fit_retry() if self.memory is not None else None
+        if legacy is None or not self._contexts:
+            return
+        self._contexts[-1] = legacy  # the retry replaces the context this turn's one preparation reported
+        self._context_paths, self._context_unattributed = None, False
+        for context in self._contexts:
+            self._attribute(context)
 
     def memory_lineage(self, run_id: str) -> tuple[Evidence, ...]:
         """What this turn carried that the host cannot trace to the turn's own tool calls (Codex CP2 review 1, finding 4):

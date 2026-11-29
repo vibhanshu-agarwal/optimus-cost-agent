@@ -51,6 +51,8 @@ class Pack:
     stale_paths: tuple[str, ...] = ()
     outline: Mapping[str, object] | None = None  # Plan 12.14: the overflow outline's body-free metadata, when the pack carries one
     legacy_text: str | None = None  # Plan 12.15: the legacy selection alone, when the pack grew past it; sent only if this pack does not fit
+    legacy_selected: tuple[Selected, ...] | None = None  # Plan 12.15: that selection's own manifest rows, recorded when it is the one sent
+    legacy_file_sha256s: Mapping[str, str] | None = None  # and its own files
 
     @property
     def complete(self) -> bool:
@@ -209,30 +211,35 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
     signature_text = "\n".join([SECTION_SIGNATURES, *signature_lines]) if signature_lines else ""
     shown_body = {c.id for c in bodies}
     body_blocks = [c.text for c in blocks_pool if c.id in shown_body]
-    for item in verified:
-        if item.hit.id in shown_body:
-            hashes[item.hit.path] = item.hit.file_hash
     body_text = "\n".join([SECTION_BODIES, *body_blocks]) if body_blocks else ""
 
-    for item in verified:
-        hit = item.hit
-        if hit.id in shown_body:
-            disclosure = "body"
-        elif hit.id in shown_signature:
-            disclosure = "signature"
-        else:
-            # A hit with neither a signature line nor an excerpt (a summary-free whole-file match) is never a budget cut (#670).
-            showable = hit.id in lines_by_id or any(c.id == hit.id for c in blocks_pool)
-            selected.append(_omitted(item, "over the budget" if showable else "no summary or excerpt to show"))
-            continue
-        selected.append(Selected(hit.path, hit.kind, hit.symbol, hit.file_hash, hit.start_line, hit.end_line, disclosure, item.score, dict(item.ranks), _reason(item)))
+    def disclose(shown_sig: set[str], shown_bod: set[str]) -> tuple[tuple[Selected, ...], dict[str, str]]:
+        """The manifest rows and file hashes of one selection, after the shared required, refused and stale rows."""
+        rows, files = list(selected), dict(hashes)
+        for item in verified:
+            hit = item.hit
+            if hit.id in shown_bod:
+                files[hit.path] = hit.file_hash
+                disclosure = "body"
+            elif hit.id in shown_sig:
+                disclosure = "signature"
+            else:
+                # A hit with neither a signature line nor an excerpt (a summary-free whole-file match) is never a budget cut (#670).
+                showable = hit.id in lines_by_id or any(c.id == hit.id for c in blocks_pool)
+                rows.append(_omitted(item, "over the budget" if showable else "no summary or excerpt to show"))
+                continue
+            rows.append(Selected(hit.path, hit.kind, hit.symbol, hit.file_hash, hit.start_line, hit.end_line, disclosure, item.score, dict(item.ranks), _reason(item)))
+        return tuple(rows), files
 
+    rows, files = disclose(shown_signature, shown_body)
     text = "\n".join(part for part in (required_text, signature_text, body_text) if part)
     if target_tokens is not None and text and estimate(text) > ceiling:
-        return Pack("", 0, ceiling, tuple(selected), {}, tuple(required))  # Plan 12.15: the anchored pack itself exceeds C, a capacity stop
-    return Pack(text, estimate(text) if text else 0, budget_tokens, tuple(selected), hashes, (), tuple(stale),
+        return Pack("", 0, ceiling, rows, {}, tuple(required))  # Plan 12.15: the anchored pack itself exceeds C, a capacity stop
+    # Plan 12.15: the legacy selection's own rows and files, so a fit retry records the pack it actually sent (Codex CP3)
+    legacy_rows, legacy_files = disclose({c.id for c in legacy_signatures}, {c.id for c in legacy_bodies}) if legacy_text is not None else (None, None)
+    return Pack(text, estimate(text) if text else 0, budget_tokens, rows, files, (), tuple(stale),
                 None if outline is None else {**outline.metadata(overview_path or ""), "section_tokens": used},  # V: the outline section's cost
-                legacy_text)
+                legacy_text, legacy_rows, legacy_files)
 
 
 def _render(header: str, chosen: Sequence[Candidate], candidates: Sequence[Candidate]) -> str:

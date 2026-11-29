@@ -18,7 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -592,6 +592,7 @@ class MemoryTurn:
         self.tools = tools
         self._cancelled = cancelled
         self.manifest: dict[str, Any] = {}
+        self._legacy: tuple[Pack, WorkspaceContextResult] | None = None  # Plan 12.15: the legacy pack and its context, sent only on a fit retry
         self._run_id = ""
         self.on_tool: Callable[[str, str, str, str], None] | None = None  # the host's live tool cards
         self.read_buffer: Callable[[str], str | None] | None = None  # set only when the client advertised it can read its own buffers
@@ -629,23 +630,38 @@ class MemoryTurn:
             return self._today(task=selection_text, retrieval=retrieval, prompt=task, policy=chosen)
         if not pack.complete:
             return self._incomplete(diagnostics, pack)
-        coverage_line = self._coverage_line(retrieval, pack)
-        text = f"{pack.text}\n{coverage_line}" if pack.text else coverage_line
         self.manifest = self._manifest(retrieval, pack, model_id=model_id, policy=chosen, task_terms=len(task.split()))
         self._session.write_manifest(run_id, self.manifest)
+        self._legacy = None
+        if pack.legacy_text is not None and pack.legacy_selected is not None and pack.legacy_file_sha256s is not None:
+            # Plan 12.15: the legacy selection as a pack of its own, so a fit retry records what it sent, not the grown pack (Codex CP3)
+            legacy_pack = replace(pack, text=pack.legacy_text, tokens=estimate(pack.legacy_text), selected=pack.legacy_selected,
+                                  file_sha256s=pack.legacy_file_sha256s, legacy_text=None, legacy_selected=None, legacy_file_sha256s=None)
+            self._legacy = (legacy_pack, self._result(retrieval, legacy_pack, required, diagnostics, policy, None))
+        return self._result(retrieval, pack, required, diagnostics, policy, None if self._legacy is None else self._legacy[1].text)
+
+    def _result(self, retrieval: Retrieval, pack: Pack, required: tuple[str, ...], diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], policy: Any,
+                fallback_text: str | None) -> WorkspaceContextResult:
+        """One pack as the turn's context: its text with its own scope line, the files it shows and leaves out, for lineage and /why."""
+        coverage_line = self._coverage_line(retrieval, pack)
+        text = f"{pack.text}\n{coverage_line}" if pack.text else coverage_line
         omitted = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure == "omitted"))
         shown = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure != "omitted"))  # Codex CP2 review 3, finding 3
-        fallback = None if pack.legacy_text is None else f"{pack.legacy_text}\n{coverage_line}"  # Plan 12.15: tried once if `text` does not fit
         return WorkspaceContextResult(text=text, max_total_bytes=DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES, used_bytes=len(text.encode("utf-8")), prioritized_paths=required, omitted_paths=omitted,
                                       diagnostics=diagnostics, file_sha256s=dict(pack.file_sha256s), shown_paths=shown, policy_revision=policy.revision(),
-                                      fallback_text=fallback)
+                                      fallback_text=fallback_text)
 
-    def record_fit_retry(self) -> None:
-        """Plan 12.15: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation fitted and is used; the
-        manifest says so for /why (body-free). Lineage keeps the grown pack's files, a superset of the legacy pack's."""
-        if self.manifest:
-            self.manifest["fit_retry"] = "legacy"
-            self._session.write_manifest(self._run_id, self.manifest)
+    def record_fit_retry(self) -> WorkspaceContextResult | None:
+        """Plan 12.15: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation fitted and is used. The
+        manifest becomes that pack's (its rows, tokens and the fit-retry mark, body-free, for /why), and its context is returned so the
+        turn's lineage records the files it actually carried (Codex CP3), never the grown pack's."""
+        if not self.manifest or self._legacy is None:
+            return None
+        legacy_pack, result = self._legacy
+        self.manifest = {**self.manifest, "budget": {**self.manifest["budget"], "tokens": legacy_pack.tokens},
+                         "selected": [asdict(item) for item in legacy_pack.selected], "fit_retry": "legacy"}
+        self._session.write_manifest(self._run_id, self.manifest)
+        return result
 
     def _capture_buffers(self, required: Sequence[str]) -> None:
         """The editor's text for the files this task names, where it differs from disk. The policy decides first, so a denied file is

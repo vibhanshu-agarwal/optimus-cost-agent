@@ -851,3 +851,45 @@ def test_a_legacy_pack_that_does_not_fit_either_is_refused_and_not_recorded_as_s
     assert ["GROWN-PACK" in text for text in packer.inputs[:2]] == [True, False], "the legacy pack was tried"
     assert gateway.calls == [] and memory.retries == 0
     assert result.stop_reason == ("CONTEXT_CAPACITY_EXCEEDED" if mode is ExecutionMode.AGENT else "CHAT_CONTEXT_CAPACITY_EXCEEDED")
+
+
+class _TurnRecordsTheRetry(_FitsOnlyTheLegacyPack):
+    """An attached turn with its own fit-retry hook, as production's AttachedTurn has (Codex CP3: lineage and /why record the legacy pack)."""
+
+    def __init__(self, envelope: str, memory: _GrownMemory) -> None:
+        super().__init__(envelope, memory)
+        self.turn_retries = 0
+
+    def record_fit_retry(self) -> None:
+        self.turn_retries += 1
+
+
+@pytest.mark.parametrize("mode", [ExecutionMode.AGENT, ExecutionMode.CHAT])
+@pytest.mark.parametrize("halt_after_fit", [False, True])
+def test_a_fit_retry_is_recorded_through_the_turn_in_both_modes_even_when_a_halt_follows(tmp_path, mode, halt_after_fit):
+    """Codex CP3: Chat and Agent record a fitted legacy retry through the attached turn's own hook (which records the legacy pack in lineage
+    and /why), never only the index's, a halt after the legacy pack fits included. Chat then sends nothing; Agent's planning loop checks a
+    halt at its own points (only after a failed fit here, for any request), so this test does not assert its dispatch."""
+    gateway = _Gateway("ANSWER: done\n" if mode is ExecutionMode.AGENT else "done")
+    memory = _GrownMemory()
+    packer = _TurnRecordsTheRetry("HISTORY-VIEW", memory)
+    fits = packer.fit
+    halted: list[bool] = []
+
+    def fit_then_halt(build):
+        fitted = fits(build)
+        if fitted is not None and halt_after_fit:
+            halted.append(True)
+        return fitted
+
+    packer.fit = fit_then_halt  # type: ignore[method-assign]
+    AgentRunner(gateway_client=gateway, model="m").run(
+        _attached_request(tmp_path, mode, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"), context_packer=packer,
+        halt_requested=lambda: bool(halted))
+    assert ["GROWN-PACK" in text for text in packer.inputs[:2]] == [True, False], "the grown pack first, then the legacy pack"
+    assert (packer.turn_retries, memory.retries) == (1, 0), "the turn's hook, not only the index's"
+    if halt_after_fit:
+        if mode is ExecutionMode.CHAT:
+            assert gateway.calls == [], "Chat sends nothing after a halt that follows the fit"
+    else:
+        assert gateway.calls and "LEGACY-PACK" in gateway.calls[0]["input_text"] and "GROWN-PACK" not in gateway.calls[0]["input_text"]

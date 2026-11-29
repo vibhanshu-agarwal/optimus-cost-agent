@@ -108,6 +108,27 @@ def test_a_grown_pack_over_the_destinations_fit_limit_sends_the_legacy_pack_once
     assert packer.memory.manifest["fit_retry"] == "legacy"
 
 
+def test_a_fit_retry_records_the_legacy_pack_it_sent_in_why_and_lineage(tmp_path, workspace, snapshot, packs):  # noqa: F811
+    """Codex CP3: when the legacy pack is the one sent, the manifest /why reads and the context lineage reads describe that pack, never the
+    grown pack's extra evidence the request did not carry."""
+    packer = _prepared(workspace, SMALL, usable=FITS_ONLY_LEGACY)
+    row, gateway = _send(workspace, packer, snapshot)
+
+    assert row["logical_requests"] == 1
+    [payload] = gateway.payloads
+    [pack] = packs
+    assert pack.legacy_text is not None and pack.legacy_text in payload["input"] and "class Loader" not in payload["input"]
+    grown_only = {item.path for item in pack.selected if item.disclosure in {"body", "signature"}} - set(pack.legacy_file_sha256s or {}) - {
+        item.path for item in pack.legacy_selected or () if item.disclosure in {"body", "signature"}}
+    assert grown_only, "the grown pack carried evidence the legacy pack did not"
+    manifest = packer.memory.manifest
+    assert manifest["fit_retry"] == "legacy" and manifest["budget"]["tokens"] == len(pack.legacy_text)
+    assert all(row["disclosure"] == "omitted" for row in manifest["selected"] if row["path"] in grown_only), "/why lists only what was sent"
+    context = packer._contexts[-1]  # noqa: SLF001 - what /why and lineage read
+    assert context.text in payload["input"] and not grown_only & {*context.shown_paths, *context.file_sha256s}
+    assert not grown_only & set(packer._context_paths or ()), "lineage records only the files the request carried"  # noqa: SLF001
+
+
 def test_a_grown_pack_that_fits_is_sent_whole_with_every_legacy_block(tmp_path, workspace, snapshot, packs):  # noqa: F811
     packer = _prepared(workspace, SMALL, history=4)
     row, gateway = _send(workspace, packer, snapshot)
