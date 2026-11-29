@@ -247,7 +247,8 @@ def main(argv: list[str] | None = None) -> int:
             memory_store=store_bound,
         )
     except LaunchManifestError as exc:
-        print(f"optimus-local-gateway: manifest validation failed ({exc.code}); refusing to start.", file=sys.stderr)
+        repair = f": {exc.detail}" if exc.code == "MANIFEST_KEY_INVALID" else ""  # the fixed, value-free repair text
+        print(f"optimus-local-gateway: manifest validation failed ({exc.code}{repair}); refusing to start.", file=sys.stderr)
         return 2
 
     # #465 (ADR-036): the identity a launch compares, from the values just verified against the signed manifest and what

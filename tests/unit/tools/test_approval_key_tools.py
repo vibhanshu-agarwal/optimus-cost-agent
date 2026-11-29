@@ -121,3 +121,46 @@ def test_t5_live_redaction_gate_never_creates_the_key(tmp_path: Path, monkeypatc
     assert fake._store == {}
     assert opened == [root]
     assert "keyring" in sys.modules  # the fake replaced only the tool's own reference
+
+
+def test_t1_an_empty_injected_key_creates_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened) -> None:
+    runner = importlib.import_module("tools.run_plan117_custody_feasibility")
+    root = _per_user(monkeypatch, runner, tmp_path)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    fake = FakeKeyring()
+    with pytest.raises(runner.CustodyRunnerError) as refused:
+        runner.read_durable_approval_projection(workspace_root=workspace, keyring_backend=fake, hmac_key=b"")
+    assert refused.value.reason_code == "durable_approval_missing"
+    assert fake._store == {}
+    assert opened == [root]
+
+
+def _held(keyring: FakeKeyring, root: Path):
+    launch_approvals.KeyringApprovalStore(keyring_backend=keyring, runtime_root=root)  # the key exists
+    return launch_approvals.KeyringApprovalStore(keyring_backend=keyring, runtime_root=root)._service_lock()
+
+
+def test_t1_waits_on_the_shared_approvals_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runner = importlib.import_module("tools.run_plan117_custody_feasibility")
+    root = _per_user(monkeypatch, runner, tmp_path)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    fake = FakeKeyring()
+    with _held(fake, root), pytest.raises(runner.CustodyRunnerError) as refused:
+        runner.read_durable_approval_projection(workspace_root=workspace, keyring_backend=fake)
+    assert refused.value.reason_code == "approval_store_lock_contention"
+
+
+def test_t2_waits_on_the_shared_approvals_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.evidence_gather_support import redaction as redaction_mod
+    from tools.evidence_gather_support.common import HostError
+
+    root = _per_user(monkeypatch, redaction_mod, tmp_path)
+    workspace = (tmp_path / "workspace").resolve()
+    workspace.mkdir()
+    fake = FakeKeyring()
+    env = {"OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765", "OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379/0"}
+    with _held(fake, root), pytest.raises(HostError) as refused:
+        redaction_mod.authorize_redaction_launch(workspace_root=workspace, environ=env, keyring_backend=fake)
+    assert refused.value.code == "redaction_approval_store_lock_contention"

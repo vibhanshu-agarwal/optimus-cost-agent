@@ -42,3 +42,72 @@ def test_the_approvals_name_is_sent_only_to_the_throwaway_service() -> None:
 def test_the_wrapper_cannot_be_pointed_at_a_real_service(service: str) -> None:
     with pytest.raises(AssertionError):
         RedirectedApprovals(FakeKeyring(), service)
+
+
+# --- The live cases, run on a fake that models WinVaultKeyring's shared slot and compound targets ---------------------
+
+
+class FakeWinVault:
+    """keyring.backends.Windows.WinVaultKeyring's target rules, in memory: the newest entry of a service holds the
+    shared slot `<service>`; writing another re-saves the previous occupant to `<key>@<service>`; delete removes both."""
+
+    def __init__(self) -> None:
+        self.targets: dict[str, tuple[str, str]] = {}  # target -> (key name, value)
+
+    def get_password(self, service: str, key: str) -> str | None:
+        found = self.targets.get(service)
+        if found is None or found[0] != key:
+            found = self.targets.get(f"{key}@{service}")
+        return None if found is None else found[1]
+
+    def set_password(self, service: str, key: str, value: str) -> None:
+        occupant = self.targets.get(service)
+        if occupant is not None:
+            self.targets[f"{occupant[0]}@{service}"] = occupant
+        self.targets[service] = (key, value)
+
+    def delete_password(self, service: str, key: str) -> None:
+        deleted = False
+        for target in (service, f"{key}@{service}"):
+            if self.targets.get(target, ("",))[0] == key:
+                del self.targets[target]
+                deleted = True
+        if not deleted:
+            raise KeyError("not found")
+
+    def holder(self, target: str) -> str | None:
+        found = self.targets.get(target)
+        return None if found is None else found[0]
+
+
+@pytest.fixture
+def modelled():
+    from tests.integration.acp import test_approval_key_windows_keyring as live
+
+    backend = FakeWinVault()
+    wrapper = RedirectedApprovals(backend, NAMESPACE + "f" * 16)
+    yield live, wrapper, backend.holder
+    assert live.cleanup(backend, wrapper, backend.holder) == []
+    assert backend.targets == {}
+
+
+@pytest.mark.parametrize("slot", ["shared-slot", "compound-target"])
+def test_the_canonical_key_case_places_the_key_where_it_claims(modelled, slot: str) -> None:
+    live, wrapper, holder = modelled
+    live.canonical_key_round_trip(wrapper, holder, slot)
+
+
+@pytest.mark.parametrize("slot", ["shared-slot", "compound-target"])
+def test_the_repair_case_runs_in_both_targets(modelled, tmp_path, slot: str) -> None:
+    live, wrapper, holder = modelled
+    live.rotate_repairs(wrapper, holder, tmp_path, slot)
+
+
+def test_the_empty_case_follows_the_rule(modelled, tmp_path) -> None:
+    live, wrapper, _holder = modelled
+    assert live.empty_entry(wrapper, tmp_path) == "reads back as str"
+
+
+def test_the_race_case_starts_with_its_victim_in_the_shared_slot_and_ends_with_it_gone(modelled, tmp_path) -> None:
+    live, wrapper, holder = modelled
+    live.rotation_races_a_revoke(wrapper, holder, tmp_path)

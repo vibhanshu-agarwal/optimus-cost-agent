@@ -8,6 +8,7 @@ cannot decode, and a backend read failure is never treated as a malformed key.
 from __future__ import annotations
 
 import base64
+import string
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,10 +26,17 @@ from tests.unit.acp.test_main_wiring import _authorize, _base_env, _side_effect_
 
 _ENTRY = "hmac_integrity_key"
 _CANONICAL = base64.urlsafe_b64encode(bytes(range(32))).decode("ascii")
+_ALPHABET = string.ascii_uppercase + string.ascii_lowercase + string.digits + "-_"  # URL-safe Base64
+# The last data character carries 2 unused bits; flipping one decodes to the same 32 bytes but is not canonical.
+_TRAILING_BITS = _CANONICAL[:42] + _ALPHABET[_ALPHABET.index(_CANONICAL[42]) ^ 1] + "="
 _MALFORMED: dict[str, object] = {
     "bad-base64": "!!!not-base64",
     "no-padding": _CANONICAL.rstrip("="),
     "wrong-length": "AAAA",
+    "31-bytes": base64.urlsafe_b64encode(bytes(31)).decode("ascii"),  # also 44 characters
+    "33-bytes": base64.urlsafe_b64encode(bytes(33)).decode("ascii"),  # also 44 characters
+    "non-canonical-trailing-bits": _TRAILING_BITS,
+    "extra-padding": _CANONICAL + "=",
     "non-ascii": chr(233) * 44,
     "trailing-newline": _CANONICAL + "\n",
     "standard-alphabet": base64.b64encode(bytes([251] * 32)).decode("ascii"),
@@ -268,3 +276,25 @@ def test_existing_only_readers_never_create_a_key(tmp_path: Path, raw: str | Non
     with pytest.raises(LaunchManifestError) as gateway:
         read_manifest_hmac_key(keyring)
     assert gateway.value.code == "MANIFEST_KEY_UNAVAILABLE"
+
+
+def test_the_wrong_lengths_really_are_44_characters() -> None:
+    """Guards the matrix: these are the shapes a text-length check would have let through (Codex code round 1, item 4)."""
+    for name in ("31-bytes", "33-bytes", "non-canonical-trailing-bits"):
+        assert len(_MALFORMED[name]) == len(_CANONICAL) == 44  # type: ignore[arg-type]
+    assert base64.urlsafe_b64decode(_TRAILING_BITS) == bytes(range(32))
+
+
+def test_a_gateway_refusal_names_the_repair(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from optimus_gateway import __main__ as gateway_main
+
+    def refuse(_backend: object) -> bytes:
+        raise LaunchManifestError(code="MANIFEST_KEY_INVALID", detail="run optimus-trust rotate-key, then approve again")
+
+    monkeypatch.setattr(gateway_main, "read_manifest_hmac_key", refuse)
+    monkeypatch.setenv("OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET", "shared-secret-value")  # pragma: allowlist secret - synthetic
+    monkeypatch.setenv("OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY", "sk-or-test-key")  # pragma: allowlist secret - synthetic
+    monkeypatch.setattr(gateway_main, "_keyring_module", FakeKeyring())
+    code = gateway_main.main(["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", "{}"])
+    err = capsys.readouterr().err
+    assert code == 2 and "MANIFEST_KEY_INVALID" in err and "rotate-key" in err

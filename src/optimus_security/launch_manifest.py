@@ -152,13 +152,13 @@ def decode_approval_key(raw: object) -> bytes | None:
     """The approvals signing key an entry holds, or None. The one rule (#712), for every reader: a valid entry is a str
     equal to the URL-safe Base64 of 32 bytes, exactly what every Optimus writer stores; the round trip refuses anything else.
     """
-    if not isinstance(raw, str) or len(raw) != 44:
+    if not isinstance(raw, str):
         return None
     try:
         key = base64.urlsafe_b64decode(raw)
     except ValueError:  # binascii.Error, and non-ASCII text
         return None
-    return key if base64.urlsafe_b64encode(key).decode("ascii") == raw else None
+    return key if len(key) == 32 and base64.urlsafe_b64encode(key).decode("ascii") == raw else None
 
 
 def read_manifest_hmac_key(keyring_backend: Any) -> bytes:
@@ -169,7 +169,7 @@ def read_manifest_hmac_key(keyring_backend: Any) -> bytes:
         raw = keyring_backend.get_password(_KEYRING_SERVICE, _HMAC_KEY_ENTRY)
     except Exception:  # noqa: BLE001 - every backend failure is unavailable; its message may hold stored text
         raise LaunchManifestError(code="MANIFEST_KEY_UNAVAILABLE", detail="keyring read failed") from None
-    if raw is None or raw == "":
+    if raw is None or (isinstance(raw, str) and not raw):
         raise LaunchManifestError(code="MANIFEST_KEY_UNAVAILABLE", detail="approval-store HMAC key not found")
     key = decode_approval_key(raw)
     if key is None:

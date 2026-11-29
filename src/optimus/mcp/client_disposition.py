@@ -496,11 +496,9 @@ class ClientMcpDisposition:
                         identity=identity,
                         identity_fingerprint=fingerprint,
                     )
-                    durable = self._lease_authority.lookup_durable(
-                        self._workspace_digest,
-                        identity.server_name,
-                        fingerprint,
-                    )
+                    durable = await self.run_blocking(partial(  # #713: it may wait on the approvals lock
+                        self._lease_authority.lookup_durable, self._workspace_digest, identity.server_name, fingerprint,
+                    ))
                     if durable is not None:
                         lease = replace(lease, effect_ceiling=durable.effect_ceiling)
                     state._servers[identity.server_name] = _ServerEntry(

@@ -2,10 +2,14 @@
 
 Runs only on Windows with `-m requires_os_keyring_write`, which no default run or CI job selects. Every call goes through
 `RedirectedApprovals`: it accepts only the approvals service NAME and sends it to a random throwaway service
-(`optimus-bundle-m-test-<hex>`); any other service name is refused before the backend is touched (pinned on a fake by
-tests/unit/acp/test_live_key_wrapper.py). So neither `optimus-cost-agent-approvals` nor any other credential is read or
-written. Every created entry is deleted, and absence is confirmed at both WinVault targets: the shared slot
-`<service>` and the compound target `<key>@<service>`. Assertions print codes, types and lengths only.
+(`optimus-bundle-m-test-<hex>`); any other service name is refused before the backend is touched. Neither
+`optimus-cost-agent-approvals` nor any other credential is read or written.
+
+WinVaultKeyring keeps the NEWEST entry of a service in its shared slot (target `<service>`) and re-saves the previous
+occupant to a compound target (`<key>@<service>`). The cases below place the key in each, and the race puts its victim in
+the shared slot, where a rotation's write would re-save it. Every created entry is deleted and its absence confirmed at
+both targets. The same cases run on a fake that models those semantics in tests/unit/acp/test_live_key_wrapper.py.
+Assertions show codes, types and lengths only.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ import base64
 import secrets
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -57,108 +61,147 @@ class RedirectedApprovals:
         self._backend.delete_password(self._map(svc), key)  # type: ignore[attr-defined]
 
 
-def _targets_absent(service: str, keys: set[str]) -> bool:
-    """Both WinVault targets, read by name only (CredRead of the target; the blob is never returned to the test)."""
-    import win32cred  # type: ignore[import-not-found]  # pywin32, a dependency of keyring's Windows backend
+TargetHolder = Callable[[str], "str | None"]  # the key name held at one WinVault target, or None
 
-    for target in (service, *(f"{key}@{service}" for key in keys)):
+
+def _windows_target_holder(target: str) -> str | None:
+    """The UserName stored at `target`, or None. The blob is never returned to the test."""
+    import pywintypes  # type: ignore[import-not-found]  # pywin32, a dependency of keyring's Windows backend
+    import win32cred  # type: ignore[import-not-found]
+
+    try:
+        return win32cred.CredRead(Type=win32cred.CRED_TYPE_GENERIC, TargetName=target)["UserName"]
+    except pywintypes.error as exc:
+        if exc.winerror == 1168:  # ERROR_NOT_FOUND
+            return None
+        raise
+
+
+def absent_everywhere(holder: TargetHolder, service: str, key: str) -> bool:
+    return holder(service) != key and holder(f"{key}@{service}") is None
+
+
+def cleanup(backend: object, wrapper: RedirectedApprovals, holder: TargetHolder) -> list[str]:
+    """Delete every touched entry; return the key names still present at either target (reported, never values)."""
+    for key in wrapper.touched | {ENTRY}:
         try:
-            win32cred.CredRead(Type=win32cred.CRED_TYPE_GENERIC, TargetName=target)
-        except Exception as exc:  # noqa: BLE001 - ERROR_NOT_FOUND is the expected outcome
-            if getattr(exc, "winerror", None) != 1168:
-                raise
-            continue
-        return False
-    return True
+            backend.delete_password(wrapper.service, key)  # type: ignore[attr-defined]  # both targets in one call
+        except Exception:  # noqa: BLE001, S110 - already absent; absence is checked below
+            pass
+    left = [key for key in sorted(wrapper.touched | {ENTRY}) if not absent_everywhere(holder, wrapper.service, key)]
+    if holder(wrapper.service) is not None:
+        left.append("<shared slot>")
+    return left
 
 
 @pytest.fixture
-def redirect() -> Iterator[RedirectedApprovals]:
+def live() -> Iterator[tuple[RedirectedApprovals, TargetHolder]]:
     from keyring.backends.Windows import WinVaultKeyring
 
     backend = WinVaultKeyring()
     wrapper = RedirectedApprovals(backend, f"{NAMESPACE}{secrets.token_hex(8)}")
     try:
-        yield wrapper
+        yield wrapper, _windows_target_holder
     finally:
-        for key in wrapper.touched | {ENTRY}:
-            for _ in range(2):  # a key may sit at both the compound target and the shared slot
-                try:
-                    backend.delete_password(wrapper.service, key)
-                except Exception:  # noqa: BLE001, S110 - already absent; confirmed below
-                    pass
-        assert _targets_absent(wrapper.service, wrapper.touched | {ENTRY}), "test entries left behind"
+        left = cleanup(backend, wrapper, _windows_target_holder)
+        assert not left, f"test entries left behind: {left}"
 
 
-def _canonical() -> str:
-    return base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii")
+# --- The cases (each takes the redirecting backend and a target probe; the fake-backed copy runs them too) ----------
 
 
-@pytest.mark.parametrize("slot", ["shared-slot", "compound-target"])
-def test_a_canonical_key_reads_back_identical_and_passes_the_rule(redirect: RedirectedApprovals, slot: str) -> None:
-    if slot == "compound-target":
-        redirect.set_password(APPROVALS, "occupant", "x")  # takes the shared slot, so the key gets the compound target
-    encoded = _canonical()
+def canonical_key_round_trip(redirect: RedirectedApprovals, holder: TargetHolder, slot: str) -> None:
+    encoded = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii")
     redirect.set_password(APPROVALS, ENTRY, encoded)
+    if slot == "compound-target":
+        redirect.set_password(APPROVALS, "occupant", "x")  # the newest entry takes the shared slot; the key moves
+    assert holder(redirect.service) == (ENTRY if slot == "shared-slot" else "occupant")
+    assert (holder(f"{ENTRY}@{redirect.service}") == ENTRY) == (slot == "compound-target")
     stored = redirect.get_password(APPROVALS, ENTRY)
     assert stored == encoded, f"read back {type(stored).__name__} of length {len(stored or '')}"
     assert decode_approval_key(stored) is not None
     assert read_manifest_hmac_key(redirect) == decode_approval_key(stored)
 
 
-def test_what_an_empty_entry_becomes(redirect: RedirectedApprovals, tmp_path: Path) -> None:
-    """Records the backend's answer (an empty string, None, or a refused write); the store then follows the rule."""
+def empty_entry(redirect: RedirectedApprovals, tmp_path: Path) -> str:
+    """Returns the backend's answer for an empty value; the store then follows the rule."""
     try:
         redirect.set_password(APPROVALS, ENTRY, "")
     except Exception as exc:  # noqa: BLE001 - a refusal is one of the recorded outcomes
-        pytest.skip(f"the backend refuses an empty value: {type(exc).__name__}")
+        return f"refused ({type(exc).__name__})"
     stored = redirect.get_password(APPROVALS, ENTRY)
-    print(f"an empty entry reads back as {type(stored).__name__} of length {len(stored or '')}")
-    assert stored in ("", None)
+    assert stored in ("", None), f"an empty value read back as {type(stored).__name__} of length {len(stored or '')}"
     store = KeyringApprovalStore(keyring_backend=redirect, runtime_root=tmp_path)  # absent or empty: a key is created
     assert decode_approval_key(redirect.get_password(APPROVALS, ENTRY)) == store.hmac_key
+    return f"reads back as {type(stored).__name__}"
 
 
-@pytest.mark.parametrize("slot", ["shared-slot", "compound-target"])
-def test_rotate_key_repairs_a_malformed_entry(redirect: RedirectedApprovals, tmp_path: Path, slot: str) -> None:
+def rotate_repairs(redirect: RedirectedApprovals, holder: TargetHolder, tmp_path: Path, slot: str) -> None:
+    redirect.set_password(APPROVALS, ENTRY, "!!!not-base64")
     if slot == "compound-target":
         redirect.set_password(APPROVALS, "occupant", "x")
-    redirect.set_password(APPROVALS, ENTRY, "!!!not-base64")
     with pytest.raises(ApprovalError) as refused:
         KeyringApprovalStore(keyring_backend=redirect, runtime_root=tmp_path)
     assert refused.value.code == "HMAC_KEY_INVALID"
     repaired = KeyringApprovalStore.rotate_key_entry(keyring_backend=redirect, runtime_root=tmp_path)
     assert decode_approval_key(redirect.get_password(APPROVALS, ENTRY)) == repaired.hmac_key  # logical replacement
+    assert holder(redirect.service) == ENTRY  # the rewritten key is now the newest entry
+    assert holder(f"{ENTRY}@{redirect.service}") in (None, ENTRY)  # a shadow copy, if any, is the same key name
 
 
-def test_a_rotation_contending_with_a_revoke_resurrects_nothing(redirect: RedirectedApprovals, tmp_path: Path) -> None:
-    """ADR-030's slot re-save: a rotation and a revoke race through the same service lock; the revoked entry stays gone."""
+def rotation_races_a_revoke(redirect: RedirectedApprovals, holder: TargetHolder, tmp_path: Path) -> None:
+    """ADR-030's slot re-save: a rotation's write re-saves the shared-slot occupant; the lock must keep a revoked
+    occupant from coming back. The victim is written last, so it holds the shared slot when both start."""
     KeyringApprovalStore.rotate_key_entry(keyring_backend=redirect, runtime_root=tmp_path)
     writer = KeyringApprovalStore(keyring_backend=redirect, runtime_root=tmp_path, hmac_key=_HMAC_KEY)
+    writer.write_durable(_record(3000, digest="2" * 64))  # untouched: three parts and a manifest
+    untouched = {key: redirect.get_password(APPROVALS, key) for key in redirect.touched if key.startswith("durable:2")}
+    victim = f"durable:{'1' * 64}"
     writer.write_durable(_record(digest="1" * 64))
-    writer.write_durable(_record(3000, digest="2" * 64))  # three parts and a manifest
-    start, failures = threading.Barrier(2), []
+    assert holder(redirect.service) == victim
+    start, failures, done = threading.Barrier(2), [], []
 
-    def revoke() -> None:
+    def run(operation: Callable[[], object], name: str) -> None:
         start.wait()
         try:
-            writer.revoke_workspace("1" * 64, legacy_digest="0" * 64)
+            operation()
         except ApprovalError as exc:
-            failures.append(exc.code)
+            failures.append(f"{name}: {exc.code}")
+        done.append(name)
 
-    def rotate() -> None:
-        start.wait()
-        try:
-            KeyringApprovalStore.rotate_key_entry(keyring_backend=redirect, runtime_root=tmp_path)
-        except ApprovalError as exc:
-            failures.append(exc.code)
-
-    threads = [threading.Thread(target=revoke), threading.Thread(target=rotate)]
+    threads = [
+        threading.Thread(target=run, args=(lambda: writer.revoke_workspace("1" * 64, legacy_digest="0" * 64), "revoke")),
+        threading.Thread(
+            target=run,
+            args=(lambda: KeyringApprovalStore.rotate_key_entry(keyring_backend=redirect, runtime_root=tmp_path), "rotate"),
+        ),
+    ]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(timeout=30)
-    assert failures == []
-    assert redirect.get_password(APPROVALS, f"durable:{'1' * 64}") is None
-    assert redirect.get_password(APPROVALS, f"durable:{'2' * 64}") is not None  # untouched
+    assert sorted(done) == ["revoke", "rotate"] and failures == []
+    assert absent_everywhere(holder, redirect.service, victim)  # neither the shared slot nor a compound copy
+    assert {key: redirect.get_password(APPROVALS, key) for key in untouched} == untouched
     assert decode_approval_key(redirect.get_password(APPROVALS, ENTRY)) is not None
+
+
+# --- Live ------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("slot", ["shared-slot", "compound-target"])
+def test_a_canonical_key_reads_back_identical_and_passes_the_rule(live, slot: str) -> None:
+    canonical_key_round_trip(*live, slot)
+
+
+def test_what_an_empty_entry_becomes(live, tmp_path: Path) -> None:
+    print(f"an empty entry: {empty_entry(live[0], tmp_path)}")
+
+
+@pytest.mark.parametrize("slot", ["shared-slot", "compound-target"])
+def test_rotate_key_repairs_a_malformed_entry(live, tmp_path: Path, slot: str) -> None:
+    rotate_repairs(*live, tmp_path, slot)
+
+
+def test_a_rotation_racing_a_revoke_resurrects_nothing(live, tmp_path: Path) -> None:
+    rotation_races_a_revoke(*live, tmp_path)

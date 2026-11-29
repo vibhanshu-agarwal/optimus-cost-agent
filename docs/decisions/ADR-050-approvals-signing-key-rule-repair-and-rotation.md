@@ -19,19 +19,20 @@ Every writer since the store was added (`0917de4`) has stored the key as `base64
 
 ## Decision
 
-- **One validity rule.** A valid key entry is a `str` equal to the URL-safe Base64 encoding of 32 bytes. It is checked by a decode / re-encode round trip in one function, `optimus_security.launch_manifest.decode_approval_key`, and every reader calls it.
+- **One validity rule.** A valid key entry is a `str` equal to the URL-safe Base64 encoding of 32 bytes. It is checked in one function: decode, require 32 bytes, re-encode, and require the result to equal the stored text, `optimus_security.launch_manifest.decode_approval_key`, and every reader calls it.
 - **Absent and empty.**
-  - Ordinary stores create a key for an absent or empty entry (first run, unchanged), and for nothing else.
+  - Ordinary stores create a key for an absent or empty entry (first run, unchanged), and for nothing else. The creation is not confirmed by a read-back: two existing test fixtures model a keyring that accepts writes and keeps nothing, and first-run behaviour is left exactly as it was.
   - Existing-only readers never create one: absent gives `HMAC_KEY_MISSING`, empty gives `HMAC_KEY_INVALID`.
   - The Gateway reports absent or empty as `MANIFEST_KEY_UNAVAILABLE`.
 - **Any other value** is refused with a typed, value-free `HMAC_KEY_INVALID`, or `MANIFEST_KEY_INVALID` at the Gateway. The refusal names the repair: run `optimus-trust rotate-key`, then approve again. It never shows the entry's contents, type or length.
 - **`rotate-key` is the only command that may replace a key it cannot decode.**
   - It reads the entry under the service lock, so a backend read failure (`APPROVAL_STORE_READ_FAILED`) stops it before any write.
   - It never decodes the old value. It writes the new key and confirms it by a read-back.
-  - A read-back that does not match is reported as an unconfirmed write. Normal rotation and repair share this one path.
+  - A read-back that does not match, or that fails, is reported as an unconfirmed write. Normal rotation and repair share this one path, and the store adopts the new key inside the lock.
 - **Freshness.** No locked operation of a store whose key came from the keyring verifies or signs with any key other than the one read from the keyring under that same lock.
   - An ordinary store adopts the key it reads, so records signed by the old key fail verification as `INTEGRITY_FAILURE`.
   - An existing-only store refuses a changed key with `HMAC_KEY_CHANGED`, because a scoped flow spans several commands and must not switch keys mid-flow.
+  - Publication verifies too: an approval, one-shot, diagnostic grant or scoped publication whose signature does not verify with the key read under the publication lock is refused with `HMAC_KEY_CHANGED` and nothing is written; a scoped receipt is signed inside that lock.
   - A failed or unusable reread fails closed with its typed code (`APPROVAL_STORE_READ_FAILED`, `HMAC_KEY_MISSING`, `HMAC_KEY_INVALID`). It never falls back to the cached key.
   - Stores given an explicit key (tests, the ephemeral client-MCP key) are exempt, by their recorded source.
   - Client-MCP trust lookups, including suspended-session renewal, run under the approvals lock with the key read there.
@@ -48,7 +49,7 @@ Every writer since the store was added (`0917de4`) has stored the key as `base64
 
 - **Cost:** one extra keyring read per locked operation. That is one or two more per launch, one more per `optimus-trust` command, and one per client-MCP durable lookup.
 - **Upgrade:** an install whose entry breaks the rule now gets a typed refusal instead of a crash or silent acceptance. Its path is one `optimus-trust rotate-key`, after which every approval is approved again. Optimus never wrote such an entry, so only damage or a write by another program can cause one. Silent replacement of a wrong-type value ends.
-- **Restart residuals:** some processes use the key only to sign or to prove identity, and they keep the old key until they restart. A running Gateway's identity proofs: a new agent refuses to reuse it. Gateway manifests signed by a running agent: a new Gateway refuses them. The agent's client-MCP IPC key: `optimus-trust mcp review` cannot reach a running agent until it restarts. Memory cursors in a running Gateway. `rotate-key` says: restart running Optimus agents and Gateways.
+- **Restart residuals:** some processes use the key only to sign or to prove identity, and they keep the old key until they restart. A running Gateway's identity proofs: a new agent refuses to reuse it. Gateway manifests signed by a running agent: a new or restarted Gateway refuses them. The agent's client-MCP IPC key: `optimus-trust mcp review` cannot reach a running agent until it restarts. Memory cursors in a running Gateway keep working until it restarts. `rotate-key` names all four and says: restart running Optimus agents and Gateways.
 - **Seen in Zed after a rotation:** a running session goes on, and its active client-MCP leases keep their effect ceiling until they end. A new session with a client-MCP server approved before the rotation is refused ("invalid request"): review the server again (`optimus-trust mcp review`, after restarting the agent). A new launch refuses the old durable approval: approve again.
 - **Not verified:** the real Windows Credential Manager. A marker-gated live check is proposed, and it runs only with the operator's word.
 

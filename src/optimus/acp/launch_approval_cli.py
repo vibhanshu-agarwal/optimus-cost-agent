@@ -948,6 +948,12 @@ def _cmd_mcp_review(
             effect_ceiling=selected_ceiling,
         )
     except ClientMcpTrustError as exc:
+        if exc.code == "INTEGRITY_FAILURE":  # #713: signed before a rotation that landed while this command ran
+            raise CliError(
+                "optimus-trust: INTEGRITY_FAILURE: the review does not verify with the current approvals signing key "
+                "(it may have been rotated while this command ran); run optimus-trust mcp review again",
+                exit_code=2,
+            ) from exc
         raise CliError(f"optimus-trust: {exc.code}", exit_code=2) from exc
     print(f"optimus-trust: reviewed client MCP server={identity_server}")
     return 0
@@ -981,8 +987,8 @@ def _cmd_rotate_key(workspace_root: Path) -> int:
     print(
         "optimus-trust: HMAC key rotated. Every new launch and optimus-trust command uses the new key, and existing "
         "approvals (launch and client MCP) are refused: approve again. Restart running Optimus agents and Gateways: "
-        "until they restart they keep the old key for Gateway identity proofs and MCP review, so a reused Gateway is "
-        "refused."
+        "until they restart they keep the old key for Gateway manifests a running agent signs, Gateway identity "
+        "proofs, MCP review and Gateway memory cursors, so a reused or restarted Gateway is refused."
     )
     return 0
 

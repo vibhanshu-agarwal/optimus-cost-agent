@@ -189,4 +189,148 @@ def test_rotate_key_states_its_real_effect_on_running_processes(
     assert cli.main(["--workspace-root", str(tmp_path), "rotate-key"]) == 0
     out = capsys.readouterr().out
     assert "approve again" in out and "Restart running Optimus agents and Gateways" in out
+    assert "Gateway manifests a running agent signs" in out and "Gateway memory cursors" in out
     assert "All existing approvals are invalidated" not in out
+
+
+# --- Codex code round 1, item 1: rotated between signature and publication -> HMAC_KEY_CHANGED, nothing written ----
+
+
+def _signed_now(store: KeyringApprovalStore, mode: str = "durable"):
+    from optimus.acp.launch_approvals import build_approval_record
+    from tests.unit.acp.test_launch_approvals_multipart import _identity
+
+    return build_approval_record(
+        mode=mode,
+        workspace_identity=_identity("a" * 64),
+        security_literals={},
+        secret_fingerprints={},
+        monotonic_grants={},
+        model_observation=None,
+        hmac_key=store.hmac_key,
+    )
+
+
+def _approval_entries(keyring: FakeKeyring) -> set[str]:
+    return {key for (service, key) in keyring._store if service == _SERVICE and key != _ENTRY}
+
+
+@pytest.mark.parametrize("operation", ["durable", "one-shot", "grant"])
+def test_a_record_signed_before_a_rotation_is_never_published(tmp_path: Path, operation: str) -> None:
+    from dataclasses import replace
+    from datetime import datetime, timedelta, timezone
+
+    from optimus.acp.launch_approvals import DiagnosticGrant, compute_grant_hmac
+
+    keyring = FakeKeyring()
+    store = KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
+    record = _signed_now(store, "one-shot" if operation == "one-shot" else "durable")
+    grant = DiagnosticGrant(
+        grant_id="grant_" + "a" * 24,
+        workspace_digest="a" * 64,
+        approval_id=record.approval_id,
+        launch_session_id="sess_" + "b" * 24,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        record_hmac="",
+    )
+    grant = replace(grant, record_hmac=compute_grant_hmac(grant, hmac_key=store.hmac_key))
+
+    _rotate_elsewhere(keyring, tmp_path)  # lands after signing, before publication
+
+    publish = {
+        "durable": lambda: store.write_durable(record),
+        "one-shot": lambda: store.write_one_shot(record, b"n" * 32),
+        "grant": lambda: store.write_diagnostic_grant(grant),
+    }[operation]
+    with pytest.raises(ApprovalError) as refused:
+        publish()
+    assert refused.value.code == "HMAC_KEY_CHANGED" and "run it again" in refused.value.detail
+    assert _approval_entries(keyring) == set()
+
+
+def test_a_scoped_publication_signed_before_a_rotation_is_never_published(tmp_path: Path) -> None:
+    keyring = FakeKeyring()
+    KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
+    scoped = KeyringApprovalStore.open_existing(keyring_backend=keyring, runtime_root=tmp_path)
+    record = _signed_now(scoped)
+    _rotate_elsewhere(keyring, tmp_path)
+    persisted: list[object] = []
+    with pytest.raises(ApprovalError) as refused:
+        scoped.publish_durable_if_absent(record, "b" * 64, persisted.append)
+    assert refused.value.code == "HMAC_KEY_CHANGED"
+    assert persisted == [] and _approval_entries(keyring) == set()
+
+
+def test_a_record_signed_with_the_current_key_is_still_published(tmp_path: Path) -> None:
+    keyring = FakeKeyring()
+    store = KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
+    store.write_durable(_signed_now(store))
+    assert store.read_durable("a" * 64) is not None
+
+
+# --- Codex code round 1, item 2: a confirmation read that raises is an unconfirmed write ---------------------------
+
+
+def test_a_rotation_whose_confirmation_read_fails_is_unconfirmed_not_a_read_failure(tmp_path: Path) -> None:
+    class _BlindAfterWrite(FakeKeyring):
+        written = False
+
+        def set_password(self, service: str, key: str, value: str) -> None:
+            super().set_password(service, key, value)
+            self.written = self.written or key == _ENTRY
+
+        def get_password(self, service: str, key: str) -> str | None:
+            if self.written and key == _ENTRY:
+                raise RuntimeError("backend unavailable")
+            return super().get_password(service, key)
+
+    keyring = _BlindAfterWrite()
+    keyring._store[(_SERVICE, _ENTRY)] = base64.urlsafe_b64encode(bytes(32)).decode("ascii")
+    with pytest.raises(ApprovalError) as refused:
+        KeyringApprovalStore.rotate_key_entry(keyring_backend=keyring, runtime_root=tmp_path)
+    assert refused.value.code == "APPROVAL_STORE_WRITE_FAILED" and "not confirmed" in refused.value.detail
+
+
+# --- Codex code round 1, item 5: session/new waits off the loop and refuses typed when the lock stays held ----------
+
+
+@pytest.mark.asyncio
+async def test_session_new_lookup_waits_off_the_loop_and_refuses_typed(tmp_path: Path) -> None:
+    import asyncio
+
+    from optimus.mcp.client_config import ClientMcpConfigNormalizer
+    from optimus.mcp.client_disposition import ClientMcpDisposition
+    from optimus.mcp.client_trust import ClientMcpLeaseAuthority
+
+    keyring = FakeKeyring()
+    approvals = KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
+    trust = ClientMcpDurableStore(keyring_backend=keyring, hmac_key=approvals.hmac_key, locked_key=approvals.locked_key)
+    disposition = ClientMcpDisposition(
+        normalizer=ClientMcpConfigNormalizer(),
+        lease_authority=ClientMcpLeaseAuthority(store=trust),
+        hmac_key=approvals.hmac_key,
+        controlled_path=str(tmp_path / "bin"),
+        workspace_digest="d" * 64,
+    )
+    entry = {"type": "http", "name": "tools", "url": "https://mcp.example.com/v1", "headers": []}
+
+    async def allow(_params: dict) -> str:
+        return "allow"
+
+    ticks = 0
+
+    async def ticker() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.05)
+            ticks += 1
+
+    holder = KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
+    task = asyncio.create_task(ticker())
+    try:
+        with holder._service_lock(), pytest.raises(ClientMcpTrustError) as refused:
+            await asyncio.wait_for(disposition.disposition_for_new_session("s1", tmp_path, [entry], allow), timeout=20)
+    finally:
+        task.cancel()
+    assert refused.value.code == "LOCK_CONTENTION"  # typed: not a hang, not a silent "no trusted servers"
+    assert ticks >= 10  # the loop kept running through the lock wait

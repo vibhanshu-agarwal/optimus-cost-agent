@@ -50,6 +50,9 @@ _ROLE_TO_KIND: dict[str, ArtifactKind] = {
     "zed_log": ArtifactKind.TEXT,
 }
 
+_STORE_CODES = frozenset({
+    "HMAC_KEY_INVALID", "HMAC_KEY_CHANGED", "APPROVAL_STORE_READ_FAILED", "LOCK_CONTENTION", "LOCK_FAILED",
+})
 _LAUNCH_ERROR_MAP = {
     "SNAPSHOT_MISMATCH": "REDACTION_AUTHORIZATION_SNAPSHOT_MISMATCH",
     "NO_APPROVAL": "REDACTION_AUTHORIZATION_NO_DURABLE_APPROVAL",
@@ -244,6 +247,8 @@ def authorize_redaction_launch(
         )
     except LaunchGateError as exc:
         mapped = _LAUNCH_ERROR_MAP.get(exc.code)
+        if mapped is None and exc.code in _STORE_CODES:  # #714: a store or key failure keeps its value-free code
+            raise HostError(f"redaction_approval_store_{exc.code.lower()}") from None
         if mapped is None:
             raise HostError("redaction_authorization_failed") from None
         raise HostError(mapped) from None

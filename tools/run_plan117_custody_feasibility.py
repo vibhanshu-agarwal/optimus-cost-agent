@@ -838,7 +838,7 @@ def read_durable_approval_projection(
     runtime_root = store_runtime_root or resolve_trusted_operator_roots(platform_name=sys.platform).approval_runtime_root
     backend = keyring_backend or _default_keyring_backend()
     try:
-        if hmac_key is None:
+        if not hmac_key:  # no key supplied (an empty one included): existing-only, so nothing can create one
             store = KeyringApprovalStore.open_existing(keyring_backend=backend, runtime_root=runtime_root)
         else:
             store = KeyringApprovalStore(keyring_backend=backend, runtime_root=runtime_root, hmac_key=hmac_key)
@@ -846,6 +846,8 @@ def read_durable_approval_projection(
     except ApprovalError as exc:
         if exc.code == "HMAC_KEY_MISSING":  # no key, so no approval can exist
             raise CustodyRunnerError("durable_approval_missing", "approval") from None
+        if exc.code in {"HMAC_KEY_INVALID", "APPROVAL_STORE_READ_FAILED", "LOCK_CONTENTION", "LOCK_FAILED"}:
+            raise CustodyRunnerError(f"approval_store_{exc.code.lower()}", "approval") from None
         raise CustodyRunnerError("durable_approval_integrity_failure", "approval") from exc
     if record is None:
         raise CustodyRunnerError("durable_approval_missing", "approval")

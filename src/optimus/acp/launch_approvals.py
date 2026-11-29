@@ -724,6 +724,14 @@ class DurableWriteIntent:
         return intent
 
 
+_KEY_CHANGED_DETAIL = "the approvals signing key changed while this command ran; run it again"
+
+
+def _absent(raw: object) -> bool:
+    """An absent or empty key entry: the only values for which an ordinary store creates a key (#712)."""
+    return raw is None or (isinstance(raw, str) and not raw)
+
+
 def _decode_key(raw: object) -> bytes:
     """The stored key under the one rule (decode_approval_key), or HMAC_KEY_INVALID naming the repair; never the value."""
     key = decode_approval_key(raw)
@@ -795,10 +803,13 @@ class KeyringApprovalStore:
         """
         key = self._read_existing_key()
         if self._existing_only and not hmac.compare_digest(key, self._hmac_key):
-            raise ApprovalError(
-                code="HMAC_KEY_CHANGED", detail="the approvals signing key changed while this command ran; run it again"
-            )
+            raise ApprovalError(code="HMAC_KEY_CHANGED", detail=_KEY_CHANGED_DETAIL)
         self._hmac_key = key
+
+    def _require_current_signature(self, signature: str, expected: str) -> None:
+        """#713: a keyring-sourced store publishes only what the key read under this lock signed. The caller holds it."""
+        if self._from_keyring and not hmac.compare_digest(signature.encode(), expected.encode()):
+            raise ApprovalError(code="HMAC_KEY_CHANGED", detail=_KEY_CHANGED_DETAIL)
 
     @contextmanager
     def locked_key(self) -> Iterator[bytes]:
@@ -810,7 +821,11 @@ class KeyringApprovalStore:
         """Store `key` and confirm it by a read-back. The caller holds the service lock."""
         encoded = base64.urlsafe_b64encode(key).decode("ascii")
         self._set(_HMAC_KEY_ENTRY, encoded)
-        if self._get(_HMAC_KEY_ENTRY) != encoded:
+        try:
+            stored = self._get(_HMAC_KEY_ENTRY)
+        except ApprovalError:  # written, but not confirmed: distinct from the initial read that stops a rotation
+            stored = None
+        if stored != encoded:
             raise ApprovalError(
                 code="APPROVAL_STORE_WRITE_FAILED",
                 detail="the new approvals signing key was not confirmed by a read-back; run optimus-trust rotate-key again",
@@ -836,10 +851,10 @@ class KeyringApprovalStore:
         service lock, so two first-time stores cannot install different keys.
         """
         raw = self._get(_HMAC_KEY_ENTRY)
-        if raw is None or raw == "":  # absent or empty: first run (#712 keeps this; nothing else creates a key)
+        if _absent(raw):  # absent or empty: first run (#712 keeps this; nothing else creates a key)
             with self._service_lock(fresh=False):
                 raw = self._get(_HMAC_KEY_ENTRY)
-                if raw is None or raw == "":
+                if _absent(raw):
                     key = secrets.token_bytes(32)
                     self._set(_HMAC_KEY_ENTRY, base64.urlsafe_b64encode(key).decode("ascii"))
                     return key
@@ -911,9 +926,10 @@ class KeyringApprovalStore:
         intent = DurableWriteIntent(
             record.workspace_digest, legacy_digest, record.approval_id, _record_digest(serialized), generation, part_digests, ""
         )
-        intent = replace(intent, signature=self._intent_signature(intent))
         key = f"durable:{intent.workspace_digest}"
         with self._service_lock():
+            self._require_current_signature(record.record_hmac, compute_record_hmac(record, hmac_key=self._hmac_key))
+            intent = replace(intent, signature=self._intent_signature(intent))  # signed with the key read under the lock
             self._require_empty_durable(intent.workspace_digest, intent.legacy_digest)
             if generation and any(self._get(_part_key(key, generation, i)) is not None for i in range(_MAX_PARTS)):
                 raise ApprovalError(code="APPROVAL_PART_CONFLICT")
@@ -975,6 +991,7 @@ class KeyringApprovalStore:
         key = f"durable:{record.workspace_digest}"
         with self._service_lock():
             _policy_serialization(record)
+            self._require_current_signature(record.record_hmac, compute_record_hmac(record, hmac_key=self._hmac_key))
             try:
                 legacy_digest = self._legacy_source(key)
             except ApprovalError as exc:
@@ -989,6 +1006,7 @@ class KeyringApprovalStore:
         """Write a one-shot approval record and return the handle."""
         handle = derive_one_shot_handle(nonce)
         with self._service_lock():
+            self._require_current_signature(record.record_hmac, compute_record_hmac(record, hmac_key=self._hmac_key))
             self._publish(f"oneshot:{handle}", record)
         return handle
 
@@ -1288,6 +1306,7 @@ class KeyringApprovalStore:
         serialized = json.dumps(data, sort_keys=True, separators=(",", ":"))
         entry_key = f"grant:{grant.grant_id}"
         with self._service_lock():
+            self._require_current_signature(grant.record_hmac, compute_grant_hmac(grant, hmac_key=self._hmac_key))
             self._set(entry_key, serialized)
 
     def consume_diagnostic_grant(self, grant_id: str, launch_session_id: str) -> DiagnosticGrant:
@@ -1373,7 +1392,7 @@ class KeyringApprovalStore:
         with self._service_lock(fresh=False):
             self._get(_HMAC_KEY_ENTRY)  # a backend read failure stops the rotation; the old value is never decoded
             self._write_key(key)
-        self._hmac_key, self._from_keyring = key, True
+            self._hmac_key, self._from_keyring = key, True
 
 
 # --- P11-FU-9 client-MCP ceremony helpers (CLI display + keyed fingerprints) ---
