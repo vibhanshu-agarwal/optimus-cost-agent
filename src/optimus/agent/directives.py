@@ -12,10 +12,63 @@ from typing import Literal
 from optimus.mcp.client_config import MCP_NAME_RE
 
 # #410 R1: directive syntax, EDIT's included, is separated by spaces and tabs only.
-READ_DIRECTIVE = re.compile(r"^READ[ \t]+(\S+)[ \t]*$")
-WRITE_DIRECTIVE = re.compile(r"^WRITE[ \t]+(\S+)[ \t]*$")
+# #711: a path that holds a space is written in double quotes. No escape is needed: the path rule refuses a quote in every
+# part. The quoted form must hold a space, so READ "a.py" stays main's path error.
+# Rule B: the only whitespace a quoted path may hold is the plain space U+0020, and no path part begins or ends with one.
+# Any other quoted text (a no-break space, a tab, a part with a leading or trailing space) is no directive, as on main, so
+# such names stay unnameable, a tool that strips a path cannot read another one, and a shown path keeps its spelling.
+# Group 1 is a quoted path, group 2 a bare one; main's grammar (`_MAIN_GRAMMAR`) has the same groups, the quoted never set.
+# A part may be empty (a//b), as in a bare path: the quoted form is stricter than the bare one only about whitespace.
+_QUOTED_PART = r'[^"\s/\\]+(?: +[^"\s/\\]+)*'
+QUOTED_PATH = rf'"(?=[^"]* )((?:{_QUOTED_PART})?(?:[/\\](?:{_QUOTED_PART})?)*)"'
+_NO_QUOTED_PATH = r"(?!)()"
+
+
+def _path_patterns(quoted: str) -> tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str]]:
+    return (
+        re.compile(rf"^READ[ \t]+(?:{quoted}|(\S+))[ \t]*$"),
+        re.compile(rf"^WRITE[ \t]+(?:{quoted}|(\S+))[ \t]*$"),
+        re.compile(rf"^EDIT[ \t]+(?:{quoted}|(\S+))(?:[ \t]+base_sha256=(\S*))?[ \t]*$"),
+    )
+
+
+@dataclass(frozen=True)
+class _Grammar:
+    read: re.Pattern[str]
+    write: re.Pattern[str]
+    edit: re.Pattern[str]
+
+
+_GRAMMAR = _Grammar(*_path_patterns(QUOTED_PATH))
+_MAIN_GRAMMAR = _Grammar(*_path_patterns(_NO_QUOTED_PATH))  # #711: a plan stored before quoted paths
+READ_DIRECTIVE, WRITE_DIRECTIVE, _EDIT_DIRECTIVE = _GRAMMAR.read, _GRAMMAR.write, _GRAMMAR.edit
 _EDIT_PREFIX = re.compile(r"^EDIT(?:[ \t]|$)")
-_EDIT_DIRECTIVE = re.compile(r"^EDIT[ \t]+(\S+)(?:[ \t]+base_sha256=(\S*))?[ \t]*$")
+# #711: a line whose bare operand runs on past a plain space (quoting can name it; a tab it cannot). Only picks a notice.
+_UNQUOTED_SPACED_PATH = re.compile(r'^(READ|WRITE|EDIT|OUTLINE|LIST)[ \t]+[^"\s]\S* +\S')
+
+
+def directive_path(match: re.Match[str]) -> str:
+    """The path a READ, WRITE or EDIT match names: the quoted one, else the bare one (#711)."""
+    return match.group(1) if match.group(1) is not None else match.group(2)
+
+
+def unquoted_spaced_path_keyword(line: str) -> str | None:
+    """#711: the keyword (READ, WRITE, EDIT, OUTLINE or LIST) of a line that would name a path with a space without quotes;
+    such a line is no directive and no index tool line."""
+    normalized = _normalize_directive_line(line)
+    match = _UNQUOTED_SPACED_PATH.match(normalized)
+    if match is None or any(pattern.match(normalized) for pattern in (READ_DIRECTIVE, WRITE_DIRECTIVE, _EDIT_DIRECTIVE, _INDEX_TOOL_LINE)):
+        return None
+    return match.group(1)
+
+
+def unquoted_spaced_path_keywords(plan_text: str) -> frozenset[str]:
+    """#711: the keywords of the reply's unquoted spaced-path lines, by the final-plan parser's own line split and fence. It
+    knows no WRITE body or EDIT block: a caller asks it only of a reply with none (Rule A) or of one that failed to parse."""
+    lines = plan_lines(_unwrap_markdown_code_fence(plan_text))
+    return frozenset(keyword for line in lines if (keyword := unquoted_spaced_path_keyword(line)) is not None)
+
+
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _CR_LF = re.compile(r"\r\n|\n|\r")
 _CR_LF_LINE = re.compile(r"[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+\Z")
@@ -27,7 +80,9 @@ _EDIT_MARKERS = frozenset({EDIT_OLD_MARKER, EDIT_NEW_MARKER, EDIT_END_MARKER})
 TEST_DIRECTIVE = re.compile(r"^TEST[ \t]+(.+)$")
 _MCP_LIST_DIRECTIVE = re.compile(r"^MCP_LIST[ \t]+(\S+)[ \t]*$")
 _MCP_CALL_DIRECTIVE = re.compile(r"^MCP_CALL[ \t]+(\S+)[ \t]+(\S+)[ \t]+(\{.*\})[ \t]*$")
-_INDEX_TOOL_LINE = re.compile(r"^(?:(SEARCH)[ \t]+(\S.*?)|(OUTLINE|SYMBOLS|LIST)[ \t]+(\S+))[ \t]*$")
+_INDEX_TOOL_LINE = re.compile(
+    rf"^(?:(SEARCH)[ \t]+(\S.*?)|(OUTLINE|SYMBOLS|LIST)[ \t]+(\S+)|(OUTLINE|LIST)[ \t]+{QUOTED_PATH})[ \t]*$"  # #711
+)
 MAX_INDEX_TOOL_LINES = 4
 _SHELL_METACHARACTERS = re.compile(r"[;|&`$<>]|&&|\|\||\$\(")
 _ABSOLUTE_PATH = re.compile(r"^[A-Za-z]:[\\/]|^/")
@@ -108,7 +163,7 @@ def parse_index_tool_reply(text: str) -> tuple[IndexToolRequest, ...] | None:
         match = _INDEX_TOOL_LINE.match(line)
         if match is None:
             return None
-        requests.append(IndexToolRequest(match.group(1) or match.group(3), match.group(2) or match.group(4)))
+        requests.append(IndexToolRequest(match.group(1) or match.group(3) or match.group(5), match.group(2) or match.group(4) or match.group(6)))
     # #583: the argument reaches the tool card, the call summary and the model's next request, so the path rule
     # applies to it, raised only once the whole reply is tool lines.
     if any(unsafe_path_text(request.argument) for request in requests):
@@ -153,7 +208,7 @@ def parse_mcp_call_line(line: str) -> AgentMcpCallDirective | None:
     return AgentMcpCallDirective(server=server, tool=tool, arguments=arguments)
 
 
-def parse_agent_plan(plan_text: str, *, edit_base: EditBase = "any") -> AgentPlanDirectives:
+def parse_agent_plan(plan_text: str, *, edit_base: EditBase = "any", quoted_paths: bool = True) -> AgentPlanDirectives:
     """
     Parses a plan text containing agent directives and translates it into structured
     data. The plan text may contain directives to read files, write content to a specific
@@ -164,6 +219,7 @@ def parse_agent_plan(plan_text: str, *, edit_base: EditBase = "any") -> AgentPla
     :type plan_text: str
     :param edit_base: Whether an EDIT may (``"any"``), must not (``"forbidden"``, a model's
         plan) or must (``"required"``, a stored plan) carry its bound ``base_sha256``.
+    :param quoted_paths: ``False`` reads the plan with main's grammar before #711, for a plan stored before it.
     :return: An instance of AgentPlanDirectives containing parsed read paths, the one
         mutation directive, and test commands.
     :rtype: AgentPlanDirectives
@@ -174,20 +230,23 @@ def parse_agent_plan(plan_text: str, *, edit_base: EditBase = "any") -> AgentPla
     # EDIT lines are exact: only CR, LF and CRLF end them (#407). So the exact split decides first. Every other plan
     # takes #410's R1 split: LF and CRLF lines that keep their terminators, so a WRITE body keeps its bytes. An EDIT
     # that exists only under that split is not one.
+    grammar = _GRAMMAR if quoted_paths else _MAIN_GRAMMAR
     exact_error: AgentDirectiveParseError | None = None
     try:
-        exact = _parse_plan_lines(split_cr_lf(_unwrap_markdown_code_fence(plan_text, exact=True)), edit_base=edit_base, keepends=False)
+        exact = _parse_plan_lines(
+            split_cr_lf(_unwrap_markdown_code_fence(plan_text, exact=True)), edit_base=edit_base, keepends=False, grammar=grammar
+        )
     except AgentDirectiveParseError as exc:
         exact, exact_error = None, exc
     if exact is not None and isinstance(exact.write, AgentEditDirective):
         return exact
-    plan = _parse_plan_lines(plan_lines(_unwrap_markdown_code_fence(plan_text)), edit_base=edit_base, keepends=True)
-    if isinstance(plan.write, AgentEditDirective) or _invents_an_edit(plan_text):
+    plan = _parse_plan_lines(plan_lines(_unwrap_markdown_code_fence(plan_text)), edit_base=edit_base, keepends=True, grammar=grammar)
+    if isinstance(plan.write, AgentEditDirective) or _invents_an_edit(plan_text, grammar):
         raise exact_error or AgentDirectiveParseError("malformed EDIT directive")
     return plan
 
 
-def _invents_an_edit(plan_text: str) -> bool:
+def _invents_an_edit(plan_text: str, grammar: _Grammar) -> bool:
     """#407: an EDIT header that only `str.splitlines()` sees (it also breaks on U+2028, VT, FF and others), outside
     a WRITE body, makes the plan an error rather than one read some other way, whether or not that EDIT would parse
     or validate (Codex rounds 53-54). WRITE bodies stay opaque, as in the parser: a body ends at the next directive
@@ -196,9 +255,9 @@ def _invents_an_edit(plan_text: str) -> bool:
     index = 0
     while index < len(lines):
         line = _normalize_directive_line(lines[index])
-        if WRITE_DIRECTIVE.match(line) is not None:
+        if grammar.write.match(line) is not None:
             index += 1
-            while index < len(lines) and not is_directive_line(lines[index]):
+            while index < len(lines) and not _is_directive_line(lines[index], grammar):
                 index += 1
             continue
         if _EDIT_PREFIX.match(line) is not None:
@@ -207,7 +266,7 @@ def _invents_an_edit(plan_text: str) -> bool:
     return False
 
 
-def _parse_plan_lines(lines: list[str], *, edit_base: EditBase, keepends: bool) -> AgentPlanDirectives:
+def _parse_plan_lines(lines: list[str], *, edit_base: EditBase, keepends: bool, grammar: _Grammar) -> AgentPlanDirectives:
     """`keepends`: the lines carry their own terminators (#410's R1 split), otherwise they are #407's exact EDIT
     lines without them."""
     read_paths: list[str] = []
@@ -222,25 +281,25 @@ def _parse_plan_lines(lines: list[str], *, edit_base: EditBase, keepends: bool) 
         if lines[index].strip() in _EDIT_MARKERS:
             raise AgentDirectiveParseError("EDIT block marker outside an EDIT directive")
 
-        read_match = READ_DIRECTIVE.match(line)
+        read_match = grammar.read.match(line)
         if read_match is not None:
-            path = read_match.group(1)
+            path = directive_path(read_match)
             _validate_relative_path(path)
             read_paths.append(path)
             index += 1
             continue
 
-        write_match = WRITE_DIRECTIVE.match(line)
+        write_match = grammar.write.match(line)
         if write_match is not None:
             if isinstance(write, AgentWriteDirective):
                 raise AgentDirectiveParseError("multiple WRITE directives are not supported")
             if write is not None:
                 raise AgentDirectiveParseError(_ONE_MUTATION)
-            path = write_match.group(1)
+            path = directive_path(write_match)
             _validate_relative_path(path)
             index += 1
             content_lines = []
-            while index < len(lines) and not is_directive_line(lines[index]):
+            while index < len(lines) and not _is_directive_line(lines[index], grammar):
                 content_lines.append(lines[index])
                 index += 1
             if not keepends:  # an exact EDIT parse: a WRITE here is never returned (the plan is re-parsed)
@@ -254,7 +313,7 @@ def _parse_plan_lines(lines: list[str], *, edit_base: EditBase, keepends: bool) 
         if _EDIT_PREFIX.match(line) is not None:
             if write is not None:
                 raise AgentDirectiveParseError(_ONE_MUTATION)
-            write, index = _parse_edit(lines, index, edit_base=edit_base)
+            write, index = _parse_edit(lines, index, edit_base=edit_base, grammar=grammar)
             continue
 
         test_match = TEST_DIRECTIVE.match(line)
@@ -290,7 +349,7 @@ def bind_edit_base(plan_text: str, *, base_sha256: str) -> str:
     for index, line in enumerate(lines):
         body = line.rstrip("\r\n")
         match = _EDIT_DIRECTIVE.match(_normalize_directive_line(body))
-        if match is not None and match.group(1) == edit.path:
+        if match is not None and directive_path(match) == edit.path:
             lines[index] = f"{body.rstrip()} base_sha256={base_sha256}{line[len(body) :]}"
             break
     bound = "".join(lines)
@@ -300,11 +359,11 @@ def bind_edit_base(plan_text: str, *, base_sha256: str) -> str:
     return bound
 
 
-def _parse_edit(lines: list[str], index: int, *, edit_base: EditBase) -> tuple[AgentEditDirective, int]:
-    match = _EDIT_DIRECTIVE.match(_normalize_directive_line(lines[index]))
+def _parse_edit(lines: list[str], index: int, *, edit_base: EditBase, grammar: _Grammar) -> tuple[AgentEditDirective, int]:
+    match = grammar.edit.match(_normalize_directive_line(lines[index]))
     if match is None:
         raise AgentDirectiveParseError("malformed EDIT directive")
-    path, base = match.group(1), match.group(2)
+    path, base = directive_path(match), match.group(3)
     _validate_relative_path(path)
     if base is not None and _SHA256_HEX.match(base) is None:
         raise AgentDirectiveParseError("malformed EDIT base_sha256")
@@ -346,10 +405,14 @@ def _edit_block_lines(lines: list[str], index: int, *, until: str) -> tuple[tupl
 def is_directive_line(line: str) -> bool:
     """Where a WRITE body ends: at the next line that is a whole READ, WRITE, TEST, MCP_LIST or MCP_CALL directive.
     The planning turn uses this same rule (#575)."""
+    return _is_directive_line(line, _GRAMMAR)
+
+
+def _is_directive_line(line: str, grammar: _Grammar) -> bool:
     normalized = _normalize_directive_line(line)
     return (
-        READ_DIRECTIVE.match(normalized) is not None
-        or WRITE_DIRECTIVE.match(normalized) is not None
+        grammar.read.match(normalized) is not None
+        or grammar.write.match(normalized) is not None
         or TEST_DIRECTIVE.match(normalized) is not None
         or _MCP_LIST_DIRECTIVE.match(normalized) is not None
         or _MCP_CALL_DIRECTIVE.match(normalized) is not None

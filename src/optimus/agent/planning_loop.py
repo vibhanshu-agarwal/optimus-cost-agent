@@ -19,6 +19,7 @@ from optimus.agent.directives import (
     EDIT_END_MARKER,
     EDIT_OLD_MARKER,
     MAX_PATH_CHARS,
+    QUOTED_PATH,
     READ_DIRECTIVE,
     TEST_DIRECTIVE,
     WRITE_DIRECTIVE,
@@ -28,6 +29,7 @@ from optimus.agent.directives import (
     AgentWriteDirective,
     IndexToolRequest,
     _unwrap_markdown_code_fence,
+    directive_path,
     directive_text,
     is_directive_line,
     parse_agent_plan,
@@ -38,6 +40,7 @@ from optimus.agent.directives import (
     plan_lines,
     split_cr_lf_keepends,
     strip_plan_text,
+    unquoted_spaced_path_keywords,
     unsafe_path_text,
     windows_path_shape,
 )
@@ -98,7 +101,9 @@ PLANNING_NEW_READ_MAX_BYTES = 10 * 1024
 _PLACEHOLDER_SOURCE_SHA256 = "0" * 64
 
 _OBSERVE_DIRECTIVE = re.compile(r"^OBSERVE:\s*(.*)$", re.DOTALL)
-_READ_RANGE_DIRECTIVE = re.compile(r"^READ:\s+(\S+)#bytes=(\d+):(\d+)\s*$")
+_READ_RANGE_DIRECTIVE = re.compile(rf"^READ:\s+(?:{QUOTED_PATH}|(\S+))#bytes=(\d+):(\d+)\s*$")  # #711: a quoted path
+# #711: a ranged READ whose bare path runs on past a plain space; it only chooses the correction notice.
+_UNQUOTED_SPACED_RANGE = re.compile(r'^READ:\s+[^"\s]\S* .*#bytes=\d+:\d+\s*$')
 _REFUSE_DIRECTIVE = re.compile(r"^REFUSE:\s*(.+)$")
 _DIRECTIVE_PREFIXES = ("OBSERVE:", "READ:", "WRITE", "TEST", "REFUSE:", "ANSWER:", "PLAN:", "MCP_LIST", "MCP_CALL")
 ANSWER_MAX_BYTES = 4096  # #512: an answer's bound; within MAX_PATH_CHARS code points, so only this bound measures length
@@ -156,6 +161,7 @@ PLANNING_TURN_PARSE_CODES = frozenset(
         "READ_PATH_NOT_RELATIVE",
         "READ_RANGES_DUPLICATE",
         "READ_RANGES_OVERLAP",
+        "PLAN_PATH_UNQUOTED",
     }
 )
 _MCP_AUTHORIZATION_OUTCOMES = frozenset({"ALLOW", "BLOCK", "HOLD"})
@@ -202,6 +208,7 @@ PLANNING_PARSE_FEEDBACK: dict[str, str] = {
     ),
     "READ_RANGES_DUPLICATE": "the READ: ranges must not repeat.",
     "READ_RANGES_OVERLAP": "the READ: ranges must not overlap.",
+    "PLAN_PATH_UNQUOTED": 'a path that holds a space must be in double quotes, with nothing after it, as in WRITE "My Notes/a.md".',  # #711
 }
 
 
@@ -639,7 +646,7 @@ def _resolve_workspace_file(*, workspace_root: Path, relative_path: str) -> Path
     return (root / candidate).resolve()
 
 
-_RANGED_READ_LINE = re.compile(r"^READ:\s+\S+#bytes=\d+:\d+\s*$")
+_RANGED_READ_LINE = re.compile(rf"^READ:\s+(?:{QUOTED_PATH}|\S+)#bytes=\d+:\d+\s*$")  # #711: a quoted path
 
 
 def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurnDecision:
@@ -686,6 +693,10 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
         return _parse_intermediate_turn(stripped)
 
     if final_decision is not None:
+        # #711 Rule A: a plan with no WRITE and no EDIT whose top-level line is an unquoted spaced WRITE or EDIT would settle
+        # read-only without it (Codex note review 4); with no body or block, no line can be inside one. Nothing else is refused.
+        if final_decision.directives is not None and final_decision.directives.write is None and unquoted_spaced_path_keywords(text) & {"WRITE", "EDIT"}:
+            raise PlanningTurnParseError("PLAN_PATH_UNQUOTED", "a plan path with a space was not quoted")
         return final_decision
 
     if _surface_has_ranged_read(surface_lines):
@@ -693,6 +704,9 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
 
     if _final_plan_path_refused(text):
         raise PlanningTurnParseError("PLAN_PATH_UNSAFE", "a plan path was refused")
+    # #711: the reply failed to parse; this only picks the notice for it.
+    if unquoted_spaced_path_keywords(text) & {"READ", "WRITE", "EDIT", *(("OUTLINE", "LIST") if index_tools else ())}:
+        raise PlanningTurnParseError("PLAN_PATH_UNQUOTED", "a plan path with a space was not quoted")
     raise PlanningTurnParseError("GRAMMAR_UNRECOGNIZED", "no recognized planning-turn grammar")
 
 
@@ -888,9 +902,9 @@ def _parse_intermediate_turn(text: str) -> PlanningTurnDecision:
 
         read_match = _READ_RANGE_DIRECTIVE.match(line)
         if read_match is not None:
-            path = _normalize_workspace_relative_path(read_match.group(1))
-            start_byte = int(read_match.group(2))
-            end_byte = int(read_match.group(3))
+            path = _normalize_workspace_relative_path(directive_path(read_match))
+            start_byte = int(read_match.group(3))
+            end_byte = int(read_match.group(4))
             if end_byte <= start_byte:
                 raise PlanningTurnParseError("READ_RANGE_EMPTY", "READ range end must be greater than start")
             read_requests.append(
@@ -898,6 +912,8 @@ def _parse_intermediate_turn(text: str) -> PlanningTurnDecision:
             )
             continue
 
+        if _UNQUOTED_SPACED_RANGE.match(line) is not None:  # #711
+            raise PlanningTurnParseError("PLAN_PATH_UNQUOTED", "a READ: path with a space was not quoted")
         if line.startswith(_DIRECTIVE_PREFIXES):
             raise PlanningTurnParseError(
                 "INTERMEDIATE_UNSUPPORTED_DIRECTIVE", "intermediate planning turn contains unsupported directive"
