@@ -38,6 +38,7 @@ from optimus.agent.models import (
 from optimus.agent.operation_control import TurnOperationControl
 from optimus.agent.prompts import build_agent_planner_input, build_indexed_chat_input, indexed_chat_prefix
 from optimus.agent.state_store import (
+    QUOTED_PATHS_RECORD_VERSION,
     AgentPlanRecord,
     AgentStateStore,
     InMemoryAgentStateStore,
@@ -72,7 +73,7 @@ from optimus.runtime.process_tree import CommandStopped
 from optimus.runtime.state import AgentState, AwaitingApproval, RuntimeContext, StateTransition, TransitionValidator
 from optimus.skills.registry import SkillRegistry
 from optimus.telemetry.events import TelemetryEvent
-from optimus.tools.line_endings import WRITE_LINE_ENDINGS_MIXED
+from optimus.tools.line_endings import write_line_endings_mixed_text
 from optimus.tools.mutation_tools import DEFAULT_TEST_DEADLINE_SECONDS, WriteFailed, WriteRefused, WriteSourceChanged
 from optimus.usage.accounting import UsageAccountingService
 from optimus.usage.turn_settlement import ReceiptConflictError, StageReceipt, publish_accounting_conflict
@@ -998,6 +999,7 @@ class AgentRunner:
                     created_at_ms=created_at_ms,
                     expires_at_ms=created_at_ms + 3_600_000,
                     context_digest=request.context_digest,
+                    record_version=QUOTED_PATHS_RECORD_VERSION,
                     cost_complete=cost_complete,
                 )
                 op_id = f"persist:{plan_hash}"
@@ -1358,6 +1360,8 @@ class AgentRunner:
             if "unsafe TEST directive" in str(exc):
                 return self._unsafe_test_directive_result(request)
             return self._missing_plan_result(request)
+        if record.record_version < QUOTED_PATHS_RECORD_VERSION and not _reads_as_main(record.plan_text):
+            return self._missing_plan_result(request)  # #711: stored before quoted paths, and they change what it does
         context = self._transition(context, AgentState.PLANNING)
         context = self._transition(context, AgentState.PLAN_READY)
         gate = _DirectiveGate(operation_control, run_id=request.run_id, phase="approved")
@@ -1484,13 +1488,11 @@ class AgentRunner:
     ) -> AgentRunResult:
         """A WRITE refused before any effect ends the plan before its TESTs (#410, design v3 R7). The text speaks only
         for this WRITE and the TESTs after it: an earlier planning turn's MCP effect stays as it was."""
-        reason = {WRITE_LINE_ENDINGS_MIXED: "has mixed line endings, which Optimus does not rewrite."}[refused.code]
         return self._build_result(
             request=request,
             status=AgentRunStatus.FAILED,
             final_state="FAILED",
-            output_text=f"{Path(refused.path).as_posix()} {reason} This WRITE did not change the file. "
-            "No subsequent TEST directives from this plan ran.",
+            output_text=write_line_endings_mixed_text(Path(refused.path).as_posix()),
             tool_calls=tuple(tool_calls),
             total_cost_usd=total_cost_usd,
             plan_hash=plan_hash,
@@ -2373,6 +2375,17 @@ def _bind_edit(plan_text: str, edit: AgentEditDirective, workspace_root: Path, e
         changed = exc.code == "PLANNING_READ_SOURCE_CHANGED"
         raise EditNotApplicable("EDIT_SOURCE_CHANGED" if changed else "EDIT_TARGET_MISSING") from exc
     return bind_edit_base(plan_text, base_sha256=evidence_sha256)
+
+
+def _reads_as_main(plan_text: str) -> bool:
+    """#711: main's grammar (no quoted paths) reads the plan exactly as the current one does, or fails as it does."""
+    def outcome(quoted_paths: bool) -> object:
+        try:
+            return parse_agent_plan(plan_text, quoted_paths=quoted_paths)
+        except AgentDirectiveParseError as exc:
+            return (type(exc), exc.args)  # compared, never shown or logged
+
+    return outcome(True) == outcome(False)
 
 
 def _edit_path(plan_text: str) -> str:
