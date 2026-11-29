@@ -7266,6 +7266,39 @@
    },
    "input": "OBSERVE: o\nREAD: \"New folder/a.py\"#bytes=0:10\n"
   },
+  "reverify-quoted-root": {
+   "changed": {
+    "bind": {
+     "branch": "!AgentDirectivePathError:  no valid agent directives",
+     "main": "!AgentDirectiveParseError:  no EDIT directive to bind"
+    },
+    "lines": {
+     "branch": "[True, True]",
+     "main": "[True, False]"
+    },
+    "plan:any": {
+     "branch": "!AgentDirectivePathError:  no valid agent directives",
+     "main": "AgentPlanDirectives(read_paths=('keep.md',), write=None, tests=())"
+    },
+    "plan:forbidden": {
+     "branch": "!AgentDirectivePathError:  no valid agent directives",
+     "main": "AgentPlanDirectives(read_paths=('keep.md',), write=None, tests=())"
+    },
+    "plan:required": {
+     "branch": "!AgentDirectivePathError:  no valid agent directives",
+     "main": "AgentPlanDirectives(read_paths=('keep.md',), write=None, tests=())"
+    },
+    "turn": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNSAFE a plan path was refused",
+     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='READ keep.md\\nREAD \"/Team Docs/index.md\"\\n', directives=AgentPlanDirectives(read_paths=('keep.md',), write=None, tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())"
+    },
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: PLAN_PATH_UNSAFE a plan path was refused",
+     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='READ keep.md\\nREAD \"/Team Docs/index.md\"\\n', directives=AgentPlanDirectives(read_paths=('keep.md',), write=None, tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())"
+    }
+   },
+   "input": "READ keep.md\nREAD \"/Team Docs/index.md\"\n"
+  },
   "spaced-bare-write": {
    "changed": {
     "turn": {

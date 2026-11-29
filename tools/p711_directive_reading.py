@@ -72,6 +72,8 @@ REVIEW_CASES = {
     # Codex verification check on Rules A and B
     "verify-item2-bulleted-write-in-crlf-fence": '```\r\nWRITE guide.md\r\nbody\r\n- WRITE "Team Docs/addendum.md"\r\n```',
     "verify-item3-empty-part": 'WRITE guide.md\nbody\n- READ "Team Docs//index.md"\n',
+    # Codex re-verification: a quoted root is the bare root's path error (ruled intended: the quoted form is no stricter)
+    "reverify-quoted-root": 'READ keep.md\nREAD "/Team Docs/index.md"\n',
 }
 
 
