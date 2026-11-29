@@ -1,16 +1,17 @@
 {
  "schema": "plan12-memory-m2c.closure.v1",
- "plan": "Plan 12.15 (model-aware context budgets, successor to #243), #673, docs/superpowers/plans/2026-11-27-plan-12-15-model-aware-budgets-implementation.md",
+ "plan": "Plan 12.15 (model-aware context budgets, successor to #243), #673, docs/superpowers/plans/archive/2026-11-27-plan-12-15-model-aware-budgets-implementation.md",
  "issue": 673,
- "state": "ADOPTION: the candidate passed qualification and G2, base Q completed and reconciled with two of six screen PASS, and the operator adopted it; Task 6's Windows full suite on the final code head git:14433db264f9cf358d1d5e1096bbca71a08a28dc PASSED with coverage validity established (final-gates.json); push, PR, Linux CI and merge owed; nothing pushed",
+ "state": "CLOSED: adopted by the operator and merged to main by PR #729 (merge commit git:4d5811ed36eb00caf533e2374369214610538164, 2026-11-29); Task 6's Windows full suite on the final code head git:14433db264f9cf358d1d5e1096bbca71a08a28dc PASSED with coverage validity established (final-gates.json); PR CI passed (3 of 3); the plan is archived",
  "identities": {
   "code_head": "git:14433db264f9cf358d1d5e1096bbca71a08a28dc",
   "full_suite_head": "git:14433db264f9cf358d1d5e1096bbca71a08a28dc",
-  "branch": "agent/claude/p1215-impl (unpushed)",
+  "branch": "agent/claude/p1215-impl (pushed; merged by PR #729)",
   "qualification_head": "git:1e3b7c9ef29d0f5e0e866030808c529083bb8cea",
   "g2_head": "git:9f24d606c577d9381603b655560d2adaee7939e3",
   "base_q_head": "git:b241089dddd2c2c60b9a689c37ad1f069a63be68",
-  "records_commit": "the commit that adds final-gates.json and this rebind; it changes no executable byte"
+  "records_commit": "git:606f54c49298c13952a633cf08dcf1d1ceef0008 (final-gates.json and the rebind; no executable byte)",
+  "merge_commit": "git:4d5811ed36eb00caf533e2374369214610538164"
  },
  "adopted": {
   "decision": "operator, Claude chat 2026-11-29: \"Adopt it\" (reports/plan12-memory-m2c/adoption.json)",
@@ -37,15 +38,16 @@
  "follow_ups": {
   "#705": "the paid-Q scorer's negation rule fails correct answers",
   "#706": "the registry prices Haiku 5.5 at its upper tier only; also owns the stale \"staged\" comment in defaults.yaml, deferred because a comment edit changes the pinned input digest",
-  "hld_lld_refresh": "HLD v2.26 and LLD v2.50 do not cover the model-aware budget (ADR-049); the gap is recorded in docs/README.md and the refresh is owned by #673 (Claude)",
-  "agent_halt_after_fit": "Agent dispatches a fitted request when a halt arrives after the fit (planning_loop.py checks the halt only after a failed fit); existing behaviour for every fitted Agent request, not introduced here; Fable 5.2 recommends its own issue (filing needs the operator)",
-  "#555": "comment 7245238691: live evidence and the TOO_LARGE misattribution"
+  "#555": "comment 7245238691: live evidence and the TOO_LARGE misattribution",
+  "#733": "HLD v2.26 and LLD v2.50 do not cover the model-aware budget (ADR-049); the gap is recorded in docs/README.md and the refresh moved from #673 to #733 (Claude) at closure",
+  "#732": "the Agent halt check after a fitted request sits on the route-binder branch, not at the gateway operation's entry; traced before filing: no paid request follows a halt in production (every launch that attaches a packer binds a route, and the halt is checked before the first bind and by the turn-control lease); priority low"
  },
  "issue_custody": {
-  "#243": "close on acceptance once the remaining route and outline work is explicitly assigned to #235 (operator authority)",
+  "#243": "closed 2026-11-29 on the operator's word (\"Yes, close out\"); the remaining route and outline work moved to #235",
   "M2": "close only after the operator confirms every obligation has a disposition",
   "#463": "custody preserved",
-  "#491": "custody preserved"
+  "#491": "custody preserved",
+  "#673": "closed with this archive"
  },
  "paid_calls": "base Q only: six sends, USD 0.007141765 settled; every other run zero paid",
  "fresh_set": "consumed once by qualification run 5 (reports/plan12-memory-m2c/fresh-opening.json)"
