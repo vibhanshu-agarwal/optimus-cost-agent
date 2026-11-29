@@ -21,6 +21,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from optimus.acp.launch_approvals import (
     LAUNCH_POLICY_COMPATIBILITY,
+    REVOKE_REACH,
     ApprovalError,
     ApprovalMode,
     ClientMcpReviewDisplay,
@@ -179,7 +180,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     subparsers.add_parser("inspect", help="Display approval metadata (no secrets).")
 
     # revoke
-    subparsers.add_parser("revoke", help="Revoke the durable approval for this workspace.")
+    subparsers.add_parser(
+        "revoke",
+        help="Revoke this workspace's durable approval. " + REVOKE_REACH,
+    )
 
     # rotate-key
     subparsers.add_parser("rotate-key", help="Rotate the HMAC integrity key (invalidates all approvals).")
@@ -728,13 +732,13 @@ def _cmd_inspect(workspace_root: Path) -> int:
         print(f"  Snapshot digest: {current.security_snapshot_digest[:16]}...")
         return 0
 
-    legacy = store.read_durable(workspace_state.legacy_v2_digest)
-    if legacy is not None:
-        print("optimus-trust: approval record state: legacy")
-        print("  A reachable v1 durable approval exists; launch promotion is required to use it.")
-        print(f"  Approval ID: {legacy.approval_id}")
-        print(f"  Mode: {legacy.mode}")
-        return 0
+    if store.durable_entry_present(workspace_state.legacy_v2_digest):
+        print("optimus-trust: approval record state: legacy (no longer authorizes)")
+        print(
+            "  A pre-v3 durable approval entry exists for this workspace; it no longer authorizes a launch (#433)."
+            " Run optimus-trust revoke, then optimus-trust approve --mode durable, with the same --workspace-root."
+        )
+        return 1
 
     print(
         "optimus-trust: no reachable current approval exists; "
@@ -951,11 +955,14 @@ def _cmd_revoke(workspace_root: Path) -> int:
     """Revoke the durable approval for this workspace."""
     _require_tty()
 
+    # #433 R1: resolve the workspace first; an unresolvable one raises before the store opens or anything is deleted.
+    state = resolve_workspace_security_state(workspace_root)
     store, _ = _resolve_store(workspace_root)
-    workspace_identity = resolve_workspace_identity(workspace_root)
 
-    store.revoke_workspace(workspace_identity.digest)
-    print("optimus-trust: durable approval revoked.")
+    store.revoke_workspace(state.identity.digest, legacy_digest=state.legacy_v2_digest)
+    print(
+        "optimus-trust: durable approval revoked; every address it reaches is confirmed absent. " + REVOKE_REACH
+    )
     return 0
 
 

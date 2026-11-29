@@ -1847,6 +1847,7 @@ class AgentRunner:
                         tool_name="test_runner",
                         summary=f"{'did not start' if stop.outcome == 'not_started' else 'ran'} {' '.join(command)}: {stop}",
                         authorization_outcome="ALLOW",
+                        status="failed",  # it did not run, or did not finish: never a completed card (#707)
                     )
                 )
                 if stop.outcome == "cancelled":
