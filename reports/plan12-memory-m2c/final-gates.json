@@ -1,0 +1,59 @@
+{
+ "schema": "plan12-memory-m2c.final-gates.v1",
+ "plan": "12.15",
+ "issue": 673,
+ "final": {
+  "code_head": "git:20facba83787b4bf7887c7c57fd62bfa41cba4bb",
+  "host": "Windows 11, PowerShell, tools/check_product_coverage.py --run-full-suite (product-coverage groups)",
+  "exit": 0,
+  "summary": "17361 passed, 80 skipped, 414 deselected, 2 warnings in 7543.49s (2:05:43)",
+  "datasets": [
+   "coverage dataset: git_head 20facba83787b4bf7887c7c57fd62bfa41cba4bb worktree_dirty False",
+   "coverage dataset after the run: git_head 20facba83787b4bf7887c7c57fd62bfa41cba4bb worktree_dirty False"
+  ],
+  "coverage": [
+   "coverage optimus: 90% compared, 90.0723% measured (floor 80.0%, required) PASS",
+   "coverage context_engine: 92% compared, 91.7296% measured (floor 80.0%, required) PASS",
+   "coverage evidence_handoff: 70% compared, 70.2003% measured (floor 80.0%, informational) BELOW",
+   "coverage optimus_model_policy: 96% compared, 95.7383% measured (floor 80.0%, required) PASS",
+   "coverage aggregate: 88% compared, 87.9754% measured (floor 80.0%, informational) PASS"
+  ],
+  "coverage_json_sha256": "hex:474ce0d35652e4b46c9b75fcf847dfa95fcecddf559e192d2a3cd4a425cf3735",
+  "coverage_products_validate_exit": 0,
+  "log": "optimus-handoff/p1215-task4/full-suite-final-20facba.log"
+ },
+ "other_gates_at_final_head": {
+  "ruff_src_tests_tools": "clean",
+  "exception_site_disposition": "Verified 381 exception-site dispositions.",
+  "fit_retry_reversals": "9 of 9 caught (optimus-handoff/p1215-task4/revert-fit-retry-lineage-3.log), plus 2 of 2 for the record_later_fit_retry assertion at 20facba",
+  "qualification_reversals": "14 of 14 caught at git:670b9f7 (optimus-handoff/p1215-task4/reversal-checks-attempt3.log)",
+  "targeted_sets": "4,418 passed at cc86b52 (targeted-fable-fix.log); 1,017 passed at 3c42ff4's tree; 114 + docs 151 at 20facba"
+ },
+ "earlier_windows_runs": [
+  {
+   "head": "git:68a6db8b0d81665f944a0a0974291ee6c5402b4f",
+   "attempt": 1,
+   "result": "exit 1: 16,529 passed, 1 load-sensitive timeout (test_plan1126_shutdown repeat-100, 1800 s); passed alone 100/100; worktree dirty (untracked reports); Codex ruling 7247446948"
+  },
+  {
+   "head": "git:68a6db8b0d81665f944a0a0974291ee6c5402b4f",
+   "attempt": 2,
+   "result": "exit 0: 16,530 passed, 75 skipped; coverage validity established (hex:1168b6b8c2a57d7ba006c0e14ef2564ed0a8a08c0088b01da3568c9b3b1aa5e3)"
+  },
+  {
+   "head": "git:e6526851b9de507c3ee688dd9e2f020454fd6839",
+   "attempt": 1,
+   "result": "1 failed, 17,244 passed: the #334 exception-site gate (main's report predated this branch's relocations); fixed by 3f68526"
+  },
+  {
+   "head": "git:11146150fb23958858626232a8ec1da727598a11",
+   "attempt": 1,
+   "result": "INCOMPLETE: stopped at about 14% when Codex CP3 found the fit-retry blocker; a focused set passed 6,618 (targeted-merge2.log)"
+  },
+  {
+   "head": "git:e4cb7d4d6e3c46b1c5c716bae4655535905fb3a6",
+   "attempt": 1,
+   "result": "INCOMPLETE: stopped minutes after start to apply Fable 5.2's review (20facba)"
+  }
+ ]
+}

@@ -2,15 +2,15 @@
  "schema": "plan12-memory-m2c.closure.v1",
  "plan": "Plan 12.15 (model-aware context budgets, successor to #243), #673, docs/superpowers/plans/2026-11-27-plan-12-15-model-aware-budgets-implementation.md",
  "issue": 673,
- "state": "ADOPTION: the candidate passed qualification, G2 and base Q and the operator adopted it; Task 6's Windows full suite on the final code head is PASSED (attempt 2, clean checkout; coverage validity established); CP3, push, PR, Linux CI and merge owed; nothing pushed",
+ "state": "ADOPTION: the candidate passed qualification and G2, base Q completed and reconciled with two of six screen PASS, and the operator adopted it; Task 6's Windows full suite on the final code head git:20facba83787b4bf7887c7c57fd62bfa41cba4bb PASSED with coverage validity established (final-gates.json); push, PR, Linux CI and merge owed; nothing pushed",
  "identities": {
-  "code_head": "git:68a6db8b0d81665f944a0a0974291ee6c5402b4f",
-  "full_suite_head": "git:68a6db8b0d81665f944a0a0974291ee6c5402b4f",
+  "code_head": "git:20facba83787b4bf7887c7c57fd62bfa41cba4bb",
+  "full_suite_head": "git:20facba83787b4bf7887c7c57fd62bfa41cba4bb",
   "branch": "agent/claude/p1215-impl (unpushed)",
   "qualification_head": "git:1e3b7c9ef29d0f5e0e866030808c529083bb8cea",
   "g2_head": "git:9f24d606c577d9381603b655560d2adaee7939e3",
   "base_q_head": "git:b241089dddd2c2c60b9a689c37ad1f069a63be68",
-  "records_commit": "the commit that adds this file; it changes no executable byte"
+  "records_commit": "the commit that adds final-gates.json and this rebind; it changes no executable byte"
  },
  "adopted": {
   "decision": "operator, Claude chat 2026-11-29: \"Adopt it\" (reports/plan12-memory-m2c/adoption.json)",
@@ -28,8 +28,8 @@
   "base_q": "reports/plan12-memory-m2c/q-results-index.json: release p1215-base-q-2026-11-29, 6/6 settled and reconciled, USD 0.007141765 against a USD 0.55296 worst case",
   "score": "reports/plan12-memory-m2c/q-score.json and support-audit.json: base Q completed and reconciled, two of six screen PASS (QB2 U and F, both reviewers supported); QB2 N and QB1 N, U, F screen FAIL. Claude's unaudited reading: the QB1 answers state both facts correctly and fail on the screen's negation rule (#705)",
   "cost_comparison": "reports/plan12-memory-m2c/q-cost-comparison.json: per-case input, cached, output and reasoning tokens, billed and repriced uncached USD, F-U, F-N and U-N deltas, cost per success; QB1/F read 5,843 cached tokens and QB1/U none, so QB1 is compared on repriced uncached cost",
-  "full_suite": "Windows, PowerShell, tools/check_product_coverage.py --run-full-suite at git:68a6db8: attempt 1 (2026-11-29 01:50, five other suites on the host) exit 1, 16,529 passed, 1 timeout in tests/unit/acp/test_plan1126_shutdown.py::test_shutdown_causes_repeat_100_with_control_allowlist (1800 s child limit), worktree dirty with the untracked filed-out reports; the test passed alone (100/100, 1412.7 s); Codex ruling (session 01a2247a, #673 comment 7247446948): load-sensitive, not this plan, rerun once on a clean checkout with the operator's disposition (\"Yes, rerun\"). Attempt 2 (2026-11-29 09:41-11:37, host quiet): exit 0, 16,530 passed, 75 skipped, worktree_dirty False before and after, coverage json sha256 hex:1168b6b8c2a57d7ba006c0e14ef2564ed0a8a08c0088b01da3568c9b3b1aa5e3; optimus 89.81%, context_engine 91.72%, optimus_model_policy 95.74% (required floors 80%), aggregate 87.73%, evidence_handoff 70.20% (informational); coverage_products validate: full-run validity established. Logs: optimus-handoff/p1215-task4/full-suite-final.log, full-suite-final-attempt2.log",
-  "filed_out_reports": "the seven untracked reports moved to optimus-handoff/p1215-task4/worktree-reports/ before attempt 2; sealed copies verified on D: (q-dependencies.json, q-results-index.json)"
+  "full_suite": "reports/plan12-memory-m2c/final-gates.json: git:20facba83787b4bf7887c7c57fd62bfa41cba4bb exit 0, 17361 passed, 80 skipped, 414 deselected, 2 warnings in 7543.49s (2:05:43), validate exit 0; every earlier Windows run, complete or not, is kept there",
+  "cp3": "#673: Codex CP3 HOLD (7254289262) fixed by bf69e10, cc86b52 (Fable 7254309406), 3c42ff4 (Codex 7254755548), 20facba (Fable 7254938566); Codex APPROVE WITH NITS on the closeout (7255040917), nits applied in the records commit"
  },
  "unrun": {
   "optional_q": "UNRUN: not elected; no further m2c release is possible after the post-adoption src changes"

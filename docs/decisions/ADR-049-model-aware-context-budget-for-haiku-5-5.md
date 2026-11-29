@@ -40,11 +40,16 @@ decisions"; values are agent-selected unless stated):**
     24,061).
 - If the grown request does not fit the route (an escalation can shrink it), the legacy pack from the same preparation is tried once
   before refusing, and lineage and `/why` record the pack that was sent.
-- The tested compositions are pinned: the shipped and attached registry hash
-  `hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740` in `src/optimus_model_policy/experimental.py`
-  (`HAIKU_ATTACHED_HASH`, `SHIPPED_DEFAULTS_HASH`), and the Auto composition
-  `hex:1f71fe07526190f60adb50c24d847fa09015f5a99624a252322797b38c80529a` as a test pin
-  (`tests/unit/acp/test_auto_launch_composition.py`, `reports/plan12-memory-m2c/policy-checks.json`).
+- The tested compositions: the shipped and attached registry hash
+  `hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740` (`HAIKU_ATTACHED_HASH`, `SHIPPED_DEFAULTS_HASH` in
+  `src/optimus_model_policy/experimental.py`) and the Auto composition
+  `hex:1f71fe07526190f60adb50c24d847fa09015f5a99624a252322797b38c80529a`. They are enforced in three different ways:
+  - an ordinary launch composes the registry and binds its approval to the composed hash, so a changed composition needs a new
+    approval (`src/optimus_model_policy/binding.py`);
+  - the attached test profile refuses at runtime a composition whose hash is not its pin, with `TEST_PROFILE_HASH_MISMATCH`
+    (`src/optimus_model_policy/test_profiles.py`);
+  - the shipped constant and the Auto hash are checked by tests (`tests/unit/acp/test_auto_launch_composition.py`;
+    `reports/plan12-memory-m2c/policy-checks.json`).
 
 ## Options considered
 
@@ -78,8 +83,8 @@ Interpretation (Claude's, unaudited): the QB1 answers state both facts correctly
   when required evidence needs it.
 - Billed spend per prepared request is below the target at ordinary sizes: OpenRouter bills Haiku 5.5 in tiers, and the registry
   and the sealed tariff use the upper tier (#706).
-- Changing the target, the price or the entry list changes request bytes and needs its own qualification; the registry pin refuses
-  an untested shipped composition, and the Auto test pin fails the test suite.
+- Changing the target, the price or the entry list changes request bytes and needs its own qualification; launch approval rebinds to
+  the new composed hash, and the pinned tests fail until the pins are reviewed again.
 - The record does not commission work on other entries, and does not authorize implementation, publication, merge or paid calls.
 
 ## Decider and provenance
