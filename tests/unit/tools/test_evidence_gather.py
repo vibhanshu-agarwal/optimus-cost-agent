@@ -2115,6 +2115,15 @@ def _write_text_bundle(context: RunContext, run_dir: Path, *, body: str = "safe 
     return digest
 
 
+def _approvals_lock_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from tools.evidence_gather_support import redaction as redaction_mod
+
+    root = SimpleNamespace(approval_runtime_root=tmp_path / "approval-runtime")
+    monkeypatch.setattr(redaction_mod, "resolve_trusted_operator_roots", lambda **_k: root)
+
+
 def _seed_durable_approval(*, workspace: Path, env: dict[str, str], fake: FakeKeyring) -> None:
     import sys as _sys
 
@@ -2382,6 +2391,7 @@ def test_redact_profile_lookup_ignores_inherited_profile_env(monkeypatch: pytest
 def test_redact_launch_environment_captured_exactly_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _approvals_lock_root(monkeypatch, tmp_path)  # #714: the per-user lock root, injected
     from optimus.acp.launch_policy import LaunchEnvironmentSnapshot
     from tools.evidence_gather_support import redaction as redaction_mod
     from tools.evidence_gather_support.common import HostError
@@ -2421,6 +2431,7 @@ def test_redact_launch_environment_captured_exactly_once(
 def test_redact_authorization_no_approval_leaves_bundle_unchanged(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _approvals_lock_root(monkeypatch, tmp_path)  # #714: the per-user lock root, injected
     gather = _gather()
     capture, workspace, run_dir, context, _ = _prepare_run(tmp_path)
     _write_text_bundle(context, run_dir)
@@ -2475,6 +2486,7 @@ def test_redact_authorization_no_approval_leaves_bundle_unchanged(
 def test_redact_authorization_snapshot_mismatch_maps_stable_code(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _approvals_lock_root(monkeypatch, tmp_path)  # #714: the per-user lock root, injected
     gather = _gather()
     capture, workspace, run_dir, context, _ = _prepare_run(tmp_path)
     _write_text_bundle(context, run_dir)
@@ -2529,6 +2541,7 @@ def test_redact_authorization_snapshot_mismatch_maps_stable_code(
 def test_redact_promotes_text_and_writes_report_then_inspect_is_body_free(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _approvals_lock_root(monkeypatch, tmp_path)  # #714: the per-user lock root, injected
     gather = _gather()
     capture, workspace, run_dir, context, _ = _prepare_run(tmp_path)
     secret = "collector-redact-unit-key-xxxxxxxx"  # pragma: allowlist secret - same finding value as S109: Synthetic collector key tests redaction of captured evidence

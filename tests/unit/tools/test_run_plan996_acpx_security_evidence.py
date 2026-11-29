@@ -133,6 +133,9 @@ def _patch_keyring(monkeypatch: pytest.MonkeyPatch, fake: FakeKeyring) -> None:
     CLI-level tests (main()) that can't pass keyring_backend directly."""
     import keyring as real_keyring
 
+    if fake.get_password("optimus-cost-agent-approvals", "hmac_integrity_key") is None:
+        # #714: the tool no longer creates the key; a real capture only gets this far with one, so the fake holds one.
+        _store_hmac_key(fake, bytes(range(32)))
     monkeypatch.setattr(real_keyring, "get_password", fake.get_password)
     monkeypatch.setattr(real_keyring, "set_password", fake.set_password)
     monkeypatch.setattr(real_keyring, "delete_password", fake.delete_password)
@@ -1685,8 +1688,8 @@ def test_drive_session_collects_external_evidence_before_promotion_scan(
     )
     monkeypatch.setattr(
         capture_tool,
-        "KeyringApprovalStore",
-        lambda **_kwargs: SimpleNamespace(hmac_key=b"test-hmac-key-32-bytes-long!!!!"),
+        "read_manifest_hmac_key",  # #714: the manifest is signed with the existing key; no store is opened
+        lambda _backend: b"test-hmac-key-32-bytes-long!!!!",
     )
     monkeypatch.setattr(
         capture_tool,
@@ -2995,7 +2998,7 @@ def test_verify_rejects_tampered_manifest_hmac(tmp_path: Path) -> None:
     artifacts quarantined."""
     _write_clean_artifacts(tmp_path, stdout_text="safe output")
     writer_key = b"writer-hmac-key-32-bytes-long!!"
-    verifier_key = b"verifier-hmac-key-32-bytes!!"
+    verifier_key = b"verifier-hmac-key-32-bytes!!!!!!"  # 32 bytes: the approvals key rule (#712)
     scan_result = _joined_scan(tmp_path, known_secrets=())
     manifest_path = _write_evidence_manifest(
         tmp_path,

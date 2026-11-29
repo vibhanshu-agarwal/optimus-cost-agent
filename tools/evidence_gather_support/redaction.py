@@ -34,11 +34,11 @@ from optimus.acp.evidence_redaction_adapter import (
     EvidenceRedactionHostContext,
     build_redaction_runtime_inputs,
 )
-from optimus.acp.launch_approvals import KeyringApprovalStore
+from optimus.acp.launch_approvals import ApprovalError, KeyringApprovalStore
 from optimus.acp.launch_gate import AuthorizedLaunch, LaunchGateError, authorize_launch, resolve_launch_candidate
 from optimus.acp.launch_policy import LaunchEnvironmentSnapshot
 from optimus.acp.operator_paths import resolve_authorized_operator_paths
-from optimus.acp.trusted_paths import resolve_workspace_identity
+from optimus.acp.trusted_paths import resolve_trusted_operator_roots, resolve_workspace_identity
 
 from .common import HostError, require_absolute_path
 
@@ -198,8 +198,13 @@ def authorize_redaction_launch(
     environ: Mapping[str, str] | None = None,
     keyring_backend: object | None = None,
     credential_keyring_backend: object | None = None,
+    approval_runtime_root: Path | None = None,
 ) -> AuthorizedLaunch:
-    """Capture env once, resolve current candidate, authorize durable approval."""
+    """Capture env once, resolve current candidate, authorize durable approval.
+
+    #714: the store is opened existing-only on the per-user approval runtime root, so this read shares the approvals
+    service lock with every production operation and never creates the signing key.
+    """
     workspace = require_absolute_path(workspace_root).resolve()
     if not workspace.is_dir():
         raise HostError("workspace_missing")
@@ -216,7 +221,13 @@ def authorize_redaction_launch(
     credential_backend = (
         credential_keyring_backend if credential_keyring_backend is not None else approval_backend
     )
-    store = KeyringApprovalStore(keyring_backend=approval_backend, runtime_root=paths.runtime_root)
+    lock_root = approval_runtime_root or resolve_trusted_operator_roots(platform_name=sys.platform).approval_runtime_root
+    try:
+        store = KeyringApprovalStore.open_existing(keyring_backend=approval_backend, runtime_root=lock_root)
+    except ApprovalError as exc:
+        if exc.code == "HMAC_KEY_MISSING":  # no key, so no approval can exist
+            raise HostError(_LAUNCH_ERROR_MAP["NO_APPROVAL"]) from None
+        raise HostError(f"redaction_approval_store_{exc.code.lower()}") from None
     candidate = resolve_launch_candidate(
         snapshot=snapshot,
         workspace_identity=resolve_workspace_identity(workspace),
