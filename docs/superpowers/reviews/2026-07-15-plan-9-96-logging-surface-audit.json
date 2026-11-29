@@ -7543,6 +7543,38 @@
       "sanitizer": "MutationGuard and PreToolGuard authorization; no diagnostic sanitization",
       "test_node": "tests/unit/tools/test_atomic_write.py::test_a_target_this_process_may_not_write_is_refused_before_staging",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.p711_directive_reading:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the corpus tool's main emits only parser readings (reprs and exception type/message) of the #711 directive corpus, which is test and docs string literals plus seeded generated plans, never runtime, workspace or credential data, as JSON, to the --out file the developer names.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/agent/test_directive_main_reading.py::test_every_unchanged_reading_is_main_s",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.p711_directive_reading:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the corpus tool's main prints one line, the SHA-256 of main's whole corpus reading, which the differential test pins; no input text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/agent/test_directive_main_reading.py::test_every_unchanged_reading_is_main_s",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.p711_directive_reading:main:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the corpus tool's main writes the JSON reading or the merged fixture to the --out path; it emits only parser readings (reprs and exception type/message) of the #711 directive corpus, which is test and docs string literals plus seeded generated plans, never runtime, workspace or credential data.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/agent/test_directive_main_reading.py::test_every_unchanged_reading_is_main_s",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.p711_directive_reading:readings_sha256:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: canonical JSON of the corpus reading, hashed in memory to one digest and never written or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/agent/test_directive_main_reading.py::test_every_unchanged_reading_is_main_s",
+      "evidence_tier": "unit"
     }
   ]
 }
