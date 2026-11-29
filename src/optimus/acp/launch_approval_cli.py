@@ -976,7 +976,12 @@ def _cmd_rotate_key(workspace_root: Path) -> int:
     KeyringApprovalStore.rotate_key_entry(
         keyring_backend=keyring_backend, runtime_root=_resolve_trusted_roots().approval_runtime_root
     )
-    print("optimus-trust: HMAC key rotated. All existing approvals are invalidated.")
+    print(
+        "optimus-trust: HMAC key rotated. Every new launch and optimus-trust command uses the new key, and existing "
+        "approvals (launch and client MCP) are refused: approve again. Restart running Optimus agents and Gateways: "
+        "until they restart they keep the old key for Gateway identity proofs and MCP review, so a reused Gateway is "
+        "refused."
+    )
     return 0
 
 
@@ -1243,8 +1248,8 @@ def _cmd_run_gateway(
         try:
             approval = hmac_key_source.read_durable(workspace_identity.digest)
         except ApprovalError as exc:
-            if exc.code in {"LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED"}:
-                raise  # #433: a store failure is not a missing approval; main reports it as typed
+            if exc.code in {"LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED", "HMAC_KEY_MISSING", "HMAC_KEY_INVALID"}:
+                raise  # #433, #713: a store or key failure is not a missing approval; main reports it as typed
             approval = None
         # Plan 12.4 Design 1: the Auto composition is signed only under an approval that binds its name too, and an
         # ordinary run never under an Auto approval.
