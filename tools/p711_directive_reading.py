@@ -24,6 +24,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:  # run as a script: make the repository's `tools` importable
+    sys.path.insert(0, str(ROOT))
+
+from tools.tracked_repository_files import tracked_repository_files  # noqa: E402
+
 HEX = "0" * 64
 _KEYWORD_LINE = re.compile(r"(?m)^[ \t]*(?:[-*+][ \t]+)?(?:READ|WRITE|EDIT|OUTLINE|LIST|SYMBOLS|SEARCH|TEST|MCP_LIST|MCP_CALL|OBSERVE:|ANSWER:)")
 _FENCED_BLOCK = re.compile(r"(?ms)^```[^\n]*\n(.*?)^```")
@@ -79,7 +84,8 @@ REVIEW_CASES = {
 
 def corpus() -> dict[str, str]:
     cases = dict(REVIEW_CASES)
-    for path in sorted((ROOT / "tests").rglob("*.py")):
+    tracked = sorted(tracked_repository_files(ROOT, pathspecs=("tests", "docs")))
+    for path in (path for path in tracked if path.suffix == ".py" and path.parts[len(ROOT.parts)] == "tests"):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
@@ -91,7 +97,7 @@ def corpus() -> dict[str, str]:
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) <= _MAX_LITERAL:
                 if _KEYWORD_LINE.search(node.value):
                     cases.setdefault(f"literal:{hashlib.sha256(node.value.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}", node.value)
-    for path in sorted((ROOT / "docs").rglob("*.md")):
+    for path in (path for path in tracked if path.suffix == ".md" and path.parts[len(ROOT.parts)] == "docs"):
         for block in _FENCED_BLOCK.findall(path.read_text(encoding="utf-8", errors="replace")):
             if _KEYWORD_LINE.search(block) and len(block) <= _MAX_LITERAL:
                 cases.setdefault(f"doc:{hashlib.sha256(block.encode('utf-8')).hexdigest()[:16]}", block)
