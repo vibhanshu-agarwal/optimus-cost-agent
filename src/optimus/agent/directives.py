@@ -18,8 +18,9 @@ from optimus.mcp.client_config import MCP_NAME_RE
 # Any other quoted text (a no-break space, a tab, a part with a leading or trailing space) is no directive, as on main, so
 # such names stay unnameable, a tool that strips a path cannot read another one, and a shown path keeps its spelling.
 # Group 1 is a quoted path, group 2 a bare one; main's grammar (`_MAIN_GRAMMAR`) has the same groups, the quoted never set.
+# A part may be empty (a//b), as in a bare path: the quoted form is stricter than the bare one only about whitespace.
 _QUOTED_PART = r'[^"\s/\\]+(?: +[^"\s/\\]+)*'
-QUOTED_PATH = rf'"(?=[^"]* )({_QUOTED_PART}(?:[/\\]{_QUOTED_PART})*)"'
+QUOTED_PATH = rf'"(?=[^"]* )((?:{_QUOTED_PART})?(?:[/\\](?:{_QUOTED_PART})?)*)"'
 _NO_QUOTED_PATH = r"(?!)()"
 
 

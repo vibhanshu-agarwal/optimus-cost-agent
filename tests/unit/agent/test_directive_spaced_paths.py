@@ -463,3 +463,21 @@ def test_a_tab_separated_operand_gets_no_quote_advice():
     with pytest.raises(PlanningTurnParseError) as caught:
         parse_planning_turn("OUTLINE a" + chr(9) + "b.py" + LF, index_tools=True)
     assert caught.value.code != "PLAN_PATH_UNQUOTED"
+
+
+@pytest.mark.parametrize(("quoted", "bare"), [
+    ("Team Docs//index.md", "a//b.py"),  # an empty part (Codex verification check, item 3)
+    ("Team Docs/", "a/"),  # a trailing separator
+    ("/Team Docs/a.md", "/a.md"),  # a root: the path rule refuses both
+    ("Team Docs/../a.md", "a/../b.md"),
+])
+def test_rule_b_the_quoted_form_is_stricter_than_the_bare_one_only_about_whitespace(quoted, bare):
+    def outcome(path: str) -> object:
+        try:
+            return ("read", parse_agent_plan(f"READ {path}" + LF).read_paths == (path.strip('"'),))
+        except AgentDirectiveParseError as exc:
+            return (type(exc).__name__, str(exc))
+
+    assert outcome(f'"{quoted}"') == outcome(bare)
+    if outcome(bare)[0] == "read":
+        assert parse_agent_plan("WRITE g.md" + LF + "body" + LF + f'READ "{quoted}"' + LF).read_paths == (quoted,)

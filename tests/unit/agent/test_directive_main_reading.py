@@ -18,7 +18,7 @@ from tools.p711_directive_reading import reading, readings_sha256
 
 FIXTURE = json.loads((Path(__file__).resolve().parents[2] / "fixtures" / "agent" / "p711-main-reading.json").read_text(encoding="utf-8"))
 CASES = FIXTURE["cases"]
-MAIN_READINGS_SHA256 = "d7934db4ab19162461c4a4f3745d1ce866c6ae2c8c44e9c81376beeaf43a99a2"  # pragma: allowlist secret - identity pin of main's corpus reading, not a credential
+MAIN_READINGS_SHA256 = "aecc560676fb18b9d8bee077478cee7239d674716b0a73d11e7588b032ca91e5"  # pragma: allowlist secret - identity pin of main's corpus reading, not a credential
 
 # A line, under any split the parsers use, that names a spaced path in quotes, or without them (which changes only the
 # planning turn's notice).

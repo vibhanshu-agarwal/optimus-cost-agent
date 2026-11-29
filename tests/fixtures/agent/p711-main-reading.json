@@ -7103,6 +7103,10 @@
    "changed": {},
    "input": "TEST_CHILD_CENSUS_REAL_ADAPTER"
   },
+  "literal:efcffed8f916c77f": {
+   "changed": {},
+   "input": "WRITE g.md"
+  },
   "literal:f0084c1e6f9b50b9": {
    "changed": {},
    "input": "READ: src/a.py#bytes=bad"
@@ -7328,6 +7332,68 @@
     }
    },
    "input": "WRITE \"New folder (2)/a.py\"\nx = 1\n"
+  },
+  "verify-item2-bulleted-write-in-crlf-fence": {
+   "changed": {
+    "bind": {
+     "branch": "!AgentDirectiveParseError:  multiple WRITE directives are not supported",
+     "main": "!AgentDirectiveParseError:  no EDIT directive to bind"
+    },
+    "lines": {
+     "branch": "[False, True, False, True, False]",
+     "main": "[False, True, False, False, False]"
+    },
+    "plan:any": {
+     "branch": "!AgentDirectiveParseError:  multiple WRITE directives are not supported",
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\r\\n- WRITE \"Team Docs/addendum.md\"\\r\\n'), tests=())"
+    },
+    "plan:forbidden": {
+     "branch": "!AgentDirectiveParseError:  multiple WRITE directives are not supported",
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\r\\n- WRITE \"Team Docs/addendum.md\"\\r\\n'), tests=())"
+    },
+    "plan:required": {
+     "branch": "!AgentDirectiveParseError:  multiple WRITE directives are not supported",
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\r\\n- WRITE \"Team Docs/addendum.md\"\\r\\n'), tests=())"
+    },
+    "turn": {
+     "branch": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='```\\r\\nWRITE guide.md\\r\\nbody\\r\\n- WRITE \"Team Docs/addendum.md\"\\r\\n```', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\r\\n- WRITE \"Team Docs/addendum.md\"\\r\\n'), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())"
+    },
+    "turn:index": {
+     "branch": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='```\\r\\nWRITE guide.md\\r\\nbody\\r\\n- WRITE \"Team Docs/addendum.md\"\\r\\n```', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\r\\n- WRITE \"Team Docs/addendum.md\"\\r\\n'), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())"
+    }
+   },
+   "input": "```\r\nWRITE guide.md\r\nbody\r\n- WRITE \"Team Docs/addendum.md\"\r\n```"
+  },
+  "verify-item3-empty-part": {
+   "changed": {
+    "lines": {
+     "branch": "[True, False, True]",
+     "main": "[True, False, False]"
+    },
+    "plan:any": {
+     "branch": "AgentPlanDirectives(read_paths=('Team Docs//index.md',), write=AgentWriteDirective(path='guide.md', content='body\\n'), tests=())",
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\n- READ \"Team Docs//index.md\"\\n'), tests=())"
+    },
+    "plan:forbidden": {
+     "branch": "AgentPlanDirectives(read_paths=('Team Docs//index.md',), write=AgentWriteDirective(path='guide.md', content='body\\n'), tests=())",
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\n- READ \"Team Docs//index.md\"\\n'), tests=())"
+    },
+    "plan:required": {
+     "branch": "AgentPlanDirectives(read_paths=('Team Docs//index.md',), write=AgentWriteDirective(path='guide.md', content='body\\n'), tests=())",
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\n- READ \"Team Docs//index.md\"\\n'), tests=())"
+    },
+    "turn": {
+     "branch": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='WRITE guide.md\\nbody\\n- READ \"Team Docs//index.md\"\\n', directives=AgentPlanDirectives(read_paths=('Team Docs//index.md',), write=AgentWriteDirective(path='guide.md', content='body\\n'), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())",
+     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='WRITE guide.md\\nbody\\n- READ \"Team Docs//index.md\"\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\n- READ \"Team Docs//index.md\"\\n'), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())"
+    },
+    "turn:index": {
+     "branch": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='WRITE guide.md\\nbody\\n- READ \"Team Docs//index.md\"\\n', directives=AgentPlanDirectives(read_paths=('Team Docs//index.md',), write=AgentWriteDirective(path='guide.md', content='body\\n'), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())",
+     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='WRITE guide.md\\nbody\\n- READ \"Team Docs//index.md\"\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='guide.md', content='body\\n- READ \"Team Docs//index.md\"\\n'), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())"
+    }
+   },
+   "input": "WRITE guide.md\nbody\n- READ \"Team Docs//index.md\"\n"
   }
  },
  "source": "origin/main 5c8f719 src/optimus/agent/directives.py and planning_loop.py, read by tools/p711_directive_reading.py"

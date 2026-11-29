@@ -69,6 +69,9 @@ REVIEW_CASES = {
     "code-r1-f4-read": "READ a.py\nREAD Team Notes.md\n",
     "code-r1-f4-outline": "OUTLINE Team Notes.md\n",
     "code-r1-f5-observe": 'WRITE guide.md\nbody\nREAD "Team Notes.md"\nOBSERVE: notes\n',
+    # Codex verification check on Rules A and B
+    "verify-item2-bulleted-write-in-crlf-fence": '```\r\nWRITE guide.md\r\nbody\r\n- WRITE "Team Docs/addendum.md"\r\n```',
+    "verify-item3-empty-part": 'WRITE guide.md\nbody\n- READ "Team Docs//index.md"\n',
 }
 
 
