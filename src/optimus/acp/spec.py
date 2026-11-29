@@ -122,6 +122,7 @@ from optimus.acp.shapes import (
     new_tool_call_id,
     tool_kind_for_name,
 )
+from optimus.agent.edits import EDIT_FAILURE_HEAD, edit_failure_path
 from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
     PLANNING_ANSWERED,
@@ -166,7 +167,7 @@ from optimus.mcp.client_disposition import (
     run_close_hooks,
 )
 from optimus.runtime.modes import ExecutionMode
-from optimus.tools.line_endings import WRITE_LINE_ENDINGS_MIXED
+from optimus.tools.line_endings import WRITE_LINE_ENDINGS_MIXED, WRITE_LINE_ENDINGS_MIXED_LEAD
 from optimus.usage.cost_alerts import AlertPolicy, AlertTracker, CostScopeSummary
 from optimus.usage.savings_report import COMMAND as SAVINGS_COMMAND
 from optimus.usage.savings_report import COMMAND_DESCRIPTION as SAVINGS_DESCRIPTION
@@ -4183,16 +4184,19 @@ def _shown(text: str) -> str:
     """A model-authored token, or a one-line text that quotes one, as the person sees it (#591): escaped with `escape_text`,
     so a path or TEST argument written as Markdown renders as itself. Not shortened: these surfaces had no cap, and a cut
     could drop a TEST's exit code. Only what is shown: the run result, the committed history and memory extraction (which
-    parses "read <path>") keep the raw text."""
-    return memory_notices.escape_text(text, sys.maxsize)
+    parses "read <path>") keep the raw text. #711: each run of spaces is kept, so `Team  Notes/a.md` is not shown as
+    another file's name; the text between them is escaped as before."""
+    return " ".join(memory_notices.escape_text(part, sys.maxsize) for part in text.split(" "))
 
 
 def _shown_edit_failure(text: str, shown: Callable[[str], str]) -> str:
-    """`edit_failure_text` with `shown` applied to its path only: the one word before the first ", because " (a plan path
-    holds no space). The fixed sentence and its closed code stay as they are."""
-    head, sep, rest = text.partition(", because ")
-    lead, space, path = head.rpartition(" ")
-    return f"{lead}{space}{shown(path)}{sep}{rest}" if sep else shown(text)
+    """`edit_failure_text` with `shown` applied to its path only, found by the fixed text around it (#711: a path may hold
+    a space). The fixed sentence and its closed code stay as they are; any other text is escaped whole."""
+    path = edit_failure_path(text)
+    if path is None:
+        return shown(text)
+    at = len(EDIT_FAILURE_HEAD)
+    return f"{text[:at]}{shown(path)}{text[at + len(path) :]}"
 
 
 def _shown_quoting(text: str, quoted: tuple[str, ...]) -> str:
@@ -4242,8 +4246,10 @@ def _completion_message(result: AgentRunResult, shown: Callable[[str], str] = st
         # its TESTs are always suppressed, so an indeterminate effect is the WRITE's own
         return _WRITE_UNCONFIRMED_MESSAGE if effect is EffectState.INDETERMINATE else _WRITE_NOT_EXECUTED_MESSAGE
     if result.stop_reason == WRITE_LINE_ENDINGS_MIXED:
-        path, space, rest = result.output_text.partition(" ")  # the refused WRITE's path comes first (#410)
-        return f"{shown(path)}{space}{rest}"
+        # the refused WRITE's path comes first (#410), up to the last fixed lead (#711: a path may hold a space)
+        text = result.output_text
+        at = text.rfind(WRITE_LINE_ENDINGS_MIXED_LEAD)
+        return f"{shown(text[:at])}{text[at:]}" if at > 0 else shown(text)
     if result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED":
         return result.output_text  # the replan instruction; it no longer reaches the person as a plan entry (#570)
     if result.stop_reason in _VISIBLE_WORKSPACE_CONTEXT_FAILURES:
