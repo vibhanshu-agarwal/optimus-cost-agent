@@ -1,0 +1,166 @@
+{
+ "schema": "plan12-memory-m2c.q-cost-comparison.v1",
+ "plan": "12.15",
+ "issue": 673,
+ "release": "p1215-base-q-2026-11-29",
+ "source": "paid-attempts.json (sealed copy on D:, indexed with its sha256 in reports/plan12-memory-m2c/q-results-index.json) and q-score.json",
+ "arms": {
+  "N": "production Chat without the context engine (16 KiB workspace context, no index map)",
+  "U": "the delivered indexed legacy pack",
+  "F": "the indexed path with the candidate budget"
+ },
+ "rows": [
+  {
+   "case": "QB1",
+   "arm": "N",
+   "attempts": 1,
+   "screen": "FAIL",
+   "input_tokens": 7317,
+   "cached_tokens": 0,
+   "cache_write_tokens": "UNKNOWN",
+   "output_tokens": 868,
+   "reasoning_tokens": 435,
+   "billed_usd": "0.0011657",
+   "billed_input_usd": "UNKNOWN",
+   "billed_output_usd": "UNKNOWN",
+   "repriced_uncached_usd": "0.0058285"
+  },
+  {
+   "case": "QB1",
+   "arm": "U",
+   "attempts": 1,
+   "screen": "FAIL",
+   "input_tokens": 12754,
+   "cached_tokens": 0,
+   "cache_write_tokens": "UNKNOWN",
+   "output_tokens": 930,
+   "reasoning_tokens": 399,
+   "billed_usd": "0.001886475",
+   "billed_input_usd": "UNKNOWN",
+   "billed_output_usd": "UNKNOWN",
+   "repriced_uncached_usd": "0.008702"
+  },
+  {
+   "case": "QB1",
+   "arm": "F",
+   "attempts": 1,
+   "screen": "FAIL",
+   "input_tokens": 14161,
+   "cached_tokens": 5843,
+   "cache_write_tokens": "UNKNOWN",
+   "output_tokens": 852,
+   "reasoning_tokens": 386,
+   "billed_usd": "0.00131623",
+   "billed_input_usd": "UNKNOWN",
+   "billed_output_usd": "UNKNOWN",
+   "repriced_uncached_usd": "0.0092105"
+  },
+  {
+   "case": "QB2",
+   "arm": "N",
+   "attempts": 1,
+   "screen": "FAIL",
+   "input_tokens": 6976,
+   "cached_tokens": 0,
+   "cache_write_tokens": "UNKNOWN",
+   "output_tokens": 459,
+   "reasoning_tokens": 197,
+   "billed_usd": "0.0009271",
+   "billed_input_usd": "UNKNOWN",
+   "billed_output_usd": "UNKNOWN",
+   "repriced_uncached_usd": "0.0046355"
+  },
+  {
+   "case": "QB2",
+   "arm": "U",
+   "attempts": 1,
+   "screen": "PASS",
+   "input_tokens": 12322,
+   "cached_tokens": 5843,
+   "cache_write_tokens": "UNKNOWN",
+   "output_tokens": 283,
+   "reasoning_tokens": 0,
+   "billed_usd": "0.00084783",
+   "billed_input_usd": "UNKNOWN",
+   "billed_output_usd": "UNKNOWN",
+   "repriced_uncached_usd": "0.0068685"
+  },
+  {
+   "case": "QB2",
+   "arm": "F",
+   "attempts": 1,
+   "screen": "PASS",
+   "input_tokens": 13748,
+   "cached_tokens": 5843,
+   "cache_write_tokens": "UNKNOWN",
+   "output_tokens": 299,
+   "reasoning_tokens": 0,
+   "billed_usd": "0.00099843",
+   "billed_input_usd": "UNKNOWN",
+   "billed_output_usd": "UNKNOWN",
+   "repriced_uncached_usd": "0.0076215"
+  }
+ ],
+ "totals": {
+  "billed_usd": "0.007141765",
+  "repriced_uncached_usd": "0.0428665"
+ },
+ "deltas": [
+  {
+   "case": "QB1",
+   "arms": "F-U",
+   "input_tokens": 1407,
+   "billed_usd": "-0.000570245",
+   "repriced_uncached_usd": "0.0005085"
+  },
+  {
+   "case": "QB1",
+   "arms": "F-N",
+   "input_tokens": 6844,
+   "billed_usd": "0.00015053",
+   "repriced_uncached_usd": "0.0033820"
+  },
+  {
+   "case": "QB1",
+   "arms": "U-N",
+   "input_tokens": 5437,
+   "billed_usd": "0.000720775",
+   "repriced_uncached_usd": "0.0028735"
+  },
+  {
+   "case": "QB2",
+   "arms": "F-U",
+   "input_tokens": 1426,
+   "billed_usd": "0.00015060",
+   "repriced_uncached_usd": "0.0007530"
+  },
+  {
+   "case": "QB2",
+   "arms": "F-N",
+   "input_tokens": 6772,
+   "billed_usd": "0.00007133",
+   "repriced_uncached_usd": "0.0029860"
+  },
+  {
+   "case": "QB2",
+   "arms": "U-N",
+   "input_tokens": 5346,
+   "billed_usd": "-0.00007927",
+   "repriced_uncached_usd": "0.0022330"
+  }
+ ],
+ "cost_per_success_usd": {
+  "QB1/N": "undefined: screen FAIL",
+  "QB1/U": "undefined: screen FAIL",
+  "QB1/F": "undefined: screen FAIL",
+  "QB2/F": "0.00099843",
+  "QB2/U": "0.00084783",
+  "QB2/N": "undefined: screen FAIL"
+ },
+ "cache_observations": [
+  "cached_tokens is 5,843 on QB1/F, QB2/U and QB2/F and 0 elsewhere; the receipts' cache_hit flag is false on all six and cache_write_tokens is UNKNOWN, so cache reads are observed only through cached_tokens",
+  "QB1/F read 5,843 cached tokens and QB1/U none, so QB1's billed F-U delta understates F's uncached cost; compare QB1 on repriced_uncached_usd",
+  "inference (Claude's, from the numbers): QB1/U's bill equals a fifth of its repriced cost plus 5,843 tokens at a 25% write premium (USD 0.000146075), so U appears to have paid the cache write that QB1/F, QB2/U and QB2/F read; every billed delta except QB2 F-U (where both rows read the same 5,843 cached tokens) compares rows with different cache roles (a write, a read or neither), so those deltas are order-confounded and repriced_uncached_usd is the fair comparison"
+ ],
+ "pricing_note": "billed_usd is OpenRouter's charge at its tiered Haiku 5.5 price (below 100k prompt tokens); repriced_uncached_usd uses the sealed uncached tariff, which is the upper tier (#706)"
+}

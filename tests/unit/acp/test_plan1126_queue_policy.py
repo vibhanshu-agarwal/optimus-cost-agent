@@ -14,6 +14,7 @@ from tests.support import child_keyring
 from tests.support.concurrency import assert_no_offending_rows, assert_some_row
 from tools.plan1126_runtime_audit.cancellation import H3_SOURCE_PATHS
 from tools.plan1126_runtime_audit.delivery_characterization import H4_SOURCE_PATHS
+from tools.plan1126_runtime_audit.historical_source import historical_source
 from tools.plan1126_runtime_audit.model import AuditArtifact
 from tools.plan1126_runtime_audit.semantic_errors import H7_SOURCE_PATHS
 from tools.plan1126_runtime_audit.shutdown import H5_SOURCE_PATHS
@@ -68,7 +69,7 @@ def _immutable_source(commit: str, paths: tuple[str, ...]) -> SourceTree:
 
 
 def _cumulative_source(commit: str, queue_paths: tuple[str, ...]) -> SourceTree:
-    source = GitCommitSource(commit)
+    source = historical_source(commit)
     paths = tuple(sorted(
         set(H3_SOURCE_PATHS)
         | set(H4_SOURCE_PATHS)
@@ -378,7 +379,14 @@ def test_health_deadline_scope_out_has_health_specific_reason_and_gate() -> None
     assert ownership.next_gate == "G4 pool-ownership reachability assessment"
 
 
-def test_h9_artifact_recomputes_cost_coverage_and_findings(tmp_path: Path) -> None:
+def test_h9_artifact_recomputes_cost_coverage_and_findings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_read_text = GitCommitSource.read_text
+
+    def reject_overlay_git_read(source: GitCommitSource, path: str) -> str:
+        assert source.commit != _OVERLAY, "H9 overlay replay must use the authenticated snapshot"
+        return git_read_text(source, path)
+
+    monkeypatch.setattr(GitCommitSource, "read_text", reject_overlay_git_read)
     module = _queue_module()
     artifact = module.build_h9_audit_artifact(replay=_sealed_replay(),
         merged=_cumulative_source(_MERGED, module.H9_SOURCE_PATHS),

@@ -131,3 +131,25 @@ def test_an_index_silent_on_the_last_retry_keeps_what_was_dropped(workspace):
     result = _assemble(turn, task="explain pkg/a.py", selection_text=f"compare h1.py and h2.py{NL}explain pkg/a.py", usable=20_000)
     assert len(seen) == 2 and result.blocking_stop_reason is None
     assert _omitted(result) == [("h1.py", "not_attached"), ("h2.py", "not_attached")]
+
+
+# --- Plan 12.15 composition (merge of 97fd0f2) -------------------------------------------------------------------------------
+
+
+def test_a_fit_retry_onto_the_legacy_pack_keeps_what_was_dropped_for_why(workspace):
+    """A step-2 pack that grew past the legacy one: when it does not fit the route, AttachedTurn swaps in the legacy context from the
+    same preparation, and /why reads that context. It must still say which earlier reference was dropped."""
+    from optimus.context.context_budget import BudgetPolicy
+    from tests.unit.tools.test_plan12_memory_m2b_production_bytes import LOADER, TASK, _records, _SymbolsOnly
+
+    (workspace / "pkg" / "b.py").write_text(LOADER, encoding="utf-8", newline=NL)
+    for folder in ("one", "two"):
+        _write(workspace, f"{folder}/x.py", "X = 1" + NL)
+    turn = _session(workspace, _SymbolsOnly(_records())).turn()
+    result = turn.assemble(run_id="run-1", task=TASK, selection_text=f"explain x.py{NL}{TASK}", model_id="m", estimate=len,
+                           usable_input_tokens=50_000, pack_budget=BudgetPolicy("model-aware", 1_500, 1_200, 150))
+    assert result.blocking_stop_reason is None and result.fallback_text is not None, "step 2 answered with a pack that grew"
+    assert _omitted(result) == [("x.py", "ambiguous")]
+    legacy = turn.record_fit_retry()
+    assert legacy is not None and legacy.text == result.fallback_text
+    assert _omitted(legacy) == [("x.py", "ambiguous")], "the legacy context /why reads after a fit retry keeps the omission"

@@ -1,0 +1,2736 @@
+{
+ "schema": "plan12-memory-m2c.pool.v1",
+ "rule": "../sampling-proposal.md, as approved 2026-11-27; the first qualifying commit",
+ "universe": "git:e00162d864cd9563786e848266f50cc99718e78e",
+ "old_universe": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+ "excluded_prs": {
+  "21": "used by an existing gold set",
+  "24": "used by an existing gold set",
+  "26": "used by an existing gold set",
+  "29": "used by an existing gold set",
+  "36": "used by an existing gold set",
+  "40": "used by an existing gold set",
+  "47": "used by an existing gold set",
+  "60": "used by an existing gold set",
+  "65": "used by an existing gold set",
+  "66": "used by an existing gold set",
+  "73": "used by an existing gold set",
+  "85": "used by an existing gold set",
+  "88": "used by an existing gold set",
+  "95": "used by an existing gold set",
+  "97": "used by an existing gold set",
+  "128": "used by an existing gold set",
+  "135": "used by an existing gold set",
+  "146": "used by an existing gold set",
+  "150": "used by an existing gold set",
+  "158": "used by an existing gold set",
+  "164": "used by an existing gold set",
+  "165": "used by an existing gold set",
+  "173": "used by an existing gold set",
+  "188": "used by an existing gold set",
+  "194": "used by an existing gold set",
+  "195": "used by an existing gold set",
+  "197": "used by an existing gold set",
+  "198": "used by an existing gold set",
+  "199": "used by an existing gold set",
+  "200": "used by an existing gold set",
+  "201": "used by an existing gold set",
+  "212": "used by an existing gold set",
+  "219": "used by an existing gold set",
+  "276": "used by an existing gold set",
+  "352": "used by an existing gold set",
+  "358": "used by an existing gold set",
+  "377": "used by an existing gold set",
+  "382": "used by an existing gold set",
+  "393": "used by an existing gold set",
+  "401": "used by an existing gold set",
+  "402": "used by an existing gold set",
+  "404": "used by an existing gold set",
+  "405": "used by an existing gold set",
+  "411": "used by an existing gold set",
+  "413": "used by an existing gold set",
+  "414": "used by an existing gold set",
+  "422": "used by an existing gold set",
+  "428": "used by an existing gold set",
+  "429": "used by an existing gold set",
+  "434": "used by an existing gold set",
+  "435": "used by an existing gold set",
+  "437": "used by an existing gold set",
+  "439": "used by an existing gold set",
+  "445": "used by an existing gold set",
+  "446": "used by an existing gold set",
+  "456": "used by an existing gold set",
+  "462": "used by an existing gold set",
+  "470": "used by an existing gold set",
+  "475": "M1 retrieval implementation",
+  "487": "used by an existing gold set",
+  "488": "used by an existing gold set",
+  "493": "used by an existing gold set",
+  "494": "used by an existing gold set",
+  "496": "used by an existing gold set",
+  "500": "used by an existing gold set",
+  "502": "used by an existing gold set",
+  "503": "used by an existing gold set",
+  "504": "used by an existing gold set",
+  "522": "used by an existing gold set",
+  "542": "used by an existing gold set",
+  "551": "used by an existing gold set",
+  "553": "used by an existing gold set",
+  "561": "used by an existing gold set",
+  "664": "Plan 12.14's budget implementation"
+ },
+ "considered": [
+  {
+   "pr": 566,
+   "merge": "git:bfcb18f39d04c2f67742ed93d12a9f4dbcd1f7b6",
+   "merged": "2026-11-24T18:56:55+05:30",
+   "title": "Add lock-derived dependency security gate (#326)",
+   "referenced": {
+    "312": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:track"
+    ],
+    "326": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:item"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 571,
+   "merge": "git:8960888d4c93360b98c997669de67afa653705ff",
+   "merged": "2026-11-24T18:24:43+05:30",
+   "title": "Define the planner READ, WRITE and TEST directive grammar once (#343)",
+   "referenced": {
+    "343": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:candidate"
+    ],
+    "410": [
+     "difficulty:medium",
+     "product:optimus",
+     "kind:follow-up",
+     "priority:high",
+     "handler:claude",
+     "estimate:2d"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 572,
+   "merge": "git:f0d26a31fde2f47aa865e3c1f6c26264102e8f80",
+   "merged": "2026-11-24T19:06:27+05:30",
+   "title": "Settle both ledgers through one shared settled-facts rule (#341)",
+   "referenced": {
+    "341": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:candidate"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 582,
+   "merge": "git:ff858975869bfe1ad4f43b60280281049a10d26c",
+   "merged": "2026-11-24T20:02:33+05:30",
+   "title": "Define the planner's bullet prefixes once; pin the MCP line disagreement (#575)",
+   "referenced": {
+    "343": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:candidate"
+    ],
+    "575": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 585,
+   "merge": "git:fb6bdcec0a6ab9b6c920da6c74865195106cbbff",
+   "merged": "2026-11-24T21:32:56+05:30",
+   "title": "Say in plain words why an edit was not made and what to do next (#574)",
+   "referenced": {
+    "569": [],
+    "570": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "574": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "576": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:obligation"
+    ],
+    "583": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "584": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 586,
+   "merge": "git:6fae6a816f327e1b47b0024a96e149807084d7d9",
+   "merged": "2026-11-24T23:53:10+05:30",
+   "title": "Compare a replayed Redis settled-usage claim's cost by value (#573, cost half)",
+   "referenced": {
+    "563": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "573": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 587,
+   "merge": "git:ed089b393e7d01478aa41217874c350b524a39a5",
+   "merged": "2026-11-25T00:54:32+05:30",
+   "title": "feat(acp): add configurable local diagnostic levels",
+   "referenced": {
+    "275": [
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up",
+     "priority:high"
+    ],
+    "303": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:candidate"
+    ],
+    "318": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:track"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 588,
+   "merge": "git:a192f9b1bcef08963f7be4112a2b33431474630f",
+   "merged": "2026-11-25T01:20:50+05:30",
+   "title": "Reject model-authored paths and TEST arguments with control or invisible characters (#583)",
+   "referenced": {
+    "583": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 592,
+   "merge": "git:8ef34c99a538a64059c83d8801a6e2cd65571ccb",
+   "merged": "2026-11-25T07:51:27+05:30",
+   "title": "Reject a colon or a leading backslash in a plan path at parse time (#590)",
+   "referenced": {
+    "589": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "590": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 593,
+   "merge": "git:d1f62b0498bd0cf38047c4def1dd9c533deb3c2c",
+   "merged": "2026-11-25T08:35:17+05:30",
+   "title": "End the turn on a guard refusal of an approved WRITE or TEST (#589)",
+   "referenced": {
+    "589": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "590": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 594,
+   "merge": "git:07bff2828a82860c2586fcc8f6e5381dd8fef508",
+   "merged": "2026-11-25T13:30:32+05:30",
+   "title": "feat(acp): correlate request diagnostics",
+   "referenced": {
+    "303": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:candidate"
+    ],
+    "318": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:track"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 595,
+   "merge": "git:cdce37bd7bdd6b30426f200d55de2d8ee33fb3b8",
+   "merged": "2026-11-25T09:51:54+05:30",
+   "title": "Make the conversation record follow the settlement after a late cancel (#558)",
+   "referenced": {
+    "558": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 600,
+   "merge": "git:9a056a47a692c819e2ced0d837fc8f8c647a45c2",
+   "merged": "2026-11-25T10:40:54+05:30",
+   "title": "Make two runtime-tree tests assert the guard-refusal result (#599)",
+   "referenced": {
+    "589": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "593": [],
+    "599": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ]
+   },
+   "decision": "skipped",
+   "reason": "no commit keeps a requirement"
+  },
+  {
+   "pr": 601,
+   "merge": "git:0582c902643f9f7d725f06ef57b996f93a807045",
+   "merged": "2026-11-25T10:41:01+05:30",
+   "title": "Refuse a malformed URL in a guarded command instead of raising (#597)",
+   "referenced": {
+    "589": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "597": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 602,
+   "merge": "git:20288659fbd738d148332e5fb80baafd6e3e534d",
+   "merged": "2026-11-25T10:41:07+05:30",
+   "title": "Never checkpoint a pending approval from the prompt handler (#598)",
+   "referenced": {
+    "595": [],
+    "598": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 604,
+   "merge": "git:157dfea39c94df0a07441e6469f4b3e823c80145",
+   "merged": "2026-11-25T13:46:33+05:30",
+   "title": "Reject Windows-reserved names and trailing dots in plan paths (#590)",
+   "referenced": {
+    "590": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 605,
+   "merge": "git:45890e61ea1e8abdc4e85392f5553c9e8f8943f9",
+   "merged": "2026-11-25T16:44:41+05:30",
+   "title": "Apply the Windows path rule to the remaining path surfaces (#590)",
+   "referenced": {
+    "590": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "592": [],
+    "604": []
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 606,
+   "merge": "git:a3ee487ba65157cd51aa3c866256e0ad315b73fa",
+   "merged": "2026-11-25T18:01:20+05:30",
+   "title": "feat(acp): enforce diagnostic instrumentation coverage",
+   "referenced": {
+    "275": [
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up",
+     "priority:high"
+    ],
+    "303": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:candidate"
+    ],
+    "318": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:track"
+    ],
+    "605": []
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 607,
+   "merge": "git:cf3d3ddeac1a1f024d328bf8a75eb1dc8396c59f",
+   "merged": "2026-11-25T20:00:49+05:30",
+   "title": "Let the plan parser decide where a WRITE body ends in the planning turn (#575)",
+   "referenced": {
+    "575": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 609,
+   "merge": "git:a240ef5b491e4b9b67f97e56a4d232e090f4c091",
+   "merged": "2026-11-25T20:57:17+05:30",
+   "title": "Reject a URL the parser cannot read instead of raising (#603 rows 1-3)",
+   "referenced": {
+    "323": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:track"
+    ],
+    "603": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 611,
+   "merge": "git:032bdb791d019aa65d5c808ead3571c9993d924d",
+   "merged": "2026-11-25T22:51:56+05:30",
+   "title": "Refuse a URL scheme with no host, and an empty web target (#603 row 4)",
+   "referenced": {
+    "603": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 612,
+   "merge": "git:f13441e42ec7aa5e5042cd5a12324537398d59bc",
+   "merged": "2026-11-25T23:57:35+05:30",
+   "title": "fix(acp): bound peer response failures",
+   "referenced": {
+    "304": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:candidate"
+    ],
+    "319": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:track"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "fix title"
+  },
+  {
+   "pr": 615,
+   "merge": "git:a02c2b975973c66aa0f9ec78076d1d92ab4aa0cf",
+   "merged": "2026-11-26T00:32:30+05:30",
+   "title": "Refuse a result URL longer than the agent accepts (#610)",
+   "referenced": {
+    "323": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:track"
+    ],
+    "609": [],
+    "610": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 616,
+   "merge": "git:c4b4cc0fa7d6a50d1796f568d46e3bb35412e53f",
+   "merged": "2026-11-26T01:12:38+05:30",
+   "title": "Refuse malformed client MCP entries as a config error (#603 row 5)",
+   "referenced": {
+    "603": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 617,
+   "merge": "git:a72a8b57e7cd1cc0d7c89692197e6b954735c915",
+   "merged": "2026-11-26T01:32:09+05:30",
+   "title": "Claim a Gateway request id once across runs in Redis, as the ledgers do (#573, cross-run half)",
+   "referenced": {
+    "573": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "586": []
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 618,
+   "merge": "git:252740f4799f38f4e8d0d27d232a5e0091ed7c1c",
+   "merged": "2026-11-26T03:39:11+05:30",
+   "title": "Let plain non-Latin names through the shell guard's confusable rule (#596)",
+   "referenced": {
+    "589": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "596": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 621,
+   "merge": "git:db47802d4e8654f4cfd3e50ff214e67efcee2949",
+   "merged": "2026-11-26T04:51:24+05:30",
+   "title": "Stop the whitespace secret rule masking function words in prose (#584)",
+   "referenced": {
+    "505": [
+     "difficulty:medium",
+     "estimate:na",
+     "product:optimus",
+     "priority:high",
+     "handler:claude",
+     "kind:bug"
+    ],
+    "584": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 623,
+   "merge": "git:0a722e65fde733e01319d1740daff946974f4970",
+   "merged": "2026-11-26T08:29:23+05:30",
+   "title": "Classify exhausted Memory Store waits as timeouts",
+   "referenced": {
+    "325": [
+     "status:blocked",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:item"
+    ],
+    "613": [
+     "priority:high",
+     "status:active",
+     "handler:codex",
+     "difficulty:high",
+     "estimate:2d"
+    ],
+    "614": [
+     "difficulty:medium",
+     "priority:high",
+     "status:active",
+     "handler:codex",
+     "estimate:1d"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 624,
+   "merge": "git:dfc9030c421198358127215ef131da6283e8dda8",
+   "merged": "2026-11-26T10:54:38+05:30",
+   "title": "Select typed Gateway errors at ACP boundaries (#319)",
+   "referenced": {
+    "304": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:candidate"
+    ],
+    "319": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:track"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 625,
+   "merge": "git:516eefad5293235d92ed52d96ee28ee261d4995a",
+   "merged": "2026-11-26T09:01:12+05:30",
+   "title": "Refuse Latin- and Common-script look-alikes of ASCII in shell commands (#619)",
+   "referenced": {
+    "596": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "619": [
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up",
+     "priority:low"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 626,
+   "merge": "git:7373849e9519de45141e817165f4ef0012213b01",
+   "merged": "2026-11-26T10:16:23+05:30",
+   "title": "Refuse unsafe REFUSE reasons and index arguments; name path causes (#583)",
+   "referenced": {
+    "583": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "588": [],
+    "590": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "591": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 627,
+   "merge": "git:d873125f1e067ef780c7d825610f55c15fdaf6c5",
+   "merged": "2026-11-26T09:46:55+05:30",
+   "title": "Sanitize evidence text artifacts in one pass; keep a label with its value at stream cuts (#622)",
+   "referenced": {
+    "584": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "621": [],
+    "622": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:evidence-a2a",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 629,
+   "merge": "git:fd22e96d283a35660bf2e8d767c44b6b390fc3b2",
+   "merged": "2026-11-26T12:35:57+05:30",
+   "title": "Mark Plan 11.5 capture-tool fixture secrets and move its one-pass test home (#628)",
+   "referenced": {
+    "628": [
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up",
+     "priority:low",
+     "difficulty:low"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 630,
+   "merge": "git:e3272e7dca5741f2980649c3c76a2417014fe61f",
+   "merged": "2026-11-26T15:14:49+05:30",
+   "title": "Send no completed or prose plan on a turn that did not complete (#570)",
+   "referenced": {
+    "558": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "565": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "569": [],
+    "570": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 631,
+   "merge": "git:489ab4070f75c7ecd5593842da287aeb54c099c4",
+   "merged": "2026-11-26T12:41:29+05:30",
+   "title": "Wait for a full index queue instead of sleeping in the admission test",
+   "referenced": {
+    "626": []
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 633,
+   "merge": "git:ee18422252088540206c561d25a273f8edf8b3fd",
+   "merged": "2026-11-26T16:48:58+05:30",
+   "title": "Keep the identity-mismatch 409 readable when an oversized body is still arriving",
+   "referenced": {
+    "325": [
+     "status:blocked",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:item"
+    ],
+    "608": [
+     "handler:codex"
+    ],
+    "613": [
+     "priority:high",
+     "status:active",
+     "handler:codex",
+     "difficulty:high",
+     "estimate:2d"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 635,
+   "merge": "git:27f516fffc3439e31e63f9483548c31b25af4d6f",
+   "merged": "2026-11-26T16:49:08+05:30",
+   "title": "Run the requires_redis live tier in PR CI (#620)",
+   "referenced": {
+    "620": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 636,
+   "merge": "git:85fffcfd6608dfc973b57db4fbf71393ee80d2ea",
+   "merged": "2026-11-26T17:28:15+05:30",
+   "title": "Price-snapshot tests wait for the durable write instead of assuming 0.25 s (#632)",
+   "referenced": {
+    "630": [],
+    "632": [
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "priority:low",
+     "difficulty:low",
+     "kind:bug"
+    ]
+   },
+   "decision": "skipped",
+   "reason": "no commit keeps a requirement"
+  },
+  {
+   "pr": 637,
+   "merge": "git:1e3cb29224b5db578420c9117604c1c641cb91a0",
+   "merged": "2026-11-26T21:21:01+05:30",
+   "title": "Deliver ACP wire error mappings and offline Plan 11.7 v6 compatibility",
+   "referenced": {
+    "240": [
+     "status:blocked",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "product:optimus",
+     "kind:plan",
+     "handler:codex"
+    ],
+    "304": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:candidate"
+    ],
+    "319": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:track"
+    ],
+    "334": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:item"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 638,
+   "merge": "git:31c6de5821b994a9498800fdfed2a2ca6b0a13f6",
+   "merged": "2026-11-26T18:49:47+05:30",
+   "title": "Record the reviewed test-fixture scanner findings and unblock three Windows tests (#325)",
+   "referenced": {
+    "325": [
+     "status:blocked",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:item"
+    ],
+    "608": [
+     "handler:codex"
+    ],
+    "613": [
+     "priority:high",
+     "status:active",
+     "handler:codex",
+     "difficulty:high",
+     "estimate:2d"
+    ],
+    "614": [
+     "difficulty:medium",
+     "priority:high",
+     "status:active",
+     "handler:codex",
+     "estimate:1d"
+    ],
+    "620": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "623": [],
+    "633": []
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 639,
+   "merge": "git:0028c97644881cc0bd584bdc5f6805dfb0a363ff",
+   "merged": "2026-11-26T21:21:04+05:30",
+   "title": "docs: publish LLD v2.49 with the current EDIT failure lifecycle (#576)",
+   "referenced": {
+    "268": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "361": [
+     "difficulty:medium",
+     "product:optimus",
+     "priority:high",
+     "handler:codex",
+     "estimate:1d",
+     "kind:bug"
+    ],
+    "559": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "561": [],
+    "565": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "569": [],
+    "570": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "574": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "576": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:obligation"
+    ],
+    "630": []
+   },
+   "decision": "skipped",
+   "reason": "no commit keeps a requirement"
+  },
+  {
+   "pr": 640,
+   "merge": "git:33b1e25a950dc518267cc2adef713141d1863d4e",
+   "merged": "2026-11-26T21:22:06+05:30",
+   "title": "Point the EDIT failure-text comment at LLD v2.49 (#576)",
+   "referenced": {
+    "576": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:obligation"
+    ],
+    "639": []
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 641,
+   "merge": "git:e9c8e39789f64a56a932a141722a90d1a28b65df",
+   "merged": "2026-11-26T21:57:05+05:30",
+   "title": "Read a spaced or non-ASCII path whole, never as another file's basename (#634)",
+   "referenced": {
+    "634": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "fix-subject commit"
+  },
+  {
+   "pr": 655,
+   "merge": "git:a47201ea8451fc4872344efa4bc0e8ede6b85e39",
+   "merged": "2026-11-27T00:32:35+05:30",
+   "title": "Close the Stage C append handle when guard initialization fails",
+   "referenced": {
+    "651": [
+     "product:optimus",
+     "priority:low",
+     "handler:claude",
+     "estimate:1d",
+     "difficulty:low",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 656,
+   "merge": "git:0b9e9822135ef744c8e21e9887723b933f4bf36b",
+   "merged": "2026-11-27T00:07:54+05:30",
+   "title": "Refuse an invalid ledger credential expiration as token_malformed (#648)",
+   "referenced": {
+    "334": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:item"
+    ],
+    "648": [
+     "product:optimus",
+     "priority:low",
+     "handler:claude",
+     "estimate:1d",
+     "difficulty:low",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 657,
+   "merge": "git:72d2349bba987df419ac69a23694ff1766dee12f",
+   "merged": "2026-11-27T00:53:23+05:30",
+   "title": "Agent mode: an answered question settles as a completed run, a refusal stays failed (#512)",
+   "referenced": {
+    "512": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "570": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "583": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:bug"
+    ],
+    "630": []
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 658,
+   "merge": "git:86452b536a924c81c9d7dc392a077873030d9df1",
+   "merged": "2026-11-27T00:43:47+05:30",
+   "title": "Bundle A: five small error-handling fixes from the #334 inventory (#650, #649, #647, #645, #653)",
+   "referenced": {
+    "319": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:track"
+    ],
+    "334": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:item"
+    ],
+    "645": [
+     "priority:medium",
+     "product:optimus",
+     "handler:claude",
+     "estimate:1d",
+     "difficulty:low",
+     "kind:bug"
+    ],
+    "647": [
+     "product:optimus",
+     "kind:follow-up",
+     "priority:low",
+     "handler:claude",
+     "estimate:1d",
+     "difficulty:low"
+    ],
+    "649": [
+     "product:optimus",
+     "kind:follow-up",
+     "priority:low",
+     "handler:claude",
+     "estimate:1d",
+     "difficulty:low"
+    ],
+    "650": [
+     "priority:medium",
+     "product:optimus",
+     "handler:claude",
+     "estimate:1d",
+     "difficulty:low",
+     "kind:bug"
+    ],
+    "653": [
+     "priority:medium",
+     "product:optimus",
+     "kind:follow-up",
+     "handler:claude",
+     "estimate:1d",
+     "difficulty:low"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 659,
+   "merge": "git:ae1525cb465e491ce88d4e3a27a41a9ea171e51b",
+   "merged": "2026-11-27T02:06:29+05:30",
+   "title": "docs: HLD v2.26 and LLD v2.50 with the Agent-mode answer (#512)",
+   "referenced": {
+    "361": [
+     "difficulty:medium",
+     "product:optimus",
+     "priority:high",
+     "handler:codex",
+     "estimate:1d",
+     "kind:bug"
+    ],
+    "407": [
+     "difficulty:medium",
+     "product:optimus",
+     "kind:follow-up",
+     "priority:high",
+     "handler:claude",
+     "estimate:5d"
+    ],
+    "410": [
+     "difficulty:medium",
+     "product:optimus",
+     "kind:follow-up",
+     "priority:high",
+     "handler:claude",
+     "estimate:2d"
+    ],
+    "512": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "576": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:obligation"
+    ],
+    "657": []
+   },
+   "decision": "skipped",
+   "reason": "no commit keeps a requirement"
+  },
+  {
+   "pr": 660,
+   "merge": "git:f181958ed0b60e3e1338c0b02277a6566a856931",
+   "merged": "2026-11-27T10:24:28+05:30",
+   "title": "fix(acp): resolve audited exception boundaries (#334)",
+   "referenced": {
+    "319": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:track"
+    ],
+    "334": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:item"
+    ],
+    "642": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "product:optimus",
+     "handler:claude",
+     "estimate:1d",
+     "kind:bug"
+    ],
+    "648": [
+     "product:optimus",
+     "priority:low",
+     "handler:claude",
+     "estimate:1d",
+     "difficulty:low",
+     "kind:bug"
+    ],
+    "651": [
+     "product:optimus",
+     "priority:low",
+     "handler:claude",
+     "estimate:1d",
+     "difficulty:low",
+     "kind:bug"
+    ],
+    "654": [
+     "priority:medium",
+     "difficulty:medium",
+     "product:optimus",
+     "handler:claude",
+     "estimate:2d",
+     "kind:bug"
+    ],
+    "658": [],
+    "662": [],
+    "663": [],
+    "664": [],
+    "666": []
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 662,
+   "merge": "git:d9a831bb79195e3b5b56f762ec20caf3e0d7cd8d",
+   "merged": "2026-11-27T03:31:32+05:30",
+   "title": "Report Redis plan persistence partial outcomes; make settled usage projection replay-safe (#644, #646)",
+   "referenced": {
+    "334": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:item"
+    ],
+    "586": [],
+    "617": [],
+    "644": [
+     "difficulty:medium",
+     "product:optimus",
+     "kind:follow-up",
+     "priority:low",
+     "handler:claude",
+     "estimate:1d"
+    ],
+    "646": [
+     "difficulty:medium",
+     "product:optimus",
+     "priority:low",
+     "handler:claude",
+     "estimate:2d",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 663,
+   "merge": "git:2df6fecec9f6ea487db5a737264aca200a53377e",
+   "merged": "2026-11-27T04:13:08+05:30",
+   "title": "Keep tests' child processes off the host keyring (#540)",
+   "referenced": {
+    "538": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "product:optimus",
+     "kind:follow-up",
+     "handler:claude"
+    ],
+    "540": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "product:optimus",
+     "kind:follow-up",
+     "handler:claude"
+    ],
+    "661": [
+     "priority:medium",
+     "difficulty:medium",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up",
+     "estimate:2d"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 664,
+   "merge": "git:739043eb45d87f95ce8dd2bb783282e8cc2023a5",
+   "merged": "2026-11-27T03:58:46+05:30",
+   "decision": "excluded",
+   "reason": "Plan 12.14's budget implementation"
+  },
+  {
+   "pr": 666,
+   "merge": "git:d83dc380868e8fad7109aef34df94d76fbfc17ea",
+   "merged": "2026-11-27T04:35:50+05:30",
+   "title": "Plan 12.14 closure: archive the plan",
+   "referenced": {
+    "243": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "548": [
+     "product:optimus",
+     "kind:plan",
+     "priority:high",
+     "handler:claude",
+     "difficulty:high",
+     "estimate:13d"
+    ],
+    "664": []
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 667,
+   "merge": "git:50432af0eda4d883fa82b5a5d06d7f1f77377b9b",
+   "merged": "2026-11-27T11:02:33+05:30",
+   "title": "Give every helper-owned child launch a keyring verdict (#661)",
+   "referenced": {
+    "538": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "product:optimus",
+     "kind:follow-up",
+     "handler:claude"
+    ],
+    "540": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "product:optimus",
+     "kind:follow-up",
+     "handler:claude"
+    ],
+    "661": [
+     "priority:medium",
+     "difficulty:medium",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up",
+     "estimate:2d"
+    ],
+    "663": []
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  },
+  {
+   "pr": 668,
+   "merge": "git:47f9994acdfe4c5fe84c0c7029c258803294c77a",
+   "merged": "2026-11-27T14:16:23+05:30",
+   "title": "Recover memory notices after a failed backlog write (#643)",
+   "referenced": {
+    "643": [
+     "priority:medium",
+     "product:optimus",
+     "handler:claude",
+     "difficulty:high",
+     "estimate:3d",
+     "kind:bug"
+    ],
+    "660": []
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 672,
+   "merge": "git:2cc4ff96aec413eeeb15391b6d28f38e2993e8c2",
+   "merged": "2026-11-27T13:24:00+05:30",
+   "title": "Bundle C: failed outbox passes, unreadable credential stores, provider-value echo (#652, #654, #669)",
+   "referenced": {
+    "334": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:item"
+    ],
+    "540": [
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "product:optimus",
+     "kind:follow-up",
+     "handler:claude"
+    ],
+    "652": [
+     "priority:medium",
+     "difficulty:medium",
+     "product:optimus",
+     "kind:follow-up",
+     "handler:claude",
+     "estimate:1d"
+    ],
+    "654": [
+     "priority:medium",
+     "difficulty:medium",
+     "product:optimus",
+     "handler:claude",
+     "estimate:2d",
+     "kind:bug"
+    ],
+    "660": [],
+    "661": [
+     "priority:medium",
+     "difficulty:medium",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up",
+     "estimate:2d"
+    ],
+    "663": [],
+    "667": [],
+    "669": [
+     "product:optimus",
+     "priority:high",
+     "estimate:1d",
+     "difficulty:low",
+     "kind:bug"
+    ],
+    "671": [
+     "status:open",
+     "difficulty:medium",
+     "product:optimus",
+     "priority:high",
+     "estimate:2d",
+     "kind:bug"
+    ]
+   },
+   "decision": "chosen",
+   "basis": "kind:bug issue"
+  },
+  {
+   "pr": 674,
+   "merge": "git:e00162d864cd9563786e848266f50cc99718e78e",
+   "merged": "2026-11-27T14:21:25+05:30",
+   "title": "docs(plans): file Plan 12.15, model-aware context budgets, second attempt (#243)",
+   "referenced": {
+    "235": [
+     "status:open",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:feature",
+     "priority:low"
+    ],
+    "243": [
+     "status:open",
+     "priority:medium",
+     "difficulty:medium",
+     "estimate:na",
+     "handler:unassigned",
+     "product:optimus",
+     "kind:follow-up"
+    ],
+    "548": [
+     "product:optimus",
+     "kind:plan",
+     "priority:high",
+     "handler:claude",
+     "difficulty:high",
+     "estimate:13d"
+    ],
+    "673": [
+     "product:optimus",
+     "kind:plan",
+     "priority:high",
+     "status:active",
+     "handler:claude",
+     "difficulty:high",
+     "estimate:8d"
+    ]
+   },
+   "decision": "not a defect fix",
+   "reason": "no kind:bug reference, fix title or fix-subject commit"
+  }
+ ],
+ "chosen": [
+  {
+   "pr": 585,
+   "title": "Say in plain words why an edit was not made and what to do next (#574)",
+   "bug_issues": [
+    583,
+    584
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:fb6bdcec0a6ab9b6c920da6c74865195106cbbff",
+   "merged": "2026-11-24T21:32:56+05:30",
+   "fix_commit": "git:95be9c91d7be10f0d037f18267b5e4992f49d461",
+   "subject": "Say in plain words why an edit was not made and what to do next (#574)",
+   "snapshot": "git:8960888d4c93360b98c997669de67afa653705ff",
+   "cutoff": "2026-11-24T18:24:43+05:30",
+   "changed": [
+    "src/optimus/acp/spec.py",
+    "src/optimus/agent/edits.py"
+   ],
+   "dropped": {
+    "src/optimus/acp/spec.py": "AST unchanged"
+   },
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/edits.py::edit_failure_text"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 586,
+   "title": "Compare a replayed Redis settled-usage claim's cost by value (#573, cost half)",
+   "bug_issues": [
+    563,
+    573
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:6fae6a816f327e1b47b0024a96e149807084d7d9",
+   "merged": "2026-11-24T23:53:10+05:30",
+   "fix_commit": "git:3b89903f3e312d2053f32783043bba1dbe18de4d",
+   "subject": "Compare a replayed Redis settled-usage claim by value, not by string (#573)",
+   "snapshot": "git:fb6bdcec0a6ab9b6c920da6c74865195106cbbff",
+   "cutoff": "2026-11-24T21:32:56+05:30",
+   "changed": [
+    "src/optimus/telemetry/redis_adapter.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/telemetry/redis_adapter.py::RedisTelemetryAdapter.record_settled_usage"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 588,
+   "title": "Reject model-authored paths and TEST arguments with control or invisible characters (#583)",
+   "bug_issues": [
+    583
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:a192f9b1bcef08963f7be4112a2b33431474630f",
+   "merged": "2026-11-25T01:20:50+05:30",
+   "fix_commit": "git:b8efe9fa32d6d6e4b3cdcc6d4b4872d1f2640c3e",
+   "subject": "Reject model paths with control or format characters (#583)",
+   "snapshot": "git:fb6bdcec0a6ab9b6c920da6c74865195106cbbff",
+   "cutoff": "2026-11-24T21:32:56+05:30",
+   "changed": [
+    "src/optimus/agent/directives.py",
+    "src/optimus/agent/planning_loop.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/directives.py::_validate_relative_path"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/agent/planning_loop.py::_normalize_workspace_relative_path"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 592,
+   "title": "Reject a colon or a leading backslash in a plan path at parse time (#590)",
+   "bug_issues": [
+    589,
+    590
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:8ef34c99a538a64059c83d8801a6e2cd65571ccb",
+   "merged": "2026-11-25T07:51:27+05:30",
+   "fix_commit": "git:85385f3beecad113b10bda511ab8f901f8584c6d",
+   "subject": "Reject a colon or a leading backslash in a plan path at parse time (#590)",
+   "snapshot": "git:a192f9b1bcef08963f7be4112a2b33431474630f",
+   "cutoff": "2026-11-25T01:20:50+05:30",
+   "changed": [
+    "src/optimus/agent/directives.py",
+    "src/optimus/agent/planning_loop.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/directives.py::_validate_relative_path"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/agent/planning_loop.py::_normalize_workspace_relative_path"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 593,
+   "title": "End the turn on a guard refusal of an approved WRITE or TEST (#589)",
+   "bug_issues": [
+    589,
+    590
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:d1f62b0498bd0cf38047c4def1dd9c533deb3c2c",
+   "merged": "2026-11-25T08:35:17+05:30",
+   "fix_commit": "git:02cca61624f65da1ccd6515d9bfe0628bb6080ee",
+   "subject": "End the turn on a guard refusal of an approved WRITE or TEST (#589)",
+   "snapshot": "git:a192f9b1bcef08963f7be4112a2b33431474630f",
+   "cutoff": "2026-11-25T01:20:50+05:30",
+   "changed": [
+    "src/optimus/acp/spec.py",
+    "src/optimus/agent/models.py",
+    "src/optimus/agent/runner.py",
+    "src/optimus/agent/tools.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/acp/spec.py::_completion_message"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "path:src/optimus/agent/models.py"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/agent/runner.py::AgentRunner",
+      "symbol:src/optimus/agent/runner.py::AgentRunner._apply_stored_plan",
+      "symbol:src/optimus/agent/runner.py::AgentRunner._execute_edit_directive",
+      "symbol:src/optimus/agent/runner.py::AgentRunner._execute_test_directives",
+      "symbol:src/optimus/agent/runner.py::AgentRunner._execute_write_directives",
+      "symbol:src/optimus/agent/runner.py::AgentRunner._finish_agent_planning",
+      "symbol:src/optimus/agent/runner.py::_DirectiveGate.__init__"
+     ]
+    },
+    {
+     "requirement_id": "R4",
+     "any_of": [
+      "symbol:src/optimus/agent/tools.py::AgentToolbox.read_file",
+      "symbol:src/optimus/agent/tools.py::AgentToolbox.write_file"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 601,
+   "title": "Refuse a malformed URL in a guarded command instead of raising (#597)",
+   "bug_issues": [
+    589,
+    597
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:0582c902643f9f7d725f06ef57b996f93a807045",
+   "merged": "2026-11-25T10:41:01+05:30",
+   "fix_commit": "git:ac0d27f018503cd4453e52ab7bd33aa6e1fdc38f",
+   "subject": "Refuse a malformed URL in a guarded command instead of raising (#597)",
+   "snapshot": "git:d1f62b0498bd0cf38047c4def1dd9c533deb3c2c",
+   "cutoff": "2026-11-25T08:35:17+05:30",
+   "changed": [
+    "src/optimus/guardrails/network_safety.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/guardrails/network_safety.py::NetworkSafetyValidator.validate_url"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 602,
+   "title": "Never checkpoint a pending approval from the prompt handler (#598)",
+   "bug_issues": [
+    598
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:20288659fbd738d148332e5fb80baafd6e3e534d",
+   "merged": "2026-11-25T10:41:07+05:30",
+   "fix_commit": "git:8d8526946b589639bb6eeb164bcea21ae9cf544d",
+   "subject": "Checkpoint a pending approval only when one was requested (#598)",
+   "snapshot": "git:d1f62b0498bd0cf38047c4def1dd9c533deb3c2c",
+   "cutoff": "2026-11-25T08:35:17+05:30",
+   "changed": [
+    "src/optimus/acp/spec.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/acp/spec.py::AcpDuplexAdapter._checkpoint_turn"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 604,
+   "title": "Reject Windows-reserved names and trailing dots in plan paths (#590)",
+   "bug_issues": [
+    590
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:157dfea39c94df0a07441e6469f4b3e823c80145",
+   "merged": "2026-11-25T13:46:33+05:30",
+   "fix_commit": "git:d815dcc100125c5feb5a47e4b02b8fd36e509296",
+   "subject": "Reject Windows-reserved names and trailing dots in plan paths (#590)",
+   "snapshot": "git:20288659fbd738d148332e5fb80baafd6e3e534d",
+   "cutoff": "2026-11-25T10:41:07+05:30",
+   "changed": [
+    "src/optimus/agent/directives.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/directives.py::windows_path_shape"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 605,
+   "title": "Apply the Windows path rule to the remaining path surfaces (#590)",
+   "bug_issues": [
+    590
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:45890e61ea1e8abdc4e85392f5553c9e8f8943f9",
+   "merged": "2026-11-25T16:44:41+05:30",
+   "fix_commit": "git:6fb91c7d487153b415f0067045cb001fbe12c1cd",
+   "subject": "Apply the Windows path rule to the remaining path surfaces (#590)",
+   "snapshot": "git:157dfea39c94df0a07441e6469f4b3e823c80145",
+   "cutoff": "2026-11-25T13:46:33+05:30",
+   "changed": [
+    "src/optimus/agent/directives.py",
+    "src/optimus/agent/runner.py",
+    "src/optimus/agent/tools.py",
+    "src/optimus/agent/workspace_context.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/directives.py::_parse_test_command"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/agent/runner.py::AgentRunner._apply_stored_plan"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/agent/tools.py::AgentToolbox.index_tool"
+     ]
+    },
+    {
+     "requirement_id": "R4",
+     "any_of": [
+      "symbol:src/optimus/agent/workspace_context.py::_safe_relative_reference"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 612,
+   "title": "fix(acp): bound peer response failures",
+   "bug_issues": [],
+   "basis": "fix title",
+   "merge": "git:f13441e42ec7aa5e5042cd5a12324537398d59bc",
+   "merged": "2026-11-25T23:57:35+05:30",
+   "fix_commit": "git:b4a8df918495842fa4fb60017581c958df6e0156",
+   "subject": "fix(acp): bound peer response failures",
+   "snapshot": "git:a240ef5b491e4b9b67f97e56a4d232e090f4c091",
+   "cutoff": "2026-11-25T20:57:17+05:30",
+   "changed": [
+    "src/optimus/acp/errors.py",
+    "src/optimus/acp/server.py",
+    "src/optimus/acp/spec.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "path:src/optimus/acp/errors.py"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/acp/server.py::AcpStreamServer._serve_ndjson.process_request",
+      "symbol:src/optimus/acp/server.py::AcpStreamServer._serve_ndjson.read_lines",
+      "symbol:src/optimus/acp/server.py::NdjsonOutboundChannel.deliver_client_response",
+      "symbol:src/optimus/acp/server.py::_inbound_response_payload.payload"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/acp/spec.py::AcpDuplexAdapter._handle_session_prompt",
+      "symbol:src/optimus/acp/spec.py::_outbound_error_payload.payload"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 615,
+   "title": "Refuse a result URL longer than the agent accepts (#610)",
+   "bug_issues": [
+    610
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:a02c2b975973c66aa0f9ec78076d1d92ab4aa0cf",
+   "merged": "2026-11-26T00:32:30+05:30",
+   "fix_commit": "git:3fa306f03c24680eab6ebe9df177bab6dc283709",
+   "subject": "Refuse a result URL longer than the agent accepts (#610)",
+   "snapshot": "git:032bdb791d019aa65d5c808ead3571c9993d924d",
+   "cutoff": "2026-11-25T22:51:56+05:30",
+   "changed": [
+    "src/optimus_gateway/tool_models.py",
+    "src/optimus_gateway/tool_policy.py",
+    "src/optimus_gateway/tool_providers.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus_gateway/tool_models.py::_is_https_url"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus_gateway/tool_policy.py::_https_hostname"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus_gateway/tool_providers.py::PackageRegistryToolProvider.lookup",
+      "symbol:src/optimus_gateway/tool_providers.py::_is_https_url"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 617,
+   "title": "Claim a Gateway request id once across runs in Redis, as the ledgers do (#573, cross-run half)",
+   "bug_issues": [
+    573
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:a72a8b57e7cd1cc0d7c89692197e6b954735c915",
+   "merged": "2026-11-26T01:32:09+05:30",
+   "fix_commit": "git:3b649a35ea65fc83b1e1312def2a5330e1832c78",
+   "subject": "Claim a Gateway request id once across runs in Redis, as the ledgers do (#573)",
+   "snapshot": "git:f13441e42ec7aa5e5042cd5a12324537398d59bc",
+   "cutoff": "2026-11-25T23:57:35+05:30",
+   "changed": [
+    "src/optimus/telemetry/redis_adapter.py",
+    "src/optimus/usage/accounting.py",
+    "src/optimus/usage/errors.py",
+    "src/optimus/usage/ledger.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/telemetry/redis_adapter.py::RedisTelemetryAdapter.record_settled_usage"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/usage/accounting.py::UsageAccountingService.record_gateway_usage"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/usage/errors.py::DuplicateGatewayRequestError"
+     ]
+    },
+    {
+     "requirement_id": "R4",
+     "any_of": [
+      "symbol:src/optimus/usage/ledger.py::append_settled"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 618,
+   "title": "Let plain non-Latin names through the shell guard's confusable rule (#596)",
+   "bug_issues": [
+    589,
+    596
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:252740f4799f38f4e8d0d27d232a5e0091ed7c1c",
+   "merged": "2026-11-26T03:39:11+05:30",
+   "fix_commit": "git:b1a69d8c296615b8539d5b0a07c9ce1082ae25aa",
+   "subject": "Let plain non-Latin names through the shell guard's confusable rule (#596)",
+   "snapshot": "git:f13441e42ec7aa5e5042cd5a12324537398d59bc",
+   "cutoff": "2026-11-25T23:57:35+05:30",
+   "changed": [
+    "src/optimus/guardrails/command_safety.py",
+    "src/optimus/guardrails/unicode_confusables.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/guardrails/command_safety.py::CommandSafetyValidator._validate_command"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/guardrails/unicode_confusables.py::contains_dangerous_confusable"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 621,
+   "title": "Stop the whitespace secret rule masking function words in prose (#584)",
+   "bug_issues": [
+    505,
+    584
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:db47802d4e8654f4cfd3e50ff214e67efcee2949",
+   "merged": "2026-11-26T04:51:24+05:30",
+   "fix_commit": "git:7322adc77aaafda626a490647820979aa4d5fcea",
+   "subject": "Stop the whitespace secret rule masking a function word after the keyword (#584)",
+   "snapshot": "git:a72a8b57e7cd1cc0d7c89692197e6b954735c915",
+   "cutoff": "2026-11-26T01:32:09+05:30",
+   "changed": [
+    "src/optimus_security/sanitization.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "path:src/optimus_security/sanitization.py"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 626,
+   "title": "Refuse unsafe REFUSE reasons and index arguments; name path causes (#583)",
+   "bug_issues": [
+    583,
+    590
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:7373849e9519de45141e817165f4ef0012213b01",
+   "merged": "2026-11-26T10:16:23+05:30",
+   "fix_commit": "git:611f96b86fb3054993bfce2d2cda0cb3e92c8795",
+   "subject": "Refuse unsafe REFUSE reasons and index arguments; name path causes (#583)",
+   "snapshot": "git:a72a8b57e7cd1cc0d7c89692197e6b954735c915",
+   "cutoff": "2026-11-26T01:32:09+05:30",
+   "changed": [
+    "src/optimus/agent/directives.py",
+    "src/optimus/agent/planning_loop.py",
+    "src/optimus/agent/runner.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/directives.py::_validate_relative_path",
+      "symbol:src/optimus/agent/directives.py::parse_index_tool_reply"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/agent/planning_loop.py::_try_parse_refuse",
+      "symbol:src/optimus/agent/planning_loop.py::parse_planning_turn"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/agent/runner.py::AgentRunner._run_chat_answer"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 625,
+   "title": "Refuse Latin- and Common-script look-alikes of ASCII in shell commands (#619)",
+   "bug_issues": [
+    596
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:516eefad5293235d92ed52d96ee28ee261d4995a",
+   "merged": "2026-11-26T09:01:12+05:30",
+   "fix_commit": "git:4c9e25911b8ca98e0bc73db118b3189831df6c43",
+   "subject": "Refuse Latin- and Common-script look-alikes of ASCII in shell commands (#619)",
+   "snapshot": "git:252740f4799f38f4e8d0d27d232a5e0091ed7c1c",
+   "cutoff": "2026-11-26T03:39:11+05:30",
+   "changed": [
+    "src/optimus/guardrails/command_safety.py",
+    "src/optimus/guardrails/unicode_confusables.py"
+   ],
+   "dropped": {
+    "src/optimus/guardrails/command_safety.py": "AST unchanged"
+   },
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/guardrails/unicode_confusables.py::contains_dangerous_confusable"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 627,
+   "title": "Sanitize evidence text artifacts in one pass; keep a label with its value at stream cuts (#622)",
+   "bug_issues": [
+    584,
+    622
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:d873125f1e067ef780c7d825610f55c15fdaf6c5",
+   "merged": "2026-11-26T09:46:55+05:30",
+   "fix_commit": "git:3d0e9597e51f58719d9d67854a530f6d831fa6ff",
+   "subject": "Keep a label and its value in the same stream release (#622)",
+   "snapshot": "git:db47802d4e8654f4cfd3e50ff214e67efcee2949",
+   "cutoff": "2026-11-26T04:51:24+05:30",
+   "changed": [
+    "src/evidence_handoff/redaction/text.py",
+    "src/optimus_security/sanitization.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/evidence_handoff/redaction/text.py::sanitize_text_artifact"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus_security/sanitization.py::StreamingTextSanitizer",
+      "symbol:src/optimus_security/sanitization.py::StreamingTextSanitizer.__init__",
+      "symbol:src/optimus_security/sanitization.py::StreamingTextSanitizer._safe_release_boundary",
+      "symbol:src/optimus_security/sanitization.py::StreamingTextSanitizer.feed",
+      "symbol:src/optimus_security/sanitization.py::_apply_path_aliases",
+      "symbol:src/optimus_security/sanitization.py::_apply_prefix_redaction"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 641,
+   "title": "Read a spaced or non-ASCII path whole, never as another file's basename (#634)",
+   "bug_issues": [],
+   "basis": "fix-subject commit",
+   "merge": "git:e9c8e39789f64a56a932a141722a90d1a28b65df",
+   "merged": "2026-11-26T21:57:05+05:30",
+   "fix_commit": "git:bc1043725f554180a0c6f3fdce7d5b9f6d1bda79",
+   "subject": "Read a spaced or non-ASCII path whole, never as another file's basename (#634)",
+   "snapshot": "git:31c6de5821b994a9498800fdfed2a2ca6b0a13f6",
+   "cutoff": "2026-11-26T18:49:47+05:30",
+   "changed": [
+    "src/optimus/agent/workspace_context.py",
+    "src/optimus/context/memory_session.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/workspace_context.py::_extract_file_references",
+      "symbol:src/optimus/agent/workspace_context.py::assemble_workspace_context_for_prompt",
+      "symbol:src/optimus/agent/workspace_context.py::extract_file_references",
+      "symbol:src/optimus/agent/workspace_context.py::rank_ambiguity",
+      "symbol:src/optimus/agent/workspace_context.py::resolve_task_references"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/context/memory_session.py::MemoryTurn.ground"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 655,
+   "title": "Close the Stage C append handle when guard initialization fails",
+   "bug_issues": [
+    651
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:a47201ea8451fc4872344efa4bc0e8ede6b85e39",
+   "merged": "2026-11-27T00:32:35+05:30",
+   "fix_commit": "git:6958521ca8aa940007325254a0f284fe309a5418",
+   "subject": "Close the Stage C append handle when guard initialization fails (#651)",
+   "snapshot": "git:e9c8e39789f64a56a932a141722a90d1a28b65df",
+   "cutoff": "2026-11-26T21:57:05+05:30",
+   "changed": [
+    "src/optimus_model_policy/stage_c.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus_model_policy/stage_c.py::StageCGuard.open"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 656,
+   "title": "Refuse an invalid ledger credential expiration as token_malformed (#648)",
+   "bug_issues": [
+    648
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:0b9e9822135ef744c8e21e9887723b933f4bf36b",
+   "merged": "2026-11-27T00:07:54+05:30",
+   "fix_commit": "git:457d759e596b1a09ccdaa8c760ce6a363e1672cd",
+   "subject": "Refuse an invalid ledger credential expiration as token_malformed (#648)",
+   "snapshot": "git:e9c8e39789f64a56a932a141722a90d1a28b65df",
+   "cutoff": "2026-11-26T21:57:05+05:30",
+   "changed": [
+    "src/evidence_handoff_runtime/auth.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/evidence_handoff_runtime/auth.py::CredentialValidator.validate"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 657,
+   "title": "Agent mode: an answered question settles as a completed run, a refusal stays failed (#512)",
+   "bug_issues": [
+    583
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:72d2349bba987df419ac69a23694ff1766dee12f",
+   "merged": "2026-11-27T00:53:23+05:30",
+   "fix_commit": "git:3dee57e55726290159dccef7c1140e2eeb16fecf",
+   "subject": "Settle an Agent-mode answer as a completed run, not a refusal (#512)",
+   "snapshot": "git:e9c8e39789f64a56a932a141722a90d1a28b65df",
+   "cutoff": "2026-11-26T21:57:05+05:30",
+   "changed": [
+    "src/optimus/acp/spec.py",
+    "src/optimus/agent/models.py",
+    "src/optimus/agent/planning_loop.py",
+    "src/optimus/agent/prompts.py",
+    "src/optimus/agent/runner.py",
+    "src/optimus/context/memory_continuity.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/acp/spec.py::AcpDuplexAdapter._checkpoint_turn",
+      "symbol:src/optimus/acp/spec.py::AcpDuplexAdapter._emit_completion_message",
+      "symbol:src/optimus/acp/spec.py::AcpDuplexAdapter._emit_result_updates",
+      "symbol:src/optimus/acp/spec.py::_completion_message"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "path:src/optimus/agent/models.py"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/agent/planning_loop.py::PlanningTurnKind",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner._checkin_text",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner.end_episode",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner.next_recovery_move",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner.record_escalation",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner.run_iteration",
+      "symbol:src/optimus/agent/planning_loop.py::_PlanningIterationRunner.to_planning_result",
+      "symbol:src/optimus/agent/planning_loop.py::_corrective_template",
+      "symbol:src/optimus/agent/planning_loop.py::parse_planning_turn"
+     ]
+    },
+    {
+     "requirement_id": "R4",
+     "any_of": [
+      "path:src/optimus/agent/prompts.py"
+     ]
+    },
+    {
+     "requirement_id": "R5",
+     "any_of": [
+      "symbol:src/optimus/agent/runner.py::AgentRunner._run_multi_turn_planning"
+     ]
+    },
+    {
+     "requirement_id": "R6",
+     "any_of": [
+      "symbol:src/optimus/context/memory_continuity.py::Continuity._record",
+      "symbol:src/optimus/context/memory_continuity.py::Settled"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 658,
+   "title": "Bundle A: five small error-handling fixes from the #334 inventory (#650, #649, #647, #645, #653)",
+   "bug_issues": [
+    645,
+    650
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:86452b536a924c81c9d7dc392a077873030d9df1",
+   "merged": "2026-11-27T00:43:47+05:30",
+   "fix_commit": "git:a8dd16a5671084f7b2f1f56d5ad8029ab9e197dc",
+   "subject": "Keep a persisted reader capability on storage uncertainty (#650)",
+   "snapshot": "git:e9c8e39789f64a56a932a141722a90d1a28b65df",
+   "cutoff": "2026-11-26T21:57:05+05:30",
+   "changed": [
+    "src/evidence_handoff_runtime/service.py",
+    "src/evidence_handoff_runtime/store.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/evidence_handoff_runtime/service.py::build_asgi_app",
+      "symbol:src/evidence_handoff_runtime/service.py::build_asgi_app.delivery_status"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/evidence_handoff_runtime/store.py::PostgresLedgerStore.upsert_reader_capability"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 660,
+   "title": "fix(acp): resolve audited exception boundaries (#334)",
+   "bug_issues": [
+    642,
+    648,
+    651,
+    654
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:f181958ed0b60e3e1338c0b02277a6566a856931",
+   "merged": "2026-11-27T10:24:28+05:30",
+   "fix_commit": "git:e1d447e1af71a8a3c3cfc5eedc7f63d2f0ea588c",
+   "subject": "fix(acp): resolve audited exception boundaries",
+   "snapshot": "git:a47201ea8451fc4872344efa4bc0e8ede6b85e39",
+   "cutoff": "2026-11-27T00:32:35+05:30",
+   "changed": [
+    "src/optimus/acp/preflight.py",
+    "src/optimus/acp/server.py",
+    "src/optimus/acp/session_retention.py",
+    "src/optimus/context/memory_extraction.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/acp/preflight.py::_probe_redis_timeseries._probe",
+      "symbol:src/optimus/acp/preflight.py::_require_gateway_auth",
+      "symbol:src/optimus/acp/preflight.py::_require_redis_timeseries",
+      "symbol:src/optimus/acp/preflight.py::collect_preflight_checks"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/acp/server.py::AcpStreamServer._serve_ndjson.process_request"
+     ]
+    },
+    {
+     "requirement_id": "R3",
+     "any_of": [
+      "symbol:src/optimus/acp/session_retention.py::SessionRetentionOwner",
+      "symbol:src/optimus/acp/session_retention.py::SessionRetentionOwner._entry",
+      "symbol:src/optimus/acp/session_retention.py::SessionRetentionOwner._log",
+      "symbol:src/optimus/acp/session_retention.py::_SessionEntry"
+     ]
+    },
+    {
+     "requirement_id": "R4",
+     "any_of": [
+      "symbol:src/optimus/context/memory_extraction.py::MemoryExtractor._loop"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 662,
+   "title": "Report Redis plan persistence partial outcomes; make settled usage projection replay-safe (#644, #646)",
+   "bug_issues": [
+    646
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:d9a831bb79195e3b5b56f762ec20caf3e0d7cd8d",
+   "merged": "2026-11-27T03:31:32+05:30",
+   "fix_commit": "git:c1a2bfe7d8e501fa75434da0c5df53549468c00a",
+   "subject": "Report landed and unknowable substeps from Redis plan persistence (#644)",
+   "snapshot": "git:a47201ea8451fc4872344efa4bc0e8ede6b85e39",
+   "cutoff": "2026-11-27T00:32:35+05:30",
+   "changed": [
+    "src/optimus/agent/state_store.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/agent/state_store.py::AsyncRedisAgentStateStore.save_plan",
+      "symbol:src/optimus/agent/state_store.py::RedisAgentStateStore.persist_plan"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 672,
+   "title": "Bundle C: failed outbox passes, unreadable credential stores, provider-value echo (#652, #654, #669)",
+   "bug_issues": [
+    654,
+    669,
+    671
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:2cc4ff96aec413eeeb15391b6d28f38e2993e8c2",
+   "merged": "2026-11-27T13:24:00+05:30",
+   "fix_commit": "git:2ba916cff3a96724781ba2bbf23ddc8f298090bd",
+   "subject": "Report a failed outbox drain pass and its recovery (#652)",
+   "snapshot": "git:739043eb45d87f95ce8dd2bb783282e8cc2023a5",
+   "cutoff": "2026-11-27T03:58:46+05:30",
+   "changed": [
+    "src/optimus_security/outbox_drain.py"
+   ],
+   "dropped": {},
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus_security/outbox_drain.py::DrainReport",
+      "symbol:src/optimus_security/outbox_drain.py::OutboxDrain",
+      "symbol:src/optimus_security/outbox_drain.py::OutboxDrain.__init__",
+      "symbol:src/optimus_security/outbox_drain.py::OutboxDrain._run",
+      "symbol:src/optimus_security/outbox_drain.py::OutboxDrain.drain_once"
+     ]
+    }
+   ]
+  },
+  {
+   "pr": 668,
+   "title": "Recover memory notices after a failed backlog write (#643)",
+   "bug_issues": [
+    643
+   ],
+   "basis": "kind:bug issue",
+   "merge": "git:47f9994acdfe4c5fe84c0c7029c258803294c77a",
+   "merged": "2026-11-27T14:16:23+05:30",
+   "fix_commit": "git:69de67e11db03d4515cc40bc1d74994287a532a5",
+   "subject": "Hold memory notices the backlog cannot write, and retry them (#643)",
+   "snapshot": "git:2df6fecec9f6ea487db5a737264aca200a53377e",
+   "cutoff": "2026-11-27T04:13:08+05:30",
+   "changed": [
+    "src/optimus/acp/spec.py",
+    "src/optimus/context/memory_extraction.py",
+    "src/optimus/context/memory_recovery.py"
+   ],
+   "dropped": {
+    "src/optimus/acp/spec.py": "AST unchanged"
+   },
+   "required_evidence": [
+    {
+     "requirement_id": "R1",
+     "any_of": [
+      "symbol:src/optimus/context/memory_extraction.py::MemoryExtractor.close"
+     ]
+    },
+    {
+     "requirement_id": "R2",
+     "any_of": [
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog",
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog.__init__",
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog._load",
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog.add",
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog.pending",
+      "symbol:src/optimus/context/memory_recovery.py::NoticeBacklog.remove"
+     ]
+    }
+   ]
+  }
+ ],
+ "label_lookup_failures": []
+}

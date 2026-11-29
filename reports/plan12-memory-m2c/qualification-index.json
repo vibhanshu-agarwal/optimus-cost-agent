@@ -1,0 +1,60 @@
+{
+ "schema": "plan12-memory-m2c.qualification-index.v1",
+ "plan": "12.15",
+ "issue": 673,
+ "decision": "operator 2026-11-28, Claude chat: \"Yes, file the index\" (Fable 5.2 recommended): the reports stay out of Git; this index carries their digests. Nothing reads them from Git: the Q launch loads the passing report from disk by the digest gate-config pins, verify_release ignores untracked files and tested_source covers only src and tools/plan12_memory",
+ "why_not_tracked": "the passing report carries 4,461 bare hit ids (the evaluator's blocks.items column, 6c8af34) that the local secret scan flags, and it and two priors exceed check-added-large-files' 500 KB default; JSON cannot carry a pragma, and widening the baseline or the hook is ruled out. The ids get a prefix in the evaluator after base Q",
+ "reports": [
+  {
+   "attempt": 1,
+   "tested_head": "git:34d7641867d258090c94487a079cde9b42567da6",
+   "outcome": "stopped before the fresh set: a paused index pass treated as fatal (fixed by 4dacf09)",
+   "bytes": 74133,
+   "sha256": "hex:c978888e147396d71880b3eb0ab800b55861f1d0219dec8d5d8b319e048fae44",
+   "worktree_path": "reports/plan12-memory-m2c/qualification.prior-c978888e1473.json",
+   "sealed_copy": "optimus-handoff/p1215-task4/qualification-attempt1.json",
+   "in_git": false
+  },
+  {
+   "attempt": 2,
+   "tested_head": "git:95a7b43605f1a30cbcece7195905f6155e363386",
+   "outcome": "stopped before the fresh set: the drop of the previous index line outlasted its lease (fixed by 47c7329, with 1ac1933)",
+   "bytes": 149599,
+   "sha256": "hex:39f6de515a6edd0743cff27385cb8d5cbd178ed81ee0ad2ef9745b6af779fbfa",
+   "worktree_path": "reports/plan12-memory-m2c/qualification.prior-39f6de515a6e.json",
+   "sealed_copy": "optimus-handoff/p1215-task4/qualification-attempt2.json",
+   "in_git": false
+  },
+  {
+   "attempt": 3,
+   "tested_head": "git:e1287228d9f854d08920cb490f6794bc22b5264c",
+   "outcome": "stopped before the fresh set: two gates coded stricter than the plan (fixed by 4268baf)",
+   "bytes": 605894,
+   "sha256": "hex:5c41984735c58a15a9782a3f7c7d21c57be87dc008f75314a35ea6d84073cac5",
+   "worktree_path": "reports/plan12-memory-m2c/qualification.prior-5c41984735c5.json",
+   "sealed_copy": "optimus-handoff/p1215-task4/qualification-attempt3.json",
+   "in_git": false
+  },
+  {
+   "attempt": 4,
+   "tested_head": "git:bfdec015eb2b49afa28e0395e5e06d98c4eb4827",
+   "outcome": "stopped before the fresh set: the evaluator could not rebuild correct packs (fixed by 6c8af34)",
+   "bytes": 852556,
+   "sha256": "hex:f4bc318a71a5589bd598624274673897dca8ebb470e3d26e7d4bcf0b071e27c5",
+   "worktree_path": "reports/plan12-memory-m2c/qualification.prior-f4bc318a71a5.json",
+   "sealed_copy": "optimus-handoff/p1215-task4/qualification-attempt4.json",
+   "in_git": false
+  },
+  {
+   "attempt": 5,
+   "tested_head": "git:1e3b7c9ef29d0f5e0e866030808c529083bb8cea",
+   "outcome": "passed: all 36 gates; the fresh set opened once",
+   "bytes": 2177968,
+   "sha256": "hex:14681b23a3b728986ca12acc4219df9e716e293f14ec1bc63cb18e9c89222d7f",
+   "worktree_path": "reports/plan12-memory-m2c/qualification.json",
+   "sealed_copy": "optimus-handoff/p1215-task4/qualification-attempt5.json",
+   "in_git": false
+  }
+ ],
+ "custody": "the passing report stays untracked in place in the worktree until Q runs (the launch fails closed without it, recoverable from the sealed copy); the sealed copies are on the same disk as the worktree, with no off-machine copy yet"
+}

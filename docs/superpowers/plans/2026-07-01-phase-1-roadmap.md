@@ -1201,7 +1201,11 @@ Plan 12's live status is in [#235](https://github.com/vibhanshu-agarwal/optimus-
 - `P9.8-FU-2` — intelligent ambiguous-reference ranking with measured wrong-target regret and a
   fail-closed threshold.
 - `P9.8-FU-3` — dynamic, model-aware context budgets and injection-safe required-file
-  summarization with measured quality/cost trade-offs.
+  summarization with measured quality/cost trade-offs. [#243](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/243)
+  owned it until it closed on 2026-11-29; Plan 12.15 ([#673](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/673),
+  [ADR-049](../../decisions/ADR-049-model-aware-context-budget-for-haiku-5-5.md)) delivered a model-aware budget for one entry
+  (Haiku 5.5); the remaining routes and the required-file outline work moved to
+  [#235](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/235) when #243 closed.
 - `P9.85-FU-1` — intelligent observation compression replacing fixed fail-closed carryover.
 - `P9.85-FU-2` — dynamic planning-evidence partition replacing the fixed split. Plan 12.13 (#245) recalibrated the fixed
   split from 4 KiB/12 KiB to 6 KiB/10 KiB; no dynamic partition is built.

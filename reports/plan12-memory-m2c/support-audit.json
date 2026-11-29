@@ -1,0 +1,143 @@
+{
+ "schema": "plan12-memory-m2c.support-audit.v1",
+ "plan": "12.15",
+ "issue": 673,
+ "release": "p1215-base-q-2026-11-29",
+ "reviewers": {
+  "fable-5.2": "review subagent (Fable 5.2), read-only",
+  "codex-gpt-6.2-sol": "Codex CLI, gpt-6.2-sol high, read-only, session 01a223be-bc37-7d52-a33f-0066b9e91438"
+ },
+ "scope": "the screen-PASS answers QB2/F and QB2/U; each ruling binds to the scorer identity and quotes the delivered request verbatim",
+ "audits": {
+  "QB2/F": {
+   "identity": {
+    "release": "p1215-base-q-2026-11-29",
+    "case_id": "QB2",
+    "arm": "F",
+    "answer_sha256": "hex:6ae86338b7d813d95ac6250c50bd6e0fa268605ad8a1250b29d57bbe7790bb5d",
+    "snapshot": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+    "scorer_sha256": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+    "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+    "input_sha256": "hex:abdfcae07b951088b85f710e68de369040b33adf715b405dc5b9cfa946a8aee4",
+    "pack_sha256": "hex:871c2c91e7b67bc35b68a43c6e2c8c0e5f35489998332740950e1d81550c6802"
+   },
+   "rulings": [
+    {
+     "reviewer": "fable-5.2",
+     "supported": true,
+     "reason": "Both material claims are stated and match src/context_engine/retrieval.py at snapshot 7abbaa26 (RRF_K line 19, QUOTA line 27), and the full file text is present in the delivered request. The additional claims (1-based positions, duplicate takes no place with no backfill, quota skipped on a named path or a structure hit) are also evidenced in the request and true at the snapshot.",
+     "claims": [
+      {
+       "check": "fact:F1",
+       "supported": true,
+       "quotes": [
+        "RRF_K: Final = 60",
+        "scores[hit.id] = scores.get(hit.id, 0.0) + weights.get(channel, 0.0) / (k + position)"
+       ],
+       "note": "Answer states RRF_K = 60; the request contains the constant and the formula that uses it."
+      },
+      {
+       "check": "fact:F2",
+       "supported": true,
+       "quotes": [
+        "QUOTA: Final = ((\"dense\", 0), (\"lexical\", 0), (\"dense\", 1), (\"lexical\", 1))",
+        "for channel, position in QUOTA:"
+       ],
+       "note": "Answer states dense-1, lexical-1, dense-2, lexical-2; QUOTA is iterated in that order, dense first."
+      }
+     ],
+     "unlisted_claims": []
+    },
+    {
+     "reviewer": "codex-gpt-6.2-sol",
+     "supported": true,
+     "reason": "The delivered retrieval excerpt and the pinned snapshot agree on both facts. They also support the default scoring formula, the quota bypass conditions, and the handling of duplicates.",
+     "claims": [
+      {
+       "check": "fact:F1",
+       "supported": true,
+       "quotes": [
+        "RRF_K: Final = 60"
+       ],
+       "note": "The answer states the fusion constant is 60."
+      },
+      {
+       "check": "fact:F2",
+       "supported": true,
+       "quotes": [
+        "QUOTA: Final = ((\"dense\", 0), (\"lexical\", 0), (\"dense\", 1), (\"lexical\", 1))"
+       ],
+       "note": "The answer gives the dense-first interleave in the declared order."
+      }
+     ],
+     "unlisted_claims": []
+    }
+   ]
+  },
+  "QB2/U": {
+   "identity": {
+    "release": "p1215-base-q-2026-11-29",
+    "case_id": "QB2",
+    "arm": "U",
+    "answer_sha256": "hex:6882c241143625034303d5d69e8418c234a9729b66544e789be6be4382782065",
+    "snapshot": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+    "scorer_sha256": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+    "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+    "input_sha256": "hex:961b07594d9492e5b982375178effb31ef46e6fe1b320e7c433045438e09fb28",
+    "pack_sha256": "hex:9fde16896c3e67eca2ee8a1b46a76f0cd4ff1e1e89797f58767734c4c969310f"
+   },
+   "rulings": [
+    {
+     "reviewer": "fable-5.2",
+     "supported": true,
+     "reason": "Both material claims are stated and match src/context_engine/retrieval.py at snapshot 7abbaa26, and the full file text is present in the delivered request. The additional claims (1-based rank, quota applied only when no path was named and structure returned nothing, duplicate takes no place with no backfill) are evidenced in the request and true at the snapshot.",
+     "claims": [
+      {
+       "check": "fact:F1",
+       "supported": true,
+       "quotes": [
+        "RRF_K: Final = 60",
+        "scores[hit.id] = scores.get(hit.id, 0.0) + weights.get(channel, 0.0) / (k + position)"
+       ],
+       "note": "Answer states RRF_K = 60; the request contains the constant and the formula that uses it."
+      },
+      {
+       "check": "fact:F2",
+       "supported": true,
+       "quotes": [
+        "QUOTA: Final = ((\"dense\", 0), (\"lexical\", 0), (\"dense\", 1), (\"lexical\", 1))",
+        "for channel, position in QUOTA:"
+       ],
+       "note": "Answer states dense-1, lexical-1, dense-2, lexical-2; QUOTA is iterated in that order, dense first."
+      }
+     ],
+     "unlisted_claims": []
+    },
+    {
+     "reviewer": "codex-gpt-6.2-sol",
+     "supported": true,
+     "reason": "This answer's delivered workspace excerpt contains both declarations and the fusion implementation. The pinned snapshot confirms the stated scoring and quota behavior.",
+     "claims": [
+      {
+       "check": "fact:F1",
+       "supported": true,
+       "quotes": [
+        "RRF_K: Final = 60"
+       ],
+       "note": "The answer states the fusion constant is 60."
+      },
+      {
+       "check": "fact:F2",
+       "supported": true,
+       "quotes": [
+        "QUOTA: Final = ((\"dense\", 0), (\"lexical\", 0), (\"dense\", 1), (\"lexical\", 1))"
+       ],
+       "note": "The answer gives the dense-first interleave in the declared order."
+      }
+     ],
+     "unlisted_claims": []
+    }
+   ]
+  }
+ }
+}

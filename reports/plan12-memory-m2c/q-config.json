@@ -1,0 +1,25 @@
+{
+ "schema": "plan12-memory-m2c.q-config.v1",
+ "contract": "m2c-v1",
+ "label": "plan12.15-task5-q",
+ "cases": "reports/plan12-memory-m2c/cases.json",
+ "release_prefix": "p1215-",
+ "container": "p1215-index-test-redis",
+ "volume": "p1215-index-test-data",
+ "port": 6401,
+ "gateway_port": 8781,
+ "gateway_url": "http://127.0.0.1:8765",
+ "maxmemory_mb": 1024,
+ "work_dir": "tmp/plan12-m2c",
+ "artifact_cache": "D:/Projects/Development/Python/optimus-cost-agent-backup/plan12-15/models/models--Qdrant--bge-small-en-v1.5-onnx-Q/snapshots",
+ "embedding_threads": 2,
+ "embedding_cache": "tmp/plan12-m2c/embedding-cache.sqlite",
+ "sink_dir": "C:/worktrees/optimus-cost-agent-worktrees/optimus-handoff/p1215-q-sink",
+ "release_ledger": "reports/plan12-memory-m2c/releases",
+ "releases": {
+  "base": {"cases": ["QB1", "QB2"], "arms": ["N", "U", "F"], "sends": 6, "attempts_max": 12, "per_attempt_usd": "0.04608", "usd_max": "0.55296",
+           "usd_cap": "0.75"},
+  "optional": {"cases": ["QB3", "QB4"], "arms": ["F"], "sends": 2, "attempts_max": 4, "per_attempt_usd": "0.04608", "usd_max": "0.18432", "usd_cap": "0.25"}
+ },
+ "bounds_rule": "sends as the m2c-v1 schedule sends them, two physical attempts each (MAX_ROUTE_ATTEMPTS), each at the recomputed worst case: 65,536 input tokens at the cache-write price (USD 0.50 x 1.25 per million) plus 2,048 output tokens at USD 2.50 per million; launch refuses if any of these differs at release"
+}
