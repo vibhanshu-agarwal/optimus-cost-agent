@@ -158,7 +158,7 @@ def test_the_stored_plan_keeps_its_cost_completeness_and_attempts(tmp_path):
 
     record = store.load_plan(run_id="s:1", plan_hash=planned.plan_hash)
 
-    assert record.record_version == 2
+    assert record.record_version == 3  # #711: stored with quoted directive paths
     assert record.cost_complete is True and record.gateway_request_ids == ("gw-1",)
 
 
