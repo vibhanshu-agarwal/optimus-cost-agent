@@ -16,6 +16,7 @@ import errno
 import hashlib
 import hmac
 import json
+import re
 import socket
 import threading
 import time
@@ -475,19 +476,22 @@ def _result(stream_id: str, record: dict[str, Any]) -> dict[str, Any]:
 
 
 
+_RESOLVED: Final = re.compile(r"[A-Za-z0-9._@/-]+(?::[A-Za-z0-9._@/-]+)*:tool:[0-9]{1,6}|(?:branch|file|check):[A-Za-z0-9._:@/-]+")
 _RETAINED: Final = 16  # Plan 12.16: distinct successful runs kept per item version (memory_learning.MAX_RETAINED)
 
 
 def _outcome_state(raw: bytes | None, current: dict[str, Any]) -> dict[str, Any]:
     """The stored outcome evidence for the exact version and event of current, or a neutral state for anything else."""
-    neutral: dict[str, Any] = {"version": current["version"], "event": current["event_id"], "latest": None, "passed": []}
+    neutral: dict[str, Any] = {"version": current["version"], "event": current["event_id"], "stream": current["stream_id"], "latest": None,
+                               "passed": []}
     if raw is None:
         return neutral
     try:
         state = json.loads(raw)
     except ValueError:
         return neutral
-    if not isinstance(state, dict) or state.get("version") != current["version"] or state.get("event") != current["event_id"]:
+    if not isinstance(state, dict) or state.get("version") != current["version"] or state.get("event") != current["event_id"] or (
+            state.get("stream") != current["stream_id"]):
         return neutral
     return state
 
@@ -511,18 +515,25 @@ def _check_duplicate(fold: Any, loser: dict[str, Any] | None, event: dict[str, A
         return sorted(ref for ref in state["lineage"] if ref.startswith(("branch:", "file:", "check:")))
 
     if (keeper["version"] != int(version) or keeper_id >= event["item"] or loser["kind"] != event["kind"] or
+            loser["scope"] != event["scope"] or not all(_RESOLVED.fullmatch(ref) for s in (keeper, loser) for ref in s["lineage"]) or
             any(keeper[f] != loser[f] for f in fields[:5]) or list(keeper["anchors"]) != list(loser["anchors"]) or
             conditions(keeper) != conditions(loser)):
         raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)
 
 
-def _merge_outcome(state: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
-    entry = [body["settled_at_ms"], body["run_id"]]
-    latest = state["latest"]
-    if latest is None or entry > latest[:2]:  # the same run never changes its verdict: the first write wins
+def _merge_outcome(state: dict[str, Any], body: dict[str, Any]) -> dict[str, Any] | None:
+    """The state with one more run, unchanged for an exact replay, or None when the run is already recorded with other facts
+    (Codex CP1 finding 2). `latest` is the item's own check's verdict; `passed` holds only runs that earned strength credit."""
+    run, at, latest, passed = body["run_id"], body["settled_at_ms"], state["latest"], state["passed"]
+    retained = [entry for entry in passed if entry[1] == run]
+    if retained and (retained[0][0] != at or not body["credit"]):
+        return None  # a credited run replayed with another time or without credit
+    if latest is not None and latest[1] == run and (list(latest) != [at, run, body["verdict"]] or (body["credit"] and not retained)):
+        return None  # the newest run replayed with another time, verdict or credit (a credited newest run is always retained)
+    entry = [at, run]
+    if latest is None or entry > latest[:2]:
         latest = [*entry, body["verdict"]]
-    passed = state["passed"]
-    if body["verdict"] == "passed" and all(run != body["run_id"] for _at, run in passed):
+    if body["credit"] and not retained:
         passed = sorted([*passed, entry], reverse=True)[:_RETAINED]
     return {**state, "latest": latest, "passed": passed}
 
@@ -882,12 +893,13 @@ class MemoryStore:
                         pipe.watch(outcomes)
                         current = fold.items.get(item)
                         if current is None or current["version"] != body["version"] or current["status"] != "active" or (
-                                current["trust"] != "agent-derived"):  # only agent lessons are credited (Plan 12.16)
+                                current["trust"] != "agent-derived") or current["stream_id"] != body["stream_id"]:
+                            # only agent lessons, at the exact event the turn was served (a restore re-stamps every event)
                             pipe.unwatch()
                             raise msc.MemoryRequestError("OUTCOME_STALE", 409)
                         state = _outcome_state(pipe.hmget(outcomes, [item])[0], current)
                         merged = _merge_outcome(state, body)
-                        if merged == state:
+                        if merged is None or merged == state:
                             pipe.unwatch()
                         else:
                             self._on_time()
@@ -897,6 +909,8 @@ class MemoryStore:
                     except WatchError:
                         self._after_watch_error(connection)
                         continue
+                if merged is None:
+                    raise msc.MemoryRequestError("OUTCOME_CONFLICT", 409)  # different facts for a run already recorded
                 if merged == state:
                     self._writer.incr(self._key(project, "sync"))  # a replay: this connection's WAITAOF must still cover it
                 durable = self._durable(connection)
@@ -928,14 +942,16 @@ class MemoryStore:
                 if not self._durable(connection):
                     raise msc.MemoryRequestError("MEMORY_UNAVAILABLE", 503)
                 found: dict[str, Any] = {}
+                identities: dict[str, list[Any]] = {}
                 for item, raw in zip(body["items"], raws, strict=True):
                     current = fold.items.get(item)
                     if current is None or current["status"] != "active" or current["trust"] != "agent-derived":
                         continue
+                    identities[item] = [current["version"], current["stream_id"]]
                     state = _outcome_state(raw, current)
                     if state["latest"] is not None or state["passed"]:
                         found[item] = {"version": state["version"], "latest": state["latest"], "passed": state["passed"]}
-                return {"status": "ok", "outcomes": found}
+                return {"status": "ok", "outcomes": found, "current": identities}
             raise msc.MemoryRequestError("MEMORY_CONTENDED", 409)
 
     @staticmethod

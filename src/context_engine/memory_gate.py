@@ -9,6 +9,7 @@ trust: nothing here can turn an agent or imported candidate into a user-authored
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import Final
 
@@ -73,6 +74,7 @@ def automatic_user_off(candidate: MemoryCandidate) -> GateDecision:
     return _off(candidate, "USER_AUTOMATIC_OFF", scanned=True)
 
 
+_ISSUED: Final = re.compile(r"[A-Za-z0-9._@/-]+(?::[A-Za-z0-9._@/-]+)*:tool:[0-9]{1,6}")  # host evidence: "<run>:tool:<n>"
 _CONDITIONS: Final = ("branch:", "file:", "check:")  # check: Plan 12.16 links must match, or credit could be lost
 
 
@@ -82,6 +84,8 @@ def duplicates(one: ItemState, other: ItemState) -> bool:
     def conditions(state: ItemState) -> frozenset[str]:
         return frozenset(ref for ref in state.lineage if ref.startswith(_CONDITIONS))
 
+    if not all(_ISSUED.fullmatch(ref) or ref.startswith(_CONDITIONS) for state in (one, other) for ref in state.lineage):
+        return False  # lineage of unknown provenance is never treated as independent run evidence (Codex CP1 finding 5)
     return (one.project, one.statement, one.kind, one.scope, one.valid_from_ms, one.valid_until_ms, one.anchors, conditions(one)) == (
         other.project, other.statement, other.kind, other.scope, other.valid_from_ms, other.valid_until_ms, other.anchors, conditions(other))
 

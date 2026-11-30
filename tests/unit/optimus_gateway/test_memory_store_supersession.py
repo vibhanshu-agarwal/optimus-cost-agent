@@ -35,8 +35,9 @@ def pair() -> tuple[Any, Any, int]:
 
 
 def outcome(service: Any, token: int, item: str, run: str) -> int:
+    served = str(call(service, {"op": "read", "project": "p-1", "item": item})[1]["item"]["stream_id"])
     return call(service, {"op": "record_outcome", "project": "p-1", "token": token, "item": item, "version": 1, "run_id": run,
-                          "verdict": "passed", "settled_at_ms": 1_000})[0]
+                          "verdict": "passed", "settled_at_ms": 1_000, "stream_id": served, "credit": True})[0]
 
 
 def test_the_higher_id_retires_keeps_its_history_and_the_keeper_keeps_only_its_own_outcomes(pair: tuple[Any, Any, int]) -> None:
@@ -90,3 +91,15 @@ def test_export_keeps_the_keeper_reference_and_restore_accepts_it(pair: tuple[An
     exported = memory_store._exported(record)
     assert exported["lineage"] == [f"duplicate-of:{KEEPER}@1"] and exported["statement"] == "" and exported["title"] == ""
     assert msc.recovery_entry({**exported, "stream_id": "1-0"})["action"] == "supersede_duplicate"
+
+
+@pytest.mark.parametrize("change", ["unresolved-lineage", "scope"])
+def test_the_gateway_refuses_unresolved_lineage_and_a_changed_scope(change: str) -> None:
+    """Codex CP1 finding 5."""
+    service, _, _ = store()
+    token = lease(service)
+    assert append(service, token, lesson(KEEPER))[0] == 200
+    lineage = ["imported:note-3"] if change == "unresolved-lineage" else [f"{LOSER[-4:]}:tool:0"]
+    assert append(service, token, lesson(LOSER, lineage=lineage))[0] == 200
+    request = retire() if change == "unresolved-lineage" else {**retire(), "scope": "other"}
+    assert append(service, token, request) == (409, msc.error_body("DUPLICATE_REFUSED"))

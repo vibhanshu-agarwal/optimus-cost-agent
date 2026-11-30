@@ -3,6 +3,7 @@ Gateway's handler over the in-memory stand-in. A controlled upstream proves plum
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 import time
@@ -445,7 +446,8 @@ def test_verified_outcomes_are_written_under_the_lease_on_the_worker_with_no_mod
     extractor = mx.MemoryExtractor(store=_adapter(service), settlement=TurnSettlement(session_id="s"), bind=upstream.bind,
                                    sanitize=lambda value: value, report=outcomes.append)
     item = "m-0123456789abcdef"
-    credit, stale = ml.Outcome(item, 1, "s:2", "passed", 1_000), ml.Outcome(item, 2, "s:2", "passed", 1_000)
+    served = str(call(service, {"op": "read", "project": "p-1", "item": item})[1]["item"]["stream_id"])
+    credit, stale = ml.Outcome(item, 1, "s:2", "passed", 1_000, served, True), ml.Outcome(item, 2, "s:2", "passed", 1_000, served, True)
     extractor.submit(mx.TurnInput("s:2", "s-1", (), None, (), True, outcomes=(credit, stale)))
     _until(outcomes, 1)
     assert (outcomes[0].purpose, outcomes[0].refusals, upstream.calls) == (mx.OUTCOME_PURPOSE, ("OUTCOME_STALE",), [])
@@ -540,3 +542,48 @@ def test_an_outcome_only_submission_leaves_pending_compaction_blocks_alone() -> 
     extractor.submit_outcomes(mx.TurnInput("s:3", "s-1", (), None, (), True, outcomes=()))
     assert [block.block for block in extractor._covered] == ["b-9"]
     extractor.close()
+
+
+def test_existing_jobs_keep_their_queue_slots_before_an_outcome_job() -> None:
+    """Codex CP1 finding 6: with one slot left, the turn's extraction is queued and its outcome job is the one refused."""
+    from optimus.context import memory_learning as ml
+
+    pause = threading.Event()
+    upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0"), 2), pause=pause)
+    extractor, _settlement, outcomes, _receipts = _harness(upstream, workers=1, depth=1)
+    first = mx.CompletedWork("fixed", (mx.Evidence("s:1:tool:0", "verification"),))
+    extractor.submit(_turn(1, text="Fix the flaky timing assertion in test_scheduler.", work=first))
+    _running(upstream)  # the only worker is busy; the queue's one slot is free
+    second = mx.CompletedWork("fixed", (mx.Evidence("s:2:tool:0", "verification"),))
+    outcome = ml.Outcome("m-" + "1" * 16, 1, "s:2", "passed", 1_000, "1-0", True)
+    turn = dataclasses.replace(_turn(2, text="Fix the flaky timing assertion in test_scheduler.", work=second), outcomes=(outcome,))
+    extractor.submit(turn)
+    _until(outcomes, 1)
+    assert (outcomes[0].purpose, outcomes[0].skipped) == (mx.OUTCOME_PURPOSE, "queue_full")
+    pause.set()
+    _until(outcomes, 3)
+    extractor.close()
+    assert [o.purpose for o in outcomes[1:]] == [mx.AGENT_PURPOSE, mx.AGENT_PURPOSE]
+
+
+def test_a_retirement_is_listed_for_restore_before_it_is_sent() -> None:
+    """Codex CP1 (on Fable finding 2): a lost reply must not let an older copy serve the duplicate again."""
+    from optimus.context.authored_memory import MemoryStoreUnavailable
+
+    upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0"), 2))
+    extractor, _settlement, outcomes, _receipts = _harness(upstream)
+    listed: list[str] = []
+    extractor.recovery = type("Recovery", (), {"retiring": lambda _self, item: listed.append(item)})()
+
+    def lost(*_args: Any, **_kwargs: Any) -> Any:
+        raise MemoryStoreUnavailable("reply lost")
+
+    extractor.store.supersede = lost  # type: ignore[method-assign]
+    for n in (1, 2):
+        work = mx.CompletedWork("fixed", (mx.Evidence(f"s:{n}:tool:0", "verification"),))
+        extractor.submit(_turn(n, text="Fix the flaky timing assertion in test_scheduler.", work=work))
+        _until(outcomes, n)
+    extractor.close()
+    rows = extractor.store.page("s-1", limit=100)[0]
+    higher = max(row.event.item for row in rows)
+    assert listed == [higher] and "MEMORY_UNAVAILABLE" in outcomes[1].refusals

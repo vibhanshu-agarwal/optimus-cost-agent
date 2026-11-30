@@ -576,6 +576,16 @@ class Recovery:
                 del state.withdrawn[:-10_000]
         self._state.update(change)
 
+    def retiring(self, item: str) -> None:
+        """Plan 12.16 (Codex CP1, on Fable finding 2): before a duplicate's supersession is dispatched, the host durably lists it
+        for restore, so a lost or unconfirmed reply can never let an older copy serve it again. A supersession the store then
+        refuses leaves the duplicate listed: a restore withdraws it, the conservative side (its keeper says the same)."""
+        def change(state: RecoveryState) -> None:
+            if item not in state.withdrawn:
+                state.withdrawn.append(item)
+                del state.withdrawn[:-10_000]
+        self._state.update(change)
+
     def purging(self, item: str) -> None:
         """Before a purge is dispatched (Codex CP3 review 2, finding 1): the host durably records that it may happen, so a journal
         lost after the Gateway's intent record still cannot let a restore bring the item's text back."""

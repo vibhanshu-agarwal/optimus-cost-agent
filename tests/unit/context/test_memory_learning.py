@@ -26,15 +26,16 @@ def link(argv: tuple[str, ...]) -> str:
     return ml.check_link(keyed, PROJECT, argv)
 
 
-def run(code: int | None, *, status: str = "completed") -> AgentToolCall:
-    return AgentToolCall(tool_name="test_runner", summary="ran pytest", status=status, exit_code=code)  # type: ignore[arg-type]
+def run(code: int | None, *, status: str = "completed", ordinal: int | None = 0) -> AgentToolCall:
+    return AgentToolCall(tool_name="test_runner", summary="ran pytest", status=status, exit_code=code,  # type: ignore[arg-type]
+                         directive_ordinal=ordinal)
 
 
-def settle(calls, *, cited=(("m-aaaaaaaaaaaaaaaa", 1),), tests=(LENS,), lineage=None, served_version=1):
+def settle(calls, *, cited=(("m-aaaaaaaaaaaaaaaa", 1),), tests=(LENS,), lineage=None, served_version=1, branch=None):
     lineage = ("r0:tool:0", link(LENS)) if lineage is None else lineage
-    served = {"m-aaaaaaaaaaaaaaaa": (served_version, lineage)}
+    served = {"m-aaaaaaaaaaaaaaaa": (served_version, lineage, "5-0")}
     return ml.settle(run_id="s:2", settled_at_ms=5 * DAY, plan_tests=tests, tool_calls=calls, cited=cited, served=served,
-                     keyed=keyed, project=PROJECT)
+                     keyed=keyed, project=PROJECT, branch=branch)
 
 
 def test_the_link_is_keyed_per_project_and_exact_arguments():
@@ -45,7 +46,7 @@ def test_the_link_is_keyed_per_project_and_exact_arguments():
 
 def test_a_passing_matched_check_on_a_cited_served_version_earns_credit_once():
     (outcome,) = settle([run(0)], cited=(("m-aaaaaaaaaaaaaaaa", 1), ("m-aaaaaaaaaaaaaaaa", 1)))
-    assert outcome == ml.Outcome("m-aaaaaaaaaaaaaaaa", 1, "s:2", "passed", 5 * DAY)
+    assert outcome == ml.Outcome("m-aaaaaaaaaaaaaaaa", 1, "s:2", "passed", 5 * DAY, "5-0", True)
 
 
 def test_a_matched_failure_with_every_check_eligible_is_prune_evidence():
@@ -58,10 +59,33 @@ def test_an_ineligible_terminal_gives_neither_credit_nor_prune_evidence(calls):
     assert settle(calls) == ()
 
 
-def test_every_selected_check_must_pass_and_an_ineligible_sibling_blocks_prune_evidence():
-    assert settle([run(0), run(1)], tests=(LENS, RIM)) == ()  # credit needs all; the failure is not the item's check
-    assert settle([run(1), run(4)], tests=(LENS, RIM)) == ()  # prune evidence needs every check eligible
-    assert [o.verdict for o in settle([run(1), run(0)], tests=(LENS, RIM))] == ["failed"]
+def test_credit_needs_every_selected_check_and_the_own_check_decides_the_verdict():
+    """Codex CP1 (on Fable finding 9): a pass of the item's own check clears a suggestion even when a sibling failed, but only a
+    run where every selected TEST passed earns strength credit; prune evidence needs every selected TEST eligible."""
+    ((passed,),) = [settle([run(0, ordinal=0), run(1, ordinal=1)], tests=(LENS, RIM))]
+    assert (passed.verdict, passed.credit) == ("passed", False)
+    assert settle([run(1, ordinal=0), run(4, ordinal=1)], tests=(LENS, RIM)) == ()
+    ((failed,),) = [settle([run(1, ordinal=0), run(0, ordinal=1)], tests=(LENS, RIM))]
+    assert (failed.verdict, failed.credit) == ("failed", False)
+    ((both,),) = [settle([run(0, ordinal=0), run(0, ordinal=1)], tests=(LENS, RIM))]
+    assert (both.verdict, both.credit) == ("passed", True)
+
+
+@pytest.mark.parametrize("calls", [
+    [run(0, ordinal=None)],  # no typed ordinal
+    [run(0, ordinal=1)],  # outside the plan
+    [run(0, ordinal=0), run(0, ordinal=0)],  # two results for one TEST
+], ids=["untyped", "outside", "duplicate"])
+def test_facts_that_do_not_match_the_plan_earn_nothing(calls):
+    """Codex CP1 finding 3: attribution is by the runner's directive ordinal, never by list position."""
+    assert settle(calls) == ()
+
+
+def test_a_branch_scoped_lesson_earns_nothing_on_another_branch():
+    lineage = ("r0:tool:0", link(LENS), "branch:main")
+    assert [o.verdict for o in settle([run(0)], lineage=lineage, branch="main")] == ["passed"]
+    assert settle([run(0)], lineage=lineage, branch="side") == ()
+    assert settle([run(0)], lineage=lineage, branch=None) == ()
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -110,10 +134,11 @@ class _Store:
     def __init__(self, *events: dict) -> None:
         from types import SimpleNamespace
 
-        self.rows = [SimpleNamespace(event=SimpleNamespace(**{"project": PROJECT, "version": 1, "trust": "agent-derived", "status": "active",
+        self.rows = [SimpleNamespace(stream_id=f"{n + 1}-0",
+                                     event=SimpleNamespace(**{"project": PROJECT, "version": 1, "trust": "agent-derived", "status": "active",
                                                               "kind": "lesson", "title": "t", "statement": "s", "scope": "project",
                                                               "anchors": (), "lineage": (), "valid_from_ms": None, "valid_until_ms": None,
-                                                              **event})) for event in events]
+                                                              **event})) for n, event in enumerate(events)]
 
     def page(self, scope: str, *, limit: int, cursor: str | None) -> tuple[list, None, str]:
         return self.rows, None, "1-0"
@@ -126,7 +151,7 @@ def test_the_fourth_lesson_by_id_takes_a_slot_only_with_scores_and_the_set_recor
     store = _Store(*({"item": name, "lineage": ("r:tool:0", link(LENS))} for name in names))
     dormant = ms.from_store(store, "project")
     assert [i.item for i in dormant.optional] == names[:3] and dormant.selector == "baseline" and dormant.omitted_optional == 1
-    assert dict((i, links) for i, _, links in dormant.checks)[names[3]] == (link(LENS),)  # links of every listed item
+    assert {i: (links, at) for i, _, links, at in dormant.checks}[names[3]] == ((link(LENS),), "4-0")  # every listed item
     ranked = ms.from_store(store, "project", strength=lambda items: {(names[3], 1): 256})
     assert [i.item for i in ranked.optional] == [names[3], *names[:2]] and ranked.selector == "strength"
 
@@ -146,17 +171,19 @@ class _Capable(_Store):
 
     def __init__(self, *events: dict, capability: dict | None, outcomes: dict | Exception) -> None:
         super().__init__(*events)
-        self.capability, self.answer, self.asked = capability, outcomes, []
+        self.capability, self.answer, self.asked, self.moved = capability, outcomes, [], {}
 
     def capabilities(self) -> dict:
         self.asked.append("capabilities")
         return {"status": "ok"} if self.capability is None else {"status": "ok", **self.capability}
 
-    def outcomes(self, items: list[str]) -> dict:
+    def outcomes_at(self, items: list[str]) -> tuple[dict, dict]:
         self.asked.append("outcomes")
         if isinstance(self.answer, Exception):
             raise self.answer
-        return self.answer
+        current = {row.event.item: (row.event.version, row.stream_id) for row in self.rows if row.event.item in items}
+        current.update(self.moved)
+        return self.answer, current
 
 
 def _commands(store: Any, *, strength: bool) -> Any:
@@ -188,14 +215,19 @@ def test_strength_needs_the_host_flag_and_the_gateway_capability_and_a_proven_re
     unproven = _Capable(*({"item": name} for name in FOUR), capability={"strength_ranking": True}, outcomes=MemoryStoreUnavailable())
     served = _commands(unproven, strength=True).served()
     assert [i.item for i in served.optional] == FOUR[:3] and served.selector == "baseline"
+    moved = _Capable(*({"item": name} for name in FOUR), capability={"strength_ranking": True}, outcomes=CREDITED)
+    moved.moved = {FOUR[1]: (2, "9-0")}  # Codex CP1 finding 4: changed between the listing and the read
+    served = _commands(moved, strength=True).served()
+    assert [i.item for i in served.optional] == FOUR[:3] and served.selector == "baseline"
 
 
 def test_links_follow_the_plan_s_ordinals_through_failures_and_a_stop():
     """CP1 (Fable finding 10): the n-th test_runner call is the plan's n-th TEST; only passing ones get a link."""
     edit = AgentToolCall(tool_name="write_file", summary="wrote src/app.py")
-    found = ml.links_for_passing(keyed, PROJECT, (LENS, RIM), [run(1), edit, run(0)])
+    found = ml.links_for_passing(keyed, PROJECT, (LENS, RIM), [run(1, ordinal=0), edit, run(0, ordinal=1)])
     assert found == {2: link(RIM)}
     assert ml.links_for_passing(keyed, PROJECT, (LENS, RIM), [run(None, status="failed")]) == {}  # stopped: later TESTs never ran
+    assert ml.links_for_passing(keyed, PROJECT, (LENS, RIM), [run(0, ordinal=None)]) == {}  # untyped facts give no link
 
 
 def test_the_real_runner_s_test_calls_feed_the_join(tmp_path):
@@ -214,9 +246,10 @@ def test_the_real_runner_s_test_calls_feed_the_join(tmp_path):
     plan = "TEST pytest tests/test_lens.py\nTEST pytest tests/test_rim.py\n"
     calls = runner._execute_test_directives(plan, toolbox=toolbox, gate=_DirectiveGate(None, run_id="s:2", phase="approved"))
     tests = ml.approved_tests(plan, hashlib.sha256(plan.encode()).hexdigest())
-    assert tests == (LENS, RIM) and [c.exit_code for c in calls] == [0, 1]
+    assert tests == (LENS, RIM) and [(c.exit_code, c.directive_ordinal) for c in calls] == [(0, 0), (1, 1)]
     assert ml.links_for_passing(keyed, PROJECT, tests, calls) == {0: link(LENS)}
-    assert settle(calls, tests=tests) == ()  # RIM failed and LENS is the item's check: no credit, no prune evidence
+    ((own,),) = [settle(calls, tests=tests)]  # LENS (the item's check) passed and RIM failed: cleared, but no credit
+    assert (own.verdict, own.credit) == ("passed", False)
 
 
 def test_a_served_pinned_lesson_keeps_its_slot_under_strength(tmp_path):
@@ -237,4 +270,4 @@ def test_more_than_one_page_of_agent_lessons_keeps_the_baseline():
 
     items = [item(f"m-{n:016x}") for n in range(msc.MAX_OUTCOME_ITEMS + 1)]
     store = _Capable(capability={"strength_ranking": True}, outcomes={})
-    assert _commands(store, strength=True)._strength_scores(items) is None and "outcomes" not in store.asked
+    assert _commands(store, strength=True)._strength_scores([(i, "1-0") for i in items]) is None and "outcomes" not in store.asked

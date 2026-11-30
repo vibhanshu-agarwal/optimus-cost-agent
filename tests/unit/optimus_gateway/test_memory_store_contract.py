@@ -69,7 +69,7 @@ VALID = [
      "purged": []},
     {"op": "restore_status", "project": "p-1", "generation": _KEY},
     {"op": "record_outcome", "project": "p-1", "token": 1, "item": "m-0123456789abcdef", "version": 1, "run_id": "s-1:2",
-     "verdict": "passed", "settled_at_ms": 1_790_000_000_000},
+     "verdict": "passed", "settled_at_ms": 1_790_000_000_000, "stream_id": "1790000000000-0", "credit": True},
     {"op": "outcomes", "project": "p-1", "items": ["m-0123456789abcdef"]},
 ]
 
@@ -88,7 +88,7 @@ _RETIRE = {"version": 2, "action": "supersede_duplicate", "status": "superseded"
 VALID.append(append(expected_version=1, event=event(**_RETIRE)))  # Plan 12.16: the payload-free supersession
 
 _OUTCOME = {"op": "record_outcome", "project": "p-1", "token": 1, "item": "m-0123456789abcdef", "version": 1, "run_id": "s-1:2",
-            "verdict": "passed", "settled_at_ms": 1_790_000_000_000}
+            "verdict": "passed", "settled_at_ms": 1_790_000_000_000, "stream_id": "1790000000000-0", "credit": True}
 
 INVALID = {
     "unknown-op": {"op": "eval"},
@@ -104,6 +104,9 @@ INVALID = {
     "outcome-negative-time": {**_OUTCOME, "settled_at_ms": -1},
     "outcome-run-shape": {**_OUTCOME, "run_id": "a b"},
     "outcome-extra": {**_OUTCOME, "command": "pytest"},
+    "outcome-credit-on-failure": {**_OUTCOME, "verdict": "failed"},
+    "outcome-credit-not-bool": {**_OUTCOME, "credit": 1},
+    "outcome-stream-shape": {**_OUTCOME, "stream_id": "x"},
     "outcomes-empty": {"op": "outcomes", "project": "p-1", "items": []},
     "outcomes-too-many": {"op": "outcomes", "project": "p-1", "items": [f"m-{n:016x}" for n in range(101)]},
     "outcomes-item-shape": {"op": "outcomes", "project": "p-1", "items": ["omem:x"]},

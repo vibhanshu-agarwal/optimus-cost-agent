@@ -1850,6 +1850,7 @@ class AgentRunner:
                         summary=f"{'did not start' if stop.outcome == 'not_started' else 'ran'} {' '.join(command)}: {stop}",
                         authorization_outcome="ALLOW",
                         status="failed",  # it did not run, or did not finish: never a completed card (#707)
+                        directive_ordinal=ordinal,
                     )
                 )
                 if stop.outcome == "cancelled":
@@ -1862,7 +1863,7 @@ class AgentRunner:
                 break
             if not started:
                 break
-            calls.append(call)
+            calls.append(call.model_copy(update={"directive_ordinal": ordinal}))  # Plan 12.16: the TEST it ran, typed
         return calls
 
     def _cancelled_execution_result(

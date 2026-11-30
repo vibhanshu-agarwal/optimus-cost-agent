@@ -3408,7 +3408,7 @@ class AcpDuplexAdapter:
             return
         with contextlib.suppress(Exception):  # nothing here, Plan 12.16's join included, can fail the turn
             try:
-                checks, outcomes = _learning(turn, result, extractor)
+                checks, outcomes = _learning(turn, result, extractor, branch=_branch_of(session))
             except Exception as exc:  # noqa: BLE001 - a fault in the join never costs the turn its extraction
                 _LOG.warning("Memory outcome join failed (%s); this turn records no outcome", type(exc).__name__)
                 checks, outcomes = {}, ()
@@ -4306,7 +4306,15 @@ def _client_mcp_service(session: AcpSpecSession) -> object | None:
     return state.tool_service
 
 
-def _learning(turn: Any, result: Any, extractor: Any) -> tuple[dict[int, str], tuple[Any, ...]]:
+def _branch_of(session: Any) -> str | None:
+    """The branch the session's workspace is on at settlement, for branch-scoped outcome credit; None when unknown."""
+    from optimus.context.memory_workspace import current_branch
+
+    cwd = getattr(session, "cwd", None)
+    return None if cwd is None else current_branch(cwd)
+
+
+def _learning(turn: Any, result: Any, extractor: Any, *, branch: str | None = None) -> tuple[dict[int, str], tuple[Any, ...]]:
     """Plan 12.16: for a committed, completed Agent run of the exact approved artifact, the validation links of its passing TESTs
     (stamped at admission) and the verified outcomes of the served versions its artifact cited. Nothing for any other turn."""
     from optimus.context import memory_learning
@@ -4323,11 +4331,11 @@ def _learning(turn: Any, result: Any, extractor: Any) -> tuple[dict[int, str], t
     citations, served = getattr(turn, "plan_citations", None), getattr(turn, "served_memory", None)
     if citations is None or citations[0] != approved[0] or served is None:
         return checks, ()
-    links = {item: found for item, _version, found in served.checks}
+    facts = {item: (refs, stream) for item, _version, refs, stream in served.checks}
     outcomes = memory_learning.settle(run_id=turn.run_id, settled_at_ms=time_ns() // 1_000_000, plan_tests=tests,
                                       tool_calls=result.tool_calls, cited=citations[1],
-                                      served={i.item: (i.version, links.get(i.item, ())) for i in served.items}, keyed=keyed,
-                                      project=project)
+                                      served={i.item: (i.version, *facts[i.item]) for i in served.items if i.item in facts},
+                                      keyed=keyed, project=project, branch=branch)
     return checks, outcomes
 
 

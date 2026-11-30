@@ -60,7 +60,7 @@ class _PlanningRunner:
         if not request.approval.approved:
             return AgentRunResult(status=AgentRunStatus.AWAITING_APPROVAL, final_state="AWAITING_APPROVAL", output_text=self.plan,
                                   plan_hash=plan_hash, candidate_plan_text=self.plan, tool_calls=(), **common)  # type: ignore[arg-type]
-        calls = (AgentToolCall(tool_name="test_runner", summary="ran pytest tests/test_lens.py", exit_code=self.code),)
+        calls = (AgentToolCall(tool_name="test_runner", summary="ran pytest tests/test_lens.py", exit_code=self.code, directive_ordinal=0),)
         return AgentRunResult(status=self.status, final_state=self.status.name, output_text=self.answer, plan_hash=plan_hash,
                               candidate_plan_text=self.applied, tool_calls=calls, **common)  # type: ignore[arg-type]
 
@@ -153,12 +153,14 @@ def test_a_fresh_turn_s_passing_approved_check_reaches_admission_as_its_validati
     attached = SimpleNamespace(memory_hooks=lambda: (_summarizer, lambda *args: None), memory_sources=lambda: (), memory_lineage=lambda run_id: ())
     turn = SimpleNamespace(session_id="s", run_id="s:1", execution_mode=ExecutionMode.AGENT, attached=attached, served_memory=None,
                            plan_citations=None, approved_plan=(hashlib.sha256(plan.encode()).hexdigest(), "approval-1"))
-    result = SimpleNamespace(candidate_plan_text=plan, tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=0),))
+    result = SimpleNamespace(candidate_plan_text=plan, tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=0,
+                                                                               directive_ordinal=0),))
     host = SimpleNamespace(_sessions={"s": SimpleNamespace(memory_extractor=extractor)})
     AcpDuplexAdapter._submit_memory(host, turn, "Fix the rattle.", result, "Done.")  # type: ignore[arg-type]
     (submitted,) = extractor.submitted
     assert submitted.work is not None and [e.check for e in submitted.work.evidence] == [ml.check_link(mx.digest, "p-1", LENS)]
-    failing = SimpleNamespace(candidate_plan_text=plan, tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=1),))
+    failing = SimpleNamespace(candidate_plan_text=plan, tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=1,
+                                                                                 directive_ordinal=0),))
     AcpDuplexAdapter._submit_memory(host, turn, "Fix the rattle.", failing, "Done.")  # type: ignore[arg-type]
     assert extractor.submitted[-1].work is not None and [e.check for e in extractor.submitted[-1].work.evidence] == [None]
     unapproved = SimpleNamespace(**{**vars(turn), "approved_plan": None})
@@ -185,3 +187,34 @@ def test_a_fault_in_the_join_never_costs_the_turn_its_extraction(monkeypatch: py
     AcpDuplexAdapter._submit_memory(host, turn, "Fix the rattle.", result, "Done.")  # type: ignore[arg-type]
     (submitted,) = extractor.submitted
     assert submitted.work is not None and submitted.outcomes == ()
+
+
+def test_one_approval_through_stored_plan_execution_into_settlement(tmp_path: Path) -> None:
+    """Codex CP1 (on Fable finding 10): the real runner plans, the approval replays the stored plan, its TEST runs through the
+    real toolbox, and the settled result (not a double's fabricated calls) earns the cited lesson's outcome."""
+    from subprocess import CompletedProcess
+    from types import SimpleNamespace
+
+    from optimus.acp import spec
+    from optimus.agent.models import AgentApproval, AgentRunRequest
+    from optimus.agent.runner import AgentRunner
+    from optimus.agent.state_store import InMemoryAgentStateStore
+    from optimus.context import memory_serving
+    from tests.unit.agent.test_runner import FakeGatewayClient
+
+    plan = CITED
+    runner = AgentRunner(gateway_client=FakeGatewayClient(plan), model="glm-5.2", state_store=InMemoryAgentStateStore(),
+                         shell_runner=lambda command: CompletedProcess(command, 0, "1 passed", ""))
+    request = AgentRunRequest(run_id="s:2", task="Fix the rattle.", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path)
+    planned = runner.run(request)
+    applied = runner.run(request.model_copy(update={"approval": AgentApproval(approved=True, approval_id="approval-1",
+                                                                              plan_hash=planned.plan_hash)}))
+    assert applied.status is AgentRunStatus.COMPLETED and [c.directive_ordinal for c in applied.tool_calls] == [0]
+    link = ml.check_link(mx.digest, "p-1", LENS)
+    lesson = memory_serving.ServedMemory("p-1", ITEM, 1, "agent-derived", "lesson", "project", "t", "A felt ring.", ())
+    served = memory_serving.ServedSet((), (lesson,), checks=((ITEM, 1, (link,), "7-0"),))
+    turn = SimpleNamespace(run_id="s:2", execution_mode=ExecutionMode.AGENT, approved_plan=(planned.plan_hash, "approval-1"),
+                           plan_citations=(planned.plan_hash, ((ITEM, 1),)), served_memory=served)
+    extractor = SimpleNamespace(store=SimpleNamespace(project="p-1"), keyed=mx.digest)
+    checks, (outcome,) = spec._learning(turn, applied, extractor, branch="main")
+    assert (outcome.item, outcome.verdict, outcome.credit, outcome.stream_id) == (ITEM, "passed", True, "7-0") and list(checks) == [0]

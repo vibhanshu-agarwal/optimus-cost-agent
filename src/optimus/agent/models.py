@@ -48,6 +48,8 @@ class AgentToolCall(BaseModel):
     # Plan 12.16: a finished TEST's process exit, read by outcome credit; None for every other call and a TEST that did not
     # finish. In RAM only: excluded from every dump, so no record or card shape changes.
     exit_code: int | None = Field(default=None, exclude=True)
+    # Plan 12.16 (Codex CP1 finding 3): which of the approved plan's TESTs this call ran; set by the runner, in RAM only.
+    directive_ordinal: int | None = Field(default=None, exclude=True)
 
 
 class AgentMcpToolOutput:

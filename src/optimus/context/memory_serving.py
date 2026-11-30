@@ -75,7 +75,7 @@ class ServedSet:
     watermarks: tuple[str, ...] = ()  # #514: the confirmed stream position each listed page was answered from
     # Plan 12.16: each listed item's validation links (`check:` lineage), which outcome credit joins at settlement, and the
     # order that chose the optional items ("baseline": kind, id, version; "strength": the fixed score within a kind).
-    checks: tuple[tuple[str, int, tuple[str, ...]], ...] = ()
+    checks: tuple[tuple[str, int, tuple[str, ...], str], ...] = ()  # (item, version, check and branch refs, stream position)
     selector: str = "baseline"
 
     @property
@@ -92,7 +92,7 @@ EMPTY: Final = ServedSet((), ())
 
 def select(served: Iterable[ServedMemory], *, complete: bool = True, reverify: tuple[tuple[str, int, str], ...] = (),
            elsewhere: tuple[tuple[str, int, str], ...] = (), watermarks: tuple[str, ...] = (),
-           checks: tuple[tuple[str, int, tuple[str, ...]], ...] = (), scores: Mapping[tuple[str, int], int] | None = None,
+           checks: tuple[tuple[str, int, tuple[str, ...], str], ...] = (), scores: Mapping[tuple[str, int], int] | None = None,
            pinned: frozenset[str] = frozenset()) -> ServedSet:
     """Rank and bound what may be served. User items are protected and come first; agent lessons are optional. With `scores`
     (Plan 12.16, only when strength ranking is enabled and proven), optional agent items are reordered within their kind
@@ -189,7 +189,7 @@ def changed_file(lineage: Iterable[str], root: Path | None, policy: FilePolicy |
 
 
 def from_store(store: Any, scope: str, *, root: Path | None = None, branch: str | None = None,
-               strength: Callable[[Sequence[ServedMemory]], Mapping[tuple[str, int], int] | None] | None = None) -> ServedSet:
+               strength: Callable[[Sequence[tuple[ServedMemory, str]]], Mapping[tuple[str, int], int] | None] | None = None) -> ServedSet:
     """The project's servable items, read now from the store's confirmed view. A store error raises: the caller serves none.
     `root` and `branch` are the session's workspace and current branch; each item's conditions are checked against them.
     `strength` (Plan 12.16) scores the servable agent items; None (the dormant default), or a None answer (no proof), keeps
@@ -197,7 +197,8 @@ def from_store(store: Any, scope: str, *, root: Path | None = None, branch: str 
     from context_engine.memory_projection import ItemState
 
     found: list[ServedMemory] = []
-    checks: list[tuple[str, int, tuple[str, ...]]] = []
+    checks: list[tuple[str, int, tuple[str, ...], str]] = []
+    streams: dict[str, str] = {}
     pinned: set[str] = set()
     reverify: list[tuple[str, int, str]] = []
     elsewhere: list[tuple[str, int, str]] = []
@@ -222,12 +223,14 @@ def from_store(store: Any, scope: str, *, root: Path | None = None, branch: str 
                 reverify.append((state.item, state.version, changed))
                 continue
             found.append(state.served())
-            checks.append((state.item, state.version, tuple(ref for ref in state.lineage if ref.startswith(CHECK_PREFIX))))
+            checks.append((state.item, state.version, tuple(ref for ref in state.lineage if ref.startswith((CHECK_PREFIX, BRANCH_PREFIX))),
+                           row.stream_id))
+            streams[state.item] = row.stream_id
             if any(ref.startswith(FILE_PREFIX) for ref in state.lineage):
                 pinned.add(state.item)
         if cursor is None:
             break
-    scores = None if strength is None else strength([i for i in found if i.trust == "agent-derived"])
+    scores = None if strength is None else strength([(i, streams[i.item]) for i in found if i.trust == "agent-derived"])
     return select(found, complete=cursor is None, reverify=tuple(reverify), elsewhere=tuple(elsewhere), watermarks=tuple(watermarks),
                   checks=tuple(checks), scores=scores, pinned=frozenset(pinned))
 

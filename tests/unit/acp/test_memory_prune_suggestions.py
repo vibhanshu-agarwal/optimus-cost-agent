@@ -27,8 +27,9 @@ def _setup(tmp_path: Path) -> tuple[Any, mc.MemoryCommands]:
 
 def _settle(service: Any, item: str, run: str, at: int, verdict: str) -> None:
     token = lease(service, owner="worker")
+    at_event = str(call(service, {"op": "read", "project": "p-1", "item": item})[1]["item"]["stream_id"])
     assert call(service, {"op": "record_outcome", "project": "p-1", "token": token, "item": item, "version": 1, "run_id": run,
-                          "verdict": verdict, "settled_at_ms": at})[0] == 200
+                          "verdict": verdict, "settled_at_ms": at, "stream_id": at_event, "credit": verdict == "passed"})[0] == 200
     call(service, {"op": "lease", "project": "p-1", "owner": "worker", "action": "release", "token": token})
 
 

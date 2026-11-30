@@ -395,19 +395,24 @@ class MemoryCommands:
         return self._strength_agreed
 
     def _strength_scores(self, items: Sequence[Any]) -> dict[tuple[str, int], int] | None:
-        """Plan 12.16: points for the servable agent items from their proven outcome evidence; None without proof."""
+        """Plan 12.16: points for the servable agent items, given as (item, listed stream position), from their proven outcome
+        evidence. None (the baseline for the whole selection) without proof, or when any item is no longer at the listed event
+        (Codex CP1 finding 4): never a partial order."""
         from optimus.context import memory_learning
         from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
 
-        names = list(dict.fromkeys(i.item for i in items))
+        listed = {i.item: (i.version, stream) for i, stream in items}
+        names = list(listed)
         if not names:
             return {}
         if len(names) > msc.MAX_OUTCOME_ITEMS:
             return None  # shortcut: one page of evidence; more agent items keep the baseline rather than a partial order
         try:
-            found = self._store.outcomes(names)
+            found, current = self._store.outcomes_at(names)
         except (MemoryStoreUnavailable, MemoryStoreRefused):
             return None
+        if any(tuple(current.get(name, ())) != listed[name] for name in names):
+            return None  # an item changed between the listing and the read
         now = self._clock_ms()
         return {(item, entry["version"]): memory_learning.points([at for at, _run in entry["passed"]], now) for item, entry in found.items()}
 

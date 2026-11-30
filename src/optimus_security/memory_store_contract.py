@@ -390,7 +390,7 @@ MAX_OUTCOME_ITEMS: Final = 100  # items per `outcomes` read: one list page
 def _record_outcome(body: dict[str, Any]) -> None:
     """Plan 12.16: one verified outcome for an item's exact version: its run, verdict and settlement time. No command, output or
     test name: only what the host already derived."""
-    _fields(body, {"op", "project", "token", "item", "version", "run_id", "verdict", "settled_at_ms"})
+    _fields(body, {"op", "project", "token", "item", "version", "run_id", "verdict", "settled_at_ms", "stream_id", "credit"})
     _opaque(body["project"])
     _integer(body["token"], 1, 2**63 - 1)
     _match(body["item"], _ITEM)
@@ -399,6 +399,9 @@ def _record_outcome(body: dict[str, Any]) -> None:
     if body["verdict"] not in VERDICTS:
         raise _refuse()
     _integer(body["settled_at_ms"], 0, 2**53)
+    _match(body["stream_id"], _STREAM)  # the exact event the turn was served (Codex CP1 finding 1)
+    if type(body["credit"]) is not bool or (body["credit"] and body["verdict"] != "passed"):
+        raise _refuse()
 
 
 def _outcomes(body: dict[str, Any]) -> None:

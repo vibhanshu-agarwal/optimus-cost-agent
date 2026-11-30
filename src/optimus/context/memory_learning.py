@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 CHECK_PREFIX: Final = "check:"
+BRANCH_PREFIX: Final = "branch:"
 MAX_RETAINED: Final = 16  # distinct successful runs kept per item version
 POINTS: Final = 256
 PERIOD_MS: Final = 90 * 86_400_000
@@ -24,13 +25,16 @@ _AGENT_RANK: Final = {"lesson": 0, "procedure": 1, "episode": 2}
 
 @dataclass(frozen=True)
 class Outcome:
-    """One verified outcome for one cited item version in one approved run."""
+    """One verified outcome for one cited item version in one approved run: the verdict of the item's own check, and whether
+    the run earns strength (every selected TEST passed). `stream_id` is the stream position of the exact event served."""
 
     item: str
     version: int
     run_id: str
-    verdict: str  # "passed" (credit) or "failed" (prune evidence)
+    verdict: str  # the item's own check: "passed" (clears a prune suggestion) or "failed" (prune evidence)
     settled_at_ms: int
+    stream_id: str
+    credit: bool  # True only when every selected TEST passed: the run adds strength points
 
 
 def check_link(keyed: Callable[[str], str], project: str, argv: Sequence[str]) -> str:
@@ -50,43 +54,60 @@ def verdict(call: Any) -> str | None:
     return None if code is None else _ELIGIBLE.get(code)
 
 
-def links_for_passing(keyed: Callable[[str], str], project: str, plan_tests: Sequence[Sequence[str]],
-                      tool_calls: Sequence[Any]) -> dict[int, str]:
-    """For admission: tool-call index -> the check link of each approved TEST that passed. The approved run starts its TESTs
-    in plan order and stops at the first that does not run, so the n-th test_runner call is the plan's n-th TEST."""
-    found: dict[int, str] = {}
-    ordinal = 0
-    for index, call in enumerate(tool_calls):
+def _by_ordinal(plan_tests: Sequence[Sequence[str]], tool_calls: Sequence[Any]) -> dict[int, Any] | None:
+    """The approved run's TEST calls keyed by the directive ordinal the runner recorded, or None for facts that do not match the
+    plan: a call without an ordinal, one outside the plan, or two for one TEST."""
+    found: dict[int, Any] = {}
+    for call in tool_calls:
         if getattr(call, "tool_name", None) != "test_runner":
             continue
-        if ordinal < len(plan_tests) and verdict(call) == "passed":
-            found[index] = check_link(keyed, project, plan_tests[ordinal])
-        ordinal += 1
+        ordinal = getattr(call, "directive_ordinal", None)
+        if type(ordinal) is not int or not 0 <= ordinal < len(plan_tests) or ordinal in found:
+            return None
+        found[ordinal] = call
     return found
 
 
+def links_for_passing(keyed: Callable[[str], str], project: str, plan_tests: Sequence[Sequence[str]],
+                      tool_calls: Sequence[Any]) -> dict[int, str]:
+    """For admission: tool-call index -> the check link of each approved TEST that passed, matched by its recorded directive
+    ordinal. Nothing when the run's facts do not match the plan."""
+    if _by_ordinal(plan_tests, tool_calls) is None:
+        return {}
+    return {index: check_link(keyed, project, plan_tests[call.directive_ordinal]) for index, call in enumerate(tool_calls)
+            if getattr(call, "tool_name", None) == "test_runner" and verdict(call) == "passed"}
+
+
 def settle(*, run_id: str, settled_at_ms: int, plan_tests: Sequence[Sequence[str]], tool_calls: Sequence[Any],
-           cited: Iterable[tuple[str, int]], served: Mapping[str, tuple[int, Sequence[str]]], keyed: Callable[[str], str],
-           project: str) -> tuple[Outcome, ...]:
+           cited: Iterable[tuple[str, int]], served: Mapping[str, tuple[int, Sequence[str], str]], keyed: Callable[[str], str],
+           project: str, branch: str | None) -> tuple[Outcome, ...]:
     """The outcomes one committed, approved Agent run earns. `cited` holds the valid citations kept from the approved plan
-    artifact; `served` maps each served item to (version, lineage). Credit needs every selected TEST to pass; prune evidence
-    needs a failure of the item's own check with every selected TEST eligible. Once per item and run."""
-    runs = [call for call in tool_calls if getattr(call, "tool_name", None) == "test_runner"]
-    verdicts = [verdict(runs[n]) if n < len(runs) else None for n in range(len(plan_tests))]
+    artifact; `served` maps each served item to (version, lineage references, served stream position); `branch` is where the
+    run executed. The run's TEST facts must match the plan by directive ordinal, or nothing is earned. A branch-scoped item
+    earns nothing on another branch. The item's own check decides its verdict: a failure (with every selected TEST eligible)
+    is prune evidence and a pass clears it; strength credit needs every selected TEST to pass. Once per item and run."""
+    calls = _by_ordinal(plan_tests, tool_calls)
+    if calls is None:
+        return ()
+    verdicts = [verdict(calls[n]) if n in calls else None for n in range(len(plan_tests))]
     links = [check_link(keyed, project, argv) for argv in plan_tests]
     out: list[Outcome] = []
     for item, version in sorted(set(cited)):
         entry = served.get(item)
         if entry is None or entry[0] != version:
             continue  # not served in this turn, or not this version
-        own = {ref for ref in entry[1] if ref.startswith(CHECK_PREFIX)}
-        matched = [n for n, check in enumerate(links) if check in own]
-        if not matched:
+        limited = next((ref[len(BRANCH_PREFIX):] for ref in entry[1] if ref.startswith(BRANCH_PREFIX)), None)
+        if limited is not None and limited != branch:
+            continue  # saved for another branch than the one the run executed on
+        own_links = {ref for ref in entry[1] if ref.startswith(CHECK_PREFIX)}
+        own = [verdicts[n] for n, check in enumerate(links) if check in own_links]
+        if not own:
             continue  # no validation link, or an unrelated check
-        if all(v == "passed" for v in verdicts):
-            out.append(Outcome(item, version, run_id, "passed", settled_at_ms))
-        elif all(v is not None for v in verdicts) and any(verdicts[n] == "failed" for n in matched):
-            out.append(Outcome(item, version, run_id, "failed", settled_at_ms))
+        credit = all(v == "passed" for v in verdicts)
+        if "failed" in own and all(v is not None for v in verdicts):
+            out.append(Outcome(item, version, run_id, "failed", settled_at_ms, entry[2], False))
+        elif all(v == "passed" for v in own):
+            out.append(Outcome(item, version, run_id, "passed", settled_at_ms, entry[2], credit))
     return tuple(out)
 
 

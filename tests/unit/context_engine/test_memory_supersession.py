@@ -86,3 +86,10 @@ def test_the_fold_keeps_what_was_said_and_points_at_the_keeper():
 def test_a_supersession_names_only_its_keeper_and_carries_nothing(changes: dict[str, object]):
     with pytest.raises(ContractError):
         _event(2, "supersede_duplicate", **changes)
+
+
+@pytest.mark.parametrize("ref", ["imported:note-3", "s:1:context:history", "anything"], ids=["imported", "context", "bare"])
+def test_lineage_of_unknown_provenance_is_never_treated_as_run_evidence(ref: str):
+    """Codex CP1 finding 5: only host-issued '<run>:tool:<n>' references and the condition and link forms are understood."""
+    assert not memory_gate.duplicates(lesson(KEEPER, "r1:tool:0"), lesson(LOSER, ref))
+    assert memory_gate.duplicates(lesson(KEEPER, "s-1:4:tool:0"), lesson(LOSER, "s-2:7:tool:12"))

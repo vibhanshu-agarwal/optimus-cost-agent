@@ -88,10 +88,34 @@
    "F8 only agent lessons record or read outcomes",
    "F10 tests: restore starts with no outcome evidence, ordinal mapping through failures and a stop, the real runner's TEST step feeding the join, a served pinned lesson keeping its slot, the event fence, a user item saved between admission and merge, an incomplete listing"
   ],
-  "ruled_limits": [
-   "F9: an own-check pass beside a failing sibling records nothing, so an earlier prune suggestion stays until a run where every selected TEST passes; clearing on a partial pass would need a third verdict the plan does not define"
-  ],
+  "ruled_limits": [],
   "revert_checks": "Task 1 12/12, Task 2 11/11 and the CP1 fixes 10/10 caught (optimus-handoff/p1216-task2/cp1_checks.py)",
-  "tests_after_fixes": "memory-scoped set 2221 passed; inventories (logging surfaces, exception sites, probe closure, child sites, tracked files) pass"
+  "tests_after_fixes": {
+   "command": "python -m pytest --no-cov -q tests/unit/context_engine tests/unit/usage tests/unit/optimus_gateway -k 'memory or gate or projection or usage' plus the memory files in tests/unit/context and tests/unit/acp",
+   "source": "git:e15daa4c7c7a162502f7dc3a114b80ad34a943de plus the then-uncommitted Fable fixes (committed as the next commit)",
+   "result": "2221 passed"
+  },
+  "codex_review": {
+   "review": "Codex CLI gpt-6.2-sol high read-only, session 01a22b93-b745-7ff2-97ee-e57776e7576f, ACCEPT WITH CHANGES; posted verbatim on #738 (comment 7273417620)",
+   "fixed": [
+    "F2 (Fable, reopened) Recovery.retiring lists a duplicate for restore before its supersession is dispatched, so a lost or unconfirmed reply never lets an older copy serve it",
+    "F9 (Fable, disputed) the item's own check decides its verdict (a matching pass clears a prune suggestion); strength credit is a separate flag, true only when every selected TEST passed",
+    "F10 (Fable, reopened) a real AgentRunner approval through stored-plan replay and the real toolbox TEST step into settlement; a delayed write for an event no longer served",
+    "1 each outcome carries the served event's stream position; record_outcome refuses any other (a restore re-stamps every event); the stored state is bound to it",
+    "2 a known run with other facts (verdict, time or credit) is OUTCOME_CONFLICT; exact replays change nothing",
+    "3 the runner records each TEST's directive ordinal (AgentToolCall.directive_ordinal, excluded from dumps); untyped, out-of-plan or duplicate facts earn nothing; a branch-scoped lesson earns nothing unless the settlement branch is its branch",
+    "4 the outcomes read returns each item's current (version, stream position); any mismatch with the listing keeps the baseline for the whole selection",
+    "5 engine and Gateway accept only '<run>:tool:<n>' and the branch:, file: and check: forms as lineage; the Gateway requires the retirement event to keep the loser's scope",
+    "6 the outcome job is queued after the existing jobs",
+    "7 revert runners count a revert as caught only on pytest exit 1 with a failing test, and record the first failure; each result here names its command and source"
+   ],
+   "revert_checks": "under the stricter rule: Task 1 12/12, Task 2 11/11, CP1 fixes 20/20 (optimus-handoff/p1216-task1/revert_checks.py, p1216-task2/revert_checks.py and revert_cp1.py)",
+   "tests": {
+    "command": "python -m pytest --no-cov -q tests/unit/agent tests/unit/context_engine tests/unit/optimus_gateway tests/unit/usage plus the memory files in tests/unit/context and tests/unit/acp (PowerShell)",
+    "source": "git:e15daa4c7c7a162502f7dc3a114b80ad34a943de plus this commit's changes",
+    "result": "4924 passed, 5 skipped, 0 failed"
+   },
+   "inventories": "logging surfaces, exception sites (one more one-for-one re-key of the _submit_memory suppress), Zed probe closure, child sites, tracked files: pass"
+  }
  }
 }

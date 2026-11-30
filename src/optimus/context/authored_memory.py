@@ -161,13 +161,20 @@ class GatewayMemoryStore:
         """Plan 12.16: one verified outcome (`memory_learning.Outcome`) under the project's lease. True only once the store
         confirmed it on disk; a stale version raises MemoryStoreRefused("OUTCOME_STALE")."""
         reply = self.call("record_outcome", project=self.project, token=token, item=outcome.item, version=outcome.version,
-                          run_id=outcome.run_id, verdict=outcome.verdict, settled_at_ms=outcome.settled_at_ms)
+                          run_id=outcome.run_id, verdict=outcome.verdict, settled_at_ms=outcome.settled_at_ms,
+                          stream_id=outcome.stream_id, credit=outcome.credit)
         return reply.get("durable_state") == "confirmed"
 
     def outcomes(self, items: Sequence[str]) -> dict[str, Any]:
         """Plan 12.16: the outcome evidence of up to one page of items at their current versions, proven on disk by the store.
         Raises MemoryStoreUnavailable without that proof: the caller keeps the baseline order."""
         return dict(self.call("outcomes", project=self.project, items=list(items))["outcomes"])
+
+    def outcomes_at(self, items: Sequence[str]) -> tuple[dict[str, Any], dict[str, tuple[int, str]]]:
+        """The same proven read, plus each requested active agent item's current (version, stream position), so the caller can
+        refuse a selection whose listing no longer matches the store (Codex CP1 finding 4)."""
+        reply = self.call("outcomes", project=self.project, items=list(items))
+        return dict(reply["outcomes"]), {item: (int(at[0]), str(at[1])) for item, at in reply["current"].items()}
 
     def user_items(self, scope: str, *, limit: int) -> list[ExistingItem]:
         """Live user-authored items in one scope, for a retraction to name; at most `limit`, never the payloads."""

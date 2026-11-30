@@ -691,8 +691,6 @@ class MemoryExtractor:
         agent =prefilter_agent(turn.work, extracted=extracted)
         with self._lock:
             covered, self._covered = tuple(self._covered), []
-        if turn.outcomes:
-            self._enqueue(OUTCOME_PURPOSE, turn)
         if covered:
             # Compaction shares the user slot (plan v5): covered raw text and this turn's own go in one call, never a third.
             self._enqueue(COMPACTION_PURPOSE, dataclasses.replace(turn, blocks=covered + (turn.blocks if user.call else ())))
@@ -700,6 +698,8 @@ class MemoryExtractor:
             self._enqueue(USER_PURPOSE, turn)
         if agent.call:
             self._enqueue(AGENT_PURPOSE, turn)
+        if turn.outcomes:  # after the existing jobs, which keep their queue slots (Codex CP1 finding 6)
+            self._enqueue(OUTCOME_PURPOSE, turn)
         return user, agent
 
     def submit_outcomes(self, turn: TurnInput) -> None:
@@ -950,6 +950,8 @@ class MemoryExtractor:
                     decision = memory_gate.supersede_duplicate(loser, group[0], user_items_in_scope=False)
                     if decision.draft is None:
                         continue
+                    if self.recovery is not None:  # durable before dispatch: a lost reply still re-retires it at restore (CP1)
+                        self.recovery.retiring(loser.item)
                     try:
                         result = self._store.supersede(token, decision.draft)
                     except MemoryStoreRefused as refused:
