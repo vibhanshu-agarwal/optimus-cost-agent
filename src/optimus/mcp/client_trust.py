@@ -5,9 +5,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from optimus.acp.launch_approvals import ApprovalError
 from optimus.mcp.client_config import ClientMcpSafeIdentity
 
 MCP_POLICY_COMPATIBILITY = "P11-FU-9-v1"
@@ -155,15 +158,35 @@ class ClientMcpSessionLease:
 class ClientMcpDurableStore:
     service_name = _KEYRING_SERVICE
 
-    def __init__(self, *, keyring_backend: Any, hmac_key: bytes) -> None:
+    def __init__(
+        self, *, keyring_backend: Any, hmac_key: bytes, locked_key: Callable[[], AbstractContextManager[bytes]] | None = None
+    ) -> None:
+        """`locked_key` is the approval store's (KeyringApprovalStore.locked_key): each lookup then runs under the
+        approvals lock with the root key read there, so a rotate-key in another process takes effect at once (#713)."""
         self._keyring = keyring_backend
         self._hmac_key = hmac_key
+        self._locked_key = locked_key
+
+    @contextmanager
+    def _key(self) -> Iterator[bytes]:
+        """The root key for one operation; a lock or key refusal is this store's typed refusal, never a cached key."""
+        try:
+            with self._locked_key() if self._locked_key is not None else nullcontext(self._hmac_key) as key:
+                yield key
+        except ApprovalError as exc:
+            raise ClientMcpTrustError(exc.code) from None
 
     def entry_key(self, workspace_digest: str, server_name: str, identity_fingerprint: str) -> str:
         return f"client-mcp:{workspace_digest}:{server_name}:{identity_fingerprint}"
 
     def read(
         self, workspace_digest: str, server_name: str, identity_fingerprint: str
+    ) -> ClientMcpDurableRecord | None:
+        with self._key() as hmac_key:
+            return self._read(workspace_digest, server_name, identity_fingerprint, hmac_key=hmac_key)
+
+    def _read(
+        self, workspace_digest: str, server_name: str, identity_fingerprint: str, *, hmac_key: bytes
     ) -> ClientMcpDurableRecord | None:
         raw = self._keyring.get_password(
             self.service_name, self.entry_key(workspace_digest, server_name, identity_fingerprint)
@@ -189,23 +212,25 @@ class ClientMcpDurableStore:
             raise ClientMcpTrustError("RECORD_CORRUPT") from exc
         if record.policy_compatibility != MCP_POLICY_COMPATIBILITY:
             raise ClientMcpTrustError("POLICY_MISMATCH")
-        expected = compute_record_hmac(record, hmac_key=self._hmac_key)
+        expected = compute_record_hmac(record, hmac_key=hmac_key)
         if not hmac.compare_digest(expected, record.record_hmac):
             raise ClientMcpTrustError("INTEGRITY_FAILURE")
         return record
 
     def write(self, record: ClientMcpDurableRecord) -> None:
+        """Publish under the approvals lock with the key read there (#713 b): serialized with every approvals write."""
         if record.policy_compatibility != MCP_POLICY_COMPATIBILITY:
             raise ClientMcpTrustError("POLICY_MISMATCH")
-        expected = compute_record_hmac(record, hmac_key=self._hmac_key)
-        if not hmac.compare_digest(expected, record.record_hmac):
-            raise ClientMcpTrustError("INTEGRITY_FAILURE")
-        payload = json.dumps(record.to_safe_dict(), separators=(",", ":"), sort_keys=True)
-        self._keyring.set_password(
-            self.service_name,
-            self.entry_key(record.workspace_digest, record.server_name, record.identity_fingerprint),
-            payload,
-        )
+        with self._key() as hmac_key:
+            expected = compute_record_hmac(record, hmac_key=hmac_key)
+            if not hmac.compare_digest(expected, record.record_hmac):
+                raise ClientMcpTrustError("INTEGRITY_FAILURE")
+            payload = json.dumps(record.to_safe_dict(), separators=(",", ":"), sort_keys=True)
+            self._keyring.set_password(
+                self.service_name,
+                self.entry_key(record.workspace_digest, record.server_name, record.identity_fingerprint),
+                payload,
+            )
 
 
 class ClientMcpLeaseAuthority:

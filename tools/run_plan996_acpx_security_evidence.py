@@ -260,7 +260,10 @@ def authorize_capture(
 
     if approval_runtime_root is None:
         approval_runtime_root = resolve_trusted_operator_roots(platform_name=sys.platform).approval_runtime_root
-    store = KeyringApprovalStore(keyring_backend=keyring_backend, runtime_root=approval_runtime_root)
+    try:  # #714: authorizes an existing approval, so it never creates the signing key
+        store = KeyringApprovalStore.open_existing(keyring_backend=keyring_backend, runtime_root=approval_runtime_root)
+    except ApprovalError as exc:  # no key, so no approval can exist: the same refusal as a missing approval
+        raise LaunchGateError(code="NO_APPROVAL" if exc.code == "HMAC_KEY_MISSING" else exc.code, detail=exc.detail) from None
     candidate = resolve_launch_candidate(
         snapshot=snapshot,
         workspace_identity=workspace_identity,
@@ -1295,11 +1298,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Write the HMAC-signed evidence manifest. The HMAC key comes from the
         # same approval-store keyring namespace (read_manifest_hmac_key), domain-
         # separated so it can never be reused as an approval-record or grant HMAC.
-        approval_runtime_root = resolve_trusted_operator_roots(platform_name=sys.platform).approval_runtime_root
-        manifest_store = KeyringApprovalStore(
-            keyring_backend=keyring,
-            runtime_root=approval_runtime_root,
-        )
+        try:  # #714: signs with the existing key (the one rule, K5); never creates one
+            manifest_key = read_manifest_hmac_key(keyring)
+        except LaunchManifestError as exc:
+            raise LaunchGateError(code=exc.code, detail=exc.detail) from None
         manifest_rule_counts = dict(result.rule_counts)
         if log_evidence is not None:
             for name, count in getattr(log_evidence, "rule_counts", {}).items():
@@ -1313,7 +1315,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.output_dir,
                 rule_counts=manifest_rule_counts,
                 joined_scan_result=scan_result,
-                hmac_key=manifest_store.hmac_key,
+                hmac_key=manifest_key,
                 session_mode=args.mode,
                 session_result=session_result,
                 external_evidence=external_evidence,
@@ -1325,7 +1327,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.output_dir,
                 rule_counts=manifest_rule_counts,
                 joined_scan_result=scan_result,
-                hmac_key=manifest_store.hmac_key,
+                hmac_key=manifest_key,
             )
     except LaunchGateError as exc:
         if exc.code == "NO_APPROVAL":
