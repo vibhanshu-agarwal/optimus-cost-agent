@@ -8,7 +8,7 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
     "cancel": "on_permission" | "in_model_call"  (optional; in_model_call needs exactly one delayed reply in the turn),
     "expect": {
       "calls": ["systemone <case>" | "chat <case>", ...]  every upstream call made during this turn, in order,
-      "stop": [stopReason, _meta.outcome],
+      "stop": [stopReason, _meta.outcome]  (outcome null for a reply without one, such as a local slash command),
       "usage": "reported" (one usage_update with the session's total cost) | "unknown" (one, without a cost: the
                session's cost is incomplete) | "none",
       "files": {path: text | "<dir>" (for "name/") | null (deleted)}  changes from the previous step,
@@ -31,7 +31,7 @@ from typing import Any
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "acp_scenarios"
 SCENARIO_DIR = FIXTURE / "scenarios"
-SCENARIOS = ("core_turns", "stub_sequences")  # every tracked scenario file (tests/unit/tools/test_acp_scenario_files.py)
+SCENARIOS = ("approved_failures", "core_turns", "loop_control", "quoted_paths", "slash_commands", "stub_sequences")  # every tracked scenario file (tests/unit/tools/test_acp_scenario_files.py)
 ACTIONS = ("prompt", "set_mode", "set_config")
 CANCELS = ("on_permission", "in_model_call")
 USAGE = ("reported", "unknown", "none")
@@ -107,8 +107,9 @@ def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter
         problems.append(f"cancel is one of {CANCELS}, and a cancelled turn scripts no answers")
     if not (isinstance(step.get("answers", []), list) and all(isinstance(a, str) for a in step.get("answers", []))):
         problems.append("answers is a list of optionIds")
-    if not (isinstance(expect["stop"], list) and len(expect["stop"]) == 2 and all(isinstance(s, str) for s in expect["stop"])):
-        problems.append("stop is [stopReason, outcome]")
+    stop = expect["stop"]
+    if not (isinstance(stop, list) and len(stop) == 2 and isinstance(stop[0], str) and (stop[1] is None or isinstance(stop[1], str))):
+        problems.append("stop is [stopReason, outcome], outcome null for a reply without one")
     if expect["usage"] not in USAGE:
         problems.append(f"usage is one of {USAGE}")
     files = expect.get("files", {})

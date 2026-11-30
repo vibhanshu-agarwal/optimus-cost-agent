@@ -30,6 +30,9 @@ def test_every_tracked_scenario_file_is_listed_and_sound() -> None:
 
 def test_a_sound_scenario_passes_and_its_files_chain_from_the_seed() -> None:
     assert scenario_problems("x", SOUND) == []
+    local = copy.deepcopy(SOUND)
+    local["steps"].append({"id": "why", "prompt": "/why", "expect": {"calls": [], "stop": ["end_turn", None], "usage": "none"}})
+    assert scenario_problems("x", local) == [], "a local reply's stop has no outcome"
     assert expected_files(SOUND, {"README.md": "r"}, 1) == {"README.md": "r", "d/": "<dir>", "d/f.py": "f\n"}
 
 
@@ -60,6 +63,8 @@ def _broken(change) -> dict:
         pytest.param(lambda s: s["steps"].append({"id": "m", "set_mode": "chat", "expect": {}}), "takes only id and set_mode", id="mode-step-with-expect"),
         pytest.param(lambda s: s.update(name="y"), "equal to the file name", id="name-not-the-file-name"),
         pytest.param(lambda s: s["stub"].update(C={"systemone": [{"tier": []}]}), "tier must be one of", id="tier-not-text"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(stop=["end_turn", 3]), "stop is [stopReason, outcome]", id="stop-outcome-not-text"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(stop=[None, "completed"]), "stop is [stopReason, outcome]", id="stop-reason-null"),
         pytest.param(lambda s: s["steps"].append({"id": "m", "set_mode": None}), "set_mode is a mode id", id="set-mode-null"),
         pytest.param(lambda s: s["steps"].append({"id": "c", "set_config": None}), "set_config is", id="set-config-null"),
         pytest.param(lambda s: s["steps"].append({"id": "c", "set_config": {"key": "mode"}}), "set_config is", id="set-config-without-value"),

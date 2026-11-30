@@ -1,0 +1,15 @@
+{
+  "name": "slash_commands",
+  "about": "/why answers locally, without a model call or a permission: before any turn it says there is nothing to explain yet, and after a turn it explains that turn.",
+  "stub": {
+    "W1-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE why.py\nw = 1\n"}]}
+  },
+  "steps": [
+    {"id": "why-before-any-turn", "prompt": "/why",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "No context explanation is available for this session yet.", "usage": "none"}},
+    {"id": "a-turn", "prompt": "[s:W1-a] Write why.py.", "answers": ["approve"],
+     "expect": {"calls": ["systemone W1-a", "chat W1-a"], "stop": ["end_turn", "completed"], "files": {"why.py": "w = 1\n"}, "usage": "reported"}},
+    {"id": "why-after-a-turn", "prompt": "/why",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "Context explanation for turn 1 of this session", "usage": "none"}}
+  ]
+}
