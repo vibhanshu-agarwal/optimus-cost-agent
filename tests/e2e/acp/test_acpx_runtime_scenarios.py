@@ -16,7 +16,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import shutil
 import socket
 import subprocess
@@ -38,11 +37,13 @@ from optimus.runtime.process_tree import kill_tree, popen, wait_for_empty
 from tests.support.acp_scenarios import (
     ANSWER,
     FIXTURE,
+    NAMED_MODELS,
     SCENARIO_DIR,
     SCENARIOS,
     calls_of,
     expected_files,
     model_calls_of,
+    named_model,
     scenario_problems,
 )
 from tests.support.acp_suite_slot import SEED_FILES, Slot, SlotError, git
@@ -64,8 +65,6 @@ CLEANUP_SECONDS = 15
 INPUTS = ("runner.mjs", "stub_provider.py", "package.json", "package-lock.json")
 CANCEL_RECEIVED = "session/cancel notification received"  # Optimus's own debug-trace row
 WIRE_TICK = timedelta(milliseconds=1)
-# chat_models labels bound to the model the agent itself names in its Auto lines (no model id in a scenario file)
-_NAMED_MODELS = {"auto": r"Auto: \w+ → (\S+)", "escalated": r"Auto: escalating to (\S+?):"}
 
 
 def _scenario_steps() -> list[tuple[str, str]]:
@@ -446,12 +445,11 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         models = [row["model"] for row in _turn_calls(run, step) if row["kind"] == "chat"]
         labels = expect["chat_models"]
         assert len(models) == len(labels), f"{len(models)} chat calls, {len(labels)} labels"
-        plain = got["text"].replace("\\", "")  # the agent's text escapes markdown characters
-        named = {label: re.search(pattern, plain) for label, pattern in _NAMED_MODELS.items()}
         for i, label in enumerate(labels):
-            if label in named:
-                assert named[label] is not None, f"label {label!r}, but the agent's text has no line naming that model"
-                assert models[i] == named[label].group(1), f"chat call {i + 1} went to {models[i]}, but the agent named {named[label].group(1)} as the {label} model"
+            if label in NAMED_MODELS:
+                named = named_model(got["text"], label)
+                assert named is not None, f"label {label!r}, but the agent's text has no line naming that model"
+                assert models[i] == named, f"chat call {i + 1} went to {models[i]}, but the agent named {named} as the {label} model"
         for i, j in ((i, j) for i in range(len(labels)) for j in range(len(labels))):
             assert (models[i] == models[j]) == (labels[i] == labels[j]), f"chat calls {i + 1} and {j + 1}: models {models[i]} and {models[j]}, labels {labels[i]} and {labels[j]}"
 

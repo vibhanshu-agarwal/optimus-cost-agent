@@ -63,6 +63,17 @@ def load(name: str) -> dict[str, Any]:
     return json.loads((SCENARIO_DIR / f"{name}.json").read_text(encoding="utf-8"))
 
 
+# chat_models labels bound to the model the agent names in its own Auto lines. A model id may hold a colon, so the
+# escalation id runs to the notice's ": " delimiter (an id holds no space).
+NAMED_MODELS = {"auto": re.compile(r"Auto: \w+ → (\S+)"), "escalated": re.compile(r"Auto: escalating to (\S+): ")}
+
+
+def named_model(text: str, label: str) -> str | None:
+    """The model the agent's text names for a reserved chat_models label, with markdown escapes removed."""
+    match = NAMED_MODELS[label].search(text.replace("\\", ""))
+    return None if match is None else match.group(1)
+
+
 def calls_of(step: dict[str, Any]) -> list[str]:
     """The step's expected sequence: upstream calls and "answer" markers, in order."""
     return list(step.get("expect", {}).get("calls", []))

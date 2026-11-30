@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from tests.support.acp_scenarios import FIXTURE, SCENARIO_DIR, SCENARIOS, expected_files, load, scenario_problems
+from tests.support.acp_scenarios import FIXTURE, SCENARIO_DIR, SCENARIOS, expected_files, load, named_model, scenario_problems
 from tools.tracked_repository_files import tracked_repository_files
 
 SOUND = {
@@ -80,6 +80,20 @@ def _broken(change) -> dict:
 def test_a_malformed_scenario_is_refused_never_raised(change, why) -> None:
     problems = scenario_problems("x", _broken(change))
     assert any(why in problem for problem in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("text", "label", "model"),
+    [
+        ("Auto: easy → openai/gpt-6-luna\n", "auto", "openai/gpt-6-luna"),
+        ("Auto: escalating to google/gemini-4-hydrogen: the model repeated", "escalated", "google/gemini-4-hydrogen"),
+        ("Auto: escalating to vendor/model:variant: the model repeated", "escalated", "vendor/model:variant"),
+        ("Auto: medium → anthropic/claude-haiku-5\\.5\n", "auto", "anthropic/claude-haiku-5.5"),
+        ("no Auto line here", "escalated", None),
+    ],
+)
+def test_reserved_model_labels_read_the_model_the_agent_names(text, label, model) -> None:
+    assert named_model(text, label) == model
 
 
 def test_every_scenario_file_is_valid_json_with_steps() -> None:
