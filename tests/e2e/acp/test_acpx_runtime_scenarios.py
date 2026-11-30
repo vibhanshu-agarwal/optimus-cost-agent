@@ -298,6 +298,25 @@ def test_cancel_while_the_permission_is_pending_changes_nothing(core_turns) -> N
     assert [row["data"]["session_id"] for row in received] == [session_id], "Optimus's own trace records the cancel once"
 
 
+def test_reset_keeps_a_case_variant_runtime_root_even_when_git_is_case_sensitive(tmp_path: Path) -> None:
+    """Round-3 review: Windows resolves .OPTIMUS to the runtime root, so the reset's clean must spare it whatever
+    core.ignorecase says, while still removing everything else that is untracked."""
+    workspace = tmp_path / "slot" / "workspace"
+    workspace.mkdir(parents=True)
+    (workspace / "README.md").write_text("seed\n", encoding="utf-8")
+    git(["init", "-q", "-b", "main"], workspace)
+    git(["config", "core.ignorecase", "false"], workspace)
+    git(["add", "-A"], workspace)
+    git(["-c", "user.name=t", "-c", "user.email=t@invalid", "commit", "-q", "-m", "seed"], workspace)
+    slot = Slot(root=tmp_path / "slot", gateway_port=18871, stub_port=18879, seed_commit=git(["rev-parse", "HEAD"], workspace))
+    (workspace / ".OPTIMUS").mkdir()
+    (workspace / ".OPTIMUS" / "launch-audit.ndjson").write_text("{}\n", encoding="utf-8")
+    (workspace / "stray.txt").write_text("x\n", encoding="utf-8")
+    slot.reset_workspace()
+    assert (workspace / ".OPTIMUS" / "launch-audit.ndjson").is_file()
+    assert not (workspace / "stray.txt").exists()
+
+
 def _spend_or_xfail(run: dict[str, Any], step_id: str, chat_case: str) -> None:
     step = run["steps"][step_id]
     if not step["usage"]:

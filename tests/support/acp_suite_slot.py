@@ -143,7 +143,8 @@ class Slot:
         root (only the approval creates it, and it holds the launch audit)."""
         self.verify_checkout()
         git(["reset", "-q", "--hard", self.seed_commit], self.workspace)
-        git(["clean", "-q", "-fdx", "-e", ".optimus"], self.workspace)
+        # ignoreCase forced on: Windows resolves any case variant to the same runtime root, so the exclusion must too
+        git(["-c", "core.ignoreCase=true", "clean", "-q", "-fdx", "-e", "/.optimus/"], self.workspace)
 
     @contextlib.contextmanager
     def lease(self) -> Iterator[None]:
