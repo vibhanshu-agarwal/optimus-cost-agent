@@ -17,7 +17,9 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
       "options": [["optionId:kind", ...] per permission request]  (optional),
       "text": a substring, or a list of substrings, of the agent's message text  (optional),
       "chat_models": [label, ...]  one label per chat call in the turn: equal labels mean the same model, different
-                     labels different models (no model id is named; models are configuration)  (optional),
+                     labels different models; "auto" is the model the turn's "Auto: <tier> → <model>" line names, and
+                     "escalated" the one its "Auto: escalating to <model>:" line names (no model id is written here;
+                     models are configuration)  (optional),
       "trace": [{"message": text, "data": {key: value}}]  rows Optimus's own debug trace must hold during the turn,
                each with at least those data values  (optional),
       "max_seconds": the turn's longest acceptable duration; for a cancelled turn, from the cancel to the reply (optional),
@@ -154,7 +156,7 @@ def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter
         problems.append(f"calls needs one {ANSWER!r} per permission answer: {answers_due} here")
     chats = sum(1 for call in calls if isinstance(call, str) and call.startswith("chat "))
     models = expect.get("chat_models")
-    if models is not None and not (isinstance(models, list) and len(models) == chats and all(isinstance(m, str) and m for m in models)):
+    if "chat_models" in expect and not (isinstance(models, list) and len(models) == chats and all(isinstance(m, str) and m for m in models)):
         problems.append(f"chat_models needs one label per chat call: {chats} here")
     delayed = 0
     for call in calls:

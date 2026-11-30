@@ -68,6 +68,7 @@ def _broken(change) -> dict:
         pytest.param(lambda s: s["steps"][0]["expect"]["calls"].remove("answer"), "one 'answer' per permission answer", id="answer-marker-missing"),
         pytest.param(lambda s: s["steps"][1]["expect"]["calls"].append("answer"), "one 'answer' per permission answer", id="answer-marker-without-a-question"),
         pytest.param(lambda s: s["steps"][0]["expect"].update(chat_models=["m", "n"]), "one label per chat call", id="chat-models-count"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(chat_models=None), "one label per chat call", id="chat-models-null"),
         pytest.param(lambda s: s["steps"][0]["expect"].update(text=[]), "text is a string or a non-empty list", id="text-empty-list"),
         pytest.param(lambda s: s["steps"][0]["expect"].update(trace=[{"message": "x"}]), "trace is a list of", id="trace-without-data"),
         pytest.param(lambda s: s["steps"][0]["expect"].update(stop=[None, "completed"]), "stop is [stopReason, outcome]", id="stop-reason-null"),

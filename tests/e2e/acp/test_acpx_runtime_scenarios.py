@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -63,6 +64,8 @@ CLEANUP_SECONDS = 15
 INPUTS = ("runner.mjs", "stub_provider.py", "package.json", "package-lock.json")
 CANCEL_RECEIVED = "session/cancel notification received"  # Optimus's own debug-trace row
 WIRE_TICK = timedelta(milliseconds=1)
+# chat_models labels bound to the model the agent itself names in its Auto lines (no model id in a scenario file)
+_NAMED_MODELS = {"auto": r"Auto: \w+ → (\S+)", "escalated": r"Auto: escalating to (\S+?):"}
 
 
 def _scenario_steps() -> list[tuple[str, str]]:
@@ -216,14 +219,16 @@ def _run_scenario(slot: Slot, name: str) -> dict[str, Any]:
     assert manifest["cleanup"] == "job empty" and manifest["ports_released"], f"teardown incomplete ({manifest['cleanup']}); evidence {out}"
     assert manifest["after"] == manifest["before"], f"the code under test changed during the run; evidence {out}"
     results = json.loads((out / "results.json").read_text(encoding="utf-8")) if manifest["artifacts"]["results.json"] else {"error": "no results.json"}
-    assert manifest["runner_exit"] == 0 and results["error"] is None, f"runner failed ({manifest['runner_exit']}): {results['error']}; evidence {out}"
-    evidence = _evidence(scenario, out)
     # A launch the agent refused (its own gate, e.g. REDIS_IDENTITY_UNCONFIRMED) answers session/new with a "refused-"
-    # session and explains itself in the first reply: say that once, instead of every step failing on its own.
-    refused = [m for m in evidence["wire"] if m["_direction"] == "inbound" and str((m.get("result") or {}).get("sessionId", "")).startswith("refused-")]
-    first_text = next((step.get("text", "") for step in results["steps"] if "text" in step), "")
-    assert not refused, f"the agent refused to start: {' '.join(line for line in first_text.splitlines() if line.strip())[:600]}; evidence {out}"
-    return evidence
+    # session, explains itself in its first prompt reply and answers mode or config changes with an error: say that
+    # once, before any runner error a refused session causes, instead of every step failing on its own.
+    wire = _ndjson(out / "wire.ndjson")
+    if any(row["direction"] == "inbound" and str((row["message"].get("result") or {}).get("sessionId", "")).startswith("refused-") for row in wire):
+        first_text = next((step["text"] for step in results.get("steps", []) if step.get("text")), "")
+        why = " ".join(line for line in first_text.splitlines() if line.strip())[:600] or f"no reply text (the first step was not a prompt); runner: {results['error']}"
+        pytest.fail(f"the agent refused to start: {why}; evidence {out}")
+    assert manifest["runner_exit"] == 0 and results["error"] is None, f"runner failed ({manifest['runner_exit']}): {results['error']}; evidence {out}"
+    return _evidence(scenario, out)
 
 
 def _evidence(scenario: dict[str, Any], out: Path) -> dict[str, Any]:
@@ -441,6 +446,12 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         models = [row["model"] for row in _turn_calls(run, step) if row["kind"] == "chat"]
         labels = expect["chat_models"]
         assert len(models) == len(labels), f"{len(models)} chat calls, {len(labels)} labels"
+        plain = got["text"].replace("\\", "")  # the agent's text escapes markdown characters
+        named = {label: re.search(pattern, plain) for label, pattern in _NAMED_MODELS.items()}
+        for i, label in enumerate(labels):
+            if label in named:
+                assert named[label] is not None, f"label {label!r}, but the agent's text has no line naming that model"
+                assert models[i] == named[label].group(1), f"chat call {i + 1} went to {models[i]}, but the agent named {named[label].group(1)} as the {label} model"
         for i, j in ((i, j) for i in range(len(labels)) for j in range(len(labels))):
             assert (models[i] == models[j]) == (labels[i] == labels[j]), f"chat calls {i + 1} and {j + 1}: models {models[i]} and {models[j]}, labels {labels[i]} and {labels[j]}"
 
