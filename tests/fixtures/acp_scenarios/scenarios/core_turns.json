@@ -1,12 +1,11 @@
 {
   "name": "core_turns",
-  "watch": ["out.py"],
   "steps": [
-    {"id": "reject", "prompt": "[s:S1-a] Write out.py containing x.", "answer": "cancel"},
-    {"id": "approve", "prompt": "[s:S2-a] Write out.py containing x.", "answer": "approve"},
+    {"id": "reject", "prompt": "[s:S1-a] Write out.py.", "answer": "cancel"},
+    {"id": "approve", "prompt": "[s:S2-a] Write out.py.", "answer": "approve"},
     {"id": "to-chat", "set_mode": "chat"},
     {"id": "chat", "prompt": "[s:S3-c] What does out.py contain?", "answer": "approve"},
     {"id": "to-agent", "set_config": {"key": "mode", "value": "agent"}},
-    {"id": "cancel-pending", "prompt": "[s:S4-a] Write out.py containing y.", "answer": "approve", "cancel": "on_permission"}
+    {"id": "cancel-pending", "prompt": "[s:S4-a] Write out.py again.", "cancel": "on_permission"}
   ]
 }
