@@ -578,6 +578,7 @@ class MemoryStore:
         self._local = threading.local()
         self._writer_folds: dict[str, _Fold] = {}
         self._serving_epochs: dict[str, str] = {}  # Plan 12.16: the restore identity each serving fold was built from
+        self._writer_epochs: dict[str, str] = {}  # and each writer fold
         self._serving_folds: dict[str, _Fold] = {}
         self._generations: dict[tuple[str, str, str], _Pinned] = {}  # (project, head, bind) -> one generation, briefly
         self._generations_lock = threading.Lock()
@@ -864,20 +865,23 @@ class MemoryStore:
     def _writer_fold(self, pipe: Any, project: str, token: int) -> tuple[_Fold, str]:
         """Inside a watching pipeline: the lease still names this holder, and the writer's fold is advanced to the stream's head."""
         stream, lease = self._key(project, "events"), self._key(project, "lease")
-        pipe.watch(lease, stream)
+        pipe.watch(lease, stream, self._key(project, "epoch"))  # Plan 12.16: a restore by another Gateway aborts this write
         if _text(pipe.get(lease) or b"").split(":", 1)[0] != str(token):
             pipe.unwatch()
             raise msc.MemoryRequestError("LEASE_LOST", 409)
         return self._head_fold(pipe, project)
 
     def _head_fold(self, pipe: Any, project: str) -> tuple[_Fold, str]:
-        """Inside a watching pipeline: the writer's fold advanced to the stream's head."""
+        """Inside a watching pipeline (which also watches the restore identity): the writer's fold advanced to the stream's head.
+        A new restore identity rebuilds the fold, whatever the head (Plan 12.16, Codex CP1)."""
         stream = self._key(project, "events")
+        identity = _text(pipe.get(self._key(project, "epoch")) or b"")
         newest = pipe.xrevrange(stream, count=1)
         head = _text(newest[0][0]) if newest else "0-0"
         fold = self._writer_folds.setdefault(project, _Fold())
-        if _order(head) < _order(fold.head):
-            fold = self._writer_folds[project] = _Fold()  # the stream went back: rebuild, never trust the cache
+        if _order(head) < _order(fold.head) or self._writer_epochs.get(project, identity) != identity:
+            fold = self._writer_folds[project] = _Fold()  # the stream went back or was restored: rebuild, never trust the cache
+        self._writer_epochs[project] = identity
         fold.advance(pipe, stream, self._key(project, "payloads"), head, self._on_time)
         return fold, head
 

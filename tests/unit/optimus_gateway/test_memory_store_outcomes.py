@@ -226,3 +226,15 @@ def test_a_list_read_that_races_a_restore_is_refused(admitted: tuple[Any, Any, i
     monkeypatch.undo()
     status, reply = call(service, {"op": "list", "project": "p-1", "scope": "s-1", "limit": 10})
     assert status == 200 and reply["epoch"] == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+
+def test_a_restore_by_another_gateway_rebuilds_the_writer_fold_even_at_an_equal_head(admitted: tuple[Any, Any, int]) -> None:
+    """Codex CP1 (fourth answer): a new restore identity invalidates the cached writer fold, whatever the stream head."""
+    service, server, token = admitted
+    record(service, token, "s:2", 2 * DAY)  # warms this Gateway's writer fold
+    store = service._store
+    stale = store._writer_folds["p-1"]
+    restored = "c" * 32
+    server.strings[memory_store.MemoryStore._key("p-1", "epoch")] = restored.encode()  # another Gateway restored the project
+    assert record(service, token, "s:3", 3 * DAY, epoch=restored)[0] == 200
+    assert store._writer_folds["p-1"] is not stale and store._writer_epochs["p-1"] == restored

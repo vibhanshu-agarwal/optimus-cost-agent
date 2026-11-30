@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:e7c85ea02cdb2da5b68f0a8877b3b709d660bd0c0b32a5684ea434f286bc3566",
+  "source_sha256": "sha256:cf1debb9a88b039ce0fa5bc61ea0813dba67c9a53f9be352ac8df8f3a6e7a0ab",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6626,7 +6626,7 @@
       "path": "src/optimus/context/memory_recovery.py",
       "symbol": "optimus.context.memory_recovery.NoticeBacklog.pending",
       "kind": "suppress",
-      "line": 297,
+      "line": 299,
       "column": 22,
       "fingerprint": "sha256:5040e0ba8856b07978de5a3c516f23aaaedd9ad578461723bdafcc0d78c3b1fb",
       "occurrence": 1,
@@ -6646,7 +6646,7 @@
       "path": "src/optimus/context/memory_recovery.py",
       "symbol": "optimus.context.memory_recovery.NoticeBacklog.flush",
       "kind": "suppress",
-      "line": 335,
+      "line": 337,
       "column": 22,
       "fingerprint": "sha256:5040e0ba8856b07978de5a3c516f23aaaedd9ad578461723bdafcc0d78c3b1fb",
       "occurrence": 1,
@@ -6666,7 +6666,7 @@
       "path": "src/optimus/context/memory_recovery.py",
       "symbol": "optimus.context.memory_recovery.NoticeBacklog._apply",
       "kind": "except",
-      "line": 363,
+      "line": 365,
       "column": 9,
       "fingerprint": "sha256:157367972d2d7f9aa24f5e2ea26cf727db3672cfe431a12d9993b0a6102eb114",
       "occurrence": 1,
@@ -6686,7 +6686,7 @@
       "path": "src/optimus/context/memory_recovery.py",
       "symbol": "optimus.context.memory_recovery.Recovery._export",
       "kind": "except",
-      "line": 745,
+      "line": 747,
       "column": 17,
       "fingerprint": "sha256:724cbe9abffdc40b5d9ede3de64a55557461573d566dcc0c7683559dcda48b09",
       "occurrence": 1,
@@ -6708,7 +6708,7 @@
       "path": "src/optimus/context/memory_recovery.py",
       "symbol": "optimus.context.memory_recovery.Scheduler._loop",
       "kind": "suppress",
-      "line": 1034,
+      "line": 1037,
       "column": 18,
       "fingerprint": "sha256:60d6a792dbe119c3a72a8713ecda0b9703b354eb39824ab51e8d7edc3050ddef",
       "occurrence": 1,
@@ -6730,7 +6730,7 @@
       "path": "src/optimus/context/memory_recovery.py",
       "symbol": "optimus.context.memory_recovery.Scheduler.close",
       "kind": "suppress",
-      "line": 1040,
+      "line": 1043,
       "column": 14,
       "fingerprint": "sha256:60d6a792dbe119c3a72a8713ecda0b9703b354eb39824ab51e8d7edc3050ddef",
       "occurrence": 1,
@@ -8625,7 +8625,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._served",
       "kind": "except",
-      "line": 1160,
+      "line": 1164,
       "column": 13,
       "fingerprint": "sha256:69c40317814bf4cfafb094e090ef4c3999c9272687cb2acdc11dfac15a0b087c",
       "occurrence": 1,
@@ -8651,7 +8651,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService.handle",
       "kind": "except",
-      "line": 1725,
+      "line": 1729,
       "column": 9,
       "fingerprint": "sha256:5cdcb570481c02d3d26f1c797cffa6579ed549bfef3e46f153681d10ac7c4a45",
       "occurrence": 1,
@@ -8677,7 +8677,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.build_memory_store_service",
       "kind": "except",
-      "line": 1741,
+      "line": 1745,
       "column": 5,
       "fingerprint": "sha256:c961be26ca877e6f87fcd51c7de4680499efb2b93a97c40e2418dd7c3cd41310",
       "occurrence": 1,
@@ -9498,14 +9498,14 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:7a3824a5148dadc4893cfea8d9d563d0b65623a4",
-    "previous_source_pin": "git-sha1:df65db4d12844b5c27da913196734880b15234ee",
-    "previous_report_sha256": "sha256:ddc92571487e6b60d45fcdf22888db24faf180f7cc5bb961db995ec7f6509106",
-    "preserved_rows": 369,
-    "relocated_rows": 13,
+    "source_pin": "git-sha1:bc42274d5fa706b6b5b3cd0d0d1ddbec75563ff3",
+    "previous_source_pin": "git-sha1:7a3824a5148dadc4893cfea8d9d563d0b65623a4",
+    "previous_report_sha256": "sha256:ef334c0f648816cdf938e4abb3fc76bda77aa495e7e3a1d2ae58fafb6fa6ce67",
+    "preserved_rows": 373,
+    "relocated_rows": 9,
     "reviewed_successor_rows": 0,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at its fixes for the Codex CP1 confirmation (round 135, attempt 3) on top of the source pin. 13 sites moved and took fresh source fields only; no site was added or retired."
+    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at its fixes for the Codex CP1 confirmation (round 135, attempt 4) on top of the source pin. 9 sites moved and took fresh source fields only; no site was added or retired."
   },
   "inventory_refresh_history": [
     {
@@ -9820,6 +9820,16 @@
       "reviewed_successor_rows": 1,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at its fixes for the Codex CP1 confirmation (round 135, attempt 2) on top of the source pin. 13 sites moved and took fresh source fields only; one site re-keyed one for one (optimus.acp.spec.AcpDuplexAdapter._submit_memory suppress) and its successor keeps its disposition."
+    },
+    {
+      "source_pin": "git-sha1:7a3824a5148dadc4893cfea8d9d563d0b65623a4",
+      "previous_source_pin": "git-sha1:df65db4d12844b5c27da913196734880b15234ee",
+      "previous_report_sha256": "sha256:ddc92571487e6b60d45fcdf22888db24faf180f7cc5bb961db995ec7f6509106",
+      "preserved_rows": 369,
+      "relocated_rows": 13,
+      "reviewed_successor_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at its fixes for the Codex CP1 confirmation (round 135, attempt 3) on top of the source pin. 13 sites moved and took fresh source fields only; no site was added or retired."
     }
   ]
 }

@@ -137,7 +137,7 @@
    "receipts": [
     {
      "run": "20261130T101023-50436-89241c",
-     "source": "the working tree after git:df65db4 with the round-3 fixes before the HEAD-file branch read (never committed)",
+     "source": "exact source unavailable: the working tree after git:df65db4 with the round-3 fixes before the HEAD-file branch read; its diff was not retained and it was never committed",
      "result": "3 failed, 4929 passed, 5 skipped",
      "disposition": "fixed: the runner's branch sampling spawned git, seen by tests/unit/agent/test_directive_failures.py, so it now reads HEAD (head_branch); two tests/unit/acp/test_memory_served_record.py cases stubbed page while serving read page_at, so they stub both"
     },
@@ -166,6 +166,21 @@
     "result": "4960 passed, 5 skipped, 0 failed"
    },
    "inventories": "473 passed (logging surfaces, exception sites with 13 relocations, Zed probe closure, child sites, tracked files)"
+  },
+  "codex_confirmation_4": {
+   "review": "Codex resume (same session), ACCEPT WITH CHANGES: 1, 3 and the list-race major confirmed; F2 and 7 open plus a new major (writer fold not reset on a restore identity change); posted verbatim on #738 (comment 7277130411)",
+   "fixed": [
+    "F2 restore judges a pending attempt in the restored state: the keeper must survive the restore's own withdrawals and purges, and the copy must hold the duplicate at the attempt's version; otherwise RECOVERY_RETIREMENT_UNRESOLVED",
+    "7 the failed receipt's exact source is marked unavailable (diff not retained, never committed)",
+    "new major: the writer fold watches the restore identity and is rebuilt when it changes, whatever the head"
+   ],
+   "revert_checks": "strict rule: CP1 33/33",
+   "tests": {
+    "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider (the inventory files, tests/unit/agent, context_engine, optimus_gateway, usage and the memory files in context and acp, as in codex_confirmation_2 plus the inventory files) (PowerShell)",
+    "run": "20261130T114452-3172-305d6b",
+    "source": "this commit's tree (staged bytes, committed with no further edit)",
+    "result": "5435 passed, 5 skipped, 0 failed"
+   }
   }
  }
 }

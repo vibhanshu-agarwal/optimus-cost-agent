@@ -157,18 +157,20 @@ def _durable_json(path: Path, value: Any) -> None:
         raise
 
 
-def _pending_retired(retiring: Sequence[Any], entries: Sequence[Mapping[str, Any]]) -> set[str]:
-    """Plan 12.16: the duplicates whose supersession was sent but never decided, to withdraw at restore. One is withdrawn only
-    when the copy holds its keeper at the named version (nothing the copy says is lost); one whose keeper the copy lacks, while
-    the copy holds the duplicate itself, refuses the restore: whether the merge happened is unknown."""
-    live = {(entry["item"], entry["version"]) for entry in entries if entry.get("status") == "active"}
+def _pending_retired(retiring: Sequence[Any], entries: Sequence[Mapping[str, Any]], removed: set[str] | frozenset[str] = frozenset()) -> set[str]:
+    """Plan 12.16: the duplicates whose supersession was sent but never decided, to withdraw at restore. `removed` is what the
+    restore withdraws or purges anyway. An attempt is withdrawn only when, in the restored state, the copy holds the duplicate at
+    the attempt's version and its keeper at the named version survives (nothing the copy says is lost). When the copy holds the
+    duplicate otherwise (another version, or without a surviving keeper), whether the merge happened is unknown and the restore
+    is refused."""
+    live = {(entry["item"], entry["version"]) for entry in entries if entry.get("status") == "active" and entry["item"] not in removed}
     found: set[str] = set()
     for attempt in retiring:
         if not isinstance(attempt, list) or len(attempt) != 3:
             continue
-        item, _version, keeper = attempt
+        item, version, keeper = attempt
         keeper_id, _, keeper_version = str(keeper).removeprefix("duplicate-of:").partition("@")
-        if keeper_version.isdigit() and (keeper_id, int(keeper_version)) in live:
+        if (item, version) in live and keeper_version.isdigit() and (keeper_id, int(keeper_version)) in live:
             found.add(item)
         elif any(live_item == item for live_item, _v in live):
             raise RecoveryError("RECOVERY_RETIREMENT_UNRESOLVED", "Not restored: a duplicate lesson in that copy was being merged "
@@ -891,7 +893,8 @@ class Recovery:
         if current and mapped and mapped.get("key") != current.get("key"):
             raise RecoveryError("RECOVERY_MAPPING_MISMATCH", "That copy was written for another workspace's registration; nothing was restored.")
         known = self._state.load()
-        withdrawn, purged = sorted(set(known.withdrawn) | _pending_retired(known.retiring, entries)), sorted(set(known.purged))
+        removed = set(known.withdrawn) | set(known.purged)
+        withdrawn, purged = sorted(set(known.withdrawn) | _pending_retired(known.retiring, entries, removed)), sorted(set(known.purged))
         held, changed = check_anchors(entries, workspace, excluded=set(withdrawn) | set(purged))
         batches = [entries[n:n + BATCH] for n in range(0, len(entries), BATCH)] or [[]]
         if len(batches[-1]) == BATCH:

@@ -1226,3 +1226,17 @@ def test_an_unresolved_retirement_withdraws_only_when_the_copy_holds_its_keeper(
     assert refused.value.code == "RECOVERY_RETIREMENT_UNRESOLVED"
     assert mr._pending_retired(pending, [{"item": "m-" + "5" * 16, "version": 1, "status": "active"}]) == set()
     assert mr._pending_retired(["m-" + "9" * 16], copy_with_keeper) == set()  # an older journal shape is ignored
+
+
+def test_a_pending_retirement_needs_the_exact_pair_in_the_restored_state() -> None:
+    """Codex CP1 (fourth answer): the keeper must survive the restore's own withdrawals and purges, and the copy must hold the
+    duplicate at the attempt's version; otherwise the restore is refused."""
+    duplicate, keeper = "m-" + "9" * 16, "m-" + "1" * 16
+    copy = [{"item": keeper, "version": 1, "status": "active"}, {"item": duplicate, "version": 1, "status": "active"}]
+    pending = [[duplicate, 1, f"duplicate-of:{keeper}@1"]]
+    assert mr._pending_retired(pending, copy, {"m-" + "5" * 16}) == {duplicate}
+    for removed, attempt in (({keeper}, pending), (set(), [[duplicate, 2, f"duplicate-of:{keeper}@1"]])):
+        with pytest.raises(mr.RecoveryError) as refused:
+            mr._pending_retired(attempt, copy, removed)  # a keeper the restore withdraws, or another version of the duplicate
+        assert refused.value.code == "RECOVERY_RETIREMENT_UNRESOLVED"
+    assert mr._pending_retired(pending, copy, {duplicate}) == set()  # withdrawn anyway: nothing to decide
