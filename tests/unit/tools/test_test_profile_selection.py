@@ -693,3 +693,12 @@ def test_any_other_change_set_collects_the_whole_suite(changes: tuple, records: 
 def test_a_malformed_record_declaration_is_refused(body: str, complaint: str) -> None:
     with pytest.raises(profiles.ManifestError, match=complaint):
         profiles.load_manifest('schema = "test-profiles-v1"\n' + body)
+
+
+def test_the_isolated_rule_names_nodes_and_a_dead_pattern_is_reported() -> None:
+    manifest = profiles.load_manifest('schema = "test-profiles-v1"\n[isolated]\nnodes = ["tests/unit/test_core.py::test_a", "tests/unit/test_gone.py::test_a"]\nwhy = "w"\n')
+    classification = profiles.classify_nodes(_NODES, manifest)
+    assert classification.isolated == frozenset({"tests/unit/test_core.py::test_a"})
+    assert "isolated: tests/unit/test_gone.py::test_a" in classification.unmatched
+    with pytest.raises(profiles.ManifestError, match="isolated"):
+        profiles.load_manifest('schema = "test-profiles-v1"\n[isolated]\nnodes = ["tests/unit/test_core.py"]\nwhy = "w"\n')

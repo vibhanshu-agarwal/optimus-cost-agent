@@ -706,6 +706,38 @@ def test_current_source_guards_are_gates_or_audit_current(classification: profil
             assert set(found.values()) <= {"gates", "audit-current"}, (category, found)
 
 
+def test_every_run_folder_snapshot_is_isolated(manifest: profiles.ProfileManifest) -> None:
+    """Issue 735: a commit's sessions overlap in one checkout, and each session's nested pytest runs add folders to
+    its tmp/test-runs. A test that lists that folder to prove nothing new appeared must run alone: every test function
+    that lists it, directly or through a helper in its module, is in the manifest's [isolated] rule."""
+    import ast
+
+    from tools.tracked_repository_files import tracked_repository_files
+
+    found: set[str] = set()
+    for path in tracked_repository_files(_ROOT, pathspecs=["tests"]):
+        if path.suffix != ".py" or "test-runs" not in (text := path.read_text(encoding="utf-8")):
+            continue
+        tree = ast.parse(text)
+        functions = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+        def lists_runs(function: ast.AST) -> bool:
+            return any(
+                isinstance(call, ast.Call) and ast.unparse(call.func).endswith(("listdir", "iterdir", "scandir", "glob"))
+                and "test-runs" in ast.unparse(call) and re.search(r"\b_?(REPO_)?ROOT\b", ast.unparse(call)) is not None
+                for call in ast.walk(function)
+            )  # the checkout's own run-record folder; a tmp_path copy is the test's own
+
+        snapshots = {name for name, function in functions.items() if lists_runs(function)}
+        relative = path.relative_to(_ROOT).as_posix()
+        for name, function in functions.items():
+            called = {node.id for node in ast.walk(function) if isinstance(node, ast.Name)}
+            if name.startswith("test") and (name in snapshots or called & snapshots):
+                found.add(f"{relative}::{name}")
+    assert found, "the scan found no run-folder snapshot at all: the check itself is broken"
+    assert sorted(node for node in found if not any(node == pattern or node.startswith(pattern + "[") for pattern in manifest.isolated)) == []
+
+
 def test_every_selection_declaration_still_names_something(
     classification: profiles.Classification, manifest: profiles.ProfileManifest,
 ) -> None:

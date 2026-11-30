@@ -757,3 +757,14 @@ def test_record_facts_read_the_bytes_under_test(repo: Path) -> None:
         (repo / "reports" / "r.json").write_text(body, encoding="utf-8")
         changes = profiles.ChangeSet("commit", (profiles.Change("M", "reports/r.json"), profiles.Change("M", "other.json")))
         assert run_profile.record_facts(repo, changes, manifest).records == (("reports/r.json", *expected),)
+
+
+def test_an_isolated_node_runs_alone_after_the_overlapping_sessions(tmp_path: Path) -> None:
+    nodes = (_LOAD, _REPEAT)
+    selection = profiles.Selection("commit", "selected", nodes, dict.fromkeys(nodes, "x"), (), (), {}, (), (), (), "none")
+    classification = profiles.Classification({_LOAD: "gates", _REPEAT: "core"}, {}, {}, (), isolated=frozenset({_REPEAT}))
+    env = _env(tmp_path, OPTIMUS_TEST_PROFILE_PROBE_LOAD_SECONDS="3")
+    verdict, code, subruns, _, detail = run_profile.execute(run_profile.ROOT, tmp_path / "out", selection, classification, env=env)
+    assert (verdict, code) == ("pass", run_profile.EXIT_PASS), detail
+    assert [result.name for result in subruns] == ["gates", "isolated"]
+    assert subruns[1].nodes == (_REPEAT,) and subruns[0].finished_utc <= subruns[1].started_utc

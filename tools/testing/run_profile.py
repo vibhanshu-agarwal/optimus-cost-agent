@@ -636,16 +636,23 @@ def execute(
     try:
         if selection.profile == "commit":
             # Issue 735: a commit's gates, its other selected tests and its quick current audits are three ordinary
-            # sessions of disjoint nodes, run side by side so the commit waits for the longest, not their sum.
-            gates = tuple(node for node in main if classification.tiers[node] == "gates")
-            rest = tuple(node for node in main if node not in set(gates))
+            # sessions of disjoint nodes, run side by side so the commit waits for the longest, not their sum. Nodes
+            # the manifest isolates (they observe the checkout's shared run-record folder) run alone afterwards.
+            isolated = tuple(node for node in selection.nodes if node in classification.isolated)
+            gates = tuple(node for node in main if classification.tiers[node] == "gates" and node not in classification.isolated)
+            rest = tuple(node for node in main if node not in set(gates) and node not in classification.isolated)
+            overlapping = tuple(node for node in audits if node not in classification.isolated)
             started = [
                 start_subrun(root, out_dir / "subruns", name, nodes, env=env, depth=depth)
-                for name, nodes, depth in (("gates", gates, "full"), ("selected", rest, "full"), ("audit-current", audits, "quick"))
+                for name, nodes, depth in (("gates", gates, "full"), ("selected", rest, "full"), ("audit-current", overlapping, "quick"))
                 if nodes
             ]
             for result, process in started:
                 subruns.append(finish_subrun(root, result, process))
+            for name, depth, nodes in (("isolated", "full", tuple(node for node in isolated if node not in audits)),
+                                       ("isolated-audit", "quick", tuple(node for node in isolated if node in audits))):
+                if nodes:
+                    subruns.append(run_subrun(root, out_dir / "subruns", name, nodes, env=env, depth=depth))
         else:
             if main:
                 subruns.append(run_subrun(root, out_dir / "subruns", "selected", main, env=env))

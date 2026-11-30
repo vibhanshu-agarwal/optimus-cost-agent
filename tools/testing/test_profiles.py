@@ -44,7 +44,8 @@ _SELECTION_KEYS = {"broad_paths", "prose_gates", "platform_paths"}
 _INPUT_KEYS = {"paths", "tiers", "files", "why"}
 _PARALLEL_KEYS = {"serial", "why"}
 _RECORD_KEYS = {"path", "schema", "keys", "files", "why"}
-_TOP_KEYS = {"schema", "rules", "tags", "measurement", "selection", "inputs", "parallel", "records"}
+_ISOLATED_KEYS = {"nodes", "why"}
+_TOP_KEYS = {"schema", "rules", "tags", "measurement", "selection", "inputs", "parallel", "records", "isolated"}
 
 
 class ManifestError(ValueError):
@@ -104,6 +105,9 @@ class ProfileManifest:
     # admitted to xdist workers).
     parallel_serial: tuple[str, ...] | None = None
     records: tuple[RecordRule, ...] = ()
+    # Node patterns that observe state every session in a checkout shares (its run-record folder): a commit runs them
+    # alone, after its overlapping sessions end (issue 735).
+    isolated: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,8 @@ class Classification:
     unmatched: tuple[str, ...]
     # Core nodes admitted to xdist workers by the reviewed [parallel] rule (Plan 11.30 Task 5).
     parallel: frozenset[str] = frozenset()
+    # Nodes the manifest's [isolated] rule keeps out of overlapping sessions (issue 735).
+    isolated: frozenset[str] = frozenset()
 
 
 def _strings(value: object, where: str) -> tuple[str, ...]:
@@ -244,8 +250,20 @@ def load_manifest(text: str) -> ProfileManifest:
     records = tuple(_record(table, f"records[{index}]") for index, table in enumerate(record_tables, 1))
     if len({record.path for record in records}) != len(records):
         raise ManifestError("records: a path is declared more than once")
+    isolated = _isolated(data["isolated"]) if "isolated" in data else ()
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    return ProfileManifest(rules, tags, source, float(seconds), slow, digest, broad, prose, platform, inputs, parallel, records)
+    return ProfileManifest(rules, tags, source, float(seconds), slow, digest, broad, prose, platform, inputs, parallel, records, isolated)
+
+
+def _isolated(table: object) -> tuple[str, ...]:
+    if not isinstance(table, dict) or set(table) != _ISOLATED_KEYS:
+        raise ManifestError(f"isolated: needs exactly the keys {sorted(_ISOLATED_KEYS)}")
+    if not isinstance(table["why"], str) or not table["why"].strip():
+        raise ManifestError("isolated: a non-empty why is required")
+    nodes = _strings(table["nodes"], "isolated.nodes")
+    if not nodes or any("::" not in node for node in nodes) or len(set(nodes)) != len(nodes):
+        raise ManifestError("isolated.nodes: distinct `::` node IDs or prefixes, at least one")
+    return nodes
 
 
 def _parallel(table: object) -> tuple[str, ...]:
@@ -328,7 +346,9 @@ def classify_nodes(nodeids: tuple[str, ...], manifest: ProfileManifest) -> Class
         if (rule.label, pattern) not in deciding
     )
     parallel, dead = _parallel_members(tiers, tags, manifest.parallel_serial)
-    return Classification(tiers, origins, tags, unmatched + dead, parallel)
+    isolated = frozenset(node for node in nodeids if any(_node_match(node, pattern) for pattern in manifest.isolated))
+    dead += tuple(f"isolated: {pattern}" for pattern in manifest.isolated if not any(_node_match(node, pattern) for node in isolated))
+    return Classification(tiers, origins, tags, unmatched + dead, parallel, isolated)
 
 
 def _parallel_members(

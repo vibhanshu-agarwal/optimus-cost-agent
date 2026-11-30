@@ -590,6 +590,7 @@ nodes = [
   "tests/unit/tools/test_test_profiles.py::test_current_source_guards_are_gates_or_audit_current",
   "tests/unit/tools/test_test_profiles.py::test_every_selection_declaration_still_names_something",
   "tests/unit/tools/test_test_profiles.py::test_a_session_hook_change_selects_the_run_context_controls",
+  "tests/unit/tools/test_test_profiles.py::test_every_run_folder_snapshot_is_isolated",
 ]
 why = "The manifest's own guards: they hold tests/profiles.toml against the current collected universe and tracked test sources, so every test change must run them. They share one module-scoped collection child (about 20 s), paid by whichever runs first."
 
@@ -890,6 +891,17 @@ files = [
   "tests/unit/tools/test_verify_masterplan_impact.py",
 ]
 why = "Its verified consumer checks plan references in tracked text (plan-directory hygiene); the relocation/digest, docs index and link, work-status and masterplan gates cover a plan move recorded with it. No test reads its fields."
+
+# Issue 735 checkpoint 2: a commit runs its gates, its other tests and its audits as overlapping sessions in one
+# checkout. These nodes assert that no new run record appears in the checkout's tmp/test-runs while their child runs,
+# which any other session's nested pytest would break, so a commit runs them alone after the overlapping sessions.
+# tests/unit/tools/test_test_profiles.py::test_every_run_folder_snapshot_is_isolated keeps this list complete.
+[isolated]
+nodes = [
+  "tests/unit/tools/test_test_profiles.py::test_native_h5_capture_preserves_original_failure_and_later_test",
+  "tests/unit/tools/test_test_profiles.py::test_capture_controls_never_touch_inherited_outer_base",
+]
+why = "They snapshot the checkout's shared run-record folder (H5_FIXTURE_RUN_RECORD_DRIFT)."
 
 [measurement]
 source = "Windows reference run 20261002T203101-45752-c1999b at 3538de06 (default selection with coverage; its run.json records exit 1 and completeness INVALID, so it is diagnostic data, not acceptance, and nodes it did not reach are unmeasured), united with every retained run of the Task 3 source (1f8ca30 + diff 913926d1: Windows 20261004T221712-34340-4aae75 and 20261004T215557-17192-e9c32f, commit hook, 5,107 nodes each, the second exiting 1 on three setup-attributable scanner failures with its phase measurements retained; 20261004T215305-42564-d460ab, focused gate, 1,050; WSL 20261004T215259-491-d7123e and 20261004T215431-1206-a5a1d0, 579 each), and refreshed at Stage B's start with the Stage A Task 6 full runs at acc2a1c (Windows 20261005T075433-47356-fcfdf0 and WSL 20261005T075522-438-1b3ada, 5,467 selected each). A node is listed when setup+call+teardown exceeded explicit_seconds in any of them. Final-run timings are retained as evidence, never written back into a measured candidate, united for main's Plan 12 test delta at integration with the retained I1 commit-hook full Windows run 20261009T150256-45424-5b5e41 (f04c2cd plus the coverage bootstrap, --cov=optimus, 6,883 nodes, COMPLETE, exit 0) and for three integration tool tests with the I2 candidate's focused Windows runs 20261009T193040 and 20261009T193357."
