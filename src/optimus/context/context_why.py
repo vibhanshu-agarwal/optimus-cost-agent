@@ -16,8 +16,9 @@ from dataclasses import dataclass
 from typing import Any, Final, cast
 
 from optimus.acp.memory_notices import escape_text
-from optimus.agent.workspace_context import RankedCandidate, WorkspaceReferenceStatus
+from optimus.agent.workspace_context import HistoryOmission, RankedCandidate, WorkspaceReferenceStatus
 
+_HISTORY_WORDS: Final = {"not_readable": "cannot be read safely", "too_large": "too large for the context", "not_attached": "left out so this message's own files could be prepared"}
 COMMAND: Final = "why"
 DESCRIPTION: Final = "Explain the context the last turn was prepared with"
 HINT: Final = "[page]"
@@ -69,6 +70,7 @@ class ContextFacts:
     stop: str | None
     references: tuple[tuple[str, str], ...]  # (reference, what became of it) for those that did not resolve
     ranked: tuple[tuple[str, tuple[RankedCandidate, ...]], ...]  # an ambiguous reference and its ranked candidates
+    history: tuple[HistoryOmission, ...] = ()  # #555: made only by earlier messages and left out of this turn
 
 
 @dataclass(frozen=True)
@@ -111,7 +113,7 @@ def _facts(result: Any) -> ContextFacts:
     ranked = tuple((item.reference, tuple(item.ranked) or tuple(RankedCandidate(path) for path in item.candidates))
                    for item in result.diagnostics if item.status is WorkspaceReferenceStatus.AMBIGUOUS)
     return ContextFacts(result.used_bytes, result.max_total_bytes, tuple(result.prioritized_paths), tuple(getattr(result, "shown_paths", ())),
-                        tuple(result.omitted_paths), result.blocking_stop_reason, references, ranked)
+                        tuple(result.omitted_paths), result.blocking_stop_reason, references, ranked, tuple(getattr(result, "history_omissions", ())))
 
 
 def capture(*, run_id: str, turn_seq: int, outcome: str, stop: str | None, index: str, contexts: Sequence[Any] | None,
@@ -220,6 +222,13 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
             lines += [f"  - {path(item.path)}" + (f" ({show(item.reasons())})" if item.reasons() and path(item.path) != WITHHELD else "")
                       for item in ranked]
         lines += [f"- required: {path(item)}" for item in facts.required]
+        for item in facts.history:  # #555: never a stop
+            if item.reason == "ambiguous":
+                lines.append(f"- from an earlier message, no longer required: {name(item.reference)} was ambiguous; candidates:")
+                lines += [f"  - {path(candidate)}" for candidate in item.candidates]
+            else:
+                shown = path(item.reference) if getattr(item, "resolved", False) else name(item.reference)
+                lines.append(f"- from an earlier message, no longer required: {shown} ({_HISTORY_WORDS[item.reason]})")
         if not selected:
             lines += [f"- shown: {path(item)}" for item in facts.shown if item not in facts.required]
         lines += [f"- left out for size: {path(item)}" for item in facts.omitted]

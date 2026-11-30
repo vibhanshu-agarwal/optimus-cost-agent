@@ -5,7 +5,7 @@ import ntpath
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 
@@ -150,6 +150,16 @@ def rank_ambiguity(diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], task: 
 
 
 @dataclass(frozen=True)
+class HistoryOmission:
+    """#555: a reference only earlier messages made, left out of this turn. For `/why` alone, which sanitizes and admits it."""
+
+    reference: str
+    reason: str  # "ambiguous", "not_readable", "too_large" or "not_attached" (dropped so the prompt's own files could be prepared)
+    candidates: tuple[str, ...] = ()
+    resolved: bool = False  # `reference` is a resolved workspace path (/why admits it as a file), not the name a message typed
+
+
+@dataclass(frozen=True)
 class WorkspaceContextResult:
     text: str
     max_total_bytes: int
@@ -168,6 +178,7 @@ class WorkspaceContextResult:
     excluded_counts: Mapping[str, int] = field(default_factory=dict)
     # Plan 12.15: the legacy pack's text when an index pack grew past it, tried once only if this text does not fit the route.
     fallback_text: str | None = None
+    history_omissions: tuple[HistoryOmission, ...] = ()  # #555: for the person's notice and /why; never in the text
 
 
 @dataclass(frozen=True)
@@ -257,77 +268,144 @@ def assemble_workspace_context_for_prompt(
                 prioritized_paths.append(resolved_path)
                 seen_resolved.add(resolved_path)
 
-    diagnostic_tuple = rank_ambiguity(tuple(diagnostics), task if prompt is None else prompt, listed=index.by_relative)
-    blocking_stop_reason, blocking_message = _blocking_from_diagnostics(diagnostic_tuple)
+    def attempt(diagnostic_tuple: tuple[WorkspaceReferenceDiagnostic, ...], prioritized_paths: Sequence[str]) -> WorkspaceContextResult:
+        """Main's selection and packing for one set of references, unchanged."""
+        counts = dict(excluded_counts)
+        blocking_stop_reason, blocking_message = _blocking_from_diagnostics(diagnostic_tuple)
 
-    if blocking_stop_reason is not None:
-        return WorkspaceContextResult(
-            text="",
+        if blocking_stop_reason is not None:
+            return WorkspaceContextResult(
+                text="",
+                max_total_bytes=max_total_bytes,
+                used_bytes=0,
+                prioritized_paths=(),
+                omitted_paths=(),
+                diagnostics=diagnostic_tuple,
+                blocking_stop_reason=blocking_stop_reason,
+                blocking_message=blocking_message,
+                policy_revision=policy.revision(),
+                excluded_counts=counts,
+            )
+
+        file_sha256s: dict[str, str] = {}
+        refused: dict[str, str] = {}
+        text, used_bytes, omitted_paths, pack_blocking = _pack_workspace_context(
+            policy,
+            candidate_paths,
             max_total_bytes=max_total_bytes,
-            used_bytes=0,
-            prioritized_paths=(),
-            omitted_paths=(),
-            diagnostics=diagnostic_tuple,
-            blocking_stop_reason=blocking_stop_reason,
-            blocking_message=blocking_message,
+            priority_relative=tuple(prioritized_paths),
+            file_sha256s=file_sha256s,
+            refused=refused,
+        )
+        for reason in refused.values():
+            counts[reason] = counts.get(reason, 0) + 1
+        if any(relative in refused for relative in prioritized_paths):
+            # A required file that became unavailable after listing stops preparation; it is never silently dropped.
+            unavailable_diagnostics = _mark_resolved_refused(diagnostic_tuple, refused)
+            blocking_stop_reason, blocking_message = _blocking_from_diagnostics(unavailable_diagnostics)
+            return WorkspaceContextResult(
+                text="",
+                max_total_bytes=max_total_bytes,
+                used_bytes=0,
+                prioritized_paths=(),
+                omitted_paths=(),
+                diagnostics=unavailable_diagnostics,
+                blocking_stop_reason=blocking_stop_reason,
+                blocking_message=blocking_message,
+                policy_revision=policy.revision(),
+                excluded_counts=counts,
+            )
+        if pack_blocking:
+            too_large_diagnostics = _mark_first_resolved_too_large(diagnostic_tuple)
+            blocking_stop_reason, blocking_message = _blocking_from_diagnostics(too_large_diagnostics)
+            return WorkspaceContextResult(
+                text="",
+                max_total_bytes=max_total_bytes,
+                used_bytes=0,
+                prioritized_paths=(),
+                omitted_paths=(),
+                diagnostics=too_large_diagnostics,
+                blocking_stop_reason=blocking_stop_reason,
+                blocking_message=blocking_message,
+                policy_revision=policy.revision(),
+                excluded_counts=counts,
+            )
+        return WorkspaceContextResult(
+            text=text,
+            max_total_bytes=max_total_bytes,
+            used_bytes=used_bytes,
+            prioritized_paths=tuple(prioritized_paths),
+            omitted_paths=omitted_paths,
+            diagnostics=diagnostic_tuple,  # settled ambiguities are gone (Plan 12.13 Task 4)
+            file_sha256s=file_sha256s,
             policy_revision=policy.revision(),
-            excluded_counts=excluded_counts,
+            excluded_counts=counts,
         )
 
-    file_sha256s: dict[str, str] = {}
+    first = attempt(rank_ambiguity(tuple(diagnostics), task if prompt is None else prompt, listed=index.by_relative), prioritized_paths)
+    if first.blocking_stop_reason is None or prompt is None or prompt == task:
+        return first  # #555 I1: a turn that succeeds on main is main's turn
+    # #555: at most two more calls, each main's own: without the earlier references that cannot be attached, then with the prompt's
+    # own alone. Local packing only, no network, so they are not interruptible here; a cancelled turn's result is discarded and says
+    # nothing. The request is the pack that results: the model is told nothing new, as when an older turn's file is not selected.
+    # What was dropped is known here, before any pack, and returned for the person's notice and /why only.
+    own, history, dropped = _by_origin(prompt, task, policy, index)
+    if not history and not dropped:
+        return first  # the stop is the prompt's own
+    alone = {path: reason for path in history if (reason := _unattachable_alone(policy, path, max_total_bytes)) is not None}
+    history = tuple(path for path in history if path not in alone)
+    dropped = (*dropped, *(HistoryOmission(path, reason, resolved=True) for path, reason in alone.items()))
+    own_paths = list(dict.fromkeys(item.candidates[0] for item in own if item.status is WorkspaceReferenceStatus.RESOLVED))
+    if dropped:  # the earlier references that cannot be attached go; the ones that can stay
+        kept = tuple(WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history)
+        second = attempt((*own, *kept), [*own_paths, *history])
+        if second.blocking_stop_reason is None:
+            return replace(second, history_omissions=dropped)
+    left_out = (*dropped, *(HistoryOmission(path, "not_attached", resolved=True) for path in history))
+    final = attempt(own, own_paths)  # exactly a fresh thread's call for this prompt
+    return final if final.blocking_stop_reason is not None else replace(final, history_omissions=left_out)
+
+
+def _unattachable_alone(policy: FilePolicy, relative: str, max_total_bytes: int) -> str | None:
+    """#555 N1: main's own packing of one required file, on that file alone: "not_readable" if the policy refuses it now,
+    "too_large" if it alone is over the cap, None if it can be attached."""
     refused: dict[str, str] = {}
-    text, used_bytes, omitted_paths, pack_blocking = _pack_workspace_context(
-        policy,
-        candidate_paths,
-        max_total_bytes=max_total_bytes,
-        priority_relative=tuple(prioritized_paths),
-        file_sha256s=file_sha256s,
-        refused=refused,
-    )
-    for reason in refused.values():
-        excluded_counts[reason] = excluded_counts.get(reason, 0) + 1
-    if any(relative in refused for relative in prioritized_paths):
-        # A required file that became unavailable after listing stops preparation; it is never silently dropped.
-        unavailable_diagnostics = _mark_resolved_refused(diagnostic_tuple, refused)
-        blocking_stop_reason, blocking_message = _blocking_from_diagnostics(unavailable_diagnostics)
-        return WorkspaceContextResult(
-            text="",
-            max_total_bytes=max_total_bytes,
-            used_bytes=0,
-            prioritized_paths=(),
-            omitted_paths=(),
-            diagnostics=unavailable_diagnostics,
-            blocking_stop_reason=blocking_stop_reason,
-            blocking_message=blocking_message,
-            policy_revision=policy.revision(),
-            excluded_counts=excluded_counts,
-        )
-    if pack_blocking:
-        too_large_diagnostics = _mark_first_resolved_too_large(diagnostic_tuple)
-        blocking_stop_reason, blocking_message = _blocking_from_diagnostics(too_large_diagnostics)
-        return WorkspaceContextResult(
-            text="",
-            max_total_bytes=max_total_bytes,
-            used_bytes=0,
-            prioritized_paths=(),
-            omitted_paths=(),
-            diagnostics=too_large_diagnostics,
-            blocking_stop_reason=blocking_stop_reason,
-            blocking_message=blocking_message,
-            policy_revision=policy.revision(),
-            excluded_counts=excluded_counts,
-        )
-    return WorkspaceContextResult(
-        text=text,
-        max_total_bytes=max_total_bytes,
-        used_bytes=used_bytes,
-        prioritized_paths=tuple(prioritized_paths),
-        omitted_paths=omitted_paths,
-        diagnostics=diagnostic_tuple,  # settled ambiguities are gone (Plan 12.13 Task 4)
-        file_sha256s=file_sha256s,
-        policy_revision=policy.revision(),
-        excluded_counts=excluded_counts,
-    )
+    blocking = _pack_workspace_context(policy, [policy.root / relative], max_total_bytes=max_total_bytes, priority_relative=(relative,),
+                                       file_sha256s={}, refused=refused)[3]
+    return "not_readable" if refused else "too_large" if blocking else None
+
+
+def _by_origin(prompt: str, text: str, policy: FilePolicy, index: _EligibleFileIndex,
+               hints_for: Callable[[Sequence[str], Sequence[str]], RankingHints] | None = None,
+               ) -> tuple[tuple[WorkspaceReferenceDiagnostic, ...], tuple[str, ...], tuple[HistoryOmission, ...]]:
+    """#555: the prompt's own references, read as a fresh thread reads the prompt (ranked and settled on it alone); the files only
+    earlier messages name that resolve, not already the prompt's; and the earlier references that did not resolve. A NOT_FOUND
+    earlier reference resolves to nothing, as on main."""
+    exists = _exists_in(policy.root, index)
+    own = rank_ambiguity(tuple(item for reference in _extract_file_references(prompt, exists, index.by_relative)
+                               if (item := _resolve_reference(reference, policy, index)) is not None), prompt, hints_for, index.by_relative)
+    named = {item.reference for item in own}
+    attached = {item.candidates[0] for item in own if item.status is WorkspaceReferenceStatus.RESOLVED}
+    history: list[str] = []
+    dropped: dict[str, HistoryOmission] = {}
+    for reference in _extract_file_references(text, exists, index.by_relative):
+        item = None if reference in named else _resolve_reference(reference, policy, index)
+        if item is None or item.status is WorkspaceReferenceStatus.NOT_FOUND:
+            continue
+        if item.status is WorkspaceReferenceStatus.RESOLVED:
+            if item.candidates[0] not in attached and item.candidates[0] not in history:
+                history.append(item.candidates[0])
+        elif not (item.status is WorkspaceReferenceStatus.AMBIGUOUS and set(item.candidates) & attached):  # the prompt settles it
+            dropped.setdefault(reference, HistoryOmission(reference, "ambiguous" if item.status is WorkspaceReferenceStatus.AMBIGUOUS
+                                                          else "not_readable", item.candidates))
+    return own, tuple(history), tuple(dropped.values())
+
+
+def resolve_by_origin(prompt: str, text: str, policy: FilePolicy, listed: Sequence[str],
+                      hints_for: Callable[[Sequence[str], Sequence[str]], RankingHints] | None = None,
+                      ) -> tuple[tuple[WorkspaceReferenceDiagnostic, ...], tuple[str, ...], tuple[HistoryOmission, ...]]:
+    """`_by_origin` against an already known listing of admitted files (the context index's path)."""
+    return _by_origin(prompt, text, policy, _build_eligible_file_index([policy.root / path for path in listed], policy.root), hints_for)
 
 
 def resolve_task_references(task: str, policy: FilePolicy, listed: Sequence[str]) -> tuple[WorkspaceReferenceDiagnostic, ...]:
