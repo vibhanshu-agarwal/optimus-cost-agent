@@ -1,4 +1,13 @@
 {
+ "approval": {
+  "approved_contract_sha256": "hex:0a3ed580f182b4bccfe7fdeb822b2eb8cb6acba8f6726404ca429386ec87a3a0",
+  "by": "operator",
+  "date": "2026-11-30",
+  "gold_sha256": "hex:4d815ccb0f5c741381e90cbe73c5aa03c4112cee7cfdacee299586bd6bdd13fa",
+  "scope": "the case manifest (25 sealed cases, 8 with optional-slot competition, 4 public controls), the custody (Codex round 134 holds the gold outside the repository) and the 18 fixed gates",
+  "source": "Claude's chat",
+  "words": "Approve the set"
+ },
  "custody": {
   "author_and_holder": "codex (round 134)",
   "authored_before_ranker": "no record_outcome, strength selector or memory_learning.py exists at the source commit",
@@ -342,5 +351,5 @@
  },
  "schema": "plan12-memory-m6.evaluation-contract.v1",
  "source": "git:e4780fa771749e9eff30a568c42a455dcb84d35f",
- "state": "drafted in Task 0; awaiting the operator's approval of the case manifest, custody and fixed gates; gold unopened"
+ "state": "approved by the operator in Task 0; gold unopened; opens once at Task 6 qualification"
 }

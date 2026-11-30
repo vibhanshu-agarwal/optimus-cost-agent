@@ -126,7 +126,7 @@
   {"prerequisite": "Comparable base coverage", "plan_value": "unknown", "now": "yes", "evidence": "coverage_base above"},
   {"prerequisite": "Isolated stores, role and grants, credentials and client setup", "plan_value": "unknown", "now": "designed, not provisioned", "evidence": "isolated_topology and postgres above; each container, keyring write and client session needs its own release; live grants are checked in Task 3"},
   {"prerequisite": "Hash acceptance, issue and filing", "plan_value": "no", "now": "yes", "evidence": "authority above"},
-  {"prerequisite": "Sealed set and fixed gates", "plan_value": "no", "now": "drafted by Codex, awaiting operator approval", "evidence": "evaluation-contract.json"},
+  {"prerequisite": "Sealed set and fixed gates", "plan_value": "no", "now": "yes", "evidence": "evaluation-contract.json; operator, 2026-11-30, chat: \"Approve the set\" (manifest, custody and gates)"},
   {"prerequisite": "Paid provider work", "plan_value": "no", "now": "unneeded", "evidence": "required evidence is zero-paid; attempts and USD zero"}
  ]
 }
