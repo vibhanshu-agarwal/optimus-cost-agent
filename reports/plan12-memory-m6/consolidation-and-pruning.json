@@ -88,7 +88,9 @@
    "F8 only agent lessons record or read outcomes",
    "F10 tests: restore starts with no outcome evidence, ordinal mapping through failures and a stop, the real runner's TEST step feeding the join, a served pinned lesson keeping its slot, the event fence, a user item saved between admission and merge, an incomplete listing"
   ],
-  "ruled_limits": [],
+  "ruled_limits": [
+   "the mapped-restore residual is accepted as is: when the Gateway's journal purges a keeper while the host withdraws its pending duplicate, both copies of that statement are gone, the privacy-safe side; no Gateway-side keeper check is added"
+  ],
   "revert_checks": "Task 1 12/12, Task 2 11/11 and the CP1 fixes 10/10 caught (optimus-handoff/p1216-task2/cp1_checks.py)",
   "tests_after_fixes": {
    "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider tests/unit/context_engine tests/unit/usage tests/unit/optimus_gateway -k \"memory or gate or projection or usage\" tests/unit/context/test_memory_learning.py tests/unit/context/test_memory_extractor.py tests/unit/context/test_memory_extraction.py tests/unit/context/test_memory_recovery.py tests/unit/context/test_memory_serving.py tests/unit/context/test_authored_memory.py tests/unit/context/test_context_why.py tests/unit/context/test_memory_store_setup.py tests/unit/acp/test_memory_commands.py tests/unit/acp/test_memory_outcome_credit.py tests/unit/acp/test_memory_prune_suggestions.py tests/unit/acp/test_memory_extraction_wiring.py tests/unit/acp/test_memory_notices.py",
@@ -183,6 +185,13 @@
     "receipt": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task2\round5-targeted.log"
    }
   },
-  "open_for_operator": "Codex (fifth answer, comment on #738): during a mapped restore the Gateway can purge the keeper from its own journal while the host withdraws a pending duplicate, leaving both gone. Claude's assessment: both copies of that statement are then gone only because the user purged the keeper, the privacy-safe side (nothing forgotten is served; at worst an agent lesson whose identical twin the user purged also goes). The alternative, the Gateway validating keeper survival after its journals, is a restore contract change of about half a day. Operator ruling owed."
+  "operator_acceptance": {
+   "by": "operator",
+   "date": "2026-11-30",
+   "source": "Claude's chat",
+   "words": "Accept CP1 as ruled",
+   "ruling": "the mapped-restore residual is accepted as is: when the Gateway's journal purges a keeper while the host withdraws its pending duplicate, both copies of that statement are gone, the privacy-safe side; no Gateway-side keeper check is added",
+   "accepted_head": "git:464094c"
+  }
  }
 }
