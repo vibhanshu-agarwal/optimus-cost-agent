@@ -34,7 +34,16 @@ from optimus.acp.launch_approvals import ApprovalError, KeyringApprovalStore
 from optimus.acp.operator_paths import WorkspaceRuntimeRootError, require_workspace_runtime_root
 from optimus.acp.trusted_paths import resolve_trusted_operator_roots, resolve_workspace_identity
 from optimus.runtime.process_tree import kill_tree, popen, wait_for_empty
-from tests.support.acp_scenarios import FIXTURE, SCENARIO_DIR, SCENARIOS, calls_of, expected_files, scenario_problems
+from tests.support.acp_scenarios import (
+    ANSWER,
+    FIXTURE,
+    SCENARIO_DIR,
+    SCENARIOS,
+    calls_of,
+    expected_files,
+    model_calls_of,
+    scenario_problems,
+)
 from tests.support.acp_suite_slot import SEED_FILES, Slot, SlotError, git
 from tests.support.keyring_isolation import keyring_for_test
 
@@ -208,7 +217,13 @@ def _run_scenario(slot: Slot, name: str) -> dict[str, Any]:
     assert manifest["after"] == manifest["before"], f"the code under test changed during the run; evidence {out}"
     results = json.loads((out / "results.json").read_text(encoding="utf-8")) if manifest["artifacts"]["results.json"] else {"error": "no results.json"}
     assert manifest["runner_exit"] == 0 and results["error"] is None, f"runner failed ({manifest['runner_exit']}): {results['error']}; evidence {out}"
-    return _evidence(scenario, out)
+    evidence = _evidence(scenario, out)
+    # A launch the agent refused (its own gate, e.g. REDIS_IDENTITY_UNCONFIRMED) answers session/new with a "refused-"
+    # session and explains itself in the first reply: say that once, instead of every step failing on its own.
+    refused = [m for m in evidence["wire"] if m["_direction"] == "inbound" and str((m.get("result") or {}).get("sessionId", "")).startswith("refused-")]
+    first_text = next((step.get("text", "") for step in results["steps"] if "text" in step), "")
+    assert not refused, f"the agent refused to start: {' '.join(line for line in first_text.splitlines() if line.strip())[:600]}; evidence {out}"
+    return evidence
 
 
 def _evidence(scenario: dict[str, Any], out: Path) -> dict[str, Any]:
@@ -279,6 +294,40 @@ def _turn_calls(run: dict[str, Any], step: dict[str, Any]) -> list[dict[str, Any
     boundary = [row for row in run["stub"] if sent_from <= _when(row["at"]) < sent_to or reply_from <= _when(row["at"]) < reply_to]
     assert boundary == [], f"inconclusive: an upstream call was admitted in the same millisecond as step {step['id']}'s prompt or reply ({boundary})"
     return [row for row in run["stub"] if sent_to <= _when(row["at"]) < reply_from]
+
+
+def _turn_sequence(run: dict[str, Any], step: dict[str, Any]) -> list[str]:
+    """This turn's upstream calls and the client's permission answers ("answer"), in the order they happened. An
+    admission inside an answer's wire millisecond cannot be ordered against it, so it fails as inconclusive."""
+    _, _, turn = _turn(run, step)
+    asked = {m["id"] for m in turn if m["_direction"] == "inbound" and m.get("method") == "session/request_permission"}
+    answers = [m for m in turn if m["_direction"] == "outbound" and "method" not in m and m.get("id") in asked]
+    rows = _turn_calls(run, step)
+    events = [(_when(row["at"]), f"{row['kind']} {row['case']}") for row in rows]
+    for answer in answers:
+        start, end = _wire_span(answer)
+        same_ms = [row for row in rows if start <= _when(row["at"]) < end]
+        assert same_ms == [], f"inconclusive: an upstream call was admitted in the same millisecond as a permission answer ({same_ms})"
+        events.append((start, ANSWER))
+    return [label for _, label in sorted(events, key=lambda event: event[0])]
+
+
+def _trace_rows(run: dict[str, Any], step: dict[str, Any], expected: dict[str, Any]) -> list[dict[str, Any]]:
+    """Debug-trace rows logged strictly inside this turn that hold `expected`'s message and data values. A matching row
+    in the prompt's or the reply's millisecond cannot be placed in the turn, so it fails as inconclusive."""
+    prompt, reply, _ = _turn(run, step)
+    (prompt_from, opened), (closed, reply_to) = _wire_span(prompt), _wire_span(reply)
+
+    def holds(row: dict[str, Any]) -> bool:
+        data = row.get("data") or {}
+        return row.get("message") == expected["message"] and all(data.get(key) == value for key, value in expected["data"].items())
+
+    stamped = [(datetime.fromtimestamp(row["timestamp"] / 1000, UTC), row) for row in run["trace"] if holds(row)]
+    inside = [row for at, row in stamped if opened <= at and at + WIRE_TICK <= closed]
+    if not inside:
+        boundary = [row for at, row in stamped if prompt_from <= at < reply_to]
+        assert boundary == [], f"inconclusive: the trace row {expected} was logged in the prompt's or the reply's millisecond"
+    return inside
 
 
 def _outcome(step: dict[str, Any]) -> tuple[str | None, str | None]:
@@ -361,7 +410,7 @@ def test_zero_paid_every_model_call_was_scripted_in_order_inside_its_turn(runs, 
     run = runs(name)
     rows = run["stub"]
     assert all(row["outcome"] == "served" for row in rows), [row for row in rows if row["outcome"] != "served"]
-    assert _call_names(rows) == [call for step in run["scenario"]["steps"] for call in calls_of(step)]
+    assert _call_names(rows) == [call for step in run["scenario"]["steps"] for call in model_calls_of(step)]
     for kind, case in {(row["kind"], row["case"]) for row in rows}:
         assert [row["index"] for row in rows if (row["kind"], row["case"]) == (kind, case)] == list(range(len([r for r in rows if (r["kind"], r["case"]) == (kind, case)]))), f"{kind} {case} replies out of script order"
     in_turns = [row for step in _prompt_steps(run["scenario"]) for row in _turn_calls(run, step)]
@@ -386,7 +435,18 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         assert got["files"] == expected_files(run["scenario"], SEED_FILES, index), f"workspace after {step['id']}"
 
     def calls() -> None:
-        assert _call_names(_turn_calls(run, step)) == calls_of(step), "the upstream calls made during this turn"
+        assert _turn_sequence(run, step) == calls_of(step), "the upstream calls and permission answers of this turn, in order"
+
+    def chat_models() -> None:
+        models = [row["model"] for row in _turn_calls(run, step) if row["kind"] == "chat"]
+        labels = expect["chat_models"]
+        assert len(models) == len(labels), f"{len(models)} chat calls, {len(labels)} labels"
+        for i, j in ((i, j) for i in range(len(labels)) for j in range(len(labels))):
+            assert (models[i] == models[j]) == (labels[i] == labels[j]), f"chat calls {i + 1} and {j + 1}: models {models[i]} and {models[j]}, labels {labels[i]} and {labels[j]}"
+
+    def trace() -> None:
+        for expected in expect["trace"]:
+            assert _trace_rows(run, step, expected), f"no debug-trace row in this turn holds {expected}"
 
     def permissions() -> None:
         answered = [p["answered"] for p in got["permissions"]]
@@ -400,7 +460,8 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         assert _outcome(got) == tuple(expect["stop"]), f"stop {_outcome(got)}"
 
     def text() -> None:
-        assert expect["text"] in got["text"], f"{expect['text']!r} not in the agent's text"
+        for part in [expect["text"]] if isinstance(expect["text"], str) else expect["text"]:
+            assert part in got["text"], f"{part!r} not in the agent's text"
 
     def cancel() -> None:
         assert got["result"]["status"] == "cancelled"
@@ -426,8 +487,8 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
 
     if "prompt" not in step:
         return {"files": files}
-    named = {"files": files, "calls": calls, "permissions": permissions, "options": options, "stop": stop, "text": text, "cancel": cancel, "max_seconds": max_seconds, "usage": usage}
-    present = {"options": "options" in expect, "text": "text" in expect, "cancel": "cancel" in step, "max_seconds": "max_seconds" in expect}
+    named = {"files": files, "calls": calls, "chat_models": chat_models, "permissions": permissions, "options": options, "stop": stop, "text": text, "trace": trace, "cancel": cancel, "max_seconds": max_seconds, "usage": usage}
+    present = {"options": "options" in expect, "text": "text" in expect, "cancel": "cancel" in step, "max_seconds": "max_seconds" in expect, "chat_models": "chat_models" in expect, "trace": "trace" in expect}
     return {name: check for name, check in named.items() if present.get(name, True)}
 
 

@@ -8,8 +8,8 @@
     {"id": "why-before-any-turn", "prompt": "/why",
      "expect": {"calls": [], "stop": ["end_turn", null], "text": "No context explanation is available for this session yet.", "usage": "none"}},
     {"id": "a-turn", "prompt": "[s:W1-a] Write why.py.", "answers": ["approve"],
-     "expect": {"calls": ["systemone W1-a", "chat W1-a"], "stop": ["end_turn", "completed"], "files": {"why.py": "w = 1\n"}, "usage": "reported"}},
+     "expect": {"calls": ["systemone W1-a", "chat W1-a", "answer"], "stop": ["end_turn", "completed"], "files": {"why.py": "w = 1\n"}, "usage": "reported"}},
     {"id": "why-after-a-turn", "prompt": "/why",
-     "expect": {"calls": [], "stop": ["end_turn", null], "text": "Context explanation for turn 1 of this session", "usage": "none"}}
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": ["Context explanation for turn 1 of this session", "main model requests sent: 1; planning rounds: 1", "outcome: completed"], "usage": "none"}}
   ]
 }

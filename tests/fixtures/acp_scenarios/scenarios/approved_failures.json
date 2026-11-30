@@ -9,12 +9,12 @@
   },
   "steps": [
     {"id": "under-a-file", "prompt": "[s:F1-a] Write README.md/x.py.", "answers": ["approve"],
-     "expect": {"calls": ["systemone F1-a", "chat F1-a"], "stop": ["end_turn", "failed"], "text": "was not applied", "usage": "reported"}},
+     "expect": {"calls": ["systemone F1-a", "chat F1-a", "answer"], "stop": ["end_turn", "failed"], "text": "was not applied", "usage": "reported"}},
     {"id": "policy-refused", "prompt": "[s:F2-a] Write the environment settings file.", "answers": ["approve"],
-     "expect": {"calls": ["systemone F2-a", "chat F2-a"], "stop": ["end_turn", "failed"], "text": "A safety check refused the file change", "usage": "reported"}},
+     "expect": {"calls": ["systemone F2-a", "chat F2-a", "answer"], "stop": ["end_turn", "failed"], "text": "A safety check refused the file change", "usage": "reported"}},
     {"id": "make-folder", "prompt": "[s:F3-a] Write d/x.py.", "answers": ["approve"],
-     "expect": {"calls": ["systemone F3-a", "chat F3-a"], "stop": ["end_turn", "completed"], "files": {"d/": "<dir>", "d/x.py": "x = 1\n"}, "usage": "reported"}},
+     "expect": {"calls": ["systemone F3-a", "chat F3-a", "answer"], "stop": ["end_turn", "completed"], "files": {"d/": "<dir>", "d/x.py": "x = 1\n"}, "usage": "reported"}},
     {"id": "onto-a-folder", "prompt": "[s:F4-a] Write d.", "answers": ["approve"],
-     "expect": {"calls": ["systemone F4-a", "chat F4-a"], "stop": ["end_turn", "failed"], "text": "was not applied", "usage": "reported"}}
+     "expect": {"calls": ["systemone F4-a", "chat F4-a", "answer"], "stop": ["end_turn", "failed"], "text": "was not applied", "usage": "reported"}}
   ]
 }

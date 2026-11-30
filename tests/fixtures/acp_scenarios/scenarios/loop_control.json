@@ -30,16 +30,20 @@
   },
   "steps": [
     {"id": "repeat-then-stop", "prompt": "[s:L1-a] Read the readme.", "answers": ["loop-stop"],
-     "expect": {"calls": ["systemone L1-a", "chat L1-a", "chat L1-a", "chat L1-a", "chat L1-a", "chat L1-a", "chat L1-a", "chat L1-a"],
+     "expect": {"calls": ["systemone L1-a", "chat L1-a", "chat L1-a", "chat L1-a", "chat L1-a", "chat L1-a", "chat L1-a", "chat L1-a", "answer"],
+                "chat_models": ["easy", "easy", "easy", "easy", "stronger", "stronger", "stronger"],
                 "stop": ["end_turn", "failed"], "options": [["loop-continue:allow_once", "loop-stop:reject_once"]],
                 "text": "Planning stopped after repeated non-progress read requests", "usage": "reported"}},
     {"id": "repeat-then-continue", "prompt": "[s:L2-a] Read the readme, then write loop.py.", "answers": ["loop-continue", "approve"],
-     "expect": {"calls": ["systemone L2-a", "chat L2-a", "chat L2-a", "chat L2-a", "chat L2-a", "chat L2-a", "chat L2-a", "chat L2-a", "chat L2-a"],
+     "expect": {"calls": ["systemone L2-a", "chat L2-a", "chat L2-a", "chat L2-a", "chat L2-a", "chat L2-a", "chat L2-a", "chat L2-a", "answer", "chat L2-a", "answer"],
+                "chat_models": ["easy", "easy", "easy", "easy", "stronger", "stronger", "stronger", "stronger"],
                 "stop": ["end_turn", "completed"],
                 "options": [["loop-continue:allow_once", "loop-stop:reject_once"], ["approve:allow_once", "cancel:reject_once"]],
                 "text": "Auto: escalating to", "files": {"loop.py": "looped\n"}, "usage": "reported"}},
     {"id": "cancel-at-checkin", "prompt": "[s:L3-a] Read the readme.", "cancel": "on_permission",
-     "expect": {"calls": ["systemone L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a"],
+     "expect": {"calls": ["systemone L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "answer"],
+                "chat_models": ["easy", "easy", "easy", "easy", "stronger", "stronger", "stronger"],
+                "options": [["loop-continue:allow_once", "loop-stop:reject_once"]],
                 "stop": ["cancelled", "cancelled"], "max_seconds": 5, "usage": "reported", "gaps": {"usage": "#750"}}}
   ]
 }

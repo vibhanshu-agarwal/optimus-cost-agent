@@ -14,7 +14,8 @@ SOUND = {
     "name": "x",
     "stub": {"A": {"chat": [{"content": "hi"}]}, "B": {"chat": [{"delay": 5, "content": "late"}]}},
     "steps": [
-        {"id": "a", "prompt": "[s:A]", "answers": ["approve"], "expect": {"calls": ["chat A"], "stop": ["end_turn", "completed"], "usage": "reported", "files": {"d/": "<dir>", "d/f.py": "f\n"}}},
+        {"id": "a", "prompt": "[s:A]", "answers": ["approve"], "expect": {"calls": ["chat A", "answer"], "stop": ["end_turn", "completed"], "usage": "reported", "files": {"d/": "<dir>", "d/f.py": "f\n"},
+                                                                                    "chat_models": ["m"], "text": ["a", "b"], "trace": [{"message": "planning turn settled", "data": {"read_byte_counts": [6]}}]}},
         {"id": "b", "prompt": "[s:B]", "cancel": "in_model_call", "expect": {"calls": ["chat B"], "stop": ["cancelled", "cancelled"], "usage": "reported", "max_seconds": 5, "gaps": {"usage": "#750", "max_seconds": "#441"}}},
     ],
 }
@@ -64,6 +65,11 @@ def _broken(change) -> dict:
         pytest.param(lambda s: s.update(name="y"), "equal to the file name", id="name-not-the-file-name"),
         pytest.param(lambda s: s["stub"].update(C={"systemone": [{"tier": []}]}), "tier must be one of", id="tier-not-text"),
         pytest.param(lambda s: s["steps"][0]["expect"].update(stop=["end_turn", 3]), "stop is [stopReason, outcome]", id="stop-outcome-not-text"),
+        pytest.param(lambda s: s["steps"][0]["expect"]["calls"].remove("answer"), "one 'answer' per permission answer", id="answer-marker-missing"),
+        pytest.param(lambda s: s["steps"][1]["expect"]["calls"].append("answer"), "one 'answer' per permission answer", id="answer-marker-without-a-question"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(chat_models=["m", "n"]), "one label per chat call", id="chat-models-count"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(text=[]), "text is a string or a non-empty list", id="text-empty-list"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(trace=[{"message": "x"}]), "trace is a list of", id="trace-without-data"),
         pytest.param(lambda s: s["steps"][0]["expect"].update(stop=[None, "completed"]), "stop is [stopReason, outcome]", id="stop-reason-null"),
         pytest.param(lambda s: s["steps"].append({"id": "m", "set_mode": None}), "set_mode is a mode id", id="set-mode-null"),
         pytest.param(lambda s: s["steps"].append({"id": "c", "set_config": None}), "set_config is", id="set-config-null"),
