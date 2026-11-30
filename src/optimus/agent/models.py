@@ -198,6 +198,8 @@ class AgentRunResult(BaseModel):
     mutation_count: int = Field(default=0, ge=0)
     provider_keys_resolvable: tuple[str, ...] = ()
     plan_hash: str | None = None
+    # Plan 12.16 (Codex CP1): the approval an approved run applied; in RAM only, excluded from every dump.
+    approval_id: str | None = Field(default=None, exclude=True)
     stop_reason: str | None = None
     edit_failure_code: str | None = None  # the closed EDIT_* code of an EDIT_NOT_APPLICABLE run (#407)
     candidate_plan_text: str | None = None

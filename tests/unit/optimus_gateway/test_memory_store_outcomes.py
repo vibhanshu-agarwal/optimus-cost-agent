@@ -24,7 +24,7 @@ def served_at(service: Any, item: str = ITEM) -> str:
 
 
 def record(service: Any, token: int, run: str, at: int, verdict: str = "passed", version: int = 1, *, credit: bool | None = None,
-           stream: str | None = None, epoch: int = 0) -> tuple[int, dict[str, Any]]:
+           stream: str | None = None, epoch: str = "") -> tuple[int, dict[str, Any]]:
     return call(service, {"op": "record_outcome", "project": "p-1", "token": token, "item": ITEM, "version": version,
                           "run_id": run, "verdict": verdict, "settled_at_ms": at,
                           "stream_id": stream if stream is not None else served_at(service),
@@ -119,7 +119,7 @@ def test_a_purge_clears_the_evidence(tmp_path: Path) -> None:
 def test_an_unknown_item_or_a_lost_lease_writes_nothing(admitted: tuple[Any, Any, int]) -> None:
     service, server, token = admitted
     body = {"op": "record_outcome", "project": "p-1", "token": token, "item": "m-" + "f" * 16, "version": 1, "run_id": "s:2",
-            "verdict": "passed", "settled_at_ms": 0, "stream_id": "1-0", "credit": True, "epoch": 0}
+            "verdict": "passed", "settled_at_ms": 0, "stream_id": "1-0", "credit": True, "epoch": ""}
     assert call(service, body) == (409, msc.error_body("OUTCOME_STALE"))
     assert record(service, token + 1, "s:2", 2 * DAY) == (409, msc.error_body("LEASE_LOST"))
     assert memory_store.MemoryStore._key("p-1", "outcomes") not in server.hashes or not server.hashes[
@@ -168,7 +168,7 @@ def test_only_agent_lessons_are_credited() -> None:
         item = "m-" + ("5" if trust == "user-authored" else "6") * 16
         assert append(service, token, event(item=item, trust=trust, kind=kind))[0] == 200
         body = {"op": "record_outcome", "project": "p-1", "token": token, "item": item, "version": 1, "run_id": "s:2",
-                "verdict": "passed", "settled_at_ms": 0, "stream_id": served_at(service, item), "credit": True, "epoch": 0}
+                "verdict": "passed", "settled_at_ms": 0, "stream_id": served_at(service, item), "credit": True, "epoch": ""}
         assert call(service, body) == (409, msc.error_body("OUTCOME_STALE"))
 
 
@@ -202,10 +202,27 @@ def test_a_delayed_write_for_an_event_no_longer_served_is_refused(admitted: tupl
 
 
 def test_a_write_from_another_stream_generation_is_refused(admitted: tuple[Any, Any, int]) -> None:
-    """Codex CP1 finding 1: a restore re-uses stream positions, so the restore epoch fences the write and the read."""
+    """Codex CP1 finding 1: a restore re-uses stream positions, so its random identity fences the write and the read."""
     service, server, token = admitted
-    assert record(service, token, "s:2", 2 * DAY, epoch=1) == (409, msc.error_body("OUTCOME_STALE"))
-    server.strings[memory_store.MemoryStore._key("p-1", "epoch")] = b"1"
-    assert record(service, token, "s:2", 2 * DAY, epoch=0) == (409, msc.error_body("OUTCOME_STALE"))
-    assert record(service, token, "s:2", 2 * DAY, epoch=1)[0] == 200
-    assert outcomes(service)[1]["epoch"] == 1
+    assert record(service, token, "s:2", 2 * DAY, epoch="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == (409, msc.error_body("OUTCOME_STALE"))
+    server.strings[memory_store.MemoryStore._key("p-1", "epoch")] = b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    assert record(service, token, "s:2", 2 * DAY, epoch="") == (409, msc.error_body("OUTCOME_STALE"))
+    assert record(service, token, "s:2", 2 * DAY, epoch="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")[0] == 200
+    assert outcomes(service)[1]["epoch"] == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+
+def test_a_list_read_that_races_a_restore_is_refused(admitted: tuple[Any, Any, int], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP1 (third answer): rows of the old fold are never labelled with a new restore identity."""
+    service, server, _token = admitted
+    real = memory_store.MemoryStore._whole
+
+    def restored_meanwhile(record: Any) -> Any:
+        server.strings[memory_store.MemoryStore._key("p-1", "epoch")] = b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"  # another Gateway restored during the page
+        return real(record)
+
+    monkeypatch.setattr(memory_store.MemoryStore, "_whole", staticmethod(restored_meanwhile))
+    status, _ = call(service, {"op": "list", "project": "p-1", "scope": "s-1", "limit": 10})
+    assert status == 503
+    monkeypatch.undo()
+    status, reply = call(service, {"op": "list", "project": "p-1", "scope": "s-1", "limit": 10})
+    assert status == 200 and reply["epoch"] == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

@@ -62,7 +62,8 @@ class _PlanningRunner:
                                   plan_hash=plan_hash, candidate_plan_text=self.plan, tool_calls=(), **common)  # type: ignore[arg-type]
         calls = (AgentToolCall(tool_name="test_runner", summary="ran pytest tests/test_lens.py", exit_code=self.code, directive_ordinal=0),)
         return AgentRunResult(status=self.status, final_state=self.status.name, output_text=self.answer, plan_hash=plan_hash,
-                              candidate_plan_text=self.applied, tool_calls=calls, **common)  # type: ignore[arg-type]
+                              candidate_plan_text=self.applied, tool_calls=calls, approval_id=request.approval.approval_id,
+                              **common)  # type: ignore[arg-type]
 
 
 def _seeded(tmp_path: Path, *, linked: bool = True) -> Any:
@@ -153,13 +154,13 @@ def test_a_fresh_turn_s_passing_approved_check_reaches_admission_as_its_validati
     attached = SimpleNamespace(memory_hooks=lambda: (_summarizer, lambda *args: None), memory_sources=lambda: (), memory_lineage=lambda run_id: ())
     turn = SimpleNamespace(session_id="s", run_id="s:1", execution_mode=ExecutionMode.AGENT, attached=attached, served_memory=None,
                            plan_citations=None, approved_plan=(hashlib.sha256(plan.encode()).hexdigest(), "approval-1"))
-    result = SimpleNamespace(run_id="s:1", plan_hash=None, candidate_plan_text=plan,
+    result = SimpleNamespace(run_id="s:1", plan_hash=hashlib.sha256(plan.encode()).hexdigest(), approval_id="approval-1", candidate_plan_text=plan,
                              tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=0, directive_ordinal=0),))
     host = SimpleNamespace(_sessions={"s": SimpleNamespace(memory_extractor=extractor)})
     AcpDuplexAdapter._submit_memory(host, turn, "Fix the rattle.", result, "Done.")  # type: ignore[arg-type]
     (submitted,) = extractor.submitted
     assert submitted.work is not None and [e.check for e in submitted.work.evidence] == [ml.check_link(mx.digest, "p-1", LENS)]
-    failing = SimpleNamespace(run_id="s:1", plan_hash=None, candidate_plan_text=plan,
+    failing = SimpleNamespace(run_id="s:1", plan_hash=hashlib.sha256(plan.encode()).hexdigest(), approval_id="approval-1", candidate_plan_text=plan,
                               tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=1, directive_ordinal=0),))
     AcpDuplexAdapter._submit_memory(host, turn, "Fix the rattle.", failing, "Done.")  # type: ignore[arg-type]
     assert extractor.submitted[-1].work is not None and [e.check for e in extractor.submitted[-1].work.evidence] == [None]
@@ -212,10 +213,13 @@ def test_one_approval_through_stored_plan_execution_into_settlement(tmp_path: Pa
     assert applied.status is AgentRunStatus.COMPLETED and [c.directive_ordinal for c in applied.tool_calls] == [0]
     link = ml.check_link(mx.digest, "p-1", LENS)
     lesson = memory_serving.ServedMemory("p-1", ITEM, 1, "agent-derived", "lesson", "project", "t", "A felt ring.", ())
-    served = memory_serving.ServedSet((), (lesson,), checks=((ITEM, 1, (link,), "7-0"),), epoch=0)
+    served = memory_serving.ServedSet((), (lesson,), checks=((ITEM, 1, (link,), "7-0"),), epoch="")
     turn = SimpleNamespace(run_id="s:2", execution_mode=ExecutionMode.AGENT, approved_plan=(planned.plan_hash, "approval-1"),
                            plan_citations=(planned.plan_hash, ((ITEM, 1),)), served_memory=served)
     extractor = SimpleNamespace(store=SimpleNamespace(project="p-1"), keyed=mx.digest)
     checks, (outcome,) = spec._learning(turn, applied, extractor)
     assert spec._learning(SimpleNamespace(**{**vars(turn), "run_id": "s:9"}), applied, extractor) == ({}, ())  # another run's result
+    other_approval = SimpleNamespace(**{**vars(turn), "approved_plan": (planned.plan_hash, "approval-2")})
+    assert spec._learning(other_approval, applied, extractor) == ({}, ())  # the result applied another approval
+    assert applied.approval_id == "approval-1" and "approval_id" not in applied.model_dump()
     assert (outcome.item, outcome.verdict, outcome.credit, outcome.stream_id) == (ITEM, "passed", True, "7-0") and list(checks) == [0]

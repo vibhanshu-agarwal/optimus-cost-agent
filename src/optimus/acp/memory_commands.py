@@ -394,7 +394,7 @@ class MemoryCommands:
                              "the baseline order is used for this session")
         return self._strength_agreed
 
-    def _strength_scores(self, items: Sequence[Any], epoch: int | None = None) -> dict[tuple[str, int], int] | None:
+    def _strength_scores(self, items: Sequence[Any], epoch: str | None = None) -> dict[tuple[str, int], int] | None:
         """Plan 12.16: points for the servable agent items, given as (item, listed stream position), from their proven outcome
         evidence. None (the baseline for the whole selection) without proof, or when any item is no longer at the listed event
         (Codex CP1 finding 4): never a partial order."""

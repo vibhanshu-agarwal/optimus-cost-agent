@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import json
 import re
+import secrets
 import socket
 import threading
 import time
@@ -576,6 +577,7 @@ class MemoryStore:
         self._verified_connects = (_connects(writer), _connects(client))
         self._local = threading.local()
         self._writer_folds: dict[str, _Fold] = {}
+        self._serving_epochs: dict[str, str] = {}  # Plan 12.16: the restore identity each serving fold was built from
         self._serving_folds: dict[str, _Fold] = {}
         self._generations: dict[tuple[str, str, str], _Pinned] = {}  # (project, head, bind) -> one generation, briefly
         self._generations_lock = threading.Lock()
@@ -895,7 +897,7 @@ class MemoryStore:
                         fold, _head = self._writer_fold(pipe, project, body["token"])
                         pipe.watch(outcomes, self._key(project, "epoch"))
                         current = fold.items.get(item)
-                        if int(pipe.get(self._key(project, "epoch")) or 0) != body["epoch"]:
+                        if _text(pipe.get(self._key(project, "epoch")) or b"") != body["epoch"]:
                             pipe.unwatch()
                             raise msc.MemoryRequestError("OUTCOME_STALE", 409)  # served before a restore: another stream generation
                         if current is None or current["version"] != body["version"] or current["status"] != "active" or (
@@ -938,7 +940,7 @@ class MemoryStore:
                         pipe.watch(outcomes, self._key(project, "events"), self._key(project, "epoch"))
                         fold, _head = self._head_fold(pipe, project)
                         raws = pipe.hmget(outcomes, list(body["items"]))
-                        epoch = int(pipe.get(self._key(project, "epoch")) or 0)
+                        epoch = _text(pipe.get(self._key(project, "epoch")) or b"")
                         self._on_time()
                         pipe.multi()
                         pipe.incr(self._key(project, "sync"))
@@ -1128,22 +1130,31 @@ class MemoryStore:
 
     # --- serving -------------------------------------------------------------------------------------------------------
 
-    def _served(self, project: str, answer: Callable[[_Fold], dict[str, Any]]) -> dict[str, Any]:
+    def _served(self, project: str, answer: Callable[[_Fold], dict[str, Any]], *, epoch_fenced: bool = False) -> dict[str, Any]:
         """Answer from the confirmed fold while holding the read lock: another request may advance the same fold. A watermark
-        behind the stream's head (a save confirmed just before a crash, or one whose proof was cut) is reconciled once first."""
+        behind the stream's head (a save confirmed just before a crash, or one whose proof was cut) is reconciled once first.
+        `epoch_fenced` (Plan 12.16): the reply carries the stream's restore identity, read before the fold and again after the
+        answer; a restore by any Gateway in between refuses the read, and a new identity starts a new fold."""
         self._drop_generations()  # lapsed kept generations go with any read, not only the next export
         for reconciled in (False, True):
             with self._reading():
+                before = _text(self._redis.get(self._key(project, "epoch")) or b"") if epoch_fenced else ""
                 watermark = _text(self._redis.get(self._key(project, "durable")) or b"0-0")
                 newest = self._redis.xrevrange(self._key(project, "events"), count=1)
                 head = _text(newest[0][0]) if newest else "0-0"
                 if reconciled or _order(watermark) >= _order(head):
                     fold = self._serving_folds.setdefault(project, _Fold())
-                    if _order(watermark) < _order(fold.head):
+                    if _order(watermark) < _order(fold.head) or self._serving_epochs.get(project, before) != before:
                         fold = self._serving_folds[project] = _Fold()
+                    self._serving_epochs[project] = before
                     fold.advance(self._redis, self._key(project, "events"), self._key(project, "payloads"), watermark, self._on_time)
                     self._check_links()  # nothing read from a connection re-established since verification is served
-                    return answer(fold)
+                    reply = answer(fold)
+                    if not epoch_fenced:
+                        return reply
+                    if _text(self._redis.get(self._key(project, "epoch")) or b"") != before:
+                        raise msc.MemoryRequestError("MEMORY_UNAVAILABLE", 503)  # restored while the page was read
+                    return {**reply, "epoch": before}
             try:
                 self._reconcile(project, head)  # outside the read lock: writers take it while they hold the write lock
             except msc.MemoryRequestError:
@@ -1188,10 +1199,9 @@ class MemoryStore:
                 items.append(record)
             cursor = self._seal(body["project"], body["scope"], items[-1]["item"]) if len(ids) > len(items) else None
             # #514: the confirmed stream position this page was answered from, so a turn's record can name it
-            epoch = int(self._redis.get(self._key(body["project"], "epoch")) or 0)  # Plan 12.16: the stream's restore generation
-            return {"status": "ok", "items": items, "cursor": cursor, "watermark": fold.head, "epoch": epoch}
+            return {"status": "ok", "items": items, "cursor": cursor, "watermark": fold.head}
 
-        return self._served(body["project"], page)
+        return self._served(body["project"], page, epoch_fenced=True)
 
     def _op_history(self, body: dict[str, Any]) -> dict[str, Any]:
         """One page of an item's versions, newest first (Q4). Each version's text is read from the payload hash, so a withdrawal
@@ -1417,7 +1427,7 @@ class MemoryStore:
                         pipe.hset(payloads, record["event"]["event_id"], _json(kept))
                 pipe.delete(staged, cursor_key, self._key(project, "outcomes"))  # Plan 12.16: a restore starts neutral
                 pipe.set(self._key(project, "restored"), body["generation"])
-                pipe.incr(self._key(project, "epoch"))  # Plan 12.16: every restore is a new generation of the stream
+                pipe.set(self._key(project, "epoch"), secrets.token_hex(16))  # Plan 12.16: a fresh identity for every restore
                 replies = self._execute(pipe)
             except WatchError:
                 raise msc.MemoryRequestError("RESTORE_TARGET_NOT_EMPTY", 409) from None

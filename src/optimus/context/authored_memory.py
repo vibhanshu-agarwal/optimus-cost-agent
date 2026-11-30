@@ -129,11 +129,11 @@ class GatewayMemoryStore:
         reply = self.call("list", project=self.project, scope=scope, limit=limit, **({"cursor": cursor} if cursor else {}))
         return [StoredEvent.from_record(self.project, record) for record in reply["items"]], reply["cursor"], str(reply["watermark"])
 
-    def page_at(self, scope: str, *, limit: int, cursor: str | None = None) -> tuple[list[StoredEvent], str | None, str, int]:
+    def page_at(self, scope: str, *, limit: int, cursor: str | None = None) -> tuple[list[StoredEvent], str | None, str, str | None]:
         """`page`, plus the stream's restore epoch the page was answered from (Plan 12.16, Codex CP1 finding 1)."""
         reply = self.call("list", project=self.project, scope=scope, limit=limit, **({"cursor": cursor} if cursor else {}))
         return ([StoredEvent.from_record(self.project, record) for record in reply["items"]], reply["cursor"], str(reply["watermark"]),
-                int(reply.get("epoch", -1)))
+                None if "epoch" not in reply else str(reply["epoch"]))
 
     def history(self, item: str, *, limit: int, before: int | None = None) -> tuple[list[dict[str, Any]], bool]:
         """One page of an item's versions, newest first, and whether older ones remain (Q4)."""
@@ -176,12 +176,12 @@ class GatewayMemoryStore:
         Raises MemoryStoreUnavailable without that proof: the caller keeps the baseline order."""
         return dict(self.call("outcomes", project=self.project, items=list(items))["outcomes"])
 
-    def outcomes_at(self, items: Sequence[str]) -> tuple[dict[str, Any], dict[str, tuple[int, str]], int]:
+    def outcomes_at(self, items: Sequence[str]) -> tuple[dict[str, Any], dict[str, tuple[int, str]], str]:
         """The same proven read, plus each requested active agent item's current (version, stream position) and the stream's
         restore epoch, so the caller can refuse a selection whose listing no longer matches the store (Codex CP1 finding 4)."""
         reply = self.call("outcomes", project=self.project, items=list(items))
         return (dict(reply["outcomes"]), {item: (int(at[0]), str(at[1])) for item, at in reply["current"].items()},
-                int(reply["epoch"]))
+                str(reply["epoch"]))
 
     def user_items(self, scope: str, *, limit: int) -> list[ExistingItem]:
         """Live user-authored items in one scope, for a retraction to name; at most `limit`, never the payloads."""

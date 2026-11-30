@@ -46,6 +46,7 @@ LEASE_TTL_MS: Final = (1_000, 300_000)
 
 _OPAQUE = re.compile(r"[A-Za-z0-9._:@/-]{1,128}")
 _ITEM = re.compile(r"m-[0-9a-f]{16}")
+_EPOCH = re.compile(r"(?:[0-9a-f]{32})?")  # Plan 12.16: a restore's random identity; empty before any restore
 _DUPLICATE_OF = re.compile(r"duplicate-of:m-[0-9a-f]{16}@[1-9][0-9]{0,9}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _BASELINE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})?")
@@ -400,7 +401,7 @@ def _record_outcome(body: dict[str, Any]) -> None:
         raise _refuse()
     _integer(body["settled_at_ms"], 0, 2**53)
     _match(body["stream_id"], _STREAM)  # the exact event the turn was served (Codex CP1 finding 1)
-    _integer(body["epoch"], 0, 2**53)  # and the stream's restore generation it was served from
+    _match(body["epoch"], _EPOCH)  # and the restore identity of the stream it was served from
     if type(body["credit"]) is not bool or (body["credit"] and body["verdict"] != "passed"):
         raise _refuse()
 

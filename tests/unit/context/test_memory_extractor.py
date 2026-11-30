@@ -447,7 +447,7 @@ def test_verified_outcomes_are_written_under_the_lease_on_the_worker_with_no_mod
                                    sanitize=lambda value: value, report=outcomes.append)
     item = "m-0123456789abcdef"
     served = str(call(service, {"op": "read", "project": "p-1", "item": item})[1]["item"]["stream_id"])
-    credit, stale = ml.Outcome(item, 1, "s:2", "passed", 1_000, served, True, 0), ml.Outcome(item, 2, "s:2", "passed", 1_000, served, True, 0)
+    credit, stale = ml.Outcome(item, 1, "s:2", "passed", 1_000, served, True, ""), ml.Outcome(item, 2, "s:2", "passed", 1_000, served, True, "")
     extractor.submit(mx.TurnInput("s:2", "s-1", (), None, (), True, outcomes=(credit, stale)))
     _until(outcomes, 1)
     assert (outcomes[0].purpose, outcomes[0].refusals, upstream.calls) == (mx.OUTCOME_PURPOSE, ("OUTCOME_STALE",), [])
@@ -555,7 +555,7 @@ def test_existing_jobs_keep_their_queue_slots_before_an_outcome_job() -> None:
     extractor.submit(_turn(1, text="Fix the flaky timing assertion in test_scheduler.", work=first))
     _running(upstream)  # the only worker is busy; the queue's one slot is free
     second = mx.CompletedWork("fixed", (mx.Evidence("s:2:tool:0", "verification"),))
-    outcome = ml.Outcome("m-" + "1" * 16, 1, "s:2", "passed", 1_000, "1-0", True, 0)
+    outcome = ml.Outcome("m-" + "1" * 16, 1, "s:2", "passed", 1_000, "1-0", True, "")
     turn = dataclasses.replace(_turn(2, text="Fix the flaky timing assertion in test_scheduler.", work=second), outcomes=(outcome,))
     extractor.submit(turn)
     _until(outcomes, 1)
@@ -573,8 +573,8 @@ def test_a_retirement_is_listed_for_restore_before_it_is_sent() -> None:
     upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0"), 2))
     extractor, _settlement, outcomes, _receipts = _harness(upstream)
     listed: list[str] = []
-    extractor.recovery = type("Recovery", (), {"retiring": lambda _self, item: listed.append(item),
-                                               "retire_refused": lambda _self, item: listed.remove(item)})()
+    extractor.recovery = type("Recovery", (), {"retiring": lambda _self, item, *_attempt: listed.append(item),
+                                               "retire_refused": lambda _self, item, *_attempt: listed.remove(item)})()
 
     def lost(*_args: Any, **_kwargs: Any) -> Any:
         raise MemoryStoreUnavailable("reply lost")
@@ -597,8 +597,8 @@ def test_a_definite_refusal_clears_the_pending_retirement() -> None:
     upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0"), 2))
     extractor, _settlement, outcomes, _receipts = _harness(upstream)
     calls: list[tuple[str, str]] = []
-    extractor.recovery = type("Recovery", (), {"retiring": lambda _self, item: calls.append(("retiring", item)),
-                                               "retire_refused": lambda _self, item: calls.append(("refused", item))})()
+    extractor.recovery = type("Recovery", (), {"retiring": lambda _self, item, *_attempt: calls.append(("retiring", item)),
+                                               "retire_refused": lambda _self, item, *_attempt: calls.append(("refused", item))})()
 
     def refused(*_args: Any, **_kwargs: Any) -> Any:
         raise MemoryStoreRefused("DUPLICATE_REFUSED")

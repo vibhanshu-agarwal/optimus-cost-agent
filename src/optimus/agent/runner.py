@@ -2351,6 +2351,7 @@ class AgentRunner:
         candidate_plan_text: str | None = None,
     ) -> AgentRunResult:
         return AgentRunResult(
+            approval_id=request.approval.approval_id if request.approval.approved else None,
             run_id=request.run_id,
             session_id=request.session_id,
             execution_mode=request.execution_mode,

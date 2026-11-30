@@ -31,7 +31,7 @@ def run(code: int | None, *, status: str = "completed", ordinal: int | None = 0,
                          directive_ordinal=ordinal, execution_branch=branch)
 
 
-def settle(calls, *, cited=(("m-aaaaaaaaaaaaaaaa", 1),), tests=(LENS,), lineage=None, served_version=1, epoch=0):
+def settle(calls, *, cited=(("m-aaaaaaaaaaaaaaaa", 1),), tests=(LENS,), lineage=None, served_version=1, epoch=""):
     lineage = ("r0:tool:0", link(LENS)) if lineage is None else lineage
     served = {"m-aaaaaaaaaaaaaaaa": (served_version, lineage, "5-0")}
     return ml.settle(run_id="s:2", settled_at_ms=5 * DAY, plan_tests=tests, tool_calls=calls, cited=cited, served=served,
@@ -46,7 +46,7 @@ def test_the_link_is_keyed_per_project_and_exact_arguments():
 
 def test_a_passing_matched_check_on_a_cited_served_version_earns_credit_once():
     (outcome,) = settle([run(0)], cited=(("m-aaaaaaaaaaaaaaaa", 1), ("m-aaaaaaaaaaaaaaaa", 1)))
-    assert outcome == ml.Outcome("m-aaaaaaaaaaaaaaaa", 1, "s:2", "passed", 5 * DAY, "5-0", True, 0)
+    assert outcome == ml.Outcome("m-aaaaaaaaaaaaaaaa", 1, "s:2", "passed", 5 * DAY, "5-0", True, "")
     assert settle([run(0)], epoch=None) == ()  # served from an unknown stream generation: nothing
 
 
@@ -149,7 +149,7 @@ class _Store:
         return self.rows, None, "1-0"
 
     def page_at(self, scope: str, *, limit: int, cursor: str | None) -> tuple[list, None, str, int]:
-        return self.rows, None, "1-0", 0
+        return self.rows, None, "1-0", ""
 
 
 def test_the_fourth_lesson_by_id_takes_a_slot_only_with_scores_and_the_set_records_its_selector_and_links():
@@ -179,7 +179,7 @@ class _Capable(_Store):
 
     def __init__(self, *events: dict, capability: dict | None, outcomes: dict | Exception) -> None:
         super().__init__(*events)
-        self.capability, self.answer, self.asked, self.moved, self.epoch = capability, outcomes, [], {}, 0
+        self.capability, self.answer, self.asked, self.moved, self.epoch = capability, outcomes, [], {}, ""
 
     def capabilities(self) -> dict:
         self.asked.append("capabilities")
@@ -228,7 +228,7 @@ def test_strength_needs_the_host_flag_and_the_gateway_capability_and_a_proven_re
     served = _commands(moved, strength=True).served()
     assert [i.item for i in served.optional] == FOUR[:3] and served.selector == "baseline"
     restored = _Capable(*({"item": name} for name in FOUR), capability={"strength_ranking": True}, outcomes=CREDITED)
-    restored.epoch = 1  # restored between the listing and the read
+    restored.epoch = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"  # restored between the listing and the read
     assert _commands(restored, strength=True).served().selector == "baseline"
 
 
@@ -281,7 +281,7 @@ def test_more_than_one_page_of_agent_lessons_keeps_the_baseline():
 
     items = [item(f"m-{n:016x}") for n in range(msc.MAX_OUTCOME_ITEMS + 1)]
     store = _Capable(capability={"strength_ranking": True}, outcomes={})
-    assert _commands(store, strength=True)._strength_scores([(i, "1-0") for i in items], 0) is None and "outcomes" not in store.asked
+    assert _commands(store, strength=True)._strength_scores([(i, "1-0") for i in items], "") is None and "outcomes" not in store.asked
 
 
 def test_the_runner_samples_the_branch_around_each_test_and_a_switch_voids_it(tmp_path, monkeypatch):

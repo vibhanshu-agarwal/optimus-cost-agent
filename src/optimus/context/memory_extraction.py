@@ -951,13 +951,13 @@ class MemoryExtractor:
                     if decision.draft is None:
                         continue
                     if self.recovery is not None:  # durable before dispatch: a lost reply still re-retires it at restore (CP1)
-                        self.recovery.retiring(loser.item)
+                        self.recovery.retiring(loser.item, decision.draft.expected_version, decision.draft.lineage[0])
                     try:
                         result = self._store.supersede(token, decision.draft)
                     except MemoryStoreRefused as refused:
                         refusals.append(refused.code)
                         if self.recovery is not None:  # definitely not retired: a restore keeps it active
-                            self.recovery.retire_refused(loser.item)
+                            self.recovery.retire_refused(loser.item, decision.draft.expected_version, decision.draft.lineage[0])
                         continue
                     notices.append(MemoryNotice.of(result, decision.draft.action))
                     states.pop(loser.item, None)

@@ -35,7 +35,7 @@ class Outcome:
     settled_at_ms: int
     stream_id: str
     credit: bool  # True only when every selected TEST passed: the run adds strength points
-    epoch: int  # the stream's restore generation the item was served from
+    epoch: str  # the restore identity of the stream the item was served from ("" before any restore)
 
 
 def check_link(keyed: Callable[[str], str], project: str, argv: Sequence[str]) -> str:
@@ -81,7 +81,7 @@ def links_for_passing(keyed: Callable[[str], str], project: str, plan_tests: Seq
 
 def settle(*, run_id: str, settled_at_ms: int, plan_tests: Sequence[Sequence[str]], tool_calls: Sequence[Any],
            cited: Iterable[tuple[str, int]], served: Mapping[str, tuple[int, Sequence[str], str]], keyed: Callable[[str], str],
-           project: str, epoch: int | None) -> tuple[Outcome, ...]:
+           project: str, epoch: str | None) -> tuple[Outcome, ...]:
     """The outcomes one committed, approved Agent run earns. `cited` holds the valid citations kept from the approved plan
     artifact; `served` maps each served item to (version, lineage references, served stream position); `epoch` is the stream
     generation they were served from (None: unknown, so nothing). The run's TEST facts must match the plan by directive ordinal,

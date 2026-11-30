@@ -1201,13 +1201,28 @@ def test_an_outcome_queued_before_a_restore_is_refused_after_it(tmp_path: Path, 
         assert refused.value.code == "OUTCOME_STALE"
         rows, _cursor, _mark, now = lost.store.page_at("project", limit=100)
         (served,) = [r for r in rows if r.event.item == item]
-        assert now == epoch + 1 and lost.store.record_outcome(fresh, ml.Outcome(item, 1, "s:3", "passed", 2_000, served.stream_id, True, now))
+        assert now != epoch and lost.store.record_outcome(fresh, ml.Outcome(item, 1, "s:3", "passed", 2_000, served.stream_id, True, now))
 
 
-def test_a_definitely_refused_retirement_is_not_withdrawn_at_restore(tmp_path: Path, repo: Path) -> None:
+def test_a_refusal_clears_only_its_own_attempt(tmp_path: Path, repo: Path) -> None:
+    """Codex CP1 (third answer): the journal names the exact attempt; refusing one never clears another for the same item."""
     host = _Host(tmp_path, repo)
-    host.recovery.retiring("m-" + "8" * 16)
-    host.recovery.retiring("m-" + "9" * 16)
-    host.recovery.retire_refused("m-" + "8" * 16)
+    host.recovery.retiring("m-" + "9" * 16, 1, "duplicate-of:m-" + "1" * 16 + "@1")
+    host.recovery.retiring("m-" + "9" * 16, 2, "duplicate-of:m-" + "1" * 16 + "@1")
+    host.recovery.retire_refused("m-" + "9" * 16, 2, "duplicate-of:m-" + "1" * 16 + "@1")
     state = host.recovery.state()
-    assert state.retiring == ["m-" + "9" * 16] and "m-" + "8" * 16 not in state.withdrawn  # unresolved stays; refused cleared
+    assert state.retiring == [["m-" + "9" * 16, 1, "duplicate-of:m-" + "1" * 16 + "@1"]] and "m-" + "9" * 16 not in state.withdrawn
+
+
+def test_an_unresolved_retirement_withdraws_only_when_the_copy_holds_its_keeper(tmp_path: Path, repo: Path) -> None:
+    """Codex CP1 (third answer): restore withdraws a pending duplicate only when its keeper is in the chosen copy; with the
+    duplicate but not its keeper in the copy, whether the merge happened is unknown, so the restore is refused."""
+    duplicate, keeper = "m-" + "9" * 16, "m-" + "1" * 16
+    copy_with_keeper = [{"item": keeper, "version": 1, "status": "active"}, {"item": duplicate, "version": 1, "status": "active"}]
+    pending = [[duplicate, 1, f"duplicate-of:{keeper}@1"]]
+    assert mr._pending_retired(pending, copy_with_keeper) == {duplicate}
+    with pytest.raises(mr.RecoveryError) as refused:
+        mr._pending_retired(pending, [{"item": duplicate, "version": 1, "status": "active"}])
+    assert refused.value.code == "RECOVERY_RETIREMENT_UNRESOLVED"
+    assert mr._pending_retired(pending, [{"item": "m-" + "5" * 16, "version": 1, "status": "active"}]) == set()
+    assert mr._pending_retired(["m-" + "9" * 16], copy_with_keeper) == set()  # an older journal shape is ignored

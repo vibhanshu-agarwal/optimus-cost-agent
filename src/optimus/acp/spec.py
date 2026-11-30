@@ -4315,8 +4315,9 @@ def _learning(turn: Any, result: Any, extractor: Any) -> tuple[dict[int, str], t
     project = getattr(getattr(extractor, "store", None), "project", None)
     if turn.execution_mode is not ExecutionMode.AGENT or approved is None or not isinstance(project, str):
         return {}, ()
-    if getattr(result, "run_id", None) != turn.run_id or getattr(result, "plan_hash", None) not in (None, approved[0]):
-        return {}, ()  # the result is not this turn's approved run (Codex CP1 finding 3)
+    if (getattr(result, "run_id", None), getattr(result, "plan_hash", None), getattr(result, "approval_id", None)) != (
+            turn.run_id, approved[0], approved[1]):
+        return {}, ()  # the result is not this turn's approved run of this approval (Codex CP1 finding 3)
     tests = memory_learning.approved_tests(getattr(result, "candidate_plan_text", None), approved[0])
     if not tests:
         return {}, ()

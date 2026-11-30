@@ -133,7 +133,39 @@
     "source": "this commit's tree (run on the staged bytes, committed with no further edit)",
     "result": "4957 passed, 5 skipped, 0 failed"
    },
-   "inventories": "logging surfaces, exception sites (one more one-for-one re-key), Zed probe closure, child sites, tracked files: 473 passed"
+   "inventories": "logging surfaces, exception sites (one more one-for-one re-key), Zed probe closure, child sites, tracked files: 473 passed",
+   "receipts": [
+    {
+     "run": "20261130T101023-50436-89241c",
+     "source": "the working tree after git:df65db4 with the round-3 fixes before the HEAD-file branch read (never committed)",
+     "result": "3 failed, 4929 passed, 5 skipped",
+     "disposition": "fixed: the runner's branch sampling spawned git, seen by tests/unit/agent/test_directive_failures.py, so it now reads HEAD (head_branch); two tests/unit/acp/test_memory_served_record.py cases stubbed page while serving read page_at, so they stub both"
+    },
+    {
+     "run": "20261130T101850-48188-c6cff4",
+     "source": "the tree committed as git:7a3824a5148dadc4893cfea8d9d563d0b65623a4 (no edit after the run)",
+     "result": "4957 passed, 5 skipped, 0 failed",
+     "disposition": "the passing receipt for git:7a3824a"
+    }
+   ]
+  },
+  "codex_confirmation_3": {
+   "review": "Codex resume (same session), ACCEPT WITH CHANGES: F10, 5 and the event-loop major confirmed; F2, 1, 3, 7 open plus a new major (list epoch read after the page); posted verbatim on #738 (comment 7275946124)",
+   "fixed": [
+    "F2 the journal holds the exact attempt [item, version, keeper reference]; a refusal removes only that attempt; restore withdraws a pending duplicate only when the copy holds its keeper at that version and refuses (RECOVERY_RETIREMENT_UNRESOLVED) when the copy holds the duplicate without its keeper",
+    "1 each restore sets a fresh random identity (secrets.token_hex(16)); with it, a stream position names exactly one event, so the event ID is not repeated in the request",
+    "3 the runner result carries its approval ID (excluded from dumps); settlement needs run id, plan hash and approval ID to match exactly",
+    "7 receipts of every targeted run kept with run IDs, trees and dispositions",
+    "new major: the list reply reads the restore identity before the fold and after the page under the read lock, resets the serving fold on a new identity and refuses a page that raced a restore"
+   ],
+   "revert_checks": "strict rule: CP1 31/31 (Task 1 12/12 and Task 2 11/11 unchanged code)",
+   "tests": {
+    "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider tests/unit/agent tests/unit/context_engine tests/unit/optimus_gateway tests/unit/usage tests/unit/context/test_memory_learning.py tests/unit/context/test_memory_extractor.py tests/unit/context/test_memory_extraction.py tests/unit/context/test_memory_recovery.py tests/unit/context/test_memory_serving.py tests/unit/context/test_authored_memory.py tests/unit/context/test_context_why.py tests/unit/context/test_memory_store_setup.py tests/unit/context/test_memory_import.py tests/unit/acp/test_memory_commands.py tests/unit/acp/test_memory_outcome_credit.py tests/unit/acp/test_memory_prune_suggestions.py tests/unit/acp/test_memory_extraction_wiring.py tests/unit/acp/test_memory_served_record.py tests/unit/acp/test_memory_notices.py tests/unit/context/test_memory_workspace.py (PowerShell)",
+    "run": "20261130T111846-33548-436277",
+    "source": "this commit's tree (run on the staged bytes, committed with no further edit)",
+    "result": "4960 passed, 5 skipped, 0 failed"
+   },
+   "inventories": "473 passed (logging surfaces, exception sites with 13 relocations, Zed probe closure, child sites, tracked files)"
   }
  }
 }
