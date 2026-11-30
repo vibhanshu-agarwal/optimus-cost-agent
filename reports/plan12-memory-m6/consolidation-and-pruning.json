@@ -176,11 +176,13 @@
    ],
    "revert_checks": "strict rule: CP1 33/33",
    "tests": {
-    "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider (the inventory files, tests/unit/agent, context_engine, optimus_gateway, usage and the memory files in context and acp, as in codex_confirmation_2 plus the inventory files) (PowerShell)",
+    "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider tests/unit/tools/test_verify_plan996_logging_surfaces.py tests/unit/tools/test_exception_site_report_gate.py tests/unit/tools/test_exception_site_disposition.py tests/unit/acp/test_frozen_exception_state.py tests/unit/tools/test_probe_p11_zed_session_load.py tests/unit/tools/test_run_context_child_sites.py tests/unit/tools/test_tracked_repository_files.py tests/unit/agent tests/unit/context_engine tests/unit/optimus_gateway tests/unit/usage tests/unit/context/test_memory_learning.py tests/unit/context/test_memory_extractor.py tests/unit/context/test_memory_extraction.py tests/unit/context/test_memory_recovery.py tests/unit/context/test_memory_serving.py tests/unit/context/test_authored_memory.py tests/unit/context/test_context_why.py tests/unit/context/test_memory_store_setup.py tests/unit/context/test_memory_import.py tests/unit/context/test_memory_workspace.py tests/unit/acp/test_memory_commands.py tests/unit/acp/test_memory_outcome_credit.py tests/unit/acp/test_memory_prune_suggestions.py tests/unit/acp/test_memory_extraction_wiring.py tests/unit/acp/test_memory_served_record.py tests/unit/acp/test_memory_notices.py (PowerShell)",
     "run": "20261130T114452-3172-305d6b",
     "source": "this commit's tree (staged bytes, committed with no further edit)",
-    "result": "5435 passed, 5 skipped, 0 failed"
+    "result": "5435 passed, 5 skipped, 0 failed",
+    "receipt": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task2\round5-targeted.log"
    }
-  }
+  },
+  "open_for_operator": "Codex (fifth answer, comment on #738): during a mapped restore the Gateway can purge the keeper from its own journal while the host withdraws a pending duplicate, leaving both gone. Claude's assessment: both copies of that statement are then gone only because the user purged the keeper, the privacy-safe side (nothing forgotten is served; at worst an agent lesson whose identical twin the user purged also goes). The alternative, the Gateway validating keeper survival after its journals, is a restore contract change of about half a day. Operator ruling owed."
  }
 }
