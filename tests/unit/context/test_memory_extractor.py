@@ -486,3 +486,57 @@ def test_a_different_lesson_is_never_merged() -> None:
     extractor.close()
     assert [notice.action for notice in outcomes[1].notices] == ["admit"]
     assert sum(row.event.status == "active" for row in extractor.store.page("s-1", limit=100)[0]) == 2
+
+
+def test_a_user_item_saved_between_admission_and_merge_stops_the_merge() -> None:
+    """CP1 (Fable finding 10): the merge reads the scope's user items again under the same lease."""
+    upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0"), 2))
+    extractor, _settlement, outcomes, _receipts = _harness(upstream)
+    import sys
+
+    real = extractor.store.user_items
+    seen: list[str] = []
+
+    def saved_meanwhile(scope: str, *, limit: int) -> Any:
+        caller = sys._getframe(1).f_code.co_name
+        if caller == "_consolidate" and len(outcomes) == 1:  # the second run's merge: the rule was saved after admission
+            seen.append(caller)
+            return [mx.ExistingItem("m-" + "5" * 16, "rule")]
+        return real(scope, limit=limit)
+
+    extractor.store.user_items = saved_meanwhile  # type: ignore[method-assign]
+    for n in (1, 2):
+        work = mx.CompletedWork("fixed", (mx.Evidence(f"s:{n}:tool:0", "verification"),))
+        extractor.submit(_turn(n, text="Fix the flaky timing assertion in test_scheduler.", work=work))
+        _until(outcomes, n)
+    extractor.close()
+    assert [notice.action for notice in outcomes[1].notices] == ["admit"] and seen == ["_consolidate"]  # the merge's own read
+
+
+def test_an_incomplete_listing_decides_nothing() -> None:
+    upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0"), 2))
+    extractor, _settlement, outcomes, _receipts = _harness(upstream)
+    import sys
+
+    real = extractor.store.page
+
+    def endless(scope: str, *, limit: int, cursor: str | None = None) -> Any:
+        rows, more, mark = real(scope, limit=limit, cursor=None if cursor == "more" else cursor)
+        return (rows, "more", mark) if sys._getframe(1).f_code.co_name == "_consolidate" else (rows, more, mark)
+
+    extractor.store.page = endless  # type: ignore[method-assign]
+    for n in (1, 2):
+        work = mx.CompletedWork("fixed", (mx.Evidence(f"s:{n}:tool:0", "verification"),))
+        extractor.submit(_turn(n, text="Fix the flaky timing assertion in test_scheduler.", work=work))
+        _until(outcomes, n)
+    extractor.close()
+    assert [notice.action for notice in outcomes[1].notices] == ["admit"] and "DUPLICATE_GROUP_INCOMPLETE" in outcomes[1].refusals
+
+
+def test_an_outcome_only_submission_leaves_pending_compaction_blocks_alone() -> None:
+    """CP1 (Fable finding 5): a turn without a summarizer records its outcomes and drains nothing else."""
+    extractor, _settlement, _outcomes, _receipts = _harness(_Upstream())
+    assert extractor.covered([mx.UserBlock("b-9", "From now on we always tag releases with a v prefix.")], "s-1") == 1
+    extractor.submit_outcomes(mx.TurnInput("s:3", "s-1", (), None, (), True, outcomes=()))
+    assert [block.block for block in extractor._covered] == ["b-9"]
+    extractor.close()

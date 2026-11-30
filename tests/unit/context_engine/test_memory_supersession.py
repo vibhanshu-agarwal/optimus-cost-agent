@@ -21,7 +21,11 @@ def lesson(item: str, *lineage: str, **changes: object) -> ItemState:
 
 
 def test_only_independent_run_evidence_may_differ():
-    assert memory_gate.duplicates(lesson(KEEPER, "r1:tool:0", "check:" + "a" * 32), lesson(LOSER, "r2:tool:3"))
+    link = "check:" + "a" * 32
+    assert memory_gate.duplicates(lesson(KEEPER, "r1:tool:0", link), lesson(LOSER, "r2:tool:3", link))
+    # CP1 (Fable finding 3): different validation links are not duplicates, or an unlinked keeper would block credit for good
+    assert not memory_gate.duplicates(lesson(KEEPER, "r1:tool:0"), lesson(LOSER, "r2:tool:3", link))
+    assert not memory_gate.duplicates(lesson(KEEPER, "r1:tool:0", "check:" + "b" * 32), lesson(LOSER, "r2:tool:3", link))
     assert memory_gate.duplicates(lesson(KEEPER, "branch:main", "r1:tool:0"), lesson(LOSER, "r2:tool:0", "branch:main"))
 
 

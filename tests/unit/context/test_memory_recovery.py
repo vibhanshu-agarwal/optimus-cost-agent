@@ -1136,3 +1136,39 @@ def test_a_lock_file_that_cannot_be_opened_stays_the_callers_own_filesystem_erro
     with pytest.raises(OSError) as failed, mr._file_lock(tmp_path / "x.lock", wait=30.0, fault_code="SOME_LOCK_FAILED"):
         pytest.fail("the lock was not taken")
     assert not isinstance(failed.value, (mr.RecoveryError, optimus_file_lock.LockFault)) and failed.value.errno is not None
+
+
+def test_a_duplicate_retired_after_the_copy_stays_retired_and_restore_starts_with_no_outcome_evidence(tmp_path: Path, repo: Path) -> None:
+    """Plan 12.16 CP1 (Fable 5.2 findings 2 and 10): the copy holds the duplicate active; it is merged after the copy and its keeper
+    is then forgotten. A restore must not serve the duplicate again, and leftover outcome evidence never survives a restore."""
+    from context_engine import memory_gate
+    from optimus.context.memory_extraction import _state
+    from optimus_gateway.memory_store import MemoryStore
+    from tests.unit.optimus_gateway.test_memory_store_commit import append, call, event, lease
+
+    duplicate, keeper = "m-" + "9" * 16, "m-" + "1" * 16
+
+    def seed(service: Any, item: str) -> None:
+        token = lease(service, owner="seed")
+        assert append(service, token, event(item=item, trust="agent-derived", kind="lesson", scope="project", title="felt ring",
+                                            statement="A felt ring stops the rattle.", lineage=[f"{item[-4:]}:tool:0"]))[0] == 200
+        call(service, {"op": "lease", "project": "p-1", "owner": "seed", "action": "release", "token": token})
+
+    host = _Host(tmp_path, repo)
+    seed(host.service, duplicate)
+    host.run("/memory export")
+    seed(host.service, keeper)
+    with host.store.lease() as token:
+        draft = memory_gate.supersede_duplicate(_state(host.store.read(duplicate)), _state(host.store.read(keeper)),
+                                                user_items_in_scope=False).draft
+        assert draft is not None and host.store.supersede(token, draft).durable_state == "confirmed"
+    host.run(f"/forget {keeper}@1")
+    (generation,) = [g for g in mr.generations(mr.location(repo))]
+    server = Server()
+    lost = _Host(tmp_path, repo, server)
+    assert lost.items() == {}  # the empty store verifies itself first
+    outcomes = MemoryStore._key("p-1", "outcomes")
+    server.hashes[outcomes] = {duplicate: b'{"version": 1}'}  # left behind by a lost store; restore keeps event ids and versions
+    lost.run(f"/memory restore {generation.name}")
+    assert lost.items()[duplicate][2] != "active"  # re-retired, never served again
+    assert duplicate not in server.hashes.get(outcomes, {})

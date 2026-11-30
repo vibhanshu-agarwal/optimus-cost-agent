@@ -702,6 +702,11 @@ class MemoryExtractor:
             self._enqueue(AGENT_PURPOSE, turn)
         return user, agent
 
+    def submit_outcomes(self, turn: TurnInput) -> None:
+        """Plan 12.16: a turn without a summarizer still records its verified outcomes; nothing else is queued or drained."""
+        if turn.outcomes:
+            self._enqueue(OUTCOME_PURPOSE, turn)
+
     def covered(self, blocks: Sequence[UserBlock], scope: str) -> int:
         """A summary is about to stand in for these turns in the model's view: their raw user text, never the summary, is
         extracted at the next turn, in the user slot. Text a completed job already decided, or that the prefilter skips, is not
@@ -906,21 +911,24 @@ class MemoryExtractor:
                     written = None  # not proven on disk: never counted as extracted
                 if (decision.draft.action, decision.draft.trust, result.durable_state) == ("admit", "agent-derived", "confirmed"):
                     admitted.append(result.item)
-            notices.extend(self._consolidate(token, candidates[0].candidate.scope, admitted))
+            merged, merge_refusals = self._consolidate(token, candidates[0].candidate.scope, admitted)
+            notices.extend(merged)
+            refusals.extend(merge_refusals)
         return notices, refusals, reasons, store_refused, written
 
-    def _consolidate(self, token: int, scope: str, admitted: Sequence[str]) -> list[Any]:
+    def _consolidate(self, token: int, scope: str, admitted: Sequence[str]) -> tuple[list[Any], list[str]]:
         """Plan 12.16: after a confirmed admission, under the same lease, retire every higher id in each new lesson's duplicate
         group to its lowest id (memory_gate.supersede_duplicate). No model call: the existing extraction is the only one. The
         store checks the pair again under its fence; any refusal or doubt leaves both items as they are."""
         from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
 
         notices: list[Any] = []
+        refusals: list[str] = []
         if not admitted:
-            return notices
+            return notices, refusals
         try:
             if self._store.user_items(scope, limit=1):
-                return notices  # a user item in scope: nothing shows the merge leaves it standing
+                return notices, refusals  # a user item in scope: nothing shows the merge leaves it standing
             states: dict[str, ItemState] = {}
             cursor: str | None = None
             for _ in range(_CONSOLIDATION_PAGES):
@@ -932,7 +940,7 @@ class MemoryExtractor:
                 if cursor is None:
                     break
             else:
-                return notices  # more than could be read: the group may be incomplete, so nothing is decided
+                return notices, ["DUPLICATE_GROUP_INCOMPLETE"]  # more than could be read: nothing is decided
             for item in admitted:
                 mine = states.get(item)
                 if mine is None:
@@ -944,13 +952,14 @@ class MemoryExtractor:
                         continue
                     try:
                         result = self._store.supersede(token, decision.draft)
-                    except MemoryStoreRefused:
+                    except MemoryStoreRefused as refused:
+                        refusals.append(refused.code)
                         continue
                     notices.append(MemoryNotice.of(result, decision.draft.action))
                     states.pop(loser.item, None)
         except MemoryStoreUnavailable:
-            pass  # the admission stands; a later admission in the group tries again
-        return notices
+            refusals.append("MEMORY_UNAVAILABLE")  # the admission stands; a later admission in the group tries again
+        return notices, refusals
 
     def _record_outcomes(self, turn: TurnInput) -> Outcome:
         """Plan 12.16: each verified outcome under the project's lease, one store write each. The store refuses a version that
@@ -1065,6 +1074,9 @@ class RegistryRepair:
 
     def covered(self, _blocks: Any, _scope: str) -> int:
         return 0
+
+    def submit_outcomes(self, _turn: Any) -> None:
+        return None
 
     def close(self, timeout: float = 5.0) -> None:
         return None

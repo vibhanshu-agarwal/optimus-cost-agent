@@ -6,8 +6,12 @@
  "recorded": "2026-11-30",
  "recorded_by": "claude (Opus 5.5)",
  "authority": "operator, 2026-11-30, chat: \"Start Task 2\" (no container, Zed, keyring or paid step)",
- "base": "git:9823b52",
- "paid": {"cases": 0, "attempts": 0, "usd": "0"},
+ "base": "git:9823b52ac49527746475dc68e7b49dcebd317767",
+ "paid": {
+  "cases": 0,
+  "attempts": 0,
+  "usd": "0"
+ },
  "delivered": [
   "Equivalence (context_engine.memory_gate.duplicates): equal project, statement, kind, scope, validity, anchors and branch and file conditions; only the run evidence each was independently admitted with may differ",
   "Gate decision (memory_gate.supersede_duplicate): the higher id of two active agent lessons retires to the keeper's exact item@version through a payload-free supersede_duplicate event (status superseded, lineage exactly duplicate-of:<keeper>@<version>); refused for a user item in scope, either item not an active agent lesson, the lower id, or a non-duplicate; no model call",
@@ -69,5 +73,25 @@
  "limits": [
   "a duplicate group larger than 20 list pages is left undecided",
   "the worker checks only groups that contain a lesson it has just admitted; older duplicates admitted before M6 merge when one of them is next admitted alongside"
- ]
+ ],
+ "equivalence_note": "CP1 (Fable 5.2 finding 3, Claude ruling): validation links (check: lineage) must match too, so an unlinked or differently linked keeper never absorbs a creditable duplicate; stricter than 'only run evidence may differ', in line with refuse-on-uncertainty",
+ "checkpoint_1": {
+  "review": "Fable 5.2 (high), round 135, ACCEPT WITH CHANGES; posted verbatim on #738 (comment 7272240183)",
+  "fixed": [
+   "F1 the Zed probe's establishing import closure lists src/optimus/context/memory_learning.py (keyed on HEAD's memory_serving importing it)",
+   "F2 Recovery.written records supersede_duplicate in the withdrawn list, so a restore from an older copy never serves the duplicate again (round-trip test)",
+   "F3 merges need equal validation links (Gate and Gateway)",
+   "F4 a fault in the outcome join is logged by type and the turn's extraction still goes to the worker; the capability mismatch is logged once; merge refusals are kept in the outcome's refusals",
+   "F5 a turn without a summarizer queues only its outcomes (MemoryExtractor.submit_outcomes), never draining compaction blocks",
+   "F6 the Gateway refuses a pair whose payload was not read back",
+   "F7 more than one page of agent items keeps the baseline, never a partial strength order",
+   "F8 only agent lessons record or read outcomes",
+   "F10 tests: restore starts with no outcome evidence, ordinal mapping through failures and a stop, the real runner's TEST step feeding the join, a served pinned lesson keeping its slot, the event fence, a user item saved between admission and merge, an incomplete listing"
+  ],
+  "ruled_limits": [
+   "F9: an own-check pass beside a failing sibling records nothing, so an earlier prune suggestion stays until a run where every selected TEST passes; clearing on a partial pass would need a third verdict the plan does not define"
+  ],
+  "revert_checks": "Task 1 12/12, Task 2 11/11 and the CP1 fixes 10/10 caught (optimus-handoff/p1216-task2/cp1_checks.py)",
+  "tests_after_fixes": "memory-scoped set 2221 passed; inventories (logging surfaces, exception sites, probe closure, child sites, tracked files) pass"
+ }
 }

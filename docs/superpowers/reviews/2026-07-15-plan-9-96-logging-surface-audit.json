@@ -6841,6 +6841,22 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.acp.memory_commands:MemoryCommands._gateway_agrees:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs one fixed sentence once per session when the launch enables strength ranking but the attached Gateway does not report it; no store reply, item, path or credential is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_memory_learning.py::test_strength_needs_the_host_flag_and_the_gateway_capability_and_a_proven_read",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.spec:AcpDuplexAdapter._submit_memory:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs only the exception's type name when the outcome join fails; no message, argument, memory text or path is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/acp/test_memory_outcome_credit.py::test_a_fault_in_the_join_never_costs_the_turn_its_extraction",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus_gateway.memory_store:MemoryStore._settle:exception_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection: a Redis refusal's text is only tested for 'in progress' to tell a concurrent rewrite from a real error; it is never logged or returned, and other refusals propagate to the service's stable code.",

@@ -35,10 +35,15 @@ class _Recording(_PurgeSource):
     def __init__(self, store: Any) -> None:
         super().__init__(store)
         self.submitted: list[mx.TurnInput] = []
+        self.full_submissions = 0
 
     def submit(self, turn: Any) -> tuple[mx.Decision, mx.Decision]:
         self.submitted.append(turn)
+        self.full_submissions += 1  # a full submission drains pending compaction blocks
         return mx.Decision(False, "test"), mx.Decision(False, "test")
+
+    def submit_outcomes(self, turn: Any) -> None:  # Plan 12.16: a turn without a summarizer
+        self.submitted.append(turn)
 
 
 class _PlanningRunner:
@@ -99,6 +104,7 @@ def test_the_cited_lesson_earns_its_outcome_from_the_approved_check(tmp_path: Pa
     extractor, _ = _turn(tmp_path, _PlanningRunner(CITED, code=code))
     (outcome,) = _outcomes(extractor)
     assert (outcome.item, outcome.version, outcome.verdict) == (ITEM, 1, verdict) and outcome.run_id.endswith(":1")
+    assert extractor.full_submissions == 0  # CP1 (Fable finding 5): no summarizer, so only the outcomes are queued
 
 
 @pytest.mark.parametrize("code", [2, 3, 4, 5, None])
@@ -158,3 +164,24 @@ def test_a_fresh_turn_s_passing_approved_check_reaches_admission_as_its_validati
     unapproved = SimpleNamespace(**{**vars(turn), "approved_plan": None})
     AcpDuplexAdapter._submit_memory(host, unapproved, "Fix the rattle.", result, "Done.")  # type: ignore[arg-type]
     assert extractor.submitted[-1].work is not None and [e.check for e in extractor.submitted[-1].work.evidence] == [None]
+
+
+def test_a_fault_in_the_join_never_costs_the_turn_its_extraction(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CP1 (Fable finding 4): the join's own fault is logged and the turn's extraction still goes to the worker."""
+    from types import SimpleNamespace
+
+    from optimus.acp import spec
+    from tests.unit.acp.test_memory_extraction_wiring import RecordingExtractor, _summarizer
+
+    def broken(*_args: Any) -> Any:
+        raise RuntimeError("join broke")
+
+    monkeypatch.setattr(spec, "_learning", broken)
+    extractor = RecordingExtractor()
+    attached = SimpleNamespace(memory_hooks=lambda: (_summarizer, lambda *args: None), memory_sources=lambda: (), memory_lineage=lambda run_id: ())
+    turn = SimpleNamespace(session_id="s", run_id="s:1", execution_mode=ExecutionMode.AGENT, attached=attached)
+    result = SimpleNamespace(candidate_plan_text="", tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=0),))
+    host = SimpleNamespace(_sessions={"s": SimpleNamespace(memory_extractor=extractor)})
+    AcpDuplexAdapter._submit_memory(host, turn, "Fix the rattle.", result, "Done.")  # type: ignore[arg-type]
+    (submitted,) = extractor.submitted
+    assert submitted.work is not None and submitted.outcomes == ()

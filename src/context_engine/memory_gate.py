@@ -73,12 +73,12 @@ def automatic_user_off(candidate: MemoryCandidate) -> GateDecision:
     return _off(candidate, "USER_AUTOMATIC_OFF", scanned=True)
 
 
-_CONDITIONS: Final = ("branch:", "file:")
+_CONDITIONS: Final = ("branch:", "file:", "check:")  # check: Plan 12.16 links must match, or credit could be lost
 
 
 def duplicates(one: ItemState, other: ItemState) -> bool:
-    """Plan 12.16: two items say the same thing under the same conditions: equal statement, kind, scope, validity, anchors and
-    branch and file conditions. Only the run evidence each was independently admitted with may differ."""
+    """Plan 12.16: two items say the same thing under the same conditions: equal statement, kind, scope, validity, anchors,
+    branch and file conditions and validation links. Only the run evidence each was independently admitted with may differ."""
     def conditions(state: ItemState) -> frozenset[str]:
         return frozenset(ref for ref in state.lineage if ref.startswith(_CONDITIONS))
 

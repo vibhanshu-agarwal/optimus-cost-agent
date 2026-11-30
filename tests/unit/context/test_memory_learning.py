@@ -188,3 +188,53 @@ def test_strength_needs_the_host_flag_and_the_gateway_capability_and_a_proven_re
     unproven = _Capable(*({"item": name} for name in FOUR), capability={"strength_ranking": True}, outcomes=MemoryStoreUnavailable())
     served = _commands(unproven, strength=True).served()
     assert [i.item for i in served.optional] == FOUR[:3] and served.selector == "baseline"
+
+
+def test_links_follow_the_plan_s_ordinals_through_failures_and_a_stop():
+    """CP1 (Fable finding 10): the n-th test_runner call is the plan's n-th TEST; only passing ones get a link."""
+    edit = AgentToolCall(tool_name="write_file", summary="wrote src/app.py")
+    found = ml.links_for_passing(keyed, PROJECT, (LENS, RIM), [run(1), edit, run(0)])
+    assert found == {2: link(RIM)}
+    assert ml.links_for_passing(keyed, PROJECT, (LENS, RIM), [run(None, status="failed")]) == {}  # stopped: later TESTs never ran
+
+
+def test_the_real_runner_s_test_calls_feed_the_join(tmp_path):
+    """CP1 (Fable finding 10): the approved run's own TEST execution, not a double's fabricated calls, carries the typed exits."""
+    import subprocess
+
+    from optimus.agent.runner import AgentRunner, _DirectiveGate
+    from optimus.agent.tools import AgentToolbox
+    from tests.unit.agent.test_tools import approved_context
+
+    codes = iter((0, 1))
+    toolbox = AgentToolbox.for_workspace(workspace_root=tmp_path, context=approved_context(), run_id="s:2",
+                                         shell_runner=lambda command: subprocess.CompletedProcess(command, next(codes), "", ""))
+    runner = AgentRunner.__new__(AgentRunner)  # only the TEST execution step is driven
+    runner._test_deadline_seconds = 60  # type: ignore[attr-defined]
+    plan = "TEST pytest tests/test_lens.py\nTEST pytest tests/test_rim.py\n"
+    calls = runner._execute_test_directives(plan, toolbox=toolbox, gate=_DirectiveGate(None, run_id="s:2", phase="approved"))
+    tests = ml.approved_tests(plan, hashlib.sha256(plan.encode()).hexdigest())
+    assert tests == (LENS, RIM) and [c.exit_code for c in calls] == [0, 1]
+    assert ml.links_for_passing(keyed, PROJECT, tests, calls) == {0: link(LENS)}
+    assert settle(calls, tests=tests) == ()  # RIM failed and LENS is the item's check: no credit, no prune evidence
+
+
+def test_a_served_pinned_lesson_keeps_its_slot_under_strength(tmp_path):
+    from optimus.context import memory_serving as ms
+
+    (tmp_path / "gauge.py").write_bytes(b"OFFSET = 7\n")
+    digest = hashlib.sha256(b"OFFSET = 7\n").hexdigest()[:32]
+    pinned = {"item": "m-" + "a" * 16, "lineage": (f"file:gauge.py@{digest}",)}
+    store = _Store(pinned, *({"item": f"m-{x * 16}"} for x in "bcd"))
+    served = ms.from_store(store, "project", root=tmp_path, strength=lambda items: {("m-" + "d" * 16, 1): 256})
+    assert not served.reverify
+    assert [i.item for i in served.optional] == ["m-" + "a" * 16, "m-" + "d" * 16, "m-" + "b" * 16]  # the pinned lesson stays first
+
+
+def test_more_than_one_page_of_agent_lessons_keeps_the_baseline():
+    """CP1 (Fable finding 7): never a partial strength order."""
+    from optimus_security import memory_store_contract as msc
+
+    items = [item(f"m-{n:016x}") for n in range(msc.MAX_OUTCOME_ITEMS + 1)]
+    store = _Capable(capability={"strength_ranking": True}, outcomes={})
+    assert _commands(store, strength=True)._strength_scores(items) is None and "outcomes" not in store.asked

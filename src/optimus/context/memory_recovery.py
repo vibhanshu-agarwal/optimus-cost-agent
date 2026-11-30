@@ -569,6 +569,11 @@ class Recovery:
                         target.append(item)
                 del state.withdrawn[:-10_000]
                 del state.purged[:-10_000]
+            elif action == "supersede_duplicate" and item not in state.withdrawn:
+                # Plan 12.16: a restore from an older copy re-retires the duplicate; its text equals the keeper's, so nothing in an
+                # older generation needs cleaning up
+                state.withdrawn.append(item)
+                del state.withdrawn[:-10_000]
         self._state.update(change)
 
     def purging(self, item: str) -> None:

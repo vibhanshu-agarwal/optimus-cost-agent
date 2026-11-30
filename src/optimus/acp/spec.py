@@ -3407,10 +3407,14 @@ class AcpDuplexAdapter:
         if extractor is None or turn.attached is None:
             return
         with contextlib.suppress(Exception):  # nothing here, Plan 12.16's join included, can fail the turn
-            checks, outcomes = _learning(turn, result, extractor)
+            try:
+                checks, outcomes = _learning(turn, result, extractor)
+            except Exception as exc:  # noqa: BLE001 - a fault in the join never costs the turn its extraction
+                _LOG.warning("Memory outcome join failed (%s); this turn records no outcome", type(exc).__name__)
+                checks, outcomes = {}, ()
             if hooks is None:  # no summarizer: nothing to extract, but a verified outcome needs no call (Plan 12.16)
                 if outcomes:
-                    extractor.submit(TurnInput(turn.run_id, "project", (), None, (), True, outcomes=outcomes))
+                    extractor.submit_outcomes(TurnInput(turn.run_id, "project", (), None, (), True, outcomes=outcomes))
                 return
             call, record = hooks
             evidence = evidence_from(turn.run_id, result.tool_calls, checks=checks) if turn.execution_mode is ExecutionMode.AGENT else ()

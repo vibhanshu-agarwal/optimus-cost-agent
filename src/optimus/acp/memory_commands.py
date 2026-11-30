@@ -22,6 +22,7 @@ and an item whose file changed is not served until the user edits it.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import re
 import secrets
 import time
@@ -46,6 +47,8 @@ from optimus.context import memory_serving
 from optimus.context.memory_extraction import digest, scans_pass, sentence_bounds, title_of
 from optimus.context.memory_workspace import current_branch
 from optimus_security import memory_store_contract as msc
+
+_LOG = logging.getLogger(__name__)
 
 COMMANDS: Final = ("remember", "forget", "memory", "welcome")
 DESCRIPTIONS: Final = {
@@ -387,6 +390,8 @@ class MemoryCommands:
                 return False  # asked again next turn
             if not self._strength_agreed:
                 self._strength = False  # mismatched attachment: baseline for the rest of the session
+                _LOG.warning("Strength ranking is enabled for this launch but the attached Gateway does not report it; "
+                             "the baseline order is used for this session")
         return self._strength_agreed
 
     def _strength_scores(self, items: Sequence[Any]) -> dict[tuple[str, int], int] | None:
@@ -394,9 +399,11 @@ class MemoryCommands:
         from optimus.context import memory_learning
         from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
 
-        names = list(dict.fromkeys(i.item for i in items))[:msc.MAX_OUTCOME_ITEMS]
+        names = list(dict.fromkeys(i.item for i in items))
         if not names:
             return {}
+        if len(names) > msc.MAX_OUTCOME_ITEMS:
+            return None  # shortcut: one page of evidence; more agent items keep the baseline rather than a partial order
         try:
             found = self._store.outcomes(names)
         except (MemoryStoreUnavailable, MemoryStoreRefused):

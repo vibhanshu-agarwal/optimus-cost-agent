@@ -139,3 +139,27 @@ def test_a_reconnect_during_the_read_gives_nothing(admitted: tuple[Any, Any, int
     server.before_exec = reconnect
     status, _ = outcomes(service)
     assert status == 503
+
+
+def test_evidence_written_for_another_event_of_the_same_version_reads_as_neutral(admitted: tuple[Any, Any, int]) -> None:
+    """CP1 (Fable finding 10): the stored state is bound to the item's exact event, not only its version."""
+    import json
+
+    service, server, token = admitted
+    record(service, token, "s:2", 2 * DAY)
+    key = memory_store.MemoryStore._key("p-1", "outcomes")
+    state = json.loads(server.hashes[key][ITEM])
+    server.hashes[key][ITEM] = json.dumps({**state, "event": "e-other"}).encode()
+    assert evidence(service) is None
+
+
+def test_only_agent_lessons_are_credited() -> None:
+    """CP1 (Fable finding 8): a user-authored or imported item never records an outcome."""
+    service, _server, _ = store()
+    token = lease(service)
+    for trust, kind in (("user-authored", "fact"), ("legacy-import", "fact")):
+        item = "m-" + ("5" if trust == "user-authored" else "6") * 16
+        assert append(service, token, event(item=item, trust=trust, kind=kind))[0] == 200
+        body = {"op": "record_outcome", "project": "p-1", "token": token, "item": item, "version": 1, "run_id": "s:2",
+                "verdict": "passed", "settled_at_ms": 0}
+        assert call(service, body) == (409, msc.error_body("OUTCOME_STALE"))

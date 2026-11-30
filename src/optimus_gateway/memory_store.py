@@ -503,10 +503,15 @@ def _check_duplicate(fold: Any, loser: dict[str, Any] | None, event: dict[str, A
         if state is None or state["trust"] != "agent-derived" or state["status"] != "active":
             raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)
     assert loser is not None and keeper is not None
-    conditions = lambda state: sorted(ref for ref in state.get("lineage", ()) if ref.startswith(("branch:", "file:")))  # noqa: E731
-    fields = ("statement", "kind", "scope", "valid_from_ms", "valid_until_ms")
+    fields = ("statement", "kind", "scope", "valid_from_ms", "valid_until_ms", "anchors", "lineage")
+    if any(name not in state for state in (keeper, loser) for name in fields):
+        raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)  # a payload not read back: uncertain, so refused
+
+    def conditions(state: dict[str, Any]) -> list[str]:
+        return sorted(ref for ref in state["lineage"] if ref.startswith(("branch:", "file:", "check:")))
+
     if (keeper["version"] != int(version) or keeper_id >= event["item"] or loser["kind"] != event["kind"] or
-            any(keeper.get(f) != loser.get(f) for f in fields) or list(keeper.get("anchors", ())) != list(loser.get("anchors", ())) or
+            any(keeper[f] != loser[f] for f in fields[:5]) or list(keeper["anchors"]) != list(loser["anchors"]) or
             conditions(keeper) != conditions(loser)):
         raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)
 
@@ -877,7 +882,7 @@ class MemoryStore:
                         pipe.watch(outcomes)
                         current = fold.items.get(item)
                         if current is None or current["version"] != body["version"] or current["status"] != "active" or (
-                                current["trust"] == "off"):
+                                current["trust"] != "agent-derived"):  # only agent lessons are credited (Plan 12.16)
                             pipe.unwatch()
                             raise msc.MemoryRequestError("OUTCOME_STALE", 409)
                         state = _outcome_state(pipe.hmget(outcomes, [item])[0], current)
@@ -925,7 +930,7 @@ class MemoryStore:
                 found: dict[str, Any] = {}
                 for item, raw in zip(body["items"], raws, strict=True):
                     current = fold.items.get(item)
-                    if current is None or current["status"] != "active" or current["trust"] == "off":
+                    if current is None or current["status"] != "active" or current["trust"] != "agent-derived":
                         continue
                     state = _outcome_state(raw, current)
                     if state["latest"] is not None or state["passed"]:
