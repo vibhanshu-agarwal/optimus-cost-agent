@@ -218,15 +218,20 @@ class VerifiedCases:
     sha256: str
     by_id: Mapping[str, Mapping[str, Any]]
     allowance: Mapping[tuple[str, str], int]
+    authority: re.Pattern[str] = OPERATOR_COMMENT  # where an operator hold's authority must be: a comment on the contract's plan issue
 
 
-def verify_cases(data: bytes, *, u_equals_b: bool, outline_available: bool) -> VerifiedCases:
+def verify_cases(data: bytes, *, u_equals_b: bool, outline_available: bool, sealed: str = SEALED_CASES_SHA256,
+                 allowance: Callable[[Sequence[Mapping[str, Any]]], Mapping[tuple[str, str], int]] | None = None,
+                 authority: re.Pattern[str] = OPERATOR_COMMENT) -> VerifiedCases:
+    """The cases from their sealed bytes. `sealed`, `allowance` and `authority` (Plan 12.15, m2c-v1) are another contract's cases digest,
+    frozen schedule and plan-issue comment pattern; without them M2b's."""
     digest = "hex:" + hashlib.sha256(data).hexdigest()
-    if digest != SEALED_CASES_SHA256:
+    if digest != sealed:
         raise ValueError("paid scoring needs the sealed cases bytes")
     cases = json.loads(data)["paid_q"]["cases"]
-    return VerifiedCases(digest, MappingProxyType({case["case_id"]: case for case in cases}),
-                         MappingProxyType(paid.expected_calls(cases, u_equals_b=u_equals_b, outline_available=outline_available)))
+    allowed = paid.expected_calls(cases, u_equals_b=u_equals_b, outline_available=outline_available) if allowance is None else allowance(cases)
+    return VerifiedCases(digest, MappingProxyType({case["case_id"]: case for case in cases}), MappingProxyType(dict(allowed)), authority)
 
 
 def material_claims(case: Mapping[str, Any]) -> tuple[str, ...]:
@@ -276,21 +281,22 @@ def _ruling_valid(ruling: Any, claims: Sequence[str]) -> bool:
     return not every or (isinstance(unlisted, list | tuple) and bool(unlisted) and all(isinstance(u, str) and bool(u.strip()) for u in unlisted))
 
 
-def _held(audit: Mapping[str, Any] | None, identity: Mapping[str, Any]) -> bool:
+def _held(audit: Mapping[str, Any] | None, identity: Mapping[str, Any], authority: re.Pattern[str] = OPERATOR_COMMENT) -> bool:
     """The operator's predeclared hold on a suspected false screen failure (Q-release gate item 6): bound to this exact answer, with a
     non-blank reason and the operator's authority, a link to their comment on #548 (Codex round 124 B4). It only removes the answer from
     every gate; nothing is rescored."""
     hold = audit.get("operator_hold") if isinstance(audit, Mapping) else None
     return (isinstance(hold, Mapping) and audit.get("identity") == dict(identity) and isinstance(hold.get("reason"), str) and bool(hold["reason"].strip())
-            and hold.get("by") == "operator" and isinstance(hold.get("authority"), str) and OPERATOR_COMMENT.fullmatch(hold["authority"]) is not None)
+            and hold.get("by") == "operator" and isinstance(hold.get("authority"), str) and authority.fullmatch(hold["authority"]) is not None)
 
 
-def answer_verdict(screen: str, audit: Mapping[str, Any] | None, identity: Mapping[str, Any], claims: Sequence[str]) -> tuple[str, str]:
+def answer_verdict(screen: str, audit: Mapping[str, Any] | None, identity: Mapping[str, Any], claims: Sequence[str],
+                   authority: re.Pattern[str] = OPERATOR_COMMENT) -> tuple[str, str]:
     """(verdict, audit status). A screen FAIL or INCOMPLETE is final. A screen PASS becomes PASS only when the audit record is bound to
     this exact answer (`identity`) and holds one valid ruling from each designated CP3 reviewer (a boolean `supported`, a non-blank
     string reason and a ruling on each of `claims`), both supported; both unsupported is FAIL. A missing, mismatched, malformed, incomplete
     or disputed ruling stays PENDING_AUDIT and contributes to no gate (Codex CP1 attempts 4-5, finding 5)."""
-    if screen == FAIL and _held(audit, identity):
+    if screen == FAIL and _held(audit, identity, authority):
         return HELD, "operator hold: suspected false screen failure, not rescored"
     if screen != PASS:
         return screen, "not needed"
@@ -362,7 +368,7 @@ def score_row(case: Mapping[str, Any], arm: str, row: Mapping[str, Any], answer:
     checks = score_answer(case, text, read)
     screen = verdict(checks)
     identity = audit_identity(case, arm, release=release, answer=answer, cases_sha256=cases.sha256, input_sha256=sent_input, pack_sha256=row.get("pack_sha256"))
-    final, status = answer_verdict(screen, audit, identity, material_claims(case))
+    final, status = answer_verdict(screen, audit, identity, material_claims(case), cases.authority)
     if final == PASS and not _claims_quoted(audit, delivered_input):
         final, status = PENDING_AUDIT, "a supported claim quotes nothing the model received"
     return {"case_id": case["case_id"], "arm": arm, "kind": "answer", "checks": checks, "screen": screen, "audit": status, "audit_identity": identity, "verdict": final}

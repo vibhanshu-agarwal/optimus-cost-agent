@@ -76,4 +76,4 @@ def test_toolbox_mcp_methods_exist_and_return_audit_only_tool_call(tmp_path):
     out, call = toolbox.mcp_list_tools("tools")
     assert out.untrusted is True
     assert call.tool_name == "mcp_list_tools"
-    assert set(call.model_dump()) <= {"tool_name", "summary", "cost_usd", "authorization_outcome"}
+    assert set(call.model_dump()) <= {"tool_name", "summary", "cost_usd", "authorization_outcome", "status"}

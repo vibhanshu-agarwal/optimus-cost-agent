@@ -436,16 +436,19 @@ def run(cases: Sequence[Mapping[str, Any]], *, u_equals_b: bool, outline_availab
         workspace_for: Callable[[Mapping[str, Any]], Path], ceiling: Ceiling, write: Callable[[Mapping[str, Any]], None],
         write_answers: Callable[[Mapping[str, Any]], None], release: str = "Q", write_input: Callable[[str, str], None] | None = None,
         expected_inputs: Mapping[tuple[str, str], Mapping[str, Any]] | None = None, observe_context: Callable[[Any, Any], None] | None = None,
-        row_evidence: Callable[[Mapping[str, Any], str, Mapping[str, Any]], Mapping[str, Any]] | None = None) -> dict[str, Any]:
+        row_evidence: Callable[[Mapping[str, Any], str, Mapping[str, Any]], Mapping[str, Any]] | None = None,
+        order: Sequence[tuple[str, str, int]] | None = None, allowances: Mapping[tuple[str, str], int] | None = None,
+        schema: str = "plan12-memory-m2b.paid-attempts.v2", header: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The whole release in its frozen order. Stops at the first row that is not settled or an expected zero call. With `expected_inputs`
     (the launcher's dry preparation pass, gate item 14), each row's Guard forwards only that row's input with that row's prefix boundary;
     a row the pass did not prepare has none, so it is refused. `row_evidence` adds the launcher's observation (pack, epoch, tree) to each
-    row before it is written."""
+    row before it is written. `order` and `allowances` (Plan 12.15, m2c-v1) are another contract's frozen schedule and per-row send
+    allowances; without them the M2b schedule runs. `header` is recorded on the report before the first row."""
     by_id = {case["case_id"]: case for case in cases}
-    expected = expected_calls(cases, u_equals_b=u_equals_b, outline_available=outline_available)
-    report: dict[str, Any] = {"schema": "plan12-memory-m2b.paid-attempts.v2", "release": release, "u_equals_b": u_equals_b, "rows": [], "stopped": None}
+    expected = dict(allowances) if allowances is not None else expected_calls(cases, u_equals_b=u_equals_b, outline_available=outline_available)
+    report: dict[str, Any] = {"schema": schema, **(header or {}), "release": release, "u_equals_b": u_equals_b, "rows": [], "stopped": None}
     answers: dict[str, str | None] = {}
-    for case_id, arm, position in schedule(cases, u_equals_b=u_equals_b):
+    for case_id, arm, position in (schedule(cases, u_equals_b=u_equals_b) if order is None else order):
         case = by_id[case_id]
         prepared = None if expected_inputs is None else expected_inputs.get((case_id, arm))
         row = run_one(case, arm, position=position, gateway=gateway, approved=approved, model=model, packer=packer_for(case, arm), binder=binder_for(case, arm),

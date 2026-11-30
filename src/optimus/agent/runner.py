@@ -5,14 +5,13 @@ import hashlib
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from context_engine.file_outline import summary_target
 from optimus.agent.directives import (
     AgentDirectiveParseError,
     AgentDirectivePathError,
@@ -38,6 +37,7 @@ from optimus.agent.models import (
 from optimus.agent.operation_control import TurnOperationControl
 from optimus.agent.prompts import build_agent_planner_input, build_indexed_chat_input, indexed_chat_prefix
 from optimus.agent.state_store import (
+    QUOTED_PATHS_RECORD_VERSION,
     AgentPlanRecord,
     AgentStateStore,
     InMemoryAgentStateStore,
@@ -72,7 +72,7 @@ from optimus.runtime.process_tree import CommandStopped
 from optimus.runtime.state import AgentState, AwaitingApproval, RuntimeContext, StateTransition, TransitionValidator
 from optimus.skills.registry import SkillRegistry
 from optimus.telemetry.events import TelemetryEvent
-from optimus.tools.line_endings import WRITE_LINE_ENDINGS_MIXED
+from optimus.tools.line_endings import write_line_endings_mixed_text
 from optimus.tools.mutation_tools import DEFAULT_TEST_DEADLINE_SECONDS, WriteFailed, WriteRefused, WriteSourceChanged
 from optimus.usage.accounting import UsageAccountingService
 from optimus.usage.turn_settlement import ReceiptConflictError, StageReceipt, publish_accounting_conflict
@@ -217,6 +217,7 @@ class _RunScope:
     model_stops: Callable[[str], None] | None = None
     recovery_escalation: PlanningEscalationCallback | None = None
     gateway_failure_facts: GatewayFailureFacts | None = None
+    history_dropped: list[int] = field(default_factory=list)  # #555: one count, copied onto the run's result for session/prompt's notice
 
     def transport_abandoned(self) -> bool:
         return self.operation_control is not None and self.operation_control.transport_abandoned()
@@ -516,6 +517,8 @@ class AgentRunner:
                 context_packer=context_packer,
                 recovery_checkin=recovery_checkin,
             )
+            if scope.history_dropped and scope.history_dropped[-1]:
+                result = result.model_copy(update={"history_dropped": scope.history_dropped[-1]})
             self._emit_agent_run(
                 request,
                 result,
@@ -594,6 +597,7 @@ class AgentRunner:
                 context_packer=context_packer,
             )
         workspace_context = self._turn_context(request, _selection_text(request), context_packer)
+        scope.history_dropped[:] = [len(workspace_context.history_omissions)]
         if self._workspace_context_observer is not None:
             self._workspace_context_observer(request, workspace_context)
         if workspace_context.blocking_stop_reason is not None:
@@ -641,6 +645,7 @@ class AgentRunner:
                 context=context,
                 toolbox=toolbox,
                 initial_workspace_context=workspace_context.text,
+                initial_workspace_fallback=workspace_context.fallback_text,
                 initial_workspace_file_sizes=self._initial_workspace_file_sizes(
                     request.workspace_root,
                     workspace_context.prioritized_paths,
@@ -754,6 +759,7 @@ class AgentRunner:
         context: RuntimeContext,
         toolbox: AgentToolbox,
         initial_workspace_context: str = "",
+        initial_workspace_fallback: str | None = None,
         initial_workspace_file_sizes: dict[str, int] | None = None,
         required_file_sizes: dict[str, int] | None = None,
         initial_workspace_sha256s: dict[str, str] | None = None,
@@ -831,6 +837,7 @@ class AgentRunner:
             session_id=request.session_id,
             task=request.task,
             initial_workspace_context=initial_workspace_context,
+            initial_workspace_fallback=initial_workspace_fallback,
             initial_workspace_file_sizes=initial_workspace_file_sizes,
             required_file_sizes=required_file_sizes,
             initial_workspace_sha256s=initial_workspace_sha256s,
@@ -998,6 +1005,7 @@ class AgentRunner:
                     created_at_ms=created_at_ms,
                     expires_at_ms=created_at_ms + 3_600_000,
                     context_digest=request.context_digest,
+                    record_version=QUOTED_PATHS_RECORD_VERSION,
                     cost_complete=cost_complete,
                 )
                 op_id = f"persist:{plan_hash}"
@@ -1358,6 +1366,8 @@ class AgentRunner:
             if "unsafe TEST directive" in str(exc):
                 return self._unsafe_test_directive_result(request)
             return self._missing_plan_result(request)
+        if record.record_version < QUOTED_PATHS_RECORD_VERSION and not _reads_as_main(record.plan_text):
+            return self._missing_plan_result(request)  # #711: stored before quoted paths, and they change what it does
         context = self._transition(context, AgentState.PLANNING)
         context = self._transition(context, AgentState.PLAN_READY)
         gate = _DirectiveGate(operation_control, run_id=request.run_id, phase="approved")
@@ -1484,13 +1494,11 @@ class AgentRunner:
     ) -> AgentRunResult:
         """A WRITE refused before any effect ends the plan before its TESTs (#410, design v3 R7). The text speaks only
         for this WRITE and the TESTs after it: an earlier planning turn's MCP effect stays as it was."""
-        reason = {WRITE_LINE_ENDINGS_MIXED: "has mixed line endings, which Optimus does not rewrite."}[refused.code]
         return self._build_result(
             request=request,
             status=AgentRunStatus.FAILED,
             final_state="FAILED",
-            output_text=f"{Path(refused.path).as_posix()} {reason} This WRITE did not change the file. "
-            "No subsequent TEST directives from this plan ran.",
+            output_text=write_line_endings_mixed_text(Path(refused.path).as_posix()),
             tool_calls=tuple(tool_calls),
             total_cost_usd=total_cost_usd,
             plan_hash=plan_hash,
@@ -1845,6 +1853,7 @@ class AgentRunner:
                         tool_name="test_runner",
                         summary=f"{'did not start' if stop.outcome == 'not_started' else 'ran'} {' '.join(command)}: {stop}",
                         authorization_outcome="ALLOW",
+                        status="failed",  # it did not run, or did not finish: never a completed card (#707)
                     )
                 )
                 if stop.outcome == "cancelled":
@@ -2016,6 +2025,7 @@ class AgentRunner:
             )
         memory = getattr(context_packer, "memory", None)  # Plan 12.10: the turn's context index, when it has one
         workspace_context = self._turn_context(request, selection_text, context_packer)
+        scope.history_dropped[:] = [len(workspace_context.history_omissions)]
         if self._workspace_context_observer is not None:
             self._workspace_context_observer(request, workspace_context)
         if workspace_context.blocking_stop_reason is not None:
@@ -2053,15 +2063,33 @@ class AgentRunner:
                 tool_calls=tuple(calls),
             )
 
+        context_text = workspace_context.text
         while True:
             tools_open = memory is not None and rounds < MAX_INDEX_ROUNDS
             build = _chat_builder(
-                request, workspace_context.text, memory=memory, repo_map=repo_map, index_results=index_results, tools_open=tools_open
+                request, context_text, memory=memory, repo_map=repo_map, index_results=index_results, tools_open=tools_open
             )
             if context_packer is None:
                 chat_input = build(request.conversation_envelope)
             else:
                 fitted = context_packer.fit(build)
+                fallback = workspace_context.fallback_text
+                if fitted is None and fallback is not None and context_text != fallback and not (halt_requested is not None and halt_requested()):
+                    # Plan 12.15: the grown pack does not fit the route (an escalation can shrink it): the legacy pack from the same
+                    # preparation, once, before refusing. It sends no extra request.
+                    context_text = fallback
+                    fitted = context_packer.fit(_chat_builder(
+                        request, context_text, memory=memory, repo_map=repo_map, index_results=index_results, tools_open=tools_open
+                    ))
+                    # recorded only once the legacy pack fits (a halt or gateway failure may still follow); the turn's own hook also
+                    # records the legacy pack's files in lineage and /why (Codex CP3); a packer without one leaves it to the index
+                    record = getattr(context_packer, "record_fit_retry", None) or getattr(memory, "record_fit_retry", None)
+                    # Only before the first send: after one, a request already carried the grown pack, which holds every legacy block,
+                    # so its rows stay the files this turn sent (Fable review of the CP3 fix)
+                    if fitted is not None and rounds == 0 and callable(record):
+                        record()
+                    elif fitted is not None and rounds > 0 and callable(later := getattr(memory, "record_later_fit_retry", None)):
+                        later()  # marks the retry for /why and keeps the rows (Codex review of the CP3 fix)
                 if fitted is None:
                     if halt_requested is not None and halt_requested():
                         return fail(stop_reason="CHAT_HALTED", status=AgentRunStatus.TERMINATED)
@@ -2124,8 +2152,10 @@ class AgentRunner:
         """Today's selection, or with a context index its ranked pack, sized by this route's own estimator and usable input."""
         memory = getattr(context_packer, "memory", None)
         result: WorkspaceContextResult
-        if memory is None:
-            result = assemble_workspace_context_for_prompt(request.workspace_root, task=selection_text, prompt=request.task)
+        if memory is None:  # an engine-absent ACP turn selects from its decoded history, never its JSON envelope (#555)
+            prompt, text = ((request.workspace_selection.prompt, request.workspace_selection.text) if request.workspace_selection is not None
+                            else (request.task, selection_text))
+            result = assemble_workspace_context_for_prompt(request.workspace_root, task=text, prompt=prompt)
         else:
             result = memory.assemble(
                 run_id=request.run_id,
@@ -2135,8 +2165,7 @@ class AgentRunner:
                 estimate=context_packer.estimate_request,  # type: ignore[union-attr]
                 usable_input_tokens=context_packer.usable_input_tokens,  # type: ignore[union-attr]
                 pack_budget=getattr(context_packer, "pack_budget", None),
-                # Plan 12.14 (D4): only a Chat turn's own task may ask for an outline; Agent keeps its ranged reads of a too-large file.
-                overview_path=summary_target(request.task) if request.execution_mode is ExecutionMode.CHAT else None,
+                # Plan 12.15: the overflow outline (Plan 12.14, D4) stays dormant; no task, summary wording or history can ask for one.
             )
         report = getattr(context_packer, "record_context", None)
         if report is not None:  # Plan 12.11: what the turn carried, for memory lineage
@@ -2373,6 +2402,17 @@ def _bind_edit(plan_text: str, edit: AgentEditDirective, workspace_root: Path, e
         changed = exc.code == "PLANNING_READ_SOURCE_CHANGED"
         raise EditNotApplicable("EDIT_SOURCE_CHANGED" if changed else "EDIT_TARGET_MISSING") from exc
     return bind_edit_base(plan_text, base_sha256=evidence_sha256)
+
+
+def _reads_as_main(plan_text: str) -> bool:
+    """#711: main's grammar (no quoted paths) reads the plan exactly as the current one does, or fails as it does."""
+    def outcome(quoted_paths: bool) -> object:
+        try:
+            return parse_agent_plan(plan_text, quoted_paths=quoted_paths)
+        except AgentDirectiveParseError as exc:
+            return (type(exc), exc.args)  # compared, never shown or logged
+
+    return outcome(True) == outcome(False)
 
 
 def _edit_path(plan_text: str) -> str:

@@ -1,0 +1,20 @@
+{
+ "schema": "plan12-memory-m2c.gate-config.v1",
+ "contract": "m2c-v1",
+ "label": "plan12.15-task4-g2",
+ "authorization": "operator, Claude's chat 2026-11-28: \"Yes, release G2\" (Task 4 G2 on the released resources: index Redis p1215-index-test-redis on 127.0.0.1:6401, 1,024 MiB, volume p1215-index-test-data, an index-only Gateway on 8781 whose upstream is a loopback stub, zero paid)",
+ "authorization_rule": "empty until the operator releases G2 (a container release; zero paid: the rehearsal's upstream is a loopback stub)",
+ "cases": "reports/plan12-memory-m2c/cases.json",
+ "release_prefix": "p1215-",
+ "container": "p1215-index-test-redis",
+ "volume": "p1215-index-test-data",
+ "port": 6401,
+ "gateway_port": 8781,
+ "maxmemory_mb": 1024,
+ "work_dir": "tmp/plan12-m2c",
+ "artifact_cache": "C:/worktrees/optimus-cost-agent-worktrees/optimus-cost-agent-wt-claude-m1plan/tmp/plan12-m1-models/models--Qdrant--bge-small-en-v1.5-onnx-Q/snapshots",
+ "embedding_threads": 2,
+ "embedding_cache": "tmp/plan12-m2c/embedding-cache.sqlite",
+ "qualification": {"path": "reports/plan12-memory-m2c/qualification.json", "sha256": "hex:14681b23a3b728986ca12acc4219df9e716e293f14ec1bc63cb18e9c89222d7f", "opening": "reports/plan12-memory-m2c/fresh-opening.json",
+                   "rule": "the passing qualification report's digest, recorded after the Task 4 qualification run and before G2"}
+}

@@ -28,6 +28,7 @@ from optimus.acp.launch_approvals import (
     MAX_KEYRING_VALUE_UTF16_BYTES,
     ONE_SHOT_TTL_SECONDS,
     ApprovalError,
+    ApprovalMigrationProvenance,
     ApprovalRecord,
     KeyringApprovalStore,
     build_approval_record,
@@ -161,7 +162,7 @@ def test_a_record_that_fits_one_blob_stays_a_single_inline_entry(tmp_path: Path)
     assert _store(tmp_path, keyring).read_durable(record.workspace_digest) == record
 
 
-@pytest.mark.parametrize("chars", [1281, 1500, MAX_APPROVAL_RECORD_BYTES])
+@pytest.mark.parametrize("chars", [1281, 1500, 2560])
 def test_a_record_over_one_blob_is_stored_as_two_bounded_parts_and_reads_back(tmp_path: Path, chars: int) -> None:
     keyring = WindowsLimitKeyring()
     record = _record(chars)
@@ -275,7 +276,7 @@ def test_a_manifest_moved_to_another_publication_key_fails_closed(tmp_path: Path
     [
         pytest.param(lambda m: m.update(extra="x"), id="extra-field"),
         pytest.param(lambda m: m.update(approval_parts=2), id="unknown-version"),
-        pytest.param(lambda m: m.update(part_lengths=[1, 1, 1]), id="three-parts"),
+        pytest.param(lambda m: m.update(part_lengths=[1] * 6), id="six-parts"),
         pytest.param(lambda m: m.update(part_lengths=[]), id="no-parts"),
         pytest.param(lambda m: m.update(generation="../x"), id="bad-generation"),
         pytest.param(lambda m: m.pop("payload_sha256"), id="missing-field"),
@@ -486,7 +487,7 @@ def test_a_durable_read_excludes_every_other_approvals_service_operation(tmp_pat
         record_hmac="0" * 64,
     )
     action = {
-        "revoke": lambda: other_store.revoke_workspace(record.workspace_digest),
+        "revoke": lambda: other_store.revoke_workspace(record.workspace_digest, legacy_digest="0" * 64),
         "replace": lambda: other_store.write_durable(_record(1700)),
         "read": lambda: other_store.read_durable(record.workspace_digest),
         "other-workspace": lambda: other_store.write_durable(_record(digest="b" * 64)),
@@ -511,7 +512,7 @@ def test_a_one_shot_consume_excludes_revocation_and_readers(tmp_path: Path, othe
     handle = store.write_one_shot(one_shot, b"\x07" * 32)
     other_store = _store(tmp_path, keyring)
     action = {
-        "revoke": lambda: other_store.revoke_workspace(durable.workspace_digest),
+        "revoke": lambda: other_store.revoke_workspace(durable.workspace_digest, legacy_digest="0" * 64),
         "read": lambda: other_store.read_durable(durable.workspace_digest),
     }[other]
 
@@ -611,12 +612,26 @@ def _legacy_record(chars: int, *, legacy_digest: str = "c" * 64) -> ApprovalReco
 
 
 def _promote(store: KeyringApprovalStore, legacy: ApprovalRecord, current: WorkspaceIdentity):
-    return store.lookup_durable(
-        current_identity=current,
-        legacy_workspace_digest=legacy.workspace_digest,
-        expected_legacy_snapshot_digest=legacy.security_snapshot_digest,
-        current_security_snapshot_digest="f" * 64,
+    """Lookup at launch. Legacy approvals are no longer promoted (#433 R1); `legacy` only names the scenario."""
+    return store.lookup_durable(current_identity=current)
+
+
+def _as_migrated(legacy: ApprovalRecord, current: WorkspaceIdentity) -> ApprovalRecord:
+    """The v3 record an earlier build's promotion wrote from `legacy`: it carries authenticated provenance."""
+    promoted = replace(
+        legacy,
+        schema_version=2,
+        identity_format_version=3,
+        workspace_digest=current.digest,
+        security_snapshot_digest="f" * 64,
+        migration_provenance=ApprovalMigrationProvenance(
+            disposition="legacy_v2_to_v3",
+            source_identity_format_version=2,
+            source_workspace_digest=legacy.workspace_digest,
+            inherited_trust="pre_migration_assurance_not_upgraded",
+        ),
     )
+    return replace(promoted, record_hmac=compute_record_hmac(promoted, hmac_key=_HMAC_KEY))
 
 
 def _migrated(tmp_path: Path) -> tuple[WindowsLimitKeyring, ApprovalRecord, WorkspaceIdentity]:
@@ -626,6 +641,7 @@ def _migrated(tmp_path: Path) -> tuple[WindowsLimitKeyring, ApprovalRecord, Work
     assert len(serialized_legacy) <= 1280
     keyring.set_password(_SERVICE, f"durable:{legacy.workspace_digest}", serialized_legacy)
     current = _identity("d" * 64)
+    _store(tmp_path, keyring).write_durable(_as_migrated(legacy, current))
     lookup = _promote(_store(tmp_path, keyring), legacy, current)
     assert lookup.state == "migrated" and lookup.record is not None
     return keyring, legacy, current
@@ -647,7 +663,8 @@ def test_revoking_a_migrated_multipart_record_removes_it_and_its_legacy_source_f
     if damage_part:
         keyring.delete_password(_SERVICE, sorted(_part_keys(keyring, key))[0])
 
-    _store(tmp_path, keyring).revoke_workspace(current.digest)
+    # Today's legacy address differs from the provenance source, so only the authenticated manifest can name it.
+    _store(tmp_path, keyring).revoke_workspace(current.digest, legacy_digest="9" * 64)
 
     assert keyring.keys() == set()
     assert _promote(_store(tmp_path, keyring), legacy, current).state == "legacy_reapproval_required"
@@ -659,13 +676,13 @@ def test_a_crash_during_revocation_never_lets_the_legacy_source_revive(tmp_path:
     _fail_on(keyring, "delete", lambda k: k == key, error=_Crash())
 
     with pytest.raises(_Crash):
-        _store(tmp_path, keyring).revoke_workspace(current.digest)
+        _store(tmp_path, keyring).revoke_workspace(current.digest, legacy_digest=legacy.workspace_digest)
 
     keyring.hook = None
     assert keyring.get_password(_SERVICE, f"durable:{legacy.workspace_digest}") is None
     still_active = _promote(_store(tmp_path, keyring), legacy, current)
     assert still_active.state == "migrated"  # the v3 record, not a re-promotion
-    _store(tmp_path, keyring).revoke_workspace(current.digest)
+    _store(tmp_path, keyring).revoke_workspace(current.digest, legacy_digest=legacy.workspace_digest)
     assert keyring.keys() == set()
 
 
@@ -678,7 +695,7 @@ def test_revoking_an_absent_approval_succeeds_on_a_backend_that_refuses_missing_
                 raise PasswordDeleteError(service)
             super().delete_password(service, key)
 
-    _store(tmp_path, _StrictDelete()).revoke_workspace("a" * 64)
+    _store(tmp_path, _StrictDelete()).revoke_workspace("a" * 64, legacy_digest="b" * 64)
 
 
 # --- Typed backend failures ----------------------------------------------------------------------------------------
@@ -799,7 +816,7 @@ def test_a_store_write_excludes_deletes_so_no_approval_is_resurrected(tmp_path: 
     other = _store(tmp_path, keyring)
     delete = {
         "consume": lambda: other.consume_one_shot(handle, one_shot.security_snapshot_digest),
-        "revoke": lambda: other.revoke_workspace(durable.workspace_digest),
+        "revoke": lambda: other.revoke_workspace(durable.workspace_digest, legacy_digest="0" * 64),
     }[deleter]
     codes: list[str] = []
 
@@ -947,6 +964,19 @@ def test_only_lock_contention_is_retried(tmp_path: Path, monkeypatch: pytest.Mon
             raise OSError(raised, "simulated lock failure")
         return real(fd, mode, *args)
 
+    now = 0.0
+
+    class Clock:
+        @staticmethod
+        def monotonic() -> float:
+            return now
+
+        @staticmethod
+        def sleep(seconds: float) -> None:
+            nonlocal now
+            now += seconds
+
+    monkeypatch.setattr("optimus_file_lock.time", Clock)
     monkeypatch.setattr(module, name, failing)
     with pytest.raises(ApprovalError) as refused:
         _store(tmp_path, keyring).read_durable(record.workspace_digest)
@@ -1023,7 +1053,7 @@ def test_replacing_a_migrated_record_removes_its_legacy_source_so_a_later_revoca
     _store(tmp_path, keyring).write_durable(_record(digest=current.digest))
     assert keyring.get_password(_SERVICE, f"durable:{legacy.workspace_digest}") is None
 
-    _store(tmp_path, keyring).revoke_workspace(current.digest)
+    _store(tmp_path, keyring).revoke_workspace(current.digest, legacy_digest=legacy.workspace_digest)
 
     assert _promote(_store(tmp_path, keyring), legacy, current).state == "legacy_reapproval_required"
 
@@ -1038,38 +1068,6 @@ def test_a_failed_replacement_of_a_migrated_record_keeps_the_migrated_record_wor
 
     kept = _promote(_store(tmp_path, keyring), legacy, current)
     assert kept.state == "migrated" and kept.record is not None and kept.record.approval_id == legacy.approval_id
-
-
-@pytest.mark.parametrize("damage", ["inline-value", "manifest-hmac"])
-def test_revoking_an_unauthenticated_entry_refuses_and_deletes_nothing(tmp_path: Path, damage: str) -> None:
-    keyring, legacy, current = _migrated(tmp_path)
-    key = f"durable:{current.digest}"
-    if damage == "manifest-hmac":
-        manifest = _manifest(keyring, key)
-        manifest["manifest_hmac"] = "0" * 64
-        keyring.set_password(_SERVICE, key, json.dumps(manifest, sort_keys=True, separators=(",", ":")))
-    else:
-        keyring.set_password(_SERVICE, key, '{"not":"a record"}')
-    before = dict(keyring._store)
-
-    with pytest.raises(ApprovalError) as refused:
-        _store(tmp_path, keyring).revoke_workspace(current.digest)
-
-    assert refused.value.code == "REVOCATION_INCOMPLETE"
-    assert keyring._store == before
-    with pytest.raises(ApprovalError):
-        _promote(_store(tmp_path, keyring), legacy, current)  # still fails closed; never falls back to legacy
-
-    assert "legacy approval it may have been migrated from can remain" in refused.value.detail
-
-    # Approving again replaces the entry, and revoking that removes it, but it does NOT complete revocation:
-    # residual R1, owned by #433. The unknown legacy source survives and lookup promotes it again.
-    _store(tmp_path, keyring).write_durable(_record(digest=current.digest))
-    _store(tmp_path, keyring).revoke_workspace(current.digest)
-    assert keyring.get_password(_SERVICE, key) is None
-    if damage == "manifest-hmac":  # overwriting with a non-record (the other case) orphaned the parts, as a crash would
-        assert _part_keys(keyring, key) == set()
-    assert _promote(_store(tmp_path, keyring), legacy, current).state == "migrated"
 
 
 def test_a_delete_that_does_not_delete_is_deletion_failed(tmp_path: Path) -> None:

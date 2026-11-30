@@ -87,6 +87,7 @@ __all__ = [
     "build_selection_text",
     "full_history_view",
     "probe_floor",
+    "records_selection_text",
     "render_context_view",
 ]
 
@@ -190,6 +191,18 @@ def build_selection_text(prompt: str, snapshot: HistorySnapshot, view: PreparedV
         parts.extend(text for text in (turn.user_prompt, turn.plan_text, completion) if text)
     parts.extend(render_protected_state(state) for state in view.protected)
     return "\n".join(parts)
+
+
+def records_selection_text(prompt: str, records: Mapping[int, ConversationTurn]) -> str:
+    """#555: what selects workspace files on an engine-absent turn: each committed turn's prompt and plan, and its completion only
+    when it completed (the attached rule, Codex round 120), then the prompt, in the order main's envelope gives them. The canonical
+    values, never the JSON envelope, where a newline is written as a backslash and an n and reads like a path separator (#701 F4)."""
+    parts: list[str] = []
+    for seq in sorted(records):
+        turn = records[seq]
+        completion = turn.completion_text if turn.outcome is ConversationOutcome.COMPLETED else ""
+        parts.extend(text for text in (turn.user_prompt, turn.plan_text, completion) if text)
+    return "\n".join((*parts, prompt))
 
 
 def full_history_view(snapshot: HistorySnapshot) -> PreparedView:
@@ -841,10 +854,27 @@ class AttachedTurn:
         or description too (review 3, finding 3). Context text with no file behind it cannot be attributed, and counts as never
         reported."""
         self._contexts.append(context)
+        self._attribute(context)
+
+    def _attribute(self, context: Any) -> None:
         delivered = (*context.prioritized_paths, *getattr(context, "file_sha256s", {}), *getattr(context, "shown_paths", ()))
         if context.text and not delivered:
             self._context_unattributed = True
         self._context_paths = (*(self._context_paths or ()), *delivered)
+
+    def record_fit_retry(self) -> Any:
+        """Plan 12.15: the grown pack did not fit the route, so the legacy pack from the same preparation was used. The index records it
+        (its manifest becomes that pack's), and its context replaces the grown pack's here, so lineage and `/why` describe the files the
+        request actually carried, never the grown pack's (Codex CP3). Returns that context (None without one): its hashes are the files
+        the request showed, which Agent's edit guard reads (Fable review of the CP3 fix)."""
+        legacy = self.memory.record_fit_retry() if self.memory is not None else None
+        if legacy is None or not self._contexts:
+            return legacy
+        self._contexts[-1] = legacy  # the retry replaces the context this turn's one preparation reported
+        self._context_paths, self._context_unattributed = None, False
+        for context in self._contexts:
+            self._attribute(context)
+        return legacy
 
     def memory_lineage(self, run_id: str) -> tuple[Evidence, ...]:
         """What this turn carried that the host cannot trace to the turn's own tool calls (Codex CP2 review 1, finding 4):

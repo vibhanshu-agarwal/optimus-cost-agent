@@ -4,7 +4,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -43,6 +43,8 @@ class AgentToolCall(BaseModel):
     summary: str = Field(min_length=1)
     cost_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     authorization_outcome: str = "ALLOW"
+    # The ACP card status it ends with; a closed set inside the schema's ToolCallStatus. Only a stopped TEST is failed (#707).
+    status: Literal["completed", "failed"] = "completed"
 
 
 class AgentMcpToolOutput:
@@ -101,6 +103,13 @@ GOAL_LOOP_RETIRED = (
 )
 
 
+class WorkspaceSelection(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    prompt: str = Field(min_length=1)
+    text: str = Field(min_length=1)  # the prompt first, then the earlier turns' text
+
+
 class AgentRunRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -130,6 +139,10 @@ class AgentRunRequest(BaseModel):
     # Plan 12.11 Task 4: the project memory served this turn, rendered by the host (`memory_serving.render`) and already bound
     # into ``context_digest``. Empty for every turn without a memory store; the prompt is then byte-identical to before.
     memory_context: str = ""
+    # #555, engine-absent ACP turns only: what selects workspace files, read by workspace assembly alone. The sanitized prompt and
+    # the earlier turns decoded from the canonical records (the attached rule's fields), never the JSON envelope. None keeps today's
+    # selection; `task`, the envelope, `selection_text` and skills never read it.
+    workspace_selection: WorkspaceSelection | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -192,6 +205,7 @@ class AgentRunResult(BaseModel):
     stop_reason: str | None = None
     edit_failure_code: str | None = None  # the closed EDIT_* code of an EDIT_NOT_APPLICABLE run (#407)
     candidate_plan_text: str | None = None
+    history_dropped: int = 0  # #555: how many references only earlier messages made this turn left out (session/prompt's notice)
 
 
 class ContextPacker(Protocol):

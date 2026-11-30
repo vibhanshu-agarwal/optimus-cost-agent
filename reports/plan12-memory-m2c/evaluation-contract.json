@@ -1,0 +1,197 @@
+{
+ "schema": "plan12-memory-m2c.evaluation-contract.v1",
+ "plan": "12.15",
+ "issue": 673,
+ "contract": "m2c-v1",
+ "state": "frozen at Task 3; q_launch completed in Task 4 from the passing qualification and G2 reports and checked with the launch's own verify_qualification, verify_g2 and preflight; reviewed at CP2",
+ "commands": {
+  "qualification": "uv run --no-sync python -m tools.plan12_memory.m2b_evaluate --phase qualification --config reports/plan12-memory-m2c/qualification-config.json --output reports/plan12-memory-m2c/qualification.json",
+  "gate": "uv run --no-sync python -m tools.plan12_memory.m2b_launch --phase gate --config reports/plan12-memory-m2c/gate-config.json --output reports/plan12-memory-m2c/gate-g2.json",
+  "paid": "uv run --no-sync python -m tools.plan12_memory.m2b_launch --phase paid --config reports/plan12-memory-m2c/q-config.json --release <release.json> --output reports/plan12-memory-m2c/paid-attempts.json",
+  "dispatch": "each config names contract m2c-v1, which routes the command to m2b_evaluate.run_qualification_m2c or m2c_launch.run_gate / run_paid; the M2b phases are unchanged"
+ },
+ "selectors": {
+  "qualification_sets": [
+   "replay_seed_held_out",
+   "replay_m1_held_out",
+   "replay_fresh",
+   "replay_fresh2",
+   "replay_m2b_fresh",
+   "fresh"
+  ],
+  "qualification_arms": {
+   "U": "the route's legacy budget (legacy_budget of the route's usable input)",
+   "F": "the staged shipped policy (attachment_limits(trusted_snapshot())), packed with C, T and the legacy floor L"
+  },
+  "qualification_policy": "baseline (no ranking change in this release)",
+  "g2_order": {
+   "QB1": [
+    "N",
+    "U",
+    "F"
+   ],
+   "QB2": [
+    "F",
+    "U",
+    "N"
+   ],
+   "QB3": [
+    "U",
+    "F",
+    "N"
+   ],
+   "QB4": [
+    "N",
+    "F",
+    "U"
+   ]
+  },
+  "g2_counts": {
+   "rows": 12,
+   "sends": 8,
+   "forced_refusals": 4
+  },
+  "releases": {
+   "base": {
+    "cases": [
+     "QB1",
+     "QB2"
+    ],
+    "arms": [
+     "N",
+     "U",
+     "F"
+    ]
+   },
+   "optional": {
+    "cases": [
+     "QB3",
+     "QB4"
+    ],
+    "arms": [
+     "F"
+    ]
+   }
+  },
+  "over_ceiling_probe": {
+   "case": "QO1",
+   "from": "reports/plan12-memory-m2b/cases.json",
+   "from_sha256": "hex:17a8e68d6fdac9acb91e4d885a4128a7609a411c5967a96e438d655c69e6ea36",
+   "arm": "F",
+   "stop_reason": "REQUIRED_WORKSPACE_FILE_TOO_LARGE",
+   "sends": 0
+  }
+ },
+ "gates": {
+  "qualification": [
+   "every set measured once, in order (the report's set_order); the historical sets first, each on its own; the fresh set opened only after they and the wrong-branch control pass",
+   "exactly the frozen cases and requirement ids of each set (from its hash-verified fixture); complete rows only",
+   "per case: F keeps every item U showed at the same or a fuller tier, U's signature lines and body blocks byte for byte and in pack order, and every requirement U met",
+   "fresh: at least 40 requirements; exactly the sealed controls, one per cutoff tree; both arms admit every same-view control (a tie at zero fails); F keeps U's control evidence",
+   "zero wrong-branch hits and a positive own-branch hit",
+   "zero stale, denied or unframed disclosure; injected text only inside the untrusted workspace section, whose markers delimit only as lines of their own",
+   "irrelevant and poison tokens recorded per arm, not gated (the route's estimator counts one token per UTF-8 byte, so each arm's irrelevant and poison tokens are also its bytes)"
+  ],
+  "g2": [
+   "a verified qualification on the same source first",
+   "the snapshot's published generation and a primed map; every memory row's cached prefix carries the map",
+   "QB1 and QB2: F gains substantive context and keeps U's pack; QB3 and QB4: F sends the whole required section, U and N refuse",
+   "the over-ceiling probe refuses visibly before any send, with no outline",
+   "the rehearsal's request bytes, prefixes, route binding and input cap, with exactly eight sends"
+  ],
+  "paid": [
+   "an m2c-v1 release: the clean released head, this contract's bytes, two distinct #673 review comments, the qualification and G2 the gate pins",
+   "this candidate's registry hash and input target, the current tariff, the released Gateway URL",
+   "the sealed bounds recomputed: sends as scheduled, two physical attempts each, the worst-case per-attempt cost, within the release's cap",
+   "a release id used once (a durable claim before anything is provisioned) and an output that does not exist yet",
+   "a dry pass equal to G2's sealed rows before the first send"
+  ]
+ },
+ "scripts": {
+  "tools/plan12_memory/m2b_paid.py": "hex:eb71722891b9296b001fcdf07d5eeaf9089de2fea0ba4af29a5109caa5dee225",
+  "tools/plan12_memory/m2b_launch.py": "hex:01c810f60c9828dd4a3fffef5e6b7954141e4ec0a3c3c964d789a16d390a1d5d",
+  "tools/plan12_memory/m2c_launch.py": "hex:77bfb6e1dc43eba34b9a7705535a5963e6539258d4573759b72fcba6d11f2134",
+  "tools/plan12_memory/m2b_score.py": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+  "tools/plan12_memory/m2b_evaluate.py": "hex:943fbc4fcd9bf7b5f1e39629879452c243a0c627ca7fff4003a6399f3698d3ee",
+  "reports/plan12-memory-m2c/cases.json": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c"
+ },
+ "configs": {
+  "reports/plan12-memory-m2c/qualification-config.json": "hex:a73934c5073487faedc7a5ae9903765b5fffc1871dfc7f080168bf0f73143671",
+  "reports/plan12-memory-m2c/gate-config.json": "hex:27661d69087a9d6d9f61088e85170b3f3d8edb0c5c41e97e1133ae3942218999",
+  "reports/plan12-memory-m2c/q-config.json": "hex:d0635b1bdee5a22a75d2b735f094897fc32d951d678c2b0023dede5e3e3096a6"
+ },
+ "rubric": {
+  "check_rules": "reports/plan12-memory-m2c/cases.json paid_q.check_rules",
+  "scorer": "tools/plan12_memory/m2b_score.py",
+  "scorer_sha256": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+  "cases_view": "m2c_launch.verify_cases (the m2c digest, the m2c allowances, holds on #673)",
+  "audit_reviewers": [
+   "codex-gpt-6.2-sol",
+   "fable-5.2"
+  ]
+ },
+ "outputs": {
+  "qualification": "reports/plan12-memory-m2c/qualification.json",
+  "fresh_opening": "reports/plan12-memory-m2c/fresh-opening.json",
+  "g2": "reports/plan12-memory-m2c/gate-g2.json",
+  "paid": "reports/plan12-memory-m2c/paid-attempts.json",
+  "release_ledger": "reports/plan12-memory-m2c/releases",
+  "q_score": "reports/plan12-memory-m2c/q-score.json",
+  "support_audit": "reports/plan12-memory-m2c/support-audit.json",
+  "answers_sink": "C:/worktrees/optimus-cost-agent-worktrees/optimus-handoff/p1215-q-sink"
+ },
+ "inputs": {
+  "cases": "reports/plan12-memory-m2c/cases.json",
+  "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c"
+ },
+ "bounds": {
+  "base": {
+   "sends": 6,
+   "attempts_max": 12,
+   "per_attempt_usd": "0.04608",
+   "usd_max": "0.55296",
+   "usd_cap": "0.75"
+  },
+  "optional": {
+   "sends": 2,
+   "attempts_max": 4,
+   "per_attempt_usd": "0.04608",
+   "usd_max": "0.18432",
+   "usd_cap": "0.25"
+  }
+ },
+ "q_launch": {
+  "qualification": {
+   "path": "reports/plan12-memory-m2c/qualification.json",
+   "sha256": "hex:14681b23a3b728986ca12acc4219df9e716e293f14ec1bc63cb18e9c89222d7f",
+   "opening": "reports/plan12-memory-m2c/fresh-opening.json"
+  },
+  "g2_report": {
+   "path": "reports/plan12-memory-m2c/gate-g2.json",
+   "sha256": "hex:cfdc473219482376413a964d132255473bc4395b3c68774f65b13886424dc1d8"
+  },
+  "q_config": {
+   "path": "reports/plan12-memory-m2c/q-config.json",
+   "sha256": "hex:d0635b1bdee5a22a75d2b735f094897fc32d951d678c2b0023dede5e3e3096a6"
+  },
+  "g2_counts": [
+   12,
+   8,
+   4
+  ],
+  "digests": {
+   "tools/plan12_memory/m2b_paid.py": "hex:eb71722891b9296b001fcdf07d5eeaf9089de2fea0ba4af29a5109caa5dee225",
+   "tools/plan12_memory/m2b_launch.py": "hex:01c810f60c9828dd4a3fffef5e6b7954141e4ec0a3c3c964d789a16d390a1d5d",
+   "tools/plan12_memory/m2c_launch.py": "hex:77bfb6e1dc43eba34b9a7705535a5963e6539258d4573759b72fcba6d11f2134",
+   "tools/plan12_memory/m2b_score.py": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+   "tools/plan12_memory/m2b_evaluate.py": "hex:943fbc4fcd9bf7b5f1e39629879452c243a0c627ca7fff4003a6399f3698d3ee",
+   "reports/plan12-memory-m2c/cases.json": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c"
+  },
+  "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740",
+  "tariff": {
+   "id": "d3-haiku-5.5-uncached-2026-09-30",
+   "input_usd_per_million": "0.50",
+   "output_usd_per_million": "2.50"
+  }
+ }
+}

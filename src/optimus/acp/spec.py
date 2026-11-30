@@ -122,6 +122,7 @@ from optimus.acp.shapes import (
     new_tool_call_id,
     tool_kind_for_name,
 )
+from optimus.agent.edits import EDIT_FAILURE_HEAD, edit_failure_path
 from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
     PLANNING_ANSWERED,
@@ -131,6 +132,7 @@ from optimus.agent.models import (
     AgentRunResult,
     AgentRunStatus,
     AgentToolCall,
+    WorkspaceSelection,
 )
 from optimus.agent.planning_loop import (
     CHECKIN_ENDING_TEXTS,
@@ -149,7 +151,7 @@ from optimus.agent.planning_loop import (
 )
 from optimus.context import context_why, memory_serving
 from optimus.context.adapter import ApprovalFact, approval_fact_from_permission
-from optimus.context.assembly import AttachedTurn, ContextAttachment
+from optimus.context.assembly import AttachedTurn, ContextAttachment, records_selection_text
 from optimus.context.memory_backups import Scheduler as BackupScheduler
 from optimus.context.memory_continuity import Continuity, Settled
 from optimus.context.memory_extraction import CompletedWork, TurnInput, UserBlock, evidence_from
@@ -166,7 +168,7 @@ from optimus.mcp.client_disposition import (
     run_close_hooks,
 )
 from optimus.runtime.modes import ExecutionMode
-from optimus.tools.line_endings import WRITE_LINE_ENDINGS_MIXED
+from optimus.tools.line_endings import WRITE_LINE_ENDINGS_MIXED, WRITE_LINE_ENDINGS_MIXED_LEAD
 from optimus.usage.cost_alerts import AlertPolicy, AlertTracker, CostScopeSummary
 from optimus.usage.savings_report import COMMAND as SAVINGS_COMMAND
 from optimus.usage.savings_report import COMMAND_DESCRIPTION as SAVINGS_DESCRIPTION
@@ -201,6 +203,7 @@ class _PlanningRequestFields(TypedDict):
     context_digest: NotRequired[str]
     max_planning_turns: NotRequired[int]
     memory_context: NotRequired[str]
+    workspace_selection: NotRequired[WorkspaceSelection]
 
 
 ACP_PROTOCOL_VERSION = 1
@@ -520,6 +523,8 @@ class AcpSpecSession:
     # Plan 12.13: the last terminal turn's explanation for `/why`, and whether a prompt was refused before preparation since.
     why: context_why.Snapshot | None = field(default=None, repr=False, compare=False)
     why_refused_after: bool = False
+    # #555: whether the person was told this session that earlier messages' files were left out. RAM only: a loaded session tells once more.
+    history_told: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         # The conversation's cost is one projection over this session's receipts, updated whenever a
@@ -2366,6 +2371,11 @@ class AcpDuplexAdapter:
                     "execution_mode": turn.execution_mode,
                     "workspace_root": session.cwd,
                     "conversation_envelope": conversation_envelope,
+                    # #555: workspace files select from the decoded records, never the JSON envelope; only workspace assembly reads it
+                    "workspace_selection": WorkspaceSelection(
+                        prompt=admission.sanitized_user_prompt,
+                        text=records_selection_text(admission.sanitized_user_prompt, conversation.records),
+                    ),
                 }
             else:
                 stopped = await self._prepare_attached_context(
@@ -2466,6 +2476,7 @@ class AcpDuplexAdapter:
             finally:
                 await progress.settle()
             turn.result_stop = planning_result.stop_reason
+            await self._emit_history_notice(session, turn, planning_result)
             self._apply_turn_cost(
                 session,
                 turn,
@@ -2656,7 +2667,7 @@ class AcpDuplexAdapter:
             turn.result_stop = approved_result.stop_reason
             turn_control.record_outcome(Settlement(_conversation_outcome(approved_result).value))
             await self._emit_result_updates(session_id=session_id, result=approved_result, planning=False, turn=turn)
-            await self._emit_completion_message(session_id=session_id, result=approved_result, turn=turn)
+            await self._emit_completion_message(session_id=session_id, result=approved_result, turn=turn, approved_run=True)
             await self._commit_turn(
                 conversation=conversation,
                 turn=turn,
@@ -3119,6 +3130,19 @@ class AcpDuplexAdapter:
             )
         except Exception:  # noqa: BLE001 - see above
             return
+
+    async def _emit_history_notice(self, session: AcpSpecSession, turn: AcpPromptTurn, result: AgentRunResult) -> None:
+        """#555: the person's one sentence that files earlier messages named were left out, once per session and never for a run
+        that failed or was stopped. Never stored in the conversation, so it never selects anything; it names no file."""
+        if (not result.history_dropped or session.history_told or result.status in (AgentRunStatus.FAILED, AgentRunStatus.TERMINATED)
+                or turn.turn_control.transport_abandoned()):
+            return
+        try:
+            await self._outbound.notify("session/update", build_agent_message_chunk_notification(
+                session_id=turn.session_id, text=history_notice_text(result.history_dropped, why=turn.attached is not None)), require_flushed=True)
+        except Exception:  # noqa: BLE001 - informational: an undelivered sentence is told on a later turn
+            return
+        session.history_told = True
 
     async def _emit_auto_notice(self, turn: AcpPromptTurn, decision: AutoDecision) -> bool:
         """The turn's one Auto line (Plan 12.4 Task 5): live-only, never stored in the canonical history. True only once
@@ -4019,6 +4043,7 @@ class AcpDuplexAdapter:
                 title=tool_call.tool_name,
                 summary=_shown(tool_call.summary),  # "read <path>", "ran <command>": the model's token, escaped (#591)
                 kind=tool_kind_for_name(tool_call.tool_name),
+                status=tool_call.status,  # a stopped TEST ends failed (#707)
             )
             # region agent log
             if debug_trace_enabled():
@@ -4038,17 +4063,14 @@ class AcpDuplexAdapter:
         session_id: str,
         result: AgentRunResult,
         turn: AcpPromptTurn | None = None,
+        approved_run: bool = False,
     ) -> None:
-        # On any other outcome a completed plan would claim undone work (#570); an answer had no plan (#512).
-        send_plan = result.status is AgentRunStatus.COMPLETED and result.stop_reason != PLANNING_ANSWERED
+        settling_plan = _settling_plan(session_id, result, approved_run=approved_run)
+        send_plan = settling_plan is not None
         if turn is not None:
             turn.turn_control.seal_final_delivery()
             turn.turn_control.declare_terminal_messages(("completed_plan", "final_text") if send_plan else ("final_text",))
-        completed_plan: dict[str, Any] = build_plan_session_update(
-            session_id=session_id,
-            plan_text=result.output_text,
-            entry_status="completed",
-        ) if send_plan else {"update": {"entries": []}}  # unsent; the diagnostic below counts no entries
+        completed_plan: dict[str, Any] = settling_plan or {"update": {"entries": []}}  # unsent; the diagnostic counts no entries
         if send_plan and turn is None:
             await self._outbound.notify("session/update", completed_plan)
         elif send_plan and turn is not None:
@@ -4109,6 +4131,21 @@ class AcpDuplexAdapter:
             admission.set()
 
 
+def _settling_plan(session_id: str, result: AgentRunResult, *, approved_run: bool) -> dict[str, Any] | None:
+    """The plan update that settles the client's plan at the end of a turn, or None to send none.
+
+    A completed run marks its plan done. On any other outcome a completed plan would claim undone work (#570), and an answer
+    had no plan (#512). After an approved run that did not complete, the pending plan it was shown is cleared (#707): the
+    schema has no failed or not-run entry status, and an entry is a plan line, not a directive. The client replaces the
+    whole plan with each update, so an empty one claims neither done nor still to do. A stop before approval sent no plan.
+    """
+    if result.status is AgentRunStatus.COMPLETED and result.stop_reason != PLANNING_ANSWERED:
+        return build_plan_session_update(session_id=session_id, plan_text=result.output_text, entry_status="completed")
+    if approved_run:
+        return {"sessionId": session_id, "update": {"sessionUpdate": "plan", "entries": []}}
+    return None
+
+
 _VISIBLE_WORKSPACE_CONTEXT_FAILURES = frozenset(
     {
         "AMBIGUOUS_WORKSPACE_REFERENCE",
@@ -4166,20 +4203,30 @@ _WRITE_NOT_EXECUTED_MESSAGE = (
 _UNAPPLIED_PLAN_STOP_REASONS = frozenset({"EDIT_NOT_APPLICABLE", "UNSAFE_TEST_DIRECTIVE", "WRITE_DIRECTIVE_NOT_EXECUTED", *GUARD_REFUSAL_TEXTS})
 
 
+def history_notice_text(count: int, *, why: bool) -> str:
+    """#555: the person's one sentence; it names no file. With `why`, where the names are (an engine-absent turn records none)."""
+    files = "1 file" if count == 1 else f"{count} files"
+    sentence = f"{files} named in earlier messages may be missing from this message's context. Name one again to make sure it is included."
+    return f"{sentence} `/why` shows which." if why else sentence
+
+
 def _shown(text: str) -> str:
     """A model-authored token, or a one-line text that quotes one, as the person sees it (#591): escaped with `escape_text`,
     so a path or TEST argument written as Markdown renders as itself. Not shortened: these surfaces had no cap, and a cut
     could drop a TEST's exit code. Only what is shown: the run result, the committed history and memory extraction (which
-    parses "read <path>") keep the raw text."""
-    return memory_notices.escape_text(text, sys.maxsize)
+    parses "read <path>") keep the raw text. #711: each run of spaces is kept, so `Team  Notes/a.md` is not shown as
+    another file's name; the text between them is escaped as before."""
+    return " ".join(memory_notices.escape_text(part, sys.maxsize) for part in text.split(" "))
 
 
 def _shown_edit_failure(text: str, shown: Callable[[str], str]) -> str:
-    """`edit_failure_text` with `shown` applied to its path only: the one word before the first ", because " (a plan path
-    holds no space). The fixed sentence and its closed code stay as they are."""
-    head, sep, rest = text.partition(", because ")
-    lead, space, path = head.rpartition(" ")
-    return f"{lead}{space}{shown(path)}{sep}{rest}" if sep else shown(text)
+    """`edit_failure_text` with `shown` applied to its path only, found by the fixed text around it (#711: a path may hold
+    a space). The fixed sentence and its closed code stay as they are; any other text is escaped whole."""
+    path = edit_failure_path(text)
+    if path is None:
+        return shown(text)
+    at = len(EDIT_FAILURE_HEAD)
+    return f"{text[:at]}{shown(path)}{text[at + len(path) :]}"
 
 
 def _shown_quoting(text: str, quoted: tuple[str, ...]) -> str:
@@ -4229,8 +4276,10 @@ def _completion_message(result: AgentRunResult, shown: Callable[[str], str] = st
         # its TESTs are always suppressed, so an indeterminate effect is the WRITE's own
         return _WRITE_UNCONFIRMED_MESSAGE if effect is EffectState.INDETERMINATE else _WRITE_NOT_EXECUTED_MESSAGE
     if result.stop_reason == WRITE_LINE_ENDINGS_MIXED:
-        path, space, rest = result.output_text.partition(" ")  # the refused WRITE's path comes first (#410)
-        return f"{shown(path)}{space}{rest}"
+        # the refused WRITE's path comes first (#410), up to the last fixed lead (#711: a path may hold a space)
+        text = result.output_text
+        at = text.rfind(WRITE_LINE_ENDINGS_MIXED_LEAD)
+        return f"{shown(text[:at])}{text[at:]}" if at > 0 else shown(text)
     if result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED":
         return result.output_text  # the replan instruction; it no longer reaches the person as a plan entry (#570)
     if result.stop_reason in _VISIBLE_WORKSPACE_CONTEXT_FAILURES:

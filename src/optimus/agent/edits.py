@@ -63,6 +63,9 @@ class EditNotApplicable(Exception):
         self.code = code
 
 
+EDIT_FAILURE_HEAD = "The change was not made to "  # the fixed text before the path
+
+
 def edit_failure_text(code: str, path: str) -> str:
     """The text an EDIT_NOT_APPLICABLE run shows: a fixed sentence per code, built only from the code and the path the
     plan named, never file content. The closed code ends it; a history record shortened to fit its storage can lose it,
@@ -73,7 +76,17 @@ def edit_failure_text(code: str, path: str) -> str:
     quote made the workspace reference scanner read a secret-like name as a folder and refuse the next request. The second
     sentence speaks for this plan only: an earlier planning round may have run approved tools."""
     reason, next_step = _FAILURE_TEXT[code]
-    return f"The change was not made to {path}, because {reason}. The plan made no changes and ran none of its tests. {next_step}. ({code})"
+    return f"{EDIT_FAILURE_HEAD}{path}, because {reason}. The plan made no changes and ran none of its tests. {next_step}. ({code})"
+
+
+def edit_failure_path(text: str) -> str | None:
+    """#711: the path an `edit_failure_text` names, found by its fixed text on both sides (a path may hold a space or
+    ", because "); None for any other text."""
+    for code in _FAILURE_TEXT:
+        tail = edit_failure_text(code, "")[len(EDIT_FAILURE_HEAD) :]
+        if text.startswith(EDIT_FAILURE_HEAD) and text.endswith(tail) and len(text) >= len(EDIT_FAILURE_HEAD) + len(tail):
+            return text[len(EDIT_FAILURE_HEAD) : len(text) - len(tail)]
+    return None
 
 
 def apply_edit_blocks(text: str, blocks: Sequence[AgentEditBlock]) -> str:

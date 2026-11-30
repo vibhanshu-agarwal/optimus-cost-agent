@@ -542,3 +542,45 @@ def test_e12_130_entries_page_into_four_within_the_bounds_and_past_the_end_names
     assert why.parse("/why 0", attachments=False) == 0
     assert _text(snapshot, 0) == "Pages start at 1: the explanation has 4 page(s), `/why 1` to `/why 4`."
     assert _text(None, 0) == why.NO_SNAPSHOT
+
+
+def test_a_model_aware_pack_shows_its_legacy_floor_and_allowance():
+    """Plan 12.15: /why says the floor the pack kept (the legacy budget) and what this pack was allowed; a legacy line is unchanged."""
+    config = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384}}
+    text = _plain(_text(_snapshot(index="used", manifest={"schema": "optimus.context-manifest.v2", "config": config,
+                                                           "budget": {"tokens": 18000, "budget_tokens": 19660}})))
+    assert "- pack budget: model-aware, ceiling 32768, target 19660, legacy floor 16384, allowance 19660 tokens (policy m2c-v1)" in text
+    legacy = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "legacy", "ceiling": 16384, "target": None, "legacy": None}}
+    line = _plain(_text(_snapshot(index="used", manifest={"config": legacy, "budget": {"tokens": 1, "budget_tokens": 16384}})))
+    assert "- pack budget: legacy, ceiling 16384 tokens (policy m2c-v1)" in line and "allowance" not in line
+
+
+def test_an_index_pack_reports_its_bytes_without_todays_byte_limit():
+    """Plan 12.15 (Zed check, Z3): an index pack is budgeted in tokens, so the automatic context line gives its bytes without today's
+    16 KiB selection limit, which a model-aware pack may pass; a turn without an index pack keeps today's limit."""
+    def context(used: int) -> SimpleNamespace:
+        return SimpleNamespace(used_bytes=used, max_total_bytes=16384, prioritized_paths=(), omitted_paths=(), diagnostics=(), blocking_stop_reason=None)
+    config = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384}}
+    manifest = {"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 23751, "budget_tokens": 24061}}
+    text = _text(_snapshot(index="used", contexts=(context(23784),), manifest=manifest))
+    assert ("- automatic context: 23784 bytes of prepared index context, budgeted in tokens (see the index pack line)" in text
+            and "of 16384 bytes" not in text)
+    assert "- automatic context: 900 of 16384 bytes" in _text(_snapshot(contexts=(context(900),)))
+    fallback = {"schema": "optimus.context-manifest.v2", "run_id": "s:1", "retrieval": {"state": "unpublished", "channels": {"all": "nothing has been published"}}, "config": config}  # no budget
+    assert "- automatic context: 900 of 16384 bytes" in _text(_snapshot(index="used", contexts=(context(900),), manifest=fallback))
+
+
+def test_a_fit_retry_says_the_legacy_pack_fitted_and_whose_allowance_is_shown():
+    """Plan 12.15: when the grown pack did not fit, /why says the request was rebuilt with the legacy pack, which fitted, never that it
+    was sent (the requests line says that); the tokens are the legacy pack's and the allowance is labelled the grown preparation's; a
+    later Chat request's retry keeps the rows and says so (Codex review of the CP3 fix)."""
+    config = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384}}
+    manifest = {"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 15000, "budget_tokens": 19660}, "fit_retry": "legacy"}
+    text = _plain(_text(_snapshot(index="used", manifest=manifest)))
+    assert ("- fit retry: the grown pack did not fit the route, so the request was rebuilt with the legacy pack from the same preparation, "
+            "which fitted") in text
+    assert "- index pack: 15000 tokens in the legacy pack; the grown preparation was allowed 19660" in text
+    assert "was used" not in text and "15000 of 19660" not in text
+    later = _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": "legacy-later"})))
+    assert "- fit retry: a later request in this turn did not fit with the grown pack" in later and "- index pack: 15000 of 19660 tokens" in later
+    assert "fit retry" not in _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": None})))

@@ -1,0 +1,23 @@
+{
+ "schema": "plan12-memory-m2c.growth-config.v1",
+ "label": "plan12.15-task2-growth-check",
+ "authorization": "operator, Claude's chat 2026-11-28: \"Yes, release it\" (a new index Redis container on 127.0.0.1:6401, maxmemory 1,024 MiB; index the 7abbaa2 tree; build the legacy and grown packs for QB1 and QB2; stop the container; zero paid calls)",
+ "cases": "reports/plan12-memory-m2c/cases.json",
+ "case_ids": ["QB1", "QB2"],
+ "release_prefix": "p1215-",
+ "container": "p1215-index-test-redis",
+ "volume": "p1215-index-test-data",
+ "port": 6401,
+ "gateway_port": 8781,
+ "maxmemory_mb": 1024,
+ "work_dir": "tmp/plan12-m2c",
+ "artifact_cache": "C:/worktrees/optimus-cost-agent-worktrees/optimus-cost-agent-wt-claude-m1plan/tmp/plan12-m1-models/models--Qdrant--bge-small-en-v1.5-onnx-Q/snapshots",
+ "embedding_threads": 2,
+ "embedding_cache": "tmp/plan12-m2c/embedding-cache.sqlite",
+ "embedding_cache_seed": "a copy of Plan 12.14's content-keyed cache (optimus-cost-agent-wt-claude-p1214/tmp/plan12-m2b/embedding-cache.sqlite); vectors are keyed by embedder identity and text hash, so a reused vector is the one the embedder returns",
+ "models": "none: the index Gateway's upstream is unroutable (127.0.0.1:9); the keyring is m1_scale._provision's in-process stand-in, so no OS keyring write",
+ "teardown": "the container and volume are removed in a finally block",
+ "arms": "U: the route's legacy budget (legacy_budget of the route's usable input); F: the staged shipped policy from attachment_limits(trusted_snapshot()), packed as production packs it (C, T and the legacy floor L)",
+ "gain_rule": "F gains substantive context when both packs are complete, F's pack differs from U's in its optional items, F carries more optional items and estimated tokens than U, and every block of U's pack appears in F's",
+ "purpose": "Plan 12.15 Task 2: check deterministically at zero provider cost that F adds substantive context over U on QB1 and QB2 before Q freezes; a case that misses is replaced by a sealed ordinary-fit case chosen solely for that gain"
+}

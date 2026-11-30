@@ -447,7 +447,10 @@ def build_client_mcp_runtime(
     )
     hmac_key = approval_store.hmac_key
     workspace_identity = resolve_workspace_identity(workspace_root)
-    durable = ClientMcpDurableStore(keyring_backend=approval_store._keyring, hmac_key=hmac_key)
+    durable = ClientMcpDurableStore(
+        keyring_backend=approval_store._keyring, hmac_key=hmac_key,
+        locked_key=None if ephemeral_hmac else approval_store.locked_key,  # the ephemeral key has nothing to reread
+    )
     supervisor = MCPAsyncSupervisor()
     supervisor.start()
     sdk_adapter = ClientMcpSdkAdapter(

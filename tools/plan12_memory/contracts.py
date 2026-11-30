@@ -38,11 +38,16 @@ class EvidenceRequirement(_Record):
     any_of: tuple[Id, ...] = Field(min_length=1)
 
 
+# Who verified a case's gold: an id, or a short reviewer note (the sealed m2c fresh gold says "codex (round 131)"). Metadata, never scored.
+Reviewer = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/() -]{0,199}$")]
+
+
 class Provenance(_Record):
     drafted_by: Id
-    verified_by: Id | None
+    verified_by: Id | Reviewer | None
     source: str = Field(min_length=1)
     holdout: str | None = None  # how a held-out set was held out; the sealed fresh2 gold says "historical, not forward-time"
+    basis: str | None = Field(default=None, min_length=1, max_length=200)  # how the set chose its cases; the sealed m2c fresh gold says "kind:bug issue"
 
 
 class ExpectedSavings(_Record):

@@ -1,0 +1,31 @@
+{
+ "schema": "plan12-memory-m2c.adoption.v1",
+ "plan": "12.15",
+ "issue": 673,
+ "decision": "adopted",
+ "by": "operator, Claude chat 2026-11-29: \"Adopt it\"",
+ "candidate": {
+  "entry": "anthropic/claude-haiku-5.5",
+  "context_budget": {
+   "input_target_usd": "0.012288"
+  },
+  "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740",
+  "ceiling": 32768,
+  "target": 19660,
+  "legacy_floor": 16384,
+  "policy": "m2c-v1"
+ },
+ "evidence": {
+  "qualification": "reports/plan12-memory-m2c/qualification-index.json (run 5 passed all 36 gates at git:1e3b7c9)",
+  "g2": "reports/plan12-memory-m2c/gate-g2.json (passed at git:9f24d60)",
+  "zed": "reports/plan12-memory-m2c/zed-ui.json",
+  "base_q": "reports/plan12-memory-m2c/q-results-index.json (completed and reconciled: 6/6 settled, USD 0.007141765; two of six screen PASS)",
+  "score": "reports/plan12-memory-m2c/q-score.json, support-audit.json"
+ },
+ "on_adoption": "the exact qualified default and the reviewed pins stay (plan Task 5); no rollback",
+ "optional_q": "UNRUN (not elected; the Z3 re-apply after this decision changes src/, after which tested_source refuses any further m2c release)",
+ "observations": [
+  "QB1 (Claude's unaudited reading): every arm states both facts correctly but fails the frozen screen on its negation rule (answers echo the question's \"do not fit\"); a scorer flaw for follow-up",
+  "OpenRouter bills Haiku 5.5 in tiers; the sealed tariff and registry price are the >=100k-prompt tier, so T = 19,660 is computed at that price and real spend per prepared request is about a fifth of the target at ordinary sizes"
+ ]
+}

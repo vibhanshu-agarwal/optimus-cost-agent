@@ -18,7 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -31,6 +31,7 @@ from optimus.acp.trusted_paths import TrustedPathError, resolve_workspace_identi
 from optimus.agent.workspace_context import (
     DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES,
     NO_HINTS,
+    HistoryOmission,
     RankingHints,
     WorkspaceContextResult,
     WorkspaceReferenceDiagnostic,
@@ -41,6 +42,7 @@ from optimus.agent.workspace_context import (
     on_disk,
     rank_ambiguity,
     refused_by_name,
+    resolve_by_origin,
     resolve_task_references,
     verified_hints,
 )
@@ -572,11 +574,12 @@ class MemorySession:
         return self._foreground()
 
 
-def pack_limits(pack_budget: BudgetPolicy | None, usable_input_tokens: int) -> tuple[int, int | None]:
-    """The pack's budget and soft target (Plan 12.14): the route's own, computed once before preparation; without one, M1's legacy budget."""
+def pack_limits(pack_budget: BudgetPolicy | None, usable_input_tokens: int) -> tuple[int, int | None, int | None]:
+    """The pack's budget, soft target and legacy floor (Plans 12.14, 12.15): the route's own, computed once before preparation; without
+    one, M1's legacy budget."""
     if pack_budget is None:
-        return min(int(usable_input_tokens * PACK_SHARE), PACK_MAX_TOKENS), None
-    return pack_budget.ceiling, pack_budget.target
+        return min(int(usable_input_tokens * PACK_SHARE), PACK_MAX_TOKENS), None, None
+    return pack_budget.ceiling, pack_budget.target, pack_budget.legacy
 
 
 class MemoryTurn:
@@ -591,6 +594,7 @@ class MemoryTurn:
         self.tools = tools
         self._cancelled = cancelled
         self.manifest: dict[str, Any] = {}
+        self._legacy: tuple[Pack, WorkspaceContextResult] | None = None  # Plan 12.15: the legacy pack and its context, sent only on a fit retry
         self._run_id = ""
         self.on_tool: Callable[[str, str, str, str], None] | None = None  # the host's live tool cards
         self.read_buffer: Callable[[str], str | None] | None = None  # set only when the client advertised it can read its own buffers
@@ -609,33 +613,131 @@ class MemoryTurn:
         is the file a direct summary task asked for (file_outline.summary_target): with a model-aware budget, the pack may outline it when
         it alone is required and too large (Plan 12.14, D4), built from this turn's read, so an edit or unsaved buffer is current."""
         self._run_id = run_id
+        self._legacy = None  # every return below is this preparation's own; none may retry with an earlier one's legacy pack
         policy = self._session.policy
         policy.forget_ignore_files()
-        budget, target = pack_limits(pack_budget, usable_input_tokens)
+        budget, target, legacy = pack_limits(pack_budget, usable_input_tokens)
         chosen = pack_budget or BudgetPolicy("legacy", budget, None)  # the policy this turn was prepared with, recorded on every manifest
         with self._session.foreground():
             named = extract_file_references(selection_text, on_disk(policy.root), self._session.listing_for(()))  # whole paths decide whether the cached listing will do (#634, #701)
             listed = self._session.listing_for(named)
             diagnostics = resolve_task_references(selection_text, policy, listed)
             diagnostics = rank_ambiguity(diagnostics, task, self._session.hints_for(self._scope), listed)  # the same listing (#701)
-            stop_reason, message = blocking_from_diagnostics(diagnostics)
-            if stop_reason is not None:
-                return self._blocked(diagnostics, stop_reason, message)
-            required = tuple(dict.fromkeys(item.candidates[0] for item in diagnostics if item.status is WorkspaceReferenceStatus.RESOLVED))
-            self._capture_buffers(required)
-        retrieval, pack = self._retrieve(selection_text, required, estimate, budget, task, target, overview_path)
+            selected = self._select(diagnostics)  # in main's one foreground scope, through the editor's buffers (Codex shape 1, F8)
+        first, answered = self._prepare(selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, legacy, chosen, overview_path)
+        if task == selection_text or first.blocking_stop_reason is None or not answered:
+            return first  # #555 I1: a turn that succeeds on main is main's; without the index, today's selection already did #555
+        # #555: at most two more calls, each main's own; the index's cancellation is checked before each, and cancelled work says nothing.
+        # What was dropped is known here, before any pack, and returned with the result for the notice and /why only.
+        with self._session.foreground():
+            own, history, dropped = resolve_by_origin(task, selection_text, policy, listed, self._session.hints_for(self._scope))
+        if not history and not dropped or self._cancelled():
+            return first  # the stop is the prompt's own; cancelled work prepares nothing more and says nothing
+        alone = {path: reason for path in history if (reason := self._unattachable_alone(path, estimate, budget)) is not None}
+        history = tuple(path for path in history if path not in alone)
+        dropped = (*dropped, *(HistoryOmission(path, reason, resolved=True) for path, reason in alone.items()))
+        if dropped and not self._cancelled():  # the earlier references that cannot be attached go; the ones that can stay
+            kept = tuple(WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history)
+            # the prompt alone as the query, the kept files as named paths: a fresh thread naming them (Codex delta round, 97fd0f2);
+            # an index that does not answer still gives today's selection the whole text, so it does #555 itself
+            second, answered = self._attempt(run_id, task, selection_text, (*own, *kept), model_id, estimate, budget, target, legacy, chosen, overview_path,
+                                             query=task)
+            if not answered:
+                return second  # the index stopped answering: today's selection did #555 itself over the same text
+            if second.blocking_stop_reason is None:
+                return self._with_omissions(second, dropped)
+        if self._cancelled():
+            return first
+        # a fresh thread's turn: the prompt's own references, and the prompt alone as the query (Codex shape 1, F4)
+        final, _answered = self._attempt(run_id, task, task, own, model_id, estimate, budget, target, legacy, chosen, overview_path)
+        left_out = (*dropped, *(HistoryOmission(path, "not_attached", resolved=True) for path in history))
+        return final if final.blocking_stop_reason is not None else self._with_omissions(final, left_out)  # known before the pack
+
+    def _with_omissions(self, result: WorkspaceContextResult, omissions: tuple[HistoryOmission, ...]) -> WorkspaceContextResult:
+        """#555: what was dropped, on the result and on the legacy context a Plan 12.15 fit retry would use instead, so /why keeps it."""
+        if self._legacy is not None:
+            self._legacy = (self._legacy[0], replace(self._legacy[1], history_omissions=omissions))
+        return replace(result, history_omissions=omissions)
+
+    def _unattachable_alone(self, path: str, estimate: Callable[[str], int], budget: int) -> str | None:
+        """#555 N1: main's own pack of one required file, on that file alone: "not_readable" if it cannot be read now (refused,
+        gone, or not UTF-8), "too_large" if it alone is over the budget, None if it can be attached."""
+        data = self._read(path)
+        if data is None or not _utf8(data):
+            return "not_readable"
+        pack = assemble_pack(required=(path,), ranked=(), read=lambda _path: data, estimate=estimate, budget_tokens=budget)  # the same bytes
+        return None if pack.complete else "too_large"
+
+    def _attempt(self, run_id: str, task: str, selection_text: str, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], model_id: str,
+                 estimate: Callable[[str], int], budget: int, target: int | None, legacy: int | None, chosen: BudgetPolicy,
+                 overview_path: str | None, query: str | None = None,
+                 ) -> tuple[WorkspaceContextResult, bool]:
+        """A retry: main's preparation for one set of references, `query` (else `selection_text`) its query; False when the index did not answer."""
+        with self._session.foreground():
+            selected = self._select(diagnostics)
+        return self._prepare(selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, legacy, chosen, overview_path, query)
+
+    def _select(self, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...]) -> WorkspaceContextResult | tuple[str, ...]:
+        """Main's stop check and required set, with the editor's buffers for it; inside the caller's foreground scope."""
+        stop_reason, message = blocking_from_diagnostics(diagnostics)
+        if stop_reason is not None:
+            return self._blocked(diagnostics, stop_reason, message)
+        required = tuple(dict.fromkeys(item.candidates[0] for item in diagnostics if item.status is WorkspaceReferenceStatus.RESOLVED))
+        self._capture_buffers(required)
+        return required
+
+    def _prepare(self, selected: WorkspaceContextResult | tuple[str, ...], run_id: str, task: str, selection_text: str,
+                 diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], model_id: str, estimate: Callable[[str], int], budget: int,
+                 target: int | None, legacy: int | None, chosen: BudgetPolicy, overview_path: str | None, query: str | None = None,
+                 ) -> tuple[WorkspaceContextResult, bool]:
+        """Main's retrieval and packing for a selected required set; False when the index did not answer (today's selection then)."""
+        if isinstance(selected, WorkspaceContextResult):
+            return selected, True
+        policy = self._session.policy
+        required = selected
+        retrieval, pack = self._retrieve(selection_text if query is None else query, required, estimate, budget, task, target, overview_path, legacy)
         if retrieval.state != "ok" or pack is None:
-            return self._today(task=selection_text, retrieval=retrieval, prompt=task, policy=chosen)
+            return self._today(task=selection_text, retrieval=retrieval, prompt=task, policy=chosen), False
         if not pack.complete:
-            return self._incomplete(diagnostics, pack)
-        coverage_line = self._coverage_line(retrieval, pack)
-        text = f"{pack.text}\n{coverage_line}" if pack.text else coverage_line
+            return self._incomplete(diagnostics, pack), True
         self.manifest = self._manifest(retrieval, pack, model_id=model_id, policy=chosen, task_terms=len(task.split()))
         self._session.write_manifest(run_id, self.manifest)
+        if pack.legacy_text is not None and pack.legacy_selected is not None and pack.legacy_file_sha256s is not None:
+            # Plan 12.15: the legacy selection as a pack of its own, so a fit retry records what it sent, not the grown pack (Codex CP3)
+            legacy_pack = replace(pack, text=pack.legacy_text, tokens=estimate(pack.legacy_text), selected=pack.legacy_selected,
+                                  file_sha256s=pack.legacy_file_sha256s, legacy_text=None, legacy_selected=None, legacy_file_sha256s=None)
+            self._legacy = (legacy_pack, self._result(retrieval, legacy_pack, required, diagnostics, policy, None))
+        return self._result(retrieval, pack, required, diagnostics, policy, None if self._legacy is None else self._legacy[1].text), True
+
+    def _result(self, retrieval: Retrieval, pack: Pack, required: tuple[str, ...], diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], policy: Any,
+                fallback_text: str | None) -> WorkspaceContextResult:
+        """One pack as the turn's context: its text with its own scope line, the files it shows and leaves out, for lineage and /why."""
+        coverage_line = self._coverage_line(retrieval, pack)
+        text = f"{pack.text}\n{coverage_line}" if pack.text else coverage_line
         omitted = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure == "omitted"))
         shown = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure != "omitted"))  # Codex CP2 review 3, finding 3
         return WorkspaceContextResult(text=text, max_total_bytes=DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES, used_bytes=len(text.encode("utf-8")), prioritized_paths=required, omitted_paths=omitted,
-                                      diagnostics=diagnostics, file_sha256s=dict(pack.file_sha256s), shown_paths=shown, policy_revision=policy.revision())
+                                      diagnostics=diagnostics, file_sha256s=dict(pack.file_sha256s), shown_paths=shown, policy_revision=policy.revision(),
+                                      fallback_text=fallback_text)
+
+    def record_fit_retry(self) -> WorkspaceContextResult | None:
+        """Plan 12.15: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation fitted and is used. The
+        manifest becomes that pack's (its rows, tokens and the fit-retry mark, body-free, for /why), and its context is returned so the
+        turn's lineage records the files it actually carried (Codex CP3), never the grown pack's."""
+        if not self.manifest or self._legacy is None:
+            return None
+        legacy_pack, result = self._legacy
+        self.manifest = {**self.manifest, "budget": {**self.manifest["budget"], "tokens": legacy_pack.tokens},
+                         "selected": [asdict(item) for item in legacy_pack.selected], "fit_retry": "legacy"}
+        self._session.write_manifest(self._run_id, self.manifest)
+        return result
+
+    def record_later_fit_retry(self) -> None:
+        """Plan 12.15: a later Chat request in this turn was rebuilt with the legacy pack after an earlier one carried the grown pack, which
+        holds every legacy block. The rows stay the grown pack's (what the turn sent); only the mark is added for /why."""
+        if self.manifest and self._legacy is not None:
+            self.manifest = {**self.manifest, "fit_retry": "legacy-later"}
+            self._session.write_manifest(self._run_id, self.manifest)
 
     def _capture_buffers(self, required: Sequence[str]) -> None:
         """The editor's text for the files this task names, where it differs from disk. The policy decides first, so a denied file is
@@ -658,7 +760,7 @@ class MemoryTurn:
                 self._overlay[path] = data
 
     def _retrieve(self, text: str, required: Sequence[str], estimate: Callable[[str], int], budget: int, task: str, target: int | None = None,
-                  overview_path: str | None = None) -> tuple[Retrieval, Pack | None]:
+                  overview_path: str | None = None, legacy: int | None = None) -> tuple[Retrieval, Pack | None]:
         query = text[:_QUERY_CHARS]
         symbols = named_symbols(task)
         pack: Pack | None = None
@@ -668,7 +770,7 @@ class MemoryTurn:
                 if retrieval.state != "ok":
                     return retrieval, None
                 pack = assemble_pack(required=required, ranked=retrieval.ranked, read=self._read, estimate=estimate, budget_tokens=budget, target_tokens=target,
-                                     overview_path=overview_path)
+                                     overview_path=overview_path, legacy_tokens=legacy)
             # The wait below is outside: the worker gives way to a busy turn, so it could not do this repair while one was waiting for it.
             if not pack.stale_paths or attempt == _RECONCILE_ATTEMPTS or self._cancelled():
                 return retrieval, pack
@@ -872,3 +974,12 @@ def session_factory(*, memory_root: Path, config_root: Path, settings: OptimusGa
 
 
 __all__ = ["GroundingReport", "MemorySession", "MemoryTurn", "named_symbols", "session_factory"]
+
+
+def _utf8(data: bytes) -> bool:
+    """Whether `data` decodes as UTF-8 (an undecodable file is unreadable, never too large)."""
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True

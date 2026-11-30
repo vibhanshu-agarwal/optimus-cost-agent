@@ -42,11 +42,14 @@ def marginal_terms(candidate: Candidate, covered: Iterable[str], task: frozenset
 
 
 def select(header: str, candidates: Sequence[Candidate], *, room: int, estimate: Callable[[str], int], policy: str,
-           task_terms: Sequence[str], protected: frozenset[str]) -> list[Candidate]:
-    """The candidates this phase admits, in the order chosen. Fit is the whole phase as rendered: header, then the chosen in fused order."""
+           task_terms: Sequence[str], protected: frozenset[str], seed: Sequence[Candidate] = ()) -> list[Candidate]:
+    """The candidates this phase admits, in the order chosen. Fit is the whole phase as rendered: header, then the chosen in fused order.
+    `seed` (Plan 12.15) is admitted first and kept: the pass continues over the other candidates, so a larger room only adds."""
     if policy not in POLICIES:
         raise ValueError(f"unknown packing policy {policy!r}")
-    chosen: list[Candidate] = []
+    chosen: list[Candidate] = list(seed)
+    seeded = {item.id for item in seed}
+    candidates = [item for item in candidates if item.id not in seeded]
 
     def fits(item: Candidate) -> bool:
         lines = [c.text for c in sorted([*chosen, item], key=lambda c: c.ordinal)]
@@ -60,7 +63,7 @@ def select(header: str, candidates: Sequence[Candidate], *, room: int, estimate:
 
     task = frozenset(task_terms)
     denominator = max(1, len(task))
-    covered: set[str] = set()
+    covered: set[str] = {term for item in seed for term in terms_of(item.text) & task}
 
     def admit(item: Candidate) -> None:
         chosen.append(item)
