@@ -137,16 +137,21 @@ def test_modules_are_named_from_their_source_roots(dependencies: profiles.Depend
     assert dependencies.module_of["tests/unit/test_core.py"] == "tests.unit.test_core"
 
 
-def test_a_module_change_selects_its_direct_relative_and_string_importers(
+def test_a_module_change_selects_its_importers_tests_and_each_consumers_tests(
     classification: profiles.Classification, dependencies: profiles.DependencyMap,
 ) -> None:
-    """Issue 735: a commit runs the tests that import the changed module (by import, relative import or string), not
-    the tests of its importers (test_core and test_proc reach core only through util; test_leaf through leaf)."""
+    """Issue 735: a commit runs the tests that import the changed module (by import, relative import or string) and,
+    per production consumer, that consumer's tests (test_core and test_proc import util, test_leaf imports leaf)."""
     found = _select(classification, dependencies, _m("src/pkg/core.py"))
-    assert _files(found) == {"tests/unit/test_strings.py", "tests/unit/test_audit.py", *_ALL_GATES}
+    assert _files(found) == {
+        "tests/unit/test_strings.py", "tests/unit/test_audit.py", "tests/unit/test_core.py", "tests/unit/test_proc.py",
+        "tests/unit/test_leaf.py", *_ALL_GATES,
+    }
     assert found.fallback == () and found.label == "selected"
     # G accepted (Plan 11.30 Task 4): a commit keeps the current audit its change reaches, at quick depth.
     assert found.reasons["tests/unit/test_audit.py::test_a"] == "exercises src/pkg/core.py"
+    assert found.reasons["tests/unit/test_core.py::test_a"] == "exercises src/pkg/core.py through src/pkg/util.py"
+    assert found.reasons["tests/unit/test_leaf.py::test_a"] == "exercises src/pkg/core.py through src/pkg/sub/leaf.py"
     assert found.audit_depth == "quick"
     checkpoint = _select(classification, dependencies, _m("src/pkg/core.py"), profile="checkpoint")
     assert {"tests/unit/test_core.py", "tests/unit/test_leaf.py", "tests/unit/test_proc.py"} <= _files(checkpoint)  # unchanged
@@ -489,13 +494,16 @@ def x_selection():
     return select
 
 
-def test_a_module_change_runs_its_own_tests_not_its_importers_tests(x_selection) -> None:
+def test_a_module_change_runs_its_own_tests_and_each_consumers_tests(x_selection) -> None:
+    """Codex's ruling (#735): a direct test of the changed file ends nothing on another branch. core has its own test,
+    and its consumer mid's tests still run; top consumes mid, which has tests, so top's tests do not."""
     found = x_selection("src/app/core.py")
     files = _files(found) - {"tests/unit/test_catalog.py", "tests/unit/test_scan.py"}
-    # own tests, the tests of the package that re-exports it, and the tests of the support helper that wraps it
-    assert files == {"tests/unit/test_core.py", "tests/unit/test_package.py", "tests/unit/test_fake.py"}
-    assert "tests/unit/test_mid.py::test_a" not in found.nodes and "tests/unit/test_top.py::test_a" not in found.nodes
+    # own tests, the re-exporting package's and the wrapping helper's tests, and the consumer's tests
+    assert files == {"tests/unit/test_core.py", "tests/unit/test_package.py", "tests/unit/test_fake.py", "tests/unit/test_mid.py"}
+    assert "tests/unit/test_top.py::test_a" not in found.nodes
     assert found.reasons["tests/unit/test_core.py::test_a"] == "exercises src/app/core.py"
+    assert found.reasons["tests/unit/test_mid.py::test_a"] == "exercises src/app/core.py through src/app/mid.py"
     assert found.fallback == ()
 
 
@@ -506,7 +514,7 @@ def test_a_package_import_of_a_submodule_does_not_see_through_the_package(x_sele
 def test_a_module_without_tests_of_its_own_runs_its_nearest_tests(x_selection) -> None:
     found = x_selection("src/app/lonely.py")
     assert "tests/unit/test_user.py::test_a" in found.nodes
-    assert found.reasons["tests/unit/test_user.py::test_a"] == "nearest tests (2 hops) of src/app/lonely.py"
+    assert found.reasons["tests/unit/test_user.py::test_a"] == "exercises src/app/lonely.py through src/app/user.py"
     assert found.fallback == ()
 
 
@@ -702,3 +710,34 @@ def test_the_isolated_rule_names_nodes_and_a_dead_pattern_is_reported() -> None:
     assert "isolated: tests/unit/test_gone.py::test_a" in classification.unmatched
     with pytest.raises(profiles.ManifestError, match="isolated"):
         profiles.load_manifest('schema = "test-profiles-v1"\n[isolated]\nnodes = ["tests/unit/test_core.py"]\nwhy = "w"\n')
+
+
+def test_a_consumer_without_tests_passes_on_to_its_own_consumers_on_that_branch_only() -> None:
+    sources = {**_X_SOURCES, "src/app/mid.py": "from app.core import VALUE\n", "tests/unit/test_mid.py": "MID = 1\n"}  # mid untested
+    manifest = profiles.load_manifest(_X_MANIFEST)
+    found = _select(profiles.classify_nodes(_X_NODES, manifest), profiles.build_dependency_map(sources, tuple(sources), manifest), _m("src/app/core.py"))
+    assert found.reasons["tests/unit/test_top.py::test_a"] == "exercises src/app/core.py through src/app/top.py"
+    assert found.reasons["tests/unit/test_core.py::test_a"] == "exercises src/app/core.py"
+
+
+@pytest.mark.parametrize(
+    ("changed", "selected"),
+    [("src/app/other.py", True), ("tools/catalog.py", True), ("README.md", False)],
+)
+def test_a_test_handing_the_checkout_root_to_a_folder_walker_runs_for_changes_in_its_folders(changed: str, selected: bool) -> None:
+    """Issue 735 (Fable's review): `launch_functions(_ROOT)` walks src/ and tools/ in a helper; the test file names no
+    folder, yet it reads the real checkout and runs for any change under those folders."""
+    sources = {
+        **_X_SOURCES,
+        "tests/support/inventory.py": "DIRECTORIES = ('src', 'tools')\ndef functions(root):\n    return [p for d in DIRECTORIES for p in (root / d).rglob('*.py')]\n",
+        "tests/unit/test_inventory.py": "from pathlib import Path\nfrom tests.support.inventory import functions\n_ROOT = Path(__file__).parents[2]\n"
+                                        "def test_real():\n    assert functions(_ROOT)\ndef test_fixture(tmp_path):\n    assert not functions(tmp_path)\n",
+    }
+    manifest = profiles.load_manifest(_X_MANIFEST)
+    nodes = (*_X_NODES, "tests/unit/test_inventory.py::test_real", "tests/unit/test_inventory.py::test_fixture")
+    tracked = (*sources, "README.md")
+    found = _select(profiles.classify_nodes(nodes, manifest), profiles.build_dependency_map(sources, tracked, manifest), _m(changed))
+    assert ("tests/unit/test_inventory.py::test_real" in found.nodes) is selected
+    assert "tests/unit/test_inventory.py::test_fixture" not in found.nodes or found.reasons["tests/unit/test_inventory.py::test_fixture"] != found.reasons.get("tests/unit/test_inventory.py::test_real")
+    if selected:
+        assert found.reasons["tests/unit/test_inventory.py::test_real"].startswith("inspects ")

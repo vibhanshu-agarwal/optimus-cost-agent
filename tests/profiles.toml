@@ -876,6 +876,23 @@ files = [
 ]
 why = "Dynamic launch: the unmarked end-to-end tests spawn the real ACP stdio process, which imports the optimus package."
 
+# Issue 735 checkpoint 2 (guard 2): real-tree inventories that read src/ and tools/ but were reached on a commit only
+# through the transitive import closure. As gates they run on every code or data change, beside their sibling
+# inventories (child-launch sites, tracked-file walkers, logging surfaces, the establishing Zed closure).
+[[rules]]
+tier = "gates"
+nodes = [
+  "tests/unit/tools/test_helper_launch_keyring.py::test_every_launch_in_src_and_tools_has_a_verdict_that_its_check_confirms",
+  "tests/unit/tools/test_helper_launch_keyring.py::test_the_map_describes_what_the_census_recorded",
+  "tests/unit/tools/test_probe_p11_zed_session_load.py::test_current_request_correlation_import_closure_and_unlisted_refusal",
+  "tests/unit/tools/test_probe_p11_zed_session_load.py::test_current_url_policy_import_closure_and_unlisted_refusal",
+  "tests/unit/tools/test_helper_launch_keyring.py::test_closure_clear_fails_for_a_child_whose_closure_imports_keyring",
+  "tests/unit/tools/test_helper_launch_keyring.py::test_closure_clear_fails_when_the_function_no_longer_launches_the_listed_module",
+  "tests/unit/tools/test_probe_p11_zed_session_load.py::test_agent_protocol_drive_delegates_all_protocol_traffic_to_acpx",
+  "tests/unit/tools/test_run_context_child_sites.py::test_the_registered_writer_is_bound_to_its_text_argv_launcher_and_callers",
+]
+why = "Real-tree inventories: every launch function in src/ and tools/ has a verdict (and the census map recording them), and the request-correlation and URL-policy import closures of the current tree refuse an unlisted module. Revision 3 makes them mandatory for changes in the paths they inspect. The other four are checkpoint 1's 'mixed' inventory nodes whose real input (the real launch_gate import closure, the probe's real drive, the real writer module test_subprocess_truncation.py) no dependency rule selects them for; together they cost under 2 s."
+
 # Issue 735 checkpoint 2 (revision 3, "Documentary PR route"): the one reviewed documentary record family. A commit
 # changing exactly this record, with this schema and only these top-level keys, runs the docs gates below, as prose
 # does. Any other content (another schema, a new key, not a JSON object, deleted) is not recognized and is unmapped.

@@ -479,6 +479,9 @@ class DependencyMap:
     # (file, one-segment name) pairs where the file joins the name to the checkout root (`ROOT / "README.md"`, a root
     # bound from `__file__`); a bare "README.md" is as often a fixture file name as the root document
     rooted: frozenset[tuple[str, str]] = frozenset()
+    # (folder or "*", test module, owning test functions; None = the whole file): tests that read the real checkout
+    # through a helper that walks folders, handed the checkout root (issue 735)
+    walks: tuple[tuple[str, str, frozenset[str] | None], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -711,9 +714,8 @@ def _path_texts(tree: ast.AST, skip: set[int] | None = None, nodes: list[ast.AST
     return loose, joined
 
 
-def _rooted_names(tree: ast.Module, nodes: list[ast.AST], skip: set[int]) -> set[str]:
-    """One-segment names a module joins to the checkout root: `/` chains whose first operand is, or is a module-level
-    name bound (transitively) from, an expression mentioning `__file__`."""
+def _root_names(tree: ast.Module) -> set[str]:
+    """Module-level names bound (transitively) from an expression mentioning `__file__`: the checkout root."""
     roots: set[str] = set()
     grew = True
     while grew:
@@ -725,6 +727,13 @@ def _rooted_names(tree: ast.Module, nodes: list[ast.AST], skip: set[int]) -> set
                     new = {child.id for target in targets for child in ast.walk(target) if isinstance(child, ast.Name)} - roots
                     roots |= new
                     grew = grew or bool(new)
+    return roots
+
+
+def _rooted_names(tree: ast.Module, nodes: list[ast.AST], skip: set[int]) -> set[str]:
+    """One-segment names a module joins to the checkout root: `/` chains whose first operand is, or is a module-level
+    name bound (transitively) from, an expression mentioning `__file__`."""
+    roots = _root_names(tree)
     found: set[str] = set()
     for node in nodes:
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
@@ -735,6 +744,86 @@ def _rooted_names(tree: ast.Module, nodes: list[ast.AST], skip: set[int]) -> set
             if (isinstance(first, ast.Name) and first.id in roots) or "__file__" in ast.unparse(first):
                 found.add(_normal(rest[0].value))
     return found
+
+
+_WALK_CALLS = frozenset({"tracked_repository_files", "rglob", "walk", "iterdir", "glob", "scandir", "listdir"})
+WHOLE_CHECKOUT = "*"
+
+
+def _helper_walkers(tree: ast.Module, folders: set[str]) -> dict[str, frozenset[str]]:
+    """The module's functions that walk folders (they, or a function of this module they call, call a walker such as
+    `tracked_repository_files` or `rglob`), each with the tracked folder names it reaches through its body and the
+    module constants it uses; an empty set means the folders are not named here (issue 735)."""
+    functions = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    constants = {
+        target.id: node.value for node in tree.body if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target]) if isinstance(target, ast.Name)
+    }
+
+    def called(node: ast.AST) -> set[str]:
+        return {
+            call.func.attr if isinstance(call.func, ast.Attribute) else call.func.id
+            for call in ast.walk(node) if isinstance(call, ast.Call) and isinstance(call.func, (ast.Attribute, ast.Name))
+        }
+
+    walkers: dict[str, frozenset[str]] = {}
+    for name in functions:
+        seen: set[str] = set()
+        queue, walks, named = [name], False, set()
+        while queue:
+            current = queue.pop()
+            if current in seen or current not in functions:
+                continue
+            seen.add(current)
+            body = functions[current]
+            calls = called(body)
+            walks = walks or bool(calls & _WALK_CALLS)
+            used = [constants[child.id] for child in ast.walk(body) if isinstance(child, ast.Name) and child.id in constants]
+            for part in (body, *used):
+                named |= {text for child in ast.walk(part) if isinstance(child, ast.Constant) and isinstance(child.value, str) and (text := _normal(child.value)) in folders}
+            queue += sorted(calls & set(functions))
+        if walks:
+            walkers[name] = frozenset(named)
+    return walkers
+
+
+def _rooted_walk_marks(tree: ast.Module, module: str | None, package: bool, walkers: dict[str, dict[str, frozenset[str]]], folders: set[str]) -> dict[int, set[str]]:
+    """For each top-level statement of a test module, `walk:<folder>` marks for every call in it that passes the
+    checkout root to an imported helper function that walks folders (`launch_functions(_ROOT)`): the test reads the
+    real checkout through that helper. Folders are the helper's, plus folder names in the call itself; none known
+    marks the whole checkout (issue 735)."""
+    roots = _root_names(tree)
+    if not roots:
+        return {}
+    imported: dict[str, tuple[str, str | None]] = {}  # local name -> (module, function) or (module, None)
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom):
+            base = _import_base(node, module, package)
+            for alias in node.names:
+                full = f"{base}.{alias.name}"
+                imported[alias.asname or alias.name] = (full, None) if full in walkers else (base, alias.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                imported[alias.asname or alias.name] = (alias.name, None)
+    marks: dict[int, set[str]] = {}
+    for statement in tree.body:
+        for call in ast.walk(statement):
+            if not isinstance(call, ast.Call):
+                continue
+            if not any(isinstance(child, ast.Name) and child.id in roots for argument in (*call.args, *(k.value for k in call.keywords)) for child in ast.walk(argument)):
+                continue
+            func = call.func
+            if isinstance(func, ast.Name) and func.id in imported and imported[func.id][1] is not None:
+                target, name = imported[func.id]
+            elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and imported.get(func.value.id, ("", ""))[1] is None:
+                target, name = imported[func.value.id][0], func.attr
+            else:
+                continue
+            if name not in walkers.get(target, {}):
+                continue
+            named = walkers[target][name] | {text for child in ast.walk(call) if isinstance(child, ast.Constant) and isinstance(child.value, str) and (text := _normal(child.value)) in folders}
+            marks.setdefault(id(statement), set()).update(f"walk:{folder}" for folder in (named or {WHOLE_CHECKOUT}))
+    return marks
 
 
 def _is_test_owner(statement: ast.stmt) -> bool:
@@ -759,17 +848,18 @@ def _names_used(statement: ast.stmt, defined: set[str]) -> set[str]:
     return used
 
 
-def _owners(tree: ast.Module, skip: set[int], wanted: set[str]) -> dict[str, frozenset[str]]:
-    """For each wanted path text a test module names, the test functions or classes that reach it through the
-    module's own helpers, constants and fixtures. A text that module-level code, an autouse fixture or nothing a test
-    reaches also names is left out: then the whole file counts as reading it (issue 735)."""
+def _owners(tree: ast.Module, skip: set[int], wanted: set[str], marks: dict[int, set[str]] | None = None) -> dict[str, frozenset[str]]:
+    """For each wanted path text a test module names (and each extra mark a top-level statement carries), the test
+    functions or classes that reach it through the module's own helpers, constants and fixtures. A text that
+    module-level code, an autouse fixture or nothing a test reaches also names is left out: then the whole file counts
+    as reading it (issue 735)."""
     defined: dict[str, list[ast.stmt]] = {}
     tests: list[ast.stmt] = []
     everyone: list[ast.stmt] = []  # module-level code and autouse fixtures run for every test in the file
     texts: dict[int, set[str]] = {}
     for statement in tree.body:
         loose, joined = _path_texts(statement, skip)
-        texts[id(statement)] = {text for text in map(_normal, loose | joined) if text in wanted}
+        texts[id(statement)] = {text for text in map(_normal, loose | joined) if text in wanted} | (marks or {}).get(id(statement), set())
         if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             defined.setdefault(statement.name, []).append(statement)
             if _is_test_owner(statement):
@@ -828,12 +918,15 @@ def build_dependency_map(sources: dict[str, str], tracked: tuple[str, ...] | lis
     rooted: set[tuple[str, str]] = set()
     platform: set[str] = set()
     unparsed: set[str] = set()
+    trees: dict[str, ast.Module] = {}
     for path, source in sorted(sources.items()):
         try:
-            tree = ast.parse(source)
+            trees[path] = ast.parse(source)
         except SyntaxError:
             unparsed.add(path)
-            continue
+    walkers = {module_of[path]: found for path, tree in trees.items() if path in module_of and not _is_test_module(path) and (found := _helper_walkers(tree, folders))}
+    walks: set[tuple[str, str, frozenset[str] | None]] = set()
+    for path, tree in trees.items():
         package = path.endswith("__init__.py")
         nodes = list(ast.walk(tree))
         names = _imported_names(tree, module_of.get(path), package, nodes)
@@ -865,6 +958,10 @@ def build_dependency_map(sources: dict[str, str], tracked: tuple[str, ...] | lis
         if named and _is_test_module(path) and isinstance(tree, ast.Module):
             owners.update(((path, text), found) for text, found in _owners(tree, skip, named).items())
             rooted.update((path, name) for name in _rooted_names(tree, nodes, skip) if "/" not in name and name in named)
+        if _is_test_module(path) and (marks := _rooted_walk_marks(tree, module_of.get(path), package, walkers, folders)):
+            marked = set().union(*marks.values())
+            found_owners = _owners(tree, skip, set(), marks)
+            walks.update((mark[len("walk:"):], path, found_owners.get(mark)) for mark in marked)
         imported = _imports(tree, nodes)
         if _reads_platform(nodes) or imported & _NATIVE_MODULES or (path.startswith("src/") and "subprocess" in imported):
             platform.add(path)
@@ -872,7 +969,7 @@ def build_dependency_map(sources: dict[str, str], tracked: tuple[str, ...] | lis
         module_of=module_of, importers={name: frozenset(files) for name, files in importers.items()},
         references=tuple(sorted(references)), platform_files=frozenset(platform), unparsed=frozenset(unparsed),
         tracked=tracked_set, manifest=manifest, name_importers={name: frozenset(files) for name, files in name_importers.items()},
-        owners=owners, rooted=frozenset(rooted),
+        owners=owners, rooted=frozenset(rooted), walks=tuple(sorted(walks, key=lambda row: (row[0], row[1]))),
     )
 
 
@@ -941,8 +1038,6 @@ def _dependents(path: str, dependencies: DependencyMap) -> list[str]:
 # any transitive dependent is caught before selection by the runner's full collection (it imports every test module);
 # API breakage by the always-run mypy hooks; everything else by the full CI run on every PR and main push.
 
-_MAX_HOPS = 8
-
 
 def _module_importers(path: str, dependencies: DependencyMap) -> set[str]:
     name = dependencies.module_of.get(path) or module_name(path)
@@ -976,28 +1071,48 @@ def _readers(path: str, dependencies: DependencyMap) -> set[str]:
     return {reader for referenced, reader, kind in dependencies.references if kind == "data" and (path == referenced or path.startswith(referenced + "/"))}
 
 
-def _exercisers(path: str, dependencies: DependencyMap) -> tuple[set[str], set[str], set[str], int]:
-    """What exercises a changed file: (test modules that import it, test modules that read it by name, test modules
-    whose audits read it, import hops to the first). A code file's tests import it; a tool that names a code file
-    inspects it, so only that tool's audits (and the gates, global anyway) run for it, never its fixture tests; a data
-    file's tests are its readers' tests. Without a test at the first hop, the nearest tests a later hop reaches run."""
+def _consumer_tests(start: set[str], dependencies: DependencyMap, seen: set[str]) -> dict[str, str]:
+    """Test modules exercising each production consumer in `start`, per consumer: the tests that import it (through a
+    re-exporting package and test helpers); a consumer without tests passes on to its own consumers, on that branch
+    only. A test found for one consumer ends nothing on another branch. Maps each test module to the consumer whose
+    tests it is (issue 735, Codex's design-stop ruling)."""
+    found: dict[str, str] = {}
+    queue = sorted(start)
+    while queue:
+        consumer = queue.pop(0)
+        tests, further = _see_through(_module_importers(consumer, dependencies), dependencies, {consumer} | seen)
+        if tests:
+            for test in sorted(tests):
+                found.setdefault(test, consumer)
+            continue
+        for source in sorted(further - seen):
+            seen.add(source)
+            queue.append(source)
+    return found
+
+
+def _exercisers(path: str, dependencies: DependencyMap) -> tuple[dict[str, str], set[str], set[str]]:
+    """What exercises a changed file: (test module -> the production consumer it exercises the change through, "" for
+    a direct test; test modules that read it by name; test modules whose audits read it). A code file's tests import it
+    or one of its consumers; a tool that names a code file inspects it, so only that tool's audits (and the gates, global
+    anyway) run for it, never its fixture tests; a data file's consumers are its readers."""
     seen = {path}
-    importing, sources = _see_through(_module_importers(path, dependencies), dependencies, seen)
+    direct, consumers = _see_through(_module_importers(path, dependencies), dependencies, seen)
     readers = _readers(path, dependencies)
     reading = {reader for reader in readers if _is_test_module(reader)}
     helper_tests, tools = _see_through({reader for reader in readers - reading if reader.startswith("tests/")}, dependencies, set(seen))
     tools |= {reader for reader in readers if not reader.startswith("tests/")}
-    tool_tests, _ = _see_through(set().union(*(_module_importers(tool, dependencies) for tool in tools)) if tools else set(), dependencies, set(seen))
     audited: set[str] = set()
     if path.endswith(".py"):
+        tool_tests, _ = _see_through(set().union(*(_module_importers(tool, dependencies) for tool in tools)) if tools else set(), dependencies, set(seen))
         audited = tool_tests | helper_tests
     else:
-        importing |= tool_tests | helper_tests
-    hops = 1
-    while not importing and not reading and sources and hops < _MAX_HOPS:
-        hops += 1
-        importing, sources = _see_through(set().union(*(_module_importers(source, dependencies) for source in sources)), dependencies, seen)
-    return importing, reading, audited, hops
+        direct |= helper_tests
+        consumers |= tools
+    exercising = dict.fromkeys(sorted(direct), "")
+    for test, consumer in _consumer_tests(consumers, dependencies, set(seen) | consumers).items():
+        exercising.setdefault(test, consumer)
+    return exercising, reading, audited
 
 
 def _owned_nodes(file: str, named: str, by_file: dict[str, list[str]], dependencies: DependencyMap) -> list[str]:
@@ -1022,15 +1137,21 @@ def _commit_exercise(
 ) -> list[tuple[list[str], str]]:
     """The commit route's (nodes, reason) groups for one changed file: exercisers, audits that read it, and (unless
     prose, whose folder readers run through their gates) the test functions that scan a folder holding it."""
-    importing, reading, audited, hops = _exercisers(path, dependencies)
-    reason = f"exercises {path}" if hops == 1 else f"nearest tests ({hops} hops) of {path}"
-    groups: list[tuple[list[str], str]] = [(by_file.get(file, []), reason) for file in sorted(importing)]
+    exercising, reading, audited = _exercisers(path, dependencies)
+    groups: list[tuple[list[str], str]] = [
+        (by_file.get(file, []), f"exercises {path} through {consumer}" if consumer else f"exercises {path}") for file, consumer in sorted(exercising.items())
+    ]
     for file in sorted(reading):
-        groups += [(_owned_nodes(file, named, by_file, dependencies), reason) for named in _named(path, file, dependencies)]
+        groups += [(_owned_nodes(file, named, by_file, dependencies), f"exercises {path}") for named in _named(path, file, dependencies)]
     groups += [([node for node in by_file.get(file, []) if tiers[node] == "audit-current"], f"audit reads {path}") for file in sorted(audited)]
     for file in _scanners(path, dependencies) if scanners else ():
         for folder in _named(path, file, dependencies):
             groups.append((_owned_nodes(file, folder, by_file, dependencies), f"scans the folder of {path}"))
+    for folder, file, owners in dependencies.walks if scanners else ():
+        if folder == WHOLE_CHECKOUT or path == folder or path.startswith(folder + "/"):
+            nodes = by_file.get(file, [])
+            owned = nodes if owners is None else [node for node in nodes if any(_node_match(node, f"{file}::{owner}") for owner in owners)]
+            groups.append((owned, f"inspects {'the checkout' if folder == WHOLE_CHECKOUT else folder} through a helper, holding {path}"))
     return groups
 
 
