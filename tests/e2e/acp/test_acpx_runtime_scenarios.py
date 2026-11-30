@@ -273,7 +273,7 @@ def _turn(run: dict[str, Any], step: dict[str, Any]) -> tuple[dict[str, Any], di
 def _turn_calls(run: dict[str, Any], step: dict[str, Any]) -> list[dict[str, Any]]:
     """The stub admissions made while this turn was open: after its prompt's whole send millisecond, before its reply's
     receive millisecond began. An admission inside either boundary millisecond cannot be placed in or out of the turn,
-    so it fails as inconclusive rather than be credited to a turn (or to two)."""
+    so it fails as inconclusive rather than be counted in a turn (or in two)."""
     prompt, reply, _ = _turn(run, step)
     (sent_from, sent_to), (reply_from, reply_to) = _wire_span(prompt), _wire_span(reply)
     boundary = [row for row in run["stub"] if sent_from <= _when(row["at"]) < sent_to or reply_from <= _when(row["at"]) < reply_to]
