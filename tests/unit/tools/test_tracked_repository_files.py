@@ -140,6 +140,7 @@ _INDEX_LISTINGS = {
     "tests/unit/tools/test_run_profile.py": "lists a per-test fixture repository's default index, which is the subject",
     "tools/evidence_gather_support/plan117_current_client_collector.py": "real_host_actions source_facts lists the requested acquisition checkout's untracked files for evidence custody, never a verdict about the commit; real actions refuse under pytest and unit tests replace subprocess.run with an inert fake",
     "tests/unit/tools/test_plan117_current_client_collector.py": "holds that listing's command tuple only as a key of the inert subprocess.run fake; it never runs the listing against the checkout being committed",
+    "tests/support/acp_suite_slot.py": "lists the ACP scenario suite slot's own workspace repository (#748; its private .git is verified first and every GIT_* variable is removed) to refuse a reset that would delete a tracked .optimus; never the repository being committed",
 }
 
 
