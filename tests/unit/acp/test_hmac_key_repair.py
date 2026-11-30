@@ -21,7 +21,7 @@ from optimus.acp.launch_approvals import ApprovalError, KeyringApprovalStore, bu
 from optimus.acp.trusted_paths import resolve_workspace_security_state
 from optimus_security.launch_manifest import LaunchManifestError, decode_approval_key, read_manifest_hmac_key
 from tests.unit.acp.test_launch_approvals import FakeKeyring
-from tests.unit.acp.test_launch_approvals_multipart import _SERVICE, _record
+from tests.unit.acp.test_launch_approvals_multipart import _SERVICE, _identity, _record
 from tests.unit.acp.test_main_wiring import _authorize, _base_env, _side_effect_sinks
 
 _ENTRY = "hmac_integrity_key"
@@ -90,6 +90,21 @@ def test_every_store_open_refuses_a_malformed_key_and_names_the_fix(tmp_path: Pa
     open_store = KeyringApprovalStore.open_existing if opener == "existing-only" else KeyringApprovalStore
     with pytest.raises(ApprovalError) as refused:
         open_store(keyring_backend=keyring, runtime_root=tmp_path)
+    assert refused.value.code == "HMAC_KEY_INVALID"
+    _refusal_is_value_free(str(refused.value), raw)
+    assert keyring._store[(_SERVICE, _ENTRY)] is raw  # nothing was replaced
+
+
+@_SHAPES
+@pytest.mark.parametrize("opener", ["store", "existing-only"])
+def test_a_key_damaged_after_the_store_opens_is_refused_at_lookup(tmp_path: Path, raw: object, opener: str) -> None:
+    # #712 item 4: the lookup's own locked reread applies the rule, not only the store open.
+    keyring = _damaged(_CANONICAL)
+    open_store = KeyringApprovalStore.open_existing if opener == "existing-only" else KeyringApprovalStore
+    store = open_store(keyring_backend=keyring, runtime_root=tmp_path)
+    keyring._store[(_SERVICE, _ENTRY)] = raw  # type: ignore[assignment]
+    with pytest.raises(ApprovalError) as refused:
+        store.lookup_durable(current_identity=_identity("a" * 64))
     assert refused.value.code == "HMAC_KEY_INVALID"
     _refusal_is_value_free(str(refused.value), raw)
     assert keyring._store[(_SERVICE, _ENTRY)] is raw  # nothing was replaced
