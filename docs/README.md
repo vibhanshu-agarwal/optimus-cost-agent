@@ -92,6 +92,7 @@ relevant records before proposing a change in their area.
 | [ADR-047: ACP error selection at request boundaries](decisions/ADR-047-acp-error-selection-at-request-boundaries.md) | Wire responses for missing dependencies, unavailable sessions and active-turn contention under #304. Independent review accepted. |
 | [ADR-048: Approval capacity and legacy retirement](decisions/ADR-048-approval-capacity-and-legacy-retirement.md) | Approval records up to 6,400 bytes in at most five parts; legacy approvals are no longer promoted and `revoke` removes them (Accepted; partly supersedes ADR-030) |
 | [ADR-049: Model-aware context budget for Haiku 5.5](decisions/ADR-049-model-aware-context-budget-for-haiku-5-5.md) | One registry entry packs to a cost target above ADR-038's 16,384-token budget, never below it, keeping the legacy selection (Plan 12.15, #673; Accepted-with-open-items) |
+| [ADR-050: Memory M6 before M5a, M7 and M3 part 3](decisions/ADR-050-memory-m6-before-m5a-m7-and-m3-part-3.md) | Supersedes ADR-031's delivery-order sentence: M6 follows M2 and precedes M5a, M7, M3 part 3 and M5b (their relative order left open); M6's episode archive is plaintext task history with no memory item references (Plan 12.16, #738) |
 | [Memory Store timed waits that expire before the request clock](decisions/2026-11-25-memory-store-timed-wait-classification.md) | Clarifies ADR-042 and records the operator's approved early `MEMORY_TIMEOUT` classification at five #614 boundaries |
 | [Ordering/lifecycle/signals and queue decision](decisions/2026-10-27-ordering-lifecycle-signals-queue-contract.md) | Exact operator authority, accepted proposals, alternatives and scoped ADR-027 supersession |
 | [Evidence, 2026-09-30](decisions/2026-09-30-industry-context-cost-and-model-evidence.md) | Industry practice, OpenRouter controls, model catalog snapshot |
@@ -136,6 +137,7 @@ Live plans (each listed in the backlog's live plan registry):
 
 | Plan | What it is |
 |---|---|
+| [Plan 12.16: Memory M6, learning: strength decay, consolidation and the episode archive](superpowers/plans/2026-11-30-plan-12-16-memory-learning-implementation.md) | #738; verified outcomes and a dormant strength ranker, deterministic duplicate supersession, prune suggestions through `/forget`, and a plaintext Postgres episode archive (checkpoint facts plus a host-written summary, no memory item references, its own purge); zero paid; scheduled by ADR-050 |
 | [Idle client-MCP lifetime v3](superpowers/plans/2026-10-26-idle-mcp-suspension-main-port_v3.md) | #427; A-derived lifetime owner and idle renewal on main |
 | [Plan 11.7 v6: Zed resume](superpowers/plans/2026-07-29-plan-11-7-p11-feat-zed-resume-implementation_v6.md) | #240; durable ACP sessions, Zed resume and the offline #304 compatibility checkpoint. The v5 plan is archived. Its [adoption record](superpowers/reviews/2026-11-16-plan-11-7-v5-adoption-record.md) records the predecessor custody. |
 | [Plan 11.23: client-MCP runtime composition](superpowers/plans/2026-08-18-plan-11-23-p11-fu-20-client-mcp-runtime-composition.md) | Client-supplied MCP servers at runtime |
