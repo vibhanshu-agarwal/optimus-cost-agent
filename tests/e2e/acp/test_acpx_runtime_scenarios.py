@@ -1,8 +1,10 @@
 """Agent-run ACP scenario suite (#748): real Optimus driven by the independent acpx runtime, against the suite's stub provider.
 
 acpx (pinned in tests/fixtures/acp_scenarios/package.json) owns the protocol; the runner only scripts answers and records.
-The launch needs a slot the operator approved once (tests/support/acp_suite_slot.py): set TEST_ACP_SUITE_SLOT to its
-folder. Zero paid: the Gateway's upstream is the stub, which never forwards and fails any request nobody scripted.
+Each scenario file scripts the stub's replies and states what every step must leave behind (format and its check:
+tests/support/acp_scenarios.py); this module runs each scenario once and checks every step as its own test. The launch
+needs a slot the operator approved once (tests/support/acp_suite_slot.py): set TEST_ACP_SUITE_SLOT to its folder. Zero
+paid: the Gateway's upstream is the stub, which never forwards and fails any request nobody scripted.
 
 Setup, once per machine:
   npm ci --ignore-scripts --prefix tests/fixtures/acp_scenarios
@@ -19,7 +21,8 @@ import socket
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -31,6 +34,7 @@ from optimus.acp.launch_approvals import ApprovalError, KeyringApprovalStore
 from optimus.acp.operator_paths import WorkspaceRuntimeRootError, require_workspace_runtime_root
 from optimus.acp.trusted_paths import resolve_trusted_operator_roots, resolve_workspace_identity
 from optimus.runtime.process_tree import kill_tree, popen, wait_for_empty
+from tests.support.acp_scenarios import FIXTURE, SCENARIO_DIR, SCENARIOS, calls_of, expected_files, scenario_problems
 from tests.support.acp_suite_slot import SEED_FILES, Slot, SlotError, git
 from tests.support.keyring_isolation import keyring_for_test
 
@@ -42,21 +46,29 @@ pytestmark = [
     pytest.mark.skipif(sys.platform != "win32", reason="the slot launcher is a Windows .cmd; CI launch path is #752"),
 ]
 
-FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "acp_scenarios"
 REPO = FIXTURE.parents[2]
 SLOT_ENV = "TEST_ACP_SUITE_SLOT"
-CHAT = "/api/v1/chat/completions"
-SYSTEMONE = "/api/v1/systemone"
-CALL_COST = Decimal("0.00001")  # the stub's synthetic cost per call, chat and System One alike
+CALL_COST = Decimal("0.00001")  # the stub's synthetic cost per delivered 200 reply, chat and System One alike
 RUNNER_SECONDS = 600
 CLEANUP_SECONDS = 15
 INPUTS = ("runner.mjs", "stub_provider.py", "package.json", "package-lock.json")
-# Expected workspace after every step, mode and config changes included (directories would appear as "name/": null)
-AFTER_REJECT = dict(SEED_FILES)
-AFTER_APPROVE = SEED_FILES | {"out.py": "x\n"}
-EXPECTED_FILES = {"reject": AFTER_REJECT, "approve": AFTER_APPROVE, "to-chat": AFTER_APPROVE, "chat": AFTER_APPROVE, "to-agent": AFTER_APPROVE, "cancel-pending": AFTER_APPROVE}
-# Exact upstream calls in order: one Auto classification, then one planning or answer call, per prompt turn
-EXPECTED_CALLS = [(SYSTEMONE, "systemone"), (CHAT, "S1-a"), (SYSTEMONE, "systemone"), (CHAT, "S2-a"), (SYSTEMONE, "systemone"), (CHAT, "S3-c"), (SYSTEMONE, "systemone"), (CHAT, "S4-a")]
+CANCEL_RECEIVED = "session/cancel notification received"  # Optimus's own debug-trace row
+WIRE_TICK = timedelta(milliseconds=1)
+
+
+def _scenario_steps() -> list[tuple[str, str]]:
+    """(scenario, step id) for every step, read at collection so each step is its own test. An unreadable file is one
+    placeholder step, so it fails its own tests instead of breaking collection for the whole suite."""
+    steps = []
+    for name in SCENARIOS:
+        try:
+            steps += [(name, step["id"]) for step in json.loads((SCENARIO_DIR / f"{name}.json").read_text(encoding="utf-8"))["steps"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            steps.append((name, "<unreadable>"))
+    return steps
+
+
+STEPS = _scenario_steps()
 
 
 def _port_is_free(port: int) -> bool:
@@ -66,6 +78,17 @@ def _port_is_free(port: int) -> bool:
 
 def _ndjson(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
+
+
+def _when(stamp: str) -> datetime:
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def _wire_span(message: dict[str, Any]) -> tuple[datetime, datetime]:
+    """A wire stamp has millisecond precision (JavaScript Date) while the stub logs microseconds: the event happened
+    somewhere in [stamp, stamp + 1 ms), so every comparison with stub times uses that interval."""
+    start = _when(message["_at"])
+    return start, start + WIRE_TICK
 
 
 def _source_state(scenario: Path) -> dict[str, Any]:
@@ -147,10 +170,13 @@ def _drive(node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, man
 
 
 def _run_scenario(slot: Slot, name: str) -> dict[str, Any]:
+    scenario_path = SCENARIO_DIR / f"{name}.json"
+    scenario = json.loads(scenario_path.read_text(encoding="utf-8"))
+    problems = scenario_problems(name, scenario)
+    assert not problems, f"{scenario_path.name}: " + "; ".join(problems)
     node = _require_acpx()
-    scenario = FIXTURE / "scenarios" / f"{name}.json"
     out = slot.root / "runs" / f"{name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
-    manifest: dict[str, Any] = {"runner_exit": "not started", "cleanup": "not started", "before": _source_state(scenario)}
+    manifest: dict[str, Any] = {"runner_exit": "not started", "cleanup": "not started", "before": _source_state(scenario_path)}
     with slot.lease():
         try:
             for port in (slot.gateway_port, slot.stub_port):
@@ -159,10 +185,10 @@ def _run_scenario(slot: Slot, name: str) -> dict[str, Any]:
             slot.reset_workspace()
             out.mkdir(parents=True)
             launcher = slot.write_launcher(out / "run-agent.cmd", Path(sys.executable).parent, out / "debug-acp.ndjson")
-            stub = subprocess.Popen([sys.executable, "-I", str(FIXTURE / "stub_provider.py"), str(out), str(slot.stub_port), "900"])
+            stub = subprocess.Popen([sys.executable, "-I", str(FIXTURE / "stub_provider.py"), str(out), str(scenario_path), str(slot.stub_port), "900"])
             try:
                 _wait_for_stub(stub, out / "stub-requests.ndjson", slot.stub_port)
-                _drive(node, slot, scenario, launcher, out, manifest)
+                _drive(node, slot, scenario_path, launcher, out, manifest)
             finally:
                 stub.terminate()
                 stub.wait(timeout=10)
@@ -173,7 +199,7 @@ def _run_scenario(slot: Slot, name: str) -> dict[str, Any]:
         except Exception as exc:
             manifest["error"] = f"{type(exc).__name__}: {exc}"
         finally:
-            manifest["after"] = _source_state(scenario)
+            manifest["after"] = _source_state(scenario_path)
             manifest["artifacts"] = {n: (out / n).exists() for n in ("results.json", "wire.ndjson", "stub-requests.ndjson", "debug-acp.ndjson")}
             out.mkdir(parents=True, exist_ok=True)
             (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -182,20 +208,77 @@ def _run_scenario(slot: Slot, name: str) -> dict[str, Any]:
     assert manifest["after"] == manifest["before"], f"the code under test changed during the run; evidence {out}"
     results = json.loads((out / "results.json").read_text(encoding="utf-8")) if manifest["artifacts"]["results.json"] else {"error": "no results.json"}
     assert manifest["runner_exit"] == 0 and results["error"] is None, f"runner failed ({manifest['runner_exit']}): {results['error']}; evidence {out}"
+    return _evidence(scenario, out)
+
+
+def _evidence(scenario: dict[str, Any], out: Path) -> dict[str, Any]:
+    """One run's recorded facts, as the checks read them."""
+    results = json.loads((out / "results.json").read_text(encoding="utf-8"))
+    stub_rows = _ndjson(out / "stub-requests.ndjson")
     return {
-        "scenario": json.loads(scenario.read_text(encoding="utf-8")),
+        "scenario": scenario,
         "results": results,
         "steps": {step["id"]: step for step in results["steps"]},
-        "stub": [row for row in _ndjson(out / "stub-requests.ndjson") if row.get("path")],
-        "wire": [row["message"] | {"_direction": row["direction"]} for row in _ndjson(out / "wire.ndjson")],
+        "stub": [row for row in stub_rows if row.get("path")],  # admissions, in script order
+        "settled": {(row["kind"], row["case"], row["index"]): row for row in stub_rows if row.get("event") in ("sent", "client_gone")},
+        "wire": [row["message"] | {"_direction": row["direction"], "_at": row["at"]} for row in _ndjson(out / "wire.ndjson")],
         "trace": _ndjson(out / "debug-acp.ndjson"),
         "out": out,
     }
 
 
 @pytest.fixture(scope="module")
-def core_turns(request: pytest.FixtureRequest) -> dict[str, Any]:
-    return _run_scenario(_require_slot(request.node), "core_turns")
+def runs(request: pytest.FixtureRequest):
+    """Each scenario runs once per module; a scenario that fails to run fails every test that needs it."""
+    slot = _require_slot(request.node)
+    cache: dict[str, Any] = {}
+
+    def run(name: str) -> dict[str, Any]:
+        if name not in cache:
+            try:
+                cache[name] = _run_scenario(slot, name)
+            except (AssertionError, pytest.fail.Exception) as exc:
+                cache[name] = exc
+                raise
+        if isinstance(cache[name], BaseException):
+            pytest.fail(f"scenario {name} did not run: {cache[name]}")
+        return cache[name]
+
+    return run
+
+
+def _key(row: dict[str, Any]) -> tuple[str, str, int]:
+    return row["kind"], row["case"], row["index"]
+
+
+def _call_names(rows: list[dict[str, Any]]) -> list[str]:
+    return [f"{row.get('kind')} {row.get('case')}" for row in rows]
+
+
+def _prompt_steps(scenario: dict[str, Any]) -> list[dict[str, Any]]:
+    return [step for step in scenario["steps"] if "prompt" in step]
+
+
+def _turn(run: dict[str, Any], step: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    """This prompt step's session/prompt, its reply, and the wire messages between them."""
+    prompts = [m for m in run["wire"] if m["_direction"] == "outbound" and m.get("method") == "session/prompt"]
+    prompt = prompts[[s["id"] for s in _prompt_steps(run["scenario"])].index(step["id"])]
+    wire = run["wire"]
+    start = next(i for i, m in enumerate(wire) if m is prompt)
+    end = next((i for i, m in enumerate(wire) if i > start and m["_direction"] == "inbound" and "method" not in m and m.get("id") == prompt["id"]), None)
+    assert end is not None, "the prompt reply must be on the wire"
+    return prompt, wire[end], wire[start + 1 : end]
+
+
+def _turn_calls(run: dict[str, Any], step: dict[str, Any]) -> list[dict[str, Any]]:
+    """The stub admissions made while this turn was open: after its prompt's whole send millisecond, before its reply's
+    receive millisecond began. An admission inside either boundary millisecond cannot be placed in or out of the turn,
+    so it fails as inconclusive rather than be counted in a turn (or in two)."""
+    prompt, reply, _ = _turn(run, step)
+    (sent_from, sent_to), (reply_from, reply_to) = _wire_span(prompt), _wire_span(reply)
+    boundary = [row for row in run["stub"] if sent_from <= _when(row["at"]) < sent_to or reply_from <= _when(row["at"]) < reply_to]
+    assert boundary == [], f"inconclusive: an upstream call was admitted in the same millisecond as step {step['id']}'s prompt or reply ({boundary})"
+    return [row for row in run["stub"] if sent_to <= _when(row["at"]) < reply_from]
 
 
 def _outcome(step: dict[str, Any]) -> tuple[str | None, str | None]:
@@ -203,99 +286,176 @@ def _outcome(step: dict[str, Any]) -> tuple[str | None, str | None]:
     return result.get("stopReason"), (result.get("_meta") or {}).get("outcome")
 
 
-def _cumulative_cost(run: dict[str, Any], chat_case: str) -> Decimal:
-    """The session cost Optimus should report after the turn whose chat call is `chat_case`: every stub call so far."""
-    return CALL_COST * ([row["case"] for row in run["stub"]].index(chat_case) + 1)
+def _usage_moment(run: dict[str, Any], step: dict[str, Any]) -> tuple[datetime, datetime]:
+    """When this turn's usage_update reached the client, from the ACP wire (acpx stamps it on receipt), as an interval."""
+    _, _, turn = _turn(run, step)
+    updates = [m for m in turn if m["_direction"] == "inbound" and m.get("method") == "session/update" and (m.get("params") or {}).get("update", {}).get("sessionUpdate") == "usage_update"]
+    assert len(updates) == 1, f"expected one usage_update on the wire, got {len(updates)}"
+    return _wire_span(updates[0])
 
 
-def _assert_one_usage(step: dict[str, Any], expected: Decimal) -> None:
-    """A turn that reports usage sends exactly one usage_update, with a numeric USD amount equal to the session total."""
-    assert len(step["usage"]) == 1, f"expected one usage_update, got {step['usage']}"
-    cost = step["usage"][0]["cost"]
-    assert isinstance(cost, dict) and cost.get("currency") == "USD", f"usage_update cost is not USD: {cost}"
-    amount = cost.get("amount")
-    assert isinstance(amount, (int, float)) and not isinstance(amount, bool), f"usage_update amount is not a number: {amount!r}"
-    assert Decimal(str(amount)) == expected
+def _session_cost(run: dict[str, Any], moment: tuple[datetime, datetime]) -> Decimal:
+    """The session cost Optimus should report in a usage_update received within `moment`: every 200 reply whose write
+    ended before the moment began (an error reply carries no usage; a reply never delivered, or abandoned, was not
+    answered). A write that neither ended before the moment nor began after it leaves the total undecidable, so the
+    check fails rather than guess either way."""
+    sent = [row for row in run["settled"].values() if row["event"] == "sent" and row["status"] == 200]
+    before = [row for row in sent if _when(row["at"]) < moment[0]]
+    after = [row for row in sent if _when(row["writing_at"]) >= moment[1]]
+    undecided = [row for row in sent if row not in before and row not in after]
+    assert undecided == [], f"inconclusive: a reply's write overlaps the usage_update ({undecided})"
+    return CALL_COST * len(before)
 
 
-def _session_prompts(run: dict[str, Any]) -> list[dict[str, Any]]:
-    return [m for m in run["wire"] if m["_direction"] == "outbound" and m.get("method") == "session/prompt"]
+def _duration(run: dict[str, Any], step: dict[str, Any], got: dict[str, Any]) -> float:
+    """A cancelled turn's duration runs from the cancel to the reply; any other turn's, from the prompt to the reply."""
+    if "cancel" not in step:
+        return float(got["seconds"])
+    _, reply, turn = _turn(run, step)
+    cancel = next(m for m in turn if m["_direction"] == "outbound" and m.get("method") == "session/cancel")
+    return (_when(reply["_at"]) - _when(cancel["_at"])).total_seconds()
 
 
-def test_the_run_is_identified_and_ran_this_code(core_turns) -> None:
+def _assert_cancel_on_wire(run: dict[str, Any], step: dict[str, Any]) -> None:
+    """The cancel went out inside this turn, Optimus answered the prompt cancelled, and its own trace saw every cancel.
+    Cancelled while a permission was pending: the pending question was answered cancelled, after the cancel. Cancelled in a
+    model call: no question was asked, and the held reply was still undelivered when the cancel went out."""
+    prompt, reply, turn = _turn(run, step)
+    cancels = [i for i, m in enumerate(turn) if m["_direction"] == "outbound" and m.get("method") == "session/cancel"]
+    asked = [i for i, m in enumerate(turn) if m["_direction"] == "inbound" and m.get("method") == "session/request_permission"]
+    assert len(cancels) == 1, "exactly one session/cancel inside the turn"
+    if step["cancel"] == "on_permission":
+        assert len(asked) == 1
+        answers = [i for i, m in enumerate(turn) if m["_direction"] == "outbound" and "method" not in m and m.get("id") == turn[asked[0]]["id"]]
+        assert answers and asked[0] < cancels[0] < answers[0], "the cancel goes out while the question is pending, then the question is answered"
+        assert turn[answers[0]]["result"]["outcome"] == {"outcome": "cancelled"}
+    else:
+        assert asked == [], "cancelled in the model call: no permission was asked"
+        held = [row for row in _turn_calls(run, step) if row.get("held")]
+        assert len(held) == 1, "exactly one held reply in the turn"
+        settled = run["settled"].get(_key(held[0]))
+        cancel_from, cancel_to = _wire_span(turn[cancels[0]])
+        assert _when(held[0]["at"]) < cancel_from, "the reply was held before the cancel"
+        # undelivered at the cancel only if its write began after the cancel's whole millisecond (overlap fails)
+        assert settled is None or _when(settled["writing_at"]) >= cancel_to, "the held reply was still undelivered at the cancel"
+    assert reply["result"]["stopReason"] == "cancelled"
+    cancelled = [s for s in run["scenario"]["steps"] if "cancel" in s]
+    received = [row["data"]["session_id"] for row in run["trace"] if row.get("message") == CANCEL_RECEIVED]
+    assert received == [prompt["params"]["sessionId"]] * len(cancelled), "Optimus's own trace records each cancel once"
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_the_run_is_identified_and_ran_this_code(runs, name: str) -> None:
+    run = runs(name)
     pinned = json.loads((FIXTURE / "package.json").read_text(encoding="utf-8"))["dependencies"]["acpx"]
-    assert core_turns["results"]["acpxVersion"] == pinned
-    provenance = [row for row in core_turns["trace"] if row.get("message") == "debug trace session provenance"]
+    assert run["results"]["acpxVersion"] == pinned
+    provenance = [row for row in run["trace"] if row.get("message") == "debug trace session provenance"]
     assert len(provenance) == 1, "the agent records its provenance once"
     loaded = Path(provenance[0]["data"]["optimus_acp_file"]).resolve()
     assert loaded.is_relative_to((REPO / "src").resolve()), f"the agent loaded {loaded}, not this worktree's code"
+    assert [step["id"] for step in run["results"]["steps"]] == [step["id"] for step in run["scenario"]["steps"]]
 
 
-def test_every_step_ran_and_left_exactly_the_expected_files(core_turns) -> None:
-    ids = [step["id"] for step in core_turns["results"]["steps"]]
-    assert ids == [step["id"] for step in core_turns["scenario"]["steps"]] == list(EXPECTED_FILES)
-    for step in core_turns["results"]["steps"]:
-        assert step["files"] == EXPECTED_FILES[step["id"]], f"workspace after {step['id']}"
-
-
-def test_zero_paid_every_model_call_was_scripted_and_in_order(core_turns) -> None:
-    rows = core_turns["stub"]
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_zero_paid_every_model_call_was_scripted_in_order_inside_its_turn(runs, name: str) -> None:
+    run = runs(name)
+    rows = run["stub"]
     assert all(row["outcome"] == "served" for row in rows), [row for row in rows if row["outcome"] != "served"]
-    assert [(row["path"], row["case"]) for row in rows] == EXPECTED_CALLS
+    assert _call_names(rows) == [call for step in run["scenario"]["steps"] for call in calls_of(step)]
+    for kind, case in {(row["kind"], row["case"]) for row in rows}:
+        assert [row["index"] for row in rows if (row["kind"], row["case"]) == (kind, case)] == list(range(len([r for r in rows if (r["kind"], r["case"]) == (kind, case)]))), f"{kind} {case} replies out of script order"
+    in_turns = [row for step in _prompt_steps(run["scenario"]) for row in _turn_calls(run, step)]
+    assert in_turns == rows, "every upstream call happened inside a prompt turn"
+    in_flight = {_key(row) for step in run["scenario"]["steps"] if step.get("cancel") == "in_model_call" for row in _turn_calls(run, step) if row.get("held")}
+    undelivered = [row for row in rows if _key(row) not in in_flight and run["settled"].get(_key(row), {}).get("event") != "sent"]
+    assert undelivered == [], "every reply except one held across a cancel was delivered"
 
 
-def test_every_turn_ran_on_one_acp_session(core_turns) -> None:
-    prompts = _session_prompts(core_turns)
-    assert len(prompts) == 4
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_every_turn_ran_on_one_acp_session(runs, name: str) -> None:
+    prompts = [m for m in runs(name)["wire"] if m["_direction"] == "outbound" and m.get("method") == "session/prompt"]
+    assert len(prompts) == len(_prompt_steps(runs(name)["scenario"]))
     assert len({prompt["params"]["sessionId"] for prompt in prompts}) == 1
 
 
-def test_rejecting_the_plan_writes_nothing(core_turns) -> None:
-    step = core_turns["steps"]["reject"]
-    assert [p["answered"] for p in step["permissions"]] == ["cancel"]
-    assert step["permissions"][0]["options"] == [{"optionId": "approve", "kind": "allow_once"}, {"optionId": "cancel", "kind": "reject_once"}]
-    assert _outcome(step) == ("cancelled", "rejected")
-    assert step["files"] == AFTER_REJECT
+def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dict[str, Any]) -> dict[str, Callable[[], None]]:
+    """The checks for one step, by name, in the order they run."""
+    expect = step.get("expect", {})
+
+    def files() -> None:
+        assert got["files"] == expected_files(run["scenario"], SEED_FILES, index), f"workspace after {step['id']}"
+
+    def calls() -> None:
+        assert _call_names(_turn_calls(run, step)) == calls_of(step), "the upstream calls made during this turn"
+
+    def permissions() -> None:
+        answered = [p["answered"] for p in got["permissions"]]
+        assert answered == (["cancel-turn"] if step.get("cancel") == "on_permission" else step.get("answers", [])), "the turn's permission requests"
+
+    def options() -> None:
+        assert [[f"{o['optionId']}:{o['kind']}" for o in p["options"]] for p in got["permissions"]] == expect["options"]
+
+    def stop() -> None:
+        assert got["cancelError"] is None, got["cancelError"]
+        assert _outcome(got) == tuple(expect["stop"]), f"stop {_outcome(got)}"
+
+    def text() -> None:
+        assert expect["text"] in got["text"], f"{expect['text']!r} not in the agent's text"
+
+    def cancel() -> None:
+        assert got["result"]["status"] == "cancelled"
+        _assert_cancel_on_wire(run, step)
+
+    def max_seconds() -> None:
+        took = _duration(run, step, got)
+        assert took <= expect["max_seconds"], f"the turn took {took:.2f} s, more than {expect['max_seconds']} s"
+
+    def usage() -> None:
+        if expect["usage"] == "none":
+            assert got["usage"] == [], f"expected no usage_update, got {got['usage']}"
+            return
+        assert len(got["usage"]) == 1, f"expected one usage_update, got {got['usage']}"
+        cost = got["usage"][0]["cost"]
+        if expect["usage"] == "unknown":
+            assert cost is None, "an incomplete session cost must not be reported"
+            return
+        assert isinstance(cost, dict) and cost.get("currency") == "USD", f"usage_update cost is not USD: {cost}"
+        amount = cost.get("amount")
+        assert isinstance(amount, (int, float)) and not isinstance(amount, bool), f"usage_update amount is not a number: {amount!r}"
+        assert Decimal(str(amount)) == _session_cost(run, _usage_moment(run, step)), f"session cost {amount}"
+
+    if "prompt" not in step:
+        return {"files": files}
+    named = {"files": files, "calls": calls, "permissions": permissions, "options": options, "stop": stop, "text": text, "cancel": cancel, "max_seconds": max_seconds, "usage": usage}
+    present = {"options": "options" in expect, "text": "text" in expect, "cancel": "cancel" in step, "max_seconds": "max_seconds" in expect}
+    return {name: check for name, check in named.items() if present.get(name, True)}
 
 
-def test_approving_the_plan_writes_exactly_its_file(core_turns) -> None:
-    step = core_turns["steps"]["approve"]
-    assert [p["answered"] for p in step["permissions"]] == ["approve"]
-    assert _outcome(step) == ("end_turn", "completed")
-    assert step["files"] == AFTER_APPROVE
-    _assert_one_usage(step, _cumulative_cost(core_turns, "S2-a"))
+def _gap_reproduces(run: dict[str, Any], step: dict[str, Any], got: dict[str, Any], check: str) -> bool:
+    """Each gap's one exact failure: "usage", no usage_update at all; "max_seconds", a turn slower than the limit."""
+    if check == "usage":
+        return got["usage"] == []
+    return _duration(run, step, got) > step["expect"]["max_seconds"]
 
 
-def test_chat_mode_answers_without_a_permission(core_turns) -> None:
-    step = core_turns["steps"]["chat"]
-    assert step["permissions"] == []
-    assert _outcome(step) == ("end_turn", "completed")
-    assert "Stub answer for S3" in step["text"]
-    _assert_one_usage(step, _cumulative_cost(core_turns, "S3-c"))
-
-
-def test_cancel_while_the_permission_is_pending_changes_nothing(core_turns) -> None:
-    step = core_turns["steps"]["cancel-pending"]
-    assert [p["answered"] for p in step["permissions"]] == ["cancel-turn"], "back in Agent mode, the plan asks for approval"
-    assert step["cancelError"] is None
-    assert step["result"]["status"] == "cancelled"
-    assert _outcome(step) == ("cancelled", "cancelled")
-
-    wire = core_turns["wire"]
-    prompt = _session_prompts(core_turns)[-1]
-    session_id = prompt["params"]["sessionId"]
-    position = {id(message): index for index, message in enumerate(wire)}
-    asked = [m for m in wire if m["_direction"] == "inbound" and m.get("method") == "session/request_permission" and position[id(m)] > position[id(prompt)]]
-    assert len(asked) == 1
-    cancel = [m for m in wire if m["_direction"] == "outbound" and m.get("method") == "session/cancel" and position[id(m)] > position[id(asked[0])]]
-    answer = [m for m in wire if m["_direction"] == "outbound" and "method" not in m and m.get("id") == asked[0]["id"]]
-    reply = [m for m in wire if m["_direction"] == "inbound" and "method" not in m and m.get("id") == prompt["id"]]
-    assert cancel and answer and reply, "session/cancel, the permission answer and the prompt reply must all be on the wire"
-    assert position[id(cancel[0])] < position[id(answer[0])] < position[id(reply[0])]
-    assert answer[0]["result"]["outcome"] == {"outcome": "cancelled"}
-    assert reply[0]["result"]["stopReason"] == "cancelled"
-    received = [row for row in core_turns["trace"] if row.get("message") == "session/cancel notification received"]
-    assert [row["data"]["session_id"] for row in received] == [session_id], "Optimus's own trace records the cancel once"
+@pytest.mark.parametrize(("name", "step_id"), STEPS, ids=[f"{name}/{step_id}" for name, step_id in STEPS])
+def test_step(runs, name: str, step_id: str) -> None:
+    run = runs(name)
+    index = [step["id"] for step in run["scenario"]["steps"]].index(step_id)
+    step = run["scenario"]["steps"][index]
+    got = run["steps"].get(step_id)
+    assert got is not None, f"step {step_id} never ran: {run['results']['error']}"
+    gaps = step.get("expect", {}).get("gaps", {})
+    known = []
+    for check_name, check in _step_checks(run, index, step, got).items():
+        if check_name in gaps and _gap_reproduces(run, step, got, check_name):
+            known.append(f"{gaps[check_name]} ({check_name})")
+            continue
+        check()  # a gapped check whose known failure is absent must pass outright
+        if check_name in gaps:
+            pytest.fail(f"{gaps[check_name]} no longer reproduces ({check_name} passes): remove it from this step's gaps")
+    if known:
+        pytest.xfail("; ".join(known))
 
 
 def test_reset_keeps_a_case_variant_runtime_root_even_when_git_is_case_sensitive(tmp_path: Path) -> None:
@@ -315,18 +475,3 @@ def test_reset_keeps_a_case_variant_runtime_root_even_when_git_is_case_sensitive
     slot.reset_workspace()
     assert (workspace / ".OPTIMUS" / "launch-audit.ndjson").is_file()
     assert not (workspace / "stray.txt").exists()
-
-
-def _spend_or_xfail(run: dict[str, Any], step_id: str, chat_case: str) -> None:
-    step = run["steps"][step_id]
-    if not step["usage"]:
-        pytest.xfail("#750: a rejected or cancelled turn sends no usage_update, so its spend is not reported")
-    _assert_one_usage(step, _cumulative_cost(run, chat_case))
-
-
-def test_a_rejected_turn_reports_its_spend(core_turns) -> None:
-    _spend_or_xfail(core_turns, "reject", "S1-a")
-
-
-def test_a_cancelled_turn_reports_its_spend(core_turns) -> None:
-    _spend_or_xfail(core_turns, "cancel-pending", "S4-a")
