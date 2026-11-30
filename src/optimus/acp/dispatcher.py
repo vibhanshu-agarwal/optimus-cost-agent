@@ -334,6 +334,11 @@ class JsonRpcDispatcher:
                         error=select_acp_error(AcpErrorOutcome.DEPENDENCY_UNAVAILABLE),
                     )
                 params = request.get("params")
+                if isinstance(params, dict) and "workspace_selection" in params:  # #555: set by session/prompt alone
+                    return error_response(
+                        request_id=request_id,
+                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                    )
                 if isinstance(params, dict) and "completion_condition" in params:
                     return error_response(
                         request_id=request_id,
@@ -402,7 +407,7 @@ class JsonRpcDispatcher:
 
 
 def _agent_run_result_payload(result: AgentRunResult) -> dict[str, Any]:
-    payload = result.model_dump(mode="json")
+    payload = result.model_dump(mode="json", exclude={"history_dropped"})  # #555: session/prompt's own
     payload["total_cost_usd"] = str(result.total_cost_usd)
     payload["tool_calls"] = [
         {**tool_call, "cost_usd": str(tool_call["cost_usd"])} for tool_call in payload.get("tool_calls", [])

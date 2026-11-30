@@ -5,7 +5,7 @@ import hashlib
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
@@ -217,6 +217,7 @@ class _RunScope:
     model_stops: Callable[[str], None] | None = None
     recovery_escalation: PlanningEscalationCallback | None = None
     gateway_failure_facts: GatewayFailureFacts | None = None
+    history_dropped: list[int] = field(default_factory=list)  # #555: one count, copied onto the run's result for session/prompt's notice
 
     def transport_abandoned(self) -> bool:
         return self.operation_control is not None and self.operation_control.transport_abandoned()
@@ -516,6 +517,8 @@ class AgentRunner:
                 context_packer=context_packer,
                 recovery_checkin=recovery_checkin,
             )
+            if scope.history_dropped and scope.history_dropped[-1]:
+                result = result.model_copy(update={"history_dropped": scope.history_dropped[-1]})
             self._emit_agent_run(
                 request,
                 result,
@@ -594,6 +597,7 @@ class AgentRunner:
                 context_packer=context_packer,
             )
         workspace_context = self._turn_context(request, _selection_text(request), context_packer)
+        scope.history_dropped[:] = [len(workspace_context.history_omissions)]
         if self._workspace_context_observer is not None:
             self._workspace_context_observer(request, workspace_context)
         if workspace_context.blocking_stop_reason is not None:
@@ -2021,6 +2025,7 @@ class AgentRunner:
             )
         memory = getattr(context_packer, "memory", None)  # Plan 12.10: the turn's context index, when it has one
         workspace_context = self._turn_context(request, selection_text, context_packer)
+        scope.history_dropped[:] = [len(workspace_context.history_omissions)]
         if self._workspace_context_observer is not None:
             self._workspace_context_observer(request, workspace_context)
         if workspace_context.blocking_stop_reason is not None:
@@ -2147,8 +2152,10 @@ class AgentRunner:
         """Today's selection, or with a context index its ranked pack, sized by this route's own estimator and usable input."""
         memory = getattr(context_packer, "memory", None)
         result: WorkspaceContextResult
-        if memory is None:
-            result = assemble_workspace_context_for_prompt(request.workspace_root, task=selection_text, prompt=request.task)
+        if memory is None:  # an engine-absent ACP turn selects from its decoded history, never its JSON envelope (#555)
+            prompt, text = ((request.workspace_selection.prompt, request.workspace_selection.text) if request.workspace_selection is not None
+                            else (request.task, selection_text))
+            result = assemble_workspace_context_for_prompt(request.workspace_root, task=text, prompt=prompt)
         else:
             result = memory.assemble(
                 run_id=request.run_id,

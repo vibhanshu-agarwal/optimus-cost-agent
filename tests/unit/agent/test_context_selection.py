@@ -751,10 +751,12 @@ def test_an_unchosen_oversized_candidate_the_stop_listed_never_blocks_the_retry(
     assert context.blocking_stop_reason is None, context.blocking_message
     assert context.prioritized_paths == ("src/gateway/config.py",)
 
-    # the control: had the notice selected (as a completed answer's text does), the unchosen file would have refused the retry
+    # the control: had the notice selected (as a completed answer's text does), the unchosen file would have been suggested; since #555 a
+    # file named only by an earlier message never refuses a turn, so it is left out as too large instead
     control = _attached_request(tmp_path, mode, prompt=prompt, selection=_selection(prompt, ConversationOutcome.COMPLETED), envelope="")
     context, _gateway, _result = _run_and_observe(tmp_path, control, reply)
-    assert context.blocking_stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
+    assert context.blocking_stop_reason is None
+    assert [(item.reference, item.reason) for item in context.history_omissions] == [("src/agent/config.py", "too_large")]
 
 
 @pytest.mark.parametrize("mode", [ExecutionMode.CHAT, ExecutionMode.AGENT])
