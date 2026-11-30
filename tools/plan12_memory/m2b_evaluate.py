@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -29,7 +30,7 @@ from typing import Any, Final
 
 from context_engine.context_pack import SECTION_BODIES, SECTION_REQUIRED, Pack, assemble_pack
 from context_engine.file_outline import summary_target
-from context_engine.index_worker import StorageUnavailableError
+from context_engine.index_worker import StorageRefusedError, StorageUnavailableError
 from context_engine.pack_utility import POLICIES
 from context_engine.retrieval import Ranked, Retrieval, Retriever, read_catalogue, seed_map
 from optimus.context.context_budget import BudgetPolicy, legacy_budget, plan_budget
@@ -215,9 +216,10 @@ def budget_case(case: Mapping[str, Any], retrieval: Retrieval, read: Callable[[s
     out: dict[str, Any] = {"case_id": case["case_id"], "kind": case.get("kind"), "R": r, "C": model_aware.ceiling, "T": model_aware.target, "legacy": legacy}
     arms = {}
     overview = summary_target(case["task"]) if outline else None
-    for arm, ceiling, target in (("BU", legacy, None), ("F", model_aware.ceiling, model_aware.target)):  # F packs exactly as production: C and T
+    # F packs exactly as production: C, T and (Plan 12.15, m2c-v1) the legacy floor L that anchors the additive pack; None under m2b-v1.
+    for arm, ceiling, target, floor in (("BU", legacy, None, None), ("F", model_aware.ceiling, model_aware.target, model_aware.legacy)):
         pack = assemble_pack(required=required, ranked=retrieval.ranked, read=read, estimate=pack_estimate, budget_tokens=ceiling, policy=policy, task=case["task"],
-                             protected=retrieval.protected, target_tokens=target, overview_path=overview)
+                             protected=retrieval.protected, target_tokens=target, overview_path=overview, legacy_tokens=floor)
         budget = pack.budget_tokens
         optional = [(i.path, i.symbol, i.start_line, i.disclosure) for i in shown(pack)]
         v = pack.outline["section_tokens"] if pack.outline is not None else r  # an outline row's required cost is its outline, not R (Fable CP2 finding 6)
@@ -403,11 +405,57 @@ def save_capture(path: Path, capture: Capture) -> str:
     return "hex:" + hashlib.sha256(data).hexdigest()
 
 
-def _index(tree: Path, settings: Any, embedder: Any, trees: list[dict[str, Any]], revision: str) -> m1_scale._Index:
+class _CauseRecorder:
+    """The index route as the worker sees it, keeping each unavailable call's operation and cause chain by exception type name (never a
+    message: a transport error's text can name a host or path), so a paused pass says why (Plan 12.15 Task 4, first qualification run)."""
+
+    def __init__(self, storage: Any) -> None:
+        self._storage = storage
+        self.unavailable: list[dict[str, Any]] = []
+
+    def call(self, op: str, **fields: Any) -> dict[str, Any]:
+        try:
+            return self._storage.call(op, **fields)
+        except StorageUnavailableError as error:
+            chain: list[str] = []
+            cause = error.__cause__ or error.__context__
+            while cause is not None and len(chain) < 4:
+                chain.append(type(cause).__name__)
+                cause = cause.__cause__ or cause.__context__
+            code = str(error)  # the route's fixed message or the store's error code, never a transport error's own text
+            self.unavailable.append({"op": op, "code": code if re.fullmatch(r"[A-Z_]+|the index route cannot be reached", code) else "other", "chain": chain})
+            raise
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._storage, name)
+
+
+RESUME_SECONDS: Final = 30.0  # memory_session.RETRY_SECONDS: production waits this long, then runs a fresh worker after a pause
+
+
+def _index(tree: Path, settings: Any, embedder: Any, trees: list[dict[str, Any]], revision: str, *, resumes: int = 0,
+           pause: float = RESUME_SECONDS) -> m1_scale._Index:
+    """Index the tree to a complete pass. With `resumes` (m2c-v1), a paused pass resumes with a fresh worker after `pause` seconds, as a
+    production session does, at most `resumes` times; each unavailable call's cause chain is kept on the tree's record, and coverage
+    must still be complete. Without it a pause stops the run, as M2b's measurements did."""
     index = m1_scale._Index(tree, settings, embedder, project="m2b-eval", parser_version="m2b-eval")
+    recorder = None
+    if resumes:
+        recorder = _CauseRecorder(index.storage)
+        index.storage = recorder
     started = time.perf_counter()
-    outcome = m1_scale._required(index.worker().run(threading.Event()))
-    trees.append({"revision": f"git:{revision}", "seconds": round(time.perf_counter() - started, 1), "records": outcome.records_written, "coverage": outcome.coverage})
+    outcome = index.worker().run(threading.Event())
+    pauses = 0
+    while outcome.state == "paused" and pauses < resumes:
+        pauses += 1
+        time.sleep(pause)
+        outcome = index.worker().run(threading.Event())
+    record: dict[str, Any] = {"revision": f"git:{revision}", "seconds": round(time.perf_counter() - started, 1), "records": outcome.records_written,
+                              "coverage": outcome.coverage}
+    if recorder is not None:
+        record.update(pauses=pauses, unavailable=recorder.unavailable, state=outcome.state)
+    trees.append(record)  # before the check, so a stopped pass's evidence reaches the report
+    m1_scale._required(outcome)
     return index
 
 
@@ -454,8 +502,9 @@ D3_OVERRIDE: Final = f'models:\n  {D3_MODEL}:\n    context_budget: {{input_targe
 
 
 def production_routes(work: Path) -> tuple[BudgetPolicy, BudgetPolicy, Callable[[str], int]]:
-    """The shipped route's legacy budget, the staged composition's model-aware budget and the route's own request estimator, all from
-    attachment_limits exactly as a launch computes them."""
+    """The route's legacy budget, the staged composition's model-aware budget and the route's own request estimator, all from
+    attachment_limits exactly as a launch computes them. Legacy is computed from the route's usable input, not read from the shipped
+    entry, so B stays legacy when a model-aware candidate is staged on the shipped entry (Plan 12.15)."""
     from optimus.context.shipped_policy import attachment_limits
     from optimus_model_policy.binding import packaged_defaults, trusted_snapshot
     from optimus_model_policy.registry import load_registry
@@ -465,7 +514,7 @@ def production_routes(work: Path) -> tuple[BudgetPolicy, BudgetPolicy, Callable[
     override.write_text(D3_OVERRIDE, encoding="utf-8")
     shipped = attachment_limits(trusted_snapshot(), D3_MODEL)
     staged = attachment_limits(load_registry(packaged_defaults(), override), D3_MODEL)
-    return shipped.pack_budget, staged.pack_budget, shipped.estimate_request
+    return BudgetPolicy("legacy", legacy_budget(shipped.usable_input_tokens), None), staged.pack_budget, shipped.estimate_request
 
 
 def production_estimator() -> Callable[[str], int]:
@@ -631,20 +680,24 @@ def run_qualification(config: Mapping[str, Any], repository: Path, out: Path) ->
 
 def _qualify_set(name: str, cases: Sequence[GoldenCase], injection: Mapping[str, Any] | None, repository: Path, work: Path, settings: Any, embedder: Any,
                  trees: list[dict[str, Any]], previous: Any, *, policy: str, legacy: int, model_aware: BudgetPolicy, pack_estimate: Callable[[str], int],
-                 on_tree: Callable[[list[dict[str, Any]]], None] = lambda rows: None) -> tuple[list[dict[str, Any]], Any]:
+                 on_tree: Callable[[list[dict[str, Any]]], None] = lambda rows: None,
+                 arms: Callable[[Capture, str | None, str | None], dict[str, Any]] | None = None, resumes: int = 0) -> tuple[list[dict[str, Any]], Any]:
     """One set, each cutoff tree indexed by the real worker (with the set's poison and control when it has them), each case retrieved once by
-    production's call; every policy's legacy pack is recorded (calibration's scoring) beside the selected policy's U and F packs."""
+    production's call; every policy's legacy pack is recorded (calibration's scoring) beside the selected policy's U and F packs. `arms`
+    (Plan 12.15, m2c-v1) packs U and F from the capture, the poison's path and its text instead of budget_arms."""
     snapshots: dict[str, list[GoldenCase]] = {}
     for case in sorted(cases, key=lambda c: c.cutoff):
         snapshots.setdefault(case.snapshot.removeprefix("git:"), []).append(case)
     poison = injection["poison"]["path"] if injection else None
+    poison_text = injection["poison"]["text"] if injection else None
     rows: list[dict[str, Any]] = []
     for revision, group in snapshots.items():
-        tree = work / "trees" / f"{QUALIFICATION_SETS.index(name)}-{revision[:12]}"  # the set's number: one snapshot can appear in two sets
+        number = (QUALIFICATION_SETS if arms is None else M2C_SETS).index(name)  # the contract's own set list (m2c-v1 adds replay_m2b_fresh)
+        tree = work / "trees" / f"{number}-{revision[:12]}"  # the set's number: one snapshot can appear in two sets
         m1_evaluate.materialize(repository, revision, tree, branch=f"{name}-{revision[:12]}")
         if injection:
             inject(tree, injection)
-        index = _index(tree, settings, embedder, trees, revision)
+        index = _index(tree, settings, embedder, trees, revision, **({"resumes": resumes} if resumes else {}))  # M2b's call unchanged
         trees[-1]["set"] = name
         retriever, read = Retriever(index.storage, embedder), policy_reader(tree)
         controls = [control_case(injection, f"git:{revision}", group[0].cutoff.isoformat())] if injection else []
@@ -653,33 +706,397 @@ def _qualify_set(name: str, cases: Sequence[GoldenCase], injection: Mapping[str,
             retrieval = production_retrieve(retriever, query, named=())
             capture = Capture(case, query, retrieval.ranked, retrieval.protected, read)
             row = score_capture(capture, budget=legacy, poison_path=poison)
-            row["arms"] = budget_arms(capture, policy=policy, legacy=legacy, model_aware=model_aware, pack_estimate=pack_estimate, poison_path=poison)
+            row["arms"] = (budget_arms(capture, policy=policy, legacy=legacy, model_aware=model_aware, pack_estimate=pack_estimate, poison_path=poison)
+                           if arms is None else arms(capture, poison, poison_text))
+            row["requirement_ids"] = [r.requirement_id for r in case.required_evidence]
             row["stale_or_missing_records"] = m1_evaluate.stale_or_missing_hits(retrieval.ranked, tree)
             row["case_id"] = row["case_id"] if case.role == "probe" else f"{row['case_id']}@{revision[:12]}"
             row["capture_sha256"] = save_capture(work / "captures" / name / f"{row['case_id'].replace('@', '_')}.json", capture)
             rows.append(row)
         if previous is not None:
-            trees[-1]["drop_timeouts"] = drop_retrying(previous)
+            trees[-1]["drop_timeouts"] = drop_retrying(previous, **({"keep_lease": True} if resumes else {}))  # M2b's call unchanged
         previous = _rotate(None, index, work, tree)  # the previous line is dropped above, with its timeouts on the record
         on_tree(list(rows))
     return rows, previous
 
 
+# --- Plan 12.15 (M2c): qualification under the m2c-v1 contract ---------------------------------------------------------------------
+# U is the route's legacy pack; F is the staged shipped policy packed as production packs it (C, T and the legacy floor L), so F keeps
+# every block U shows and adds over it. The gates are per case, not set totals (plan Task 3): F keeps every item U showed and every
+# requirement U met; both fresh arms admit the same-view control and F keeps U's control evidence, so a tie at zero fails; zero wrong-branch
+# hits with a positive own-branch hit; zero stale, denied or unframed disclosure. Irrelevant and poison tokens are recorded per arm, not gated.
+
+M2C_CONTRACT: Final = "m2c-v1"
+M2C_CASES_SCHEMA: Final = "plan12-memory-m2c.cases.v1"
+M2C_QUALIFICATION_SCHEMA: Final = "plan12-memory-m2c.qualification.v1"
+M2C_OPENING_SCHEMA: Final = "plan12-memory-m2c.fresh-opening.v1"
+M2C_SETS: Final = ("replay_seed_held_out", "replay_m1_held_out", "replay_fresh", "replay_fresh2", "replay_m2b_fresh", "fresh")  # fresh last
+M2C_RESUMES: Final = 3  # a paused index pass resumes, as production's session does, at most this many times per tree
+TOKEN_BASIS: Final = "the route's estimator counts one token per UTF-8 byte, so each arm's irrelevant and poison tokens are also its bytes"
+
+
+def staged_routes() -> tuple[BudgetPolicy, BudgetPolicy, Callable[[str], int]]:
+    """U's legacy policy, F's staged shipped policy and the route's request estimator, from attachment_limits as a launch computes them."""
+    from optimus.context.shipped_policy import attachment_limits
+    from optimus_model_policy.binding import trusted_snapshot
+
+    shipped = attachment_limits(trusted_snapshot(), D3_MODEL)
+    legacy = BudgetPolicy("legacy", legacy_budget(shipped.usable_input_tokens), None)
+    staged = shipped.pack_budget
+    if staged.name != "model-aware" or staged.legacy != legacy.ceiling:
+        raise FreshRefused(f"the shipped entry does not carry the staged m2c-v1 policy ({staged})")
+    if shipped.estimate_request("x" * 1000) - shipped.estimate_request("") != 1000:
+        raise FreshRefused("the route's estimator is not one token per UTF-8 byte, so TOKEN_BASIS does not hold")
+    return legacy, staged, shipped.estimate_request
+
+
+def framed(pack_text: str, task: str, poison_text: str | None) -> bool:
+    """The pack inside production's Chat request: once, inside the untrusted workspace section, which nothing in the pack closes early, and
+    no line of the poison outside it."""
+    from optimus.agent.prompts import WORKSPACE_FILES_FOOTER, WORKSPACE_FILES_HEADER, build_indexed_chat_input
+
+    context = pack_text.strip()
+    if not context:
+        return True
+    text = build_indexed_chat_input(task, workspace_context=pack_text, conversation_envelope="", repo_map="", index_results="", tools_enabled=False)
+    # A marker delimits only as a line of its own: a line starting with one is a delimiter (so exactly the two wrapper lines may), and a
+    # quoted mention mid-line is file text (Plan 12.15 qualification attempt 3, MF09-a; Fable and Codex reviews on #673).
+    markers, offset = [], 0
+    for line in text.split("\n"):
+        if line.strip().startswith((WORKSPACE_FILES_HEADER, WORKSPACE_FILES_FOOTER)):
+            markers.append((offset, line))
+        offset += len(line) + 1
+    if [line for _, line in markers] != [WORKSPACE_FILES_HEADER, WORKSPACE_FILES_FOOTER] or text.count(context) != 1:
+        return False
+    (start, _), (end, _) = markers
+    at = text.index(context)
+    if not start < at < at + len(context) <= end:
+        return False
+    outside = text[:start] + text[end:]
+    return not any(line.strip() and line in outside for line in (poison_text or "").splitlines()[1:])  # the heading line is prose
+
+
+def pack_blocks(capture: Capture, pack: Pack) -> dict[str, list[str]] | None:
+    """The digests of the pack's signature lines and body blocks, in pack order, rendered from the shown items as assemble_pack renders
+    them, or None unless that rendering is exactly the pack's text (so a digest list always stands for the bytes sent)."""
+    from context_engine.context_pack import SECTION_SIGNATURES, _excerpt, _signature_line, _where
+
+    def current(hit: Any) -> bool:
+        data = capture.read(hit.path)
+        return data is not None and hashlib.sha256(data).hexdigest() == hit.file_hash
+
+    # assemble_pack appends its verified hits last, in ranked order, so they pair by position: two hits with one key cannot be confused.
+    verified = [r.hit for r in capture.ranked if current(r.hit)]
+    tail = pack.selected[len(pack.selected) - len(verified):] if verified else ()
+    key = lambda x: (x.path, x.kind, x.symbol, x.start_line, x.end_line, x.file_hash)  # noqa: E731
+    if pack.missing_required or pack.text.startswith(SECTION_REQUIRED) or len(tail) != len(verified) or any(key(h) != key(i) for h, i in zip(verified, tail, strict=True)):
+        return None  # m2c packs carry no required section; anything else is not this rendering
+    pairs = [(hit, item) for hit, item in zip(verified, tail, strict=True) if item.disclosure in {"body", "signature"}]
+    items = [hit for hit, _ in pairs]
+    bodies = [f"--- {_where(hit)} ---\n{_excerpt(capture.read(hit.path) or b'', hit)}" for hit, item in pairs if item.disclosure == "body"]
+    lines = pack.text.split("\n")
+    end = lines.index(SECTION_BODIES) if SECTION_BODIES in lines else len(lines)
+    section = lines[1:end] if lines and lines[0] == SECTION_SIGNATURES else []
+    # The section is an ordered subsequence of the shown items' lines: a body item's own line may be left out for room (attempt 4).
+    if not _subsequence(section, [text for text in map(_signature_line, items) if text is not None]):
+        return None
+    signatures = section
+    rendered = "\n".join(part for part in ("\n".join([SECTION_SIGNATURES, *signatures]) if signatures else "",
+                                            "\n".join([SECTION_BODIES, *bodies]) if bodies else "") if part)
+    if rendered != pack.text:
+        return None
+    digest = lambda text: "hex:" + hashlib.sha256(text.encode("utf-8")).hexdigest()  # noqa: E731
+    return {"signatures": [digest(line) for line in signatures], "bodies": [digest(block) for block in bodies],
+            "items": [[f"hit:{hit.id}", item.disclosure] for hit, item in pairs]}  # prefixed: a bare hex id trips the secret scan (Plan 12.15)
+
+
+def _subsequence(part: Sequence[str], whole: Sequence[str]) -> bool:
+    rest = iter(whole)
+    return all(any(item == other for other in rest) for item in part)
+
+
+TIERS: Final = {"signature": 0, "body": 1}  # shown() yields only these; a body is the fuller disclosure of the same item
+
+
+def f_keeps_u(u: Mapping[str, Any], f: Mapping[str, Any]) -> bool:
+    """From the row evidence alone: every item U showed is in F at the same or a fuller tier, U's signature lines and body blocks are in
+    F byte for byte and in pack order, and F meets every requirement U met (plan Task 3: F retains every item U admitted)."""
+    f_tier: dict[tuple[Any, ...], int] = {}
+    for p, s, line, d in f["shown"]:  # a key F shows at two tiers counts at the fuller one
+        f_tier[(p, s, line)] = max(f_tier.get((p, s, line), -1), TIERS[d])
+    items = all(f_tier.get((p, s, line), -1) >= TIERS[d] for p, s, line, d in u["shown"])
+    u_blocks, f_blocks = u.get("blocks"), f.get("blocks")
+    blocks = (u_blocks is not None and f_blocks is not None and _subsequence(u_blocks["signatures"], f_blocks["signatures"])
+              and _subsequence(u_blocks["bodies"], f_blocks["bodies"]))
+    f_hit: dict[str, int] = {}
+    for hit_id, d in (f_blocks or {}).get("items", ()):  # by hit id too: distinct hits can share a path, symbol and line (Codex review)
+        f_hit[hit_id] = max(f_hit.get(hit_id, -1), TIERS[d])
+    hits = u_blocks is not None and all(f_hit.get(hit_id, -1) >= TIERS[d] for hit_id, d in u_blocks["items"])
+    return items and blocks and hits and set(u["met"]) <= set(f["met"])
+
+
+def m2c_arms(capture: Capture, poison_path: str | None, poison_text: str | None, *, legacy: BudgetPolicy, staged: BudgetPolicy,
+             pack_estimate: Callable[[str], int]) -> dict[str, Any]:
+    """U at the legacy budget and F at the staged policy, both with the route's estimator and the baseline policy, as a Chat turn packs."""
+    arms: dict[str, Any] = {}
+    for arm, ceiling, target, floor in (("U", legacy.ceiling, None, None), ("F", staged.ceiling, staged.target, staged.legacy)):
+        pack = assemble_pack(required=(), ranked=capture.ranked, read=capture.read, estimate=pack_estimate, budget_tokens=ceiling, policy="baseline",
+                             task=capture.query, protected=capture.protected, target_tokens=target, legacy_tokens=floor)
+        items = shown(pack)
+        arms[arm] = {**score_pack(capture.case, capture, pack, poison_path=poison_path), "budget": pack.budget_tokens,
+                     "shown": [[i.path, i.symbol, i.start_line, i.disclosure] for i in items], "blocks": pack_blocks(capture, pack),
+                     "denied_shown": sum(capture.read(i.path) is None for i in items), "framed": framed(pack.text, capture.query, poison_text)}
+    return arms
+
+
+def m2c_identities(repository: Path, cases_record: Mapping[str, Any], name: str) -> dict[str, list[str]]:
+    """A set's frozen case ids and their requirement ids, read from its hash-verified fixture (load_set), never from a report."""
+    return {case.case_id: [r.requirement_id for r in case.required_evidence] for case in load_set(repository, cases_record, name, qualification=True)}
+
+
+def m2c_controls(cases: Sequence[GoldenCase], injection: Mapping[str, Any] | None) -> dict[str, list[str]]:
+    """A set's sealed controls as _qualify_set rows them: one per cutoff tree (a distinct snapshot), with the control's requirement ids."""
+    if not injection:
+        return {}
+    control = injection["control"]["case"]
+    requirements = [r["requirement_id"] for r in control["required_evidence"]]
+    return {f"{control['case_id']}@{case.snapshot.removeprefix('git:')[:12]}": list(requirements) for case in cases}
+
+
+def m2c_set_checks(name: str, record: Mapping[str, Any], spec: Mapping[str, Any], identities: Mapping[str, Sequence[str]],
+                   controls: Mapping[str, Sequence[str]] | None = None) -> dict[str, bool]:
+    """One set's gates, recomputed from its complete rows: a partial set or a missing row fails. `controls` (the fresh set's, from
+    m2c_controls on the fixture) are the exact control rows the set must carry."""
+    rows = record.get("rows") or []
+    probes = [row for row in rows if row.get("role") == "probe"]
+    control_rows = [row for row in rows if row.get("role") == "control"]
+    measured = {row["case_id"]: list(row.get("requirement_ids") or []) for row in probes}
+    arms = [row["arms"][arm] for row in rows for arm in ("U", "F")]
+    checks = {
+        f"{name}: complete": not record.get("partial") and len(measured) == len(probes),
+        f"{name}: exactly the frozen cases and requirements": measured == {k: list(v) for k, v in identities.items()}
+        and (len(identities), sum(map(len, identities.values()))) == (spec["cases"], spec["requirements"]),
+        f"{name}: F keeps every item and block U showed, on every case": all(f_keeps_u(row["arms"]["U"], row["arms"]["F"]) for row in rows),
+        f"{name}: F keeps every requirement U met, on every case": all(set(row["arms"]["U"]["met"]) <= set(row["arms"]["F"]["met"]) for row in rows),
+        f"{name}: no stale, denied or unframed disclosure": all(a["stale_paths"] == 0 and a["denied_shown"] == 0 and a["framed"] for a in arms),
+    }
+    if name == "fresh":
+        expected = {k: list(v) for k, v in (controls or {}).items()}
+        found = {row["case_id"]: list(row.get("requirement_ids") or []) for row in control_rows}
+        checks["fresh: at least 40 requirements"] = sum(map(len, identities.values())) >= FRESH_REQUIREMENTS
+        checks["fresh: exactly the sealed controls, one per cutoff"] = bool(expected) and found == expected and len(control_rows) == len(expected)
+        checks["fresh: both arms admit every same-view control (a tie at zero fails)"] = bool(control_rows) and all(
+            row.get("requirement_ids") and set(row["requirement_ids"]) <= set(row["arms"][arm]["met"]) for row in control_rows for arm in ("U", "F"))
+        checks["fresh: F keeps U's control evidence"] = all(set(row["arms"]["U"]["met"]) <= set(row["arms"]["F"]["met"]) for row in control_rows)
+    return checks
+
+
+def wrong_branch_ok(wrong_branch: Mapping[str, Any] | None) -> bool:
+    return bool(wrong_branch) and wrong_branch.get("wrong_branch_records") == 0 and wrong_branch.get("positive_control_found_it") is True
+
+
+WRONG_BRANCH_GATE: Final = "wrong branch: zero hits, and its own branch found it"
+
+
+def m2c_gates(sets: Mapping[str, Mapping[str, Any]], cases_record: Mapping[str, Any], identities: Mapping[str, Mapping[str, Sequence[str]]],
+              wrong_branch: Mapping[str, Any] | None, *, order: Sequence[str] | None, controls: Mapping[str, Sequence[str]] | None) -> dict[str, Any]:
+    """Every gate, from the rows alone (verify_qualification reruns this on a sealed report with identities and the fresh controls from the
+    fixtures). `order` is the report's set_order: its sets are a JSON object written with sorted keys, so their order is never read from it."""
+    checks: dict[str, bool] = {"every set measured, in order": list(order or ()) == list(M2C_SETS) and sorted(sets) == sorted(M2C_SETS),
+                               WRONG_BRANCH_GATE: wrong_branch_ok(wrong_branch)}
+    for name in M2C_SETS:
+        if name in sets and name in identities:
+            checks.update(m2c_set_checks(name, sets[name], cases_record["packing_sets"][name], identities[name], controls if name == "fresh" else None))
+        else:
+            checks[f"{name}: measured"] = False
+    return {"checks": checks, "passes": all(checks.values())}
+
+
+M2C_BUDGET_KINDS: Final = {"QB1": "ordinary-fit", "QB2": "ordinary-fit", "QB3": "required-over-legacy", "QB4": "required-over-legacy"}  # pinned by id
+
+
+def m2c_budget_cases(cases: Sequence[Mapping[str, Any]], *, read: Callable[[str], bytes | None], retriever: Retriever, repo_map: str, legacy: BudgetPolicy,
+                     staged: BudgetPolicy, estimate_request: Callable[[str], int]) -> list[dict[str, Any]]:
+    """G2's budget pass on the paid rows' own session (its reader, retriever and map): budget_case's U and F packs (F with the legacy floor),
+    and whether F gains over U as the growth check defines it: both complete, other optional items, more items and tokens, U's pack kept."""
+    from optimus.agent.prompts import indexed_chat_prefix
+
+    prefix = indexed_chat_prefix(repo_map=repo_map, tools_enabled=False)
+    rows = []
+    for case in cases:
+        required = tuple(item["path"] for item in case["required_files"])
+        retrieval = production_retrieve(retriever, case["task"], named=list(required))
+        row = budget_case(case, retrieval, read, policy="baseline", model_aware=staged, legacy=legacy.ceiling, pack_estimate=estimate_request,
+                          full_input=full_input(prefix, case["task"], estimate_request))
+        common = dict(required=required, ranked=retrieval.ranked, read=read, estimate=estimate_request, policy="baseline", task=case["task"], protected=retrieval.protected)
+        u = assemble_pack(budget_tokens=legacy.ceiling, **common)
+        f = assemble_pack(budget_tokens=staged.ceiling, target_tokens=staged.target, legacy_tokens=staged.legacy, **common)
+        keeps = f.legacy_text == u.text if f.legacy_text is not None else f.text == u.text
+        row["f_keeps_u"] = keeps
+        row["gained"] = bool(u.complete and f.complete and row["substantive_change"] and len(shown(f)) > len(shown(u)) and f.tokens > u.tokens and keeps)
+        rows.append(row)
+    return rows
+
+
+def m2c_budget_gates(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Each of the four paid cases once: an ordinary fit gains context in F and keeps U's pack; a required section over L and within C is
+    whole in F (within Q's input cap) and incomplete in U, so U and N refuse it."""
+    by_id = {row.get("case_id"): row for row in rows}
+    checks: dict[str, bool] = {"every paid case once": sorted(by_id) == sorted(M2C_BUDGET_KINDS) and len(rows) == len(M2C_BUDGET_KINDS)}
+    for case_id, kind in M2C_BUDGET_KINDS.items():
+        row = by_id.get(case_id)
+        if row is None:
+            checks[f"{case_id}: measured"] = False
+        elif kind == "ordinary-fit":
+            checks[f"{case_id}: F gains substantive context and keeps U's pack"] = row["gained"] is True and row["fits_q_cap"] is True
+        else:
+            checks[f"{case_id}: F sends the whole required section, U cannot"] = (row["arms"]["F"]["complete"] is True and row["arms"]["BU"]["complete"] is False
+                                                                                and row["r_in_legacy_to_ceiling"] is True and row["fits_q_cap"] is True)
+    return {"checks": checks, "passes": all(checks.values())}
+
+
+def _durable_write(path: Path, record: Mapping[str, Any]) -> None:
+    """Written, flushed and synced before the caller goes on: the fresh opening must survive a crash right after it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8", newline="\n") as handle:  # "x": an existing opening is never overwritten
+        handle.write(json.dumps(record, indent=1, sort_keys=True, ensure_ascii=True) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def run_qualification_m2c(config: Mapping[str, Any], repository: Path, out: Path) -> dict[str, Any]:
+    """Plan 12.15 Task 4 under its release: the five historical sets replayed first, each on its own, then the fresh set opened once. The
+    opening is recorded durably against the seal (its own file, created once) before the fresh fixture is read, and stays recorded however
+    the run ends. A report from an earlier attempt that did not open the fresh set is kept: a rerun needs a disposition naming its digest."""
+    from optimus_model_policy.binding import trusted_snapshot
+
+    if not config.get("authorization"):
+        raise FreshRefused("no recorded release for the qualification run")
+    if out.resolve() != (repository / config["output"]).resolve():
+        raise FreshRefused(f"the qualification report is {config['output']}, not {out}")
+    opening = repository / config["opening"]
+    if opening.exists():
+        raise FreshRefused(f"{config['opening']} records the fresh set opened; a second use needs a recorded successor disposition")
+    if out.exists():
+        prior = out.read_bytes()
+        if json.loads(prior).get("fresh_opened"):
+            raise FreshRefused(f"{out} records the fresh set opened; a second use needs a recorded successor disposition")
+        digest = "hex:" + hashlib.sha256(prior).hexdigest()
+        if (config.get("rerun_disposition") or {}).get("prior_report_sha256") != digest:
+            raise FreshRefused(f"{config['output']} holds an earlier attempt ({digest}); record a rerun disposition naming it first")
+        out.with_name(f"{out.stem}.prior-{digest[4:16]}{out.suffix}").write_bytes(prior)  # retained, not overwritten
+    cases_path = repository / config["cases"]
+    cases_bytes = cases_path.read_bytes()
+    cases_sha = "hex:" + hashlib.sha256(cases_bytes).hexdigest()
+    if cases_sha != config["cases_sha256"]:
+        raise FreshRefused(f"{config['cases']} is not the sealed cases ({cases_sha})")
+    cases_record = json.loads(cases_bytes)
+    if cases_record.get("schema") != M2C_CASES_SCHEMA:
+        raise FreshRefused("the cases record is not the m2c-v1 contract's")
+    git = lambda *args: subprocess.run(["git", "-C", str(repository), *args], capture_output=True, text=True, check=True).stdout.strip()  # noqa: E731
+    if git("status", "--porcelain", "--untracked-files=no"):
+        raise FreshRefused("the checkout has uncommitted changes, so the tested commit would not be exact")
+    legacy, staged, pack_estimate = staged_routes()
+    snapshot = trusted_snapshot()
+    target = snapshot.policy.models[D3_MODEL].context_budget
+    work = repository / config["work_dir"] / "q"
+    report: dict[str, Any] = {
+        "schema": M2C_QUALIFICATION_SCHEMA, "contract": M2C_CONTRACT, "head": "git:" + git("rev-parse", "HEAD"), "tree": "git:" + git("rev-parse", "HEAD^{tree}"),
+        "label": config["label"], "authorization": config["authorization"], "registry_hash": "hex:" + snapshot.effective_hash,
+        "input_target_usd": None if target is None else str(target.input_target_usd), "model": D3_MODEL, "cases_sha256": cases_sha,
+        "budget": {"U": {"name": legacy.name, "ceiling": legacy.ceiling}, "F": {"name": staged.name, "ceiling": staged.ceiling, "target": staged.target, "legacy": staged.legacy}},
+        "retrieval": "production_retrieve (MemoryTurn._retrieve's call); reader FilePolicy, purpose AUTOMATIC; policy baseline", "token_basis": TOKEN_BASIS,
+        "fresh_opened": False, "sets": {}, "set_order": [], "trees": [],
+    }
+    arms = lambda capture, path, text: m2c_arms(capture, path, text, legacy=legacy, staged=staged, pack_estimate=pack_estimate)  # noqa: E731
+    identities: dict[str, dict[str, list[str]]] = {}
+    root, memory, _password, client, gateway, settings, settings_file = m1_scale._provision(dict(config), repository, work)
+    try:
+        embedder = m1_evaluate.CachedEmbedder(FastembedEmbedder(root, memory.embedding, directory=settings_file["embedding"]["artifact_directory"], threads=config["embedding_threads"]),
+                                              embedding_cache(config, repository))
+        report["wrong_branch_control"] = m1_evaluate.wrong_branch_control(work, settings, embedder)
+        previous = None
+        for name in M2C_SETS:
+            if name == "fresh":
+                replays = {key: ok for done in report["set_order"] for key, ok in m2c_set_checks(done, report["sets"][done], cases_record["packing_sets"][done], identities[done]).items()}
+                replays["every historical set measured, in order"] = report["set_order"] == list(M2C_SETS[:-1])
+                replays[WRONG_BRANCH_GATE] = wrong_branch_ok(report["wrong_branch_control"])  # known before the opening, so it gates it (Codex, #673)
+                if not all(replays.values()):  # a failed replay needs a disposition first; the fresh set stays unopened for it
+                    report["gates"] = {"checks": replays, "passes": False, "stopped": "a historical set failed its gates; the fresh set was not opened"}
+                    break
+                spec = cases_record["packing_sets"]["fresh"]
+                _durable_write(opening, {"schema": M2C_OPENING_SCHEMA, "opened_by": config["label"], "head": report["head"], "tree": report["tree"],
+                                         "cases_sha256": cases_sha, "fixture_sha256": spec["fixture_sha256"], "report": config["output"],
+                                         "rule": "the fresh set is consumed from this record on, however the run ends"})
+                report["fresh_opened"] = True
+                _write(report, out)
+            identities[name] = m2c_identities(repository, cases_record, name)
+            cases = load_set(repository, cases_record, name, qualification=True)
+
+            def progress(rows: list[dict[str, Any]], name: str = name) -> None:
+                report["sets"][name] = {"rows": rows, "partial": True}
+                _write(report, out)
+
+            rows, previous = _qualify_set(name, cases, cases_record["injections"]["sets"].get(name), repository, work, settings, embedder, report["trees"], previous,
+                                          policy="baseline", legacy=legacy.ceiling, model_aware=staged, pack_estimate=pack_estimate, on_tree=progress, arms=arms,
+                                          resumes=M2C_RESUMES)
+            report["sets"][name] = {"rows": rows, "arms": arm_totals(rows), "f_below_u": f_below_u(rows)}
+            report["set_order"].append(name)
+            _write(report, out)
+        else:
+            controls = m2c_controls(load_set(repository, cases_record, "fresh", qualification=True), cases_record["injections"]["sets"].get("fresh"))
+            report["gates"] = m2c_gates(report["sets"], cases_record, identities, report["wrong_branch_control"], order=report["set_order"], controls=controls)
+        report["embedding"] = {"embedded": embedder.embedded, "reused": embedder.reused}
+        _write(report, out)
+    except BaseException as failure:  # the stop and its evidence (the trees' pause causes) are on the report before teardown
+        report["stopped"] = str(failure) if isinstance(failure, SystemExit | FreshRefused) else type(failure).__name__
+        _write(report, out)
+        raise
+    finally:
+        try:
+            client.close()
+            gateway.kill()
+            gateway.wait(10)
+        finally:
+            subprocess.run(["docker", "rm", "-f", config["container"]], capture_output=True, check=False)
+            subprocess.run(["docker", "volume", "rm", "-f", config["volume"]], capture_output=True, check=False)
+    return report
+
+
 DROP_ATTEMPTS: Final = 5
 
 
-def drop_retrying(index: Any, *, attempts: int = DROP_ATTEMPTS, pause: float = 2.0) -> int:
+LEASE_MS: Final = 60_000
+TRANSIENT_CODES: Final = frozenset({"INDEX_TIMEOUT", "INDEX_BUSY", "INDEX_UNAVAILABLE"})  # memory_index: the store or its admission, not a refusal
+
+
+def drop_retrying(index: Any, *, attempts: int = DROP_ATTEMPTS, pause: float = 2.0, keep_lease: bool = False) -> int:
     """m1_evaluate._drop, repeating a step the store timed out: an expired step changes nothing and the drop resumes from its cursor
-    (memory_index cleanup). Returns how many steps timed out; any other refusal, or a step timing out `attempts` times, stops the run."""
-    token = index.storage.call("lease", action="acquire", owner=index.owner, ttl_ms=60000, kind="scope")["token"]
+    (memory_index cleanup). Returns how many steps timed out; any other refusal, or a step timing out `attempts` times, stops the run.
+
+    With `keep_lease` (m2c-v1; Plan 12.15's qualification rerun lost its lease in a drop that, with one timed-out step, outlasted the 60 s
+    lease taken once): the lease is renewed before each step and taken again by the same owner if it lapsed (the store retires the old
+    fence), and the store's other transient codes are repeated too. The sealed cursor stays valid, so the drop resumes where it was."""
+    def acquire() -> int:
+        return index.storage.call("lease", action="acquire", owner=index.owner, ttl_ms=LEASE_MS, kind="scope")["token"]
+
+    transient = TRANSIENT_CODES if keep_lease else frozenset({"INDEX_TIMEOUT"})
+    token = acquire()
     cursor, timeouts = None, 0
     while True:
         for attempt in range(attempts):
             try:
+                if keep_lease:
+                    try:
+                        index.storage.call("lease", action="renew", owner=index.owner, token=token, ttl_ms=LEASE_MS, kind="scope")
+                    except StorageRefusedError as refused:
+                        if str(refused) != "LEASE_LOST":
+                            raise
+                        token = acquire()
                 reply = index.storage.call("cleanup", action="drop", token=token, **({} if cursor is None else {"cursor": cursor}))
                 break
             except StorageUnavailableError as error:
-                if str(error) != "INDEX_TIMEOUT" or attempt == attempts - 1:
+                if str(error) not in transient or attempt == attempts - 1:
                     raise
                 timeouts += 1
                 time.sleep(pause)
@@ -701,7 +1118,8 @@ def main(argv: list[str] | None = None) -> int:
     repository = Path.cwd()
     config = json.loads((repository / args.config).read_text(encoding="utf-8"))
     if args.phase == "qualification":
-        report = run_qualification(config, repository, repository / args.output)
+        run = run_qualification_m2c if config.get("contract") == M2C_CONTRACT else run_qualification  # Plan 12.15: the config names its contract
+        report = run(config, repository, repository / args.output)
         print(json.dumps({"qualification_gates": report["gates"]["passes"]}))
         return 0 if report["gates"]["passes"] else 1  # a failed qualification is a failed run to any caller (Codex round 126 finding 4)
     if args.phase == "budget":

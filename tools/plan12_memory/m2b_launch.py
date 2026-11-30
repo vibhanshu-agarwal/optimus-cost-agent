@@ -186,14 +186,15 @@ class Composition:
     verify_checkout: Callable[[Path, str], str | None] = checkout_drift
     summaries: paid.NoSummaries = field(default_factory=paid.NoSummaries)
     packers: dict[tuple[str, str], AttachedTurn] = field(default_factory=dict)  # each row's, read after it for its manifest
+    legacy_arm: str = "B"  # the arm that packs at the legacy budget: B under M2b (U = B, so U is never run); U under m2c-v1 (B aliases U)
 
     def attachment(self, arm: str) -> ContextAttachment:
         attachment = ordinary_attachment(snapshot=self.snapshot, model_id=self.model_id, gateway_client=self.summaries, shared_secret=self.shared_secret)
         if attachment is None:
             raise LaunchRefused("the registry has no eligible summarizer, so a launch would attach nothing")
-        if arm == "U":
-            raise LaunchRefused("this release has U = B, so U is never run")
-        return replace(attachment, pack_budget=self.legacy) if arm == "B" else attachment
+        if arm in {"B", "U"} and arm != self.legacy_arm:
+            raise LaunchRefused(f"this release runs {self.legacy_arm} as the legacy arm, so {arm} is never run")
+        return replace(attachment, pack_budget=self.legacy) if arm == self.legacy_arm else attachment
 
     def packer(self, case: Mapping[str, Any], arm: str) -> AttachedTurn:
         attachment = self.attachment(arm)
@@ -437,15 +438,18 @@ def _budget_problems(rows: Mapping[tuple[str, str], Mapping[str, Any]], budget_r
 
 
 def rehearse(cases: Sequence[Mapping[str, Any]], composition: Composition, *, gateway: Any, provider: StubProvider, u_equals_b: bool, outline_available: bool,
-             budget_report: Mapping[str, Any] | None, release: str = "rehearsal") -> dict[str, Any]:
-    """The whole schedule through the paid runner against the stub provider, and per row what the paid run must reproduce."""
+             budget_report: Mapping[str, Any] | None, release: str = "rehearsal", order: Sequence[tuple[str, str, int]] | None = None,
+             allowances: Mapping[tuple[str, str], int] | None = None, ceiling: paid.Ceiling | None = None) -> dict[str, Any]:
+    """The whole schedule through the paid runner against the stub provider, and per row what the paid run must reproduce. `order`,
+    `allowances` and `ceiling` (Plan 12.15, m2c-v1) are another contract's schedule and bounds; without them M2b's run."""
     evidence = Evidence(composition, cases)
     approved = composition.approved()
     before = len(provider.calls)
     report = paid.run(cases, u_equals_b=u_equals_b, outline_available=outline_available, gateway=gateway, approved=approved, model=composition.model_id,
                       packer_for=composition.packer, binder_for=composition.binder, workspace_for=composition.workspace_for,
-                      ceiling=paid.Ceiling(attempts_max=ATTEMPTS_MAX, usd_max=USD_MAX, per_attempt_usd=PER_ATTEMPT_USD), write=lambda _r: None,
-                      write_answers=lambda _a: None, release=release, write_input=evidence.keep, observe_context=evidence.observe, row_evidence=evidence)
+                      ceiling=ceiling or paid.Ceiling(attempts_max=ATTEMPTS_MAX, usd_max=USD_MAX, per_attempt_usd=PER_ATTEMPT_USD), write=lambda _r: None,
+                      write_answers=lambda _a: None, release=release, write_input=evidence.keep, observe_context=evidence.observe, row_evidence=evidence,
+                      order=order, allowances=allowances)
     received = {call["input_sha256"]: call for call in provider.calls[before:]}
     snapshot_of = {case["case_id"]: case["snapshot"] for case in cases}
     rows: list[dict[str, Any]] = []
@@ -909,13 +913,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     repository = Path.cwd()
     config = json.loads((repository / args.config).read_text(encoding="utf-8"))
+    gate, paid_run = run_gate, run_paid
+    if config.get("contract") == ev.M2C_CONTRACT:  # Plan 12.15: the config names its contract; m2c-v1 has its own schedule, bounds and checks
+        from tools.plan12_memory import m2c_launch
+
+        gate, paid_run = m2c_launch.run_gate, m2c_launch.run_paid
     if args.phase == "paid":
         if args.release is None:
             raise LaunchRefused("the paid phase needs the operator's release")
-        report = run_paid(config, repository, json.loads(args.release.read_text(encoding="utf-8")), repository / args.output)
+        report = paid_run(config, repository, json.loads(args.release.read_text(encoding="utf-8")), repository / args.output)
         print(json.dumps({"stopped": report["stopped"], "rows": len(report["rows"])}))
         return 0 if report["stopped"] is None else 1
-    report = run_gate(config, repository, repository / args.output)
+    report = gate(config, repository, repository / args.output)
     print(json.dumps({"passes": report["passes"], "smoke": (report.get("smoke") or {}).get("passes"), "budget": ((report.get("budget") or {}).get("budget_gates") or {}).get("passes"),
                       "rehearsal": (report.get("rehearsal") or {}).get("passes")}))
     return 0 if report["passes"] else 1

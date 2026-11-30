@@ -1,0 +1,24 @@
+{
+  "name": "core_turns",
+  "about": "Reject, approve, Chat mode, back to Agent mode by config option, and cancel while a permission is pending, on one session.",
+  "stub": {
+    "S1-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE out.py\nrejected\n"}]},
+    "S2-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE out.py\nx\n"}]},
+    "S3-c": {"systemone": [{"tier": "easy"}], "chat": [{"content": "Stub answer for S3. No model was called."}]},
+    "S4-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE out.py\ny\n"}]}
+  },
+  "steps": [
+    {"id": "reject", "prompt": "[s:S1-a] Write out.py.", "answers": ["cancel"],
+     "expect": {"calls": ["systemone S1-a", "chat S1-a"], "stop": ["cancelled", "rejected"],
+                "options": [["approve:allow_once", "cancel:reject_once"]], "usage": "reported", "gaps": {"usage": "#750"}}},
+    {"id": "approve", "prompt": "[s:S2-a] Write out.py.", "answers": ["approve"],
+     "expect": {"calls": ["systemone S2-a", "chat S2-a"], "stop": ["end_turn", "completed"], "files": {"out.py": "x\n"}, "usage": "reported"}},
+    {"id": "to-chat", "set_mode": "chat"},
+    {"id": "chat", "prompt": "[s:S3-c] What does out.py contain?",
+     "expect": {"calls": ["systemone S3-c", "chat S3-c"], "stop": ["end_turn", "completed"], "text": "Stub answer for S3", "usage": "reported"}},
+    {"id": "to-agent", "set_config": {"key": "mode", "value": "agent"}},
+    {"id": "cancel-pending", "prompt": "[s:S4-a] Write out.py again.", "cancel": "on_permission",
+     "expect": {"calls": ["systemone S4-a", "chat S4-a"], "stop": ["cancelled", "cancelled"], "max_seconds": 5,
+                "usage": "reported", "gaps": {"usage": "#750"}}}
+  ]
+}

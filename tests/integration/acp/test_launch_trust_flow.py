@@ -682,14 +682,12 @@ def test_full_launch_trust_flow_audit_self_consistency(tmp_path: Path) -> None:
 
 def test_migrated_authorization_appends_migration_then_equal_revalidation(tmp_path: Path) -> None:
     from dataclasses import replace
-    from datetime import datetime, timezone
 
     from optimus.acp import __main__ as acp_main
     from optimus.acp.launch_approvals import (
-        ApprovalRecord,
+        ApprovalMigrationProvenance,
+        build_approval_record,
         compute_record_hmac,
-        compute_security_snapshot_digest,
-        serialize_approval_record,
     )
     from optimus.acp.trusted_paths import is_excluded_immediate_basename
 
@@ -704,38 +702,24 @@ def test_migrated_authorization_appends_migration_then_equal_revalidation(tmp_pa
         env=env, workspace_root=workspace_root, keyring=keyring, runtime_root=approval_runtime, authoring=True
     )
     state = authoring_candidate.workspace_state
-    legacy_snapshot = compute_security_snapshot_digest(
+    # #433 R1 (Bundle L): legacy promotion is retired, so seed the v3 record an earlier build's promotion wrote: it
+    # carries authenticated provenance naming the legacy source, and must still authorize and audit as migrated.
+    record = build_approval_record(
+        mode="durable",
+        workspace_identity=authoring_candidate.workspace_identity,
         security_literals=authoring_candidate.security_literals,
         secret_fingerprints=authoring_candidate.secret_fingerprints,
-        workspace_digest=state.legacy_v2_digest,
-        registry_version=authoring_candidate.registry_version,
-    )
-    unsigned = ApprovalRecord(
-        schema_version=1,
-        policy_compatibility=LAUNCH_POLICY_COMPATIBILITY,
-        approval_id="appr_legacy_integration",
-        mode="durable",
-        identity_format_version=2,
-        workspace_digest=state.legacy_v2_digest,
-        created_at=datetime(2026, 1, 15, 12, 0, 0, tzinfo=timezone.utc),
-        expires_at=None,
-        creator_identity="integration@test",
-        ceremony_cli_version="test",
-        security_literals=dict(authoring_candidate.security_literals),
-        secret_fingerprints=dict(authoring_candidate.secret_fingerprints),
-        monotonic_grants=dict(authoring_candidate.monotonic_grants),
+        monotonic_grants=authoring_candidate.monotonic_grants,
         model_observation=authoring_candidate.model_observation,
-        registry_version=authoring_candidate.registry_version,
-        security_snapshot_digest=legacy_snapshot,
-        consumed=False,
-        record_hmac="",
+        hmac_key=store.hmac_key,
     )
-    legacy = replace(unsigned, record_hmac=compute_record_hmac(unsigned, hmac_key=store.hmac_key))
-    keyring.set_password(
-        "optimus-cost-agent-approvals",
-        f"durable:{state.legacy_v2_digest}",
-        serialize_approval_record(legacy),
-    )
+    record = replace(record, migration_provenance=ApprovalMigrationProvenance(
+        disposition="legacy_v2_to_v3",
+        source_identity_format_version=2,
+        source_workspace_digest=state.legacy_v2_digest,
+        inherited_trust="pre_migration_assurance_not_upgraded",
+    ))
+    store.write_durable(replace(record, record_hmac=compute_record_hmac(record, hmac_key=store.hmac_key)))
 
     launch_candidate, launch_store = _real_launch_pipeline(
         env=env, workspace_root=workspace_root, keyring=keyring, runtime_root=approval_runtime

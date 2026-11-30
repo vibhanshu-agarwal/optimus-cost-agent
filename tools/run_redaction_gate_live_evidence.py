@@ -508,10 +508,8 @@ def _drive_acpx_into_gate(
     )
     # Same approval-runtime root the agent process uses (trusted operator roots).
     trusted = resolve_trusted_operator_roots(platform_name=sys.platform)
-    approval_store = KeyringApprovalStore(
-        keyring_backend=keyring,
-        runtime_root=trusted.approval_runtime_root,
-    )
+    # #714: authorizes an existing approval, so it never creates the signing key.
+    approval_store = KeyringApprovalStore.open_existing(keyring_backend=keyring, runtime_root=trusted.approval_runtime_root)
     candidate = resolve_launch_candidate(
         snapshot=snapshot,
         workspace_identity=resolve_workspace_identity(workspace),

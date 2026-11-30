@@ -86,13 +86,13 @@ def test_a_durable_record_round_trips_replaces_and_revokes(windows_store, chars:
     record = _record(chars)
     store.write_durable(record)
     assert store.read_durable(record.workspace_digest) == record
-    assert len([key for key in set(touched) if "#" in key]) == (0 if chars <= 1280 else 2)
+    assert len([key for key in set(touched) if "#" in key]) == (0 if chars <= 1280 else max(2, -(-chars // 1280)))  # 5 at the 6,400-byte cap (#289)
 
     replacement = _record(MAX_APPROVAL_RECORD_BYTES)
     store.write_durable(replacement)
     assert store.read_durable(replacement.workspace_digest) == replacement
 
-    store.revoke_workspace(record.workspace_digest)
+    store.revoke_workspace(record.workspace_digest, legacy_digest="0" * 64)
     assert store.read_durable(record.workspace_digest) is None
     assert all(backend.get_password(store._service_name, key) is None for key in set(touched))
 

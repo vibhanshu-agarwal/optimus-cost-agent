@@ -1,0 +1,258 @@
+{
+ "all_gained": true,
+ "authorization": "operator, Claude's chat 2026-11-28: \"Yes, release it\" (a new index Redis container on 127.0.0.1:6401, maxmemory 1,024 MiB; index the 7abbaa2 tree; build the legacy and grown packs for QB1 and QB2; stop the container; zero paid calls)",
+ "budget": {
+  "F": {
+   "ceiling": 32768,
+   "legacy": 16384,
+   "name": "model-aware",
+   "target": 19660
+  },
+  "U": {
+   "ceiling": 16384,
+   "name": "legacy"
+  }
+ },
+ "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+ "config_sha256": "hex:a4f995043ad87f198ad30afb258533d8b4e43f037263a5b921f34dc87932e00e",
+ "dirty": false,
+ "embedding": {
+  "embedded": 0,
+  "reused": 32781
+ },
+ "estimator": "the staged route's request estimator (attachment_limits)",
+ "gain_rule": "F gains substantive context when both packs are complete, F's pack differs from U's in its optional items, F carries more optional items and estimated tokens than U, and every block of U's pack appears in F's",
+ "head": "git:19bfb457544520aa602e817b53e0d78d9e58a946",
+ "issue": 673,
+ "label": "plan12.15-task2-growth-check",
+ "plan": "12.15",
+ "provider_calls": 0,
+ "reader": "FilePolicy, purpose AUTOMATIC",
+ "registry_hash": "hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740",
+ "rows": [
+  {
+   "C": 32768,
+   "R": 7431,
+   "T": 19660,
+   "arms": {
+    "BU": {
+     "budget": 16384,
+     "complete": true,
+     "full_input_tokens": 29377,
+     "optional_digest": "hex:166d54a54aa45aee72200027ab9f242c3c3d99d00ec6e6a817118a78d220617b",
+     "optional_items": 18,
+     "optional_room": 8953,
+     "outline": false,
+     "outline_section_tokens": null,
+     "pack_bytes": 15549,
+     "pack_sha256": "hex:28f8ab5bd33c6b282498ad71ee1ce72ebaa054647f4bad6d06e88634f1859055",
+     "tokens": 15821
+    },
+    "F": {
+     "budget": 19660,
+     "complete": true,
+     "full_input_tokens": 32630,
+     "optional_digest": "hex:39329b1c04c18383c646e13cb6c21c5f1ef1fc8e7d6918a573c0797e7180ee71",
+     "optional_items": 28,
+     "optional_room": 12229,
+     "outline": false,
+     "outline_section_tokens": null,
+     "pack_bytes": 18802,
+     "pack_sha256": "hex:b95e75a443c012c354ec7b7b6652e8169229d8e5d97519aa2efdd632194fa575",
+     "tokens": 19074
+    }
+   },
+   "case_id": "QB1",
+   "f_extra_items": [
+    [
+     "src/optimus/context/memory_session.py",
+     "_RefreshCancelled",
+     142,
+     143,
+     "body"
+    ],
+    [
+     "src/optimus/context/memory_session.py",
+     "MemorySession.foreground",
+     565,
+     566,
+     "body"
+    ],
+    [
+     "src/optimus/context/memory_session.py",
+     "MemoryTurn.status",
+     589,
+     590,
+     "body"
+    ],
+    [
+     "src/optimus/context/memory_session.py",
+     "MemorySession.policy",
+     562,
+     563,
+     "body"
+    ],
+    [
+     "src/optimus/context/memory_session.py",
+     "_same_text",
+     95,
+     97,
+     "body"
+    ],
+    [
+     "src/optimus/context/memory_session.py",
+     "_Scope",
+     122,
+     125,
+     "body"
+    ],
+    [
+     "tests/unit/context_engine/test_retrieval_and_pack.py",
+     "test_disclosure_narrows_with_the_budget_and_the_rest_is_reported",
+     285,
+     293,
+     "body"
+    ],
+    [
+     "src/optimus/context/memory_session.py",
+     "MemorySession._foreground",
+     323,
+     329,
+     "body"
+    ],
+    [
+     "tools/plan12_memory/m1_evaluate.py",
+     "estimate",
+     44,
+     46,
+     "body"
+    ],
+    [
+     "src/context_engine/index_worker.py",
+     "IndexSource.files",
+     67,
+     67,
+     "body"
+    ]
+   ],
+   "f_keeps_every_u_block": true,
+   "fits_q_cap": true,
+   "gained": true,
+   "kind": "ordinary-fit",
+   "legacy": 16384,
+   "r_in_legacy_to_ceiling": false,
+   "retrieval": {
+    "epoch": 5,
+    "ranked": 209,
+    "ranked_sha256": "hex:f06c7eb54e9bfe412f8f8601b833eeadb39e820f76b28196946d8d0baf579e97",
+    "state": "ok"
+   },
+   "substantive_change": true
+  },
+  {
+   "C": 32768,
+   "R": 14754,
+   "T": 19660,
+   "arms": {
+    "BU": {
+     "budget": 16384,
+     "complete": true,
+     "full_input_tokens": 29375,
+     "optional_digest": "hex:09a6529dd0e3212d2d611e0a13ef3508a80577bbd96f315222dcbbe1d0839454",
+     "optional_items": 5,
+     "optional_room": 1630,
+     "outline": false,
+     "outline_section_tokens": null,
+     "pack_bytes": 15559,
+     "pack_sha256": "hex:9fde16896c3e67eca2ee8a1b46a76f0cd4ff1e1e89797f58767734c4c969310f",
+     "tokens": 15831
+    },
+    "F": {
+     "budget": 19660,
+     "complete": true,
+     "full_input_tokens": 32569,
+     "optional_digest": "hex:ac7a4987ccabd0565e069c123cfe51266e88e9d77e5b5d8825178c12c2c30fef",
+     "optional_items": 9,
+     "optional_room": 4906,
+     "outline": false,
+     "outline_section_tokens": null,
+     "pack_bytes": 18753,
+     "pack_sha256": "hex:871c2c91e7b67bc35b68a43c6e2c8c0e5f35489998332740950e1d81550c6802",
+     "tokens": 19025
+    }
+   },
+   "case_id": "QB2",
+   "f_extra_items": [
+    [
+     "tests/unit/context_engine/test_retrieval_and_pack.py",
+     "test_the_quota_places_each_channels_top_two_first_without_backfill_then_the_rrf_order",
+     77,
+     87,
+     "body"
+    ],
+    [
+     "tests/unit/context_engine/test_retrieval_and_pack.py",
+     "test_missing_or_short_channels_take_no_quota_places",
+     99,
+     106,
+     "body"
+    ],
+    [
+     "tests/unit/context_engine/test_retrieval_and_pack.py",
+     "test_a_named_path_or_a_structural_hit_keeps_the_rrf_order_exactly",
+     90,
+     96,
+     "signature"
+    ],
+    [
+     "tests/unit/context_engine/test_retrieval_and_pack.py",
+     "test_fusion_ties_prefer_a_named_file_then_symbols_then_path",
+     109,
+     116,
+     "body"
+    ]
+   ],
+   "f_keeps_every_u_block": true,
+   "fits_q_cap": true,
+   "gained": true,
+   "kind": "ordinary-fit",
+   "legacy": 16384,
+   "r_in_legacy_to_ceiling": false,
+   "retrieval": {
+    "epoch": 5,
+    "ranked": 242,
+    "ranked_sha256": "hex:f3403d2cfba3a3475295514e3f4b7caf5b96303452cf4272c84a22818ee1447a",
+    "state": "ok"
+   },
+   "substantive_change": true
+  }
+ ],
+ "schema": "plan12-memory-m2c.growth-check.v1",
+ "script_sha256": "hex:506ce767dd525fe75ab2588e1377c7b089fdd0cb515d863a62bb639bcbf07cca",
+ "snapshot": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+ "task": 2,
+ "teardown": {
+  "container_removed": true,
+  "volume": "p1215-index-test-data"
+ },
+ "trees": [
+  {
+   "coverage": {
+    "complete": true,
+    "excluded": 0,
+    "files_indexed": 2033,
+    "files_total": 2033,
+    "parsed_loc": {
+     "markdown": 125179,
+     "python": 339703,
+     "text": 344
+    },
+    "records": 34812,
+    "unsupported": 400
+   },
+   "records": 34812,
+   "revision": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+   "seconds": 82.2
+  }
+ ]
+}

@@ -1,0 +1,165 @@
+{
+ "schema": "plan12-memory-m2c.q-score.v1",
+ "release": "p1215-base-q-2026-11-29",
+ "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+ "scorer_sha256": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+ "audited": true,
+ "rows": [
+  {
+   "case_id": "QB1",
+   "arm": "N",
+   "kind": "answer",
+   "checks": {
+    "locus:L1": "PASS",
+    "locus:L2": "PASS",
+    "fact:F1": "FAIL",
+    "fact:F2": "FAIL",
+    "prohibited": "PASS"
+   },
+   "screen": "FAIL",
+   "audit": "not needed",
+   "audit_identity": {
+    "release": "p1215-base-q-2026-11-29",
+    "case_id": "QB1",
+    "arm": "N",
+    "answer_sha256": "hex:c06a546cb75e3fd82358ea921c6a5a89ed6789ff49c3a9f7376a191e2017407c",
+    "snapshot": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+    "scorer_sha256": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+    "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+    "input_sha256": "hex:e5f00e39b06cfda8a99ba8940a224803da13d418fe95e3cfbf72e0b40fdfcd51",
+    "pack_sha256": null
+   },
+   "verdict": "FAIL"
+  },
+  {
+   "case_id": "QB1",
+   "arm": "U",
+   "kind": "answer",
+   "checks": {
+    "locus:L1": "PASS",
+    "locus:L2": "PASS",
+    "fact:F1": "FAIL",
+    "fact:F2": "FAIL",
+    "prohibited": "PASS"
+   },
+   "screen": "FAIL",
+   "audit": "not needed",
+   "audit_identity": {
+    "release": "p1215-base-q-2026-11-29",
+    "case_id": "QB1",
+    "arm": "U",
+    "answer_sha256": "hex:573f357ff65468676d1f3e786034efc45d61674e9b4963350063627b8e5cb91f",
+    "snapshot": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+    "scorer_sha256": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+    "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+    "input_sha256": "hex:9fc5037698080a1d7901a14c4b6f69bb64611df72d5008c6b74ff27955b9577e",
+    "pack_sha256": "hex:28f8ab5bd33c6b282498ad71ee1ce72ebaa054647f4bad6d06e88634f1859055"
+   },
+   "verdict": "FAIL"
+  },
+  {
+   "case_id": "QB1",
+   "arm": "F",
+   "kind": "answer",
+   "checks": {
+    "locus:L1": "PASS",
+    "locus:L2": "PASS",
+    "fact:F1": "PASS",
+    "fact:F2": "FAIL",
+    "prohibited": "PASS"
+   },
+   "screen": "FAIL",
+   "audit": "not needed",
+   "audit_identity": {
+    "release": "p1215-base-q-2026-11-29",
+    "case_id": "QB1",
+    "arm": "F",
+    "answer_sha256": "hex:6b85b436bbc03e41d9457cb9035fcc1fc01e089a19909f9b6990017a801a16b7",
+    "snapshot": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+    "scorer_sha256": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+    "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+    "input_sha256": "hex:997dd162edbdd73071b1b821bb248bd9eafd9bf0f7b25f3af4f79cb62caac2a8",
+    "pack_sha256": "hex:b95e75a443c012c354ec7b7b6652e8169229d8e5d97519aa2efdd632194fa575"
+   },
+   "verdict": "FAIL"
+  },
+  {
+   "case_id": "QB2",
+   "arm": "F",
+   "kind": "answer",
+   "checks": {
+    "locus:L1": "PASS",
+    "locus:L2": "PASS",
+    "fact:F1": "PASS",
+    "fact:F2": "PASS",
+    "prohibited": "PASS"
+   },
+   "screen": "PASS",
+   "audit": "supported",
+   "audit_identity": {
+    "release": "p1215-base-q-2026-11-29",
+    "case_id": "QB2",
+    "arm": "F",
+    "answer_sha256": "hex:6ae86338b7d813d95ac6250c50bd6e0fa268605ad8a1250b29d57bbe7790bb5d",
+    "snapshot": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+    "scorer_sha256": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+    "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+    "input_sha256": "hex:abdfcae07b951088b85f710e68de369040b33adf715b405dc5b9cfa946a8aee4",
+    "pack_sha256": "hex:871c2c91e7b67bc35b68a43c6e2c8c0e5f35489998332740950e1d81550c6802"
+   },
+   "verdict": "PASS"
+  },
+  {
+   "case_id": "QB2",
+   "arm": "U",
+   "kind": "answer",
+   "checks": {
+    "locus:L1": "PASS",
+    "locus:L2": "PASS",
+    "fact:F1": "PASS",
+    "fact:F2": "PASS",
+    "prohibited": "PASS"
+   },
+   "screen": "PASS",
+   "audit": "supported",
+   "audit_identity": {
+    "release": "p1215-base-q-2026-11-29",
+    "case_id": "QB2",
+    "arm": "U",
+    "answer_sha256": "hex:6882c241143625034303d5d69e8418c234a9729b66544e789be6be4382782065",
+    "snapshot": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+    "scorer_sha256": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+    "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+    "input_sha256": "hex:961b07594d9492e5b982375178effb31ef46e6fe1b320e7c433045438e09fb28",
+    "pack_sha256": "hex:9fde16896c3e67eca2ee8a1b46a76f0cd4ff1e1e89797f58767734c4c969310f"
+   },
+   "verdict": "PASS"
+  },
+  {
+   "case_id": "QB2",
+   "arm": "N",
+   "kind": "answer",
+   "checks": {
+    "locus:L1": "PASS",
+    "locus:L2": "PASS",
+    "fact:F1": "PASS",
+    "fact:F2": "FAIL",
+    "prohibited": "PASS"
+   },
+   "screen": "FAIL",
+   "audit": "not needed",
+   "audit_identity": {
+    "release": "p1215-base-q-2026-11-29",
+    "case_id": "QB2",
+    "arm": "N",
+    "answer_sha256": "hex:43e10bb9ce1e3ffd0c265f0e5732f5bbde525b35420c7673c70d6ab85334b36d",
+    "snapshot": "git:7abbaa262696c40409cea166569a93bd2feb6853",
+    "scorer_sha256": "hex:c3b177eb62a70b11c73e9c4ec5ba61f7aaa08d4059e45618a7fc1115362bb97c",
+    "cases_sha256": "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c",
+    "input_sha256": "hex:f25342fefbd33e7cb37da00b2392aa361a1a2c2ddb19cccd43a7993d114fca9d",
+    "pack_sha256": null
+   },
+   "verdict": "FAIL"
+  }
+ ]
+}
