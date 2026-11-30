@@ -549,7 +549,9 @@ def collect_universe(root: Path, env: dict[str, str] | None = None, files: tuple
         cwd=root, env=env, capture_output=True, check=False,
     )
     if completed.returncode != 0:
-        errors = [line for line in completed.stdout.decode("utf-8", errors="replace").splitlines() if line.startswith("ERROR ")]
+        output = (completed.stdout + completed.stderr).decode("utf-8", errors="replace").splitlines()
+        # A module error names its test file ("ERROR tests/..."); a conftest import error (exit 4) only says why.
+        errors = [line for line in output if line.startswith("ERROR ")] or [line.strip() for line in output if "Error" in line][:3]
         named = "; ".join(errors[:5])
         raise profiles.SelectionError(f"collecting the default selection failed with exit {completed.returncode}" + (f": {named}" if named else ""))
     lines = completed.stdout.decode("utf-8", errors="replace").splitlines()

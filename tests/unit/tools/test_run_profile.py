@@ -768,3 +768,17 @@ def test_an_isolated_node_runs_alone_after_the_overlapping_sessions(tmp_path: Pa
     assert (verdict, code) == ("pass", run_profile.EXIT_PASS), detail
     assert [result.name for result in subruns] == ["gates", "isolated"]
     assert subruns[1].nodes == (_REPEAT,) and subruns[0].finished_utc <= subruns[1].started_utc
+
+
+@pytest.mark.parametrize(
+    ("stdout", "stderr", "code", "named"),
+    [
+        (b"ERROR tests/unit/test_a.py - ImportError: cannot import name 'X'\n", b"", 2, "ERROR tests/unit/test_a.py"),
+        (b"", b"ImportError while loading conftest 'tests/conftest.py'.\nE   ImportError: cannot import name 'X'\n", 4, "ImportError while loading conftest"),
+    ],
+)
+def test_a_failed_collection_names_why(monkeypatch: pytest.MonkeyPatch, stdout: bytes, stderr: bytes, code: int, named: str) -> None:
+    """Issue 735: the full collection is the import-time check for every dependent, so its failure says what broke."""
+    monkeypatch.setattr(run_profile.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, code, stdout, stderr))
+    with pytest.raises(profiles.SelectionError, match=f"exit {code}: .*{named}"):
+        run_profile.collect_universe(run_profile.ROOT)
