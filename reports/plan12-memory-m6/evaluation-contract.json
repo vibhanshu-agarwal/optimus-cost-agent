@@ -1,13 +1,19 @@
 {
  "approval": {
-  "approved_contract_sha256": "hex:0a3ed580f182b4bccfe7fdeb822b2eb8cb6acba8f6726404ca429386ec87a3a0",
-  "by": "operator",
-  "date": "2026-11-30",
-  "gold_sha256": "hex:4d815ccb0f5c741381e90cbe73c5aa03c4112cee7cfdacee299586bd6bdd13fa",
-  "scope": "the case manifest (25 sealed cases, 8 with optional-slot competition, 4 public controls), the custody (Codex round 134 holds the gold outside the repository) and the 18 fixed gates",
-  "source": "Claude's chat",
-  "words": "Approve the set"
+  "needed": "the operator's approval of the reissued set (round 136)",
+  "status": "pending"
  },
+ "approval_history": [
+  {
+   "approved_contract_sha256": "hex:0a3ed580f182b4bccfe7fdeb822b2eb8cb6acba8f6726404ca429386ec87a3a0",
+   "by": "operator",
+   "date": "2026-11-30",
+   "gold_sha256": "hex:4d815ccb0f5c741381e90cbe73c5aa03c4112cee7cfdacee299586bd6bdd13fa",
+   "scope": "the case manifest (25 sealed cases, 8 with optional-slot competition, 4 public controls), the custody (Codex round 134 holds the gold outside the repository) and the 18 fixed gates",
+   "source": "Claude's chat",
+   "words": "Approve the set"
+  }
+ ],
  "custody": {
   "author_and_holder": "codex (round 134)",
   "authored_before_ranker": "no record_outcome, strength selector or memory_learning.py exists at the source commit",
@@ -23,11 +29,27 @@
    "bytes": 10311,
    "committed": false,
    "note": "outside the repository; Claude has not opened it, the Codex log or the raw last message (split_gold.py and this builder print only names, sizes, digests and structural checks)",
-   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-134-p1216-task0\\sealed\\gold.json",
-   "sha256": "hex:4d815ccb0f5c741381e90cbe73c5aa03c4112cee7cfdacee299586bd6bdd13fa"
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-136-p1216-t20\\sealed\\gold.json",
+   "sha256": "hex:9ff9675f374b906d625a66e668c832318b0f251a4a4911f177cf8dc0e51868ff"
   },
+  "gold_history": [
+   {
+    "bytes": 10311,
+    "committed": false,
+    "note": "outside the repository; Claude has not opened it, the Codex log or the raw last message (split_gold.py and this builder print only names, sizes, digests and structural checks)",
+    "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-134-p1216-task0\\sealed\\gold.json",
+    "sha256": "hex:4d815ccb0f5c741381e90cbe73c5aa03c4112cee7cfdacee299586bd6bdd13fa"
+   }
+  ],
   "model": "gpt-6.2-sol",
   "reasoning_effort": "high",
+  "reissue": {
+   "brief": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-136-p1216-t20\\brief.md",
+   "reason": "T20's catalog id for item u was derived with an extra project scope field; the product key gives m-c44ed270adb2640f. schema.json corrects u and spells rule 7's command /memory switch-on <off-id>@1; trajectories, controls and gates are byte-identical; Codex reports the gold changed only in its author field (round 136; same 10,311 bytes)",
+   "round": 136,
+   "session": "01a22ab3-f921-7470-9d40-51a407744118",
+   "splitter": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-136-p1216-t20\\split.py"
+  },
   "sandbox": "read-only",
   "session": "01a22ab3-f921-7470-9d40-51a407744118",
   "splitter": {
@@ -184,7 +206,7 @@
  "inputs": [
   {
    "path": "reports/plan12-memory-m6/sealed-set/schema.json",
-   "sha256": "hex:e3462110a948c2630dd746d8b3a56fdd52988757c4a2adb142a825e9baba59cc"
+   "sha256": "hex:37fbf9fa5c7e42e1356aff6ec7fcdf82a5b49d9cbe053295f8e77154bac6c12c"
   },
   {
    "path": "reports/plan12-memory-m6/sealed-set/trajectories.json",
