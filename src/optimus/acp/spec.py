@@ -132,6 +132,7 @@ from optimus.agent.models import (
     AgentRunResult,
     AgentRunStatus,
     AgentToolCall,
+    WorkspaceSelection,
 )
 from optimus.agent.planning_loop import (
     CHECKIN_ENDING_TEXTS,
@@ -150,7 +151,7 @@ from optimus.agent.planning_loop import (
 )
 from optimus.context import context_why, memory_serving
 from optimus.context.adapter import ApprovalFact, approval_fact_from_permission
-from optimus.context.assembly import AttachedTurn, ContextAttachment
+from optimus.context.assembly import AttachedTurn, ContextAttachment, records_selection_text
 from optimus.context.memory_backups import Scheduler as BackupScheduler
 from optimus.context.memory_continuity import Continuity, Settled
 from optimus.context.memory_extraction import CompletedWork, TurnInput, UserBlock, evidence_from
@@ -202,6 +203,7 @@ class _PlanningRequestFields(TypedDict):
     context_digest: NotRequired[str]
     max_planning_turns: NotRequired[int]
     memory_context: NotRequired[str]
+    workspace_selection: NotRequired[WorkspaceSelection]
 
 
 ACP_PROTOCOL_VERSION = 1
@@ -521,6 +523,8 @@ class AcpSpecSession:
     # Plan 12.13: the last terminal turn's explanation for `/why`, and whether a prompt was refused before preparation since.
     why: context_why.Snapshot | None = field(default=None, repr=False, compare=False)
     why_refused_after: bool = False
+    # #555: whether the person was told this session that earlier messages' files were left out. RAM only: a loaded session tells once more.
+    history_told: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         # The conversation's cost is one projection over this session's receipts, updated whenever a
@@ -2367,6 +2371,11 @@ class AcpDuplexAdapter:
                     "execution_mode": turn.execution_mode,
                     "workspace_root": session.cwd,
                     "conversation_envelope": conversation_envelope,
+                    # #555: workspace files select from the decoded records, never the JSON envelope; only workspace assembly reads it
+                    "workspace_selection": WorkspaceSelection(
+                        prompt=admission.sanitized_user_prompt,
+                        text=records_selection_text(admission.sanitized_user_prompt, conversation.records),
+                    ),
                 }
             else:
                 stopped = await self._prepare_attached_context(
@@ -2467,6 +2476,7 @@ class AcpDuplexAdapter:
             finally:
                 await progress.settle()
             turn.result_stop = planning_result.stop_reason
+            await self._emit_history_notice(session, turn, planning_result)
             self._apply_turn_cost(
                 session,
                 turn,
@@ -3120,6 +3130,19 @@ class AcpDuplexAdapter:
             )
         except Exception:  # noqa: BLE001 - see above
             return
+
+    async def _emit_history_notice(self, session: AcpSpecSession, turn: AcpPromptTurn, result: AgentRunResult) -> None:
+        """#555: the person's one sentence that files earlier messages named were left out, once per session and never for a run
+        that failed or was stopped. Never stored in the conversation, so it never selects anything; it names no file."""
+        if (not result.history_dropped or session.history_told or result.status in (AgentRunStatus.FAILED, AgentRunStatus.TERMINATED)
+                or turn.turn_control.transport_abandoned()):
+            return
+        try:
+            await self._outbound.notify("session/update", build_agent_message_chunk_notification(
+                session_id=turn.session_id, text=history_notice_text(result.history_dropped, why=turn.attached is not None)), require_flushed=True)
+        except Exception:  # noqa: BLE001 - informational: an undelivered sentence is told on a later turn
+            return
+        session.history_told = True
 
     async def _emit_auto_notice(self, turn: AcpPromptTurn, decision: AutoDecision) -> bool:
         """The turn's one Auto line (Plan 12.4 Task 5): live-only, never stored in the canonical history. True only once
@@ -4178,6 +4201,13 @@ _WRITE_NOT_EXECUTED_MESSAGE = (
 
 # Stops whose plan's work was not done: they end as end_turn, not refusal (#559, #565).
 _UNAPPLIED_PLAN_STOP_REASONS = frozenset({"EDIT_NOT_APPLICABLE", "UNSAFE_TEST_DIRECTIVE", "WRITE_DIRECTIVE_NOT_EXECUTED", *GUARD_REFUSAL_TEXTS})
+
+
+def history_notice_text(count: int, *, why: bool) -> str:
+    """#555: the person's one sentence; it names no file. With `why`, where the names are (an engine-absent turn records none)."""
+    files = "1 file" if count == 1 else f"{count} files"
+    sentence = f"{files} named in earlier messages may be missing from this message's context. Name one again to make sure it is included."
+    return f"{sentence} `/why` shows which." if why else sentence
 
 
 def _shown(text: str) -> str:
