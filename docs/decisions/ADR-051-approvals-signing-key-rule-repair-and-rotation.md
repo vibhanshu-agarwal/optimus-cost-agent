@@ -1,6 +1,6 @@
 # ADR-051: The approvals signing key has one validity rule, rotate-key repairs it, and a rotation takes effect at the next locked operation
 
-Status: Proposed. Drafted by Claude for [#712](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/712), [#713](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/713) and [#714](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/714) (Bundle M). Acceptance is the operator's. [ADR-030](ADR-030-approval-records-in-bounded-keyring-parts.md) and [ADR-048](ADR-048-approval-capacity-and-legacy-retirement.md) are not changed and stay frozen.
+Status: Accepted on 2026-11-30 by the operator ("Yes, merge and accept", relayed verbatim by the orchestrator session). Drafted by Claude for [#712](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/712), [#713](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/713) and [#714](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/714) (Bundle M). [ADR-030](ADR-030-approval-records-in-bounded-keyring-parts.md) and [ADR-048](ADR-048-approval-capacity-and-legacy-retirement.md) are not changed and stay frozen.
 
 ## Context
 
@@ -57,4 +57,4 @@ Every writer since the store was added (`0917de4`) has stored the key as `base64
 ## Decider and provenance
 
 - Rulings: the orchestrator session on 2026-11-29 ruled #712's design (option b) and, after Codex's design-note review (round 1, gpt-6.2-sol high, session `01a22784-4be3-7391-98d9-81e77f34e7a4`, "agree with changes"), the freshness invariant and this record, under the operator's standing rule ("Codex-approved means operator-approved").
-- Operator acceptance: pending, asked at PR time.
+- Operator acceptance: given on 2026-11-30, "Yes, merge and accept", in answer to the orchestrator's question "Merge #743 and accept ADR-051?" (relayed verbatim by the orchestrator session).
