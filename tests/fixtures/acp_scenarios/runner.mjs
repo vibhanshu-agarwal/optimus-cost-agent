@@ -1,7 +1,9 @@
 // Drives one ACP scenario against an agent through the independent acpx runtime (#748) and records what happened.
-// acpx owns the protocol: this file builds and parses no JSON-RPC. It scripts the answer to each permission request,
-// mode/config changes and cancels, and records acpx's events and every workspace file (outside .git and .optimus) after
-// each step. Expectations live in the pytest suite (tests/e2e/acp/test_acpx_runtime_scenarios.py), not here.
+// acpx owns the protocol: this file builds and parses no JSON-RPC. It answers a turn's permission requests in order from
+// the step's "answers" (a request beyond them is denied), changes modes and config options, cancels at a named point
+// ("on_permission": while a request is pending; "in_model_call": while the stub holds this step's delayed reply), and
+// records acpx's events and every workspace file (outside .git and .optimus) after each step. Expectations live in the
+// scenario file and are checked by the pytest suite (tests/e2e/acp/test_acpx_runtime_scenarios.py), not here.
 // Usage: node runner.mjs <scenario.json> <workspace> <agent-launcher> <out-dir>
 // Exit codes: 0 recorded (results.json written), 2 driver error (results.json carries the error).
 import fs from "node:fs";
@@ -22,15 +24,15 @@ const record = {
   error: null,
 };
 
-// Every entry outside .git and .optimus: a file maps to its text, a directory (empty or not) to null under "name/", and any
-// other entry type (symlink, junction, device) to "<other>", so nothing in the workspace goes unrecorded.
+// Every entry outside .git and .optimus: a file maps to its text, a directory (empty or not) to "<dir>" under "name/", and
+// any other entry type (symlink, junction, device) to "<other>", so nothing in the workspace goes unrecorded.
 function workspaceFiles(dir = workspace, prefix = "", files = Object.create(null)) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!prefix && (entry.name === ".git" || entry.name === ".optimus")) continue;
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isFile()) files[rel] = fs.readFileSync(path.join(dir, entry.name), "utf8");
     else if (entry.isDirectory() && !entry.isSymbolicLink()) {
-      files[`${rel}/`] = null;
+      files[`${rel}/`] = "<dir>";
       workspaceFiles(path.join(dir, entry.name), rel, files);
     } else files[rel] = "<other>";
   }
@@ -47,27 +49,61 @@ const runtime = createAcpRuntime({
   onAcpMessage: (direction, message) => wire.write(JSON.stringify({ at: new Date().toISOString(), direction, message }) + "\n"),
 });
 
-async function promptStep(handle, step) {
+const stubLog = path.join(outDir, "stub-requests.ndjson");
+const parse = (line) => { try { return JSON.parse(line); } catch { return null; } }; // the stub may be mid-write
+const stubRows = () => (fs.existsSync(stubLog) ? fs.readFileSync(stubLog, "utf8").split("\n").map(parse).filter(Boolean) : []);
+
+// The reply an "in_model_call" step cancels in: this step's expected call whose scripted reply has a delay, at its position
+// in the script (counted over every earlier expected call of the same kind and case).
+function heldTarget(stepIndex) {
+  const seen = {};
+  for (const [index, step] of scenario.steps.entries()) {
+    for (const call of step.expect?.calls ?? []) {
+      const [kind, name] = call.split(" ");
+      const position = seen[call] ?? 0;
+      seen[call] = position + 1;
+      if (index === stepIndex && scenario.stub[name]?.[kind]?.[position]?.delay) return { kind, case: name, index: position };
+    }
+  }
+  return null;
+}
+
+async function promptStep(handle, step, stepIndex) {
   const permissions = [];
+  const answers = [...(step.answers ?? [])];
   let turn;
   let cancelError = null;
+  const cancelTurn = () => turn.cancel({ reason: "scenario cancel" }).catch((error) => { cancelError = String(error?.stack ?? error); });
   const onPermissionRequest = async (request, { signal }) => {
+    const answer = step.cancel === "on_permission" ? "cancel-turn" : answers.shift() ?? null;
     permissions.push({
       title: request.raw.toolCall?.title ?? null,
       options: request.raw.options.map((option) => ({ optionId: option.optionId, kind: option.kind })),
-      answered: step.cancel === "on_permission" ? "cancel-turn" : step.answer ?? null,
+      answered: answer,
     });
     if (step.cancel === "on_permission") {
       // cancel the turn and keep this question open until acpx aborts it: no scripted answer is ever sent
       const aborted = signal.aborted ? Promise.resolve() : new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
-      await turn.cancel({ reason: "scenario cancel" }).catch((error) => { cancelError = String(error?.stack ?? error); });
+      await cancelTurn();
       await aborted;
       return undefined;
     }
-    return step.answer === undefined ? undefined : { outcome: "selected", optionId: step.answer };
+    return answer === null ? undefined : { outcome: "selected", optionId: answer };
   };
   const started = Date.now();
   turn = runtime.startTurn({ handle, text: step.prompt, mode: "prompt", requestId: `${step.id}-${started}`, onPermissionRequest });
+  let ended = false;
+  // "in_model_call": cancel only while the stub holds this step's own scripted reply, admitted and not yet delivered
+  const target = step.cancel === "in_model_call" ? heldTarget(stepIndex) : null;
+  const same = (row) => row.kind === target.kind && row.case === target.case && row.index === target.index;
+  const canceller = step.cancel !== "in_model_call" ? null : (async () => {
+    if (target === null) { cancelError = "no held reply is scripted for this step"; return; }
+    while (!ended && !stubRows().some((row) => row.held && same(row))) await new Promise((resolve) => setTimeout(resolve, 50));
+    const rows = stubRows();
+    if (!rows.some((row) => row.held && same(row))) cancelError = "the turn ended before the stub held its reply";
+    else if (rows.some((row) => row.event && same(row))) cancelError = "the held reply was settled before the cancel"; // the suite re-checks this from the write window
+    else await cancelTurn();
+  })();
   const text = [];
   const usage = [];
   for await (const event of turn.events) {
@@ -75,15 +111,17 @@ async function promptStep(handle, step) {
     if (event.type === "status" && event.tag === "usage_update") usage.push({ used: event.used ?? null, size: event.size ?? null, cost: event.cost ?? null });
   }
   const result = await turn.result;
+  ended = true;
+  await canceller;
   return { permissions, text: text.join(""), usage, result, cancelError, seconds: (Date.now() - started) / 1000 };
 }
 
 let handle;
 try {
   handle = await runtime.ensureSession({ sessionKey: `${scenario.name}-${Date.now()}`, agent: "agent", mode: "persistent", cwd: workspace });
-  for (const step of scenario.steps) {
+  for (const [index, step] of scenario.steps.entries()) {
     let row;
-    if (step.prompt !== undefined) row = await promptStep(handle, step);
+    if (step.prompt !== undefined) row = await promptStep(handle, step, index);
     else if (step.set_mode !== undefined) row = (await runtime.setMode({ handle, mode: step.set_mode }), {});
     else if (step.set_config !== undefined) row = (await runtime.setConfigOption({ handle, key: step.set_config.key, value: step.set_config.value }), {});
     else throw new Error(`step ${step.id}: no action`);

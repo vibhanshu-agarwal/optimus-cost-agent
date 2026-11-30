@@ -1,0 +1,75 @@
+"""The ACP scenario suite's file format (#748, tests/support/acp_scenarios.py), checked without a live slot."""
+
+from __future__ import annotations
+
+import copy
+import json
+
+import pytest
+
+from tests.support.acp_scenarios import FIXTURE, SCENARIO_DIR, SCENARIOS, expected_files, load, scenario_problems
+from tools.tracked_repository_files import tracked_repository_files
+
+SOUND = {
+    "name": "x",
+    "stub": {"A": {"chat": [{"content": "hi"}]}, "B": {"chat": [{"delay": 5, "content": "late"}]}},
+    "steps": [
+        {"id": "a", "prompt": "[s:A]", "answers": ["approve"], "expect": {"calls": ["chat A"], "stop": ["end_turn", "completed"], "usage": "reported", "files": {"d/": "<dir>", "d/f.py": "f\n"}}},
+        {"id": "b", "prompt": "[s:B]", "cancel": "in_model_call", "expect": {"calls": ["chat B"], "stop": ["cancelled", "cancelled"], "usage": "reported", "max_seconds": 5, "gaps": {"usage": "#750", "max_seconds": "#441"}}},
+    ],
+}
+
+
+def test_every_tracked_scenario_file_is_listed_and_sound() -> None:
+    root = FIXTURE.parents[2]
+    tracked = tracked_repository_files(root, pathspecs=[SCENARIO_DIR.relative_to(root).as_posix()])
+    assert sorted(path.stem for path in tracked if path.suffix == ".json") == sorted(SCENARIOS), "SCENARIOS must list every tracked scenario file"
+    for name in SCENARIOS:
+        assert scenario_problems(name, load(name)) == [], name
+
+
+def test_a_sound_scenario_passes_and_its_files_chain_from_the_seed() -> None:
+    assert scenario_problems("x", SOUND) == []
+    assert expected_files(SOUND, {"README.md": "r"}, 1) == {"README.md": "r", "d/": "<dir>", "d/f.py": "f\n"}
+
+
+def _broken(change) -> dict:
+    scenario = copy.deepcopy(SOUND)
+    change(scenario)
+    return scenario
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        pytest.param(lambda s: s["stub"]["A"]["chat"].append({"content": "unused"}), "every scripted reply exactly once", id="scripted-reply-never-expected"),
+        pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(colour="red"), "unknown key", id="unknown-reply-key"),
+        pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(status=500), "an error reply none", id="error-reply-with-content"),
+        pytest.param(lambda s: s["stub"].update(A={"systemone": [{"tier": "hard"}]}), "tier must be one of", id="unknown-tier"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(stopp=s["steps"][0]["expect"].pop("stop")), "expect needs calls", id="unknown-expect-key"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(files=None), "files maps", id="files-null"),
+        pytest.param(lambda s: s["steps"][0]["expect"]["files"].update({"d/": None, "e/": "text"}), "files maps", id="directory-with-text"),
+        pytest.param(lambda s: s["steps"][0]["expect"]["files"].update({"f.py": "<dir>"}), "files maps", id="file-as-directory"),
+        pytest.param(lambda s: s["steps"][0].update(cancel="on_permission"), "a cancelled turn scripts no answers", id="cancel-with-answers"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(gaps={"calls": "#1"}), "gaps maps one of", id="gap-on-an-ungappable-check"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(gaps={"max_seconds": "#1"}), "a max_seconds gap needs max_seconds", id="gap-on-an-absent-check"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(usage="none", gaps={"usage": "#1"}), "a usage gap needs usage 'reported'", id="usage-gap-on-no-usage"),
+        pytest.param(lambda s: s["steps"][1]["expect"].update(gaps={"usage": "750"}), "gaps maps one of", id="gap-without-issue"),
+        pytest.param(lambda s: s["stub"]["B"]["chat"][0].pop("delay"), "exactly one delayed reply", id="in-model-call-without-a-held-reply"),
+        pytest.param(lambda s: s["steps"].append({"id": "a", "set_mode": "chat"}), "unique id", id="duplicate-id"),
+        pytest.param(lambda s: s["steps"].append({"id": "m", "set_mode": "chat", "expect": {}}), "takes only id and set_mode", id="mode-step-with-expect"),
+        pytest.param(lambda s: s.update(name="y"), "equal to the file name", id="name-not-the-file-name"),
+        pytest.param(lambda s: s["stub"].update(C={"systemone": [{"tier": []}]}), "tier must be one of", id="tier-not-text"),
+        pytest.param(lambda s: s["steps"].append({"id": "m", "set_mode": None}), "set_mode is a mode id", id="set-mode-null"),
+        pytest.param(lambda s: s["steps"].append({"id": "c", "set_config": None}), "set_config is", id="set-config-null"),
+        pytest.param(lambda s: s["steps"].append({"id": "c", "set_config": {"key": "mode"}}), "set_config is", id="set-config-without-value"),
+    ],
+)
+def test_a_malformed_scenario_is_refused_never_raised(change, why) -> None:
+    problems = scenario_problems("x", _broken(change))
+    assert any(why in problem for problem in problems), problems
+
+
+def test_every_scenario_file_is_valid_json_with_steps() -> None:
+    for name in SCENARIOS:
+        assert json.loads((SCENARIO_DIR / f"{name}.json").read_text(encoding="utf-8"))["steps"], name
