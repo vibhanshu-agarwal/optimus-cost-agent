@@ -273,6 +273,10 @@ def test_a_purge_that_got_there_first_is_never_shown(released: dict[str, Any], d
     assert (reply["code"], reply["body"]) == (503, {"status": "rejected", "error": "ARCHIVE_BUSY"}) or (
         reply["code"] == 200 and reply["body"]["episodes"] == [])
     assert _locks(info) == 0
+    # the race usually ends ARCHIVE_BUSY (repeatable read); a page opened after the commit must not list the marker either
+    with service.held(json.dumps({"op": "episodes", "project": "p-1"}).encode(), deadline=time.monotonic() + 30) as (code, body):
+        assert (code, body.get("episodes")) == (200, [])
+    assert _locks(info) == 0
 
 
 def test_a_failed_send_releases_every_lock_and_slot(released: dict[str, Any], database: str) -> None:
