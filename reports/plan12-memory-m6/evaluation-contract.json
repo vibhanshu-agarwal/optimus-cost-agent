@@ -1,7 +1,12 @@
 {
  "approval": {
-  "needed": "the operator's approval of the reissued set (round 136)",
-  "status": "pending"
+  "approved_contract_sha256": "hex:0c835655392d4a45644e15ab2551eee4ee4ccec145398cf8060636b56761b4b0",
+  "by": "operator",
+  "date": "2026-11-30",
+  "gold_sha256": "hex:9ff9675f374b906d625a66e668c832318b0f251a4a4911f177cf8dc0e51868ff",
+  "scope": "the reissued set (Codex round 136): one catalog id and one command spelling corrected in schema.json; the 25 sealed cases, 4 public controls, custody (Codex holds the gold outside the repository) and 18 fixed gates otherwise unchanged",
+  "source": "Claude's chat",
+  "words": "Approve the set"
  },
  "approval_history": [
   {
