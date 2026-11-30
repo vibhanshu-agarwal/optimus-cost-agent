@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from context_engine.memory_contracts import ServedMemory
+from optimus.agent.directives import approved_tests
 from optimus.agent.models import AgentToolCall
 from optimus.context import memory_learning as ml
 
@@ -256,7 +257,7 @@ def test_the_real_runner_s_test_calls_feed_the_join(tmp_path):
     runner._test_deadline_seconds = 60  # type: ignore[attr-defined]
     plan = "TEST pytest tests/test_lens.py\nTEST pytest tests/test_rim.py\n"
     calls = runner._execute_test_directives(plan, toolbox=toolbox, gate=_DirectiveGate(None, run_id="s:2", phase="approved"))
-    tests = ml.approved_tests(plan, hashlib.sha256(plan.encode()).hexdigest())
+    tests = approved_tests(plan, hashlib.sha256(plan.encode()).hexdigest())
     assert tests == (LENS, RIM) and [(c.exit_code, c.directive_ordinal) for c in calls] == [(0, 0), (1, 1)]
     assert ml.links_for_passing(keyed, PROJECT, tests, calls) == {0: link(LENS)}
     ((own,),) = [settle(calls, tests=tests)]  # LENS (the item's check) passed and RIM failed: cleared, but no credit

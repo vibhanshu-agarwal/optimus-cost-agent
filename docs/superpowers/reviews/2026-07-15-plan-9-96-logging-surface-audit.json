@@ -7679,6 +7679,70 @@
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/agent/test_directive_main_reading.py::test_every_unchanged_reading_is_main_s",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.spec:_episode_facts:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs only the exception's type name when the settlement handoff cannot capture a turn's episode facts; no branch, path, label, subject, source or memory text is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_memory_episode.py::test_a_capture_fault_gives_no_facts",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.memory_continuity:Continuity._episode:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs only the exception's type name when screening an episode fails, and the checkpoint is sent without it; no branch, path, label, subject or scan material is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_memory_episode.py::test_a_screening_fault_declines_the_episode_and_never_the_checkpoint",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:EpisodeArchive.__init__:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: Plan 12.16 creates an in-process collections.Counter of archive write outcomes; nothing is written to Redis and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_a_confirmed_checkpoint_queues_its_episode_and_keeps_the_summary_out_of_redis",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:EpisodeArchive._drain:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: Plan 12.16 increments an in-process counter keyed by a fixed outcome name (inserted, replayed, purged, conflict, failed); nothing is written to Redis and no episode text is used as a key.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_a_same_byte_replay_is_idempotent_and_different_bytes_are_refused",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:EpisodeArchive._drain:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: the call named `write` is EpisodeArchive.write, which hands the checked episode to the usage ledger's parameterized insert; no file, stream or log receives text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_later_turns_keep_their_history_beyond_the_twenty_redis_returns",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:EpisodeArchive.submit:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs one fixed sentence when the bounded archive lane is full; no project, key or episode text is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_a_full_lane_drops_the_episode_and_status_shows_it_missing",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:EpisodeArchive.write:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs a fixed sentence with only the stable store error code or the exception's type name when an archive write fails, and a fixed sentence when different bytes are refused; no project, key or episode text is formatted.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_a_lane_write_fault_is_counted_and_logged_never_raised",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:canonical:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 serializes an episode the route validated and the host screened (branch, commit, outcome, relative paths, test labels and results, commit subject) as the archive row's canonical bytes for the usage ledger only; it is never logged, and Redis never receives it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_a_confirmed_checkpoint_queues_its_episode_and_keeps_the_summary_out_of_redis",
+      "evidence_tier": "unit"
     }
   ]
 }

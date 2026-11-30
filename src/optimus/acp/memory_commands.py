@@ -760,7 +760,33 @@ class MemoryCommands:
             recovery = ("**Recovery required:** the memory store holds nothing for this project although it held memory before. "
                         "Nothing is served or saved until you restore it: `/memory restore` lists the copies.\n" + recovery)
         backups = f"\n{self._backups.status_line()}" if self._backups is not None else ""
-        return f"\n\n{recovery}{backups}\nItems never expire through inactivity. `/memory view <id>` shows one item's history."
+        return (f"\n\n{recovery}{backups}{self._archive_line()}\nItems never expire through inactivity. `/memory view <id>` shows one "
+                "item's history.")
+
+    def _archive_line(self) -> str:
+        """Plan 12.16: the plaintext task-history archive and its recent coverage, from the Gateway's bounded status read. Only
+        a verified comparison of the newest checkpoints makes a claim; anything else is unknown."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        if not hasattr(self._store, "episode_status"):
+            return ""
+        try:
+            reply = self._store.episode_status()
+        except (MemoryStoreUnavailable, MemoryStoreRefused):
+            reply = {}
+        coverage = reply.get("coverage") if isinstance(reply, dict) else None
+        if coverage == "unavailable":
+            return "\nTask history archive (plaintext): not available; it needs the Gateway's usage ledger."
+        if coverage == "recent" and reply.get("empty") is True:
+            words = "empty, and no recent checkpoint is missing from it"
+        elif coverage == "recent":
+            words = f"the last {reply.get('checked', 0)} checkpoints with an episode are all accounted for"
+        elif coverage == "partial":
+            words = (f"{reply.get('missing', 0)} of the last {reply.get('checked', 0)} checkpoints with an episode are missing from it; "
+                     "they are not backfilled")
+        else:
+            words = "coverage unknown right now"
+        return f"\nTask history archive (plaintext, not encrypted): {words}."
 
     def _view(self, item: str, before: int | None) -> str:
         stored = self._store.read(item)

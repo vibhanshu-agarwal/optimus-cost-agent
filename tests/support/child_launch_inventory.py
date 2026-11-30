@@ -28,7 +28,7 @@ _EXCLUDED_MARKERS = {"requires_redis", "requires_gateway", "requires_mcp_http", 
                      "requires_acpx", "requires_zed", "requires_windows_desktop", "evidence_investigation",
                      "requires_evidence_handoff_postgres", "requires_evidence_handoff_service", "requires_real_agents",
                      "requires_plan12_probe_redis", "requires_plan12_capture_postgres", "requires_plan12_index_redis",
-                     "requires_plan12_memory_redis"}
+                     "requires_plan12_memory_redis", "requires_plan12_m6_stores"}
 
 
 def _name(node: ast.expr) -> str:

@@ -185,11 +185,8 @@ class AgentToolbox:
         except MutationForbidden as exc:
             raise GuardDenied(str(exc)) from exc
         target = resolved if resolved is not None else Path(path)
-        return AgentToolCall(
-            tool_name="write_file",
-            summary=f"wrote {target.relative_to(self._workspace_root).as_posix()}",
-            authorization_outcome="ALLOW",
-        )
+        relative = target.relative_to(self._workspace_root).as_posix()
+        return AgentToolCall(tool_name="write_file", summary=f"wrote {relative}", authorization_outcome="ALLOW", written_path=relative)
 
     def run_tests(
         self, command: tuple[str, ...], *, deadline: float | None = None, cancelled: Callable[[], bool] | None = None

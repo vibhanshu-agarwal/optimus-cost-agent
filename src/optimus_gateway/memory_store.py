@@ -386,7 +386,8 @@ class _Fold:
             else:
                 self.off.pop(item, None)
         else:
-            self.checkpoints.append({**record["checkpoint"], "stream_id": stream_id})
+            # Plan 12.16: whether the checkpoint carried an episode for the archive (a flag; the summary never enters Redis)
+            self.checkpoints.append({**record["checkpoint"], "stream_id": stream_id, **({"archived": True} if record.get("archived") else {})})
         self.keys[record["key"]] = (digest, _result(stream_id, record))
         self.head = stream_id
 
@@ -560,7 +561,8 @@ class MemoryStore:
 
     def __init__(self, client: redis.Redis, writer: redis.Redis, *, admission_ceiling_mb: int, cursor_key: bytes,
                  journal: PurgeJournal | None = None, inventory: Callable[[float], Inventory] | None = None,
-                 recovery_key: bytes | None = None, strength_ranking: bool = False) -> None:
+                 recovery_key: bytes | None = None, strength_ranking: bool = False, archive: Any = None) -> None:
+        self._archive = archive  # Plan 12.16: the episode archive lane (`EpisodeArchive`); None without a usage ledger
         self._purge_journal = journal
         self._strength_ranking = strength_ranking  # Plan 12.16: from this Gateway's own approved store configuration
         self._recovery_key = recovery_key  # HMAC key for recovery generations, derived from the ACL password; None refuses them
@@ -857,10 +859,17 @@ class MemoryStore:
                 self._drop_generations(body["project"])
 
     def _op_checkpoint(self, body: dict[str, Any]) -> dict[str, Any]:
-        point = body["checkpoint"]  # host references only, never source text: it stays in the stream
+        """The checkpoint stays in the stream. Its optional checked episode (Plan 12.16) never does: the record carries only a flag,
+        and the episode is queued for the SQL archive once Redis confirmed the checkpoint. Archive refusal or absence never costs
+        the checkpoint; a same-byte replay is idempotent in SQL and different bytes for a live key are refused there."""
+        point = body["checkpoint"]  # host references only, never source text
         record = {"type": "checkpoint", "key": f"checkpoint:{point['session']}:{point['sequence']}", "digest": _digest(point),
-                  "checkpoint": point}
-        return self._append(body["project"], body["token"], record, None, expected=None)
+                  "checkpoint": point, **({"archived": True} if "episode" in body else {})}
+        reply = self._append(body["project"], body["token"], record, None, expected=None)
+        if "episode" in body and reply.get("durable_state") == "confirmed":
+            reply["episode"] = "unavailable" if self._archive is None else self._archive.submit(
+                body["project"], point["session"], point["sequence"], body["episode"])
+        return reply
 
     def _writer_fold(self, pipe: Any, project: str, token: int) -> tuple[_Fold, str]:
         """Inside a watching pipeline: the lease still names this holder, and the writer's fold is advanced to the stream's head."""
@@ -1232,9 +1241,38 @@ class MemoryStore:
     def _op_checkpoints(self, body: dict[str, Any]) -> dict[str, Any]:
         def page(fold: _Fold) -> dict[str, Any]:
             chosen = [point for point in fold.checkpoints if all(point[name] == body[name] for name in ("branch", "worktree") if name in body)]
-            return {"status": "ok", "checkpoints": chosen[-body["limit"]:][::-1]}
+            return {"status": "ok", "checkpoints": [{k: v for k, v in point.items() if k != "archived"} for point in chosen[-body["limit"]:][::-1]]}
 
         return self._served(body["project"], page)
+
+    def _op_episode_status(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Plan 12.16: bounded archive coverage. The confirmed fold's newest checkpoints that carried an episode (at most
+        MAX_CHECKPOINTS) are compared with the archive's keys in one SQL snapshot, purge markers counting as accounted for.
+        `unknown` unless the fold provably covers the stream head sampled under the same read lock and SQL answered; `partial`
+        when a verified key is missing (lost between Redis confirmation and SQL); `recent` otherwise. `empty` is claimed only
+        with no missing key and no live row in that snapshot. Older history and unconfirmed checkpoints are not assessed."""
+        project = body["project"]
+
+        def sample(fold: _Fold) -> dict[str, Any]:
+            newest = self._redis.xrevrange(self._key(project, "events"), count=1)
+            head = _text(newest[0][0]) if newest else "0-0"
+            keys = [(p["session"], p["sequence"]) for p in fold.checkpoints if p.get("archived")][-msc.MAX_CHECKPOINTS:]
+            return {"covered": _order(fold.head) >= _order(head), "keys": keys}
+
+        sampled = self._served(project, sample)
+        keys = sampled["keys"]
+        if self._archive is None:
+            return {"status": "ok", "coverage": "unavailable", "checked": len(keys), "missing": 0, "empty": False}
+        unknown = {"status": "ok", "coverage": "unknown", "checked": len(keys), "missing": 0, "empty": False}
+        if not sampled["covered"]:
+            return unknown
+        try:
+            found, visible = self._archive.compare(project, keys)
+        except Exception:  # noqa: BLE001 - SQL unavailable or refused: coverage cannot be shown either way
+            return unknown
+        missing = sum(1 for key in keys if key not in found)
+        return {"status": "ok", "coverage": "partial" if missing else "recent", "checked": len(keys), "missing": missing,
+                "empty": not missing and not visible}
 
     # --- the recovery copy (D5, D8) --------------------------------------------------------------------------------------
 
@@ -1735,11 +1773,12 @@ class MemoryStoreService:
 
 def build_memory_store_service(config: MemoryStoreConfig, *, keyring_backend: Any, hmac_key: bytes,
                                journal_root: Path | None = None,
-                               inventory: Callable[[float], Inventory] | None = None) -> MemoryStoreService:
+                               inventory: Callable[[float], Inventory] | None = None, archive: Any = None) -> MemoryStoreService:
     """The service for the approved configuration. Nothing connects until the first request. A missing password serves a
     stable refusal, so the Agent Panel can say setup is incomplete while models keep working. The purge journal lives under
     `journal_root`, outside the Redis volume; without one (or without a password) purge is refused. A purge's disk step ends
-    only once `inventory` (by default, the provisioned container's data directory read through Docker) shows no old file."""
+    only once `inventory` (by default, the provisioned container's data directory read through Docker) shows no old file.
+    `archive` is the Plan 12.16 episode archive lane over the usage ledger; without one, checkpoints settle with no episode."""
     try:
         password = keyring_backend.get_password(KEYRING_SERVICE, config.credential_name)
     except Exception:  # noqa: BLE001 - any backend failure means the same thing here: no usable credential
@@ -1750,7 +1789,7 @@ def build_memory_store_service(config: MemoryStoreConfig, *, keyring_backend: An
     store = MemoryStore(connect(endpoint), connect(endpoint), admission_ceiling_mb=config.admission_ceiling_mb, cursor_key=cursor_key,
                         journal=journal, inventory=inventory or docker_inventory(config),
                         recovery_key=recovery_key(password) if password else None,
-                        strength_ranking=config.strength_ranking_enabled)
+                        strength_ranking=config.strength_ranking_enabled, archive=archive)
 
     def verify(deadline: float) -> None:
         if not password:

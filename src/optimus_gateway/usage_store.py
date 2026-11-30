@@ -41,18 +41,27 @@ MIGRATIONS_ROOT = REPO_ROOT / "migrations" / "optimus_usage"
 _PINNED: tuple[tuple[str, str], ...] = (
     ("001_durable_capture.sql", "90b54892de149c8e6b73bfbdd5ea6f59cd0523c22e0b7c8f79c446e557cded77"),  # pragma: allowlist secret - SQL migration integrity hash, not a credential
     ("002_savings_report.sql", "3186ff75eb04a0bef1d00e746ff57f167cb0c3badffbfedf78f081c09ae2ff38"),  # pragma: allowlist secret - SQL migration integrity hash, not a credential
+    ("003_memory_episodes.sql", "1b5f2a3448314c111e6a03212ea4533b3872ba5a600ef6b3fb7bd71eebfa50f1"),  # pragma: allowlist secret - SQL migration integrity hash, not a credential
 )
+# Plan 12.16: archive first use and ingest share `migrate`; one database-scoped transaction lock orders them before the
+# inventory table is created or read. Seeds 0-2 are ingest's per-stream, per-attempt and per-epoch locks.
+_MIGRATE_LOCK = "optimus_usage:migrate"
+_MIGRATE_SEED = 3
 # Plan 12.9 (ADR-034): a report's whole database budget, connection to last statement (agent-selected).
 REPORT_BUDGET_MS = 5000
 
 
 # A lost connection, an expired lock wait or a cancelled statement: retryable, never acknowledged.
 _UNAVAILABLE = (psycopg.OperationalError, psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled)
+# Plan 12.16: a migration's DDL failures as stable readiness codes, by SQLSTATE: insufficient privilege, and an object the
+# migration creates (table, index or trigger, function) already existing unrecorded.
+_MIGRATION_REFUSALS = {"42501": "migration_denied", "42P07": "schema_conflict", "42710": "schema_conflict", "42723": "schema_conflict"}
 
 
 class StoreError(Exception):
-    """``code``: unavailable (retryable), migration_file_missing, migration_digest_mismatch, cursor_mismatch,
-    order or duplicate_event. Never carries record content."""
+    """``code``: unavailable (retryable), migration_file_missing, migration_digest_mismatch, migration_denied (the role may
+    not run the DDL), schema_conflict (an object the migration creates already exists unrecorded), cursor_mismatch, order or
+    duplicate_event. Never carries record content."""
 
     def __init__(self, code: str, *, committed: tuple[int, str] | None = None) -> None:
         super().__init__(code)
@@ -123,11 +132,13 @@ class UsageStore:
             raise StoreError("unavailable") from None
 
     def migrate(self) -> str:
-        """Apply the pinned migrations (refusing changed bytes) and return this database's ledger instance ID."""
+        """Apply the pinned migrations (refusing changed bytes) and return this database's ledger instance ID. Any failure
+        rolls the whole transaction back: nothing is half applied, and the caller's outbox and cursor are untouched."""
         verify_migrations()
         try:
             with self._connect() as conn:
                 self._bound(conn)
+                conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, %s))", (_MIGRATE_LOCK, _MIGRATE_SEED))
                 conn.execute(
                     "CREATE TABLE IF NOT EXISTS optimus_usage_schema_migrations ("
                     "filename TEXT PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())"
@@ -149,8 +160,61 @@ class UsageStore:
                 conn.commit()
         except _UNAVAILABLE:
             raise StoreError("unavailable") from None
+        except psycopg.Error as exc:
+            refusal = _MIGRATION_REFUSALS.get(exc.sqlstate or "")
+            if refusal is None:
+                raise
+            raise StoreError(refusal) from None
         self.ledger_instance = instance
         return instance
+
+    def record_episode(self, project: str, session: str, sequence: int, episode_id: str, summary: str, digest: str) -> str:
+        """Plan 12.16: archive one checked episode under its unique key. An insert never replaces a row: "inserted", "replayed"
+        (the same bytes are already live), "purged" (the key's purge marker stands; the payload is not revived) or "conflict"
+        (different bytes for a live key, refused). ``StoreError`` as `migrate`, or ``unavailable``."""
+        instance = self.ledger_instance or self.migrate()
+        key = (project, session, sequence)
+        try:
+            with self._connect() as conn:
+                self._bound(conn)
+                inserted = conn.execute(
+                    "INSERT INTO optimus_usage.memory_episode (project_id, session, sequence, episode_id, ledger_instance_id, summary, "
+                    "summary_sha256) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING 1",
+                    (*key, episode_id, instance, summary, digest)).fetchone()
+                existing = None if inserted else conn.execute(
+                    "SELECT summary_sha256 FROM optimus_usage.memory_episode WHERE project_id = %s AND session = %s AND sequence = %s",
+                    key).fetchone()
+                conn.commit()
+        except psycopg.Error:
+            raise StoreError("unavailable") from None
+        if inserted:
+            return "inserted"
+        if existing is None:
+            return "conflict"  # the episode ID is held by another key
+        return "purged" if existing[0] is None else "replayed" if existing[0] == digest else "conflict"
+
+    def episode_keys(self, project: str, keys: Sequence[tuple[str, int]]) -> tuple[frozenset[tuple[str, int]], bool]:
+        """Plan 12.16 archive status, from one read-only repeatable-read snapshot: which of ``keys`` have a row (live, or a purge
+        marker, which accounts for its key), and whether the project has any live row. Never migrates: a ledger without every
+        pinned migration is ``unavailable``."""
+        try:
+            with self._connect() as conn:
+                conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+                conn.read_only = True
+                self._bound(conn)
+                applied = dict(conn.execute("SELECT filename, sha256 FROM optimus_usage_schema_migrations").fetchall())
+                if any(applied.get(filename) != pinned for filename, pinned in _PINNED):
+                    raise StoreError("unavailable")
+                rows = conn.execute(
+                    "SELECT session, sequence FROM optimus_usage.memory_episode WHERE project_id = %s AND (session, sequence) IN "
+                    "(SELECT * FROM unnest(%s::text[], %s::bigint[]))",
+                    (project, [k[0] for k in keys], [k[1] for k in keys])).fetchall()
+                visible = conn.execute(
+                    "SELECT EXISTS (SELECT 1 FROM optimus_usage.memory_episode WHERE project_id = %s AND summary IS NOT NULL)",
+                    (project,)).fetchone()
+        except psycopg.Error:
+            raise StoreError("unavailable") from None
+        return frozenset((str(s), int(n)) for s, n in rows), bool(visible and visible[0])
 
     def ingest(self, batch: uc.CaptureBatch) -> IngestResult:
         """Commit one batch atomically and acknowledge exactly what was committed."""

@@ -8,7 +8,6 @@ halved for each complete 90 days of age at one injected time. It only reorders o
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -129,16 +128,3 @@ def strength_order(optional: Sequence[Any], scores: Mapping[tuple[str, int], int
         for n, moved in zip(places, movers, strict=True):
             order[n] = moved
     return order
-
-
-def approved_tests(plan_text: str | None, approved_hash: str | None) -> tuple[tuple[str, ...], ...] | None:
-    """The TESTs of the exact artifact the user approved, in plan order, or None: no approval, or bytes that are not the hashed
-    artifact (a replaced plan never matches)."""
-    if not plan_text or not approved_hash or hashlib.sha256(plan_text.encode("utf-8")).hexdigest() != approved_hash:
-        return None
-    from optimus.agent.directives import AgentDirectiveParseError, parse_agent_plan
-
-    try:
-        return tuple(tuple(test) for test in parse_agent_plan(plan_text).tests)
-    except AgentDirectiveParseError:
-        return None

@@ -178,6 +178,56 @@ def checkpoint(value: Any) -> dict[str, Any]:
     return value
 
 
+# Plan 12.16 checked episodes: the optional summary a checkpoint carries to the plaintext task archive. The host screened
+# every field; this checks the shape again, with lengths, lexical safety and no memory item reference. Never stored in Redis.
+MAX_EPISODE_PATHS: Final = 20
+MAX_EPISODE_TESTS: Final = 20
+MAX_EPISODE_TEXT: Final = 200
+MAX_EPISODE_SUBJECT: Final = 120
+EPISODE_RESULTS: Final = frozenset({"passed", "failed", "not run", "not eligible"})
+_EPISODE_FIELDS: Final = frozenset({"branch", "head", "outcome", "paths", "tests"})
+_ITEM_REFERENCE = re.compile(r"m-[0-9a-f]{16}|\[memory:", re.IGNORECASE)
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _episode_text(value: Any, limit: int) -> str:
+    if type(value) is not str or not value or len(value) > limit or _CONTROL.search(value) or _ITEM_REFERENCE.search(value):
+        raise _refuse()
+    return value
+
+
+def _episode_path(value: Any) -> str:
+    """A repository-relative POSIX path: never absolute, a drive, a backslash or a parent step."""
+    path = _episode_text(value, MAX_EPISODE_TEXT)
+    if path.startswith("/") or "\\" in path or re.match(r"[A-Za-z]:", path) or ".." in path.split("/"):
+        raise _refuse()
+    return path
+
+
+def episode(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or not _EPISODE_FIELDS <= set(value) <= _EPISODE_FIELDS | {"subject"}:
+        raise _refuse()
+    _episode_text(_opaque(value["branch"]), MAX_EPISODE_TEXT)
+    _match(value["head"], _BASELINE)
+    _opaque(value["outcome"])
+    paths, tests = value["paths"], value["tests"]
+    if type(paths) is not list or len(paths) > MAX_EPISODE_PATHS or len(set(map(str, paths))) != len(paths):
+        raise _refuse()
+    for path in paths:
+        _episode_path(path)
+    if type(tests) is not list or len(tests) > MAX_EPISODE_TESTS:
+        raise _refuse()
+    for test in tests:
+        if not isinstance(test, dict) or set(test) != {"label", "result"} or test["result"] not in EPISODE_RESULTS:
+            raise _refuse()
+        _episode_path(test["label"]) if not re.fullmatch(r"TEST [1-9][0-9]?", str(test["label"])) else None
+    if "subject" in value:
+        if not value["head"]:
+            raise _refuse()  # a subject is only ever the subject of the captured commit
+        _episode_text(value["subject"], MAX_EPISODE_SUBJECT)
+    return value
+
+
 def parse_request(raw: bytes) -> dict[str, Any]:
     """The validated request: a JSON object naming one known operation, with exactly that operation's fields."""
     try:
@@ -248,10 +298,12 @@ def _history(body: dict[str, Any]) -> None:
 
 
 def _checkpoint(body: dict[str, Any]) -> None:
-    _fields(body, {"op", "project", "token", "checkpoint"})
+    _fields(body, {"op", "project", "token", "checkpoint"}, frozenset({"episode"}))
     _opaque(body["project"])
     _integer(body["token"], 1, 2**63 - 1)
     checkpoint(body["checkpoint"])
+    if "episode" in body:
+        episode(body["episode"])
 
 
 def _checkpoints(body: dict[str, Any]) -> None:
@@ -416,11 +468,18 @@ def _outcomes(body: dict[str, Any]) -> None:
         _match(item, _ITEM)
 
 
+def _episode_status(body: dict[str, Any]) -> None:
+    """Plan 12.16: the bounded archive-status read for one project."""
+    _fields(body, {"op", "project"})
+    _opaque(body["project"])
+
+
 _SHAPES: Final[dict[str, Callable[[dict[str, Any]], None]]] = {
     "capabilities": _capabilities, "lease": _lease, "append": _append, "read": _read, "list": _list, "history": _history,
     "checkpoint": _checkpoint,
     "checkpoints": _checkpoints, "purge": _purge, "purge_status": _purge_status, "export": _export, "restore": _restore,
     "restore_status": _restore_status, "verify_bind": _verify_bind, "record_outcome": _record_outcome, "outcomes": _outcomes,
+    "episode_status": _episode_status,
 }
 OPERATIONS: Final = frozenset(_SHAPES)
 UNAVAILABLE: Final[frozenset[str]] = frozenset()  # every operation is served since Task 4

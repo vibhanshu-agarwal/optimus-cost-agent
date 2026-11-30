@@ -2011,8 +2011,9 @@ class AcpDuplexAdapter:
                 elif session.memory_extractor is not None:
                     extractor = session.memory_extractor
                     session.memory_backlog = getattr(extractor, "notices", None)
-                    session.continuity = Continuity(extractor.store, workspace=Path(cwd), worktree=extractor.worktree,
-                                                    session=session.session_id)
+                    session.continuity = Continuity(
+                        extractor.store, workspace=Path(cwd), worktree=extractor.worktree, session=session.session_id,
+                        sanitize=ConversationSanitizer(self._sanitizer_inputs, workspace=Path(cwd)).sanitize_in_workspace)
                     recovery = getattr(extractor, "recovery", None)
                     session.memory_commands = MemoryCommands(
                         extractor.store, trusted=True, keyed=extractor.keyed, source=extractor.source,
@@ -3064,16 +3065,17 @@ class AcpDuplexAdapter:
         """Plan 12.11 Task 4: the settled turn's continuation checkpoint, written on a thread of its own so the turn never
         waits on the store. References only; the prompt only decides whether the turn sets the objective."""
         session = self._sessions.get(turn.session_id)
-        continuity = None if session is None else session.continuity
-        if continuity is None:
+        if session is None or session.continuity is None:
             return
+        continuity = session.continuity
         plan_hash = result.plan_hash or ""
         settled = Settled(
             sequence=max(1, int(turn.turn_seq)), run_id=turn.run_id, outcome=str(outcome.value).lower(), prompt=sanitized_user_prompt,
             plan_hash=plan_hash if re.fullmatch(r"[0-9a-f]{64}", plan_hash) else "",
             verification=tuple(item.ref for item in evidence_from(turn.run_id, result.tool_calls) if item.kind == "verification"),
             # #598: never pending. A turn commits only after its final text, and no turn with an open approval request has one.
-            responded=result.stop_reason in ("PLANNING_MODEL_REFUSED", PLANNING_ANSWERED))
+            responded=result.stop_reason in ("PLANNING_MODEL_REFUSED", PLANNING_ANSWERED),
+            episode=_episode_facts(turn, result, str(outcome.value).lower(), Path(session.cwd)))
         continuity.submit(settled)  # one ordered writer per session, off the turn's path
 
     async def _emit_memory_notices(self, session: AcpSpecSession, turn: AcpPromptTurn) -> None:
@@ -4313,13 +4315,8 @@ def _learning(turn: Any, result: Any, extractor: Any) -> tuple[dict[int, str], t
 
     approved = getattr(turn, "approved_plan", None)
     project = getattr(getattr(extractor, "store", None), "project", None)
-    if turn.execution_mode is not ExecutionMode.AGENT or approved is None or not isinstance(project, str):
-        return {}, ()
-    if (getattr(result, "run_id", None), getattr(result, "plan_hash", None), getattr(result, "approval_id", None)) != (
-            turn.run_id, approved[0], approved[1]):
-        return {}, ()  # the result is not this turn's approved run of this approval (Codex CP1 finding 3)
-    tests = memory_learning.approved_tests(getattr(result, "candidate_plan_text", None), approved[0])
-    if not tests:
+    tests = _approved_run_tests(turn, result)
+    if approved is None or not isinstance(project, str) or not tests:
         return {}, ()
     keyed = extractor.keyed
     checks = memory_learning.links_for_passing(keyed, project, tests, result.tool_calls)
@@ -4332,6 +4329,40 @@ def _learning(turn: Any, result: Any, extractor: Any) -> tuple[dict[int, str], t
                                       served={i.item: (i.version, *facts[i.item]) for i in served.items if i.item in facts},
                                       keyed=keyed, project=project, epoch=served.epoch)
     return checks, outcomes
+
+
+def _approved_run_tests(turn: Any, result: Any) -> tuple[tuple[str, ...], ...] | None:
+    """The TESTs of a committed Agent run of this turn's exact approved artifact, or None for any other turn: the result must be
+    this turn's run of this approval (Codex CP1 finding 3) and its plan the bytes that were hashed."""
+    from optimus.agent.directives import approved_tests
+
+    approved = getattr(turn, "approved_plan", None)
+    if turn.execution_mode is not ExecutionMode.AGENT or approved is None:
+        return None
+    if (getattr(result, "run_id", None), getattr(result, "plan_hash", None), getattr(result, "approval_id", None)) != (
+            turn.run_id, approved[0], approved[1]):
+        return None
+    return approved_tests(getattr(result, "candidate_plan_text", None), approved[0]) or None
+
+
+def _episode_facts(turn: Any, result: Any, outcome: str, workspace: Path) -> Any:
+    """Plan 12.16: the settled turn's host facts for the plaintext task archive, captured now at the settlement handoff by file
+    reads only (screening and the commit subject run on the checkpoint writer). The scan material stays in RAM: what the turn
+    sent besides the user's words, the approved plan's text and the statements it was served. None when it cannot be captured."""
+    from optimus.context import memory_episode
+
+    try:
+        sources = None if turn.attached is None else turn.attached.memory_sources()
+        plan_text = getattr(result, "candidate_plan_text", None)
+        if sources is not None and plan_text:
+            sources = (*sources, plan_text)
+        served = getattr(turn, "served_memory", None)
+        return memory_episode.capture(workspace=workspace, outcome=outcome, tool_calls=result.tool_calls,
+                                      plan_tests=_approved_run_tests(turn, result), sources=sources,
+                                      served=() if served is None else tuple(item.statement for item in served.items))
+    except Exception as exc:  # noqa: BLE001 - a capture fault costs the turn its episode, never its checkpoint
+        _LOG.warning("Memory episode capture failed (%s); this checkpoint has no episode", type(exc).__name__)
+        return None
 
 
 def _memory_report(session: AcpSpecSession) -> Callable[[Any], None]:

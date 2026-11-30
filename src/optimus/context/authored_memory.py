@@ -140,9 +140,11 @@ class GatewayMemoryStore:
         reply = self.call("history", project=self.project, item=item, limit=limit, **({"before": before} if before else {}))
         return list(reply["versions"]), bool(reply["more"])
 
-    def checkpoint(self, token: int, point: ContinuationCheckpoint) -> CheckpointResult:
-        """One settled turn's continuation checkpoint, under the project's lease; a retry of the same one replays it."""
-        reply = self.call("checkpoint", project=self.project, token=token, checkpoint=point.to_record())
+    def checkpoint(self, token: int, point: ContinuationCheckpoint, *, episode: dict[str, Any] | None = None) -> CheckpointResult:
+        """One settled turn's continuation checkpoint, under the project's lease; a retry of the same one replays it. `episode`
+        (Plan 12.16) is the turn's checked summary for the plaintext task archive; the Gateway keeps it out of Redis."""
+        reply = self.call("checkpoint", project=self.project, token=token, checkpoint=point.to_record(),
+                          **({"episode": episode} if episode is not None else {}))
         return CheckpointResult(reply["session"], reply["sequence"], reply["stream_id"], reply["durable_state"], reply["projection_state"],
                                 bool(reply.get("replayed", False)))
 
@@ -159,6 +161,10 @@ class GatewayMemoryStore:
 
     def purge_status(self, item: str) -> dict[str, Any]:
         return self.call("purge_status", project=self.project, item=item)
+
+    def episode_status(self) -> dict[str, Any]:
+        """Plan 12.16: the plaintext archive's recent coverage (`unavailable`, `unknown`, `partial` or `recent`)."""
+        return self.call("episode_status", project=self.project)
 
     def capabilities(self) -> dict[str, Any]:
         return self.call("capabilities")

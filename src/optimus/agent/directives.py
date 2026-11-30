@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import ntpath
 import re
@@ -573,3 +574,15 @@ def _parse_test_command(command_text: str) -> tuple[str, ...]:
         if token.startswith("@") or shaped:
             raise AgentDirectiveParseError("unsafe TEST directive")
     return tokens
+
+
+def approved_tests(plan_text: str | None, approved_hash: str | None) -> tuple[tuple[str, ...], ...] | None:
+    """Plan 12.16 outcome credit: the TESTs of the exact artifact the user approved, in plan order, or None: no approval, or bytes
+    that are not the hashed artifact (a replaced plan never matches). Here, not in memory_learning, so the memory modules a lock
+    or setup child imports never pull in the agent runner (and its keyring closure)."""
+    if not plan_text or not approved_hash or hashlib.sha256(plan_text.encode("utf-8")).hexdigest() != approved_hash:
+        return None
+    try:
+        return tuple(tuple(test) for test in parse_agent_plan(plan_text).tests)
+    except AgentDirectiveParseError:
+        return None

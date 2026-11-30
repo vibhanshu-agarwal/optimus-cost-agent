@@ -71,7 +71,16 @@ VALID = [
     {"op": "record_outcome", "project": "p-1", "token": 1, "item": "m-0123456789abcdef", "version": 1, "run_id": "s-1:2",
      "verdict": "passed", "settled_at_ms": 1_790_000_000_000, "stream_id": "1790000000000-0", "credit": True, "epoch": ""},
     {"op": "outcomes", "project": "p-1", "items": ["m-0123456789abcdef"]},
+    {"op": "episode_status", "project": "p-1"},
 ]
+
+# Plan 12.16: the checked episode a checkpoint may carry to the plaintext archive
+_EPISODE = {"branch": "main", "head": "b" * 40, "outcome": "completed", "paths": ["src/a.py"],
+            "tests": [{"label": "tests/unit/test_a.py", "result": "passed"}, {"label": "TEST 2", "result": "not run"}],
+            "subject": "Validate archive pages"}
+VALID.append({"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT, "episode": _EPISODE})
+VALID.append({"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT,
+              "episode": {**{k: v for k, v in _EPISODE.items() if k != "subject"}, "head": "", "paths": [], "tests": []}})
 
 
 @pytest.mark.parametrize("body", VALID, ids=lambda body: f"{body['op']}-{body.get('action') or body.get('event', {}).get('action', '')}")
@@ -90,8 +99,36 @@ VALID.append(append(expected_version=1, event=event(**_RETIRE)))  # Plan 12.16: 
 _OUTCOME = {"op": "record_outcome", "project": "p-1", "token": 1, "item": "m-0123456789abcdef", "version": 1, "run_id": "s-1:2",
             "verdict": "passed", "settled_at_ms": 1_790_000_000_000, "stream_id": "1790000000000-0", "credit": True, "epoch": ""}
 
+def _checkpoint_with(**changes: Any) -> dict[str, Any]:
+    return {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT, "episode": {**_EPISODE, **changes}}
+
+
 INVALID = {
     "unknown-op": {"op": "eval"},
+    "episode-extra-field": _checkpoint_with(prompt="fix the bug"),
+    "episode-missing-field": {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT,
+                              "episode": {k: v for k, v in _EPISODE.items() if k != "tests"}},
+    "episode-not-object": {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT, "episode": []},
+    "episode-branch-space": _checkpoint_with(branch="main branch"),
+    "episode-branch-item-id": _checkpoint_with(branch="m-0123456789abcdef"),
+    "episode-head-shape": _checkpoint_with(head="abc"),
+    "episode-subject-without-head": _checkpoint_with(head=""),
+    "episode-subject-item-id": _checkpoint_with(subject="Recall m-0123456789abcdef"),
+    "episode-subject-citation": _checkpoint_with(subject="as [memory: m-01] says"),
+    "episode-subject-control": _checkpoint_with(subject="line one" + chr(10) + "line two"),
+    "episode-subject-too-long": _checkpoint_with(subject="x" * 121),
+    "episode-path-absolute": _checkpoint_with(paths=["/etc/passwd"]),
+    "episode-path-drive": _checkpoint_with(paths=["C:/x.py"]),
+    "episode-path-backslash": _checkpoint_with(paths=["src" + chr(92) + "a.py"]),
+    "episode-path-parent": _checkpoint_with(paths=["src/../../a.py"]),
+    "episode-path-duplicate": _checkpoint_with(paths=["src/a.py", "src/a.py"]),
+    "episode-path-too-many": _checkpoint_with(paths=[f"src/{n}.py" for n in range(21)]),
+    "episode-path-not-str": _checkpoint_with(paths=[1]),
+    "episode-test-result": _checkpoint_with(tests=[{"label": "TEST 1", "result": "green"}]),
+    "episode-test-extra": _checkpoint_with(tests=[{"label": "TEST 1", "result": "passed", "output": "ok"}]),
+    "episode-test-label-parent": _checkpoint_with(tests=[{"label": "../x.py", "result": "passed"}]),
+    "episode-tests-too-many": _checkpoint_with(tests=[{"label": "TEST 1", "result": "passed"}] * 21),
+    "episode-status-extra": {"op": "episode_status", "project": "p-1", "limit": 20},
     "supersede-payload": append(expected_version=1, event=event(**{**_RETIRE, "statement": "Use plain pytest asserts."})),
     "supersede-anchors": append(expected_version=1, event=event(**{**_RETIRE, "anchors": ["b-1"]})),
     "supersede-status": append(expected_version=1, event=event(**{**_RETIRE, "status": "withdrawn"})),
