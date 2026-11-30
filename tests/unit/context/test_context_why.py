@@ -171,6 +171,9 @@ def test_served_memory_is_identified_by_id_and_version_only():
     text = _text(_snapshot(served=served, memory_read="served"))
     assert "served: m-0123456789abcdef@2" in text and "read: partial; left out: 0 yours, 1 agent lessons" in text
     assert "Never push" not in text and "push rule" not in text
+    assert "agent lessons chosen by: the baseline order (kind, id, version)" in text  # Plan 12.16: the historical choice
+    ranked = memory_serving.ServedSet((item,), (), selector="strength")  # type: ignore[arg-type]
+    assert "agent lessons chosen by: strength (verified outcomes, within each kind)" in _text(_snapshot(served=ranked, memory_read="served"))
 
 
 def test_no_snapshot_and_a_later_refusal_are_said_explicitly():

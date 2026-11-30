@@ -16,7 +16,7 @@ from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time_ns
 from typing import TYPE_CHECKING, Any, Final, Literal, NotRequired, Protocol, TypedDict
 
 from context_engine import SummaryCheckpoint
@@ -561,6 +561,10 @@ class AcpPromptTurn:
     result_stop: str | None = None
     planning_rounds: int | None = None
     planning_reads: list[int] = field(default_factory=list)
+    # Plan 12.16: the valid citations of the plan artifact that awaited approval, bound to its hash, and the accepted approval
+    # (plan hash, approval ID). Outcome credit reads only these, never an intermediate reply or the completion copy.
+    plan_citations: tuple[str, tuple[tuple[str, int], ...]] | None = None
+    approved_plan: tuple[str, str] | None = None
 
     @property
     def run_id(self) -> str:
@@ -2016,7 +2020,7 @@ class AcpDuplexAdapter:
                         sanitize=ConversationSanitizer(self._sanitizer_inputs, workspace=Path(cwd)).sanitize_in_workspace,
                         brief=session.continuity.welcome, recovery=recovery, workspace=Path(cwd),
                         backups=getattr(extractor, "backups", None), imports=getattr(extractor, "imports", None),
-                        backlog=session.memory_backlog)
+                        backlog=session.memory_backlog, strength=getattr(extractor, "strength_ranking", False) is True)
                     if recovery is not None:
                         session.recovery_scheduler = RecoveryScheduler(recovery)
                         detached_request_context().run(session.recovery_scheduler.start)
@@ -2492,6 +2496,9 @@ class AcpDuplexAdapter:
                 await self._emit_grounding(turn, attached_turn.memory, planning_result.output_text)
             if turn.served_memory is not None:
                 await self._emit_citation_check(turn, planning_result.output_text)
+                if planning_result.status is AgentRunStatus.AWAITING_APPROVAL and planning_result.plan_hash:
+                    turn.plan_citations = (planning_result.plan_hash,
+                                           memory_serving.check_citations(planning_result.output_text or "", turn.served_memory).cited)
             if turn.execution_mode is ExecutionMode.CHAT:
                 return await self._finish_chat_turn(
                     request_id=request.get("id"),
@@ -2622,6 +2629,7 @@ class AcpDuplexAdapter:
                     )
                 }
             )
+            turn.approved_plan = (planning_result.plan_hash, approved_request.approval.approval_id or "")  # Plan 12.16: the accepted approval
             approved_result = await self._in_worker(
                 session,
                 turn,
@@ -3396,16 +3404,21 @@ class AcpDuplexAdapter:
         session = self._sessions.get(turn.session_id)
         extractor = None if session is None else session.memory_extractor
         hooks = None if extractor is None or turn.attached is None else turn.attached.memory_hooks()
-        if extractor is None or hooks is None or turn.attached is None:
+        if extractor is None or turn.attached is None:
             return
-        call, record = hooks
-        evidence = evidence_from(turn.run_id, result.tool_calls) if turn.execution_mode is ExecutionMode.AGENT else ()
-        if evidence:  # earlier turns, attached documents and unreported context taint what the work learned
-            evidence = (*evidence, *turn.attached.memory_lineage(turn.run_id))
-        work = CompletedWork(completion, evidence) if evidence else None
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception):  # nothing here, Plan 12.16's join included, can fail the turn
+            checks, outcomes = _learning(turn, result, extractor)
+            if hooks is None:  # no summarizer: nothing to extract, but a verified outcome needs no call (Plan 12.16)
+                if outcomes:
+                    extractor.submit(TurnInput(turn.run_id, "project", (), None, (), True, outcomes=outcomes))
+                return
+            call, record = hooks
+            evidence = evidence_from(turn.run_id, result.tool_calls, checks=checks) if turn.execution_mode is ExecutionMode.AGENT else ()
+            if evidence:  # earlier turns, attached documents and unreported context taint what the work learned
+                evidence = (*evidence, *turn.attached.memory_lineage(turn.run_id))
+            work = CompletedWork(completion, evidence) if evidence else None
             extractor.submit(TurnInput(turn.run_id, "project", (UserBlock(f"{turn.run_id}:user", sanitized_user_prompt),), work,
-                                       turn.attached.memory_sources(), True, call, record))
+                                       turn.attached.memory_sources(), True, call, record, outcomes))
 
     async def _commit_turn(
         self,
@@ -4287,6 +4300,31 @@ def _client_mcp_service(session: AcpSpecSession) -> object | None:
     if state is None:
         return None
     return state.tool_service
+
+
+def _learning(turn: Any, result: Any, extractor: Any) -> tuple[dict[int, str], tuple[Any, ...]]:
+    """Plan 12.16: for a committed, completed Agent run of the exact approved artifact, the validation links of its passing TESTs
+    (stamped at admission) and the verified outcomes of the served versions its artifact cited. Nothing for any other turn."""
+    from optimus.context import memory_learning
+
+    approved = getattr(turn, "approved_plan", None)
+    project = getattr(getattr(extractor, "store", None), "project", None)
+    if turn.execution_mode is not ExecutionMode.AGENT or approved is None or not isinstance(project, str):
+        return {}, ()
+    tests = memory_learning.approved_tests(getattr(result, "candidate_plan_text", None), approved[0])
+    if not tests:
+        return {}, ()
+    keyed = extractor.keyed
+    checks = memory_learning.links_for_passing(keyed, project, tests, result.tool_calls)
+    citations, served = getattr(turn, "plan_citations", None), getattr(turn, "served_memory", None)
+    if citations is None or citations[0] != approved[0] or served is None:
+        return checks, ()
+    links = {item: found for item, _version, found in served.checks}
+    outcomes = memory_learning.settle(run_id=turn.run_id, settled_at_ms=time_ns() // 1_000_000, plan_tests=tests,
+                                      tool_calls=result.tool_calls, cited=citations[1],
+                                      served={i.item: (i.version, links.get(i.item, ())) for i in served.items}, keyed=keyed,
+                                      project=project)
+    return checks, outcomes
 
 
 def _memory_report(session: AcpSpecSession) -> Callable[[Any], None]:

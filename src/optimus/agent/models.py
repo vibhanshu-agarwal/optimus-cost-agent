@@ -45,6 +45,9 @@ class AgentToolCall(BaseModel):
     authorization_outcome: str = "ALLOW"
     # The ACP card status it ends with; a closed set inside the schema's ToolCallStatus. Only a stopped TEST is failed (#707).
     status: Literal["completed", "failed"] = "completed"
+    # Plan 12.16: a finished TEST's process exit, read by outcome credit; None for every other call and a TEST that did not
+    # finish. In RAM only: excluded from every dump, so no record or card shape changes.
+    exit_code: int | None = Field(default=None, exclude=True)
 
 
 class AgentMcpToolOutput:

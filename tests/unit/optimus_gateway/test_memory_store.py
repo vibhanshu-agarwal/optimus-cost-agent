@@ -133,9 +133,12 @@ def test_populated_unidentified_data_is_never_marked() -> None:
 def test_capabilities_reports_only_counts_and_flags() -> None:
     store = memory_store.MemoryStore(_Redis(used=100 * 1024 * 1024), _Redis(), admission_ceiling_mb=384, cursor_key=b"k")  # type: ignore[arg-type]
     reply = store.dispatch(msc.parse_request(_CAPS))
-    assert reply == {"status": "ok", "schema_version": 1, "durable": True, "admitting": True, "used_mb": 100, "admission_ceiling_mb": 384}
+    assert reply == {"status": "ok", "schema_version": 1, "durable": True, "admitting": True, "used_mb": 100, "admission_ceiling_mb": 384,
+                     "strength_ranking": False}
     full = memory_store.MemoryStore(_Redis(used=384 * 1024 * 1024), _Redis(), admission_ceiling_mb=384, cursor_key=b"k")  # type: ignore[arg-type]
     assert full.dispatch(msc.parse_request(_CAPS))["admitting"] is False
+    ranked = memory_store.MemoryStore(_Redis(), _Redis(), admission_ceiling_mb=384, cursor_key=b"k", strength_ranking=True)  # type: ignore[arg-type]
+    assert ranked.dispatch(msc.parse_request(_CAPS))["strength_ranking"] is True  # Plan 12.16: only from its own configuration
 
 
 @pytest.mark.parametrize("body", [b"", b"[]", b"not json", b'{"op": "flushall"}', b'{"op": "capabilities", "key": "omem:*"}', b"\xff"])

@@ -207,6 +207,7 @@ class AgentToolbox:
             tool_name="test_runner",
             summary=f"ran {command_text} exit={result.returncode}",
             authorization_outcome="ALLOW",
+            exit_code=result.returncode,
         )
 
     def mcp_list_tools(self, server: str) -> tuple[AgentMcpToolOutput, AgentToolCall]:

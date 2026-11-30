@@ -614,3 +614,43 @@ def test_a_setup_that_cannot_take_the_lock_configures_nothing(monkeypatch: pytes
         with pytest.raises(memory_setup.MemorySetupError, match="Another memory setup"):
             _run(tmp_path, keyring)
     assert sc.config_literal(sc.memory_store_root(tmp_path)) is None and not keyring._store
+
+
+def _store_document(**changes: Any) -> dict[str, Any]:
+    settings = memory_setup.shipped_store_defaults()
+    return {"schema_version": 1, "resource": "optimus-memory-store-test", "credential_name": "n", "acl_sha256": "0" * 64, **settings, **changes}
+
+
+def test_old_store_bytes_still_parse_and_mean_strength_ranking_off(tmp_path: Path) -> None:
+    """Plan 12.16: the exact v1 shape stays valid, unchanged in bytes and literal, and reads as the dormant default."""
+    assert sc._parse(json.dumps(_store_document()).encode()).strength_ranking_enabled is False
+    path = _run(tmp_path)
+    before = sc.config_literal(path.parent)
+    assert sc.read(path.parent)[1].strength_ranking_enabled is False and sc.config_literal(path.parent) == before  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_v2_carries_the_strength_ranking_flag(enabled: bool) -> None:
+    document = _store_document(schema_version=2, strength_ranking_enabled=enabled)
+    assert sc._parse(json.dumps(document).encode()).strength_ranking_enabled is enabled
+
+
+@pytest.mark.parametrize("document", [
+    _store_document(schema_version=2, strength_ranking_enabled=1),
+    _store_document(schema_version=2, strength_ranking_enabled="true"),
+    _store_document(schema_version=2, strength_ranking_enabled=None),
+    _store_document(schema_version=2),
+    _store_document(strength_ranking_enabled=False),  # v1 never carries it
+    _store_document(schema_version=3, strength_ranking_enabled=False),
+], ids=["int", "string", "null", "v2-without", "v1-with", "v3"])
+def test_a_bad_flag_or_a_mixed_shape_is_refused(document: dict[str, Any]) -> None:
+    with pytest.raises(sc.MemoryStoreConfigError):
+        sc._parse(json.dumps(document).encode())
+
+
+def test_changing_the_flag_changes_the_approved_literal(tmp_path: Path) -> None:
+    path = _run(tmp_path)
+    before = sc.config_literal(path.parent)
+    document = {**json.loads(path.read_text(encoding="utf-8")), "schema_version": 2, "strength_ranking_enabled": False}
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert sc.read(path.parent)[2] is None and sc.config_literal(path.parent) != before  # a new launch approval is needed

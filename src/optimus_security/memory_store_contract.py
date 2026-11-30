@@ -378,11 +378,39 @@ def _restore_status(body: dict[str, Any]) -> None:
     _match(body["generation"], _DIGEST)
 
 
+VERDICTS: Final = ("passed", "failed")  # Plan 12.16: an approved TEST's eligible verdicts; every other terminal records nothing
+MAX_OUTCOME_ITEMS: Final = 100  # items per `outcomes` read: one list page
+
+
+def _record_outcome(body: dict[str, Any]) -> None:
+    """Plan 12.16: one verified outcome for an item's exact version: its run, verdict and settlement time. No command, output or
+    test name: only what the host already derived."""
+    _fields(body, {"op", "project", "token", "item", "version", "run_id", "verdict", "settled_at_ms"})
+    _opaque(body["project"])
+    _integer(body["token"], 1, 2**63 - 1)
+    _match(body["item"], _ITEM)
+    _integer(body["version"], 1, MAX_VERSION)
+    _opaque(body["run_id"])
+    if body["verdict"] not in VERDICTS:
+        raise _refuse()
+    _integer(body["settled_at_ms"], 0, 2**53)
+
+
+def _outcomes(body: dict[str, Any]) -> None:
+    _fields(body, {"op", "project", "items"})
+    _opaque(body["project"])
+    items = body["items"]
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_OUTCOME_ITEMS or len(set(map(str, items))) != len(items):
+        raise _refuse()
+    for item in items:
+        _match(item, _ITEM)
+
+
 _SHAPES: Final[dict[str, Callable[[dict[str, Any]], None]]] = {
     "capabilities": _capabilities, "lease": _lease, "append": _append, "read": _read, "list": _list, "history": _history,
     "checkpoint": _checkpoint,
     "checkpoints": _checkpoints, "purge": _purge, "purge_status": _purge_status, "export": _export, "restore": _restore,
-    "restore_status": _restore_status, "verify_bind": _verify_bind,
+    "restore_status": _restore_status, "verify_bind": _verify_bind, "record_outcome": _record_outcome, "outcomes": _outcomes,
 }
 OPERATIONS: Final = frozenset(_SHAPES)
 UNAVAILABLE: Final[frozenset[str]] = frozenset()  # every operation is served since Task 4

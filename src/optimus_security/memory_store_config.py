@@ -33,6 +33,7 @@ KEY_PATTERN = "omem:*"
 _MAX_BYTES = 16 * 1024
 _KEYS = frozenset({"schema_version", "resource", "image", "container", "volume", "host", "port", "user", "credential_name",
                    "maxmemory_mb", "admission_ceiling_mb", "acl_sha256"})
+_KEYS_V2 = _KEYS | {"strength_ranking_enabled"}  # Plan 12.16: v2 adds only the dormant ranker's launch-bound switch
 _NAME = re.compile(r"[A-Za-z0-9_.@:/-]{1,128}")
 _RESOURCE = re.compile(r"[a-z0-9-]{8,64}")
 _IMAGE = re.compile(r"[a-z0-9./_-]+@sha256:[0-9a-f]{64}")
@@ -60,6 +61,7 @@ class MemoryStoreConfig:
     maxmemory_mb: int
     admission_ceiling_mb: int  # new saves stop here; the rest of maxmemory is reserved for withdrawal, purge and control
     acl_sha256: str
+    strength_ranking_enabled: bool = False  # Plan 12.16: v1 bytes mean off; activation needs its own approval
 
 
 def memory_store_root(config_root: Path) -> Path:
@@ -111,7 +113,10 @@ def _parse(data: bytes) -> MemoryStoreConfig:
         document = json.loads(data)
     except (ValueError, UnicodeDecodeError):
         raise MemoryStoreConfigError("malformed") from None
-    if not isinstance(document, dict) or set(document) != _KEYS or document["schema_version"] != 1:
+    if not isinstance(document, dict) or (document.get("schema_version"), set(document)) not in ((1, _KEYS), (2, _KEYS_V2)):
+        raise MemoryStoreConfigError("schema")
+    enabled = document.get("strength_ranking_enabled", False)
+    if type(enabled) is not bool:
         raise MemoryStoreConfigError("schema")
     if not all(isinstance(document[key], str) for key in ("resource", "image", "container", "volume", "host", "user", "credential_name", "acl_sha256")):
         raise MemoryStoreConfigError("schema")
@@ -133,7 +138,7 @@ def _parse(data: bytes) -> MemoryStoreConfig:
         raise MemoryStoreConfigError("digest")
     return MemoryStoreConfig(
         document["resource"], document["image"], document["container"], document["volume"], document["host"], port, document["user"],
-        document["credential_name"], maxmemory, ceiling, document["acl_sha256"],
+        document["credential_name"], maxmemory, ceiling, document["acl_sha256"], enabled,
     )
 
 

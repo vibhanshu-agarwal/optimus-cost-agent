@@ -473,6 +473,35 @@ def _result(stream_id: str, record: dict[str, Any]) -> dict[str, Any]:
     return {"session": record["checkpoint"]["session"], "sequence": record["checkpoint"]["sequence"], "stream_id": stream_id}
 
 
+
+_RETAINED: Final = 16  # Plan 12.16: distinct successful runs kept per item version (memory_learning.MAX_RETAINED)
+
+
+def _outcome_state(raw: bytes | None, current: dict[str, Any]) -> dict[str, Any]:
+    """The stored outcome evidence for the exact version and event of current, or a neutral state for anything else."""
+    neutral: dict[str, Any] = {"version": current["version"], "event": current["event_id"], "latest": None, "passed": []}
+    if raw is None:
+        return neutral
+    try:
+        state = json.loads(raw)
+    except ValueError:
+        return neutral
+    if not isinstance(state, dict) or state.get("version") != current["version"] or state.get("event") != current["event_id"]:
+        return neutral
+    return state
+
+
+def _merge_outcome(state: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    entry = [body["settled_at_ms"], body["run_id"]]
+    latest = state["latest"]
+    if latest is None or entry > latest[:2]:  # the same run never changes its verdict: the first write wins
+        latest = [*entry, body["verdict"]]
+    passed = state["passed"]
+    if body["verdict"] == "passed" and all(run != body["run_id"] for _at, run in passed):
+        passed = sorted([*passed, entry], reverse=True)[:_RETAINED]
+    return {**state, "latest": latest, "passed": passed}
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
@@ -491,8 +520,9 @@ class MemoryStore:
 
     def __init__(self, client: redis.Redis, writer: redis.Redis, *, admission_ceiling_mb: int, cursor_key: bytes,
                  journal: PurgeJournal | None = None, inventory: Callable[[float], Inventory] | None = None,
-                 recovery_key: bytes | None = None) -> None:
+                 recovery_key: bytes | None = None, strength_ranking: bool = False) -> None:
         self._purge_journal = journal
+        self._strength_ranking = strength_ranking  # Plan 12.16: from this Gateway's own approved store configuration
         self._recovery_key = recovery_key  # HMAC key for recovery generations, derived from the ACL password; None refuses them
         self._inventory = inventory  # lists the data directory; without one no purge's disk step is ever shown complete
         self._redis = client
@@ -681,6 +711,7 @@ class MemoryStore:
             "admitting": used < self._ceiling_bytes and not self._fsync_failed,
             "used_mb": used // _MIB,
             "admission_ceiling_mb": self._admission_ceiling_mb,
+            "strength_ranking": self._strength_ranking,  # Plan 12.16: the host ranks by strength only when both sides say so
         }
 
     # --- leases --------------------------------------------------------------------------------------------------------
@@ -796,6 +827,11 @@ class MemoryStore:
         if _text(pipe.get(lease) or b"").split(":", 1)[0] != str(token):
             pipe.unwatch()
             raise msc.MemoryRequestError("LEASE_LOST", 409)
+        return self._head_fold(pipe, project)
+
+    def _head_fold(self, pipe: Any, project: str) -> tuple[_Fold, str]:
+        """Inside a watching pipeline: the writer's fold advanced to the stream's head."""
+        stream = self._key(project, "events")
         newest = pipe.xrevrange(stream, count=1)
         head = _text(newest[0][0]) if newest else "0-0"
         fold = self._writer_folds.setdefault(project, _Fold())
@@ -803,6 +839,79 @@ class MemoryStore:
             fold = self._writer_folds[project] = _Fold()  # the stream went back: rebuild, never trust the cache
         fold.advance(pipe, stream, self._key(project, "payloads"), head, self._on_time)
         return fold, head
+
+    def _op_record_outcome(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Plan 12.16: one verified outcome for an item's exact current version, under the lease and fenced by the item's event:
+        any append since the read retries, and an item no longer at that active version is refused. The hash keeps the latest
+        eligible verdict by (settled_at_ms, run_id) and the newest _RETAINED successful runs; a replay, or a success older
+        than a full window, changes nothing. Confirmed with this connection's WAITAOF."""
+        project, item = body["project"], body["item"]
+        outcomes = self._key(project, "outcomes")
+        with self._writing():
+            connection = int(self._writer.client_id())
+            self._check_links()
+            for _ in range(_WATCH_ATTEMPTS):
+                with _pipeline(self._writer) as pipe:
+                    try:
+                        fold, _head = self._writer_fold(pipe, project, body["token"])
+                        pipe.watch(outcomes)
+                        current = fold.items.get(item)
+                        if current is None or current["version"] != body["version"] or current["status"] != "active" or (
+                                current["trust"] == "off"):
+                            pipe.unwatch()
+                            raise msc.MemoryRequestError("OUTCOME_STALE", 409)
+                        state = _outcome_state(pipe.hmget(outcomes, [item])[0], current)
+                        merged = _merge_outcome(state, body)
+                        if merged == state:
+                            pipe.unwatch()
+                        else:
+                            self._on_time()
+                            pipe.multi()
+                            pipe.hset(outcomes, item, _json(merged))
+                            self._execute(pipe)
+                    except WatchError:
+                        self._after_watch_error(connection)
+                        continue
+                if merged == state:
+                    self._writer.incr(self._key(project, "sync"))  # a replay: this connection's WAITAOF must still cover it
+                durable = self._durable(connection)
+                return {"status": "ok", "recorded": merged != state, "durable_state": "confirmed" if durable else "unconfirmed"}
+            raise msc.MemoryRequestError("MEMORY_CONTENDED", 409)
+
+    def _op_outcomes(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Plan 12.16: the named items' outcome evidence for their current active versions, captured with the item events in one
+        watched transaction that also moves the sync marker, and answered only after this connection's WAITAOF covers it.
+        Evidence of another version or event is left out. Without that proof, MEMORY_UNAVAILABLE: the host keeps the baseline."""
+        project = body["project"]
+        outcomes = self._key(project, "outcomes")
+        with self._writing():
+            connection = int(self._writer.client_id())
+            self._check_links()
+            for _ in range(_WATCH_ATTEMPTS):
+                with _pipeline(self._writer) as pipe:
+                    try:
+                        pipe.watch(outcomes, self._key(project, "events"))
+                        fold, _head = self._head_fold(pipe, project)
+                        raws = pipe.hmget(outcomes, list(body["items"]))
+                        self._on_time()
+                        pipe.multi()
+                        pipe.incr(self._key(project, "sync"))
+                        self._execute(pipe)
+                    except WatchError:
+                        self._after_watch_error(connection)
+                        continue
+                if not self._durable(connection):
+                    raise msc.MemoryRequestError("MEMORY_UNAVAILABLE", 503)
+                found: dict[str, Any] = {}
+                for item, raw in zip(body["items"], raws, strict=True):
+                    current = fold.items.get(item)
+                    if current is None or current["status"] != "active" or current["trust"] == "off":
+                        continue
+                    state = _outcome_state(raw, current)
+                    if state["latest"] is not None or state["passed"]:
+                        found[item] = {"version": state["version"], "latest": state["latest"], "passed": state["passed"]}
+                return {"status": "ok", "outcomes": found}
+            raise msc.MemoryRequestError("MEMORY_CONTENDED", 409)
 
     @staticmethod
     def _execute(pipe: Any) -> list[Any]:
@@ -845,6 +954,8 @@ class MemoryStore:
                             pipe.xadd(stream, {"e": _json(record)})
                             if payload is not None:
                                 pipe.hset(payloads, record["event"]["event_id"], _json(payload))
+                            if record["type"] == "event" and record["event"]["action"] != "admit":
+                                pipe.hdel(self._key(project, "outcomes"), record["event"]["item"])  # Plan 12.16: its version retired
                             replies = self._execute(pipe)
                             stream_id = _text(replies[2 if archive is not None else 0])
                             if archive is not None:
@@ -1253,7 +1364,7 @@ class MemoryStore:
                     pipe.xadd(stream, {"e": _json(record)})
                     if kept is not None:
                         pipe.hset(payloads, record["event"]["event_id"], _json(kept))
-                pipe.delete(staged, cursor_key)
+                pipe.delete(staged, cursor_key, self._key(project, "outcomes"))  # Plan 12.16: a restore starts neutral
                 pipe.set(self._key(project, "restored"), body["generation"])
                 replies = self._execute(pipe)
             except WatchError:
@@ -1347,6 +1458,7 @@ class MemoryStore:
                             pipe.xadd(stream, {"e": _json(record)})
                             if fold.history.get(item):
                                 pipe.hdel(payloads, *fold.history[item])
+                            pipe.hdel(self._key(project, "outcomes"), item)  # Plan 12.16: purge ends eligibility
                             stream_id = _text(self._execute(pipe)[0])
                     except WatchError:
                         self._after_watch_error(connection)
@@ -1571,7 +1683,8 @@ def build_memory_store_service(config: MemoryStoreConfig, *, keyring_backend: An
     journal = PurgeJournal(journal_root, journal_key(password)) if journal_root is not None and password else None
     store = MemoryStore(connect(endpoint), connect(endpoint), admission_ceiling_mb=config.admission_ceiling_mb, cursor_key=cursor_key,
                         journal=journal, inventory=inventory or docker_inventory(config),
-                        recovery_key=recovery_key(password) if password else None)
+                        recovery_key=recovery_key(password) if password else None,
+                        strength_ranking=config.strength_ranking_enabled)
 
     def verify(deadline: float) -> None:
         if not password:

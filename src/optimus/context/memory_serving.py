@@ -22,12 +22,13 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
 from context_engine.memory_contracts import ServedMemory
+from optimus.context.memory_learning import CHECK_PREFIX, strength_order
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose
 
 MAX_OPTIONAL: Final = 3  # optional agent memories per turn (plan v5, Serving: initially three)
@@ -72,6 +73,10 @@ class ServedSet:
     reverify: tuple[tuple[str, int, str], ...] = ()  # (item, version, changed path): not served until the user edits it
     elsewhere: tuple[tuple[str, int, str], ...] = ()  # (item, version, branch): saved for another branch, not served here
     watermarks: tuple[str, ...] = ()  # #514: the confirmed stream position each listed page was answered from
+    # Plan 12.16: each listed item's validation links (`check:` lineage), which outcome credit joins at settlement, and the
+    # order that chose the optional items ("baseline": kind, id, version; "strength": the fixed score within a kind).
+    checks: tuple[tuple[str, int, tuple[str, ...]], ...] = ()
+    selector: str = "baseline"
 
     @property
     def items(self) -> tuple[ServedMemory, ...]:
@@ -86,13 +91,20 @@ EMPTY: Final = ServedSet((), ())
 
 
 def select(served: Iterable[ServedMemory], *, complete: bool = True, reverify: tuple[tuple[str, int, str], ...] = (),
-           elsewhere: tuple[tuple[str, int, str], ...] = (), watermarks: tuple[str, ...] = ()) -> ServedSet:
-    """Rank and bound what may be served. User items are protected and come first; agent lessons are optional."""
+           elsewhere: tuple[tuple[str, int, str], ...] = (), watermarks: tuple[str, ...] = (),
+           checks: tuple[tuple[str, int, tuple[str, ...]], ...] = (), scores: Mapping[tuple[str, int], int] | None = None,
+           pinned: frozenset[str] = frozenset()) -> ServedSet:
+    """Rank and bound what may be served. User items are protected and come first; agent lessons are optional. With `scores`
+    (Plan 12.16, only when strength ranking is enabled and proven), optional agent items are reordered within their kind
+    before the cut; without them the baseline order (kind, id, version) decides."""
     items = list(served)
     protected = sorted((i for i in items if i.trust == "user-authored"), key=lambda i: (_USER_RANK.get(i.kind, 9), i.item, i.version))
     optional = sorted((i for i in items if i.trust != "user-authored"), key=lambda i: (_AGENT_RANK.get(i.kind, 9), i.item, i.version))
+    if scores is not None:
+        optional = strength_order(optional, scores, pinned=pinned)
     return ServedSet(tuple(protected[:MAX_PROTECTED]), tuple(optional[:MAX_OPTIONAL]), max(0, len(optional) - MAX_OPTIONAL),
-                     max(0, len(protected) - MAX_PROTECTED), complete, reverify, elsewhere, watermarks)
+                     max(0, len(protected) - MAX_PROTECTED), complete, reverify, elsewhere, watermarks, checks,
+                     "baseline" if scores is None else "strength")
 
 
 def _digest(policy: FilePolicy, relative: str) -> str | None:
@@ -176,12 +188,17 @@ def changed_file(lineage: Iterable[str], root: Path | None, policy: FilePolicy |
     return None
 
 
-def from_store(store: Any, scope: str, *, root: Path | None = None, branch: str | None = None) -> ServedSet:
+def from_store(store: Any, scope: str, *, root: Path | None = None, branch: str | None = None,
+               strength: Callable[[Sequence[ServedMemory]], Mapping[tuple[str, int], int] | None] | None = None) -> ServedSet:
     """The project's servable items, read now from the store's confirmed view. A store error raises: the caller serves none.
-    `root` and `branch` are the session's workspace and current branch; each item's conditions are checked against them."""
+    `root` and `branch` are the session's workspace and current branch; each item's conditions are checked against them.
+    `strength` (Plan 12.16) scores the servable agent items; None (the dormant default), or a None answer (no proof), keeps
+    the baseline order."""
     from context_engine.memory_projection import ItemState
 
     found: list[ServedMemory] = []
+    checks: list[tuple[str, int, tuple[str, ...]]] = []
+    pinned: set[str] = set()
     reverify: list[tuple[str, int, str]] = []
     elsewhere: list[tuple[str, int, str]] = []
     policy = FilePolicy(root) if root is not None else None  # read afresh each turn: an ignore file may have changed
@@ -205,9 +222,14 @@ def from_store(store: Any, scope: str, *, root: Path | None = None, branch: str 
                 reverify.append((state.item, state.version, changed))
                 continue
             found.append(state.served())
+            checks.append((state.item, state.version, tuple(ref for ref in state.lineage if ref.startswith(CHECK_PREFIX))))
+            if any(ref.startswith(FILE_PREFIX) for ref in state.lineage):
+                pinned.add(state.item)
         if cursor is None:
-            return select(found, reverify=tuple(reverify), elsewhere=tuple(elsewhere), watermarks=tuple(watermarks))
-    return select(found, complete=False, reverify=tuple(reverify), elsewhere=tuple(elsewhere), watermarks=tuple(watermarks))
+            break
+    scores = None if strength is None else strength([i for i in found if i.trust == "agent-derived"])
+    return select(found, complete=cursor is None, reverify=tuple(reverify), elsewhere=tuple(elsewhere), watermarks=tuple(watermarks),
+                  checks=tuple(checks), scores=scores, pinned=frozenset(pinned))
 
 
 def render(served: ServedSet, *, sanitize: Callable[[str], str] = lambda text: text) -> str:

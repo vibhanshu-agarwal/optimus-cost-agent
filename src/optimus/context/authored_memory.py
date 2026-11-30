@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any
 
 from context_engine.memory_contracts import (
@@ -140,6 +140,21 @@ class GatewayMemoryStore:
 
     def purge_status(self, item: str) -> dict[str, Any]:
         return self.call("purge_status", project=self.project, item=item)
+
+    def capabilities(self) -> dict[str, Any]:
+        return self.call("capabilities")
+
+    def record_outcome(self, token: int, outcome: Any) -> bool:
+        """Plan 12.16: one verified outcome (`memory_learning.Outcome`) under the project's lease. True only once the store
+        confirmed it on disk; a stale version raises MemoryStoreRefused("OUTCOME_STALE")."""
+        reply = self.call("record_outcome", project=self.project, token=token, item=outcome.item, version=outcome.version,
+                          run_id=outcome.run_id, verdict=outcome.verdict, settled_at_ms=outcome.settled_at_ms)
+        return reply.get("durable_state") == "confirmed"
+
+    def outcomes(self, items: Sequence[str]) -> dict[str, Any]:
+        """Plan 12.16: the outcome evidence of up to one page of items at their current versions, proven on disk by the store.
+        Raises MemoryStoreUnavailable without that proof: the caller keeps the baseline order."""
+        return dict(self.call("outcomes", project=self.project, items=list(items))["outcomes"])
 
     def user_items(self, scope: str, *, limit: int) -> list[ExistingItem]:
         """Live user-authored items in one scope, for a retraction to name; at most `limit`, never the payloads."""

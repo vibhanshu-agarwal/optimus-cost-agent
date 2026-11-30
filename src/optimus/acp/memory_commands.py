@@ -335,8 +335,11 @@ class MemoryCommands:
                  scope: str = "project", source: Callable[[str], str | None] = lambda _block: None,
                  source_digest: Callable[[str], str] | None = None, recovery: Any = None, workspace: Path | None = None,
                  brief: Callable[[memory_serving.ServedSet], str] | None = None, registry_recovery: Any = None,
-                 backups: Any = None, imports: Any = None, backlog: Any = None) -> None:
+                 backups: Any = None, imports: Any = None, backlog: Any = None, strength: bool = False,
+                 clock_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000) -> None:
         self._store, self._trusted, self._sanitize, self._keyed = store, trusted, sanitize, keyed
+        # Plan 12.16: the host's approved store configuration enables strength ranking; the Gateway must agree once per session.
+        self._strength, self._clock_ms, self._strength_agreed = strength, clock_ms, False
         self._scope = scope
         self._source = source
         self._source_digest = source_digest
@@ -369,7 +372,37 @@ class MemoryCommands:
         """What a turn is served now: the project's servable items whose conditions hold in this workspace on its current
         branch. A store error raises."""
         branch = current_branch(self._workspace) if self._workspace is not None else None
-        return memory_serving.from_store(self._store, self._scope, root=self._workspace, branch=branch)
+        strength = self._strength_scores if self._strength and self._gateway_agrees() else None  # dormant: no extra read
+        return memory_serving.from_store(self._store, self._scope, root=self._workspace, branch=branch, strength=strength)
+
+    def _gateway_agrees(self) -> bool:
+        """Plan 12.16: strength ranking only when the attached Gateway, started from the same approved configuration, says it is
+        enabled. A legacy Gateway (no such capability) or one started without it permits the baseline only."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        if not self._strength_agreed:
+            try:
+                self._strength_agreed = self._store.capabilities().get("strength_ranking") is True
+            except (MemoryStoreUnavailable, MemoryStoreRefused):
+                return False  # asked again next turn
+            if not self._strength_agreed:
+                self._strength = False  # mismatched attachment: baseline for the rest of the session
+        return self._strength_agreed
+
+    def _strength_scores(self, items: Sequence[Any]) -> dict[tuple[str, int], int] | None:
+        """Plan 12.16: points for the servable agent items from their proven outcome evidence; None without proof."""
+        from optimus.context import memory_learning
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        names = list(dict.fromkeys(i.item for i in items))[:msc.MAX_OUTCOME_ITEMS]
+        if not names:
+            return {}
+        try:
+            found = self._store.outcomes(names)
+        except (MemoryStoreUnavailable, MemoryStoreRefused):
+            return None
+        now = self._clock_ms()
+        return {(item, entry["version"]): memory_learning.points([at for at, _run in entry["passed"]], now) for item, entry in found.items()}
 
     def _conditions(self, lineage: Sequence[str], *, live: bool) -> str:
         """How `/memory` shows an item's host conditions: its branch, and a pinned file that changed."""

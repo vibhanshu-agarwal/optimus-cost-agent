@@ -6825,6 +6825,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus_gateway.memory_store:MemoryStore._op_record_outcome:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 writes one item version's outcome evidence (version, event id, latest settlement time, run id and verdict, and at most 16 successful run ids with their times) into the project's outcome hash under the item id, from validated fields only; no command, output or memory text, and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_store_outcomes.py::test_the_newest_sixteen_successes_are_kept_and_an_older_one_after_rollover_changes_nothing",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus_gateway.memory_store:MemoryStore._settle:exception_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection: a Redis refusal's text is only tested for 'in progress' to tell a concurrent rewrite from a real error; it is never logged or returned, and other refusals propagate to the service's stable code.",

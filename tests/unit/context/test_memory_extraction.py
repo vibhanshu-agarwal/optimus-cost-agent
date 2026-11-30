@@ -149,6 +149,27 @@ def test_an_optional_agent_lesson_needs_complete_inside_lineage() -> None:
     assert _agent(["ev-1"], work, kind="preference") == []  # an agent never proposes a user kind
 
 
+def test_admission_stamps_the_validation_link_of_a_cited_passing_approved_check_only() -> None:
+    """Plan 12.16: the link is stamped only from cited evidence that is a passing approved TEST; the item's id is unchanged."""
+    from optimus.agent.models import AgentToolCall
+
+    calls = [AgentToolCall(tool_name="test_runner", summary="ran pytest a", exit_code=0),
+             AgentToolCall(tool_name="write_file", summary="wrote src/app.py"),
+             AgentToolCall(tool_name="test_runner", summary="ran pytest b", exit_code=1)]
+    evidence = mx.evidence_from("r", calls, checks={0: "check:" + "a" * 32})
+    assert [(item.ref, item.kind, item.check) for item in evidence] == [
+        ("r:tool:0", "verification", "check:" + "a" * 32), ("r:tool:1", "edit", None), ("r:tool:2", "verification", None)]
+    work = mx.CompletedWork("fixed", evidence)
+    (linked,) = _agent(["r:tool:0"], work)
+    (failed,) = _agent(["r:tool:2"], work)
+    assert linked.candidate.evidence == ("r:tool:0", "check:" + "a" * 32)
+    assert failed.candidate.evidence == ("r:tool:2",)  # admitted on a failing check: no link, so never creditable
+    assert linked.candidate.idempotency_key == _agent(["r:tool:0"], mx.CompletedWork("fixed", tuple(
+        mx.Evidence(e.ref, e.kind) for e in evidence)))[0].candidate.idempotency_key
+    decision = memory_gate.admit(linked.candidate, linked.verdict)
+    assert decision.draft.lineage == ("r:tool:0", "check:" + "a" * 32)  # type: ignore[union-attr]
+
+
 @pytest.mark.parametrize("tainting", [mx.Evidence("ev-2", "document"), mx.Evidence("ev-2", "command", external=True)])
 def test_a_turn_that_read_a_document_or_anything_outside_vouches_for_nothing(tainting: mx.Evidence) -> None:
     """Tainted by presence: citing only the test run does not hide that the work may be following a README's instruction."""

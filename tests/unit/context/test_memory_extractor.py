@@ -429,3 +429,25 @@ def test_a_refused_receipt_never_drops_the_attempts_after_it() -> None:
     _until(outcomes, 1)
     extractor.close()
     assert offered == ["a-1", "a-2"] and outcomes[0].incomplete == "extractor_fault" and not outcomes[0].notices
+
+
+def test_verified_outcomes_are_written_under_the_lease_on_the_worker_with_no_model_call() -> None:
+    """Plan 12.16: the settled turn's outcomes go through the post-task worker; a stale version is refused by the store's fence."""
+    from optimus.context import memory_learning as ml
+    from tests.unit.optimus_gateway.test_memory_store_commit import append, call, event, lease
+
+    service, _server, _ = store()
+    token = lease(service, owner="seed")
+    assert append(service, token, event(trust="agent-derived", kind="lesson"))[0] == 200
+    call(service, {"op": "lease", "project": "p-1", "owner": "seed", "action": "release", "token": token})
+    upstream = _Upstream()
+    outcomes: list[mx.Outcome] = []
+    extractor = mx.MemoryExtractor(store=_adapter(service), settlement=TurnSettlement(session_id="s"), bind=upstream.bind,
+                                   sanitize=lambda value: value, report=outcomes.append)
+    item = "m-0123456789abcdef"
+    credit, stale = ml.Outcome(item, 1, "s:2", "passed", 1_000), ml.Outcome(item, 2, "s:2", "passed", 1_000)
+    extractor.submit(mx.TurnInput("s:2", "s-1", (), None, (), True, outcomes=(credit, stale)))
+    _until(outcomes, 1)
+    assert (outcomes[0].purpose, outcomes[0].refusals, upstream.calls) == (mx.OUTCOME_PURPOSE, ("OUTCOME_STALE",), [])
+    assert extractor.store.outcomes([item]) == {item: {"version": 1, "latest": [1_000, "s:2", "passed"], "passed": [[1_000, "s:2"]]}}
+    extractor.close()

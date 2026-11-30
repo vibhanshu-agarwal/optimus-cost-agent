@@ -68,6 +68,9 @@ VALID = [
      "head": "1-9", "frontier": {"deletions": 0, "last": ""}, "withdrawn": ["m-0123456789abcdef"], "bind": _KEY, "journal": 0,
      "purged": []},
     {"op": "restore_status", "project": "p-1", "generation": _KEY},
+    {"op": "record_outcome", "project": "p-1", "token": 1, "item": "m-0123456789abcdef", "version": 1, "run_id": "s-1:2",
+     "verdict": "passed", "settled_at_ms": 1_790_000_000_000},
+    {"op": "outcomes", "project": "p-1", "items": ["m-0123456789abcdef"]},
 ]
 
 
@@ -80,8 +83,20 @@ def test_the_operation_set_is_closed_and_complete() -> None:
     assert {body["op"] for body in VALID} == msc.OPERATIONS
 
 
+_OUTCOME = {"op": "record_outcome", "project": "p-1", "token": 1, "item": "m-0123456789abcdef", "version": 1, "run_id": "s-1:2",
+            "verdict": "passed", "settled_at_ms": 1_790_000_000_000}
+
 INVALID = {
     "unknown-op": {"op": "eval"},
+    "outcome-verdict": {**_OUTCOME, "verdict": "unknown"},
+    "outcome-version-0": {**_OUTCOME, "version": 0},
+    "outcome-negative-time": {**_OUTCOME, "settled_at_ms": -1},
+    "outcome-run-shape": {**_OUTCOME, "run_id": "a b"},
+    "outcome-extra": {**_OUTCOME, "command": "pytest"},
+    "outcomes-empty": {"op": "outcomes", "project": "p-1", "items": []},
+    "outcomes-too-many": {"op": "outcomes", "project": "p-1", "items": [f"m-{n:016x}" for n in range(101)]},
+    "outcomes-item-shape": {"op": "outcomes", "project": "p-1", "items": ["omem:x"]},
+    "outcomes-duplicate": {"op": "outcomes", "project": "p-1", "items": ["m-0123456789abcdef", "m-0123456789abcdef"]},
     "extra-field": {"op": "capabilities", "key": "omem:x"},
     "missing-field": {"op": "read", "project": "p-1"},
     "project-with-space": {"op": "read", "project": "p 1", "item": "m-0123456789abcdef"},
