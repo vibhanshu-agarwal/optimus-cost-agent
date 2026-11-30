@@ -28,6 +28,8 @@ repos:
         name: "optimus-check: ast-grep"
         entry: ast-grep scan --config sgconfig.yml
         language: node
+        # #740: unpinned, nodeenv on Windows takes "latest" and cannot parse a pre-release; Node 22 matches CI.
+        language_version: "22.23.5"
         additional_dependencies:
           - "@ast-grep/cli@0.36.2"
         pass_filenames: false
