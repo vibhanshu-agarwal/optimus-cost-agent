@@ -1,0 +1,10 @@
+{
+  "name": "optimus-acp-scenarios",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pins the independent ACP client (acpx) that drives Optimus in the agent-run scenario suite (#748).",
+  "dependencies": {
+    "acpx": "0.23.0"
+  }
+}
