@@ -72,6 +72,10 @@ VALID = [
      "verdict": "passed", "settled_at_ms": 1_790_000_000_000, "stream_id": "1790000000000-0", "credit": True, "epoch": ""},
     {"op": "outcomes", "project": "p-1", "items": ["m-0123456789abcdef"]},
     {"op": "episode_status", "project": "p-1"},
+    {"op": "episodes", "project": "p-1"},
+    {"op": "episode", "project": "p-1", "episode_id": "ep-0123456789abcdef"},
+    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-0123456789abcdef", "digest": "a" * 64, "ledger": "b" * 32,
+     "action": "c" * 64},
 ]
 
 # Plan 12.16: the checked episode a checkpoint may carry to the plaintext archive

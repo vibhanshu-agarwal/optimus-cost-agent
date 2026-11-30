@@ -474,12 +474,43 @@ def _episode_status(body: dict[str, Any]) -> None:
     _opaque(body["project"])
 
 
+MAX_EPISODE_PAGE: Final = 10  # live episodes per `/memory episodes` page
+_EPISODE_ID = re.compile(r"ep-[0-9a-f]{16}")
+_LEDGER = re.compile(r"[0-9a-f]{32}")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+def _episodes(body: dict[str, Any]) -> None:
+    """Plan 12.16: one page of the project's live archived episodes, newest first; the cursor is bound to project and ledger."""
+    _fields(body, {"op", "project"}, frozenset({"cursor"}))
+    _opaque(body["project"])
+    if "cursor" in body:
+        _match(body["cursor"], _CURSOR)
+
+
+def _episode(body: dict[str, Any]) -> None:
+    """Plan 12.16: one episode of the project, as a purge confirmation shows it (live row digest and ledger instance)."""
+    _fields(body, {"op", "project", "episode_id"})
+    _opaque(body["project"])
+    _match(body["episode_id"], _EPISODE_ID)
+
+
+def _episode_purge(body: dict[str, Any]) -> None:
+    """Plan 12.16: purge one episode the user confirmed, bound to project, episode, live row digest, ledger and action."""
+    _fields(body, {"op", "project", "episode_id", "digest", "ledger", "action"})
+    _opaque(body["project"])
+    _match(body["episode_id"], _EPISODE_ID)
+    _match(body["digest"], _DIGEST)
+    _match(body["ledger"], _LEDGER)
+    _match(body["action"], _DIGEST)
+
+
 _SHAPES: Final[dict[str, Callable[[dict[str, Any]], None]]] = {
     "capabilities": _capabilities, "lease": _lease, "append": _append, "read": _read, "list": _list, "history": _history,
     "checkpoint": _checkpoint,
     "checkpoints": _checkpoints, "purge": _purge, "purge_status": _purge_status, "export": _export, "restore": _restore,
     "restore_status": _restore_status, "verify_bind": _verify_bind, "record_outcome": _record_outcome, "outcomes": _outcomes,
-    "episode_status": _episode_status,
+    "episode_status": _episode_status, "episodes": _episodes, "episode": _episode, "episode_purge": _episode_purge,
 }
 OPERATIONS: Final = frozenset(_SHAPES)
 UNAVAILABLE: Final[frozenset[str]] = frozenset()  # every operation is served since Task 4

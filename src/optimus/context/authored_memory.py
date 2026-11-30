@@ -166,6 +166,18 @@ class GatewayMemoryStore:
         """Plan 12.16: the plaintext archive's recent coverage (`unavailable`, `unknown`, `partial` or `recent`)."""
         return self.call("episode_status", project=self.project)
 
+    def episodes(self, cursor: str | None = None) -> dict[str, Any]:
+        """Plan 12.16 `/memory episodes`: one page of this project's live archived episodes, newest first."""
+        return self.call("episodes", project=self.project, **({"cursor": cursor} if cursor else {}))
+
+    def episode(self, episode_id: str) -> dict[str, Any]:
+        """Plan 12.16: one episode of this project with the live row digest and ledger instance a purge binds."""
+        return self.call("episode", project=self.project, episode_id=episode_id)
+
+    def purge_episode(self, episode_id: str, digest: str, ledger: str, action: str) -> dict[str, Any]:
+        """Plan 12.16: the user's confirmed purge of one episode of this project."""
+        return self.call("episode_purge", project=self.project, episode_id=episode_id, digest=digest, ledger=ledger, action=action)
+
     def capabilities(self) -> dict[str, Any]:
         return self.call("capabilities")
 

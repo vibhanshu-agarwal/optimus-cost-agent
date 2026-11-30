@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:cd59d70c0ffd5442e853f08349ccb90e69c6706a7a0b818e91b23a415fcff007",
+  "source_sha256": "sha256:f0750f3131f41196ccefc384e48c18afbef4267952e77423787064c0f2a9c90e",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -8625,7 +8625,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._served",
       "kind": "except",
-      "line": 1173,
+      "line": 1190,
       "column": 13,
       "fingerprint": "sha256:69c40317814bf4cfafb094e090ef4c3999c9272687cb2acdc11dfac15a0b087c",
       "occurrence": 1,
@@ -8651,7 +8651,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService.handle",
       "kind": "except",
-      "line": 1767,
+      "line": 1875,
       "column": 9,
       "fingerprint": "sha256:5cdcb570481c02d3d26f1c797cffa6579ed549bfef3e46f153681d10ac7c4a45",
       "occurrence": 1,
@@ -8677,7 +8677,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.build_memory_store_service",
       "kind": "except",
-      "line": 1784,
+      "line": 1892,
       "column": 5,
       "fingerprint": "sha256:c961be26ca877e6f87fcd51c7de4680499efb2b93a97c40e2418dd7c3cd41310",
       "occurrence": 1,
@@ -8896,7 +8896,7 @@
       "path": "src/optimus_gateway/server.py",
       "symbol": "optimus_gateway.server.OptimusGatewayHandler._refuse_other_identity",
       "kind": "suppress",
-      "line": 399,
+      "line": 402,
       "column": 14,
       "fingerprint": "sha256:da1a4e2be697625d84278d9414e45c8db8dac8cdb004ccfd8d3c619552ef6115",
       "occurrence": 1,
@@ -9209,7 +9209,7 @@
       "path": "src/optimus_gateway/usage_store.py",
       "symbol": "optimus_gateway.usage_store._quietly",
       "kind": "suppress",
-      "line": 725,
+      "line": 825,
       "column": 10,
       "fingerprint": "sha256:3787259889907fb3fde3add6f0f2709c2b37258eab0f6f7258af5783f50f44fc",
       "occurrence": 1,
@@ -9405,7 +9405,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._op_episode_status",
       "kind": "except",
-      "line": 1271,
+      "line": 1288,
       "column": 9,
       "fingerprint": "sha256:11c855d15ec12488712b46e1456049b24c0b857b82a63a76a99807fd9d488b9c",
       "occurrence": 1,
@@ -9495,6 +9495,106 @@
       "behavior_owner": "Plan 12.16 checked episode archive",
       "rationale": "Plan 12.16 Task 3: a fault while screening an episode declines it (never sent unscreened), logged by type name; the checkpoint is still sent without it.",
       "evidence": "memory_continuity.py:191-195; tests/unit/context/test_memory_episode.py::test_a_screening_fault_declines_the_episode_and_never_the_checkpoint"
+    },
+    {
+      "review_state": "source_reviewed",
+      "source_review_status": "source_reviewed",
+      "owning_issue": 334,
+      "disposition": "contain",
+      "key": "sha256:57890b80590177ec78abe728c87984936bcdbcfd6fa078279ec69cead3ad8e4e",
+      "path": "src/optimus_gateway/memory_store.py",
+      "symbol": "optimus_gateway.memory_store.MemoryStore.episodes",
+      "kind": "except",
+      "line": 1318,
+      "column": 13,
+      "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
+      "occurrence": 1,
+      "caught": "Exception",
+      "unresolved": false,
+      "lint": [
+        {
+          "code": "BLE001",
+          "effective": false
+        }
+      ],
+      "behavior_owner": "Plan 12.16 episode browse and purge",
+      "rationale": "Plan 12.16 Task 4: a browse page whose SQL read fails (a purge won the race, a bounded lock wait expired, or SQL is unavailable) is refused with a stable code before anything is sent; the page's transaction and connection are closed by its own context, and no row is shown.",
+      "evidence": "memory_store.py:1316-1320; tests/unit/optimus_gateway/test_memory_episode_browse.py::test_without_a_ledger_the_archive_is_unavailable_and_sql_failures_are_stable_codes"
+    },
+    {
+      "review_state": "source_reviewed",
+      "source_review_status": "source_reviewed",
+      "owning_issue": 334,
+      "disposition": "contain",
+      "key": "sha256:86b7692c30fb9fa989e8f3cfecfec1a1acaddab300536e7894c91ff5d83d9497",
+      "path": "src/optimus_gateway/memory_store.py",
+      "symbol": "optimus_gateway.memory_store.MemoryStore._op_episode",
+      "kind": "except",
+      "line": 1339,
+      "column": 9,
+      "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
+      "occurrence": 1,
+      "caught": "Exception",
+      "unresolved": false,
+      "lint": [
+        {
+          "code": "BLE001",
+          "effective": false
+        }
+      ],
+      "behavior_owner": "Plan 12.16 episode browse and purge",
+      "rationale": "Plan 12.16 Task 4: a purge confirmation's lookup that SQL cannot answer is a stable refusal; nothing is asked or deleted.",
+      "evidence": "memory_store.py:1337-1341; tests/unit/optimus_gateway/test_memory_episode_browse.py::test_without_a_ledger_the_archive_is_unavailable_and_sql_failures_are_stable_codes"
+    },
+    {
+      "review_state": "source_reviewed",
+      "source_review_status": "source_reviewed",
+      "owning_issue": 334,
+      "disposition": "contain",
+      "key": "sha256:b9fb144706eb08cfe712229f554939dc77841f85ed5ffc89c99caf7953252fc4",
+      "path": "src/optimus_gateway/memory_store.py",
+      "symbol": "optimus_gateway.memory_store.MemoryStore._op_episode_purge",
+      "kind": "except",
+      "line": 1354,
+      "column": 9,
+      "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
+      "occurrence": 1,
+      "caught": "Exception",
+      "unresolved": false,
+      "lint": [
+        {
+          "code": "BLE001",
+          "effective": false
+        }
+      ],
+      "behavior_owner": "Plan 12.16 episode browse and purge",
+      "rationale": "Plan 12.16 Task 4: an episode purge that fails before any write (SQL unavailable) is a stable refusal; outcomes after the write are returned by the store itself (timeout, uncertain), so a failed purge is never reported as done.",
+      "evidence": "memory_store.py:1352-1356; tests/unit/optimus_gateway/test_memory_episode_browse.py::test_without_a_ledger_the_archive_is_unavailable_and_sql_failures_are_stable_codes"
+    },
+    {
+      "review_state": "source_reviewed",
+      "source_review_status": "source_reviewed",
+      "owning_issue": 334,
+      "disposition": "contain",
+      "key": "sha256:d1bfb4c9881fbb7ec15c7ae810254ed70dc57b6ca667cd8904c42c358a70c9eb",
+      "path": "src/optimus_gateway/memory_store.py",
+      "symbol": "optimus_gateway.memory_store.MemoryStoreService.held",
+      "kind": "except",
+      "line": 1831,
+      "column": 17,
+      "fingerprint": "sha256:46b9d31c2372c205f2d8ee5b83f518d7eefe610556d22fa2286df524e7d8df8d",
+      "occurrence": 1,
+      "caught": "Exception",
+      "unresolved": false,
+      "lint": [
+        {
+          "code": "BLE001",
+          "effective": false
+        }
+      ],
+      "behavior_owner": "Plan 12.16 episode browse and purge",
+      "rationale": "Plan 12.16 Task 4: any other fault while opening a browse page becomes the bounded ARCHIVE_UNAVAILABLE reply before the send; the page slot is released by the same exit stack, so no lock, connection or slot is left held.",
+      "evidence": "memory_store.py:1829-1833; tests/unit/optimus_gateway/test_memory_episode_browse.py::test_the_page_holds_its_locks_and_slot_until_the_caller_leaves"
     }
   ],
   "config_sha256": "sha256:5ce073c60dcbc6f4a4de9881e9c94044afb8bff8605d5d975c527ae7a6f3cc00",
@@ -9598,15 +9698,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:9f72f3bcf0b773dc44b28d28412c65bc40098c62",
-    "previous_source_pin": "git-sha1:bc42274d5fa706b6b5b3cd0d0d1ddbec75563ff3",
-    "previous_report_sha256": "sha256:efd337f15819da1e566f723772ed9727ec8ef14ecdeb2cf3dc6fcfc4ea54b2d5",
-    "preserved_rows": 336,
-    "relocated_rows": 46,
+    "source_pin": "git-sha1:a6327e569653f09dd117c15055734e0cdad69262",
+    "previous_source_pin": "git-sha1:9f72f3bcf0b773dc44b28d28412c65bc40098c62",
+    "previous_report_sha256": "sha256:ce7398a493f7c1e077e34b8b7fd2ee8a629d20b20dd0c743e43237f544d65d20",
+    "preserved_rows": 380,
+    "relocated_rows": 6,
     "reviewed_successor_rows": 0,
     "added_rows": 4,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at Task 3 (checked episodes, archive lane, coverage status, migration 003) on top of the source pin. 46 sites moved and took fresh source fields only; 4 new contained sites belong to the episode path; none was retired. The config digest moved with pyproject.toml's new requires_plan12_m6_stores marker."
+    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at Task 4 (episode browse holding its row locks through the send, the confirmed episode purge) on top of the source pin. 6 sites moved and took fresh source fields only; 4 new contained sites belong to browse and purge; none was retired; the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -9941,6 +10041,17 @@
       "reviewed_successor_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at its fixes for the Codex CP1 confirmation (round 135, attempt 4) on top of the source pin. 9 sites moved and took fresh source fields only; no site was added or retired."
+    },
+    {
+      "source_pin": "git-sha1:9f72f3bcf0b773dc44b28d28412c65bc40098c62",
+      "previous_source_pin": "git-sha1:bc42274d5fa706b6b5b3cd0d0d1ddbec75563ff3",
+      "previous_report_sha256": "sha256:efd337f15819da1e566f723772ed9727ec8ef14ecdeb2cf3dc6fcfc4ea54b2d5",
+      "preserved_rows": 336,
+      "relocated_rows": 46,
+      "reviewed_successor_rows": 0,
+      "added_rows": 4,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at Task 3 (checked episodes, archive lane, coverage status, migration 003) on top of the source pin. 46 sites moved and took fresh source fields only; 4 new contained sites belong to the episode path; none was retired. The config digest moved with pyproject.toml's new requires_plan12_m6_stores marker."
     }
   ]
 }

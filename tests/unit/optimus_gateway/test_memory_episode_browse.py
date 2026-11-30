@@ -1,0 +1,302 @@
+"""Plan 12.16 Task 4: `/memory episodes` browse and the confirmed episode purge at the Gateway, without Postgres. The page's SQL
+transaction and row locks last until the HTTP reply is written; cursors are bound to the supplied project and ledger; a purge
+reports each outcome distinctly. The SQL itself (FOR SHARE against the purge update, synchronous commit, crash and restart) is
+proven on a released Postgres in tests/integration/memory/test_learning_m6.py."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import http.client
+import json
+import threading
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from optimus_gateway.memory_episode_archive import EpisodeArchive, canonical
+from optimus_gateway.usage_store import StoreError
+from optimus_security import memory_store_contract as msc
+from tests.unit.optimus_gateway.test_memory_episode_archive import EPISODE, Ledger
+from tests.unit.optimus_gateway.test_memory_store_commit import call, store
+from tests.unit.optimus_gateway.test_server import _config, _start_server
+
+LEDGER = "1" * 32
+ACTION = "a" * 64
+START = datetime(2026, 11, 30, 12, tzinfo=UTC)
+
+
+class PagedLedger(Ledger):
+    """The archive's browse and purge calls with migration 003's rules, recording when each page's locks are released."""
+
+    def __init__(self, ledger: str = LEDGER) -> None:
+        super().__init__()
+        self.ledger = ledger
+        self.open_pages = 0
+        self.page_calls: list[tuple[str, Any]] = []
+        self.busy = False
+
+    def add(self, project: str, n: int) -> str:
+        summary = canonical({**EPISODE, "subject": f"Change {n}"})
+        ident = f"ep-{n:016x}"
+        self.rows[(project, "sess-1", n)] = {"id": ident, "summary": summary, "digest": hashlib.sha256(summary.encode()).hexdigest(),
+                                             "at": START + timedelta(seconds=n), "action": None}
+        return ident
+
+    @contextlib.contextmanager
+    def episode_page(self, project: str, after: Any, limit: int) -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
+        if self.down:
+            raise StoreError("unavailable")
+        if self.busy:
+            raise StoreError("busy")
+        self.page_calls.append((project, after))
+        live = sorted(((r["at"], r["id"], r["summary"], r["digest"]) for (p, _s, _n), r in self.rows.items()
+                       if p == project and r["summary"] is not None), key=lambda row: (row[0], row[1]), reverse=True)
+        if after is not None:
+            live = [row for row in live if (row[0], row[1]) < after]
+        self.open_pages += 1
+        try:
+            yield self.ledger, live[:limit]
+        finally:
+            self.open_pages -= 1
+
+    def episode_row(self, project: str, ident: str) -> tuple[str, tuple[Any, ...] | None]:
+        if self.down:
+            raise StoreError("unavailable")
+        for (p, _s, _n), r in self.rows.items():
+            if p == project and r["id"] == ident:
+                return self.ledger, (r["at"], r["summary"], r["digest"])
+        return self.ledger, None
+
+    def purge_episode(self, project: str, ident: str, digest: str, ledger: str, action: str) -> dict[str, str]:
+        if self.down:
+            raise StoreError("unavailable")
+        setting = {"synchronous_commit": "local", "fsync": "on"}
+        if ledger != self.ledger:
+            return {"result": "wrong_ledger", **setting}
+        for (p, _s, _n), r in self.rows.items():
+            if p == project and r["id"] == ident:
+                if r["summary"] is None:
+                    return {"result": "purged" if r["action"] == action else "already_purged", **setting}
+                if r["digest"] != digest:
+                    return {"result": "changed", **setting}
+                r.update(summary=None, digest=None, action=action)
+                return {"result": "purged", **setting}
+        return {"result": "not_found", **setting}
+
+
+@pytest.fixture
+def rig() -> tuple[Any, PagedLedger]:
+    service, _server, _ = store()
+    ledger = PagedLedger()
+    service._store._archive = EpisodeArchive(ledger)
+    return service, ledger
+
+
+def page(service: Any, project: str = "p-1", cursor: str | None = None) -> tuple[int, dict[str, Any]]:
+    return call(service, {"op": "episodes", "project": project, **({"cursor": cursor} if cursor else {})})
+
+
+# --- the contract ---------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("body", [
+    {"op": "episodes", "project": "p-1"},
+    {"op": "episodes", "project": "p-1", "cursor": "YWJj." + "0" * 64},
+    {"op": "episode", "project": "p-1", "episode_id": "ep-" + "0" * 16},
+    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64, "ledger": "0" * 32, "action": "f" * 64},
+])
+def test_the_closed_shapes_accept(body: dict[str, Any]) -> None:
+    assert msc.parse_request(json.dumps(body).encode()) == body
+
+
+@pytest.mark.parametrize("body", [
+    {"op": "episodes"},
+    {"op": "episodes", "project": "p-1", "limit": 50},
+    {"op": "episodes", "project": "p-1", "cursor": "not a cursor"},
+    {"op": "episodes", "project": ""},
+    {"op": "episode", "project": "p-1", "episode_id": "m-" + "0" * 16},
+    {"op": "episode", "project": "p-1", "episode_id": "ep-" + "0" * 16, "session": "s"},
+    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 63, "ledger": "0" * 32, "action": "f" * 64},
+    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64, "ledger": "0" * 31, "action": "f" * 64},
+    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64, "ledger": "0" * 32},
+    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64, "ledger": "0" * 32, "action": "F" * 64},
+])
+def test_the_closed_shapes_refuse(body: dict[str, Any]) -> None:
+    with pytest.raises(msc.MemoryRequestError):
+        msc.parse_request(json.dumps(body).encode())
+
+
+# --- browse ---------------------------------------------------------------------------------------------------------------
+
+
+def test_pages_are_newest_first_and_a_cursor_continues(rig: Any) -> None:
+    service, ledger = rig
+    for n in range(1, 13):
+        ledger.add("p-1", n)
+    ledger.add("p-2", 99)
+    code, first = page(service)
+    assert code == 200 and first["available"] is True and first["ledger"] == LEDGER
+    assert [e["summary"]["subject"] for e in first["episodes"]] == [f"Change {n}" for n in range(12, 2, -1)]
+    assert first["next"] is not None
+    code, second = page(service, cursor=first["next"])
+    assert code == 200 and [e["summary"]["subject"] for e in second["episodes"]] == ["Change 2", "Change 1"]
+    assert second["next"] is None
+    assert all(project == "p-1" for project, _after in ledger.page_calls)  # never another project's rows
+    assert ledger.open_pages == 0
+
+
+def test_a_purged_row_is_never_listed(rig: Any) -> None:
+    service, ledger = rig
+    ledger.add("p-1", 1)
+    ledger.add("p-1", 2)
+    ledger.rows[("p-1", "sess-1", 1)].update(summary=None, digest=None, action=ACTION)
+    assert [e["episode_id"] for e in page(service)[1]["episodes"]] == ["ep-0000000000000002"]
+
+
+def test_a_cursor_from_another_project_or_ledger_is_refused(rig: Any) -> None:
+    service, ledger = rig
+    for n in range(1, 13):
+        ledger.add("p-1", n)
+        ledger.add("p-2", n)
+    cursor = page(service)[1]["next"]
+    assert page(service, project="p-2", cursor=cursor) == (400, msc.error_body("CURSOR_INVALID"))
+    ledger.ledger = "2" * 32  # the Gateway now writes to another ledger
+    assert page(service, cursor=cursor) == (400, msc.error_body("CURSOR_INVALID"))
+    assert ledger.open_pages == 0
+
+
+def test_without_a_ledger_the_archive_is_unavailable_and_sql_failures_are_stable_codes(rig: Any) -> None:
+    bare, _server, _ = store()
+    assert page(bare) == (200, {"status": "ok", "available": False, "episodes": [], "next": None})
+    assert call(bare, {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64,
+                       "ledger": LEDGER, "action": ACTION}) == (503, msc.error_body("ARCHIVE_UNAVAILABLE"))
+    service, ledger = rig
+    ledger.busy = True
+    assert page(service) == (503, msc.error_body("ARCHIVE_BUSY"))
+    ledger.busy, ledger.down = False, True
+    assert page(service) == (503, msc.error_body("ARCHIVE_UNAVAILABLE"))
+
+
+def test_the_page_holds_its_locks_and_slot_until_the_caller_leaves(rig: Any) -> None:
+    service, ledger = rig
+    ledger.add("p-1", 1)
+    raw = json.dumps({"op": "episodes", "project": "p-1"}).encode()
+    with service.held(raw, deadline=float("inf")) as (code, _body):
+        assert code == 200 and ledger.open_pages == 1
+        with service.held(raw, deadline=float("inf")) as (code2, _):
+            assert code2 == 200 and ledger.open_pages == 2
+            with service.held(raw, deadline=float("inf")) as third:
+                assert third == (503, msc.error_body("MEMORY_BUSY"))  # bounded: no third connection is opened
+            assert ledger.open_pages == 2
+    assert ledger.open_pages == 0
+    with pytest.raises(RuntimeError), service.held(raw, deadline=float("inf")):
+        raise RuntimeError("the send failed")
+    assert ledger.open_pages == 0
+    with service.held(raw, deadline=float("inf")) as (code, _):  # every slot came back
+        assert code == 200
+
+
+# --- lookup and purge -----------------------------------------------------------------------------------------------------
+
+
+def purge(service: Any, ident: str, digest: str, *, ledger: str = LEDGER, action: str = ACTION, project: str = "p-1") -> dict[str, Any]:
+    code, reply = call(service, {"op": "episode_purge", "project": project, "episode_id": ident, "digest": digest, "ledger": ledger,
+                                 "action": action})
+    assert code == 200, reply
+    return reply
+
+
+def test_a_lookup_gives_the_row_digest_and_ledger_a_purge_binds(rig: Any) -> None:
+    service, ledger = rig
+    ident = ledger.add("p-1", 1)
+    code, reply = call(service, {"op": "episode", "project": "p-1", "episode_id": ident})
+    assert code == 200 and reply["ledger"] == LEDGER and reply["episode"]["digest"] == ledger.rows[("p-1", "sess-1", 1)]["digest"]
+    assert call(service, {"op": "episode", "project": "p-2", "episode_id": ident})[1]["episode"] is None  # scoped to the project
+
+
+def test_each_purge_outcome_is_distinct_and_replay_reconciles(rig: Any) -> None:
+    service, ledger = rig
+    ident = ledger.add("p-1", 1)
+    digest = ledger.rows[("p-1", "sess-1", 1)]["digest"]
+    assert purge(service, ident, "0" * 64)["result"] == "changed"
+    assert purge(service, ident, digest, ledger="2" * 32)["result"] == "wrong_ledger"
+    assert purge(service, ident, digest, project="p-2")["result"] == "not_found"  # another project's key is never reached
+    assert ledger.rows[("p-1", "sess-1", 1)]["summary"] is not None
+    done = purge(service, ident, digest)
+    assert done == {"status": "ok", "result": "purged", "synchronous_commit": "local", "fsync": "on"}
+    assert purge(service, ident, digest)["result"] == "purged"  # the same action reconciles a lost reply
+    assert purge(service, ident, digest, action="b" * 64)["result"] == "already_purged"
+
+
+# --- the HTTP send boundary -----------------------------------------------------------------------------------------------
+
+
+def _post(host: str, port: int, body: dict[str, Any], token: str) -> tuple[int, dict[str, Any]]:
+    connection = http.client.HTTPConnection(host, port, timeout=10)
+    connection.request("POST", msc.PATH, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+    response = connection.getresponse()
+    payload = json.loads(response.read() or b"{}")
+    connection.close()
+    return response.status, payload
+
+
+def test_the_route_writes_the_page_while_its_locks_are_held_and_releases_them_after(rig: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from optimus_gateway import server as server_module
+
+    service, ledger = rig
+    ledger.add("p-1", 1)
+    seen: list[int] = []
+    handler_class = next(c for c in vars(server_module).values() if isinstance(c, type) and hasattr(c, "_handle_memory"))
+    send = handler_class._send_json
+
+    def watched(self: Any, status: Any, body: Any, **kwargs: Any) -> None:
+        seen.append(ledger.open_pages)  # the page's locks while its bytes are written
+        send(self, status, body, **kwargs)
+
+    monkeypatch.setattr(handler_class, "_send_json", watched)
+    config = replace(_config(), memory_store=service)
+    server, thread, host, port = _start_server(config=config)
+    try:
+        assert _post(host, port, {"op": "episodes", "project": "p-1"}, "wrong")[0] == 401
+        code, body = _post(host, port, {"op": "episodes", "project": "p-1"}, config.shared_secret)
+        assert code == 200 and body["episodes"][0]["episode_id"] == "ep-0000000000000001"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+    assert seen == [0, 1] and ledger.open_pages == 0  # unauthenticated: no page opened; served: held through the send
+
+
+def test_a_failed_send_releases_the_page_and_is_logged_once(rig: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from optimus_gateway import request_diagnostics
+    from optimus_gateway import server as server_module
+
+    service, ledger = rig
+    ledger.add("p-1", 1)
+    handler_class = next(c for c in vars(server_module).values() if isinstance(c, type) and hasattr(c, "_handle_memory"))
+    logged: list[str] = []
+    monkeypatch.setattr(request_diagnostics, "write_log_line", logged.append)
+    arrived = threading.Event()
+
+    def interrupted(self: Any, status: Any, body: Any, **kwargs: Any) -> None:
+        arrived.set()
+        raise TimeoutError("response write deadline expired")  # the send began and could not finish
+
+    monkeypatch.setattr(handler_class, "_send_json", interrupted)
+    config = replace(_config(), memory_store=service)
+    server, thread, host, port = _start_server(config=config)
+    try:
+        with contextlib.suppress(Exception):
+            _post(host, port, {"op": "episodes", "project": "p-1"}, config.shared_secret)
+        assert arrived.wait(5)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+    assert ledger.open_pages == 0
+    events = [json.loads(line) for line in logged if "reply_undeliverable" in line]
+    assert events == [{"event": "reply_undeliverable", "path": msc.PATH, "status": 200}]

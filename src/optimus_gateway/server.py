@@ -343,13 +343,16 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
         except _RejectedPostError as rejection:
             code = {HTTPStatus.UNAUTHORIZED: "UNAUTHORIZED", HTTPStatus.REQUEST_ENTITY_TOO_LARGE: "REQUEST_TOO_LARGE",
                     HTTPStatus.REQUEST_TIMEOUT: "MEMORY_TIMEOUT"}.get(rejection.status, "REQUEST_INVALID")
-            status, body = int(rejection.status), memory_store_contract.error_body(code)
+            reply: Any = contextlib.nullcontext((int(rejection.status), memory_store_contract.error_body(code)))
         else:
-            status, body = service.handle(b"".join(kept), deadline=_monotonic() + memory_store_contract.DEADLINE_SECONDS)
-        try:
-            self._send_json(status, body, write_deadline=_monotonic() + _MEMORY_WRITE_SECONDS)
-        except TimeoutError:
-            request_diagnostics.write_log_line(json.dumps({"event": "reply_undeliverable", "path": _MEMORY_PATH, "status": status}))
+            # Plan 12.16: an `episodes` page keeps its SQL row locks until this reply is written or fails to be; a failed send
+            # closes the connection and is logged once, never answered twice
+            reply = service.held(b"".join(kept), deadline=_monotonic() + memory_store_contract.DEADLINE_SECONDS)
+        with reply as (status, body):
+            try:
+                self._send_json(status, body, write_deadline=_monotonic() + _MEMORY_WRITE_SECONDS)
+            except TimeoutError:
+                request_diagnostics.write_log_line(json.dumps({"event": "reply_undeliverable", "path": _MEMORY_PATH, "status": status}))
 
     def _handle_identity(self) -> None:
         """#465 `POST /v1/local/identity`: authenticated before any body byte is read, then framed as the capture route

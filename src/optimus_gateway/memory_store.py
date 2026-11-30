@@ -547,6 +547,23 @@ def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+ARCHIVE_PAGES: Final = 2  # Plan 12.16: browse pages at once, each holding one SQL connection and its row locks until sent
+
+
+def _op_of(raw: bytes) -> Any:
+    """The request's operation name before validation, to route an `episodes` page to its held path; None if unreadable."""
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return None
+    return body.get("op") if isinstance(body, dict) else None
+
+
+def _archive_code(failure: BaseException) -> str:
+    """An archive SQL failure as a stable refusal: a lost race or bounded wait is busy, anything else unavailable."""
+    return "ARCHIVE_BUSY" if getattr(failure, "code", None) == "busy" else "ARCHIVE_UNAVAILABLE"
+
+
 def _digest(value: Any) -> str:
     return hashlib.sha256(_json(value).encode()).hexdigest()
 
@@ -1274,6 +1291,70 @@ class MemoryStore:
         return {"status": "ok", "coverage": "partial" if missing else "recent", "checked": len(keys), "missing": missing,
                 "empty": not missing and not visible}
 
+    @contextlib.contextmanager
+    def episodes(self, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        """Plan 12.16 `/memory episodes`: one page of the supplied project's live episodes, newest first. The page's SQL
+        transaction and row locks stay open while the caller is inside the block, so the Gateway handler writes the whole reply
+        before a purge of a row on it can commit. The cursor is sealed to the project and carries the ledger instance, so a
+        cursor from another project or another ledger is refused. Refusals (`CURSOR_INVALID`, `ARCHIVE_BUSY`,
+        `ARCHIVE_UNAVAILABLE`) are raised before anything is yielded."""
+        from datetime import datetime
+
+        project = body["project"]
+        if self._archive is None:
+            yield {"status": "ok", "available": False, "episodes": [], "next": None}
+            return
+        after, bound = None, None
+        if "cursor" in body:
+            bound, _, position = self._unseal(project, "episodes", body["cursor"]).partition("|")
+            stamp, _, episode = position.partition("|")
+            try:
+                after = (datetime.fromisoformat(stamp), episode)
+            except ValueError:
+                raise msc.MemoryRequestError("CURSOR_INVALID") from None
+        with contextlib.ExitStack() as held:
+            try:
+                ledger, rows = held.enter_context(self._archive.page(project, after, msc.MAX_EPISODE_PAGE + 1))
+            except Exception as exc:  # noqa: BLE001 - SQL refused or unavailable: a stable code, nothing sent from it
+                raise msc.MemoryRequestError(_archive_code(exc), 503) from None
+            if bound is not None and bound != ledger:
+                raise msc.MemoryRequestError("CURSOR_INVALID")
+            more, rows = len(rows) > msc.MAX_EPISODE_PAGE, rows[: msc.MAX_EPISODE_PAGE]
+            last = rows[-1] if rows else None
+            yield {"status": "ok", "available": True, "ledger": ledger,
+                   "episodes": [{"episode_id": e, "recorded_at_ms": int(at.timestamp() * 1000), "summary": json.loads(s), "digest": d}
+                                for at, e, s, d in rows],
+                   "next": self._seal(project, "episodes", f"{ledger}|{last[0].isoformat()}|{last[1]}") if more and last else None}
+
+    def _op_episodes(self, body: dict[str, Any]) -> dict[str, Any]:
+        with self.episodes(body) as reply:  # no send to hold for: the locks end with the page
+            return reply
+
+    def _op_episode(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Plan 12.16: one episode of the supplied project, with its live row digest and the ledger instance a purge binds."""
+        if self._archive is None:
+            return {"status": "ok", "available": False, "episode": None}
+        try:
+            ledger, row = self._archive.row(body["project"], body["episode_id"])
+        except Exception as exc:  # noqa: BLE001 - SQL refused or unavailable
+            raise msc.MemoryRequestError(_archive_code(exc), 503) from None
+        if row is None:
+            return {"status": "ok", "available": True, "ledger": ledger, "episode": None}
+        at, summary, digest = row
+        return {"status": "ok", "available": True, "ledger": ledger,
+                "episode": {"episode_id": body["episode_id"], "recorded_at_ms": int(at.timestamp() * 1000),
+                            "summary": None if summary is None else json.loads(summary), "digest": digest}}
+
+    def _op_episode_purge(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Plan 12.16: the user's confirmed purge of one episode, rechecked in SQL under the row lock (`UsageStore.purge_episode`)."""
+        if self._archive is None:
+            raise msc.MemoryRequestError("ARCHIVE_UNAVAILABLE", 503)
+        try:
+            outcome = self._archive.purge(body["project"], body["episode_id"], body["digest"], body["ledger"], body["action"])
+        except Exception as exc:  # noqa: BLE001 - nothing was written: SQL unavailable before the purge
+            raise msc.MemoryRequestError(_archive_code(exc), 503) from None
+        return {"status": "ok", **outcome}
+
     # --- the recovery copy (D5, D8) --------------------------------------------------------------------------------------
 
     def _need_recovery(self) -> bytes:
@@ -1728,8 +1809,35 @@ class MemoryStoreService:
         self._verified = verify is None
         self._workers = threading.BoundedSemaphore(msc.SERVING_WORKERS)
         self._waiting = threading.BoundedSemaphore(msc.QUEUE_DEPTH)
+        self._pages = threading.BoundedSemaphore(ARCHIVE_PAGES)  # Plan 12.16: browse pages holding SQL row locks
+
+    @contextlib.contextmanager
+    def held(self, raw_body: bytes, *, deadline: float) -> Iterator[tuple[int, dict[str, Any]]]:
+        """The HTTP handler's path. Plan 12.16: an `episodes` page keeps its SQL transaction, row locks and page slot until the
+        handler leaves the block, after writing the whole reply or failing to; a refusal before sending is a bounded error
+        body. Every other operation is `handle`, whose body is complete before the send."""
+        if _op_of(raw_body) != "episodes":
+            yield self.handle(raw_body, deadline=deadline)
+            return
+        with contextlib.ExitStack() as held:
+            if not self._pages.acquire(blocking=False):
+                status, body = 503, msc.error_body("MEMORY_BUSY")
+            else:
+                held.callback(self._pages.release)
+                try:
+                    reply = held.enter_context(self._store.episodes(msc.parse_request(raw_body)))
+                except msc.MemoryRequestError as refusal:
+                    status, body = refusal.status, msc.error_body(refusal.code)
+                except Exception:  # noqa: BLE001 - any other fault before the send is a stable code
+                    status, body = 503, msc.error_body("ARCHIVE_UNAVAILABLE")
+                else:
+                    status, body = 200, reply
+            yield status, body  # the caller writes the reply here; leaving the block rolls back, closes and frees the slot
 
     def handle(self, raw_body: bytes, *, deadline: float) -> tuple[int, dict[str, Any]]:
+        if _op_of(raw_body) == "episodes":
+            with self.held(raw_body, deadline=deadline) as reply:  # no send here: the locks end with the page
+                return reply
         if not self._waiting.acquire(blocking=False):
             return 503, msc.error_body("MEMORY_BUSY")
         try:

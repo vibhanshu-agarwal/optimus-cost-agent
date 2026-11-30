@@ -1,0 +1,388 @@
+"""Plan 12.16 Task 4 on a real, released, disposable Postgres (`requires_plan12_m6_stores`): the episode purge against delayed
+replays in both lock orders and across two OS processes, lost commits and replies reconciled by the same action, refusals
+that stay distinct, the browse page holding its row locks through the send, the purge's synchronous commit under a role that
+defaults to asynchronous commit across a database crash, and the orphaned-scope runbook's own SQL across a restart.
+
+The resource and every case's own database come from tests/integration/memory/test_learning_m6.py's fixtures. The two
+crash and restart cases stop and start the released container itself, so they run last in this module."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import multiprocessing
+import re
+import secrets
+import subprocess
+import threading
+import time
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+
+from optimus_gateway.memory_episode_archive import EpisodeArchive, canonical, episode_id
+from optimus_gateway.usage_store import UsageStore
+from tests.integration.memory import test_learning_m6 as task3
+from tests.integration.memory.test_learning_m6 import EPISODE, _info
+
+pytestmark = [pytest.mark.requires_plan12_m6_stores]
+released = task3.released  # the same released resource and per-case database fixtures as Task 3's cohort
+database = task3.database
+
+RUNBOOK = Path(__file__).resolve().parents[3] / "docs" / "runbooks" / "memory-episode-archive.md"
+SUMMARY = canonical(EPISODE)
+DIGEST = hashlib.sha256(SUMMARY.encode()).hexdigest()
+
+
+def _recorded(store: UsageStore, project: str = "p-1", sequence: int = 1) -> str:
+    assert store.record_episode(project, "sess-1", sequence, episode_id(project, "sess-1", sequence), SUMMARY, DIGEST) == "inserted"
+    return episode_id(project, "sess-1", sequence)
+
+
+def _row(info: str, project: str = "p-1", sequence: int = 1) -> tuple[Any, ...]:
+    with psycopg.connect(info) as conn:
+        row = conn.execute("SELECT summary, summary_sha256, purge_action FROM optimus_usage.memory_episode WHERE project_id = %s "
+                           "AND session = 'sess-1' AND sequence = %s", (project, sequence)).fetchone()
+    assert row is not None
+    return tuple(row)
+
+
+class _Paused:
+    """A store connection that stops at one point until released: after the purge's update and before its commit, or just
+    before the archive insert decides on the unique key."""
+
+    def __init__(self, conn: psycopg.Connection[Any], at: str) -> None:
+        self._conn, self._at = conn, at
+        self.reached, self.go = threading.Event(), threading.Event()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+    def __enter__(self) -> _Paused:
+        self._conn.__enter__()
+        return self
+
+    def __exit__(self, *exc: Any) -> Any:
+        return self._conn.__exit__(*exc)
+
+    def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+        if self._at == "insert" and str(query).startswith("INSERT INTO optimus_usage.memory_episode"):
+            self.reached.set()
+            assert self.go.wait(30)
+        return self._conn.execute(query, *args, **kwargs)
+
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[Any]:
+        with self._conn.transaction() as tx:
+            yield tx
+            if self._at == "commit":
+                self.reached.set()
+                assert self.go.wait(30)
+
+
+class _Pausing:
+    """Every later connection of ``store`` pauses at ``at``; `wait` returns the one that reached it."""
+
+    def __init__(self, store: UsageStore, at: str) -> None:
+        self._held: list[_Paused] = []
+        connect = store._connect
+
+        def paused() -> Any:
+            self._held.append(_Paused(connect(), at))
+            return self._held[-1]
+
+        store._connect = paused  # type: ignore[method-assign]
+        self._at = at
+
+    def wait(self) -> _Paused:
+        for _ in range(300):
+            if self._held and self._held[-1].reached.is_set():
+                return self._held[-1]
+            time.sleep(0.1)
+        raise AssertionError(f"never reached the {self._at} pause")
+
+
+def _pausing(store: UsageStore, at: str) -> _Pausing:
+    return _Pausing(store, at)
+
+
+@pytest.mark.parametrize("first", ["replay_paused_before_the_key_decision", "purge_paused_before_its_commit"])
+def test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders(released: dict[str, Any], database: str, first: str) -> None:
+    info = _info(released, database)
+    gateway_a, gateway_b = UsageStore(info), UsageStore(info)  # two Gateways: two stores, two database sessions
+    gateway_a.migrate()
+    ident = _recorded(gateway_a)
+    action = secrets.token_hex(32)
+    results: dict[str, Any] = {}
+    if first == "replay_paused_before_the_key_decision":
+        handle = _pausing(gateway_a, "insert")
+        replay = threading.Thread(target=lambda: results.update(replay=gateway_a.record_episode(
+            "p-1", "sess-1", 1, ident, SUMMARY, DIGEST)))
+        replay.start()
+        paused = handle.wait()  # type: ignore[attr-defined]
+        results["purge"] = gateway_b.purge_episode("p-1", ident, DIGEST, gateway_b.ledger_instance or gateway_b.migrate(), action)
+        paused.go.set()
+        replay.join(30)
+        assert results == {"purge": {"result": "purged", "synchronous_commit": "local", "fsync": "on"}, "replay": "purged"}
+    else:
+        ledger = gateway_b.migrate()
+        handle = _pausing(gateway_b, "commit")
+        purge = threading.Thread(target=lambda: results.update(purge=gateway_b.purge_episode("p-1", ident, DIGEST, ledger, action)))
+        purge.start()
+        paused = handle.wait()  # type: ignore[attr-defined]
+        replay = threading.Thread(target=lambda: results.update(replay=gateway_a.record_episode(
+            "p-1", "sess-1", 1, ident, SUMMARY, DIGEST)))
+        replay.start()
+        time.sleep(1.0)
+        assert replay.is_alive()  # the replay waits on the purge's uncommitted change to the key's row
+        paused.go.set()
+        purge.join(30)
+        replay.join(30)
+        assert results["purge"]["result"] == "purged" and results["replay"] == "purged"
+    assert _row(info) == (None, None, action)  # the marker stands; the payload was never revived
+
+
+def _replay_forever(conninfo: str, ident: str, until: float) -> int:
+    """A second Gateway process replaying the same checkpoint's episode until the deadline."""
+    store, replays = UsageStore(conninfo), 0
+    store.migrate()
+    while time.monotonic() < until:
+        assert store.record_episode("p-1", "sess-1", 1, ident, SUMMARY, DIGEST) in ("replayed", "purged")
+        replays += 1
+    return replays
+
+
+def test_a_replay_from_another_os_process_never_revives_a_purge(released: dict[str, Any], database: str) -> None:
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    ident = _recorded(store)
+    action = secrets.token_hex(32)
+    context = multiprocessing.get_context("spawn")
+    with context.Pool(1) as pool:
+        running = pool.apply_async(_replay_forever, (info, ident, time.monotonic() + 6))
+        time.sleep(2)
+        assert store.purge_episode("p-1", ident, DIGEST, ledger, action)["result"] == "purged"
+        assert running.get(60) > 0
+    assert _row(info) == (None, None, action)
+
+
+def test_a_lost_commit_and_a_lost_reply_are_reconciled_by_the_same_action(released: dict[str, Any], database: str) -> None:
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    ident = _recorded(store)
+    action = secrets.token_hex(32)
+    handle = _pausing(store, "commit")
+    outcome: dict[str, Any] = {}
+    purge = threading.Thread(target=lambda: outcome.update(store.purge_episode("p-1", ident, DIGEST, ledger, action)))
+    purge.start()
+    paused = handle.wait()  # type: ignore[attr-defined]
+    with psycopg.connect(info, autocommit=True) as admin:  # the connection drops before the commit is acknowledged
+        admin.execute("SELECT pg_terminate_backend(%s)", (paused.info.backend_pid,))
+    paused.go.set()
+    purge.join(30)
+    assert outcome == {"result": "uncertain"}
+    assert _row(info)[0] is not None  # this commit never happened
+    attached = UsageStore(info)  # a newly attached client replays the same action
+    assert attached.purge_episode("p-1", ident, DIGEST, ledger, action)["result"] == "purged"
+    assert attached.purge_episode("p-1", ident, DIGEST, ledger, action)["result"] == "purged"  # a lost reply, reconciled
+    assert attached.purge_episode("p-1", ident, DIGEST, ledger, secrets.token_hex(32))["result"] == "already_purged"
+
+
+def test_stale_digest_wrong_ledger_and_another_project_are_refused(released: dict[str, Any], database: str) -> None:
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    mine, theirs = _recorded(store, "p-1"), _recorded(store, "p-2")
+    action = secrets.token_hex(32)
+    assert store.purge_episode("p-1", mine, "0" * 64, ledger, action)["result"] == "changed"
+    assert store.purge_episode("p-1", mine, DIGEST, "f" * 32, action)["result"] == "wrong_ledger"
+    assert store.purge_episode("p-1", theirs, DIGEST, ledger, action)["result"] == "not_found"  # p-2's episode, asked as p-1
+    assert _row(info, "p-1")[0] is not None and _row(info, "p-2")[0] is not None
+    with store.episode_page("p-1", None, 20) as (_ledger, rows):
+        assert [r[1] for r in rows] == [mine]  # reads stay within the supplied project
+
+
+def _service(info: str) -> Any:
+    from tests.unit.optimus_gateway.test_memory_store_commit import store as memory_service
+
+    service, _server, _ = memory_service()
+    service._store._archive = EpisodeArchive(UsageStore(info))
+    return service
+
+
+def _locks(info: str) -> int:
+    with psycopg.connect(info) as conn:
+        row = conn.execute("SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation "
+                           "WHERE c.relname = 'memory_episode' AND l.pid <> pg_backend_pid()").fetchone()
+    return int(row[0]) if row else 0
+
+
+def test_the_page_holds_its_row_locks_through_the_send_and_a_purge_waits(released: dict[str, Any], database: str) -> None:
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    ident = _recorded(store)
+    service = _service(info)
+    raw = json.dumps({"op": "episodes", "project": "p-1"}).encode()
+    finished: dict[str, float] = {}
+    with service.held(raw, deadline=time.monotonic() + 30) as (code, body):
+        assert code == 200 and [e["episode_id"] for e in body["episodes"]] == [ident]
+        purge = threading.Thread(target=lambda: finished.update(
+            purged=time.monotonic() if UsageStore(info).purge_episode("p-1", ident, DIGEST, ledger, "c" * 64)["result"] == "purged"
+            else -1.0))
+        purge.start()
+        time.sleep(1.5)  # the page's bytes are being written: the purge must still be waiting
+        assert purge.is_alive() and _locks(info) > 0
+        sent = time.monotonic()
+    purge.join(30)
+    assert finished["purged"] >= sent  # page first: the purge committed only after the send finished
+    assert _locks(info) == 0 and _row(info)[0] is None
+
+
+def test_a_purge_that_got_there_first_is_never_shown(released: dict[str, Any], database: str) -> None:
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    ident = _recorded(store)
+    purger = UsageStore(info)
+    handle = _pausing(purger, "commit")
+    purge = threading.Thread(target=lambda: purger.purge_episode("p-1", ident, DIGEST, ledger, "d" * 64))
+    purge.start()
+    paused = handle.wait()  # type: ignore[attr-defined]
+    service = _service(info)
+    reply: dict[str, Any] = {}
+
+    def browse() -> None:
+        with service.held(json.dumps({"op": "episodes", "project": "p-1"}).encode(), deadline=time.monotonic() + 30) as (code, body):
+            reply.update(code=code, body=body)
+
+    page = threading.Thread(target=browse)
+    page.start()
+    time.sleep(1.0)
+    paused.go.set()
+    purge.join(30)
+    page.join(30)
+    # purge first: either the page is refused before anything is sent, or it is built after the commit without the row
+    assert (reply["code"], reply["body"]) == (503, {"status": "rejected", "error": "ARCHIVE_BUSY"}) or (
+        reply["code"] == 200 and reply["body"]["episodes"] == [])
+    assert _locks(info) == 0
+
+
+def test_a_failed_send_releases_every_lock_and_slot(released: dict[str, Any], database: str) -> None:
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    ident = _recorded(store)
+    service = _service(info)
+    raw = json.dumps({"op": "episodes", "project": "p-1"}).encode()
+    for _ in range(3):  # more failures than page slots: every exit gave its slot back
+        with contextlib.suppress(BrokenPipeError), service.held(raw, deadline=time.monotonic() + 30) as (code, _body):
+            assert code == 200 and _locks(info) > 0
+            raise BrokenPipeError("the client went away mid-reply")
+        assert _locks(info) == 0
+    started = time.monotonic()
+    assert UsageStore(info).purge_episode("p-1", ident, DIGEST, ledger, "e" * 64)["result"] == "purged"
+    assert time.monotonic() - started < 3  # nothing was left holding the row
+
+
+# --- crash and restart (these stop and start the released container: last in the module) --------------------------------
+
+
+def _restart(released: dict[str, Any], *, crash: bool) -> None:
+    container = released["section"]["container"]
+    if crash:
+        subprocess.run(["docker", "kill", "--signal=KILL", container], check=True, capture_output=True, timeout=60)
+        subprocess.run(["docker", "start", container], check=True, capture_output=True, timeout=60)
+    else:
+        subprocess.run(["docker", "restart", container], check=True, capture_output=True, timeout=120)
+    for _ in range(120):
+        with contextlib.suppress(psycopg.OperationalError), psycopg.connect(released["conninfo"], connect_timeout=2):
+            return
+        time.sleep(0.5)
+    raise AssertionError("the database did not come back")
+
+
+def test_the_purge_is_durable_under_an_asynchronous_commit_role_across_a_crash(released: dict[str, Any], database: str) -> None:
+    owner = _info(released, database)
+    store = UsageStore(owner)
+    ledger = store.migrate()
+    ident = _recorded(store)
+    role, password = f"p1216_async_{uuid.uuid4().hex[:8]}", secrets.token_hex(16)
+    with psycopg.connect(owner, autocommit=True) as admin:
+        admin.execute(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'")
+        admin.execute(f"ALTER ROLE {role} SET synchronous_commit = off")  # the role's own default: asynchronous commit
+        admin.execute(f"GRANT CONNECT ON DATABASE {database} TO {role}")
+        admin.execute(f"GRANT USAGE ON SCHEMA optimus_usage TO {role}")
+        admin.execute(f"GRANT SELECT ON optimus_usage_schema_migrations, optimus_usage.ledger_instance TO {role}")
+        admin.execute(f"GRANT SELECT, UPDATE ON optimus_usage.memory_episode TO {role}")
+    asynchronous = _info(released, database, role, password)
+    with psycopg.connect(asynchronous) as conn:
+        assert conn.execute("SHOW synchronous_commit").fetchone() == ("off",)
+    action = secrets.token_hex(32)
+    result = UsageStore(asynchronous).purge_episode("p-1", ident, DIGEST, ledger, action)
+    assert result == {"result": "purged", "synchronous_commit": "local", "fsync": "on"}  # the purge's own setting
+    print(json.dumps({"role_default": "off", "purge": result}))
+    _restart(released, crash=True)  # SIGKILL: no shutdown checkpoint; only what was flushed survives
+    assert _row(owner) == (None, None, action)
+    with psycopg.connect(owner, autocommit=True) as admin:
+        admin.execute(f"DROP OWNED BY {role}")
+    with psycopg.connect(released["conninfo"], autocommit=True) as admin:
+        admin.execute(f"REVOKE ALL ON DATABASE {database} FROM {role}")
+        admin.execute(f"DROP ROLE {role}")
+
+
+def _runbook(name: str, values: dict[str, str]) -> list[str]:
+    """One `runbook-sql` block of docs/runbooks/memory-episode-archive.md, as the operator runs it: psql meta-commands dropped
+    and each `:'name'` variable a quoted literal; one statement per entry."""
+    text = RUNBOOK.read_text(encoding="utf-8")
+    block = re.search(rf"<!-- runbook-sql: {name} -->\n```sql\n(.*?)\n```", text, re.DOTALL)
+    assert block is not None, name
+    sql = "\n".join(line for line in block.group(1).splitlines() if not line.startswith("\\"))
+    for key, value in values.items():
+        sql = sql.replace(f":'{key}'", "'" + value.replace("'", "''") + "'")
+    assert ":'" not in sql
+    return [statement.strip() for statement in sql.split(";") if statement.strip()]
+
+
+def test_the_runbook_erases_an_orphaned_scope_and_leaves_its_sibling(released: dict[str, Any], database: str) -> None:
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    for sequence in (1, 2, 3):
+        _recorded(store, "p-orphan", sequence)
+    _recorded(store, "p-sibling", 1)
+    action = secrets.token_hex(32)
+    values = {"project_id": "p-orphan", "ledger_id": ledger, "action": action}
+    def run_block(conn: psycopg.Connection[Any], name: str, chosen: dict[str, str]) -> tuple[list[Any], int]:
+        """The block's statements in order; returns the single-value outputs (SHOW, relpersistence) and the UPDATE row count."""
+        shown, updated = [], -1
+        cursor = conn.cursor()
+        for statement in _runbook(name, chosen):
+            cursor.execute(statement)
+            if statement.startswith(("SHOW", "SELECT relpersistence")):
+                shown.append(cursor.fetchone()[0])  # type: ignore[index]
+            elif statement.startswith("UPDATE"):
+                updated = cursor.rowcount
+        return shown, updated
+
+    with psycopg.connect(info, autocommit=True) as conn:
+        instance_query, counts_query = _runbook("inventory", values)
+        assert conn.execute(instance_query).fetchone() == (ledger,)
+        assert [(r[0], r[1], r[2]) for r in conn.execute(counts_query).fetchall()] == [("p-orphan", 3, 0), ("p-sibling", 1, 0)]
+        assert run_block(conn, "purge-scope", values) == (["local", "on", "p"], 3)
+        # an approval for another ledger changes nothing in this database
+        assert run_block(conn, "purge-scope", {**values, "project_id": "p-sibling", "ledger_id": "0" * 32})[1] == 0
+    _restart(released, crash=False)
+    with psycopg.connect(info) as conn:
+        (verify,) = _runbook("verify", values)
+        assert conn.execute(verify).fetchone() == (0, 3)
+        after = conn.execute(_runbook("inventory", values)[1]).fetchall()
+    assert [(r[0], r[1], r[2]) for r in after] == [("p-orphan", 0, 3), ("p-sibling", 1, 0)]
+    assert _row(info, "p-sibling")[0] is not None

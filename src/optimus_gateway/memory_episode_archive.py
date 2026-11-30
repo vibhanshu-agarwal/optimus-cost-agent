@@ -91,3 +91,15 @@ class EpisodeArchive:
     def compare(self, project: str, keys: list[tuple[str, int]]) -> tuple[frozenset[tuple[str, int]], bool]:
         """The status read's one SQL snapshot (`UsageStore.episode_keys`). ``StoreError`` when SQL is unavailable."""
         return self._store.episode_keys(project, keys)  # type: ignore[no-any-return]
+
+    def page(self, project: str, after: Any, limit: int) -> Any:
+        """A context manager over one browse page whose row locks last until the block is left (`UsageStore.episode_page`)."""
+        return self._store.episode_page(project, after, limit)
+
+    def row(self, project: str, episode: str) -> tuple[str, Any]:
+        """One episode for a purge confirmation, and the ledger instance (`UsageStore.episode_row`)."""
+        return self._store.episode_row(project, episode)  # type: ignore[no-any-return]
+
+    def purge(self, project: str, episode: str, digest: str, ledger: str, action: str) -> dict[str, str]:
+        """The confirmed direct purge (`UsageStore.purge_episode`); its own connection, apart from the write lane."""
+        return self._store.purge_episode(project, episode, digest, ledger, action)  # type: ignore[no-any-return]

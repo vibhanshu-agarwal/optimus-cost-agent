@@ -1,0 +1,154 @@
+"""Plan 12.16 Task 4: `/memory episodes` on the host, through the real client and Gateway service (the archive's ledger is the
+in-memory stand-in with migration 003's rules). The project is always the session's own registration: no command names one.
+A purge asks once, bound to the project, episode, live row digest, ledger instance and a fresh action; denial or expiry deletes
+nothing (the ACP confirmation path is tests/unit/acp/test_memory_commands.py's), and an unconfirmed outcome reconciles."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from optimus.acp import memory_commands as mc
+from optimus_gateway.memory_episode_archive import EpisodeArchive
+from tests.unit.context.test_authored_memory import _adapter
+from tests.unit.optimus_gateway.test_memory_episode_browse import LEDGER, PagedLedger
+from tests.unit.optimus_gateway.test_memory_store_commit import store
+
+
+@pytest.fixture
+def rig() -> tuple[mc.MemoryCommands, PagedLedger]:
+    service, _server, _ = store()
+    ledger = PagedLedger()
+    service._store._archive = EpisodeArchive(ledger)
+    commands = mc.MemoryCommands(_adapter(service), trusted=True, sanitize=lambda text: text, scope="s-1")
+    return commands, ledger
+
+
+def run(commands: mc.MemoryCommands, text: str) -> mc.MemoryAnswer:
+    command = mc.parse_command(text, attachments=False)
+    assert isinstance(command, mc.MemoryCommand), command
+    return commands.run(command, block="command:1")
+
+
+@pytest.mark.parametrize("text", ["/memory episodes all", "/memory episodes purge", "/memory episodes purge m-0123456789abcdef",
+                                  "/memory episodes purge ep-0123 p-2", "/memory episodes next 2", "/memory episodes --project p-2"])
+def test_no_command_names_a_project_or_a_malformed_episode(text: str) -> None:
+    assert mc.parse_command(text, attachments=False) == mc.USAGE
+
+
+def test_browse_shows_host_facts_newest_first_and_pages_on(rig: Any) -> None:
+    commands, ledger = rig
+    for n in range(1, 13):
+        ledger.add("p-1", n)
+    ledger.add("p-2", 50)
+    text = run(commands, "/memory episodes").text
+    assert "plaintext, not encrypted" in text and "`/memory episodes next`" in text
+    assert ("- `ep-000000000000000c` · main at aaaaaaa · completed · touched src/a.py · 1 of 1 approved tests passed · "
+            "commit: Change 12") in text
+    assert "Change 2" not in text and "ep-0000000000000032" not in text  # another registration's rows never appear
+    older = run(commands, "/memory episodes next").text
+    assert "Change 2" in older and "Change 1" in older and "`/memory episodes next`" not in older
+    assert "No more task history" in run(commands, "/memory episodes next").text
+    assert all(project == "p-1" for project, _after in ledger.page_calls)
+
+
+def test_a_purge_asks_once_bound_to_what_was_shown_and_reports_residue(rig: Any) -> None:
+    commands, ledger = rig
+    ident = ledger.add("p-1", 1)
+    asked = run(commands, f"/memory episodes purge {ident}")
+    confirmation = asked.confirm
+    assert confirmation is not None and confirmation.kind == "episodes" and not asked.text
+    assert confirmation.meta["project"] == "p-1" and confirmation.meta["ledger"] == LEDGER
+    assert confirmation.meta["digest"] == ledger.rows[("p-1", "sess-1", 1)]["digest"] and len(confirmation.meta["action"]) == 64
+    assert "write-ahead log" in confirmation.text and "cannot be undone" in confirmation.text
+    assert ledger.rows[("p-1", "sess-1", 1)]["summary"] is not None  # nothing happens before the user confirms
+    done = commands.confirmed(confirmation).text
+    assert done.startswith(f"Deleted the task history of `{ident}`") and "write-ahead log" in done
+    assert ledger.rows[("p-1", "sess-1", 1)]["summary"] is None
+    assert "was already deleted" in run(commands, f"/memory episodes purge {ident}").text
+
+
+def test_a_confirmation_from_another_project_or_a_changed_row_deletes_nothing(rig: Any) -> None:
+    commands, ledger = rig
+    ident = ledger.add("p-1", 1)
+    confirmation = run(commands, f"/memory episodes purge {ident}").confirm
+    assert confirmation is not None
+    moved = mc.Confirmation(confirmation.kind, confirmation.title, confirmation.text, {**confirmation.meta, "project": "p-2"},
+                            confirmation.nonce)
+    assert "another project" in commands.confirmed(moved).text
+    stale = mc.Confirmation(confirmation.kind, confirmation.title, confirmation.text, {**confirmation.meta, "digest": "0" * 64},
+                            confirmation.nonce)
+    assert "changed since you were asked" in commands.confirmed(stale).text
+    ledger.ledger = "2" * 32
+    assert "different usage ledger" in commands.confirmed(confirmation).text
+    assert ledger.rows[("p-1", "sess-1", 1)]["summary"] is not None
+
+
+def test_an_unconfirmed_purge_is_reconciled_by_the_same_action(rig: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    commands, ledger = rig
+    ident = ledger.add("p-1", 1)
+    confirmation = run(commands, f"/memory episodes purge {ident}").confirm
+    assert confirmation is not None
+    real = ledger.purge_episode
+
+    def lost(*args: Any) -> dict[str, str]:
+        real(*args)  # the commit happened; its reply did not arrive
+        return {"result": "uncertain"}
+
+    monkeypatch.setattr(ledger, "purge_episode", lost)
+    assert "is not confirmed" in commands.confirmed(confirmation).text
+    monkeypatch.setattr(ledger, "purge_episode", real)
+    reconciled = run(commands, f"/memory episodes purge {ident}").text  # no new question: the pending action is replayed
+    assert reconciled.startswith(f"Deleted the task history of `{ident}`")
+    assert "was already deleted" in run(commands, f"/memory episodes purge {ident}").text  # a new session's view
+
+
+@pytest.mark.parametrize("answer", ["go", "cancel", "other", "expired"])
+def test_through_acp_only_its_own_confirmation_purges(tmp_path: Path, answer: str) -> None:
+    """The real adapter asks with a host-only `session/request_permission` (two options, never "always"); denial, another
+    option or expiry (an error response) deletes nothing."""
+    from tests.unit.acp.test_context_engine_admission import new_session, prompt_request, rpc
+    from tests.unit.acp.test_memory_commands import _acp, _PurgeSource
+
+    async def scenario() -> None:
+        service, _server, _ = store()
+        ledger = PagedLedger()
+        service._store._archive = EpisodeArchive(ledger)
+        ident = ledger.add("p-1", 1)
+        adapter, outbound, runner = _acp(tmp_path, _PurgeSource(_adapter(service)))
+        session_id = await new_session(adapter, tmp_path, mode="chat")
+        task = asyncio.create_task(rpc(adapter, prompt_request(session_id, f"/memory episodes purge {ident}", "p-1")))
+        asked = await asyncio.wait_for(outbound.wait_for_request("session/request_permission"), timeout=5)
+        params = asked["params"]
+        assert params["toolCall"]["toolCallId"].startswith("memory/episodes-")
+        assert params["_meta"]["memoryEpisodes"]["project"] == "p-1" and params["_meta"]["memoryEpisodes"]["episode_id"] == ident
+        assert [o["kind"] for o in params["options"]] == ["allow_once", "reject_once"]
+        reply = {"go": {"outcome": {"outcome": "selected", "optionId": params["options"][0]["optionId"]}},
+                 "cancel": {"outcome": {"outcome": "selected", "optionId": params["options"][1]["optionId"]}},
+                 "other": {"outcome": {"outcome": "selected", "optionId": "approve"}},
+                 "expired": {"error": {"code": -32000, "message": "request expired"}}}[answer]
+        outbound.respond(asked["id"], reply)
+        response = await asyncio.wait_for(task, timeout=5)
+        assert response["result"]["stopReason"] == "end_turn"
+        assert (ledger.rows[("p-1", "sess-1", 1)]["summary"] is None) is (answer == "go")
+        assert runner.requests == []  # a memory command never reaches a model
+
+    asyncio.run(scenario())
+
+
+def test_read_only_sessions_browse_but_never_purge_and_a_missing_ledger_is_named(rig: Any) -> None:
+    _commands, ledger = rig
+    service, _server, _ = store()
+    service._store._archive = EpisodeArchive(ledger)
+    ident = ledger.add("p-1", 1)
+    viewer = mc.MemoryCommands(_adapter(service), trusted=False, sanitize=lambda text: text, scope="s-1")
+    assert ident in run(viewer, "/memory episodes").text
+    assert run(viewer, f"/memory episodes purge {ident}").text == mc.READ_ONLY
+    bare_service, _s, _ = store()
+    bare = mc.MemoryCommands(_adapter(bare_service), trusted=True, sanitize=lambda text: text, scope="s-1")
+    assert "needs the Gateway's usage ledger" in run(bare, "/memory episodes").text
+    ledger.down = True
+    assert "did not answer" in run(viewer, "/memory episodes").text

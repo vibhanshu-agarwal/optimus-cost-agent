@@ -55,10 +55,11 @@ DESCRIPTIONS: Final = {
     "remember": ("Save a rule or fact to this project's memory", "[--branch <name>] <statement>"),
     "forget": ("Withdraw a memory item (history is kept); --purge deletes its text", "<id>@<version> [--purge]"),
     "memory": ("List memory, or view, edit, switch on or forget one item; export, restore or back up the recovery copy; "
-               "import an Agent Memory Repo",
+               "import an Agent Memory Repo; browse or purge the task history",
                "[view <id> | edit <id>@<version> <statement> | switch-on <id>@<version> | forget <id>@<version> | page <n> | "
                "export | restore [<generation>] | backup [configure <folder> [--cloud] | now | disable] | "
-               "import <folder> [--map <project>] | import show <preview> <page> | import apply <preview> | import status]"),
+               "import <folder> [--map <project>] | import show <preview> <page> | import apply <preview> | import status | "
+               "episodes [next | purge <episode>]]"),
     "welcome": ("Show the welcome-back brief for this project", ""),
 }
 PAGE_ITEMS: Final = 20
@@ -82,15 +83,23 @@ USAGE: Final = (
     "`/memory import apply <preview>` saves them after you confirm; "
     "`/memory import status` shows the last import.\n"
     "- `/memory backup` shows backups; `/memory backup configure <folder>` copies the recovery copy there daily (another drive; add `--cloud` for a synced folder), after you confirm; `/memory backup now` takes one now; `/memory backup disable` stops them.\n"
+    "- `/memory episodes` shows this project's task history, newest first (`/memory episodes next` for more); "
+    "`/memory episodes purge <episode>` deletes one entry's text, after you confirm. The history is plaintext and is not part of "
+    "recovery copies, backups, exports or imports; `/forget` does not reach it.\n"
     "A change names the version you saw in `/memory`, for example `m-0123456789abcdef@2`."
 )
-NEEDS_VERSION: Final = "Name the version you mean, as `/memory` shows it: for example `{verb} {item}@2`. Nothing was changed."
+EPISODE_RESIDUE: Final = ("Copies outside the archive table can still hold the old text: the database's write-ahead log, old row "
+                          "versions until the database cleans them up, and any database backups or snapshots.")
+EPISODE_UNCONFIRMED: Final = ("The deletion of `{episode}` is not confirmed: the database did not report whether it committed. Run "
+                              "`/memory episodes purge {episode}` again; it reconciles this same request.")
+NEEDS_VERSION: Final ="Name the version you mean, as `/memory` shows it: for example `{verb} {item}@2`. Nothing was changed."
 READ_ONLY: Final = "Memory is read-only here: this workspace is not registered and trusted, so nothing can be saved or changed."
 UNAVAILABLE: Final = ("The memory store did not answer, so this is not confirmed: it may or may not have been changed. `/memory` "
                       "shows what is stored, and running the same command again never makes a second change.")
 _ITEM: Final = re.compile(r"m-[0-9a-f]{16}")  # the route's item id
 _REF: Final = re.compile(r"(m-[0-9a-f]{16})@([1-9][0-9]{0,9})")
 _GENERATION: Final = re.compile(r"gen-[0-9]{1,16}-[0-9a-f]{12}")
+_EPISODE: Final = re.compile(r"ep-[0-9a-f]{16}")
 _COMMAND_KEY: Final = "command"  # command keys are their own family: never an automatic candidate's item
 
 
@@ -111,6 +120,7 @@ class MemoryCommand:
     encrypted: bool = False  # backup configure: an encrypted backup was asked for (unavailable)
     preview: str | None = None  # import apply: the preview id
     source: str | None = None  # import: the one other project whose entries are mapped into this one
+    episode: str | None = None  # episodes purge: the episode id, as `/memory episodes` shows it
 
 
 @dataclass(frozen=True)
@@ -215,6 +225,14 @@ def parse_command(text: str, *, attachments: bool) -> MemoryCommand | str | None
         return _backup_command(text, rest[1:])
     if rest[0] == "import":
         return _import_command(text, rest[1:])
+    if rest[0] == "episodes":  # Plan 12.16: the task history of this registration only; no project can be named
+        if len(rest) == 1:
+            return MemoryCommand("episodes")
+        if rest[1:] == ["next"]:
+            return MemoryCommand("episodes", page=2)
+        if len(rest) == 3 and rest[1] == "purge" and _EPISODE.fullmatch(rest[2]):
+            return MemoryCommand("episode_purge", episode=rest[2])
+        return USAGE
     if rest[0] == "restore" and len(rest) <= 3:
         if len(rest) == 1:
             return MemoryCommand("restore")
@@ -351,6 +369,8 @@ class MemoryCommands:
         self._brief = brief
         self._registry_recovery = registry_recovery  # set when the project registry is lost: only its repair is available
         self._backups = backups  # the project's `memory_backups.Backups`, or None
+        self._episode_cursor: str | None = None  # Plan 12.16: where `/memory episodes next` continues, in this session only
+        self._episode_pending: dict[str, tuple[str, str, str]] = {}  # an episode purge whose outcome is unknown: digest, ledger, action
         self._importer: Any = None
         if imports is not None and store is not None:  # the project's `memory_import.ImportLog`
             from optimus.context.memory_import import Importer
@@ -463,8 +483,13 @@ class MemoryCommands:
                 return self._backup_command(command)
             if command.verb.startswith("import"):
                 return self._import_command(command)
+            if command.verb == "episodes":
+                return MemoryAnswer(self._episodes(more=command.page > 1))
             if not self._trusted:
                 return MemoryAnswer(READ_ONLY)
+            if command.verb == "episode_purge":
+                assert command.episode is not None
+                return self._prepare_episode_purge(command.episode)
             if command.verb == "remember":
                 assert command.statement is not None
                 return self._remember(command.statement, Span(block, command.start, command.start + len(command.statement)),
@@ -786,7 +811,107 @@ class MemoryCommands:
                      "they are not backfilled")
         else:
             words = "coverage unknown right now"
-        return f"\nTask history archive (plaintext, not encrypted): {words}."
+        return f"\nTask history archive (plaintext, not encrypted): {words}. `/memory episodes` shows it."
+
+    # --- the task history (Plan 12.16) ----------------------------------------------------------------------------------
+
+    def _episode_line(self, episode: dict[str, Any]) -> str:
+        """One episode as `/memory episodes` shows it: the host facts the checkpoint archived, never a memory item."""
+        summary = episode.get("summary") or {}
+
+        def shown(value: Any) -> str:
+            return str(value).replace("`", "'")
+
+        paths = [shown(p) for p in summary.get("paths", [])]
+        touched = "touched " + ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "") if paths else "no files written"
+        tests = summary.get("tests", [])
+        passed = sum(1 for t in tests if t.get("result") == "passed")
+        checks = f"{passed} of {len(tests)} approved tests passed" if tests else "no approved tests"
+        head = str(summary.get("head", ""))[:7] or "an unknown commit"
+        subject = f" · commit: {shown(summary['subject'])}" if summary.get("subject") else ""
+        line = (f"`{episode['episode_id']}` · {shown(summary.get('branch', ''))} at {head} · {shown(summary.get('outcome', ''))} · "
+                f"{touched} · {checks}{subject}")
+        return self._sanitize(line)
+
+    def _episodes(self, *, more: bool) -> str:
+        """`/memory episodes`: a page of this registration's task history, newest first. The project is the session's own."""
+        if not hasattr(self._store, "episodes"):
+            return "The task history is not available for this session."
+        if more and self._episode_cursor is None:
+            return "No more task history; `/memory episodes` starts again from the newest."
+        from optimus.context.authored_memory import MemoryStoreRefused
+
+        try:
+            reply = self._store.episodes(self._episode_cursor if more else None)
+        except MemoryStoreRefused:
+            self._episode_cursor = None  # a refused page is never continued from
+            raise
+        if not reply.get("available"):
+            return "Task history archive: not available; it needs the Gateway's usage ledger."
+        episodes = reply.get("episodes", [])
+        self._episode_cursor = reply.get("next")
+        if not episodes:
+            return "No task history is archived for this project." if not more else "No more task history."
+        lines = [self._episode_line(e) for e in episodes]
+        tail = "\n`/memory episodes next` shows older entries." if self._episode_cursor else ""
+        return ("Task history (plaintext, not encrypted; newest first). `/memory episodes purge <episode>` deletes one entry's text.\n"
+                + "\n".join(f"- {line}" for line in lines) + tail)
+
+    def _prepare_episode_purge(self, episode: str) -> MemoryAnswer:
+        """`/memory episodes purge <episode>`: show the entry and ask once, bound to this project, the episode, its live row
+        digest, the ledger instance and a fresh action. An entry already purged reconciles a purge whose outcome was unknown."""
+        if not hasattr(self._store, "episode"):
+            return MemoryAnswer("The task history is not available for this session.")
+        reply = self._store.episode(episode)
+        if not reply.get("available"):
+            return MemoryAnswer("Task history archive: not available; it needs the Gateway's usage ledger.")
+        found = reply.get("episode")
+        if found is None:
+            return MemoryAnswer(f"No episode `{episode}` in this project's task history.")
+        if found.get("summary") is None:  # already a purge marker: was it this session's unconfirmed purge?
+            pending = self._episode_pending.pop(episode, None)
+            if pending is not None:
+                return self._episode_report(episode, self._store.purge_episode(episode, *pending), pending)
+            return MemoryAnswer(f"The task history of `{episode}` was already deleted.")
+        meta = {"project": self.project, "episode_id": episode, "digest": found["digest"], "ledger": reply["ledger"],
+                "action": secrets.token_hex(32)}
+        text = (f"Delete the task history of `{episode}`?\n{self._episode_line(found)}\n{EPISODE_RESIDUE} This cannot be undone.")
+        return MemoryAnswer("", confirm=Confirmation("episodes", f"Delete task history {episode}?", text, meta, secrets.token_hex(8)))
+
+    def _episode_purge_confirmed(self, confirmation: Confirmation) -> MemoryAnswer:
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        meta = confirmation.meta
+        if meta.get("project") != self.project:  # bound to the registration it was asked in
+            return MemoryAnswer("This confirmation belongs to another project, so nothing was deleted.")
+        episode, bound = meta["episode_id"], (meta["digest"], meta["ledger"], meta["action"])
+        try:
+            reply = self._store.purge_episode(episode, *bound)
+        except MemoryStoreUnavailable:
+            self._episode_pending[episode] = bound
+            return MemoryAnswer(EPISODE_UNCONFIRMED.format(episode=episode))
+        except MemoryStoreRefused as refused:
+            return MemoryAnswer(_refused(refused.code))
+        return self._episode_report(episode, reply, bound)
+
+    def _episode_report(self, episode: str, reply: dict[str, Any], bound: tuple[str, str, str]) -> MemoryAnswer:
+        result = reply.get("result")
+        if result == "uncertain":
+            self._episode_pending[episode] = bound
+            return MemoryAnswer(EPISODE_UNCONFIRMED.format(episode=episode))
+        self._episode_pending.pop(episode, None)
+        text = {
+            "purged": f"Deleted the task history of `{episode}`: only its key and a purge receipt remain. {EPISODE_RESIDUE}",
+            "already_purged": f"The task history of `{episode}` was already deleted.",
+            "changed": (f"`{episode}` changed since you were asked, so nothing was deleted. `/memory episodes purge {episode}` shows "
+                        "it as it is now."),
+            "wrong_ledger": "The Gateway now uses a different usage ledger than the one you were asked about, so nothing was deleted.",
+            "not_found": f"No episode `{episode}` in this project's task history, so nothing was deleted.",
+            "not_durable": ("The archive's database cannot make a deletion durable right now (fsync is off or the table is not "
+                            "logged), so nothing was deleted."),
+            "timeout": "The task history was busy, so nothing was deleted. Try again.",
+        }.get(str(result), f"The task history of `{episode}` was not deleted.")
+        return MemoryAnswer(text)
 
     def _view(self, item: str, before: int | None) -> str:
         stored = self._store.read(item)
@@ -1052,6 +1177,8 @@ class MemoryCommands:
         from optimus.context import memory_recovery as mr
         from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
 
+        if confirmation.kind == "episodes":
+            return self._episode_purge_confirmed(confirmation)
         if confirmation.kind == "registry" and self._registry_recovery is not None:
             try:
                 return MemoryAnswer(self._registry_recovery.recover(confirmation.meta["generation"], seal=confirmation.meta["seal"]))
@@ -1114,7 +1241,10 @@ def _said(notice: MemoryNotice, label: str) -> str:
 
 
 _REFUSALS: Final = {
-    "MEMORY_FULL": "Not saved: this project's memory is full. Existing items are kept; forget some to make room.",
+    "ARCHIVE_UNAVAILABLE": "The task history archive did not answer, so nothing was shown or deleted. Try again later.",
+    "ARCHIVE_BUSY": "The task history was busy (an entry on that page was being deleted), so nothing was shown or deleted. Try again.",
+    "CURSOR_INVALID": "That page of task history is no longer valid; `/memory episodes` starts again from the newest.",
+    "MEMORY_FULL":"Not saved: this project's memory is full. Existing items are kept; forget some to make room.",
     "MEMORY_NOT_ADMITTING": "Not saved: the memory store is not accepting new saves right now (it cannot prove writes reach disk). "
                             "Existing items are kept.",
     "OFF_RECORDS_FULL": "Not saved: too many items that are off are kept for this project.",

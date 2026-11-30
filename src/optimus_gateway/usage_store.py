@@ -22,7 +22,7 @@ import math
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -56,6 +56,9 @@ _UNAVAILABLE = (psycopg.OperationalError, psycopg.errors.LockNotAvailable, psyco
 # Plan 12.16: a migration's DDL failures as stable readiness codes, by SQLSTATE: insufficient privilege, and an object the
 # migration creates (table, index or trigger, function) already existing unrecorded.
 _MIGRATION_REFUSALS = {"42501": "migration_denied", "42P07": "schema_conflict", "42710": "schema_conflict", "42723": "schema_conflict"}
+# Plan 12.16: an archive page or purge that lost a race or a bounded wait, by SQLSTATE: serialization failure (a purge committed
+# after the page's snapshot), lock not available, statement cancelled by its timeout.
+_EPISODE_BUSY = frozenset({"40001", "55P03", "57014"})
 
 
 class StoreError(Exception):
@@ -215,6 +218,103 @@ class UsageStore:
         except psycopg.Error:
             raise StoreError("unavailable") from None
         return frozenset((str(s), int(n)) for s, n in rows), bool(visible and visible[0])
+
+    def _require_pins(self, conn: psycopg.Connection[Any]) -> str:
+        """A reader never migrates: a ledger without every pinned migration is ``unavailable``. Returns the ledger instance."""
+        applied = dict(conn.execute("SELECT filename, sha256 FROM optimus_usage_schema_migrations").fetchall())
+        instance = conn.execute("SELECT ledger_instance_id FROM optimus_usage.ledger_instance ORDER BY created_at LIMIT 1").fetchone()
+        if any(applied.get(filename) != pinned for filename, pinned in _PINNED) or instance is None:
+            raise StoreError("unavailable")
+        return str(instance[0])
+
+    @contextlib.contextmanager
+    def episode_page(self, project: str, after: tuple[datetime, str] | None, limit: int) -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
+        """Plan 12.16 `/memory episodes`: up to ``limit`` live rows of ``project``, newest first, read `FOR SHARE` in one
+        read-write repeatable-read transaction. The row locks are held while the caller stays inside the block (the Gateway
+        writes the whole reply there), so a purge of a row on the page waits for the send; the transaction and connection close
+        on every exit. Yields (ledger instance, [(recorded_at, episode_id, summary, summary_sha256)]). ``StoreError``:
+        ``busy`` (a purge got there first, or a lock wait expired) or ``unavailable``."""
+        conn = self._connect()
+        try:
+            conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+            self._bound(conn)
+            instance = self._require_pins(conn)
+            where, params = "project_id = %s AND summary IS NOT NULL", list[Any]([project])
+            if after is not None:
+                where, params = where + " AND (recorded_at, episode_id) < (%s, %s)", [*params, *after]
+            rows = conn.execute(f"SELECT recorded_at, episode_id, summary, summary_sha256 FROM optimus_usage.memory_episode WHERE {where} "  # nosec B608 - fixed fragments; values are bound
+                                "ORDER BY recorded_at DESC, episode_id DESC LIMIT %s FOR SHARE", [*params, limit]).fetchall()
+        except StoreError:
+            _quietly(conn.close)
+            raise
+        except psycopg.Error as exc:
+            _quietly(conn.close)
+            raise StoreError("busy" if exc.sqlstate in _EPISODE_BUSY else "unavailable") from None
+        try:
+            yield instance, rows
+        finally:
+            _quietly(conn.rollback)
+            _quietly(conn.close)
+
+    def episode_row(self, project: str, episode_id: str) -> tuple[str, tuple[Any, ...] | None]:
+        """Plan 12.16: one episode of ``project`` as a purge confirmation shows it, and the ledger instance:
+        (recorded_at, summary or None when purged, summary_sha256 or None), or None when the project has no such episode."""
+        try:
+            with self._connect() as conn:
+                conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+                conn.read_only = True
+                self._bound(conn)
+                instance = self._require_pins(conn)
+                row = conn.execute("SELECT recorded_at, summary, summary_sha256 FROM optimus_usage.memory_episode "
+                                   "WHERE project_id = %s AND episode_id = %s", (project, episode_id)).fetchone()
+        except psycopg.Error:
+            raise StoreError("unavailable") from None
+        return instance, None if row is None else tuple(row)
+
+    def purge_episode(self, project: str, episode_id: str, digest: str, ledger: str, action: str) -> dict[str, str]:
+        """Plan 12.16 direct episode purge, bound to what the user confirmed. Under the row lock, in one transaction with
+        `synchronous_commit = local` on a logged table with fsync on, the live row becomes its purge marker (key and receipt
+        only). ``result``: "purged" (this action, now or on an earlier lost reply), "already_purged" (another action),
+        "changed" (the live row is not the one confirmed), "wrong_ledger", "not_found", "not_durable" (fsync off or an unlogged
+        table: refused, nothing written), "timeout" (a lock or statement wait expired: rolled back) or "uncertain" (the commit's
+        outcome is unknown: the same action reconciles it); with the effective `synchronous_commit` and `fsync` when they were
+        read. A failure before any write is ``StoreError("unavailable")``."""
+        conn = self._connect()
+        committing = False
+        try:
+            with conn.transaction():
+                self._bound(conn)
+                instance = self._require_pins(conn)
+                conn.execute("SET LOCAL synchronous_commit = 'local'")
+                setting = {"synchronous_commit": str(conn.execute("SHOW synchronous_commit").fetchone()[0]),  # type: ignore[index]
+                           "fsync": str(conn.execute("SHOW fsync").fetchone()[0])}  # type: ignore[index]
+                logged = conn.execute("SELECT relpersistence FROM pg_class WHERE oid = 'optimus_usage.memory_episode'::regclass").fetchone()
+                if setting["fsync"] != "on" or logged != ("p",):
+                    return {"result": "not_durable", **setting}
+                if instance != ledger:
+                    return {"result": "wrong_ledger", **setting}
+                row = conn.execute("SELECT summary_sha256, purge_action FROM optimus_usage.memory_episode WHERE project_id = %s "
+                                   "AND episode_id = %s FOR UPDATE", (project, episode_id)).fetchone()
+                if row is None:
+                    return {"result": "not_found", **setting}
+                if row[0] is None:
+                    return {"result": "purged" if row[1] == action else "already_purged", **setting}
+                if row[0] != digest:
+                    return {"result": "changed", **setting}
+                conn.execute("UPDATE optimus_usage.memory_episode SET summary = NULL, summary_sha256 = NULL, purged_at = now(), "
+                             "purge_action = %s WHERE project_id = %s AND episode_id = %s", (action, project, episode_id))
+                committing = True  # leaving the block commits; a failure from here on leaves the outcome unknown
+            return {"result": "purged", **setting}
+        except StoreError:
+            raise
+        except psycopg.Error as exc:
+            if committing:
+                return {"result": "uncertain"}
+            if exc.sqlstate in _EPISODE_BUSY:
+                return {"result": "timeout"}
+            raise StoreError("unavailable") from None
+        finally:
+            _quietly(conn.close)
 
     def ingest(self, batch: uc.CaptureBatch) -> IngestResult:
         """Commit one batch atomically and acknowledge exactly what was committed."""
