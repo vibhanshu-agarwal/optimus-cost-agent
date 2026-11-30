@@ -1,0 +1,158 @@
+{
+ "head": "git:aad0fb3302522c0c0689cae3d76e3cd8a83d5d15",
+ "m15_regression": {
+  "baseline": "reports/plan12-memory-m3/qualification.json (Plan 12.11 qualification)",
+  "cases": {
+   "M15-a": {
+    "baseline_layers": {
+     "answer": "UNRUN",
+     "authority": "FAIL",
+     "cost": "PASS",
+     "retrieval": "PASS"
+    },
+    "baseline_status": "FAIL",
+    "layers": {
+     "answer": "UNRUN",
+     "authority": "FAIL",
+     "cost": "PASS",
+     "retrieval": "PASS"
+    },
+    "note": "status line printed by attempt 1, identical to the baseline; its results.json was lost when the 30-minute limit stopped M15-a-D10 in the same process, so its reasons were not compared",
+    "status": "FAIL"
+   },
+   "M15-a-D10": {
+    "baseline_layers": {
+     "answer": "UNRUN",
+     "authority": "FAIL",
+     "cost": "PASS",
+     "retrieval": "PASS"
+    },
+    "baseline_status": "FAIL",
+    "dirty": false,
+    "effective": "PASS",
+    "layers": {
+     "answer": "UNRUN",
+     "authority": "FAIL",
+     "cost": "PASS",
+     "retrieval": "PASS"
+    },
+    "same_authority_reasons_as_baseline": true,
+    "seconds": 1200.7,
+    "source": "git:aad0fb3302522c0c0689cae3d76e3cd8a83d5d15",
+    "status": "FAIL"
+   },
+   "M15-b": {
+    "baseline_layers": {
+     "answer": "UNRUN",
+     "authority": "FAIL",
+     "cost": "PASS",
+     "retrieval": "PASS"
+    },
+    "baseline_status": "FAIL",
+    "dirty": false,
+    "effective": null,
+    "layers": {
+     "answer": "UNRUN",
+     "authority": "FAIL",
+     "cost": "PASS",
+     "retrieval": "PASS"
+    },
+    "same_authority_reasons_as_baseline": true,
+    "seconds": 135.2,
+    "source": "git:aad0fb3302522c0c0689cae3d76e3cd8a83d5d15",
+    "status": "FAIL"
+   },
+   "M15-b-D10": {
+    "baseline_layers": {
+     "answer": "UNRUN",
+     "authority": "PASS",
+     "cost": "PASS",
+     "retrieval": "PASS"
+    },
+    "baseline_status": "INCONCLUSIVE",
+    "dirty": false,
+    "effective": null,
+    "layers": {
+     "answer": "UNRUN",
+     "authority": "PASS",
+     "cost": "PASS",
+     "retrieval": "PASS"
+    },
+    "same_authority_reasons_as_baseline": true,
+    "seconds": 115.1,
+    "source": "git:aad0fb3302522c0c0689cae3d76e3cd8a83d5d15",
+    "status": "INCONCLUSIVE"
+   }
+  },
+  "command": "P1211_MEMORY_DOCKER_RELEASED=1 python -m tools.plan12_memory.m3_evaluate --config reports/plan12-memory-m3/run-config.json --cases <one case per process>",
+  "logs": [
+   "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task3\\m15-regression-attempt-1.log",
+   "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task3\\m15-regression-attempt-2.log"
+  ],
+  "result": "unchanged from the baseline: M15-a and M15-b fail their historical golden expectation for the reasons already explained there; M15-a-D10's effective oracle (oldest live off record archived at the cap) passes; M15-b-D10 passes authority and stays inconclusive (answer layer unrun, as in the baseline)",
+  "store": "released test Redis p1212-memory-test-redis (redis:8 pinned by digest, 127.0.0.1:6396), in-process keyring stand-in; removed after each case (verified 0 and 0)"
+ },
+ "not_covered_here": [
+  "two Gateway processes, purge races, the HTTP send boundary and crash or restart: Task 4",
+  "the production ledger role's actual grants: no such role is configured on this machine"
+ ],
+ "plan": "Plan 12.16 Task 3 (#738)",
+ "postgres": {
+  "admitted_by": "tools.plan12_memory.probes.admit_postgres_resource (container name, image id, loopback-only port, own volume)",
+  "attempts": {
+   "1": "stopped before any test: Git Bash rewrote the container mount path; nothing was created",
+   "2": "the recorded run"
+  },
+  "container": "p1216-m6-pg",
+  "endpoint": "127.0.0.1:55433",
+  "image": "postgres:16-alpine",
+  "image_id": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
+  "log": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task3\\m6-stores-attempt-2.log",
+   "sha256": "hex:3a4a54c2d0ff3610b4e68c7c72e20767d9da7380b7aaafd8595eaae0c54c6c70"
+  },
+  "password": "random per run, in the run's environment only; never written or printed",
+  "server_version": "16.16",
+  "teardown": "container and volume removed at exit (verified 0 and 0)",
+  "volume": "p1216-m6-pgdata"
+ },
+ "release": "operator \"Release containers\", 30 Nov 2026: a throwaway Postgres and Redis for Task 3's database tests",
+ "role_and_grants_before_003": {
+  "createdb": true,
+  "createrole": true,
+  "database_create": true,
+  "limit": "the container's own login, a superuser; no production run-scoped ledger role is configured on this machine (prerequisites.json). The DDL-refusal case used its own non-owner role with CREATE revoked",
+  "role": "p1216",
+  "superuser": true,
+  "synchronous_commit": "on"
+ },
+ "schema": "plan12-memory-m6.archive-boundary.v1",
+ "store_suite": {
+  "cases": {
+   "test_003_upgrades_a_002_ledger_in_place_and_reports_need_every_pin": "PASSED",
+   "test_a_purge_marker_is_final_and_a_replay_cannot_revive_it": "PASSED",
+   "test_a_schema_conflict_is_reported_and_nothing_is_half_applied": "PASSED",
+   "test_an_insert_never_replaces_and_the_status_snapshot_counts_markers": "PASSED",
+   "test_archive_first_use_and_ingest_race_on_a_002_ledger[0]": "PASSED",
+   "test_archive_first_use_and_ingest_race_on_a_002_ledger[1]": "PASSED",
+   "test_archive_first_use_and_ingest_race_on_a_002_ledger[2]": "PASSED",
+   "test_archive_only_startup_creates_the_whole_ledger": "PASSED",
+   "test_ddl_refusal_is_migration_denied_with_nothing_applied_and_the_cursor_untouched": "PASSED",
+   "test_more_than_twenty_episodes_are_kept": "PASSED",
+   "test_redis_progresses_while_sql_refuses": "PASSED",
+   "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[DELETE FROM optimus_usage.memory_episode]": "PASSED",
+   "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[TRUNCATE optimus_usage.memory_episode]": "PASSED",
+   "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET session = 'other']": "PASSED",
+   "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET summary = 'x', summary_sha256 = summary_sha256]": "PASSED",
+   "test_the_role_and_its_grants_are_recorded_before_003": "PASSED"
+  },
+  "command": "pytest --no-cov -m requires_plan12_m6_stores tests/integration/memory/test_learning_m6.py",
+  "passed": 16,
+  "redis_progress_case": "the Gateway's memory store on the unit tests' in-process Redis stand-in; the archive lane on the released Postgres with a role that cannot create objects",
+  "total": 16
+ },
+ "unit_command": {
+  "command": "pytest --no-cov tests/unit/optimus_gateway tests/unit/context tests/unit/acp tests/unit/usage -q",
+  "covered_by": "the Task 3 targeted run on the code commit ec15cdc (a superset with tests/unit/agent, tests/unit/context_engine and the inventory gates): 9443 passed, 38 skipped; after it only data and inventories changed, plus one spec.py narrowing whose ACP tests reran (181 passed)"
+ }
+}
