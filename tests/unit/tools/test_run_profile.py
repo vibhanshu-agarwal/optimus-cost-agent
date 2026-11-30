@@ -247,6 +247,10 @@ def test_profile_probe_repeat() -> None:
     time.sleep(float(os.environ.get("OPTIMUS_TEST_PROFILE_PROBE_REPEAT_SECONDS", "0")))
 
 
+def test_profile_probe_audit() -> None:
+    """Synthetic audit target for the overlapping-session control; a no-op in an ordinary run."""
+
+
 def _env(tmp_path: Path, **values: str) -> dict[str, str]:
     scratch = tmp_path / "child-temp"
     scratch.mkdir(exist_ok=True)
@@ -714,3 +718,42 @@ def test_a_subrun_s_record_prefers_its_own_root_and_never_guesses_between_two(tm
     assert found is not None and found[0].name == "launched"
     record("twin", 4242)
     assert run_profile._run_record(tmp_path, 4242, existing) is None  # noqa: SLF001 - ambiguous: no guess
+
+
+def test_a_commit_runs_its_gates_its_other_tests_and_its_audits_as_overlapping_sessions(tmp_path: Path) -> None:
+    """Issue 735: three disjoint sessions started side by side; each is its own ACTIVE run with its own record."""
+    nodes = (_LOAD, _REPEAT, f"{_THIS}::test_profile_probe_audit")
+    tiers = {nodes[0]: "gates", nodes[1]: "core", nodes[2]: "audit-current"}
+    selection = profiles.Selection("commit", "selected", nodes, dict.fromkeys(nodes, "x"), (), (), {}, (), (), (), "quick")
+    env = _env(tmp_path, OPTIMUS_TEST_PROFILE_PROBE_LOAD_SECONDS="6", OPTIMUS_TEST_PROFILE_PROBE_REPEAT_SECONDS="6")
+    verdict, code, subruns, outcome, detail = run_profile.execute(
+        run_profile.ROOT, tmp_path / "out", selection, profiles.Classification(tiers, {}, {}, ()), env=env)
+    assert (verdict, code, outcome) == ("pass", run_profile.EXIT_PASS, None), detail
+    by_name = {result.name: result for result in subruns}
+    assert set(by_name) == {"gates", "selected", "audit-current"}
+    assert by_name["gates"].nodes == (nodes[0],) and by_name["selected"].nodes == (nodes[1],)
+    assert by_name["audit-current"].audit_depth == "quick" and by_name["gates"].audit_depth == "full"
+    gates, selected = by_name["gates"], by_name["selected"]
+    assert gates.started_utc < selected.finished_utc and selected.started_utc < gates.finished_utc  # they overlapped
+
+
+def test_a_failure_in_one_overlapping_session_fails_the_commit_and_the_others_finish(tmp_path: Path) -> None:
+    nodes = (_LOAD, _REPEAT)
+    selection = profiles.Selection("commit", "selected", nodes, dict.fromkeys(nodes, "x"), (), (), {}, (), (), (), "none")
+    env = _env(tmp_path, OPTIMUS_TEST_PROFILE_PROBE_FAIL="1")
+    verdict, code, subruns, _, detail = run_profile.execute(
+        run_profile.ROOT, tmp_path / "out", selection, profiles.Classification({_LOAD: "gates", _REPEAT: "core"}, {}, {}, ()), env=env)
+    assert (verdict, code) == ("failed", run_profile.EXIT_TESTS_FAILED) and "selected exited 1" in detail
+    assert {result.name: result.exit_code for result in subruns} == {"gates": 0, "selected": 1}
+
+
+def test_record_facts_read_the_bytes_under_test(repo: Path) -> None:
+    manifest = profiles.load_manifest(
+        'schema = "test-profiles-v1"\n[[records]]\npath = "reports/r.json"\nschema = "r.v1"\nkeys = ["schema", "a"]\n'
+        'files = ["tests/unit/test_x.py"]\nwhy = "w"\n'
+    )
+    (repo / "reports").mkdir()
+    for body, expected in (('{"schema": "r.v1", "a": 1}', ("r.v1", ("a", "schema"))), ("[1]", (None, ())), ("{", (None, ()))):
+        (repo / "reports" / "r.json").write_text(body, encoding="utf-8")
+        changes = profiles.ChangeSet("commit", (profiles.Change("M", "reports/r.json"), profiles.Change("M", "other.json")))
+        assert run_profile.record_facts(repo, changes, manifest).records == (("reports/r.json", *expected),)

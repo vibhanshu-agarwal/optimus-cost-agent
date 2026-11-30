@@ -721,6 +721,9 @@ def test_every_selection_declaration_still_names_something(
     for rule in manifest.inputs:
         dead += [f"{rule.label}.paths: {pattern}" for pattern in rule.patterns if not any(path.full_match(pattern) for path in tracked)]
         dead += [f"{rule.label}.files: {pattern}" for pattern in rule.files if not any(file.full_match(pattern) for file in files)]
+    for record in manifest.records:  # issue 735: a documentary record family
+        dead += [f"{record.label}.path: {record.path}"] if PurePosixPath(record.path) not in tracked else []
+        dead += [f"{record.label}.files: {pattern}" for pattern in record.files if not any(file.full_match(pattern) for file in files)]
     assert dead == []
 
 

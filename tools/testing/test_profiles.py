@@ -16,7 +16,7 @@ import ast
 import hashlib
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 SCHEMA = "test-profiles-v1"
@@ -43,7 +43,8 @@ _MEASUREMENT_KEYS = {"source", "explicit_seconds", "slow_nodes"}
 _SELECTION_KEYS = {"broad_paths", "prose_gates", "platform_paths"}
 _INPUT_KEYS = {"paths", "tiers", "files", "why"}
 _PARALLEL_KEYS = {"serial", "why"}
-_TOP_KEYS = {"schema", "rules", "tags", "measurement", "selection", "inputs", "parallel"}
+_RECORD_KEYS = {"path", "schema", "keys", "files", "why"}
+_TOP_KEYS = {"schema", "rules", "tags", "measurement", "selection", "inputs", "parallel", "records"}
 
 
 class ManifestError(ValueError):
@@ -75,6 +76,19 @@ class InputRule:
 
 
 @dataclass(frozen=True)
+class RecordRule:
+    """A reviewed documentary record family (issue 735): a JSON object at exactly `path` whose `schema` field and
+    top-level keys match select the docs gates in `files`, as prose does; any other content is not recognized."""
+
+    label: str
+    path: str
+    schema: str
+    keys: frozenset[str]
+    files: tuple[str, ...]
+    why: str
+
+
+@dataclass(frozen=True)
 class ProfileManifest:
     rules: tuple[Rule, ...]
     tags: tuple[Rule, ...]
@@ -89,6 +103,7 @@ class ProfileManifest:
     # The reviewed [parallel] rule's serial patterns, or None when the manifest has no such rule (then no node is
     # admitted to xdist workers).
     parallel_serial: tuple[str, ...] | None = None
+    records: tuple[RecordRule, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -155,6 +170,23 @@ def _input(table: object, label: str) -> InputRule:
     return InputRule(label, patterns, selected if kinds[0] == "tiers" else (), selected if kinds[0] == "files" else (), why)
 
 
+def _record(table: object, label: str) -> RecordRule:
+    if not isinstance(table, dict):
+        raise ManifestError(f"{label}: must be a table")
+    unknown = sorted(set(table) - _RECORD_KEYS)
+    if unknown or set(table) != _RECORD_KEYS:
+        raise ManifestError(f"{label}: needs exactly the keys {sorted(_RECORD_KEYS)}")
+    for key in ("path", "schema", "why"):
+        if not isinstance(table[key], str) or not table[key].strip():
+            raise ManifestError(f"{label}.{key}: must be non-empty text")
+    if any(character in table["path"] for character in "*?[") or table["path"].endswith("/"):
+        raise ManifestError(f"{label}.path: names exactly one file, never a pattern or a folder")
+    keys, files = _strings(table["keys"], f"{label}.keys"), _strings(table["files"], f"{label}.files")
+    if "schema" not in keys or not files:
+        raise ManifestError(f"{label}: keys must include schema and files must name at least one gate file")
+    return RecordRule(label, table["path"], table["schema"], frozenset(keys), files, table["why"])
+
+
 def _selection(table: object) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     if not isinstance(table, dict):
         raise ManifestError("selection: must be a table")
@@ -206,8 +238,14 @@ def load_manifest(text: str) -> ProfileManifest:
         raise ManifestError("inputs must be an array of tables")
     inputs = tuple(_input(table, f"inputs[{index}]") for index, table in enumerate(input_tables, 1))
     parallel = _parallel(data["parallel"]) if "parallel" in data else None
+    record_tables = data.get("records", [])
+    if not isinstance(record_tables, list):
+        raise ManifestError("records must be an array of tables")
+    records = tuple(_record(table, f"records[{index}]") for index, table in enumerate(record_tables, 1))
+    if len({record.path for record in records}) != len(records):
+        raise ManifestError("records: a path is declared more than once")
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    return ProfileManifest(rules, tags, source, float(seconds), slow, digest, broad, prose, platform, inputs, parallel)
+    return ProfileManifest(rules, tags, source, float(seconds), slow, digest, broad, prose, platform, inputs, parallel, records)
 
 
 def _parallel(table: object) -> tuple[str, ...]:
@@ -231,23 +269,45 @@ def _file(nodeid: str) -> PurePosixPath:
     return PurePosixPath(nodeid.split("::", 1)[0])
 
 
+class _FilePatterns:
+    """Node and path patterns indexed so a node is compared only with the patterns that can match it: a node pattern
+    names its own file before `::`, and a path pattern's verdict is the same for every node of one file. The verdicts
+    equal comparing every node with every pattern (issue 735: classification took about 25 s for 17,900 nodes)."""
+
+    def __init__(self, patterns: list[tuple[str, Rule]]) -> None:
+        self._by_file: dict[str, list[tuple[str, Rule]]] = {}
+        self._paths = [(pattern, rule) for pattern, rule in patterns if "::" not in pattern]
+        for pattern, rule in patterns:
+            if "::" in pattern:
+                self._by_file.setdefault(pattern.split("::", 1)[0], []).append((pattern, rule))
+        self._claims: dict[str, list[tuple[str, Rule]]] = {}
+
+    def nodes(self, nodeid: str) -> list[tuple[str, Rule]]:
+        return [(pattern, rule) for pattern, rule in self._by_file.get(nodeid.split("::", 1)[0], ()) if _node_match(nodeid, pattern)]
+
+    def paths(self, nodeid: str) -> list[tuple[str, Rule]]:
+        file = nodeid.split("::", 1)[0]
+        if file not in self._claims:
+            pure = PurePosixPath(file)
+            self._claims[file] = [(pattern, rule) for pattern, rule in self._paths if pure.full_match(pattern)]
+        return self._claims[file]
+
+
 def classify_nodes(nodeids: tuple[str, ...], manifest: ProfileManifest) -> Classification:
     """The tier, deciding rule and tags of every node. A file claimed by two path rules is a conflict."""
     tiers: dict[str, str] = {}
     origins: dict[str, str] = {}
     deciding: set[tuple[str, str]] = set()
-    node_rules = [(pattern, rule) for rule in manifest.rules if rule.kind == "nodes" for pattern in rule.patterns]
-    path_rules = [(pattern, rule) for rule in manifest.rules if rule.kind == "paths" for pattern in rule.patterns]
+    rules = _FilePatterns([(pattern, rule) for rule in manifest.rules for pattern in rule.patterns])
     for nodeid in nodeids:
-        matching = [(pattern, rule) for pattern, rule in node_rules if _node_match(nodeid, pattern)]
+        matching = rules.nodes(nodeid)
         if matching:
             pattern, rule = max(matching, key=lambda found: len(found[0]))
         else:
-            file = _file(nodeid)
-            claims = [(pattern, rule) for pattern, rule in path_rules if file.full_match(pattern)]
+            claims = rules.paths(nodeid)
             if len(claims) > 1:
                 named = ", ".join(f"{rule.label} {pattern!r}" for pattern, rule in claims)
-                raise ClassificationError(f"{file} is claimed by more than one path rule: {named}")
+                raise ClassificationError(f"{_file(nodeid)} is claimed by more than one path rule: {named}")
             if not claims:
                 tiers[nodeid], origins[nodeid] = DEFAULT_TIER, DEFAULT_ORIGIN
                 continue
@@ -255,14 +315,12 @@ def classify_nodes(nodeids: tuple[str, ...], manifest: ProfileManifest) -> Class
         tiers[nodeid], origins[nodeid] = rule.value, f"{rule.label}: {pattern}"
         deciding.add((rule.label, pattern))
     tags: dict[str, frozenset[str]] = {}
+    tag_patterns = _FilePatterns([(pattern, rule) for rule in manifest.tags for pattern in rule.patterns])
     for nodeid in nodeids:
         found = set()
-        for rule in manifest.tags:
-            for pattern in rule.patterns:
-                hit = _node_match(nodeid, pattern) if rule.kind == "nodes" else _file(nodeid).full_match(pattern)
-                if hit:
-                    found.add(rule.value)
-                    deciding.add((rule.label, pattern))
+        for pattern, rule in (*tag_patterns.nodes(nodeid), *tag_patterns.paths(nodeid)):
+            found.add(rule.value)
+            deciding.add((rule.label, pattern))
         tags[nodeid] = frozenset(found)
     unmatched = tuple(
         f"{rule.label}: {pattern}"
@@ -281,14 +339,12 @@ def _parallel_members(
     if serial is None:
         return frozenset(), ()
     core = [node for node, tier in tiers.items() if tier == "core"]
-
-    def kept_serial(node: str, pattern: str) -> bool:
-        return _node_match(node, pattern) if "::" in pattern else _file(node).full_match(pattern)
-
-    dead = tuple(f"parallel: {pattern}" for pattern in serial if not any(kept_serial(node, pattern) for node in core))
-    admitted = frozenset(
-        node for node in core if not tags.get(node) and not any(kept_serial(node, pattern) for pattern in serial)
-    )
+    marker = Rule("parallel", "serial", "patterns", serial, "serial")
+    index = _FilePatterns([(pattern, marker) for pattern in serial])
+    kept: dict[str, set[str]] = {node: {pattern for pattern, _ in (*index.nodes(node), *index.paths(node))} for node in core}
+    used = set().union(*kept.values()) if kept else set()
+    dead = tuple(f"parallel: {pattern}" for pattern in serial if pattern not in used)
+    admitted = frozenset(node for node in core if not tags.get(node) and not kept[node])
     return admitted, dead
 
 
@@ -313,9 +369,9 @@ def unexplained_slow_nodes(classification: Classification, manifest: ProfileMani
     return tuple(node for node in manifest.slow_nodes if classification.origins.get(node) == DEFAULT_ORIGIN)
 
 
-def _imports(tree: ast.AST) -> set[str]:
+def _imports(tree: ast.AST, nodes: list[ast.AST] | None = None) -> set[str]:
     names: set[str] = set()
-    for node in ast.walk(tree):
+    for node in ast.walk(tree) if nodes is None else nodes:
         if isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
@@ -338,9 +394,13 @@ def concurrency_signal(source: str) -> bool:
 
 def platform_signal(source: str) -> bool:
     """Whether a test module reads the running platform (`sys.platform`, `os.name`, `platform.system()`...)."""
+    return _reads_platform(list(ast.walk(ast.parse(source))))
+
+
+def _reads_platform(nodes: list[ast.AST]) -> bool:
     return any(
         isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and (node.value.id, node.attr) in _PLATFORM_ATTRIBUTES
-        for node in ast.walk(ast.parse(source))
+        for node in nodes
     )
 
 
@@ -371,6 +431,9 @@ class ChangeSet:
     changes: tuple[Change, ...]
     provisional: tuple[tuple[str, str | None], ...] = ()  # uncommitted paths and the sha256 of their working bytes
     old_graph: bool = True  # False when the HEAD/base view could not be read
+    # (path, its "schema" value, its sorted top-level keys) for each changed path a manifest record declares, as read
+    # from the bytes under test; (path, None, ()) when they are absent or not a JSON object (issue 735)
+    records: tuple[tuple[str, str | None, tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -388,6 +451,14 @@ class DependencyMap:
     unparsed: frozenset[str]  # tracked .py files that are not valid Python
     tracked: frozenset[str]
     manifest: ProfileManifest
+    # module name -> files that import that module itself or names from it (a submodule import is not one): who uses a
+    # package's own, re-exported names (issue 735)
+    name_importers: dict[str, frozenset[str]] = field(default_factory=dict)
+    # (test module, path or folder it names) -> the test functions or classes that reach the name; absent: the whole file
+    owners: dict[tuple[str, str], frozenset[str]] = field(default_factory=dict)
+    # (file, one-segment name) pairs where the file joins the name to the checkout root (`ROOT / "README.md"`, a root
+    # bound from `__file__`); a bare "README.md" is as often a fixture file name as the root document
+    rooted: frozenset[tuple[str, str]] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -445,26 +516,48 @@ def _prefixes(name: str) -> list[str]:
     return [".".join(parts[: index + 1]) for index in range(len(parts))]
 
 
-def _imported_names(tree: ast.AST, module: str | None, package: bool) -> set[str]:
+def _import_base(node: ast.ImportFrom, module: str | None, package: bool) -> str:
+    """The absolute module a `from ... import` names ('' when a relative import has no known package)."""
+    if not node.level:
+        return node.module or ""
+    if module is None:
+        return ""
+    parts = module.split(".") if package else module.split(".")[:-1]
+    if node.level > 1:
+        parts = parts[: len(parts) - (node.level - 1)]
+    return ".".join([*parts, *([node.module] if node.module else [])])
+
+
+def _imported_names(tree: ast.AST, module: str | None, package: bool, nodes: list[ast.AST] | None = None) -> set[str]:
     names: set[str] = set()
-    for node in ast.walk(tree):
+    for node in ast.walk(tree) if nodes is None else nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 names.update(_prefixes(alias.name))
         elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                if module is None:
-                    continue
-                parts = module.split(".") if package else module.split(".")[:-1]
-                if node.level > 1:
-                    parts = parts[: len(parts) - (node.level - 1)]
-                base = ".".join([*parts, *([node.module] if node.module else [])])
-            else:
-                base = node.module or ""
+            base = _import_base(node, module, package)
             if not base:
                 continue
             names.update(_prefixes(base))
             names.update(f"{base}.{alias.name}" for alias in node.names if alias.name != "*")
+    return names
+
+
+def _name_imports(nodes: list[ast.AST], module: str | None, package: bool, modules: set[str]) -> set[str]:
+    """The modules whose own names a file uses: `import a.b` uses a.b; `from a import x` uses a, unless every x is
+    itself a module (then it imports those submodules, not a's names)."""
+    names: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = _import_base(node, module, package)
+            if not base:
+                continue
+            submodules = {f"{base}.{alias.name}" for alias in node.names} & modules
+            names |= submodules
+            if len(submodules) < len(node.names):
+                names.add(base)
     return names
 
 
@@ -474,18 +567,116 @@ def _flatten_division(node: ast.AST) -> list[ast.AST]:
     return [node]
 
 
-def _path_texts(tree: ast.AST) -> tuple[set[str], set[str]]:
-    """Path-like text a module names: (string constants, segments joined by `/` or passed to a Path call)."""
+_LAUNCH_CALLS = ("pathsep.join", "sys.path.insert", "sys.path.append")
+
+
+def _launch_constants(nodes: list[ast.AST]) -> set[int]:
+    """The string constants that only put a folder on a child's or this interpreter's import path (`PYTHONPATH`,
+    `os.pathsep.join`, `sys.path`, an `import_roots=` argument). Such a folder is not read: a launched child imports
+    only the modules its program names, and those are import or string-import edges (issue 735)."""
+    found: set[int] = set()
+
+    def mark(node: ast.AST) -> None:
+        found.update(id(child) for child in ast.walk(node) if isinstance(child, ast.Constant))
+
+    for node in nodes:
+        if isinstance(node, ast.Call):
+            attribute = node.func.attr if isinstance(node.func, ast.Attribute) else ""
+            launch = attribute in ("join", "insert", "append") and ast.unparse(node.func).endswith(_LAUNCH_CALLS)
+            if launch or (attribute in ("setenv", "putenv") and node.args and _is_text(node.args[0], "PYTHONPATH")):
+                for argument in node.args:
+                    mark(argument)
+            for keyword in node.keywords:
+                if keyword.arg == "import_roots":
+                    mark(keyword.value)
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values, strict=True):
+                if key is not None and _is_text(key, "PYTHONPATH"):
+                    mark(value)
+        elif isinstance(node, (ast.Assign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(target, ast.Subscript) and _is_text(target.slice, "PYTHONPATH") for target in targets):
+                mark(node.value)
+    return found
+
+
+def _unread_constants(tree: ast.AST, nodes: list[ast.AST] | None = None) -> set[int]:
+    """String constants that name no checkout path: import-path roots and temporary-folder chains."""
+    nodes = list(ast.walk(tree)) if nodes is None else nodes
+    return _launch_constants(nodes) | _temporary_constants(nodes)
+
+
+def _is_text(node: ast.AST, text: str) -> bool:
+    return isinstance(node, ast.Constant) and node.value == text
+
+
+_TEMPORARY = ("tmp_path", "tmpdir", "tempfile", "mkdtemp", "TemporaryDirectory")
+
+
+def _names_in(node: ast.AST) -> set[str]:
+    return {child.id if isinstance(child, ast.Name) else child.attr for child in ast.walk(node) if isinstance(child, (ast.Name, ast.Attribute))}
+
+
+def _temporary_constants(nodes: list[ast.AST]) -> set[int]:
+    """The string constants of `/` chains rooted at a temporary folder: a function's `tmp*` parameter, or a local
+    assigned from an expression that names one (`repo = make_repo(tmp_path, "x")`, `root = tmp_path / "r"`). Such a
+    chain names a folder the test builds, not the checkout. Any other root (a module constant, another parameter
+    name, a helper's argument), or a name also bound to anything else, stays a possible checkout path (issue 735)."""
+    markers = set(_TEMPORARY)
+    found: set[int] = set()
+    for function in nodes:
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        arguments = function.args
+        temporary = {arg.arg for arg in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs) if arg.arg.startswith("tmp")}
+        inside = list(ast.walk(function))
+        bound = [
+            ({child.id for target in (node.targets if isinstance(node, ast.Assign) else [node.target]) for child in ast.walk(target) if isinstance(child, ast.Name)},
+             _names_in(node.value))
+            for node in inside if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
+        ]
+        if not temporary and not any(names & markers for _, names in bound):
+            continue
+        grew = True
+        while grew:
+            grew = False
+            for targets, names in bound:
+                if names & (temporary | markers) and targets - temporary:
+                    temporary |= targets
+                    grew = True
+        for targets, names in bound:
+            if not names & (temporary | markers):
+                temporary -= {name for name in targets if not name.startswith("tmp")}
+        if not temporary:
+            continue
+        for node in inside:
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+                parts = _flatten_division(node)
+                if isinstance(parts[0], ast.Name) and parts[0].id in temporary:
+                    found.update(id(part) for part in parts if isinstance(part, ast.Constant))
+    return found
+
+
+def _path_texts(tree: ast.AST, skip: set[int] | None = None, nodes: list[ast.AST] | None = None) -> tuple[set[str], set[str]]:
+    """Path-like text a module names: (string constants, segments joined by `/` or passed to a Path call).
+    Constants in `skip` (import-path roots and temporary folders, `_unread_constants`) name nothing."""
+    nodes = list(ast.walk(tree)) if nodes is None else nodes
+    skip = _unread_constants(tree, nodes) if skip is None else skip
     loose: set[str] = set()
     joined: set[str] = set()
     # Only a whole `a / b / c` chain names a path; its inner sub-chains are prefixes nobody named.
-    inner = {id(child) for node in ast.walk(tree) if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) for child in (node.left, node.right)}
-    for node in ast.walk(tree):
+    inner = {id(child) for node in nodes if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) for child in (node.left, node.right)}
+    for node in nodes:
+        if id(node) in skip:
+            continue
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) < 300:
             loose.add(node.value)
         elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and id(node) not in inner:
+            parts = _flatten_division(node)
+            if any(id(part) in skip for part in parts):
+                continue
             run: list[str] = []
-            for part in [*_flatten_division(node), None]:
+            for part in [*parts, None]:
                 if isinstance(part, ast.Constant) and isinstance(part.value, str):
                     run.append(part.value)
                     continue
@@ -495,9 +686,100 @@ def _path_texts(tree: ast.AST) -> tuple[set[str], set[str]]:
         elif isinstance(node, ast.Call):
             func = node.func
             name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
-            if name in _PATH_CALLS and node.args and all(isinstance(arg, ast.Constant) and isinstance(arg.value, str) for arg in node.args):
+            if name in _PATH_CALLS and node.args and all(isinstance(arg, ast.Constant) and isinstance(arg.value, str) and id(arg) not in skip for arg in node.args):
                 joined.add("/".join(str(arg.value) for arg in node.args))  # type: ignore[attr-defined]
     return loose, joined
+
+
+def _rooted_names(tree: ast.Module, nodes: list[ast.AST], skip: set[int]) -> set[str]:
+    """One-segment names a module joins to the checkout root: `/` chains whose first operand is, or is a module-level
+    name bound (transitively) from, an expression mentioning `__file__`."""
+    roots: set[str] = set()
+    grew = True
+    while grew:
+        grew = False
+        for statement in tree.body:
+            if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
+                if "__file__" in ast.unparse(statement.value) or _names_in(statement.value) & roots:
+                    targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+                    new = {child.id for target in targets for child in ast.walk(target) if isinstance(child, ast.Name)} - roots
+                    roots |= new
+                    grew = grew or bool(new)
+    found: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            parts = _flatten_division(node)
+            first, rest = parts[0], parts[1:]
+            if len(rest) != 1 or not isinstance(rest[0], ast.Constant) or not isinstance(rest[0].value, str) or id(rest[0]) in skip:
+                continue
+            if (isinstance(first, ast.Name) and first.id in roots) or "__file__" in ast.unparse(first):
+                found.add(_normal(rest[0].value))
+    return found
+
+
+def _is_test_owner(statement: ast.stmt) -> bool:
+    if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return statement.name.startswith("test")
+    return isinstance(statement, ast.ClassDef) and any(
+        isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("test") for child in statement.body
+    )
+
+
+def _names_used(statement: ast.stmt, defined: set[str]) -> set[str]:
+    """Module-level names a statement can reach: loaded names, parameter names (fixtures are requested by name) and
+    string constants that equal a defined name (`usefixtures("x")`, `getfixturevalue("x")`)."""
+    used: set[str] = set()
+    for node in ast.walk(statement):
+        if isinstance(node, ast.Name):
+            used.add(node.id)
+        elif isinstance(node, ast.arg):
+            used.add(node.arg)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in defined:
+            used.add(node.value)
+    return used
+
+
+def _owners(tree: ast.Module, skip: set[int], wanted: set[str]) -> dict[str, frozenset[str]]:
+    """For each wanted path text a test module names, the test functions or classes that reach it through the
+    module's own helpers, constants and fixtures. A text that module-level code, an autouse fixture or nothing a test
+    reaches also names is left out: then the whole file counts as reading it (issue 735)."""
+    defined: dict[str, list[ast.stmt]] = {}
+    tests: list[ast.stmt] = []
+    everyone: list[ast.stmt] = []  # module-level code and autouse fixtures run for every test in the file
+    texts: dict[int, set[str]] = {}
+    for statement in tree.body:
+        loose, joined = _path_texts(statement, skip)
+        texts[id(statement)] = {text for text in map(_normal, loose | joined) if text in wanted}
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.setdefault(statement.name, []).append(statement)
+            if _is_test_owner(statement):
+                tests.append(statement)
+            elif any("autouse=True" in ast.unparse(decorator) for decorator in statement.decorator_list):
+                everyone.append(statement)
+        elif isinstance(statement, (ast.Assign, ast.AnnAssign)):
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            for name in {node.id for target in targets for node in ast.walk(target) if isinstance(node, ast.Name)}:
+                defined.setdefault(name, []).append(statement)
+        else:
+            everyone.append(statement)
+    names = set(defined)
+
+    def reach(start: ast.stmt) -> set[str]:
+        found, done, queue = set(texts[id(start)]), {id(start)}, list(_names_used(start, names))
+        while queue:
+            for statement in defined.get(queue.pop(), ()):
+                if id(statement) not in done:
+                    done.add(id(statement))
+                    found |= texts[id(statement)]
+                    queue += _names_used(statement, names)
+        return found
+
+    whole = set().union(*(reach(statement) for statement in everyone)) if everyone else set()
+    owned: dict[str, set[str]] = {}
+    for statement in tests:
+        for text in reach(statement):
+            owned.setdefault(text, set()).add(statement.name)  # type: ignore[attr-defined]
+    return {text: frozenset(owners) for text, owners in owned.items() if text not in whole}
 
 
 def _normal(text: str) -> str:
@@ -517,9 +799,13 @@ def build_dependency_map(sources: dict[str, str], tracked: tuple[str, ...] | lis
         for parent in PurePosixPath(path).parents if str(parent) != "." and not str(parent).startswith("tests/fixtures")
     }
     module_of = {path: name for path in sources if (name := module_name(path)) is not None}
+    modules = set(module_of.values())
     top_packages = {name.split(".", 1)[0] for name in module_of.values()}
     importers: dict[str, set[str]] = {}
+    name_importers: dict[str, set[str]] = {}
     references: set[tuple[str, str, str]] = set()
+    owners: dict[tuple[str, str], frozenset[str]] = {}
+    rooted: set[tuple[str, str]] = set()
     platform: set[str] = set()
     unparsed: set[str] = set()
     for path, source in sorted(sources.items()):
@@ -528,13 +814,21 @@ def build_dependency_map(sources: dict[str, str], tracked: tuple[str, ...] | lis
         except SyntaxError:
             unparsed.add(path)
             continue
-        names = _imported_names(tree, module_of.get(path), path.endswith("__init__.py"))
-        loose, joined = _path_texts(tree)
+        package = path.endswith("__init__.py")
+        nodes = list(ast.walk(tree))
+        names = _imported_names(tree, module_of.get(path), package, nodes)
+        used = _name_imports(nodes, module_of.get(path), package, modules)
+        skip = _unread_constants(tree, nodes)
+        loose, joined = _path_texts(tree, skip, nodes)
         for text in loose:
             if _DOTTED.fullmatch(text) and text.split(".", 1)[0] in top_packages:
                 names.update(_prefixes(text))
+                used.add(text)
         for name in names:
             importers.setdefault(name, set()).add(path)
+        for name in used:
+            name_importers.setdefault(name, set()).add(path)
+        named: set[str] = set()
         for text in loose | joined:
             candidate = _normal(text)
             if not candidate or candidate.startswith("/") or ".." in candidate.split("/"):
@@ -544,15 +838,21 @@ def build_dependency_map(sources: dict[str, str], tracked: tuple[str, ...] | lis
                 continue
             if candidate in tracked_set:
                 references.add((candidate, path, "data"))
+                named.add(candidate)
             elif candidate in folders:
                 references.add((candidate, path, "scan" if candidate in code_folders else "data"))
-        imported = _imports(tree)
-        if platform_signal(source) or imported & _NATIVE_MODULES or (path.startswith("src/") and "subprocess" in imported):
+                named.add(candidate)
+        if named and _is_test_module(path) and isinstance(tree, ast.Module):
+            owners.update(((path, text), found) for text, found in _owners(tree, skip, named).items())
+            rooted.update((path, name) for name in _rooted_names(tree, nodes, skip) if "/" not in name and name in named)
+        imported = _imports(tree, nodes)
+        if _reads_platform(nodes) or imported & _NATIVE_MODULES or (path.startswith("src/") and "subprocess" in imported):
             platform.add(path)
     return DependencyMap(
         module_of=module_of, importers={name: frozenset(files) for name, files in importers.items()},
         references=tuple(sorted(references)), platform_files=frozenset(platform), unparsed=frozenset(unparsed),
-        tracked=tracked_set, manifest=manifest,
+        tracked=tracked_set, manifest=manifest, name_importers={name: frozenset(files) for name, files in name_importers.items()},
+        owners=owners, rooted=frozenset(rooted),
     )
 
 
@@ -616,6 +916,153 @@ def _dependents(path: str, dependencies: DependencyMap) -> list[str]:
     return reached_order
 
 
+# --- The commit's exercise rule (issue 735 checkpoint 2) ---------------------------------------------------------
+# A commit runs the tests that exercise its change, not every test its import closure reaches. Import-time breakage of
+# any transitive dependent is caught before selection by the runner's full collection (it imports every test module);
+# API breakage by the always-run mypy hooks; everything else by the full CI run on every PR and main push.
+
+_MAX_HOPS = 8
+
+
+def _module_importers(path: str, dependencies: DependencyMap) -> set[str]:
+    name = dependencies.module_of.get(path) or module_name(path)
+    return set(dependencies.importers.get(name, ())) if name else set()
+
+
+def _see_through(files: set[str], dependencies: DependencyMap, seen: set[str]) -> tuple[set[str], set[str]]:
+    """(test modules, other files) reached from `files`, passing through a package `__init__` to the files that use
+    the package's own (re-exported) names, and through a non-test helper under `tests/` to its importers."""
+    tests: set[str] = set()
+    others: set[str] = set()
+    queue = sorted(files)
+    while queue:
+        file = queue.pop()
+        if file in seen:
+            continue
+        seen.add(file)
+        if _is_test_module(file):
+            tests.add(file)
+        elif file.endswith("__init__.py"):
+            name = dependencies.module_of.get(file) or module_name(file)
+            queue += sorted(set(dependencies.name_importers.get(name or "", ())) - seen)
+        elif file.startswith("tests/") and file.endswith(".py"):
+            queue += sorted(_module_importers(file, dependencies) - seen)
+        else:
+            others.add(file)
+    return tests, others
+
+
+def _readers(path: str, dependencies: DependencyMap) -> set[str]:
+    return {reader for referenced, reader, kind in dependencies.references if kind == "data" and (path == referenced or path.startswith(referenced + "/"))}
+
+
+def _exercisers(path: str, dependencies: DependencyMap) -> tuple[set[str], set[str], set[str], int]:
+    """What exercises a changed file: (test modules that import it, test modules that read it by name, test modules
+    whose audits read it, import hops to the first). A code file's tests import it; a tool that names a code file
+    inspects it, so only that tool's audits (and the gates, global anyway) run for it, never its fixture tests; a data
+    file's tests are its readers' tests. Without a test at the first hop, the nearest tests a later hop reaches run."""
+    seen = {path}
+    importing, sources = _see_through(_module_importers(path, dependencies), dependencies, seen)
+    readers = _readers(path, dependencies)
+    reading = {reader for reader in readers if _is_test_module(reader)}
+    helper_tests, tools = _see_through({reader for reader in readers - reading if reader.startswith("tests/")}, dependencies, set(seen))
+    tools |= {reader for reader in readers if not reader.startswith("tests/")}
+    tool_tests, _ = _see_through(set().union(*(_module_importers(tool, dependencies) for tool in tools)) if tools else set(), dependencies, set(seen))
+    audited: set[str] = set()
+    if path.endswith(".py"):
+        audited = tool_tests | helper_tests
+    else:
+        importing |= tool_tests | helper_tests
+    hops = 1
+    while not importing and not reading and sources and hops < _MAX_HOPS:
+        hops += 1
+        importing, sources = _see_through(set().union(*(_module_importers(source, dependencies) for source in sources)), dependencies, seen)
+    return importing, reading, audited, hops
+
+
+def _owned_nodes(file: str, named: str, by_file: dict[str, list[str]], dependencies: DependencyMap) -> list[str]:
+    """The nodes of a test module that reach a path or folder it names: the owning functions and classes, else all."""
+    nodes = by_file.get(file, [])
+    owners = dependencies.owners.get((file, named))
+    if owners is None:
+        return nodes
+    return [node for node in nodes if any(_node_match(node, f"{file}::{owner}") for owner in owners)]
+
+
+def _named(path: str, reader: str, dependencies: DependencyMap) -> list[str]:
+    """The paths or folders `reader` names that hold `path` (itself, or a folder above it)."""
+    return sorted(
+        referenced for referenced, file, kind in dependencies.references
+        if file == reader and (path == referenced or path.startswith(referenced + "/"))
+    )
+
+
+def _commit_exercise(
+    path: str, dependencies: DependencyMap, by_file: dict[str, list[str]], tiers: dict[str, str], *, scanners: bool = True,
+) -> list[tuple[list[str], str]]:
+    """The commit route's (nodes, reason) groups for one changed file: exercisers, audits that read it, and (unless
+    prose, whose folder readers run through their gates) the test functions that scan a folder holding it."""
+    importing, reading, audited, hops = _exercisers(path, dependencies)
+    reason = f"exercises {path}" if hops == 1 else f"nearest tests ({hops} hops) of {path}"
+    groups: list[tuple[list[str], str]] = [(by_file.get(file, []), reason) for file in sorted(importing)]
+    for file in sorted(reading):
+        groups += [(_owned_nodes(file, named, by_file, dependencies), reason) for named in _named(path, file, dependencies)]
+    groups += [([node for node in by_file.get(file, []) if tiers[node] == "audit-current"], f"audit reads {path}") for file in sorted(audited)]
+    for file in _scanners(path, dependencies) if scanners else ():
+        for folder in _named(path, file, dependencies):
+            groups.append((_owned_nodes(file, folder, by_file, dependencies), f"scans the folder of {path}"))
+    return groups
+
+
+def _prose_reader_files(path: str, dependencies: DependencyMap) -> tuple[set[str], set[str]]:
+    """(test modules that name a changed document -- a root document only through the checkout root --, test modules
+    of the tools and helpers that name it)."""
+    readers = _readers(path, dependencies)
+    reading = {reader for reader in readers if _is_test_module(reader) and ("/" in path or (reader, path) in dependencies.rooted)}
+    tools = {reader for reader in readers if not _is_test_module(reader)}
+    tool_tests, _ = _see_through(set().union(*(_module_importers(tool, dependencies) for tool in tools)) if tools else set(), dependencies, {path})
+    helper_tests, _ = _see_through({tool for tool in tools if tool.startswith("tests/")}, dependencies, {path})
+    return reading, tool_tests | helper_tests
+
+
+def _prose_readers(path: str, dependencies: DependencyMap, by_file: dict[str, list[str]], tiers: dict[str, str]) -> list[str]:
+    """The commit route's readers of a changed document (issue 735): the test functions that name it, and the gates
+    among the tests of a tool or helper that names it -- as for the folder readers of prose, a tool's own fixture
+    tests read no real document."""
+    reading, tool_tests = _prose_reader_files(path, dependencies)
+    nodes = [node for reader in sorted(reading) for named in _named(path, reader, dependencies) for node in _owned_nodes(reader, named, by_file, dependencies)]
+    return nodes + [node for file in sorted(tool_tests) for node in by_file.get(file, []) if tiers[node] == "gates"]
+
+
+def _recognized(record: RecordRule, facts: dict[str, tuple[str | None, frozenset[str]]]) -> bool:
+    schema, keys = facts.get(record.path, (None, frozenset()))
+    return schema == record.schema and "schema" in keys and keys <= record.keys
+
+
+def documentary_candidates(changes: ChangeSet, dependencies: DependencyMap, request: ProfileRequest) -> tuple[str, ...] | None:
+    """For a commit whose every changed path is prose or a recognized documentary record, every test file its
+    selection can draw on, so the runner collects only those (issue 735); None for any other change set. The
+    selection over these files equals the selection over the whole collected suite."""
+    if request.profile != "commit" or not changes.changes or not changes.old_graph:
+        return None
+    manifest = dependencies.manifest
+    facts = {path: (schema, frozenset(keys)) for path, schema, keys in changes.records}
+    declared = {record.path: record for record in manifest.records}
+    tests = sorted(path for path in dependencies.tracked if _is_test_module(path))
+    files = {file for file in tests if _matches(file, manifest.prose_gates)}
+    for path in sorted({path for change in changes.changes for path in (change.path, change.old_path) if path}):
+        if path in declared:
+            if not _recognized(declared[path], facts):
+                return None
+            files |= {file for file in tests if _matches(file, declared[path].files)}
+        elif _is_prose(path):
+            reading, tool_tests = _prose_reader_files(path, dependencies)
+            files |= reading | tool_tests | set(_scanners(path, dependencies, through_tools=True))
+        else:
+            return None
+    return tuple(sorted(files))
+
+
 def select_tests(changes: ChangeSet, classification: Classification, dependencies: DependencyMap, request: ProfileRequest) -> Selection:
     """The deterministic selection of a change-selected profile, with one reason per node."""
     profile = request.profile
@@ -641,11 +1088,24 @@ def select_tests(changes: ChangeSet, classification: Classification, dependencie
     fallback: list[str] = [] if changes.old_graph else ["old view unavailable"]
     triggers: list[str] = []
     non_prose = False
+    facts = {path: (schema, frozenset(keys)) for path, schema, keys in changes.records}
+    declared = {record.path: record for record in manifest.records}
     for path in paths:
+        record = declared.get(path) if profile == "commit" else None
+        if record is not None:
+            if _recognized(record, facts):
+                add([node for file, nodes in by_file.items() if _matches(file, record.files) for node in nodes],
+                    f"record {record.label} ({path}, {record.schema}): {record.why}")
+                continue
+            # Not the reviewed family: no documentary route, so it is code or data, and unmapped below.
+            fallback.append(f"unrecognized record: {path}")
         if _is_prose(path):
             add([node for file, nodes in by_file.items() if _matches(file, manifest.prose_gates) for node in nodes], f"prose: docs gate for {path}")
-            for file in _dependents(path, dependencies):
-                add(by_file.get(file, []), f"reads {path}")
+            if profile == "commit":
+                add(_prose_readers(path, dependencies, by_file, tiers), f"reads {path}")
+            else:
+                for file in _dependents(path, dependencies):
+                    add(by_file.get(file, []), f"reads {path}")
             # Whole-folder readers read a new document too; the gates among them are the known gates for it.
             for file in _scanners(path, dependencies, through_tools=True):
                 add([node for node in by_file.get(file, []) if tiers[node] == "gates"], f"prose: gate scans the folder of {path}")
@@ -665,10 +1125,15 @@ def select_tests(changes: ChangeSet, classification: Classification, dependencie
                 add(chosen, f"input {rule.label} ({path}): {rule.why}")
                 mapped = True
         reached = [] if path in dependencies.unparsed else _dependents(path, dependencies)
-        for file in reached:
-            add(by_file.get(file, []), f"depends on {path}")
-        for file in _scanners(path, dependencies):
-            add(by_file.get(file, []), f"scans the folder of {path}")
+        if profile == "commit":
+            if path not in dependencies.unparsed:
+                for nodes, reason in _commit_exercise(path, dependencies, by_file, tiers):
+                    add(nodes, reason)
+        else:
+            for file in reached:
+                add(by_file.get(file, []), f"depends on {path}")
+            for file in _scanners(path, dependencies):
+                add(by_file.get(file, []), f"scans the folder of {path}")
         # Mapped means the change reaches a test: reaching only other sources leaves it untested here.
         reaches_test = any(_is_test_module(file) or file in by_file for file in reached)
         if mapped or reaches_test or broad_path:

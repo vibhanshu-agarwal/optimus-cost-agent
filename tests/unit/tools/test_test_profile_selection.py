@@ -137,19 +137,19 @@ def test_modules_are_named_from_their_source_roots(dependencies: profiles.Depend
     assert dependencies.module_of["tests/unit/test_core.py"] == "tests.unit.test_core"
 
 
-def test_a_module_change_selects_its_transitive_relative_and_string_importers(
+def test_a_module_change_selects_its_direct_relative_and_string_importers(
     classification: profiles.Classification, dependencies: profiles.DependencyMap,
 ) -> None:
+    """Issue 735: a commit runs the tests that import the changed module (by import, relative import or string), not
+    the tests of its importers (test_core and test_proc reach core only through util; test_leaf through leaf)."""
     found = _select(classification, dependencies, _m("src/pkg/core.py"))
-    assert _files(found) == {
-        "tests/unit/test_core.py", "tests/unit/test_leaf.py", "tests/unit/test_strings.py", "tests/unit/test_proc.py",
-        "tests/unit/test_audit.py", *_ALL_GATES,
-    }
+    assert _files(found) == {"tests/unit/test_strings.py", "tests/unit/test_audit.py", *_ALL_GATES}
     assert found.fallback == () and found.label == "selected"
     # G accepted (Plan 11.30 Task 4): a commit keeps the current audit its change reaches, at quick depth.
-    assert found.reasons["tests/unit/test_audit.py::test_a"].startswith("depends on src/pkg/core.py")
+    assert found.reasons["tests/unit/test_audit.py::test_a"] == "exercises src/pkg/core.py"
     assert found.audit_depth == "quick"
-    assert found.reasons["tests/unit/test_core.py::test_b[1]"].startswith("depends on src/pkg/core.py")
+    checkpoint = _select(classification, dependencies, _m("src/pkg/core.py"), profile="checkpoint")
+    assert {"tests/unit/test_core.py", "tests/unit/test_leaf.py", "tests/unit/test_proc.py"} <= _files(checkpoint)  # unchanged
 
 
 def test_a_package_init_change_selects_everything_under_the_package(
@@ -322,7 +322,7 @@ def test_after_g_a_commit_runs_only_the_current_audits_its_changes_reach_and_onl
     none; a checkpoint runs every current audit at full depth."""
     reached = _select(classification, dependencies, _m("src/pkg/core.py"))
     assert "tests/unit/test_audit.py::test_a" in reached.nodes and reached.audit_depth == "quick"
-    assert reached.domains["audit-current"].startswith("included: depends on src/pkg/core.py"), reached.domains
+    assert reached.domains["audit-current"].startswith("included: exercises src/pkg/core.py"), reached.domains
     unreached = _select(classification, dependencies, _m("src/pkg/winonly.py"))
     assert "tests/unit/test_audit.py::test_a" not in unreached.nodes and unreached.audit_depth == "none"
     assert unreached.domains["audit-current"].startswith("omitted"), unreached.domains
@@ -419,3 +419,277 @@ def test_relative_imports_resolve_from_the_importing_module_or_package(manifest:
     assert "src/pkg/sibling.py" in dependencies.importers["pkg.core"]
     assert "src/pkg/sibling.py" in dependencies.importers["pkg.sub.leaf"]
     assert "src/pkg/sub/leaf.py" in dependencies.importers["pkg.core"]  # `..core` from pkg.sub.leaf
+
+
+# --- Issue 735 checkpoint 2: a commit runs the tests that exercise its change, not the whole import closure. ---
+#
+# Import-time breakage of any transitive dependent is caught before selection, by the full collection the runner makes
+# (every test module is imported); API breakage by the always-run mypy hooks. Selection keeps the behavioural tests:
+# the change's own tests, its readers' tests, its folder scanners (per test function) and the audits that read it.
+
+_X_SOURCES = {
+    "src/app/__init__.py": "from .core import VALUE\n",  # re-exports core
+    "src/app/core.py": "VALUE = 1\n",
+    "src/app/mid.py": "from app.core import VALUE\n",
+    "src/app/top.py": "from app.mid import VALUE\n",
+    "src/app/lonely.py": "LONELY = 1\n",
+    "src/app/user.py": "from app import lonely\n",
+    "src/app/other.py": "OTHER = 1\n",
+    "tools/__init__.py": "",
+    "tools/audit.py": "SOURCE_PATHS = ('src/app/other.py',)\n",
+    "tools/catalog.py": "MODULES = ('src/app/core.py', 'src/app/other.py')\n",
+    "tests/support/__init__.py": "",
+    "tests/support/fake.py": "from app.core import VALUE\n",
+    "tests/unit/test_core.py": "from app.core import VALUE\n",
+    "tests/unit/test_mid.py": "from app.mid import VALUE\n",
+    "tests/unit/test_top.py": "from app.top import VALUE\n",
+    "tests/unit/test_package.py": "from app import VALUE\n",
+    "tests/unit/test_submodule.py": "from app import other\n",
+    "tests/unit/test_fake.py": "from tests.support.fake import VALUE\n",
+    "tests/unit/test_user.py": "from app.user import lonely\n",
+    "tests/unit/test_audit.py": "from tools import audit\n",
+    "tests/unit/test_catalog.py": "from tools import catalog\n",
+    "tests/unit/test_scan.py": (
+        "import os\nfrom pathlib import Path\nROOT = Path(__file__).parents[2]\nSRC = ROOT / 'src'\n"
+        "def _sources():\n    return sorted(SRC.rglob('*.py'))\n"
+        "def test_scans():\n    assert _sources()\n"
+        "def test_launches():\n    env = {'PYTHONPATH': os.pathsep.join([str(ROOT / 'src')])}\n    assert env\n"
+        "def test_plain():\n    assert True\n"
+    ),
+}
+_X_NODES = tuple(f"{path}::test_a" for path in _X_SOURCES if "/test_" in path and path != "tests/unit/test_scan.py") + (
+    "tests/unit/test_audit.py::test_reads", "tests/unit/test_scan.py::test_scans", "tests/unit/test_scan.py::test_launches",
+    "tests/unit/test_scan.py::test_plain",
+)
+_X_MANIFEST = '''schema = "test-profiles-v1"
+[[rules]]
+tier = "audit-current"
+nodes = ["tests/unit/test_audit.py::test_reads"]
+why = "measures the sources tools/audit.py names"
+[[rules]]
+tier = "gates"
+nodes = ["tests/unit/test_catalog.py::test_a"]
+why = "checks the catalog against the real tree"
+[selection]
+broad_paths = ["tests/support/**"]
+prose_gates = []
+platform_paths = []
+'''
+
+
+@pytest.fixture(scope="module")
+def x_selection():
+    manifest = profiles.load_manifest(_X_MANIFEST)
+    classification = profiles.classify_nodes(_X_NODES, manifest)
+    dependencies = profiles.build_dependency_map(_X_SOURCES, tuple(_X_SOURCES), manifest)
+
+    def select(*paths: str) -> profiles.Selection:
+        return _select(classification, dependencies, *(_m(path) for path in paths))
+
+    return select
+
+
+def test_a_module_change_runs_its_own_tests_not_its_importers_tests(x_selection) -> None:
+    found = x_selection("src/app/core.py")
+    files = _files(found) - {"tests/unit/test_catalog.py", "tests/unit/test_scan.py"}
+    # own tests, the tests of the package that re-exports it, and the tests of the support helper that wraps it
+    assert files == {"tests/unit/test_core.py", "tests/unit/test_package.py", "tests/unit/test_fake.py"}
+    assert "tests/unit/test_mid.py::test_a" not in found.nodes and "tests/unit/test_top.py::test_a" not in found.nodes
+    assert found.reasons["tests/unit/test_core.py::test_a"] == "exercises src/app/core.py"
+    assert found.fallback == ()
+
+
+def test_a_package_import_of_a_submodule_does_not_see_through_the_package(x_selection) -> None:
+    assert "tests/unit/test_submodule.py::test_a" not in x_selection("src/app/core.py").nodes
+
+
+def test_a_module_without_tests_of_its_own_runs_its_nearest_tests(x_selection) -> None:
+    found = x_selection("src/app/lonely.py")
+    assert "tests/unit/test_user.py::test_a" in found.nodes
+    assert found.reasons["tests/unit/test_user.py::test_a"] == "nearest tests (2 hops) of src/app/lonely.py"
+    assert found.fallback == ()
+
+
+def test_an_audit_runs_only_when_a_source_it_reads_changes(x_selection) -> None:
+    read = x_selection("src/app/other.py")
+    assert "tests/unit/test_audit.py::test_reads" in read.nodes
+    assert read.reasons["tests/unit/test_audit.py::test_reads"] == "audit reads src/app/other.py"
+    assert read.audit_depth == "quick"
+    assert "tests/unit/test_audit.py::test_a" not in read.nodes  # the audit tool's own unit test reads nothing real
+    unread = x_selection("src/app/core.py")
+    assert "tests/unit/test_audit.py::test_reads" not in unread.nodes and unread.audit_depth == "none"
+    assert unread.domains["audit-current"].startswith("omitted")
+
+
+def test_a_tool_that_names_a_code_file_adds_no_fixture_test(x_selection) -> None:
+    """tools/catalog.py lists core.py: its real-tree check is a gate (global); its fixture tests are not exercisers."""
+    found = x_selection("src/app/core.py")
+    assert found.reasons["tests/unit/test_catalog.py::test_a"] == "commit: global gates for a code or data change"
+
+
+def test_a_folder_scanner_is_selected_per_test_function_and_a_launch_root_is_not_a_scan(x_selection) -> None:
+    found = x_selection("src/app/core.py")
+    assert found.reasons["tests/unit/test_scan.py::test_scans"] == "scans the folder of src/app/core.py"
+    assert "tests/unit/test_scan.py::test_launches" not in found.nodes  # src only on a child's import path
+    assert "tests/unit/test_scan.py::test_plain" not in found.nodes
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SRC = Path(__file__).parents[2] / 'src'\nfor _path in SRC.rglob('*.py'):\n    pass\n",  # module-level code reads it
+        "import pytest\nSRC = Path(__file__).parents[2] / 'src'\n@pytest.fixture(autouse=True)\ndef _all():\n    return SRC\n",  # an autouse fixture
+        "SRC = Path(__file__).parents[2] / 'src'\ndef _unused():\n    return SRC\n",  # nothing a test reaches names it
+    ],
+)
+def test_a_folder_read_no_single_test_owns_selects_the_whole_file(body: str) -> None:
+    sources = {**_X_SOURCES, "tests/unit/test_scan.py": f"from pathlib import Path\n{body}def test_scans():\n    assert True\ndef test_plain():\n    assert True\n"}
+    manifest = profiles.load_manifest(_X_MANIFEST)
+    nodes = ("tests/unit/test_scan.py::test_scans", "tests/unit/test_scan.py::test_plain")
+    found = _select(profiles.classify_nodes(nodes, manifest), profiles.build_dependency_map(sources, tuple(sources), manifest), _m("src/app/core.py"))
+    assert set(nodes) <= set(found.nodes)
+
+
+def test_a_module_level_binding_belongs_to_the_tests_that_use_it() -> None:
+    sources = {**_X_SOURCES, "tests/unit/test_scan.py": "from pathlib import Path\nFILES = sorted((Path(__file__).parents[2] / 'src').rglob('*.py'))\n"
+               "def test_scans():\n    assert FILES\ndef test_plain():\n    assert True\n"}
+    manifest = profiles.load_manifest(_X_MANIFEST)
+    nodes = ("tests/unit/test_scan.py::test_scans", "tests/unit/test_scan.py::test_plain")
+    found = _select(profiles.classify_nodes(nodes, manifest), profiles.build_dependency_map(sources, tuple(sources), manifest), _m("src/app/core.py"))
+    assert "tests/unit/test_scan.py::test_scans" in found.nodes and "tests/unit/test_scan.py::test_plain" not in found.nodes
+
+
+def test_the_full_import_closure_still_decides_whether_a_change_is_mapped(x_selection) -> None:
+    """A change reaching tests only transitively is mapped (no broad fallback), and runs its nearest tests."""
+    found = x_selection("src/app/top.py")
+    assert found.fallback == ()
+    assert "tests/unit/test_top.py::test_a" in found.nodes
+
+
+@pytest.mark.parametrize(
+    ("body", "selected"),
+    [
+        ("def test_scans(tmp_path):\n    assert (tmp_path / 'src').exists() is False\n", False),
+        ("def _make(tmp_path):\n    return tmp_path / 'r'\ndef test_scans(tmp_path):\n    repo = _make(tmp_path)\n    (repo / 'src').mkdir()\n", False),
+        ("def test_scans(root=Path('.')):\n    assert (root / 'src').exists()\n", True),  # any other root may be the checkout
+        ("def test_scans(tmp_path):\n    repo = tmp_path\n    repo = Path(__file__).parents[2]\n    assert (repo / 'src').exists()\n", True),
+    ],
+)
+def test_a_chain_rooted_at_a_temporary_folder_does_not_name_the_checkout(body: str, selected: bool) -> None:
+    sources = {**_X_SOURCES, "tests/unit/test_scan.py": f"from pathlib import Path\n{body}"}
+    manifest = profiles.load_manifest(_X_MANIFEST)
+    nodes = ("tests/unit/test_scan.py::test_scans",)
+    found = _select(profiles.classify_nodes(nodes, manifest), profiles.build_dependency_map(sources, tuple(sources), manifest), _m("src/app/core.py"))
+    assert (nodes[0] in found.nodes) is selected
+
+
+# --- Issue 735: the documentary route -- prose readers, the reviewed record family, a narrow collection. ---
+
+_D_SOURCES = {
+    "tools/__init__.py": "",
+    "tools/docs.py": "INDEX = 'docs/index.md'\n",
+    "tests/unit/test_docs.py": "GUIDE = 'docs/guide.md'\n",
+    "tests/unit/test_hygiene.py": "HYGIENE = 1\n",
+    "tests/unit/test_readme.py": "from pathlib import Path\nROOT = Path(__file__).parents[2]\ndef test_a():\n    assert (ROOT / 'README.md').read_text()\n",
+    "tests/unit/test_fixture_readme.py": "def test_a(path):\n    (path / 'README.md').write_text('x')\n    assert 'README.md'\n",
+    "tests/unit/test_tool_fixture.py": "from tools import docs\n",
+    "tests/unit/test_tool_gate.py": "from tools import docs\n",
+    "tests/unit/test_code.py": "CODE = 1\n",
+}
+_D_TRACKED = (*_D_SOURCES, "README.md", "docs/index.md", "docs/guide.md", "reports/closure.json")
+_D_NODES = tuple(f"{path}::test_a" for path in _D_SOURCES if "/test_" in path)
+_D_MANIFEST = '''schema = "test-profiles-v1"
+[[rules]]
+tier = "gates"
+paths = ["tests/unit/test_tool_gate.py", "tests/unit/test_code.py"]
+why = "guards"
+[selection]
+broad_paths = []
+prose_gates = ["tests/unit/test_docs.py"]
+platform_paths = []
+[[records]]
+path = "reports/closure.json"
+schema = "closure.v1"
+keys = ["schema", "plan", "state"]
+files = ["tests/unit/test_hygiene.py"]
+why = "plan references in tracked text"
+'''
+
+
+def _d_select(*changes: profiles.Change, records: tuple = (), nodes: tuple[str, ...] = _D_NODES) -> profiles.Selection:
+    manifest = profiles.load_manifest(_D_MANIFEST)
+    change_set = profiles.ChangeSet("commit", changes, records=records)
+    return profiles.select_tests(change_set, profiles.classify_nodes(nodes, manifest), profiles.build_dependency_map(_D_SOURCES, _D_TRACKED, manifest), profiles.ProfileRequest("commit"))
+
+
+def test_a_root_document_is_read_only_through_the_checkout_root_and_a_tool_adds_only_its_gates() -> None:
+    readme = _d_select(_m("README.md"))
+    assert _files(readme) == {"tests/unit/test_docs.py", "tests/unit/test_readme.py"}  # not the fixture's own README.md
+    index = _d_select(_m("docs/index.md"))
+    assert _files(index) == {"tests/unit/test_docs.py", "tests/unit/test_tool_gate.py"}  # the tool's gate, not its fixture test
+
+
+@pytest.mark.parametrize(
+    ("facts", "documentary"),
+    [
+        (("closure.v1", ("plan", "schema", "state")), True),
+        (("closure.v1", ("plan", "schema")), True),  # a subset of the reviewed keys
+        (("closure.v2", ("plan", "schema", "state")), False),  # another schema
+        (("closure.v1", ("plan", "schema", "state", "new")), False),  # a new top-level field needs its own disposition
+        ((None, ()), False),  # not a JSON object, unreadable or deleted
+    ],
+)
+def test_only_the_reviewed_record_family_takes_the_documentary_route(facts: tuple, documentary: bool) -> None:
+    found = _d_select(_m("reports/closure.json"), records=(("reports/closure.json", *facts),))
+    if documentary:
+        assert _files(found) == {"tests/unit/test_hygiene.py"} and found.fallback == ()
+        assert found.reasons["tests/unit/test_hygiene.py::test_a"].startswith("record records[1] (reports/closure.json, closure.v1)")
+    else:
+        assert found.fallback[0] == "unrecognized record: reports/closure.json" and "tests/unit/test_code.py::test_a" in found.nodes
+
+
+@pytest.mark.parametrize(
+    ("changes", "records"),
+    [
+        ((_m("README.md"),), ()),
+        ((_m("docs/index.md"), profiles.Change("R", "docs/archive/guide.md", "docs/guide.md")), ()),
+        ((_m("docs/guide.md"), _m("reports/closure.json")), (("reports/closure.json", "closure.v1", ("plan", "schema")),)),
+    ],
+)
+def test_a_documentary_commit_selects_the_same_nodes_from_its_candidate_files_as_from_the_whole_suite(changes: tuple, records: tuple) -> None:
+    manifest = profiles.load_manifest(_D_MANIFEST)
+    dependencies = profiles.build_dependency_map(_D_SOURCES, _D_TRACKED, manifest)
+    change_set = profiles.ChangeSet("commit", changes, records=records)
+    candidates = profiles.documentary_candidates(change_set, dependencies, profiles.ProfileRequest("commit"))
+    assert candidates is not None
+    narrow = tuple(node for node in _D_NODES if node.split("::", 1)[0] in candidates)
+    assert _d_select(*changes, records=records, nodes=narrow).nodes == _d_select(*changes, records=records).nodes
+
+
+@pytest.mark.parametrize(
+    ("changes", "records", "profile"),
+    [
+        ((_m("README.md"), _m("tests/unit/test_code.py")), (), "commit"),  # mixed
+        ((_m("reports/closure.json"),), (("reports/closure.json", "closure.v2", ("schema",)),), "commit"),  # unrecognized
+        ((_m("README.md"),), (), "checkpoint"),  # only the commit route
+        ((), (), "commit"),  # nothing to select from
+    ],
+)
+def test_any_other_change_set_collects_the_whole_suite(changes: tuple, records: tuple, profile: str) -> None:
+    manifest = profiles.load_manifest(_D_MANIFEST)
+    dependencies = profiles.build_dependency_map(_D_SOURCES, _D_TRACKED, manifest)
+    change_set = profiles.ChangeSet("checkpoint" if profile == "checkpoint" else "commit", changes, records=records)
+    assert profiles.documentary_candidates(change_set, dependencies, profiles.ProfileRequest(profile)) is None
+
+
+@pytest.mark.parametrize(
+    ("body", "complaint"),
+    [
+        ('[[records]]\npath = "r/*.json"\nschema = "s"\nkeys = ["schema"]\nfiles = ["t"]\nwhy = "w"\n', "exactly one file"),
+        ('[[records]]\npath = "r.json"\nschema = "s"\nkeys = ["plan"]\nfiles = ["t"]\nwhy = "w"\n', "keys must include schema"),
+        ('[[records]]\npath = "r.json"\nschema = "s"\nkeys = ["schema"]\nwhy = "w"\n', "exactly the keys"),
+    ],
+)
+def test_a_malformed_record_declaration_is_refused(body: str, complaint: str) -> None:
+    with pytest.raises(profiles.ManifestError, match=complaint):
+        profiles.load_manifest('schema = "test-profiles-v1"\n' + body)

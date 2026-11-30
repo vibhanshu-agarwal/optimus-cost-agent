@@ -12,6 +12,7 @@ Git is read with the caller's environment on purpose: inside a pre-commit hook, 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import os
@@ -106,6 +107,24 @@ def change_set(root: Path, profile: str, base: str | None, *, exact: bool = Fals
     if exact and provisional:
         raise profiles.SelectionError("exact-source acceptance refuses uncommitted divergence: " + ", ".join(path for path, _ in provisional))
     return profiles.ChangeSet("checkpoint" if profile == "checkpoint" else "commit", changes, provisional, old_graph)
+
+
+def record_facts(root: Path, changes: profiles.ChangeSet, manifest: profiles.ProfileManifest) -> profiles.ChangeSet:
+    """The change set with the facts a declared documentary record is recognized by (issue 735): for each changed
+    path the manifest declares as a record, its "schema" value and top-level keys, read from the bytes under test."""
+    declared = {record.path for record in manifest.records}
+    facts: list[tuple[str, str | None, tuple[str, ...]]] = []
+    for path in sorted({change.path for change in changes.changes} & declared):
+        try:
+            value = json.loads((root / path).read_bytes().decode("utf-8"))
+        except (OSError, ValueError):
+            value = None
+        if isinstance(value, dict):
+            schema = value.get("schema")
+            facts.append((path, schema if isinstance(schema, str) else None, tuple(sorted(str(key) for key in value))))
+        else:
+            facts.append((path, None, ()))
+    return dataclasses.replace(changes, records=tuple(facts))
 
 
 # --- Supervised subruns ---------------------------------------------------------------------------------
@@ -521,14 +540,18 @@ def repository_inputs(root: Path, changes: profiles.ChangeSet) -> tuple[dict[str
     return sources, tracked
 
 
-def collect_universe(root: Path, env: dict[str, str] | None = None) -> tuple[str, ...]:
-    """The node IDs of the unchanged default selection, collected by pytest itself."""
+def collect_universe(root: Path, env: dict[str, str] | None = None, files: tuple[str, ...] | None = None) -> tuple[str, ...]:
+    """The node IDs of the unchanged default selection, collected by pytest itself; with `files`, of those test files
+    only. The full collection imports every test module, so a module any test imports that no longer imports cleanly
+    stops the commit here (issue 735: that is the import-time check for every transitive dependent)."""
     completed = subprocess.run(  # noqa: S603
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *(files or ())],
         cwd=root, env=env, capture_output=True, check=False,
     )
     if completed.returncode != 0:
-        raise profiles.SelectionError(f"collecting the default selection failed with exit {completed.returncode}")
+        errors = [line for line in completed.stdout.decode("utf-8", errors="replace").splitlines() if line.startswith("ERROR ")]
+        named = "; ".join(errors[:5])
+        raise profiles.SelectionError(f"collecting the default selection failed with exit {completed.returncode}" + (f": {named}" if named else ""))
     lines = completed.stdout.decode("utf-8", errors="replace").splitlines()
     return tuple(line.strip() for line in lines if line.startswith("tests/") and "::" in line)
 
@@ -543,7 +566,7 @@ def classification_digest(classification: profiles.Classification) -> str:
 
 def selection_record(
     root: Path, changes: profiles.ChangeSet, selection: profiles.Selection, classification: profiles.Classification,
-    manifest: profiles.ProfileManifest, base: str | None,
+    manifest: profiles.ProfileManifest, base: str | None, collection: str = "full",
 ) -> dict[str, object]:
     """The additive, versioned selection record: what was selected from what, and why."""
     head = _git(root, "rev-parse", "--verify", "-q", "HEAD").decode().strip() if _has_commit(root, "HEAD") else None
@@ -568,6 +591,8 @@ def selection_record(
         "fallback": list(selection.fallback), "domains": selection.domains,
         "platform_triggers": list(selection.platform_triggers), "obligations": list(selection.obligations),
         "concurrency": list(selection.concurrency), "audit_depth": selection.audit_depth,
+        "records": [[path, schema, list(keys)] for path, schema, keys in changes.records],
+        "collection": collection,
     }
     if not records.unchanged_by_shared_sanitizer(record):
         raise profiles.SelectionError("the selection record would be changed by the shared sanitizer; nothing was run")
@@ -609,15 +634,28 @@ def execute(
     outcome: OverlapOutcome | None = None
     stopped: str | None = None
     try:
-        if main:
-            subruns.append(run_subrun(root, out_dir / "subruns", "selected", main, env=env))
-        if audits and sys.platform == "win32" and selection.concurrency:
-            outcome = overlap(root, out_dir / "subruns", audits, selection.concurrency, env=env, progress=progress)
-            subruns += [*outcome.loads, *outcome.attempts]
-        elif audits:
-            # A commit's selected current audits run at quick depth (R5 after G); a checkpoint's at full.
-            depth = "quick" if selection.audit_depth == "quick" else "full"
-            subruns.append(run_subrun(root, out_dir / "subruns", "audit-current", audits, env=env, depth=depth))
+        if selection.profile == "commit":
+            # Issue 735: a commit's gates, its other selected tests and its quick current audits are three ordinary
+            # sessions of disjoint nodes, run side by side so the commit waits for the longest, not their sum.
+            gates = tuple(node for node in main if classification.tiers[node] == "gates")
+            rest = tuple(node for node in main if node not in set(gates))
+            started = [
+                start_subrun(root, out_dir / "subruns", name, nodes, env=env, depth=depth)
+                for name, nodes, depth in (("gates", gates, "full"), ("selected", rest, "full"), ("audit-current", audits, "quick"))
+                if nodes
+            ]
+            for result, process in started:
+                subruns.append(finish_subrun(root, result, process))
+        else:
+            if main:
+                subruns.append(run_subrun(root, out_dir / "subruns", "selected", main, env=env))
+            if audits and sys.platform == "win32" and selection.concurrency:
+                outcome = overlap(root, out_dir / "subruns", audits, selection.concurrency, env=env, progress=progress)
+                subruns += [*outcome.loads, *outcome.attempts]
+            elif audits:
+                # A checkpoint's current audits run at full depth; a commit's (above) at quick (R5 after G).
+                depth = "quick" if selection.audit_depth == "quick" else "full"
+                subruns.append(run_subrun(root, out_dir / "subruns", "audit-current", audits, env=env, depth=depth))
     except profiles.SelectionError as error:  # a subrun that never began its tests: the run itself failed
         _stop_all_owned()
         stopped = records.sanitized_text(str(error))[:300]
@@ -754,12 +792,17 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_INPUT
     try:
         manifest = profiles.load_manifest((ROOT / "tests" / "profiles.toml").read_text(encoding="utf-8"))
-        changes = change_set(ROOT, arguments.profile, arguments.base, exact=arguments.exact)
+        changes = record_facts(ROOT, change_set(ROOT, arguments.profile, arguments.base, exact=arguments.exact), manifest)
         sources, tracked = repository_inputs(ROOT, changes)
-        classification = profiles.classify_nodes(collect_universe(ROOT), manifest)
         dependencies = profiles.build_dependency_map(sources, tracked, manifest)
+        # A documentary commit selects only from a known set of test files; collect those, not the whole suite.
+        candidates = profiles.documentary_candidates(changes, dependencies, profiles.ProfileRequest(arguments.profile))
+        files = None if candidates is None else tuple(file for file in candidates if (ROOT / file).is_file())
+        collection = "full" if files is None else f"documentary: {len(files)} candidate test files"
+        universe = collect_universe(ROOT) if files is None else collect_universe(ROOT, files=files) if files else ()
+        classification = profiles.classify_nodes(universe, manifest)
         selection = profiles.select_tests(changes, classification, dependencies, profiles.ProfileRequest(arguments.profile))
-        record = selection_record(ROOT, changes, selection, classification, manifest, arguments.base)
+        record = selection_record(ROOT, changes, selection, classification, manifest, arguments.base, collection)
     except (OSError, profiles.ManifestError, profiles.ClassificationError, profiles.SelectionError) as error:
         print(failure_line(arguments.profile, error))
         return EXIT_INPUT
