@@ -223,7 +223,9 @@ def test_run_gateway_refuses_a_registry_no_durable_approval_binds(tmp_path: Path
     assert (code, spawned) == (2, []) and "MODEL_REGISTRY_NOT_APPROVED" in err
 
 
-@pytest.mark.parametrize("code", ["LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED"])
+@pytest.mark.parametrize(
+    "code", ["LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED", "HMAC_KEY_MISSING", "HMAC_KEY_INVALID"]
+)
 def test_run_gateway_reports_an_approval_store_failure_not_a_missing_approval(tmp_path: Path, monkeypatch, code: str) -> None:
     """#433: the store's own failures reach the CLI's typed handler instead of reading as "approve first"."""
     from optimus.acp.launch_approvals import ApprovalError

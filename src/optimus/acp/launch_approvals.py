@@ -29,6 +29,7 @@ from typing import Any, Literal
 
 from optimus.acp.trusted_paths import WorkspaceIdentity
 from optimus_file_lock import FileLock, LockBusy, LockFault
+from optimus_security.launch_manifest import APPROVAL_KEY_REPAIR, decode_approval_key
 
 ApprovalMode = Literal["one-shot", "durable"]
 
@@ -723,6 +724,22 @@ class DurableWriteIntent:
         return intent
 
 
+_KEY_CHANGED_DETAIL = "the approvals signing key changed while this command ran; run it again"
+
+
+def _absent(raw: object) -> bool:
+    """An absent or empty key entry: the only values for which an ordinary store creates a key (#712)."""
+    return raw is None or (isinstance(raw, str) and not raw)
+
+
+def _decode_key(raw: object) -> bytes:
+    """The stored key under the one rule (decode_approval_key), or HMAC_KEY_INVALID naming the repair; never the value."""
+    key = decode_approval_key(raw)
+    if key is None:
+        raise ApprovalError(code="HMAC_KEY_INVALID", detail=APPROVAL_KEY_REPAIR)
+    return key
+
+
 def _record_digest(serialized: str) -> str:
     # surrogatepass: stored text holding a lone surrogate hashes (and so fails to match) instead of raising (Bundle L).
     return hashlib.sha256(serialized.encode("utf-8", "surrogatepass")).hexdigest()
@@ -754,7 +771,9 @@ class KeyringApprovalStore:
         self._keyring = keyring_backend
         self._runtime_root = runtime_root
         self._existing_only = existing_only
+        self._from_keyring = False  # set once the key is read; an explicit key (tests, the ephemeral key) stays exempt
         self._hmac_key = self._read_existing_key() if existing_only else hmac_key or self._ensure_hmac_key()
+        self._from_keyring = existing_only or not hmac_key
 
     @classmethod
     def open_existing(cls, *, keyring_backend: Any, runtime_root: Path) -> KeyringApprovalStore:
@@ -764,17 +783,53 @@ class KeyringApprovalStore:
         raw = self._get(_HMAC_KEY_ENTRY)
         if raw is None:
             raise ApprovalError(code="HMAC_KEY_MISSING")
-        try:
-            key = base64.b64decode(raw, altchars=b"-_", validate=True)
-        except ValueError as exc:
-            raise ApprovalError(code="HMAC_KEY_INVALID") from exc
-        if len(key) != 32:
-            raise ApprovalError(code="HMAC_KEY_INVALID")
-        return key
+        return _decode_key(raw)
 
-    def _check_scoped_key(self) -> None:
-        if self._existing_only and not hmac.compare_digest(self._read_existing_key(), self._hmac_key):
-            raise ApprovalError(code="HMAC_KEY_CHANGED")
+    @classmethod
+    def rotate_key_entry(cls, *, keyring_backend: Any, runtime_root: Path) -> KeyringApprovalStore:
+        """rotate-key (#712): replace the key without decoding the stored one, so it also repairs a malformed entry.
+
+        The only path that opens the store without decoding the stored key, and only to replace it.
+        """
+        store = cls(keyring_backend=keyring_backend, runtime_root=runtime_root, hmac_key=secrets.token_bytes(32))
+        store.rotate_hmac_key()
+        return store
+
+    def _refresh_key(self) -> None:
+        """#713: the key this locked operation uses is the one stored now; a failed or unusable read fails closed.
+
+        An ordinary store adopts it, so records signed by a rotated-out key fail verification. An existing-only store
+        refuses a change: a scoped flow spans several commands and must not switch keys between them.
+        """
+        key = self._read_existing_key()
+        if self._existing_only and not hmac.compare_digest(key, self._hmac_key):
+            raise ApprovalError(code="HMAC_KEY_CHANGED", detail=_KEY_CHANGED_DETAIL)
+        self._hmac_key = key
+
+    def _require_current_signature(self, signature: str, expected: str) -> None:
+        """#713: a keyring-sourced store publishes only what the key read under this lock signed. The caller holds it."""
+        if self._from_keyring and not hmac.compare_digest(signature.encode(), expected.encode()):
+            raise ApprovalError(code="HMAC_KEY_CHANGED", detail=_KEY_CHANGED_DETAIL)
+
+    @contextmanager
+    def locked_key(self) -> Iterator[bytes]:
+        """The service lock, holding the key read under it: for stores keyed by this root (client-MCP trust, #713)."""
+        with self._service_lock():
+            yield self._hmac_key
+
+    def _write_key(self, key: bytes) -> None:
+        """Store `key` and confirm it by a read-back. The caller holds the service lock."""
+        encoded = base64.urlsafe_b64encode(key).decode("ascii")
+        self._set(_HMAC_KEY_ENTRY, encoded)
+        try:
+            stored = self._get(_HMAC_KEY_ENTRY)
+        except ApprovalError:  # written, but not confirmed: distinct from the initial read that stops a rotation
+            stored = None
+        if stored != encoded:
+            raise ApprovalError(
+                code="APPROVAL_STORE_WRITE_FAILED",
+                detail="the new approvals signing key was not confirmed by a read-back; run optimus-trust rotate-key again",
+            )
 
     @property
     def hmac_key(self) -> bytes:
@@ -796,14 +851,14 @@ class KeyringApprovalStore:
         service lock, so two first-time stores cannot install different keys.
         """
         raw = self._get(_HMAC_KEY_ENTRY)
-        if not raw:
-            with self._service_lock():
+        if _absent(raw):  # absent or empty: first run (#712 keeps this; nothing else creates a key)
+            with self._service_lock(fresh=False):
                 raw = self._get(_HMAC_KEY_ENTRY)
-                if not raw:
+                if _absent(raw):
                     key = secrets.token_bytes(32)
                     self._set(_HMAC_KEY_ENTRY, base64.urlsafe_b64encode(key).decode("ascii"))
                     return key
-        return base64.urlsafe_b64decode(raw)
+        return _decode_key(raw)
 
     def read_durable(self, workspace_digest: str) -> ApprovalRecord | None:
         """Read a durable approval record for the given workspace digest."""
@@ -827,7 +882,6 @@ class KeyringApprovalStore:
 
     def require_empty_durable(self, workspace_digest: str, legacy_digest: str) -> None:
         with self._service_lock():
-            self._check_scoped_key()
             self._require_empty_durable(workspace_digest, legacy_digest)
 
     @staticmethod
@@ -847,7 +901,6 @@ class KeyringApprovalStore:
         self, workspace_digest: str, legacy_digest: str, approval_id: str, record_digest: str | None = None,
     ) -> ApprovalRecord:
         with self._service_lock():
-            self._check_scoped_key()
             if self._get(f"durable:{legacy_digest}") is not None:
                 raise ApprovalError(code="LEGACY_APPROVAL_PRESENT", detail=_LEGACY_PRESENT_DETAIL)
             record = self._load(f"durable:{workspace_digest}")
@@ -873,10 +926,10 @@ class KeyringApprovalStore:
         intent = DurableWriteIntent(
             record.workspace_digest, legacy_digest, record.approval_id, _record_digest(serialized), generation, part_digests, ""
         )
-        intent = replace(intent, signature=self._intent_signature(intent))
         key = f"durable:{intent.workspace_digest}"
         with self._service_lock():
-            self._check_scoped_key()
+            self._require_current_signature(record.record_hmac, compute_record_hmac(record, hmac_key=self._hmac_key))
+            intent = replace(intent, signature=self._intent_signature(intent))  # signed with the key read under the lock
             self._require_empty_durable(intent.workspace_digest, intent.legacy_digest)
             if generation and any(self._get(_part_key(key, generation, i)) is not None for i in range(_MAX_PARTS)):
                 raise ApprovalError(code="APPROVAL_PART_CONFLICT")
@@ -885,14 +938,18 @@ class KeyringApprovalStore:
         return intent
 
     def verify_intent(self, intent: DurableWriteIntent) -> None:
+        """Authenticate a scoped receipt with the key read under the service lock (#713)."""
+        with self._service_lock():
+            self._verify_intent(intent)
+
+    def _verify_intent(self, intent: DurableWriteIntent) -> None:
         if not hmac.compare_digest(self._intent_signature(intent), intent.signature):
             raise ApprovalError(code="APPROVAL_INTENT_INVALID")
 
     def revoke_exact_durable(self, intent: DurableWriteIntent) -> bool:
         key = f"durable:{intent.workspace_digest}"
         with self._service_lock():
-            self._check_scoped_key()
-            self.verify_intent(intent)
+            self._verify_intent(intent)
             if self._get(f"durable:{intent.legacy_digest}") is not None:
                 raise ApprovalError(code="LEGACY_APPROVAL_PRESENT", detail=_LEGACY_PRESENT_DETAIL)
             published = self._get(key)
@@ -934,6 +991,7 @@ class KeyringApprovalStore:
         key = f"durable:{record.workspace_digest}"
         with self._service_lock():
             _policy_serialization(record)
+            self._require_current_signature(record.record_hmac, compute_record_hmac(record, hmac_key=self._hmac_key))
             try:
                 legacy_digest = self._legacy_source(key)
             except ApprovalError as exc:
@@ -948,6 +1006,7 @@ class KeyringApprovalStore:
         """Write a one-shot approval record and return the handle."""
         handle = derive_one_shot_handle(nonce)
         with self._service_lock():
+            self._require_current_signature(record.record_hmac, compute_record_hmac(record, hmac_key=self._hmac_key))
             self._publish(f"oneshot:{handle}", record)
         return handle
 
@@ -1146,14 +1205,15 @@ class KeyringApprovalStore:
         self._delete_parts(key, raw)
 
     @contextmanager
-    def _service_lock(self, *, wait: bool = True) -> Iterator[None]:
+    def _service_lock(self, *, wait: bool = True, fresh: bool = True) -> Iterator[None]:
         """Serialize every operation on the approvals keyring service (#433).
 
         WinVaultKeyring.set_password re-saves whatever entry occupies the service's shared slot before it writes, so
         an unserialized writer could resurrect an entry another process had just consumed or revoked. Every process
         builds its store on the per-user approval runtime root, so they share this file. `wait` retries real
         contention until _LOCK_WAIT_SECONDS; otherwise one attempt. Any other lock failure is LOCK_FAILED at once. The lock
-        itself is optimus_file_lock's (#532).
+        itself is optimus_file_lock's (#532). Under the lock a keyring-sourced store rereads its key (`fresh`, #713);
+        only key creation and rotation, which write the key, skip it.
         """
         lock = FileLock(self._runtime_root / "locks" / _LOCK_FILE_NAME)
         try:
@@ -1164,6 +1224,8 @@ class KeyringApprovalStore:
             verb = "open" if exc.stage == "open" else "lock"
             raise ApprovalError(code="LOCK_FAILED", detail=f"cannot {verb} the approval lock file (errno {exc.errno})") from None
         try:
+            if fresh and self._from_keyring:
+                self._refresh_key()
             yield
         finally:
             lock.release()
@@ -1244,6 +1306,7 @@ class KeyringApprovalStore:
         serialized = json.dumps(data, sort_keys=True, separators=(",", ":"))
         entry_key = f"grant:{grant.grant_id}"
         with self._service_lock():
+            self._require_current_signature(grant.record_hmac, compute_grant_hmac(grant, hmac_key=self._hmac_key))
             self._set(entry_key, serialized)
 
     def consume_diagnostic_grant(self, grant_id: str, launch_session_id: str) -> DiagnosticGrant:
@@ -1326,10 +1389,10 @@ class KeyringApprovalStore:
         WARNING: This invalidates all existing approval records.
         """
         key = secrets.token_bytes(32)
-        encoded = base64.urlsafe_b64encode(key).decode("ascii")
-        with self._service_lock():
-            self._set(_HMAC_KEY_ENTRY, encoded)
-        self._hmac_key = key
+        with self._service_lock(fresh=False):
+            self._get(_HMAC_KEY_ENTRY)  # a backend read failure stops the rotation; the old value is never decoded
+            self._write_key(key)
+            self._hmac_key, self._from_keyring = key, True
 
 
 # --- P11-FU-9 client-MCP ceremony helpers (CLI display + keyed fingerprints) ---
