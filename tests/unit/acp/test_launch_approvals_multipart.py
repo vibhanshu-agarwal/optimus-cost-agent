@@ -964,6 +964,19 @@ def test_only_lock_contention_is_retried(tmp_path: Path, monkeypatch: pytest.Mon
             raise OSError(raised, "simulated lock failure")
         return real(fd, mode, *args)
 
+    now = 0.0
+
+    class Clock:
+        @staticmethod
+        def monotonic() -> float:
+            return now
+
+        @staticmethod
+        def sleep(seconds: float) -> None:
+            nonlocal now
+            now += seconds
+
+    monkeypatch.setattr("optimus_file_lock.time", Clock)
     monkeypatch.setattr(module, name, failing)
     with pytest.raises(ApprovalError) as refused:
         _store(tmp_path, keyring).read_durable(record.workspace_digest)
