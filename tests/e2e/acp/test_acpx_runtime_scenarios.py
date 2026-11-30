@@ -30,8 +30,8 @@ import pytest
 from optimus.acp.launch_approvals import ApprovalError, KeyringApprovalStore
 from optimus.acp.operator_paths import WorkspaceRuntimeRootError, require_workspace_runtime_root
 from optimus.acp.trusted_paths import resolve_trusted_operator_roots, resolve_workspace_identity
-from optimus.runtime.process_tree import kill_tree, popen
-from tests.support.acp_suite_slot import SEED_FILES, Slot, SlotError
+from optimus.runtime.process_tree import kill_tree, popen, wait_for_empty
+from tests.support.acp_suite_slot import SEED_FILES, Slot, SlotError, git
 from tests.support.keyring_isolation import keyring_for_test
 
 pytestmark = [
@@ -45,10 +45,18 @@ pytestmark = [
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "acp_scenarios"
 REPO = FIXTURE.parents[2]
 SLOT_ENV = "TEST_ACP_SUITE_SLOT"
-CHAT_PATH = "/api/v1/chat/completions"
-SYSTEMONE_PATH = "/api/v1/systemone"
+CHAT = "/api/v1/chat/completions"
+SYSTEMONE = "/api/v1/systemone"
 CALL_COST = Decimal("0.00001")  # the stub's synthetic cost per call, chat and System One alike
 RUNNER_SECONDS = 600
+CLEANUP_SECONDS = 15
+INPUTS = ("runner.mjs", "stub_provider.py", "package.json", "package-lock.json")
+# Expected workspace after every step, mode and config changes included (directories would appear as "name/": null)
+AFTER_REJECT = dict(SEED_FILES)
+AFTER_APPROVE = SEED_FILES | {"out.py": "x\n"}
+EXPECTED_FILES = {"reject": AFTER_REJECT, "approve": AFTER_APPROVE, "to-chat": AFTER_APPROVE, "chat": AFTER_APPROVE, "to-agent": AFTER_APPROVE, "cancel-pending": AFTER_APPROVE}
+# Exact upstream calls in order: one Auto classification, then one planning or answer call, per prompt turn
+EXPECTED_CALLS = [(SYSTEMONE, "systemone"), (CHAT, "S1-a"), (SYSTEMONE, "systemone"), (CHAT, "S2-a"), (SYSTEMONE, "systemone"), (CHAT, "S3-c"), (SYSTEMONE, "systemone"), (CHAT, "S4-a")]
 
 
 def _port_is_free(port: int) -> bool:
@@ -56,12 +64,17 @@ def _port_is_free(port: int) -> bool:
         return probe.connect_ex(("127.0.0.1", port)) != 0
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _ndjson(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
+
+
+def _source_state(scenario: Path) -> dict[str, Any]:
+    """What is under test: the repository head, its uncommitted changes and the suite's own inputs."""
+    head = git(["rev-parse", "HEAD"], REPO)
+    assert len(head) == 40, f"no repository head: {head!r}"
+    hashes = {name: hashlib.sha256((FIXTURE / name).read_bytes()).hexdigest() for name in INPUTS}
+    hashes[scenario.name] = hashlib.sha256(scenario.read_bytes()).hexdigest()
+    return {"head": head, "status": git(["status", "--porcelain", "--untracked-files=no"], REPO), "sha256": hashes}
 
 
 def _require_slot(node: pytest.Item | pytest.Module) -> Slot:
@@ -108,57 +121,67 @@ def _wait_for_stub(stub: subprocess.Popen[bytes], log: Path, port: int) -> None:
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if stub.poll() is not None:
-            pytest.fail(f"the stub provider exited ({stub.returncode}) before it was ready")
+            raise RuntimeError(f"the stub provider exited ({stub.returncode}) before it was ready")
         if any(row.get("event") == "start" and row.get("port") == port for row in _ndjson(log)):
             return
         time.sleep(0.1)
-    pytest.fail("the stub provider did not report ready")
+    raise RuntimeError("the stub provider did not report ready")
+
+
+def _drive(node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, manifest: dict[str, Any]) -> None:
+    """Start the runner as one job, wait, then end the whole job and confirm it is empty."""
+    with (out / "runner-stdout.txt").open("wb") as stdout, (out / "runner-stderr.txt").open("wb") as stderr:
+        runner = popen([node, str(FIXTURE / "runner.mjs"), str(scenario), str(slot.workspace), str(launcher), str(out)], stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
+        try:
+            manifest["runner_exit"] = runner.wait(timeout=RUNNER_SECONDS)
+        except subprocess.TimeoutExpired:
+            manifest["runner_exit"] = f"timed out after {RUNNER_SECONDS} s"
+        finally:
+            kill_tree(runner)  # node, the agent and its Gateway are one job: nothing outlives the run
+            deadline = time.monotonic() + CLEANUP_SECONDS
+            try:
+                runner.wait(timeout=CLEANUP_SECONDS)
+                manifest["cleanup"] = "job empty" if wait_for_empty(runner, deadline=deadline) else "job still has processes"
+            except subprocess.TimeoutExpired:
+                manifest["cleanup"] = "runner not reaped"
 
 
 def _run_scenario(slot: Slot, name: str) -> dict[str, Any]:
     node = _require_acpx()
     scenario = FIXTURE / "scenarios" / f"{name}.json"
-    trace = slot.runtime_root / "debug-acp.ndjson"
+    out = slot.root / "runs" / f"{name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
+    manifest: dict[str, Any] = {"runner_exit": "not started", "cleanup": "not started", "before": _source_state(scenario)}
     with slot.lease():
-        for port in (slot.gateway_port, slot.stub_port):
-            if not _port_is_free(port):
-                pytest.fail(f"port {port} is already in use; a stale Gateway or another process holds it")
-        slot.reset_workspace()
-        trace_offset = trace.stat().st_size if trace.exists() else 0
-        out = slot.root / "runs" / f"{name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
-        out.mkdir(parents=True)
-        launcher = slot.write_launcher(out / "run-agent.cmd", Path(sys.executable).parent)
-        stub = subprocess.Popen([sys.executable, "-I", str(FIXTURE / "stub_provider.py"), str(out), str(slot.stub_port), "900"])
-        runner_exit: int | str = "not started"
         try:
-            _wait_for_stub(stub, out / "stub-requests.ndjson", slot.stub_port)
-            with (out / "runner-stdout.txt").open("wb") as stdout, (out / "runner-stderr.txt").open("wb") as stderr:
-                runner = popen([node, str(FIXTURE / "runner.mjs"), str(scenario), str(slot.workspace), str(launcher), str(out)], stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
-                try:
-                    runner_exit = runner.wait(timeout=RUNNER_SECONDS)
-                except subprocess.TimeoutExpired:
-                    runner_exit = f"timed out after {RUNNER_SECONDS} s"
-                finally:
-                    kill_tree(runner)  # node, the agent and its Gateway are one job: nothing outlives the run
+            for port in (slot.gateway_port, slot.stub_port):
+                if not _port_is_free(port):
+                    raise RuntimeError(f"port {port} is already in use; a stale Gateway or another process holds it")
+            slot.reset_workspace()
+            out.mkdir(parents=True)
+            launcher = slot.write_launcher(out / "run-agent.cmd", Path(sys.executable).parent, out / "debug-acp.ndjson")
+            stub = subprocess.Popen([sys.executable, "-I", str(FIXTURE / "stub_provider.py"), str(out), str(slot.stub_port), "900"])
+            try:
+                _wait_for_stub(stub, out / "stub-requests.ndjson", slot.stub_port)
+                _drive(node, slot, scenario, launcher, out, manifest)
+            finally:
+                stub.terminate()
+                stub.wait(timeout=10)
+            released = time.monotonic() + CLEANUP_SECONDS
+            while not (_port_is_free(slot.gateway_port) and _port_is_free(slot.stub_port)) and time.monotonic() < released:
+                time.sleep(0.2)
+            manifest["ports_released"] = _port_is_free(slot.gateway_port) and _port_is_free(slot.stub_port)
+        except Exception as exc:
+            manifest["error"] = f"{type(exc).__name__}: {exc}"
         finally:
-            stub.terminate()
-            stub.wait(timeout=10)
-        released = time.monotonic() + 15
-        while not (_port_is_free(slot.gateway_port) and _port_is_free(slot.stub_port)):
-            if time.monotonic() > released:
-                pytest.fail(f"a slot port is still held after teardown; evidence {out}")
-            time.sleep(0.2)
-    with trace.open("rb") as handle:
-        handle.seek(trace_offset)
-        (out / "debug-acp.ndjson").write_bytes(handle.read())
-    manifest = {
-        "repository_head": subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, check=False).stdout.strip(),
-        "runner_exit": runner_exit,
-        "sha256": {p.name: _sha256(p) for p in (FIXTURE / "runner.mjs", FIXTURE / "stub_provider.py", FIXTURE / "package-lock.json", scenario, launcher)},
-    }
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    results = json.loads((out / "results.json").read_text(encoding="utf-8")) if (out / "results.json").exists() else {"error": "no results.json"}
-    assert runner_exit == 0 and results["error"] is None, f"runner failed ({runner_exit}): {results['error']}; evidence {out}"
+            manifest["after"] = _source_state(scenario)
+            manifest["artifacts"] = {n: (out / n).exists() for n in ("results.json", "wire.ndjson", "stub-requests.ndjson", "debug-acp.ndjson")}
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    assert "error" not in manifest, f"{manifest['error']}; evidence {out}"
+    assert manifest["cleanup"] == "job empty" and manifest["ports_released"], f"teardown incomplete ({manifest['cleanup']}); evidence {out}"
+    assert manifest["after"] == manifest["before"], f"the code under test changed during the run; evidence {out}"
+    results = json.loads((out / "results.json").read_text(encoding="utf-8")) if manifest["artifacts"]["results.json"] else {"error": "no results.json"}
+    assert manifest["runner_exit"] == 0 and results["error"] is None, f"runner failed ({manifest['runner_exit']}): {results['error']}; evidence {out}"
     return {
         "scenario": json.loads(scenario.read_text(encoding="utf-8")),
         "results": results,
@@ -182,32 +205,43 @@ def _outcome(step: dict[str, Any]) -> tuple[str | None, str | None]:
 
 def _cumulative_cost(run: dict[str, Any], chat_case: str) -> Decimal:
     """The session cost Optimus should report after the turn whose chat call is `chat_case`: every stub call so far."""
-    calls = [row["case"] for row in run["stub"]]
-    return CALL_COST * (calls.index(chat_case) + 1)
+    return CALL_COST * ([row["case"] for row in run["stub"]].index(chat_case) + 1)
 
 
-def _reported_cost(step: dict[str, Any]) -> Decimal:
-    costs = [usage["cost"] for usage in step["usage"]]
-    assert costs and all(cost is not None for cost in costs), f"usage_update without a cost: {step['usage']}"
-    return Decimal(str(costs[-1]["amount"]))
+def _assert_one_usage(step: dict[str, Any], expected: Decimal) -> None:
+    """A turn that reports usage sends exactly one usage_update, with a numeric USD amount equal to the session total."""
+    assert len(step["usage"]) == 1, f"expected one usage_update, got {step['usage']}"
+    cost = step["usage"][0]["cost"]
+    assert isinstance(cost, dict) and cost.get("currency") == "USD", f"usage_update cost is not USD: {cost}"
+    amount = cost.get("amount")
+    assert isinstance(amount, (int, float)) and not isinstance(amount, bool), f"usage_update amount is not a number: {amount!r}"
+    assert Decimal(str(amount)) == expected
 
 
 def _session_prompts(run: dict[str, Any]) -> list[dict[str, Any]]:
     return [m for m in run["wire"] if m["_direction"] == "outbound" and m.get("method") == "session/prompt"]
 
 
-def test_the_run_is_identified(core_turns) -> None:
+def test_the_run_is_identified_and_ran_this_code(core_turns) -> None:
     pinned = json.loads((FIXTURE / "package.json").read_text(encoding="utf-8"))["dependencies"]["acpx"]
     assert core_turns["results"]["acpxVersion"] == pinned
-    assert [step["id"] for step in core_turns["results"]["steps"]] == [step["id"] for step in core_turns["scenario"]["steps"]]
-    assert (core_turns["out"] / "manifest.json").is_file()
+    provenance = [row for row in core_turns["trace"] if row.get("message") == "debug trace session provenance"]
+    assert len(provenance) == 1, "the agent records its provenance once"
+    loaded = Path(provenance[0]["data"]["optimus_acp_file"]).resolve()
+    assert loaded.is_relative_to((REPO / "src").resolve()), f"the agent loaded {loaded}, not this worktree's code"
 
 
-def test_zero_paid_every_model_call_was_scripted(core_turns) -> None:
+def test_every_step_ran_and_left_exactly_the_expected_files(core_turns) -> None:
+    ids = [step["id"] for step in core_turns["results"]["steps"]]
+    assert ids == [step["id"] for step in core_turns["scenario"]["steps"]] == list(EXPECTED_FILES)
+    for step in core_turns["results"]["steps"]:
+        assert step["files"] == EXPECTED_FILES[step["id"]], f"workspace after {step['id']}"
+
+
+def test_zero_paid_every_model_call_was_scripted_and_in_order(core_turns) -> None:
     rows = core_turns["stub"]
     assert all(row["outcome"] == "served" for row in rows), [row for row in rows if row["outcome"] != "served"]
-    assert [row["case"] for row in rows if row["path"] == CHAT_PATH] == ["S1-a", "S2-a", "S3-c", "S4-a"]
-    assert sum(row["path"] == SYSTEMONE_PATH for row in rows) == 4, "one Auto classification per prompt turn"
+    assert [(row["path"], row["case"]) for row in rows] == EXPECTED_CALLS
 
 
 def test_every_turn_ran_on_one_acp_session(core_turns) -> None:
@@ -221,15 +255,15 @@ def test_rejecting_the_plan_writes_nothing(core_turns) -> None:
     assert [p["answered"] for p in step["permissions"]] == ["cancel"]
     assert step["permissions"][0]["options"] == [{"optionId": "approve", "kind": "allow_once"}, {"optionId": "cancel", "kind": "reject_once"}]
     assert _outcome(step) == ("cancelled", "rejected")
-    assert step["files"] == SEED_FILES
+    assert step["files"] == AFTER_REJECT
 
 
 def test_approving_the_plan_writes_exactly_its_file(core_turns) -> None:
     step = core_turns["steps"]["approve"]
     assert [p["answered"] for p in step["permissions"]] == ["approve"]
     assert _outcome(step) == ("end_turn", "completed")
-    assert step["files"] == SEED_FILES | {"out.py": "x\n"}
-    assert _reported_cost(step) == _cumulative_cost(core_turns, "S2-a")
+    assert step["files"] == AFTER_APPROVE
+    _assert_one_usage(step, _cumulative_cost(core_turns, "S2-a"))
 
 
 def test_chat_mode_answers_without_a_permission(core_turns) -> None:
@@ -237,8 +271,7 @@ def test_chat_mode_answers_without_a_permission(core_turns) -> None:
     assert step["permissions"] == []
     assert _outcome(step) == ("end_turn", "completed")
     assert "Stub answer for S3" in step["text"]
-    assert step["files"] == SEED_FILES | {"out.py": "x\n"}
-    assert _reported_cost(step) == _cumulative_cost(core_turns, "S3-c")
+    _assert_one_usage(step, _cumulative_cost(core_turns, "S3-c"))
 
 
 def test_cancel_while_the_permission_is_pending_changes_nothing(core_turns) -> None:
@@ -247,7 +280,6 @@ def test_cancel_while_the_permission_is_pending_changes_nothing(core_turns) -> N
     assert step["cancelError"] is None
     assert step["result"]["status"] == "cancelled"
     assert _outcome(step) == ("cancelled", "cancelled")
-    assert step["files"] == SEED_FILES | {"out.py": "x\n"}
 
     wire = core_turns["wire"]
     prompt = _session_prompts(core_turns)[-1]
@@ -270,7 +302,7 @@ def _spend_or_xfail(run: dict[str, Any], step_id: str, chat_case: str) -> None:
     step = run["steps"][step_id]
     if not step["usage"]:
         pytest.xfail("#750: a rejected or cancelled turn sends no usage_update, so its spend is not reported")
-    assert _reported_cost(step) == _cumulative_cost(run, chat_case)
+    _assert_one_usage(step, _cumulative_cost(run, chat_case))
 
 
 def test_a_rejected_turn_reports_its_spend(core_turns) -> None:

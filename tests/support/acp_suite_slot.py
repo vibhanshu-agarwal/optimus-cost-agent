@@ -27,6 +27,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from optimus_file_lock import FileLock, LockBusy
+
 SEED_FILES = {"README.md": "# ACP scenario suite workspace\n", "b.py": "def b():\n    return 'b'\n"}
 PINNED_PATH = r"C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0;C:\Program Files\Git\cmd;C:\Program Files\Docker\Docker\resources\bin"
 RESERVED_PORTS = frozenset({8765})  # the default Gateway port: a slot never shares it
@@ -53,6 +55,12 @@ def _validate(root: Path, gateway_port: int, stub_port: int) -> None:
             raise SlotError(f"port {port} is not allowed (1024-65535, never {sorted(RESERVED_PORTS)})")
     if gateway_port == stub_port:
         raise SlotError("the Gateway and the stub need different ports")
+
+
+def _require_safe(*paths: Path) -> None:
+    for path in paths:
+        if _UNSAFE_PATH.search(str(path)):
+            raise SlotError(f"path {path} holds a batch metacharacter ({_UNSAFE_PATH.pattern})")
 
 
 def _same_path(a: Path, b: Path) -> bool:
@@ -108,20 +116,26 @@ class Slot:
         env = "".join(f'set "{name}={value}"\r\n' for name, value in self.launch_env().items())
         return "@echo off\r\n" + env + command + "\r\n"
 
-    def write_launcher(self, path: Path, scripts_dir: Path) -> Path:
-        """A run's agent launcher: the slot's environment and the optimus-agent of the code under test."""
+    def write_launcher(self, path: Path, scripts_dir: Path, debug_log: Path) -> Path:
+        """A run's agent launcher: the slot's environment, the optimus-agent of the code under test, and a debug trace
+        written to this run's own file."""
         agent = scripts_dir / "optimus-agent.exe"
-        if _UNSAFE_PATH.search(str(agent)):
-            raise SlotError(f"agent path {agent} holds a batch metacharacter")
-        path.write_text(self.cmd_script(f'"{agent}" --workspace-root "{self.workspace}" --debug-trace'), encoding="utf-8", newline="")
+        _require_safe(agent, debug_log)
+        command = f'"{agent}" --workspace-root "{self.workspace}" --debug-trace --debug-log "{debug_log}"'
+        path.write_text(self.cmd_script(command), encoding="utf-8", newline="")
         return path
 
     def verify_checkout(self) -> None:
-        """Refuse unless git resolves the slot workspace to itself, with its own private .git."""
-        top, git_dir = git(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir"], self.workspace).splitlines()
-        if not (_same_path(Path(top), self.workspace) and _same_path(Path(git_dir), self.workspace / ".git")):
-            raise SlotError(f"git resolves {self.workspace} to {top} / {git_dir}; refusing to reset")
-        if git(["ls-files", "--", ".optimus"], self.workspace) or git(["ls-tree", "-r", "--name-only", self.seed_commit, "--", ".optimus"], self.workspace):
+        """Refuse unless git resolves the slot workspace to itself with its own real .git folder, and nothing under any
+        case variant of .optimus is tracked (Windows folds case, git does not)."""
+        dot_git = self.workspace / ".git"
+        if dot_git.is_symlink() or os.path.isjunction(dot_git) or not dot_git.is_dir():
+            raise SlotError(f"{dot_git} is not a plain folder; refusing to reset")
+        top, git_dir, common = git(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"], self.workspace).splitlines()
+        if not (_same_path(Path(top), self.workspace) and _same_path(Path(git_dir), dot_git) and _same_path(Path(common), dot_git)):
+            raise SlotError(f"git resolves {self.workspace} to {top} / {git_dir} / {common}; refusing to reset")
+        tracked = git(["ls-files", "-z"], self.workspace).split("\0") + git(["ls-tree", "-r", "-z", "--name-only", self.seed_commit], self.workspace).split("\0")
+        if any(name.split("/", 1)[0].casefold() == ".optimus" for name in tracked if name):
             raise SlotError(".optimus is tracked in the slot workspace; refusing to reset (it holds the launch audit)")
 
     def reset_workspace(self) -> None:
@@ -133,24 +147,22 @@ class Slot:
 
     @contextlib.contextmanager
     def lease(self) -> Iterator[None]:
-        """One run per slot at a time, across processes (Windows byte-range lock on root/lease.lock)."""
-        import msvcrt  # the suite is Windows-only until the CI launch path (#752)
-
-        with (self.root / "lease.lock").open("a+b") as handle:
-            try:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError as exc:
-                raise SlotError(f"slot {self.root} is in use by another run") from exc
-            try:
-                yield
-            finally:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        """One run per slot at a time, across processes: the repository's FileLock on root/lease.lock, one attempt."""
+        lock = FileLock(self.root / "lease.lock")
+        try:
+            lock.acquire(wait=0)
+        except LockBusy as exc:
+            raise SlotError(f"slot {self.root} is in use by another run") from exc
+        try:
+            yield
+        finally:
+            lock.release()
 
 
 def prepare(root: Path, *, gateway_port: int, stub_port: int, scripts_dir: Path) -> Slot:
     root = root.resolve()
     _validate(root, gateway_port, stub_port)
+    _require_safe(scripts_dir / "optimus-trust.exe")  # before any slot file exists
     if (root / "slot.json").exists():
         raise SlotError(f"{root} is already a slot")
     workspace = root / "workspace"

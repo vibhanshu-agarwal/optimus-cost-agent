@@ -22,13 +22,17 @@ const record = {
   error: null,
 };
 
-function workspaceFiles(dir = workspace, prefix = "") {
-  const files = {};
+// Every entry outside .git and .optimus: a file maps to its text, a directory (empty or not) to null under "name/", and any
+// other entry type (symlink, junction, device) to "<other>", so nothing in the workspace goes unrecorded.
+function workspaceFiles(dir = workspace, prefix = "", files = Object.create(null)) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!prefix && (entry.name === ".git" || entry.name === ".optimus")) continue;
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) Object.assign(files, workspaceFiles(path.join(dir, entry.name), rel));
-    else if (entry.isFile()) files[rel] = fs.readFileSync(path.join(dir, entry.name), "utf8");
+    if (entry.isFile()) files[rel] = fs.readFileSync(path.join(dir, entry.name), "utf8");
+    else if (entry.isDirectory() && !entry.isSymbolicLink()) {
+      files[`${rel}/`] = null;
+      workspaceFiles(path.join(dir, entry.name), rel, files);
+    } else files[rel] = "<other>";
   }
   return files;
 }
