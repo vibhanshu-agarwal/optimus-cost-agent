@@ -394,7 +394,7 @@ class MemoryCommands:
                              "the baseline order is used for this session")
         return self._strength_agreed
 
-    def _strength_scores(self, items: Sequence[Any]) -> dict[tuple[str, int], int] | None:
+    def _strength_scores(self, items: Sequence[Any], epoch: int | None = None) -> dict[tuple[str, int], int] | None:
         """Plan 12.16: points for the servable agent items, given as (item, listed stream position), from their proven outcome
         evidence. None (the baseline for the whole selection) without proof, or when any item is no longer at the listed event
         (Codex CP1 finding 4): never a partial order."""
@@ -403,16 +403,18 @@ class MemoryCommands:
 
         listed = {i.item: (i.version, stream) for i, stream in items}
         names = list(listed)
+        if epoch is None:
+            return None  # the listing's restore generation is unknown: no order can be shown to match it
         if not names:
             return {}
         if len(names) > msc.MAX_OUTCOME_ITEMS:
             return None  # shortcut: one page of evidence; more agent items keep the baseline rather than a partial order
         try:
-            found, current = self._store.outcomes_at(names)
+            found, current, read_epoch = self._store.outcomes_at(names)
         except (MemoryStoreUnavailable, MemoryStoreRefused):
             return None
-        if any(tuple(current.get(name, ())) != listed[name] for name in names):
-            return None  # an item changed between the listing and the read
+        if read_epoch != epoch or any(tuple(current.get(name, ())) != listed[name] for name in names):
+            return None  # an item changed, or the store was restored, between the listing and the read
         now = self._clock_ms()
         return {(item, entry["version"]): memory_learning.points([at for at, _run in entry["passed"]], now) for item, entry in found.items()}
 

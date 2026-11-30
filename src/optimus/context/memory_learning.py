@@ -35,6 +35,7 @@ class Outcome:
     settled_at_ms: int
     stream_id: str
     credit: bool  # True only when every selected TEST passed: the run adds strength points
+    epoch: int  # the stream's restore generation the item was served from
 
 
 def check_link(keyed: Callable[[str], str], project: str, argv: Sequence[str]) -> str:
@@ -80,15 +81,17 @@ def links_for_passing(keyed: Callable[[str], str], project: str, plan_tests: Seq
 
 def settle(*, run_id: str, settled_at_ms: int, plan_tests: Sequence[Sequence[str]], tool_calls: Sequence[Any],
            cited: Iterable[tuple[str, int]], served: Mapping[str, tuple[int, Sequence[str], str]], keyed: Callable[[str], str],
-           project: str, branch: str | None) -> tuple[Outcome, ...]:
+           project: str, epoch: int | None) -> tuple[Outcome, ...]:
     """The outcomes one committed, approved Agent run earns. `cited` holds the valid citations kept from the approved plan
-    artifact; `served` maps each served item to (version, lineage references, served stream position); `branch` is where the
-    run executed. The run's TEST facts must match the plan by directive ordinal, or nothing is earned. A branch-scoped item
-    earns nothing on another branch. The item's own check decides its verdict: a failure (with every selected TEST eligible)
+    artifact; `served` maps each served item to (version, lineage references, served stream position); `epoch` is the stream
+    generation they were served from (None: unknown, so nothing). The run's TEST facts must match the plan by directive ordinal,
+    or nothing is earned. A branch-scoped item earns nothing unless every TEST ran on its branch, as the runner sampled it. The item's own check decides its verdict: a failure (with every selected TEST eligible)
     is prune evidence and a pass clears it; strength credit needs every selected TEST to pass. Once per item and run."""
     calls = _by_ordinal(plan_tests, tool_calls)
-    if calls is None:
+    if calls is None or epoch is None:
         return ()
+    ran_on = {getattr(call, "execution_branch", None) for call in calls.values()}
+    branch = next(iter(ran_on)) if len(ran_on) == 1 else ""  # several samples, or one switch: no branch is vouched for
     verdicts = [verdict(calls[n]) if n in calls else None for n in range(len(plan_tests))]
     links = [check_link(keyed, project, argv) for argv in plan_tests]
     out: list[Outcome] = []
@@ -98,16 +101,16 @@ def settle(*, run_id: str, settled_at_ms: int, plan_tests: Sequence[Sequence[str
             continue  # not served in this turn, or not this version
         limited = next((ref[len(BRANCH_PREFIX):] for ref in entry[1] if ref.startswith(BRANCH_PREFIX)), None)
         if limited is not None and limited != branch:
-            continue  # saved for another branch than the one the run executed on
+            continue  # saved for another branch than the one every TEST ran on
         own_links = {ref for ref in entry[1] if ref.startswith(CHECK_PREFIX)}
         own = [verdicts[n] for n, check in enumerate(links) if check in own_links]
         if not own:
             continue  # no validation link, or an unrelated check
         credit = all(v == "passed" for v in verdicts)
         if "failed" in own and all(v is not None for v in verdicts):
-            out.append(Outcome(item, version, run_id, "failed", settled_at_ms, entry[2], False))
+            out.append(Outcome(item, version, run_id, "failed", settled_at_ms, entry[2], False, epoch))
         elif all(v == "passed" for v in own):
-            out.append(Outcome(item, version, run_id, "passed", settled_at_ms, entry[2], credit))
+            out.append(Outcome(item, version, run_id, "passed", settled_at_ms, entry[2], credit, epoch))
     return tuple(out)
 
 

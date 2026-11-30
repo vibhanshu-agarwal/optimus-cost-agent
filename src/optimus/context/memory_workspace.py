@@ -59,6 +59,29 @@ def current_branch(root: Path) -> str:
     return _DETACHED if _git(root, "rev-parse", "HEAD") else _NO_GIT
 
 
+def head_branch(root: Path) -> str:
+    """`current_branch` read from the repository's HEAD file, without starting git: Plan 12.16 samples it around every approved
+    TEST in the run's worker. A linked worktree's `.git` file names its own git directory and HEAD."""
+    for folder in (root, *root.parents):
+        dot = folder / ".git"
+        try:
+            if dot.is_file():
+                text = dot.read_text(encoding="utf-8", errors="replace").strip()
+                if not text.startswith("gitdir:"):
+                    return _NO_GIT
+                gitdir = Path(text[len("gitdir:"):].strip())
+                gitdir = gitdir if gitdir.is_absolute() else folder / gitdir
+            elif dot.is_dir():
+                gitdir = dot
+            else:
+                continue
+            head = (gitdir / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return _NO_GIT
+        return head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else _DETACHED
+    return _NO_GIT
+
+
 def index_scope(registration: ProjectRegistration, *, branch: str, embedding: str, parser_version: str) -> str:
     """One index line. Clones have different registrations, worktrees and branches different inputs, so they stay apart; changing a
     version starts a new line rather than mixing meanings. Revision and dirty state are published inside the line, and a changed

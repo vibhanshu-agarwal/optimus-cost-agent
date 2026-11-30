@@ -77,6 +77,7 @@ class ServedSet:
     # order that chose the optional items ("baseline": kind, id, version; "strength": the fixed score within a kind).
     checks: tuple[tuple[str, int, tuple[str, ...], str], ...] = ()  # (item, version, check and branch refs, stream position)
     selector: str = "baseline"
+    epoch: int | None = None  # the stream's restore generation every page was answered from; None when unknown or mixed
 
     @property
     def items(self) -> tuple[ServedMemory, ...]:
@@ -93,7 +94,7 @@ EMPTY: Final = ServedSet((), ())
 def select(served: Iterable[ServedMemory], *, complete: bool = True, reverify: tuple[tuple[str, int, str], ...] = (),
            elsewhere: tuple[tuple[str, int, str], ...] = (), watermarks: tuple[str, ...] = (),
            checks: tuple[tuple[str, int, tuple[str, ...], str], ...] = (), scores: Mapping[tuple[str, int], int] | None = None,
-           pinned: frozenset[str] = frozenset()) -> ServedSet:
+           pinned: frozenset[str] = frozenset(), epoch: int | None = None) -> ServedSet:
     """Rank and bound what may be served. User items are protected and come first; agent lessons are optional. With `scores`
     (Plan 12.16, only when strength ranking is enabled and proven), optional agent items are reordered within their kind
     before the cut; without them the baseline order (kind, id, version) decides."""
@@ -104,7 +105,7 @@ def select(served: Iterable[ServedMemory], *, complete: bool = True, reverify: t
         optional = strength_order(optional, scores, pinned=pinned)
     return ServedSet(tuple(protected[:MAX_PROTECTED]), tuple(optional[:MAX_OPTIONAL]), max(0, len(optional) - MAX_OPTIONAL),
                      max(0, len(protected) - MAX_PROTECTED), complete, reverify, elsewhere, watermarks, checks,
-                     "baseline" if scores is None else "strength")
+                     "baseline" if scores is None else "strength", epoch)
 
 
 def _digest(policy: FilePolicy, relative: str) -> str | None:
@@ -189,7 +190,8 @@ def changed_file(lineage: Iterable[str], root: Path | None, policy: FilePolicy |
 
 
 def from_store(store: Any, scope: str, *, root: Path | None = None, branch: str | None = None,
-               strength: Callable[[Sequence[tuple[ServedMemory, str]]], Mapping[tuple[str, int], int] | None] | None = None) -> ServedSet:
+               strength: Callable[[Sequence[tuple[ServedMemory, str]], int | None], Mapping[tuple[str, int], int] | None] | None = None
+               ) -> ServedSet:
     """The project's servable items, read now from the store's confirmed view. A store error raises: the caller serves none.
     `root` and `branch` are the session's workspace and current branch; each item's conditions are checked against them.
     `strength` (Plan 12.16) scores the servable agent items; None (the dormant default), or a None answer (no proof), keeps
@@ -199,6 +201,8 @@ def from_store(store: Any, scope: str, *, root: Path | None = None, branch: str 
     found: list[ServedMemory] = []
     checks: list[tuple[str, int, tuple[str, ...], str]] = []
     streams: dict[str, str] = {}
+    epochs: set[int] = set()
+    reader = getattr(store, "page_at", None)  # Plan 12.16: the restore epoch each page was answered from
     pinned: set[str] = set()
     reverify: list[tuple[str, int, str]] = []
     elsewhere: list[tuple[str, int, str]] = []
@@ -206,7 +210,12 @@ def from_store(store: Any, scope: str, *, root: Path | None = None, branch: str 
     cursor: str | None = None
     watermarks: list[str] = []
     for _ in range(MAX_PAGES):
-        rows, cursor, watermark = store.page(scope, limit=100, cursor=cursor)
+        if reader is not None:
+            rows, cursor, watermark, epoch_seen = reader(scope, limit=100, cursor=cursor)
+            epochs.add(epoch_seen)
+        else:
+            rows, cursor, watermark = store.page(scope, limit=100, cursor=cursor)
+            epochs.add(-1)
         watermarks.append(watermark)
         for row in rows:
             event = row.event
@@ -230,9 +239,10 @@ def from_store(store: Any, scope: str, *, root: Path | None = None, branch: str 
                 pinned.add(state.item)
         if cursor is None:
             break
-    scores = None if strength is None else strength([(i, streams[i.item]) for i in found if i.trust == "agent-derived"])
+    epoch = next(iter(epochs)) if len(epochs) == 1 and min(epochs) >= 0 else None
+    scores = None if strength is None else strength([(i, streams[i.item]) for i in found if i.trust == "agent-derived"], epoch)
     return select(found, complete=cursor is None, reverify=tuple(reverify), elsewhere=tuple(elsewhere), watermarks=tuple(watermarks),
-                  checks=tuple(checks), scores=scores, pinned=frozenset(pinned))
+                  checks=tuple(checks), scores=scores, pinned=frozenset(pinned), epoch=epoch)
 
 
 def render(served: ServedSet, *, sanitize: Callable[[str], str] = lambda text: text) -> str:

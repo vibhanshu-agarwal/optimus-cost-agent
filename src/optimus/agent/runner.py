@@ -1820,6 +1820,10 @@ class AgentRunner:
                 gate.complete(DirectiveKind.TEST, gate.operation_id("test", ordinal), "suppressed")
             return []
         calls: list[AgentToolCall] = []
+        from optimus.context.memory_workspace import head_branch as current_branch  # Plan 12.16: sampled here, no subprocess
+
+        workspace = getattr(toolbox, "_workspace_root", None)
+        sampled = current_branch(workspace) if workspace is not None and directives.tests else None
         for ordinal, command in enumerate(directives.tests):
             # A test that runs and exits non-zero still executed: its terminal is "succeeded" and its
             # failing verdict stays in the tool call's summary. Each TEST gets one deadline and the
@@ -1851,6 +1855,7 @@ class AgentRunner:
                         authorization_outcome="ALLOW",
                         status="failed",  # it did not run, or did not finish: never a completed card (#707)
                         directive_ordinal=ordinal,
+                        execution_branch=sampled,
                     )
                 )
                 if stop.outcome == "cancelled":
@@ -1863,7 +1868,10 @@ class AgentRunner:
                 break
             if not started:
                 break
-            calls.append(call.model_copy(update={"directive_ordinal": ordinal}))  # Plan 12.16: the TEST it ran, typed
+            after = current_branch(workspace) if workspace is not None else None
+            branch = sampled if after == sampled else ""  # a switch while it ran: no branch can be vouched for
+            calls.append(call.model_copy(update={"directive_ordinal": ordinal, "execution_branch": branch}))  # Plan 12.16: typed facts
+            sampled = after
         return calls
 
     def _cancelled_execution_result(

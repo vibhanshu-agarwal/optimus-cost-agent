@@ -91,8 +91,8 @@
   "ruled_limits": [],
   "revert_checks": "Task 1 12/12, Task 2 11/11 and the CP1 fixes 10/10 caught (optimus-handoff/p1216-task2/cp1_checks.py)",
   "tests_after_fixes": {
-   "command": "python -m pytest --no-cov -q tests/unit/context_engine tests/unit/usage tests/unit/optimus_gateway -k 'memory or gate or projection or usage' plus the memory files in tests/unit/context and tests/unit/acp",
-   "source": "git:e15daa4c7c7a162502f7dc3a114b80ad34a943de plus the then-uncommitted Fable fixes (committed as the next commit)",
+   "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider tests/unit/context_engine tests/unit/usage tests/unit/optimus_gateway -k \"memory or gate or projection or usage\" tests/unit/context/test_memory_learning.py tests/unit/context/test_memory_extractor.py tests/unit/context/test_memory_extraction.py tests/unit/context/test_memory_recovery.py tests/unit/context/test_memory_serving.py tests/unit/context/test_authored_memory.py tests/unit/context/test_context_why.py tests/unit/context/test_memory_store_setup.py tests/unit/acp/test_memory_commands.py tests/unit/acp/test_memory_outcome_credit.py tests/unit/acp/test_memory_prune_suggestions.py tests/unit/acp/test_memory_extraction_wiring.py tests/unit/acp/test_memory_notices.py",
+   "source": "the tree of git:e15daa4 (tree git:a056d0a0208d1b218571bcded605c019484eba62), committed after the run with no further edit",
    "result": "2221 passed"
   },
   "codex_review": {
@@ -111,11 +111,29 @@
    ],
    "revert_checks": "under the stricter rule: Task 1 12/12, Task 2 11/11, CP1 fixes 20/20 (optimus-handoff/p1216-task1/revert_checks.py, p1216-task2/revert_checks.py and revert_cp1.py)",
    "tests": {
-    "command": "python -m pytest --no-cov -q tests/unit/agent tests/unit/context_engine tests/unit/optimus_gateway tests/unit/usage plus the memory files in tests/unit/context and tests/unit/acp (PowerShell)",
-    "source": "git:e15daa4c7c7a162502f7dc3a114b80ad34a943de plus this commit's changes",
+    "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider tests/unit/agent tests/unit/context_engine tests/unit/optimus_gateway tests/unit/usage tests/unit/context/test_memory_learning.py tests/unit/context/test_memory_extractor.py tests/unit/context/test_memory_extraction.py tests/unit/context/test_memory_recovery.py tests/unit/context/test_memory_serving.py tests/unit/context/test_authored_memory.py tests/unit/context/test_context_why.py tests/unit/context/test_memory_store_setup.py tests/unit/context/test_memory_import.py tests/unit/acp/test_memory_commands.py tests/unit/acp/test_memory_outcome_credit.py tests/unit/acp/test_memory_prune_suggestions.py tests/unit/acp/test_memory_extraction_wiring.py tests/unit/acp/test_memory_served_record.py tests/unit/acp/test_memory_notices.py (PowerShell)",
+    "source": "the tree of git:df65db4d12844b5c27da913196734880b15234ee, committed after the run with no further edit",
     "result": "4924 passed, 5 skipped, 0 failed"
    },
    "inventories": "logging surfaces, exception sites (one more one-for-one re-key of the _submit_memory suppress), Zed probe closure, child sites, tracked files: pass"
+  },
+  "codex_confirmation_2": {
+   "review": "Codex resume (same session), ACCEPT WITH CHANGES: F9, 2, 4, 6 confirmed; F2, F10, 1, 3, 5, 7 open plus a new major (git on the event loop); posted verbatim on #738 (comment 7274500412)",
+   "fixed": [
+    "F2 pending retirements are a separate journal (RecoveryState.retiring): retiring() before dispatch, written() moves a confirmed one to withdrawn, retire_refused() clears a definitely refused one; restore withdraws withdrawn and still-pending ones",
+    "1 and F10 a persisted per-project restore epoch, incremented in the restore's transaction, carried by every list reply (page_at) into ServedSet.epoch and each outcome; record_outcome and the outcomes read are fenced by it; tested by capturing an outcome from an actual served event, restoring the item at the same version and showing the queued write refused",
+    "3 settlement requires the result's run id and the approved plan hash; the runner samples the branch from HEAD (head_branch, no subprocess) before the TESTs and after each one, in its worker; a switch voids the branch",
+    "new major: no git on the ACP event loop (the settlement-time branch lookup is gone)",
+    "5 more than one branch condition is ambiguous and never merges (engine and Gateway)",
+    "7 literal invocations and exact tested trees recorded"
+   ],
+   "revert_checks": "strict rule (pytest exit 1 with a failing test): Task 1 12/12, Task 2 11/11, CP1 29/29",
+   "tests": {
+    "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider tests/unit/agent tests/unit/context_engine tests/unit/optimus_gateway tests/unit/usage tests/unit/context/test_memory_learning.py tests/unit/context/test_memory_extractor.py tests/unit/context/test_memory_extraction.py tests/unit/context/test_memory_recovery.py tests/unit/context/test_memory_serving.py tests/unit/context/test_authored_memory.py tests/unit/context/test_context_why.py tests/unit/context/test_memory_store_setup.py tests/unit/context/test_memory_import.py tests/unit/acp/test_memory_commands.py tests/unit/acp/test_memory_outcome_credit.py tests/unit/acp/test_memory_prune_suggestions.py tests/unit/acp/test_memory_extraction_wiring.py tests/unit/acp/test_memory_served_record.py tests/unit/acp/test_memory_notices.py tests/unit/context/test_memory_workspace.py (PowerShell)",
+    "source": "this commit's tree (run on the staged bytes, committed with no further edit)",
+    "result": "4957 passed, 5 skipped, 0 failed"
+   },
+   "inventories": "logging surfaces, exception sites (one more one-for-one re-key), Zed probe closure, child sites, tracked files: 473 passed"
   }
  }
 }

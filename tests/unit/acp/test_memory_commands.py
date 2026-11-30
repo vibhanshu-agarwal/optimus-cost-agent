@@ -554,9 +554,12 @@ def test_a_store_that_cannot_answer_serves_no_memory_and_the_turn_goes_on(tmp_pa
         await rpc(adapter, prompt_request(session_id, "/remember Never push to main.", "p-1"))
         _adapter_page = store.page  # a store that fails every listing from now on (serving lists through `page`)
         store.page = lambda *_a, **_k: (_ for _ in ()).throw(OSError("down"))  # type: ignore[method-assign]
+        _adapter_page_at = store.page_at  # Plan 12.16: serving lists through `page_at` (the page plus its restore epoch)
+        store.page_at = lambda *_a, **_k: (_ for _ in ()).throw(OSError("down"))  # type: ignore[method-assign]
         response = await rpc(adapter, prompt_request(session_id, "May I push?", "p-2"))
         assert response["result"]["stopReason"] == "end_turn" and runner.requests[-1].memory_context == ""
         store.page = _adapter_page  # type: ignore[method-assign]
+        store.page_at = _adapter_page_at  # type: ignore[method-assign]
     asyncio.run(scenario())
 
 

@@ -37,7 +37,7 @@ def pair() -> tuple[Any, Any, int]:
 def outcome(service: Any, token: int, item: str, run: str) -> int:
     served = str(call(service, {"op": "read", "project": "p-1", "item": item})[1]["item"]["stream_id"])
     return call(service, {"op": "record_outcome", "project": "p-1", "token": token, "item": item, "version": 1, "run_id": run,
-                          "verdict": "passed", "settled_at_ms": 1_000, "stream_id": served, "credit": True})[0]
+                          "verdict": "passed", "settled_at_ms": 1_000, "stream_id": served, "credit": True, "epoch": 0})[0]
 
 
 def test_the_higher_id_retires_keeps_its_history_and_the_keeper_keeps_only_its_own_outcomes(pair: tuple[Any, Any, int]) -> None:
@@ -103,3 +103,11 @@ def test_the_gateway_refuses_unresolved_lineage_and_a_changed_scope(change: str)
     assert append(service, token, lesson(LOSER, lineage=lineage))[0] == 200
     request = retire() if change == "unresolved-lineage" else {**retire(), "scope": "other"}
     assert append(service, token, request) == (409, msc.error_body("DUPLICATE_REFUSED"))
+
+
+def test_the_gateway_refuses_two_branch_conditions() -> None:
+    service, _, _ = store()
+    token = lease(service)
+    for item, order in ((KEEPER, ["branch:main", "branch:side"]), (LOSER, ["branch:side", "branch:main"])):
+        assert append(service, token, lesson(item, lineage=[f"{item[-4:]}:tool:0", *order]))[0] == 200
+    assert append(service, token, retire()) == (409, msc.error_body("DUPLICATE_REFUSED"))

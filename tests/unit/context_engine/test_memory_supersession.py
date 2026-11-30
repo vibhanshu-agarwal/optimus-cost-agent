@@ -93,3 +93,9 @@ def test_lineage_of_unknown_provenance_is_never_treated_as_run_evidence(ref: str
     """Codex CP1 finding 5: only host-issued '<run>:tool:<n>' references and the condition and link forms are understood."""
     assert not memory_gate.duplicates(lesson(KEEPER, "r1:tool:0"), lesson(LOSER, ref))
     assert memory_gate.duplicates(lesson(KEEPER, "s-1:4:tool:0"), lesson(LOSER, "s-2:7:tool:12"))
+
+
+def test_two_branch_conditions_are_ambiguous_and_never_merge():
+    """Codex CP1 finding 5: serving reads only the first branch condition, so two are never compared as a set."""
+    assert not memory_gate.duplicates(lesson(KEEPER, "r1:tool:0", "branch:main", "branch:side"),
+                                      lesson(LOSER, "r2:tool:0", "branch:side", "branch:main"))

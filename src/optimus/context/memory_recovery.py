@@ -167,6 +167,7 @@ class RecoveryState:
     withdrawn: list[str] = field(default_factory=list)  # items withdrawn or purged through this host, newest last
     purged: list[str] = field(default_factory=list)  # items purged through this host: the journal must still show each one
     cleanup_pending: list[str] = field(default_factory=list)  # withdrawn items older generations may still hold
+    retiring: list[str] = field(default_factory=list)  # Plan 12.16: duplicates whose supersession was sent and is not yet decided
     prior: list[str] = field(default_factory=list)  # earlier locations that may still hold managed copies
     revision: int = 0  # moves with every confirmed change, so an export knows whether it saw the latest
     mapped_from: str | None = None  # the earlier project id a confirmed mapping restored this project from (M21)
@@ -569,21 +570,31 @@ class Recovery:
                         target.append(item)
                 del state.withdrawn[:-10_000]
                 del state.purged[:-10_000]
-            elif action == "supersede_duplicate" and item not in state.withdrawn:
+            elif action == "supersede_duplicate":
                 # Plan 12.16: a restore from an older copy re-retires the duplicate; its text equals the keeper's, so nothing in an
                 # older generation needs cleaning up
-                state.withdrawn.append(item)
-                del state.withdrawn[:-10_000]
+                if item not in state.withdrawn:
+                    state.withdrawn.append(item)
+                    del state.withdrawn[:-10_000]
+                if item in state.retiring:
+                    state.retiring.remove(item)
         self._state.update(change)
 
     def retiring(self, item: str) -> None:
-        """Plan 12.16 (Codex CP1, on Fable finding 2): before a duplicate's supersession is dispatched, the host durably lists it
-        for restore, so a lost or unconfirmed reply can never let an older copy serve it again. A supersession the store then
-        refuses leaves the duplicate listed: a restore withdraws it, the conservative side (its keeper says the same)."""
+        """Plan 12.16 (Codex CP1, on Fable finding 2): before a duplicate's supersession is dispatched, the host durably journals
+        it as pending. A confirmed reply moves it to the withdrawn list (`written`); a definite refusal clears it (`retire_refused`);
+        an unresolved one stays pending, and a restore withdraws it, so a lost reply never lets an older copy serve it again."""
         def change(state: RecoveryState) -> None:
-            if item not in state.withdrawn:
-                state.withdrawn.append(item)
-                del state.withdrawn[:-10_000]
+            if item not in state.retiring:
+                state.retiring.append(item)
+                del state.retiring[:-10_000]
+        self._state.update(change)
+
+    def retire_refused(self, item: str) -> None:
+        """The store definitely refused the duplicate's supersession: it stays active, and a restore keeps it so."""
+        def change(state: RecoveryState) -> None:
+            if item in state.retiring:
+                state.retiring.remove(item)
         self._state.update(change)
 
     def purging(self, item: str) -> None:
@@ -856,7 +867,7 @@ class Recovery:
         if current and mapped and mapped.get("key") != current.get("key"):
             raise RecoveryError("RECOVERY_MAPPING_MISMATCH", "That copy was written for another workspace's registration; nothing was restored.")
         known = self._state.load()
-        withdrawn, purged = sorted(set(known.withdrawn)), sorted(set(known.purged))
+        withdrawn, purged = sorted(set(known.withdrawn) | set(known.retiring)), sorted(set(known.purged))  # retiring: Plan 12.16
         held, changed = check_anchors(entries, workspace, excluded=set(withdrawn) | set(purged))
         batches = [entries[n:n + BATCH] for n in range(0, len(entries), BATCH)] or [[]]
         if len(batches[-1]) == BATCH:

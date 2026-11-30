@@ -50,6 +50,8 @@ class AgentToolCall(BaseModel):
     exit_code: int | None = Field(default=None, exclude=True)
     # Plan 12.16 (Codex CP1 finding 3): which of the approved plan's TESTs this call ran; set by the runner, in RAM only.
     directive_ordinal: int | None = Field(default=None, exclude=True)
+    # The branch the workspace was on before and after this TEST ran (equal samples), or "" when they differed; None outside Git.
+    execution_branch: str | None = Field(default=None, exclude=True)
 
 
 class AgentMcpToolOutput:

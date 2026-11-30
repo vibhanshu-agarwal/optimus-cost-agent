@@ -1172,3 +1172,42 @@ def test_a_duplicate_retired_after_the_copy_stays_retired_and_restore_starts_wit
     lost.run(f"/memory restore {generation.name}")
     assert lost.items()[duplicate][2] != "active"  # re-retired, never served again
     assert duplicate not in server.hashes.get(outcomes, {})
+
+
+def test_an_outcome_queued_before_a_restore_is_refused_after_it(tmp_path: Path, repo: Path) -> None:
+    """Codex CP1 (on Fable finding 10): an outcome captured from an actual served event, then a restore of that item at the same
+    version: the queued write names the old stream generation and is refused; one served after the restore is accepted."""
+    from optimus.context import memory_learning as ml
+    from tests.unit.optimus_gateway.test_memory_store_commit import append as seed_append
+    from tests.unit.optimus_gateway.test_memory_store_commit import call, event, lease
+
+    item = "m-" + "7" * 16
+    host = _Host(tmp_path, repo)
+    token = lease(host.service, owner="seed")
+    assert seed_append(host.service, token, event(item=item, trust="agent-derived", kind="lesson", scope="project", title="felt ring",
+                                                  statement="A felt ring stops the rattle.", lineage=["s:1:tool:0"]))[0] == 200
+    call(host.service, {"op": "lease", "project": "p-1", "owner": "seed", "action": "release", "token": token})
+    rows, _cursor, _mark, epoch = host.store.page_at("project", limit=100)
+    (row,) = [r for r in rows if r.event.item == item]
+    queued = ml.Outcome(item, 1, "s:2", "passed", 1_000, row.stream_id, True, epoch)
+    host.run("/memory export")
+    (generation,) = [g for g in mr.generations(mr.location(repo))]
+    lost = _Host(tmp_path, repo, Server())
+    lost.run(f"/memory restore {generation.name}")
+    assert lost.items()[item][:3] == (1, "agent-derived", "active")  # the same item at the same version
+    with lost.store.lease() as fresh:
+        with pytest.raises(MemoryStoreRefused) as refused:
+            lost.store.record_outcome(fresh, queued)
+        assert refused.value.code == "OUTCOME_STALE"
+        rows, _cursor, _mark, now = lost.store.page_at("project", limit=100)
+        (served,) = [r for r in rows if r.event.item == item]
+        assert now == epoch + 1 and lost.store.record_outcome(fresh, ml.Outcome(item, 1, "s:3", "passed", 2_000, served.stream_id, True, now))
+
+
+def test_a_definitely_refused_retirement_is_not_withdrawn_at_restore(tmp_path: Path, repo: Path) -> None:
+    host = _Host(tmp_path, repo)
+    host.recovery.retiring("m-" + "8" * 16)
+    host.recovery.retiring("m-" + "9" * 16)
+    host.recovery.retire_refused("m-" + "8" * 16)
+    state = host.recovery.state()
+    assert state.retiring == ["m-" + "9" * 16] and "m-" + "8" * 16 not in state.withdrawn  # unresolved stays; refused cleared

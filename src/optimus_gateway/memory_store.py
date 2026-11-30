@@ -514,6 +514,9 @@ def _check_duplicate(fold: Any, loser: dict[str, Any] | None, event: dict[str, A
     def conditions(state: dict[str, Any]) -> list[str]:
         return sorted(ref for ref in state["lineage"] if ref.startswith(("branch:", "file:", "check:")))
 
+    if any(sum(ref.startswith("branch:") for ref in state["lineage"]) > 1 for state in (keeper, loser)):
+        raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)  # ambiguous: serving reads only the first branch condition
+
     if (keeper["version"] != int(version) or keeper_id >= event["item"] or loser["kind"] != event["kind"] or
             loser["scope"] != event["scope"] or not all(_RESOLVED.fullmatch(ref) for s in (keeper, loser) for ref in s["lineage"]) or
             any(keeper[f] != loser[f] for f in fields[:5]) or list(keeper["anchors"]) != list(loser["anchors"]) or
@@ -890,8 +893,11 @@ class MemoryStore:
                 with _pipeline(self._writer) as pipe:
                     try:
                         fold, _head = self._writer_fold(pipe, project, body["token"])
-                        pipe.watch(outcomes)
+                        pipe.watch(outcomes, self._key(project, "epoch"))
                         current = fold.items.get(item)
+                        if int(pipe.get(self._key(project, "epoch")) or 0) != body["epoch"]:
+                            pipe.unwatch()
+                            raise msc.MemoryRequestError("OUTCOME_STALE", 409)  # served before a restore: another stream generation
                         if current is None or current["version"] != body["version"] or current["status"] != "active" or (
                                 current["trust"] != "agent-derived") or current["stream_id"] != body["stream_id"]:
                             # only agent lessons, at the exact event the turn was served (a restore re-stamps every event)
@@ -929,9 +935,10 @@ class MemoryStore:
             for _ in range(_WATCH_ATTEMPTS):
                 with _pipeline(self._writer) as pipe:
                     try:
-                        pipe.watch(outcomes, self._key(project, "events"))
+                        pipe.watch(outcomes, self._key(project, "events"), self._key(project, "epoch"))
                         fold, _head = self._head_fold(pipe, project)
                         raws = pipe.hmget(outcomes, list(body["items"]))
+                        epoch = int(pipe.get(self._key(project, "epoch")) or 0)
                         self._on_time()
                         pipe.multi()
                         pipe.incr(self._key(project, "sync"))
@@ -951,7 +958,7 @@ class MemoryStore:
                     state = _outcome_state(raw, current)
                     if state["latest"] is not None or state["passed"]:
                         found[item] = {"version": state["version"], "latest": state["latest"], "passed": state["passed"]}
-                return {"status": "ok", "outcomes": found, "current": identities}
+                return {"status": "ok", "outcomes": found, "current": identities, "epoch": epoch}
             raise msc.MemoryRequestError("MEMORY_CONTENDED", 409)
 
     @staticmethod
@@ -1181,7 +1188,8 @@ class MemoryStore:
                 items.append(record)
             cursor = self._seal(body["project"], body["scope"], items[-1]["item"]) if len(ids) > len(items) else None
             # #514: the confirmed stream position this page was answered from, so a turn's record can name it
-            return {"status": "ok", "items": items, "cursor": cursor, "watermark": fold.head}
+            epoch = int(self._redis.get(self._key(body["project"], "epoch")) or 0)  # Plan 12.16: the stream's restore generation
+            return {"status": "ok", "items": items, "cursor": cursor, "watermark": fold.head, "epoch": epoch}
 
         return self._served(body["project"], page)
 
@@ -1409,6 +1417,7 @@ class MemoryStore:
                         pipe.hset(payloads, record["event"]["event_id"], _json(kept))
                 pipe.delete(staged, cursor_key, self._key(project, "outcomes"))  # Plan 12.16: a restore starts neutral
                 pipe.set(self._key(project, "restored"), body["generation"])
+                pipe.incr(self._key(project, "epoch"))  # Plan 12.16: every restore is a new generation of the stream
                 replies = self._execute(pipe)
             except WatchError:
                 raise msc.MemoryRequestError("RESTORE_TARGET_NOT_EMPTY", 409) from None

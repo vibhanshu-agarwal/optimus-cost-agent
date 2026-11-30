@@ -956,6 +956,8 @@ class MemoryExtractor:
                         result = self._store.supersede(token, decision.draft)
                     except MemoryStoreRefused as refused:
                         refusals.append(refused.code)
+                        if self.recovery is not None:  # definitely not retired: a restore keeps it active
+                            self.recovery.retire_refused(loser.item)
                         continue
                     notices.append(MemoryNotice.of(result, decision.draft.action))
                     states.pop(loser.item, None)

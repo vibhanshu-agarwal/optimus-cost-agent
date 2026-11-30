@@ -26,16 +26,16 @@ def link(argv: tuple[str, ...]) -> str:
     return ml.check_link(keyed, PROJECT, argv)
 
 
-def run(code: int | None, *, status: str = "completed", ordinal: int | None = 0) -> AgentToolCall:
+def run(code: int | None, *, status: str = "completed", ordinal: int | None = 0, branch: str | None = None) -> AgentToolCall:
     return AgentToolCall(tool_name="test_runner", summary="ran pytest", status=status, exit_code=code,  # type: ignore[arg-type]
-                         directive_ordinal=ordinal)
+                         directive_ordinal=ordinal, execution_branch=branch)
 
 
-def settle(calls, *, cited=(("m-aaaaaaaaaaaaaaaa", 1),), tests=(LENS,), lineage=None, served_version=1, branch=None):
+def settle(calls, *, cited=(("m-aaaaaaaaaaaaaaaa", 1),), tests=(LENS,), lineage=None, served_version=1, epoch=0):
     lineage = ("r0:tool:0", link(LENS)) if lineage is None else lineage
     served = {"m-aaaaaaaaaaaaaaaa": (served_version, lineage, "5-0")}
     return ml.settle(run_id="s:2", settled_at_ms=5 * DAY, plan_tests=tests, tool_calls=calls, cited=cited, served=served,
-                     keyed=keyed, project=PROJECT, branch=branch)
+                     keyed=keyed, project=PROJECT, epoch=epoch)
 
 
 def test_the_link_is_keyed_per_project_and_exact_arguments():
@@ -46,7 +46,8 @@ def test_the_link_is_keyed_per_project_and_exact_arguments():
 
 def test_a_passing_matched_check_on_a_cited_served_version_earns_credit_once():
     (outcome,) = settle([run(0)], cited=(("m-aaaaaaaaaaaaaaaa", 1), ("m-aaaaaaaaaaaaaaaa", 1)))
-    assert outcome == ml.Outcome("m-aaaaaaaaaaaaaaaa", 1, "s:2", "passed", 5 * DAY, "5-0", True)
+    assert outcome == ml.Outcome("m-aaaaaaaaaaaaaaaa", 1, "s:2", "passed", 5 * DAY, "5-0", True, 0)
+    assert settle([run(0)], epoch=None) == ()  # served from an unknown stream generation: nothing
 
 
 def test_a_matched_failure_with_every_check_eligible_is_prune_evidence():
@@ -81,11 +82,15 @@ def test_facts_that_do_not_match_the_plan_earn_nothing(calls):
     assert settle(calls) == ()
 
 
-def test_a_branch_scoped_lesson_earns_nothing_on_another_branch():
+def test_a_branch_scoped_lesson_earns_nothing_unless_every_test_ran_on_its_branch():
+    """Codex CP1 finding 3: the runner samples the branch around each TEST, in its worker; a switch voids the branch."""
     lineage = ("r0:tool:0", link(LENS), "branch:main")
-    assert [o.verdict for o in settle([run(0)], lineage=lineage, branch="main")] == ["passed"]
-    assert settle([run(0)], lineage=lineage, branch="side") == ()
-    assert settle([run(0)], lineage=lineage, branch=None) == ()
+    assert [o.verdict for o in settle([run(0, branch="main")], lineage=lineage)] == ["passed"]
+    assert settle([run(0, branch="side")], lineage=lineage) == ()
+    assert settle([run(0, branch="")], lineage=lineage) == ()  # switched while it ran
+    assert settle([run(0, branch=None)], lineage=lineage) == ()
+    assert settle([run(0, ordinal=0, branch="main"), run(0, ordinal=1, branch="side")], tests=(LENS, RIM), lineage=lineage) == ()
+    assert [o.verdict for o in settle([run(0, branch="side")])] == ["passed"]  # an unscoped lesson needs no branch
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -143,6 +148,9 @@ class _Store:
     def page(self, scope: str, *, limit: int, cursor: str | None) -> tuple[list, None, str]:
         return self.rows, None, "1-0"
 
+    def page_at(self, scope: str, *, limit: int, cursor: str | None) -> tuple[list, None, str, int]:
+        return self.rows, None, "1-0", 0
+
 
 def test_the_fourth_lesson_by_id_takes_a_slot_only_with_scores_and_the_set_records_its_selector_and_links():
     from optimus.context import memory_serving as ms
@@ -152,7 +160,7 @@ def test_the_fourth_lesson_by_id_takes_a_slot_only_with_scores_and_the_set_recor
     dormant = ms.from_store(store, "project")
     assert [i.item for i in dormant.optional] == names[:3] and dormant.selector == "baseline" and dormant.omitted_optional == 1
     assert {i: (links, at) for i, _, links, at in dormant.checks}[names[3]] == ((link(LENS),), "4-0")  # every listed item
-    ranked = ms.from_store(store, "project", strength=lambda items: {(names[3], 1): 256})
+    ranked = ms.from_store(store, "project", strength=lambda items, epoch: {(names[3], 1): 256})
     assert [i.item for i in ranked.optional] == [names[3], *names[:2]] and ranked.selector == "strength"
 
 
@@ -161,7 +169,7 @@ def test_a_file_pinned_lesson_keeps_its_slot_under_strength():
 
     pinned = {"item": "m-" + "a" * 16, "lineage": ("file:missing.py@" + "0" * 32,)}
     store = _Store(pinned, *({"item": f"m-{x * 16}"} for x in "bcd"))
-    served = ms.from_store(store, "project", strength=lambda items: {("m-" + "d" * 16, 1): 256})
+    served = ms.from_store(store, "project", strength=lambda items, epoch: {("m-" + "d" * 16, 1): 256})
     assert served.reverify  # without a workspace a pinned item counts as changed and is never served
     assert [i.item for i in served.optional] == ["m-" + "d" * 16, "m-" + "b" * 16, "m-" + "c" * 16]
 
@@ -171,7 +179,7 @@ class _Capable(_Store):
 
     def __init__(self, *events: dict, capability: dict | None, outcomes: dict | Exception) -> None:
         super().__init__(*events)
-        self.capability, self.answer, self.asked, self.moved = capability, outcomes, [], {}
+        self.capability, self.answer, self.asked, self.moved, self.epoch = capability, outcomes, [], {}, 0
 
     def capabilities(self) -> dict:
         self.asked.append("capabilities")
@@ -183,7 +191,7 @@ class _Capable(_Store):
             raise self.answer
         current = {row.event.item: (row.event.version, row.stream_id) for row in self.rows if row.event.item in items}
         current.update(self.moved)
-        return self.answer, current
+        return self.answer, current, self.epoch
 
 
 def _commands(store: Any, *, strength: bool) -> Any:
@@ -219,6 +227,9 @@ def test_strength_needs_the_host_flag_and_the_gateway_capability_and_a_proven_re
     moved.moved = {FOUR[1]: (2, "9-0")}  # Codex CP1 finding 4: changed between the listing and the read
     served = _commands(moved, strength=True).served()
     assert [i.item for i in served.optional] == FOUR[:3] and served.selector == "baseline"
+    restored = _Capable(*({"item": name} for name in FOUR), capability={"strength_ranking": True}, outcomes=CREDITED)
+    restored.epoch = 1  # restored between the listing and the read
+    assert _commands(restored, strength=True).served().selector == "baseline"
 
 
 def test_links_follow_the_plan_s_ordinals_through_failures_and_a_stop():
@@ -259,7 +270,7 @@ def test_a_served_pinned_lesson_keeps_its_slot_under_strength(tmp_path):
     digest = hashlib.sha256(b"OFFSET = 7\n").hexdigest()[:32]
     pinned = {"item": "m-" + "a" * 16, "lineage": (f"file:gauge.py@{digest}",)}
     store = _Store(pinned, *({"item": f"m-{x * 16}"} for x in "bcd"))
-    served = ms.from_store(store, "project", root=tmp_path, strength=lambda items: {("m-" + "d" * 16, 1): 256})
+    served = ms.from_store(store, "project", root=tmp_path, strength=lambda items, epoch: {("m-" + "d" * 16, 1): 256})
     assert not served.reverify
     assert [i.item for i in served.optional] == ["m-" + "a" * 16, "m-" + "d" * 16, "m-" + "b" * 16]  # the pinned lesson stays first
 
@@ -270,4 +281,44 @@ def test_more_than_one_page_of_agent_lessons_keeps_the_baseline():
 
     items = [item(f"m-{n:016x}") for n in range(msc.MAX_OUTCOME_ITEMS + 1)]
     store = _Capable(capability={"strength_ranking": True}, outcomes={})
-    assert _commands(store, strength=True)._strength_scores([(i, "1-0") for i in items]) is None and "outcomes" not in store.asked
+    assert _commands(store, strength=True)._strength_scores([(i, "1-0") for i in items], 0) is None and "outcomes" not in store.asked
+
+
+def test_the_runner_samples_the_branch_around_each_test_and_a_switch_voids_it(tmp_path, monkeypatch):
+    """Codex CP1 finding 3 and its new major: sampled in the run's worker, never on the event loop; a switch while a TEST ran
+    leaves no branch to vouch for."""
+    import subprocess
+
+    from optimus.agent.runner import AgentRunner, _DirectiveGate
+    from optimus.agent.tools import AgentToolbox
+    from optimus.context import memory_workspace
+    from tests.unit.agent.test_tools import approved_context
+
+    samples = iter(["main", "main", "side"])
+    monkeypatch.setattr(memory_workspace, "head_branch", lambda _workspace: next(samples))
+    toolbox = AgentToolbox.for_workspace(workspace_root=tmp_path, context=approved_context(), run_id="s:2",
+                                         shell_runner=lambda command: subprocess.CompletedProcess(command, 0, "", ""))
+    runner = AgentRunner.__new__(AgentRunner)
+    runner._test_deadline_seconds = 60  # type: ignore[attr-defined]
+    plan = "TEST pytest tests/test_lens.py\nTEST pytest tests/test_rim.py\n"
+    calls = runner._execute_test_directives(plan, toolbox=toolbox, gate=_DirectiveGate(None, run_id="s:2", phase="approved"))
+    assert [c.execution_branch for c in calls] == ["main", ""]  # the second TEST saw main before it and side after it
+    lineage = ("r0:tool:0", link(LENS), "branch:main")
+    assert settle(calls, tests=(LENS, RIM), lineage=lineage) == ()
+
+
+def test_the_branch_is_read_from_head_without_git_like_current_branch(tmp_path):
+    """The runner's sample needs no subprocess; it agrees with current_branch for a branch, a detached HEAD and no Git."""
+    from optimus.context import memory_workspace as mw
+
+    assert mw.head_branch(tmp_path) == mw.current_branch(tmp_path)  # outside Git: the same marker
+    git = tmp_path / "repo" / ".git"
+    git.mkdir(parents=True)
+    (git / "HEAD").write_bytes(b"ref: refs/heads/feature/m6\n")
+    assert mw.head_branch(tmp_path / "repo" / "src") == "feature/m6"
+    linked = tmp_path / "wt"
+    linked.mkdir()
+    (git / "worktrees" / "wt").mkdir(parents=True)
+    (git / "worktrees" / "wt" / "HEAD").write_bytes(b"0123456789012345678901234567890123456789\n")
+    (linked / ".git").write_bytes(b"gitdir: ../repo/.git/worktrees/wt\n")
+    assert mw.head_branch(linked) == mw._DETACHED

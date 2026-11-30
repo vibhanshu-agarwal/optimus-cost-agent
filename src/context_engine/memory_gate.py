@@ -86,6 +86,8 @@ def duplicates(one: ItemState, other: ItemState) -> bool:
 
     if not all(_ISSUED.fullmatch(ref) or ref.startswith(_CONDITIONS) for state in (one, other) for ref in state.lineage):
         return False  # lineage of unknown provenance is never treated as independent run evidence (Codex CP1 finding 5)
+    if any(sum(ref.startswith("branch:") for ref in state.lineage) > 1 for state in (one, other)):
+        return False  # ambiguous: serving reads only the first branch condition
     return (one.project, one.statement, one.kind, one.scope, one.valid_from_ms, one.valid_until_ms, one.anchors, conditions(one)) == (
         other.project, other.statement, other.kind, other.scope, other.valid_from_ms, other.valid_until_ms, other.anchors, conditions(other))
 

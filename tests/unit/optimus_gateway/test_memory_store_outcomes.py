@@ -24,11 +24,11 @@ def served_at(service: Any, item: str = ITEM) -> str:
 
 
 def record(service: Any, token: int, run: str, at: int, verdict: str = "passed", version: int = 1, *, credit: bool | None = None,
-           stream: str | None = None) -> tuple[int, dict[str, Any]]:
+           stream: str | None = None, epoch: int = 0) -> tuple[int, dict[str, Any]]:
     return call(service, {"op": "record_outcome", "project": "p-1", "token": token, "item": ITEM, "version": version,
                           "run_id": run, "verdict": verdict, "settled_at_ms": at,
                           "stream_id": stream if stream is not None else served_at(service),
-                          "credit": verdict == "passed" if credit is None else credit})
+                          "credit": verdict == "passed" if credit is None else credit, "epoch": epoch})
 
 
 def outcomes(service: Any, *items: str) -> tuple[int, dict[str, Any]]:
@@ -119,7 +119,7 @@ def test_a_purge_clears_the_evidence(tmp_path: Path) -> None:
 def test_an_unknown_item_or_a_lost_lease_writes_nothing(admitted: tuple[Any, Any, int]) -> None:
     service, server, token = admitted
     body = {"op": "record_outcome", "project": "p-1", "token": token, "item": "m-" + "f" * 16, "version": 1, "run_id": "s:2",
-            "verdict": "passed", "settled_at_ms": 0, "stream_id": "1-0", "credit": True}
+            "verdict": "passed", "settled_at_ms": 0, "stream_id": "1-0", "credit": True, "epoch": 0}
     assert call(service, body) == (409, msc.error_body("OUTCOME_STALE"))
     assert record(service, token + 1, "s:2", 2 * DAY) == (409, msc.error_body("LEASE_LOST"))
     assert memory_store.MemoryStore._key("p-1", "outcomes") not in server.hashes or not server.hashes[
@@ -168,7 +168,7 @@ def test_only_agent_lessons_are_credited() -> None:
         item = "m-" + ("5" if trust == "user-authored" else "6") * 16
         assert append(service, token, event(item=item, trust=trust, kind=kind))[0] == 200
         body = {"op": "record_outcome", "project": "p-1", "token": token, "item": item, "version": 1, "run_id": "s:2",
-                "verdict": "passed", "settled_at_ms": 0, "stream_id": served_at(service, item), "credit": True}
+                "verdict": "passed", "settled_at_ms": 0, "stream_id": served_at(service, item), "credit": True, "epoch": 0}
         assert call(service, body) == (409, msc.error_body("OUTCOME_STALE"))
 
 
@@ -199,3 +199,13 @@ def test_a_delayed_write_for_an_event_no_longer_served_is_refused(admitted: tupl
     service, _, token = admitted
     assert record(service, token, "s:2", 2 * DAY, stream="9-9") == (409, msc.error_body("OUTCOME_STALE"))
     assert evidence(service) is None
+
+
+def test_a_write_from_another_stream_generation_is_refused(admitted: tuple[Any, Any, int]) -> None:
+    """Codex CP1 finding 1: a restore re-uses stream positions, so the restore epoch fences the write and the read."""
+    service, server, token = admitted
+    assert record(service, token, "s:2", 2 * DAY, epoch=1) == (409, msc.error_body("OUTCOME_STALE"))
+    server.strings[memory_store.MemoryStore._key("p-1", "epoch")] = b"1"
+    assert record(service, token, "s:2", 2 * DAY, epoch=0) == (409, msc.error_body("OUTCOME_STALE"))
+    assert record(service, token, "s:2", 2 * DAY, epoch=1)[0] == 200
+    assert outcomes(service)[1]["epoch"] == 1

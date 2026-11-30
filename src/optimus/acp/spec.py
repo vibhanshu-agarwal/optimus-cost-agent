@@ -3408,7 +3408,7 @@ class AcpDuplexAdapter:
             return
         with contextlib.suppress(Exception):  # nothing here, Plan 12.16's join included, can fail the turn
             try:
-                checks, outcomes = _learning(turn, result, extractor, branch=_branch_of(session))
+                checks, outcomes = _learning(turn, result, extractor)
             except Exception as exc:  # noqa: BLE001 - a fault in the join never costs the turn its extraction
                 _LOG.warning("Memory outcome join failed (%s); this turn records no outcome", type(exc).__name__)
                 checks, outcomes = {}, ()
@@ -4306,15 +4306,7 @@ def _client_mcp_service(session: AcpSpecSession) -> object | None:
     return state.tool_service
 
 
-def _branch_of(session: Any) -> str | None:
-    """The branch the session's workspace is on at settlement, for branch-scoped outcome credit; None when unknown."""
-    from optimus.context.memory_workspace import current_branch
-
-    cwd = getattr(session, "cwd", None)
-    return None if cwd is None else current_branch(cwd)
-
-
-def _learning(turn: Any, result: Any, extractor: Any, *, branch: str | None = None) -> tuple[dict[int, str], tuple[Any, ...]]:
+def _learning(turn: Any, result: Any, extractor: Any) -> tuple[dict[int, str], tuple[Any, ...]]:
     """Plan 12.16: for a committed, completed Agent run of the exact approved artifact, the validation links of its passing TESTs
     (stamped at admission) and the verified outcomes of the served versions its artifact cited. Nothing for any other turn."""
     from optimus.context import memory_learning
@@ -4323,6 +4315,8 @@ def _learning(turn: Any, result: Any, extractor: Any, *, branch: str | None = No
     project = getattr(getattr(extractor, "store", None), "project", None)
     if turn.execution_mode is not ExecutionMode.AGENT or approved is None or not isinstance(project, str):
         return {}, ()
+    if getattr(result, "run_id", None) != turn.run_id or getattr(result, "plan_hash", None) not in (None, approved[0]):
+        return {}, ()  # the result is not this turn's approved run (Codex CP1 finding 3)
     tests = memory_learning.approved_tests(getattr(result, "candidate_plan_text", None), approved[0])
     if not tests:
         return {}, ()
@@ -4335,7 +4329,7 @@ def _learning(turn: Any, result: Any, extractor: Any, *, branch: str | None = No
     outcomes = memory_learning.settle(run_id=turn.run_id, settled_at_ms=time_ns() // 1_000_000, plan_tests=tests,
                                       tool_calls=result.tool_calls, cited=citations[1],
                                       served={i.item: (i.version, *facts[i.item]) for i in served.items if i.item in facts},
-                                      keyed=keyed, project=project, branch=branch)
+                                      keyed=keyed, project=project, epoch=served.epoch)
     return checks, outcomes
 
 
