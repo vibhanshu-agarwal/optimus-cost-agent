@@ -4245,6 +4245,12 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
     learning_committed = b"from optimus.context.memory_learning import" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/context/memory_serving.py")
     if not learning_committed:
         expected -= {learning_path}
+    # Plan 12.16 Task 3: checked episodes, keyed on HEAD's memory continuity importing them.
+    episode_path = "src/optimus/context/memory_episode.py"
+    episode_committed = b"from optimus.context import memory_episode" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/context/memory_continuity.py")
+    if not episode_committed:
+        expected -= {episode_path}
+    assert (episode_path in closure) is episode_committed
     # #532: the cross-process file lock, keyed on HEAD's memory recovery importing it.
     file_lock_path = "src/optimus_file_lock/__init__.py"
     file_lock_committed = b"from optimus_file_lock import" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/context/memory_recovery.py")
@@ -4319,7 +4325,7 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
         8 if capture_committed else 0
     ) + report_contract_committed + savings_committed + identity_committed + refusal_committed + memory_config_committed + memory_setup_committed + index_turn_committed + (
         5 if memory_session_committed else 0
-    ) + store_config_committed + (3 if extraction_committed else 0) + (5 if continuity_committed else 0) + url_schemes_committed + backups_committed + import_committed + learning_committed + file_lock_committed + why_committed + budget_committed + correlation_committed + (
+    ) + store_config_committed + (3 if extraction_committed else 0) + (5 if continuity_committed else 0) + url_schemes_committed + backups_committed + import_committed + learning_committed + episode_committed + file_lock_committed + why_committed + budget_committed + correlation_committed + (
         frozen_exception_committed
     )
 
