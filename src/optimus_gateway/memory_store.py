@@ -452,7 +452,8 @@ def _exported(record: dict[str, Any]) -> dict[str, Any]:
     if keep:
         return {**entry, "title": record["title"], "statement": record["statement"], "anchors": list(record["anchors"]),
                 "lineage": list(record["lineage"])}
-    return {**entry, "title": "", "statement": "", "anchors": [], "lineage": []}
+    pointer = list(record["lineage"]) if record["action"] == "supersede_duplicate" else []  # Plan 12.16: only the keeper reference
+    return {**entry, "title": "", "statement": "", "anchors": [], "lineage": pointer}
 
 
 def _frontier(entries: list[dict[str, Any]]) -> dict[str, Any]:
@@ -489,6 +490,25 @@ def _outcome_state(raw: bytes | None, current: dict[str, Any]) -> dict[str, Any]
     if not isinstance(state, dict) or state.get("version") != current["version"] or state.get("event") != current["event_id"]:
         return neutral
     return state
+
+
+def _check_duplicate(fold: Any, loser: dict[str, Any] | None, event: dict[str, Any], lineage: list[str]) -> None:
+    """Plan 12.16, under the append's fence: both items are active agent lessons at the named versions, the keeper has the lower
+    id, they are equivalent, and no live user item is in the project. Anything else is refused."""
+    keeper_id, _, version = lineage[0].removeprefix("duplicate-of:").partition("@")
+    keeper = fold.items.get(keeper_id)
+    if any(u["trust"] == "user-authored" and u["status"] in ("active", "reverify", "conflicted") for u in fold.items.values()):
+        raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)
+    for state in (loser, keeper):
+        if state is None or state["trust"] != "agent-derived" or state["status"] != "active":
+            raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)
+    assert loser is not None and keeper is not None
+    conditions = lambda state: sorted(ref for ref in state.get("lineage", ()) if ref.startswith(("branch:", "file:")))  # noqa: E731
+    fields = ("statement", "kind", "scope", "valid_from_ms", "valid_until_ms")
+    if (keeper["version"] != int(version) or keeper_id >= event["item"] or loser["kind"] != event["kind"] or
+            any(keeper.get(f) != loser.get(f) for f in fields) or list(keeper.get("anchors", ())) != list(loser.get("anchors", ())) or
+            conditions(keeper) != conditions(loser)):
+        raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)
 
 
 def _merge_outcome(state: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
@@ -939,7 +959,7 @@ class MemoryStore:
                             pipe.unwatch()
                             raise msc.MemoryRequestError("MEMORY_NOT_ADMITTING", 503)
                         else:
-                            self._check(fold, record, expected)
+                            self._check(fold, record, expected, payload)
                             if record.get("event", {}).get("trust") == "off" and record["event"]["action"] == "off" and (
                                     len(fold.off) >= msc.MAX_OFF_RECORDS or sum(fold.off.values()) >= msc.MAX_OFF_BYTES):
                                 if self._used() >= self._ceiling_bytes:  # the archive grows only below the ceiling (Fable CP2 M5)
@@ -971,7 +991,7 @@ class MemoryStore:
             raise msc.MemoryRequestError("MEMORY_CONTENDED", 409)
 
     @staticmethod
-    def _check(fold: _Fold, record: dict[str, Any], expected: int | None) -> None:
+    def _check(fold: _Fold, record: dict[str, Any], expected: int | None, payload: dict[str, Any] | None = None) -> None:
         if record["type"] != "event":
             return
         event = record["event"]
@@ -982,6 +1002,8 @@ class MemoryStore:
             raise msc.MemoryRequestError("ITEM_PURGED", 409)
         if event["event_id"] in fold.event_ids:
             raise msc.MemoryRequestError("EVENT_ID_REUSED", 409)
+        if event["action"] == "supersede_duplicate":
+            _check_duplicate(fold, current, event, (payload or {}).get("lineage") or [""])
 
     def _replay(self, project: str, fold: _Fold, record: dict[str, Any], payload: dict[str, Any] | None, head: str,
                 connection: int) -> dict[str, Any]:

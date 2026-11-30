@@ -87,6 +87,9 @@ def _fold(events: Iterable[MemoryEvent]) -> dict[str, ItemState]:
             raise ContractError(f"item {event.item} changed after it was purged")
         if event.action == "withdraw" and current is not None:
             state = replace(current, version=event.version, status="withdrawn")  # the view keeps what was said; the event carries nothing
+        elif event.action == "supersede_duplicate" and current is not None:
+            # Plan 12.16: the view keeps what was said and points at the keeper; the event carries nothing else
+            state = replace(current, version=event.version, status="superseded", lineage=event.lineage)
         elif event.action == "tombstone" and current is not None:
             state = replace(current, version=event.version, status="purged", title="", statement="", anchors=())
         else:

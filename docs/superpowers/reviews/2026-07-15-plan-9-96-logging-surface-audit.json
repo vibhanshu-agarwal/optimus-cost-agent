@@ -6833,6 +6833,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.context.memory_learning:check_link:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 serializes an approved TEST's parsed pytest arguments only as HMAC input for its check identity; the JSON is never written, logged or returned, and only a 32-hex keyed digest leaves the function.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_memory_learning.py::test_the_link_is_keyed_per_project_and_exact_arguments",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus_gateway.memory_store:MemoryStore._settle:exception_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection: a Redis refusal's text is only tested for 'in progress' to tell a concurrent rewrite from a real error; it is never logged or returned, and other refusals propagate to the service's stable code.",

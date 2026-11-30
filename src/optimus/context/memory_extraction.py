@@ -44,6 +44,7 @@ _LOG = logging.getLogger(__name__)
 USER_PURPOSE: Final = "memory.extract_user"
 AGENT_PURPOSE: Final = "memory.extract_agent"
 COMPACTION_PURPOSE: Final = "memory.compaction"  # shares the user slot: never a third call in a turn
+_CONSOLIDATION_PAGES: Final = 20  # Plan 12.16: list pages read for a duplicate group (as memory_serving.MAX_PAGES)
 OUTCOME_PURPOSE: Final = "memory.record_outcome"  # Plan 12.16: writes a settled turn's verified outcomes; no model call
 MAX_INPUT_TOKENS: Final = 8192  # frozen in reports/plan12-memory-m3/targets.json, framing included
 MAX_OUTPUT_TOKENS: Final = 512
@@ -855,6 +856,7 @@ class MemoryExtractor:
         refusals: list[str] = []
         reasons: list[str] = []
         written: list[tuple[str, int]] | None = []
+        admitted: list[str] = []  # Plan 12.16: agent lessons confirmed in this commit, checked for duplicates under the same lease
         store_refused = False
         if not candidates:
             return notices, refusals, reasons, store_refused, written
@@ -902,7 +904,53 @@ class MemoryExtractor:
                     written.append((result.item, result.version))
                 else:
                     written = None  # not proven on disk: never counted as extracted
+                if (decision.draft.action, decision.draft.trust, result.durable_state) == ("admit", "agent-derived", "confirmed"):
+                    admitted.append(result.item)
+            notices.extend(self._consolidate(token, candidates[0].candidate.scope, admitted))
         return notices, refusals, reasons, store_refused, written
+
+    def _consolidate(self, token: int, scope: str, admitted: Sequence[str]) -> list[Any]:
+        """Plan 12.16: after a confirmed admission, under the same lease, retire every higher id in each new lesson's duplicate
+        group to its lowest id (memory_gate.supersede_duplicate). No model call: the existing extraction is the only one. The
+        store checks the pair again under its fence; any refusal or doubt leaves both items as they are."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        notices: list[Any] = []
+        if not admitted:
+            return notices
+        try:
+            if self._store.user_items(scope, limit=1):
+                return notices  # a user item in scope: nothing shows the merge leaves it standing
+            states: dict[str, ItemState] = {}
+            cursor: str | None = None
+            for _ in range(_CONSOLIDATION_PAGES):
+                rows, cursor, _watermark = self._store.page(scope, limit=100, cursor=cursor)
+                for row in rows:
+                    state = _state(row)
+                    if state is not None and state.trust == "agent-derived" and state.status == "active":
+                        states[state.item] = state
+                if cursor is None:
+                    break
+            else:
+                return notices  # more than could be read: the group may be incomplete, so nothing is decided
+            for item in admitted:
+                mine = states.get(item)
+                if mine is None:
+                    continue
+                group = sorted((s for s in states.values() if memory_gate.duplicates(s, mine)), key=lambda s: s.item)
+                for loser in group[1:]:
+                    decision = memory_gate.supersede_duplicate(loser, group[0], user_items_in_scope=False)
+                    if decision.draft is None:
+                        continue
+                    try:
+                        result = self._store.supersede(token, decision.draft)
+                    except MemoryStoreRefused:
+                        continue
+                    notices.append(MemoryNotice.of(result, decision.draft.action))
+                    states.pop(loser.item, None)
+        except MemoryStoreUnavailable:
+            pass  # the admission stands; a later admission in the group tries again
+        return notices
 
     def _record_outcomes(self, turn: TurnInput) -> Outcome:
         """Plan 12.16: each verified outcome under the project's lease, one store write each. The store refuses a version that

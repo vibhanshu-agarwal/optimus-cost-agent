@@ -83,11 +83,22 @@ def test_the_operation_set_is_closed_and_complete() -> None:
     assert {body["op"] for body in VALID} == msc.OPERATIONS
 
 
+_RETIRE = {"version": 2, "action": "supersede_duplicate", "status": "superseded", "trust": "agent-derived", "kind": "lesson", "title": "",
+           "statement": "", "anchors": [], "lineage": ["duplicate-of:m-1111111111111111@1"]}
+VALID.append(append(expected_version=1, event=event(**_RETIRE)))  # Plan 12.16: the payload-free supersession
+
 _OUTCOME = {"op": "record_outcome", "project": "p-1", "token": 1, "item": "m-0123456789abcdef", "version": 1, "run_id": "s-1:2",
             "verdict": "passed", "settled_at_ms": 1_790_000_000_000}
 
 INVALID = {
     "unknown-op": {"op": "eval"},
+    "supersede-payload": append(expected_version=1, event=event(**{**_RETIRE, "statement": "Use plain pytest asserts."})),
+    "supersede-anchors": append(expected_version=1, event=event(**{**_RETIRE, "anchors": ["b-1"]})),
+    "supersede-status": append(expected_version=1, event=event(**{**_RETIRE, "status": "withdrawn"})),
+    "supersede-user": append(expected_version=1, event=event(**{**_RETIRE, "trust": "user-authored", "kind": "fact"})),
+    "supersede-no-keeper": append(expected_version=1, event=event(**{**_RETIRE, "lineage": []})),
+    "supersede-two-refs": append(expected_version=1, event=event(**{**_RETIRE, "lineage": ["duplicate-of:m-1111111111111111@1", "r:tool:0"]})),
+    "supersede-bad-ref": append(expected_version=1, event=event(**{**_RETIRE, "lineage": ["duplicate-of:m-1111111111111111@0"]})),
     "outcome-verdict": {**_OUTCOME, "verdict": "unknown"},
     "outcome-version-0": {**_OUTCOME, "version": 0},
     "outcome-negative-time": {**_OUTCOME, "settled_at_ms": -1},

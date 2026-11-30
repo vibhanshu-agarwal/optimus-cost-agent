@@ -1,0 +1,76 @@
+"""Plan 12.16 Task 2: prune suggestions in /memory from a matched failed check, cleared by a later pass, through /forget."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from optimus.acp import memory_commands as mc
+from tests.unit.acp.test_memory_commands import SCOPE, _remembered, _run
+from tests.unit.context.test_authored_memory import _adapter
+from tests.unit.optimus_gateway.test_memory_store_commit import append, call, event, lease
+from tests.unit.optimus_gateway.test_memory_store_purge import store as purge_store
+
+LESSON, OTHER = "m-" + "1" * 16, "m-" + "9" * 16
+DAY = 86_400_000
+
+
+def _setup(tmp_path: Path) -> tuple[Any, mc.MemoryCommands]:
+    service = purge_store(tmp_path)[0]
+    token = lease(service, owner="seed")
+    for item in (LESSON, OTHER):
+        assert append(service, token, event(item=item, trust="agent-derived", kind="lesson", scope=SCOPE, title="felt ring",
+                                            statement="A felt ring stops the rattle.", lineage=[f"{item[-4:]}:tool:0"]))[0] == 200
+    call(service, {"op": "lease", "project": "p-1", "owner": "seed", "action": "release", "token": token})
+    return service, mc.MemoryCommands(_adapter(service), trusted=True, sanitize=lambda value: value, scope=SCOPE)
+
+
+def _settle(service: Any, item: str, run: str, at: int, verdict: str) -> None:
+    token = lease(service, owner="worker")
+    assert call(service, {"op": "record_outcome", "project": "p-1", "token": token, "item": item, "version": 1, "run_id": run,
+                          "verdict": verdict, "settled_at_ms": at})[0] == 200
+    call(service, {"op": "lease", "project": "p-1", "owner": "worker", "action": "release", "token": token})
+
+
+def _line(text: str, item: str) -> str:
+    return next(line for line in text.splitlines() if line.startswith(f"- `{item}@"))
+
+
+def test_a_matched_failure_suggests_the_version_bound_forget_and_a_later_pass_clears_it(tmp_path: Path) -> None:
+    service, commands = _setup(tmp_path)
+    assert "check failed" not in _run(commands, "/memory").text  # no evidence: no suggestion
+    _settle(service, LESSON, "s:2", 20_000 * DAY, "failed")
+    line = _line(_run(commands, "/memory").text, LESSON)
+    assert f"its approved check failed on 2024-10-04: `/forget {LESSON}@1` withdraws it" in line
+    assert "check failed" not in _line(_run(commands, "/memory").text, OTHER)  # only the item's own evidence
+    _settle(service, LESSON, "s:3", 20_001 * DAY, "passed")
+    assert "check failed" not in _run(commands, "/memory").text
+
+
+def test_forget_withdraws_the_exact_version_and_remember_stays_independent(tmp_path: Path) -> None:
+    service, commands = _setup(tmp_path)
+    _settle(service, LESSON, "s:2", 20_000 * DAY, "failed")
+    assert _run(commands, f"/forget {LESSON}@1").notices[0][0].action == "withdraw"
+    text = _run(commands, "/memory").text
+    assert "check failed" not in text
+    assert "forgotten (history kept)" in _line(text, LESSON)  # the exact version withdrawn, nothing deleted
+    remembered = _remembered(commands, "A felt ring stops the rattle.")  # the user's own statement is a separate user item
+    assert remembered[0] not in (LESSON, OTHER)
+
+
+def test_an_unproven_read_suggests_nothing(tmp_path: Path) -> None:
+    service, commands = _setup(tmp_path)
+    _settle(service, LESSON, "s:2", 20_000 * DAY, "failed")
+    service._store._redis.server.fsync = 0  # no WAITAOF proof
+    service._store._writer.server.fsync = 0
+    assert "check failed" not in _run(commands, "/memory").text
+
+
+def test_a_superseded_duplicate_says_what_it_duplicates(tmp_path: Path) -> None:
+    service, commands = _setup(tmp_path)
+    token = lease(service, owner="worker")
+    retire = event(2, item=OTHER, action="supersede_duplicate", status="superseded", trust="agent-derived", kind="lesson", scope=SCOPE,
+                   title="", statement="", lineage=[f"duplicate-of:{LESSON}@1"])
+    assert append(service, token, retire)[0] == 200
+    call(service, {"op": "lease", "project": "p-1", "owner": "worker", "action": "release", "token": token})
+    assert f"duplicate of `{LESSON}@1`, kept in its history" in _line(_run(commands, "/memory").text, OTHER)

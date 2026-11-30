@@ -31,7 +31,7 @@ SCHEMA_VERSION: Final = 1
 TRUST: Final = ("user-authored", "agent-derived", "legacy-import", "off")
 STATUS: Final = ("active", "reverify", "conflicted", "superseded", "withdrawn", "purged")
 KINDS: Final = ("fact", "preference", "decision", "constraint", "episode", "procedure", "lesson")
-APPEND_ACTIONS: Final = ("admit", "update", "withdraw", "off")  # a tombstone is written only by purge
+APPEND_ACTIONS: Final = ("admit", "update", "withdraw", "off", "supersede_duplicate")  # a tombstone is written only by purge
 MAX_STATEMENT_CHARS: Final = 2000
 MAX_TITLE_CHARS: Final = 120
 MAX_REFERENCES: Final = 32
@@ -46,6 +46,7 @@ LEASE_TTL_MS: Final = (1_000, 300_000)
 
 _OPAQUE = re.compile(r"[A-Za-z0-9._:@/-]{1,128}")
 _ITEM = re.compile(r"m-[0-9a-f]{16}")
+_DUPLICATE_OF = re.compile(r"duplicate-of:m-[0-9a-f]{16}@[1-9][0-9]{0,9}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _BASELINE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})?")
 _PLAN_HASH = re.compile(r"(?:[0-9a-f]{64})?")
@@ -145,6 +146,10 @@ def event(value: Any) -> dict[str, Any]:
     if (action == "off") != (trust == "off" and action != "withdraw") or (trust == "off" and statement):
         raise _refuse()
     if action == "withdraw" and (title or statement):
+        raise _refuse()
+    # Plan 12.16: a supersession is payload-free, retires an agent lesson and carries exactly its keeper's item@version
+    if (action == "supersede_duplicate") and (title or statement or value["anchors"] or status != "superseded" or trust != "agent-derived" or
+                                              len(value["lineage"]) != 1 or not _DUPLICATE_OF.fullmatch(str(value["lineage"][0]))):
         raise _refuse()
     if (action == "withdraw") != (status == "withdrawn") or status == "purged":
         raise _refuse()

@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:968007f5099bfe448d64d4f285b91c95ec386fe0eaa519ce5c848368b5346d03",
+  "source_sha256": "sha256:18de0bfcad1ea91af71785c036a8ec0a92c3d9d8c057446e66e908fd3927af6c",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6236,7 +6236,7 @@
       "path": "src/optimus/context/authored_memory.py",
       "symbol": "optimus.context.authored_memory.GatewayMemoryStore._heard",
       "kind": "suppress",
-      "line": 102,
+      "line": 115,
       "column": 18,
       "fingerprint": "sha256:8695724c684f3b4ba2ce349346c8f67685367b0ee0588ec63e9c8c17c83e6415",
       "occurrence": 1,
@@ -6432,7 +6432,7 @@
       "path": "src/optimus/context/memory_extraction.py",
       "symbol": "optimus.context.memory_extraction.MemoryExtractor._loop",
       "kind": "except",
-      "line": 750,
+      "line": 751,
       "column": 17,
       "fingerprint": "sha256:d62fd252b05f6a69a0bf25a1b5499e564f4e1cb82dd502f4f585027dc9050cdf",
       "occurrence": 1,
@@ -6459,7 +6459,7 @@
       "path": "src/optimus/context/memory_extraction.py",
       "symbol": "optimus.context.memory_extraction.MemoryExtractor._loop",
       "kind": "except",
-      "line": 754,
+      "line": 755,
       "column": 17,
       "fingerprint": "sha256:67601a9e5112685332dd367c21601d1810623a631e4e4cd7ac107718c09c82e7",
       "occurrence": 1,
@@ -6486,7 +6486,7 @@
       "path": "src/optimus/context/memory_extraction.py",
       "symbol": "optimus.context.memory_extraction.MemoryExtractor._loop",
       "kind": "suppress",
-      "line": 755,
+      "line": 756,
       "column": 26,
       "fingerprint": "sha256:491f1a42d89767b768596fc096b5e52c2d22821b95e364c7dad13d984df19be4",
       "occurrence": 1,
@@ -6508,7 +6508,7 @@
       "path": "src/optimus/context/memory_extraction.py",
       "symbol": "optimus.context.memory_extraction.MemoryExtractor._run",
       "kind": "except",
-      "line": 790,
+      "line": 791,
       "column": 17,
       "fingerprint": "sha256:d1335a5663dc244df317126dd83f916fbbbfe1ac4550bf61fe93b27e36252cbb",
       "occurrence": 1,
@@ -6535,7 +6535,7 @@
       "path": "src/optimus/context/memory_extraction.py",
       "symbol": "optimus.context.memory_extraction.MemoryExtractor._run",
       "kind": "suppress",
-      "line": 793,
+      "line": 794,
       "column": 22,
       "fingerprint": "sha256:3556d3ede9802c726ff249c652aa3269c1b8fc1461f9263c8ba24e57aef1b1ff",
       "occurrence": 1,
@@ -8600,7 +8600,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._served",
       "kind": "except",
-      "line": 1099,
+      "line": 1121,
       "column": 13,
       "fingerprint": "sha256:69c40317814bf4cfafb094e090ef4c3999c9272687cb2acdc11dfac15a0b087c",
       "occurrence": 1,
@@ -8626,7 +8626,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService.handle",
       "kind": "except",
-      "line": 1663,
+      "line": 1685,
       "column": 9,
       "fingerprint": "sha256:5cdcb570481c02d3d26f1c797cffa6579ed549bfef3e46f153681d10ac7c4a45",
       "occurrence": 1,
@@ -8652,7 +8652,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.build_memory_store_service",
       "kind": "except",
-      "line": 1679,
+      "line": 1701,
       "column": 5,
       "fingerprint": "sha256:c961be26ca877e6f87fcd51c7de4680499efb2b93a97c40e2418dd7c3cd41310",
       "occurrence": 1,
@@ -9473,14 +9473,14 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:8cf1b34e8a3ff50e8eda5e713fbdc9253a15854f",
-    "previous_source_pin": "git-sha1:01b6d4bf80e1385d9a097ac708513f8910e52e66",
-    "previous_report_sha256": "sha256:b8e2f799fce0f3b01c0ece688162b717aabc8babb9f6d39872dde8a833612d32",
-    "preserved_rows": 314,
-    "relocated_rows": 66,
-    "reviewed_successor_rows": 1,
+    "source_pin": "git-sha1:9823b52ac49527746475dc68e7b49dcebd317767",
+    "previous_source_pin": "git-sha1:8cf1b34e8a3ff50e8eda5e713fbdc9253a15854f",
+    "previous_report_sha256": "sha256:c5fb517a5982acf46381f9c157280a5cddf107af247ae61c090b94219f3cce3b",
+    "preserved_rows": 372,
+    "relocated_rows": 9,
+    "reviewed_successor_rows": 0,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at its Task 1 edits on top of the source pin. Its edits to src/optimus/acp/spec.py, memory_extraction.py, memory_serving.py, memory_commands.py and the Gateway memory store (verified outcomes and the dormant strength ranker) moved 66 sites, which took fresh source fields only. One site was re-keyed: the _submit_memory suppress, whose successor keeps its contain disposition and now also covers the outcome join. No other site was added or retired, and no other disposition changed."
+    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at its Task 2 edits on top of the source pin (duplicate supersession and prune suggestions in the engine Gate, the Gateway store, the extractor and the memory commands). They moved 9 sites, which took fresh source fields only. No site was added or retired, and no disposition changed."
   },
   "inventory_refresh_history": [
     {
@@ -9744,6 +9744,16 @@
       "reviewed_successor_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe Plan 12.15's branch (#673, agent/claude/p1215-impl) merged with origin/main. Its edits to src/optimus/agent/runner.py and planning_loop.py (the fit retry, recorded only once the legacy pack fits, through the turn's own hook so lineage and /why show the legacy pack) moved 12 sites; relocated rows took fresh source fields only. No site was added or retired, and no disposition changed."
+    },
+    {
+      "source_pin": "git-sha1:8cf1b34e8a3ff50e8eda5e713fbdc9253a15854f",
+      "previous_source_pin": "git-sha1:01b6d4bf80e1385d9a097ac708513f8910e52e66",
+      "previous_report_sha256": "sha256:b8e2f799fce0f3b01c0ece688162b717aabc8babb9f6d39872dde8a833612d32",
+      "preserved_rows": 314,
+      "relocated_rows": 66,
+      "reviewed_successor_rows": 1,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at its Task 1 edits on top of the source pin. Its edits to src/optimus/acp/spec.py, memory_extraction.py, memory_serving.py, memory_commands.py and the Gateway memory store (verified outcomes and the dormant strength ranker) moved 66 sites, which took fresh source fields only. One site was re-keyed: the _submit_memory suppress, whose successor keeps its contain disposition and now also covers the outcome join. No other site was added or retired, and no other disposition changed."
     }
   ]
 }

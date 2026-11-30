@@ -1,0 +1,73 @@
+{
+ "schema": "plan12-memory-m6.consolidation-and-pruning.v1",
+ "plan": "12.16",
+ "issue": 738,
+ "task": 2,
+ "recorded": "2026-11-30",
+ "recorded_by": "claude (Opus 5.5)",
+ "authority": "operator, 2026-11-30, chat: \"Start Task 2\" (no container, Zed, keyring or paid step)",
+ "base": "git:9823b52",
+ "paid": {"cases": 0, "attempts": 0, "usd": "0"},
+ "delivered": [
+  "Equivalence (context_engine.memory_gate.duplicates): equal project, statement, kind, scope, validity, anchors and branch and file conditions; only the run evidence each was independently admitted with may differ",
+  "Gate decision (memory_gate.supersede_duplicate): the higher id of two active agent lessons retires to the keeper's exact item@version through a payload-free supersede_duplicate event (status superseded, lineage exactly duplicate-of:<keeper>@<version>); refused for a user item in scope, either item not an active agent lesson, the lower id, or a non-duplicate; no model call",
+  "Contracts: supersede_duplicate is in the engine's ACTIONS and the route's APPEND_ACTIONS (the vocabulary test still holds); both refuse a payload, another status or trust, and any lineage but one keeper reference",
+  "Fold and history: the engine's view keeps what was said with status superseded and the keeper pointer; the loser's earlier versions stay in history; superseded is neither live nor servable",
+  "Gateway re-check under the append's fence (_check_duplicate): both items are active agent lessons, the keeper at the named version and with the lower id, the pair is equivalent, and no live user item is in the project; anything else is DUPLICATE_REFUSED; a stale loser version is a version conflict; the loser's outcome evidence is removed and the keeper's kept (credit does not transfer)",
+  "Replay: the client key binds the loser's version and the keeper reference, so a replay only repeats that decision and appends nothing",
+  "Export and restore: a superseded item exports payload-free with only its keeper reference; the recovery validator accepts it",
+  "Worker (MemoryExtractor._consolidate): after a confirmed agent admission, under the same lease, the duplicate group is read in bounded pages and every higher id is retired to the lowest; a user item in scope, an incomplete listing, a refusal or an unavailable store leaves both items",
+  "Prune suggestions (/memory): an active agent lesson whose latest eligible verdict, proven by the store, is a failure of its own approved check shows its UTC date and '/forget <id>@<version> withdraws it'; a later pass clears it; age, use, citations and unproven reads suggest nothing; /forget withdraws the exact version; a separate /remember is an independent user item",
+  "Wording: a superseded duplicate reads 'duplicate of <keeper>@<version>, kept in its history'; its notice headline is 'Merged a duplicate'"
+ ],
+ "tests": {
+  "new_or_changed": [
+   "tests/unit/context_engine/test_memory_supersession.py",
+   "tests/unit/optimus_gateway/test_memory_store_supersession.py",
+   "tests/unit/optimus_gateway/test_memory_store_contract.py",
+   "tests/unit/context/test_memory_extractor.py",
+   "tests/unit/acp/test_memory_prune_suggestions.py"
+  ],
+  "worked_supersession_trace": "two independent runs admit the same checked lesson under distinct ids (different run evidence); the second worker retires the higher id with no extra model call (two extraction calls for two runs); one active lesson remains and the other points at it (test_memory_extractor.py::test_two_independent_runs_that_learn_the_same_lesson_keep_the_lower_id_with_no_extra_call); a different lesson is never merged",
+  "rejections": "stale versions, changed conditions (branch, file), a different statement, the keeper withdrawn, the lower id, a concurrently saved user item, non-agent trust (engine and Gateway); tainted work and unresolved lineage admit nothing, so they reach no consolidation (existing admission rules, unchanged)",
+  "plan_targeted_set": {
+   "command": "uv run --no-sync pytest --no-cov tests/unit/context_engine tests/unit/context tests/unit/acp tests/unit/optimus_gateway tests/unit/usage -q",
+   "shell": "PowerShell",
+   "result": "6627 passed, 33 skipped, 0 failed (50 min 34 s)"
+  },
+  "inventories": {
+   "result": "logging-surface audit, exception-site report and disposition, frozen exception state, run-context child sites and tracked repository files: 313 passed",
+   "refreshed": [
+    "docs/superpowers/reviews/2026-07-15-plan-9-96-logging-surface-audit.json: memory_learning.check_link:json_serialization classified; a Task 1 sink the audit saw only once the module was tracked, so 9823b52 was committed with that gate failing",
+    "reports/hardening-exception-site-disposition.json: 9 relocated rows took fresh source fields only; no site added or retired"
+   ]
+  },
+  "revert_checks": {
+   "script": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task2\\revert_checks.py (checks in checks.py)",
+   "caught": 11,
+   "total": 11,
+   "protections": [
+    "equivalence includes branch and file conditions",
+    "the higher id retires, never the keeper",
+    "no supersession with a user item in scope (Gate)",
+    "the Gateway re-checks the pair under its fence",
+    "the Gateway refuses with a live user item",
+    "the Gateway checks the keeper's exact version",
+    "the fold keeps the loser's text and points at the keeper",
+    "export keeps only the keeper reference",
+    "a supersession carries no payload (route)",
+    "only a failure suggests /forget",
+    "the worker merges only after a confirmed agent admission"
+   ]
+  },
+  "model_call_slots": "unchanged: consolidation and outcome writes add no purpose that calls a model; the user, agent and compaction slots and their accounting are as before"
+ },
+ "not_run": [
+  "real Redis for the supersession append and the fence (unit double only); Task 3 owns the marker-gated integration set under a container release",
+  "acpx and Zed for the duplicate and prune wording: Task 5"
+ ],
+ "limits": [
+  "a duplicate group larger than 20 list pages is left undecided",
+  "the worker checks only groups that contain a lesson it has just admitted; older duplicates admitted before M6 merge when one of them is next admitted alongside"
+ ]
+}

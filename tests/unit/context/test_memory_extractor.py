@@ -451,3 +451,38 @@ def test_verified_outcomes_are_written_under_the_lease_on_the_worker_with_no_mod
     assert (outcomes[0].purpose, outcomes[0].refusals, upstream.calls) == (mx.OUTCOME_PURPOSE, ("OUTCOME_STALE",), [])
     assert extractor.store.outcomes([item]) == {item: {"version": 1, "latest": [1_000, "s:2", "passed"], "passed": [[1_000, "s:2"]]}}
     extractor.close()
+
+
+def _lesson_citing(ref: str, statement: str = "The scheduler test needs a fake clock.") -> str:
+    return json.dumps({"candidates": [{"speech_act": "assertion", "kind": "lesson", "title": "fake clock", "statement": statement,
+                                       "evidence": [ref]}]})
+
+
+def _two_runs(second: str) -> tuple[mx.MemoryExtractor, list[mx.Outcome], _Upstream]:
+    upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0", second), 2))
+    extractor, _settlement, outcomes, _receipts = _harness(upstream)
+    for n in (1, 2):
+        work = mx.CompletedWork("fixed", (mx.Evidence(f"s:{n}:tool:0", "verification"),))
+        extractor.submit(_turn(n, text="Fix the flaky timing assertion in test_scheduler.", work=work))
+        _until(outcomes, n)
+    return extractor, outcomes, upstream
+
+
+def test_two_independent_runs_that_learn_the_same_lesson_keep_the_lower_id_with_no_extra_call() -> None:
+    """Plan 12.16 worked supersession trace: independent admissions under distinct ids; the second worker retires the higher id."""
+    extractor, outcomes, upstream = _two_runs("The scheduler test needs a fake clock.")
+    extractor.close()
+    assert len(upstream.calls) == 2  # one extraction call per run; the merge spends none
+    assert [notice.action for notice in outcomes[1].notices] == ["admit", "supersede_duplicate"]
+    rows = extractor.store.page("s-1", limit=100)[0]
+    active = [row.event for row in rows if row.event.status == "active"]
+    superseded = [row.event for row in rows if row.event.status == "superseded"]
+    assert len(active) == 1 and len(superseded) == 1 and active[0].item < superseded[0].item
+    assert superseded[0].lineage == (f"duplicate-of:{active[0].item}@1",)
+
+
+def test_a_different_lesson_is_never_merged() -> None:
+    extractor, outcomes, _upstream = _two_runs("The scheduler test needs a frozen clock.")
+    extractor.close()
+    assert [notice.action for notice in outcomes[1].notices] == ["admit"]
+    assert sum(row.event.status == "active" for row in extractor.store.page("s-1", limit=100)[0]) == 2

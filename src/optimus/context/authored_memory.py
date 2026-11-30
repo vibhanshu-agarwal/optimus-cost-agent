@@ -97,6 +97,19 @@ class GatewayMemoryStore:
         self._heard(draft.action, result.item, result.durable_state)
         return result
 
+    def supersede(self, token: int, draft: EventDraft) -> MemoryCommitResult:
+        """Plan 12.16: the Gate's supersede_duplicate draft. Its key binds the loser's version and the keeper reference, so a
+        replay can only repeat this exact decision; the store checks both items again under its fence."""
+        key = digest(f"plan12-memory-supersede/v1\0{draft.item}\0{draft.expected_version}\0{draft.lineage[0]}")
+        event = {"event_id": f"e-{key[:24]}", "item": draft.item, "version": draft.expected_version + 1, "action": draft.action,
+                 "trust": draft.trust, "status": draft.status, "kind": draft.kind, "scope": draft.scope, "title": "", "statement": "",
+                 "anchors": [], "lineage": list(draft.lineage), "valid_from_ms": 0, "valid_until_ms": 0}
+        reply = self.call("append", project=self.project, token=token, expected_version=draft.expected_version, idempotency_key=key,
+                          event=event)
+        result = MemoryCommitResult(reply["event_id"], reply["item"], reply["version"], reply["durable_state"], reply["projection_state"])
+        self._heard(draft.action, result.item, result.durable_state)
+        return result
+
     def _heard(self, action: str, item: str, durable_state: str) -> None:
         if durable_state == "confirmed" and self.written is not None:
             with contextlib.suppress(Exception):  # the copy's bookkeeping never fails a confirmed change

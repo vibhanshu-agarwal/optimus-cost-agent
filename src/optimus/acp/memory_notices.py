@@ -30,6 +30,7 @@ _WORDS: Final = {
     ("withdraw", "confirmed"): "Forgotten",
     ("tombstone", "confirmed"): "Deleted",
     ("off", "confirmed"): "Not remembered",
+    ("supersede_duplicate", "confirmed"): "Merged a duplicate",  # Plan 12.16
 }
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from typing import Final
 
 from context_engine.contracts import ContractError
 from context_engine.memory_contracts import (
@@ -70,6 +71,35 @@ def automatic_user_off(candidate: MemoryCandidate) -> GateDecision:
     """D9 (Plan 12.11 CP2, Codex review 9): an automatic user-origin proposal cannot admit, update or withdraw an item, so one
     the Gate would let through becomes an off record instead, scanned title only. Explicit host actions keep `admit`."""
     return _off(candidate, "USER_AUTOMATIC_OFF", scanned=True)
+
+
+_CONDITIONS: Final = ("branch:", "file:")
+
+
+def duplicates(one: ItemState, other: ItemState) -> bool:
+    """Plan 12.16: two items say the same thing under the same conditions: equal statement, kind, scope, validity, anchors and
+    branch and file conditions. Only the run evidence each was independently admitted with may differ."""
+    def conditions(state: ItemState) -> frozenset[str]:
+        return frozenset(ref for ref in state.lineage if ref.startswith(_CONDITIONS))
+
+    return (one.project, one.statement, one.kind, one.scope, one.valid_from_ms, one.valid_until_ms, one.anchors, conditions(one)) == (
+        other.project, other.statement, other.kind, other.scope, other.valid_from_ms, other.valid_until_ms, other.anchors, conditions(other))
+
+
+def supersede_duplicate(loser: ItemState, keeper: ItemState, *, user_items_in_scope: bool) -> GateDecision:
+    """Plan 12.16: retire the higher id of two active, equivalent agent lessons, pointing at the keeper's exact version. No
+    model call; the keeper's own outcomes stay with it and the loser's history is kept. Refused whenever anything is uncertain:
+    a user item in scope, either item not an active agent lesson, or the pair not equivalent."""
+    if user_items_in_scope:
+        return GateDecision("refuse", "USER_ITEMS_IN_SCOPE")
+    for state in (loser, keeper):
+        if state.trust != "agent-derived" or state.status != "active" or state.kind not in AGENT_KINDS:
+            return GateDecision("refuse", "DUPLICATE_NOT_ACTIVE")
+    if keeper.item >= loser.item or not duplicates(loser, keeper):
+        return GateDecision("refuse", "NOT_A_DUPLICATE")
+    draft = EventDraft(loser.item, loser.version, "supersede_duplicate", "agent-derived", "superseded", loser.kind, "", "", loser.scope,
+                       (), (f"duplicate-of:{keeper.item}@{keeper.version}",))
+    return GateDecision("append", "SUPERSEDED_DUPLICATE", draft)
 
 
 def admit(candidate: MemoryCandidate, verdict: HostVerdict, target: ItemState | None = None) -> GateDecision:

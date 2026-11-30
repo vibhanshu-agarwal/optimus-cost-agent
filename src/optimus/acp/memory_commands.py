@@ -697,20 +697,43 @@ class MemoryCommands:
             text = "No memory items yet in this project." if page == 1 else f"No memory items on page {page}."
             return text + self._footer()
         lines = [f"**Memory** (page {page})"]
+        failed = self._failed_checks([stored.event for stored in rows])
         for stored in rows:
             event = stored.event
             title = escape_text(event.title or "(no text kept)", 80)
             archived = event.trust == "off" and event.status == "superseded"  # the overflow archive: kept, never used
             status = "archived: too many off items, kept but never used" if archived else _STATUS_WORDS[event.status]
+            if event.action == "supersede_duplicate" and event.lineage:  # Plan 12.16: a host reference, no markup can occur
+                status = f"duplicate of `{event.lineage[0].removeprefix('duplicate-of:')}`, kept in its history"
             state = _state(stored)
             line = f"- `{event.item}@{event.version}` · {_ORIGIN_WORDS[event.trust]} · {status}"
             line += self._conditions(event.lineage, live=state is not None and state.servable) + f" · {title}"
             if event.trust == "off" and state is not None and state.live:
                 line += f" · {self._availability(Locator.of(state))}"
+            if (event.item, event.version) in failed:
+                line += (f" · its approved check failed on {failed[(event.item, event.version)]}: "
+                         f"`/forget {event.item}@{event.version}` withdraws it")
             lines.append(line)
         if cursor is not None:
             lines.append(f"More: `/memory page {page + 1}`.")
         return "\n".join(lines) + self._footer()
+
+    def _failed_checks(self, events: Sequence[Any]) -> dict[tuple[str, int], str]:
+        """Plan 12.16 prune suggestions: the page's active agent lessons whose latest eligible verdict, proven by the store, is a
+        failure of their own approved check, with its UTC date. A later pass clears it. Age, use, citations alone and anything
+        the store cannot prove suggest nothing."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        names = [e.item for e in events if e.trust == "agent-derived" and e.status == "active"][:msc.MAX_OUTCOME_ITEMS]
+        if not names or not hasattr(self._store, "outcomes"):
+            return {}
+        try:
+            found = self._store.outcomes(names)
+        except (MemoryStoreUnavailable, MemoryStoreRefused):
+            return {}
+        current = {e.item: e.version for e in events}
+        return {(item, entry["version"]): time.strftime("%Y-%m-%d", time.gmtime(entry["latest"][0] / 1000)) for item, entry in found.items()
+                if entry.get("latest") and entry["latest"][2] == "failed" and current.get(item) == entry["version"]}
 
     def _availability(self, locator: Locator) -> str:
         """Whether switch-on could find this off record's source: shown, never acted on, and never a prompt to approve it."""
