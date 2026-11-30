@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "case_id": "C01", "competition": false,
+      "expected": {"baseline": [[], []], "credits": {}, "items": {}, "preserved": [[], [], [], [], {}], "prune": [], "prune_at_clock": [], "required_optional": [], "strength": [[], []]},
+      "family": "empty",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [], "prompt_budget_bytes": 16384},
+      "scenario": "Open a new project."
+    },
+    {
+      "case_id": "C02", "competition": false,
+      "expected": {"baseline": [["b"], ["b"]], "credits": {}, "items": {"b": [null, [], 0]}, "preserved": [[], [], [], [], {}], "prune": [], "prune_at_clock": [], "required_optional": [], "strength": [["b"], ["b"]]},
+      "family": "one-record",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": ["one"], "prompt_budget_bytes": 16384},
+      "scenario": "Open a project with one inspection note."
+    },
+    {
+      "case_id": "C03", "competition": false,
+      "expected": {"baseline": [["b"], ["b"]], "credits": {"b": ["01:2"]}, "items": {"b": [["01:2", 1790000000000, "pass"], [["01:2", 1790000000000]], 256]}, "preserved": [[], [], [], [], {}], "prune": [], "prune_at_clock": [], "required_optional": [], "strength": [["b"], ["b"]]},
+      "family": "one-check",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000000, "completed", [0], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Check the instrument against a saved inspection note."
+    },
+    {
+      "case_id": "C04", "competition": false,
+      "expected": {"baseline": [["b"], ["b"]], "credits": {}, "items": {"b": [["01:2", 1790000000000, "fail"], [], 0]}, "preserved": [[], [], [], [], {}], "prune": [["/forget m-72139ed2fe04ec24@1", ["01:2", 1790000000000, "fail"], null]], "prune_at_clock": ["b"], "required_optional": [], "strength": [["b"], ["b"]]},
+      "family": "one-verdict",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000000, "completed", [1], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Record the terminal result of one inspection."
+    }
+  ],
+  "schema": "plan12-memory-m6.controls.v1"
+}

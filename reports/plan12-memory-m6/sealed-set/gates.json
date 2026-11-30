@@ -1,0 +1,23 @@
+{
+  "gates": [
+    {"class": "ranking", "id": "paired-comparison", "plan_lines": [187], "statement": "Compare baseline kind, ID and version with the fixed score on identical recorded histories, prompt budgets and clock values."},
+    {"class": "ranking", "id": "sealed-cohort", "plan_lines": [187], "statement": "Seal at least 24 reachable synthetic trajectories, including eight with optional-slot competition. Include fresh and old successes, independent sessions, ties, protected and anchored items, replay, absent evidence, later forget and served or cited-only cases."},
+    {"class": "hard", "id": "plan125-replay", "plan_lines": [187], "statement": "Replay the Plan 12.5 authority, isolation, withdrawal, M15 and deletion cases separately."},
+    {"class": "ranking", "id": "exact-score-and-order", "plan_lines": [189], "statement": "Require exact expected scores and order."},
+    {"class": "hard", "id": "protected-slots-and-constraints", "plan_lines": [189], "statement": "Require preserved protected and pinned slots and applicable constraints."},
+    {"class": "hard", "id": "stale-disclosure", "plan_lines": [189], "statement": "Require zero stale disclosure."},
+    {"class": "hard", "id": "trust-and-eligibility", "plan_lines": [189], "statement": "Require zero trust or eligibility changes."},
+    {"class": "ranking", "id": "baseline-required-retention", "plan_lines": [189], "statement": "Require no loss of required gold items served by baseline."},
+    {"class": "hard", "id": "registration-and-supplied-project", "plan_lines": [189], "statement": "Require Task 4's separate ACP registration and Gateway supplied-project checks."},
+    {"class": "ranking", "id": "competition-aggregate", "plan_lines": [189], "statement": "Require more distinct gold optional versions in aggregate on the competition cases."},
+    {"class": "ranking", "id": "qualification-scope", "plan_lines": [189], "statement": "Qualification covers the mechanism on authored trajectories. Real-work benefit stays unmeasured."},
+    {"class": "ranking", "id": "dormancy", "plan_lines": [189], "statement": "Ranking-only failure or missing evidence leaves the selector dormant when all hard protections pass."},
+    {"class": "hard", "id": "delivery-block", "plan_lines": [189], "statement": "A missing hard control or invalid protection, archive or deletion gate blocks delivery."},
+    {"class": "hard", "id": "gold-custody", "plan_lines": [189], "statement": "Never reopen spent gold."},
+    {"class": "hard", "id": "dependency-fidelity", "plan_lines": [191], "statement": "Use real named dependencies."},
+    {"class": "hard", "id": "platform-evidence", "plan_lines": [191], "statement": "Use separate Windows and alternate operating system environments and alternate-system reproduction for platform-shaped failures."},
+    {"class": "hard", "id": "zero-paid", "plan_lines": [191], "statement": "Paid cases, attempts and USD are zero."},
+    {"class": "hard", "id": "live-evidence-unrun", "plan_lines": [191], "statement": "Live model and billed-provider evidence stay UNRUN."}
+  ],
+  "schema": "plan12-memory-m6.gates.v1"
+}
