@@ -506,7 +506,7 @@ nodes = [
   "tests/unit/tools/test_verify_masterplan_impact.py::test_workflow_supplies_the_backlog_diff_to_the_verifier",
   "tests/unit/tools/test_verify_plan996_logging_surfaces.py::test_checked_in_manifest_covers_current_surface_inventory",
   "tests/unit/tools/test_verify_plan996_logging_surfaces.py::test_discovers_representative_live_persistence_and_protocol_sinks",
-  "tests/unit/tools/test_verify_plan99_noneditable_install.py::test_live_acpx_command_uses_posix_paths_for_cwd_and_agent",
+  "tests/unit/tools/test_verify_plan99_noneditable_install.py::test_live_acpx_command_uses_posix_cwd_and_names_the_wrapper_through_agent_config",
   "tests/unit/tools/test_verify_plan99_noneditable_install.py::test_live_gateway_log_status_uses_live_workspace_path",
   "tests/unit/tools/test_verify_plan99_noneditable_install.py::test_script_delegates_acp_protocol_to_acpx",
 ]

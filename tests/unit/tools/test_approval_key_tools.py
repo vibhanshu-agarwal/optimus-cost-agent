@@ -116,7 +116,7 @@ def test_t5_live_redaction_gate_never_creates_the_key(tmp_path: Path, monkeypatc
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     with pytest.raises(launch_approvals.ApprovalError) as refused:
-        tool._drive_acpx_into_gate(acpx_path="acpx", workspace=workspace, roots=SimpleNamespace(), runtime=SimpleNamespace())
+        tool._drive_acpx_into_gate(acpx=["acpx"], workspace=workspace, roots=SimpleNamespace(), runtime=SimpleNamespace())
     assert refused.value.code == "HMAC_KEY_MISSING"
     assert fake._store == {}
     assert opened == [root]

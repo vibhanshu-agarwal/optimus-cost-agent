@@ -1312,7 +1312,13 @@ def test_collect_refuses_a_one_shot_launch_handle_before_anything_is_written(
 
     monkeypatch.setattr(acp_mod, "resolve_acpx", pytest.fail)
     monkeypatch.setattr(acp_mod, "spawn_acpx", pytest.fail)
-    before = sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*"))
+    # The folders a collection would write to: the capture root, the workspace (its .acpxrc.json) and its .optimus.
+    folders = (capture, workspace, ndjson_path.parent)
+
+    def listing() -> dict[Path, list[str]]:
+        return {folder: sorted(entry.name for entry in folder.iterdir()) for folder in folders}
+
+    before = listing()
 
     code = gather.main(
         [
@@ -1347,7 +1353,8 @@ def test_collect_refuses_a_one_shot_launch_handle_before_anything_is_written(
     )
     assert code == 2
     assert capsys.readouterr().err.strip().splitlines()[-1] == "launch_approval_handle_unsupported"
-    assert sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*")) == before
+    assert listing() == before
+    assert ndjson_path.read_text(encoding="utf-8") == ""
 
 
 # --- Task 6: Zed crash-log collection ---
