@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
+import weakref
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, Final
 
@@ -46,13 +47,17 @@ class MemoryStoreRefused(Exception):
 # owner's earlier holder. A session's writers (checkpoints, admissions, outcomes, commands) share the owner from different
 # threads, so their lease scopes are serialized here, per project and owner; a nested scope on the same thread is unchanged.
 LEASE_WAIT_SECONDS: Final = 10.0
-_LEASE_LOCKS: dict[tuple[str, str], threading.RLock] = {}
+# weak values (Codex CP2 resume #3): a lock lives while a writer holds or waits on it, so ended sessions leave nothing behind
+_LEASE_LOCKS: weakref.WeakValueDictionary[tuple[str, str], Any] = weakref.WeakValueDictionary()
 _LEASE_LOCKS_GUARD = threading.Lock()
 
 
-def _lease_lock(project: str, owner: str) -> threading.RLock:
+def _lease_lock(project: str, owner: str) -> Any:
     with _LEASE_LOCKS_GUARD:
-        return _LEASE_LOCKS.setdefault((project, owner), threading.RLock())
+        lock = _LEASE_LOCKS.get((project, owner))
+        if lock is None:
+            lock = _LEASE_LOCKS[(project, owner)] = threading.RLock()
+        return lock
 
 
 class GatewayMemoryStore:

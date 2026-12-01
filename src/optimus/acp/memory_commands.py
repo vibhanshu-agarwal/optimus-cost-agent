@@ -897,12 +897,19 @@ class MemoryCommands:
             reply = self._store.purge_episode(episode, *bound)
         except MemoryStoreUnavailable as lost:
             if str(lost) in _ARCHIVE_REFUSED:  # the Gateway refused before the purge transaction: nothing was written
-                return MemoryAnswer(_refused(str(lost)))
+                return MemoryAnswer(_refused(str(lost)) + self._still_pending(episode))
             self._episode_pending[episode] = bound
             return MemoryAnswer(EPISODE_UNCONFIRMED.format(episode=episode))
         except MemoryStoreRefused as refused:
-            return MemoryAnswer(_refused(refused.code))
+            return MemoryAnswer(_refused(refused.code) + self._still_pending(episode))
         return self._episode_report(episode, reply, bound)
+
+    def _still_pending(self, episode: str) -> str:
+        """Codex CP2 resume #3: a refused retry speaks for itself only; an earlier request whose answer was lost stays open."""
+        if episode not in self._episode_pending:
+            return ""
+        return (f" Your earlier deletion request for `{episode}` is still not confirmed; `/memory episodes purge {episode}` "
+                "settles it.")
 
     def _episode_report(self, episode: str, reply: dict[str, Any], bound: tuple[str, str, str]) -> MemoryAnswer:
         result = reply.get("result")
@@ -926,8 +933,7 @@ class MemoryCommands:
         if still_pending:  # Codex CP2 resume #2, minor 3: this retry changed nothing, which says nothing about the earlier request
             text = text.replace("so nothing was deleted", "so this retry deleted nothing").replace(
                 "nothing was deleted. Try again.", "this retry deleted nothing.")
-            text += (f" Your earlier deletion request for `{episode}` is still not confirmed; `/memory episodes purge {episode}` "
-                     "settles it.")
+            text += self._still_pending(episode)
         return MemoryAnswer(text)
 
     def _view(self, item: str, before: int | None) -> str:

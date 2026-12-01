@@ -243,3 +243,28 @@ def test_a_full_page_slot_is_a_refusal_and_other_commands_keep_memory_busy_unkno
     assert run(commands, "/memory episodes").text == mc._REFUSALS["MEMORY_BUSY"]
     monkeypatch.setattr(commands._store, "read", busy)
     assert run(commands, "/memory view m-0123456789abcdef").text == mc.UNAVAILABLE  # a multi-step write may meet it midway
+
+
+@pytest.mark.parametrize("code", ["ARCHIVE_BUSY", "ARCHIVE_UNAVAILABLE", "MEMORY_BUSY"])
+def test_a_refused_retry_of_a_pending_purge_says_the_earlier_request_is_open(rig: Any, monkeypatch: pytest.MonkeyPatch,
+                                                                             code: str) -> None:
+    """Codex CP2 resume #3, minor 3: a retry the Gateway refuses before any SQL still says the earlier request is unconfirmed."""
+    from optimus.context.authored_memory import MemoryStoreUnavailable
+
+    commands, ledger = rig
+    ident = ledger.add("p-1", 1)
+    confirmation = run(commands, f"/memory episodes purge {ident}").confirm
+    assert confirmation is not None
+
+    def answer(text: str) -> Any:
+        def raise_it(*_args: Any) -> Any:
+            raise MemoryStoreUnavailable(text)
+        return raise_it
+
+    monkeypatch.setattr(commands._store, "purge_episode", answer("the memory route cannot be reached"))
+    commands.confirmed(confirmation)  # the first answer was lost: pending
+    monkeypatch.setattr(commands._store, "purge_episode", answer(code))
+    retried = run(commands, f"/memory episodes purge {ident}").text
+    assert retried.startswith(mc._REFUSALS[code]) and "still not confirmed" in retried
+    assert commands._episode_pending[ident][2] == confirmation.meta["action"]
+

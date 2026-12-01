@@ -114,3 +114,17 @@ def test_one_owner_s_lease_scopes_are_serialized_on_the_host(monkeypatch: pytest
             pass
     holder.join(5)
     assert refused.value.code == "LEASE_HELD"
+
+
+def test_an_ended_session_leaves_no_lease_lock_behind() -> None:
+    """Codex CP2 resume #3: the per-owner lease locks are held weakly, so an owner nobody holds or waits on is forgotten."""
+    import gc
+
+    from optimus.context import authored_memory as am
+
+    lock = am._lease_lock("p-gc", "owner-gc")
+    assert am._lease_lock("p-gc", "owner-gc") is lock  # one lock per project and owner while it is held
+    del lock
+    gc.collect()
+    assert ("p-gc", "owner-gc") not in am._LEASE_LOCKS
+

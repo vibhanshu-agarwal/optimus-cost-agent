@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:e765708e7236628aac6aecb07350c2db31f4c2e5f8c6e5712ba348df5252a141",
+  "source_sha256": "sha256:ee5915a19746bd1e6a9496ada92300e412012b750215448ef59e86a2dc823e9f",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6261,7 +6261,7 @@
       "path": "src/optimus/context/authored_memory.py",
       "symbol": "optimus.context.authored_memory.GatewayMemoryStore._heard",
       "kind": "suppress",
-      "line": 139,
+      "line": 144,
       "column": 18,
       "fingerprint": "sha256:8695724c684f3b4ba2ce349346c8f67685367b0ee0588ec63e9c8c17c83e6415",
       "occurrence": 1,
@@ -9630,7 +9630,7 @@
       "path": "src/optimus/context/authored_memory.py",
       "symbol": "optimus.context.authored_memory.GatewayMemoryStore.lease",
       "kind": "except",
-      "line": 93,
+      "line": 98,
       "column": 9,
       "fingerprint": "sha256:bd0d44c7d7042ab4b68664bedf3d0e675e42d233cb586017544531aa30ea11a7",
       "occurrence": 1,
@@ -9743,15 +9743,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:aac82bd2e7ec87ef6e6c5332e73e804875ea91f5",
-    "previous_source_pin": "git-sha1:c538296337be2100082ff8b2b709ff4f5a5bd601",
-    "previous_report_sha256": "sha256:6438ff6d8eb010758a42a21e7d03c463e15733bf40d4b2c20b7b6a4b795303ce",
-    "preserved_rows": 389,
+    "source_pin": "git-sha1:ed194e7a6b988324a86e2eb62b512f76fe54cf45",
+    "previous_source_pin": "git-sha1:aac82bd2e7ec87ef6e6c5332e73e804875ea91f5",
+    "previous_report_sha256": "sha256:d3afe5e28336e80bc286e30d4b1683c369d98c6e877e4cb31820c1b25e9f8e4f",
+    "preserved_rows": 390,
     "relocated_rows": 2,
     "reviewed_successor_rows": 0,
-    "added_rows": 1,
+    "added_rows": 0,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's fourth review round fixes on top of the source pin. 2 sites moved and took fresh source fields only; no site was retired; 1 site added (the host's per-owner lease scope); the config digest is unchanged."
+    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 2 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -10152,6 +10152,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 10 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:aac82bd2e7ec87ef6e6c5332e73e804875ea91f5",
+      "previous_source_pin": "git-sha1:c538296337be2100082ff8b2b709ff4f5a5bd601",
+      "previous_report_sha256": "sha256:6438ff6d8eb010758a42a21e7d03c463e15733bf40d4b2c20b7b6a4b795303ce",
+      "preserved_rows": 389,
+      "relocated_rows": 2,
+      "reviewed_successor_rows": 0,
+      "added_rows": 1,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's fourth review round fixes on top of the source pin. 2 sites moved and took fresh source fields only; no site was retired; 1 site added (the host's per-owner lease scope); the config digest is unchanged."
     }
   ]
 }
