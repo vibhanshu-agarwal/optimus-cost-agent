@@ -1,0 +1,46 @@
+{
+ "affected_classes": "the full targeted set on edc2041 (tests/unit/optimus_gateway, acp, context, docs, the driver and the inventory gates): 6429 passed, 34 skipped, none failed; later commits changed only wording, the lease-lock registry and two blank lines, and their tests pass",
+ "head": "git:f8a7ef3d4279c14d8e34229a468c53c9d2ee00d1",
+ "inventory_gates": {
+  "checks": {
+   "#334 exception sites": "tests/unit/tools/test_exception_site_report_gate.py",
+   "Gateway inventories (closed operation set, validator and dispatch lists)": "tests/unit/optimus_gateway/test_memory_store_contract.py",
+   "Plan 9.96 logging manifest": "tests/unit/tools/test_verify_plan996_logging_surfaces.py",
+   "Zed applicability closure": "tests/unit/tools/test_probe_p11_zed_session_load.py",
+   "_INDEX_LISTINGS": "tests/unit/tools/test_tracked_repository_files.py",
+   "_REVIEWED_CHEAP_LAUNCHERS": "tests/unit/tools/test_run_context_reviewed_programs.py",
+   "helper launches": "tests/unit/tools/test_helper_launch_keyring.py",
+   "profile serial and platform rules": "tests/unit/tools/test_test_profiles.py, test_test_profile_selection.py, test_run_profile.py",
+   "run context": "tests/unit/tools/test_run_context.py",
+   "run_context_child_sites.json": "tests/unit/tools/test_run_context_child_sites.py, test_run_context_child_keyring.py",
+   "tracked-file scanner reasons": "tests/unit/guardrails/test_tracked_file_scanners.py (in the plan command)"
+  },
+  "log": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task4\\task5-inventory.log",
+   "sha256": "hex:831ebe45e02184a47460eebc7a83629e1ada507dc5f0ca9ba6f20e825a593499"
+  },
+  "result": "888 passed in 909.25s (0:15:09)"
+ },
+ "plan": "Plan 12.16 Task 5 box 1 (#738)",
+ "plan_command": {
+  "ci_parity_from_powershell": {
+   "log": {
+    "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task4\\task5-ci-parity-powershell.log",
+    "sha256": "hex:144dc4f5b50da4dc6f2b62422bb56f1db96617cce780f3342bcddb52d0c27241"
+   },
+   "result": "131 passed in 89.56s (0:01:29)"
+  },
+  "command": "pytest --no-cov tests/unit/tools/test_plan12_memory_m6.py tests/unit/guardrails tests/unit/docs tests/unit/context_engine",
+  "failures": "the six tests/unit/guardrails/test_ci_parity.py failures are the known Git Bash launch artefact; the same file launched from PowerShell passes",
+  "log": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task4\\task5-command.log",
+   "sha256": "hex:f4233ee854eb038e98e0a9f72e83faedb5ef696a29e9d6f2c5b61b79703d55e2"
+  },
+  "result": "6 failed, 1250 passed, 5 skipped in 542.80s (0:09:02)"
+ },
+ "runbook_index": {
+  "entry": "docs/README.md links runbooks/memory-episode-archive.md",
+  "present": true
+ },
+ "schema": "plan12-memory-m6.inventory.v1"
+}

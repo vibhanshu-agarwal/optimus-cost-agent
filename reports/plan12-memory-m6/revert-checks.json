@@ -1,0 +1,64 @@
+{
+ "earlier_sets": {
+  "CP1": "33 of 33 (p1216-task1/2 cp1 checks)",
+  "CP2": "28 of 28 unit, 11 of 11 SQL",
+  "Task 3": "22 of 22",
+  "Task 4 unit": "9 of 11 (the 2 misses are SQL, caught released)"
+ },
+ "head": "git:f8a7ef3d4279c14d8e34229a468c53c9d2ee00d1",
+ "method": "each protection reverted alone in the worktree, its named test run, the exact bytes restored and checked by digest; caught only when pytest ran and a test failed (exit 1)",
+ "plan": "Plan 12.16 Task 5 box 2 (#738)",
+ "protections": {
+  "SQL scope predicate (boundary of the supplied project)": [
+   "a purge confirmation reads only the supplied project's row",
+   "the purge's SQL predicate stays within the supplied project"
+  ],
+  "approval join": [
+   "approval join: credit reads only the exact approved artifact"
+  ],
+  "confirmed hash barrier": [
+   "confirmed-hash barrier on the outcome read"
+  ],
+  "host screening": [
+   "host screening: an unsafe raw or rendered branch declines the episode",
+   "host screening: copied source text is left out",
+   "host screening: the route refuses memory item references in episode text"
+  ],
+  "paired supersession": [
+   "paired supersession: the Gateway re-checks the pair under its fence",
+   "paired supersession: the higher id retires, never the keeper"
+  ],
+  "purge replay fence": [
+   "purge replay fence: an insert never replaces an existing row",
+   "purge replay fence: only the same action reconciles a marker"
+  ],
+  "send-lock lifetime": [
+   "send-lock lifetime: the route keeps the page's locks until the reply is written",
+   "the page locks its rows against the purge"
+  ]
+ },
+ "released_sql_at_cp2": {
+  "checks": {
+   "a purge confirmation reads only the supplied project's row": true,
+   "the page locks its rows against the purge": true,
+   "the purge's SQL predicate stays within the supplied project": true
+  },
+  "head": "git:edc2041 (database code byte-identical to this head)"
+ },
+ "released_sql_task5": "NOT RUN: the two purge replay fences need a container release",
+ "schema": "plan12-memory-m6.revert-checks.v1",
+ "unit": {
+  "caught": 8,
+  "checks": {
+   "approval join: credit reads only the exact approved artifact": true,
+   "confirmed-hash barrier on the outcome read": true,
+   "host screening: an unsafe raw or rendered branch declines the episode": true,
+   "host screening: copied source text is left out": true,
+   "host screening: the route refuses memory item references in episode text": true,
+   "paired supersession: the Gateway re-checks the pair under its fence": true,
+   "paired supersession: the higher id retires, never the keeper": true,
+   "send-lock lifetime: the route keeps the page's locks until the reply is written": true
+  },
+  "total": 8
+ }
+}
