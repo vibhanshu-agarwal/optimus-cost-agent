@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:dbaa804034a8f4773883ca55acc8c427f29e1cf22bd69c2f80eac2d0c4760cd5",
+  "source_sha256": "sha256:50113d033e0dade7f74ff6c34cfd90d58602f3cdd8495d9d36c19acd666cd035",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -9723,15 +9723,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:784aec20025939401f2a2e10bf7f0a4739a8365f",
-    "previous_source_pin": "git-sha1:311383f14db0c335f84f1d1e149d4564ccdba3f8",
-    "previous_report_sha256": "sha256:7cb93be2412bbed3fc6f948b086a2c004c247fe8003501095a04244cbebb0e84",
-    "preserved_rows": 381,
-    "relocated_rows": 7,
-    "reviewed_successor_rows": 2,
-    "added_rows": 1,
+    "source_pin": "git-sha1:d800b9c086bac214aca2d3ec21b375c3422b3b4e",
+    "previous_source_pin": "git-sha1:784aec20025939401f2a2e10bf7f0a4739a8365f",
+    "previous_report_sha256": "sha256:82ddab4d5801820a2f62b93d66acb5794681ffc88bd8a69b2fcb8e9d3a08a873",
+    "preserved_rows": 391,
+    "relocated_rows": 0,
+    "reviewed_successor_rows": 0,
+    "added_rows": 0,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's second review fixes on top of the source pin. 7 sites moved and took fresh source fields only; 2 reviewed sites moved into successor functions (the archive status read's SQL half, the service's Redis path) and keep their review; 1 new contained site belongs to archive-only admission; none was retired without a successor; the config digest is unchanged."
+    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 0 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -10099,6 +10099,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 11 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:784aec20025939401f2a2e10bf7f0a4739a8365f",
+      "previous_source_pin": "git-sha1:311383f14db0c335f84f1d1e149d4564ccdba3f8",
+      "previous_report_sha256": "sha256:7cb93be2412bbed3fc6f948b086a2c004c247fe8003501095a04244cbebb0e84",
+      "preserved_rows": 381,
+      "relocated_rows": 7,
+      "reviewed_successor_rows": 2,
+      "added_rows": 1,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's second review fixes on top of the source pin. 7 sites moved and took fresh source fields only; 2 reviewed sites moved into successor functions (the archive status read's SQL half, the service's Redis path) and keep their review; 1 new contained site belongs to archive-only admission; none was retired without a successor; the config digest is unchanged."
     }
   ]
 }

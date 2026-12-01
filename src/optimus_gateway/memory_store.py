@@ -1920,7 +1920,7 @@ class MemoryStoreService:
                 except MemoryStoreStartupError as refusal:
                     return self._late(deadline) or (503, msc.error_body(refusal.code))
                 self._verified = True
-            result = self._store.dispatch(request, deadline=deadline, split=split)
+            result = self._store.dispatch(request, deadline=deadline, **({"split": True} if split else {}))  # only the status read splits
             if time.monotonic() >= deadline:  # a late answer is not a success
                 return 503, msc.error_body("MEMORY_TIMEOUT")
             return 200, result
