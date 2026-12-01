@@ -547,7 +547,8 @@ def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-ARCHIVE_PAGES: Final = 2  # Plan 12.16: browse pages at once, each holding one SQL connection and its row locks until sent
+ARCHIVE_PAGES: Final = 2  # Plan 12.16: archive SQL requests at once (browse pages hold theirs until sent); never a Redis worker
+_ARCHIVE_ONLY: Final = frozenset({"episode", "episode_purge"})  # operations that touch only the archive's SQL, never Redis
 
 
 def _op_of(raw: bytes) -> Any:
@@ -602,14 +603,18 @@ class MemoryStore:
         self._generations: dict[tuple[str, str, str], _Pinned] = {}  # (project, head, bind) -> one generation, briefly
         self._generations_lock = threading.Lock()
 
-    def dispatch(self, body: dict[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
-        """Run one operation inside the request's deadline: no lock wait, fold page or append starts once it has passed."""
+    def dispatch(self, body: dict[str, Any], *, deadline: float | None = None, split: bool = False) -> dict[str, Any]:
+        """Run one operation inside the request's deadline: no lock wait, fold page or append starts once it has passed. With
+        `split`, an `episode_status` read returns its Redis sample (`_compare`) for the caller to compare in SQL after releasing
+        its Redis worker (`episode_compare`); otherwise the comparison runs here."""
         if body["op"] in msc.UNAVAILABLE:
             raise msc.MemoryRequestError("MEMORY_OPERATION_UNAVAILABLE", 501)
         self._local.deadline = deadline
         try:
             handler = getattr(self, f"_op_{body['op']}")
             result: dict[str, Any] = handler(body)
+            if "_compare" in result and not split:
+                result = self.episode_compare(result["_compare"], deadline=deadline)
             return result
         finally:
             self._local.deadline = None
@@ -1283,8 +1288,17 @@ class MemoryStore:
         unknown = {"status": "ok", "coverage": "unknown", "checked": len(keys), "missing": 0, "empty": False}
         if not sampled["covered"] or not self._archive.idle():  # a key still in the lane is not yet missing
             return unknown
+        return {"_compare": {"project": project, "keys": keys}}  # the SQL half: `episode_compare`, off the Redis worker
+
+    def episode_compare(self, pending: dict[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
+        """The status read's SQL half: the sampled keys against the archive in one snapshot. `partial` reports what that snapshot
+        lacks; another Gateway's lane may still be writing one (Codex CP2 review, F9), which the host's wording allows for."""
+        project, keys = pending["project"], [tuple(key) for key in pending["keys"]]
+        unknown = {"status": "ok", "coverage": "unknown", "checked": len(keys), "missing": 0, "empty": False}
+        if self._archive is None:
+            return unknown
         try:
-            found, visible = self._archive.compare(project, keys, deadline=self._deadline())
+            found, visible = self._archive.compare(project, keys, deadline=deadline or self._deadline())
         except Exception:  # noqa: BLE001 - SQL unavailable or refused: coverage cannot be shown either way
             return unknown
         if not self._archive.idle():  # the lane took work while SQL answered: a queued key would read as missing
@@ -1843,9 +1857,46 @@ class MemoryStoreService:
             yield status, body  # the caller writes the reply here; leaving the block rolls back, closes and frees the slot
 
     def handle(self, raw_body: bytes, *, deadline: float) -> tuple[int, dict[str, Any]]:
-        if _op_of(raw_body) == "episodes":
+        operation = _op_of(raw_body)
+        if operation == "episodes":
             with self.held(raw_body, deadline=deadline) as reply:  # no send here: the locks end with the page
                 return reply
+        if operation in _ARCHIVE_ONLY:
+            return self._archive_only(raw_body, deadline=deadline)
+        status, body = self._serve(raw_body, deadline=deadline, split=operation == "episode_status")
+        if status == 200 and "_compare" in body:
+            return self._archive_compare(body["_compare"], deadline=deadline)
+        return status, body
+
+    def _archive_only(self, raw_body: bytes, *, deadline: float) -> tuple[int, dict[str, Any]]:
+        """Plan 12.16 (Codex CP2 review, new 2): an operation on the archive's SQL alone takes an archive slot, never one of the
+        Redis serving workers, so a stalled Postgres cannot starve retrieval. No slot free is MEMORY_BUSY before any SQL."""
+        if not self._pages.acquire(blocking=False):
+            return 503, msc.error_body("MEMORY_BUSY")
+        try:
+            if time.monotonic() >= deadline:
+                return 503, msc.error_body("MEMORY_TIMEOUT")
+            result = self._store.dispatch(msc.parse_request(raw_body), deadline=deadline)
+            return self._late(deadline) or (200, result)
+        except msc.MemoryRequestError as refusal:
+            return self._late(deadline) or (refusal.status, msc.error_body(refusal.code))
+        except Exception:  # noqa: BLE001 - any other fault is a stable code, never a dropped connection
+            return self._late(deadline) or (503, msc.error_body("ARCHIVE_UNAVAILABLE"))
+        finally:
+            self._pages.release()
+
+    def _archive_compare(self, pending: dict[str, Any], *, deadline: float) -> tuple[int, dict[str, Any]]:
+        """The status read's SQL half, after its Redis worker was released, under an archive slot; none free is coverage
+        unknown (Codex CP2 review, new 2)."""
+        if not self._pages.acquire(blocking=False):
+            return 200, {"status": "ok", "coverage": "unknown", "checked": len(pending["keys"]), "missing": 0, "empty": False}
+        try:
+            reply = self._store.episode_compare(pending, deadline=deadline)
+        finally:
+            self._pages.release()
+        return self._late(deadline) or (200, reply)
+
+    def _serve(self, raw_body: bytes, *, deadline: float, split: bool = False) -> tuple[int, dict[str, Any]]:
         if not self._waiting.acquire(blocking=False):
             return 503, msc.error_body("MEMORY_BUSY")
         try:
@@ -1869,7 +1920,7 @@ class MemoryStoreService:
                 except MemoryStoreStartupError as refusal:
                     return self._late(deadline) or (503, msc.error_body(refusal.code))
                 self._verified = True
-            result = self._store.dispatch(request, deadline=deadline)
+            result = self._store.dispatch(request, deadline=deadline, split=split)
             if time.monotonic() >= deadline:  # a late answer is not a success
                 return 503, msc.error_body("MEMORY_TIMEOUT")
             return 200, result

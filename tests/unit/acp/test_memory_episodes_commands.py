@@ -106,6 +106,36 @@ def test_an_unconfirmed_purge_is_reconciled_by_the_same_action(rig: Any, monkeyp
     assert "was already deleted" in run(commands, f"/memory episodes purge {ident}").text  # a new session's view
 
 
+@pytest.mark.parametrize("committed", [False, True])
+def test_consecutive_lost_answers_keep_the_same_confirmed_action(rig: Any, monkeypatch: pytest.MonkeyPatch, committed: bool) -> None:
+    """Codex CP2 review, new 1: whether or not the lost purge committed, every retry replays the confirmed action and only a
+    definitive answer forgets it; the user is never asked again and a second lost answer loses nothing."""
+    from optimus.context.authored_memory import MemoryStoreUnavailable
+
+    commands, ledger = rig
+    ident = ledger.add("p-1", 1)
+    confirmation = run(commands, f"/memory episodes purge {ident}").confirm
+    assert confirmation is not None
+    action = confirmation.meta["action"]
+    real = commands._store.purge_episode
+    sent: list[str] = []
+
+    def lost(episode: str, digest: str, ledger_id: str, act: str) -> Any:
+        sent.append(act)
+        if committed and len(sent) == 1:
+            real(episode, digest, ledger_id, act)  # the first attempt committed; its answer was lost
+        raise MemoryStoreUnavailable("the memory route cannot be reached")
+
+    monkeypatch.setattr(commands._store, "purge_episode", lost)
+    assert "is not confirmed" in commands.confirmed(confirmation).text
+    retried = run(commands, f"/memory episodes purge {ident}")  # the row may still be live: no new question
+    assert retried.confirm is None and "is not confirmed" in retried.text
+    monkeypatch.setattr(commands._store, "purge_episode", lambda *args: (sent.append(args[3]), real(*args))[1])
+    done = run(commands, f"/memory episodes purge {ident}").text
+    assert done.startswith(f"Deleted the task history of `{ident}`") and sent == [action, action, action]
+    assert ledger.rows[("p-1", "sess-1", 1)]["action"] == action and commands._episode_pending == {}
+
+
 @pytest.mark.parametrize("answer", ["go", "cancel", "other", "expired"])
 def test_through_acp_only_its_own_confirmation_purges(tmp_path: Path, answer: str) -> None:
     """The real adapter asks with a host-only `session/request_permission` (two options, never "always"); denial, another

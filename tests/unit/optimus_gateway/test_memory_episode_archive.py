@@ -257,7 +257,8 @@ def test_memory_labels_the_archive_plaintext_and_shows_its_coverage(tmp_path: An
     service._store._archive = None
     checkpoint(service, token, 2, EPISODE)  # confirmed in Redis, never queued
     service._store._archive = lane
-    assert "1 of the last 2 checkpoints with an episode are missing from it; they are not backfilled" in _run(commands, "/memory").text
+    assert ("1 of the last 2 checkpoints with an episode are not in it; one another Gateway is still writing can appear later, "
+            "and a lost one is never backfilled") in _run(commands, "/memory").text
     ledger.down = True
     assert "(plaintext, not encrypted): coverage unknown right now" in _run(commands, "/memory").text
 

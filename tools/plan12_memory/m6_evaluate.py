@@ -1169,8 +1169,13 @@ def gates(contract: Mapping[str, Any], gold: Mapping[str, Any], readbacks: Mappi
         rows.append({"id": gate["id"], "class": gate["class"], "status": status, "owner": owners.get(gate["id"])})
     hard_ok = all(row["status"] == "PASS" for row in rows if row["class"] == "hard" and row["id"] in measured)
     ranking_ok = all(row["status"] == "PASS" for row in rows if row["class"] == "ranking" and row["id"] in measured)
-    decision = "delivery-blocked" if not hard_ok else "strength-eligible" if ranking_ok else "selector-dormant"
+    measured_decision = "delivery-blocked" if not hard_ok else "strength-eligible" if ranking_ok else "selector-dormant"
+    # Codex CP2 review, new 4: a hard gate this driver cannot measure (archive and deletion, registration and scope, ...) is
+    # UNRUN here, so the driver alone never grants eligibility; Task 6 binds those gates' receipts before any decision.
+    external = [row["id"] for row in rows if row["class"] == "hard" and row["status"] == "UNRUN"]
+    decision = measured_decision if measured_decision == "delivery-blocked" or not external else "awaiting-external-gates"
     return {"gates": rows, "hard_measured_pass": hard_ok, "ranking_measured_pass": ranking_ok, "decision": decision,
+            "measured_decision": measured_decision, "external_hard_gates": external,
             "aggregate": {"baseline": count("baseline") if replayed else None, "strength": count("strength") if replayed else None}}
 
 
@@ -1194,7 +1199,10 @@ def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: 
     contract = loaded["contract"]
     schema = loaded["schema"]
     gold_path = Path(contract["custody"]["gold"]["path"])
-    opening = opening or out.with_name(out.stem + ".opening.json")
+    # Codex CP2 review, new 3: the opening record is named by the gold's digest, not the report path, so a second run with
+    # any other output is refused before the gold is read.
+    gold_hex = str(contract["custody"]["gold"]["sha256"]).rsplit(":", 1)[-1]
+    opening = opening or repository / "reports" / "plan12-memory-m6" / f"gold-opening-{gold_hex[:16]}.json"
     state = _git_state(repository)
     if state["dirty"]:
         raise FreshRefused("the checkout has uncommitted changes, so the tested commit would not be exact")
@@ -1266,7 +1274,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.phase == "qualification":
         report = qualification(loaded, repository, out, work)
         print(json.dumps({"decision": report["decision"]}))
-        return 0 if report["decision"] != "delivery-blocked" else 1
+        return 0 if report["decision"] in ("strength-eligible", "selector-dormant") else 1
     report = rehearsal(loaded, repository, work)
     probe = {**report, "canonical_bytes": {"round_trip": True}}
     report["canonical_bytes"] = {"round_trip": canonical(json.loads(canonical(probe))) == canonical(probe),

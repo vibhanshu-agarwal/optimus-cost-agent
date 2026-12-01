@@ -102,6 +102,36 @@ def rig() -> tuple[Any, PagedLedger]:
     return service, ledger
 
 
+def test_stalled_archive_sql_never_holds_a_redis_worker(rig: Any) -> None:
+    """Codex CP2 review, new 2: archive lookups, purges and the status read's SQL half take archive slots, not the two Redis
+    serving workers, so a stalled Postgres leaves retrieval answering; a third archive request is MEMORY_BUSY before any SQL."""
+    from tests.unit.optimus_gateway.test_memory_store_commit import lease
+
+    service, ledger = rig
+    ident = ledger.add("p-1", 1)
+    stall, entered = threading.Event(), threading.Semaphore(0)
+    row = ledger.episode_row
+
+    def stalled(*args: Any, **kwargs: Any) -> Any:
+        entered.release()
+        assert stall.wait(10)
+        return row(*args, **kwargs)
+
+    ledger.episode_row = stalled  # type: ignore[method-assign]
+    lookups = [threading.Thread(target=call, args=(service, {"op": "episode", "project": "p-1", "episode_id": ident}))
+               for _ in range(2)]
+    for thread in lookups:
+        thread.start()
+    assert entered.acquire(timeout=5) and entered.acquire(timeout=5)  # both archive slots are stalled in SQL
+    try:
+        assert lease(service) > 0  # a Redis operation is still served
+        assert call(service, {"op": "episode", "project": "p-1", "episode_id": ident}) == (503, msc.error_body("MEMORY_BUSY"))
+    finally:
+        stall.set()
+        for thread in lookups:
+            thread.join(10)
+
+
 def test_a_deeply_nested_body_on_the_held_path_is_a_stable_refusal(rig: Any) -> None:
     """CP2 review 1, finding 4: the held path reads the operation name first; a body too deep to parse is REQUEST_INVALID,
     never a dropped connection."""
@@ -316,3 +346,26 @@ def test_a_failed_send_releases_the_page_and_is_logged_once(rig: Any, monkeypatc
     assert ledger.open_pages == 0
     events = [json.loads(line) for line in logged if "reply_undeliverable" in line]
     assert events == [{"event": "reply_undeliverable", "path": msc.PATH, "status": 200}]
+
+
+def test_archive_sql_is_cancelled_when_the_request_budget_ends() -> None:
+    """Codex CP2 review, F3: per-statement timeouts alone let a sequence of statements outlast the request, so the running
+    statement is cancelled when the budget (less the margin) ends; a block that finishes in time cancels nothing."""
+    import time
+
+    from optimus_gateway import usage_store
+
+    class _Conn:
+        def __init__(self) -> None:
+            self.cancelled = threading.Event()
+
+        def cancel_safe(self) -> None:
+            self.cancelled.set()
+
+    slow, quick = _Conn(), _Conn()
+    with usage_store._cancel_at(slow, time.monotonic() + usage_store.ARCHIVE_MARGIN_S + 0.2):  # type: ignore[arg-type]
+        assert slow.cancelled.wait(5)  # the block is still running when its budget ends
+    with usage_store._cancel_at(quick, time.monotonic() + usage_store.ARCHIVE_MARGIN_S + 0.2):  # type: ignore[arg-type]
+        pass
+    time.sleep(0.5)
+    assert not quick.cancelled.is_set()

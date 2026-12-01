@@ -810,8 +810,8 @@ class MemoryCommands:
         elif coverage == "recent":
             words = f"the last {reply.get('checked', 0)} checkpoints with an episode are all accounted for"
         elif coverage == "partial":
-            words = (f"{reply.get('missing', 0)} of the last {reply.get('checked', 0)} checkpoints with an episode are missing from it; "
-                     "they are not backfilled")
+            words = (f"{reply.get('missing', 0)} of the last {reply.get('checked', 0)} checkpoints with an episode are not in it; one "
+                     "another Gateway is still writing can appear later, and a lost one is never backfilled")
         else:
             words = "coverage unknown right now"
         return f"\nTask history archive (plaintext, not encrypted): {words}. `/memory episodes` shows it."
@@ -865,16 +865,16 @@ class MemoryCommands:
         digest, the ledger instance and a fresh action. An entry already purged reconciles a purge whose outcome was unknown."""
         if not hasattr(self._store, "episode"):
             return MemoryAnswer("The task history is not available for this session.")
+        pending = self._episode_pending.get(episode)
+        if pending is not None:  # an unconfirmed purge of this entry: replay that same confirmed request, never a new one
+            return self._episode_send(episode, pending)
         reply = self._store.episode(episode)
         if not reply.get("available"):
             return MemoryAnswer("Task history archive: not available; it needs the Gateway's usage ledger.")
         found = reply.get("episode")
         if found is None:
             return MemoryAnswer(f"No episode `{episode}` in this project's task history.")
-        if found.get("summary") is None:  # already a purge marker: was it this session's unconfirmed purge?
-            pending = self._episode_pending.pop(episode, None)
-            if pending is not None:
-                return self._episode_report(episode, self._store.purge_episode(episode, *pending), pending)
+        if found.get("summary") is None:
             return MemoryAnswer(f"The task history of `{episode}` was already deleted.")
         meta = {"project": self.project, "episode_id": episode, "digest": found["digest"], "ledger": reply["ledger"],
                 "action": secrets.token_hex(32)}
@@ -882,12 +882,17 @@ class MemoryCommands:
         return MemoryAnswer("", confirm=Confirmation("episodes", f"Delete task history {episode}?", text, meta, secrets.token_hex(8)))
 
     def _episode_purge_confirmed(self, confirmation: Confirmation) -> MemoryAnswer:
-        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
-
         meta = confirmation.meta
         if meta.get("project") != self.project:  # bound to the registration it was asked in
             return MemoryAnswer("This confirmation belongs to another project, so nothing was deleted.")
-        episode, bound = meta["episode_id"], (meta["digest"], meta["ledger"], meta["action"])
+        return self._episode_send(meta["episode_id"], (meta["digest"], meta["ledger"], meta["action"]))
+
+    def _episode_send(self, episode: str, bound: tuple[str, str, str]) -> MemoryAnswer:
+        """Send one confirmed purge binding (Codex CP2 review, new 1). Only a definitive result forgets it: a lost answer keeps
+        it pending, so the next `/memory episodes purge <episode>` replays the same action whatever the row now shows, and a
+        refusal wrote nothing, so a pending binding stays too."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
         try:
             reply = self._store.purge_episode(episode, *bound)
         except MemoryStoreUnavailable as lost:

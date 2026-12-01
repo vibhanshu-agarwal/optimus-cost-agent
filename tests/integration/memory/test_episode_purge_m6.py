@@ -147,14 +147,14 @@ def test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders(rele
     assert _row(info) == (None, None, action)  # the marker stands; the payload was never revived
 
 
-def _replay_forever(conninfo: str, ident: str, until: float) -> int:
-    """A second Gateway process replaying the same checkpoint's episode until the deadline."""
-    store, replays = UsageStore(conninfo), 0
-    store.migrate()
+def _replay_forever(conninfo: str, ident: str, until: float) -> list[str]:
+    """A second Gateway process: its own archive lane (the Gateway's write path for a confirmed checkpoint) replays the same
+    checkpoint's episode until the deadline. Returns each write's outcome."""
+    lane, outcomes = EpisodeArchive(UsageStore(conninfo)), []
     while time.monotonic() < until:
-        assert store.record_episode("p-1", "sess-1", 1, ident, SUMMARY, DIGEST) in ("replayed", "purged")
-        replays += 1
-    return replays
+        outcomes.append(lane.write("p-1", "sess-1", 1, EPISODE))
+    assert episode_id("p-1", "sess-1", 1) == ident
+    return outcomes
 
 
 def test_a_replay_from_another_os_process_never_revives_a_purge(released: dict[str, Any], database: str) -> None:
@@ -164,11 +164,16 @@ def test_a_replay_from_another_os_process_never_revives_a_purge(released: dict[s
     ident = _recorded(store)
     action = secrets.token_hex(32)
     context = multiprocessing.get_context("spawn")
+    purge = json.dumps({"op": "episode_purge", "project": "p-1", "episode_id": ident, "digest": DIGEST, "ledger": ledger,
+                        "action": action}).encode()
     with context.Pool(1) as pool:
         running = pool.apply_async(_replay_forever, (info, ident, time.monotonic() + 6))
         time.sleep(2)
-        assert store.purge_episode("p-1", ident, DIGEST, ledger, action)["result"] == "purged"
-        assert running.get(60) > 0
+        # this process's Gateway service purges through its route handler while the other process's lane keeps replaying
+        status, reply = _service(info).handle(purge, deadline=time.monotonic() + 5)
+        assert (status, reply["result"]) == (200, "purged")
+        outcomes = running.get(60)
+    assert outcomes and set(outcomes) <= {"replayed", "purged"} and outcomes[-1] == "purged"
     assert _row(info) == (None, None, action)
 
 
@@ -209,7 +214,7 @@ def test_stale_digest_wrong_ledger_and_another_project_are_refused(released: dic
         assert [r[1] for r in rows] == [mine]  # reads stay within the supplied project
     # a purge confirmation never shows another project's episode (CP2 review 1, finding 11)
     assert store.episode_row("p-1", theirs) == (ledger, None)
-    assert store.episode_row("p-2", theirs)[1] == SUMMARY
+    assert store.episode_row("p-2", theirs)[1][1] == SUMMARY  # (recorded_at, summary, digest)
 
 
 def test_an_unlogged_table_refuses_the_purge_and_the_runbook_changes_nothing(released: dict[str, Any], database: str) -> None:
@@ -294,6 +299,49 @@ def test_the_page_holds_its_row_locks_through_the_send_and_a_purge_waits(release
     purge.join(30)
     assert finished["purged"] >= sent  # page first: the purge committed only after the send finished
     assert _locks(info) == 0 and _row(info)[0] is None
+
+
+def test_the_http_route_writes_the_page_while_its_postgres_row_locks_are_held(released: dict[str, Any], database: str,
+                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP2 review, new 5: the Gateway's real HTTP route with real Postgres. While the page's bytes are written its
+    FOR SHARE row locks are held and a purge waits; once the reply is written the locks are gone and the purge commits."""
+    from dataclasses import replace
+
+    from optimus_gateway import server as server_module
+    from tests.unit.optimus_gateway.test_memory_episode_browse import _post
+    from tests.unit.optimus_gateway.test_server import _config, _start_server
+
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    ident = _recorded(store)
+    handler_class = next(c for c in vars(server_module).values() if isinstance(c, type) and hasattr(c, "_handle_memory"))
+    send = handler_class._send_json
+    during: dict[str, Any] = {}
+    purged: dict[str, Any] = {}
+
+    def watched(self: Any, status: Any, body: Any, **kwargs: Any) -> None:
+        if isinstance(body, dict) and "episodes" in body:
+            during["locks"] = _locks(info)
+            purger = threading.Thread(target=lambda: purged.update(UsageStore(info).purge_episode("p-1", ident, DIGEST, ledger, "f" * 64)))
+            purger.start()
+            time.sleep(1.0)
+            during["waiting"], during["purger"] = purger.is_alive(), purger
+        send(self, status, body, **kwargs)
+
+    monkeypatch.setattr(handler_class, "_send_json", watched)
+    config = replace(_config(), memory_store=_service(info))
+    server, thread, host, port = _start_server(config=config)
+    try:
+        code, body = _post(host, port, {"op": "episodes", "project": "p-1"}, config.shared_secret)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+    during["purger"].join(30)
+    assert code == 200 and [e["episode_id"] for e in body["episodes"]] == [ident]
+    assert during["locks"] > 0 and during["waiting"] is True  # real row locks while the bytes were written; the purge waited
+    assert purged["result"] == "purged" and _locks(info) == 0 and _row(info)[0] is None
 
 
 def test_a_purge_that_got_there_first_is_never_shown(released: dict[str, Any], database: str) -> None:

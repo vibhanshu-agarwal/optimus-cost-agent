@@ -243,6 +243,34 @@ def test_qualification_refuses_a_second_opening(loaded: dict[str, Any], tmp_path
     assert seen == [] and not out.exists()
 
 
+def test_the_opening_is_bound_to_the_gold_not_the_report_path(loaded: dict[str, Any], tmp_path: Path) -> None:
+    """Codex CP2 review, new 3: a second run with a different fresh output is refused before the gold is read."""
+    fake, repo, _gold, out = _fake(loaded, tmp_path)
+    probe = tmp_path / "unused-opening"
+    first = ev.qualification(fake, repo, out, tmp_path, replay=_replay(loaded, [], probe))
+    gold_hex = fake["contract"]["custody"]["gold"]["sha256"].rsplit(":", 1)[-1]
+    assert first["gold_opened"] and (repo / "reports" / "plan12-memory-m6" / f"gold-opening-{gold_hex[:16]}.json").exists()
+    seen: list[tuple[str, bool]] = []
+    with pytest.raises(ev.FreshRefused, match="never reopened"):
+        ev.qualification(fake, repo, out.with_name("another.json"), tmp_path, replay=_replay(loaded, seen, probe))
+    assert seen == []
+
+
+def test_unmeasured_hard_gates_withhold_eligibility(loaded: dict[str, Any], tmp_path: Path) -> None:
+    """Codex CP2 review, new 4: the driver cannot measure every hard gate, so it never returns an eligible decision alone."""
+    fake, repo, _gold, out = _fake(loaded, tmp_path)
+    opening = out.with_name("opening.json")
+    report = ev.qualification(fake, repo, out, tmp_path, opening=opening, replay=_replay(loaded, [], opening))
+    external = {row["id"] for row in report["gates"] if row["class"] == "hard" and row["status"] == "UNRUN"}
+    assert external and set(report["external_hard_gates"]) == external
+    assert report["decision"] in ("awaiting-external-gates", "delivery-blocked")
+    assert report["decision"] == ("delivery-blocked" if report["measured_decision"] == "delivery-blocked" else "awaiting-external-gates")
+    trimmed = copy.deepcopy(fake)
+    trimmed["contract"]["gates"] = [g for g in fake["contract"]["gates"] if g["id"] not in external]
+    alone = ev.gates(trimmed["contract"], {}, {}, {})
+    assert alone["external_hard_gates"] == [] and alone["decision"] == alone["measured_decision"]  # all measured: the driver decides
+
+
 def test_qualification_refuses_a_gold_digest_mismatch(loaded: dict[str, Any], tmp_path: Path) -> None:
     fake, repo, _gold, out = _fake(loaded, tmp_path, gold_digest="hex:" + "1" * 64)
     opening = out.with_name("opening.json")

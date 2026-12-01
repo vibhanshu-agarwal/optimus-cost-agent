@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:2ea690dd813d5bbc2694fdec882bded3f022f8f08d6a34e710aec48f3762e954",
+  "source_sha256": "sha256:dbaa804034a8f4773883ca55acc8c427f29e1cf22bd69c2f80eac2d0c4760cd5",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -8625,7 +8625,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._served",
       "kind": "except",
-      "line": 1190,
+      "line": 1195,
       "column": 13,
       "fingerprint": "sha256:69c40317814bf4cfafb094e090ef4c3999c9272687cb2acdc11dfac15a0b087c",
       "occurrence": 1,
@@ -8647,11 +8647,11 @@
       "disposition": "contain"
     },
     {
-      "key": "sha256:2167b00776ecb150a96421601793717cfa6e4c4eae91e5133bce2abb6e17931b",
+      "key": "sha256:898afd1247ed7dcd252cd77e91c13560c73db2bf550cc45958ca180dd5c301bd",
       "path": "src/optimus_gateway/memory_store.py",
-      "symbol": "optimus_gateway.memory_store.MemoryStoreService.handle",
+      "symbol": "optimus_gateway.memory_store.MemoryStoreService._serve",
       "kind": "except",
-      "line": 1883,
+      "line": 1934,
       "column": 9,
       "fingerprint": "sha256:5cdcb570481c02d3d26f1c797cffa6579ed549bfef3e46f153681d10ac7c4a45",
       "occurrence": 1,
@@ -8669,7 +8669,7 @@
       "owning_issue": 334,
       "behavior_owner": "Memory store HTTP boundary",
       "rationale": "An unexpected request/storage fault invalidates cached folds and returns `MEMORY_STORAGE_ERROR` or the overriding deadline response. The finally releases the worker permit. Transport failures have separate connection invalidation.",
-      "evidence": "memory_store.py:763\u2013768,1525\u20131555",
+      "evidence": "memory_store.py:1932-1936; memory_store.py:763\u2013768,1525\u20131555",
       "disposition": "translate"
     },
     {
@@ -8677,7 +8677,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.build_memory_store_service",
       "kind": "except",
-      "line": 1900,
+      "line": 1951,
       "column": 5,
       "fingerprint": "sha256:c961be26ca877e6f87fcd51c7de4680499efb2b93a97c40e2418dd7c3cd41310",
       "occurrence": 1,
@@ -9209,7 +9209,7 @@
       "path": "src/optimus_gateway/usage_store.py",
       "symbol": "optimus_gateway.usage_store._quietly",
       "kind": "suppress",
-      "line": 844,
+      "line": 862,
       "column": 10,
       "fingerprint": "sha256:3787259889907fb3fde3add6f0f2709c2b37258eab0f6f7258af5783f50f44fc",
       "occurrence": 1,
@@ -9401,11 +9401,11 @@
       "source_review_status": "source_reviewed",
       "owning_issue": 334,
       "disposition": "contain",
-      "key": "sha256:09415b99d7ef6abce56f8b8b5330f5a7f2b367c79d528f74bca59603b3dc611b",
+      "key": "sha256:8dab545ba5b1e927bb6fa86745b659a63a7f665648e7c176b232c141caa7fdd5",
       "path": "src/optimus_gateway/memory_store.py",
-      "symbol": "optimus_gateway.memory_store.MemoryStore._op_episode_status",
+      "symbol": "optimus_gateway.memory_store.MemoryStore.episode_compare",
       "kind": "except",
-      "line": 1288,
+      "line": 1302,
       "column": 9,
       "fingerprint": "sha256:11c855d15ec12488712b46e1456049b24c0b857b82a63a76a99807fd9d488b9c",
       "occurrence": 1,
@@ -9419,7 +9419,7 @@
       ],
       "behavior_owner": "Plan 12.16 checked episode archive",
       "rationale": "Plan 12.16 Task 3: when the archive's one SQL snapshot cannot be read (unavailable, refused or any fault), coverage is reported unknown; the status read never claims recent or empty coverage it could not compare, and Redis serving is unaffected.",
-      "evidence": "memory_store.py:1269-1273; tests/unit/optimus_gateway/test_memory_episode_archive.py::test_sql_failure_never_costs_the_checkpoint_and_redis_keeps_progressing"
+      "evidence": "memory_store.py:1300-1304; tests/unit/optimus_gateway/test_memory_episode_archive.py::test_sql_failure_never_costs_the_checkpoint_and_redis_keeps_progressing"
     },
     {
       "review_state": "source_reviewed",
@@ -9505,7 +9505,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore.episodes",
       "kind": "except",
-      "line": 1325,
+      "line": 1339,
       "column": 13,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -9530,7 +9530,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._op_episode",
       "kind": "except",
-      "line": 1346,
+      "line": 1360,
       "column": 9,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -9555,7 +9555,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._op_episode_purge",
       "kind": "except",
-      "line": 1362,
+      "line": 1376,
       "column": 9,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -9580,7 +9580,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService.held",
       "kind": "except",
-      "line": 1839,
+      "line": 1853,
       "column": 17,
       "fingerprint": "sha256:46b9d31c2372c205f2d8ee5b83f518d7eefe610556d22fa2286df524e7d8df8d",
       "occurrence": 1,
@@ -9595,6 +9595,31 @@
       "behavior_owner": "Plan 12.16 episode browse and purge",
       "rationale": "Plan 12.16 Task 4: any other fault while opening a browse page becomes the bounded ARCHIVE_UNAVAILABLE reply before the send; the page slot is released by the same exit stack, so no lock, connection or slot is left held.",
       "evidence": "memory_store.py:1829-1833; tests/unit/optimus_gateway/test_memory_episode_browse.py::test_the_page_holds_its_locks_and_slot_until_the_caller_leaves"
+    },
+    {
+      "review_state": "source_reviewed",
+      "source_review_status": "source_reviewed",
+      "owning_issue": 334,
+      "disposition": "contain",
+      "key": "sha256:09d65f4de05ebfbc67859bdc09be29f99cf02dea5646d93fffded8f07f87159e",
+      "path": "src/optimus_gateway/memory_store.py",
+      "symbol": "optimus_gateway.memory_store.MemoryStoreService._archive_only",
+      "kind": "except",
+      "line": 1883,
+      "column": 9,
+      "fingerprint": "sha256:57456e8e01bafdba58a9f8963cdbf7a0098251a89c1910ca96f986692ffd6ae7",
+      "occurrence": 1,
+      "caught": "Exception",
+      "unresolved": false,
+      "lint": [
+        {
+          "code": "BLE001",
+          "effective": false
+        }
+      ],
+      "behavior_owner": "Plan 12.16 episode browse and purge",
+      "rationale": "Plan 12.16 CP2 (Codex review 2, new 2): an archive-only request (episode lookup or purge) that faults outside the store's own refusals becomes the bounded ARCHIVE_UNAVAILABLE reply; it holds an archive slot, never a Redis worker, and the slot is released in the same finally, so nothing is left held and no connection is dropped.",
+      "evidence": "memory_store.py:1881-1885; tests/unit/optimus_gateway/test_memory_episode_browse.py::test_stalled_archive_sql_never_holds_a_redis_worker"
     }
   ],
   "config_sha256": "sha256:5ce073c60dcbc6f4a4de9881e9c94044afb8bff8605d5d975c527ae7a6f3cc00",
@@ -9698,15 +9723,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:311383f14db0c335f84f1d1e149d4564ccdba3f8",
-    "previous_source_pin": "git-sha1:a6327e569653f09dd117c15055734e0cdad69262",
-    "previous_report_sha256": "sha256:1f6fe2e6a92b80b6692864c3434bf13671a3b83ba0f68516d29f530390915587",
-    "preserved_rows": 379,
-    "relocated_rows": 11,
-    "reviewed_successor_rows": 0,
-    "added_rows": 0,
+    "source_pin": "git-sha1:784aec20025939401f2a2e10bf7f0a4739a8365f",
+    "previous_source_pin": "git-sha1:311383f14db0c335f84f1d1e149d4564ccdba3f8",
+    "previous_report_sha256": "sha256:7cb93be2412bbed3fc6f948b086a2c004c247fe8003501095a04244cbebb0e84",
+    "preserved_rows": 381,
+    "relocated_rows": 7,
+    "reviewed_successor_rows": 2,
+    "added_rows": 1,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 11 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's second review fixes on top of the source pin. 7 sites moved and took fresh source fields only; 2 reviewed sites moved into successor functions (the archive status read's SQL half, the service's Redis path) and keep their review; 1 new contained site belongs to archive-only admission; none was retired without a successor; the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -10063,6 +10088,17 @@
       "added_rows": 4,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) at Task 4 (episode browse holding its row locks through the send, the confirmed episode purge) on top of the source pin. 6 sites moved and took fresh source fields only; 4 new contained sites belong to browse and purge; none was retired; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:311383f14db0c335f84f1d1e149d4564ccdba3f8",
+      "previous_source_pin": "git-sha1:a6327e569653f09dd117c15055734e0cdad69262",
+      "previous_report_sha256": "sha256:1f6fe2e6a92b80b6692864c3434bf13671a3b83ba0f68516d29f530390915587",
+      "preserved_rows": 379,
+      "relocated_rows": 11,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 11 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
     }
   ]
 }

@@ -26,7 +26,7 @@ MAX_TEXT: Final = 200  # characters per field
 MAX_SUBJECT: Final = 120
 _MEMORY_FORM: Final = re.compile(r"m-[0-9a-f]{16}|\[memory:", re.IGNORECASE)
 _CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
-_WORD: Final = re.compile(r"[a-z0-9_]+")
+_WORD: Final = re.compile(r"\w+")  # Unicode word characters: a statement in any script has words
 _BARE_FLAGS: Final = re.compile(r"-[qvxsl]+")  # pytest's short flags that take no value (as the TEST rule reads them)
 _PATH: Final = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/?")
 
@@ -86,7 +86,21 @@ def _target(argv: Sequence[str]) -> str:
 
 def _words(text: str) -> str:
     """Word tokens joined by single spaces, padded, so containment is whole-word and ignores case, spacing and punctuation."""
-    return " " + " ".join(_WORD.findall(text.lower())) + " "
+    return " " + " ".join(_WORD.findall(text.casefold())) + " "
+
+
+def _squeezed(text: str) -> str:
+    """Word characters only, for scripts written without spaces (Codex CP2 review, F1): containment there is by characters."""
+    return "".join(_WORD.findall(text.casefold()))
+
+
+def _copies(text: str, served: str) -> bool:
+    """Whether ``text`` holds the served statement verbatim, ignoring case, spacing and punctuation: whole words for a
+    statement in ASCII, characters for any other (a statement in Japanese or Chinese has no spaces between its words)."""
+    statement = _words(served)
+    if not statement.strip():
+        return False
+    return statement in _words(text) or (not served.isascii() and _squeezed(served) in _squeezed(text))
 
 
 def safe(text: str, *, facts: EpisodeFacts, sanitize: Callable[[str], str], limit: int = MAX_TEXT, typed: bool = False) -> bool:
@@ -104,8 +118,7 @@ def safe(text: str, *, facts: EpisodeFacts, sanitize: Callable[[str], str], limi
         return False
     if overlaps_source(text, facts.sources if typed or not facts.plan else (*facts.sources, facts.plan)):
         return False
-    words = _words(text)
-    return not any((statement := _words(served)).strip() and statement in words for served in facts.served)
+    return not any(_copies(text, served) for served in facts.served)
 
 
 def summarize(facts: EpisodeFacts, *, subject: str | None, workspace: Path, sanitize: Callable[[str], str],

@@ -133,9 +133,10 @@ class UsageStore:
         (libpq's two-second floor applies) and an expired deadline is ``timeout``."""
         timeout = self._connect_timeout
         if deadline is not None:
-            if _left(deadline) <= ARCHIVE_MARGIN_S:
+            budget = _left(deadline) - ARCHIVE_MARGIN_S
+            if budget < 2:  # libpq's connect_timeout floor is two seconds: an attempt that cannot fit is never started
                 raise StoreError("timeout")
-            timeout = max(2, min(timeout, math.ceil(_left(deadline)) - 1))
+            timeout = min(timeout, int(budget))
         try:
             return psycopg.connect(self._conninfo, connect_timeout=timeout)
         except psycopg.OperationalError:
@@ -209,7 +210,7 @@ class UsageStore:
         marker, which accounts for its key), and whether the project has any live row. Never migrates: a ledger without every
         pinned migration is ``unavailable``."""
         try:
-            with self._connect(deadline) as conn:
+            with self._connect(deadline) as conn, _cancel_at(conn, deadline):
                 conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
                 conn.read_only = True
                 self._bound(conn, deadline)
@@ -245,14 +246,15 @@ class UsageStore:
         ``busy`` (a purge got there first, or a lock wait expired) or ``unavailable``."""
         conn = self._connect(deadline)
         try:
-            conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
-            self._bound(conn, deadline)
-            instance = self._require_pins(conn)
-            where, params = "project_id = %s AND summary IS NOT NULL", list[Any]([project])
-            if after is not None:
-                where, params = where + " AND (recorded_at, episode_id) < (%s, %s)", [*params, *after]
-            rows = conn.execute(f"SELECT recorded_at, episode_id, summary, summary_sha256 FROM optimus_usage.memory_episode WHERE {where} "  # nosec B608 - fixed fragments; values are bound
-                                "ORDER BY recorded_at DESC, episode_id DESC LIMIT %s FOR SHARE", [*params, limit]).fetchall()
+            with _cancel_at(conn, deadline):  # the query is cancelled at the deadline; the held locks are not (no query runs)
+                conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+                self._bound(conn, deadline)
+                instance = self._require_pins(conn)
+                where, params = "project_id = %s AND summary IS NOT NULL", list[Any]([project])
+                if after is not None:
+                    where, params = where + " AND (recorded_at, episode_id) < (%s, %s)", [*params, *after]
+                rows = conn.execute(f"SELECT recorded_at, episode_id, summary, summary_sha256 FROM optimus_usage.memory_episode WHERE {where} "  # nosec B608 - fixed fragments; values are bound
+                                    "ORDER BY recorded_at DESC, episode_id DESC LIMIT %s FOR SHARE", [*params, limit]).fetchall()
         except StoreError:
             _quietly(conn.close)
             raise
@@ -269,7 +271,7 @@ class UsageStore:
         """Plan 12.16: one episode of ``project`` as a purge confirmation shows it, and the ledger instance:
         (recorded_at, summary or None when purged, summary_sha256 or None), or None when the project has no such episode."""
         try:
-            with self._connect(deadline) as conn:
+            with self._connect(deadline) as conn, _cancel_at(conn, deadline):
                 conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
                 conn.read_only = True
                 self._bound(conn, deadline)
@@ -292,7 +294,7 @@ class UsageStore:
         conn = self._connect(deadline)
         committing = False
         try:
-            with conn.transaction():
+            with _cancel_at(conn, deadline), conn.transaction():  # a cancel during the commit leaves it uncertain, never done
                 self._bound(conn, deadline)
                 instance = self._require_pins(conn)
                 conn.execute("SET LOCAL synchronous_commit = 'local'")
@@ -830,6 +832,22 @@ class UsageStore:
 
 
 ARCHIVE_MARGIN_S = 0.5  # Plan 12.16: archive SQL ends this long before the request deadline, leaving time to answer
+
+
+@contextlib.contextmanager
+def _cancel_at(conn: psycopg.Connection[Any], deadline: float | None) -> Iterator[None]:
+    """Plan 12.16 archive calls (Codex CP2 review, F3): cancel whatever statement is running when the request's budget, less
+    ARCHIVE_MARGIN_S, ends. Per-statement timeouts alone let a sequence of statements run past the deadline."""
+    if deadline is None:
+        yield
+        return
+    timer = threading.Timer(max(0.0, _left(deadline) - ARCHIVE_MARGIN_S), lambda: _quietly(conn.cancel_safe))
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
 
 
 def _left(deadline: float) -> float:
