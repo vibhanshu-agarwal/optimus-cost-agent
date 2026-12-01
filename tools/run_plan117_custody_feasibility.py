@@ -825,7 +825,7 @@ def read_durable_approval_projection(
     never writes or revokes approvals.
     """
     from optimus.acp.launch_approvals import ApprovalError, KeyringApprovalStore
-    from optimus.acp.trusted_paths import TrustedPathError, resolve_workspace_identity
+    from optimus.acp.trusted_paths import TrustedPathError, resolve_trusted_operator_roots, resolve_workspace_identity
 
     workspace_root = workspace_root.resolve()
     try:
@@ -833,16 +833,21 @@ def read_durable_approval_projection(
     except TrustedPathError as exc:
         raise CustodyRunnerError("workspace_identity_unavailable", "workspace_root") from exc
 
-    runtime_root = (store_runtime_root or (workspace_root / ".optimus")).resolve()
-    runtime_root.mkdir(parents=True, exist_ok=True)
-    store = KeyringApprovalStore(
-        keyring_backend=keyring_backend or _default_keyring_backend(),
-        runtime_root=runtime_root,
-        hmac_key=hmac_key,
-    )
+    # #714: the per-user approval runtime root (the approvals service lock every production operation takes), and an
+    # existing-only open unless a test supplies the key, so this read-only projection never creates the signing key.
+    runtime_root = store_runtime_root or resolve_trusted_operator_roots(platform_name=sys.platform).approval_runtime_root
+    backend = keyring_backend or _default_keyring_backend()
     try:
+        if not hmac_key:  # no key supplied (an empty one included): existing-only, so nothing can create one
+            store = KeyringApprovalStore.open_existing(keyring_backend=backend, runtime_root=runtime_root)
+        else:
+            store = KeyringApprovalStore(keyring_backend=backend, runtime_root=runtime_root, hmac_key=hmac_key)
         record = store.read_durable(identity.digest)
     except ApprovalError as exc:
+        if exc.code == "HMAC_KEY_MISSING":  # no key, so no approval can exist
+            raise CustodyRunnerError("durable_approval_missing", "approval") from None
+        if exc.code in {"HMAC_KEY_INVALID", "APPROVAL_STORE_READ_FAILED", "LOCK_CONTENTION", "LOCK_FAILED"}:
+            raise CustodyRunnerError(f"approval_store_{exc.code.lower()}", "approval") from None
         raise CustodyRunnerError("durable_approval_integrity_failure", "approval") from exc
     if record is None:
         raise CustodyRunnerError("durable_approval_missing", "approval")
@@ -967,7 +972,7 @@ def prove_direct_relay_approval_equivalence(
     durable = read_durable_approval_projection(
         workspace_root=workspace_root,
         keyring_backend=keyring_backend,
-        store_runtime_root=store_runtime_root or runtime_root,
+        store_runtime_root=store_runtime_root,
         hmac_key=hmac_key,
     )
     direct_raw = read_launch_audit_suffix(

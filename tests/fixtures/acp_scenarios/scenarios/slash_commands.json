@@ -1,0 +1,23 @@
+{
+  "name": "slash_commands",
+  "about": "/why and /savings answer locally, without a model call or a permission. /why says there is nothing to explain before any turn and explains the turn after one. /savings says this Gateway keeps no usage ledger (the slot configures no usage accounting), before and after a turn; '/savings next' has nothing to continue, and a malformed /savings gets its usage text.",
+  "stub": {
+    "W1-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE why.py\nw = 1\n"}]}
+  },
+  "steps": [
+    {"id": "why-before-any-turn", "prompt": "/why",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "No context explanation is available for this session yet.", "usage": "none"}},
+    {"id": "savings-before-any-turn", "prompt": "/savings",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "Usage accounting is not configured for this Gateway, so there is no ledger to report from.", "usage": "none"}},
+    {"id": "savings-malformed", "prompt": "/savings everything",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "Usage: `/savings` for this session, `/savings turn <run-id>` for one turn, or `/savings next` to continue the last report", "usage": "none"}},
+    {"id": "a-turn", "prompt": "[s:W1-a] Write why.py.", "answers": ["approve"],
+     "expect": {"calls": ["systemone W1-a", "chat W1-a", "answer"], "stop": ["end_turn", "completed"], "files": {"why.py": "w = 1\n"}, "usage": "reported"}},
+    {"id": "why-after-a-turn", "prompt": "/why",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": ["Context explanation for turn 1 of this session", "main model requests sent: 1; planning rounds: 1", "outcome: completed"], "usage": "none"}},
+    {"id": "savings-after-a-turn", "prompt": "/savings",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "Usage accounting is not configured for this Gateway, so there is no ledger to report from.", "usage": "none"}},
+    {"id": "savings-next-has-nothing", "prompt": "/savings next",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "This session has no report with more to show. Run `/savings` first.", "usage": "none"}}
+  ]
+}

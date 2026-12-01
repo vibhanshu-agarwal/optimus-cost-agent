@@ -827,7 +827,9 @@ def _cmd_mcp_review(
     resolved = _resolve_store(workspace_root)
     launch_store = resolved[0] if isinstance(resolved, tuple) else resolved
     workspace_identity = resolve_workspace_identity(workspace_root)
-    client_store = ClientMcpDurableStore(keyring_backend=launch_store._keyring, hmac_key=launch_store.hmac_key)
+    client_store = ClientMcpDurableStore(
+        keyring_backend=launch_store._keyring, hmac_key=launch_store.hmac_key, locked_key=launch_store.locked_key
+    )
 
     snapshot: SafeCandidateSnapshot | None = None
     session_id = ""
@@ -946,6 +948,12 @@ def _cmd_mcp_review(
             effect_ceiling=selected_ceiling,
         )
     except ClientMcpTrustError as exc:
+        if exc.code == "INTEGRITY_FAILURE":  # #713: signed before a rotation that landed while this command ran
+            raise CliError(
+                "optimus-trust: INTEGRITY_FAILURE: the review does not verify with the current approvals signing key "
+                "(it may have been rotated while this command ran); run optimus-trust mcp review again",
+                exit_code=2,
+            ) from exc
         raise CliError(f"optimus-trust: {exc.code}", exit_code=2) from exc
     print(f"optimus-trust: reviewed client MCP server={identity_server}")
     return 0
@@ -970,9 +978,18 @@ def _cmd_rotate_key(workspace_root: Path) -> int:
     """Rotate the HMAC integrity key."""
     _require_tty()
 
-    store, _ = _resolve_store(workspace_root)
-    store.rotate_hmac_key()
-    print("optimus-trust: HMAC key rotated. All existing approvals are invalidated.")
+    import keyring as keyring_backend
+
+    # #712: the one command that opens the store without decoding the stored key, so it also repairs a malformed one.
+    KeyringApprovalStore.rotate_key_entry(
+        keyring_backend=keyring_backend, runtime_root=_resolve_trusted_roots().approval_runtime_root
+    )
+    print(
+        "optimus-trust: HMAC key rotated. Every new launch and optimus-trust command uses the new key, and existing "
+        "approvals (launch and client MCP) are refused: approve again. Restart running Optimus agents and Gateways: "
+        "until they restart they keep the old key for Gateway manifests a running agent signs, Gateway identity "
+        "proofs, MCP review and Gateway memory cursors, so a reused or restarted Gateway is refused."
+    )
     return 0
 
 
@@ -1239,8 +1256,8 @@ def _cmd_run_gateway(
         try:
             approval = hmac_key_source.read_durable(workspace_identity.digest)
         except ApprovalError as exc:
-            if exc.code in {"LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED"}:
-                raise  # #433: a store failure is not a missing approval; main reports it as typed
+            if exc.code in {"LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED", "HMAC_KEY_MISSING", "HMAC_KEY_INVALID"}:
+                raise  # #433, #713: a store or key failure is not a missing approval; main reports it as typed
             approval = None
         # Plan 12.4 Design 1: the Auto composition is signed only under an approval that binds its name too, and an
         # ordinary run never under an Auto approval.

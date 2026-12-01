@@ -29,7 +29,21 @@ def capability_target(receipt: Path) -> int:
     return 77
 
 
-def send_owned_sigint(target: int, receipt: Path) -> int:
+def wait_for_signal_trigger(target: int, readiness: Path, trigger: Path, *, timeout: float = 15) -> bool:
+    if trigger.exists():
+        return False
+    temporary = readiness.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"target": target, "sender": os.getpid()}), encoding="utf-8")
+    temporary.replace(readiness)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if trigger.is_file():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def send_owned_sigint(target: int, receipt: Path, preparation: tuple[Path, Path] | None = None) -> int:
     if os.name != "nt" or target <= 0 or target == os.getpid():
         return 76
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -39,6 +53,8 @@ def send_owned_sigint(target: int, receipt: Path) -> int:
     if count:
         if count != 1 or members[0] != os.getpid() or not kernel.FreeConsole():
             return 76
+    if preparation is not None and not wait_for_signal_trigger(target, *preparation):
+        return 76
     if not kernel.AttachConsole(target):
         return 76
     try:
@@ -179,6 +195,7 @@ if __name__ == "__main__":
         raise SystemExit(serve_peer(Path(sys.argv[2]), *sys.argv[3:]))
     if len(sys.argv) == 3 and sys.argv[1] == "--capability-target":
         raise SystemExit(capability_target(Path(sys.argv[2])))
-    if len(sys.argv) == 4 and sys.argv[1] == "--send-owned-sigint":
-        raise SystemExit(send_owned_sigint(int(sys.argv[2]), Path(sys.argv[3])))
+    if len(sys.argv) in {4, 6} and sys.argv[1] == "--send-owned-sigint":
+        preparation = (Path(sys.argv[4]), Path(sys.argv[5])) if len(sys.argv) == 6 else None
+        raise SystemExit(send_owned_sigint(int(sys.argv[2]), Path(sys.argv[3]), preparation))
     raise SystemExit(76)

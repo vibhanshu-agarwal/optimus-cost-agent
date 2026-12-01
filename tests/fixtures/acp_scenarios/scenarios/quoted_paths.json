@@ -1,0 +1,26 @@
+{
+  "name": "quoted_paths",
+  "about": "Paths with spaces and punctuation (#711, and the Optimus side of #746): a quoted WRITE into a new folder named like a Windows duplicate, a quoted READ range then a rewrite, and an unquoted spaced path corrected after one notice.",
+  "stub": {
+    "Q1-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE \"New folder (2)/w.py\"\nx = 1\n"}]},
+    "Q2-a": {"systemone": [{"tier": "easy"}], "chat": [
+      {"content": "OBSERVE: read the file first\nREAD: \"New folder (2)/w.py\"#bytes=0:6"},
+      {"content": "WRITE \"New folder (2)/w.py\"\nx = 2\n"}]},
+    "Q3-a": {"systemone": [{"tier": "easy"}], "chat": [
+      {"content": "WRITE My Notes/a.md\nnote\n"},
+      {"content": "WRITE \"My Notes/a.md\"\nnote\n"}]}
+  },
+  "steps": [
+    {"id": "quoted-write-new-folder", "prompt": "[s:Q1-a] In New folder (2)/w.py set x to 1.", "answers": ["approve"],
+     "expect": {"calls": ["systemone Q1-a", "chat Q1-a", "answer"], "stop": ["end_turn", "completed"],
+                "files": {"New folder (2)/": "<dir>", "New folder (2)/w.py": "x = 1\n"}, "usage": "reported"}},
+    {"id": "quoted-read-then-write", "prompt": "[s:Q2-a] Read New folder (2)/w.py, then set x to 2.", "answers": ["approve"],
+     "expect": {"calls": ["systemone Q2-a", "chat Q2-a", "chat Q2-a", "answer"], "stop": ["end_turn", "completed"],
+                "files": {"New folder (2)/w.py": "x = 2\n"}, "usage": "reported",
+                "trace": [{"message": "planning turn settled", "data": {"read_identities": ["New folder (2)/w.py#bytes=0:6"], "read_byte_counts": [6]}}]}},
+    {"id": "unquoted-space-corrected", "prompt": "[s:Q3-a] Write a note to My Notes/a.md.", "answers": ["approve"],
+     "expect": {"calls": ["systemone Q3-a", "chat Q3-a", "chat Q3-a", "answer"], "stop": ["end_turn", "completed"],
+                "files": {"My Notes/": "<dir>", "My Notes/a.md": "note\n"}, "usage": "reported",
+                "trace": [{"message": "planning turn made no progress", "data": {"kind": "UNPARSEABLE", "reason_code": "PLAN_PATH_UNQUOTED"}}]}}
+  ]
+}

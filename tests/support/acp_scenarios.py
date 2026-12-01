@@ -1,0 +1,199 @@
+"""The ACP scenario suite's file format (#748): what a scenario file may say, checked before any launch.
+
+A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
+  name (equal to the file name), about, stub: {case: {"systemone": [reply...], "chat": [reply...]}} (replies: see
+  stub_provider.py, whose own check validates them here), and steps: [{"id", one of "prompt" | "set_mode" |
+  "set_config": {"key", "value"}, and for a prompt:
+    "answers": [optionId...]  the turn's permission requests, in order; none means it must ask none,
+    "cancel": "on_permission" | "in_model_call"  (optional; in_model_call needs exactly one delayed reply in the turn),
+    "expect": {
+      "calls": ["systemone <case>" | "chat <case>" | "answer", ...]  every upstream call made during this turn, and
+               every permission answer the client sent ("answer", any outcome, a cancelled one included), in the order
+               they happened; one "answer" per scripted answer, or one for an on_permission cancel,
+      "stop": [stopReason, _meta.outcome]  (outcome null for a reply without one, such as a local slash command),
+      "usage": "reported" (one usage_update with the session's total cost) | "unknown" (one, without a cost: the
+               session's cost is incomplete) | "none",
+      "files": {path: text | "<dir>" (for "name/") | null (deleted)}  changes from the previous step,
+      "options": [["optionId:kind", ...] per permission request]  (optional),
+      "text": a substring, or a list of substrings, of the agent's message text  (optional),
+      "chat_models": [label, ...]  one label per chat call in the turn: equal labels mean the same model, different
+                     labels different models; "auto" is the model the turn's "Auto: <tier> → <model>" line names, and
+                     "escalated" the one its "Auto: escalating to <model>:" line names (no model id is written here;
+                     models are configuration)  (optional),
+      "trace": [{"message": text, "data": {key: value}}]  rows Optimus's own debug trace must hold during the turn,
+               each with at least those data values  (optional),
+      "max_seconds": the turn's longest acceptable duration; for a cancelled turn, from the cancel to the reply (optional),
+      "gaps": {"usage" | "max_seconds": "#<issue>"}  (optional) a known bug with one exact failure: "usage" is no
+              usage_update at all, "max_seconds" is a turn slower than the limit. Every expectation states the correct
+              behaviour; the gap only names the bug that breaks it today.}}]
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "acp_scenarios"
+SCENARIO_DIR = FIXTURE / "scenarios"
+SCENARIOS = ("approved_failures", "core_turns", "loop_control", "quoted_paths", "slash_commands", "stub_sequences")  # every tracked scenario file (tests/unit/tools/test_acp_scenario_files.py)
+ACTIONS = ("prompt", "set_mode", "set_config")
+CANCELS = ("on_permission", "in_model_call")
+USAGE = ("reported", "unknown", "none")
+GAPS = ("usage", "max_seconds")
+CALL = re.compile(r"(systemone|chat) ([A-Za-z0-9-]{1,16})")
+ISSUE = re.compile(r"#[0-9]+")
+DIR = "<dir>"
+ANSWER = "answer"
+EXPECT_KEYS = ("calls", "stop", "usage", "files", "options", "text", "max_seconds", "gaps", "chat_models", "trace")
+
+
+def _stub_module() -> Any:
+    spec = importlib.util.spec_from_file_location("acp_scenario_stub_provider", FIXTURE / "stub_provider.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load(name: str) -> dict[str, Any]:
+    return json.loads((SCENARIO_DIR / f"{name}.json").read_text(encoding="utf-8"))
+
+
+# chat_models labels bound to the model the agent names in its own Auto lines. A model id may hold a colon, so the
+# escalation id runs to the notice's ": " delimiter (an id holds no space).
+NAMED_MODELS = {"auto": re.compile(r"Auto: \w+ → (\S+)"), "escalated": re.compile(r"Auto: escalating to (\S+): ")}
+
+
+def named_model(text: str, label: str) -> str | None:
+    """The model the agent's text names for a reserved chat_models label, with markdown escapes removed."""
+    match = NAMED_MODELS[label].search(text.replace("\\", ""))
+    return None if match is None else match.group(1)
+
+
+def calls_of(step: dict[str, Any]) -> list[str]:
+    """The step's expected sequence: upstream calls and "answer" markers, in order."""
+    return list(step.get("expect", {}).get("calls", []))
+
+
+def model_calls_of(step: dict[str, Any]) -> list[str]:
+    """The step's expected upstream calls only."""
+    return [call for call in calls_of(step) if call != ANSWER]
+
+
+def scenario_problems(name: str, scenario: Any) -> list[str]:
+    """Everything that makes a scenario file unreadable or self-contradictory; empty when it is sound."""
+    if not isinstance(scenario, dict) or set(scenario) - {"name", "about", "stub", "steps"} or scenario.get("name") != name:
+        return ["the file must be an object with name (equal to the file name), about, stub and steps only"]
+    steps, stub = scenario.get("steps"), scenario.get("stub")
+    if not isinstance(steps, list) or not steps or not all(isinstance(step, dict) for step in steps):
+        return ["steps must be a non-empty list of objects"]
+    try:
+        _stub_module().check_script(stub)
+    except SystemExit as exc:
+        return [str(exc)]
+    problems = []
+    ids = [step.get("id") for step in steps]
+    if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
+        problems.append("every step needs a unique id")
+    called: Counter[tuple[str, str]] = Counter()
+    for step in steps:
+        where = f"step {step.get('id')}"
+        actions = [key for key in ACTIONS if key in step]
+        if len(actions) != 1:
+            problems.append(f"{where}: exactly one of {ACTIONS}")
+            continue
+        if actions[0] != "prompt":
+            value = step[actions[0]]
+            if set(step) != {"id", actions[0]}:
+                problems.append(f"{where}: a {actions[0]} step takes only id and {actions[0]}")
+            elif actions[0] == "set_mode" and not (isinstance(value, str) and value):
+                problems.append(f"{where}: set_mode is a mode id")
+            elif actions[0] == "set_config" and not (isinstance(value, dict) and set(value) == {"key", "value"} and all(isinstance(v, str) and v for v in value.values())):
+                problems.append(f"{where}: set_config is {{'key': option id, 'value': value id}}")
+            continue
+        problems += [f"{where}: {problem}" for problem in _prompt_problems(step, stub, called)]
+    scripted = Counter({(case, kind): len(replies) for case, kinds in stub.items() for kind, replies in kinds.items()})
+    if called != scripted:
+        problems.append(f"the expected calls must use every scripted reply exactly once: expected {dict(called)}, scripted {dict(scripted)}")
+    return problems
+
+
+def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter[tuple[str, str]]) -> list[str]:
+    """One prompt step's problems; counts its calls into `called` (the script positions they take)."""
+    expect = step.get("expect")
+    if set(step) - {"id", "prompt", "answers", "cancel", "expect"} or not isinstance(step.get("prompt"), str) or not isinstance(expect, dict):
+        return ["a prompt step takes id, prompt (text), answers, cancel and expect (required)"]
+    if set(expect) - set(EXPECT_KEYS) or not {"calls", "stop", "usage"} <= set(expect):
+        return [f"expect needs calls, stop and usage, and may add the rest of {EXPECT_KEYS}"]
+    problems = []
+    if step.get("cancel", CANCELS[0]) not in CANCELS or ("cancel" in step and "answers" in step):
+        problems.append(f"cancel is one of {CANCELS}, and a cancelled turn scripts no answers")
+    if not (isinstance(step.get("answers", []), list) and all(isinstance(a, str) for a in step.get("answers", []))):
+        problems.append("answers is a list of optionIds")
+    stop = expect["stop"]
+    if not (isinstance(stop, list) and len(stop) == 2 and isinstance(stop[0], str) and (stop[1] is None or isinstance(stop[1], str))):
+        problems.append("stop is [stopReason, outcome], outcome null for a reply without one")
+    if expect["usage"] not in USAGE:
+        problems.append(f"usage is one of {USAGE}")
+    files = expect.get("files", {})
+    if not isinstance(files, dict) or not all(
+        isinstance(path, str) and path and (text is None or (text == DIR) == path.endswith("/") and isinstance(text, str)) for path, text in files.items()
+    ):
+        problems.append(f"files maps a file path to its text, a 'name/' path to {DIR!r}, or either to null (deleted)")
+    if "options" in expect and not (isinstance(expect["options"], list) and all(isinstance(o, list) for o in expect["options"])):
+        problems.append("options is a list of optionId:kind lists, one per permission request")
+    text = expect.get("text", "")
+    if not (isinstance(text, str) or (isinstance(text, list) and text and all(isinstance(t, str) and t for t in text))):
+        problems.append("text is a string or a non-empty list of strings")
+    trace = expect.get("trace", [])
+    if not (isinstance(trace, list) and all(isinstance(t, dict) and set(t) == {"message", "data"} and isinstance(t["message"], str) and isinstance(t["data"], dict) for t in trace)):
+        problems.append("trace is a list of {'message': text, 'data': {key: value}}")
+    if "max_seconds" in expect and not (type(expect["max_seconds"]) in (int, float) and expect["max_seconds"] > 0):
+        problems.append("max_seconds is a positive number")
+    gaps = expect.get("gaps", {})
+    if not (isinstance(gaps, dict) and set(gaps) <= set(GAPS) and all(isinstance(i, str) and ISSUE.fullmatch(i) for i in gaps.values())):
+        problems.append(f"gaps maps one of {GAPS} to '#<issue>'")
+    elif ("usage" in gaps and expect["usage"] != "reported") or ("max_seconds" in gaps and "max_seconds" not in expect):
+        problems.append("a usage gap needs usage 'reported', and a max_seconds gap needs max_seconds")
+    calls = expect["calls"]
+    if not isinstance(calls, list):
+        return [*problems, "calls is a list"]
+    answers_due = 1 if step.get("cancel") == "on_permission" else len(step.get("answers", [])) if isinstance(step.get("answers", []), list) else 0
+    if calls.count(ANSWER) != answers_due:
+        problems.append(f"calls needs one {ANSWER!r} per permission answer: {answers_due} here")
+    chats = sum(1 for call in calls if isinstance(call, str) and call.startswith("chat "))
+    models = expect.get("chat_models")
+    if "chat_models" in expect and not (isinstance(models, list) and len(models) == chats and all(isinstance(m, str) and m for m in models)):
+        problems.append(f"chat_models needs one label per chat call: {chats} here")
+    delayed = 0
+    for call in calls:
+        if call == ANSWER:
+            continue
+        match = CALL.fullmatch(call) if isinstance(call, str) else None
+        if match is None:
+            problems.append(f"call {call!r} is not 'systemone <case>', 'chat <case>' or {ANSWER!r}")
+            continue
+        kind, case = match.groups()
+        replies = stub.get(case, {}).get(kind, [])
+        position = called[(case, kind)]
+        called[(case, kind)] += 1
+        delayed += position < len(replies) and bool(replies[position].get("delay"))
+    if step.get("cancel") == "in_model_call" and delayed != 1:
+        problems.append("an in_model_call cancel needs exactly one delayed reply among the turn's calls")
+    return problems
+
+
+def expected_files(scenario: dict[str, Any], seed: dict[str, str], index: int) -> dict[str, Any]:
+    """The workspace expected after step `index`: the seed with every step's file changes applied in order."""
+    files: dict[str, Any] = dict(seed)
+    for step in scenario["steps"][: index + 1]:
+        for path, text in step.get("expect", {}).get("files", {}).items():
+            if text is None:
+                files.pop(path, None)
+            else:
+                files[path] = text
+    return files

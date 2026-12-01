@@ -7,6 +7,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from asyncio import CancelledError
 from collections.abc import Awaitable, Callable, Iterable, Iterator
@@ -80,6 +81,9 @@ class LocalDiagnosticSink(Protocol):
     def write(self, record: DiagnosticRecord) -> None: ...
 
 
+_WRITE_LOCK = threading.Lock()  # every trace row in this process is written through _NdjsonDiagnosticSink.write
+
+
 @dataclass(frozen=True, slots=True)
 class _NdjsonDiagnosticSink:
     path: Path
@@ -106,9 +110,12 @@ class _NdjsonDiagnosticSink:
             # Existing evidence tools read this exact envelope with --debug-trace alone.
             payload["hypothesisId"] = record.hypothesis_id
             payload["runId"] = record.run_id
+        line = json.dumps(payload, separators=(",", ":"), default=_json_default_handler) + "\n"
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, separators=(",", ":"), default=_json_default_handler) + "\n")
+        # One writer at a time: Windows appends by seeking to the end, then writing, so two threads could write at the
+        # same offset and a shorter row overwrote the head of a longer one (#748 step 4).
+        with _WRITE_LOCK, self.path.open("a", encoding="utf-8") as handle:
+            handle.write(line)
 
 
 @dataclass(frozen=True)

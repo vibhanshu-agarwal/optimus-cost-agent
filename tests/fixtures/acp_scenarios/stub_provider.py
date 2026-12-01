@@ -1,0 +1,191 @@
+"""Agent-run ACP scenario suite (#748): a sequenced, scripted OpenAI-compatible provider that stands in for the Gateway's
+upstream. Zero paid: it never forwards, proxies or falls back; usage is synthetic. Standard library only.
+
+Usage: python -I stub_provider.py <evidence-dir> <scenario.json> [port=18839] [lifetime_seconds=3600]
+
+The scenario's "stub" object scripts every reply: per case, an ordered list of System One decisions ("systemone") and chat
+replies ("chat"). Each request takes the next reply of its kind for its case, so a turn can plan in several calls, fail, or
+escalate. A reply is {"content": text} (chat) or {"tier": easy|medium|complex} (systemone), with optional "status" (an HTTP
+error status: the error body carries no usage) and "delay" (seconds to hold the reply; the request's row, marked "held", is
+written before the hold, so a scenario can cancel while the call is in flight).
+Each request logs its admission row when it takes its reply (in script order, under one lock), then a settlement row: "sent"
+once the reply was written in full, or "client_gone" when the caller hung up first. A reply with neither was never delivered.
+A settlement row brackets the write: it began at "writing_at" and ended before "at", so the reply reached the caller
+somewhere in that window, never outside it.
+The case is the last [s:<case>] tag in the request: in the user messages for chat, in the classifier state for System One.
+An untagged request, an unscripted case or a used-up script gets HTTP 500 and is logged as "unexpected_case" or "exhausted",
+so a scenario never passes on a reply nobody scripted. The "start" row is written only after the port is bound: it is the
+readiness signal. A malformed script exits before that row.
+It records each request's time, path, kind, case, position in the script, model, status and body hash; never a header or a body.
+"""
+
+import hashlib
+import json
+import re
+import sys
+import threading
+import time
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+PATHS = {"/api/v1/chat/completions": "chat", "/api/v1/systemone": "systemone"}
+TAG = re.compile(r"\[s:([A-Za-z0-9-]{1,16})\]")
+TIERS = {"easy", "medium", "complex"}
+PROVIDERS = {"anthropic": "Anthropic", "google": "Google", "openai": "OpenAI"}
+USAGE = {"prompt_tokens": 300, "completion_tokens": 40, "total_tokens": 340, "prompt_tokens_details": {"cached_tokens": 0},
+         "completion_tokens_details": {"reasoning_tokens": 0}, "cost": 0.00001}
+
+
+def need(condition: bool, message: str) -> None:
+    if not condition:
+        raise SystemExit(f"stub: {message}")
+
+
+def check_script(script: object) -> None:
+    """Refuse a script the stub would misread: every reply carries exactly its kind's payload and known options."""
+    need(isinstance(script, dict) and bool(script), "the script must map cases to replies")
+    for case, kinds in script.items():
+        need(TAG.fullmatch(f"[s:{case}]") is not None, f"case {case!r} is not a valid tag")
+        need(isinstance(kinds, dict) and bool(kinds) and set(kinds) <= {"chat", "systemone"}, f"{case}: kinds must be chat or systemone")
+        for kind, replies in kinds.items():
+            payload = "content" if kind == "chat" else "tier"
+            need(isinstance(replies, list) and bool(replies), f"{case}.{kind} must be a non-empty list")
+            for reply in replies:
+                need(isinstance(reply, dict) and set(reply) <= {payload, "status", "delay"}, f"{case}.{kind}: unknown key in {reply}")
+                status = reply.get("status", 200)
+                need(type(status) is int and (status == 200 or 400 <= status <= 599), f"{case}.{kind}: bad status {status!r}")
+                need((payload in reply) == (status == 200), f"{case}.{kind}: a 200 reply needs {payload!r}, an error reply none")
+                need(kind == "chat" or status != 200 or (isinstance(reply["tier"], str) and reply["tier"] in TIERS), f"{case}: tier must be one of {sorted(TIERS)}")
+                need(kind == "systemone" or status != 200 or isinstance(reply["content"], str), f"{case}: content must be text")
+                delay = reply.get("delay", 0)
+                need(type(delay) in (int, float) and 0 <= delay <= 600, f"{case}.{kind}: bad delay {delay!r}")
+
+
+SCRIPT: dict = {}
+LOG = Path()
+lock = threading.RLock()  # guards the log and the script positions: a reply is taken and logged in one step
+taken: dict[tuple[str, str], int] = {}  # (case, kind) -> replies taken so far
+
+
+def record(entry: dict) -> None:
+    with lock, LOG.open("a", encoding="utf-8") as handle:
+        entry["at"] = datetime.now(UTC).isoformat()
+        handle.write(json.dumps(entry, sort_keys=True) + "\n")
+
+
+def case_of(kind: str, payload: dict) -> str | None:
+    if kind == "systemone":
+        text = json.dumps(payload.get("state"))
+    else:
+        parts = []
+        for message in payload.get("messages", []):
+            if message.get("role") == "user":
+                content = message.get("content")
+                parts.append(content if isinstance(content, str) else "\n".join(p.get("text", "") for p in content or [] if isinstance(p, dict)))
+        text = "\n".join(parts)
+    tags = TAG.findall(text)
+    return tags[-1] if tags else None
+
+
+def take(case: str | None, kind: str) -> tuple[int, dict | None, str]:
+    """The next scripted reply for this case and kind, its position, and the outcome when there is none."""
+    if case is None or kind not in SCRIPT.get(case, {}):
+        return -1, None, "unexpected_case"
+    index = taken.get((case, kind), 0)  # the caller holds the lock
+    taken[(case, kind)] = index + 1
+    replies = SCRIPT[case][kind]
+    return (index, replies[index], "served") if index < len(replies) else (index, None, "exhausted")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args) -> None:  # never print request lines or headers
+        return
+
+    def _send(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        record({"path": self.path, "method": "GET", "outcome": "unexpected_method"})
+        self._send(404, {"error": {"message": "stub: unexpected method", "code": 404}})
+
+    def do_POST(self) -> None:
+        raw = self.rfile.read(int(self.headers.get("content-length") or 0))
+        entry: dict = {"path": self.path, "input_bytes": len(raw), "input_sha256": hashlib.sha256(raw).hexdigest()}
+        kind = PATHS.get(self.path)
+        if kind is None:
+            entry["outcome"] = "unexpected_path"
+            record(entry)
+            return self._send(404, {"error": {"message": "stub: unexpected path", "code": 404}})
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            entry["outcome"] = "invalid_json"
+            record(entry)
+            return self._send(400, {"error": {"message": "stub: invalid json", "code": 400}})
+        model = payload.get("model")
+        case = case_of(kind, payload)
+        with lock:  # take the next reply and log its admission together, so the log order is the script order
+            index, reply, outcome = take(case, kind)
+            entry.update(kind=kind, case=case or "untagged", index=index, model=model, outcome=outcome)
+            if reply is None:
+                entry["status"] = 500
+            else:
+                entry.update(status=reply.get("status", 200), tier=reply.get("tier"))
+                if reply.get("delay"):
+                    entry["held"] = reply["delay"]  # logged before the hold: the runner's cue to cancel in flight
+            record(entry)
+        if reply is None:
+            return self._send(500, {"error": {"message": "stub: no scripted reply for this request", "code": 500}})
+        status = reply.get("status", 200)
+        time.sleep(reply.get("delay", 0))
+        # the write happens between "writing_at" and the settlement row's "at": a reader may assume nothing in between
+        settled = {"kind": kind, "case": case, "index": index, "writing_at": datetime.now(UTC).isoformat()}
+        try:
+            if status != 200:
+                self._send(status, {"error": {"message": f"stub: scripted status {status}", "code": status}})
+            elif kind == "systemone":
+                self._send(200, {"id": f"dec-stub-s-{entry['input_sha256'][:8]}", "model": model, "provider": "TypeSafe",
+                                        "answers": {"tier": {"type": "choice", "choice": reply["tier"], "confidence": 0.95}},
+                                        "usage": {"input_tokens": 10, "output_tokens": 0, "cost": 0.00001}})
+            else:
+                provider = PROVIDERS.get(str(model).split("/")[0], "Stub")
+                self._send(200, {"id": f"gen-stub-s-{entry['input_sha256'][:8]}", "model": model, "usage": dict(USAGE),
+                             "choices": [{"index": 0, "message": {"role": "assistant", "content": reply["content"]}, "finish_reason": "stop"}],
+                             "openrouter_metadata": {"attempt": 1, "pipeline": [],
+                                                     "endpoints": {"available": [{"provider": provider, "model": model, "selected": True}]}}})
+        except OSError as exc:  # the caller hung up while the reply was held: abandoned, not answered
+            record(settled | {"event": "client_gone", "error": type(exc).__name__})
+        else:
+            record(settled | {"event": "sent", "status": status})  # the reply was written in full: it was delivered
+
+
+def main() -> None:
+    global SCRIPT, LOG
+    out = Path(sys.argv[1]).resolve()
+    SCRIPT = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))["stub"]
+    port = int(sys.argv[3]) if len(sys.argv) > 3 else 18839
+    lifetime = float(sys.argv[4]) if len(sys.argv) > 4 else 3600.0
+    check_script(SCRIPT)
+    out.mkdir(parents=True, exist_ok=True)
+    LOG = out / "stub-requests.ndjson"
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.daemon_threads = True  # a held reply never keeps the stub alive past shutdown
+    record({"event": "start", "port": port, "lifetime_seconds": lifetime, "cases": sorted(SCRIPT)})
+    timer = threading.Timer(lifetime, server.shutdown)
+    timer.daemon = True
+    timer.start()
+    try:
+        server.serve_forever(poll_interval=0.2)
+    finally:
+        record({"event": "stop"})
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

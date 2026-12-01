@@ -1,0 +1,25 @@
+{
+  "name": "stub_sequences",
+  "about": "The sequenced stub's reach: a plan in two model calls, a complex tier, cancel while a model call is in flight, and a provider error (last: an uncertain-cost failure leaves the session's cost incomplete and stops that route).",
+  "stub": {
+    "P1-a": {"systemone": [{"tier": "easy"}],
+             "chat": [{"content": "OBSERVE: read the readme first\nREAD: README.md#bytes=0:10"}, {"content": "WRITE two.py\ntwo\n"}]},
+    "P2-a": {"systemone": [{"tier": "complex"}], "chat": [{"content": "WRITE three.py\nthree\n"}]},
+    "P3-a": {"systemone": [{"tier": "easy"}], "chat": [{"delay": 30, "content": "WRITE four.py\nfour\n"}]},
+    "P4-a": {"systemone": [{"tier": "easy"}], "chat": [{"status": 500}]}
+  },
+  "steps": [
+    {"id": "plan-in-two-calls", "prompt": "[s:P1-a] Read the readme, then write two.py.", "answers": ["approve"],
+     "expect": {"calls": ["systemone P1-a", "chat P1-a", "chat P1-a", "answer"], "stop": ["end_turn", "completed"], "files": {"two.py": "two\n"},
+                "text": "Planning turn 2 of 10", "usage": "reported"}},
+    {"id": "complex-tier", "prompt": "[s:P2-a] Write three.py.", "answers": ["approve"],
+     "expect": {"calls": ["systemone P2-a", "chat P2-a", "answer"], "stop": ["end_turn", "completed"], "files": {"three.py": "three\n"},
+                "text": "Auto: complex", "usage": "reported"}},
+    {"id": "cancel-in-call", "prompt": "[s:P3-a] Write four.py.", "cancel": "in_model_call",
+     "expect": {"calls": ["systemone P3-a", "chat P3-a"], "stop": ["cancelled", "cancelled"], "max_seconds": 5,
+                "usage": "reported", "gaps": {"max_seconds": "#441", "usage": "#750"}}},
+    {"id": "provider-error", "prompt": "[s:P4-a] Write err.py.",
+     "expect": {"calls": ["systemone P4-a", "chat P4-a"], "stop": ["end_turn", "failed"],
+                "text": "failed without reporting the call's cost", "usage": "unknown"}}
+  ]
+}
