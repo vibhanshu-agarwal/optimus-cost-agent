@@ -337,6 +337,8 @@ def test_qualification_binds_its_tested_source_and_refuses_a_change_during_the_r
     with pytest.raises(ev.FreshRefused, match="tested source changed"):
         ev.qualification(fake, repo, out, tmp_path, opening=opening, replay=recording)
     assert json.loads(opening.read_bytes())["tested_source"] == {"objects": {"src": "a"}}
+    refused = json.loads(out.read_bytes())  # Codex CP3 resume #2, finding 2: a refused report carries no decision
+    assert "stopped" in refused and "decision" not in refused
     assert works and all(w.parent == tmp_path and w.name.startswith("m6-q-") for w in works)
 
 

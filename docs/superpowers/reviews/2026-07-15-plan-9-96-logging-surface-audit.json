@@ -7697,6 +7697,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.acp.memory_commands:MemoryCommands.scan:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: Plan 12.16's advisory duplicate scan adds (item, version) pairs to an in-process dict under a lock (found_so_far.setdefault); nothing is written to Redis and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/acp/test_memory_prune_suggestions.py::test_every_purge_says_unlinked_copies_are_not_checked_and_a_slow_scan_stops",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.context.memory_continuity:Continuity._record:logger_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection: Plan 12.16 logs a fixed sentence when the Gateway refuses a checkpoint's episode shape (REQUEST_INVALID) and the checkpoint is resent without it; no branch, path, label, subject, checkpoint or memory text is formatted into it.",

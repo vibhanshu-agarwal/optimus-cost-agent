@@ -16,8 +16,9 @@ memory store's, which the launch also keeps); `ledger down` stops it. The passwo
 environment (docker run -e NAME), read from the keyring, so it is never on a command line. Docker keeps that environment in
 the container's configuration (`docker inspect` shows it) until remove-memory removes the container: accepted for this
 throwaway, loopback-only, slot-owned test ledger (Codex CP3 review, new 5), never for a shared or production database.
-Every action first checks that the container it touches is this slot's own: its image, its one loopback port, its volume
-(and for the memory store, the resource label the launch sets from the slot's own configuration); anything else is refused.
+Every ledger action first checks, in one inspection, that the container it touches is this slot's own: its pinned image,
+its one loopback port and its volume; anything else, or an inspection that fails for another reason than "no such object",
+is refused.
 
 Removing a memory slot is manual and operator-checked (no command: Codex CP3 resume #1, major 3). With the operator's release:
 `docker inspect` each of acp-suite-memory-slot<N> and acp-suite-ledger-slot<N> and confirm the image, the one 127.0.0.1 port
@@ -102,21 +103,26 @@ def add_memory(slot: Slot, *, keyring_backend: Any) -> dict[str, Any]:
     return {"memory_store": str(store), "accounting": str(accounting), "memory_port": memory_port(slot), "ledger_port": ledger_port(slot), **label}
 
 
-def _owned(container: str, *, image: str, port: int, volume: str, target: str, label: str | None = None) -> bool | None:
-    """None when no such container exists; True when it is exactly this slot's (image, one loopback port, its volume and, for
-    the memory store, the resource label); False when a container of that name is someone else's."""
-    seen = _docker("inspect", "--type", "container", container)
+def _ledger_state(slot: Slot, port: int) -> str:
+    """One inspection decides the slot ledger's state (Codex CP3 resume #2, finding 1): "absent" only when Docker says no
+    such object, "running" or "stopped" only for this slot's own container (its pinned image, one 127.0.0.1 port, its
+    volume); a container of that name that is anyone else's, or an inspection that fails otherwise, raises."""
+    label = names(slot)
+    seen = _docker("inspect", "--type", "container", label["ledger_container"])
     if seen.returncode != 0:
-        return None
+        if "no such object" in (seen.stderr or "").lower() or "no such container" in (seen.stderr or "").lower():
+            return "absent"
+        raise SlotError(f"could not inspect {label['ledger_container']}: {(seen.stderr or '').strip()[:200]}")
     try:
         view = json.loads(seen.stdout)[0]
     except (ValueError, IndexError, TypeError):
-        return False
+        raise SlotError(f"could not read {label['ledger_container']}'s inspection") from None
     config, host = view.get("Config") or {}, view.get("HostConfig") or {}
     ports = [(b.get("HostIp"), b.get("HostPort")) for bindings in (host.get("PortBindings") or {}).values() for b in bindings or []]
-    volumes = [m.get("Name") for m in view.get("Mounts") or [] if m.get("Destination") == target]
-    labelled = label is None or (config.get("Labels") or {}).get("optimus.memory.resource") == label
-    return config.get("Image") == image and ports == [("127.0.0.1", str(port))] and volumes == [volume] and labelled
+    volumes = [m.get("Name") for m in view.get("Mounts") or [] if m.get("Destination") == "/var/lib/postgresql/data"]
+    if config.get("Image") != LEDGER_IMAGE or ports != [("127.0.0.1", str(port))] or volumes != [label["ledger_volume"]]:
+        raise SlotError(f"a container named {label['ledger_container']} is not this slot's ledger; nothing was changed")
+    return "running" if (view.get("State") or {}).get("Running") is True else "stopped"
 
 
 def _docker(*args: str, env: dict[str, str] | None = None, timeout: int = 120) -> subprocess.CompletedProcess[str]:
@@ -136,12 +142,8 @@ def ledger_up(slot: Slot, *, keyring_backend: Any, wait_seconds: float = 60.0) -
     if config.port != ledger_port(slot) or config.host != "127.0.0.1":
         raise SlotError(f"{slot.config_root}'s ledger is not this slot's own (127.0.0.1:{ledger_port(slot)})")
     label = names(slot)
-    owned = _owned(label["ledger_container"], image=LEDGER_IMAGE, port=config.port, volume=label["ledger_volume"],
-                   target="/var/lib/postgresql/data")
-    if owned is False:
-        raise SlotError(f"a container named {label['ledger_container']} exists and is not this slot's ledger; nothing was changed")
-    state = _docker("inspect", "--type", "container", "--format", "{{.State.Running}}", label["ledger_container"])
-    if state.returncode != 0:
+    state = _ledger_state(slot, config.port)
+    if state == "absent":
         password = keyring_backend.get_password(KEYRING_SERVICE, config.credential_name)
         if not password:
             raise SlotError("the ledger's keyring entry is missing; run add-memory again on a fresh slot")
@@ -151,7 +153,7 @@ def ledger_up(slot: Slot, *, keyring_backend: Any, wait_seconds: float = 60.0) -
                           "--mount", f"type=volume,source={label['ledger_volume']},target=/var/lib/postgresql/data", LEDGER_IMAGE, env=env)
         if created.returncode != 0:
             raise SlotError(f"the ledger container did not start: {created.stderr.strip()[:300]}")
-    elif state.stdout.strip() != "true" and _docker("start", label["ledger_container"]).returncode != 0:
+    elif state == "stopped" and _docker("start", label["ledger_container"]).returncode != 0:
         raise SlotError("the ledger container did not start")
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
@@ -169,12 +171,8 @@ def ledger_down(slot: Slot) -> None:
     label = names(slot)
     if config is None:
         raise SlotError(f"{slot.config_root} has no usage ledger configuration")
-    owned = _owned(label["ledger_container"], image=LEDGER_IMAGE, port=ledger_port(slot), volume=label["ledger_volume"],
-                   target="/var/lib/postgresql/data")
-    if owned is False:
-        raise SlotError(f"a container named {label['ledger_container']} is not this slot's ledger; it was not stopped")
-    if owned:
-        _docker("stop", label["ledger_container"])
+    if _ledger_state(slot, ledger_port(slot)) == "running" and _docker("stop", label["ledger_container"]).returncode != 0:
+        raise SlotError(f"{label['ledger_container']} did not stop")  # a failed stop is never reported as cleaned up
 
 
 def main(argv: list[str] | None = None) -> int:

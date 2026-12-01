@@ -1291,10 +1291,10 @@ def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: 
                 rows[case_id] = {"replayed": False, "error": errors[case_id], "differences": None}
         report["cases"] = rows
         report["readbacks"] = readbacks
-        report.update(gates(contract, gold, readbacks, errors))
         now = _git_state(repository)
         if now["head"] != state["head"] or now["dirty"] or tested_source(repository, only=binding["objects"], commit=head) != binding:
             raise FreshRefused("the tested source changed during qualification; this report is not accepted")
+        report.update(gates(contract, gold, readbacks, errors))  # only after the source check: a refused report has no decision
     except BaseException as failure:
         report["stopped"] = str(failure) if isinstance(failure, SystemExit) else type(failure).__name__
         write_canonical(out, report)

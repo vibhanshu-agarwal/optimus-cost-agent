@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:93acef10d4e7d4f58b5fc5cded2241dd845e5f72937d6974e1531ded794ef402",
+  "source_sha256": "sha256:b0e7a69336f403f8db63caab55a7497ea6ee8649ce28c0e4c0026f0f8586ba7c",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -9752,9 +9752,9 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:b97f97a81b87f638b00cd9bda4b3ff279fc1e46d",
-    "previous_source_pin": "git-sha1:0fd48a8bde3cbb960b80e499eb2ab0d5d8358102",
-    "previous_report_sha256": "sha256:866adc74c5cee5d49fcd04fcbf9d10b3e7ea4a045cf8f0d41cb1310f01725e65",
+    "source_pin": "git-sha1:93fe5e19e8e496416837433b5bf412620dbbb999",
+    "previous_source_pin": "git-sha1:b97f97a81b87f638b00cd9bda4b3ff279fc1e46d",
+    "previous_report_sha256": "sha256:4578fc29105592be6f925f67c55bcf3636f68f1527b5140afccad74036145f39",
     "preserved_rows": 392,
     "relocated_rows": 0,
     "reviewed_successor_rows": 0,
@@ -10218,6 +10218,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 3's Codex review fixes on top of the source pin. 9 sites moved and took fresh source fields only; 1 reviewed site moved into its successor (the purge confirmation's read, now held through the send, Codex CP3 review new 2) and keeps its review; no site was added or retired without a successor; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:b97f97a81b87f638b00cd9bda4b3ff279fc1e46d",
+      "previous_source_pin": "git-sha1:0fd48a8bde3cbb960b80e499eb2ab0d5d8358102",
+      "previous_report_sha256": "sha256:866adc74c5cee5d49fcd04fcbf9d10b3e7ea4a045cf8f0d41cb1310f01725e65",
+      "preserved_rows": 392,
+      "relocated_rows": 0,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 0 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
     }
   ]
 }

@@ -25,6 +25,7 @@ import dataclasses
 import logging
 import re
 import secrets
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -722,25 +723,32 @@ class MemoryCommands:
         purge that deletes it, before the confirmation and in every report; say when the listing could not be read in full."""
         from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
 
-        losers: dict[str, list[tuple[str, int]]] = {}
-        cursor: str | None = None
-        complete = False
-        budget = time.monotonic() + DUPLICATE_SECONDS
-        try:
-            for _ in range(DUPLICATE_PAGES):
-                if time.monotonic() >= budget:
-                    break  # out of time: say the listing was not read in full
-                rows, cursor = self._store.items(self._scope, limit=PAGE_ITEMS, cursor=cursor)
-                for row in rows:
-                    event = row.event
-                    if event.action == "supersede_duplicate" and event.status != "purged" and event.lineage:
-                        keeper = event.lineage[0].removeprefix("duplicate-of:").split("@", 1)[0]
-                        losers.setdefault(keeper, []).append((event.item, event.version))
-                if cursor is None:
-                    complete = True
-                    break
-        except (MemoryStoreUnavailable, MemoryStoreRefused):
-            complete = False
+        found_so_far: dict[str, list[tuple[str, int]]] = {}
+        lock, done = threading.Lock(), threading.Event()
+
+        def scan() -> None:  # read-only; abandoned, never awaited, once the budget ends
+            cursor: str | None = None
+            try:
+                for _ in range(DUPLICATE_PAGES):
+                    rows, cursor = self._store.items(self._scope, limit=PAGE_ITEMS, cursor=cursor)
+                    for row in rows:
+                        event = row.event
+                        if event.action == "supersede_duplicate" and event.status != "purged" and event.lineage:
+                            keeper = event.lineage[0].removeprefix("duplicate-of:").split("@", 1)[0]
+                            with lock:
+                                found_so_far.setdefault(keeper, []).append((event.item, event.version))
+                    if cursor is None:
+                        done.set()
+                        return
+            except (MemoryStoreUnavailable, MemoryStoreRefused):
+                return
+
+        worker = threading.Thread(target=scan, name="memory-duplicate-scan", daemon=True)
+        worker.start()
+        # Codex CP3 resume #2, minor 5: the budget bounds a read already in flight too, not only the start of the next page
+        complete = done.wait(DUPLICATE_SECONDS)
+        with lock:  # what the scan found by now, never a dict it is still changing
+            losers = {key: list(value) for key, value in found_so_far.items()}
         found: list[tuple[str, int]] = []
         queue = [item]
         while queue:  # transitive: a duplicate of a duplicate holds the same text too

@@ -294,8 +294,12 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
             manifest["error"] = f"{type(exc).__name__}: {exc}"
         finally:
             if manifest.get("ledger") == "up":
-                ledger_down(slot)
-                manifest["ledger"] = "stopped"
+                try:
+                    ledger_down(slot)
+                    manifest["ledger"] = "stopped"
+                except SlotError as exc:  # a ledger left running fails the run (Codex CP3 resume #2, finding 1)
+                    manifest["ledger"] = f"not stopped: {exc}"
+                    manifest.setdefault("error", f"SlotError: the ledger was not stopped: {exc}")
             manifest["after"] = _source_state(scenario_path)
             manifest["artifacts"] = {n: (out / n).exists() for n in ("results.json", "wire.ndjson", "stub-requests.ndjson", "debug-acp.ndjson")}
             out.mkdir(parents=True, exist_ok=True)

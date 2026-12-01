@@ -80,8 +80,9 @@ def test_the_ledger_password_reaches_docker_through_the_environment_only(slot: S
 
     def docker(*args: str, env: dict[str, str] | None = None, timeout: int = 120) -> Any:
         calls.append((args, env))
-        code = 1 if args[0] == "inspect" else 0
-        return SimpleNamespace(returncode=code, stdout="", stderr="")
+        if args[0] == "inspect":  # no such container yet: Docker's own wording is the only absence
+            return SimpleNamespace(returncode=1, stdout="", stderr="Error: No such object: acp-suite-ledger-slot3")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(ms, "_docker", docker)
     ms.ledger_up(memory, keyring_backend=keyring)
@@ -111,7 +112,7 @@ def test_a_container_that_is_not_the_slot_s_own_is_never_started_or_stopped(slot
 
     def docker(*args: str, **_kw: Any) -> Any:
         calls.append(args)
-        if args[0] == "inspect" and "--format" not in args:
+        if args[0] == "inspect":
             return SimpleNamespace(returncode=0, stdout=foreign, stderr="")
         return SimpleNamespace(returncode=0, stdout="true", stderr="")
 
@@ -121,4 +122,36 @@ def test_a_container_that_is_not_the_slot_s_own_is_never_started_or_stopped(slot
     with pytest.raises(SlotError, match="not this slot's"):
         ms.ledger_down(memory)
     assert not any(a[0] in ("rm", "run", "start", "stop") or a[:2] == ("volume", "rm") for a in calls) and len(keyring.entries) == 2
+
+
+def test_an_inspection_failure_or_a_failed_stop_never_reads_as_success(slot: Slot, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP3 resume #2, finding 1: only Docker's "no such object" is absence; any other inspection failure refuses both
+    start and stop, and a stop Docker refused raises instead of passing for a stopped ledger."""
+    keyring = _Keyring()
+    ms.add_memory(slot, keyring_backend=keyring)
+    memory = Slot.load(slot.root)
+    calls: list[tuple[str, ...]] = []
+
+    def broken(*args: str, **_kw: Any) -> Any:
+        calls.append(args)
+        return SimpleNamespace(returncode=1, stdout="", stderr="error during connect: the docker daemon is not running")
+
+    monkeypatch.setattr(ms, "_docker", broken)
+    with pytest.raises(SlotError, match="could not inspect"):
+        ms.ledger_up(memory, keyring_backend=keyring)
+    with pytest.raises(SlotError, match="could not inspect"):
+        ms.ledger_down(memory)
+    assert all(a[0] == "inspect" for a in calls)
+    own = json.dumps([{"Config": {"Image": ms.LEDGER_IMAGE}, "State": {"Running": True},
+                       "HostConfig": {"PortBindings": {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18884"}]}},
+                       "Mounts": [{"Destination": "/var/lib/postgresql/data", "Name": "acp-suite-ledger-slot3-data"}]}])
+
+    def stop_refused(*args: str, **_kw: Any) -> Any:
+        if args[0] == "inspect":
+            return SimpleNamespace(returncode=0, stdout=own, stderr="")
+        return SimpleNamespace(returncode=1, stdout="", stderr="cannot stop")
+
+    monkeypatch.setattr(ms, "_docker", stop_refused)
+    with pytest.raises(SlotError, match="did not stop"):
+        ms.ledger_down(memory)
 

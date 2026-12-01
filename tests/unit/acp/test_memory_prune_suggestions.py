@@ -135,6 +135,20 @@ def test_every_purge_says_unlinked_copies_are_not_checked_and_a_slow_scan_stops(
     _service, commands = _setup(tmp_path)
     note = commands._duplicates_note(LESSON, before=True)
     assert "without being linked to this one" in note and "could not be read in full" not in note
-    monkeypatch.setattr(mc_module, "DUPLICATE_SECONDS", 0.0)
-    assert "could not be read in full" in commands._duplicates_note(LESSON, before=True)
+    import threading
+    import time
+
+    release = threading.Event()
+    listing = commands._store.items
+
+    def stalled(*args: Any, **kwargs: Any) -> Any:  # a listing read still in flight when the budget ends
+        release.wait(5)
+        return listing(*args, **kwargs)
+
+    monkeypatch.setattr(commands._store, "items", stalled)
+    monkeypatch.setattr(mc_module, "DUPLICATE_SECONDS", 0.1)
+    started = time.monotonic()
+    note = commands._duplicates_note(LESSON, before=True)
+    release.set()
+    assert "could not be read in full" in note and time.monotonic() - started < 2.0
 
