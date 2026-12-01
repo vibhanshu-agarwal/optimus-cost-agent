@@ -191,15 +191,16 @@ def _drive(node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, man
                 manifest["cleanup"] = "runner not reaped"
 
 
-def _session_id(out: Path) -> str:
-    """The one session this run opened: the sessionId of the reply to its one session/new, in Optimus's own form."""
+def _session_reply(out: Path) -> str:
+    """The sessionId of the reply to the run's one session/new (matched by its JSON-RPC id): an Optimus session id, or
+    the "refused-" id a launch its own gate refused answers with."""
     wire = _ndjson(out / "wire.ndjson")
     asked = [row["message"]["id"] for row in wire if row["direction"] == "outbound" and row["message"].get("method") == "session/new"]
     replies = [row["message"].get("result") for row in wire if row["direction"] == "inbound" and "method" not in row["message"]
                and row["message"].get("id") in asked]
     sessions = [reply.get("sessionId") for reply in replies if isinstance(reply, dict)]
-    assert len(asked) == 1 and len(sessions) == 1 and isinstance(sessions[0], str) and SESSION_ID.fullmatch(sessions[0]), (
-        f"expected one session/new and one Optimus session id in its reply, got {asked} / {sessions}")
+    assert len(asked) == 1 and len(sessions) == 1 and isinstance(sessions[0], str), (
+        f"expected one session/new and one sessionId in its reply, got {asked} / {sessions}")
     return sessions[0]
 
 
@@ -228,13 +229,13 @@ def _gateway_requests(rows: list[dict[str, Any]]) -> list[str]:
 REDIS_REQUIRED = {"metadata": "run:{sid}:*:metadata", "cost": "telemetry:run:{sid}:*:metrics:cost_usd"}
 
 
-def _redis_custody(slot: Slot, out: Path) -> dict[str, Any]:
+def _redis_custody(slot: Slot, out: Path, sid: str) -> dict[str, Any]:
     """Where this run left Redis state (#748 step 4), on the server the product check proved is optimus-redis, then delete
     it. Every key Optimus writes per run is named after the run id `<session>:<turn>`, so `*<session>:*` finds this run's
     keys and nothing of anyone else's; a settled usage claim is a field named by one of the run's Gateway request ids.
     The slot's database is read by family; every other database, 0 included, must hold none of it. (The pre-flight's
     TimeSeries probe key is created and deleted inside pre-flight, so no run leaves it behind to find.)"""
-    sid = _session_id(out)
+    assert SESSION_ID.fullmatch(sid), f"{sid!r} is not an Optimus session id"
     requests = _gateway_requests(_ndjson(out / "debug-acp.ndjson"))
     slot.verify_redis()
     others = [db for db in range(16) if db != slot.redis_db]
@@ -276,7 +277,11 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
             while not (_port_is_free(slot.gateway_port) and _port_is_free(slot.stub_port)) and time.monotonic() < released:
                 time.sleep(0.2)
             manifest["ports_released"] = _port_is_free(slot.gateway_port) and _port_is_free(slot.stub_port)
-            manifest["redis"] = _redis_custody(slot, out)
+            session = _session_reply(out)
+            if session.startswith("refused-"):
+                manifest["refused"] = session  # nothing to read back: the refusal is reported below, in Optimus's words
+            else:
+                manifest["redis"] = _redis_custody(slot, out, session)
         except Exception as exc:
             manifest["error"] = f"{type(exc).__name__}: {exc}"
         finally:
@@ -291,8 +296,7 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
     # A launch the agent refused (its own gate, e.g. REDIS_IDENTITY_UNCONFIRMED) answers session/new with a "refused-"
     # session, explains itself in its first prompt reply and answers mode or config changes with an error: say that
     # once, before any runner error a refused session causes, instead of every step failing on its own.
-    wire = _ndjson(out / "wire.ndjson")
-    if any(row["direction"] == "inbound" and str((row["message"].get("result") or {}).get("sessionId", "")).startswith("refused-") for row in wire):
+    if "refused" in manifest:
         first_text = next((step["text"] for step in results.get("steps", []) if step.get("text")), "")
         why = " ".join(line for line in first_text.splitlines() if line.strip())[:600] or f"no reply text (the first step was not a prompt); runner: {results['error']}"
         pytest.fail(f"the agent refused to start: {why}; evidence {out}")
