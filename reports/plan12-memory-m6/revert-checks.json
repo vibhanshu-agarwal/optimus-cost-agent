@@ -36,6 +36,38 @@
    },
    "set": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\checks_cp3.py",
    "total": 11
+  },
+  "isolated_copies_disposition": {
+   "date": "2026-12-01",
+   "operator": "Accept in-place",
+   "ruling": "the operator accepts in-place revert checks with byte restore (each restore checked by SHA-256, the worktree clean after every set) in place of the plan's isolated copies, for every revert set of Plan 12.16",
+   "asked_by": "Codex CP3 review (round 138), F5, kept pending through resumes #1-#4 (#738)"
+  },
+  "unit_on_5558637": {
+   "caught": 19,
+   "total": 19,
+   "checks": {
+    "F2 every served read compares the real restore identity": true,
+    "F3 a purge names the keeper's duplicates": true,
+    "F11 a hand-written slot is refused": true,
+    "N2 the purge confirmation's read is held through the send": true,
+    "N3 ranking needs this turn's capability in the outcome reply": true,
+    "F3 duplicates are warned before confirmation": true,
+    "F3 duplicates of duplicates are named": true,
+    "N1 a tested-source change refuses the report": true,
+    "N7 qualification replays in a fresh directory": true,
+    "N6 a capture name is captured once": true,
+    "R3-F3 every purge says unlinked copies are not checked": true,
+    "R3-major2 published evidence leaves the binding unchanged": true,
+    "R3-major3/R4-1 a foreign ledger container is never stopped": true,
+    "R4-1 only Docker's no-such-object is absence": true,
+    "R4-1 a failed stop raises": true,
+    "R4-2 a refused report carries no decision": true,
+    "R4-5 the scan budget bounds an in-flight read": true,
+    "R5-1 the scan stops asking for pages once the budget ends": true,
+    "R5-2 a Docker timeout or launch failure is a SlotError": true
+   },
+   "codex": "resume #4 of session 01a231be: ACCEPT at 5558637, no new findings (#738)"
   }
  },
  "earlier_sets": {
