@@ -1183,26 +1183,36 @@ def gates(contract: Mapping[str, Any], gold: Mapping[str, Any], readbacks: Mappi
             "aggregate": {"baseline": count("baseline") if replayed else None, "strength": count("strength") if replayed else None}}
 
 
-TESTED_PATHS: Final = ("src", "migrations", "tools/plan12_memory", "reports/plan12-memory-m6", "pyproject.toml", "uv.lock")
+TESTED_PATHS: Final = ("src", "migrations", "tools/plan12_memory", "reports/plan12-memory-m6/evaluation-contract.json",
+                        "reports/plan12-memory-m6/sealed-set", "pyproject.toml", "uv.lock")  # the contract and its pinned inputs only:
+# publishing evidence beside them (qualification.json) changes nothing bound (Codex CP3 resume #1, major 2)
 
 
-def tested_source(repository: Path, only: Any = None) -> dict[str, Any]:
+def _environment() -> str:
+    """The installed distributions (`uv run --no-sync` runs whatever is installed), as one digest of name==version lines."""
+    import importlib.metadata
+
+    lines = sorted({f"{d.metadata['Name']}=={d.version}" for d in importlib.metadata.distributions() if d.metadata["Name"]})
+    return "hex:" + hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+def tested_source(repository: Path, only: Any = None, *, commit: str = "HEAD") -> dict[str, Any]:
     """Codex CP3 review, new 1: what a qualification executes or reads, bound by git object at HEAD: the product, the driver,
     the sealed inputs and contract, the dependency lock, and every module under tests/ this process has imported (the ACP
     attachment, Redis stand-in and purge fixtures the replay uses), plus the interpreter. A change to any of them voids the
     qualification; a change elsewhere (other tests, docs) does not. `only`: recompute exactly an earlier binding's paths."""
     root = repository.resolve()
     if only is not None:
-        return {"objects": {p: _git(repository, "rev-parse", f"HEAD:{p}") for p in sorted(only)},
-                "python": sys.version.split()[0], "platform": sys.platform}
+        return {"objects": {p: _git(repository, "rev-parse", f"{commit}:{p}") for p in sorted(only)},
+                "python": sys.version.split()[0], "platform": sys.platform, "environment": _environment()}
     paths = {p for p in TESTED_PATHS if (root / p).exists()}
     tests = (root / "tests").resolve()
     for module in list(sys.modules.values()):
         location = getattr(module, "__file__", None)
         if location and Path(location).resolve().is_relative_to(tests):
             paths.add(Path(location).resolve().relative_to(root).as_posix())
-    return {"objects": {p: _git(repository, "rev-parse", f"HEAD:{p}") for p in sorted(paths)},
-            "python": sys.version.split()[0], "platform": sys.platform}
+    return {"objects": {p: _git(repository, "rev-parse", f"{commit}:{p}") for p in sorted(paths)},
+            "python": sys.version.split()[0], "platform": sys.platform, "environment": _environment()}
 
 
 def _gold_cases(raw: Any) -> Mapping[str, Any]:
@@ -1249,7 +1259,13 @@ def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: 
         report["stopped"] = "a public control did not replay to its expected read-back; the gold was not opened"
         write_canonical(out, report)
         raise FreshRefused(report["stopped"])
-    report["tested_source"] = binding = tested_source(repository)  # after the controls: their replay imported every fixture
+    head = str(state["head"]).removeprefix("git:")
+    # every object from the commit this run started on (Codex CP3 resume #1, major 1), after the controls imported every fixture
+    report["tested_source"] = binding = tested_source(repository, commit=head)
+    if _git_state(repository)["head"] != state["head"] or _git_state(repository)["dirty"]:
+        report["stopped"] = "the checkout moved or changed during the controls; the gold was not opened"
+        write_canonical(out, report)
+        raise FreshRefused(report["stopped"])
     _durable_write(opening, {"schema": OPENING_SCHEMA, "head": state["head"], "tree": state["tree"], "contract_sha256": loaded["contract_sha256"],
                              "gold_sha256": contract["custody"]["gold"]["sha256"], "report": str(out), "tested_source": binding,
                              "rule": "the gold is spent from this record on, however the run ends"})
@@ -1276,7 +1292,8 @@ def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: 
         report["cases"] = rows
         report["readbacks"] = readbacks
         report.update(gates(contract, gold, readbacks, errors))
-        if tested_source(repository, only=binding["objects"]) != binding or _git_state(repository)["dirty"]:
+        now = _git_state(repository)
+        if now["head"] != state["head"] or now["dirty"] or tested_source(repository, only=binding["objects"], commit=head) != binding:
             raise FreshRefused("the tested source changed during qualification; this report is not accepted")
     except BaseException as failure:
         report["stopped"] = str(failure) if isinstance(failure, SystemExit) else type(failure).__name__

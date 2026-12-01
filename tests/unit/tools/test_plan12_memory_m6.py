@@ -333,8 +333,31 @@ def test_qualification_binds_its_tested_source_and_refuses_a_change_during_the_r
         return replay(case, xr, work)
 
     bindings = iter([{"objects": {"src": "a"}}, {"objects": {"src": "b"}}])  # changed between the opening and the report
-    monkeypatch.setattr(ev, "tested_source", lambda _repo, only=None: next(bindings))
+    monkeypatch.setattr(ev, "tested_source", lambda _repo, only=None, commit="HEAD": next(bindings))
     with pytest.raises(ev.FreshRefused, match="tested source changed"):
         ev.qualification(fake, repo, out, tmp_path, opening=opening, replay=recording)
     assert json.loads(opening.read_bytes())["tested_source"] == {"objects": {"src": "a"}}
     assert works and all(w.parent == tmp_path and w.name.startswith("m6-q-") for w in works)
+
+
+def test_the_binding_resolves_from_the_starting_commit_and_ignores_published_evidence(tmp_path: Path) -> None:
+    """Codex CP3 resume #1, majors 1-2: objects come from the commit the run started on, the reports folder is bound only
+    through the contract and its pinned inputs (publishing qualification.json beside them changes nothing), and the installed
+    environment is part of the binding."""
+    repo = _repo(tmp_path / "repo")
+    (repo / "reports" / "plan12-memory-m6" / "sealed-set").mkdir(parents=True)
+    (repo / "reports" / "plan12-memory-m6" / "evaluation-contract.json").write_text("{}", encoding="utf-8")
+    (repo / "reports" / "plan12-memory-m6" / "sealed-set" / "schema.json").write_text("{}", encoding="utf-8")
+    git = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, stdin=subprocess.DEVNULL)  # noqa: E731
+    git("add", ".")
+    git("-c", "user.name=m6", "-c", "user.email=m6@example.invalid", "commit", "-q", "-m", "inputs")
+    start = git("rev-parse", "HEAD").stdout.decode().strip()
+    bound = ev.tested_source(repo, commit=start)
+    assert "reports/plan12-memory-m6/evaluation-contract.json" in bound["objects"] and bound["environment"].startswith("hex:")
+    assert not any(p == "reports/plan12-memory-m6" for p in bound["objects"])
+    (repo / "reports" / "plan12-memory-m6" / "qualification.json").write_text("{}", encoding="utf-8")
+    git("add", ".")
+    git("-c", "user.name=m6", "-c", "user.email=m6@example.invalid", "commit", "-q", "-m", "evidence")
+    assert ev.tested_source(repo, only=bound["objects"], commit="HEAD") == bound  # an evidence-only commit keeps the binding
+    assert ev.tested_source(repo, only=bound["objects"], commit=start) == bound
+

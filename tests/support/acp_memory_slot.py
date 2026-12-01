@@ -19,13 +19,15 @@ throwaway, loopback-only, slot-owned test ledger (Codex CP3 review, new 5), neve
 Every action first checks that the container it touches is this slot's own: its image, its one loopback port, its volume
 (and for the memory store, the resource label the launch sets from the slot's own configuration); anything else is refused.
 
-`remove-memory` undoes add-memory: it removes the slot's two containers and volumes, deletes its two keyring entries (an OS
-keyring write: run it only with the operator's release) and both configurations, and clears the features; the operator runs
-approve.cmd again afterwards.
+Removing a memory slot is manual and operator-checked (no command: Codex CP3 resume #1, major 3). With the operator's release:
+`docker inspect` each of acp-suite-memory-slot<N> and acp-suite-ledger-slot<N> and confirm the image, the one 127.0.0.1 port
+and the volume match the slot's configuration; `docker rm -f` them and `docker volume rm` their two volumes; delete the two
+keyring entries the slot's memory-store.json and gateway-accounting.json name (only names add-memory made: a fresh
+`redis-password-...`/`memory-store-...` credential and `acp-suite-ledger-...`); then remove both configuration folders and
+"features" from slot.json, and run approve.cmd again.
 
 Usage: python -m tests.support.acp_memory_slot add-memory <slot-dir>
        python -m tests.support.acp_memory_slot ledger up|down <slot-dir>
-       python -m tests.support.acp_memory_slot remove-memory <slot-dir>
 """
 
 from __future__ import annotations
@@ -160,58 +162,19 @@ def ledger_up(slot: Slot, *, keyring_backend: Any, wait_seconds: float = 60.0) -
 
 
 def ledger_down(slot: Slot) -> None:
-    _docker("stop", names(slot)["ledger_container"])
-
-
-def remove_memory(slot: Slot, *, keyring_backend: Any) -> list[str]:
-    """Remove everything add-memory made for this slot; returns what was removed."""
-    import shutil
-
-    from optimus_security.accounting_config import KEYRING_SERVICE as LEDGER_SERVICE
+    """Stop the slot's Postgres, only once it is proven to be the slot's own (Codex CP3 resume #1, major 3)."""
     from optimus_security.accounting_config import accounting_root, load
-    from optimus_security.memory_store_config import KEYRING_SERVICE as STORE_SERVICE
-    from optimus_security.memory_store_config import memory_store_root
 
-    removed: list[str] = []
+    config = load(accounting_root(slot.config_root))
     label = names(slot)
-    ledger = load(accounting_root(slot.config_root))
-    store_path = memory_store_root(slot.config_root) / "memory-store.json"
-    store = json.loads(store_path.read_text(encoding="utf-8")) if store_path.exists() else None
-    with slot.lease():  # no run holds the slot while its resources go
-        checks = [(label["memory_container"], label["memory_volume"], "/data", store["image"] if store else "", memory_port(slot),
-                   store["resource"] if store else ""),
-                  (label["ledger_container"], label["ledger_volume"], "/var/lib/postgresql/data", LEDGER_IMAGE, ledger_port(slot), None)]
-        for container, volume, target, image, port, resource in checks:
-            if _owned(container, image=image, port=port, volume=volume, target=target, label=resource) is False:
-                raise SlotError(f"{container} exists and is not this slot's; nothing was removed")
-        failed = False
-        for container, volume, *_rest in checks:
-            gone = _docker("rm", "-f", container).returncode == 0
-            removed += [container] if gone else []
-            dropped = _docker("volume", "rm", volume).returncode == 0
-            removed += [volume] if dropped else []
-            failed = failed or not dropped
-        credentials = []
-        if ledger is not None and ledger.credential_name.startswith("acp-suite-ledger-"):  # only a name add-memory made
-            credentials.append((LEDGER_SERVICE, ledger.credential_name))
-        if store is not None:
-            credentials.append((STORE_SERVICE, store["credential_name"]))
-        for service, name in credentials:
-            try:
-                keyring_backend.delete_password(service, name)
-                removed.append(f"{service}/{name}")
-            except Exception:  # noqa: BLE001 - an entry already gone is nothing to remove
-                pass
-        if failed:  # keep the configuration, so a retry still knows what this slot owns
-            raise SlotError(f"some resources were not removed; the configuration is kept for a retry (removed: {removed})")
-        for folder in (memory_store_root(slot.config_root), accounting_root(slot.config_root)):
-            if folder.exists():
-                shutil.rmtree(folder)
-                removed.append(str(folder))
-        data = json.loads((slot.root / "slot.json").read_text(encoding="utf-8"))
-        data.pop("features", None)
-        (slot.root / "slot.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    return removed
+    if config is None:
+        raise SlotError(f"{slot.config_root} has no usage ledger configuration")
+    owned = _owned(label["ledger_container"], image=LEDGER_IMAGE, port=ledger_port(slot), volume=label["ledger_volume"],
+                   target="/var/lib/postgresql/data")
+    if owned is False:
+        raise SlotError(f"a container named {label['ledger_container']} is not this slot's ledger; it was not stopped")
+    if owned:
+        _docker("stop", label["ledger_container"])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -219,8 +182,6 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     add = sub.add_parser("add-memory", help="Give a prepared slot its memory store and usage ledger (writes two keyring entries).")
     add.add_argument("root", type=Path)
-    remove = sub.add_parser("remove-memory", help="Undo add-memory (removes containers, volumes, two keyring entries, configs).")
-    remove.add_argument("root", type=Path)
     ledger = sub.add_parser("ledger", help="Start or stop the slot's Postgres.")
     ledger.add_argument("action", choices=("up", "down"))
     ledger.add_argument("root", type=Path)
@@ -231,9 +192,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "add-memory":
         print(json.dumps(add_memory(slot, keyring_backend=keyring), indent=2))
         print(f"operator: run {slot.root / 'approve.cmd'} again in an interactive terminal (the approval binds both configurations)")
-    elif args.command == "remove-memory":
-        print(json.dumps(remove_memory(slot, keyring_backend=keyring), indent=2))
-        print(f"operator: run {slot.root / 'approve.cmd'} again in an interactive terminal")
     elif args.action == "up":
         ledger_up(slot, keyring_backend=keyring)
     else:

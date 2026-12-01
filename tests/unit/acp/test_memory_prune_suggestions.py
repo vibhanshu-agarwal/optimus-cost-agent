@@ -125,3 +125,16 @@ def test_duplicates_of_duplicates_are_named_and_an_incomplete_listing_is_disclos
 
     monkeypatch.setattr(mc_module, "DUPLICATE_PAGES", 0)  # the listing is not read at all
     assert "could not be read in full" in _run(commands, f"/forget {LESSON}@3 --purge").text
+
+
+def test_every_purge_says_unlinked_copies_are_not_checked_and_a_slow_scan_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP3 resume #1, F3 and minor 5: a complete listing still says other unlinked items may hold the same text, and the
+    advisory scan stops at its budget with the incomplete-listing warning instead of eating the command's wait."""
+    from optimus.acp import memory_commands as mc_module
+
+    _service, commands = _setup(tmp_path)
+    note = commands._duplicates_note(LESSON, before=True)
+    assert "without being linked to this one" in note and "could not be read in full" not in note
+    monkeypatch.setattr(mc_module, "DUPLICATE_SECONDS", 0.0)
+    assert "could not be read in full" in commands._duplicates_note(LESSON, before=True)
+

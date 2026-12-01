@@ -67,6 +67,7 @@ HISTORY_PAGE: Final = 10
 PURGE_OPTION: Final = "memory-purge"
 PURGE_CANCEL: Final = "memory-purge-cancel"
 DUPLICATE_PAGES: Final = 20  # pages of the listing a purge reads to name the deleted item's duplicates
+DUPLICATE_SECONDS: Final = 3.0  # the advisory scan's whole budget, so it never eats the command's own wait
 USAGE: Final = (
     "Memory commands:\n"
     "- `/remember <statement>` saves a rule or fact for this project; `/remember --branch <name> <statement>` saves one that "
@@ -724,8 +725,11 @@ class MemoryCommands:
         losers: dict[str, list[tuple[str, int]]] = {}
         cursor: str | None = None
         complete = False
+        budget = time.monotonic() + DUPLICATE_SECONDS
         try:
             for _ in range(DUPLICATE_PAGES):
+                if time.monotonic() >= budget:
+                    break  # out of time: say the listing was not read in full
                 rows, cursor = self._store.items(self._scope, limit=PAGE_ITEMS, cursor=cursor)
                 for row in rows:
                     event = row.event
@@ -749,6 +753,8 @@ class MemoryCommands:
         text = f"{lead} {len(found)} lesson(s) kept as its duplicate, which hold the same text in their history; {named} deletes it." if found else ""
         if not complete:
             text += " The memory listing could not be read in full, so other duplicates holding the same text may exist."
+        # Codex CP3 resume #1, F3: a duplicate whose own keeper was purged earlier is no longer linked to this item
+        text += " Other items may hold the same text without being linked to this one; this purge does not check them."
         return text
 
     def _purge_report(self, item: str, reply: dict[str, Any]) -> MemoryAnswer:
