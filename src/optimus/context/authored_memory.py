@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import Any
+from typing import Any, Final
 
 from context_engine.memory_contracts import (
     CheckpointResult,
@@ -39,6 +40,19 @@ class MemoryStoreRefused(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+# Plan 12.16 (Codex CP2 resume #2, major 1): the Gateway hands the same owner a new token on every acquire, which fences out that
+# owner's earlier holder. A session's writers (checkpoints, admissions, outcomes, commands) share the owner from different
+# threads, so their lease scopes are serialized here, per project and owner; a nested scope on the same thread is unchanged.
+LEASE_WAIT_SECONDS: Final = 10.0
+_LEASE_LOCKS: dict[tuple[str, str], threading.RLock] = {}
+_LEASE_LOCKS_GUARD = threading.Lock()
+
+
+def _lease_lock(project: str, owner: str) -> threading.RLock:
+    with _LEASE_LOCKS_GUARD:
+        return _LEASE_LOCKS.setdefault((project, owner), threading.RLock())
 
 
 class GatewayMemoryStore:
@@ -71,15 +85,25 @@ class GatewayMemoryStore:
         project that needs recovery takes no write but the restore (`guarded=False`)."""
         if guarded and self.guard is not None and self.guard():
             raise MemoryStoreRefused("RECOVERY_REQUIRED")
-        token = int(self.call("lease", project=self.project, owner=self._owner, action="acquire", ttl_ms=LEASE_TTL_MS)["token"])
+        scope = _lease_lock(self.project, self._owner)
+        if not scope.acquire(timeout=LEASE_WAIT_SECONDS):  # this host's other writer still holds the lease: a refusal, as for another
+            raise MemoryStoreRefused("LEASE_HELD")
+        try:
+            token = int(self.call("lease", project=self.project, owner=self._owner, action="acquire", ttl_ms=LEASE_TTL_MS)["token"])
+        except BaseException:
+            scope.release()
+            raise
         try:
             # asked again now, under the lease: a store emptied since the cached answer takes no write (Codex CP3 review 1, finding 4)
             if guarded and self.guard is not None and self.guard(fresh=True):
                 raise MemoryStoreRefused("RECOVERY_REQUIRED")
             yield token
         finally:
-            with contextlib.suppress(MemoryStoreUnavailable, MemoryStoreRefused):  # an expired lease ends by itself
-                self.call("lease", project=self.project, owner=self._owner, action="release", token=token)
+            try:
+                with contextlib.suppress(MemoryStoreUnavailable, MemoryStoreRefused):  # an expired lease ends by itself
+                    self.call("lease", project=self.project, owner=self._owner, action="release", token=token)
+            finally:
+                scope.release()
 
     def renew(self, token: int) -> None:
         """Keep this job's lease for another `LEASE_TTL_MS` (a long import); a lost lease is refused, never retaken."""

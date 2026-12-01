@@ -909,6 +909,7 @@ class MemoryCommands:
         if result == "uncertain":
             self._episode_pending[episode] = bound
             return MemoryAnswer(EPISODE_UNCONFIRMED.format(episode=episode))
+        still_pending = result in {"timeout", "not_durable", "wrong_ledger"} and episode in self._episode_pending
         if result not in {"timeout", "not_durable", "wrong_ledger"}:  # these settle nothing about an earlier unknown attempt
             self._episode_pending.pop(episode, None)
         text = {
@@ -922,6 +923,11 @@ class MemoryCommands:
                             "logged), so nothing was deleted."),
             "timeout": "The task history was busy, so nothing was deleted. Try again.",
         }.get(str(result), f"The task history of `{episode}` was not deleted.")
+        if still_pending:  # Codex CP2 resume #2, minor 3: this retry changed nothing, which says nothing about the earlier request
+            text = text.replace("so nothing was deleted", "so this retry deleted nothing").replace(
+                "nothing was deleted. Try again.", "this retry deleted nothing.")
+            text += (f" Your earlier deletion request for `{episode}` is still not confirmed; `/memory episodes purge {episode}` "
+                     "settles it.")
         return MemoryAnswer(text)
 
     def _view(self, item: str, before: int | None) -> str:

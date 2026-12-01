@@ -383,3 +383,38 @@ def test_archive_sql_is_cancelled_when_the_request_budget_ends() -> None:
         pass
     time.sleep(0.5)
     assert not quick.cancelled.is_set()
+
+
+def test_no_archive_statement_starts_after_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP2 resume #2, F3: a statement that ran into the budget leaves the next one refused before it starts (the timer
+    may have fired between them), and the call answers StoreError("timeout"), never a wait with an older timeout."""
+    import time
+
+    from optimus_gateway import usage_store
+
+    executed: list[str] = []
+
+    class _Conn:
+        isolation_level, read_only = None, False
+
+        def __enter__(self) -> _Conn:
+            return self
+
+        def __exit__(self, *exc: Any) -> None:
+            return None
+
+        def cancel_safe(self) -> None:
+            return None
+
+        def execute(self, query: Any, params: Any = None) -> Any:
+            executed.append(str(query))
+            if len(executed) == 1:
+                time.sleep(2.4)  # the first statement runs past the 2.3 s statement budget
+            return type("Result", (), {"fetchall": lambda _s: [], "fetchone": lambda _s: None})()
+
+    monkeypatch.setattr(usage_store.psycopg, "connect", lambda *a, **k: _Conn())
+    store = usage_store.UsageStore("host=unused")
+    deadline = time.monotonic() + usage_store.ARCHIVE_MARGIN_S + 2.3  # room for libpq's two-second connect floor, then 0.3 s
+    with pytest.raises(StoreError) as refused:
+        store.episode_row("p-1", "ep-0000000000000001", deadline=deadline)
+    assert refused.value.code == "timeout" and len(executed) == 1  # the second statement never started

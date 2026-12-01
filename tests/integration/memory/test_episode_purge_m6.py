@@ -161,8 +161,17 @@ def test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders(rele
         child = context.Process(target=_child_replay, args=(info, False, started, reached, go, out))
         child.start()
         assert started.wait(60)
+        blocked = 0  # Codex CP2 resume #2: Postgres itself must show the other process's backend waiting on a lock
+        for _ in range(300):
+            with psycopg.connect(info, autocommit=True) as admin:
+                blocked = int(admin.execute("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                                            "AND datname = current_database()").fetchone()[0])  # type: ignore[index]
+            if blocked:
+                break
+            time.sleep(0.1)
+        assert blocked == 1
         with pytest.raises(queue.Empty):
-            out.get(timeout=1.5)  # the other process's replay waits on the purge's uncommitted change to the key's row
+            out.get(timeout=0.5)  # and its replay has not finished
         paused.go.set()
         purge_thread.join(30)
         replay = out.get(timeout=60)

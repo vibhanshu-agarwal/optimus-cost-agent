@@ -154,8 +154,10 @@ def test_a_retry_that_settles_nothing_keeps_the_pending_binding(rig: Any, monkey
     monkeypatch.setattr(commands._store, "purge_episode", lost)
     commands.confirmed(confirmation)
     monkeypatch.setattr(commands._store, "purge_episode", lambda *_args: {"result": result})
-    run(commands, f"/memory episodes purge {ident}")
+    retried = run(commands, f"/memory episodes purge {ident}").text
     assert commands._episode_pending[ident][2] == confirmation.meta["action"]
+    # Codex CP2 resume #2, minor 3: the retry speaks for itself only; the earlier request is still unconfirmed
+    assert "nothing was deleted" not in retried and "earlier deletion request" in retried and "still not confirmed" in retried
     monkeypatch.setattr(commands._store, "purge_episode", real)
     assert run(commands, f"/memory episodes purge {ident}").text.startswith(f"Deleted the task history of `{ident}`")
     assert ledger.rows[("p-1", "sess-1", 1)]["action"] == confirmation.meta["action"] and commands._episode_pending == {}

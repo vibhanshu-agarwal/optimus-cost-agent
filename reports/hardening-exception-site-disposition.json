@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:4b83d69c11af330b591a7e8f8cc30c93d9ad93370d36484f0a9a1ec59c558964",
+  "source_sha256": "sha256:e765708e7236628aac6aecb07350c2db31f4c2e5f8c6e5712ba348df5252a141",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6261,7 +6261,7 @@
       "path": "src/optimus/context/authored_memory.py",
       "symbol": "optimus.context.authored_memory.GatewayMemoryStore._heard",
       "kind": "suppress",
-      "line": 115,
+      "line": 139,
       "column": 18,
       "fingerprint": "sha256:8695724c684f3b4ba2ce349346c8f67685367b0ee0588ec63e9c8c17c83e6415",
       "occurrence": 1,
@@ -9209,7 +9209,7 @@
       "path": "src/optimus_gateway/usage_store.py",
       "symbol": "optimus_gateway.usage_store._quietly",
       "kind": "suppress",
-      "line": 872,
+      "line": 885,
       "column": 10,
       "fingerprint": "sha256:3787259889907fb3fde3add6f0f2709c2b37258eab0f6f7258af5783f50f44fc",
       "occurrence": 1,
@@ -9620,6 +9620,26 @@
       "behavior_owner": "Plan 12.16 episode browse and purge",
       "rationale": "Plan 12.16 CP2 (Codex review 2, new 2): an archive-only request (episode lookup or purge) that faults outside the store's own refusals becomes the bounded ARCHIVE_UNAVAILABLE reply; it holds an archive slot, never a Redis worker, and the slot is released in the same finally, so nothing is left held and no connection is dropped.",
       "evidence": "memory_store.py:1881-1885; tests/unit/optimus_gateway/test_memory_episode_browse.py::test_stalled_archive_sql_never_holds_a_redis_worker"
+    },
+    {
+      "review_state": "source_reviewed",
+      "source_review_status": "source_reviewed",
+      "owning_issue": 334,
+      "disposition": "contain",
+      "key": "sha256:c22d2a1825a2f5c0339abb1caafe0e7783845b486c925e23ecb87eeca83c38fc",
+      "path": "src/optimus/context/authored_memory.py",
+      "symbol": "optimus.context.authored_memory.GatewayMemoryStore.lease",
+      "kind": "except",
+      "line": 93,
+      "column": 9,
+      "fingerprint": "sha256:bd0d44c7d7042ab4b68664bedf3d0e675e42d233cb586017544531aa30ea11a7",
+      "occurrence": 1,
+      "caught": "BaseException",
+      "unresolved": false,
+      "lint": [],
+      "behavior_owner": "Plan 12.16 memory lease serialization",
+      "rationale": "Plan 12.16 CP2 (Codex resume #2, major 1): when acquiring the Gateway lease fails in any way after this host's per-owner lease scope was taken, the scope is released and the same exception re-raised unchanged, so no other writer of the session is left waiting and the caller sees exactly the store's refusal or outage.",
+      "evidence": "authored_memory.py:91-95; tests/unit/context/test_authored_memory.py::test_one_owner_s_lease_scopes_are_serialized_on_the_host"
     }
   ],
   "config_sha256": "sha256:5ce073c60dcbc6f4a4de9881e9c94044afb8bff8605d5d975c527ae7a6f3cc00",
@@ -9723,15 +9743,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:c538296337be2100082ff8b2b709ff4f5a5bd601",
-    "previous_source_pin": "git-sha1:d800b9c086bac214aca2d3ec21b375c3422b3b4e",
-    "previous_report_sha256": "sha256:35fdfed99d9e6b5432f829f53a974c9f028ac48be4aa509d4251ec3aa83db2bc",
-    "preserved_rows": 381,
-    "relocated_rows": 10,
+    "source_pin": "git-sha1:aac82bd2e7ec87ef6e6c5332e73e804875ea91f5",
+    "previous_source_pin": "git-sha1:c538296337be2100082ff8b2b709ff4f5a5bd601",
+    "previous_report_sha256": "sha256:6438ff6d8eb010758a42a21e7d03c463e15733bf40d4b2c20b7b6a4b795303ce",
+    "preserved_rows": 389,
+    "relocated_rows": 2,
     "reviewed_successor_rows": 0,
-    "added_rows": 0,
+    "added_rows": 1,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 10 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's fourth review round fixes on top of the source pin. 2 sites moved and took fresh source fields only; no site was retired; 1 site added (the host's per-owner lease scope); the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -10121,6 +10141,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 0 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:c538296337be2100082ff8b2b709ff4f5a5bd601",
+      "previous_source_pin": "git-sha1:d800b9c086bac214aca2d3ec21b375c3422b3b4e",
+      "previous_report_sha256": "sha256:35fdfed99d9e6b5432f829f53a974c9f028ac48be4aa509d4251ec3aa83db2bc",
+      "preserved_rows": 381,
+      "relocated_rows": 10,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 10 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
     }
   ]
 }

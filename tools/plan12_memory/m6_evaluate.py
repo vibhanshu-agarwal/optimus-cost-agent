@@ -532,7 +532,7 @@ class Rig:
             extractor._record_outcomes = record_outcomes
             run = extractor._run
 
-            def counted(purpose: str, turn: Any) -> Any:  # the queue keeps no task count, so running jobs are counted here
+            def counted(purpose: str, turn: Any) -> Any:
                 with rig.lock:
                     rig.running += 1
                 try:
@@ -540,6 +540,7 @@ class Rig:
                 finally:
                     with rig.lock:
                         rig.running -= 1
+                    extractor._jobs.task_done()  # the queue counts a job from its put to here (Codex CP2 resume #2, major 2)
 
             extractor._run = counted
             self.extractors[kwargs["session_id"]] = extractor
@@ -664,7 +665,8 @@ class Rig:
         deadline = time.monotonic() + TURN_WAIT
         quiet, last = 0, -1
         while time.monotonic() < deadline:
-            busy = any(e._jobs.qsize() for e in self.extractors.values())
+            # a job is unfinished from its put to the end of its run, so the hand-off between get() and the run is never idle
+            busy = any(e._jobs.unfinished_tasks for e in self.extractors.values())
             with self.lock:
                 busy = busy or self.inflight > 0 or self.running > 0
                 count = self.requests

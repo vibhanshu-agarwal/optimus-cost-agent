@@ -563,7 +563,7 @@ def _op_of(raw: bytes) -> Any:
 
 def _archive_code(failure: BaseException) -> str:
     """An archive SQL failure as a stable refusal: a lost race or bounded wait is busy, anything else unavailable."""
-    return "ARCHIVE_BUSY" if getattr(failure, "code", None) == "busy" else "ARCHIVE_UNAVAILABLE"
+    return "ARCHIVE_BUSY" if getattr(failure, "code", None) in ("busy", "timeout") else "ARCHIVE_UNAVAILABLE"
 
 
 def _digest(value: Any) -> str:

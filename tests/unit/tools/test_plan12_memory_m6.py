@@ -53,6 +53,27 @@ def test_the_controls_replay_through_the_producers_and_match(loaded: dict[str, A
         assert ev.compare(case["expected"], actual) == [], case["case_id"]
 
 
+def test_the_controls_still_match_when_each_job_s_hand_off_is_slow(loaded: dict[str, Any], tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP2 resume #2, major 2: a worker delayed between taking a job and running it is still unfinished, so the replay
+    never samples the store early (control C04's one unreproduced mismatch)."""
+    import time
+
+    from optimus.usage import turn_settlement
+
+    start = turn_settlement.Invocation.start
+
+    def slow(self: Any) -> bool:
+        time.sleep(0.3)  # longer than the settle loop's quiet window
+        return start(self)
+
+    monkeypatch.setattr(turn_settlement.Invocation, "start", slow)
+    xr = loaded["schema"]["x-replay"]
+    for case in loaded["controls"]["cases"]:
+        actual = ev.parse_readback(ev.replay_case(case, xr, tmp_path), loaded["schema"])
+        assert ev.compare(case["expected"], actual) == [], case["case_id"]
+
+
 def test_an_item_id_that_does_not_reproduce_stops_naming_the_item(loaded: dict[str, Any], tmp_path: Path) -> None:
     xr = copy.deepcopy(loaded["schema"]["x-replay"])
     xr["items"]["b"]["id"] = "m-0000000000000b0b"

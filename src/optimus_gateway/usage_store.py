@@ -213,15 +213,16 @@ class UsageStore:
             with self._connect(deadline) as conn, _cancel_at(conn, deadline):
                 conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
                 conn.read_only = True
-                self._bound(conn, deadline)
-                applied = dict(conn.execute("SELECT filename, sha256 FROM optimus_usage_schema_migrations").fetchall())
+                sql = _budgeted(conn, deadline)
+                self._bound(sql, deadline)
+                applied = dict(sql.execute("SELECT filename, sha256 FROM optimus_usage_schema_migrations").fetchall())
                 if any(applied.get(filename) != pinned for filename, pinned in _PINNED):
                     raise StoreError("unavailable")
-                rows = conn.execute(
+                rows = sql.execute(
                     "SELECT session, sequence FROM optimus_usage.memory_episode WHERE project_id = %s AND (session, sequence) IN "
                     "(SELECT * FROM unnest(%s::text[], %s::bigint[]))",
                     (project, [k[0] for k in keys], [k[1] for k in keys])).fetchall()
-                visible = conn.execute(
+                visible = sql.execute(
                     "SELECT EXISTS (SELECT 1 FROM optimus_usage.memory_episode WHERE project_id = %s AND summary IS NOT NULL)",
                     (project,)).fetchone()
         except psycopg.Error:
@@ -248,13 +249,14 @@ class UsageStore:
         try:
             with _cancel_at(conn, deadline):  # the query is cancelled at the deadline; the held locks are not (no query runs)
                 conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
-                self._bound(conn, deadline)
-                instance = self._require_pins(conn)
-                self._bound(conn, deadline)  # re-clipped to what is left before the statement that can wait on a lock
+                sql = _budgeted(conn, deadline)
+                self._bound(sql, deadline)
+                instance = self._require_pins(sql)
+                self._bound(sql, deadline)  # re-clipped to what is left before the statement that can wait on a lock
                 where, params = "project_id = %s AND summary IS NOT NULL", list[Any]([project])
                 if after is not None:
                     where, params = where + " AND (recorded_at, episode_id) < (%s, %s)", [*params, *after]
-                rows = conn.execute(f"SELECT recorded_at, episode_id, summary, summary_sha256 FROM optimus_usage.memory_episode WHERE {where} "  # nosec B608 - fixed fragments; values are bound
+                rows = sql.execute(f"SELECT recorded_at, episode_id, summary, summary_sha256 FROM optimus_usage.memory_episode WHERE {where} "  # nosec B608 - fixed fragments; values are bound
                                     "ORDER BY recorded_at DESC, episode_id DESC LIMIT %s FOR SHARE", [*params, limit]).fetchall()
         except StoreError:
             _quietly(conn.close)
@@ -275,9 +277,10 @@ class UsageStore:
             with self._connect(deadline) as conn, _cancel_at(conn, deadline):
                 conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
                 conn.read_only = True
-                self._bound(conn, deadline)
-                instance = self._require_pins(conn)
-                row = conn.execute("SELECT recorded_at, summary, summary_sha256 FROM optimus_usage.memory_episode "
+                sql = _budgeted(conn, deadline)
+                self._bound(sql, deadline)
+                instance = self._require_pins(sql)
+                row = sql.execute("SELECT recorded_at, summary, summary_sha256 FROM optimus_usage.memory_episode "
                                    "WHERE project_id = %s AND episode_id = %s", (project, episode_id)).fetchone()
         except psycopg.Error:
             raise StoreError("unavailable") from None
@@ -296,18 +299,19 @@ class UsageStore:
         committing = False
         try:
             with _cancel_at(conn, deadline), conn.transaction():  # a cancel during the commit leaves it uncertain, never done
-                self._bound(conn, deadline)
-                instance = self._require_pins(conn)
-                conn.execute("SET LOCAL synchronous_commit = 'local'")
-                setting = {"synchronous_commit": str(conn.execute("SHOW synchronous_commit").fetchone()[0]),  # type: ignore[index]
-                           "fsync": str(conn.execute("SHOW fsync").fetchone()[0])}  # type: ignore[index]
-                logged = conn.execute("SELECT relpersistence FROM pg_class WHERE oid = 'optimus_usage.memory_episode'::regclass").fetchone()
+                sql = _budgeted(conn, deadline)
+                self._bound(sql, deadline)
+                instance = self._require_pins(sql)
+                sql.execute("SET LOCAL synchronous_commit = 'local'")
+                setting = {"synchronous_commit": str(sql.execute("SHOW synchronous_commit").fetchone()[0]),  # type: ignore[index]
+                           "fsync": str(sql.execute("SHOW fsync").fetchone()[0])}  # type: ignore[index]
+                logged = sql.execute("SELECT relpersistence FROM pg_class WHERE oid = 'optimus_usage.memory_episode'::regclass").fetchone()
                 if setting["fsync"] != "on" or logged != ("p",):
                     return {"result": "not_durable", **setting}
                 if instance != ledger:
                     return {"result": "wrong_ledger", **setting}
-                self._bound(conn, deadline)  # re-clipped to what is left before the statement that can wait on the row lock
-                row = conn.execute("SELECT summary_sha256, purge_action FROM optimus_usage.memory_episode WHERE project_id = %s "
+                self._bound(sql, deadline)  # re-clipped to what is left before the statement that can wait on the row lock
+                row = sql.execute("SELECT summary_sha256, purge_action FROM optimus_usage.memory_episode WHERE project_id = %s "
                                    "AND episode_id = %s FOR UPDATE", (project, episode_id)).fetchone()
                 if row is None:
                     return {"result": "not_found", **setting}
@@ -315,13 +319,15 @@ class UsageStore:
                     return {"result": "purged" if row[1] == action else "already_purged", **setting}
                 if row[0] != digest:
                     return {"result": "changed", **setting}
-                conn.execute("UPDATE optimus_usage.memory_episode SET summary = NULL, summary_sha256 = NULL, purged_at = now(), "
+                sql.execute("UPDATE optimus_usage.memory_episode SET summary = NULL, summary_sha256 = NULL, purged_at = now(), "
                              "purge_action = %s WHERE project_id = %s AND episode_id = %s", (action, project, episode_id))
                 if deadline is not None and _left(deadline) <= ARCHIVE_MARGIN_S:
                     raise _Expired  # the commit never starts after the budget: rolled back, so the answer is `timeout`
                 committing = True  # leaving the block commits; a failure from here on leaves the outcome unknown
             return {"result": "purged", **setting}
-        except StoreError:
+        except StoreError as exc:
+            if exc.code == "timeout":  # a statement refused at the budget, inside the transaction: rolled back, nothing written
+                return {"result": "timeout"}
             raise
         except _Expired:
             return {"result": "timeout"}
@@ -838,6 +844,13 @@ class UsageStore:
 
 
 ARCHIVE_MARGIN_S = 0.5  # Plan 12.16: archive SQL ends this long before the request deadline, leaving time to answer
+
+
+def _budgeted(conn: psycopg.Connection[Any], deadline: float | None) -> Any:
+    """Plan 12.16 archive calls (Codex CP2 resume #2, F3): the connection's statements through a guard that starts none once the
+    request's budget, less ARCHIVE_MARGIN_S, has passed (``StoreError("timeout")``). With the cancel timer this bounds the whole
+    sequence: a timer that fires between statements leaves the next one refused here, never started with an older timeout."""
+    return conn if deadline is None else _Deadlined(conn, deadline - ARCHIVE_MARGIN_S)
 
 
 class _Expired(Exception):
