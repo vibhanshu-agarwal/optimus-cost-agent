@@ -644,9 +644,15 @@ def execute(
             gates = tuple(node for node in main if classification.tiers[node] == "gates" and node not in classification.isolated)
             rest = tuple(node for node in main if node not in set(gates) and node not in classification.isolated)
             overlapping = tuple(node for node in audits if node not in classification.isolated)
+            # Scratch (issue 735 option B, one measured run): the selected session as two ordinary sessions side by
+            # side, the nodes the reviewed [parallel] rule admits and the serial remainder. No workers.
+            admitted = profiles.profile_members(classification, "core-parallel")
             started = [
                 start_subrun(root, out_dir / "subruns", name, nodes, env=env, depth=depth)
-                for name, nodes, depth in (("gates", gates, "full"), ("selected", rest, "full"), ("audit-current", overlapping, "quick"))
+                for name, nodes, depth in (("gates", gates, "full"),
+                                           ("selected-admitted", tuple(node for node in rest if node in admitted), "full"),
+                                           ("selected-remainder", tuple(node for node in rest if node not in admitted), "full"),
+                                           ("audit-current", overlapping, "quick"))
                 if nodes
             ]
             for result, process in started:
