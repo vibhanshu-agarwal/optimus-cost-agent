@@ -163,6 +163,16 @@ def test_a_request_that_was_not_approved_is_not_approval_evidence(reply):
         parse_live_output(f"{_REQUEST}\n{reply}\n{_END_TURN}\n")
 
 
+@pytest.mark.parametrize("kind", ["allow_typo", "allowed", "reject_once", ""])
+def test_only_an_allow_once_or_allow_always_option_counts_as_approval(kind):
+    options = '[{"optionId":"approve","kind":"' + kind + '"}]'
+    request = '{"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{"options":' + options + '}}'
+    with pytest.raises(VerificationError, match="permission"):
+        parse_live_output(f"{request}\n{_APPROVED}\n{_END_TURN}\n")
+    always = request.replace(f'"kind":"{kind}"', '"kind":"allow_always"')
+    assert parse_live_output(f"{always}\n{_APPROVED}\n{_END_TURN}\n")
+
+
 def test_parse_live_output_takes_evidence_only_from_json_rpc_records():
     """Words in a non-JSON-RPC record (an acpx lifecycle or error record) are not protocol evidence."""
     lookalikes = '{"event":"permission_request"}\n{"stop_reason":"end_turn","approved":true}\n'

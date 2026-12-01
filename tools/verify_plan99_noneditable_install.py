@@ -390,7 +390,7 @@ def parse_live_output(output: str) -> list[dict[str, object]]:
 
 
 def _permission_approved(records: Sequence[dict[str, object]]) -> bool:
-    """A session/request_permission answered, by its id, with the selection of one of its own allow_* options."""
+    """A session/request_permission answered, by its id, with the selection of one of its own allow_once / allow_always options."""
     requests = {record["id"]: record for record in records if record.get("method") == "session/request_permission" and "id" in record}
     for record in records:
         result = record.get("result")
@@ -401,7 +401,7 @@ def _permission_approved(records: Sequence[dict[str, object]]) -> bool:
         offered = params.get("options") if isinstance(params, dict) else None
         kinds = {option.get("optionId"): option.get("kind") for option in offered or [] if isinstance(option, dict)}
         outcome = result["outcome"]
-        if outcome.get("outcome") == "selected" and str(kinds.get(outcome.get("optionId"), "")).startswith("allow"):
+        if outcome.get("outcome") == "selected" and kinds.get(outcome.get("optionId")) in {"allow_once", "allow_always"}:
             return True
     return False
 
