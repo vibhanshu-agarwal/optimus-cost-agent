@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from optimus.acp.subprocess_env import SubprocessEnvConfigurationError
+from tools import acpx_runner_cli, run_p11_fu_9_acpx_evidence, run_plan115_acpx_cost_obs_evidence
 from tools.run_plan115_acpx_cost_obs_evidence import (
     _DISALLOWED_PROJECT_ACP_MODULES,
     FORBIDDEN_RESULT_FIELDS,
@@ -63,6 +64,21 @@ def test_disallowed_module_list_is_non_empty_and_covers_known_acp_protocol_surfa
     assert "optimus.acp.ndjson_subprocess_session" in _DISALLOWED_PROJECT_ACP_MODULES
 
 
+def test_e7_lookup_delegates_to_the_shared_acpx_path_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(acpx_runner_cli.shutil, "which", lambda _name: "/path/before-refactor/acpx")
+    monkeypatch.setattr(acpx_runner_cli, "find_acpx", lambda: "/path/shared/acpx", raising=False)
+
+    assert resolve_acpx() == "/path/shared/acpx"
+
+
+def test_fu9_and_e7_delegate_to_the_shared_object_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    records = [{"shared": True}]
+    monkeypatch.setattr(acpx_runner_cli, "parse_jsonl_records", lambda _text: records, raising=False)
+
+    assert run_p11_fu_9_acpx_evidence.parse_jsonl_records("{}") is records
+    assert parse_jsonl_records("{}") is records
+
+
 def test_resolve_acpx_uses_shutil_which_for_the_external_binary(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
 
@@ -80,8 +96,15 @@ def test_resolve_acpx_uses_shutil_which_for_the_external_binary(monkeypatch: pyt
 def test_resolve_acpx_fails_closed_when_acpx_is_not_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("tools.run_plan115_acpx_cost_obs_evidence.shutil.which", lambda _name: None)
 
-    with pytest.raises(AcpxNotFoundError, match="acpx not found on PATH"):
+    with pytest.raises(AcpxNotFoundError) as caught:
         resolve_acpx()
+
+    assert type(caught.value) is AcpxNotFoundError
+    assert str(caught.value) == (
+        "acpx not found on PATH. Install the independent acpx ACP client "
+        "(https://github.com/openclaw/acpx) before running E7 evidence; "
+        "this tool must never substitute a project-authored ACP client."
+    )
 
 
 def test_resolve_optimus_agent_fails_closed_when_missing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -272,6 +295,20 @@ def test_assert_agent_environment_is_approved_rejects_unapproved_name() -> None:
     }
 
     with pytest.raises(SubprocessEnvConfigurationError, match="ANTHROPIC_API_KEY"):
+        assert_agent_environment_is_approved(env)
+
+
+def test_agent_environment_check_rejects_an_unapproved_name_from_the_builder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        run_plan115_acpx_cost_obs_evidence,
+        "build_acp_subprocess_env",
+        lambda **_kwargs: {"PATH": "/usr/bin", "UNAPPROVED_SYNTHETIC_NAME": "value"},
+    )
+    env = run_plan115_acpx_cost_obs_evidence.build_agent_environment({"PATH": "/usr/bin"})
+
+    with pytest.raises(SubprocessEnvConfigurationError, match="UNAPPROVED_SYNTHETIC_NAME"):
         assert_agent_environment_is_approved(env)
 
 

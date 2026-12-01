@@ -183,18 +183,7 @@ def write_scratch_configs(
 
 
 def parse_jsonl_records(text: str) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        try:
-            record = json.loads(stripped)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(record, dict):
-            records.append(record)
-    return records
+    return acpx_runner_cli.parse_jsonl_records(text)
 
 
 def _path_digest(path: str) -> str:

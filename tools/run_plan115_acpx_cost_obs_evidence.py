@@ -34,6 +34,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from . import acpx_runner_cli
+else:  # Direct script execution puts tools/ on sys.path.
+    import acpx_runner_cli
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -87,7 +92,7 @@ class RetiredAccountingFieldError(ValueError):
 
 def resolve_acpx() -> str:
     """Locate the independent ``acpx`` executable on PATH. Never a project client."""
-    acpx = shutil.which("acpx")
+    acpx = acpx_runner_cli.find_acpx()
     if acpx is None:
         raise AcpxNotFoundError(
             "acpx not found on PATH. Install the independent acpx ACP client "
@@ -165,18 +170,7 @@ def build_acpx_command(*, acpx: str, workspace: Path, agent_invocation: str, tas
 def parse_jsonl_records(text: str) -> list[dict[str, Any]]:
     """Parse a captured acpx ``--format json`` transcript into JSON-RPC records,
     skipping non-JSON or non-object lines rather than failing the whole parse."""
-    records: list[dict[str, Any]] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        try:
-            record = json.loads(stripped)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(record, dict):
-            records.append(record)
-    return records
+    return acpx_runner_cli.parse_jsonl_records(text)
 
 
 def extract_acp_results(records: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
