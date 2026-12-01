@@ -601,4 +601,3 @@ def test_reset_keeps_a_case_variant_runtime_root_even_when_git_is_case_sensitive
     slot.reset_workspace()
     assert (workspace / ".OPTIMUS" / "launch-audit.ndjson").is_file()
     assert not (workspace / "stray.txt").exists()
-

@@ -74,4 +74,3 @@ def test_a_run_takes_the_first_slot_no_other_run_holds(tmp_path: Path) -> None:
                 pass
     with lease_any(slots) as again:
         assert again == slots[0], "a released slot is free again"
-
