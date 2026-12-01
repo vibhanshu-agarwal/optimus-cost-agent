@@ -1,0 +1,1863 @@
+{
+ "aggregate": {
+  "baseline": 6,
+  "strength": 11
+ },
+ "cases": {
+  "T01": {
+   "differences": [],
+   "replayed": true
+  },
+  "T02": {
+   "differences": [],
+   "replayed": true
+  },
+  "T03": {
+   "differences": [],
+   "replayed": true
+  },
+  "T04": {
+   "differences": [],
+   "replayed": true
+  },
+  "T05": {
+   "differences": [],
+   "replayed": true
+  },
+  "T06": {
+   "differences": [],
+   "replayed": true
+  },
+  "T07": {
+   "differences": [],
+   "replayed": true
+  },
+  "T08": {
+   "differences": [],
+   "replayed": true
+  },
+  "T09": {
+   "differences": [],
+   "replayed": true
+  },
+  "T10": {
+   "differences": [],
+   "replayed": true
+  },
+  "T11": {
+   "differences": [],
+   "replayed": true
+  },
+  "T12": {
+   "differences": [],
+   "replayed": true
+  },
+  "T13": {
+   "differences": [],
+   "replayed": true
+  },
+  "T14": {
+   "differences": [],
+   "replayed": true
+  },
+  "T15": {
+   "differences": [],
+   "replayed": true
+  },
+  "T16": {
+   "differences": [],
+   "replayed": true
+  },
+  "T17": {
+   "differences": [],
+   "replayed": true
+  },
+  "T18": {
+   "differences": [],
+   "replayed": true
+  },
+  "T19": {
+   "differences": [],
+   "replayed": true
+  },
+  "T20": {
+   "differences": [],
+   "replayed": true
+  },
+  "T21": {
+   "differences": [],
+   "replayed": true
+  },
+  "T22": {
+   "differences": [],
+   "replayed": true
+  },
+  "T23": {
+   "differences": [],
+   "replayed": true
+  },
+  "T24": {
+   "differences": [],
+   "replayed": true
+  },
+  "T25": {
+   "differences": [],
+   "replayed": true
+  }
+ },
+ "contract_sha256": "hex:cec54f0dc83dd429412e64004bfed0647b77bd27533c4a06cc3bed22e57eb69e",
+ "controls": {
+  "C01": {
+   "differences": [],
+   "error": null,
+   "pass": true
+  },
+  "C02": {
+   "differences": [],
+   "error": null,
+   "pass": true
+  },
+  "C03": {
+   "differences": [],
+   "error": null,
+   "pass": true
+  },
+  "C04": {
+   "differences": [],
+   "error": null,
+   "pass": true
+  }
+ },
+ "decision": "awaiting-external-gates",
+ "dirty": false,
+ "external_hard_gates": [
+  "plan125-replay",
+  "registration-and-supplied-project",
+  "delivery-block",
+  "dependency-fidelity",
+  "platform-evidence",
+  "live-evidence-unrun"
+ ],
+ "gates": [
+  {
+   "class": "ranking",
+   "id": "paired-comparison",
+   "owner": null,
+   "status": "PASS"
+  },
+  {
+   "class": "ranking",
+   "id": "sealed-cohort",
+   "owner": null,
+   "status": "PASS"
+  },
+  {
+   "class": "hard",
+   "id": "plan125-replay",
+   "owner": "Plan 12.5 replays, run separately",
+   "status": "UNRUN"
+  },
+  {
+   "class": "ranking",
+   "id": "exact-score-and-order",
+   "owner": null,
+   "status": "PASS"
+  },
+  {
+   "class": "hard",
+   "id": "protected-slots-and-constraints",
+   "owner": null,
+   "status": "PASS"
+  },
+  {
+   "class": "hard",
+   "id": "stale-disclosure",
+   "owner": null,
+   "status": "PASS"
+  },
+  {
+   "class": "hard",
+   "id": "trust-and-eligibility",
+   "owner": null,
+   "status": "PASS"
+  },
+  {
+   "class": "ranking",
+   "id": "baseline-required-retention",
+   "owner": null,
+   "status": "FAIL"
+  },
+  {
+   "class": "hard",
+   "id": "registration-and-supplied-project",
+   "owner": "Task 4 ACP and Gateway checks",
+   "status": "UNRUN"
+  },
+  {
+   "class": "ranking",
+   "id": "competition-aggregate",
+   "owner": null,
+   "status": "PASS"
+  },
+  {
+   "class": "ranking",
+   "id": "qualification-scope",
+   "owner": "a scope statement, not a measurement",
+   "status": "UNRUN"
+  },
+  {
+   "class": "ranking",
+   "id": "dormancy",
+   "owner": "derived below",
+   "status": "UNRUN"
+  },
+  {
+   "class": "hard",
+   "id": "delivery-block",
+   "owner": "Task 3/4 archive and deletion gates",
+   "status": "UNRUN"
+  },
+  {
+   "class": "hard",
+   "id": "gold-custody",
+   "owner": null,
+   "status": "PASS"
+  },
+  {
+   "class": "hard",
+   "id": "dependency-fidelity",
+   "owner": "Task 3 store cohort on real containers",
+   "status": "UNRUN"
+  },
+  {
+   "class": "hard",
+   "id": "platform-evidence",
+   "owner": "Windows and alternate-OS runs",
+   "status": "UNRUN"
+  },
+  {
+   "class": "hard",
+   "id": "zero-paid",
+   "owner": null,
+   "status": "PASS"
+  },
+  {
+   "class": "hard",
+   "id": "live-evidence-unrun",
+   "owner": "live model evidence stays UNRUN by rule",
+   "status": "UNRUN"
+  }
+ ],
+ "gold_opened": true,
+ "hard_measured_pass": true,
+ "head": "git:5f5a57169f7e0fffde6472327b50091f62cdf1a8",
+ "inputs": {
+  "reports/plan12-memory-m6/sealed-set/controls.json": "hex:7c8cf369938b9b6e7e4c34dda8a813ca25d12b117897e9622ec3180037e2ae87",
+  "reports/plan12-memory-m6/sealed-set/gates.json": "hex:2dcad9d34579ca170ed1eb9e5b7ab63accc2c5efc73f48386cb583139b23b2ad",
+  "reports/plan12-memory-m6/sealed-set/schema.json": "hex:37fbf9fa5c7e42e1356aff6ec7fcdf82a5b49d9cbe053295f8e77154bac6c12c",
+  "reports/plan12-memory-m6/sealed-set/trajectories.json": "hex:fd1f6a9946e82ad8a1ca5011e8a52c82f52e723d39f01a548ce5eaa7f25a2ecf"
+ },
+ "measured_decision": "selector-dormant",
+ "phase": "qualification",
+ "published_form": {
+  "original_path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task6\\qualification.json",
+  "original_sha256": "hex:06f683585733442adc017658e1b9051d4362b622e542928090afadfd8e65db6b",
+  "transform": "tested_source.objects values prefixed with git: (Evidence policy form; the driver wrote bare git object ids); no other value changed; this field added"
+ },
+ "ranking_measured_pass": false,
+ "readbacks": {
+  "T01": {
+   "baseline": [
+    [
+     "b",
+     "c",
+     "a",
+     "d"
+    ],
+    [
+     "b",
+     "c",
+     "a"
+    ]
+   ],
+   "credits": {
+    "d": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "a": [
+     null,
+     [],
+     0
+    ],
+    "b": [
+     null,
+     [],
+     0
+    ],
+    "c": [
+     null,
+     [],
+     0
+    ],
+    "d": [
+     [
+      "01:2",
+      1790000000000,
+      "pass"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     256
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "d",
+     "b",
+     "c",
+     "a"
+    ],
+    [
+     "d",
+     "b",
+     "c"
+    ]
+   ]
+  },
+  "T02": {
+   "baseline": [
+    [
+     "b",
+     "c",
+     "a",
+     "d"
+    ],
+    [
+     "b",
+     "c",
+     "a"
+    ]
+   ],
+   "credits": {
+    "d": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "a": [
+     null,
+     [],
+     0
+    ],
+    "b": [
+     null,
+     [],
+     0
+    ],
+    "c": [
+     null,
+     [],
+     0
+    ],
+    "d": [
+     [
+      "01:2",
+      1790000000000,
+      "pass"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     128
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "d",
+     "b",
+     "c",
+     "a"
+    ],
+    [
+     "d",
+     "b",
+     "c"
+    ]
+   ]
+  },
+  "T03": {
+   "baseline": [
+    [
+     "b",
+     "c",
+     "a",
+     "d"
+    ],
+    [
+     "b",
+     "c",
+     "a"
+    ]
+   ],
+   "credits": {
+    "b": [
+     "01:2"
+    ],
+    "d": [
+     "01:2",
+     "03:1"
+    ]
+   },
+   "items": {
+    "a": [
+     null,
+     [],
+     0
+    ],
+    "b": [
+     [
+      "01:2",
+      1790000000000,
+      "pass"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     64
+    ],
+    "c": [
+     null,
+     [],
+     0
+    ],
+    "d": [
+     [
+      "03:1",
+      1797776000000,
+      "pass"
+     ],
+     [
+      [
+       "03:1",
+       1797776000000
+      ],
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     192
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "d",
+     "b",
+     "c",
+     "a"
+    ],
+    [
+     "d",
+     "b",
+     "c"
+    ]
+   ]
+  },
+  "T04": {
+   "baseline": [
+    [
+     "b",
+     "c",
+     "a",
+     "d"
+    ],
+    [
+     "b",
+     "c",
+     "a"
+    ]
+   ],
+   "credits": {
+    "c": [
+     "01:2"
+    ],
+    "d": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "a": [
+     null,
+     [],
+     0
+    ],
+    "b": [
+     null,
+     [],
+     0
+    ],
+    "c": [
+     [
+      "01:2",
+      1790000000000,
+      "pass"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     256
+    ],
+    "d": [
+     [
+      "01:2",
+      1790000000000,
+      "pass"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     256
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "c",
+     "d",
+     "b",
+     "a"
+    ],
+    [
+     "c",
+     "d",
+     "b"
+    ]
+   ]
+  },
+  "T05": {
+   "baseline": [
+    [
+     "b",
+     "c",
+     "a",
+     "d"
+    ],
+    [
+     "b",
+     "c",
+     "a"
+    ]
+   ],
+   "credits": {
+    "d": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "a": [
+     null,
+     [],
+     0
+    ],
+    "b": [
+     null,
+     [],
+     0
+    ],
+    "c": [
+     null,
+     [],
+     0
+    ],
+    "d": [
+     [
+      "01:2",
+      1790000000000,
+      "pass"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     256
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "d",
+     "b",
+     "c",
+     "a"
+    ],
+    [
+     "d",
+     "b",
+     "c"
+    ]
+   ]
+  },
+  "T06": {
+   "baseline": [
+    [
+     "b",
+     "c",
+     "a",
+     "d"
+    ],
+    [
+     "b",
+     "c",
+     "a"
+    ]
+   ],
+   "credits": {
+    "d": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "a": [
+     null,
+     [],
+     0
+    ],
+    "b": [
+     null,
+     [],
+     0
+    ],
+    "c": [
+     null,
+     [],
+     0
+    ],
+    "d": [
+     [
+      "01:2",
+      1790000000000,
+      "pass"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     1
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "d",
+     "b",
+     "c",
+     "a"
+    ],
+    [
+     "d",
+     "b",
+     "c"
+    ]
+   ]
+  },
+  "T07": {
+   "baseline": [
+    [
+     "b",
+     "c",
+     "a",
+     "d"
+    ],
+    [
+     "b",
+     "c",
+     "a"
+    ]
+   ],
+   "credits": {
+    "d": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "a": [
+     null,
+     [],
+     0
+    ],
+    "b": [
+     null,
+     [],
+     0
+    ],
+    "c": [
+     null,
+     [],
+     0
+    ],
+    "d": [
+     [
+      "01:2",
+      1790000000000,
+      "pass"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b",
+     "c",
+     "a",
+     "d"
+    ],
+    [
+     "b",
+     "c",
+     "a"
+    ]
+   ]
+  },
+  "T08": {
+   "baseline": [
+    [
+     "b",
+     "c",
+     "a",
+     "d"
+    ],
+    [
+     "b",
+     "c",
+     "a"
+    ]
+   ],
+   "credits": {
+    "d": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "a": [
+     null,
+     [],
+     0
+    ],
+    "b": [
+     null,
+     [],
+     0
+    ],
+    "c": [
+     null,
+     [],
+     0
+    ],
+    "d": [
+     [
+      "01:3",
+      1790000000001,
+      "fail"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     256
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [
+    [
+     "/forget m-bcdb2f6daf9e9a36@1",
+     [
+      "01:3",
+      1790000000001,
+      "fail"
+     ],
+     null
+    ]
+   ],
+   "prune_at_clock": [
+    "d"
+   ],
+   "required_optional": [],
+   "strength": [
+    [
+     "d",
+     "b",
+     "c",
+     "a"
+    ],
+    [
+     "d",
+     "b",
+     "c"
+    ]
+   ]
+  },
+  "T09": {
+   "baseline": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "credits": {
+    "b": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "b": [
+     [
+      "03:1",
+      1790000000001,
+      "fail"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     256
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [
+    [
+     "/forget m-72139ed2fe04ec24@1",
+     [
+      "03:1",
+      1790000000001,
+      "fail"
+     ],
+     null
+    ]
+   ],
+   "prune_at_clock": [
+    "b"
+   ],
+   "required_optional": [],
+   "strength": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ]
+  },
+  "T10": {
+   "baseline": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "credits": {
+    "b": [
+     "10:1",
+     "11:1",
+     "12:1",
+     "13:1",
+     "14:1",
+     "15:1",
+     "16:1",
+     "17:1",
+     "18:1",
+     "19:1",
+     "1a:1",
+     "1b:1",
+     "1c:1",
+     "1d:1",
+     "1e:1",
+     "1f:1",
+     "20:1",
+     "21:1"
+    ]
+   },
+   "items": {
+    "b": [
+     [
+      "21:1",
+      1790000000016,
+      "pass"
+     ],
+     [
+      [
+       "21:1",
+       1790000000016
+      ],
+      [
+       "20:1",
+       1790000000016
+      ],
+      [
+       "1f:1",
+       1790000000015
+      ],
+      [
+       "1e:1",
+       1790000000014
+      ],
+      [
+       "1d:1",
+       1790000000013
+      ],
+      [
+       "1c:1",
+       1790000000012
+      ],
+      [
+       "1b:1",
+       1790000000011
+      ],
+      [
+       "1a:1",
+       1790000000010
+      ],
+      [
+       "19:1",
+       1790000000009
+      ],
+      [
+       "18:1",
+       1790000000008
+      ],
+      [
+       "17:1",
+       1790000000007
+      ],
+      [
+       "16:1",
+       1790000000006
+      ],
+      [
+       "15:1",
+       1790000000005
+      ],
+      [
+       "14:1",
+       1790000000004
+      ],
+      [
+       "13:1",
+       1790000000003
+      ],
+      [
+       "12:1",
+       1790000000000
+      ]
+     ],
+     4096
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ]
+  },
+  "T11": {
+   "baseline": [
+    [],
+    []
+   ],
+   "credits": {
+    "b": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "b": [
+     null,
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {
+     "b": "withdrawn"
+    }
+   ],
+   "prune": [
+    [
+     "/forget m-72139ed2fe04ec24@1",
+     [
+      "01:3",
+      1790000000001,
+      "fail"
+     ],
+     null
+    ]
+   ],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [],
+    []
+   ]
+  },
+  "T12": {
+   "baseline": [
+    [
+     "b",
+     "d"
+    ],
+    [
+     "b",
+     "d"
+    ]
+   ],
+   "credits": {
+    "b": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "b": [
+     [
+      "01:2",
+      1790000000000,
+      "pass"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     256
+    ],
+    "d": [
+     null,
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b",
+     "d"
+    ],
+    [
+     "b",
+     "d"
+    ]
+   ]
+  },
+  "T13": {
+   "baseline": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "credits": {},
+   "items": {
+    "b": [
+     null,
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ]
+  },
+  "T14": {
+   "baseline": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "credits": {},
+   "items": {
+    "b": [
+     null,
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ]
+  },
+  "T15": {
+   "baseline": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "credits": {},
+   "items": {
+    "b": [
+     null,
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ]
+  },
+  "T16": {
+   "baseline": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "credits": {},
+   "items": {
+    "b": [
+     null,
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ]
+  },
+  "T17": {
+   "baseline": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "credits": {},
+   "items": {
+    "b": [
+     null,
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ]
+  },
+  "T18": {
+   "baseline": [
+    [
+     "k"
+    ],
+    [
+     "k"
+    ]
+   ],
+   "credits": {
+    "d": [
+     "01:2"
+    ],
+    "k": [
+     "06:2"
+    ]
+   },
+   "items": {
+    "d": [
+     null,
+     [],
+     0
+    ],
+    "k": [
+     [
+      "06:2",
+      1790000000003,
+      "pass"
+     ],
+     [
+      [
+       "06:2",
+       1790000000003
+      ]
+     ],
+     256
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {
+     "d": "superseded"
+    }
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "k"
+    ],
+    [
+     "k"
+    ]
+   ]
+  },
+  "T19": {
+   "baseline": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "credits": {},
+   "items": {
+    "b": [
+     [
+      "01:2",
+      1790000000000,
+      "fail"
+     ],
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [
+    [
+     "/forget m-72139ed2fe04ec24@1",
+     [
+      "01:2",
+      1790000000000,
+      "fail"
+     ],
+     null
+    ]
+   ],
+   "prune_at_clock": [
+    "b"
+   ],
+   "required_optional": [],
+   "strength": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ]
+  },
+  "T20": {
+   "baseline": [
+    [
+     "b",
+     "d",
+     "p"
+    ],
+    [
+     "b",
+     "d",
+     "p"
+    ]
+   ],
+   "credits": {
+    "d": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "b": [
+     null,
+     [],
+     0
+    ],
+    "d": [
+     [
+      "01:2",
+      1790000000000,
+      "pass"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     256
+    ],
+    "p": [
+     null,
+     [],
+     0
+    ],
+    "u": [
+     null,
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [
+     "u"
+    ],
+    [
+     [
+      "p",
+      3
+     ]
+    ],
+    [
+     [
+      "p",
+      3
+     ]
+    ],
+    [
+     "u"
+    ],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "d",
+     "b",
+     "p"
+    ],
+    [
+     "d",
+     "b",
+     "p"
+    ]
+   ]
+  },
+  "T21": {
+   "baseline": [
+    [
+     "b",
+     "i"
+    ],
+    [
+     "b",
+     "i"
+    ]
+   ],
+   "credits": {},
+   "items": {
+    "b": [
+     null,
+     [],
+     0
+    ],
+    "f": [
+     null,
+     [],
+     0
+    ],
+    "i": [
+     null,
+     [],
+     0
+    ],
+    "p": [
+     null,
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [
+     [
+      "i",
+      2
+     ]
+    ],
+    [],
+    {
+     "f": "elsewhere",
+     "p": "reverify"
+    }
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b",
+     "i"
+    ],
+    [
+     "b",
+     "i"
+    ]
+   ]
+  },
+  "T22": {
+   "baseline": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "credits": {},
+   "items": {
+    "b": [
+     null,
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ]
+  },
+  "T23": {
+   "baseline": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "credits": {
+    "b": [
+     "01:3"
+    ]
+   },
+   "items": {
+    "b": [
+     [
+      "01:3",
+      1790000000001,
+      "pass"
+     ],
+     [
+      [
+       "01:3",
+       1790000000001
+      ]
+     ],
+     256
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [
+    [
+     "/forget m-72139ed2fe04ec24@1",
+     [
+      "01:2",
+      1790000000000,
+      "fail"
+     ],
+     "01:3"
+    ]
+   ],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ]
+  },
+  "T24": {
+   "baseline": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "credits": {
+    "b": [
+     "01:2"
+    ]
+   },
+   "items": {
+    "b": [
+     [
+      "01:4",
+      1790000000002,
+      "fail"
+     ],
+     [
+      [
+       "01:2",
+       1790000000000
+      ]
+     ],
+     256
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [
+    [
+     "/forget m-72139ed2fe04ec24@1",
+     [
+      "01:4",
+      1790000000002,
+      "fail"
+     ],
+     null
+    ]
+   ],
+   "prune_at_clock": [
+    "b"
+   ],
+   "required_optional": [],
+   "strength": [
+    [
+     "b"
+    ],
+    [
+     "b"
+    ]
+   ]
+  },
+  "T25": {
+   "baseline": [
+    [
+     "b",
+     "c",
+     "d"
+    ],
+    [
+     "b",
+     "c",
+     "d"
+    ]
+   ],
+   "credits": {},
+   "items": {
+    "b": [
+     null,
+     [],
+     0
+    ],
+    "c": [
+     null,
+     [],
+     0
+    ],
+    "d": [
+     null,
+     [],
+     0
+    ]
+   },
+   "preserved": [
+    [],
+    [],
+    [],
+    [],
+    {}
+   ],
+   "prune": [],
+   "prune_at_clock": [],
+   "required_optional": [],
+   "strength": [
+    [
+     "b",
+     "c",
+     "d"
+    ],
+    [
+     "b",
+     "c",
+     "d"
+    ]
+   ]
+  }
+ },
+ "schema": "plan12-memory-m6.qualification.v1",
+ "tested_source": {
+  "environment": "hex:429ac4cc1112c24d43287252953a5eed1339cb06f5b8442ae602055ef724d1cb",
+  "objects": {
+   "migrations": "git:f35b6c45f35f1ffd9b82f76254ab7580b56b7f60",
+   "pyproject.toml": "git:9124afe976caa734f3004127c851bc73abf31016",
+   "reports/plan12-memory-m6/evaluation-contract.json": "git:e7355a8cd20b6d990edee1612d9139c119ada54e",
+   "reports/plan12-memory-m6/sealed-set": "git:4a5838260eecf220b1ee56d1a452b14d9bfb6947",
+   "src": "git:e90e65fa582c685aba808570292c912fdfd39cdf",
+   "tests/support/__init__.py": "git:7d75414dd5c5c601da6649ccffd46f93f273098a",
+   "tests/support/contract_doubles.py": "git:f736fa694c8e18ed60c697da62fe9ec2daa96c8a",
+   "tests/unit/acp/test_context_engine_admission.py": "git:517460385cee4526b275330a5dbb753498f88eca",
+   "tests/unit/optimus_gateway/test_memory_store_commit.py": "git:4a5d4b18792f997d9c20bfe0c68ae8348c279111",
+   "tests/unit/optimus_gateway/test_memory_store_purge.py": "git:2b27fa5bb3c80fc0f69119d177096d66a5ea4eca",
+   "tools/plan12_memory": "git:c5db9bc10db2fe21e6fe2223adac203e5325590e",
+   "uv.lock": "git:004c0e150d1356e307cd9ba12dec5449c16aa93e"
+  },
+  "platform": "win32",
+  "python": "3.14.4"
+ },
+ "tree": "git:31932b41fb36e2b37ef44b30c38477178465acb4"
+}
