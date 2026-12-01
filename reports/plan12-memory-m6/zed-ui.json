@@ -1,0 +1,80 @@
+{
+ "client": {
+  "agent_entry": "optimus-m6-slot3 in Zed's settings: this worktree's optimus-agent with slot 3's exact approved launch environment (its own Gateway on 127.0.0.1:18881, never 8765; the stub provider's base URL)",
+  "gateway_checked": "before any prompt was read, the process on 18881 was this worktree's optimus_gateway with a manifest binding slot 3's memory store and usage ledger",
+  "zed": "the operator's Zed, opened with Zed.exe -n on slot 3's workspace"
+ },
+ "defect": {
+  "filed": "https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/771",
+  "scope": "older than M6: every host confirmation card (recovery, registry recovery, import, episode purge)",
+  "seen": "the confirmation card's title read 'Delete task history ep\\-38c98264f0b094e4?': a Markdown escape shown literally, because confirm_permission_params escapes every host confirmation title for Markdown and Zed shows a permission request's title as plain text"
+ },
+ "evidence": {
+  "debug-acp.ndjson": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\zed\\debug-acp.ndjson",
+   "sha256": "hex:a131b3d09d7c70718c9eb18341a7d62d56c2a4d73f5697cd67437372baacb3b7"
+  },
+  "stub-requests.ndjson": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\zed\\stub-requests.ndjson",
+   "sha256": "hex:629c322d6913c5c60a56170593e78810301403cbc8024d526cda3f2a86335de3"
+  },
+  "zed-1-memory-turn-browse.jpg": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\zed\\zed-1-memory-turn-browse.jpg",
+   "sha256": "hex:751e3cf36a59c9c62fc2fa7adb8fbc46326accab030ffde87f7bd2517bc94754"
+  },
+  "zed-2-purge-card-and-reply.jpg": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\zed\\zed-2-purge-card-and-reply.jpg",
+   "sha256": "hex:8351500c311b1e1d0a48000016261933c77cacc0d948089aeaa5bf8f1b0fb82d"
+  }
+ },
+ "head": "git:460cedbaa18427fa9132d2162ae93bf301274738",
+ "not_seen_in_zed": [
+  "a scripted completed turn (the route stopped after the untagged turn; the acpx run covers it)",
+  "a cancelled purge (the acpx run covers it)",
+  "/why's selector line (the acpx run covers it)"
+ ],
+ "operator": "acpx plus a basic Zed check with a couple of prompts, not scenario-wise (1 Dec 2026); the operator typed the prompts; Claude had click-tier screen access (screenshots only)",
+ "plan": "Plan 12.16 Task 5 box 3 (#738): the basic Zed check",
+ "prompts": [
+  {
+   "prompt": "/memory",
+   "seen": "No memory items yet; the recovery and backup lines; 'Task history archive (plaintext, not encrypted): empty, and no recent checkpoint that carried an episode is missing from it. /memory episodes shows it.'"
+  },
+  {
+   "note": "Claude's bracketed note in the hand-over, pasted as a prompt",
+   "prompt": "(approve the plan when asked)",
+   "seen": "an untagged turn: the stub refused both calls, Optimus stopped the route for this run ('Planning stopped because the model gateway failed without reporting the call's cost'), and the turn settled failed"
+  },
+  {
+   "prompt": "/memory episodes",
+   "seen": "Task history (plaintext, not encrypted; newest first): 'ep-38c98264f0b094e4 \u00b7 main at 882410e \u00b7 failed \u00b7 no files listed \u00b7 no approved tests \u00b7 commit: seed' - the failed turn archived as host facts"
+  },
+  {
+   "prompt": "/memory episodes purge",
+   "seen": "the memory command list (no episode named)"
+  },
+  {
+   "prompt": "/memory episodes purge ep-38c98264f0b094e4",
+   "seen": "the confirmation card, then 'Deleted the task history of ep-38c98264f0b094e4: only its key and a purge receipt remain. Copies outside the archive table can still hold the old text: the database's write-ahead log, old row versions until the database cleans them up, and any database backups or snapshots.'",
+   "sql_after": "summary NULL and purged_at set for ep-38c98264f0b094e4 in slot 3's ledger"
+  }
+ ],
+ "schema": "plan12-memory-m6.zed-ui.v1",
+ "zero_paid": {
+  "stub_calls": [
+   {
+    "case": "untagged",
+    "kind": "systemone",
+    "model": "typesafe/jev-1.14",
+    "status": 500
+   },
+   {
+    "case": "untagged",
+    "kind": "chat",
+    "model": "google/gemini-4-hydrogen",
+    "status": 500
+   }
+  ],
+  "why": "the only model calls were the untagged turn's two, both refused by the stub (500); the stub never forwards"
+ }
+}
