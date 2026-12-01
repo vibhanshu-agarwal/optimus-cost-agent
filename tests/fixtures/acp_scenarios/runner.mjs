@@ -59,6 +59,7 @@ function heldTarget(stepIndex) {
   const seen = {};
   for (const [index, step] of scenario.steps.entries()) {
     for (const call of step.expect?.calls ?? []) {
+      if (call === "answer") continue; // a permission-answer marker, not an upstream call
       const [kind, name] = call.split(" ");
       const position = seen[call] ?? 0;
       seen[call] = position + 1;

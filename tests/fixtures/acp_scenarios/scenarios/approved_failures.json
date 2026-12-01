@@ -1,0 +1,20 @@
+{
+  "name": "approved_failures",
+  "about": "An approved plan that cannot be applied ends with a stated result and changes nothing (#717's neighbourhood, reachable without fault injection): a file under an existing file, a path the file policy refuses, and a file onto an existing folder. The policy-refused step asks for approval first; #759 moves that refusal before the approval and changes the step.",
+  "stub": {
+    "F1-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE README.md/x.py\nx = 1\n"}]},
+    "F2-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE .env\na = 1\n"}]},
+    "F3-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE d/x.py\nx = 1\n"}]},
+    "F4-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE d\nx = 2\n"}]}
+  },
+  "steps": [
+    {"id": "under-a-file", "prompt": "[s:F1-a] Write README.md/x.py.", "answers": ["approve"],
+     "expect": {"calls": ["systemone F1-a", "chat F1-a", "answer"], "stop": ["end_turn", "failed"], "text": "was not applied", "usage": "reported"}},
+    {"id": "policy-refused", "prompt": "[s:F2-a] Write the environment settings file.", "answers": ["approve"],
+     "expect": {"calls": ["systemone F2-a", "chat F2-a", "answer"], "stop": ["end_turn", "failed"], "text": "A safety check refused the file change", "usage": "reported"}},
+    {"id": "make-folder", "prompt": "[s:F3-a] Write d/x.py.", "answers": ["approve"],
+     "expect": {"calls": ["systemone F3-a", "chat F3-a", "answer"], "stop": ["end_turn", "completed"], "files": {"d/": "<dir>", "d/x.py": "x = 1\n"}, "usage": "reported"}},
+    {"id": "onto-a-folder", "prompt": "[s:F4-a] Write d.", "answers": ["approve"],
+     "expect": {"calls": ["systemone F4-a", "chat F4-a", "answer"], "stop": ["end_turn", "failed"], "text": "was not applied", "usage": "reported"}}
+  ]
+}

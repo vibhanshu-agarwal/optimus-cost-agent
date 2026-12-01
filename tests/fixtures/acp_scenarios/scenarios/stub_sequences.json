@@ -10,10 +10,10 @@
   },
   "steps": [
     {"id": "plan-in-two-calls", "prompt": "[s:P1-a] Read the readme, then write two.py.", "answers": ["approve"],
-     "expect": {"calls": ["systemone P1-a", "chat P1-a", "chat P1-a"], "stop": ["end_turn", "completed"], "files": {"two.py": "two\n"},
+     "expect": {"calls": ["systemone P1-a", "chat P1-a", "chat P1-a", "answer"], "stop": ["end_turn", "completed"], "files": {"two.py": "two\n"},
                 "text": "Planning turn 2 of 10", "usage": "reported"}},
     {"id": "complex-tier", "prompt": "[s:P2-a] Write three.py.", "answers": ["approve"],
-     "expect": {"calls": ["systemone P2-a", "chat P2-a"], "stop": ["end_turn", "completed"], "files": {"three.py": "three\n"},
+     "expect": {"calls": ["systemone P2-a", "chat P2-a", "answer"], "stop": ["end_turn", "completed"], "files": {"three.py": "three\n"},
                 "text": "Auto: complex", "usage": "reported"}},
     {"id": "cancel-in-call", "prompt": "[s:P3-a] Write four.py.", "cancel": "in_model_call",
      "expect": {"calls": ["systemone P3-a", "chat P3-a"], "stop": ["cancelled", "cancelled"], "max_seconds": 5,

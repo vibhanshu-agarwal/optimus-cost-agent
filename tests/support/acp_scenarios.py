@@ -7,13 +7,21 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
     "answers": [optionId...]  the turn's permission requests, in order; none means it must ask none,
     "cancel": "on_permission" | "in_model_call"  (optional; in_model_call needs exactly one delayed reply in the turn),
     "expect": {
-      "calls": ["systemone <case>" | "chat <case>", ...]  every upstream call made during this turn, in order,
-      "stop": [stopReason, _meta.outcome],
+      "calls": ["systemone <case>" | "chat <case>" | "answer", ...]  every upstream call made during this turn, and
+               every permission answer the client sent ("answer", any outcome, a cancelled one included), in the order
+               they happened; one "answer" per scripted answer, or one for an on_permission cancel,
+      "stop": [stopReason, _meta.outcome]  (outcome null for a reply without one, such as a local slash command),
       "usage": "reported" (one usage_update with the session's total cost) | "unknown" (one, without a cost: the
                session's cost is incomplete) | "none",
       "files": {path: text | "<dir>" (for "name/") | null (deleted)}  changes from the previous step,
       "options": [["optionId:kind", ...] per permission request]  (optional),
-      "text": substring of the agent's message text  (optional),
+      "text": a substring, or a list of substrings, of the agent's message text  (optional),
+      "chat_models": [label, ...]  one label per chat call in the turn: equal labels mean the same model, different
+                     labels different models; "auto" is the model the turn's "Auto: <tier> → <model>" line names, and
+                     "escalated" the one its "Auto: escalating to <model>:" line names (no model id is written here;
+                     models are configuration)  (optional),
+      "trace": [{"message": text, "data": {key: value}}]  rows Optimus's own debug trace must hold during the turn,
+               each with at least those data values  (optional),
       "max_seconds": the turn's longest acceptable duration; for a cancelled turn, from the cancel to the reply (optional),
       "gaps": {"usage" | "max_seconds": "#<issue>"}  (optional) a known bug with one exact failure: "usage" is no
               usage_update at all, "max_seconds" is a turn slower than the limit. Every expectation states the correct
@@ -31,7 +39,7 @@ from typing import Any
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "acp_scenarios"
 SCENARIO_DIR = FIXTURE / "scenarios"
-SCENARIOS = ("core_turns", "stub_sequences")  # every tracked scenario file (tests/unit/tools/test_acp_scenario_files.py)
+SCENARIOS = ("approved_failures", "core_turns", "loop_control", "quoted_paths", "slash_commands", "stub_sequences")  # every tracked scenario file (tests/unit/tools/test_acp_scenario_files.py)
 ACTIONS = ("prompt", "set_mode", "set_config")
 CANCELS = ("on_permission", "in_model_call")
 USAGE = ("reported", "unknown", "none")
@@ -39,6 +47,8 @@ GAPS = ("usage", "max_seconds")
 CALL = re.compile(r"(systemone|chat) ([A-Za-z0-9-]{1,16})")
 ISSUE = re.compile(r"#[0-9]+")
 DIR = "<dir>"
+ANSWER = "answer"
+EXPECT_KEYS = ("calls", "stop", "usage", "files", "options", "text", "max_seconds", "gaps", "chat_models", "trace")
 
 
 def _stub_module() -> Any:
@@ -53,8 +63,25 @@ def load(name: str) -> dict[str, Any]:
     return json.loads((SCENARIO_DIR / f"{name}.json").read_text(encoding="utf-8"))
 
 
+# chat_models labels bound to the model the agent names in its own Auto lines. A model id may hold a colon, so the
+# escalation id runs to the notice's ": " delimiter (an id holds no space).
+NAMED_MODELS = {"auto": re.compile(r"Auto: \w+ → (\S+)"), "escalated": re.compile(r"Auto: escalating to (\S+): ")}
+
+
+def named_model(text: str, label: str) -> str | None:
+    """The model the agent's text names for a reserved chat_models label, with markdown escapes removed."""
+    match = NAMED_MODELS[label].search(text.replace("\\", ""))
+    return None if match is None else match.group(1)
+
+
 def calls_of(step: dict[str, Any]) -> list[str]:
+    """The step's expected sequence: upstream calls and "answer" markers, in order."""
     return list(step.get("expect", {}).get("calls", []))
+
+
+def model_calls_of(step: dict[str, Any]) -> list[str]:
+    """The step's expected upstream calls only."""
+    return [call for call in calls_of(step) if call != ANSWER]
 
 
 def scenario_problems(name: str, scenario: Any) -> list[str]:
@@ -100,15 +127,16 @@ def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter
     expect = step.get("expect")
     if set(step) - {"id", "prompt", "answers", "cancel", "expect"} or not isinstance(step.get("prompt"), str) or not isinstance(expect, dict):
         return ["a prompt step takes id, prompt (text), answers, cancel and expect (required)"]
-    if set(expect) - {"calls", "stop", "usage", "files", "options", "text", "max_seconds", "gaps"} or not {"calls", "stop", "usage"} <= set(expect):
-        return ["expect needs calls, stop and usage, and may add files, options, text, max_seconds and gaps"]
+    if set(expect) - set(EXPECT_KEYS) or not {"calls", "stop", "usage"} <= set(expect):
+        return [f"expect needs calls, stop and usage, and may add the rest of {EXPECT_KEYS}"]
     problems = []
     if step.get("cancel", CANCELS[0]) not in CANCELS or ("cancel" in step and "answers" in step):
         problems.append(f"cancel is one of {CANCELS}, and a cancelled turn scripts no answers")
     if not (isinstance(step.get("answers", []), list) and all(isinstance(a, str) for a in step.get("answers", []))):
         problems.append("answers is a list of optionIds")
-    if not (isinstance(expect["stop"], list) and len(expect["stop"]) == 2 and all(isinstance(s, str) for s in expect["stop"])):
-        problems.append("stop is [stopReason, outcome]")
+    stop = expect["stop"]
+    if not (isinstance(stop, list) and len(stop) == 2 and isinstance(stop[0], str) and (stop[1] is None or isinstance(stop[1], str))):
+        problems.append("stop is [stopReason, outcome], outcome null for a reply without one")
     if expect["usage"] not in USAGE:
         problems.append(f"usage is one of {USAGE}")
     files = expect.get("files", {})
@@ -118,8 +146,12 @@ def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter
         problems.append(f"files maps a file path to its text, a 'name/' path to {DIR!r}, or either to null (deleted)")
     if "options" in expect and not (isinstance(expect["options"], list) and all(isinstance(o, list) for o in expect["options"])):
         problems.append("options is a list of optionId:kind lists, one per permission request")
-    if "text" in expect and not isinstance(expect["text"], str):
-        problems.append("text is a string")
+    text = expect.get("text", "")
+    if not (isinstance(text, str) or (isinstance(text, list) and text and all(isinstance(t, str) and t for t in text))):
+        problems.append("text is a string or a non-empty list of strings")
+    trace = expect.get("trace", [])
+    if not (isinstance(trace, list) and all(isinstance(t, dict) and set(t) == {"message", "data"} and isinstance(t["message"], str) and isinstance(t["data"], dict) for t in trace)):
+        problems.append("trace is a list of {'message': text, 'data': {key: value}}")
     if "max_seconds" in expect and not (type(expect["max_seconds"]) in (int, float) and expect["max_seconds"] > 0):
         problems.append("max_seconds is a positive number")
     gaps = expect.get("gaps", {})
@@ -130,11 +162,20 @@ def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter
     calls = expect["calls"]
     if not isinstance(calls, list):
         return [*problems, "calls is a list"]
+    answers_due = 1 if step.get("cancel") == "on_permission" else len(step.get("answers", [])) if isinstance(step.get("answers", []), list) else 0
+    if calls.count(ANSWER) != answers_due:
+        problems.append(f"calls needs one {ANSWER!r} per permission answer: {answers_due} here")
+    chats = sum(1 for call in calls if isinstance(call, str) and call.startswith("chat "))
+    models = expect.get("chat_models")
+    if "chat_models" in expect and not (isinstance(models, list) and len(models) == chats and all(isinstance(m, str) and m for m in models)):
+        problems.append(f"chat_models needs one label per chat call: {chats} here")
     delayed = 0
     for call in calls:
+        if call == ANSWER:
+            continue
         match = CALL.fullmatch(call) if isinstance(call, str) else None
         if match is None:
-            problems.append(f"call {call!r} is not 'systemone <case>' or 'chat <case>'")
+            problems.append(f"call {call!r} is not 'systemone <case>', 'chat <case>' or {ANSWER!r}")
             continue
         kind, case = match.groups()
         replies = stub.get(case, {}).get(kind, [])
