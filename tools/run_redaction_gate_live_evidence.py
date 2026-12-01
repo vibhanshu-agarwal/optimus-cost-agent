@@ -195,6 +195,12 @@ def validate_evidence_roots(
     )
 
 
+def _refuse_launch_handle(launch_approval_id: str | None) -> None:
+    """A one-shot handle would have to go into the workspace acpx config (tools.acpx_runner_cli.LAUNCH_HANDLE_FLAGS)."""
+    if launch_approval_id:
+        raise LiveEvidenceError("launch_approval_handle_unsupported")
+
+
 def resolve_acpx() -> tuple[list[str], str]:
     """The project's pinned acpx (tools.acpx_runner_cli), as a command prefix, and its version."""
     try:
@@ -561,6 +567,17 @@ def _drive_acpx_into_gate(
     except AcpxClientError:
         raise LiveEvidenceError("acpx_agent_config_refused") from None
     try:
+        if process.returncode != 0:
+            # Kept, through the gate, as failure output, never as session evidence.
+            failure = stdout_path if stdout_path.is_file() and stdout_path.stat().st_size > 0 else stderr_path
+            _promote_and_record(
+                source_path=failure,
+                destination_root=roots.output_root,
+                artifact_kind=ArtifactKind.TEXT,
+                artifact_role="acpx_failure_output",
+                runtime=runtime,
+            )
+            raise LiveEvidenceError("acpx_exit_nonzero")
         if stdout_path.is_file() and stdout_path.stat().st_size > 0:
             return _promote_and_record(
                 source_path=stdout_path,
@@ -592,6 +609,7 @@ def run_verify(
     drive_acp: bool = False,
     launch_approval_id: str | None = None,
 ) -> dict[str, Any]:
+    _refuse_launch_handle(launch_approval_id)
     workspace = workspace_root.resolve()
     forbidden = (workspace, REPO_ROOT.resolve())
     roots = validate_evidence_roots(
@@ -780,6 +798,7 @@ def run_drive_acp_only(
     launch_approval_id: str | None = None,
 ) -> dict[str, Any]:
     """Capture only the acpx→agent session through the gate (no fixture suite)."""
+    _refuse_launch_handle(launch_approval_id)
     workspace = workspace_root.resolve()
     forbidden = (workspace, REPO_ROOT.resolve())
     roots = validate_evidence_roots(

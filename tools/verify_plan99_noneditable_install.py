@@ -6,8 +6,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -16,9 +14,9 @@ from typing import Sequence
 from urllib.parse import urlparse
 
 try:
-    from tools.acpx_runner_cli import agent_config, pinned_acpx_version, resolve_pinned_acpx
+    from tools.acpx_runner_cli import AcpxClientError, agent_config, pinned_acpx_version, resolve_pinned_acpx
 except ModuleNotFoundError:  # run as a script: tools/ itself is sys.path[0]
-    from acpx_runner_cli import agent_config, pinned_acpx_version, resolve_pinned_acpx  # type: ignore[no-redef]
+    from acpx_runner_cli import AcpxClientError, agent_config, pinned_acpx_version, resolve_pinned_acpx  # type: ignore[no-redef]
 
 
 class VerificationError(RuntimeError):
@@ -78,24 +76,6 @@ def build_offline_commands(
     ]
 
 
-def _resolve_executable(executable: str) -> str:
-    """Resolve shell shims (e.g. npm's acpx.CMD) to an absolute path for shell=False."""
-    resolved = shutil.which(executable)
-    if resolved:
-        return resolved
-    candidate = Path(executable)
-    if candidate.exists():
-        return str(candidate.resolve())
-    raise VerificationError(f"executable not found: {executable}")
-
-
-def live_acpx_command(acpx_executable: str | None) -> list[str]:
-    """The acpx the live check drives: an explicit --acpx executable, else the project's pinned acpx."""
-    if acpx_executable:
-        return [_resolve_executable(acpx_executable)]
-    return resolve_pinned_acpx()[0]
-
-
 def validate_live_prerequisites(
     *,
     acpx_command: Sequence[str],
@@ -116,7 +96,7 @@ def validate_live_prerequisites(
         shell=False,
     )
     pin = pinned_acpx_version()
-    if version.returncode != 0 or re.search(rf"\b{re.escape(pin)}\b", version.stdout + version.stderr) is None:
+    if version.returncode != 0 or version.stdout.strip() != pin:
         raise VerificationError(f"acpx must report the pinned version {pin}")
     redis_url = environment.get("OPTIMUS_REDIS_URL", "redis://127.0.0.1:6379")
     parsed = urlparse(redis_url)
@@ -398,14 +378,13 @@ def parse_live_output(output: str) -> list[dict[str, object]]:
             record = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(record, dict):
+        if isinstance(record, dict) and record.get("jsonrpc") == "2.0":
             records.append(record)
     if not records:
-        raise VerificationError("acpx returned no usable JSON evidence")
-    rendered = json.dumps(records, sort_keys=True).casefold()
-    if "end_turn" not in rendered and "end-turn" not in rendered:
+        raise VerificationError("acpx returned no usable JSON-RPC evidence")
+    if not any(isinstance(record.get("result"), dict) and record["result"].get("stopReason") == "end_turn" for record in records):
         raise VerificationError("acpx evidence has no end-turn reason")
-    if "permission" not in rendered and "approval" not in rendered and "approved" not in rendered:
+    if not any(record.get("method") == "session/request_permission" for record in records):
         raise VerificationError("acpx evidence has no permission approval evidence")
     return records
 
@@ -413,7 +392,10 @@ def parse_live_output(output: str) -> list[dict[str, object]]:
 def _live(args: argparse.Namespace) -> dict[str, object]:
     offline_evidence = _offline(args)
     config_root = args.scratch_root.resolve() / "operator-config"
-    acpx = live_acpx_command(args.acpx)
+    try:
+        acpx = resolve_pinned_acpx()[0]
+    except AcpxClientError as exc:
+        raise VerificationError(str(exc)) from None
     validate_live_prerequisites(
         acpx_command=acpx,
         report_path=args.report,
@@ -492,7 +474,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--model")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--uv", default="uv")
-    parser.add_argument("--acpx", help="an acpx executable to drive instead of the project's pinned acpx")
     args = parser.parse_args(argv)
     try:
         evidence = _live(args) if args.live else _offline(args)

@@ -167,8 +167,8 @@ def parse_jsonl_records(text: str) -> list[dict[str, Any]]:
 
 
 def extract_acp_results(records: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Every JSON-RPC ``result`` object observed in the captured transcript."""
-    return [record["result"] for record in records if isinstance(record.get("result"), dict)]
+    """Every JSON-RPC ``result`` object observed in the captured transcript (records shaped as JSON-RPC 2.0 only)."""
+    return [record["result"] for record in records if record.get("jsonrpc") == "2.0" and isinstance(record.get("result"), dict)]
 
 
 def _find_forbidden_fields(obj: Any, *, path: str = "$") -> list[str]:

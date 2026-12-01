@@ -241,7 +241,7 @@
    "launches": 1,
    "verdict": "non_python",
    "tools": [
-    "node",
+    "acpx",
     "--version"
    ]
   },

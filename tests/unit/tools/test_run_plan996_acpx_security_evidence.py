@@ -60,7 +60,7 @@ PINNED_ACPX = ["node", "C:/x/cli.js"]
 @pytest.fixture(autouse=True)
 def _pinned_acpx(monkeypatch: pytest.MonkeyPatch) -> None:
     """main() drives the project's pinned acpx; unit tests never need node or its node_modules."""
-    monkeypatch.setattr(capture_tool, "resolve_pinned_acpx", lambda: (list(PINNED_ACPX), "0.23.0"))
+    monkeypatch.setattr(capture_tool, "pinned_acpx_command", lambda: list(PINNED_ACPX))
 
 
 class FakeKeyring:
@@ -613,12 +613,12 @@ def test_main_default_path_never_resolves_optimus_agent(
         queried_names.append(name)
         return None
 
-    def pinned_spy() -> tuple[list[str], str]:
+    def pinned_spy() -> list[str]:
         queried_names.append("pinned-acpx")
-        return list(PINNED_ACPX), "0.23.0"
+        return list(PINNED_ACPX)
 
     monkeypatch.setattr(capture_tool.shutil, "which", which_spy)
-    monkeypatch.setattr(capture_tool, "resolve_pinned_acpx", pinned_spy)
+    monkeypatch.setattr(capture_tool, "pinned_acpx_command", pinned_spy)
     monkeypatch.setattr(capture_tool, "authorize_capture", lambda **_kwargs: object())
     monkeypatch.setattr(capture_tool, "append_authorized_audit", lambda _capture: object())
     monkeypatch.setattr(
@@ -1404,7 +1404,7 @@ def test_capability_gap_default_capture_remains_version_only(
     _patch_keyring(monkeypatch, keyring)
     monkeypatch.setattr(capture_tool.os, "environ", environment)
     # The default capture really spawns `<acpx> --version`; the interpreter stands in for the pinned acpx.
-    monkeypatch.setattr(capture_tool, "resolve_pinned_acpx", lambda: ([sys.executable], "0.23.0"))
+    monkeypatch.setattr(capture_tool, "pinned_acpx_command", lambda: [sys.executable])
 
     output_dir = tmp_path / "output"
     assert main(
@@ -2489,7 +2489,7 @@ def test_default_version_spawn_uses_system_only_client_environment(
 
     monkeypatch.setattr(capture_tool.shutil, "which", which)
     # The default capture really spawns `<acpx> --version`; the interpreter stands in for the pinned acpx.
-    monkeypatch.setattr(capture_tool, "resolve_pinned_acpx", lambda: ([sys.executable], "0.23.0"))
+    monkeypatch.setattr(capture_tool, "pinned_acpx_command", lambda: [sys.executable])
 
     real_popen = subprocess.Popen
     popen_calls: list[tuple[list[str], dict[str, object]]] = []
@@ -2558,89 +2558,39 @@ def test_evidence_run_nonce_is_rejected_before_authorize(
     assert "evidence-run-nonce" in capsys.readouterr().err
 
 
-def test_agent_invocation_elevated_drive_session_passes_grant_only_to_inner_agent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_an_elevated_drive_session_is_refused_before_anything_happens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The outer gate stays ordinary; only the inner agent's argv (in .acpxrc.json) receives the grant."""
-    calls: list[dict[str, object]] = []
-    spawned: dict[str, object] = {}
+    """The grant would have to go into the workspace .acpxrc.json, which a reviewed handoff must replace first."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     _patch_keyring(monkeypatch, FakeKeyring())
-
-    def spy_authorize(**kwargs: object) -> object:
-        calls.append(dict(kwargs))
-        return SimpleNamespace(
-            authorized=SimpleNamespace(launch_session_id=kwargs["launch_session_id"])
-        )
-
-    def fake_capture(*_args: object, command: list[str], output_dir: Path, **_kwargs: object) -> CaptureResult:
-        spawned["command"] = list(command)
-        spawned["config"] = json.loads((workspace / ".acpxrc.json").read_text(encoding="utf-8"))
-        output_dir.mkdir(parents=True, exist_ok=True)
-        (output_dir / "transcript.stdout").write_text("{}\n", encoding="utf-8")
-        return CaptureResult(0, {})
-
-    monkeypatch.setattr(capture_tool, "authorize_capture", spy_authorize)
-    monkeypatch.setattr(capture_tool, "append_authorized_audit", lambda _capture: object())
-    monkeypatch.setattr(capture_tool, "_capture_to_disk", fake_capture)
-    monkeypatch.setattr(capture_tool, "_parse_session_result", lambda _transcript: object())
-    monkeypatch.setattr(capture_tool, "_collect_external_session_evidence", lambda **_kwargs: object())
-    monkeypatch.setattr(
-        capture_tool,
-        "_snapshot_run_scoped_launch_logs",
-        lambda **_kwargs: SimpleNamespace(
-            child_key_names=(),
-            elevated_comparison_record_present=True,
-            rule_counts={},
-        ),
-    )
-    monkeypatch.setattr(capture_tool, "_known_secrets", lambda _capture: ())
-    monkeypatch.setattr(capture_tool, "_joined_scan", lambda *_a, **_k: {"hit": False, "rules_fired": [], "scanned_artifacts": []})
-    monkeypatch.setattr(capture_tool, "_write_evidence_manifest", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        capture_tool.shutil,
-        "which",
-        lambda name: name if name in {"acpx", "optimus-agent"} else None,
-    )
+    monkeypatch.setattr(capture_tool, "authorize_capture", pytest.fail)
+    monkeypatch.setattr(capture_tool, "append_authorized_audit", pytest.fail)
+    monkeypatch.setattr(capture_tool, "_capture_to_disk", pytest.fail)
+    monkeypatch.setattr(capture_tool.shutil, "which", lambda name: name if name == "optimus-agent" else None)
 
     assert main([
         "capture",
-        "--workspace", str(tmp_path / "workspace"),
+        "--workspace", str(workspace),
         "--output-dir", str(tmp_path / "output"),
         "--mode", "elevated",
         "--diagnostic-grant-id", "grant_inner_only",
         "--drive-session",
         "--evidence-run-nonce", "run_0123456789abcdef01234567",
-    ]) == 0
-    assert calls == [{
-        "workspace": tmp_path / "workspace",
-        "environment": capture_tool.os.environ,
-        "launch_approval_id": None,
-        "launch_session_id": calls[0]["launch_session_id"],
-        "diagnostic_grant_id": None,
-        "drive_session": True,
-    }]
-    command = spawned["command"]
-    assert isinstance(command, list)
-    assert command[:2] == PINNED_ACPX
-    assert "--agent" not in command
-    assert command[command.index("exec") - 1] == capture_tool.AGENT_NAME
-    assert "grant_inner_only" not in command
-    agent_argv = spawned["config"]["agents"][capture_tool.AGENT_NAME]["argv"]
-    assert agent_argv[0] == "optimus-agent"
-    assert agent_argv[-2:] == ["--diagnostic-grant-id", "grant_inner_only"]
-    assert agent_argv[agent_argv.index("--launch-session-id") + 1] == calls[0]["launch_session_id"]
-    assert not (workspace / ".acpxrc.json").exists()
+    ]) == 2
+    assert "--drive-session cannot carry --diagnostic-grant-id" in capsys.readouterr().err
+    assert list(workspace.iterdir()) == []
+    assert not (tmp_path / "output").exists()
 
 
 def test_main_maps_pinned_acpx_unavailable_to_exit_2_before_authorization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def unavailable() -> tuple[list[str], str]:
+    def unavailable() -> list[str]:
         raise capture_tool.AcpxClientError("acpx 0.23.0 is not installed")
 
-    monkeypatch.setattr(capture_tool, "resolve_pinned_acpx", unavailable)
+    monkeypatch.setattr(capture_tool, "pinned_acpx_command", unavailable)
     monkeypatch.setattr(capture_tool, "authorize_capture", pytest.fail)
 
     arguments = ["capture", "--workspace", str(tmp_path / "workspace"), "--output-dir", str(tmp_path / "output"), "--mode", "ordinary"]

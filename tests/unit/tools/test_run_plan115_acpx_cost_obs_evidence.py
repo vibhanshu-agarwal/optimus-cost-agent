@@ -270,17 +270,27 @@ def test_extract_acp_results_collects_every_result_object() -> None:
 
 
 def test_verify_acp_results_passes_on_clean_transcript() -> None:
-    records = [{"id": 1, "result": {"ledger_run_total_cost_usd": "0.02", "ledger_run_total_billing_units": 3}}]
+    records = [{"jsonrpc": "2.0", "id": 1, "result": {"ledger_run_total_cost_usd": "0.02", "ledger_run_total_billing_units": 3}}]
 
     results = verify_acp_results(records)
 
     assert len(results) == 1
 
 
+def test_results_come_only_from_json_rpc_records() -> None:
+    """acpx may write non-JSON-RPC records (lifecycle, errors); a "result" key there is not an ACP result."""
+    records = [
+        {"jsonrpc": "2.0", "id": 1, "result": {"ledger_run_total_cost_usd": "0.02"}},
+        {"type": "lifecycle", "result": {"ledger_run_total_cost_usd": "9.99"}},
+    ]
+
+    assert extract_acp_results(records) == [{"ledger_run_total_cost_usd": "0.02"}]
+
+
 def test_verify_acp_results_rejects_transcript_with_a_retired_field_anywhere() -> None:
     records = [
-        {"id": 1, "result": {"ledger_run_total_cost_usd": "0.02"}},
-        {"id": 2, "result": {_FORBIDDEN_LEDGER_TOTAL: 7}},
+        {"jsonrpc": "2.0", "id": 1, "result": {"ledger_run_total_cost_usd": "0.02"}},
+        {"jsonrpc": "2.0", "id": 2, "result": {_FORBIDDEN_LEDGER_TOTAL: 7}},
     ]
 
     with pytest.raises(RetiredAccountingFieldError):

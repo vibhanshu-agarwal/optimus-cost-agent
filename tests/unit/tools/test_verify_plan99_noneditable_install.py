@@ -73,11 +73,12 @@ def test_live_mode_requires_real_acpx_and_explicit_report(tmp_path):
         )
 
 
-def test_live_acpx_command_prefers_an_explicit_executable_else_the_pinned_acpx(monkeypatch):
-    monkeypatch.setattr(verifier.shutil, "which", lambda name: rf"C:\tools\{name}.exe")
-    monkeypatch.setattr(verifier, "resolve_pinned_acpx", lambda: (["node", "C:/x/cli.js"], "0.23.0"))
-    assert verifier.live_acpx_command("acpx") == [r"C:\tools\acpx.exe"]
-    assert verifier.live_acpx_command(None) == ["node", "C:/x/cli.js"]
+def test_live_mode_offers_no_acpx_override_and_drives_only_the_pinned_acpx():
+    """An --acpx override could name any executable on PATH, including the frozen global 0.12 or an npm shim."""
+    with pytest.raises(SystemExit):
+        verifier.main(["--wheel-dir", "w", "--scratch-root", "s", "--live", "--acpx", "acpx"])
+    source = Path("tools/verify_plan99_noneditable_install.py").read_text(encoding="utf-8")
+    assert "acpx = resolve_pinned_acpx()[0]" in source
 
 
 def test_sanitized_evidence_rejects_secret_values():
@@ -119,24 +120,38 @@ def test_live_prerequisites_check_acpx_redis_and_credentials(
     )
     assert version_commands == [["node", "C:/x/cli.js", "--version"]]
 
-    # The frozen global 0.12 install no longer satisfies the live check.
-    reported["stdout"] = "0.12.0\n"
-    with pytest.raises(VerificationError, match="pinned version 0.23.0"):
-        verifier.validate_live_prerequisites(
-            acpx_command=["node", "C:/x/cli.js"],
-            report_path=tmp_path / "report.md",
-            config_root=tmp_path,
-            environ={"OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379"},
-        )
+    # The frozen global 0.12 install, a pre-release or a decorated version string does not satisfy the live check.
+    for other in ("0.12.0\n", "0.23.0-beta.1\n", "acpx 0.23.0\n"):
+        reported["stdout"] = other
+        with pytest.raises(VerificationError, match="pinned version 0.23.0"):
+            verifier.validate_live_prerequisites(
+                acpx_command=["node", "C:/x/cli.js"],
+                report_path=tmp_path / "report.md",
+                config_root=tmp_path,
+                environ={"OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379"},
+            )
+
+
+_PERMISSION = '{"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{}}'
+_END_TURN = '{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}'
 
 
 def test_parse_live_output_requires_end_turn_and_permission_evidence():
-    records = parse_live_output(
-        '{"event":"permission_request"}\n{"stop_reason":"end_turn"}\n'
-    )
+    records = parse_live_output(f"{_PERMISSION}\n{_END_TURN}\n")
     assert len(records) == 2
     with pytest.raises(VerificationError, match="end-turn"):
-        parse_live_output('{"event":"permission_request"}\n')
+        parse_live_output(f"{_PERMISSION}\n")
+    with pytest.raises(VerificationError, match="permission"):
+        parse_live_output(f"{_END_TURN}\n")
+
+
+def test_parse_live_output_takes_evidence_only_from_json_rpc_records():
+    """Words in a non-JSON-RPC record (an acpx lifecycle or error record) are not protocol evidence."""
+    lookalikes = '{"event":"permission_request"}\n{"stop_reason":"end_turn","approved":true}\n'
+    with pytest.raises(VerificationError, match="no usable JSON-RPC evidence"):
+        parse_live_output(lookalikes)
+    with pytest.raises(VerificationError, match="permission"):
+        parse_live_output(lookalikes + f"{_END_TURN}\n")
 
 
 def test_script_delegates_acp_protocol_to_acpx():
@@ -163,13 +178,6 @@ def test_live_gateway_log_status_uses_live_workspace_path():
     source = Path("tools/verify_plan99_noneditable_install.py").read_text(encoding="utf-8")
     assert 'gateway_log = workspace / ".optimus" / "local-gateway.log"' in source
     assert 'gateway_log = Path(str(paths["gateway_log"]))' not in source
-
-
-def test_resolve_executable_uses_shutil_which(tmp_path, monkeypatch):
-    shim = tmp_path / "acpx.CMD"
-    shim.write_text("@echo off\n", encoding="utf-8")
-    monkeypatch.setattr(verifier.shutil, "which", lambda _name: str(shim))
-    assert verifier._resolve_executable("acpx") == str(shim)
 
 
 def test_safe_env_sets_redis_and_gateway_defaults_only_when_unset(tmp_path, monkeypatch):

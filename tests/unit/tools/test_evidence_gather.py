@@ -1298,6 +1298,58 @@ def test_collect_refuses_to_overwrite_an_existing_acpx_config(
     assert operator_config.read_text(encoding="utf-8") == '{"agents": {}}\n'
 
 
+def test_collect_refuses_a_one_shot_launch_handle_before_anything_is_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The handle would have to go into the workspace .acpxrc.json; a durable approval is the supported path."""
+    gather = _gather()
+    capture, workspace, agent, ndjson_path = _prepare_collect_workspace(tmp_path)
+    assert (
+        gather.main(["prepare", "--scenario", str(FIXTURE.resolve()), "--capture-root", str(capture), "--bind", "model=operator-supplied"])
+        == 0
+    )
+    from tools.evidence_gather_support import acp as acp_mod
+
+    monkeypatch.setattr(acp_mod, "resolve_acpx", pytest.fail)
+    monkeypatch.setattr(acp_mod, "spawn_acpx", pytest.fail)
+    before = sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*"))
+
+    code = gather.main(
+        [
+            "collect",
+            "--scenario",
+            str(FIXTURE.resolve()),
+            "--capture-root",
+            str(capture),
+            "--bind",
+            "model=operator-supplied",
+            "--workspace-root",
+            str(workspace),
+            "--agent-executable",
+            str(agent),
+            "--prompt",
+            "ping",
+            "--timeout-seconds",
+            "30",
+            "--ndjson-path",
+            str(ndjson_path.resolve()),
+            "--correlate-session-id",
+            "auto",
+            "--correlate-request-id",
+            "auto",
+            "--correlate-run-id",
+            "auto",
+            "--debug-session-id",
+            "auto",
+            "--launch-approval-id",
+            "one-shot-handle",
+        ]
+    )
+    assert code == 2
+    assert capsys.readouterr().err.strip().splitlines()[-1] == "launch_approval_handle_unsupported"
+    assert sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*")) == before
+
+
 # --- Task 6: Zed crash-log collection ---
 
 

@@ -146,7 +146,7 @@ The legacy live Gateway harnesses (`test_gateway_live.py` and `test_gateway_live
 npm ci --ignore-scripts --prefix tests/fixtures/acp_scenarios
 ```
 
-They run its `dist/cli.js` on `node`. They pass the agent as an argv in a `.acpxrc.json` they create in the workspace for that run and delete afterwards; it is gitignored, and a run refuses to start if one already exists there. To upgrade acpx, change the pin and the lockfile, run `npm ci`, then rerun the #748 scenario suite and one `acpx` CLI smoke before merging.
+They run its `dist/cli.js` on `node`. They pass the agent as an argv in a `.acpxrc.json` they create in the workspace for that run and delete afterwards; it is gitignored, and a run refuses to start if one already exists there. Because that file sits in the workspace, these tools refuse one-shot launch handles: the collector's and redaction gate's `--launch-approval-id`, and a Plan 9.96 driven session's `--diagnostic-grant-id`. Use a durable approval instead. To upgrade acpx, change the pin and the lockfile, run `npm ci`, then rerun the #748 scenario suite and one `acpx` CLI smoke before merging.
 
 The global install on `PATH` stays at acpx 0.12.0, and nothing maintained uses it. Tools frozen with evidence recorded against it keep resolving it from `PATH`: FU-9, FU-10, Plan 12.10 M1 scale, the Plan 11.24 probe, the Plan 9.87 / 9.88 capture runners and the stage C runbook. Do not upgrade it. If it is lost, `npm install -g acpx@0.12.0` restores the version. Whether that reproduces the file hashes a frozen check pins is unverified.
 

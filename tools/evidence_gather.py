@@ -348,6 +348,8 @@ def _refuse_plan117_v5_on_legacy_route(scenario_path: Path) -> None:
 
 
 def _handle_collect(args: argparse.Namespace) -> int:
+    if args.launch_approval_id:
+        raise HostError("launch_approval_handle_unsupported")  # tools.acpx_runner_cli.LAUNCH_HANDLE_FLAGS
     scenario_path = require_existing_file(Path(args.scenario))
     _refuse_plan117_v5_on_legacy_route(scenario_path)
     capture_root = require_directory(Path(args.capture_root), create=False)

@@ -62,10 +62,10 @@ from optimus_security.sanitization import StreamingTextSanitizer
 
 try:
     from tools import process_tree
-    from tools.acpx_runner_cli import AcpxClientError, agent_config, resolve_pinned_acpx
+    from tools.acpx_runner_cli import AcpxClientError, agent_config, pinned_acpx_command
 except ModuleNotFoundError:  # run as a script: tools/ itself is sys.path[0]
     import process_tree  # type: ignore[no-redef]
-    from acpx_runner_cli import AcpxClientError, agent_config, resolve_pinned_acpx  # type: ignore[no-redef]
+    from acpx_runner_cli import AcpxClientError, agent_config, pinned_acpx_command  # type: ignore[no-redef]
 
 AGENT_NAME = "optimus-plan996"
 
@@ -1169,8 +1169,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if result != -1:
         return result
 
+    # Files only: no client process starts before authorization. The authorized capture runs `--version` itself.
     try:
-        acpx, _ = resolve_pinned_acpx()
+        acpx = pinned_acpx_command()
     except AcpxClientError as exc:
         print(f"acpx is required for controlled Plan 9.96 capture: {exc}", file=sys.stderr)
         return 2
@@ -1182,6 +1183,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(
             "optimus-agent: --mode elevated requires --diagnostic-grant-id "
             "(author one with optimus-trust run --elevated-debug)",
+            file=sys.stderr,
+        )
+        return 2
+    if args.drive_session and args.diagnostic_grant_id is not None:
+        print(
+            "optimus-agent: --drive-session cannot carry --diagnostic-grant-id: the grant would go into the "
+            "workspace acpx config (tools.acpx_runner_cli.LAUNCH_HANDLE_FLAGS)",
             file=sys.stderr,
         )
         return 2

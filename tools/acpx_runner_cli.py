@@ -10,6 +10,7 @@ never uses it.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -24,6 +25,10 @@ PINNED_ACPX_ROOT = REPO_ROOT / "tests" / "fixtures" / "acp_scenarios"
 AGENT_CONFIG_NAME = ".acpxrc.json"
 _AGENT_NAME = re.compile(r"[a-z][a-z0-9-]{0,47}")
 _EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+")
+# One-shot launch handles never go into a workspace file: a one-shot approval is consumed without checking the launch
+# session, and a diagnostic grant's session id travels in the same argv. Until a reviewed handoff exists, a run that
+# needs one is refused before anything is written (Codex, #748 step 6).
+LAUNCH_HANDLE_FLAGS = ("--launch-approval-id", "--diagnostic-grant-id")
 
 
 class AcpxClientError(RuntimeError):
@@ -39,25 +44,35 @@ def pinned_acpx_version() -> str:
     return pin
 
 
-def resolve_pinned_acpx() -> tuple[list[str], str]:
-    """The command prefix that runs the pinned acpx, and the version it reports.
+def _install_hint() -> str:
+    return f"install it with: npm ci --ignore-scripts --prefix {PINNED_ACPX_ROOT}"
 
-    It launches node with the package's dist/cli.js, not the npm .cmd shim. A shim would hand every argument, the
-    prompt included, to cmd.exe's parser. It refuses unless the installed package and `--version` both equal the pin.
+
+def pinned_acpx_command() -> list[str]:
+    """The command prefix that runs the pinned acpx, checked from its files alone; it starts no process.
+
+    It is node with the package's dist/cli.js, not the npm .cmd shim. A shim would hand every argument, the prompt
+    included, to cmd.exe's parser. A caller that may launch only through an authorized path (Plan 9.96) uses this and
+    lets that path run `--version`.
     """
     pin = pinned_acpx_version()
     package = PINNED_ACPX_ROOT / "node_modules" / "acpx"
-    hint = f"install it with: npm ci --ignore-scripts --prefix {PINNED_ACPX_ROOT}"
     try:
         installed = json.loads((package / "package.json").read_text(encoding="utf-8")).get("version")
     except (OSError, ValueError):
         installed = None
     if installed != pin:
-        raise AcpxClientError(f"acpx {pin} is not installed at {package} (found {installed!r}); {hint}")
+        raise AcpxClientError(f"acpx {pin} is not installed at {package} (found {installed!r}); {_install_hint()}")
     node = shutil.which("node")
     if node is None:
         raise AcpxClientError("node is not on PATH; the pinned acpx runs on Node.js")
-    command = [node, str(package / "dist" / "cli.js")]
+    return [node, str(package / "dist" / "cli.js")]
+
+
+def resolve_pinned_acpx() -> tuple[list[str], str]:
+    """pinned_acpx_command, plus a `--version` run that must report exactly the pin."""
+    pin = pinned_acpx_version()
+    command = pinned_acpx_command()
     completed = subprocess.run(  # noqa: S603
         [*command, "--version"],
         capture_output=True,
@@ -68,7 +83,9 @@ def resolve_pinned_acpx() -> tuple[list[str], str]:
     )
     reported = (completed.stdout or "").strip()
     if completed.returncode != 0 or reported != pin:
-        raise AcpxClientError(f"the pinned acpx reported {reported!r} (exit {completed.returncode}), expected {pin}; {hint}")
+        raise AcpxClientError(
+            f"the pinned acpx reported {reported!r} (exit {completed.returncode}), expected {pin}; {_install_hint()}"
+        )
     return command, reported
 
 
@@ -78,25 +95,33 @@ def agent_config(cwd: Path, name: str, argv: Sequence[str]) -> Iterator[list[str
 
     acpx 0.23 refuses raw --agent strings on Windows. It reads argv only from <--cwd>/.acpxrc.json or the user's global
     config. The file is created exclusively, so an operator's config or a concurrent run's is never overwritten. It is
-    removed only while it still holds exactly what this run wrote. The argv may carry a one-shot launch handle, and no
-    caller records it elsewhere. Yields the positional token that replaces `--agent <string>` in the acpx command.
+    removed only while it is still the file this run created (same file identity) holding exactly the bytes it wrote.
+    An argv carrying a one-shot launch handle is refused before anything is written. Yields the positional token that
+    replaces `--agent <string>` in the acpx command.
     """
     if not _AGENT_NAME.fullmatch(name):
         raise AcpxClientError(f"agent name {name!r} must be lowercase letters, digits and hyphens")
     if not argv or not all(isinstance(part, str) and part for part in argv):
         raise AcpxClientError("agent argv must be a non-empty list of non-empty strings")
+    handles = [flag for flag in LAUNCH_HANDLE_FLAGS if flag in argv]
+    if handles:
+        raise AcpxClientError(f"{', '.join(handles)} cannot go into a workspace acpx config; use a durable approval")
     path = cwd / AGENT_CONFIG_NAME
-    body = json.dumps({"agents": {name: {"argv": list(argv)}}}, indent=2) + "\n"
+    body = (json.dumps({"agents": {name: {"argv": list(argv)}}}, indent=2) + "\n").encode("utf-8")
     try:
-        with path.open("x", encoding="utf-8", newline="\n") as handle:
+        with path.open("xb") as handle:
             handle.write(body)
+            created = os.fstat(handle.fileno())
     except FileExistsError:
         raise AcpxClientError(f"{path} already exists; refusing to overwrite another run's or the operator's acpx config") from None
     try:
         yield [name]
     finally:
         try:
-            if path.read_text(encoding="utf-8") == body:
+            current = path.stat()
+            # shortcut: a replacement landing between this check and unlink would still be removed; a handle-based
+            # delete would close that window. Upgrade if an unattended process ever rewrites run workspaces.
+            if (current.st_dev, current.st_ino) == (created.st_dev, created.st_ino) and path.read_bytes() == body:
                 path.unlink()
         except FileNotFoundError:
             pass

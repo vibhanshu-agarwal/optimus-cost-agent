@@ -4,6 +4,7 @@ the global acpx on PATH."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -125,6 +126,41 @@ def test_a_bad_agent_name_or_argv_is_refused_before_anything_is_written(tmp_path
     with pytest.raises(cli.AcpxClientError), cli.agent_config(tmp_path, name, argv):
         pass
     assert not (tmp_path / ".acpxrc.json").exists()
+
+
+def test_a_replacement_with_the_same_bytes_is_left_alone(tmp_path: Path) -> None:
+    """Same content, different file: an operator who saved an identical config during the run keeps it."""
+    config = tmp_path / ".acpxrc.json"
+    with cli.agent_config(tmp_path, "optimus-x", ["agent.exe"]):
+        twin = tmp_path / "twin.json"
+        twin.write_bytes(config.read_bytes())
+        os.replace(twin, config)
+    assert json.loads(config.read_text(encoding="utf-8")) == {"agents": {"optimus-x": {"argv": ["agent.exe"]}}}
+
+
+def test_a_crlf_rewrite_of_the_same_json_is_left_alone(tmp_path: Path) -> None:
+    config = tmp_path / ".acpxrc.json"
+    with cli.agent_config(tmp_path, "optimus-x", ["agent.exe"]):
+        crlf = config.read_bytes().replace(b"\n", b"\r\n")
+        twin = tmp_path / "twin.json"
+        twin.write_bytes(crlf)
+        os.replace(twin, config)
+    assert config.read_bytes() == crlf
+
+
+@pytest.mark.parametrize("flag", cli.LAUNCH_HANDLE_FLAGS)
+def test_a_one_shot_launch_handle_never_reaches_a_workspace_file(tmp_path: Path, flag: str) -> None:
+    with pytest.raises(cli.AcpxClientError, match="durable approval"), cli.agent_config(tmp_path, "optimus-x", ["agent.exe", flag, "h-1"]):
+        pass
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_files_only_resolution_starts_no_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _pinned_root(tmp_path)
+    monkeypatch.setattr(cli, "PINNED_ACPX_ROOT", root)
+    monkeypatch.setattr(cli.shutil, "which", lambda _name: "node")
+    monkeypatch.setattr(cli.subprocess, "run", pytest.fail)
+    assert cli.pinned_acpx_command() == ["node", str(root / "node_modules" / "acpx" / "dist" / "cli.js")]
 
 
 # Tools frozen with evidence recorded against the global acpx 0.12.0, which they must keep resolving from PATH: the FU-9
