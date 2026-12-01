@@ -1,0 +1,164 @@
+{
+ "attempts": {
+  "r1": "11 of 13: the agent turn's prompt '[s:M1-a] Write m6.py.' read to the memory extractor's user prefilter as an ambiguous assertion, so one extraction call (cheap tier) ran on a background worker after the turn; the stub refused it with a 500 (nothing paid). The scenario now asks the turn as a question, which the prefilter skips (4f13baf)",
+  "r2": "the recorded run"
+ },
+ "client": {
+  "acpx": "0.23.0",
+  "agent": "the code under test's optimus-agent, launched by the slot's approved launcher",
+  "runtime": "acpx/runtime embedded by tests/fixtures/acp_scenarios/runner.mjs (acpx owns the protocol)"
+ },
+ "head": "git:4f13baf7a71a3ac605e49535c1bc07b424ac9eea",
+ "operator": {
+  "client_choice": "acpx + basic Zed testing (1 Dec 2026): the agent-run acpx/runtime suite (#748) for the scenario, a short Zed check with a couple of prompts, not scenario-wise typing",
+  "releases": [
+   "\"Release both\": slot 3's two keyring entries (memory store, usage ledger) and its two test containers",
+   "\"Approved\": slot 3's approve.cmd, re-signing the launch with both configurations"
+  ]
+ },
+ "plan": "Plan 12.16 Task 5 box 3 (#738): the protocol client",
+ "plan_items": {
+  "archive status, labelled plaintext": "covered (archive-labelled-plaintext, archive-after)",
+  "browse": "covered (browse: the turn's entry newest first, captured id)",
+  "catalogue": "covered (catalogue step)",
+  "dormant strength": "covered (why-dormant: 'agent lessons chosen by: the baseline order')",
+  "historical /why": "covered for this session's turn (why-dormant)",
+  "prune": "not driven here: a prune suggestion needs an admitted agent lesson whose own approved check later fails, which needs scripted extraction replies; covered by tests/unit (Task 2) and the CP1 revert checks",
+  "purge with residue wording": "covered (purge-cancelled, purge-confirmed, purge-again)"
+ },
+ "result": {
+  "log": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\acpx-r2.log",
+   "sha256": "hex:a8292cf98cff34c33f03ec59eed3cfbd97d6c78c791d234d0d774f887e8d3b87"
+  },
+  "passed": 13,
+  "results_sha256": "hex:c5293dfed89cb4da842b0a58441efd92e8722d9d9c00aa3a35d7caf3e9a7837e",
+  "run": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\acp-suite\\slot-3\\runs\\memory_m6-20261201T122314528714Z",
+  "tests": {
+   "test_every_turn_ran_on_one_acp_session[memory_m6]": "PASSED",
+   "test_optimus_kept_its_state_in_the_slot_redis_database[memory_m6]": "PASSED",
+   "test_step[memory_m6/a-turn]": "PASSED",
+   "test_step[memory_m6/archive-after]": "PASSED",
+   "test_step[memory_m6/archive-labelled-plaintext]": "PASSED",
+   "test_step[memory_m6/browse]": "PASSED",
+   "test_step[memory_m6/catalogue]": "PASSED",
+   "test_step[memory_m6/purge-again]": "PASSED",
+   "test_step[memory_m6/purge-cancelled]": "PASSED",
+   "test_step[memory_m6/purge-confirmed]": "PASSED",
+   "test_step[memory_m6/why-dormant]": "PASSED",
+   "test_the_run_is_identified_and_ran_this_code[memory_m6]": "PASSED",
+   "test_zero_paid_every_model_call_was_scripted_in_order_inside_its_turn[memory_m6]": "PASSED"
+  },
+  "total": 13,
+  "wire_sha256": "hex:af955f503892972f00e3ec957915bd38054d35bf7fd56c6df95394a9bc63f263"
+ },
+ "schema": "plan12-memory-m6.acpx.v1",
+ "slot": {
+  "gateway_port": 18881,
+  "memory_store": "acp-suite-memory-slot3 on 127.0.0.1:18883 (created by the launch from the approved configuration)",
+  "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\acp-suite\\slot-3",
+  "redis_database": 11,
+  "stub_port": 18889,
+  "usage_ledger": "acp-suite-ledger-slot3, postgres:16-alpine on 127.0.0.1:18884 (started for the run, stopped after: stopped)"
+ },
+ "steps": {
+  "a-turn": {
+   "answered": [
+    "approve"
+   ],
+   "captured": {},
+   "stop": [
+    "end_turn",
+    "completed"
+   ],
+   "text": "Context index: setup required. Run optimus-trust memory-setup to use it. This session uses today's context.\n\nAuto: easy \u2192 openai/gpt-6-luna\n\nPlanning turn 1 of 10.\n\nCompleted:\n- wrote m6\\.py\n\n"
+  },
+  "archive-after": {
+   "answered": [],
+   "captured": {
+    "ep": "ep-26e66fa47847fd43"
+   },
+   "stop": [
+    "end_turn",
+    null
+   ],
+   "text": "No memory items yet in this project.\n\nRecovery copy: not set up. `/memory export` sets up one same-drive plaintext copy in this worktree's `.optimus/memory-recovery/` (not a backup).\nBackups: off (not configured). `/memory backup configure <folder>` copies the recovery copy to another drive daily.\nTask history archive (plaintext, not encrypted): empty, and no recent checkpoint that carried an episode is missing from it. `/memory episodes` shows it.\nItems never expire through inactivity. `/memory view <id>` shows one item's history.\n\n"
+  },
+  "archive-labelled-plaintext": {
+   "answered": [],
+   "captured": {},
+   "stop": [
+    "end_turn",
+    null
+   ],
+   "text": "No memory items yet in this project.\n\nRecovery copy: not set up. `/memory export` sets up one same-drive plaintext copy in this worktree's `.optimus/memory-recovery/` (not a backup).\nBackups: off (not configured). `/memory backup configure <folder>` copies the recovery copy to another drive daily.\nTask history archive (plaintext, not encrypted): empty, and no recent checkpoint that carried an episode is missing from it. `/memory episodes` shows it.\nItems never expire through inactivity. `/memory view <id>` shows one item's history.\n\n"
+  },
+  "browse": {
+   "answered": [],
+   "captured": {
+    "ep": "ep-26e66fa47847fd43"
+   },
+   "stop": [
+    "end_turn",
+    null
+   ],
+   "text": "Task history (plaintext, not encrypted; newest first). `/memory episodes purge <episode>` deletes one entry's text.\n- `ep-26e66fa47847fd43` \u00b7 main at 882410e \u00b7 completed \u00b7 touched m6.py \u00b7 no approved tests \u00b7 commit: seed\n\n"
+  },
+  "catalogue": {
+   "answered": [],
+   "captured": {},
+   "stop": [
+    "end_turn",
+    null
+   ],
+   "text": "Memory commands:\n- `/remember <statement>` saves a rule or fact for this project; `/remember --branch <name> <statement>` saves one that applies only on that branch.\n- `/forget <id>@<version>` withdraws an item; its history is kept. Add `--purge` to delete its text, after you confirm.\n- `/memory` lists memory (`/memory page <n>` for more); `/memory view <id>` shows an item's history.\n- `/memory edit <id>@<version> <statement>` replaces one of your items.\n- `/memory switch-on <id>@<version>` saves an off item from your exact words, while this session still holds them.\n- `/welcome` shows the welcome-back brief.\n- `/memory export` saves the recovery copy now (the first time, you confirm where); `/memory restore` lists the copies and `/memory restore <generation>` restores one into an empty store; `/memory restore <generation> --map` restores an earlier registration's copy into this project, after you confirm.\n- `/memory import <folder>` previews an Agent Memory Repo's entries as optional imported context (`--map <project>` takes one other project's entries); `/memory import show <preview> <page>` shows each page; `/memory import apply <preview>` saves them after you confirm; `/memory import status` shows the last import.\n- `/memory backup` shows backups; `/memory backup configure <folder>` copies the recovery copy there daily (another drive; add `--cloud` for a synced folder), after you confirm; `/memory backup now` takes one now; `/memory backup disable` stops them.\n- `/memory episodes` shows this project's task history, newest first (`/memory episodes next` for more); `/memory episodes purge <episode>` deletes one entry's text, after you confirm. The history is plaintext and is not part of recovery copies, backups, exports or imports; `/forget` does not reach it.\nA change names the version you saw in `/memory`, for example `m-0123456789abcdef@2`.\n\n"
+  },
+  "purge-again": {
+   "answered": [],
+   "captured": {
+    "ep": "ep-26e66fa47847fd43"
+   },
+   "stop": [
+    "end_turn",
+    null
+   ],
+   "text": "The task history of `ep-26e66fa47847fd43` was already deleted.\n\n"
+  },
+  "purge-cancelled": {
+   "answered": [
+    "memory-episodes-cancel"
+   ],
+   "captured": {
+    "ep": "ep-26e66fa47847fd43"
+   },
+   "stop": [
+    "end_turn",
+    null
+   ],
+   "text": "Not confirmed, so nothing was changed.\n\n"
+  },
+  "purge-confirmed": {
+   "answered": [
+    "kind:allow_once"
+   ],
+   "captured": {
+    "ep": "ep-26e66fa47847fd43"
+   },
+   "stop": [
+    "end_turn",
+    null
+   ],
+   "text": "Deleted the task history of `ep-26e66fa47847fd43`: only its key and a purge receipt remain. Copies outside the archive table can still hold the old text: the database's write-ahead log, old row versions until the database cleans them up, and any database backups or snapshots.\n\n"
+  },
+  "why-dormant": {
+   "answered": [],
+   "captured": {},
+   "stop": [
+    "end_turn",
+    null
+   ],
+   "text": "Context explanation for turn 1 of this session (run session\\-959c228a22704483a85797c0cee2d2d0:1), page 1 of 1:\n**Identity and delivery**\n- outcome: completed\n- prepared context: 1 time(s)\n- main model requests sent: 1; planning rounds: 1\n  - round 1: prepared 1 time(s); 1 request(s) sent\n  - the Gateway's own route attempts inside one request are not host requests and are not counted\n**Choices**\n- none recorded\n**Fit**\n- automatic context: 87 of 16384 bytes\n- index pack: unavailable\n- largest request: about 5125 of 229376 usable input tokens\n- planning limits: observations 6144 bytes, new reads 10240 bytes (serialized)\n- planning reads: 0, returning 0 bytes\n**Grounding and scope**\n- context index: not configured\n- m6\\.py: not found\n**Memory**\n- served: nothing\n- read: complete; left out: 0 yours, 0 agent lessons; needing re-verification: 0; for another branch: 0\n- read at: 1796127659798\\-0\n- agent lessons chosen by: the baseline order (kind, id, version)\nThis is what the turn was prepared with when it ran. It does not show that those files, ranks or memory items are still current.\n\n"
+  }
+ },
+ "zero_paid": "the Gateway's upstream is the suite's stub provider, which never forwards; every model call was scripted"
+}
