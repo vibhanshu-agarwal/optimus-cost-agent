@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 
 from tests.support.acp_suite_slot import Slot, SlotError, lease_any, load_pool
+
+SEP = os.pathsep  # the pool's separator: ";" on Windows, ":" on Linux
 
 SEED = "a" * 40
 
@@ -42,7 +45,7 @@ def test_a_slot_prepared_before_step_4_says_what_to_add(tmp_path: Path) -> None:
 
 def test_a_pool_lists_its_slots_in_order(tmp_path: Path) -> None:
     one, two = _slot_dir(tmp_path, "one", 18861, 18869, 9), _slot_dir(tmp_path, "two", 18871, 18879, 10)
-    slots = load_pool(f" {one} ;{two};")
+    slots = load_pool(f" {one} {SEP}{two}{SEP}")
     assert [(slot.root, slot.redis_db) for slot in slots] == [(one.resolve(), 9), (two.resolve(), 10)]
 
 
@@ -53,19 +56,19 @@ def test_a_pool_lists_its_slots_in_order(tmp_path: Path) -> None:
 def test_a_pool_refuses_slots_that_share_a_port_or_a_database(tmp_path: Path, second: tuple[int, int, int], why: str) -> None:
     one, two = _slot_dir(tmp_path, "one", 18861, 18869, 9), _slot_dir(tmp_path, "two", *second)
     with pytest.raises(SlotError, match="must not share"):
-        load_pool(f"{one};{two}")
+        load_pool(f"{one}{SEP}{two}")
 
 
 def test_a_pool_refuses_one_slot_named_twice_and_an_empty_list(tmp_path: Path) -> None:
     one = _slot_dir(tmp_path, "one", 18861, 18869, 9)
     with pytest.raises(SlotError, match="must not share"):
-        load_pool(f"{one};{one}")
+        load_pool(f"{one}{SEP}{one}")
     with pytest.raises(SlotError, match="no slot folder"):
-        load_pool(" ; ")
+        load_pool(f" {SEP} ")
 
 
 def test_a_run_takes_the_first_slot_no_other_run_holds(tmp_path: Path) -> None:
-    slots = load_pool(f"{_slot_dir(tmp_path, 'one', 18861, 18869, 9)};{_slot_dir(tmp_path, 'two', 18871, 18879, 10)}")
+    slots = load_pool(f"{_slot_dir(tmp_path, 'one', 18861, 18869, 9)}{SEP}{_slot_dir(tmp_path, 'two', 18871, 18879, 10)}")
     with lease_any(slots) as first:
         assert first == slots[0]
         with lease_any(slots) as second:
