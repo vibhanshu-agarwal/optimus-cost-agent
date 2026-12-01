@@ -68,6 +68,17 @@
     "R5-2 a Docker timeout or launch failure is a SlotError": true
    },
    "codex": "resume #4 of session 01a231be: ACCEPT at 5558637, no new findings (#738)"
+  },
+  "operator_acceptance": {
+   "accepted_head": "git:4c06826856767d9499338d8c1b3277c4a6c61a07",
+   "carried_forward": [
+    "the gold holder (Codex) checks the driver's gold reader on the real gold, pass or fail only, before Task 6 opens it",
+    "the production ledger role's grants remain unverified (#775)",
+    "live Redis progress during SQL refusal remains unverified",
+    "follow-ups #771, #773 and #774 stay open outside this plan"
+   ],
+   "date": "2026-12-01",
+   "words": "Accept CP3"
   }
  },
  "earlier_sets": {
