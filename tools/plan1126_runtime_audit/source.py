@@ -11,7 +11,7 @@ import tarfile
 import threading
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, Sequence
 
 
 def _validate_relative_path(path: str) -> str:
@@ -370,3 +370,12 @@ def verify_executing_module(source: "SourceTree | GitCommitSource", path: str, m
             "A fresh measurement here would be recorded against a revision it was not taken from; "
             "re-execute in an isolated checkout of the bound revision instead."
         )
+
+
+def format_symbol(path: str, functions: Sequence[str]) -> str:
+    module = path.removesuffix(".py").replace("/", ".")
+    return ".".join((module, *functions))
+
+
+def format_point_citation(path: str, line: int, symbol: str, reference: str | None) -> str:
+    return f"{path}:{line}:{symbol}:{reference}"

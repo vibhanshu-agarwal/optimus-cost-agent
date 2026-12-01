@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from .model import _is_hex
+
 _MANIFEST_FIELDS = {
     "binding_commit", "executable_path", "executable_sha256", "package_metadata_path", "package_metadata_sha256",
     "build_manifest_path", "build_manifest_sha256", "embedded_commit_path", "embedded_commit_sha256",
@@ -29,10 +31,6 @@ class ProvenanceResult:
     valid: bool
     reasons: tuple[str, ...]
     provenance: Mapping[str, Any] | None
-
-
-def _is_hex(value: object, length: int) -> bool:
-    return isinstance(value, str) and len(value) == length and all(character in "0123456789abcdef" for character in value)
 
 
 def _file_sha256(path_value: object) -> str | None:
