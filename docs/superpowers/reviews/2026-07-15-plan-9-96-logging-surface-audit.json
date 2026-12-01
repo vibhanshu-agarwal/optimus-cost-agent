@@ -7697,6 +7697,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.context.memory_continuity:Continuity._record:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs a fixed sentence when the Gateway refuses a checkpoint's episode shape (REQUEST_INVALID) and the checkpoint is resent without it; no branch, path, label, subject, checkpoint or memory text is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_memory_episode.py::test_a_gateway_without_the_episode_shape_still_gets_the_checkpoint",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus_gateway.memory_episode_archive:EpisodeArchive.__init__:redis_hash_write",
       "policy": "safe-by-construction",
       "rationale": "AST overmatch: Plan 12.16 creates an in-process collections.Counter of archive write outcomes; nothing is written to Redis and nothing is logged.",
