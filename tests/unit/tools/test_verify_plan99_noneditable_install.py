@@ -132,17 +132,35 @@ def test_live_prerequisites_check_acpx_redis_and_credentials(
             )
 
 
-_PERMISSION = '{"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{}}'
+_OPTIONS = '[{"optionId":"approve","kind":"allow_once"},{"optionId":"cancel","kind":"reject_once"}]'
+_REQUEST = '{"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{"options":' + _OPTIONS + '}}'
+_APPROVED = '{"jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"selected","optionId":"approve"}}}'
+_PERMISSION = _REQUEST + "\n" + _APPROVED
 _END_TURN = '{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}'
 
 
 def test_parse_live_output_requires_end_turn_and_permission_evidence():
     records = parse_live_output(f"{_PERMISSION}\n{_END_TURN}\n")
-    assert len(records) == 2
+    assert len(records) == 3
     with pytest.raises(VerificationError, match="end-turn"):
         parse_live_output(f"{_PERMISSION}\n")
     with pytest.raises(VerificationError, match="permission"):
         parse_live_output(f"{_END_TURN}\n")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"selected","optionId":"cancel"}}}',
+        '{"jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"cancelled"}}}',
+        '{"jsonrpc":"2.0","id":4,"result":{"outcome":{"outcome":"selected","optionId":"approve"}}}',
+        '{"jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"selected","optionId":"something-else"}}}',
+    ],
+    ids=["denied", "cancelled", "reply-to-another-request", "option-not-offered"],
+)
+def test_a_request_that_was_not_approved_is_not_approval_evidence(reply):
+    with pytest.raises(VerificationError, match="permission"):
+        parse_live_output(f"{_REQUEST}\n{reply}\n{_END_TURN}\n")
 
 
 def test_parse_live_output_takes_evidence_only_from_json_rpc_records():

@@ -31,6 +31,16 @@ _EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+")
 LAUNCH_HANDLE_FLAGS = ("--launch-approval-id", "--diagnostic-grant-id")
 
 
+def launch_handle_options(argv: Sequence[str]) -> list[str]:
+    """The LAUNCH_HANDLE_FLAGS an argv sets, in any spelling argparse accepts (`--flag`, `--flag=value`, a prefix)."""
+    found = set()
+    for part in argv:
+        option = part.split("=", 1)[0]
+        if option.startswith("--") and len(option) > 2:
+            found.update(flag for flag in LAUNCH_HANDLE_FLAGS if flag.startswith(option))
+    return sorted(found)
+
+
 class AcpxClientError(RuntimeError):
     """The pinned acpx is unavailable, or a run's agent config cannot be written safely."""
 
@@ -103,7 +113,7 @@ def agent_config(cwd: Path, name: str, argv: Sequence[str]) -> Iterator[list[str
         raise AcpxClientError(f"agent name {name!r} must be lowercase letters, digits and hyphens")
     if not argv or not all(isinstance(part, str) and part for part in argv):
         raise AcpxClientError("agent argv must be a non-empty list of non-empty strings")
-    handles = [flag for flag in LAUNCH_HANDLE_FLAGS if flag in argv]
+    handles = launch_handle_options(argv)
     if handles:
         raise AcpxClientError(f"{', '.join(handles)} cannot go into a workspace acpx config; use a durable approval")
     path = cwd / AGENT_CONFIG_NAME

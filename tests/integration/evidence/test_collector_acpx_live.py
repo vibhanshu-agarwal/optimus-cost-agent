@@ -152,7 +152,6 @@ def test_collector_acpx_live_completion_without_render_claim(tmp_path: Path) -> 
         agent_executable=agent,
         launch_session_id=launch_session_id,
         no_auto_start=True,
-        launch_approval_id="appr_8339fa774a4c047ea22f246d",
     )
     assert "--no-auto-start" in agent_argv
     env = {

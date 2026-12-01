@@ -384,9 +384,26 @@ def parse_live_output(output: str) -> list[dict[str, object]]:
         raise VerificationError("acpx returned no usable JSON-RPC evidence")
     if not any(isinstance(record.get("result"), dict) and record["result"].get("stopReason") == "end_turn" for record in records):
         raise VerificationError("acpx evidence has no end-turn reason")
-    if not any(record.get("method") == "session/request_permission" for record in records):
+    if not _permission_approved(records):
         raise VerificationError("acpx evidence has no permission approval evidence")
     return records
+
+
+def _permission_approved(records: Sequence[dict[str, object]]) -> bool:
+    """A session/request_permission answered, by its id, with the selection of one of its own allow_* options."""
+    requests = {record["id"]: record for record in records if record.get("method") == "session/request_permission" and "id" in record}
+    for record in records:
+        result = record.get("result")
+        request = requests.get(record.get("id"))
+        if "method" in record or request is None or not isinstance(result, dict) or not isinstance(result.get("outcome"), dict):
+            continue
+        params = request.get("params")
+        offered = params.get("options") if isinstance(params, dict) else None
+        kinds = {option.get("optionId"): option.get("kind") for option in offered or [] if isinstance(option, dict)}
+        outcome = result["outcome"]
+        if outcome.get("outcome") == "selected" and str(kinds.get(outcome.get("optionId"), "")).startswith("allow"):
+            return True
+    return False
 
 
 def _live(args: argparse.Namespace) -> dict[str, object]:

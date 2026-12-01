@@ -148,11 +148,31 @@ def test_a_crlf_rewrite_of_the_same_json_is_left_alone(tmp_path: Path) -> None:
     assert config.read_bytes() == crlf
 
 
-@pytest.mark.parametrize("flag", cli.LAUNCH_HANDLE_FLAGS)
-def test_a_one_shot_launch_handle_never_reaches_a_workspace_file(tmp_path: Path, flag: str) -> None:
-    with pytest.raises(cli.AcpxClientError, match="durable approval"), cli.agent_config(tmp_path, "optimus-x", ["agent.exe", flag, "h-1"]):
+@pytest.mark.parametrize(
+    "handle",
+    [
+        ["--launch-approval-id", "h-1"],
+        ["--launch-approval-id=h-1"],
+        ["--launch-appr", "h-1"],
+        ["--launch-a=h-1"],
+        ["--diagnostic-grant-id", "g-1"],
+        ["--diagnostic-grant-id=g-1"],
+        ["--diag", "g-1"],
+        ["--di=g-1"],
+    ],
+)
+def test_a_one_shot_launch_handle_never_reaches_a_workspace_file(tmp_path: Path, handle: list[str]) -> None:
+    """Every spelling optimus-agent's argparse accepts: the flag, flag=value, and an unambiguous prefix."""
+    with pytest.raises(cli.AcpxClientError, match="durable approval"), cli.agent_config(tmp_path, "optimus-x", ["agent.exe", *handle]):
         pass
     assert list(tmp_path.iterdir()) == []
+
+
+def test_the_agents_other_options_are_not_mistaken_for_handles() -> None:
+    argv = ["agent.exe", "--workspace-root", "C:/w", "--launch-session-id", "s-1", "--debug-trace", "--debug-log=C:/l",
+            "--no-auto-start", "--with-local-phoenix", "--expected-durable-approval", "d", "--model", "auto", "--d", "-l"]
+    assert cli.launch_handle_options(argv) == ["--diagnostic-grant-id"]  # "--d" alone is a prefix argparse would expand
+    assert cli.launch_handle_options(argv[:-2]) == []
 
 
 def test_the_files_only_resolution_starts_no_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
