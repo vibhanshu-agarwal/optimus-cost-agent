@@ -881,3 +881,29 @@ def test_levelled_trace_records_an_existing_operational_error(tmp_path):
     assert record["level"] == "error"
     assert record["location"] == "debug_trace.py:log_late_worker_failure"
     assert record["data"]["outcome"] == "failed_after_detach"
+
+
+def test_rows_written_from_many_threads_at_once_stay_whole(tmp_path):
+    """#748 step 4: the agent writes trace rows from several threads. Each row opened the file in append mode on its own,
+    and Windows appends by seeking to the end and then writing, so two threads could write at one offset and a shorter row
+    overwrote the head of a longer one. Every row must stay one whole line."""
+    import threading
+
+    log_path = resolve_debug_log_path(workspace_root=tmp_path)
+    configure_debug_trace(enabled=True, log_path=log_path)
+    threads, rows = 8, 150
+    start = threading.Barrier(threads)
+
+    def write(worker: int) -> None:
+        start.wait()
+        for index in range(rows):
+            acp_debug_log(location="test:threads", message="row", data={"worker": worker, "index": index, "pad": "x" * (40 + 97 * ((worker + index) % 9))})
+
+    workers = [threading.Thread(target=write, args=(worker,)) for worker in range(threads)]
+    for thread in workers:
+        thread.start()
+    for thread in workers:
+        thread.join()
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    parsed = [json.loads(line) for line in lines]
+    assert sorted((row["data"]["worker"], row["data"]["index"]) for row in parsed) == [(w, i) for w in range(threads) for i in range(rows)]
