@@ -127,4 +127,3 @@ def test_an_ended_session_leaves_no_lease_lock_behind() -> None:
     del lock
     gc.collect()
     assert ("p-gc", "owner-gc") not in am._LEASE_LOCKS
-

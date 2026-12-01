@@ -267,4 +267,3 @@ def test_a_refused_retry_of_a_pending_purge_says_the_earlier_request_is_open(rig
     retried = run(commands, f"/memory episodes purge {ident}").text
     assert retried.startswith(mc._REFUSALS[code]) and "still not confirmed" in retried
     assert commands._episode_pending[ident][2] == confirmation.meta["action"]
-
