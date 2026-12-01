@@ -909,7 +909,8 @@ class MemoryCommands:
         if result == "uncertain":
             self._episode_pending[episode] = bound
             return MemoryAnswer(EPISODE_UNCONFIRMED.format(episode=episode))
-        self._episode_pending.pop(episode, None)
+        if result not in {"timeout", "not_durable", "wrong_ledger"}:  # these settle nothing about an earlier unknown attempt
+            self._episode_pending.pop(episode, None)
         text = {
             "purged": f"Deleted the task history of `{episode}`: only its key and a purge receipt remain. {EPISODE_RESIDUE}",
             "already_purged": f"The task history of `{episode}` was already deleted.",

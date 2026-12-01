@@ -132,6 +132,20 @@ def test_stalled_archive_sql_never_holds_a_redis_worker(rig: Any) -> None:
             thread.join(10)
 
 
+@pytest.mark.parametrize("op", [["episode"], {"episodes": 1}, 7])
+def test_a_non_string_operation_is_request_invalid_through_the_http_route(rig: Any, op: Any) -> None:
+    """Codex CP2 resume #1, minor: an array, object or number in `op` is REQUEST_INVALID on the real route, never a dropped reply."""
+    service, _ledger = rig
+    config = replace(_config(), memory_store=service)
+    server, thread, host, port = _start_server(config=config)
+    try:
+        assert _post(host, port, {"op": op, "project": "p-1"}, config.shared_secret) == (400, msc.error_body("REQUEST_INVALID"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 def test_a_deeply_nested_body_on_the_held_path_is_a_stable_refusal(rig: Any) -> None:
     """CP2 review 1, finding 4: the held path reads the operation name first; a body too deep to parse is REQUEST_INVALID,
     never a dropped connection."""

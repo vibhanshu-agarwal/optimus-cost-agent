@@ -244,16 +244,19 @@ def test_qualification_refuses_a_second_opening(loaded: dict[str, Any], tmp_path
 
 
 def test_the_opening_is_bound_to_the_gold_not_the_report_path(loaded: dict[str, Any], tmp_path: Path) -> None:
-    """Codex CP2 review, new 3: a second run with a different fresh output is refused before the gold is read."""
-    fake, repo, _gold, out = _fake(loaded, tmp_path)
+    """Codex CP2 review, new 3 and resume #1: the opening record sits in the gold's custody, named by its full digest, so a
+    second run with another output, or from another worktree, is refused before the gold is read."""
+    fake, repo, gold, out = _fake(loaded, tmp_path)
     probe = tmp_path / "unused-opening"
     first = ev.qualification(fake, repo, out, tmp_path, replay=_replay(loaded, [], probe))
     gold_hex = fake["contract"]["custody"]["gold"]["sha256"].rsplit(":", 1)[-1]
-    assert first["gold_opened"] and (repo / "reports" / "plan12-memory-m6" / f"gold-opening-{gold_hex[:16]}.json").exists()
-    seen: list[tuple[str, bool]] = []
-    with pytest.raises(ev.FreshRefused, match="never reopened"):
-        ev.qualification(fake, repo, out.with_name("another.json"), tmp_path, replay=_replay(loaded, seen, probe))
-    assert seen == []
+    assert first["gold_opened"] and (gold.parent.parent / f"gold-opening-{gold_hex}.json").exists()
+    other = _repo(tmp_path / "another-worktree")
+    for repository, output in ((repo, out.with_name("another.json")), (other, tmp_path / "elsewhere" / "q.json")):
+        seen: list[tuple[str, bool]] = []
+        with pytest.raises(ev.FreshRefused, match="never reopened"):
+            ev.qualification(fake, repository, output, tmp_path, replay=_replay(loaded, seen, probe))
+        assert seen == []
 
 
 def test_unmeasured_hard_gates_withhold_eligibility(loaded: dict[str, Any], tmp_path: Path) -> None:

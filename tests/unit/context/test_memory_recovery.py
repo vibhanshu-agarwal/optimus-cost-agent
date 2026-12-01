@@ -1240,3 +1240,25 @@ def test_a_pending_retirement_needs_the_exact_pair_in_the_restored_state() -> No
             mr._pending_retired(attempt, copy, removed)  # a keeper the restore withdraws, or another version of the duplicate
         assert refused.value.code == "RECOVERY_RETIREMENT_UNRESOLVED"
     assert mr._pending_retired(pending, copy, {duplicate}) == set()  # withdrawn anyway: nothing to decide
+
+
+def test_a_mapped_restore_leaves_the_task_history_with_its_source_registration(tmp_path: Path, repo: Path) -> None:
+    """Plan 12.16 (Codex CP2 resume #1, F11): a mapped restore moves the copy's memory items into this project, never episodes;
+    the rows stay browsable and purgeable only through the source registration."""
+    from optimus_gateway.memory_episode_archive import EpisodeArchive
+    from tests.unit.optimus_gateway.test_memory_episode_browse import PagedLedger
+
+    ledger = PagedLedger()  # the one usage ledger both Gateways write to
+    old = _earlier(tmp_path, repo, "u-alpha-old")
+    old.service._store._archive = EpisodeArchive(ledger)
+    old.remember("Use tabs for indentation in this repository.")
+    ident = ledger.add("u-alpha-old", 1)
+    old.run("/memory export")
+    (generation,) = mr.generations(mr.location(repo))
+    new = _Host(tmp_path, repo, Server(), project="proj-alpha", registry=_snapshot({"git:x": "proj-alpha"}))
+    new.service._store._archive = EpisodeArchive(ledger)
+    restored = new.run(f"/memory restore {generation.name} --map").text
+    assert "into this project" in restored and new.items() == old.items()  # the items came over
+    assert "No task history is archived for this project." in new.run("/memory episodes").text
+    assert "No episode" in new.run(f"/memory episodes purge {ident}").text
+    assert ident in old.run("/memory episodes").text and ledger.rows[("u-alpha-old", "sess-1", 1)]["summary"] is not None

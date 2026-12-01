@@ -136,6 +136,31 @@ def test_consecutive_lost_answers_keep_the_same_confirmed_action(rig: Any, monke
     assert ledger.rows[("p-1", "sess-1", 1)]["action"] == action and commands._episode_pending == {}
 
 
+@pytest.mark.parametrize("result", ["timeout", "not_durable", "wrong_ledger"])
+def test_a_retry_that_settles_nothing_keeps_the_pending_binding(rig: Any, monkeypatch: pytest.MonkeyPatch, result: str) -> None:
+    """Codex CP2 resume #1, N1: a retry answered timeout, not_durable or wrong_ledger says nothing about the earlier attempt whose
+    answer was lost, so the binding stays pending and the next retry replays the same action."""
+    from optimus.context.authored_memory import MemoryStoreUnavailable
+
+    commands, ledger = rig
+    ident = ledger.add("p-1", 1)
+    confirmation = run(commands, f"/memory episodes purge {ident}").confirm
+    assert confirmation is not None
+    real = commands._store.purge_episode
+
+    def lost(*_args: Any) -> Any:
+        raise MemoryStoreUnavailable("the memory route cannot be reached")
+
+    monkeypatch.setattr(commands._store, "purge_episode", lost)
+    commands.confirmed(confirmation)
+    monkeypatch.setattr(commands._store, "purge_episode", lambda *_args: {"result": result})
+    run(commands, f"/memory episodes purge {ident}")
+    assert commands._episode_pending[ident][2] == confirmation.meta["action"]
+    monkeypatch.setattr(commands._store, "purge_episode", real)
+    assert run(commands, f"/memory episodes purge {ident}").text.startswith(f"Deleted the task history of `{ident}`")
+    assert ledger.rows[("p-1", "sess-1", 1)]["action"] == confirmation.meta["action"] and commands._episode_pending == {}
+
+
 @pytest.mark.parametrize("answer", ["go", "cancel", "other", "expired"])
 def test_through_acp_only_its_own_confirmation_purges(tmp_path: Path, answer: str) -> None:
     """The real adapter asks with a host-only `session/request_permission` (two options, never "always"); denial, another

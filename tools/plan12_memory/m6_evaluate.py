@@ -1199,10 +1199,10 @@ def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: 
     contract = loaded["contract"]
     schema = loaded["schema"]
     gold_path = Path(contract["custody"]["gold"]["path"])
-    # Codex CP2 review, new 3: the opening record is named by the gold's digest, not the report path, so a second run with
-    # any other output is refused before the gold is read.
+    # Codex CP2 review, new 3: the opening record sits in the gold's custody (beside its sealed folder, never inside it),
+    # named by the full pinned digest, so a second run from any output or any worktree is refused before the gold is read.
     gold_hex = str(contract["custody"]["gold"]["sha256"]).rsplit(":", 1)[-1]
-    opening = opening or repository / "reports" / "plan12-memory-m6" / f"gold-opening-{gold_hex[:16]}.json"
+    opening = opening or gold_path.parent.parent / f"gold-opening-{gold_hex}.json"
     state = _git_state(repository)
     if state["dirty"]:
         raise FreshRefused("the checkout has uncommitted changes, so the tested commit would not be exact")

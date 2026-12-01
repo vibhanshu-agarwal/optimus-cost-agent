@@ -250,6 +250,7 @@ class UsageStore:
                 conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
                 self._bound(conn, deadline)
                 instance = self._require_pins(conn)
+                self._bound(conn, deadline)  # re-clipped to what is left before the statement that can wait on a lock
                 where, params = "project_id = %s AND summary IS NOT NULL", list[Any]([project])
                 if after is not None:
                     where, params = where + " AND (recorded_at, episode_id) < (%s, %s)", [*params, *after]
@@ -305,6 +306,7 @@ class UsageStore:
                     return {"result": "not_durable", **setting}
                 if instance != ledger:
                     return {"result": "wrong_ledger", **setting}
+                self._bound(conn, deadline)  # re-clipped to what is left before the statement that can wait on the row lock
                 row = conn.execute("SELECT summary_sha256, purge_action FROM optimus_usage.memory_episode WHERE project_id = %s "
                                    "AND episode_id = %s FOR UPDATE", (project, episode_id)).fetchone()
                 if row is None:
@@ -315,10 +317,14 @@ class UsageStore:
                     return {"result": "changed", **setting}
                 conn.execute("UPDATE optimus_usage.memory_episode SET summary = NULL, summary_sha256 = NULL, purged_at = now(), "
                              "purge_action = %s WHERE project_id = %s AND episode_id = %s", (action, project, episode_id))
+                if deadline is not None and _left(deadline) <= ARCHIVE_MARGIN_S:
+                    raise _Expired  # the commit never starts after the budget: rolled back, so the answer is `timeout`
                 committing = True  # leaving the block commits; a failure from here on leaves the outcome unknown
             return {"result": "purged", **setting}
         except StoreError:
             raise
+        except _Expired:
+            return {"result": "timeout"}
         except psycopg.Error as exc:
             if committing:
                 return {"result": "uncertain"}
@@ -832,6 +838,10 @@ class UsageStore:
 
 
 ARCHIVE_MARGIN_S = 0.5  # Plan 12.16: archive SQL ends this long before the request deadline, leaving time to answer
+
+
+class _Expired(Exception):
+    """An archive purge reached its budget before its commit; raised inside the transaction so it rolls back."""
 
 
 @contextlib.contextmanager

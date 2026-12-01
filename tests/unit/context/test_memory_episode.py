@@ -173,6 +173,15 @@ def test_a_short_served_statement_is_caught_below_the_overlap_threshold(tmp_path
     assert "subject" in (_summary(root, facts, subject="Reuse tabsy settings") or {})
 
 
+def test_a_served_statement_with_no_word_characters_is_matched_literally(tmp_path: Path) -> None:
+    """Codex CP2 resume #1, F1: an emoji-only statement has no word tokens, so it is matched as written, ignoring case."""
+    root = _repo(tmp_path)
+    served = "\U0001F680\U0001F525"
+    assert "subject" in (_summary(root, _facts(root), subject=f"Ship it {served}") or {})
+    envelope = _summary(root, _facts(root, served=(served,)), subject=f"Ship it {served}")
+    assert envelope is not None and "subject" not in envelope
+
+
 def test_a_served_statement_in_a_script_without_spaces_is_caught(tmp_path: Path) -> None:
     """Codex CP2 review, F1: a statement written in Chinese (or Japanese) has no spaces between its words, so it is matched by
     its characters, ignoring punctuation and spacing."""

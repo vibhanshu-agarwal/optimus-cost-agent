@@ -111,39 +111,64 @@ def _pausing(store: UsageStore, at: str) -> _Pausing:
     return _Pausing(store, at)
 
 
+def _child_replay(conninfo: str, pause: bool, started: Any, reached: Any, go: Any, out: Any) -> None:
+    """The second Gateway, in its own OS process: its archive lane replays the checkpoint's episode, paused just before the
+    insert decides on the unique key when `pause` is set, until the parent says go (Codex CP2 resume #1, N5)."""
+    store = UsageStore(conninfo)
+    store.migrate()  # before `started`, so the parent's wait measures only the replay itself
+    lane = EpisodeArchive(store)
+    handle = _pausing(store, "insert") if pause else None
+    result: dict[str, str] = {}
+    worker = threading.Thread(target=lambda: result.update(replay=lane.write("p-1", "sess-1", 1, EPISODE)))
+    started.set()
+    worker.start()
+    if handle is not None:
+        paused = handle.wait()
+        reached.set()
+        assert go.wait(60)
+        paused.go.set()
+    worker.join(60)
+    out.put(result.get("replay"))
+
+
 @pytest.mark.parametrize("first", ["replay_paused_before_the_key_decision", "purge_paused_before_its_commit"])
 def test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders(released: dict[str, Any], database: str, first: str) -> None:
+    """Two Gateways in two OS processes: this process purges, a spawned one replays through its archive lane, each paused at
+    the plan's point in turn and released explicitly."""
+    import queue
+
     info = _info(released, database)
-    gateway_a, gateway_b = UsageStore(info), UsageStore(info)  # two Gateways: two stores, two database sessions
-    gateway_a.migrate()
-    ident = _recorded(gateway_a)
+    gateway = UsageStore(info)
+    ledger = gateway.migrate()
+    ident = _recorded(gateway)
     action = secrets.token_hex(32)
-    results: dict[str, Any] = {}
+    context = multiprocessing.get_context("spawn")
+    started, reached, go, out = context.Event(), context.Event(), context.Event(), context.Queue()
     if first == "replay_paused_before_the_key_decision":
-        handle = _pausing(gateway_a, "insert")
-        replay = threading.Thread(target=lambda: results.update(replay=gateway_a.record_episode(
-            "p-1", "sess-1", 1, ident, SUMMARY, DIGEST)))
-        replay.start()
-        paused = handle.wait()  # type: ignore[attr-defined]
-        results["purge"] = gateway_b.purge_episode("p-1", ident, DIGEST, gateway_b.ledger_instance or gateway_b.migrate(), action)
-        paused.go.set()
-        replay.join(30)
-        assert results == {"purge": {"result": "purged", "synchronous_commit": "local", "fsync": "on"}, "replay": "purged"}
+        child = context.Process(target=_child_replay, args=(info, True, started, reached, go, out))
+        child.start()
+        assert reached.wait(60)  # the other process holds its insert just before the key decision
+        purge = gateway.purge_episode("p-1", ident, DIGEST, ledger, action)
+        go.set()
+        replay = out.get(timeout=60)
+        assert purge == {"result": "purged", "synchronous_commit": "local", "fsync": "on"} and replay == "purged"
     else:
-        ledger = gateway_b.migrate()
-        handle = _pausing(gateway_b, "commit")
-        purge = threading.Thread(target=lambda: results.update(purge=gateway_b.purge_episode("p-1", ident, DIGEST, ledger, action)))
-        purge.start()
+        handle = _pausing(gateway, "commit")
+        results: dict[str, Any] = {}
+        purge_thread = threading.Thread(target=lambda: results.update(purge=gateway.purge_episode("p-1", ident, DIGEST, ledger, action)))
+        purge_thread.start()
         paused = handle.wait()  # type: ignore[attr-defined]
-        replay = threading.Thread(target=lambda: results.update(replay=gateway_a.record_episode(
-            "p-1", "sess-1", 1, ident, SUMMARY, DIGEST)))
-        replay.start()
-        time.sleep(1.0)
-        assert replay.is_alive()  # the replay waits on the purge's uncommitted change to the key's row
+        child = context.Process(target=_child_replay, args=(info, False, started, reached, go, out))
+        child.start()
+        assert started.wait(60)
+        with pytest.raises(queue.Empty):
+            out.get(timeout=1.5)  # the other process's replay waits on the purge's uncommitted change to the key's row
         paused.go.set()
-        purge.join(30)
-        replay.join(30)
-        assert results["purge"]["result"] == "purged" and results["replay"] == "purged"
+        purge_thread.join(30)
+        replay = out.get(timeout=60)
+        assert results["purge"]["result"] == "purged" and replay == "purged"
+    child.join(60)
+    assert child.exitcode == 0
     assert _row(info) == (None, None, action)  # the marker stands; the payload was never revived
 
 
@@ -342,6 +367,54 @@ def test_the_http_route_writes_the_page_while_its_postgres_row_locks_are_held(re
     assert code == 200 and [e["episode_id"] for e in body["episodes"]] == [ident]
     assert during["locks"] > 0 and during["waiting"] is True  # real row locks while the bytes were written; the purge waited
     assert purged["result"] == "purged" and _locks(info) == 0 and _row(info)[0] is None
+
+
+def test_a_failed_http_send_releases_the_postgres_locks_and_slot(released: dict[str, Any], database: str,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP2 resume #1, F11: through the real HTTP route on real Postgres, a send that fails after it began releases the
+    page's row locks, connection and slot at once, is logged once, and a purge then commits without waiting."""
+    from dataclasses import replace
+
+    from optimus_gateway import request_diagnostics
+    from optimus_gateway import server as server_module
+    from tests.unit.optimus_gateway.test_memory_episode_browse import _post
+    from tests.unit.optimus_gateway.test_server import _config, _start_server
+
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    ident = _recorded(store)
+    handler_class = next(c for c in vars(server_module).values() if isinstance(c, type) and hasattr(c, "_handle_memory"))
+    logged: list[str] = []
+    monkeypatch.setattr(request_diagnostics, "write_log_line", logged.append)
+    seen: dict[str, int] = {}
+
+    def interrupted(self: Any, status: Any, body: Any, **kwargs: Any) -> None:
+        seen["locks"] = _locks(info)
+        raise TimeoutError("response write deadline expired")  # the send began and could not finish
+
+    monkeypatch.setattr(handler_class, "_send_json", interrupted)
+    service = _service(info)
+    config = replace(_config(), memory_store=service)
+    server, thread, host, port = _start_server(config=config)
+    try:
+        with contextlib.suppress(Exception):
+            _post(host, port, {"op": "episodes", "project": "p-1"}, config.shared_secret)
+        for _ in range(50):
+            if any("reply_undeliverable" in line for line in logged):
+                break
+            time.sleep(0.1)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+    assert seen["locks"] > 0 and _locks(info) == 0  # held while the send began; gone after it failed
+    assert service._pages.acquire(blocking=False) and service._pages.acquire(blocking=False)  # both slots free again
+    started = time.monotonic()
+    assert UsageStore(info).purge_episode("p-1", ident, DIGEST, ledger, "a" * 64)["result"] == "purged"
+    assert time.monotonic() - started < 3.0
+    events = [json.loads(line) for line in logged if "reply_undeliverable" in line]
+    assert len(events) == 1 and events[0]["event"] == "reply_undeliverable" and events[0]["status"] == 200
 
 
 def test_a_purge_that_got_there_first_is_never_shown(released: dict[str, Any], database: str) -> None:

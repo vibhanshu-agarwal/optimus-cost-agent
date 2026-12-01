@@ -557,7 +557,8 @@ def _op_of(raw: bytes) -> Any:
         body = json.loads(raw)
     except (ValueError, RecursionError):  # a deeply nested body is refused by parse_request, never dropped here
         return None
-    return body.get("op") if isinstance(body, dict) else None
+    op = body.get("op") if isinstance(body, dict) else None
+    return op if isinstance(op, str) else None  # an array or object here is left to parse_request, which refuses it
 
 
 def _archive_code(failure: BaseException) -> str:

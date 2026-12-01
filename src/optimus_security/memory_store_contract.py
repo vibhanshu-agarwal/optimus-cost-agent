@@ -234,7 +234,7 @@ def parse_request(raw: bytes) -> dict[str, Any]:
         body = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         raise _refuse() from None
-    if not isinstance(body, dict) or body.get("op") not in _SHAPES:
+    if not isinstance(body, dict) or not isinstance(body.get("op"), str) or body["op"] not in _SHAPES:
         raise _refuse()
     _SHAPES[body["op"]](body)
     return body

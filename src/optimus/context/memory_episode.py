@@ -98,8 +98,9 @@ def _copies(text: str, served: str) -> bool:
     """Whether ``text`` holds the served statement verbatim, ignoring case, spacing and punctuation: whole words for a
     statement in ASCII, characters for any other (a statement in Japanese or Chinese has no spaces between its words)."""
     statement = _words(served)
-    if not statement.strip():
-        return False
+    if not statement.strip():  # no word characters at all (an emoji-only statement): a literal match, ignoring case
+        literal = served.strip().casefold()
+        return bool(literal) and literal in text.casefold()
     return statement in _words(text) or (not served.isascii() and _squeezed(served) in _squeezed(text))
 
 
