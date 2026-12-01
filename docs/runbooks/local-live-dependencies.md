@@ -140,6 +140,16 @@ uv run --frozen pytest tests/integration/telemetry/test_phoenix_live.py -m requi
 
 The legacy live Gateway harnesses (`test_gateway_live.py` and `test_gateway_live_smoke.py`) were retired by Plan 12.2 R-4 (see #237): they predate route binding, and an enforced Gateway refuses their unbound requests. The ordinary chat path is live-verified through `acpx` by Plan 12.2's D1(b) run (#237). The remaining live agent tiers are the process tier (`tests/e2e/acp/test_spawned_agent_live.py` and `python tools/verify_live_agent.py`, which drive the agent through this project's own ACP client) and the independent-client `acpx` tools, such as the one below; the `e2e` marker selects tests of both kinds. Live AGENT-mode evidence through `acpx` on the enforced registry was established on 2026-10-24 by #387 run 5 (main `f4b804f1`): a plan, its approval and a byte-exact EDIT of a CRLF file; see #387.
 
+**Which acpx (#748 step 6).** Maintained `acpx` tools use the project's pinned acpx, not a global install. The pin is `tests/fixtures/acp_scenarios/package.json` and its lockfile; the #748 scenario suite drives the same install. These tools are the evidence collector, the redaction gate, the Plan 9.96 and Plan 11.5 runners, and Plan 9.9's `--live` check. Install the pin once per worktree:
+
+```powershell
+npm ci --ignore-scripts --prefix tests/fixtures/acp_scenarios
+```
+
+They run its `dist/cli.js` on `node`. They pass the agent as an argv in a `.acpxrc.json` they create in the workspace for that run and delete afterwards; it is gitignored, and a run refuses to start if one already exists there. Because that file sits in the workspace, these tools refuse one-shot launch handles: the collector's and redaction gate's `--launch-approval-id`, and a Plan 9.96 driven session's `--diagnostic-grant-id`. Use a durable approval instead. To upgrade acpx, change the pin and the lockfile, run `npm ci`, then rerun the #748 scenario suite and one `acpx` CLI smoke before merging.
+
+The global install on `PATH` stays at acpx 0.12.0, and nothing maintained uses it. Tools frozen with evidence recorded against it keep resolving it from `PATH`: FU-9, FU-10, Plan 12.10 M1 scale, the Plan 11.24 probe, the Plan 9.87 / 9.88 capture runners and the stage C runbook. Do not upgrade it. If it is lost, `npm install -g acpx@0.12.0` restores the version. Whether that reproduces the file hashes a frozen check pins is unverified.
+
 External `acpx` cost-observability capture (independent-client tier; a separate consolidated-launcher exercise that opts into Phoenix itself):
 
 ```powershell

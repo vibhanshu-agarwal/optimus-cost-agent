@@ -65,12 +65,20 @@ def test_offline_commands_build_isolated_environment_without_editable_install(tm
 
 def test_live_mode_requires_real_acpx_and_explicit_report(tmp_path):
     with pytest.raises(VerificationError, match="--report"):
-        validate_live_prerequisites(acpx_executable="acpx", report_path=None)
+        validate_live_prerequisites(acpx_command=["acpx"], report_path=None)
     with pytest.raises(VerificationError, match="acpx"):
         validate_live_prerequisites(
-            acpx_executable=None,
+            acpx_command=[],
             report_path=tmp_path / "plan99-evidence.md",
         )
+
+
+def test_live_mode_offers_no_acpx_override_and_drives_only_the_pinned_acpx():
+    """An --acpx override could name any executable on PATH, including the frozen global 0.12 or an npm shim."""
+    with pytest.raises(SystemExit):
+        verifier.main(["--wheel-dir", "w", "--scratch-root", "s", "--live", "--acpx", "acpx"])
+    source = Path("tools/verify_plan99_noneditable_install.py").read_text(encoding="utf-8")
+    assert "acpx = resolve_pinned_acpx()[0]" in source
 
 
 def test_sanitized_evidence_rejects_secret_values():
@@ -93,36 +101,92 @@ def test_live_prerequisites_check_acpx_redis_and_credentials(
         def __exit__(self, *args):
             return None
 
-    monkeypatch.setattr(verifier.shutil, "which", lambda _: "acpx")
-    monkeypatch.setattr(
-        verifier.subprocess,
-        "run",
-        lambda *args, **kwargs: type("Result", (), {"returncode": 0, "stdout": "acpx 0.12.0\n", "stderr": ""})(),
-    )
+    reported = {"stdout": "0.23.0\n"}
+    version_commands: list[list[str]] = []
+
+    def fake_run(command, *args, **kwargs):
+        version_commands.append(list(command))
+        return type("Result", (), {"returncode": 0, "stdout": reported["stdout"], "stderr": ""})()
+
+    monkeypatch.setattr(verifier, "pinned_acpx_version", lambda: "0.23.0")
+    monkeypatch.setattr(verifier.subprocess, "run", fake_run)
     monkeypatch.setattr(verifier.socket, "create_connection", lambda *args, **kwargs: ReachableSocket())
 
     verifier.validate_live_prerequisites(
-        acpx_executable="acpx",
+        acpx_command=["node", "C:/x/cli.js"],
         report_path=tmp_path / "report.md",
         config_root=tmp_path,
         environ={"OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379"},
     )
+    assert version_commands == [["node", "C:/x/cli.js", "--version"]]
+
+    # The frozen global 0.12 install, a pre-release or a decorated version string does not satisfy the live check.
+    for other in ("0.12.0\n", "0.23.0-beta.1\n", "acpx 0.23.0\n"):
+        reported["stdout"] = other
+        with pytest.raises(VerificationError, match="pinned version 0.23.0"):
+            verifier.validate_live_prerequisites(
+                acpx_command=["node", "C:/x/cli.js"],
+                report_path=tmp_path / "report.md",
+                config_root=tmp_path,
+                environ={"OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379"},
+            )
+
+
+_OPTIONS = '[{"optionId":"approve","kind":"allow_once"},{"optionId":"cancel","kind":"reject_once"}]'
+_REQUEST = '{"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{"options":' + _OPTIONS + '}}'
+_APPROVED = '{"jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"selected","optionId":"approve"}}}'
+_PERMISSION = _REQUEST + "\n" + _APPROVED
+_END_TURN = '{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}'
 
 
 def test_parse_live_output_requires_end_turn_and_permission_evidence():
-    records = parse_live_output(
-        '{"event":"permission_request"}\n{"stop_reason":"end_turn"}\n'
-    )
-    assert len(records) == 2
+    records = parse_live_output(f"{_PERMISSION}\n{_END_TURN}\n")
+    assert len(records) == 3
     with pytest.raises(VerificationError, match="end-turn"):
-        parse_live_output('{"event":"permission_request"}\n')
+        parse_live_output(f"{_PERMISSION}\n")
+    with pytest.raises(VerificationError, match="permission"):
+        parse_live_output(f"{_END_TURN}\n")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"selected","optionId":"cancel"}}}',
+        '{"jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"cancelled"}}}',
+        '{"jsonrpc":"2.0","id":4,"result":{"outcome":{"outcome":"selected","optionId":"approve"}}}',
+        '{"jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"selected","optionId":"something-else"}}}',
+    ],
+    ids=["denied", "cancelled", "reply-to-another-request", "option-not-offered"],
+)
+def test_a_request_that_was_not_approved_is_not_approval_evidence(reply):
+    with pytest.raises(VerificationError, match="permission"):
+        parse_live_output(f"{_REQUEST}\n{reply}\n{_END_TURN}\n")
+
+
+@pytest.mark.parametrize("kind", ["allow_typo", "allowed", "reject_once", ""])
+def test_only_an_allow_once_or_allow_always_option_counts_as_approval(kind):
+    options = '[{"optionId":"approve","kind":"' + kind + '"}]'
+    request = '{"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{"options":' + options + '}}'
+    with pytest.raises(VerificationError, match="permission"):
+        parse_live_output(f"{request}\n{_APPROVED}\n{_END_TURN}\n")
+    always = request.replace(f'"kind":"{kind}"', '"kind":"allow_always"')
+    assert parse_live_output(f"{always}\n{_APPROVED}\n{_END_TURN}\n")
+
+
+def test_parse_live_output_takes_evidence_only_from_json_rpc_records():
+    """Words in a non-JSON-RPC record (an acpx lifecycle or error record) are not protocol evidence."""
+    lookalikes = '{"event":"permission_request"}\n{"stop_reason":"end_turn","approved":true}\n'
+    with pytest.raises(VerificationError, match="no usable JSON-RPC evidence"):
+        parse_live_output(lookalikes)
+    with pytest.raises(VerificationError, match="permission"):
+        parse_live_output(lookalikes + f"{_END_TURN}\n")
 
 
 def test_script_delegates_acp_protocol_to_acpx():
     source = Path("tools/verify_plan99_noneditable_install.py").read_text(encoding="utf-8")
-    for required in ('"--format"', '"--approve-all"', '"--cwd"', '"--agent"', '"exec"'):
+    for required in ('"--format"', '"--approve-all"', '"--cwd"', "*agent,", '"exec"'):
         assert required in source
-    for forbidden in ('"initialize"', '"session/new"', '"session/prompt"', "Content-Length"):
+    for forbidden in ('"--agent"', '"initialize"', '"session/new"', '"session/prompt"', "Content-Length"):
         assert forbidden not in source
 
 
@@ -144,13 +208,6 @@ def test_live_gateway_log_status_uses_live_workspace_path():
     assert 'gateway_log = Path(str(paths["gateway_log"]))' not in source
 
 
-def test_resolve_executable_uses_shutil_which(tmp_path, monkeypatch):
-    shim = tmp_path / "acpx.CMD"
-    shim.write_text("@echo off\n", encoding="utf-8")
-    monkeypatch.setattr(verifier.shutil, "which", lambda _name: str(shim))
-    assert verifier._resolve_executable("acpx") == str(shim)
-
-
 def test_safe_env_sets_redis_and_gateway_defaults_only_when_unset(tmp_path, monkeypatch):
     monkeypatch.delenv("OPTIMUS_REDIS_URL", raising=False)
     monkeypatch.delenv("OPTIMUS_GATEWAY_URL", raising=False)
@@ -167,11 +224,12 @@ def test_safe_env_sets_redis_and_gateway_defaults_only_when_unset(tmp_path, monk
     assert env_override["OPTIMUS_GATEWAY_URL"] == "http://127.0.0.1:9000"
 
 
-def test_live_acpx_command_uses_posix_paths_for_cwd_and_agent():
+def test_live_acpx_command_uses_posix_cwd_and_names_the_wrapper_through_agent_config():
     source = Path("tools/verify_plan99_noneditable_install.py").read_text(encoding="utf-8")
     assert "workspace.as_posix()" in source
-    assert "wrapper.as_posix()" in source
-    assert 'str(workspace),\n        "--agent",\n        str(wrapper),' not in source.replace(" ", "")
+    # acpx 0.23 takes the wrapper as an argv element in the run's .acpxrc.json, not as raw --agent text.
+    assert 'agent_config(workspace, "optimus-plan99", [str(wrapper)])' in source
+    assert "wrapper.as_posix()" not in source
 
 # --- Plan 12.2 Task 12: packaged extraction --------------------------------------------------------
 
