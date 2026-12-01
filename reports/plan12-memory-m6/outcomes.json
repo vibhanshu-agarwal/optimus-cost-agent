@@ -1,13 +1,6 @@
 {
- "schema": "plan12-memory-m6.outcomes.v1",
- "plan": "12.16",
- "issue": 738,
- "task": 1,
- "recorded": "2026-11-30",
- "recorded_by": "claude (Opus 5.5)",
  "authority": "operator, 2026-11-30, chat: \"Start Task 1\" (no container, Zed, keyring or paid step)",
  "base": "git:8cf1b34e8a3ff50e8eda5e713fbdc9253a15854f",
- "paid": {"cases": 0, "attempts": 0, "usd": "0"},
  "delivered": [
   "Typed TEST exits: AgentToolCall.exit_code, set by AgentToolbox.run_tests, excluded from every dump so no record or card shape changes (src/optimus/agent/models.py, tools.py)",
   "Validation link at admission: an approved TEST that exited 0 gives its evidence a keyed check identity (memory_learning.check_link: HMAC of the registered project and the exact parsed pytest arguments with the host's memory secret); an agent candidate citing it carries 'check:<32 hex>' in its lineage; a failing or ineligible check gives none, so that lesson is never creditable (memory_extraction.evidence_from, agent_candidates)",
@@ -20,7 +13,38 @@
   "Launch binding: memory store configuration v1 bytes parse unchanged as strength_ranking_enabled false; v2 adds only that strict boolean; the approved literal is the file's bytes, so a change needs a new launch approval; the Gateway's store takes the flag from its own approved configuration and advertises it in capabilities; MemoryCommands ranks only when the host's flag is true and that capability says true (a legacy or mismatched Gateway keeps the baseline for the session); the dormant default reads neither capabilities nor outcomes",
   "/why shows the historical choice: 'agent lessons chosen by: the baseline order (kind, id, version)' or 'strength (verified outcomes, within each kind)', from the turn's own snapshot"
  ],
+ "issue": 738,
+ "limits": [
+  "check identity is the parsed pytest arguments as written; a differently spelled path to the same tests is another check (a shortcut comment in memory_learning.check_link)",
+  "ranking stays dormant: no shipped configuration enables it; activation needs a separate approval",
+  "prune suggestions in /memory and duplicate supersession are Task 2",
+  "a lesson restored into another project (/memory restore --map) or kept across an optimus_api_key change keeps its old check: link, which is keyed by project and the host secret, so it never matches again: it earns no credit or prune suggestion, and a re-learned copy never merges with it (CP3 review 1, finding 9; re-stamping at mapped restore is the larger option)",
+  "host lease scopes are serialized per project and owner (CP2): a long holder, such as an import that outlives its 120 s command wait, keeps the scope while turns resume, and their checkpoints, extraction commits and outcomes are refused LEASE_HELD after 10 s instead of fencing the import out (CP3 review 1, finding 8)"
+ ],
+ "not_run": [
+  "real Redis: record_outcome and outcomes against a released memory store (AOF, real WAITAOF) are covered by the unit double only; Task 3 owns the marker-gated integration set under a container release",
+  "the extractor factory's flag read from a real launch configuration root (covered by parsing tests and the MemoryCommands capability tests, not by a launched session)",
+  "acpx and Zed: Task 5"
+ ],
+ "paid": {
+  "attempts": 0,
+  "cases": 0,
+  "usd": "0"
+ },
+ "plan": "12.16",
+ "recorded": "2026-11-30",
+ "recorded_by": "claude (Opus 5.5)",
+ "schema": "plan12-memory-m6.outcomes.v1",
+ "task": 1,
  "tests": {
+  "inventories": {
+   "command": "pytest tests/unit/tools/test_verify_plan996_logging_surfaces.py tests/unit/tools/test_run_context_child_sites.py tests/unit/guardrails tests/unit/tools/test_tracked_repository_files.py tests/unit/tools/test_exception_site_report_gate.py tests/unit/tools/test_exception_site_disposition.py tests/unit/usage; tests/unit/acp/test_frozen_exception_state.py",
+   "refreshed": [
+    "docs/superpowers/reviews/2026-07-15-plan-9-96-logging-surface-audit.json: one new entry, MemoryStore._op_record_outcome:redis_hash_write, safe-by-construction",
+    "reports/hardening-exception-site-disposition.json: 66 relocated rows took fresh source fields only; the _submit_memory suppress re-keyed once and its successor keeps 'contain' with prior_inventory_key set; no other site added or retired"
+   ],
+   "result": "all pass; tests/unit/guardrails/test_ci_parity.py run from PowerShell: 131 passed (six of its cases fail only when launched from Git Bash, a known layout limit)"
+  },
   "new_or_changed": [
    "tests/unit/context/test_memory_learning.py",
    "tests/unit/acp/test_memory_outcome_credit.py",
@@ -33,29 +57,15 @@
    "tests/unit/context/test_context_why.py",
    "tests/unit/agent/test_tools.py"
   ],
-  "worked_credit_trace": {
-   "step_1": "a fresh turn's passing approved TEST reaches admission carrying its link; a failing one or an unapproved run carries none (test_memory_outcome_credit.py::test_a_fresh_turn_s_passing_approved_check_reaches_admission_as_its_validation_link; test_memory_extraction.py::test_admission_stamps_the_validation_link_of_a_cited_passing_approved_check_only)",
-   "step_2": "through the real ACP prompt and approval path, a served lesson cited by the planning artifact earns 'passed' for exit 0 and 'failed' for exit 1; nothing for exits 2-5 or an uncertain stop, a stale citation, an unrelated check, a completion-only citation, replaced bytes (with different or the same TESTs), a rejected plan, an unlinked lesson, or a run that did not complete (test_memory_outcome_credit.py)",
-   "step_3": "the worker writes the outcome under the lease and the store confirms it; a stale version is refused; the competing-slot order with and without scores, both delivery orders, an older success after a newer failure, replay after rollover, decay and ties, an unconfirmed write and a reconnect during the read (test_memory_learning.py, test_memory_store_outcomes.py, test_memory_extractor.py)"
-  },
   "plan_targeted_set": {
    "command": "uv run --no-sync pytest --no-cov tests/unit/context tests/unit/context_engine tests/unit/acp tests/unit/agent tests/unit/optimus_gateway -q",
-   "shell": "PowerShell",
+   "note": "run before the two test-only additions found by the revert checks and the _submit_memory suppress restructure; those files were rerun afterwards: test_memory_outcome_credit.py, test_memory_extraction_wiring.py, test_memory_store_outcomes.py all pass",
    "result": "8326 passed, 38 skipped, 0 failed (47 min 36 s)",
-   "note": "run before the two test-only additions found by the revert checks and the _submit_memory suppress restructure; those files were rerun afterwards: test_memory_outcome_credit.py, test_memory_extraction_wiring.py, test_memory_store_outcomes.py all pass"
-  },
-  "inventories": {
-   "command": "pytest tests/unit/tools/test_verify_plan996_logging_surfaces.py tests/unit/tools/test_run_context_child_sites.py tests/unit/guardrails tests/unit/tools/test_tracked_repository_files.py tests/unit/tools/test_exception_site_report_gate.py tests/unit/tools/test_exception_site_disposition.py tests/unit/usage; tests/unit/acp/test_frozen_exception_state.py",
-   "result": "all pass; tests/unit/guardrails/test_ci_parity.py run from PowerShell: 131 passed (six of its cases fail only when launched from Git Bash, a known layout limit)",
-   "refreshed": [
-    "docs/superpowers/reviews/2026-07-15-plan-9-96-logging-surface-audit.json: one new entry, MemoryStore._op_record_outcome:redis_hash_write, safe-by-construction",
-    "reports/hardening-exception-site-disposition.json: 66 relocated rows took fresh source fields only; the _submit_memory suppress re-keyed once and its successor keeps 'contain' with prior_inventory_key set; no other site added or retired"
-   ]
+   "shell": "PowerShell"
   },
   "revert_checks": {
-   "script": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task1\\revert_checks.py",
    "caught": 12,
-   "total": 12,
+   "found_by_reverting": "the first run missed two: the replaced-bytes case was blocked by its extra check, not the hash (a same-TESTs replacement case was added), and the hash assertions compared bytes with the double's str fields (fixed, with a positive precondition); bytes restored after every check",
    "protections": [
     "approval join: the applied bytes must be the approved artifact",
     "exact served version",
@@ -70,17 +80,13 @@
     "mismatched Gateway attachment keeps the baseline",
     "strict boolean flag"
    ],
-   "found_by_reverting": "the first run missed two: the replaced-bytes case was blocked by its extra check, not the hash (a same-TESTs replacement case was added), and the hash assertions compared bytes with the double's str fields (fixed, with a positive precondition); bytes restored after every check"
+   "script": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task1\\revert_checks.py",
+   "total": 12
+  },
+  "worked_credit_trace": {
+   "step_1": "a fresh turn's passing approved TEST reaches admission carrying its link; a failing one or an unapproved run carries none (test_memory_outcome_credit.py::test_a_fresh_turn_s_passing_approved_check_reaches_admission_as_its_validation_link; test_memory_extraction.py::test_admission_stamps_the_validation_link_of_a_cited_passing_approved_check_only)",
+   "step_2": "through the real ACP prompt and approval path, a served lesson cited by the planning artifact earns 'passed' for exit 0 and 'failed' for exit 1; nothing for exits 2-5 or an uncertain stop, a stale citation, an unrelated check, a completion-only citation, replaced bytes (with different or the same TESTs), a rejected plan, an unlinked lesson, or a run that did not complete (test_memory_outcome_credit.py)",
+   "step_3": "the worker writes the outcome under the lease and the store confirms it; a stale version is refused; the competing-slot order with and without scores, both delivery orders, an older success after a newer failure, replay after rollover, decay and ties, an unconfirmed write and a reconnect during the read (test_memory_learning.py, test_memory_store_outcomes.py, test_memory_extractor.py)"
   }
- },
- "not_run": [
-  "real Redis: record_outcome and outcomes against a released memory store (AOF, real WAITAOF) are covered by the unit double only; Task 3 owns the marker-gated integration set under a container release",
-  "the extractor factory's flag read from a real launch configuration root (covered by parsing tests and the MemoryCommands capability tests, not by a launched session)",
-  "acpx and Zed: Task 5"
- ],
- "limits": [
-  "check identity is the parsed pytest arguments as written; a differently spelled path to the same tests is another check (a shortcut comment in memory_learning.check_link)",
-  "ranking stays dormant: no shipped configuration enables it; activation needs a separate approval",
-  "prune suggestions in /memory and duplicate supersession are Task 2"
- ]
+ }
 }

@@ -292,7 +292,7 @@ def test_authorized_command_still_requires_gate_and_durable_commit(tmp_path: Pat
     other = _adapter(service, owner="host-2")
     with other.lease():
         held = _run(commands, "/remember Use ruff.")
-    assert held.notices == () and "another session" in held.text
+    assert held.notices == () and "another writer" in held.text
     server.fsync = 0  # nothing can be proven on disk: the store stops admitting, and nothing is called saved
     unproven = _run(commands, "/remember Use mypy.")
     assert all(not notice.saved for notice, _label in unproven.notices) and "Remembered" not in unproven.text

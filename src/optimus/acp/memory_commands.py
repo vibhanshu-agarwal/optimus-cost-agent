@@ -66,6 +66,7 @@ PAGE_ITEMS: Final = 20
 HISTORY_PAGE: Final = 10
 PURGE_OPTION: Final = "memory-purge"
 PURGE_CANCEL: Final = "memory-purge-cancel"
+DUPLICATE_PAGES: Final = 20  # pages of the listing a purge reads to name the deleted item's duplicates
 USAGE: Final = (
     "Memory commands:\n"
     "- `/remember <statement>` saves a rule or fact for this project; `/remember --branch <name> <statement>` saves one that "
@@ -707,7 +708,30 @@ class MemoryCommands:
         notice = MemoryNotice(reply["event_id"], reply["item"], reply["version"], "tombstone", reply["durable_state"],
                               reply["projection_state"])
         notices.append((notice, request.title))
-        return MemoryAnswer(self._purge_report(request.item, reply).text, tuple(notices))
+        return MemoryAnswer(self._purge_report(request.item, reply).text + self._duplicates_note(request.item), tuple(notices))
+
+    def _duplicates_note(self, item: str) -> str:
+        """Plan 12.16 (CP3 review 1, finding 3): a lesson superseded as `item`'s duplicate keeps its own copy of the same
+        statement in its history, which this purge does not reach. Name each, with the purge that deletes it. Best effort: a
+        listing that cannot be read adds nothing."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        found: list[str] = []
+        cursor: str | None = None
+        try:
+            for _ in range(DUPLICATE_PAGES):
+                rows, cursor = self._store.items(self._scope, limit=PAGE_ITEMS, cursor=cursor)
+                found += [f"`/forget {row.event.item}@{row.event.version} --purge`" for row in rows
+                          if row.event.action == "supersede_duplicate" and row.event.status != "purged" and row.event.lineage
+                          and row.event.lineage[0].startswith(f"duplicate-of:{item}@")]
+                if cursor is None:
+                    break
+        except (MemoryStoreUnavailable, MemoryStoreRefused):
+            return ""
+        if not found:
+            return ""
+        return (f" {len(found)} lesson(s) kept as its duplicate still hold the same text in their history; "
+                + ", ".join(found) + " deletes it.")
 
     def _purge_report(self, item: str, reply: dict[str, Any]) -> MemoryAnswer:
         state = reply.get("purge_state")
@@ -1278,7 +1302,7 @@ _REFUSALS: Final = {
                             "Existing items are kept.",
     "OFF_RECORDS_FULL": "Not saved: too many items that are off are kept for this project.",
     "VERSION_CONFLICT": "Nothing was changed: the item changed meanwhile. Look at it with `/memory view <id>` and try again.",
-    "LEASE_HELD": "Nothing was changed: another session is writing this project's memory. Try again in a moment.",
+    "LEASE_HELD": "Nothing was changed: another writer (this session's or another's) holds this project's memory. Try again in a moment.",
     "LEASE_LOST": "Nothing was changed: another session took over this project's memory meanwhile. Try again.",
     "ITEM_PURGED": "Nothing was changed: that item was deleted.",
     "ITEM_UNKNOWN": "No such memory item in this project.",

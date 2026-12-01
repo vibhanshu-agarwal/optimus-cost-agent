@@ -103,7 +103,8 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
     if not isinstance(scenario, dict) or set(scenario) - {"name", "about", "stub", "steps", "needs"} or scenario.get("name") != name:
         return ["the file must be an object with name (equal to the file name), about, stub, steps and optional needs only"]
     needs = scenario.get("needs", [])
-    if not (isinstance(needs, list) and needs and set(needs) <= set(FEATURES) and len(set(needs)) == len(needs)) and "needs" in scenario:
+    if "needs" in scenario and not (isinstance(needs, list) and needs and all(isinstance(n, str) for n in needs)
+                                    and set(needs) <= set(FEATURES) and len(set(needs)) == len(needs)):
         return [f"needs is a non-empty list of distinct features from {FEATURES}"]
     steps, stub = scenario.get("steps"), scenario.get("stub")
     if not isinstance(steps, list) or not steps or not all(isinstance(step, dict) for step in steps):

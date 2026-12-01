@@ -78,6 +78,7 @@ def _broken(change) -> dict:
         # Plan 12.16 Task 5: needs, capture with {{name}} placeholders, and answers by option kind
         pytest.param(lambda s: s.update(needs=["redis"]), "needs is a non-empty list", id="needs-unknown-feature"),
         pytest.param(lambda s: s.update(needs=[]), "needs is a non-empty list", id="needs-empty"),
+        pytest.param(lambda s: s.update(needs=[["memory_store"]]), "needs is a non-empty list", id="needs-unhashable"),
         pytest.param(lambda s: s["steps"][1].update(prompt="/memory episodes purge {{ep}}"), "an earlier step captured", id="placeholder-never-captured"),
         pytest.param(lambda s: (s["steps"][0].update(capture={"ep": "ep-[0-9a-f]+"})), "exactly one group", id="capture-without-a-group"),
         pytest.param(lambda s: (s["steps"][0].update(capture={"Ep": "(x)"})), "capture maps a lower-case name", id="capture-name-not-lower-case"),

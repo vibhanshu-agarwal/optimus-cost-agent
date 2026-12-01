@@ -474,7 +474,7 @@ def test_status_belongs_to_one_apply_and_a_refused_lease_keeps_the_last_record(t
             raise MemoryStoreRefused("LEASE_HELD")
 
     held = _commands(_Held(store), tmp_path)
-    assert "another session is writing" in _imported(held, root).text
+    assert "another writer" in _imported(held, root).text
     assert _run(commands, "/memory import status").text == before
     log = (tmp_path / "config" / "memory-import" / f"{PROJECT}.jsonl").read_text(encoding="utf-8").splitlines()
     head = json.loads(log[0])["apply"]

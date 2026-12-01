@@ -1081,7 +1081,7 @@ def replay_case(case: Mapping[str, Any], xr: Mapping[str, Any], work: Path) -> d
 def _git_state(repository: Path) -> dict[str, Any]:
     git = lambda *args: subprocess.run(["git", "-C", str(repository), *args], capture_output=True, text=True, check=True).stdout.strip()  # noqa: E731
     return {"head": "git:" + git("rev-parse", "HEAD"), "tree": "git:" + git("rev-parse", "HEAD^{tree}"),
-            "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
+            "dirty": bool(git("status", "--porcelain"))}  # an untracked module or conftest.py is not the tested source either
 
 
 def rehearsal(loaded: Mapping[str, Any], repository: Path, work: Path) -> dict[str, Any]:
@@ -1276,6 +1276,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.phase == "qualification":
         report = qualification(loaded, repository, out, work)
         print(json.dumps({"decision": report["decision"]}))
+        # Expected today: "awaiting-external-gates" and exit 1 (CP3 review 1, finding 6). Six hard gates are measured outside
+        # this driver; Task 6 binds their receipts before any decision, so exit 1 here is not by itself a failed qualification.
         return 0 if report["decision"] in ("strength-eligible", "selector-dormant") else 1
     report = rehearsal(loaded, repository, work)
     probe = {**report, "canonical_bytes": {"round_trip": True}}

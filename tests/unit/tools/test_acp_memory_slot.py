@@ -89,3 +89,23 @@ def test_the_ledger_password_reaches_docker_through_the_environment_only(slot: S
     password = keyring.get_password(LEDGER_SERVICE, load(accounting_root(memory.config_root)).credential_name)  # type: ignore[union-attr]
     assert password not in " ".join(run[0]) and "POSTGRES_PASSWORD" in run[0] and run[1]["POSTGRES_PASSWORD"] == password
     assert "127.0.0.1:18884:5432" in run[0]
+
+
+def test_a_hand_written_slot_is_refused_so_no_port_reaches_a_shipped_one(tmp_path: Path) -> None:
+    """CP3 review 1, finding 11: names and ports come only from a prepared slot (Gateway 18851+10N, stub +8)."""
+    odd = Slot(root=tmp_path / "odd", gateway_port=6392, stub_port=6400, seed_commit="0" * 40, redis_db=12)
+    with pytest.raises(SlotError, match="not a prepared slot"):
+        ms.memory_port(odd)
+
+
+def test_remove_memory_undoes_add_memory(slot: Slot, monkeypatch: pytest.MonkeyPatch) -> None:
+    keyring = _Keyring()
+    keyring.delete_password = lambda service, name: keyring.entries.pop((service, name))  # type: ignore[attr-defined]
+    ms.add_memory(slot, keyring_backend=keyring)
+    docker: list[tuple[str, ...]] = []
+    monkeypatch.setattr(ms, "_docker", lambda *args, **_kw: (docker.append(args), SimpleNamespace(returncode=0, stdout="", stderr=""))[1])
+    removed = ms.remove_memory(Slot.load(slot.root), keyring_backend=keyring)
+    assert keyring.entries == {} and Slot.load(slot.root).features == ()
+    assert not memory_store_root(slot.config_root).exists() and not accounting_root(slot.config_root).exists()
+    assert ("rm", "-f", "acp-suite-memory-slot3") in docker and ("volume", "rm", "acp-suite-ledger-slot3-data") in docker
+    assert len(removed) == 8  # two containers, two volumes, two keyring entries, two folders

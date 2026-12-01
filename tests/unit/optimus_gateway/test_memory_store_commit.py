@@ -671,3 +671,18 @@ def test_a_read_whose_reconciliation_cannot_get_the_writer_serves_the_watermark(
         release.set()
         holder.join(5)
     assert code == 200 and reply["item"]["version"] == 1
+
+
+def test_a_restored_stream_keeps_its_serving_fold_across_plain_and_fenced_reads() -> None:
+    """CP3 review 1, finding 2: every served read compares the stream's real restore identity, so a plain read between two
+    listings no longer stores "" and makes the next listing discard the fold and replay the stream from its start."""
+    service, _server, _ = store()
+    token = lease(service)
+    assert append(service, token, event())[0] == 200
+    service._store._redis.set(service._store._key("p-1", "epoch"), "restore-identity-1")  # as a restore leaves it
+    listing = {"op": "list", "project": "p-1", "scope": "s-1", "limit": 100}
+    assert call(service, listing)[0] == 200
+    fold = service._store._serving_folds["p-1"]
+    assert call(service, {"op": "read", "project": "p-1", "item": "m-0123456789abcdef"})[0] == 200
+    assert call(service, listing)[0] == 200
+    assert service._store._serving_folds["p-1"] is fold  # the same fold, advanced in place, never rebuilt

@@ -1174,7 +1174,9 @@ class MemoryStore:
         self._drop_generations()  # lapsed kept generations go with any read, not only the next export
         for reconciled in (False, True):
             with self._reading():
-                before = _text(self._redis.get(self._key(project, "epoch")) or b"") if epoch_fenced else ""
+                # every read compares the stream's real restore identity (CP3 review 1, finding 2): an unfenced read that
+                # stored "" made the next fenced read discard the fold and replay the stream from its start
+                before = _text(self._redis.get(self._key(project, "epoch")) or b"")
                 watermark = _text(self._redis.get(self._key(project, "durable")) or b"0-0")
                 newest = self._redis.xrevrange(self._key(project, "events"), count=1)
                 head = _text(newest[0][0]) if newest else "0-0"

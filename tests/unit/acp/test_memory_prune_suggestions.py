@@ -75,3 +75,21 @@ def test_a_superseded_duplicate_says_what_it_duplicates(tmp_path: Path) -> None:
     assert append(service, token, retire)[0] == 200
     call(service, {"op": "lease", "project": "p-1", "owner": "worker", "action": "release", "token": token})
     assert f"duplicate of `{LESSON}@1`, kept in its history" in _line(_run(commands, "/memory").text, OTHER)
+
+
+def test_purging_a_keeper_names_the_duplicates_that_still_hold_its_text(tmp_path: Path) -> None:
+    """CP3 review 1, finding 3: a lesson superseded as the purged item's duplicate keeps its own copy of the same statement;
+    the purge report names it with the purge that deletes it, and a purge with no duplicates says nothing more."""
+    service, commands = _setup(tmp_path)
+    token = lease(service, owner="worker")
+    retire = event(2, item=OTHER, action="supersede_duplicate", status="superseded", trust="agent-derived", kind="lesson", scope=SCOPE,
+                   title="", statement="", lineage=[f"duplicate-of:{LESSON}@1"])
+    assert append(service, token, retire)[0] == 200
+    call(service, {"op": "lease", "project": "p-1", "owner": "worker", "action": "release", "token": token})
+    asked = _run(commands, f"/forget {LESSON}@1 --purge")
+    assert asked.purge is not None
+    done = commands.purge(asked.purge).text
+    assert f"`/forget {OTHER}@2 --purge` deletes it." in done and "still hold the same text" in done
+    alone, other = _setup(tmp_path / "alone")
+    asked = _run(other, f"/forget {LESSON}@1 --purge")
+    assert asked.purge is not None and "duplicate" not in other.purge(asked.purge).text

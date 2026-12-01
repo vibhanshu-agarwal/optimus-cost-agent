@@ -70,7 +70,7 @@ function heldTarget(stepIndex) {
 }
 
 // Plan 12.16 Task 5: values a step captured from its text ("capture"), filled into later prompts as {{name}}.
-const captured = {};
+const captured = Object.create(null); // no prototype: {{constructor}} is not a captured name
 const fill = (text) => text.replace(/\{\{([a-z_]{1,32})\}\}/g, (whole, name) => captured[name] ?? whole);
 
 async function promptStep(handle, step, stepIndex) {

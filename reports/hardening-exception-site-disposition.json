@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:5ca04352a78673ad6f8d4a0e6584eeeb219d9df0b8e438e11d2daf0ae34fb90b",
+  "source_sha256": "sha256:6c908ad7f2fad7b6d661e625a5f86a99b40c405ce43515a50c9190e91e06a425",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -8745,7 +8745,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._served",
       "kind": "except",
-      "line": 1196,
+      "line": 1198,
       "column": 13,
       "fingerprint": "sha256:69c40317814bf4cfafb094e090ef4c3999c9272687cb2acdc11dfac15a0b087c",
       "occurrence": 1,
@@ -8775,7 +8775,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore.episode_compare",
       "kind": "except",
-      "line": 1303,
+      "line": 1305,
       "column": 9,
       "fingerprint": "sha256:11c855d15ec12488712b46e1456049b24c0b857b82a63a76a99807fd9d488b9c",
       "occurrence": 1,
@@ -8800,7 +8800,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore.episodes",
       "kind": "except",
-      "line": 1340,
+      "line": 1342,
       "column": 13,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -8825,7 +8825,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._op_episode",
       "kind": "except",
-      "line": 1361,
+      "line": 1363,
       "column": 9,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -8850,7 +8850,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._op_episode_purge",
       "kind": "except",
-      "line": 1377,
+      "line": 1379,
       "column": 9,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -8875,7 +8875,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService.held",
       "kind": "except",
-      "line": 1854,
+      "line": 1856,
       "column": 17,
       "fingerprint": "sha256:46b9d31c2372c205f2d8ee5b83f518d7eefe610556d22fa2286df524e7d8df8d",
       "occurrence": 1,
@@ -8900,7 +8900,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService._archive_only",
       "kind": "except",
-      "line": 1884,
+      "line": 1886,
       "column": 9,
       "fingerprint": "sha256:57456e8e01bafdba58a9f8963cdbf7a0098251a89c1910ca96f986692ffd6ae7",
       "occurrence": 1,
@@ -8921,7 +8921,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService._serve",
       "kind": "except",
-      "line": 1935,
+      "line": 1937,
       "column": 9,
       "fingerprint": "sha256:5cdcb570481c02d3d26f1c797cffa6579ed549bfef3e46f153681d10ac7c4a45",
       "occurrence": 1,
@@ -8947,7 +8947,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.build_memory_store_service",
       "kind": "except",
-      "line": 1952,
+      "line": 1954,
       "column": 5,
       "fingerprint": "sha256:c961be26ca877e6f87fcd51c7de4680499efb2b93a97c40e2418dd7c3cd41310",
       "occurrence": 1,
@@ -9752,17 +9752,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:49a39ec73f23da069e541994c8291595981a8f02",
-    "previous_source_pin": "git-sha1:ed194e7a6b988324a86e2eb62b512f76fe54cf45",
-    "previous_report_sha256": "sha256:48b1ef276b26108bc8b61b93372d691175e4b4b4d1a29ca938ba21df151a3c49",
-    "merged_from": "git-sha1:2903ecfc358035297475b5747aabaa9ecc628428",
-    "preserved_rows": 390,
-    "relocated_rows": 0,
+    "source_pin": "git-sha1:143c0522063a37616da533fdc495626aed9c1301",
+    "previous_source_pin": "git-sha1:49a39ec73f23da069e541994c8291595981a8f02",
+    "previous_report_sha256": "sha256:2fd1898f2024dc685befca38d2c648591c2713fa1f3a633608203e50901180ac",
+    "preserved_rows": 383,
+    "relocated_rows": 9,
     "reviewed_successor_rows": 0,
     "added_rows": 0,
-    "rows_from_main": 2,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe Plan 12.16's branch (#738) after merging origin/main (2903ecf): each site keeps its reviewed row from this branch, or from main for the 2 sites main reviewed; every row takes fresh source fields; no site is unreviewed; the config digest is unchanged."
+    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 9 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -10185,6 +10183,19 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 2 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:49a39ec73f23da069e541994c8291595981a8f02",
+      "previous_source_pin": "git-sha1:ed194e7a6b988324a86e2eb62b512f76fe54cf45",
+      "previous_report_sha256": "sha256:48b1ef276b26108bc8b61b93372d691175e4b4b4d1a29ca938ba21df151a3c49",
+      "merged_from": "git-sha1:2903ecfc358035297475b5747aabaa9ecc628428",
+      "preserved_rows": 390,
+      "relocated_rows": 0,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "rows_from_main": 2,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.16's branch (#738) after merging origin/main (2903ecf): each site keeps its reviewed row from this branch, or from main for the 2 sites main reviewed; every row takes fresh source fields; no site is unreviewed; the config digest is unchanged."
     }
   ]
 }
