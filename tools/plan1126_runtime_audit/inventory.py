@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from typing import Callable, Mapping
 
 from .model import BaselineScope, Classification, DeliveryPhase, DiscoveredSite, InventoryKind
-from .source import SourceTree
+from .source import SourceTree, format_symbol
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +88,10 @@ def _comments(source: str) -> dict[int, str]:
     return result
 
 
+def _current_invariant(function_stack: list[tuple[str, str | None]]) -> str | None:
+    return function_stack[-1][1] if function_stack else None
+
+
 class _Visitor(ast.NodeVisitor):
     def __init__(self, *, path: str, source: str, scope: BaselineScope) -> None:
         self.path = path
@@ -100,12 +104,11 @@ class _Visitor(ast.NodeVisitor):
     @property
     def symbol(self) -> str:
         suffix = ".".join(item[0] for item in self.function_stack)
-        module = self.path.removesuffix(".py").replace("/", ".")
-        return f"{module}.{suffix}" if suffix else module
+        return format_symbol(self.path, (suffix,) if suffix else ())
 
     @property
     def invariant(self) -> str | None:
-        return self.function_stack[-1][1] if self.function_stack else None
+        return _current_invariant(self.function_stack)
 
     def _invariant_for(self, line: int) -> str | None:
         for candidate in range(line - 1, max(0, line - 3), -1):
@@ -578,13 +581,12 @@ class _DeliveryVisitor(ast.NodeVisitor):
 
     @property
     def symbol(self) -> str:
-        module = self.path.removesuffix(".py").replace("/", ".")
         suffix = ".".join(item[0] for item in self.function_stack)
-        return f"{module}.{suffix}" if suffix else module
+        return format_symbol(self.path, (suffix,) if suffix else ())
 
     @property
     def invariant(self) -> str | None:
-        return self.function_stack[-1][1] if self.function_stack else None
+        return _current_invariant(self.function_stack)
 
     def _invariant_for(self, line: int) -> str | None:
         del line

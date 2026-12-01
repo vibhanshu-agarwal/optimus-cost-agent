@@ -24,6 +24,7 @@ from .model import (
     GateStatus,
     LiveStatus,
     ReviewerStatus,
+    _is_hex,
 )
 from .source import SourceTree
 
@@ -53,14 +54,6 @@ def _digest(value: object) -> str:
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
     ).hexdigest()
-
-
-def _is_hex(value: object, length: int) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == length
-        and all(character in "0123456789abcdef" for character in value)
-    )
 
 
 @dataclass(frozen=True, slots=True)

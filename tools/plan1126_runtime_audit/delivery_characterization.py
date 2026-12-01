@@ -38,7 +38,7 @@ from .model import (
     VocabularyCoverageAssessment,
     VocabularyCoverageStatus,
 )
-from .source import SourceTree
+from .source import SourceTree, format_point_citation
 
 if TYPE_CHECKING:
     from optimus.acp.conversation import (
@@ -149,7 +149,7 @@ def derive_delivery_vocabulary(merged: SourceTree, overlay: SourceTree) -> dict[
 
 
 def _citation(site: DiscoveredSite) -> str:
-    return f"{site.path}:{site.line}:{site.symbol}:{site.reference}"
+    return format_point_citation(site.path, site.line, site.symbol, site.reference)
 
 
 def _scenario(seed: int) -> str:
