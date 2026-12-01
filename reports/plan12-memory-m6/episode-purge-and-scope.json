@@ -6,14 +6,26 @@
    "d800b9c",
    "30a3d79",
    "5aa25d2",
-   "edc2041"
+   "edc2041",
+   "9526b92",
+   "7968e8a"
   ],
-  "live_redis_disposition": "Redis progress during SQL refusal stays on the in-process Redis stand-in, as an orchestration check; live Redis progress is not verified at CP2. Claude proposed this default in the release request and the operator released the container without asking for the released-Redis alternative (1 Dec 2026)",
+  "live_redis_disposition": "Operator disposition, explicit: \"Accept CP2\" (1 Dec 2026), answering whether to accept checkpoint 2 with live Redis progress left unverified. Redis progress during SQL refusal is shown only with the in-process Redis stand-in (an orchestration check); live Redis progress is not verified at CP2",
   "note": "commit d800b9c's message says the cohort is 16 + 14; it is 16 + 13",
   "open_items": [
    "the driver's public-control replay failed control C04 once in a slow run and never reproduced; Codex named two races that could cause it, both fixed in edc2041 (same-owner lease scopes serialized on the host; the replay settles on unfinished jobs). A forced 0.3 s hand-off delay fails the old settle loop at the first admission and passes the new one; C04's exact failure was not reproduced, so the cause is likely, not proven",
    "the production ledger role's grants remain unverified (no such role on this machine)"
   ],
+  "operator_acceptance": {
+   "accepted_head": "git:7968e8a20d39373691276cc1c86f48eab0d27813",
+   "carried_forward": [
+    "the gold holder (Codex) checks the driver's gold reader on the real gold, pass or fail only, before Task 6 opens it",
+    "the production ledger role's grants remain unverified",
+    "live Redis progress during SQL refusal remains unverified"
+   ],
+   "date": "2026-12-01",
+   "words": "Accept CP2"
+  },
   "release": "operator \"Release container\" for CP2, 1 Dec 2026: the same throwaway postgres:16-alpine setup, removed at exit (verified 0 and 0)",
   "revert_checks": {
    "released_sql": {
@@ -42,7 +54,9 @@
    "1": "Fable 5.2 high, ACCEPT WITH CHANGES, 13 findings (#738 comment 7299665261)",
    "2": "Codex gpt-6.2-sol high, session 01a22fb8-142c-7043-a0f2-8e4988fd74c4, ACCEPT WITH CHANGES (#738 comment 7300190267)",
    "3": "Codex resume #1 of session 01a22fb8, ACCEPT WITH CHANGES (#738 comment 7302497370)",
-   "4": "Codex resume #2 of session 01a22fb8, ACCEPT WITH CHANGES (#738 comment 7303131565)"
+   "4": "Codex resume #2 of session 01a22fb8, ACCEPT WITH CHANGES (#738 comment 7303131565)",
+   "5": "Codex resume #3, ACCEPT WITH CHANGES (#738 comment 7305733882)",
+   "6": "Codex resume #4, ACCEPT WITH CHANGES: minors fixed, only EOF blank lines, live Redis awaiting the operator (#738 comment 7306121410)"
   },
   "rulings": [
    "Redis progress during SQL refusal stays on the in-process Redis stand-in: the plan does not require a released Redis there, and Fable accepted it; Codex review 2 asked for a released Redis or a disposition",
