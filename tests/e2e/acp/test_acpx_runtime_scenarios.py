@@ -594,8 +594,12 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
 
     if "prompt" not in step:
         return {"files": files}
-    named = {"files": files, "calls": calls, "chat_models": chat_models, "permissions": permissions, "options": options, "stop": stop, "text": text, "trace": trace, "cancel": cancel, "max_seconds": max_seconds, "usage": usage}
-    present = {"options": "options" in expect, "text": "text" in expect, "cancel": "cancel" in step, "max_seconds": "max_seconds" in expect, "chat_models": "chat_models" in expect, "trace": "trace" in expect}
+    def capture() -> None:  # Codex CP3 review, new 6: a declared capture must match this turn's text
+        missing = [name for name in step.get("capture", {}) if name not in (got.get("captured") or {})]
+        assert not missing, f"capture {missing} did not match the agent's text"
+
+    named = {"files": files, "calls": calls, "chat_models": chat_models, "permissions": permissions, "options": options, "stop": stop, "text": text, "trace": trace, "cancel": cancel, "max_seconds": max_seconds, "usage": usage, "capture": capture}
+    present = {"options": "options" in expect, "text": "text" in expect, "cancel": "cancel" in step, "max_seconds": "max_seconds" in expect, "chat_models": "chat_models" in expect, "trace": "trace" in expect, "capture": "capture" in step}
     return {name: check for name, check in named.items() if present.get(name, True)}
 
 

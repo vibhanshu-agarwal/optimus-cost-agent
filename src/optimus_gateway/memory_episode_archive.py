@@ -107,6 +107,10 @@ class EpisodeArchive:
         """One episode for a purge confirmation, and the ledger instance (`UsageStore.episode_row`)."""
         return self._store.episode_row(project, episode, deadline=deadline)  # type: ignore[no-any-return]
 
+    def row_held(self, project: str, episode: str, *, deadline: float | None = None) -> Any:
+        """A context manager over one episode's confirmation read, its row lock held until the block is left."""
+        return self._store.episode_row_held(project, episode, deadline=deadline)
+
     def purge(self, project: str, episode: str, digest: str, ledger: str, action: str, *,
               deadline: float | None = None) -> dict[str, str]:
         """The confirmed direct purge (`UsageStore.purge_episode`); its own connection, apart from the write lane."""

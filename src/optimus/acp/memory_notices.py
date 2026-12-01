@@ -100,14 +100,14 @@ def confirm_permission_params(session_id: str, *, kind: str, title: str, text: s
 
 
 def purge_permission_params(session_id: str, *, project: str, item: str, version: int, title: str, nonce: str, option: str,
-                            cancel_option: str) -> dict[str, Any]:
+                            cancel_option: str, note: str = "") -> dict[str, Any]:
     """The purge's one-shot `session/request_permission` (plan v4, Commands): a host-only tool-call id, the project, item,
     version and deletion boundary it is bound to, and exactly two options, never an "always" one. Nothing the model writes can
     create it, and only the response to this request can answer it."""
     named = f" \u201c{escape_label(title)}\u201d" if title else ""
     text = (f"Delete the text of memory {item} version {version}{named}? It is withdrawn from use first. Its text is then removed "
             "from the memory store and its disk files; copies outside the store (synced folders, recycle bins, other copies) "
-            "cannot be checked. This cannot be undone.")
+            "cannot be checked. This cannot be undone." + note)  # note: duplicates this purge does not reach (Plan 12.16)
     return {
         "sessionId": session_id,
         "toolCall": {"toolCallId": f"{CARD_PREFIX}purge-{nonce}", "title": f"Delete memory {item}@{version}?", "kind": "delete",

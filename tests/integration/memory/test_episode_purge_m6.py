@@ -426,6 +426,52 @@ def test_a_failed_http_send_releases_the_postgres_locks_and_slot(released: dict[
     assert len(events) == 1 and events[0]["event"] == "reply_undeliverable" and events[0]["status"] == 200
 
 
+def test_a_purge_confirmation_holds_its_row_until_written_and_never_shows_purged_text(released: dict[str, Any], database: str) -> None:
+    """Codex CP3 review, new 2: confirmation first, a purge of that row waits until its text is written; purge first (paused
+    before its commit), the confirmation's read is refused busy or shows the marker, never the removed text."""
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    ident = _recorded(store)
+    service = _service(info)
+    lookup = json.dumps({"op": "episode", "project": "p-1", "episode_id": ident}).encode()
+    finished: dict[str, float] = {}
+    with service.held(lookup, deadline=time.monotonic() + 30) as (code, body):
+        assert code == 200 and body["episode"]["summary"] is not None
+        purge = threading.Thread(target=lambda: finished.update(
+            purged=time.monotonic() if UsageStore(info).purge_episode("p-1", ident, DIGEST, ledger, "b" * 64)["result"] == "purged"
+            else -1.0))
+        purge.start()
+        time.sleep(1.5)  # the confirmation's bytes are being written: the purge must still be waiting
+        assert purge.is_alive() and _locks(info) > 0
+        sent = time.monotonic()
+    purge.join(30)
+    assert finished["purged"] >= sent and _locks(info) == 0 and _row(info)[0] is None
+    second = _recorded(store, sequence=2)
+    purger = UsageStore(info)
+    handle = _pausing(purger, "commit")
+    racing = threading.Thread(target=lambda: purger.purge_episode("p-1", second, DIGEST, ledger, "c" * 64))
+    racing.start()
+    paused = handle.wait()  # type: ignore[attr-defined]
+    reply: dict[str, Any] = {}
+
+    def confirm() -> None:
+        raw = json.dumps({"op": "episode", "project": "p-1", "episode_id": second}).encode()
+        with service.held(raw, deadline=time.monotonic() + 30) as (code, body):
+            reply.update(code=code, body=body)
+
+    confirming = threading.Thread(target=confirm)
+    confirming.start()
+    time.sleep(1.0)
+    paused.go.set()
+    racing.join(30)
+    confirming.join(30)
+    shown = reply["body"].get("episode") if reply["code"] == 200 else None
+    assert (reply["code"], reply["body"]) == (503, {"status": "rejected", "error": "ARCHIVE_BUSY"}) or (
+        reply["code"] == 200 and shown is not None and shown["summary"] is None)  # never the text the purge removed
+    assert _locks(info) == 0
+
+
 def test_a_purge_that_got_there_first_is_never_shown(released: dict[str, Any], database: str) -> None:
     info = _info(released, database)
     store = UsageStore(info)

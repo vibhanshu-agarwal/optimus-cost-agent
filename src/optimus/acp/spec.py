@@ -1631,7 +1631,7 @@ class AcpDuplexAdapter:
         cancelled."""
         params = memory_notices.purge_permission_params(session_id, project=commands.project, item=purge.item,
                                                         version=purge.version, title=purge.title, nonce=purge.nonce,
-                                                        option=purge.option, cancel_option=PURGE_CANCEL)
+                                                        option=purge.option, cancel_option=PURGE_CANCEL, note=purge.note)
         agreed = await self._ask_once(params, purge.option, wait)
         if agreed is None:
             return None

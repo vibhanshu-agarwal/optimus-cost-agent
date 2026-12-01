@@ -75,6 +75,15 @@ class PagedLedger(Ledger):
                 return self.ledger, (r["at"], r["summary"], r["digest"])
         return self.ledger, None
 
+    @contextlib.contextmanager
+    def episode_row_held(self, project: str, ident: str, *, deadline: float | None = None) -> Iterator[tuple[str, tuple[Any, ...] | None]]:
+        answer = self.episode_row(project, ident, deadline=deadline)
+        self.open_pages += 1  # its row lock, held while the reply is written
+        try:
+            yield answer
+        finally:
+            self.open_pages -= 1
+
     def purge_episode(self, project: str, ident: str, digest: str, ledger: str, action: str, *,
                       deadline: float | None = None) -> dict[str, str]:
         self.deadlines.append(deadline)
@@ -418,3 +427,31 @@ def test_no_archive_statement_starts_after_the_budget(monkeypatch: pytest.Monkey
     with pytest.raises(StoreError) as refused:
         store.episode_row("p-1", "ep-0000000000000001", deadline=deadline)
     assert refused.value.code == "timeout" and len(executed) == 1  # the second statement never started
+
+
+def test_the_route_writes_a_purge_confirmation_while_its_row_lock_is_held(rig: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP3 review, new 2: the single-episode lookup a purge confirmation shows holds its row lock through the HTTP send,
+    as a browse page does, so a purge committing meanwhile waits and the text sent is never text already removed."""
+    from optimus_gateway import server as server_module
+
+    service, ledger = rig
+    ident = ledger.add("p-1", 1)
+    seen: list[int] = []
+    handler_class = next(c for c in vars(server_module).values() if isinstance(c, type) and hasattr(c, "_handle_memory"))
+    send = handler_class._send_json
+
+    def watched(self: Any, status: Any, body: Any, **kwargs: Any) -> None:
+        seen.append(ledger.open_pages)
+        send(self, status, body, **kwargs)
+
+    monkeypatch.setattr(handler_class, "_send_json", watched)
+    config = replace(_config(), memory_store=service)
+    server, thread, host, port = _start_server(config=config)
+    try:
+        code, body = _post(host, port, {"op": "episode", "project": "p-1", "episode_id": ident}, config.shared_secret)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+    assert code == 200 and body["episode"]["episode_id"] == ident
+    assert seen == [1] and ledger.open_pages == 0  # held while its bytes were written, released after

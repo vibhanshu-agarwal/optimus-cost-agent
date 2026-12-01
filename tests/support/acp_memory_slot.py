@@ -13,7 +13,11 @@ The approval binds both configurations, so the operator runs the slot's approve.
 
 `ledger up` starts the slot's Postgres (created on first use, its volume kept so the ledger's history stays consistent with the
 memory store's, which the launch also keeps); `ledger down` stops it. The password reaches the container through its
-environment (docker run -e NAME), read from the keyring.
+environment (docker run -e NAME), read from the keyring, so it is never on a command line. Docker keeps that environment in
+the container's configuration (`docker inspect` shows it) until remove-memory removes the container: accepted for this
+throwaway, loopback-only, slot-owned test ledger (Codex CP3 review, new 5), never for a shared or production database.
+Every action first checks that the container it touches is this slot's own: its image, its one loopback port, its volume
+(and for the memory store, the resource label the launch sets from the slot's own configuration); anything else is refused.
 
 `remove-memory` undoes add-memory: it removes the slot's two containers and volumes, deletes its two keyring entries (an OS
 keyring write: run it only with the operator's release) and both configurations, and clears the features; the operator runs
@@ -96,6 +100,23 @@ def add_memory(slot: Slot, *, keyring_backend: Any) -> dict[str, Any]:
     return {"memory_store": str(store), "accounting": str(accounting), "memory_port": memory_port(slot), "ledger_port": ledger_port(slot), **label}
 
 
+def _owned(container: str, *, image: str, port: int, volume: str, target: str, label: str | None = None) -> bool | None:
+    """None when no such container exists; True when it is exactly this slot's (image, one loopback port, its volume and, for
+    the memory store, the resource label); False when a container of that name is someone else's."""
+    seen = _docker("inspect", "--type", "container", container)
+    if seen.returncode != 0:
+        return None
+    try:
+        view = json.loads(seen.stdout)[0]
+    except (ValueError, IndexError, TypeError):
+        return False
+    config, host = view.get("Config") or {}, view.get("HostConfig") or {}
+    ports = [(b.get("HostIp"), b.get("HostPort")) for bindings in (host.get("PortBindings") or {}).values() for b in bindings or []]
+    volumes = [m.get("Name") for m in view.get("Mounts") or [] if m.get("Destination") == target]
+    labelled = label is None or (config.get("Labels") or {}).get("optimus.memory.resource") == label
+    return config.get("Image") == image and ports == [("127.0.0.1", str(port))] and volumes == [volume] and labelled
+
+
 def _docker(*args: str, env: dict[str, str] | None = None, timeout: int = 120) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL,
                           env=env)
@@ -110,7 +131,13 @@ def ledger_up(slot: Slot, *, keyring_backend: Any, wait_seconds: float = 60.0) -
     config = load(accounting_root(slot.config_root))
     if config is None:
         raise SlotError(f"{slot.config_root} has no usage ledger configuration")
+    if config.port != ledger_port(slot) or config.host != "127.0.0.1":
+        raise SlotError(f"{slot.config_root}'s ledger is not this slot's own (127.0.0.1:{ledger_port(slot)})")
     label = names(slot)
+    owned = _owned(label["ledger_container"], image=LEDGER_IMAGE, port=config.port, volume=label["ledger_volume"],
+                   target="/var/lib/postgresql/data")
+    if owned is False:
+        raise SlotError(f"a container named {label['ledger_container']} exists and is not this slot's ledger; nothing was changed")
     state = _docker("inspect", "--type", "container", "--format", "{{.State.Running}}", label["ledger_container"])
     if state.returncode != 0:
         password = keyring_backend.get_password(KEYRING_SERVICE, config.credential_name)
@@ -147,29 +174,43 @@ def remove_memory(slot: Slot, *, keyring_backend: Any) -> list[str]:
 
     removed: list[str] = []
     label = names(slot)
-    for container, volume in ((label["memory_container"], label["memory_volume"]), (label["ledger_container"], label["ledger_volume"])):
-        if _docker("rm", "-f", container).returncode == 0:
-            removed.append(container)
-        if _docker("volume", "rm", volume).returncode == 0:
-            removed.append(volume)
     ledger = load(accounting_root(slot.config_root))
-    store = memory_store_root(slot.config_root) / "memory-store.json"
-    credentials = [(LEDGER_SERVICE, ledger.credential_name)] if ledger is not None else []
-    if store.exists():
-        credentials.append((STORE_SERVICE, json.loads(store.read_text(encoding="utf-8"))["credential_name"]))
-    for service, name in credentials:
-        try:
-            keyring_backend.delete_password(service, name)
-            removed.append(f"{service}/{name}")
-        except Exception:  # noqa: BLE001 - an entry already gone is nothing to remove
-            pass
-    for folder in (memory_store_root(slot.config_root), accounting_root(slot.config_root)):
-        if folder.exists():
-            shutil.rmtree(folder)
-            removed.append(str(folder))
-    data = json.loads((slot.root / "slot.json").read_text(encoding="utf-8"))
-    data.pop("features", None)
-    (slot.root / "slot.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    store_path = memory_store_root(slot.config_root) / "memory-store.json"
+    store = json.loads(store_path.read_text(encoding="utf-8")) if store_path.exists() else None
+    with slot.lease():  # no run holds the slot while its resources go
+        checks = [(label["memory_container"], label["memory_volume"], "/data", store["image"] if store else "", memory_port(slot),
+                   store["resource"] if store else ""),
+                  (label["ledger_container"], label["ledger_volume"], "/var/lib/postgresql/data", LEDGER_IMAGE, ledger_port(slot), None)]
+        for container, volume, target, image, port, resource in checks:
+            if _owned(container, image=image, port=port, volume=volume, target=target, label=resource) is False:
+                raise SlotError(f"{container} exists and is not this slot's; nothing was removed")
+        failed = False
+        for container, volume, *_rest in checks:
+            gone = _docker("rm", "-f", container).returncode == 0
+            removed += [container] if gone else []
+            dropped = _docker("volume", "rm", volume).returncode == 0
+            removed += [volume] if dropped else []
+            failed = failed or not dropped
+        credentials = []
+        if ledger is not None and ledger.credential_name.startswith("acp-suite-ledger-"):  # only a name add-memory made
+            credentials.append((LEDGER_SERVICE, ledger.credential_name))
+        if store is not None:
+            credentials.append((STORE_SERVICE, store["credential_name"]))
+        for service, name in credentials:
+            try:
+                keyring_backend.delete_password(service, name)
+                removed.append(f"{service}/{name}")
+            except Exception:  # noqa: BLE001 - an entry already gone is nothing to remove
+                pass
+        if failed:  # keep the configuration, so a retry still knows what this slot owns
+            raise SlotError(f"some resources were not removed; the configuration is kept for a retry (removed: {removed})")
+        for folder in (memory_store_root(slot.config_root), accounting_root(slot.config_root)):
+            if folder.exists():
+                shutil.rmtree(folder)
+                removed.append(str(folder))
+        data = json.loads((slot.root / "slot.json").read_text(encoding="utf-8"))
+        data.pop("features", None)
+        (slot.root / "slot.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return removed
 
 

@@ -83,6 +83,8 @@ def _broken(change) -> dict:
         pytest.param(lambda s: (s["steps"][0].update(capture={"ep": "ep-[0-9a-f]+"})), "exactly one group", id="capture-without-a-group"),
         pytest.param(lambda s: (s["steps"][0].update(capture={"Ep": "(x)"})), "capture maps a lower-case name", id="capture-name-not-lower-case"),
         pytest.param(lambda s: s["steps"][0].update(answers=["kind:sometimes"]), "answers is a list of optionIds or 'kind:", id="answer-unknown-kind"),
+        pytest.param(lambda s: (s["steps"][0].update(capture={"ep": "(x)"}), s["steps"][1].update(capture={"ep": "(y)"})),
+                     "captured only once", id="capture-rebound"),
     ],
 )
 def test_a_malformed_scenario_is_refused_never_raised(change, why) -> None:

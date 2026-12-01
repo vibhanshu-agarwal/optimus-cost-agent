@@ -148,6 +148,7 @@ class PurgeRequest:
     version: int
     title: str
     nonce: str
+    note: str = ""  # Plan 12.16: what the purge does not reach (duplicates holding the same text), shown before confirming
 
     @property
     def option(self) -> str:
@@ -431,8 +432,11 @@ class MemoryCommands:
         if len(names) > msc.MAX_OUTCOME_ITEMS:
             return None  # shortcut: one page of evidence; more agent items keep the baseline rather than a partial order
         try:
-            found, current, read_epoch = self._store.outcomes_at(names)
+            found, current, read_epoch, ranking = self._store.outcomes_at(names)
         except (MemoryStoreUnavailable, MemoryStoreRefused):
+            return None
+        if not ranking:  # the Gateway answering now does not rank (replaced since the check): baseline, and ask again next turn
+            self._strength_agreed = False
             return None
         if read_epoch != epoch or any(tuple(current.get(name, ())) != listed[name] for name in names):
             return None  # an item changed, or the store was restored, between the listing and the read
@@ -672,9 +676,10 @@ class MemoryCommands:
         if target is None:
             return MemoryAnswer(why or "")
         if target.status == "purged":
-            return self._purge_report(item, self._store.purge_status(item))
+            report = self._purge_report(item, self._store.purge_status(item))
+            return MemoryAnswer(report.text + self._duplicates_note(item), report.notices)
         title = target.title or self._earlier_title(item)
-        return MemoryAnswer("", purge=PurgeRequest(item, version, title, secrets.token_hex(16)))
+        return MemoryAnswer("", purge=PurgeRequest(item, version, title, secrets.token_hex(16), note=self._duplicates_note(item, before=True)))
 
     def purge(self, request: PurgeRequest) -> MemoryAnswer:
         """After the user chose Purge for exactly `request`: recheck the version confirmed, withdraw a live item first (its
@@ -710,28 +715,41 @@ class MemoryCommands:
         notices.append((notice, request.title))
         return MemoryAnswer(self._purge_report(request.item, reply).text + self._duplicates_note(request.item), tuple(notices))
 
-    def _duplicates_note(self, item: str) -> str:
-        """Plan 12.16 (CP3 review 1, finding 3): a lesson superseded as `item`'s duplicate keeps its own copy of the same
-        statement in its history, which this purge does not reach. Name each, with the purge that deletes it. Best effort: a
-        listing that cannot be read adds nothing."""
+    def _duplicates_note(self, item: str, *, before: bool = False) -> str:
+        """Plan 12.16 (CP3 reviews, finding 3): a lesson superseded as `item`'s duplicate, or as a duplicate of one of those,
+        keeps its own copy of the same statement in its history, which a purge of `item` does not reach. Name each, with the
+        purge that deletes it, before the confirmation and in every report; say when the listing could not be read in full."""
         from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
 
-        found: list[str] = []
+        losers: dict[str, list[tuple[str, int]]] = {}
         cursor: str | None = None
+        complete = False
         try:
             for _ in range(DUPLICATE_PAGES):
                 rows, cursor = self._store.items(self._scope, limit=PAGE_ITEMS, cursor=cursor)
-                found += [f"`/forget {row.event.item}@{row.event.version} --purge`" for row in rows
-                          if row.event.action == "supersede_duplicate" and row.event.status != "purged" and row.event.lineage
-                          and row.event.lineage[0].startswith(f"duplicate-of:{item}@")]
+                for row in rows:
+                    event = row.event
+                    if event.action == "supersede_duplicate" and event.status != "purged" and event.lineage:
+                        keeper = event.lineage[0].removeprefix("duplicate-of:").split("@", 1)[0]
+                        losers.setdefault(keeper, []).append((event.item, event.version))
                 if cursor is None:
+                    complete = True
                     break
         except (MemoryStoreUnavailable, MemoryStoreRefused):
-            return ""
-        if not found:
-            return ""
-        return (f" {len(found)} lesson(s) kept as its duplicate still hold the same text in their history; "
-                + ", ".join(found) + " deletes it.")
+            complete = False
+        found: list[tuple[str, int]] = []
+        queue = [item]
+        while queue:  # transitive: a duplicate of a duplicate holds the same text too
+            for loser, version in losers.get(queue.pop(), []):
+                if loser != item and all(loser != name for name, _v in found):
+                    found.append((loser, version))
+                    queue.append(loser)
+        named = ", ".join(f"`/forget {loser}@{version} --purge`" for loser, version in found)
+        lead = " This purge does not reach" if before else " Not reached by this purge:"
+        text = f"{lead} {len(found)} lesson(s) kept as its duplicate, which hold the same text in their history; {named} deletes it." if found else ""
+        if not complete:
+            text += " The memory listing could not be read in full, so other duplicates holding the same text may exist."
+        return text
 
     def _purge_report(self, item: str, reply: dict[str, Any]) -> MemoryAnswer:
         state = reply.get("purge_state")

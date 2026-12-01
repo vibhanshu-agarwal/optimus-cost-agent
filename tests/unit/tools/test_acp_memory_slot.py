@@ -103,9 +103,48 @@ def test_remove_memory_undoes_add_memory(slot: Slot, monkeypatch: pytest.MonkeyP
     keyring.delete_password = lambda service, name: keyring.entries.pop((service, name))  # type: ignore[attr-defined]
     ms.add_memory(slot, keyring_backend=keyring)
     docker: list[tuple[str, ...]] = []
-    monkeypatch.setattr(ms, "_docker", lambda *args, **_kw: (docker.append(args), SimpleNamespace(returncode=0, stdout="", stderr=""))[1])
+    def fake(*args: str, **_kw: Any) -> Any:
+        docker.append(args)
+        return SimpleNamespace(returncode=1 if args[0] == "inspect" else 0, stdout="", stderr="")  # no such containers yet
+
+    monkeypatch.setattr(ms, "_docker", fake)
     removed = ms.remove_memory(Slot.load(slot.root), keyring_backend=keyring)
     assert keyring.entries == {} and Slot.load(slot.root).features == ()
     assert not memory_store_root(slot.config_root).exists() and not accounting_root(slot.config_root).exists()
     assert ("rm", "-f", "acp-suite-memory-slot3") in docker and ("volume", "rm", "acp-suite-ledger-slot3-data") in docker
     assert len(removed) == 8  # two containers, two volumes, two keyring entries, two folders
+
+
+def test_a_container_that_is_not_the_slot_s_own_is_never_started_or_removed(slot: Slot, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP3 review, new 4: a container with the slot's name but another image, port or volume is someone else's: the
+    ledger refuses to start it and remove-memory removes nothing; a failed removal keeps the configuration for a retry."""
+    keyring = _Keyring()
+    keyring.delete_password = lambda service, name: keyring.entries.pop((service, name))  # type: ignore[attr-defined]
+    ms.add_memory(slot, keyring_backend=keyring)
+    memory = Slot.load(slot.root)
+    foreign = json.dumps([{"Config": {"Image": "postgres:17"}, "HostConfig": {"PortBindings": {"5432/tcp": [{"HostIp": "0.0.0.0", "HostPort": "18884"}]}},
+                           "Mounts": [{"Destination": "/var/lib/postgresql/data", "Name": "other"}]}])
+    calls: list[tuple[str, ...]] = []
+
+    def docker(*args: str, **_kw: Any) -> Any:
+        calls.append(args)
+        if args[0] == "inspect" and "--format" not in args:
+            return SimpleNamespace(returncode=0, stdout=foreign, stderr="")
+        return SimpleNamespace(returncode=0, stdout="true", stderr="")
+
+    monkeypatch.setattr(ms, "_docker", docker)
+    with pytest.raises(SlotError, match="not this slot's"):
+        ms.ledger_up(memory, keyring_backend=keyring)
+    with pytest.raises(SlotError, match="not this slot's"):
+        ms.remove_memory(memory, keyring_backend=keyring)
+    assert not any(a[0] in ("rm", "run", "start") or a[:2] == ("volume", "rm") for a in calls) and len(keyring.entries) == 2
+
+    def absent_but_volume_stuck(*args: str, **_kw: Any) -> Any:
+        if args[0] == "inspect":
+            return SimpleNamespace(returncode=1, stdout="", stderr="")
+        return SimpleNamespace(returncode=1 if args[:2] == ("volume", "rm") else 0, stdout="", stderr="")
+
+    monkeypatch.setattr(ms, "_docker", absent_but_volume_stuck)
+    with pytest.raises(SlotError, match="configuration is kept"):
+        ms.remove_memory(memory, keyring_backend=keyring)
+    assert accounting_root(slot.config_root).exists() and Slot.load(slot.root).features == ("memory_store", "usage_ledger")

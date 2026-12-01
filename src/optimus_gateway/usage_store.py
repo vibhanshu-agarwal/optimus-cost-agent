@@ -286,6 +286,35 @@ class UsageStore:
             raise StoreError("unavailable") from None
         return instance, None if row is None else tuple(row)
 
+    @contextlib.contextmanager
+    def episode_row_held(self, project: str, episode_id: str, *,
+                         deadline: float | None = None) -> Iterator[tuple[str, tuple[Any, ...] | None]]:
+        """Plan 12.16 (Codex CP3 review, new 2): `episode_row` for a purge confirmation, read `FOR SHARE` in one read-write
+        repeatable-read transaction held while the caller stays inside the block (the Gateway writes the reply there), so a purge
+        that commits meanwhile waits for the send, and a confirmation never shows text a purge already removed. ``StoreError``:
+        ``busy`` or ``unavailable``."""
+        conn = self._connect(deadline)
+        try:
+            with _cancel_at(conn, deadline):
+                conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+                sql = _budgeted(conn, deadline)
+                self._bound(sql, deadline)
+                instance = self._require_pins(sql)
+                self._bound(sql, deadline)  # re-clipped before the statement that can wait on the row lock
+                row = sql.execute("SELECT recorded_at, summary, summary_sha256 FROM optimus_usage.memory_episode "
+                                  "WHERE project_id = %s AND episode_id = %s FOR SHARE", (project, episode_id)).fetchone()
+        except StoreError:
+            _quietly(conn.close)
+            raise
+        except psycopg.Error as exc:
+            _quietly(conn.close)
+            raise StoreError("busy" if exc.sqlstate in _EPISODE_BUSY else "unavailable") from None
+        try:
+            yield instance, None if row is None else tuple(row)
+        finally:
+            _quietly(conn.rollback)
+            _quietly(conn.close)
+
     def purge_episode(self, project: str, episode_id: str, digest: str, ledger: str, action: str, *,
                       deadline: float | None = None) -> dict[str, str]:
         """Plan 12.16 direct episode purge, bound to what the user confirmed. Under the row lock, in one transaction with

@@ -94,5 +94,5 @@ def test_an_item_purge_never_reaches_the_archive() -> None:
     tree = ast.parse(source)
     users = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
              and any(isinstance(n, ast.Attribute) and n.attr == "_archive" for n in ast.walk(node))}
-    assert users == {"__init__", "_op_checkpoint", "_op_episode_status", "episode_compare", "episodes", "_op_episode",
+    assert users == {"__init__", "_op_checkpoint", "_op_episode_status", "episode_compare", "episodes", "episode_held",
                      "_op_episode_purge"}

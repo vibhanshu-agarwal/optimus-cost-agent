@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from optimus.acp import memory_commands as mc
 from tests.unit.acp.test_memory_commands import SCOPE, _remembered, _run
 from tests.unit.context.test_authored_memory import _adapter
@@ -89,7 +91,37 @@ def test_purging_a_keeper_names_the_duplicates_that_still_hold_its_text(tmp_path
     asked = _run(commands, f"/forget {LESSON}@1 --purge")
     assert asked.purge is not None
     done = commands.purge(asked.purge).text
-    assert f"`/forget {OTHER}@2 --purge` deletes it." in done and "still hold the same text" in done
+    assert f"`/forget {OTHER}@2 --purge` deletes it." in done and "hold the same text" in done
+    assert f"`/forget {OTHER}@2 --purge`" in asked.purge.note and asked.purge.note.startswith(" This purge does not reach")  # before
     alone, other = _setup(tmp_path / "alone")
     asked = _run(other, f"/forget {LESSON}@1 --purge")
     assert asked.purge is not None and "duplicate" not in other.purge(asked.purge).text
+
+
+def test_duplicates_of_duplicates_are_named_and_an_incomplete_listing_is_disclosed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP3 review, F3: a duplicate of a duplicate holds the same text too; an already-purged item's report names them as
+    well; a listing that could not be read in full says other duplicates may exist."""
+    from optimus.acp.memory_notices import purge_permission_params
+
+    service, commands = _setup(tmp_path)
+    third = "m-" + "f" * 16  # the higher id retires, so a duplicate of OTHER needs a higher id than OTHER
+    token = lease(service, owner="worker")
+    assert append(service, token, event(item=third, trust="agent-derived", kind="lesson", scope=SCOPE, title="felt ring",
+                                        statement="A felt ring stops the rattle.", lineage=["ffff:tool:0"]))[0] == 200
+    for loser, keeper in ((third, OTHER), (OTHER, LESSON)):  # third duplicates OTHER, which later duplicates LESSON
+        retire = event(2, item=loser, action="supersede_duplicate", status="superseded", trust="agent-derived", kind="lesson",
+                       scope=SCOPE, title="", statement="", lineage=[f"duplicate-of:{keeper}@1"])
+        assert append(service, token, retire)[0] == 200
+    call(service, {"op": "lease", "project": "p-1", "owner": "worker", "action": "release", "token": token})
+    asked = _run(commands, f"/forget {LESSON}@1 --purge")
+    assert asked.purge is not None and f"`/forget {OTHER}@2 --purge`" in asked.purge.note and f"`/forget {third}@2 --purge`" in asked.purge.note
+    params = purge_permission_params("s", project="p-1", item=LESSON, version=1, title="t", nonce="n", option="o", cancel_option="c",
+                                     note=asked.purge.note)
+    assert params["toolCall"]["content"][0]["content"]["text"].endswith(asked.purge.note)  # shown on the card before confirming
+    commands.purge(asked.purge)
+    again = _run(commands, f"/forget {LESSON}@3 --purge").text  # already purged (withdraw, tombstone): the report still names them
+    assert f"`/forget {third}@2 --purge`" in again
+    from optimus.acp import memory_commands as mc_module
+
+    monkeypatch.setattr(mc_module, "DUPLICATE_PAGES", 0)  # the listing is not read at all
+    assert "could not be read in full" in _run(commands, f"/forget {LESSON}@3 --purge").text

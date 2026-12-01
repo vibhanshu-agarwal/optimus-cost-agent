@@ -181,18 +181,19 @@ class _Capable(_Store):
     def __init__(self, *events: dict, capability: dict | None, outcomes: dict | Exception) -> None:
         super().__init__(*events)
         self.capability, self.answer, self.asked, self.moved, self.epoch = capability, outcomes, [], {}, ""
+        self.ranking_now = True  # what the Gateway answering the outcome read says now
 
     def capabilities(self) -> dict:
         self.asked.append("capabilities")
         return {"status": "ok"} if self.capability is None else {"status": "ok", **self.capability}
 
-    def outcomes_at(self, items: list[str]) -> tuple[dict, dict]:
+    def outcomes_at(self, items: list[str]) -> tuple[dict, dict, str, bool]:
         self.asked.append("outcomes")
         if isinstance(self.answer, Exception):
             raise self.answer
         current = {row.event.item: (row.event.version, row.stream_id) for row in self.rows if row.event.item in items}
         current.update(self.moved)
-        return self.answer, current, self.epoch
+        return self.answer, current, self.epoch, self.ranking_now
 
 
 def _commands(store: Any, *, strength: bool) -> Any:
@@ -323,3 +324,16 @@ def test_the_branch_is_read_from_head_without_git_like_current_branch(tmp_path):
     (git / "worktrees" / "wt" / "HEAD").write_bytes(b"0123456789012345678901234567890123456789\n")
     (linked / ".git").write_bytes(b"gitdir: ../repo/.git/worktrees/wt\n")
     assert mw.head_branch(linked) == mw._DETACHED
+
+
+def test_a_gateway_that_stops_ranking_is_judged_on_that_turn_s_outcome_reply():
+    """Codex CP3 review, new 3: a session's capability check is cached, so a Gateway replaced by a dormant one is caught by the
+    capability the outcome reply carries: that turn serves the baseline, and the next turn asks the capability again."""
+    store = _Capable(*({"item": name} for name in FOUR), capability={"strength_ranking": True}, outcomes=CREDITED)
+    commands = _commands(store, strength=True)
+    assert commands.served().selector == "strength"
+    store.ranking_now = False  # the Gateway was replaced by one started without the flag
+    store.capability = {"strength_ranking": False}
+    assert commands.served().selector == "baseline"
+    store.asked.clear()
+    assert commands.served().selector == "baseline" and store.asked == ["capabilities"]  # asked again, then dormant: no outcome read

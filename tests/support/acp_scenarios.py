@@ -161,6 +161,8 @@ def _capture_problems(step: dict[str, Any], captured: set[str]) -> list[str]:
             groups = -1
         if groups != 1:
             problems.append(f"capture {key}: the regex must compile with exactly one group")
+        if key in captured:  # Codex CP3 review, new 6: a name is captured once, so expected text never meets a rebound value
+            problems.append(f"capture {key}: a name may be captured only once in a scenario")
         captured.add(key)
     return problems
 

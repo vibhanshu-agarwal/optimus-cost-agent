@@ -31,6 +31,8 @@ import json
 import os
 import re
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -1181,6 +1183,28 @@ def gates(contract: Mapping[str, Any], gold: Mapping[str, Any], readbacks: Mappi
             "aggregate": {"baseline": count("baseline") if replayed else None, "strength": count("strength") if replayed else None}}
 
 
+TESTED_PATHS: Final = ("src", "migrations", "tools/plan12_memory", "reports/plan12-memory-m6", "pyproject.toml", "uv.lock")
+
+
+def tested_source(repository: Path, only: Any = None) -> dict[str, Any]:
+    """Codex CP3 review, new 1: what a qualification executes or reads, bound by git object at HEAD: the product, the driver,
+    the sealed inputs and contract, the dependency lock, and every module under tests/ this process has imported (the ACP
+    attachment, Redis stand-in and purge fixtures the replay uses), plus the interpreter. A change to any of them voids the
+    qualification; a change elsewhere (other tests, docs) does not. `only`: recompute exactly an earlier binding's paths."""
+    root = repository.resolve()
+    if only is not None:
+        return {"objects": {p: _git(repository, "rev-parse", f"HEAD:{p}") for p in sorted(only)},
+                "python": sys.version.split()[0], "platform": sys.platform}
+    paths = {p for p in TESTED_PATHS if (root / p).exists()}
+    tests = (root / "tests").resolve()
+    for module in list(sys.modules.values()):
+        location = getattr(module, "__file__", None)
+        if location and Path(location).resolve().is_relative_to(tests):
+            paths.add(Path(location).resolve().relative_to(root).as_posix())
+    return {"objects": {p: _git(repository, "rev-parse", f"HEAD:{p}") for p in sorted(paths)},
+            "python": sys.version.split()[0], "platform": sys.platform}
+
+
 def _gold_cases(raw: Any) -> Mapping[str, Any]:
     """The gold's cases by id. Its top-level layout is not visible before the opening (custody), so the layouts a splitter can
     plausibly write are accepted: {"cases": {id: case}}, {"cases": [{"case_id": id, "expected"|...: case}]}, or {id: case}."""
@@ -1201,6 +1225,7 @@ def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: 
     contract = loaded["contract"]
     schema = loaded["schema"]
     gold_path = Path(contract["custody"]["gold"]["path"])
+    work = Path(tempfile.mkdtemp(prefix="m6-q-", dir=work))  # Codex CP3 review, new 7: a fresh directory, never a refused run's
     # Codex CP2 review, new 3: the opening record sits in the gold's custody (beside its sealed folder, never inside it),
     # named by the full pinned digest, so a second run from any output or any worktree is refused before the gold is read.
     gold_hex = str(contract["custody"]["gold"]["sha256"]).rsplit(":", 1)[-1]
@@ -1224,8 +1249,9 @@ def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: 
         report["stopped"] = "a public control did not replay to its expected read-back; the gold was not opened"
         write_canonical(out, report)
         raise FreshRefused(report["stopped"])
+    report["tested_source"] = binding = tested_source(repository)  # after the controls: their replay imported every fixture
     _durable_write(opening, {"schema": OPENING_SCHEMA, "head": state["head"], "tree": state["tree"], "contract_sha256": loaded["contract_sha256"],
-                             "gold_sha256": contract["custody"]["gold"]["sha256"], "report": str(out),
+                             "gold_sha256": contract["custody"]["gold"]["sha256"], "report": str(out), "tested_source": binding,
                              "rule": "the gold is spent from this record on, however the run ends"})
     report["gold_opened"] = True
     try:
@@ -1250,6 +1276,8 @@ def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: 
         report["cases"] = rows
         report["readbacks"] = readbacks
         report.update(gates(contract, gold, readbacks, errors))
+        if tested_source(repository, only=binding["objects"]) != binding or _git_state(repository)["dirty"]:
+            raise FreshRefused("the tested source changed during qualification; this report is not accepted")
     except BaseException as failure:
         report["stopped"] = str(failure) if isinstance(failure, SystemExit) else type(failure).__name__
         write_canonical(out, report)

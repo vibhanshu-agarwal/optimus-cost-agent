@@ -548,7 +548,8 @@ def _json(value: Any) -> str:
 
 
 ARCHIVE_PAGES: Final = 2  # Plan 12.16: archive SQL requests at once (browse pages hold theirs until sent); never a Redis worker
-_ARCHIVE_ONLY: Final = frozenset({"episode", "episode_purge"})  # operations that touch only the archive's SQL, never Redis
+_ARCHIVE_ONLY: Final = frozenset({"episode_purge"})  # operations that touch only the archive's SQL, never Redis
+_HELD: Final = frozenset({"episodes", "episode"})  # replies whose SQL row locks last through the send (Codex CP3 review, new 2)
 
 
 def _op_of(raw: bytes) -> Any:
@@ -996,7 +997,9 @@ class MemoryStore:
                     state = _outcome_state(raw, current)
                     if state["latest"] is not None or state["passed"]:
                         found[item] = {"version": state["version"], "latest": state["latest"], "passed": state["passed"]}
-                return {"status": "ok", "outcomes": found, "current": identities, "epoch": epoch}
+                # the capability rides with the evidence (Codex CP3 review, new 3): a Gateway replaced since the session's
+                # capability check is judged on this reply, so a dormant one never lets a cached "yes" rank
+                return {"status": "ok", "outcomes": found, "current": identities, "epoch": epoch, "strength_ranking": self._strength_ranking}
             raise msc.MemoryRequestError("MEMORY_CONTENDED", 409)
 
     @staticmethod
@@ -1354,20 +1357,31 @@ class MemoryStore:
         with self.episodes(body) as reply:  # no send to hold for: the locks end with the page
             return reply
 
-    def _op_episode(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Plan 12.16: one episode of the supplied project, with its live row digest and the ledger instance a purge binds."""
+    @contextlib.contextmanager
+    def episode_held(self, body: dict[str, Any], *, deadline: float | None = None) -> Iterator[dict[str, Any]]:
+        """Plan 12.16: one episode of the supplied project, with its live row digest and the ledger instance a purge binds. Its
+        row lock lasts while the caller is inside the block (Codex CP3 review, new 2): the Gateway writes the confirmation's
+        text before a purge of that row can commit, so a confirmation never publishes text a purge already removed."""
         if self._archive is None:
-            return {"status": "ok", "available": False, "episode": None}
-        try:
-            ledger, row = self._archive.row(body["project"], body["episode_id"], deadline=self._deadline())
-        except Exception as exc:  # noqa: BLE001 - SQL refused or unavailable
-            raise msc.MemoryRequestError(_archive_code(exc), 503) from None
-        if row is None:
-            return {"status": "ok", "available": True, "ledger": ledger, "episode": None}
-        at, summary, digest = row
-        return {"status": "ok", "available": True, "ledger": ledger,
-                "episode": {"episode_id": body["episode_id"], "recorded_at_ms": int(at.timestamp() * 1000),
-                            "summary": None if summary is None else json.loads(summary), "digest": digest}}
+            yield {"status": "ok", "available": False, "episode": None}
+            return
+        with contextlib.ExitStack() as held:
+            try:
+                ledger, row = held.enter_context(self._archive.row_held(body["project"], body["episode_id"],
+                                                                        deadline=deadline or self._deadline()))
+            except Exception as exc:  # noqa: BLE001 - SQL refused or unavailable: a stable code, nothing sent from it
+                raise msc.MemoryRequestError(_archive_code(exc), 503) from None
+            if row is None:
+                yield {"status": "ok", "available": True, "ledger": ledger, "episode": None}
+                return
+            at, summary, digest = row
+            yield {"status": "ok", "available": True, "ledger": ledger,
+                   "episode": {"episode_id": body["episode_id"], "recorded_at_ms": int(at.timestamp() * 1000),
+                               "summary": None if summary is None else json.loads(summary), "digest": digest}}
+
+    def _op_episode(self, body: dict[str, Any]) -> dict[str, Any]:
+        with self.episode_held(body) as reply:  # no send to hold for: the lock ends with the reply
+            return reply
 
     def _op_episode_purge(self, body: dict[str, Any]) -> dict[str, Any]:
         """Plan 12.16: the user's confirmed purge of one episode, rechecked in SQL under the row lock (`UsageStore.purge_episode`)."""
@@ -1841,16 +1855,18 @@ class MemoryStoreService:
         """The HTTP handler's path. Plan 12.16: an `episodes` page keeps its SQL transaction, row locks and page slot until the
         handler leaves the block, after writing the whole reply or failing to; a refusal before sending is a bounded error
         body. Every other operation is `handle`, whose body is complete before the send."""
-        if _op_of(raw_body) != "episodes":
+        operation = _op_of(raw_body)
+        if operation not in _HELD:
             yield self.handle(raw_body, deadline=deadline)
             return
+        opener = self._store.episodes if operation == "episodes" else self._store.episode_held
         with contextlib.ExitStack() as held:
             if not self._pages.acquire(blocking=False):
                 status, body = 503, msc.error_body("MEMORY_BUSY")
             else:
                 held.callback(self._pages.release)
                 try:
-                    reply = held.enter_context(self._store.episodes(msc.parse_request(raw_body), deadline=deadline))
+                    reply = held.enter_context(opener(msc.parse_request(raw_body), deadline=deadline))
                 except msc.MemoryRequestError as refusal:
                     status, body = refusal.status, msc.error_body(refusal.code)
                 except Exception:  # noqa: BLE001 - any other fault before the send is a stable code
@@ -1861,8 +1877,8 @@ class MemoryStoreService:
 
     def handle(self, raw_body: bytes, *, deadline: float) -> tuple[int, dict[str, Any]]:
         operation = _op_of(raw_body)
-        if operation == "episodes":
-            with self.held(raw_body, deadline=deadline) as reply:  # no send here: the locks end with the page
+        if operation in _HELD:
+            with self.held(raw_body, deadline=deadline) as reply:  # no send here: the locks end with the reply
                 return reply
         if operation in _ARCHIVE_ONLY:
             return self._archive_only(raw_body, deadline=deadline)

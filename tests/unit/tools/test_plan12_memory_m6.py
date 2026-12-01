@@ -317,3 +317,24 @@ def test_a_failed_control_stops_before_the_opening(loaded: dict[str, Any], tmp_p
         ev.qualification(fake, repo, out, tmp_path, opening=opening, replay=_replay(loaded, [], opening, broken="C02"))
     report = json.loads(original(out))
     assert not opening.exists() and report["gold_opened"] is False and report["controls"]["C02"]["differences"] == ["prune_at_clock"]
+
+
+def test_qualification_binds_its_tested_source_and_refuses_a_change_during_the_run(loaded: dict[str, Any], tmp_path: Path,
+                                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP3 review, new 1: the opening record and report bind what the run executes (including imported test fixtures);
+    a change before the report is accepted refuses it. New 7: each qualification replays in a fresh work directory."""
+    fake, repo, _gold, out = _fake(loaded, tmp_path)
+    opening = out.with_name("opening.json")
+    works: list[Path] = []
+    replay = _replay(loaded, [], opening)
+
+    def recording(case: dict[str, Any], xr: Any, work: Path) -> dict[str, Any]:
+        works.append(work)
+        return replay(case, xr, work)
+
+    bindings = iter([{"objects": {"src": "a"}}, {"objects": {"src": "b"}}])  # changed between the opening and the report
+    monkeypatch.setattr(ev, "tested_source", lambda _repo, only=None: next(bindings))
+    with pytest.raises(ev.FreshRefused, match="tested source changed"):
+        ev.qualification(fake, repo, out, tmp_path, opening=opening, replay=recording)
+    assert json.loads(opening.read_bytes())["tested_source"] == {"objects": {"src": "a"}}
+    assert works and all(w.parent == tmp_path and w.name.startswith("m6-q-") for w in works)
