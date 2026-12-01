@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:b0e7a69336f403f8db63caab55a7497ea6ee8649ce28c0e4c0026f0f8586ba7c",
+  "source_sha256": "sha256:13d229062a204e55a6f589c6b4f6b600f73c60fbb326a480fc0d8ca7d4a65832",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -9752,15 +9752,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:93fe5e19e8e496416837433b5bf412620dbbb999",
-    "previous_source_pin": "git-sha1:b97f97a81b87f638b00cd9bda4b3ff279fc1e46d",
-    "previous_report_sha256": "sha256:4578fc29105592be6f925f67c55bcf3636f68f1527b5140afccad74036145f39",
+    "source_pin": "git-sha1:025df9e2d87eb5dd6dcc887d1fdf3a396951099c",
+    "previous_source_pin": "git-sha1:93fe5e19e8e496416837433b5bf412620dbbb999",
+    "previous_report_sha256": "sha256:7436e2476bc0f7cf2bad5dc3874c832742c51f97373aa4cf36b1fc4333478919",
     "preserved_rows": 392,
     "relocated_rows": 0,
     "reviewed_successor_rows": 0,
     "added_rows": 0,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 0 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) for Task 6: origin/main a73bdb3 merged in (tools only) and the gold-reader preflight's reader fix on top of the source pin. 0 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -10223,6 +10223,17 @@
       "source_pin": "git-sha1:b97f97a81b87f638b00cd9bda4b3ff279fc1e46d",
       "previous_source_pin": "git-sha1:0fd48a8bde3cbb960b80e499eb2ab0d5d8358102",
       "previous_report_sha256": "sha256:866adc74c5cee5d49fcd04fcbf9d10b3e7ea4a045cf8f0d41cb1310f01725e65",
+      "preserved_rows": 392,
+      "relocated_rows": 0,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 0 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:93fe5e19e8e496416837433b5bf412620dbbb999",
+      "previous_source_pin": "git-sha1:b97f97a81b87f638b00cd9bda4b3ff279fc1e46d",
+      "previous_report_sha256": "sha256:4578fc29105592be6f925f67c55bcf3636f68f1527b5140afccad74036145f39",
       "preserved_rows": 392,
       "relocated_rows": 0,
       "reviewed_successor_rows": 0,

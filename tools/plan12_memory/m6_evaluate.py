@@ -146,7 +146,8 @@ def _strict(value: Any) -> None:
 
 def parse_readback(value: Any, schema: Mapping[str, Any]) -> dict[str, Any]:
     """A read-back (or gold case) in exactly the gold shape: JSON types only and valid against `$defs.goldCase`, with the
-    references the shape requires to be unique really unique. Raises ValueError otherwise."""
+    references the shape requires to be unique really unique, and every required optional version eligible in both arms.
+    Raises ValueError otherwise."""
     from jsonschema import Draft202012Validator
 
     _strict(value)
@@ -154,6 +155,10 @@ def parse_readback(value: Any, schema: Mapping[str, Any]) -> dict[str, Any]:
     errors = list(Draft202012Validator(gold).iter_errors(value))
     if errors:
         raise ValueError(f"not the gold shape: {errors[0].message}")
+    # Task 6 preflight (Codex, round 139): the gates intersect required_optional with what each arm rendered, so a version
+    # outside the eligible optional order would count as "not served" in both arms instead of being refused
+    if not set(value["required_optional"]) <= set(value["baseline"][0]) & set(value["strength"][0]):
+        raise ValueError("not the gold shape: a required optional version is not in both arms' eligible optional order")
     return value  # type: ignore[no-any-return]
 
 

@@ -157,6 +157,17 @@ def test_the_parser_refuses_non_json_types(loaded: dict[str, Any]) -> None:
         ev.parse_readback(expected, loaded["schema"])
 
 
+def test_the_reader_refuses_a_required_optional_version_that_is_not_eligible(loaded: dict[str, Any]) -> None:
+    """Task 6 preflight (Codex, round 139): the gates would silently ignore a required optional version outside the case's
+    eligible optional order, so the shared reader refuses it; an eligible one still parses."""
+    expected = copy.deepcopy(next(case["expected"] for case in loaded["controls"]["cases"] if case["expected"]["baseline"][0]))
+    eligible = expected["baseline"][0][0]
+    ev.parse_readback({**expected, "required_optional": [eligible]}, loaded["schema"])
+    outside = next(ref for ref in ("a", "b", "c", "d", "f", "i", "k", "p", "u") if ref not in expected["baseline"][0])
+    with pytest.raises(ValueError, match="eligible optional order"):
+        ev.parse_readback({**expected, "required_optional": [outside]}, loaded["schema"])
+
+
 def test_canonical_bytes_round_trip(tmp_path: Path) -> None:
     value = {"z": [3, {"b": None, "a": "é"}], "a": True}
     data = ev.write_canonical(tmp_path / "out.json", value)
