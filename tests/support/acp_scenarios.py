@@ -2,9 +2,14 @@
 
 A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
   name (equal to the file name), about, stub: {case: {"systemone": [reply...], "chat": [reply...]}} (replies: see
-  stub_provider.py, whose own check validates them here), and steps: [{"id", one of "prompt" | "set_mode" |
+  stub_provider.py, whose own check validates them here), optional "needs": the slot features it runs on (Plan 12.16
+  Task 5: "memory_store", "usage_ledger"; a run takes only a slot whose features equal them, so a scenario without needs
+  never meets a memory store or ledger), and steps: [{"id", one of "prompt" | "set_mode" |
   "set_config": {"key", "value"}, and for a prompt:
-    "answers": [optionId...]  the turn's permission requests, in order; none means it must ask none,
+    "answers": [optionId | "kind:<option kind>"...]  the turn's permission requests, in order; none means it must ask
+               none; "kind:allow_once" picks the request's option of that kind (an option id that carries a fresh nonce),
+    "capture": {name: regex}  (optional) the first group of the regex's first match in this turn's text, for later
+               steps: a later prompt or expected text may say {{name}} (an id the agent made up, such as an episode id),
     "cancel": "on_permission" | "in_model_call"  (optional; in_model_call needs exactly one delayed reply in the turn),
     "expect": {
       "calls": ["systemone <case>" | "chat <case>" | "answer", ...]  every upstream call made during this turn, and
@@ -39,8 +44,12 @@ from typing import Any
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "acp_scenarios"
 SCENARIO_DIR = FIXTURE / "scenarios"
-SCENARIOS = ("approved_failures", "core_turns", "loop_control", "quoted_paths", "slash_commands", "stub_sequences")  # every tracked scenario file (tests/unit/tools/test_acp_scenario_files.py)
+SCENARIOS = ("approved_failures", "core_turns", "loop_control", "memory_m6", "quoted_paths", "slash_commands", "stub_sequences")  # every tracked scenario file (tests/unit/tools/test_acp_scenario_files.py)
 ACTIONS = ("prompt", "set_mode", "set_config")
+FEATURES = ("memory_store", "usage_ledger")  # tests/support/acp_suite_slot.FEATURES
+OPTION_KINDS = ("allow_once", "allow_always", "reject_once", "reject_always")
+PLACEHOLDER = re.compile(r"\{\{([a-z_]{1,32})\}\}")
+CAPTURE_NAME = re.compile(r"[a-z_]{1,32}")
 CANCELS = ("on_permission", "in_model_call")
 USAGE = ("reported", "unknown", "none")
 GAPS = ("usage", "max_seconds")
@@ -84,10 +93,18 @@ def model_calls_of(step: dict[str, Any]) -> list[str]:
     return [call for call in calls_of(step) if call != ANSWER]
 
 
+def fill(text: str, captured: dict[str, str]) -> str:
+    """A prompt or expected text with each {{name}} replaced by its captured value (unknown names stay as written)."""
+    return PLACEHOLDER.sub(lambda match: captured.get(match.group(1), match.group(0)), text)
+
+
 def scenario_problems(name: str, scenario: Any) -> list[str]:
     """Everything that makes a scenario file unreadable or self-contradictory; empty when it is sound."""
-    if not isinstance(scenario, dict) or set(scenario) - {"name", "about", "stub", "steps"} or scenario.get("name") != name:
-        return ["the file must be an object with name (equal to the file name), about, stub and steps only"]
+    if not isinstance(scenario, dict) or set(scenario) - {"name", "about", "stub", "steps", "needs"} or scenario.get("name") != name:
+        return ["the file must be an object with name (equal to the file name), about, stub, steps and optional needs only"]
+    needs = scenario.get("needs", [])
+    if not (isinstance(needs, list) and needs and set(needs) <= set(FEATURES) and len(set(needs)) == len(needs)) and "needs" in scenario:
+        return [f"needs is a non-empty list of distinct features from {FEATURES}"]
     steps, stub = scenario.get("steps"), scenario.get("stub")
     if not isinstance(steps, list) or not steps or not all(isinstance(step, dict) for step in steps):
         return ["steps must be a non-empty list of objects"]
@@ -100,6 +117,7 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
     if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
         problems.append("every step needs a unique id")
     called: Counter[tuple[str, str]] = Counter()
+    captured: set[str] = set()
     for step in steps:
         where = f"step {step.get('id')}"
         actions = [key for key in ACTIONS if key in step]
@@ -116,24 +134,49 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
                 problems.append(f"{where}: set_config is {{'key': option id, 'value': value id}}")
             continue
         problems += [f"{where}: {problem}" for problem in _prompt_problems(step, stub, called)]
+        problems += [f"{where}: {problem}" for problem in _capture_problems(step, captured)]
     scripted = Counter({(case, kind): len(replies) for case, kinds in stub.items() for kind, replies in kinds.items()})
     if called != scripted:
         problems.append(f"the expected calls must use every scripted reply exactly once: expected {dict(called)}, scripted {dict(scripted)}")
     return problems
 
 
+def _capture_problems(step: dict[str, Any], captured: set[str]) -> list[str]:
+    """Placeholders name only values an earlier step captured; this step's captures are compilable one-group regexes."""
+    problems = []
+    texts = [step.get("prompt", "")]
+    text = step.get("expect", {}).get("text", "") if isinstance(step.get("expect"), dict) else ""
+    texts += [text] if isinstance(text, str) else [t for t in text if isinstance(t, str)]
+    used = {name for t in texts if isinstance(t, str) for name in PLACEHOLDER.findall(t)}
+    if used - captured:
+        problems.append(f"{{{{name}}}} must name a value an earlier step captured: {sorted(used - captured)}")
+    capture = step.get("capture", {})
+    if not isinstance(capture, dict) or not all(isinstance(k, str) and CAPTURE_NAME.fullmatch(k) and isinstance(v, str) for k, v in capture.items()):
+        return [*problems, "capture maps a lower-case name to a regex"]
+    for key, pattern in capture.items():
+        try:
+            groups = re.compile(pattern).groups
+        except re.error:
+            groups = -1
+        if groups != 1:
+            problems.append(f"capture {key}: the regex must compile with exactly one group")
+        captured.add(key)
+    return problems
+
+
 def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter[tuple[str, str]]) -> list[str]:
     """One prompt step's problems; counts its calls into `called` (the script positions they take)."""
     expect = step.get("expect")
-    if set(step) - {"id", "prompt", "answers", "cancel", "expect"} or not isinstance(step.get("prompt"), str) or not isinstance(expect, dict):
-        return ["a prompt step takes id, prompt (text), answers, cancel and expect (required)"]
+    if set(step) - {"id", "prompt", "answers", "cancel", "expect", "capture"} or not isinstance(step.get("prompt"), str) or not isinstance(expect, dict):
+        return ["a prompt step takes id, prompt (text), answers, cancel, capture and expect (required)"]
     if set(expect) - set(EXPECT_KEYS) or not {"calls", "stop", "usage"} <= set(expect):
         return [f"expect needs calls, stop and usage, and may add the rest of {EXPECT_KEYS}"]
     problems = []
     if step.get("cancel", CANCELS[0]) not in CANCELS or ("cancel" in step and "answers" in step):
         problems.append(f"cancel is one of {CANCELS}, and a cancelled turn scripts no answers")
-    if not (isinstance(step.get("answers", []), list) and all(isinstance(a, str) for a in step.get("answers", []))):
-        problems.append("answers is a list of optionIds")
+    if not (isinstance(step.get("answers", []), list) and all(isinstance(a, str) and (not a.startswith("kind:") or a[5:] in OPTION_KINDS)
+                                                            for a in step.get("answers", []))):
+        problems.append(f"answers is a list of optionIds or 'kind:<kind>' with a kind from {OPTION_KINDS}")
     stop = expect["stop"]
     if not (isinstance(stop, list) and len(stop) == 2 and isinstance(stop[0], str) and (stop[1] is None or isinstance(stop[1], str))):
         problems.append("stop is [stopReason, outcome], outcome null for a reply without one")

@@ -1,0 +1,28 @@
+{
+  "name": "memory_m6",
+  "about": "Plan 12.16 (M6) on a memory slot (a memory store and a usage ledger): the /memory catalogue names the task history; /memory labels the archive plaintext; a completed agent turn is archived as host facts; /why says which order chose agent lessons (dormant: the baseline order); /memory episodes shows the entry newest first; its purge asks once, a cancel deletes nothing, a confirmed purge names what can still hold the old text, and a second purge finds it already deleted. No step reaches a model except the scripted turn. The slot keeps its memory store and ledger across runs, so every expectation reads only this run's own entry.",
+  "needs": ["memory_store", "usage_ledger"],
+  "stub": {
+    "M1-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE m6.py\nm = 6\n"}]}
+  },
+  "steps": [
+    {"id": "catalogue", "prompt": "/memory nonsense",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": ["- `/memory episodes` shows this project's task history, newest first", "deletes one entry's text, after you confirm"], "usage": "none"}},
+    {"id": "archive-labelled-plaintext", "prompt": "/memory",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": ["Task history archive (plaintext, not encrypted): ", "`/memory episodes` shows it."], "usage": "none"}},
+    {"id": "a-turn", "prompt": "[s:M1-a] Write m6.py.", "answers": ["approve"],
+     "expect": {"calls": ["systemone M1-a", "chat M1-a", "answer"], "stop": ["end_turn", "completed"], "files": {"m6.py": "m = 6\n"}, "usage": "reported"}},
+    {"id": "why-dormant", "prompt": "/why",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": ["Context explanation for turn 1 of this session", "agent lessons chosen by: the baseline order (kind, id, version)"], "usage": "none"}},
+    {"id": "browse", "prompt": "/memory episodes", "capture": {"ep": "`(ep-[0-9a-f]{16})`"},
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": ["Task history (plaintext, not encrypted; newest first).", "· completed · touched m6.py · no approved tests"], "usage": "none"}},
+    {"id": "purge-cancelled", "prompt": "/memory episodes purge {{ep}}", "answers": ["memory-episodes-cancel"],
+     "expect": {"calls": ["answer"], "stop": ["end_turn", null], "text": "Not confirmed, so nothing was changed.", "usage": "none"}},
+    {"id": "purge-confirmed", "prompt": "/memory episodes purge {{ep}}", "answers": ["kind:allow_once"],
+     "expect": {"calls": ["answer"], "stop": ["end_turn", null], "text": ["Deleted the task history of `{{ep}}`: only its key and a purge receipt remain.", "the database's write-ahead log", "any database backups or snapshots"], "usage": "none"}},
+    {"id": "purge-again", "prompt": "/memory episodes purge {{ep}}",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "The task history of `{{ep}}` was already deleted.", "usage": "none"}},
+    {"id": "archive-after", "prompt": "/memory",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "Task history archive (plaintext, not encrypted): ", "usage": "none"}}
+  ]
+}

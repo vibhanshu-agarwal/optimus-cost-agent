@@ -1,0 +1,151 @@
+"""A memory slot for the agent-run ACP scenario suite (#748, Plan 12.16 Task 5): a prepared slot that also has a memory store
+and a usage ledger, so `/memory`, the plaintext task history and its purge can be driven end to end.
+
+`add-memory` turns an approved-or-not slot into a memory slot, once:
+  - the memory store's configuration under the slot's own config root, written by the product's own setup
+    (optimus.acp.memory_setup.run_store_setup) with this slot's own container, volume and port, never the shipped
+    `optimus-memory-store-redis` on 6394 that an operator's own setup uses; the launch creates and starts that container;
+  - the usage ledger's configuration (optimus_security.accounting_config) for this slot's own Postgres;
+  - one generated password for each in the Gateway's own keyring namespaces (an OS keyring write: run it only with the
+    operator's release); nothing else is written to the keyring and no password reaches a file or a command line;
+  - "features" in slot.json, so the suite gives this slot only the scenarios that need both.
+The approval binds both configurations, so the operator runs the slot's approve.cmd again afterwards.
+
+`ledger up` starts the slot's Postgres (created on first use, its volume kept so the ledger's history stays consistent with the
+memory store's, which the launch also keeps); `ledger down` stops it. The password reaches the container through its
+environment (docker run -e NAME), read from the keyring.
+
+Usage: python -m tests.support.acp_memory_slot add-memory <slot-dir>
+       python -m tests.support.acp_memory_slot ledger up|down <slot-dir>
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from tests.support.acp_suite_slot import FEATURES, Slot, SlotError
+
+LEDGER_IMAGE = "postgres:16-alpine"
+LEDGER_DATABASE = "acpsuite"
+LEDGER_USER = "acpsuite"
+
+
+def slot_index(slot: Slot) -> int:
+    return (slot.gateway_port - 18851) // 10
+
+
+def memory_port(slot: Slot) -> int:
+    return slot.gateway_port + 2  # inside the slot's own range: Gateway 18851+10N, stub 18859+10N
+
+
+def ledger_port(slot: Slot) -> int:
+    return slot.gateway_port + 3
+
+
+def names(slot: Slot) -> dict[str, str]:
+    index = slot_index(slot)
+    return {"memory_container": f"acp-suite-memory-slot{index}", "memory_volume": f"acp-suite-memory-slot{index}-data",
+            "ledger_container": f"acp-suite-ledger-slot{index}", "ledger_volume": f"acp-suite-ledger-slot{index}-data"}
+
+
+def add_memory(slot: Slot, *, keyring_backend: Any) -> dict[str, Any]:
+    """Write both configurations and their two keyring entries, then mark the slot. Refuses a slot that already has either."""
+    from optimus.acp.memory_setup import run_store_setup, shipped_store_defaults
+    from optimus.acp.operator_paths import resolve_trusted_operator_roots
+    from optimus_security.accounting_config import CONFIG_NAME, KEYRING_SERVICE, accounting_root
+    from optimus_security.memory_store_config import memory_store_root
+
+    if set(slot.features):
+        raise SlotError(f"{slot.root} already has features {list(slot.features)}")
+    accounting = accounting_root(slot.config_root) / CONFIG_NAME
+    if memory_store_root(slot.config_root).exists() or accounting.exists():
+        raise SlotError(f"{slot.config_root} already holds a memory store or ledger configuration")
+    label = names(slot)
+    defaults = {**shipped_store_defaults(), "container": label["memory_container"], "volume": label["memory_volume"], "port": memory_port(slot)}
+    lock_root = resolve_trusted_operator_roots(platform_name=sys.platform).approval_runtime_root
+    store = run_store_setup(slot.config_root, keyring_backend=keyring_backend, confirm=lambda _description: True, lock_root=lock_root,
+                            defaults=defaults)
+    credential = f"acp-suite-ledger-{secrets.token_hex(8)}"
+    keyring_backend.set_password(KEYRING_SERVICE, credential, secrets.token_urlsafe(32))
+    accounting.parent.mkdir(parents=True, exist_ok=True)
+    accounting.write_text(json.dumps({"schema_version": 1, "host": "127.0.0.1", "port": ledger_port(slot), "database": LEDGER_DATABASE,
+                                      "user": LEDGER_USER, "credential_name": credential, "connect_timeout_seconds": 5},
+                                     indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    data = json.loads((slot.root / "slot.json").read_text(encoding="utf-8"))
+    data["features"] = sorted(FEATURES)
+    (slot.root / "slot.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return {"memory_store": str(store), "accounting": str(accounting), "memory_port": memory_port(slot), "ledger_port": ledger_port(slot), **label}
+
+
+def _docker(*args: str, env: dict[str, str] | None = None, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL,
+                          env=env)
+
+
+def ledger_up(slot: Slot, *, keyring_backend: Any, wait_seconds: float = 60.0) -> None:
+    """Start the slot's Postgres, creating it (and its kept volume) on first use, and wait until it answers."""
+    from optimus_security.accounting_config import KEYRING_SERVICE, accounting_root, load
+
+    if "usage_ledger" not in slot.features:
+        raise SlotError(f"{slot.root} has no usage ledger")
+    config = load(accounting_root(slot.config_root))
+    if config is None:
+        raise SlotError(f"{slot.config_root} has no usage ledger configuration")
+    label = names(slot)
+    state = _docker("inspect", "--type", "container", "--format", "{{.State.Running}}", label["ledger_container"])
+    if state.returncode != 0:
+        password = keyring_backend.get_password(KEYRING_SERVICE, config.credential_name)
+        if not password:
+            raise SlotError("the ledger's keyring entry is missing; run add-memory again on a fresh slot")
+        env = {**os.environ, "POSTGRES_PASSWORD": password}  # docker run -e NAME passes it from the environment, never argv
+        created = _docker("run", "-d", "--name", label["ledger_container"], "-e", "POSTGRES_PASSWORD", "-e", f"POSTGRES_USER={LEDGER_USER}",
+                          "-e", f"POSTGRES_DB={LEDGER_DATABASE}", "-p", f"127.0.0.1:{config.port}:5432",
+                          "--mount", f"type=volume,source={label['ledger_volume']},target=/var/lib/postgresql/data", LEDGER_IMAGE, env=env)
+        if created.returncode != 0:
+            raise SlotError(f"the ledger container did not start: {created.stderr.strip()[:300]}")
+    elif state.stdout.strip() != "true" and _docker("start", label["ledger_container"]).returncode != 0:
+        raise SlotError("the ledger container did not start")
+    deadline = time.monotonic() + wait_seconds
+    while time.monotonic() < deadline:
+        if _docker("exec", label["ledger_container"], "pg_isready", "-q", "-h", "127.0.0.1", "-U", LEDGER_USER, "-d", LEDGER_DATABASE).returncode == 0:
+            return
+        time.sleep(1)
+    raise SlotError("the ledger did not become ready")
+
+
+def ledger_down(slot: Slot) -> None:
+    _docker("stop", names(slot)["ledger_container"])
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="acp_memory_slot", description=(__doc__ or "").splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    add = sub.add_parser("add-memory", help="Give a prepared slot its memory store and usage ledger (writes two keyring entries).")
+    add.add_argument("root", type=Path)
+    ledger = sub.add_parser("ledger", help="Start or stop the slot's Postgres.")
+    ledger.add_argument("action", choices=("up", "down"))
+    ledger.add_argument("root", type=Path)
+    args = parser.parse_args(argv)
+    import keyring
+
+    slot = Slot.load(args.root)
+    if args.command == "add-memory":
+        print(json.dumps(add_memory(slot, keyring_backend=keyring), indent=2))
+        print(f"operator: run {slot.root / 'approve.cmd'} again in an interactive terminal (the approval binds both configurations)")
+    elif args.action == "up":
+        ledger_up(slot, keyring_backend=keyring)
+    else:
+        ledger_down(slot)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
