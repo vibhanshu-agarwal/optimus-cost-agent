@@ -5,7 +5,7 @@
   "Task 3": "22 of 22",
   "Task 4 unit": "9 of 11 (the 2 misses are SQL, caught released)"
  },
- "head": "git:f8a7ef3d4279c14d8e34229a468c53c9d2ee00d1",
+ "head": "git:961bd7d4f3ee2a23313748232c56b77651851f9c",
  "method": "each protection reverted alone in the worktree, its named test run, the exact bytes restored and checked by digest; caught only when pytest ran and a test failed (exit 1)",
  "plan": "Plan 12.16 Task 5 box 2 (#738)",
  "protections": {
@@ -45,7 +45,35 @@
   },
   "head": "git:edc2041 (database code byte-identical to this head)"
  },
- "released_sql_task5": "NOT RUN: the two purge replay fences need a container release",
+ "released_sql_task5": {
+  "caught": 2,
+  "checks": [
+   {
+    "caught": true,
+    "exit": 1,
+    "file": "src/optimus_gateway/usage_store.py",
+    "first_failure": "FAILED tests/integration/memory/test_learning_m6.py::test_a_purge_marker_is_final_and_a_replay_cannot_revive_it",
+    "protection": "purge replay fence: an insert never replaces an existing row",
+    "summary": "1 failed in 2.46s",
+    "tests": [
+     "tests/integration/memory/test_learning_m6.py::test_a_purge_marker_is_final_and_a_replay_cannot_revive_it",
+     "tests/integration/memory/test_learning_m6.py::test_an_insert_never_replaces_and_the_status_snapshot_counts_markers"
+    ]
+   },
+   {
+    "caught": true,
+    "exit": 1,
+    "file": "src/optimus_gateway/usage_store.py",
+    "first_failure": "FAILED tests/integration/memory/test_episode_purge_m6.py::test_a_lost_commit_and_a_lost_reply_are_reconciled_by_the_same_action",
+    "protection": "purge replay fence: only the same action reconciles a marker",
+    "summary": "1 failed in 2.35s",
+    "tests": [
+     "tests/integration/memory/test_episode_purge_m6.py::test_a_lost_commit_and_a_lost_reply_are_reconciled_by_the_same_action"
+    ]
+   }
+  ],
+  "total": 2
+ },
  "schema": "plan12-memory-m6.revert-checks.v1",
  "unit": {
   "caught": 8,
