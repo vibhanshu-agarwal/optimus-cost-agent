@@ -645,8 +645,12 @@ def execute(
             rest = tuple(node for node in main if node not in set(gates) and node not in classification.isolated)
             overlapping = tuple(node for node in audits if node not in classification.isolated)
             # Scratch (issue 735 option B, one measured run): the selected session as two ordinary sessions side by
-            # side, the nodes the reviewed [parallel] rule admits and the serial remainder. No workers.
+            # side, the nodes the reviewed [parallel] rule admits and the serial remainder. No workers. The nodes whose
+            # timing the overlap review could not establish (optionb_serialized_nodes.txt) run alone afterwards.
             admitted = profiles.profile_members(classification, "core-parallel")
+            alone = frozenset(Path(__file__).with_name("optionb_serialized_nodes.txt").read_text(encoding="utf-8").splitlines())
+            serialized = tuple(node for node in rest if node in alone)
+            rest = tuple(node for node in rest if node not in alone)
             started = [
                 start_subrun(root, out_dir / "subruns", name, nodes, env=env, depth=depth)
                 for name, nodes, depth in (("gates", gates, "full"),
@@ -657,6 +661,8 @@ def execute(
             ]
             for result, process in started:
                 subruns.append(finish_subrun(root, result, process))
+            if serialized:
+                subruns.append(run_subrun(root, out_dir / "subruns", "selected-serialized", serialized, env=env))
             for name, depth, nodes in (("isolated", "full", tuple(node for node in isolated if node not in audits)),
                                        ("isolated-audit", "quick", tuple(node for node in isolated if node in audits))):
                 if nodes:
