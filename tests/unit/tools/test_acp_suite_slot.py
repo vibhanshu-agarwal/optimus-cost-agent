@@ -74,3 +74,61 @@ def test_a_run_takes_the_first_slot_no_other_run_holds(tmp_path: Path) -> None:
                 pass
     with lease_any(slots) as again:
         assert again == slots[0], "a released slot is free again"
+
+
+class _FakeRedis:
+    """Keys and one claims hash, matched with Redis glob rules (fnmatchcase covers *, ? and [...])."""
+
+    def __init__(self, keys: set[str], claims: set[str]) -> None:
+        self.keys, self.claims = keys, claims
+
+    def __enter__(self) -> _FakeRedis:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def scan_iter(self, *, match: str, count: int):
+        import fnmatch
+
+        return [key for key in sorted(self.keys) if fnmatch.fnmatchcase(key, match)]
+
+    def delete(self, *keys: str) -> int:
+        gone = self.keys & set(keys)
+        self.keys -= gone
+        return len(gone)
+
+    def hdel(self, name: str, *fields: str) -> int:
+        assert name == "optimus:usage:claims"
+        gone = self.claims & set(fields)
+        self.claims -= gone
+        return len(gone)
+
+
+MINE, THEIRS = "session-" + "1" * 32, "session-" + "2" * 32
+MY_REQUEST, THEIR_REQUEST = "gw-" + "a" * 32, "gw-" + "b" * 32
+
+
+def test_a_run_deletes_only_its_own_keys_and_claims(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Round-3 review: unrelated keys and claims in the slot's database survive the run's cleanup."""
+    mine = {f"run:{MINE}:1:metadata", f"telemetry:run:{MINE}:1:metrics:cost_usd", f"agent:plan:{MINE}:1:latest", f"optimus:usage:{MINE}:1:cost_usd"}
+    theirs = {f"run:{THEIRS}:1:metadata", f"telemetry:run:{THEIRS}:1:metrics:cost_usd", "optimus:usage:claims", f"notes:{MINE}:x"}
+    fake = _FakeRedis(mine | theirs, {MY_REQUEST, THEIR_REQUEST})
+    slot = Slot(root=tmp_path, gateway_port=18861, stub_port=18869, seed_commit=SEED, redis_db=9)
+    monkeypatch.setattr(Slot, "_client", lambda self, database: fake)
+    assert slot.run_keys(MINE) == 4
+    assert slot.delete_run_state(MINE, [MY_REQUEST]) == 5
+    assert fake.keys == theirs, "only the run's own families go; a key outside them stays, for the test to flag"
+    assert fake.claims == {THEIR_REQUEST}
+
+
+@pytest.mark.parametrize("session", ["session-*", "*", "session-" + "1" * 31, f"{MINE}:*", "SESSION-" + "1" * 32])
+def test_cleanup_refuses_anything_but_one_optimus_session_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session: str) -> None:
+    fake = _FakeRedis({f"run:{THEIRS}:1:metadata"}, {THEIR_REQUEST})
+    slot = Slot(root=tmp_path, gateway_port=18861, stub_port=18869, seed_commit=SEED, redis_db=9)
+    monkeypatch.setattr(Slot, "_client", lambda self, database: fake)
+    with pytest.raises(SlotError, match="not an Optimus session id"):
+        slot.delete_run_state(session, [])
+    with pytest.raises(SlotError, match="not Gateway request ids"):
+        slot.delete_run_state(MINE, ["gw-*"])
+    assert fake.keys == {f"run:{THEIRS}:1:metadata"} and fake.claims == {THEIR_REQUEST}

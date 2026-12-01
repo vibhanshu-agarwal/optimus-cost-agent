@@ -50,6 +50,10 @@ REDIS_CONTAINER = "optimus-redis"
 REDIS_PORT = 6379
 REDIS_DATABASES = range(1, 16)  # never 0, the database every other launch uses
 CLAIMS_KEY = "optimus:usage:claims"  # settled usage, one hash field per Gateway request id (optimus.telemetry.redis_adapter)
+# Every key Optimus writes for a run, by run id <session>:<turn> (optimus.telemetry.redis_adapter, optimus.agent.state_store)
+RUN_KEY_FAMILIES = ("run:{session}:*", "telemetry:run:{session}:*", "agent:plan:{session}:*", "optimus:usage:{session}:*")
+SESSION_ID = re.compile(r"session-[0-9a-f]{32}")
+GATEWAY_REQUEST_ID = re.compile(r"gw-[0-9a-f]{32}")
 _GIT_IDENTITY = ["-c", "user.name=acp-suite", "-c", "user.email=acp-suite@invalid"]
 _UNSAFE_PATH = re.compile(r'[&|<>^%!"]')  # batch metacharacters: a slot path holding one is refused, never escaped
 
@@ -197,18 +201,23 @@ class Slot:
     def claimed(self, requests: Iterable[str], *, database: int) -> int:
         """How many of these Gateway requests have a usage claim in ``database``; read only."""
         with self._client(database) as client:
-            return sum(1 for request in requests if client.hexists(CLAIMS_KEY, request))
+            return sum(1 for request in _request_ids(requests) if client.hexists(CLAIMS_KEY, request))
 
-    def delete_run_state(self, sessions: Iterable[str], requests: Iterable[str]) -> int:
-        """Delete exactly this run's state from the slot's database: the keys named after its sessions and the usage
-        claims of its Gateway requests. Both names are unique to the run, so nothing of anyone else's can match."""
+    def run_keys(self, session: str, *, database: int | None = None) -> int:
+        """How many keys of the run's known families ``session`` has in this slot's database, or in ``database``."""
+        with self._client(self.redis_db if database is None else database) as client:
+            return sum(1 for pattern in _run_patterns(session) for _key in client.scan_iter(match=pattern, count=1000))
+
+    def delete_run_state(self, session: str, requests: Iterable[str]) -> int:
+        """Delete exactly this run's state from the slot's database: its session's keys in the known run families and
+        the usage claims of its own Gateway requests. Both ids are validated first, so no glob can reach anyone else's."""
+        patterns, fields = _run_patterns(session), _request_ids(requests)
         deleted = 0
         with self._client(self.redis_db) as client:
-            for session in sessions:
-                keys = list(client.scan_iter(match=f"*{session}:*", count=1000))
+            for pattern in patterns:
+                keys = list(client.scan_iter(match=pattern, count=1000))
                 deleted += client.delete(*keys) if keys else 0
-            requests = list(requests)
-            deleted += client.hdel(CLAIMS_KEY, *requests) if requests else 0
+            deleted += client.hdel(CLAIMS_KEY, *fields) if fields else 0
         return deleted
 
     @contextlib.contextmanager
@@ -225,6 +234,19 @@ class Slot:
             yield
         finally:
             lock.release()
+
+
+def _run_patterns(session: str) -> list[str]:
+    if not SESSION_ID.fullmatch(session):
+        raise SlotError(f"{session!r} is not an Optimus session id; refusing to match Redis keys by it")
+    return [family.format(session=session) for family in RUN_KEY_FAMILIES]
+
+
+def _request_ids(requests: Iterable[str]) -> list[str]:
+    ids = list(requests)
+    if bad := [request for request in ids if not GATEWAY_REQUEST_ID.fullmatch(request)]:
+        raise SlotError(f"not Gateway request ids: {bad[:3]!r}")
+    return ids
 
 
 def load_pool(raw: str) -> list[Slot]:

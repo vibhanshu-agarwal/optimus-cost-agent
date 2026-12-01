@@ -17,7 +17,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import shutil
 import socket
 import subprocess
@@ -48,7 +47,7 @@ from tests.support.acp_scenarios import (
     named_model,
     scenario_problems,
 )
-from tests.support.acp_suite_slot import SEED_FILES, Slot, SlotError, git, lease_any, load_pool
+from tests.support.acp_suite_slot import SEED_FILES, SESSION_ID, Slot, SlotError, git, lease_any, load_pool
 from tests.support.keyring_isolation import keyring_for_test
 
 pytestmark = [
@@ -192,14 +191,41 @@ def _drive(node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, man
                 manifest["cleanup"] = "runner not reaped"
 
 
-def _session_ids(out: Path) -> list[str]:
-    return [str(row["message"]["result"]["sessionId"]) for row in _ndjson(out / "wire.ndjson")
-            if row["direction"] == "inbound" and isinstance(row["message"].get("result"), dict) and "sessionId" in row["message"]["result"]]
+def _session_id(out: Path) -> str:
+    """The one session this run opened: the sessionId of the reply to its one session/new, in Optimus's own form."""
+    wire = _ndjson(out / "wire.ndjson")
+    asked = [row["message"]["id"] for row in wire if row["direction"] == "outbound" and row["message"].get("method") == "session/new"]
+    replies = [row["message"].get("result") for row in wire if row["direction"] == "inbound" and "method" not in row["message"]
+               and row["message"].get("id") in asked]
+    sessions = [reply.get("sessionId") for reply in replies if isinstance(reply, dict)]
+    assert len(asked) == 1 and len(sessions) == 1 and isinstance(sessions[0], str) and SESSION_ID.fullmatch(sessions[0]), (
+        f"expected one session/new and one Optimus session id in its reply, got {asked} / {sessions}")
+    return sessions[0]
 
 
-# The keys Optimus writes per run (optimus.telemetry.redis_adapter, optimus.agent.state_store), by run id <session>:<turn>.
-REDIS_FAMILIES = {"metadata": "run:{sid}:*:metadata", "cost": "telemetry:run:{sid}:*:metrics:cost_usd", "plans": "agent:plan:{sid}:*"}
-GATEWAY_REQUEST_ID = re.compile(r"gw-[0-9a-f]{32}")
+def _gateway_requests(rows: list[dict[str, Any]]) -> list[str]:
+    """Gateway request ids from the run's own debug trace, read only from the fields Optimus records them in."""
+    found: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "gateway_request_id" and isinstance(item, str):
+                    found.add(item)
+                elif key == "gateway_request_ids" and isinstance(item, list):
+                    found.update(entry for entry in item if isinstance(entry, str))
+                else:
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(rows)
+    return sorted(found)
+
+
+# What the isolation test requires of every run, by run id <session>:<turn> (optimus.telemetry.redis_adapter).
+REDIS_REQUIRED = {"metadata": "run:{sid}:*:metadata", "cost": "telemetry:run:{sid}:*:metrics:cost_usd"}
 
 
 def _redis_custody(slot: Slot, out: Path) -> dict[str, Any]:
@@ -208,18 +234,17 @@ def _redis_custody(slot: Slot, out: Path) -> dict[str, Any]:
     keys and nothing of anyone else's; a settled usage claim is a field named by one of the run's Gateway request ids.
     The slot's database is read by family; every other database, 0 included, must hold none of it. (The pre-flight's
     TimeSeries probe key is created and deleted inside pre-flight, so no run leaves it behind to find.)"""
-    sessions = _session_ids(out)
-    trace = out / "debug-acp.ndjson"
-    requests = sorted(set(GATEWAY_REQUEST_ID.findall(trace.read_text(encoding="utf-8")))) if trace.exists() else []
+    sid = _session_id(out)
+    requests = _gateway_requests(_ndjson(out / "debug-acp.ndjson"))
     slot.verify_redis()
     others = [db for db in range(16) if db != slot.redis_db]
-    elsewhere = {db: sum(slot.redis_keys(f"*{sid}:*", database=db) for sid in sessions) for db in others}
+    elsewhere = {db: slot.redis_keys(f"*{sid}:*", database=db) for db in others}
     claims = {db: slot.claimed(requests, database=db) for db in others}
-    custody = {"database": slot.redis_db, "sessions": sessions, "gateway_requests": len(requests),
-               "families": {name: sum(slot.redis_keys(pattern.format(sid=sid)) for sid in sessions) for name, pattern in REDIS_FAMILIES.items()},
-               "slot_keys": sum(slot.redis_keys(f"*{sid}:*") for sid in sessions), "slot_claims": slot.claimed(requests, database=slot.redis_db),
+    custody = {"database": slot.redis_db, "session": sid, "gateway_requests": len(requests),
+               "required": {name: slot.redis_keys(pattern.format(sid=sid)) for name, pattern in REDIS_REQUIRED.items()},
+               "run_keys": slot.run_keys(sid), "any_keys": slot.redis_keys(f"*{sid}:*"), "slot_claims": slot.claimed(requests, database=slot.redis_db),
                "elsewhere": {db: n for db, n in elsewhere.items() if n}, "claims_elsewhere": {db: n for db, n in claims.items() if n}}
-    custody["deleted"] = slot.delete_run_state(sessions, requests)
+    custody["deleted"] = slot.delete_run_state(sid, requests)
     return custody
 
 
@@ -481,10 +506,11 @@ def test_optimus_kept_its_state_in_the_slot_redis_database(runs, name: str) -> N
     """Optimus wrote the session's run metadata and cost series into the slot's database, and none of its keys or usage
     claims into any other, so no run adds to database 0; the run then deleted exactly what it found there."""
     redis = runs(name)["redis"]
-    assert len(redis["sessions"]) == 1 and redis["gateway_requests"] > 0, redis
-    assert redis["families"]["metadata"] > 0 and redis["families"]["cost"] > 0, redis
+    assert redis["gateway_requests"] > 0, redis
+    assert redis["required"]["metadata"] > 0 and redis["required"]["cost"] > 0, redis
+    assert redis["any_keys"] == redis["run_keys"], f"a key of the run outside the known families: {redis}"
     assert redis["elsewhere"] == {} and redis["claims_elsewhere"] == {}, redis
-    assert redis["deleted"] == redis["slot_keys"] + redis["slot_claims"], redis
+    assert redis["deleted"] == redis["run_keys"] + redis["slot_claims"], redis
 
 
 def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dict[str, Any]) -> dict[str, Callable[[], None]]:
