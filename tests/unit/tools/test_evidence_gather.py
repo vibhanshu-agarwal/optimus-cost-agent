@@ -709,18 +709,6 @@ def test_acp_argument_vector_ownership_and_shell_false(monkeypatch: pytest.Monke
 
     seen: dict[str, object] = {}
 
-    def fake_which(name: str) -> str | None:
-        return r"C:\tools\acpx.exe" if name == "acpx" else None
-
-    def fake_run(command, **kwargs):
-        class Result:
-            returncode = 0
-            stdout = "acpx 0.1.0\n"
-            stderr = ""
-
-        assert kwargs.get("shell") is False
-        return Result()
-
     def fake_popen(command, **kwargs):
         seen["command"] = list(command)
         seen["shell"] = kwargs.get("shell")
@@ -745,32 +733,48 @@ def test_acp_argument_vector_ownership_and_shell_false(monkeypatch: pytest.Monke
 
         return Proc()
 
-    monkeypatch.setattr(acp_mod.shutil, "which", fake_which)
-    monkeypatch.setattr(acp_mod.subprocess, "run", fake_run)
     monkeypatch.setattr(acp_mod.process_tree, "popen", fake_popen)
 
+    acpx = ["node", "C:/x/cli.js"]
     workspace = Path(r"D:\ws").resolve()
     agent = Path(r"D:\bin\optimus-agent.exe").resolve()
-    command = acp_mod.build_acpx_command(
-        acpx_path=r"C:\tools\acpx.exe",
+    agent_argv = acp_mod.build_agent_argv(
         workspace_root=workspace,
         agent_executable=agent,
-        prompt="ping",
         launch_session_id="launch-1",
+        launch_approval_id="approval-1",
     )
-    assert command[0] == r"C:\tools\acpx.exe"
-    assert "--format" in command and "json" in command
+    assert agent_argv[0] == agent.as_posix()
+    assert agent_argv[agent_argv.index("--workspace-root") + 1] == workspace.as_posix()
+    assert agent_argv[-2:] == ["--launch-approval-id", "approval-1"]
+    assert "--no-auto-start" not in agent_argv
+
+    command = acp_mod.build_acpx_command(acpx=acpx, workspace_root=workspace, agent=[acp_mod.AGENT_NAME], prompt="ping")
+    assert command == [*acpx, "--format", "json", "--approve-all", "--cwd", str(workspace), acp_mod.AGENT_NAME, "exec", "ping"]
+    # acpx 0.23 takes the agent's argv from .acpxrc.json; the acpx command carries only its name.
+    assert "--agent" not in command
+    assert "approval-1" not in command and agent.as_posix() not in command
     assert "shell" not in {part.lower() for part in command}
     assert all(not part.startswith("%") for part in command)
+    for bad_prompt in ("", "a\nb", "a\rb", "a\x00b"):
+        with pytest.raises(HostError) as invalid:
+            acp_mod.build_acpx_command(acpx=acpx, workspace_root=workspace, agent=["x"], prompt=bad_prompt)
+        assert invalid.value.code == "invalid_prompt"
 
     acp_mod.spawn_acpx(command=command, cwd=workspace, env={}, timeout_seconds=5)
     assert seen["shell"] is False
     assert seen["command"] == command
 
-    monkeypatch.setattr(acp_mod.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(acp_mod, "resolve_pinned_acpx", lambda: (acpx, "0.23.0"))
+    assert acp_mod.resolve_acpx() == (acpx, "0.23.0")
+
+    def unavailable() -> tuple[list[str], str]:
+        raise acp_mod.AcpxClientError("acpx 0.23.0 is not installed")
+
+    monkeypatch.setattr(acp_mod, "resolve_pinned_acpx", unavailable)
     with pytest.raises(HostError) as missing:
         acp_mod.resolve_acpx()
-    assert missing.value.code == "acpx_not_on_path"
+    assert missing.value.code == "acpx_pinned_unavailable"
 
 
 @pytest.mark.parametrize("kill_fails", [False, True], ids=["cleaned-up", "cleanup-incomplete"])
@@ -1106,7 +1110,7 @@ def test_collect_handler_is_registered_not_stage_unavailable(
 
     from tools.evidence_gather_support import acp as acp_mod
 
-    monkeypatch.setattr(acp_mod, "resolve_acpx", lambda: (r"C:\tools\acpx.exe", "acpx 0.1.0"))
+    monkeypatch.setattr(acp_mod, "resolve_acpx", lambda: (["node", "C:/x/cli.js"], "0.23.0"))
 
     def fake_spawn(*, command, cwd, env, timeout_seconds):
         entry = _prompt_entry()
@@ -1183,22 +1187,21 @@ def test_collect_auto_correlation_discovers_unique_pair(
 
     from tools.evidence_gather_support import acp as acp_mod
 
-    monkeypatch.setattr(acp_mod, "resolve_acpx", lambda: (r"C:\tools\acpx.exe", "acpx 0.1.0"))
+    monkeypatch.setattr(acp_mod, "resolve_acpx", lambda: (["node", "C:/x/cli.js"], "0.23.0"))
+
+    seen: dict[str, object] = {}
 
     def fake_spawn(*, command, cwd, env, timeout_seconds):
         assert "OPTIMUS_API_KEY" not in env
         assert "PATH" in env or env == acp_mod.host_process_env()
+        seen["command"] = list(command)
+        seen["config"] = json.loads((workspace / ".acpxrc.json").read_text(encoding="utf-8"))
         with ndjson_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(_prompt_entry(), separators=(",", ":")) + "\n")
             handle.write(json.dumps(_exit_event(), separators=(",", ":")) + "\n")
         return 0
 
     monkeypatch.setattr(acp_mod, "spawn_acpx", fake_spawn)
-    monkeypatch.setattr(
-        acp_mod,
-        "build_acpx_command",
-        lambda **kwargs: ["acpx", "--format", "json", "exec", "ping"],
-    )
     code = gather.main(
         [
             "collect",
@@ -1230,6 +1233,69 @@ def test_collect_auto_correlation_discovers_unique_pair(
         ]
     )
     assert code == 0
+    command = seen["command"]
+    assert isinstance(command, list)
+    assert command[:2] == ["node", "C:/x/cli.js"]
+    assert "--agent" not in command
+    assert command[command.index("exec") - 1] == acp_mod.AGENT_NAME
+    agent_argv = seen["config"]["agents"][acp_mod.AGENT_NAME]["argv"]
+    assert agent_argv[0] == agent.as_posix()
+    assert "--no-auto-start" in agent_argv
+    assert "--no-auto-start" not in command
+    assert not (workspace / ".acpxrc.json").exists()
+
+
+def test_collect_refuses_to_overwrite_an_existing_acpx_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gather = _gather()
+    capture, workspace, agent, ndjson_path = _prepare_collect_workspace(tmp_path)
+    assert (
+        gather.main(["prepare", "--scenario", str(FIXTURE.resolve()), "--capture-root", str(capture), "--bind", "model=operator-supplied"])
+        == 0
+    )
+    _stub_acp_for_collect(monkeypatch, ndjson_path)
+    from tools.evidence_gather_support import acp as acp_mod
+
+    def must_not_spawn(**_kwargs):
+        raise AssertionError("acpx must not start when the run's agent config cannot be written")
+
+    monkeypatch.setattr(acp_mod, "spawn_acpx", must_not_spawn)
+    operator_config = workspace / ".acpxrc.json"
+    operator_config.write_text('{"agents": {}}\n', encoding="utf-8")
+
+    code = gather.main(
+        [
+            "collect",
+            "--scenario",
+            str(FIXTURE.resolve()),
+            "--capture-root",
+            str(capture),
+            "--bind",
+            "model=operator-supplied",
+            "--workspace-root",
+            str(workspace),
+            "--agent-executable",
+            str(agent),
+            "--prompt",
+            "ping",
+            "--timeout-seconds",
+            "30",
+            "--ndjson-path",
+            str(ndjson_path.resolve()),
+            "--correlate-session-id",
+            "auto",
+            "--correlate-request-id",
+            "auto",
+            "--correlate-run-id",
+            "auto",
+            "--debug-session-id",
+            "auto",
+        ]
+    )
+    assert code == 2
+    assert capsys.readouterr().err.strip().splitlines()[-1] == "acpx_agent_config_refused"
+    assert operator_config.read_text(encoding="utf-8") == '{"agents": {}}\n'
 
 
 # --- Task 6: Zed crash-log collection ---
@@ -1256,7 +1322,7 @@ def _stub_acp_for_collect(
 ) -> None:
     from tools.evidence_gather_support import acp as acp_mod
 
-    monkeypatch.setattr(acp_mod, "resolve_acpx", lambda: (r"C:\tools\acpx.exe", "acpx 0.1.0"))
+    monkeypatch.setattr(acp_mod, "resolve_acpx", lambda: (["node", "C:/x/cli.js"], "0.23.0"))
 
     def fake_spawn(*, command, cwd, env, timeout_seconds):
         del command, cwd, env, timeout_seconds

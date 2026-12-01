@@ -237,6 +237,14 @@
     "--version"
    ]
   },
+  "tools/acpx_runner_cli.py::resolve_pinned_acpx": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "node",
+    "--version"
+   ]
+  },
   "tools/check_dependency_audit.py::scan": {
    "launches": 1,
    "verdict": "not_reached",
@@ -265,14 +273,6 @@
    "verdict": "non_python",
    "tools": [
     "git"
-   ]
-  },
-  "tools/evidence_gather_support/acp.py::resolve_acpx": {
-   "launches": 1,
-   "verdict": "non_python",
-   "tools": [
-    "acpx",
-    "--version"
    ]
   },
   "tools/evidence_gather_support/acp.py::spawn_acpx": {
@@ -844,14 +844,6 @@
    "verdict": "caller_program",
    "reached_by": [
     "tests/unit/tools/test_run_plan996_acpx_security_evidence.py"
-   ]
-  },
-  "tools/run_redaction_gate_live_evidence.py::resolve_acpx": {
-   "launches": 1,
-   "verdict": "non_python",
-   "tools": [
-    "acpx",
-    "--version"
    ]
   },
   "tools/run_redaction_gate_live_evidence.py::spawn_agent_process": {

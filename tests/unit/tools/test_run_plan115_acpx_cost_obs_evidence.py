@@ -18,13 +18,14 @@ import pytest
 from optimus.acp.subprocess_env import SubprocessEnvConfigurationError
 from tools.run_plan115_acpx_cost_obs_evidence import (
     _DISALLOWED_PROJECT_ACP_MODULES,
+    AGENT_NAME,
     FORBIDDEN_RESULT_FIELDS,
     AcpxNotFoundError,
     RetiredAccountingFieldError,
     assert_agent_environment_is_approved,
     assert_no_retired_accounting_fields,
     build_acpx_command,
-    build_agent_invocation,
+    build_agent_argv,
     build_e7_summary,
     extract_acp_results,
     parse_jsonl_records,
@@ -63,24 +64,25 @@ def test_disallowed_module_list_is_non_empty_and_covers_known_acp_protocol_surfa
     assert "optimus.acp.ndjson_subprocess_session" in _DISALLOWED_PROJECT_ACP_MODULES
 
 
-def test_resolve_acpx_uses_shutil_which_for_the_external_binary(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[str] = []
+def test_resolve_acpx_uses_the_pinned_external_acpx(monkeypatch: pytest.MonkeyPatch) -> None:
+    def never_which(name: str) -> str | None:
+        raise AssertionError(f"acpx must come from the project pin, not PATH lookup of {name}")
 
-    def fake_which(name: str) -> str | None:
-        calls.append(name)
-        return r"C:\tools\acpx.exe" if name == "acpx" else None
+    monkeypatch.setattr("tools.run_plan115_acpx_cost_obs_evidence.shutil.which", never_which)
+    monkeypatch.setattr("tools.run_plan115_acpx_cost_obs_evidence.resolve_pinned_acpx", lambda: (["node", "C:/x/cli.js"], "0.23.0"))
 
-    monkeypatch.setattr("tools.run_plan115_acpx_cost_obs_evidence.shutil.which", fake_which)
-    resolved = resolve_acpx()
-
-    assert resolved == r"C:\tools\acpx.exe"
-    assert calls == ["acpx"]
+    assert resolve_acpx() == ["node", "C:/x/cli.js"]
 
 
-def test_resolve_acpx_fails_closed_when_acpx_is_not_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("tools.run_plan115_acpx_cost_obs_evidence.shutil.which", lambda _name: None)
+def test_resolve_acpx_fails_closed_when_the_pinned_acpx_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.acpx_runner_cli import AcpxClientError
 
-    with pytest.raises(AcpxNotFoundError, match="acpx not found on PATH"):
+    def unavailable() -> tuple[list[str], str]:
+        raise AcpxClientError("acpx 0.23.0 is not installed")
+
+    monkeypatch.setattr("tools.run_plan115_acpx_cost_obs_evidence.resolve_pinned_acpx", unavailable)
+
+    with pytest.raises(AcpxNotFoundError, match="acpx 0.23.0 is not installed.*never substitute a project-authored"):
         resolve_acpx()
 
 
@@ -91,40 +93,48 @@ def test_resolve_optimus_agent_fails_closed_when_missing(monkeypatch: pytest.Mon
         resolve_optimus_agent()
 
 
-def test_build_acpx_command_invokes_the_resolved_external_acpx_binary(tmp_path: Path) -> None:
+def test_build_acpx_command_invokes_the_resolved_external_acpx_by_agent_name(tmp_path: Path) -> None:
     command = build_acpx_command(
-        acpx="/usr/local/bin/acpx",
+        acpx=["node", "/opt/acpx/dist/cli.js"],
         workspace=tmp_path,
-        agent_invocation="optimus-agent --workspace-root /ws",
+        agent=[AGENT_NAME],
         task="do the thing",
     )
 
-    assert command[0] == "/usr/local/bin/acpx"
-    assert "exec" in command
-    assert command[-1] == "do the thing"
-    assert "--agent" in command
-    assert command[command.index("--agent") + 1] == "optimus-agent --workspace-root /ws"
+    assert command == [
+        "node",
+        "/opt/acpx/dist/cli.js",
+        "--format",
+        "json",
+        "--approve-all",
+        "--cwd",
+        str(tmp_path),
+        AGENT_NAME,
+        "exec",
+        "do the thing",
+    ]
+    # acpx 0.23 reads the agent's argv from .acpxrc.json; no raw --agent string reaches acpx.
+    assert "--agent" not in command
 
 
-def test_build_agent_invocation_uses_forward_slashes_for_acpx_parsing(tmp_path: Path) -> None:
-    invocation = build_agent_invocation(agent_exe=r"C:\tools\optimus-agent.exe", workspace=tmp_path)
+def test_build_agent_argv_keeps_paths_as_forward_slash_argv_elements(tmp_path: Path) -> None:
+    argv = build_agent_argv(agent_exe=r"C:\tools\optimus-agent.exe", workspace=tmp_path)
 
-    assert "\\" not in invocation
-    assert invocation.startswith("C:/tools/optimus-agent.exe")
-
-
-def test_build_agent_invocation_omits_phoenix_by_default(tmp_path: Path) -> None:
-    invocation = build_agent_invocation(agent_exe="optimus-agent", workspace=tmp_path)
-    assert "--with-local-phoenix" not in invocation
+    assert argv == ["C:/tools/optimus-agent.exe", "--workspace-root", tmp_path.as_posix()]
 
 
-def test_build_agent_invocation_opts_into_local_phoenix(tmp_path: Path) -> None:
-    invocation = build_agent_invocation(
+def test_build_agent_argv_omits_phoenix_by_default(tmp_path: Path) -> None:
+    argv = build_agent_argv(agent_exe="optimus-agent", workspace=tmp_path)
+    assert "--with-local-phoenix" not in argv
+
+
+def test_build_agent_argv_opts_into_local_phoenix(tmp_path: Path) -> None:
+    argv = build_agent_argv(
         agent_exe="optimus-agent",
         workspace=tmp_path,
         with_local_phoenix=True,
     )
-    assert "--with-local-phoenix" in invocation
+    assert argv[-1] == "--with-local-phoenix"
 
 
 def test_run_capture_passes_with_local_phoenix_true(monkeypatch, tmp_path: Path) -> None:
@@ -133,16 +143,16 @@ def test_run_capture_passes_with_local_phoenix_true(monkeypatch, tmp_path: Path)
 
     observed: dict[str, object] = {}
 
-    monkeypatch.setattr(tool, "resolve_acpx", lambda: "/usr/bin/acpx")
+    monkeypatch.setattr(tool, "resolve_acpx", lambda: ["node", "C:/x/cli.js"])
     monkeypatch.setattr(tool, "resolve_optimus_agent", lambda: "optimus-agent")
     monkeypatch.setattr(tool, "build_agent_environment", lambda _env: {"PATH": "/usr/bin"})
     monkeypatch.setattr(tool, "assert_agent_environment_is_approved", lambda _env: None)
 
-    def fake_invocation(*, agent_exe, workspace, with_local_phoenix=False):
+    def fake_argv(*, agent_exe, workspace, with_local_phoenix=False):
         observed["with_local_phoenix"] = with_local_phoenix
-        return f"{agent_exe} --workspace-root {workspace.as_posix()}"
+        return [agent_exe, "--workspace-root", workspace.as_posix()]
 
-    monkeypatch.setattr(tool, "build_agent_invocation", fake_invocation)
+    monkeypatch.setattr(tool, "build_agent_argv", fake_argv)
     monkeypatch.setattr(
         tool,
         "build_acpx_command",
@@ -161,6 +171,59 @@ def test_run_capture_passes_with_local_phoenix_true(monkeypatch, tmp_path: Path)
     tool.run_capture(workspace=tmp_path, task="smoke", report_path=tmp_path / "r.md")
 
     assert observed["with_local_phoenix"] is True
+
+
+def _stub_capture_pipeline(monkeypatch: pytest.MonkeyPatch, tool) -> None:  # noqa: ANN001
+    monkeypatch.setattr(tool, "resolve_acpx", lambda: ["node", "C:/x/cli.js"])
+    monkeypatch.setattr(tool, "resolve_optimus_agent", lambda: r"C:\bin\optimus-agent.exe")
+    monkeypatch.setattr(tool, "build_agent_environment", lambda _env: {"PATH": "/usr/bin"})
+    monkeypatch.setattr(tool, "assert_agent_environment_is_approved", lambda _env: None)
+    monkeypatch.setattr(tool, "parse_jsonl_records", lambda _t: [])
+    monkeypatch.setattr(tool, "verify_acp_results", lambda _r: [])
+    monkeypatch.setattr(tool, "build_e7_summary", lambda **k: {"ok": True})
+    monkeypatch.setattr(tool, "write_e7_report", lambda *a, **k: None)
+
+
+def test_run_capture_names_the_agent_in_a_run_scoped_acpx_config(monkeypatch, tmp_path: Path) -> None:
+    import json
+
+    from tools import run_plan115_acpx_cost_obs_evidence as tool
+
+    _stub_capture_pipeline(monkeypatch, tool)
+    seen: dict[str, object] = {}
+
+    def fake_run(command, **kwargs):  # noqa: ANN001
+        seen["command"] = list(command)
+        seen["config"] = json.loads((kwargs["cwd"] / ".acpxrc.json").read_text(encoding="utf-8"))
+        assert kwargs["shell"] is False
+        return type("P", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(tool.subprocess, "run", fake_run)
+
+    tool.run_capture(workspace=tmp_path, task="smoke", report_path=tmp_path / "r.md")
+
+    command = seen["command"]
+    assert isinstance(command, list)
+    assert command[:2] == ["node", "C:/x/cli.js"]
+    assert "--agent" not in command
+    assert command[command.index("exec") - 1] == AGENT_NAME
+    assert seen["config"] == {
+        "agents": {AGENT_NAME: {"argv": ["C:/bin/optimus-agent.exe", "--workspace-root", tmp_path.as_posix(), "--with-local-phoenix"]}}
+    }
+    assert not (tmp_path / ".acpxrc.json").exists()
+
+
+def test_run_capture_refuses_an_existing_acpx_config_without_spawning(monkeypatch, tmp_path: Path) -> None:
+    from tools import run_plan115_acpx_cost_obs_evidence as tool
+
+    _stub_capture_pipeline(monkeypatch, tool)
+    monkeypatch.setattr(tool.subprocess, "run", pytest.fail)
+    operator_config = tmp_path / ".acpxrc.json"
+    operator_config.write_text('{"agents": {}}\n', encoding="utf-8")
+
+    with pytest.raises(AcpxNotFoundError, match="refusing to overwrite"):
+        tool.run_capture(workspace=tmp_path, task="smoke", report_path=tmp_path / "r.md")
+    assert operator_config.read_text(encoding="utf-8") == '{"agents": {}}\n'
 
 
 def test_assert_no_retired_accounting_fields_passes_on_current_ledger_field_names() -> None:

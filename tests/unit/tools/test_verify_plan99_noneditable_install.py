@@ -65,12 +65,19 @@ def test_offline_commands_build_isolated_environment_without_editable_install(tm
 
 def test_live_mode_requires_real_acpx_and_explicit_report(tmp_path):
     with pytest.raises(VerificationError, match="--report"):
-        validate_live_prerequisites(acpx_executable="acpx", report_path=None)
+        validate_live_prerequisites(acpx_command=["acpx"], report_path=None)
     with pytest.raises(VerificationError, match="acpx"):
         validate_live_prerequisites(
-            acpx_executable=None,
+            acpx_command=[],
             report_path=tmp_path / "plan99-evidence.md",
         )
+
+
+def test_live_acpx_command_prefers_an_explicit_executable_else_the_pinned_acpx(monkeypatch):
+    monkeypatch.setattr(verifier.shutil, "which", lambda name: rf"C:\tools\{name}.exe")
+    monkeypatch.setattr(verifier, "resolve_pinned_acpx", lambda: (["node", "C:/x/cli.js"], "0.23.0"))
+    assert verifier.live_acpx_command("acpx") == [r"C:\tools\acpx.exe"]
+    assert verifier.live_acpx_command(None) == ["node", "C:/x/cli.js"]
 
 
 def test_sanitized_evidence_rejects_secret_values():
@@ -93,20 +100,34 @@ def test_live_prerequisites_check_acpx_redis_and_credentials(
         def __exit__(self, *args):
             return None
 
-    monkeypatch.setattr(verifier.shutil, "which", lambda _: "acpx")
-    monkeypatch.setattr(
-        verifier.subprocess,
-        "run",
-        lambda *args, **kwargs: type("Result", (), {"returncode": 0, "stdout": "acpx 0.12.0\n", "stderr": ""})(),
-    )
+    reported = {"stdout": "0.23.0\n"}
+    version_commands: list[list[str]] = []
+
+    def fake_run(command, *args, **kwargs):
+        version_commands.append(list(command))
+        return type("Result", (), {"returncode": 0, "stdout": reported["stdout"], "stderr": ""})()
+
+    monkeypatch.setattr(verifier, "pinned_acpx_version", lambda: "0.23.0")
+    monkeypatch.setattr(verifier.subprocess, "run", fake_run)
     monkeypatch.setattr(verifier.socket, "create_connection", lambda *args, **kwargs: ReachableSocket())
 
     verifier.validate_live_prerequisites(
-        acpx_executable="acpx",
+        acpx_command=["node", "C:/x/cli.js"],
         report_path=tmp_path / "report.md",
         config_root=tmp_path,
         environ={"OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379"},
     )
+    assert version_commands == [["node", "C:/x/cli.js", "--version"]]
+
+    # The frozen global 0.12 install no longer satisfies the live check.
+    reported["stdout"] = "0.12.0\n"
+    with pytest.raises(VerificationError, match="pinned version 0.23.0"):
+        verifier.validate_live_prerequisites(
+            acpx_command=["node", "C:/x/cli.js"],
+            report_path=tmp_path / "report.md",
+            config_root=tmp_path,
+            environ={"OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379"},
+        )
 
 
 def test_parse_live_output_requires_end_turn_and_permission_evidence():
@@ -120,9 +141,9 @@ def test_parse_live_output_requires_end_turn_and_permission_evidence():
 
 def test_script_delegates_acp_protocol_to_acpx():
     source = Path("tools/verify_plan99_noneditable_install.py").read_text(encoding="utf-8")
-    for required in ('"--format"', '"--approve-all"', '"--cwd"', '"--agent"', '"exec"'):
+    for required in ('"--format"', '"--approve-all"', '"--cwd"', "*agent,", '"exec"'):
         assert required in source
-    for forbidden in ('"initialize"', '"session/new"', '"session/prompt"', "Content-Length"):
+    for forbidden in ('"--agent"', '"initialize"', '"session/new"', '"session/prompt"', "Content-Length"):
         assert forbidden not in source
 
 
@@ -167,11 +188,12 @@ def test_safe_env_sets_redis_and_gateway_defaults_only_when_unset(tmp_path, monk
     assert env_override["OPTIMUS_GATEWAY_URL"] == "http://127.0.0.1:9000"
 
 
-def test_live_acpx_command_uses_posix_paths_for_cwd_and_agent():
+def test_live_acpx_command_uses_posix_cwd_and_names_the_wrapper_through_agent_config():
     source = Path("tools/verify_plan99_noneditable_install.py").read_text(encoding="utf-8")
     assert "workspace.as_posix()" in source
-    assert "wrapper.as_posix()" in source
-    assert 'str(workspace),\n        "--agent",\n        str(wrapper),' not in source.replace(" ", "")
+    # acpx 0.23 takes the wrapper as an argv element in the run's .acpxrc.json, not as raw --agent text.
+    assert 'agent_config(workspace, "optimus-plan99", [str(wrapper)])' in source
+    assert "wrapper.as_posix()" not in source
 
 # --- Plan 12.2 Task 12: packaged extraction --------------------------------------------------------
 

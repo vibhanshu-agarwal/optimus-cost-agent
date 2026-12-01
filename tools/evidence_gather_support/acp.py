@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 import threading
 import time
@@ -11,28 +10,19 @@ from pathlib import Path
 from typing import TextIO
 
 from optimus.runtime import process_tree
+from tools.acpx_runner_cli import AcpxClientError, resolve_pinned_acpx
 
 from .common import HostError
 
+AGENT_NAME = "optimus-collector"
 
-def resolve_acpx() -> tuple[str, str]:
-    path = shutil.which("acpx")
-    if path is None:
-        raise HostError("acpx_not_on_path")
-    completed = subprocess.run(
-        [path, "--version"],
-        capture_output=True,
-        text=True,
-        check=False,
-        shell=False,
-        timeout=30,
-    )
-    if completed.returncode != 0:
-        raise HostError("acpx_version_failed")
-    version = (completed.stdout or completed.stderr or "").strip()
-    if not version:
-        raise HostError("acpx_version_empty")
-    return path, version
+
+def resolve_acpx() -> tuple[list[str], str]:
+    """The project's pinned acpx (tools.acpx_runner_cli), as a command prefix, and its version."""
+    try:
+        return resolve_pinned_acpx()
+    except AcpxClientError:
+        raise HostError("acpx_pinned_unavailable") from None
 
 
 def host_process_env(source: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -58,18 +48,15 @@ def host_process_env(source: Mapping[str, str] | None = None) -> dict[str, str]:
     return {key: value for key, value in env_source.items() if key in allowed}
 
 
-def build_acpx_command(
+def build_agent_argv(
     *,
-    acpx_path: str,
     workspace_root: Path,
     agent_executable: Path,
-    prompt: str,
     launch_session_id: str,
     no_auto_start: bool = False,
     launch_approval_id: str | None = None,
 ) -> list[str]:
-    if not prompt or any(ch in prompt for ch in ("\n", "\r", "\x00")):
-        raise HostError("invalid_prompt")
+    """The optimus-agent argv acpx launches, written to the run's .acpxrc.json (tools.acpx_runner_cli.agent_config)."""
     workspace = workspace_root.resolve()
     agent = agent_executable.resolve()
     if not workspace.is_absolute() or not agent.is_absolute():
@@ -86,19 +73,14 @@ def build_acpx_command(
         agent_args.append("--no-auto-start")
     if launch_approval_id:
         agent_args.extend(("--launch-approval-id", launch_approval_id))
-    agent_invocation = " ".join(agent_args)
-    return [
-        acpx_path,
-        "--format",
-        "json",
-        "--approve-all",
-        "--cwd",
-        str(workspace),
-        "--agent",
-        agent_invocation,
-        "exec",
-        prompt,
-    ]
+    return agent_args
+
+
+def build_acpx_command(*, acpx: Sequence[str], workspace_root: Path, agent: Sequence[str], prompt: str) -> list[str]:
+    """acpx exec for the agent named by `agent` (the token agent_config yields), with the workspace as --cwd."""
+    if not prompt or any(ch in prompt for ch in ("\n", "\r", "\x00")):
+        raise HostError("invalid_prompt")
+    return [*acpx, "--format", "json", "--approve-all", "--cwd", str(workspace_root.resolve()), *agent, "exec", prompt]
 
 
 def _pump_stream(stream: TextIO, path: Path | None, failures: list[OSError]) -> None:

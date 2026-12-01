@@ -48,6 +48,11 @@ from optimus.acp.operator_paths import resolve_authorized_operator_paths
 from optimus.acp.trusted_paths import resolve_trusted_operator_roots, resolve_workspace_identity
 from optimus_security.sanitization import PathAliasRule, sanitize_for_persistence
 
+try:
+    from tools.acpx_runner_cli import AcpxClientError, agent_config, resolve_pinned_acpx
+except ModuleNotFoundError:  # run as a script: tools/ itself is sys.path[0]
+    from acpx_runner_cli import AcpxClientError, agent_config, resolve_pinned_acpx  # type: ignore[no-redef]
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -190,24 +195,12 @@ def validate_evidence_roots(
     )
 
 
-def resolve_acpx() -> tuple[str, str]:
-    path = shutil.which("acpx")
-    if path is None:
-        raise LiveEvidenceError("acpx_not_on_path")
-    completed = subprocess.run(
-        [path, "--version"],
-        capture_output=True,
-        text=True,
-        check=False,
-        shell=False,
-        timeout=30,
-    )
-    if completed.returncode != 0:
-        raise LiveEvidenceError("acpx_version_failed")
-    version = (completed.stdout or completed.stderr or "").strip()
-    if not version:
-        raise LiveEvidenceError("acpx_version_empty")
-    return path, version
+def resolve_acpx() -> tuple[list[str], str]:
+    """The project's pinned acpx (tools.acpx_runner_cli), as a command prefix, and its version."""
+    try:
+        return resolve_pinned_acpx()
+    except AcpxClientError:
+        raise LiveEvidenceError("acpx_pinned_unavailable") from None
 
 
 def spawn_agent_process(
@@ -477,7 +470,7 @@ def _stream_process_to_capture(
 
 def _drive_acpx_into_gate(
     *,
-    acpx_path: str,
+    acpx: Sequence[str],
     workspace: Path,
     roots: EvidenceRoots,
     runtime: RedactionRuntimeInputs,
@@ -545,36 +538,28 @@ def _drive_acpx_into_gate(
     ]
     if launch_approval_id:
         agent_args.extend(("--launch-approval-id", launch_approval_id))
-    agent_invocation = " ".join(agent_args)
-    command = [
-        acpx_path,
-        "--format",
-        "json",
-        "--approve-all",
-        "--cwd",
-        str(workspace),
-        "--agent",
-        agent_invocation,
-        "exec",
-        _SMOKE_PROMPT,
-    ]
     stdout_path = (roots.capture_root / f"acpx-stream-{uuid.uuid4().hex}.ndjson").resolve()
     stderr_path = (roots.capture_root / f"acpx-stderr-{uuid.uuid4().hex}.txt").resolve()
-    process = spawn_agent_process(
-        command=command,
-        cwd=workspace,
-        env=dict(clean_env),
-    )
     try:
-        _stream_process_to_capture(
-            process,
-            stdout_path=stdout_path,
-            stderr_path=stderr_path,
-        )
-        process.wait(timeout=_ACP_TIMEOUT_SECONDS)
-    finally:
-        if process.poll() is None:
-            process.kill()
+        with agent_config(workspace, "optimus-redaction-gate", agent_args) as agent:
+            command = [*acpx, "--format", "json", "--approve-all", "--cwd", str(workspace), *agent, "exec", _SMOKE_PROMPT]
+            process = spawn_agent_process(
+                command=command,
+                cwd=workspace,
+                env=dict(clean_env),
+            )
+            try:
+                _stream_process_to_capture(
+                    process,
+                    stdout_path=stdout_path,
+                    stderr_path=stderr_path,
+                )
+                process.wait(timeout=_ACP_TIMEOUT_SECONDS)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    except AcpxClientError:
+        raise LiveEvidenceError("acpx_agent_config_refused") from None
     try:
         if stdout_path.is_file() and stdout_path.stat().st_size > 0:
             return _promote_and_record(
@@ -624,7 +609,7 @@ def run_verify(
     ):
         root.mkdir(parents=True, exist_ok=True)
 
-    acpx_path, acpx_version = resolve_acpx()
+    acpx, acpx_version = resolve_acpx()
     runtime, identities = _build_runtime(
         workspace=workspace,
         roots=roots,
@@ -720,7 +705,7 @@ def run_verify(
     if drive_acp:
         records.append(
             _drive_acpx_into_gate(
-                acpx_path=acpx_path,
+                acpx=acpx,
                 workspace=workspace,
                 roots=roots,
                 runtime=runtime,
@@ -731,7 +716,7 @@ def run_verify(
         stdout_path = (roots.capture_root / f"acpx-version-{uuid.uuid4().hex}.txt").resolve()
         stderr_path = (roots.capture_root / f"acpx-version-err-{uuid.uuid4().hex}.txt").resolve()
         process = spawn_agent_process(
-            command=[acpx_path, "--version"],
+            command=[*acpx, "--version"],
             cwd=workspace,
             env={
                 key: value
@@ -770,7 +755,7 @@ def run_verify(
     summary = {
         "schema_version": "redaction-gate-live-summary-v1",
         "created_at": datetime.now(tz=UTC).isoformat(),
-        "acpx_path_digest": hashlib.sha256(acpx_path.encode("utf-8")).hexdigest(),
+        "acpx_path_digest": hashlib.sha256(acpx[-1].encode("utf-8")).hexdigest(),
         "acpx_version": acpx_version,
         "identities": identities,
         "artifacts": [record.__dict__ for record in records],
@@ -812,7 +797,7 @@ def run_drive_acp_only(
     ):
         root.mkdir(parents=True, exist_ok=True)
 
-    acpx_path, acpx_version = resolve_acpx()
+    acpx, acpx_version = resolve_acpx()
     runtime, identities = _build_runtime(
         workspace=workspace,
         roots=roots,
@@ -830,7 +815,7 @@ def run_drive_acp_only(
     }
 
     record = _drive_acpx_into_gate(
-        acpx_path=acpx_path,
+        acpx=acpx,
         workspace=workspace,
         roots=roots,
         runtime=runtime,
@@ -857,7 +842,7 @@ def run_drive_acp_only(
     summary = {
         "schema_version": "redaction-gate-live-summary-v1",
         "created_at": datetime.now(tz=UTC).isoformat(),
-        "acpx_path_digest": hashlib.sha256(acpx_path.encode("utf-8")).hexdigest(),
+        "acpx_path_digest": hashlib.sha256(acpx[-1].encode("utf-8")).hexdigest(),
         "acpx_version": acpx_version,
         "identities": identities,
         "artifacts": [*prior_artifacts, record.__dict__],

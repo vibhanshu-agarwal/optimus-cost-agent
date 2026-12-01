@@ -1,6 +1,6 @@
 """Live acpx-driven evidence collection for the evidence_gather collect stage.
 
-Requires independently authored ``acpx`` on PATH and a real agent process.
+Requires the project's pinned independently authored acpx (``tools.acpx_runner_cli``) and a real agent process.
 Follow ``docs/runbooks/local-live-dependencies.md`` §6: keep persistent
 ``optimus-trust run-gateway`` alive, then run this module with client fixture
 vars from the checkout ``.env`` (never print secret values).
@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -61,24 +60,15 @@ def _require_client_gateway_credentials() -> tuple[str, str]:
     return gateway, api_key
 
 
-def _require_acpx() -> tuple[str, str]:
-    path = shutil.which("acpx")
-    if path is None:
-        pytest.fail("acpx_not_on_path")
-    completed = subprocess.run(
-        [path, "--version"],
-        capture_output=True,
-        text=True,
-        check=False,
-        shell=False,
-        timeout=30,
-    )
-    if completed.returncode != 0:
-        pytest.fail("acpx_version_failed")
-    version = (completed.stdout or completed.stderr or "").strip()
-    if not version:
-        pytest.fail("acpx_version_empty")
-    return path, version
+def _require_acpx() -> tuple[list[str], str]:
+    """The project's pinned acpx, resolved exactly as the collect stage resolves it."""
+    from tools.evidence_gather_support import acp as acp_mod
+    from tools.evidence_gather_support.common import HostError
+
+    try:
+        return acp_mod.resolve_acpx()
+    except HostError as exc:
+        pytest.fail(exc.code)
 
 
 def _require_agent() -> Path:
@@ -113,7 +103,7 @@ def _require_gateway_reachable(gateway_url: str) -> None:
 
 @pytest.mark.requires_acpx
 def test_collector_acpx_live_completion_without_render_claim(tmp_path: Path) -> None:
-    acpx_path, acpx_version = _require_acpx()
+    acpx, acpx_version = _require_acpx()
     agent = _require_agent()
     gateway, api_key = _require_client_gateway_credentials()
     _require_gateway_reachable(gateway)
@@ -150,23 +140,21 @@ def test_collector_acpx_live_completion_without_render_claim(tmp_path: Path) -> 
         ]
     ) == 0
 
+    from tools.acpx_runner_cli import AcpxClientError, agent_config
     from tools.evidence_gather_support import acp as acp_mod
     from tools.evidence_gather_support import ndjson as ndjson_mod
     from tools.evidence_gather_support.common import HostError
 
     snapshot = ndjson_mod.snapshot_source(ndjson_path)
     launch_session_id = f"live-{hashlib.sha256(os.urandom(8)).hexdigest()[:12]}"
-    command = acp_mod.build_acpx_command(
-        acpx_path=acpx_path,
+    agent_argv = acp_mod.build_agent_argv(
         workspace_root=workspace,
         agent_executable=agent,
-        prompt="Reply with exactly: pong",
         launch_session_id=launch_session_id,
         no_auto_start=True,
         launch_approval_id="appr_8339fa774a4c047ea22f246d",
     )
-    assert command[0] == acpx_path
-    assert "--no-auto-start" in command[command.index("--agent") + 1]
+    assert "--no-auto-start" in agent_argv
     env = {
         key: value
         for key, value in os.environ.items()
@@ -191,16 +179,23 @@ def test_collector_acpx_live_completion_without_render_claim(tmp_path: Path) -> 
     stdout_capture = (capture / "acpx-stdout.ndjson").resolve()
     stderr_capture = (capture / "acpx-stderr.txt").resolve()
     try:
-        rc = acp_mod.spawn_acpx(
-            command=command,
-            cwd=workspace,
-            env=env,
-            timeout_seconds=180,
-            stdout_path=stdout_capture,
-            stderr_path=stderr_capture,
-        )
+        with agent_config(workspace, acp_mod.AGENT_NAME, agent_argv) as agent_name:
+            command = acp_mod.build_acpx_command(acpx=acpx, workspace_root=workspace, agent=agent_name, prompt="Reply with exactly: pong")
+            assert command[: len(acpx)] == acpx
+            assert "--agent" not in command
+            rc = acp_mod.spawn_acpx(
+                command=command,
+                cwd=workspace,
+                env=env,
+                timeout_seconds=180,
+                stdout_path=stdout_capture,
+                stderr_path=stderr_capture,
+            )
+    except AcpxClientError:
+        pytest.fail("acpx_agent_config_refused")
     except HostError as exc:
         pytest.fail(f"acpx_spawn_failed:{exc.code}")
+    assert not (workspace / ".acpxrc.json").exists()
     if rc != 0:
         stderr_bytes = stderr_capture.read_bytes() if stderr_capture.is_file() else b""
         stdout_bytes = stdout_capture.read_bytes() if stdout_capture.is_file() else b""
@@ -282,7 +277,7 @@ def test_collector_acpx_live_completion_without_render_claim(tmp_path: Path) -> 
     suffix_digest = ndjson_mod.suffix_sha256(ndjson_path, snapshot)
     assert len(suffix_digest) == 64
     assert acpx_version
-    assert hashlib.sha256(acpx_path.encode("utf-8")).hexdigest()
+    assert hashlib.sha256(acpx[-1].encode("utf-8")).hexdigest()
     blob = ndjson_path.read_bytes()
     for canary in KNOWN_SECRET_CANARIES:
         assert canary.encode("utf-8") not in blob
@@ -290,7 +285,7 @@ def test_collector_acpx_live_completion_without_render_claim(tmp_path: Path) -> 
 
     # Content-free live identities for the review relay (no secret values).
     print(f"acpx_version={acpx_version}")
-    print(f"acpx_path_digest={hashlib.sha256(acpx_path.encode('utf-8')).hexdigest()}")
+    print(f"acpx_path_digest={hashlib.sha256(acpx[-1].encode('utf-8')).hexdigest()}")
     print(f"suffix_sha256={suffix_digest}")
     print(f"completion_claim={claim.claim_kind.value}")
     print(f"exit_count={len(exits)}")

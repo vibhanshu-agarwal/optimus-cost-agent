@@ -27,6 +27,7 @@ from evidence_handoff.collector.classification import classify
 from evidence_handoff.collector.models import CapturedArtifact, CollectionBatch, Observation, RunContext
 from evidence_handoff.collector.scenarios import load_scenario, resolve_bindings, scenario_sha256
 
+from tools.acpx_runner_cli import AcpxClientError, agent_config
 from tools.evidence_gather_support import acp as acp_mod
 from tools.evidence_gather_support import detectors as detectors_mod
 from tools.evidence_gather_support import ndjson as ndjson_mod
@@ -404,23 +405,25 @@ def _handle_collect(args: argparse.Namespace) -> int:
     if not ndjson_path.exists():
         ndjson_path.write_bytes(b"")
     snapshot = ndjson_mod.snapshot_source(ndjson_path)
-    acpx_path, acpx_version = acp_mod.resolve_acpx()
+    acpx, acpx_version = acp_mod.resolve_acpx()
     launch_session_id = args.launch_session_id or f"evidence-{uuid.uuid4().hex}"
-    command = acp_mod.build_acpx_command(
-        acpx_path=acpx_path,
+    agent_argv = acp_mod.build_agent_argv(
         workspace_root=workspace_root,
         agent_executable=agent_executable,
-        prompt=args.prompt,
         launch_session_id=launch_session_id,
         no_auto_start=bool(args.no_auto_start),
         launch_approval_id=args.launch_approval_id,
     )
-    acp_mod.spawn_acpx(
-        command=command,
-        cwd=workspace_root,
-        env=acp_mod.host_process_env(),
-        timeout_seconds=int(args.timeout_seconds),
-    )
+    try:
+        with agent_config(workspace_root.resolve(), acp_mod.AGENT_NAME, agent_argv) as agent:
+            acp_mod.spawn_acpx(
+                command=acp_mod.build_acpx_command(acpx=acpx, workspace_root=workspace_root, agent=agent, prompt=args.prompt),
+                cwd=workspace_root,
+                env=acp_mod.host_process_env(),
+                timeout_seconds=int(args.timeout_seconds),
+            )
+    except AcpxClientError:
+        raise HostError("acpx_agent_config_refused") from None
     records = ndjson_mod.read_ordered_suffix(ndjson_path, snapshot)
     digest_hex = ndjson_mod.suffix_sha256(ndjson_path, snapshot)
     correlate_session_id = str(args.correlate_session_id)
@@ -599,7 +602,7 @@ def _handle_collect(args: argparse.Namespace) -> int:
         "complete": True,
         "run_id": run_id,
         "acpx_version": acpx_version,
-        "acpx_path_digest": hashlib.sha256(acpx_path.encode("utf-8")).hexdigest(),
+        "acpx_path_digest": hashlib.sha256(acpx[-1].encode("utf-8")).hexdigest(),
         "artifact_sha256": digest_hex,
         "completion_claim": claim.claim_kind.value,
         "completion_reason_code": claim.reason_code,

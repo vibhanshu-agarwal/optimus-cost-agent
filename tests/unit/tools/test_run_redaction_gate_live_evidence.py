@@ -143,25 +143,82 @@ def test_no_default_output_path_in_cli() -> None:
 def test_acpx_resolution_records_version(monkeypatch: pytest.MonkeyPatch) -> None:
     runner = _load_runner()
 
-    def _which(name: str) -> str | None:
-        return r"C:\tools\acpx.exe" if name == "acpx" else None
+    def _never_which(name: str) -> str | None:
+        raise AssertionError(f"the runner must use the pinned acpx, not PATH lookup of {name}")
 
-    def _run(cmd: list[str], **kwargs: object):  # noqa: ANN001
-        class _Completed:
-            returncode = 0
-            stdout = "acpx 0.1.0-test\n"
-            stderr = ""
+    monkeypatch.setattr(runner.shutil, "which", _never_which)
+    monkeypatch.setattr(runner, "resolve_pinned_acpx", lambda: (["node", "C:/x/cli.js"], "0.23.0"))
+    acpx, version = runner.resolve_acpx()
+    assert acpx == ["node", "C:/x/cli.js"]
+    assert version == "0.23.0"
 
-        assert cmd[0].endswith("acpx.exe")
-        assert "--version" in cmd
-        assert kwargs.get("shell") is False
-        return _Completed()
 
-    monkeypatch.setattr(runner.shutil, "which", _which)
-    monkeypatch.setattr(runner.subprocess, "run", _run)
-    path, version = runner.resolve_acpx()
-    assert path.endswith("acpx.exe")
-    assert "0.1.0-test" in version
+def test_acpx_resolution_maps_pinned_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    runner = _load_runner()
+
+    def _unavailable() -> tuple[list[str], str]:
+        raise runner.AcpxClientError("acpx 0.23.0 is not installed")
+
+    monkeypatch.setattr(runner, "resolve_pinned_acpx", _unavailable)
+    with pytest.raises(runner.LiveEvidenceError) as exc_info:
+        runner.resolve_acpx()
+    assert exc_info.value.code == "acpx_pinned_unavailable"
+
+
+def test_drive_acpx_names_the_agent_and_keeps_the_approval_id_in_its_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import json
+    from types import SimpleNamespace
+
+    runner = _load_runner()
+    workspace = (tmp_path / "ws").resolve()
+    workspace.mkdir()
+    capture = (tmp_path / "cap").resolve()
+    capture.mkdir()
+    seen: dict[str, object] = {}
+
+    class _Proc:
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+        def poll(self) -> int:
+            return 0
+
+    def _spawn(*, command: list[str], cwd: Path, env: dict[str, str]) -> _Proc:
+        seen["command"] = list(command)
+        seen["config"] = json.loads((cwd / ".acpxrc.json").read_text(encoding="utf-8"))
+        return _Proc()
+
+    monkeypatch.setattr(runner.shutil, "which", lambda name: r"C:\bin\optimus-agent.exe" if name == "optimus-agent" else None)
+    monkeypatch.setattr(runner.LaunchEnvironmentSnapshot, "capture", lambda env: SimpleNamespace(values={}))
+    monkeypatch.setattr(runner, "resolve_authorized_operator_paths", lambda **kwargs: object())
+    monkeypatch.setattr(runner, "resolve_trusted_operator_roots", lambda **kwargs: SimpleNamespace(approval_runtime_root=tmp_path))
+    monkeypatch.setattr(runner.KeyringApprovalStore, "open_existing", lambda **kwargs: SimpleNamespace(hmac_key=b"k"))
+    monkeypatch.setattr(runner, "resolve_workspace_identity", lambda path: object())
+    monkeypatch.setattr(runner, "resolve_launch_candidate", lambda **kwargs: SimpleNamespace(display_rows=()))
+    monkeypatch.setattr(runner, "authorize_launch", lambda **kwargs: None)
+    monkeypatch.setattr(runner, "spawn_agent_process", _spawn)
+    monkeypatch.setattr(runner, "_stream_process_to_capture", lambda process, **kwargs: None)
+    monkeypatch.setattr(runner, "_promote_and_record", lambda **kwargs: "record")
+
+    record = runner._drive_acpx_into_gate(
+        acpx=["node", "C:/x/cli.js"],
+        workspace=workspace,
+        roots=SimpleNamespace(capture_root=capture, output_root=capture),
+        runtime=object(),
+        launch_approval_id="approval-1",
+    )
+
+    assert record == "record"
+    command = seen["command"]
+    assert isinstance(command, list)
+    assert command[:2] == ["node", "C:/x/cli.js"]
+    assert "--agent" not in command
+    assert command[command.index("exec") - 1] == "optimus-redaction-gate"
+    assert "approval-1" not in command
+    agent_argv = seen["config"]["agents"]["optimus-redaction-gate"]["argv"]
+    assert agent_argv[0] == "C:/bin/optimus-agent.exe"
+    assert agent_argv[-2:] == ["--launch-approval-id", "approval-1"]
+    assert not (workspace / ".acpxrc.json").exists()
 
 
 def test_spawn_uses_shell_false(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

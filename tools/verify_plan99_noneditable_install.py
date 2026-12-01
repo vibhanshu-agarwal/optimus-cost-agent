@@ -15,6 +15,11 @@ from pathlib import Path
 from typing import Sequence
 from urllib.parse import urlparse
 
+try:
+    from tools.acpx_runner_cli import agent_config, pinned_acpx_version, resolve_pinned_acpx
+except ModuleNotFoundError:  # run as a script: tools/ itself is sys.path[0]
+    from acpx_runner_cli import agent_config, pinned_acpx_version, resolve_pinned_acpx  # type: ignore[no-redef]
+
 
 class VerificationError(RuntimeError):
     """Raised when the packaging or operator safety gate fails."""
@@ -84,28 +89,35 @@ def _resolve_executable(executable: str) -> str:
     raise VerificationError(f"executable not found: {executable}")
 
 
+def live_acpx_command(acpx_executable: str | None) -> list[str]:
+    """The acpx the live check drives: an explicit --acpx executable, else the project's pinned acpx."""
+    if acpx_executable:
+        return [_resolve_executable(acpx_executable)]
+    return resolve_pinned_acpx()[0]
+
+
 def validate_live_prerequisites(
     *,
-    acpx_executable: str | None,
+    acpx_command: Sequence[str],
     report_path: Path | None,
     config_root: Path | None = None,
     environ: dict[str, str] | None = None,
 ) -> None:
     if report_path is None:
         raise VerificationError("live mode requires --report")
-    if not acpx_executable:
+    if not acpx_command:
         raise VerificationError("live mode requires an acpx executable")
-    resolved_acpx = _resolve_executable(acpx_executable)
     environment = dict(os.environ if environ is None else environ)
     version = subprocess.run(
-        [resolved_acpx, "--version"],
+        [*acpx_command, "--version"],
         check=False,
         capture_output=True,
         text=True,
         shell=False,
     )
-    if version.returncode != 0 or re.search(r"\b0\.12\.\d+\b", version.stdout + version.stderr) is None:
-        raise VerificationError("acpx must report version 0.12.x")
+    pin = pinned_acpx_version()
+    if version.returncode != 0 or re.search(rf"\b{re.escape(pin)}\b", version.stdout + version.stderr) is None:
+        raise VerificationError(f"acpx must report the pinned version {pin}")
     redis_url = environment.get("OPTIMUS_REDIS_URL", "redis://127.0.0.1:6379")
     parsed = urlparse(redis_url)
     host = parsed.hostname or "127.0.0.1"
@@ -401,14 +413,14 @@ def parse_live_output(output: str) -> list[dict[str, object]]:
 def _live(args: argparse.Namespace) -> dict[str, object]:
     offline_evidence = _offline(args)
     config_root = args.scratch_root.resolve() / "operator-config"
+    acpx = live_acpx_command(args.acpx)
     validate_live_prerequisites(
-        acpx_executable=args.acpx,
+        acpx_command=acpx,
         report_path=args.report,
         config_root=config_root,
     )
-    acpx = _resolve_executable(args.acpx)
     version_result = subprocess.run(
-        [acpx, "--version"],
+        [*acpx, "--version"],
         cwd=Path.cwd(),
         env=_safe_env(config_root=config_root),
         check=False,
@@ -431,19 +443,19 @@ def _live(args: argparse.Namespace) -> dict[str, object]:
     env = _safe_env(config_root=config_root)
     if args.model:
         env["OPTIMUS_AGENT_MODEL"] = args.model
-    command = [
-        acpx,
-        "--format",
-        "json",
-        "--approve-all",
-        "--cwd",
-        workspace.as_posix(),
-        "--agent",
-        wrapper.as_posix(),
-        "exec",
-        "Add a module docstring to example.py. Modify only example.py.",
-    ]
-    result = _run(command, cwd=workspace, env=env)
+    with agent_config(workspace, "optimus-plan99", [str(wrapper)]) as agent:
+        command = [
+            *acpx,
+            "--format",
+            "json",
+            "--approve-all",
+            "--cwd",
+            workspace.as_posix(),
+            *agent,
+            "exec",
+            "Add a module docstring to example.py. Modify only example.py.",
+        ]
+        result = _run(command, cwd=workspace, env=env)
     _assert_output_clean(result.stdout + result.stderr, env)
     parse_live_output(result.stdout)
     if fixture.read_bytes() == before:
@@ -480,7 +492,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--model")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--uv", default="uv")
-    parser.add_argument("--acpx", default="acpx")
+    parser.add_argument("--acpx", help="an acpx executable to drive instead of the project's pinned acpx")
     args = parser.parse_args(argv)
     try:
         evidence = _live(args) if args.live else _offline(args)

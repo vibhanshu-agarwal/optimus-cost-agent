@@ -44,6 +44,12 @@ from optimus.acp.subprocess_env import (  # noqa: E402
 )
 from optimus_security.sanitization import sanitize_for_persistence  # noqa: E402
 
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tools.acpx_runner_cli import AcpxClientError, agent_config, resolve_pinned_acpx  # noqa: E402
+
+AGENT_NAME = "optimus-plan115"
+
 E7_SCHEMA_VERSION = "plan-11-5-e7-acpx-cost-obs-evidence-v1"
 DEFAULT_REPORT = ROOT / ".superpowers" / "sdd" / "task8-e7-acpx-cost-obs-evidence.md"
 ACP_TIMEOUT_SECONDS = 600.0
@@ -85,16 +91,12 @@ class RetiredAccountingFieldError(ValueError):
         super().__init__(f"retired accounting field(s) present in ACP result: {sorted(self.field_paths)}")
 
 
-def resolve_acpx() -> str:
-    """Locate the independent ``acpx`` executable on PATH. Never a project client."""
-    acpx = shutil.which("acpx")
-    if acpx is None:
-        raise AcpxNotFoundError(
-            "acpx not found on PATH. Install the independent acpx ACP client "
-            "(https://github.com/openclaw/acpx) before running E7 evidence; "
-            "this tool must never substitute a project-authored ACP client."
-        )
-    return acpx
+def resolve_acpx() -> list[str]:
+    """The project's pinned independent acpx (tools.acpx_runner_cli), as a command prefix. Never a project client."""
+    try:
+        return resolve_pinned_acpx()[0]
+    except AcpxClientError as exc:
+        raise AcpxNotFoundError(f"{exc}; this tool must never substitute a project-authored ACP client.") from None
 
 
 def resolve_optimus_agent() -> str:
@@ -135,31 +137,16 @@ def assert_agent_environment_is_approved(env: Mapping[str, str]) -> None:
         )
 
 
-def build_agent_invocation(*, agent_exe: str, workspace: Path, with_local_phoenix: bool = False) -> str:
-    """Build only the inner ``optimus-agent`` invocation string for ``acpx --agent``.
-
-    ACPX parses ``--agent`` as raw command text and treats backslashes as escapes, so
-    Windows paths embedded here must use forward slashes.
-    """
-    invocation = f"{agent_exe.replace(chr(92), '/')} --workspace-root {workspace.as_posix()}"
+def build_agent_argv(*, agent_exe: str, workspace: Path, with_local_phoenix: bool = False) -> list[str]:
+    """The inner ``optimus-agent`` argv acpx launches, written to the run's ``.acpxrc.json`` (agent_config)."""
+    argv = [agent_exe.replace(chr(92), "/"), "--workspace-root", workspace.as_posix()]
     if with_local_phoenix:
-        invocation = f"{invocation} --with-local-phoenix"
-    return invocation
+        argv.append("--with-local-phoenix")
+    return argv
 
 
-def build_acpx_command(*, acpx: str, workspace: Path, agent_invocation: str, task: str) -> list[str]:
-    return [
-        acpx,
-        "--format",
-        "json",
-        "--approve-all",
-        "--cwd",
-        str(workspace),
-        "--agent",
-        agent_invocation,
-        "exec",
-        task,
-    ]
+def build_acpx_command(*, acpx: Sequence[str], workspace: Path, agent: Sequence[str], task: str) -> list[str]:
+    return [*acpx, "--format", "json", "--approve-all", "--cwd", str(workspace), *agent, "exec", task]
 
 
 def parse_jsonl_records(text: str) -> list[dict[str, Any]]:
@@ -305,23 +292,25 @@ def run_capture(
     assert_agent_environment_is_approved(env)
 
     workspace.mkdir(parents=True, exist_ok=True)
-    agent_invocation = build_agent_invocation(
+    agent_argv = build_agent_argv(
         agent_exe=agent_exe,
         workspace=workspace,
         with_local_phoenix=True,
     )
-    command = build_acpx_command(acpx=acpx, workspace=workspace, agent_invocation=agent_invocation, task=task)
-
-    proc = subprocess.run(  # noqa: S603
-        command,
-        cwd=workspace,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        shell=False,
-        check=False,
-    )
+    try:
+        with agent_config(workspace, AGENT_NAME, agent_argv) as agent:
+            proc = subprocess.run(  # noqa: S603
+                build_acpx_command(acpx=acpx, workspace=workspace, agent=agent, task=task),
+                cwd=workspace,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                shell=False,
+                check=False,
+            )
+    except AcpxClientError as exc:
+        raise AcpxNotFoundError(str(exc)) from None
 
     known_secrets = tuple(value for key, value in env.items() if key == "OPTIMUS_API_KEY" and value)
     sanitized_stdout = _sanitize_full_text(proc.stdout, known_secrets=known_secrets)
