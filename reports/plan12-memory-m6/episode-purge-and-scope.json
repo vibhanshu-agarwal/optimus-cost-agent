@@ -4,9 +4,15 @@
    "311383f",
    "784aec2",
    "d800b9c",
-   "30a3d79"
+   "30a3d79",
+   "5aa25d2"
   ],
+  "live_redis_disposition": "Redis progress during SQL refusal stays on the in-process Redis stand-in, as an orchestration check; live Redis progress is not verified at CP2. Claude proposed this default in the release request and the operator released the container without asking for the released-Redis alternative (1 Dec 2026)",
   "note": "commit d800b9c's message says the cohort is 16 + 14; it is 16 + 13",
+  "open_items": [
+   "the driver's public-control replay failed control C04 once (items, prune, prune_at_clock) in a slow 172 s run and did not reproduce in eight reruns; suspected cause: the replay's 100 ms settle window (m6_evaluate settle); root-cause before Task 6 opens the gold",
+   "the production ledger role's grants remain unverified (no such role on this machine)"
+  ],
   "release": "operator \"Release container\" for CP2, 1 Dec 2026: the same throwaway postgres:16-alpine setup, removed at exit (verified 0 and 0)",
   "revert_checks": {
    "released_sql": {
@@ -33,13 +39,69 @@
   },
   "reviews": {
    "1": "Fable 5.2 high, ACCEPT WITH CHANGES, 13 findings (#738 comment 7299665261)",
-   "2": "Codex gpt-6.2-sol high, session 01a22fb8-142c-7043-a0f2-8e4988fd74c4, ACCEPT WITH CHANGES (#738 comment 7300190267)"
+   "2": "Codex gpt-6.2-sol high, session 01a22fb8-142c-7043-a0f2-8e4988fd74c4, ACCEPT WITH CHANGES (#738 comment 7300190267)",
+   "3": "Codex resume #1 of session 01a22fb8, ACCEPT WITH CHANGES (#738 comment 7302497370)"
   },
   "rulings": [
    "Redis progress during SQL refusal stays on the in-process Redis stand-in: the plan does not require a released Redis there, and Fable accepted it; Codex review 2 asked for a released Redis or a disposition",
    "the two-Gateway race runs the Gateway's own archive code in two OS processes (one lane replaying, one service purging through its route handler), not two HTTP servers",
    "MEMORY_BUSY is a refusal only on the task-history routes; the gold holder preflights the driver's gold reader before Task 6"
   ],
+  "run_r2": {
+   "release": "operator \"Release container\" (second CP2 run), 1 Dec 2026; removed at exit (verified 0 and 0)",
+   "revert_checks": {
+    "released_sql": {
+     "caught": 11,
+     "total": 11
+    },
+    "unit": {
+     "caught": 22,
+     "note": "R2-new3 dropped: superseded by R3-N3 (its anchor no longer exists)",
+     "total": 22
+    }
+   },
+   "store_suite": {
+    "cases": {
+     "test_003_upgrades_a_002_ledger_in_place_and_reports_need_every_pin": "PASSED",
+     "test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders[purge_paused_before_its_commit]": "PASSED",
+     "test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders[replay_paused_before_the_key_decision]": "PASSED",
+     "test_a_failed_http_send_releases_the_postgres_locks_and_slot": "PASSED",
+     "test_a_failed_send_releases_every_lock_and_slot": "PASSED",
+     "test_a_lost_commit_and_a_lost_reply_are_reconciled_by_the_same_action": "PASSED",
+     "test_a_purge_marker_is_final_and_a_replay_cannot_revive_it": "PASSED",
+     "test_a_purge_that_got_there_first_is_never_shown": "PASSED",
+     "test_a_purge_waiting_on_a_page_answers_timeout_before_the_request_deadline": "PASSED",
+     "test_a_replay_from_another_os_process_never_revives_a_purge": "PASSED",
+     "test_a_schema_conflict_is_reported_and_nothing_is_half_applied": "PASSED",
+     "test_an_insert_never_replaces_and_the_status_snapshot_counts_markers": "PASSED",
+     "test_an_unlogged_table_refuses_the_purge_and_the_runbook_changes_nothing": "PASSED",
+     "test_archive_first_use_and_ingest_race_on_a_002_ledger[0]": "PASSED",
+     "test_archive_first_use_and_ingest_race_on_a_002_ledger[1]": "PASSED",
+     "test_archive_first_use_and_ingest_race_on_a_002_ledger[2]": "PASSED",
+     "test_archive_only_startup_creates_the_whole_ledger": "PASSED",
+     "test_ddl_refusal_is_migration_denied_with_nothing_applied_and_the_cursor_untouched": "PASSED",
+     "test_more_than_twenty_episodes_are_kept": "PASSED",
+     "test_redis_progresses_while_sql_refuses": "PASSED",
+     "test_stale_digest_wrong_ledger_and_another_project_are_refused": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[DELETE FROM optimus_usage.memory_episode]": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[TRUNCATE optimus_usage.memory_episode]": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET session = 'other']": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET summary = 'x', summary_sha256 = summary_sha256]": "PASSED",
+     "test_the_http_route_writes_the_page_while_its_postgres_row_locks_are_held": "PASSED",
+     "test_the_page_holds_its_row_locks_through_the_send_and_a_purge_waits": "PASSED",
+     "test_the_purge_is_durable_under_an_asynchronous_commit_role_across_a_crash": "PASSED",
+     "test_the_role_and_its_grants_are_recorded_before_003": "PASSED",
+     "test_the_runbook_erases_an_orphaned_scope_and_leaves_its_sibling": "PASSED"
+    },
+    "log": {
+     "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task4\\cp2-stores-r2.log",
+     "sha256": "hex:e098e611930767274f5d1bc73fd58d12016ab4e70b35346e3b79daaeaa4f8c93"
+    },
+    "passed": 30,
+    "total": 30
+   },
+   "tested_head": "git:5aa25d2cf3a29c5b189d82bd8e8256521ae9e57d"
+  },
   "store_suite": {
    "cases": {
     "test_003_upgrades_a_002_ledger_in_place_and_reports_need_every_pin": "PASSED",
