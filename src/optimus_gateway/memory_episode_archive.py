@@ -84,22 +84,30 @@ class EpisodeArchive:
             _LOG.warning("Memory episode archive refused different bytes for an archived checkpoint")
         return outcome
 
+    def idle(self) -> bool:
+        """Whether nothing is queued or being written: a key still in the lane is not yet missing."""
+        return self._idle.is_set()
+
     def wait_idle(self, timeout: float) -> bool:
         """For tests and shutdown: whether the lane drained within `timeout` seconds."""
         return self._idle.wait(timeout)
 
-    def compare(self, project: str, keys: list[tuple[str, int]]) -> tuple[frozenset[tuple[str, int]], bool]:
+    # The serving calls below run on a request's worker, so each is bounded by that request's `deadline` (time.monotonic).
+
+    def compare(self, project: str, keys: list[tuple[str, int]], *,
+                deadline: float | None = None) -> tuple[frozenset[tuple[str, int]], bool]:
         """The status read's one SQL snapshot (`UsageStore.episode_keys`). ``StoreError`` when SQL is unavailable."""
-        return self._store.episode_keys(project, keys)  # type: ignore[no-any-return]
+        return self._store.episode_keys(project, keys, deadline=deadline)  # type: ignore[no-any-return]
 
-    def page(self, project: str, after: Any, limit: int) -> Any:
+    def page(self, project: str, after: Any, limit: int, *, deadline: float | None = None) -> Any:
         """A context manager over one browse page whose row locks last until the block is left (`UsageStore.episode_page`)."""
-        return self._store.episode_page(project, after, limit)
+        return self._store.episode_page(project, after, limit, deadline=deadline)
 
-    def row(self, project: str, episode: str) -> tuple[str, Any]:
+    def row(self, project: str, episode: str, *, deadline: float | None = None) -> tuple[str, Any]:
         """One episode for a purge confirmation, and the ledger instance (`UsageStore.episode_row`)."""
-        return self._store.episode_row(project, episode)  # type: ignore[no-any-return]
+        return self._store.episode_row(project, episode, deadline=deadline)  # type: ignore[no-any-return]
 
-    def purge(self, project: str, episode: str, digest: str, ledger: str, action: str) -> dict[str, str]:
+    def purge(self, project: str, episode: str, digest: str, ledger: str, action: str, *,
+              deadline: float | None = None) -> dict[str, str]:
         """The confirmed direct purge (`UsageStore.purge_episode`); its own connection, apart from the write lane."""
-        return self._store.purge_episode(project, episode, digest, ledger, action)  # type: ignore[no-any-return]
+        return self._store.purge_episode(project, episode, digest, ledger, action, deadline=deadline)  # type: ignore[no-any-return]

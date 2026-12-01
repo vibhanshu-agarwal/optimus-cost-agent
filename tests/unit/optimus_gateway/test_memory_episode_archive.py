@@ -6,6 +6,7 @@ the same insert-never-replaces rules."""
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any
 
 import pytest
@@ -26,8 +27,11 @@ class Ledger:
     def __init__(self) -> None:
         self.rows: dict[tuple[str, str, int], dict[str, Any]] = {}
         self.down = False
+        self.hold: threading.Event | None = None  # set: each write waits for it (a lane that is still writing)
 
     def record_episode(self, project: str, session: str, sequence: int, ident: str, summary: str, digest: str) -> str:
+        if self.hold is not None:
+            assert self.hold.wait(10)
         if self.down:
             raise StoreError("unavailable")
         key = (project, session, sequence)
@@ -40,7 +44,9 @@ class Ledger:
     def purge(self, project: str, session: str, sequence: int) -> None:
         self.rows[(project, session, sequence)].update(summary=None, digest=None)
 
-    def episode_keys(self, project: str, keys: list[tuple[str, int]]) -> tuple[frozenset[tuple[str, int]], bool]:
+    def episode_keys(self, project: str, keys: list[tuple[str, int]], *,
+                     deadline: float | None = None) -> tuple[frozenset[tuple[str, int]], bool]:
+        assert deadline is not None  # the status read runs under the request's deadline (CP2 review 1, finding 3)
         if self.down:
             raise StoreError("unavailable")
         found = frozenset((s, n) for (p, s, n) in self.rows if p == project and (s, n) in keys)
@@ -194,6 +200,18 @@ def test_a_crash_between_redis_confirmation_and_sql_enqueue_leaves_partial_cover
     assert restarted.wait_idle(5) and ("p-1", "sess-1", 2) not in ledger.rows
 
 
+def test_a_key_still_in_the_lane_is_unknown_not_missing(rig: Any) -> None:
+    """CP2 review 1, finding 9: while the lane is still writing, a confirmed key without its row is not yet missing."""
+    service, _, token, ledger, lane = rig
+    ledger.hold = threading.Event()
+    checkpoint(service, token, 1, EPISODE)
+    assert not lane.idle()
+    assert status(service)["coverage"] == "unknown"
+    ledger.hold.set()
+    assert lane.wait_idle(5)
+    assert status(service) == {"status": "ok", "coverage": "recent", "checked": 1, "missing": 0, "empty": False}
+
+
 def test_an_unproved_frontier_is_unknown(rig: Any) -> None:
     service, server, token, _ledger, lane = rig
     checkpoint(service, token, 1, EPISODE)
@@ -232,7 +250,7 @@ def test_memory_labels_the_archive_plaintext_and_shows_its_coverage(tmp_path: An
     ledger = Ledger()
     lane = EpisodeArchive(ledger)
     service._store._archive = lane
-    assert "(plaintext, not encrypted): empty, and no recent checkpoint is missing" in _run(commands, "/memory").text
+    assert "(plaintext, not encrypted): empty, and no recent checkpoint that carried an episode is missing" in _run(commands, "/memory").text
     token = lease(service)
     checkpoint(service, token, 1, EPISODE)
     assert lane.wait_idle(5)

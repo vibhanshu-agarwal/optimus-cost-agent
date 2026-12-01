@@ -80,8 +80,12 @@ _COPIES = ("memory_recovery.py", "memory_backups.py", "memory_import.py")
 def test_copies_never_name_the_archive_or_outcome_history(module: str) -> None:
     """Recovery copies, backups and imports read and write memory items only: no episode or outcome operation appears in them."""
     source = (REPOSITORY / "src" / "optimus" / "context" / module).read_text(encoding="utf-8")
-    called = {node.func.attr for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
+    tree = ast.parse(source)
+    called = {node.func.attr for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
     assert not called & {"episodes", "episode", "purge_episode", "episode_status", "record_outcome", "outcomes", "outcomes_at"}
+    # nor named as a route operation (`store.call("episodes")`, `{"op": "outcomes"}`): CP2 review 1, finding 11
+    named = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    assert not named & {"episodes", "episode", "episode_purge", "episode_status", "record_outcome", "outcomes"}
 
 
 def test_an_item_purge_never_reaches_the_archive() -> None:

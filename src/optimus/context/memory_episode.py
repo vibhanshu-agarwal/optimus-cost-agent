@@ -5,8 +5,8 @@ the relative paths a guarded WRITE or EDIT actually wrote, and the approved TEST
 validated repository-relative targets. Never a memory item, its id or version, a prompt, raw source or raw tool output.
 
 Every text field is screened: the file policy for paths, the persistence sanitizer, the injection scanner, the eight-token
-source-overlap check against what the turn held in RAM, a ban on memory id and citation forms, and a normalized verbatim match
-against the statements the turn was served (which catches a short one below the overlap threshold). An unsafe or uncheckable
+source-overlap check against what the turn held in RAM, a ban on memory id and citation forms, and a whole-word match against
+the statements the turn was served, ignoring case and punctuation (which catches a short one below the overlap threshold). An unsafe or uncheckable
 summary field is left out; an unsafe or uncheckable checkpoint field (the branch) declines the whole archive row, while the
 ordinary checkpoint still settles. This proves where each fact came from and which checks it passed; it cannot detect every
 brief, paraphrased or unavailable source passage.
@@ -26,7 +26,8 @@ MAX_TEXT: Final = 200  # characters per field
 MAX_SUBJECT: Final = 120
 _MEMORY_FORM: Final = re.compile(r"m-[0-9a-f]{16}|\[memory:", re.IGNORECASE)
 _CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
-_SPACE: Final = re.compile(r"\s+")
+_WORD: Final = re.compile(r"[a-z0-9_]+")
+_BARE_FLAGS: Final = re.compile(r"-[qvxsl]+")  # pytest's short flags that take no value (as the TEST rule reads them)
 _PATH: Final = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/?")
 
 
@@ -41,10 +42,11 @@ class EpisodeFacts:
     tests: tuple[tuple[str, str], ...]  # (validated relative target or "", "passed" | "failed" | "not run" | "not eligible")
     sources: tuple[str, ...] | None  # what the turn sent besides the user's words; None when more than could be kept
     served: tuple[str, ...] = field(default=())  # the statements of the memory the turn was served
+    plan: str | None = None  # the approved plan's text: scanned for free text, not for the typed paths and labels it names
 
 
 def capture(*, workspace: Path, outcome: str, tool_calls: Sequence[Any], plan_tests: Sequence[Sequence[str]] | None,
-            sources: tuple[str, ...] | None, served: Sequence[str]) -> EpisodeFacts:
+            sources: tuple[str, ...] | None, served: Sequence[str], plan: str | None = None) -> EpisodeFacts:
     """The settlement handoff's capture. File reads only (no git process on the ACP event loop): the branch and HEAD come
     from the repository's own files; paths and results from the runner's typed facts, never from card text."""
     from optimus.context import memory_learning
@@ -62,25 +64,34 @@ def capture(*, workspace: Path, outcome: str, tool_calls: Sequence[Any], plan_te
             call = found.get(ordinal)
             result = "not run" if call is None else (memory_learning.verdict(call) or "not eligible")
             tests.append((_target(argv), result))
-    return EpisodeFacts(branch, head, outcome, paths, tuple(tests), sources, tuple(served))
+    return EpisodeFacts(branch, head, outcome, paths, tuple(tests), sources, tuple(served), plan)
 
 
 def _target(argv: Sequence[str]) -> str:
     """The TEST's first path-shaped repository-relative operand without its node id, or "" (shown by its ordinal). An option's
-    value (`-k expr`) is not path-shaped and never becomes a label."""
-    for token in list(argv)[1:]:
+    value never becomes a label (`-c x`, `--rootdir x`, `--deselect x`): a token is an operand only after a bare flag, a
+    `--opt=value` token, another operand or a bare `--`."""
+    tokens, operands = list(argv), False
+    for previous, token in zip(tokens, tokens[1:], strict=False):
+        if token == "--" and not operands:
+            operands = True
+            continue
+        operand = operands or (not token.startswith("-") and (
+            not previous.startswith("-") or "=" in previous or bool(_BARE_FLAGS.fullmatch(previous))))
         path = token.split("::", 1)[0]
-        if not token.startswith("-") and _PATH.fullmatch(path) and (path.endswith(".py") or "/" in path):
+        if operand and _PATH.fullmatch(path) and (path.endswith(".py") or "/" in path):
             return path
     return ""
 
 
-def _normal(text: str) -> str:
-    return _SPACE.sub(" ", text.strip().lower())
+def _words(text: str) -> str:
+    """Word tokens joined by single spaces, padded, so containment is whole-word and ignores case, spacing and punctuation."""
+    return " " + " ".join(_WORD.findall(text.lower())) + " "
 
 
-def safe(text: str, *, facts: EpisodeFacts, sanitize: Callable[[str], str], limit: int = MAX_TEXT) -> bool:
-    """Whether one text field may be persisted. Missing scan material (no sources) is uncheckable, so unsafe."""
+def safe(text: str, *, facts: EpisodeFacts, sanitize: Callable[[str], str], limit: int = MAX_TEXT, typed: bool = False) -> bool:
+    """Whether one text field may be persisted. Missing scan material (no sources) is uncheckable, so unsafe. A `typed` field (a
+    written path or a validated test target) is not scanned against the approved plan, which names those paths by design."""
     from optimus.context.memory_extraction import overlaps_source
     from optimus.guardrails.prompt_injection import ConfigTrustScanner, TrustScanSubject
     from optimus_security.sanitization import REDACTION_MASK
@@ -91,10 +102,10 @@ def safe(text: str, *, facts: EpisodeFacts, sanitize: Callable[[str], str], limi
         return False
     if not ConfigTrustScanner().scan_text(text, subject=TrustScanSubject.TOOL_OUTPUT, source_path="memory-episode").allowed:
         return False
-    if overlaps_source(text, facts.sources):
+    if overlaps_source(text, facts.sources if typed or not facts.plan else (*facts.sources, facts.plan)):
         return False
-    normal = _normal(text)
-    return not any((statement := _normal(served)) and statement in normal for served in facts.served)
+    words = _words(text)
+    return not any((statement := _words(served)).strip() and statement in words for served in facts.served)
 
 
 def summarize(facts: EpisodeFacts, *, subject: str | None, workspace: Path, sanitize: Callable[[str], str],
@@ -108,8 +119,8 @@ def summarize(facts: EpisodeFacts, *, subject: str | None, workspace: Path, sani
     if not (safe(facts.branch, facts=facts, sanitize=sanitize) and safe(branch, facts=facts, sanitize=sanitize)):
         return None
     admits = FilePolicy(workspace).name_admitter()
-    paths = [p for p in facts.paths if admits(p) and safe(p, facts=facts, sanitize=sanitize)]
-    tests = [{"label": label if label and admits(label) and safe(label, facts=facts, sanitize=sanitize) else f"TEST {n + 1}",
+    paths = [p for p in facts.paths if admits(p) and safe(p, facts=facts, sanitize=sanitize, typed=True)]
+    tests = [{"label": label if label and admits(label) and safe(label, facts=facts, sanitize=sanitize, typed=True) else f"TEST {n + 1}",
               "result": result} for n, (label, result) in enumerate(facts.tests)]
     envelope: dict[str, Any] = {"branch": branch, "head": facts.head, "outcome": render(facts.outcome), "paths": paths, "tests": tests}
     if subject is not None and facts.head and safe(subject, facts=facts, sanitize=sanitize, limit=MAX_SUBJECT):

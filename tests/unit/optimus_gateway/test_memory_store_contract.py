@@ -115,6 +115,7 @@ INVALID = {
     "episode-not-object": {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT, "episode": []},
     "episode-branch-space": _checkpoint_with(branch="main branch"),
     "episode-branch-item-id": _checkpoint_with(branch="m-0123456789abcdef"),
+    "episode-outcome-item-id": _checkpoint_with(outcome="m-0123456789abcdef"),  # CP2 review 1, finding 8
     "episode-head-shape": _checkpoint_with(head="abc"),
     "episode-subject-without-head": _checkpoint_with(head=""),
     "episode-subject-item-id": _checkpoint_with(subject="Recall m-0123456789abcdef"),

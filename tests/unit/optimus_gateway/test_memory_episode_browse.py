@@ -37,6 +37,7 @@ class PagedLedger(Ledger):
         self.ledger = ledger
         self.open_pages = 0
         self.page_calls: list[tuple[str, Any]] = []
+        self.deadlines: list[float | None] = []  # every archive call's request deadline (CP2 review 1, finding 3)
         self.busy = False
 
     def add(self, project: str, n: int) -> str:
@@ -47,7 +48,9 @@ class PagedLedger(Ledger):
         return ident
 
     @contextlib.contextmanager
-    def episode_page(self, project: str, after: Any, limit: int) -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
+    def episode_page(self, project: str, after: Any, limit: int, *,
+                     deadline: float | None = None) -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
+        self.deadlines.append(deadline)
         if self.down:
             raise StoreError("unavailable")
         if self.busy:
@@ -63,7 +66,8 @@ class PagedLedger(Ledger):
         finally:
             self.open_pages -= 1
 
-    def episode_row(self, project: str, ident: str) -> tuple[str, tuple[Any, ...] | None]:
+    def episode_row(self, project: str, ident: str, *, deadline: float | None = None) -> tuple[str, tuple[Any, ...] | None]:
+        self.deadlines.append(deadline)
         if self.down:
             raise StoreError("unavailable")
         for (p, _s, _n), r in self.rows.items():
@@ -71,7 +75,9 @@ class PagedLedger(Ledger):
                 return self.ledger, (r["at"], r["summary"], r["digest"])
         return self.ledger, None
 
-    def purge_episode(self, project: str, ident: str, digest: str, ledger: str, action: str) -> dict[str, str]:
+    def purge_episode(self, project: str, ident: str, digest: str, ledger: str, action: str, *,
+                      deadline: float | None = None) -> dict[str, str]:
+        self.deadlines.append(deadline)
         if self.down:
             raise StoreError("unavailable")
         setting = {"synchronous_commit": "local", "fsync": "on"}
@@ -94,6 +100,16 @@ def rig() -> tuple[Any, PagedLedger]:
     ledger = PagedLedger()
     service._store._archive = EpisodeArchive(ledger)
     return service, ledger
+
+
+def test_a_deeply_nested_body_on_the_held_path_is_a_stable_refusal(rig: Any) -> None:
+    """CP2 review 1, finding 4: the held path reads the operation name first; a body too deep to parse is REQUEST_INVALID,
+    never a dropped connection."""
+    import time
+
+    service, _ledger = rig
+    with service.held(b"[" * 100_000, deadline=time.monotonic() + 5) as (code, body):
+        assert body == msc.error_body("REQUEST_INVALID") and code == 400
 
 
 def page(service: Any, project: str = "p-1", cursor: str | None = None) -> tuple[int, dict[str, Any]]:

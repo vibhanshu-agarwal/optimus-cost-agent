@@ -98,6 +98,18 @@ def test_capture_takes_typed_paths_and_results_and_labels_from_validated_targets
     assert facts.tests == (("tests/a.py", "passed"), ("", "failed"), ("tests/c.py", "not eligible"), ("tests/d.py", "not run"))
 
 
+@pytest.mark.parametrize(("argv", "label"), [
+    (("pytest", "-c", "cfg/pytest.ini", "tests/e.py"), "tests/e.py"),
+    (("pytest", "--rootdir", "src/x", "-q"), ""),
+    (("pytest", "--deselect", "tests/x.py::t", "tests/y.py"), "tests/y.py"),
+    (("pytest", "--junitxml", "out/r.xml", "--ignore", "tests/z", "tests/w.py"), "tests/w.py"),
+    (("pytest", "-qx", "tests/v.py::t"), "tests/v.py"),
+    (("pytest", "--maxfail=1", "tests/u.py"), "tests/u.py"),
+    (("pytest", "--", "tests/t.py"), "tests/t.py"),
+])
+def test_an_options_value_never_becomes_a_label(argv: tuple[str, ...], label: str) -> None:
+    assert me._target(argv) == label  # CP2 review 1, finding 7
+
 def test_an_unstable_head_capture_names_no_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _repo(tmp_path)
     reads = iter(["a" * 40, "b" * 40])
@@ -155,6 +167,10 @@ def test_a_short_served_statement_is_caught_below_the_overlap_threshold(tmp_path
     envelope = _summary(root, facts, subject="Always use tabs. Done")
     assert envelope is not None and "subject" not in envelope
     assert _summary(root, facts, subject="Validate archive pages") is not None
+    # CP2 review 1, finding 1: punctuation, case and spacing never defeat it; whole words only
+    for copied in ("Use tabs", "use tabs!", "Then: USE   tabs"):
+        assert "subject" not in (_summary(root, facts, subject=copied) or {"subject": copied}), copied
+    assert "subject" in (_summary(root, facts, subject="Reuse tabsy settings") or {})
 
 
 @pytest.mark.parametrize("subject", ["Recall m-0123456789abcdef", "as [memory: m-01] says", "x" * 121, "two\nlines",
@@ -163,6 +179,19 @@ def test_memory_forms_overlong_control_and_injection_text_are_left_out(tmp_path:
     root = _repo(tmp_path)
     envelope = _summary(root, _facts(root), subject=subject)
     assert envelope is not None and "subject" not in envelope
+
+
+def test_the_plan_is_scanned_for_free_text_but_not_for_the_paths_it_names(tmp_path: Path) -> None:
+    """CP2 review 1, finding 6: an approved plan names the paths it writes and tests, so a long typed path or label overlaps it
+    by design; free text (the subject) still may not copy it."""
+    import dataclasses
+
+    root = _repo(tmp_path)
+    long_path = "src/one/two/three/four/five/six/seven/eight.py"  # ten word tokens, kept by the sanitizer
+    plan = f"WRITE {long_path}\nTEST pytest tests/unit/test_a.py -q\nRetry the upstream call three times before giving up on it\n"
+    facts = dataclasses.replace(_facts(root, paths=(long_path,)), plan=plan)
+    envelope = _summary(root, facts, subject="Retry the upstream call three times before giving up on it")
+    assert envelope is not None and envelope["paths"] == [long_path] and "subject" not in envelope
 
 
 def test_a_secret_shaped_path_is_left_out(tmp_path: Path) -> None:
@@ -196,7 +225,7 @@ def test_the_handoff_captures_scan_material_and_only_an_approved_runs_tests(tmp_
                              plan_hash=digest, approval_id="ap-1")
     approved = _episode_facts(_turn(approved_plan=(digest, "ap-1")), result, "completed", root)
     assert approved.tests == (("tests/unit/test_a.py", "passed"),) and approved.paths == ("src/a.py",)
-    assert approved.sources == ("a file the turn read", plan) and approved.served == ("Use tabs.",)
+    assert approved.sources == ("a file the turn read",) and approved.plan == plan and approved.served == ("Use tabs.",)
     other = _episode_facts(_turn(approved_plan=(digest, "ap-2")), result, "completed", root)  # not this approval's run
     assert other.tests == () and other.paths == ("src/a.py",)
     assert _episode_facts(_turn(attached=None), result, "completed", root).sources is None  # no scan material: screening fails
@@ -258,6 +287,34 @@ def test_an_unsafe_checkpoint_still_settles_with_no_episode(tmp_path: Path) -> N
     assert _continuity(root, store).record(settled) is True
     (call,) = store.calls
     assert "episode" not in call and call["point"].sequence == 1
+
+
+def test_a_declined_episode_is_logged_by_reason_with_no_field_text(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    root = _repo(tmp_path, branch=f"feature/{_prefixed()}")
+    with caplog.at_level("WARNING"):
+        _continuity(root, _Store()).record(Settled(1, "sess-1:1", "completed", "fix it", episode=_facts(root)))
+    assert "Memory episode declined" in caplog.text and _prefixed() not in caplog.text
+
+
+def test_a_gateway_without_the_episode_shape_still_gets_the_checkpoint(tmp_path: Path) -> None:
+    """CP2 review 1, finding 5: REQUEST_INVALID on a checkpoint that carried an episode is retried once without it."""
+    from optimus.context.authored_memory import MemoryStoreRefused
+
+    root = _repo(tmp_path)
+
+    class _Legacy(_Store):
+        def checkpoint(self, token: int, point: Any, **kwargs: Any) -> Any:
+            self.calls.append({"point": point, **kwargs})
+            if "episode" in kwargs:
+                raise MemoryStoreRefused("REQUEST_INVALID")
+            return SimpleNamespace(durable_state="confirmed")
+
+    store = _Legacy()
+    assert _continuity(root, store).record(Settled(1, "sess-1:1", "completed", "fix it", episode=_facts(root))) is True
+    assert [("episode" in call) for call in store.calls] == [True, False]
+    plain = _Legacy()  # a checkpoint without an episode is never resent
+    assert _continuity(root, plain).record(Settled(1, "sess-1:1", "completed", "fix it")) is True
+    assert len(plain.calls) == 1
 
 
 def test_a_screening_fault_declines_the_episode_and_never_the_checkpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

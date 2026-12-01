@@ -94,8 +94,8 @@ def test_an_unconfirmed_purge_is_reconciled_by_the_same_action(rig: Any, monkeyp
     assert confirmation is not None
     real = ledger.purge_episode
 
-    def lost(*args: Any) -> dict[str, str]:
-        real(*args)  # the commit happened; its reply did not arrive
+    def lost(*args: Any, **kwargs: Any) -> dict[str, str]:
+        real(*args, **kwargs)  # the commit happened; its reply did not arrive
         return {"result": "uncertain"}
 
     monkeypatch.setattr(ledger, "purge_episode", lost)
@@ -151,4 +151,38 @@ def test_read_only_sessions_browse_but_never_purge_and_a_missing_ledger_is_named
     bare = mc.MemoryCommands(_adapter(bare_service), trusted=True, sanitize=lambda text: text, scope="s-1")
     assert "needs the Gateway's usage ledger" in run(bare, "/memory episodes").text
     ledger.down = True
-    assert "did not answer" in run(viewer, "/memory episodes").text
+    assert run(viewer, "/memory episodes").text == mc._REFUSALS["ARCHIVE_UNAVAILABLE"]
+
+
+def test_archive_refusals_are_refusals_never_unknown_outcomes(rig: Any) -> None:
+    """CP2 review 1, finding 2: the Gateway sends archive refusals as 503, decided before any SQL write. Browse and purge say
+    nothing was shown or deleted, and a refused purge is never left pending; only a lost answer is."""
+    commands, ledger = rig
+    ident = ledger.add("p-1", 1)
+    ledger.busy = True
+    assert run(commands, "/memory episodes").text == mc._REFUSALS["ARCHIVE_BUSY"]
+    ledger.busy = False
+    confirmation = run(commands, f"/memory episodes purge {ident}").confirm
+    assert confirmation is not None
+    ledger.down = True
+    assert commands.confirmed(confirmation).text == mc._REFUSALS["ARCHIVE_UNAVAILABLE"]
+    assert commands._episode_pending == {} and ledger.rows[("p-1", "sess-1", 1)]["summary"] is not None
+    assert run(commands, f"/memory episodes purge {ident}").text == mc._REFUSALS["ARCHIVE_UNAVAILABLE"]
+    ledger.down = False
+    assert all(d is not None for d in ledger.deadlines)  # every archive call ran under the request's deadline
+
+
+def test_a_full_page_slot_is_a_refusal_and_other_commands_keep_memory_busy_unknown(rig: Any,
+                                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    from optimus.context.authored_memory import MemoryStoreUnavailable
+
+    commands, ledger = rig
+    ledger.add("p-1", 1)
+
+    def busy(*_args: Any, **_kwargs: Any) -> Any:
+        raise MemoryStoreUnavailable("MEMORY_BUSY")
+
+    monkeypatch.setattr(commands._store, "episodes", busy)
+    assert run(commands, "/memory episodes").text == mc._REFUSALS["MEMORY_BUSY"]
+    monkeypatch.setattr(commands._store, "read", busy)
+    assert run(commands, "/memory view m-0123456789abcdef").text == mc.UNAVAILABLE  # a multi-step write may meet it midway

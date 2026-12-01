@@ -128,11 +128,18 @@ class UsageStore:
         conninfo = make_conninfo(host=config.host, port=config.port, dbname=config.database, user=config.user, password=password)
         return cls(conninfo, connect_timeout=config.connect_timeout_seconds)
 
-    def _connect(self) -> psycopg.Connection[Any]:
+    def _connect(self, deadline: float | None = None) -> psycopg.Connection[Any]:
+        """A connection; with a request ``deadline`` (Plan 12.16 archive calls) the connect wait is clipped to what is left
+        (libpq's two-second floor applies) and an expired deadline is ``timeout``."""
+        timeout = self._connect_timeout
+        if deadline is not None:
+            if _left(deadline) <= ARCHIVE_MARGIN_S:
+                raise StoreError("timeout")
+            timeout = max(2, min(timeout, math.ceil(_left(deadline)) - 1))
         try:
-            return psycopg.connect(self._conninfo, connect_timeout=self._connect_timeout)
+            return psycopg.connect(self._conninfo, connect_timeout=timeout)
         except psycopg.OperationalError:
-            raise StoreError("unavailable") from None
+            raise StoreError("timeout" if deadline is not None and _left(deadline) <= 0 else "unavailable") from None
 
     def migrate(self) -> str:
         """Apply the pinned migrations (refusing changed bytes) and return this database's ledger instance ID. Any failure
@@ -196,15 +203,16 @@ class UsageStore:
             return "conflict"  # the episode ID is held by another key
         return "purged" if existing[0] is None else "replayed" if existing[0] == digest else "conflict"
 
-    def episode_keys(self, project: str, keys: Sequence[tuple[str, int]]) -> tuple[frozenset[tuple[str, int]], bool]:
+    def episode_keys(self, project: str, keys: Sequence[tuple[str, int]], *,
+                     deadline: float | None = None) -> tuple[frozenset[tuple[str, int]], bool]:
         """Plan 12.16 archive status, from one read-only repeatable-read snapshot: which of ``keys`` have a row (live, or a purge
         marker, which accounts for its key), and whether the project has any live row. Never migrates: a ledger without every
         pinned migration is ``unavailable``."""
         try:
-            with self._connect() as conn:
+            with self._connect(deadline) as conn:
                 conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
                 conn.read_only = True
-                self._bound(conn)
+                self._bound(conn, deadline)
                 applied = dict(conn.execute("SELECT filename, sha256 FROM optimus_usage_schema_migrations").fetchall())
                 if any(applied.get(filename) != pinned for filename, pinned in _PINNED):
                     raise StoreError("unavailable")
@@ -228,16 +236,17 @@ class UsageStore:
         return str(instance[0])
 
     @contextlib.contextmanager
-    def episode_page(self, project: str, after: tuple[datetime, str] | None, limit: int) -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
+    def episode_page(self, project: str, after: tuple[datetime, str] | None, limit: int, *,
+                     deadline: float | None = None) -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
         """Plan 12.16 `/memory episodes`: up to ``limit`` live rows of ``project``, newest first, read `FOR SHARE` in one
         read-write repeatable-read transaction. The row locks are held while the caller stays inside the block (the Gateway
         writes the whole reply there), so a purge of a row on the page waits for the send; the transaction and connection close
         on every exit. Yields (ledger instance, [(recorded_at, episode_id, summary, summary_sha256)]). ``StoreError``:
         ``busy`` (a purge got there first, or a lock wait expired) or ``unavailable``."""
-        conn = self._connect()
+        conn = self._connect(deadline)
         try:
             conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
-            self._bound(conn)
+            self._bound(conn, deadline)
             instance = self._require_pins(conn)
             where, params = "project_id = %s AND summary IS NOT NULL", list[Any]([project])
             if after is not None:
@@ -256,14 +265,14 @@ class UsageStore:
             _quietly(conn.rollback)
             _quietly(conn.close)
 
-    def episode_row(self, project: str, episode_id: str) -> tuple[str, tuple[Any, ...] | None]:
+    def episode_row(self, project: str, episode_id: str, *, deadline: float | None = None) -> tuple[str, tuple[Any, ...] | None]:
         """Plan 12.16: one episode of ``project`` as a purge confirmation shows it, and the ledger instance:
         (recorded_at, summary or None when purged, summary_sha256 or None), or None when the project has no such episode."""
         try:
-            with self._connect() as conn:
+            with self._connect(deadline) as conn:
                 conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
                 conn.read_only = True
-                self._bound(conn)
+                self._bound(conn, deadline)
                 instance = self._require_pins(conn)
                 row = conn.execute("SELECT recorded_at, summary, summary_sha256 FROM optimus_usage.memory_episode "
                                    "WHERE project_id = %s AND episode_id = %s", (project, episode_id)).fetchone()
@@ -271,7 +280,8 @@ class UsageStore:
             raise StoreError("unavailable") from None
         return instance, None if row is None else tuple(row)
 
-    def purge_episode(self, project: str, episode_id: str, digest: str, ledger: str, action: str) -> dict[str, str]:
+    def purge_episode(self, project: str, episode_id: str, digest: str, ledger: str, action: str, *,
+                      deadline: float | None = None) -> dict[str, str]:
         """Plan 12.16 direct episode purge, bound to what the user confirmed. Under the row lock, in one transaction with
         `synchronous_commit = local` on a logged table with fsync on, the live row becomes its purge marker (key and receipt
         only). ``result``: "purged" (this action, now or on an earlier lost reply), "already_purged" (another action),
@@ -279,11 +289,11 @@ class UsageStore:
         table: refused, nothing written), "timeout" (a lock or statement wait expired: rolled back) or "uncertain" (the commit's
         outcome is unknown: the same action reconciles it); with the effective `synchronous_commit` and `fsync` when they were
         read. A failure before any write is ``StoreError("unavailable")``."""
-        conn = self._connect()
+        conn = self._connect(deadline)
         committing = False
         try:
             with conn.transaction():
-                self._bound(conn)
+                self._bound(conn, deadline)
                 instance = self._require_pins(conn)
                 conn.execute("SET LOCAL synchronous_commit = 'local'")
                 setting = {"synchronous_commit": str(conn.execute("SHOW synchronous_commit").fetchone()[0]),  # type: ignore[index]
@@ -436,10 +446,16 @@ class UsageStore:
             unallocated_costs=tuple(row[0] for row in unallocated),
         )
 
-    def _bound(self, conn: psycopg.Connection[Any]) -> None:
-        """Bound this transaction's lock waits and statements; expiry rolls it back and is retryable, never acknowledged."""
-        conn.execute(f"SET LOCAL lock_timeout = '{int(self.lock_timeout_ms)}ms'")
-        conn.execute(f"SET LOCAL statement_timeout = '{int(self.statement_timeout_ms)}ms'")
+    def _bound(self, conn: psycopg.Connection[Any], deadline: float | None = None) -> None:
+        """Bound this transaction's lock waits and statements; expiry rolls it back and is retryable, never acknowledged. With a
+        request ``deadline`` (Plan 12.16 archive calls) both end ARCHIVE_MARGIN_S before it, so the answer (a purge's
+        `timeout` included) is sent before the Gateway's own deadline replaces it."""
+        lock, statement = int(self.lock_timeout_ms), int(self.statement_timeout_ms)
+        if deadline is not None:
+            left = _left_ms(deadline - ARCHIVE_MARGIN_S)
+            lock, statement = min(lock, left), min(statement, left)
+        conn.execute(f"SET LOCAL lock_timeout = '{lock}ms'")
+        conn.execute(f"SET LOCAL statement_timeout = '{statement}ms'")
 
     def _ingest(self, conn: psycopg.Connection[Any], instance: str, batch: uc.CaptureBatch) -> IngestResult:
         stream = batch.stream_id
@@ -811,6 +827,9 @@ class UsageStore:
             settled += part["settled_attempt_ids"]
             unknown += part["unknown_attempt_ids"]
         return settled, unknown, len(rows)
+
+
+ARCHIVE_MARGIN_S = 0.5  # Plan 12.16: archive SQL ends this long before the request deadline, leaving time to answer
 
 
 def _left(deadline: float) -> float:

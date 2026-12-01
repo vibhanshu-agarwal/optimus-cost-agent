@@ -92,8 +92,8 @@ class _Pausing:
         self._held: list[_Paused] = []
         connect = store._connect
 
-        def paused() -> Any:
-            self._held.append(_Paused(connect(), at))
+        def paused(*args: Any) -> Any:  # the archive calls pass their request deadline
+            self._held.append(_Paused(connect(*args), at))
             return self._held[-1]
 
         store._connect = paused  # type: ignore[method-assign]
@@ -207,6 +207,56 @@ def test_stale_digest_wrong_ledger_and_another_project_are_refused(released: dic
     assert _row(info, "p-1")[0] is not None and _row(info, "p-2")[0] is not None
     with store.episode_page("p-1", None, 20) as (_ledger, rows):
         assert [r[1] for r in rows] == [mine]  # reads stay within the supplied project
+    # a purge confirmation never shows another project's episode (CP2 review 1, finding 11)
+    assert store.episode_row("p-1", theirs) == (ledger, None)
+    assert store.episode_row("p-2", theirs)[1] == SUMMARY
+
+
+def test_an_unlogged_table_refuses_the_purge_and_the_runbook_changes_nothing(released: dict[str, Any], database: str) -> None:
+    """CP2 review 1, findings 10 and 11: on a table whose commit would not be durable the purge is `not_durable` with nothing
+    written, and the runbook's block, pasted as it is, updates no row."""
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    ident = _recorded(store)
+    with psycopg.connect(info, autocommit=True) as admin:
+        admin.execute("ALTER TABLE optimus_usage.memory_episode SET UNLOGGED")
+    try:
+        result = store.purge_episode("p-1", ident, DIGEST, ledger, secrets.token_hex(32))
+        assert result == {"result": "not_durable", "synchronous_commit": "local", "fsync": "on"}
+        assert _row(info)[0] is not None
+        values = {"project_id": "p-1", "ledger_id": ledger, "action": secrets.token_hex(32)}
+        with psycopg.connect(info, autocommit=True) as conn:
+            cursor = conn.cursor()
+            updated = -1
+            for statement in _runbook("purge-scope", values):
+                cursor.execute(statement)
+                if statement.startswith("UPDATE"):
+                    updated = cursor.rowcount
+        assert updated == 0 and _row(info)[0] is not None
+    finally:
+        with psycopg.connect(info, autocommit=True) as admin:
+            admin.execute("ALTER TABLE optimus_usage.memory_episode SET LOGGED")
+
+
+def test_a_purge_waiting_on_a_page_answers_timeout_before_the_request_deadline(released: dict[str, Any], database: str) -> None:
+    """CP2 review 1, finding 3: the purge's lock wait ends inside the request's deadline, so its distinct `timeout` reaches the
+    host instead of the Gateway's MEMORY_TIMEOUT, and nothing is deleted."""
+    info = _info(released, database)
+    store = UsageStore(info)
+    ledger = store.migrate()
+    ident = _recorded(store)
+    service = _service(info)
+    page = json.dumps({"op": "episodes", "project": "p-1"}).encode()
+    purge = json.dumps({"op": "episode_purge", "project": "p-1", "episode_id": ident, "digest": DIGEST, "ledger": ledger,
+                        "action": "e" * 64}).encode()
+    with service.held(page, deadline=time.monotonic() + 30) as (code, _body):
+        assert code == 200
+        deadline = time.monotonic() + 3.0
+        status, reply = service.handle(purge, deadline=deadline)
+        answered = time.monotonic()
+    assert (status, reply.get("result")) == (200, "timeout") and answered < deadline
+    assert _row(info)[0] is not None and _locks(info) == 0
 
 
 def _service(info: str) -> Any:

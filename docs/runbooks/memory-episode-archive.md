@@ -69,7 +69,8 @@ Set the approved values, then make a fresh action ID. It is the purge receipt ev
 SELECT md5(random()::text) || md5(random()::text) AS action \gset
 ```
 
-Then run this block as it is. The `UPDATE` changes nothing in a database whose ledger instance is not the approved one.
+Then run this block as it is. The `UPDATE` changes nothing in a database whose ledger instance is not the approved one, and
+nothing unless the commit will be durable: `synchronous_commit` is `local`, `fsync` is `on` and the table is logged.
 
 <!-- runbook-sql: purge-scope -->
 ```sql
@@ -83,13 +84,16 @@ UPDATE optimus_usage.memory_episode
    SET summary = NULL, summary_sha256 = NULL, purged_at = now(), purge_action = :'action'
  WHERE project_id = :'project_id'
    AND summary IS NOT NULL
-   AND (SELECT ledger_instance_id FROM optimus_usage.ledger_instance ORDER BY created_at LIMIT 1) = :'ledger_id';
+   AND (SELECT ledger_instance_id FROM optimus_usage.ledger_instance ORDER BY created_at LIMIT 1) = :'ledger_id'
+   AND current_setting('synchronous_commit') = 'local'
+   AND current_setting('fsync') = 'on'
+   AND (SELECT relpersistence FROM pg_class WHERE oid = 'optimus_usage.memory_episode'::regclass) = 'p';
 COMMIT;
 ```
 
-Before `COMMIT`, check three outputs: `synchronous_commit` must say `local`, `fsync` must say `on`, and `relpersistence` must
-be `p` (a logged table). If any differs, run `ROLLBACK;` instead and stop. The commit would then not be durable. Record the
-`UPDATE` row count and the effective setting.
+Then check the three outputs: `synchronous_commit` must say `local`, `fsync` must say `on`, and `relpersistence` must be `p`
+(a logged table). If any differs, the `UPDATE` changed no row and nothing was purged: stop and fix the database first. Record
+the `UPDATE` row count and the effective setting.
 
 ## 5. Verify after a restart
 

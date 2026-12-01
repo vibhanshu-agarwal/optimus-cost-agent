@@ -554,7 +554,7 @@ def _op_of(raw: bytes) -> Any:
     """The request's operation name before validation, to route an `episodes` page to its held path; None if unreadable."""
     try:
         body = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # a deeply nested body is refused by parse_request, never dropped here
         return None
     return body.get("op") if isinstance(body, dict) else None
 
@@ -1281,18 +1281,24 @@ class MemoryStore:
         if self._archive is None:
             return {"status": "ok", "coverage": "unavailable", "checked": len(keys), "missing": 0, "empty": False}
         unknown = {"status": "ok", "coverage": "unknown", "checked": len(keys), "missing": 0, "empty": False}
-        if not sampled["covered"]:
+        if not sampled["covered"] or not self._archive.idle():  # a key still in the lane is not yet missing
             return unknown
         try:
-            found, visible = self._archive.compare(project, keys)
+            found, visible = self._archive.compare(project, keys, deadline=self._deadline())
         except Exception:  # noqa: BLE001 - SQL unavailable or refused: coverage cannot be shown either way
+            return unknown
+        if not self._archive.idle():  # the lane took work while SQL answered: a queued key would read as missing
             return unknown
         missing = sum(1 for key in keys if key not in found)
         return {"status": "ok", "coverage": "partial" if missing else "recent", "checked": len(keys), "missing": missing,
                 "empty": not missing and not visible}
 
+    def _deadline(self) -> float:
+        """This request's deadline on `time.monotonic`, for the archive's SQL (Plan 12.16)."""
+        return time.monotonic() + self._remaining()
+
     @contextlib.contextmanager
-    def episodes(self, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    def episodes(self, body: dict[str, Any], *, deadline: float | None = None) -> Iterator[dict[str, Any]]:
         """Plan 12.16 `/memory episodes`: one page of the supplied project's live episodes, newest first. The page's SQL
         transaction and row locks stay open while the caller is inside the block, so the Gateway handler writes the whole reply
         before a purge of a row on it can commit. The cursor is sealed to the project and carries the ledger instance, so a
@@ -1314,7 +1320,8 @@ class MemoryStore:
                 raise msc.MemoryRequestError("CURSOR_INVALID") from None
         with contextlib.ExitStack() as held:
             try:
-                ledger, rows = held.enter_context(self._archive.page(project, after, msc.MAX_EPISODE_PAGE + 1))
+                ledger, rows = held.enter_context(self._archive.page(project, after, msc.MAX_EPISODE_PAGE + 1,
+                                                                     deadline=deadline or self._deadline()))
             except Exception as exc:  # noqa: BLE001 - SQL refused or unavailable: a stable code, nothing sent from it
                 raise msc.MemoryRequestError(_archive_code(exc), 503) from None
             if bound is not None and bound != ledger:
@@ -1335,7 +1342,7 @@ class MemoryStore:
         if self._archive is None:
             return {"status": "ok", "available": False, "episode": None}
         try:
-            ledger, row = self._archive.row(body["project"], body["episode_id"])
+            ledger, row = self._archive.row(body["project"], body["episode_id"], deadline=self._deadline())
         except Exception as exc:  # noqa: BLE001 - SQL refused or unavailable
             raise msc.MemoryRequestError(_archive_code(exc), 503) from None
         if row is None:
@@ -1350,7 +1357,8 @@ class MemoryStore:
         if self._archive is None:
             raise msc.MemoryRequestError("ARCHIVE_UNAVAILABLE", 503)
         try:
-            outcome = self._archive.purge(body["project"], body["episode_id"], body["digest"], body["ledger"], body["action"])
+            outcome = self._archive.purge(body["project"], body["episode_id"], body["digest"], body["ledger"], body["action"],
+                                          deadline=self._deadline())
         except Exception as exc:  # noqa: BLE001 - nothing was written: SQL unavailable before the purge
             raise msc.MemoryRequestError(_archive_code(exc), 503) from None
         return {"status": "ok", **outcome}
@@ -1825,7 +1833,7 @@ class MemoryStoreService:
             else:
                 held.callback(self._pages.release)
                 try:
-                    reply = held.enter_context(self._store.episodes(msc.parse_request(raw_body)))
+                    reply = held.enter_context(self._store.episodes(msc.parse_request(raw_body), deadline=deadline))
                 except msc.MemoryRequestError as refusal:
                     status, body = refusal.status, msc.error_body(refusal.code)
                 except Exception:  # noqa: BLE001 - any other fault before the send is a stable code

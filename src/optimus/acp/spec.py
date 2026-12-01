@@ -4353,13 +4353,11 @@ def _episode_facts(turn: Any, result: Any, outcome: str, workspace: Path) -> Any
 
     try:
         sources = None if turn.attached is None else turn.attached.memory_sources()
-        plan_text = getattr(result, "candidate_plan_text", None)
-        if sources is not None and plan_text:
-            sources = (*sources, plan_text)
         served = getattr(turn, "served_memory", None)
         return memory_episode.capture(workspace=workspace, outcome=outcome, tool_calls=result.tool_calls,
                                       plan_tests=_approved_run_tests(turn, result), sources=sources,
-                                      served=() if served is None else tuple(item.statement for item in served.items))
+                                      served=() if served is None else tuple(item.statement for item in served.items),
+                                      plan=getattr(result, "candidate_plan_text", None) or None)
     except Exception as exc:  # noqa: BLE001 - a capture fault costs the turn its episode, never its checkpoint
         _LOG.warning("Memory episode capture failed (%s); this checkpoint has no episode", type(exc).__name__)
         return None

@@ -92,7 +92,7 @@ EPISODE_RESIDUE: Final = ("Copies outside the archive table can still hold the o
                           "versions until the database cleans them up, and any database backups or snapshots.")
 EPISODE_UNCONFIRMED: Final = ("The deletion of `{episode}` is not confirmed: the database did not report whether it committed. Run "
                               "`/memory episodes purge {episode}` again; it reconciles this same request.")
-NEEDS_VERSION: Final ="Name the version you mean, as `/memory` shows it: for example `{verb} {item}@2`. Nothing was changed."
+NEEDS_VERSION: Final = "Name the version you mean, as `/memory` shows it: for example `{verb} {item}@2`. Nothing was changed."
 READ_ONLY: Final = "Memory is read-only here: this workspace is not registered and trusted, so nothing can be saved or changed."
 UNAVAILABLE: Final = ("The memory store did not answer, so this is not confirmed: it may or may not have been changed. `/memory` "
                       "shows what is stored, and running the same command again never makes a second change.")
@@ -505,8 +505,9 @@ class MemoryCommands:
                 return self._switch_on(command.item, command.version)
             if command.verb == "purge":
                 return self._prepare_purge(command.item, command.version)
-        except MemoryStoreUnavailable:
-            return MemoryAnswer(UNAVAILABLE)
+        except MemoryStoreUnavailable as lost:
+            archive = command.verb in {"episodes", "episode_purge"} and str(lost) in _ARCHIVE_REFUSED
+            return MemoryAnswer(_refused(str(lost)) if archive else UNAVAILABLE)
         except MemoryStoreRefused as refused:
             return MemoryAnswer(_refused(refused.code))
         raise AssertionError(f"unhandled memory command {command.verb}")
@@ -803,7 +804,9 @@ class MemoryCommands:
         if coverage == "unavailable":
             return "\nTask history archive (plaintext): not available; it needs the Gateway's usage ledger."
         if coverage == "recent" and reply.get("empty") is True:
-            words = "empty, and no recent checkpoint is missing from it"
+            words = "empty, and no recent checkpoint that carried an episode is missing from it"
+        elif coverage == "recent" and not reply.get("checked"):
+            words = "no recent checkpoint carried an episode, so there is nothing recent to compare"
         elif coverage == "recent":
             words = f"the last {reply.get('checked', 0)} checkpoints with an episode are all accounted for"
         elif coverage == "partial":
@@ -823,7 +826,7 @@ class MemoryCommands:
             return str(value).replace("`", "'")
 
         paths = [shown(p) for p in summary.get("paths", [])]
-        touched = "touched " + ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "") if paths else "no files written"
+        touched = "touched " + ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "") if paths else "no files listed"
         tests = summary.get("tests", [])
         passed = sum(1 for t in tests if t.get("result") == "passed")
         checks = f"{passed} of {len(tests)} approved tests passed" if tests else "no approved tests"
@@ -887,7 +890,9 @@ class MemoryCommands:
         episode, bound = meta["episode_id"], (meta["digest"], meta["ledger"], meta["action"])
         try:
             reply = self._store.purge_episode(episode, *bound)
-        except MemoryStoreUnavailable:
+        except MemoryStoreUnavailable as lost:
+            if str(lost) in _ARCHIVE_REFUSED:  # the Gateway refused before the purge transaction: nothing was written
+                return MemoryAnswer(_refused(str(lost)))
             self._episode_pending[episode] = bound
             return MemoryAnswer(EPISODE_UNCONFIRMED.format(episode=episode))
         except MemoryStoreRefused as refused:
@@ -1240,11 +1245,17 @@ def _said(notice: MemoryNotice, label: str) -> str:
     return f"{headline(notice)}{named}."
 
 
+# Plan 12.16: the task-history commands' refusals sent as 503 (CP2 review 1, finding 2). On those routes each is decided
+# before any SQL write (a full page slot or worker queue, SQL down or busy), so it is a refusal with nothing changed, never an
+# unknown outcome; MEMORY_TIMEOUT and a lost connection stay unknown. Other commands keep MEMORY_BUSY as unknown: a
+# multi-step write can meet it after a first step.
+_ARCHIVE_REFUSED: Final = frozenset({"ARCHIVE_UNAVAILABLE", "ARCHIVE_BUSY", "MEMORY_BUSY"})
 _REFUSALS: Final = {
+    "MEMORY_BUSY": "The memory store was busy, so nothing was shown or changed. Try again in a moment.",
     "ARCHIVE_UNAVAILABLE": "The task history archive did not answer, so nothing was shown or deleted. Try again later.",
     "ARCHIVE_BUSY": "The task history was busy (an entry on that page was being deleted), so nothing was shown or deleted. Try again.",
     "CURSOR_INVALID": "That page of task history is no longer valid; `/memory episodes` starts again from the newest.",
-    "MEMORY_FULL":"Not saved: this project's memory is full. Existing items are kept; forget some to make room.",
+    "MEMORY_FULL": "Not saved: this project's memory is full. Existing items are kept; forget some to make room.",
     "MEMORY_NOT_ADMITTING": "Not saved: the memory store is not accepting new saves right now (it cannot prove writes reach disk). "
                             "Existing items are kept.",
     "OFF_RECORDS_FULL": "Not saved: too many items that are off are kept for this project.",

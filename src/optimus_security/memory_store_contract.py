@@ -209,7 +209,7 @@ def episode(value: Any) -> dict[str, Any]:
         raise _refuse()
     _episode_text(_opaque(value["branch"]), MAX_EPISODE_TEXT)
     _match(value["head"], _BASELINE)
-    _opaque(value["outcome"])
+    _episode_text(_opaque(value["outcome"]), MAX_EPISODE_TEXT)
     paths, tests = value["paths"], value["tests"]
     if type(paths) is not list or len(paths) > MAX_EPISODE_PATHS or len(set(map(str, paths))) != len(paths):
         raise _refuse()

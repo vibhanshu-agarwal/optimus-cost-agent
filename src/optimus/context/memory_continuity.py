@@ -170,6 +170,14 @@ class Continuity:
                     result = self._store.checkpoint(token, point, **({"episode": episode} if episode is not None else {}))
                 return bool(result.durable_state == "confirmed")
             except MemoryStoreRefused as refused:
+                if refused.code == "REQUEST_INVALID" and episode is not None:
+                    # a Gateway without the episode shape (or a validator drift) never costs the ordinary checkpoint
+                    _LOG.warning("The Gateway refused this checkpoint's episode (REQUEST_INVALID); the checkpoint is sent without it")
+                    episode = None
+                    with contextlib.suppress(MemoryStoreRefused, MemoryStoreUnavailable):
+                        with self._store.lease() as token:
+                            return bool(self._store.checkpoint(token, point).durable_state == "confirmed")
+                    return False
                 if refused.code != "LEASE_HELD" or attempt == CHECKPOINT_TRIES - 1:
                     return False
                 time.sleep(0.2)
@@ -189,7 +197,12 @@ class Continuity:
             if facts.head:
                 text = (self._git(self._workspace, "log", "-1", "--format=%s", facts.head, "--") or "").strip()
                 subject = text if text and len(text.splitlines()) == 1 else None
-            return memory_episode.summarize(facts, subject=subject, workspace=self._workspace, sanitize=self._sanitize, render=_opaque)
+            envelope = memory_episode.summarize(facts, subject=subject, workspace=self._workspace, sanitize=self._sanitize,
+                                                render=_opaque)
+            if envelope is None:
+                _LOG.warning("Memory episode declined: its branch failed screening or could not be checked; this checkpoint has no "
+                             "episode")
+            return envelope
         except Exception as exc:  # noqa: BLE001 - an episode that cannot be screened is declined, never sent unscreened
             _LOG.warning("Memory episode screening failed (%s); this checkpoint has no episode", type(exc).__name__)
             return None
