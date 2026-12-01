@@ -7,9 +7,16 @@ from pathlib import Path
 
 import pytest
 
+from tests.support import acp_suite_slot
 from tests.support.acp_suite_slot import Slot, SlotError, lease_any, load_pool
 
 SEED = "a" * 40
+
+
+@pytest.fixture(autouse=True)
+def _private_locks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The machine-wide port and database locks live in this test's own folder, apart from any live run's."""
+    monkeypatch.setattr(acp_suite_slot, "LOCK_DIR", tmp_path / "locks")
 
 
 def _slot_dir(parent: Path, name: str, gateway: int, stub: int, db: object) -> Path:
@@ -74,3 +81,16 @@ def test_a_run_takes_the_first_slot_no_other_run_holds(tmp_path: Path) -> None:
                 pass
     with lease_any(slots) as again:
         assert again == slots[0], "a released slot is free again"
+
+
+@pytest.mark.parametrize("second", [(18871, 18879, 9), (18871, 18869, 10)], ids=["same database", "same stub port"])
+def test_slots_of_different_pools_that_share_a_resource_never_run_at_once(tmp_path: Path, second: tuple[int, int, int]) -> None:
+    """Round-1 review: two pools, each listing only its own folder, pass load_pool; the machine-wide lock still keeps a
+    second run off a port or database the first holds, and frees it when the first ends."""
+    mine = load_pool(str(_slot_dir(tmp_path, "one", 18861, 18869, 9)))
+    theirs = load_pool(str(_slot_dir(tmp_path, "two", *second)))
+    with lease_any(mine):
+        with pytest.raises(SlotError, match="all 1 slots are in use"), lease_any(theirs):
+            pass
+    with lease_any(theirs) as slot:
+        assert slot == theirs[0]

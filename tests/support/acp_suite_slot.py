@@ -14,8 +14,11 @@ are dummies; the Gateway gets its own port, never 8765.
 A pool is several slots, one folder each (TEST_ACP_SUITE_SLOT lists them, separated by os.pathsep); a run takes the first
 one no other run holds, so parallel agent threads never share a workspace, a port or Redis state. Slot N (1-7) has the
 Gateway on 18851+10N, the stub on 18859+10N and Redis database 8+N of the optimus-redis container, the only Redis a launch
-accepts on its loopback port (optimus.acp.local_infra, #480). Database 0, which every other launch uses, is never a slot's;
-each run empties its slot's database first.
+accepts on its loopback port (optimus.acp.local_infra, #480). Database 0, which every other launch uses, is never a slot's.
+Each run empties its slot's database first, and only after the product's own check proves the server on 127.0.0.1:6379
+is that container: a database is emptied only when it is empty or carries this slot's owner key, so a slot pointed at
+another slot's database, or at anyone else's data, refuses instead. Leases are machine-wide per port and database, so
+slots in different pools that name the same one never run at once.
 
 Usage: python -m tests.support.acp_suite_slot prepare <slot-dir> [--index N]
        python -m tests.support.acp_suite_slot scripts <slot-dir>   (rewrite approve.cmd and revoke.cmd from slot.json)
@@ -28,12 +31,17 @@ import contextlib
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
-from collections.abc import Iterator
+import tempfile
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import redis
+
+from optimus.acp.local_infra import LocalInfrastructureError, confirm_local_redis
 from optimus_file_lock import FileLock, LockBusy
 
 SEED_FILES = {"README.md": "# ACP scenario suite workspace\n", "b.py": "def b():\n    return 'b'\n"}
@@ -43,6 +51,18 @@ SLOT_INDEXES = range(1, 8)
 REDIS_CONTAINER = "optimus-redis"
 REDIS_PORT = 6379
 REDIS_DATABASES = range(1, 16)  # never 0, the database every other launch uses
+OWNER_KEY = "acp-suite:slot-owner"
+LOCK_DIR = Path(tempfile.gettempdir()) / "optimus-acp-suite-locks"  # machine-wide, one lock per port and per database
+# Atomic: empty the database only when this slot owns it, or nobody does and it holds nothing; then mark it this slot's.
+_CLAIM_AND_EMPTY = """
+local owner = redis.call('GET', KEYS[1])
+if owner == ARGV[1] or (not owner and redis.call('DBSIZE') == 0) then
+  redis.call('FLUSHDB')
+  redis.call('SET', KEYS[1], ARGV[1])
+  return 1
+end
+return {owner or '', redis.call('DBSIZE')}
+"""
 _GIT_IDENTITY = ["-c", "user.name=acp-suite", "-c", "user.email=acp-suite@invalid"]
 _UNSAFE_PATH = re.compile(r'[&|<>^%!"]')  # batch metacharacters: a slot path holding one is refused, never escaped
 
@@ -166,36 +186,63 @@ class Slot:
         # ignoreCase forced on: Windows resolves any case variant to the same runtime root, so the exclusion must too
         git(["-c", "core.ignoreCase=true", "clean", "-q", "-fdx", "-e", "/.optimus/"], self.workspace)
 
-    def _redis(self, database: int, *args: str) -> str:
-        """redis-cli inside the optimus-redis container, so the server is that container whatever listens elsewhere."""
-        result = subprocess.run(["docker", "exec", REDIS_CONTAINER, "redis-cli", "-n", str(database), *args],
-                                capture_output=True, text=True, timeout=60, check=False)
-        if result.returncode != 0:
-            raise SlotError(f"redis-cli {args[0]} on database {database} of {REDIS_CONTAINER} failed: {(result.stderr or result.stdout).strip()}")
-        return result.stdout.strip()
+    @property
+    def owner(self) -> str:
+        return f"acp-suite slot {os.path.normcase(str(self.root))}"
+
+    def _client(self, database: int) -> redis.Redis:
+        """The server the launch connects to (its OPTIMUS_REDIS_URL host and port), on one database."""
+        return redis.Redis(host="127.0.0.1", port=REDIS_PORT, db=database, socket_timeout=10, socket_connect_timeout=5, decode_responses=True)
+
+    def verify_redis(self) -> None:
+        """Before anything reads or empties a database: something must answer on the launch's Redis address, and it must
+        prove it is the optimus-redis container by the product's own check (the one a launch runs, #480)."""
+        try:
+            socket.create_connection(("127.0.0.1", REDIS_PORT), timeout=2).close()
+        except OSError as exc:
+            raise SlotError(f"nothing answers on 127.0.0.1:{REDIS_PORT}; start the {REDIS_CONTAINER} container first") from exc
+        try:
+            confirm_local_redis(self.launch_env()["OPTIMUS_REDIS_URL"])
+        except LocalInfrastructureError as exc:
+            raise SlotError(f"{exc.code}: {exc}") from exc
 
     def reset_redis(self) -> None:
-        """Empty this slot's database, so plans, run metadata and usage series from an earlier run never reach the next."""
-        if (answer := self._redis(self.redis_db, "FLUSHDB")) != "OK":
-            raise SlotError(f"FLUSHDB on database {self.redis_db} answered {answer!r}")
+        """Empty this slot's database, so plans, run metadata and cost series from an earlier run never reach the next;
+        refuse a database another slot owns, or one holding data nobody claimed."""
+        self.verify_redis()
+        with self._client(self.redis_db) as client:
+            answer = client.eval(_CLAIM_AND_EMPTY, 1, OWNER_KEY, self.owner)
+        if answer != 1:
+            owner, size = answer
+            raise SlotError(f"Redis database {self.redis_db} is not this slot's ({OWNER_KEY}={owner or 'none'}, {size} keys); "
+                            "nothing was emptied: give the slot a free database in slot.json")
 
     def redis_keys(self, pattern: str, *, database: int | None = None) -> int:
         """How many keys match ``pattern`` in this slot's database, or in ``database``; read only."""
-        found = self._redis(self.redis_db if database is None else database, "--scan", "--count", "1000", "--pattern", pattern)
-        return len([line for line in found.splitlines() if line.strip()])
+        with self._client(self.redis_db if database is None else database) as client:
+            return sum(1 for _key in client.scan_iter(match=pattern, count=1000))
+
+    def claimed(self, fields: Iterable[str], *, key: str, database: int) -> int:
+        """How many of ``fields`` the hash ``key`` holds in ``database``; read only."""
+        with self._client(database) as client:
+            return sum(1 for field in fields if client.hexists(key, field))
 
     @contextlib.contextmanager
     def lease(self) -> Iterator[None]:
-        """One run per slot at a time, across processes: the repository's FileLock on root/lease.lock, one attempt."""
-        lock = FileLock(self.root / "lease.lock")
-        try:
-            lock.acquire(wait=0)
-        except LockBusy as exc:
-            raise SlotError(f"slot {self.root} is in use by another run") from exc
-        try:
+        """One run per slot, and per port and database, at a time across processes: the repository's FileLock on
+        root/lease.lock and on a machine-wide lock for each port and the database, one attempt each, all or nothing."""
+        locks = [self.root / "lease.lock", LOCK_DIR / f"port-{self.gateway_port}.lock", LOCK_DIR / f"port-{self.stub_port}.lock",
+                 LOCK_DIR / f"redis-db-{self.redis_db}.lock"]
+        with contextlib.ExitStack() as held:
+            for path in locks:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                lock = FileLock(path)
+                try:
+                    lock.acquire(wait=0)
+                except LockBusy as exc:
+                    raise SlotError(f"slot {self.root} is in use by another run ({path.name})") from exc
+                held.callback(lock.release)
             yield
-        finally:
-            lock.release()
 
 
 def load_pool(raw: str) -> list[Slot]:

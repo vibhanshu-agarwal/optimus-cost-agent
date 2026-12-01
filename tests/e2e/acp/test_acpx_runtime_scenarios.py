@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -196,14 +197,27 @@ def _session_ids(out: Path) -> list[str]:
             if row["direction"] == "inbound" and isinstance(row["message"].get("result"), dict) and "sessionId" in row["message"]["result"]]
 
 
+REDIS_FAMILIES = ("run:", "telemetry:run:", "agent:plan:")  # run metadata, cost series and plans, all keyed by the run id
+CLAIMS_KEY = "optimus:usage:claims"  # settled usage, one hash field per Gateway request id (optimus.telemetry.redis_adapter)
+GATEWAY_REQUEST_ID = re.compile(r"gw-[0-9a-f]{32}")
+
+
 def _redis_custody(slot: Slot, out: Path) -> dict[str, Any]:
-    """Where this run's sessions left keys: the slot's own database, and database 0 every other launch uses (#748 step 4).
-    Keys are named after the run, `run:<session>:<turn>:...` and `telemetry:run:<session>:...`, so a shared server's other
-    traffic never counts."""
+    """Where this run left Redis state (#748 step 4), on the server the product check proved is optimus-redis. Every key
+    Optimus writes per run is named after the run id `<session>:<turn>`, so `*<session>:*` finds this run's keys and
+    nothing of a shared server's other traffic; settled usage claims are fields named by the run's Gateway request ids.
+    The slot's database is read by family; every other database, 0 included, must hold none of it. (The pre-flight's
+    TimeSeries probe key is created and deleted inside pre-flight, so no run leaves it behind to find.)"""
     sessions = _session_ids(out)
-    return {"database": slot.redis_db, "sessions": sessions,
-            "slot_keys": sum(slot.redis_keys(f"*{sid}:*") for sid in sessions),
-            "default_keys": sum(slot.redis_keys(f"*{sid}:*", database=0) for sid in sessions)}
+    trace = out / "debug-acp.ndjson"
+    requests = sorted(set(GATEWAY_REQUEST_ID.findall(trace.read_text(encoding="utf-8")))) if trace.exists() else []
+    slot.verify_redis()
+    others = [db for db in range(16) if db != slot.redis_db]
+    elsewhere = {db: sum(slot.redis_keys(f"*{sid}:*", database=db) for sid in sessions) for db in others}
+    claims = {db: slot.claimed(requests, key=CLAIMS_KEY, database=db) for db in others}
+    return {"database": slot.redis_db, "sessions": sessions, "gateway_requests": len(requests),
+            "families": {family: sum(slot.redis_keys(f"{family}{sid}:*") for sid in sessions) for family in REDIS_FAMILIES},
+            "elsewhere": {db: n for db, n in elsewhere.items() if n}, "claims_elsewhere": {db: n for db, n in claims.items() if n}}
 
 
 def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
@@ -462,11 +476,13 @@ def test_every_turn_ran_on_one_acp_session(runs, name: str) -> None:
 
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_optimus_kept_its_state_in_the_slot_redis_database(runs, name: str) -> None:
-    """The run started from its slot's emptied database and Optimus wrote the session's state there, never into database 0,
-    so parallel runs, and earlier runs, cannot change what a scenario sees."""
+    """The run started from its slot's emptied database and Optimus wrote the session's run metadata and cost series there,
+    and none of its keys or usage claims into any other database, so parallel and earlier runs cannot change what a
+    scenario sees, and no run adds to database 0."""
     redis = runs(name)["redis"]
-    assert len(redis["sessions"]) == 1, redis
-    assert redis["slot_keys"] > 0 and redis["default_keys"] == 0, redis
+    assert len(redis["sessions"]) == 1 and redis["gateway_requests"] > 0, redis
+    assert redis["families"]["run:"] > 0 and redis["families"]["telemetry:run:"] > 0, redis
+    assert redis["elsewhere"] == {} and redis["claims_elsewhere"] == {}, redis
 
 
 def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dict[str, Any]) -> dict[str, Callable[[], None]]:
@@ -583,3 +599,32 @@ def test_reset_keeps_a_case_variant_runtime_root_even_when_git_is_case_sensitive
     slot.reset_workspace()
     assert (workspace / ".OPTIMUS" / "launch-audit.ndjson").is_file()
     assert not (workspace / "stray.txt").exists()
+
+
+def test_a_reset_empties_only_a_database_its_slot_owns(tmp_path: Path) -> None:
+    """Round-1 review: a slot pointed at another slot's database (slot.json edited after approval, or two pools naming one
+    database), or at a database holding anyone else's data, must refuse before anything is emptied. Runs on the real
+    optimus-redis, on database 15 only while nothing else uses it."""
+    mine = Slot(root=tmp_path / "mine", gateway_port=18921, stub_port=18929, seed_commit="a" * 40, redis_db=15)
+    other = Slot(root=tmp_path / "other", gateway_port=18931, stub_port=18939, seed_commit="a" * 40, redis_db=15)
+    mine.verify_redis()
+    client = mine._client(15)
+    if client.dbsize():
+        pytest.skip("Redis database 15 is in use (slot 7?); this check needs it empty")
+    try:
+        client.set("someone-elses", "data")
+        with pytest.raises(SlotError, match="is not this slot's"):
+            mine.reset_redis()
+        assert client.get("someone-elses") == "data", "unclaimed data was emptied"
+        client.delete("someone-elses")
+        mine.reset_redis()  # empty and unclaimed: claimed
+        client.set("run:session-x:1:metadata", "left by the last run")
+        mine.reset_redis()  # its own database: emptied, still its own
+        assert client.keys("*") == ["acp-suite:slot-owner"]
+        client.set("run:session-y:1:metadata", "a live run")
+        with pytest.raises(SlotError, match="is not this slot's"):
+            other.reset_redis()
+        assert client.get("run:session-y:1:metadata") == "a live run", "another slot's database was emptied"
+    finally:
+        client.flushdb()
+        client.close()
