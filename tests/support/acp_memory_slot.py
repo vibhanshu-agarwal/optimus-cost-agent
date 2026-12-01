@@ -126,8 +126,11 @@ def _ledger_state(slot: Slot, port: int) -> str:
 
 
 def _docker(*args: str, env: dict[str, str] | None = None, timeout: int = 120) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL,
-                          env=env)
+    try:
+        return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False,
+                              stdin=subprocess.DEVNULL, env=env)
+    except (subprocess.TimeoutExpired, OSError) as exc:  # Codex CP3 resume #3, minor 2: callers handle one failure type
+        raise SlotError(f"docker {args[0] if args else ''} failed: {type(exc).__name__}") from None
 
 
 def ledger_up(slot: Slot, *, keyring_backend: Any, wait_seconds: float = 60.0) -> None:

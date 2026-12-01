@@ -725,11 +725,14 @@ class MemoryCommands:
 
         found_so_far: dict[str, list[tuple[str, int]]] = {}
         lock, done = threading.Lock(), threading.Event()
+        budget = time.monotonic() + DUPLICATE_SECONDS
 
         def scan() -> None:  # read-only; abandoned, never awaited, once the budget ends
             cursor: str | None = None
             try:
                 for _ in range(DUPLICATE_PAGES):
+                    if time.monotonic() >= budget:  # Codex CP3 resume #3, minor 1: only the read in flight outlives the budget
+                        return
                     rows, cursor = self._store.items(self._scope, limit=PAGE_ITEMS, cursor=cursor)
                     for row in rows:
                         event = row.event
@@ -746,7 +749,7 @@ class MemoryCommands:
         worker = threading.Thread(target=scan, name="memory-duplicate-scan", daemon=True)
         worker.start()
         # Codex CP3 resume #2, minor 5: the budget bounds a read already in flight too, not only the start of the next page
-        complete = done.wait(DUPLICATE_SECONDS)
+        complete = done.wait(max(0.0, budget - time.monotonic()))
         with lock:  # what the scan found by now, never a dict it is still changing
             losers = {key: list(value) for key, value in found_so_far.items()}
         found: list[tuple[str, int]] = []

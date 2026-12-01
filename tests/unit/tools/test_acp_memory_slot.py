@@ -155,3 +155,17 @@ def test_an_inspection_failure_or_a_failed_stop_never_reads_as_success(slot: Slo
     with pytest.raises(SlotError, match="did not stop"):
         ms.ledger_down(memory)
 
+
+
+def test_a_docker_call_that_times_out_or_cannot_start_raises_slot_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP3 resume #3, minor 2: the acpx run catches SlotError to keep its failure manifest, so a Docker timeout or a
+    missing executable reaches it as one."""
+    import subprocess
+
+    for failure in (subprocess.TimeoutExpired(["docker"], 1), FileNotFoundError("docker")):
+        def run(*_args: Any, _failure: BaseException = failure, **_kwargs: Any) -> Any:
+            raise _failure
+
+        monkeypatch.setattr(ms.subprocess, "run", run)
+        with pytest.raises(SlotError, match="docker stop failed"):
+            ms._docker("stop", "x")

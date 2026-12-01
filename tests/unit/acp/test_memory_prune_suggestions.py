@@ -152,3 +152,20 @@ def test_every_purge_says_unlinked_copies_are_not_checked_and_a_slow_scan_stops(
     release.set()
     assert "could not be read in full" in note and time.monotonic() - started < 2.0
 
+    # Codex CP3 resume #3, minor 1: a stalled first page that returns a continuation cursor starts no second read
+    calls: list[int] = []
+    second = threading.Event()
+
+    def one_page(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) > 1:
+            second.set()
+            return [], None
+        time.sleep(0.3)
+        return [], "next"
+
+    monkeypatch.setattr(commands._store, "items", one_page)
+    note = commands._duplicates_note(LESSON, before=True)
+    assert "could not be read in full" in note
+    assert not second.wait(1.0) and len(calls) == 1
+
