@@ -1,5 +1,85 @@
 {
  "affected_classes": "the full targeted set on edc2041 (tests/unit/optimus_gateway, acp, context, docs, the driver and the inventory gates): 6429 passed, 34 skipped, none failed; later commits changed only wording, the lease-lock registry and two blank lines, and their tests pass",
+ "checkpoint_3": {
+  "0fd48a8": {
+   "acpx": "13 of 13 (acpx-r4.log)",
+   "rehearsals": {
+    "rehearsal-cp3-1": {
+     "controls_pass": true,
+     "dirty": false,
+     "fuzz_all_detected": true,
+     "head": "git:0fd48a8bde3cbb960b80e499eb2ab0d5d8358102",
+     "sealed": {
+      "errors": {},
+      "failed": 0,
+      "replayed": 25
+     }
+    },
+    "rehearsal-cp3-2": {
+     "controls_pass": true,
+     "dirty": false,
+     "fuzz_all_detected": true,
+     "head": "git:0fd48a8bde3cbb960b80e499eb2ab0d5d8358102",
+     "sealed": {
+      "errors": {},
+      "failed": 0,
+      "replayed": 25
+     }
+    },
+    "rehearsal-cp3-3": {
+     "controls_pass": true,
+     "dirty": false,
+     "fuzz_all_detected": true,
+     "head": "git:0fd48a8bde3cbb960b80e499eb2ab0d5d8358102",
+     "sealed": {
+      "errors": {},
+      "failed": 0,
+      "replayed": 25
+     }
+    }
+   },
+   "ruff": {
+    "log": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\cp3-ruff.log",
+    "result": "All checks passed",
+    "sha256": "hex:3c3590e8129b1d0ebe9fc751d9263719a9e285a3b0d9ec3e4c81fd81f7384add"
+   },
+   "targeted_from_powershell": {
+    "covers": "the plan's Task 5 command (tests/unit/tools/test_plan12_memory_m6.py, guardrails with test_ci_parity, docs, context_engine), optimus_gateway, acp, context, optimus_security and the eleven inventory gates",
+    "log": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\cp3-targeted.log",
+    "result": "8368 passed, 38 skipped, 1 warning in 4001.80s (1:06:41)",
+    "sha256": "hex:42cf6f6efe7989bcfdd9cfc6ad00c630c2ca63b6bd4befcd46be0b98299eedb0"
+   }
+  },
+  "ec046dd": {
+   "acpx": "13 of 13 (acpx-r5.log; reports/plan12-memory-m6/acpx.json)",
+   "affected_from_powershell": {
+    "log": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\cp3-r2-affected.log",
+    "result": "6598 passed, 33 skipped, 1 warning in 2779.63s (0:46:19)",
+    "sha256": "hex:06e644ef9b1ef26a09b2f472723f45568ee2e75d3abc65f2ef89057c65aeb339"
+   },
+   "rehearsal": {
+    "controls_pass": true,
+    "dirty": false,
+    "fuzz_all_detected": true,
+    "head": "git:ec046dd6189ddec9209c94c2f99d9b0abfd21afd",
+    "sealed": {
+     "errors": {},
+     "failed": 0,
+     "replayed": 25
+    }
+   },
+   "released": {
+    "cases": 31,
+    "log": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\cp3-stores-r1.log",
+    "result": "31 passed in 33.60s",
+    "sha256": "hex:0876fef2fa4510b3179c0784356779fcdff908a3a954615b6c57f3d6ea4f8731",
+    "sql_revert_checks": "12 of 12 (revert-checks-released-cp3-r1.json)"
+   }
+  },
+  "tested_source": "tools/plan12_memory/m6_evaluate.py tested_source(): src, migrations, tools/plan12_memory, reports/plan12-memory-m6, pyproject.toml, uv.lock and every tests/ module the replay imports, by git object at HEAD, bound in the opening record and checked again before the report is accepted (Codex CP3 new 1)",
+  "the_first_git_bash_run": "kept above as plan_command: its six test_ci_parity failures are the Git Bash launch artefact; the PowerShell runs here include test_ci_parity and pass",
+  "why": "CP3 reviews (Fable F5, Codex F5): the checks rerun on the fixed heads, after main's merge and the memory slot"
+ },
  "head": "git:f8a7ef3d4279c14d8e34229a468c53c9d2ee00d1",
  "inventory_gates": {
   "checks": {

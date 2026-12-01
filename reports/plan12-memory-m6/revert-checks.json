@@ -1,4 +1,43 @@
 {
+ "checkpoint_3": {
+  "isolated_copies": "the plan asks for isolated copies; every revert set here edits the worktree in place, runs the named test, and restores the exact bytes, checked by SHA-256 before the next check (the runner asserts it). The worktree was clean after every set (git status checked), and no other run used the worktree meanwhile, so the effect is the same as a copy without a second checkout's environment drift",
+  "released_sql_on_ec046dd": {
+   "caught": 12,
+   "checks": {
+    "a lost commit is reported uncertain, never done": true,
+    "a page never shows a purge marker": true,
+    "a purge confirmation holds its row lock through the send": true,
+    "a purge confirmation reads only the supplied project's row": true,
+    "a purge on an unlogged table is refused": true,
+    "a purge rechecks the confirmed row digest": true,
+    "a purge rechecks the ledger instance": true,
+    "archive SQL ends inside the request deadline (clip and cancel)": true,
+    "the page locks its rows against the purge": true,
+    "the purge commits synchronously whatever the role's default": true,
+    "the purge's SQL predicate stays within the supplied project": true,
+    "the runbook's UPDATE changes nothing unless durable": true
+   },
+   "total": 12
+  },
+  "unit": {
+   "caught": 11,
+   "checks": {
+    "F11 a hand-written slot is refused": true,
+    "F2 every served read compares the real restore identity": true,
+    "F3 a purge names the keeper's duplicates": true,
+    "F3 duplicates are warned before confirmation": true,
+    "F3 duplicates of duplicates are named": true,
+    "N1 a tested-source change refuses the report": true,
+    "N2 the purge confirmation's read is held through the send": true,
+    "N3 ranking needs this turn's capability in the outcome reply": true,
+    "N4 a foreign ledger container is never started": true,
+    "N6 a capture name is captured once": true,
+    "N7 qualification replays in a fresh directory": true
+   },
+   "set": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\checks_cp3.py",
+   "total": 11
+  }
+ },
  "earlier_sets": {
   "CP1": "33 of 33 (p1216-task1/2 cp1 checks)",
   "CP2": "28 of 28 unit, 11 of 11 SQL",
