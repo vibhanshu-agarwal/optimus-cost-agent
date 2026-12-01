@@ -52,7 +52,7 @@ from .model import (
     VocabularyCoverageAssessment,
     VocabularyCoverageStatus,
 )
-from .source import SourceTree
+from .source import SourceTree, format_point_citation
 
 H3_SOURCE_PATHS = (
     "src/optimus/acp/lifecycle.py",
@@ -733,7 +733,7 @@ class _PermissionChannel:
 
 
 def _point_citation(site: TaskSupervisionSite) -> str:
-    return f"{site.path}:{site.line}:{site.symbol}:{site.reference}"
+    return format_point_citation(site.path, site.line, site.symbol, site.reference)
 
 
 def _definition_citations(reference: str) -> tuple[str, ...]:

@@ -44,7 +44,7 @@ from .model import (
     VocabularyCoverageAssessment,
     VocabularyCoverageStatus,
 )
-from .source import SourceTree
+from .source import SourceTree, format_symbol
 
 H7_SOURCE_PATHS = (
     "src/optimus/acp/dispatcher.py",
@@ -228,8 +228,7 @@ def _literal_text(node: ast.expr | None) -> str:
 
 
 def _symbol(path: str, functions: list[str]) -> str:
-    module = path.removesuffix(".py").replace("/", ".")
-    return ".".join((module, *functions)) if functions else module
+    return format_symbol(path, functions)
 
 
 def _category_for_exception(names: tuple[str, ...], symbol: str) -> SemanticCategory:

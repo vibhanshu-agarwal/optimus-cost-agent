@@ -1,13 +1,19 @@
-"""Shared executable lookup and version probe for the FU-9 and FU-10 runners."""
+"""Shared CLI mechanics for the ACPX evidence runners."""
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
+from typing import Any
+
+
+def find_acpx() -> str | None:
+    return shutil.which("acpx")
 
 
 def resolve_acpx(not_found_error: type[RuntimeError]) -> str:
-    acpx = shutil.which("acpx")
+    acpx = find_acpx()
     if acpx is None:
         raise not_found_error(
             "acpx not found on PATH. Install the independent acpx ACP client "
@@ -31,3 +37,18 @@ def acpx_version(acpx: str, evidence_error: type[ValueError]) -> str:
     if not version:
         raise evidence_error("acpx --version returned empty output")
     return version
+
+
+def parse_jsonl_records(text: str) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            record = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
