@@ -641,6 +641,17 @@ def test_the_whole_run_reaches_every_set_on_the_sealed_cases_without_an_index(tm
     monkeypatch.setattr(ev.m1_evaluate, "stale_or_missing_hits", lambda ranked, tree: 0)
     monkeypatch.setattr(ev, "drop_retrying", lambda line, **kwargs: kwargs == {"keep_lease": True} and 0)
     monkeypatch.setattr(ev, "_rotate", lambda previous, index, work, tree: index)
+    # Issue 769: the teardown's docker calls are recorded, never run, so the host's released index container and
+    # volume survive; every other call (git in the tmp repo) runs for real.
+    real_run, teardown = subprocess.run, []
+
+    def no_docker(args, *a, **k):
+        if list(args[:1]) == ["docker"]:
+            teardown.append(list(args))
+            return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
+        return real_run(args, *a, **k)
+
+    monkeypatch.setattr(ev.subprocess, "run", no_docker)
 
     report = ev.run_qualification_m2c(config, repo, repo / config["output"])
     assert list(report["sets"]) == list(ev.M2C_SETS) and report["fresh_opened"] and (repo / config["opening"]).is_file()
@@ -649,3 +660,4 @@ def test_the_whole_run_reaches_every_set_on_the_sealed_cases_without_an_index(tm
     failed = sorted(k for k, ok in report["gates"]["checks"].items() if not ok)
     assert failed == ["fresh: both arms admit every same-view control (a tie at zero fails)"], failed
     assert handle.calls == ["close", "kill", "wait"]
+    assert teardown == [["docker", "rm", "-f", config["container"]], ["docker", "volume", "rm", "-f", config["volume"]]]
