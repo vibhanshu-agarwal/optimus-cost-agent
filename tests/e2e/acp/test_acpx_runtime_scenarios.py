@@ -3,8 +3,9 @@
 acpx (pinned in tests/fixtures/acp_scenarios/package.json) owns the protocol; the runner only scripts answers and records.
 Each scenario file scripts the stub's replies and states what every step must leave behind (format and its check:
 tests/support/acp_scenarios.py); this module runs each scenario once and checks every step as its own test. The launch
-needs a slot the operator approved once (tests/support/acp_suite_slot.py): set TEST_ACP_SUITE_SLOT to its folder. Zero
-paid: the Gateway's upstream is the stub, which never forwards and fails any request nobody scripted.
+needs a slot the operator approved once (tests/support/acp_suite_slot.py): set TEST_ACP_SUITE_SLOT to its folder, or to
+several separated by os.pathsep (a pool: each run takes a free one, with its own Redis database). Zero paid: the Gateway's
+upstream is the stub, which never forwards and fails any request nobody scripted.
 
 Setup, once per machine:
   npm ci --ignore-scripts --prefix tests/fixtures/acp_scenarios
@@ -46,7 +47,7 @@ from tests.support.acp_scenarios import (
     named_model,
     scenario_problems,
 )
-from tests.support.acp_suite_slot import SEED_FILES, Slot, SlotError, git
+from tests.support.acp_suite_slot import SEED_FILES, Slot, SlotError, git, lease_any, load_pool
 from tests.support.keyring_isolation import keyring_for_test
 
 pytestmark = [
@@ -88,7 +89,15 @@ def _port_is_free(port: int) -> bool:
 
 
 def _ndjson(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
+    rows = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines() if path.exists() else [], start=1):
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except ValueError as exc:
+            raise AssertionError(f"{path} line {number} is not one JSON row ({exc}): {line[:120]!r}") from exc
+    return rows
 
 
 def _when(stamp: str) -> datetime:
@@ -111,31 +120,33 @@ def _source_state(scenario: Path) -> dict[str, Any]:
     return {"head": head, "status": git(["status", "--porcelain", "--untracked-files=no"], REPO), "sha256": hashes}
 
 
-def _require_slot(node: pytest.Item | pytest.Module) -> Slot:
+def _require_slots(node: pytest.Item | pytest.Module) -> list[Slot]:
+    """Every slot of the pool, each approved: an unapproved one fails the run instead of being passed over."""
     raw = os.environ.get(SLOT_ENV, "").strip()
     if not raw:
         pytest.fail(f"set {SLOT_ENV} to an approved slot folder (python -m tests.support.acp_suite_slot prepare <dir>)")
     try:
-        slot = Slot.load(Path(raw))
+        slots = load_pool(raw)
     except (OSError, KeyError, ValueError, SlotError) as exc:
-        pytest.fail(f"{SLOT_ENV}={raw} is not a usable slot: {exc}")
-    approve = f"slot not approved: the operator runs {slot.root / 'approve.cmd'} in an interactive terminal"
-    try:
-        require_workspace_runtime_root(slot.runtime_root)  # the production check, before any keyring access
-    except WorkspaceRuntimeRootError:
-        pytest.fail(approve)
+        pytest.fail(f"{SLOT_ENV}={raw} is not a usable slot pool: {exc}")
     roots = resolve_trusted_operator_roots(platform_name=sys.platform)
-    # a module fixture runs before the per-test keyring fixture, so open the host keyring for these reads explicitly;
-    # open_existing never creates the signing key
-    with keyring_for_test(node):
+    for slot in slots:
+        approve = f"slot not approved: the operator runs {slot.root / 'approve.cmd'} in an interactive terminal"
         try:
-            store = KeyringApprovalStore.open_existing(keyring_backend=keyring, runtime_root=roots.approval_runtime_root)
-            approval = store.read_durable(resolve_workspace_identity(slot.workspace).digest)
-        except ApprovalError as exc:
-            pytest.fail(f"{approve} ({exc.code})")
-    if approval is None:
-        pytest.fail(approve)
-    return slot
+            require_workspace_runtime_root(slot.runtime_root)  # the production check, before any keyring access
+        except WorkspaceRuntimeRootError:
+            pytest.fail(approve)
+        # a module fixture runs before the per-test keyring fixture, so open the host keyring for these reads explicitly;
+        # open_existing never creates the signing key
+        with keyring_for_test(node):
+            try:
+                store = KeyringApprovalStore.open_existing(keyring_backend=keyring, runtime_root=roots.approval_runtime_root)
+                approval = store.read_durable(resolve_workspace_identity(slot.workspace).digest)
+            except ApprovalError as exc:
+                pytest.fail(f"{approve} ({exc.code})")
+        if approval is None:
+            pytest.fail(approve)
+    return slots
 
 
 def _require_acpx() -> str:
@@ -180,20 +191,37 @@ def _drive(node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, man
                 manifest["cleanup"] = "runner not reaped"
 
 
-def _run_scenario(slot: Slot, name: str) -> dict[str, Any]:
+def _session_ids(out: Path) -> list[str]:
+    return [str(row["message"]["result"]["sessionId"]) for row in _ndjson(out / "wire.ndjson")
+            if row["direction"] == "inbound" and isinstance(row["message"].get("result"), dict) and "sessionId" in row["message"]["result"]]
+
+
+def _redis_custody(slot: Slot, out: Path) -> dict[str, Any]:
+    """Where this run's sessions left keys: the slot's own database, and database 0 every other launch uses (#748 step 4).
+    Keys are named after the run, `run:<session>:<turn>:...` and `telemetry:run:<session>:...`, so a shared server's other
+    traffic never counts."""
+    sessions = _session_ids(out)
+    return {"database": slot.redis_db, "sessions": sessions,
+            "slot_keys": sum(slot.redis_keys(f"*{sid}:*") for sid in sessions),
+            "default_keys": sum(slot.redis_keys(f"*{sid}:*", database=0) for sid in sessions)}
+
+
+def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
     scenario_path = SCENARIO_DIR / f"{name}.json"
     scenario = json.loads(scenario_path.read_text(encoding="utf-8"))
     problems = scenario_problems(name, scenario)
     assert not problems, f"{scenario_path.name}: " + "; ".join(problems)
     node = _require_acpx()
-    out = slot.root / "runs" / f"{name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
     manifest: dict[str, Any] = {"runner_exit": "not started", "cleanup": "not started", "before": _source_state(scenario_path)}
-    with slot.lease():
+    with lease_any(slots) as slot:
+        out = slot.root / "runs" / f"{name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
+        manifest["slot"] = str(slot.root)
         try:
             for port in (slot.gateway_port, slot.stub_port):
                 if not _port_is_free(port):
                     raise RuntimeError(f"port {port} is already in use; a stale Gateway or another process holds it")
             slot.reset_workspace()
+            slot.reset_redis()
             out.mkdir(parents=True)
             launcher = slot.write_launcher(out / "run-agent.cmd", Path(sys.executable).parent, out / "debug-acp.ndjson")
             stub = subprocess.Popen([sys.executable, "-I", str(FIXTURE / "stub_provider.py"), str(out), str(scenario_path), str(slot.stub_port), "900"])
@@ -207,6 +235,7 @@ def _run_scenario(slot: Slot, name: str) -> dict[str, Any]:
             while not (_port_is_free(slot.gateway_port) and _port_is_free(slot.stub_port)) and time.monotonic() < released:
                 time.sleep(0.2)
             manifest["ports_released"] = _port_is_free(slot.gateway_port) and _port_is_free(slot.stub_port)
+            manifest["redis"] = _redis_custody(slot, out)
         except Exception as exc:
             manifest["error"] = f"{type(exc).__name__}: {exc}"
         finally:
@@ -227,7 +256,7 @@ def _run_scenario(slot: Slot, name: str) -> dict[str, Any]:
         why = " ".join(line for line in first_text.splitlines() if line.strip())[:600] or f"no reply text (the first step was not a prompt); runner: {results['error']}"
         pytest.fail(f"the agent refused to start: {why}; evidence {out}")
     assert manifest["runner_exit"] == 0 and results["error"] is None, f"runner failed ({manifest['runner_exit']}): {results['error']}; evidence {out}"
-    return _evidence(scenario, out)
+    return _evidence(scenario, out) | {"redis": manifest["redis"]}
 
 
 def _evidence(scenario: dict[str, Any], out: Path) -> dict[str, Any]:
@@ -249,14 +278,14 @@ def _evidence(scenario: dict[str, Any], out: Path) -> dict[str, Any]:
 @pytest.fixture(scope="module")
 def runs(request: pytest.FixtureRequest):
     """Each scenario runs once per module; a scenario that fails to run fails every test that needs it."""
-    slot = _require_slot(request.node)
+    slots = _require_slots(request.node)
     cache: dict[str, Any] = {}
 
     def run(name: str) -> dict[str, Any]:
         if name not in cache:
             try:
-                cache[name] = _run_scenario(slot, name)
-            except (AssertionError, pytest.fail.Exception) as exc:
+                cache[name] = _run_scenario(slots, name)
+            except (Exception, pytest.fail.Exception) as exc:  # any failure, once: never a second run of the scenario
                 cache[name] = exc
                 raise
         if isinstance(cache[name], BaseException):
@@ -431,6 +460,15 @@ def test_every_turn_ran_on_one_acp_session(runs, name: str) -> None:
     assert len({prompt["params"]["sessionId"] for prompt in prompts}) == 1
 
 
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_optimus_kept_its_state_in_the_slot_redis_database(runs, name: str) -> None:
+    """The run started from its slot's emptied database and Optimus wrote the session's state there, never into database 0,
+    so parallel runs, and earlier runs, cannot change what a scenario sees."""
+    redis = runs(name)["redis"]
+    assert len(redis["sessions"]) == 1, redis
+    assert redis["slot_keys"] > 0 and redis["default_keys"] == 0, redis
+
+
 def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dict[str, Any]) -> dict[str, Callable[[], None]]:
     """The checks for one step, by name, in the order they run."""
     expect = step.get("expect", {})
@@ -538,7 +576,7 @@ def test_reset_keeps_a_case_variant_runtime_root_even_when_git_is_case_sensitive
     git(["config", "core.ignorecase", "false"], workspace)
     git(["add", "-A"], workspace)
     git(["-c", "user.name=t", "-c", "user.email=t@invalid", "commit", "-q", "-m", "seed"], workspace)
-    slot = Slot(root=tmp_path / "slot", gateway_port=18871, stub_port=18879, seed_commit=git(["rev-parse", "HEAD"], workspace))
+    slot = Slot(root=tmp_path / "slot", gateway_port=18871, stub_port=18879, seed_commit=git(["rev-parse", "HEAD"], workspace), redis_db=10)
     (workspace / ".OPTIMUS").mkdir()
     (workspace / ".OPTIMUS" / "launch-audit.ndjson").write_text("{}\n", encoding="utf-8")
     (workspace / "stray.txt").write_text("x\n", encoding="utf-8")
