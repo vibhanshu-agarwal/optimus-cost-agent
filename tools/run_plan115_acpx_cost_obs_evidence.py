@@ -34,6 +34,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from . import acpx_runner_cli
+else:  # Direct script execution puts tools/ on sys.path.
+    import acpx_runner_cli
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -44,9 +49,8 @@ from optimus.acp.subprocess_env import (  # noqa: E402
 )
 from optimus_security.sanitization import sanitize_for_persistence  # noqa: E402
 
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-from tools.acpx_runner_cli import AcpxClientError, agent_config, resolve_pinned_acpx  # noqa: E402
+AcpxClientError = acpx_runner_cli.AcpxClientError
+agent_config = acpx_runner_cli.agent_config
 
 AGENT_NAME = "optimus-plan115"
 
@@ -94,7 +98,7 @@ class RetiredAccountingFieldError(ValueError):
 def resolve_acpx() -> list[str]:
     """The project's pinned independent acpx (tools.acpx_runner_cli), as a command prefix. Never a project client."""
     try:
-        return resolve_pinned_acpx()[0]
+        return acpx_runner_cli.resolve_pinned_acpx()[0]
     except AcpxClientError as exc:
         raise AcpxNotFoundError(f"{exc}; this tool must never substitute a project-authored ACP client.") from None
 
@@ -152,18 +156,7 @@ def build_acpx_command(*, acpx: Sequence[str], workspace: Path, agent: Sequence[
 def parse_jsonl_records(text: str) -> list[dict[str, Any]]:
     """Parse a captured acpx ``--format json`` transcript into JSON-RPC records,
     skipping non-JSON or non-object lines rather than failing the whole parse."""
-    records: list[dict[str, Any]] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        try:
-            record = json.loads(stripped)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(record, dict):
-            records.append(record)
-    return records
+    return acpx_runner_cli.parse_jsonl_records(text)
 
 
 def extract_acp_results(records: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -35,6 +35,7 @@ from tools.plan1126_runtime_audit.duplication import (  # noqa: E402
 from tools.plan1126_runtime_audit.historical_source import historical_source  # noqa: E402
 from tools.plan1126_runtime_audit.inventory import discover_sites  # noqa: E402
 from tools.plan1126_runtime_audit.model import AuditArtifact, Finding, PrerequisiteStatus  # noqa: E402
+from tools.plan1126_runtime_audit.model import _is_hex as _is_lower_hex  # noqa: E402
 from tools.plan1126_runtime_audit.provenance import ExpectedArtifactIdentity, verify_running_artifact  # noqa: E402
 from tools.plan1126_runtime_audit.render import render_markdown  # noqa: E402
 from tools.plan1126_runtime_audit.repeatability import RepeatabilityStatus, classify_repeatability  # noqa: E402
@@ -113,10 +114,6 @@ def _read_json(path: str | Path) -> Mapping[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("JSON document must be an object")
     return payload
-
-
-def _is_lower_hex(value: object, length: int) -> bool:
-    return isinstance(value, str) and len(value) == length and all(character in "0123456789abcdef" for character in value)
 
 
 def _read_accepted_authority(

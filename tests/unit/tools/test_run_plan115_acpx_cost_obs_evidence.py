@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from optimus.acp.subprocess_env import SubprocessEnvConfigurationError
+from tools import acpx_runner_cli, run_p11_fu_9_acpx_evidence, run_plan115_acpx_cost_obs_evidence
 from tools.run_plan115_acpx_cost_obs_evidence import (
     _DISALLOWED_PROJECT_ACP_MODULES,
     AGENT_NAME,
@@ -64,12 +65,20 @@ def test_disallowed_module_list_is_non_empty_and_covers_known_acp_protocol_surfa
     assert "optimus.acp.ndjson_subprocess_session" in _DISALLOWED_PROJECT_ACP_MODULES
 
 
+def test_fu9_and_e7_delegate_to_the_shared_object_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    records = [{"shared": True}]
+    monkeypatch.setattr(acpx_runner_cli, "parse_jsonl_records", lambda _text: records, raising=False)
+
+    assert run_p11_fu_9_acpx_evidence.parse_jsonl_records("{}") is records
+    assert parse_jsonl_records("{}") is records
+
+
 def test_resolve_acpx_uses_the_pinned_external_acpx(monkeypatch: pytest.MonkeyPatch) -> None:
     def never_which(name: str) -> str | None:
         raise AssertionError(f"acpx must come from the project pin, not PATH lookup of {name}")
 
     monkeypatch.setattr("tools.run_plan115_acpx_cost_obs_evidence.shutil.which", never_which)
-    monkeypatch.setattr("tools.run_plan115_acpx_cost_obs_evidence.resolve_pinned_acpx", lambda: (["node", "C:/x/cli.js"], "0.23.0"))
+    monkeypatch.setattr("tools.acpx_runner_cli.resolve_pinned_acpx", lambda: (["node", "C:/x/cli.js"], "0.23.0"))
 
     assert resolve_acpx() == ["node", "C:/x/cli.js"]
 
@@ -80,7 +89,7 @@ def test_resolve_acpx_fails_closed_when_the_pinned_acpx_is_unavailable(monkeypat
     def unavailable() -> tuple[list[str], str]:
         raise AcpxClientError("acpx 0.23.0 is not installed")
 
-    monkeypatch.setattr("tools.run_plan115_acpx_cost_obs_evidence.resolve_pinned_acpx", unavailable)
+    monkeypatch.setattr("tools.acpx_runner_cli.resolve_pinned_acpx", unavailable)
 
     with pytest.raises(AcpxNotFoundError, match="acpx 0.23.0 is not installed.*never substitute a project-authored"):
         resolve_acpx()
@@ -345,6 +354,20 @@ def test_assert_agent_environment_is_approved_rejects_unapproved_name() -> None:
     }
 
     with pytest.raises(SubprocessEnvConfigurationError, match="ANTHROPIC_API_KEY"):
+        assert_agent_environment_is_approved(env)
+
+
+def test_agent_environment_check_rejects_an_unapproved_name_from_the_builder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        run_plan115_acpx_cost_obs_evidence,
+        "build_acp_subprocess_env",
+        lambda **_kwargs: {"PATH": "/usr/bin", "UNAPPROVED_SYNTHETIC_NAME": "value"},
+    )
+    env = run_plan115_acpx_cost_obs_evidence.build_agent_environment({"PATH": "/usr/bin"})
+
+    with pytest.raises(SubprocessEnvConfigurationError, match="UNAPPROVED_SYNTHETIC_NAME"):
         assert_agent_environment_is_approved(env)
 
 

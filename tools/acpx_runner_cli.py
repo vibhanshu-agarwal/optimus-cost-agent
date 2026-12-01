@@ -2,7 +2,8 @@
 
 Maintained runners use `resolve_pinned_acpx` and `agent_config` (#748 step 6). The first gives the project's pinned acpx.
 The second writes the one per-run config file through which acpx 0.23 takes an agent's argv on Windows. `resolve_acpx`
-and `acpx_version` resolve whatever acpx is on PATH, and only the historical FU-9 and FU-10 runners still call them. The
+and `acpx_version` resolve whatever acpx is on PATH (`find_acpx`), and only the historical FU-9 and FU-10 runners still
+call them. `parse_jsonl_records` is the runners' shared transcript parser (#336). The
 global install on PATH stays frozen at 0.12.0 so that evidence recorded against it can be replayed; maintained code
 never uses it.
 """
@@ -17,6 +18,7 @@ import subprocess
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # The one acpx pin: the #748 scenario suite drives this same install through acpx/runtime. An upgrade bumps this
@@ -137,8 +139,12 @@ def agent_config(cwd: Path, name: str, argv: Sequence[str]) -> Iterator[list[str
             pass
 
 
+def find_acpx() -> str | None:
+    return shutil.which("acpx")
+
+
 def resolve_acpx(not_found_error: type[RuntimeError]) -> str:
-    acpx = shutil.which("acpx")
+    acpx = find_acpx()
     if acpx is None:
         raise not_found_error(
             "acpx not found on PATH. Install the independent acpx ACP client "
@@ -162,3 +168,18 @@ def acpx_version(acpx: str, evidence_error: type[ValueError]) -> str:
     if not version:
         raise evidence_error("acpx --version returned empty output")
     return version
+
+
+def parse_jsonl_records(text: str) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            record = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
