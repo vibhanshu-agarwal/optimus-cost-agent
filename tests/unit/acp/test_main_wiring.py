@@ -241,7 +241,25 @@ def _authorize(monkeypatch, tmp_path, env):
         monkeypatch.setenv(name, value)
 
 
-def _patch_common(monkeypatch, *, server_factory=None):
+class _NoDelivery:
+    """Stands in for CaptureDelivery: the real one posts to 127.0.0.1:8765 and stalls ~4 s on ECONNREFUSED retries."""
+
+    def __init__(self, *_a, **_k):
+        pass
+
+    def start(self):
+        pass
+
+    def negotiate(self):
+        pass
+
+    def stop(self):
+        pass
+
+
+def _patch_common(monkeypatch, *, server_factory=None, stub_delivery=True):
+    if stub_delivery:
+        monkeypatch.setattr("optimus.usage.capture_delivery.CaptureDelivery", _NoDelivery)
     if server_factory is None:
 
         class FakeServer:
@@ -335,7 +353,7 @@ def test_a_launch_settles_the_report_feature_after_its_gateway_is_up_and_before_
     monkeypatch.setattr("optimus.usage.capture_delivery.CaptureDelivery", Delivery)
     monkeypatch.setattr(acp_main, "ensure_local_redis", lambda *a, **k: None)
     monkeypatch.setattr(acp_main, "ensure_local_gateway", gateway)
-    _patch_common(monkeypatch, server_factory=server)
+    _patch_common(monkeypatch, server_factory=server, stub_delivery=False)  # this test installs its own Delivery
 
     acp_main.main(["--workspace-root", str(tmp_path)])
 
