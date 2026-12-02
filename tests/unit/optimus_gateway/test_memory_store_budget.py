@@ -396,6 +396,29 @@ def test_a_watchdog_cut_closes_the_budget_before_disconnect(fake: Callable[[str]
     assert link.connects == connects
 
 
+def test_a_watchdog_cut_takes_the_readers_descriptor_before_it_can_wake_the_read(
+    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On Linux the shutdown alone wakes a blocked read: one still holding the descriptor can see end-of-file, which carries no
+    evidence of the cut, instead of a closed socket (#614)."""
+    client = memory_store.connect(_endpoint(fake("fast").port))
+    client.ping()
+    link = client.optimus_link
+    sock = link.connection._sock
+    held: list[tuple[bool, int]] = []
+    shutdown = socket.socket.shutdown
+
+    def record(woken: socket.socket, how: int) -> None:
+        held.append((link.cut_socket is sock, sock.fileno()))
+        shutdown(woken, how)
+
+    monkeypatch.setattr(socket.socket, "shutdown", record)
+    link.cut()
+    assert held == [(True, -1)]
+    link.cut()  # the socket is already closed: nothing left to shut down
+    assert held == [(True, -1)] and link.cut_socket is sock
+
+
 def test_socket_connect_rechecks_the_deadline_at_the_transport_boundary(
         fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch) -> None:
     client = memory_store.connect(_endpoint(fake("fast").port))
@@ -564,6 +587,13 @@ def test_a_lease_whose_confirmation_stalls_is_a_timeout(fake: Callable[[str], Fa
     assert time.monotonic() - started < 0.6
 
 
+def _admission() -> bytes:
+    event = {"event_id": "e-1", "item": "m-0123456789abcdef", "version": 1, "action": "admit", "trust": "user-authored", "status": "active",
+             "kind": "fact", "scope": "s-1", "title": "t", "statement": "s", "anchors": [], "lineage": [], "valid_from_ms": 0, "valid_until_ms": 0}
+    body = {"op": "append", "project": "p-1", "token": 1, "expected_version": 0, "idempotency_key": "a" * 64, "event": event}
+    return json.dumps(body).encode()
+
+
 def test_a_fsync_recheck_that_stalls_is_a_timeout(fake: Callable[[str], FakeRedis]) -> None:
     server = fake("fast")
     store, endpoint = _store(server)
@@ -571,10 +601,34 @@ def test_a_fsync_recheck_that_stalls_is_a_timeout(fake: Callable[[str], FakeRedi
     store._fsync_failed = True
     server.mode = "stall-waitaof"
     service = memory_store.MemoryStoreService(store)
-    event = {"event_id": "e-1", "item": "m-0123456789abcdef", "version": 1, "action": "admit", "trust": "user-authored", "status": "active",
-             "kind": "fact", "scope": "s-1", "title": "t", "statement": "s", "anchors": [], "lineage": [], "valid_from_ms": 0, "valid_until_ms": 0}
-    body = {"op": "append", "project": "p-1", "token": 1, "expected_version": 0, "idempotency_key": "a" * 64, "event": event}
-    assert service.handle(json.dumps(body).encode(), deadline=time.monotonic() + 0.4) == (503, msc.error_body("MEMORY_TIMEOUT"))
+    assert service.handle(_admission(), deadline=time.monotonic() + 0.4) == (503, msc.error_body("MEMORY_TIMEOUT"))
+
+
+def test_a_fsync_recheck_its_own_watchdog_cut_early_is_a_timeout(
+    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A timed wait that follows the wall clock ends early when that clock steps forward: the watchdog then cuts the stalled
+    WAITAOF while the request clock still has time, and `_late` cannot correct the answer (#614)."""
+    server = fake("fast")
+    store, endpoint = _store(server)
+    store.verify(endpoint.resource, deadline=time.monotonic() + 5)
+    store._fsync_failed = True
+    server.mode = "stall-waitaof"
+    link = store._writer.optimus_link
+    connects = link.connects
+    probes = sum(log.count(b"WAITAOF") for log in server.logs.values())
+
+    class EarlyTimer(threading.Timer):
+        def __init__(self, interval: float, function: Callable[[], None]) -> None:
+            super().__init__(interval / 10, function)
+
+    monkeypatch.setattr(memory_store.threading, "Timer", EarlyTimer)
+    deadline = time.monotonic() + 5
+    result = memory_store.MemoryStoreService(store).handle(_admission(), deadline=deadline)
+    assert time.monotonic() < deadline
+    assert result == (503, msc.error_body("MEMORY_TIMEOUT"))
+    assert store.suspect is True and link.connects == connects
+    assert sum(log.count(b"WAITAOF") for log in server.logs.values()) == probes + 1  # the cut ended a read, not a send
 
 
 @contextmanager
@@ -721,6 +775,37 @@ def test_a_sent_lease_requires_fsync_without_replay_after_a_read_failure(
     assert waits == [2500]  # a server-side cap is distinct from expiration of the socket's full budget
     assert store.suspect is (failure != "zero")
     assert store._fsync_failed is (failure == "zero")
+
+
+@pytest.mark.parametrize(("failure", "code"), [
+    ("budget", "MEMORY_TIMEOUT"), ("watchdog", "MEMORY_TIMEOUT"), ("drop-at-cut", "MEMORY_UNAVAILABLE"),
+    ("drop", "MEMORY_UNAVAILABLE"), ("short", "MEMORY_TIMEOUT"),
+    ("other-socket-cut", "MEMORY_UNAVAILABLE"),
+])
+def test_a_fsync_recheck_classifies_a_typed_timeout_or_its_own_watchdog_cut(
+    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch, failure: str, code: str,
+) -> None:
+    """Unlike the other boundaries, any typed Redis timeout counts here, a shorter socket wait included: its prior result."""
+    server = fake("fast")
+    store, endpoint = _store(server)
+    store.verify(endpoint.resource, deadline=time.monotonic() + 5)
+    store._fsync_failed = True
+    server.mode = "stall-waitaof"  # the probe is two commands; a second reply to the closed socket would break the server thread
+    client = store._writer
+    generation = client.optimus_link.connects
+    original = memory_store.fsync_probe
+
+    def probe(writer: memory_store.redis.Redis, *, timeout_ms: int) -> int:
+        with _interrupted_reply(monkeypatch, writer, failure):
+            return original(writer, timeout_ms=timeout_ms)
+
+    monkeypatch.setattr(memory_store, "fsync_probe", probe)
+    deadline = time.monotonic() + 5
+    result = memory_store.MemoryStoreService(store).handle(_admission(), deadline=deadline)
+    assert time.monotonic() < deadline
+    assert result == (503, msc.error_body(code))
+    assert store.suspect and store._fsync_failed is True
+    assert client.optimus_link.connects == generation
 
 
 def test_every_operation_is_served_since_task_4() -> None:
