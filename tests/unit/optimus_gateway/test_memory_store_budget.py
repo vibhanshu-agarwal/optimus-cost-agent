@@ -396,6 +396,29 @@ def test_a_watchdog_cut_closes_the_budget_before_disconnect(fake: Callable[[str]
     assert link.connects == connects
 
 
+def test_a_watchdog_cut_takes_the_readers_descriptor_before_it_can_wake_the_read(
+    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On Linux the shutdown alone wakes a blocked read: one still holding the descriptor can see end-of-file, which carries no
+    evidence of the cut, instead of a closed socket (#614)."""
+    client = memory_store.connect(_endpoint(fake("fast").port))
+    client.ping()
+    link = client.optimus_link
+    sock = link.connection._sock
+    held: list[tuple[bool, int]] = []
+    shutdown = socket.socket.shutdown
+
+    def record(woken: socket.socket, how: int) -> None:
+        held.append((link.cut_socket is sock, sock.fileno()))
+        shutdown(woken, how)
+
+    monkeypatch.setattr(socket.socket, "shutdown", record)
+    link.cut()
+    assert held == [(True, -1)]
+    link.cut()  # the socket is already closed: nothing left to shut down
+    assert held == [(True, -1)] and link.cut_socket is sock
+
+
 def test_socket_connect_rechecks_the_deadline_at_the_transport_boundary(
         fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch) -> None:
     client = memory_store.connect(_endpoint(fake("fast").port))

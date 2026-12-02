@@ -114,16 +114,20 @@ class Link:
 
     def cut(self) -> None:
         """The deadline's hard stop: shut the live socket, so whatever read is blocked (a handshake, a reply arriving in
-        fragments, an ordinary command) returns at once. The next use reconnects, which is a new generation."""
+        fragments, an ordinary command) returns at once, always as a local closed-socket error. The next use reconnects, which
+        is a new generation."""
         self.deadline = time.monotonic()  # revoke the budget before releasing the blocked caller
         sock = getattr(self.connection, "_sock", None)  # shortcut: redis-py 8 keeps the live socket here; re-check on upgrade
         if sock is not None:
             self.cut_socket = sock
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            sock.close()  # on Windows only closing ends a recv blocked in another thread; shutdown alone waits out its timeout
+            descriptor = sock.detach()  # first: on Linux the shutdown wakes the read, which could see end-of-file before the close
+            if descriptor != -1:  # -1: already closed
+                raw = socket.socket(sock.family, sock.type, sock.proto, fileno=descriptor)
+                try:
+                    raw.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                raw.close()  # on Windows only closing ends a recv blocked in another thread; shutdown alone waits out its timeout
 
 
 class DeadlinePassed(RedisConnectionError):

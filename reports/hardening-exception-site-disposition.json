@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:d3a21650c3bc0899642026b561538012d4114c0a0ab27c59f2a57d6a2920474b",
+  "source_sha256": "sha256:ad417dc24ee4fbb95bae36e59a4634e6e2d96817600518017aefd86bc5d1e86c",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -8693,8 +8693,8 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.Link.cut",
       "kind": "except",
-      "line": 124,
-      "column": 13,
+      "line": 128,
+      "column": 17,
       "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
       "occurrence": 1,
       "caught": "OSError",
@@ -8719,7 +8719,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store._pipeline",
       "kind": "except",
-      "line": 262,
+      "line": 266,
       "column": 9,
       "fingerprint": "sha256:a71f64a5e37ad64c950a50f042158f5b8a088c4fdbd01b686fcf57a8e2ff4788",
       "occurrence": 1,
@@ -8745,7 +8745,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._served",
       "kind": "except",
-      "line": 1201,
+      "line": 1205,
       "column": 13,
       "fingerprint": "sha256:69c40317814bf4cfafb094e090ef4c3999c9272687cb2acdc11dfac15a0b087c",
       "occurrence": 1,
@@ -8775,7 +8775,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore.episode_compare",
       "kind": "except",
-      "line": 1308,
+      "line": 1312,
       "column": 9,
       "fingerprint": "sha256:11c855d15ec12488712b46e1456049b24c0b857b82a63a76a99807fd9d488b9c",
       "occurrence": 1,
@@ -8800,7 +8800,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore.episodes",
       "kind": "except",
-      "line": 1345,
+      "line": 1349,
       "column": 13,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -8825,7 +8825,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore.episode_held",
       "kind": "except",
-      "line": 1372,
+      "line": 1376,
       "column": 13,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -8850,7 +8850,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._op_episode_purge",
       "kind": "except",
-      "line": 1393,
+      "line": 1397,
       "column": 9,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -8875,7 +8875,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService.held",
       "kind": "except",
-      "line": 1872,
+      "line": 1876,
       "column": 17,
       "fingerprint": "sha256:46b9d31c2372c205f2d8ee5b83f518d7eefe610556d22fa2286df524e7d8df8d",
       "occurrence": 1,
@@ -8900,7 +8900,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService._archive_only",
       "kind": "except",
-      "line": 1902,
+      "line": 1906,
       "column": 9,
       "fingerprint": "sha256:57456e8e01bafdba58a9f8963cdbf7a0098251a89c1910ca96f986692ffd6ae7",
       "occurrence": 1,
@@ -8921,7 +8921,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService._serve",
       "kind": "except",
-      "line": 1953,
+      "line": 1957,
       "column": 9,
       "fingerprint": "sha256:5cdcb570481c02d3d26f1c797cffa6579ed549bfef3e46f153681d10ac7c4a45",
       "occurrence": 1,
@@ -8947,7 +8947,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.build_memory_store_service",
       "kind": "except",
-      "line": 1970,
+      "line": 1974,
       "column": 5,
       "fingerprint": "sha256:c961be26ca877e6f87fcd51c7de4680499efb2b93a97c40e2418dd7c3cd41310",
       "occurrence": 1,
@@ -9752,15 +9752,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:c23650196f7e0a3f0f7a02af927d7db9e88ccd22",
-    "previous_source_pin": "git-sha1:025df9e2d87eb5dd6dcc887d1fdf3a396951099c",
-    "previous_report_sha256": "sha256:3145614bc7cfa9ba6ed4f74f931fd792f79c26476992719ca0770412c1b620ca",
-    "preserved_rows": 392,
-    "relocated_rows": 0,
+    "source_pin": "git-sha1:df4cb478218165759be03022eb622f21802ca8c9",
+    "previous_source_pin": "git-sha1:c23650196f7e0a3f0f7a02af927d7db9e88ccd22",
+    "previous_report_sha256": "sha256:229d34c19a77cd1957f03503d9758ff1b66c5f69ff536839ec3d2f8586ff30c7",
+    "preserved_rows": 381,
+    "relocated_rows": 11,
     "reviewed_successor_rows": 0,
     "added_rows": 0,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the fsync recheck's watchdog-cut classification on top of the source pin. 0 sites moved; no site was added or retired; the config digest is unchanged."
+    "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the watchdog's cut takes the descriptor before its shutdown, on top of the source pin. 11 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -10251,6 +10251,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) for Task 6: origin/main a73bdb3 merged in (tools only) and the gold-reader preflight's reader fix on top of the source pin. 0 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:c23650196f7e0a3f0f7a02af927d7db9e88ccd22",
+      "previous_source_pin": "git-sha1:025df9e2d87eb5dd6dcc887d1fdf3a396951099c",
+      "previous_report_sha256": "sha256:3145614bc7cfa9ba6ed4f74f931fd792f79c26476992719ca0770412c1b620ca",
+      "preserved_rows": 392,
+      "relocated_rows": 0,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the fsync recheck's watchdog-cut classification on top of the source pin. 0 sites moved; no site was added or retired; the config digest is unchanged."
     }
   ]
 }
