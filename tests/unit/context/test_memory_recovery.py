@@ -7,6 +7,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -32,14 +33,22 @@ def _git(cwd: Path, *args: str) -> str:
                           stdin=subprocess.DEVNULL).stdout
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    path = tmp_path / "repo"
+@pytest.fixture(scope="module")
+def _repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One committed repository per module; each test gets its own copy instead of three git subprocesses."""
+    path = tmp_path_factory.mktemp("repo-template") / "repo"
     path.mkdir()
     _git(path, "init", "-q")
     (path / "README.md").write_text("x", encoding="utf-8")
     _git(path, "add", "README.md")
     _git(path, "commit", "-q", "-m", "first")
+    return path
+
+
+@pytest.fixture
+def repo(tmp_path: Path, _repo_template: Path) -> Path:
+    path = tmp_path / "repo"
+    shutil.copytree(_repo_template, path)
     return path
 
 
