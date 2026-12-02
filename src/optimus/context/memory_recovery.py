@@ -49,7 +49,7 @@ import shutil
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -157,6 +157,27 @@ def _durable_json(path: Path, value: Any) -> None:
         raise
 
 
+def _pending_retired(retiring: Sequence[Any], entries: Sequence[Mapping[str, Any]], removed: set[str] | frozenset[str] = frozenset()) -> set[str]:
+    """Plan 12.16: the duplicates whose supersession was sent but never decided, to withdraw at restore. `removed` is what the
+    restore withdraws or purges anyway. An attempt is withdrawn only when, in the restored state, the copy holds the duplicate at
+    the attempt's version and its keeper at the named version survives (nothing the copy says is lost). When the copy holds the
+    duplicate otherwise (another version, or without a surviving keeper), whether the merge happened is unknown and the restore
+    is refused."""
+    live = {(entry["item"], entry["version"]) for entry in entries if entry.get("status") == "active" and entry["item"] not in removed}
+    found: set[str] = set()
+    for attempt in retiring:
+        if not isinstance(attempt, list) or len(attempt) != 3:
+            continue
+        item, version, keeper = attempt
+        keeper_id, _, keeper_version = str(keeper).removeprefix("duplicate-of:").partition("@")
+        if (item, version) in live and keeper_version.isdigit() and (keeper_id, int(keeper_version)) in live:
+            found.add(item)
+        elif any(live_item == item for live_item, _v in live):
+            raise RecoveryError("RECOVERY_RETIREMENT_UNRESOLVED", "Not restored: a duplicate lesson in that copy was being merged "
+                                "into one the copy does not hold, and whether that merge happened is unknown. Nothing was changed.")
+    return found
+
+
 @dataclass
 class RecoveryState:
     project: str
@@ -167,6 +188,8 @@ class RecoveryState:
     withdrawn: list[str] = field(default_factory=list)  # items withdrawn or purged through this host, newest last
     purged: list[str] = field(default_factory=list)  # items purged through this host: the journal must still show each one
     cleanup_pending: list[str] = field(default_factory=list)  # withdrawn items older generations may still hold
+    # Plan 12.16: supersessions sent and not yet decided, each [item, its version, "duplicate-of:<keeper>@<version>"]
+    retiring: list[list[Any]] = field(default_factory=list)
     prior: list[str] = field(default_factory=list)  # earlier locations that may still hold managed copies
     revision: int = 0  # moves with every confirmed change, so an export knows whether it saw the latest
     mapped_from: str | None = None  # the earlier project id a confirmed mapping restored this project from (M21)
@@ -569,6 +592,35 @@ class Recovery:
                         target.append(item)
                 del state.withdrawn[:-10_000]
                 del state.purged[:-10_000]
+            elif action == "supersede_duplicate":
+                # Plan 12.16: a restore from an older copy re-retires the duplicate; its text equals the keeper's, so nothing in an
+                # older generation needs cleaning up
+                if item not in state.withdrawn:
+                    state.withdrawn.append(item)
+                    del state.withdrawn[:-10_000]
+                state.retiring[:] = [entry for entry in state.retiring if entry[0] != item]  # decided: it is retired
+        self._state.update(change)
+
+    def retiring(self, item: str, version: int, keeper: str) -> None:
+        """Plan 12.16 (Codex CP1, on Fable finding 2): before a duplicate's supersession is dispatched, the host durably journals
+        it as pending. A confirmed reply moves it to the withdrawn list (`written`); a definite refusal clears it (`retire_refused`);
+        an unresolved one stays pending, and a restore withdraws it, so a lost reply never lets an older copy serve it again."""
+        attempt = [item, version, keeper]
+
+        def change(state: RecoveryState) -> None:
+            if attempt not in state.retiring:
+                state.retiring.append(attempt)
+                del state.retiring[:-10_000]
+        self._state.update(change)
+
+    def retire_refused(self, item: str, version: int, keeper: str) -> None:
+        """The store definitely refused this exact supersession: the item stays active, and a restore keeps it so. Another
+        attempt for the same item stays as it is."""
+        attempt = [item, version, keeper]
+
+        def change(state: RecoveryState) -> None:
+            if attempt in state.retiring:
+                state.retiring.remove(attempt)
         self._state.update(change)
 
     def purging(self, item: str) -> None:
@@ -841,7 +893,8 @@ class Recovery:
         if current and mapped and mapped.get("key") != current.get("key"):
             raise RecoveryError("RECOVERY_MAPPING_MISMATCH", "That copy was written for another workspace's registration; nothing was restored.")
         known = self._state.load()
-        withdrawn, purged = sorted(set(known.withdrawn)), sorted(set(known.purged))
+        removed = set(known.withdrawn) | set(known.purged)
+        withdrawn, purged = sorted(set(known.withdrawn) | _pending_retired(known.retiring, entries, removed)), sorted(set(known.purged))
         held, changed = check_anchors(entries, workspace, excluded=set(withdrawn) | set(purged))
         batches = [entries[n:n + BATCH] for n in range(0, len(entries), BATCH)] or [[]]
         if len(batches[-1]) == BATCH:

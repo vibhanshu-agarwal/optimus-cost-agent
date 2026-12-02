@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import logging
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -41,6 +42,7 @@ MAX_CHECKPOINTS: Final = 20  # what the store keeps per project (memory_store_co
 CHECKPOINT_TRIES: Final = 3
 _OBJECTIVE_REASONS: Final = frozenset({"task_request", "ambiguous_assertion", "durable_marker"})
 _DAY_MS: Final = 24 * 3600 * 1000
+_LOG = logging.getLogger(__name__)
 _CHANGED: Final = {"withdrawn": "was forgotten", "purged": "was deleted", "reverify": "needs re-verification: what it rested on changed"}
 
 
@@ -58,15 +60,20 @@ class Settled:
     # Planning stopped on the model's own reply, which was delivered: a refusal (PLANNING_MODEL_REFUSED) or an answer
     # (PLANNING_ANSWERED, #512), never a completed task. The outcome stays as settled (Codex CP4 review 18, ruling 2).
     responded: bool = False
+    # Plan 12.16: the host facts captured at the settlement handoff for the plaintext task archive (`EpisodeFacts`), in RAM;
+    # screened on the writer, and sent only as the checkpoint's checked episode. None: no episode for this turn.
+    episode: Any = None
 
 
 class Continuity:
     """One session's continuity against its project's store. `clock` is milliseconds since the epoch."""
 
     def __init__(self, store: Any, *, workspace: Path, worktree: str, session: str,
-                 clock: Callable[[], int] = lambda: int(time.time() * 1000), git: Callable[..., str | None] = _git) -> None:
+                 clock: Callable[[], int] = lambda: int(time.time() * 1000), git: Callable[..., str | None] = _git,
+                 sanitize: Callable[[str], str] | None = None) -> None:
         self._store, self._workspace, self._worktree, self._session = store, workspace, worktree, session
         self._clock, self._git = clock, git
+        self._sanitize = sanitize  # Plan 12.16: the persistence sanitizer an episode's text must pass; None: no episodes
         self._lock = threading.Lock()
         self._objective: str | None = None
         self._amendments: collections.deque[str] = collections.deque(maxlen=MAX_AMENDMENTS)
@@ -156,18 +163,49 @@ class Continuity:
             verification=tuple(settled.verification[:32]),
             remaining=() if (settled.outcome == "completed" and not settled.responded) or settled.pending
             else (f"{settled.run_id}:{RESPONDED if settled.responded else _opaque(settled.outcome)}",))
+        episode = self._episode(settled.episode)
         for attempt in range(CHECKPOINT_TRIES):
             try:
                 with self._store.lease() as token:
-                    result = self._store.checkpoint(token, point)
+                    result = self._store.checkpoint(token, point, **({"episode": episode} if episode is not None else {}))
                 return bool(result.durable_state == "confirmed")
             except MemoryStoreRefused as refused:
+                if refused.code == "REQUEST_INVALID" and episode is not None:
+                    # a Gateway without the episode shape (or a validator drift) never costs the ordinary checkpoint
+                    _LOG.warning("The Gateway refused this checkpoint's episode (REQUEST_INVALID); the checkpoint is sent without it")
+                    episode = None
+                    with contextlib.suppress(MemoryStoreRefused, MemoryStoreUnavailable):
+                        with self._store.lease() as token:
+                            return bool(self._store.checkpoint(token, point).durable_state == "confirmed")
+                    return False
                 if refused.code != "LEASE_HELD" or attempt == CHECKPOINT_TRIES - 1:
                     return False
                 time.sleep(0.2)
             except MemoryStoreUnavailable:
                 return False
         return False
+
+    def _episode(self, facts: Any) -> dict[str, Any] | None:
+        """The checked episode for the archive, or None: no facts, no sanitizer, an unsafe or uncheckable checkpoint field, or
+        any fault while screening (the checkpoint still settles without it). The subject is that exact commit's, from git."""
+        if facts is None or self._sanitize is None:
+            return None
+        from optimus.context import memory_episode
+
+        try:
+            subject = None
+            if facts.head:
+                text = (self._git(self._workspace, "log", "-1", "--format=%s", facts.head, "--") or "").strip()
+                subject = text if text and len(text.splitlines()) == 1 else None
+            envelope = memory_episode.summarize(facts, subject=subject, workspace=self._workspace, sanitize=self._sanitize,
+                                                render=_opaque)
+            if envelope is None:
+                _LOG.warning("Memory episode declined: its branch failed screening or could not be checked; this checkpoint has no "
+                             "episode")
+            return envelope
+        except Exception as exc:  # noqa: BLE001 - an episode that cannot be screened is declined, never sent unscreened
+            _LOG.warning("Memory episode screening failed (%s); this checkpoint has no episode", type(exc).__name__)
+            return None
 
     # --- the brief ---------------------------------------------------------------------------------------------------------
 

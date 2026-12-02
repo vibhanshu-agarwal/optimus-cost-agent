@@ -51,6 +51,7 @@ def _turn_with(tmp_path: Path, failure: Any = None, runner: Runner | None = None
         ((item, *_),) = _events_any(store)
         if failure is not None:
             store.page = failure(store.page)  # type: ignore[method-assign]
+            store.page_at = failure(store.page_at)  # type: ignore[method-assign]  # Plan 12.16: serving lists through page_at
         response = await rpc(adapter, prompt_request(session_id, "May I push?", "p-2"))
         assert response["result"]["stopReason"] == "end_turn", "memory never stops the turn"
         return str(item)

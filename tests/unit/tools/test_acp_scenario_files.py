@@ -75,6 +75,16 @@ def _broken(change) -> dict:
         pytest.param(lambda s: s["steps"].append({"id": "m", "set_mode": None}), "set_mode is a mode id", id="set-mode-null"),
         pytest.param(lambda s: s["steps"].append({"id": "c", "set_config": None}), "set_config is", id="set-config-null"),
         pytest.param(lambda s: s["steps"].append({"id": "c", "set_config": {"key": "mode"}}), "set_config is", id="set-config-without-value"),
+        # Plan 12.16 Task 5: needs, capture with {{name}} placeholders, and answers by option kind
+        pytest.param(lambda s: s.update(needs=["redis"]), "needs is a non-empty list", id="needs-unknown-feature"),
+        pytest.param(lambda s: s.update(needs=[]), "needs is a non-empty list", id="needs-empty"),
+        pytest.param(lambda s: s.update(needs=[["memory_store"]]), "needs is a non-empty list", id="needs-unhashable"),
+        pytest.param(lambda s: s["steps"][1].update(prompt="/memory episodes purge {{ep}}"), "an earlier step captured", id="placeholder-never-captured"),
+        pytest.param(lambda s: (s["steps"][0].update(capture={"ep": "ep-[0-9a-f]+"})), "exactly one group", id="capture-without-a-group"),
+        pytest.param(lambda s: (s["steps"][0].update(capture={"Ep": "(x)"})), "capture maps a lower-case name", id="capture-name-not-lower-case"),
+        pytest.param(lambda s: s["steps"][0].update(answers=["kind:sometimes"]), "answers is a list of optionIds or 'kind:", id="answer-unknown-kind"),
+        pytest.param(lambda s: (s["steps"][0].update(capture={"ep": "(x)"}), s["steps"][1].update(capture={"ep": "(y)"})),
+                     "captured only once", id="capture-rebound"),
     ],
 )
 def test_a_malformed_scenario_is_refused_never_raised(change, why) -> None:
@@ -99,3 +109,17 @@ def test_reserved_model_labels_read_the_model_the_agent_names(text, label, model
 def test_every_scenario_file_is_valid_json_with_steps() -> None:
     for name in SCENARIOS:
         assert json.loads((SCENARIO_DIR / f"{name}.json").read_text(encoding="utf-8"))["steps"], name
+
+
+def test_captures_feed_later_steps_and_kind_answers_are_valid() -> None:
+    """Plan 12.16 Task 5: a value one step captures may be named by a later prompt and expected text; a kind answer is valid."""
+    from tests.support.acp_scenarios import fill
+
+    local = copy.deepcopy(SOUND)
+    local["needs"] = ["memory_store", "usage_ledger"]
+    local["steps"][1]["capture"] = {"ep": "`(ep-[0-9a-f]{16})`"}
+    local["steps"].append({"id": "use", "prompt": "/memory episodes purge {{ep}}", "answers": ["kind:allow_once"],
+                           "expect": {"calls": ["answer"], "stop": ["end_turn", None], "text": "Deleted `{{ep}}`", "usage": "none"}})
+    assert scenario_problems("x", local) == []
+    assert fill("purge {{ep}} and {{other}}", {"ep": "ep-0123456789abcdef"}) == "purge ep-0123456789abcdef and {{other}}"
+

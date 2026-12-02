@@ -1,0 +1,350 @@
+{
+ "checkpoint_2": {
+  "fixes": [
+   "311383f",
+   "784aec2",
+   "d800b9c",
+   "30a3d79",
+   "5aa25d2",
+   "edc2041",
+   "9526b92",
+   "7968e8a"
+  ],
+  "live_redis_disposition": "Operator disposition, explicit: \"Accept CP2\" (1 Dec 2026), answering whether to accept checkpoint 2 with live Redis progress left unverified. Redis progress during SQL refusal is shown only with the in-process Redis stand-in (an orchestration check); live Redis progress is not verified at CP2",
+  "note": "commit d800b9c's message says the cohort is 16 + 14; it is 16 + 13",
+  "open_items": [
+   "the driver's public-control replay failed control C04 once in a slow run and never reproduced; Codex named two races that could cause it, both fixed in edc2041 (same-owner lease scopes serialized on the host; the replay settles on unfinished jobs). A forced 0.3 s hand-off delay fails the old settle loop at the first admission and passes the new one; C04's exact failure was not reproduced, so the cause is likely, not proven",
+   "the production ledger role's grants remain unverified (no such role on this machine)"
+  ],
+  "operator_acceptance": {
+   "accepted_head": "git:7968e8a20d39373691276cc1c86f48eab0d27813",
+   "carried_forward": [
+    "the gold holder (Codex) checks the driver's gold reader on the real gold, pass or fail only, before Task 6 opens it",
+    "the production ledger role's grants remain unverified",
+    "live Redis progress during SQL refusal remains unverified"
+   ],
+   "date": "2026-12-01",
+   "words": "Accept CP2"
+  },
+  "release": "operator \"Release container\" for CP2, 1 Dec 2026: the same throwaway postgres:16-alpine setup, removed at exit (verified 0 and 0)",
+  "revert_checks": {
+   "released_sql": {
+    "caught": 11,
+    "checks": {
+     "a lost commit is reported uncertain, never done": true,
+     "a page never shows a purge marker": true,
+     "a purge confirmation reads only the supplied project's row": true,
+     "a purge on an unlogged table is refused": true,
+     "a purge rechecks the confirmed row digest": true,
+     "a purge rechecks the ledger instance": true,
+     "archive SQL ends inside the request deadline (clip and cancel)": true,
+     "the page locks its rows against the purge": true,
+     "the purge commits synchronously whatever the role's default": true,
+     "the purge's SQL predicate stays within the supplied project": true,
+     "the runbook's UPDATE changes nothing unless durable": true
+    },
+    "total": 11
+   },
+   "unit": {
+    "caught": 19,
+    "total": 19
+   }
+  },
+  "reviews": {
+   "1": "Fable 5.2 high, ACCEPT WITH CHANGES, 13 findings (#738 comment 7299665261)",
+   "2": "Codex gpt-6.2-sol high, session 01a22fb8-142c-7043-a0f2-8e4988fd74c4, ACCEPT WITH CHANGES (#738 comment 7300190267)",
+   "3": "Codex resume #1 of session 01a22fb8, ACCEPT WITH CHANGES (#738 comment 7302497370)",
+   "4": "Codex resume #2 of session 01a22fb8, ACCEPT WITH CHANGES (#738 comment 7303131565)",
+   "5": "Codex resume #3, ACCEPT WITH CHANGES (#738 comment 7305733882)",
+   "6": "Codex resume #4, ACCEPT WITH CHANGES: minors fixed, only EOF blank lines, live Redis awaiting the operator (#738 comment 7306121410)"
+  },
+  "rulings": [
+   "Redis progress during SQL refusal stays on the in-process Redis stand-in: the plan does not require a released Redis there, and Fable accepted it; Codex review 2 asked for a released Redis or a disposition",
+   "the two-Gateway race runs the Gateway's own archive code in two OS processes (one lane replaying, one service purging through its route handler), not two HTTP servers",
+   "MEMORY_BUSY is a refusal only on the task-history routes; the gold holder preflights the driver's gold reader before Task 6"
+  ],
+  "run_r2": {
+   "release": "operator \"Release container\" (second CP2 run), 1 Dec 2026; removed at exit (verified 0 and 0)",
+   "revert_checks": {
+    "released_sql": {
+     "caught": 11,
+     "total": 11
+    },
+    "unit": {
+     "caught": 22,
+     "note": "R2-new3 dropped: superseded by R3-N3 (its anchor no longer exists)",
+     "total": 22
+    }
+   },
+   "store_suite": {
+    "cases": {
+     "test_003_upgrades_a_002_ledger_in_place_and_reports_need_every_pin": "PASSED",
+     "test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders[purge_paused_before_its_commit]": "PASSED",
+     "test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders[replay_paused_before_the_key_decision]": "PASSED",
+     "test_a_failed_http_send_releases_the_postgres_locks_and_slot": "PASSED",
+     "test_a_failed_send_releases_every_lock_and_slot": "PASSED",
+     "test_a_lost_commit_and_a_lost_reply_are_reconciled_by_the_same_action": "PASSED",
+     "test_a_purge_marker_is_final_and_a_replay_cannot_revive_it": "PASSED",
+     "test_a_purge_that_got_there_first_is_never_shown": "PASSED",
+     "test_a_purge_waiting_on_a_page_answers_timeout_before_the_request_deadline": "PASSED",
+     "test_a_replay_from_another_os_process_never_revives_a_purge": "PASSED",
+     "test_a_schema_conflict_is_reported_and_nothing_is_half_applied": "PASSED",
+     "test_an_insert_never_replaces_and_the_status_snapshot_counts_markers": "PASSED",
+     "test_an_unlogged_table_refuses_the_purge_and_the_runbook_changes_nothing": "PASSED",
+     "test_archive_first_use_and_ingest_race_on_a_002_ledger[0]": "PASSED",
+     "test_archive_first_use_and_ingest_race_on_a_002_ledger[1]": "PASSED",
+     "test_archive_first_use_and_ingest_race_on_a_002_ledger[2]": "PASSED",
+     "test_archive_only_startup_creates_the_whole_ledger": "PASSED",
+     "test_ddl_refusal_is_migration_denied_with_nothing_applied_and_the_cursor_untouched": "PASSED",
+     "test_more_than_twenty_episodes_are_kept": "PASSED",
+     "test_redis_progresses_while_sql_refuses": "PASSED",
+     "test_stale_digest_wrong_ledger_and_another_project_are_refused": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[DELETE FROM optimus_usage.memory_episode]": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[TRUNCATE optimus_usage.memory_episode]": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET session = 'other']": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET summary = 'x', summary_sha256 = summary_sha256]": "PASSED",
+     "test_the_http_route_writes_the_page_while_its_postgres_row_locks_are_held": "PASSED",
+     "test_the_page_holds_its_row_locks_through_the_send_and_a_purge_waits": "PASSED",
+     "test_the_purge_is_durable_under_an_asynchronous_commit_role_across_a_crash": "PASSED",
+     "test_the_role_and_its_grants_are_recorded_before_003": "PASSED",
+     "test_the_runbook_erases_an_orphaned_scope_and_leaves_its_sibling": "PASSED"
+    },
+    "log": {
+     "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task4\\cp2-stores-r2.log",
+     "sha256": "hex:e098e611930767274f5d1bc73fd58d12016ab4e70b35346e3b79daaeaa4f8c93"
+    },
+    "passed": 30,
+    "total": 30
+   },
+   "tested_head": "git:5aa25d2cf3a29c5b189d82bd8e8256521ae9e57d"
+  },
+  "run_r3": {
+   "release": "operator \"Release container\" (third CP2 run), 1 Dec 2026; attempt r3 passed 30/30 but one SQL revert anchor had moved (the purge's SET LOCAL now runs through the budget guard), so the script reran as r3b under the same release; removed at exit (verified 0 and 0)",
+   "revert_checks": {
+    "released_sql": {
+     "caught": 11,
+     "total": 11
+    },
+    "unit": {
+     "caught": 26,
+     "total": 26
+    }
+   },
+   "store_suite": {
+    "cases": {
+     "test_003_upgrades_a_002_ledger_in_place_and_reports_need_every_pin": "PASSED",
+     "test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders[purge_paused_before_its_commit]": "PASSED",
+     "test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders[replay_paused_before_the_key_decision]": "PASSED",
+     "test_a_failed_http_send_releases_the_postgres_locks_and_slot": "PASSED",
+     "test_a_failed_send_releases_every_lock_and_slot": "PASSED",
+     "test_a_lost_commit_and_a_lost_reply_are_reconciled_by_the_same_action": "PASSED",
+     "test_a_purge_marker_is_final_and_a_replay_cannot_revive_it": "PASSED",
+     "test_a_purge_that_got_there_first_is_never_shown": "PASSED",
+     "test_a_purge_waiting_on_a_page_answers_timeout_before_the_request_deadline": "PASSED",
+     "test_a_replay_from_another_os_process_never_revives_a_purge": "PASSED",
+     "test_a_schema_conflict_is_reported_and_nothing_is_half_applied": "PASSED",
+     "test_an_insert_never_replaces_and_the_status_snapshot_counts_markers": "PASSED",
+     "test_an_unlogged_table_refuses_the_purge_and_the_runbook_changes_nothing": "PASSED",
+     "test_archive_first_use_and_ingest_race_on_a_002_ledger[0]": "PASSED",
+     "test_archive_first_use_and_ingest_race_on_a_002_ledger[1]": "PASSED",
+     "test_archive_first_use_and_ingest_race_on_a_002_ledger[2]": "PASSED",
+     "test_archive_only_startup_creates_the_whole_ledger": "PASSED",
+     "test_ddl_refusal_is_migration_denied_with_nothing_applied_and_the_cursor_untouched": "PASSED",
+     "test_more_than_twenty_episodes_are_kept": "PASSED",
+     "test_redis_progresses_while_sql_refuses": "PASSED",
+     "test_stale_digest_wrong_ledger_and_another_project_are_refused": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[DELETE FROM optimus_usage.memory_episode]": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[TRUNCATE optimus_usage.memory_episode]": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET session = 'other']": "PASSED",
+     "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET summary = 'x', summary_sha256 = summary_sha256]": "PASSED",
+     "test_the_http_route_writes_the_page_while_its_postgres_row_locks_are_held": "PASSED",
+     "test_the_page_holds_its_row_locks_through_the_send_and_a_purge_waits": "PASSED",
+     "test_the_purge_is_durable_under_an_asynchronous_commit_role_across_a_crash": "PASSED",
+     "test_the_role_and_its_grants_are_recorded_before_003": "PASSED",
+     "test_the_runbook_erases_an_orphaned_scope_and_leaves_its_sibling": "PASSED"
+    },
+    "log": {
+     "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task4\\cp2-stores-r3b.log",
+     "sha256": "hex:933773adfcb096d71ff5852977492a40fc89f9824f77b858a6961f162ad55d95"
+    },
+    "passed": 30,
+    "total": 30
+   },
+   "targeted_unit_set": "6429 passed, 34 skipped, 0 failed on edc2041 (gateway, acp, context, docs, driver and inventory gates)",
+   "tested_head": "git:edc2041694a5e1f09cb18fc07befb208d1823740"
+  },
+  "store_suite": {
+   "cases": {
+    "test_003_upgrades_a_002_ledger_in_place_and_reports_need_every_pin": "PASSED",
+    "test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders[purge_paused_before_its_commit]": "PASSED",
+    "test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders[replay_paused_before_the_key_decision]": "PASSED",
+    "test_a_failed_send_releases_every_lock_and_slot": "PASSED",
+    "test_a_lost_commit_and_a_lost_reply_are_reconciled_by_the_same_action": "PASSED",
+    "test_a_purge_marker_is_final_and_a_replay_cannot_revive_it": "PASSED",
+    "test_a_purge_that_got_there_first_is_never_shown": "PASSED",
+    "test_a_purge_waiting_on_a_page_answers_timeout_before_the_request_deadline": "PASSED",
+    "test_a_replay_from_another_os_process_never_revives_a_purge": "PASSED",
+    "test_a_schema_conflict_is_reported_and_nothing_is_half_applied": "PASSED",
+    "test_an_insert_never_replaces_and_the_status_snapshot_counts_markers": "PASSED",
+    "test_an_unlogged_table_refuses_the_purge_and_the_runbook_changes_nothing": "PASSED",
+    "test_archive_first_use_and_ingest_race_on_a_002_ledger[0]": "PASSED",
+    "test_archive_first_use_and_ingest_race_on_a_002_ledger[1]": "PASSED",
+    "test_archive_first_use_and_ingest_race_on_a_002_ledger[2]": "PASSED",
+    "test_archive_only_startup_creates_the_whole_ledger": "PASSED",
+    "test_ddl_refusal_is_migration_denied_with_nothing_applied_and_the_cursor_untouched": "PASSED",
+    "test_more_than_twenty_episodes_are_kept": "PASSED",
+    "test_redis_progresses_while_sql_refuses": "PASSED",
+    "test_stale_digest_wrong_ledger_and_another_project_are_refused": "PASSED",
+    "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[DELETE FROM optimus_usage.memory_episode]": "PASSED",
+    "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[TRUNCATE optimus_usage.memory_episode]": "PASSED",
+    "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET session = 'other']": "PASSED",
+    "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET summary = 'x', summary_sha256 = summary_sha256]": "PASSED",
+    "test_the_http_route_writes_the_page_while_its_postgres_row_locks_are_held": "PASSED",
+    "test_the_page_holds_its_row_locks_through_the_send_and_a_purge_waits": "PASSED",
+    "test_the_purge_is_durable_under_an_asynchronous_commit_role_across_a_crash": "PASSED",
+    "test_the_role_and_its_grants_are_recorded_before_003": "PASSED",
+    "test_the_runbook_erases_an_orphaned_scope_and_leaves_its_sibling": "PASSED"
+   },
+   "log": {
+    "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task4\\cp2-stores-r1.log",
+    "sha256": "hex:231a166e979de07d80745d28b1af3ab02386204071006b4334127821ed1b7582"
+   },
+   "passed": 29,
+   "total": 29
+  },
+  "tested_head": "git:30a3d79691d29918c825015bd9df071f76fd9432"
+ },
+ "durable_purge_across_crash": {
+  "how": "a role whose default synchronous_commit is off purges; the purge's own SET LOCAL makes it 'local' with fsync on; docker kill --signal=KILL, start, then the marker is present and no live payload remains",
+  "purge": {
+   "fsync": "on",
+   "result": "purged",
+   "synchronous_commit": "local"
+  },
+  "role_default": "off"
+ },
+ "head": "git:e10d05c3c70e91c7a9e2413919b02d05071a47cf",
+ "limits": [
+  "two Gateway processes are modelled as separate UsageStore sessions plus one replay from a spawned OS process, not two full Gateway servers",
+  "the mapped restore is shown by the copy-module checks (no episode or outcome op reachable from copy code), not by a restore run",
+  "ACP denial and expiry run through the real ACP confirmation in unit tests, not through Zed or acpx (Task 5)"
+ ],
+ "plan": "Plan 12.16 Task 4 (#738)",
+ "postgres": {
+  "attempts": {
+   "r1": "26 of 26 passed; the revert-check step failed to start (a /c/ path handed to Windows Python)",
+   "r2": "26 of 26 passed; 6 of 7 SQL revert checks caught: dropping the page's summary filter went unnoticed because the race case always ended ARCHIVE_BUSY under repeatable read",
+   "r3": "the recorded run, after the race case also browses once the marker is committed and requires an empty page"
+  },
+  "container": "p1216-m6-t4-pg",
+  "endpoint": "127.0.0.1:55433",
+  "image": "postgres:16-alpine",
+  "image_id": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
+  "log": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task4\\task4-stores-r3.log",
+   "sha256": "hex:6b3451428218f5cd788a0fac03c69771287d3e670f483f533281ab497be0d1b4"
+  },
+  "login": {
+   "createdb": true,
+   "createrole": true,
+   "database_create": true,
+   "limit": "the container's own login, a superuser; no production ledger role exists on this machine",
+   "role": "p1216",
+   "superuser": true,
+   "synchronous_commit": "on"
+  },
+  "password": "random per run, in the run's environment only; never written or printed",
+  "server_version": "16.16",
+  "teardown": "container and volume removed at exit (verified 0 and 0)",
+  "volume": "p1216-m6-t4-pgdata"
+ },
+ "release": "operator \"Release container\", 1 Dec 2026: a throwaway Postgres for Task 4's database tests",
+ "revert_checks": {
+  "note": "the unit misses (digest and ledger rechecks) live in SQL and are caught by the released checks",
+  "released_sql": {
+   "caught": 7,
+   "checks": {
+    "a lost commit is reported uncertain, never done": true,
+    "a page never shows a purge marker": true,
+    "a purge rechecks the confirmed row digest": true,
+    "a purge rechecks the ledger instance": true,
+    "the page locks its rows against the purge": true,
+    "the purge commits synchronously whatever the role's default": true,
+    "the purge's SQL predicate stays within the supplied project": true
+   },
+   "total": 7
+  },
+  "unit": {
+   "caught": 9,
+   "checks": {
+    "a cursor from another ledger is refused": true,
+    "a page's slot comes back on every exit": true,
+    "a purge rechecks the confirmed row digest": false,
+    "a purge rechecks the ledger instance": false,
+    "a read-only session never purges": true,
+    "an unconfirmed purge is reconciled by the same action": true,
+    "browse pages are bounded": true,
+    "only the episode operations reach the archive": true,
+    "the cursor is sealed to the supplied project": true,
+    "the host binds a confirmation to its project": true,
+    "the route keeps the page's locks until the reply is written": true
+   },
+   "total": 11
+  }
+ },
+ "runbook": {
+  "path": "docs/runbooks/memory-episode-archive.md",
+  "proof": "test_the_runbook_erases_an_orphaned_scope_and_leaves_its_sibling executes the runbook's own runbook-sql blocks (inventory, sessions, purge-scope, verify) across docker restart"
+ },
+ "schema": "plan12-memory-m6.episode-purge-and-scope.v1",
+ "store_suite": {
+  "command": "pytest --no-cov -m requires_plan12_m6_stores tests/integration/memory/test_learning_m6.py tests/integration/memory/test_episode_purge_m6.py",
+  "task3_cohort_rerun": {
+   "cases": {
+    "test_003_upgrades_a_002_ledger_in_place_and_reports_need_every_pin": "PASSED",
+    "test_a_purge_marker_is_final_and_a_replay_cannot_revive_it": "PASSED",
+    "test_a_schema_conflict_is_reported_and_nothing_is_half_applied": "PASSED",
+    "test_an_insert_never_replaces_and_the_status_snapshot_counts_markers": "PASSED",
+    "test_archive_first_use_and_ingest_race_on_a_002_ledger[0]": "PASSED",
+    "test_archive_first_use_and_ingest_race_on_a_002_ledger[1]": "PASSED",
+    "test_archive_first_use_and_ingest_race_on_a_002_ledger[2]": "PASSED",
+    "test_archive_only_startup_creates_the_whole_ledger": "PASSED",
+    "test_ddl_refusal_is_migration_denied_with_nothing_applied_and_the_cursor_untouched": "PASSED",
+    "test_more_than_twenty_episodes_are_kept": "PASSED",
+    "test_redis_progresses_while_sql_refuses": "PASSED",
+    "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[DELETE FROM optimus_usage.memory_episode]": "PASSED",
+    "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[TRUNCATE optimus_usage.memory_episode]": "PASSED",
+    "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET session = 'other']": "PASSED",
+    "test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge[UPDATE optimus_usage.memory_episode SET summary = 'x', summary_sha256 = summary_sha256]": "PASSED",
+    "test_the_role_and_its_grants_are_recorded_before_003": "PASSED"
+   },
+   "passed": 16,
+   "total": 16
+  },
+  "task4": {
+   "cases": {
+    "test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders[purge_paused_before_its_commit]": "PASSED",
+    "test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders[replay_paused_before_the_key_decision]": "PASSED",
+    "test_a_failed_send_releases_every_lock_and_slot": "PASSED",
+    "test_a_lost_commit_and_a_lost_reply_are_reconciled_by_the_same_action": "PASSED",
+    "test_a_purge_that_got_there_first_is_never_shown": "PASSED",
+    "test_a_replay_from_another_os_process_never_revives_a_purge": "PASSED",
+    "test_stale_digest_wrong_ledger_and_another_project_are_refused": "PASSED",
+    "test_the_page_holds_its_row_locks_through_the_send_and_a_purge_waits": "PASSED",
+    "test_the_purge_is_durable_under_an_asynchronous_commit_role_across_a_crash": "PASSED",
+    "test_the_runbook_erases_an_orphaned_scope_and_leaves_its_sibling": "PASSED"
+   },
+   "passed": 10,
+   "total": 10
+  }
+ },
+ "tested_tree": "head plus the race case's extra browse in tests/integration/memory/test_episode_purge_m6.py, committed with this report",
+ "unit_tests": {
+  "class_sweep": "Task 4 targeted run on e10d05c (optimus_gateway, acp, context, docs and the inventory gates): 6543 passed, 34 skipped, 2 inventory failures fixed in e10d05c and rerun (144 and 15 passed)",
+  "files": {
+   "tests/unit/acp/test_memory_episodes_commands.py": 15,
+   "tests/unit/acp/test_memory_episodes_scope.py": 6,
+   "tests/unit/optimus_gateway/test_memory_episode_browse.py": 23
+  }
+ }
+}

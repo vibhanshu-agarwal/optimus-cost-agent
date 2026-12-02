@@ -1,0 +1,219 @@
+{
+  "cases": [
+    {
+      "case_id": "T01", "competition": true, "family": "interval",
+      "input": {"branch": "main", "clock_ms": 1797775999999, "events": ["three", "claim", "add"], "prompt_budget_bytes": 16384},
+      "scenario": "Review the mount geometry at a scheduled inspection."
+    },
+    {
+      "case_id": "T02", "competition": true, "family": "interval",
+      "input": {"branch": "main", "clock_ms": 1797776000000, "events": ["three", "claim", "add"], "prompt_budget_bytes": 16384},
+      "scenario": "Review the mount and rim geometry at a scheduled inspection."
+    },
+    {
+      "case_id": "T03", "competition": true, "family": "independent-sessions",
+      "input": {"branch": "main", "clock_ms": 1805552000000, "events": [
+        "three",
+        ["turn", "01:2", "history", "main", [[], ["b", "c", "d"]], [["approved", ["b", "d"], ["x"], []]], 1790000000000, "completed", [0], []],
+        ["turn", "03:1", "fresh", "main", [[], ["b", "c", "d"]], [["approved", ["d"], ["x"], []]], 1797776000000, "completed", [0], []],
+        "add_late"
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Review the rim and mount after two separate inspection sessions."
+    },
+    {
+      "case_id": "T04", "competition": true, "family": "shared-check",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "three",
+        ["turn", "01:2", "history", "main", [[], ["b", "c", "d"]], [["approved", ["d", "c"], ["x"], []]], 1790000000000, "completed", [0], []],
+        "add"
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Inspect reflections and mount geometry in the same instrument."
+    },
+    {
+      "case_id": "T05", "competition": true, "family": "clock",
+      "input": {"branch": "main", "clock_ms": 1789999999999, "events": ["three", "claim", "add"], "prompt_budget_bytes": 16384},
+      "scenario": "Review the mounted optics with a selection clock sampled from another source."
+    },
+    {
+      "case_id": "T06", "competition": true, "family": "long-interval",
+      "input": {"branch": "main", "clock_ms": 1852208000000, "events": ["three", "claim", "add"], "prompt_budget_bytes": 16384},
+      "scenario": "Investigate a vibration reported at the lens."
+    },
+    {
+      "case_id": "T07", "competition": true, "family": "long-interval",
+      "input": {"branch": "main", "clock_ms": 1859984000000, "events": ["three", "claim", "add"], "prompt_budget_bytes": 16384},
+      "scenario": "Investigate a vibration reported at the lens."
+    },
+    {
+      "case_id": "T08", "competition": true, "family": "repeat-check",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "three", "claim",
+        ["turn", "01:3", "history", "main", [[], ["b", "c", "d"]], [["approved", ["d"], ["x"], []]], 1790000000001, "completed", [1], []],
+        "add"
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Diagnose a mount that has drifted since a prior inspection."
+    },
+    {
+      "case_id": "T09", "competition": false, "family": "delivery-order",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000000, "completed-held", [0], []],
+        ["turn", "03:1", "fresh", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000001, "completed", [1], []],
+        ["deliver", "01:2"]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Inspect the rim while two completed sessions report asynchronously."
+    },
+    {
+      "case_id": "T10", "competition": false, "family": "history-window",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["repeat", "inspect", [
+          ["10:1", 1790000000000], ["11:1", 1790000000000], ["12:1", 1790000000000],
+          ["13:1", 1790000000003], ["14:1", 1790000000004], ["15:1", 1790000000005],
+          ["16:1", 1790000000006], ["17:1", 1790000000007], ["18:1", 1790000000008],
+          ["19:1", 1790000000009], ["1a:1", 1790000000010], ["1b:1", 1790000000011],
+          ["1c:1", 1790000000012], ["1d:1", 1790000000013], ["1e:1", 1790000000014],
+          ["1f:1", 1790000000015], ["20:1", 1790000000016], ["21:1", 1790000000016]
+        ]],
+        ["replay", "21:1"], ["replay", "10:1"]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Review a rim inspection log with repeated deliveries."
+    },
+    {
+      "case_id": "T11", "competition": false, "family": "user-action",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000000, "completed", [0], []],
+        ["turn", "01:3", "history", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000001, "completed", [1], []],
+        ["turn", "01:4", "history", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000002, "completed-held", [0], []],
+        ["forget", "b"], ["deliver", "01:4"]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Review a rim note after the user asks to forget its saved version."
+    },
+    {
+      "case_id": "T12", "competition": false, "family": "artifact-membership",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "pair",
+        ["turn", "01:2", "history", "main", [[], ["b", "d"]], [["approved", ["b"], ["x"], []]], 1790000000000, "completed", [0], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Inspect the rim with two saved notes available in the turn."
+    },
+    {
+      "case_id": "T13", "competition": false, "family": "artifact-directives",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["approved", ["b"], [], ["src/gauge.py"]]], 1790000000000, "completed", [], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Read the gauge source during a rim review."
+    },
+    {
+      "case_id": "T14", "competition": false, "family": "check-identity",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["approved", ["b"], ["xq"], []]], 1790000000000, "completed", [0], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Run the lens inspection with quiet reporting enabled."
+    },
+    {
+      "case_id": "T15", "competition": false, "family": "directive-completeness",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["approved", ["b"], ["x", "y", "z"], []]], 1790000000000, "failed", [1, "launch_failure", null], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Inspect the lens, rim and jig in one approved work item."
+    },
+    {
+      "case_id": "T16", "competition": false, "family": "permission",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["rejected", ["b"], ["x"], []]], 1790000000000, "rejected", [], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Request permission for an instrument inspection."
+    },
+    {
+      "case_id": "T17", "competition": false, "family": "plan-revision",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["replaced", ["b"], ["x"], []], ["approved", [], ["x"], []]], 1790000000000, "completed", [0], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Revise an inspection draft before the approval step."
+    },
+    {
+      "case_id": "T18", "competition": false, "family": "independent-admission",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        ["turn", "01:1", "fresh", "main", [[], []], [["approved", [], ["x"], []]], 1789999999000, "completed", [0], [["d", 0, "x"]]],
+        ["turn", "01:2", "history", "main", [[], ["d"]], [["approved", ["d"], ["x"], []]], 1790000000000, "completed", [0], []],
+        ["turn", "01:3", "history", "main", [[], ["d"]], [["approved", ["d"], ["x"], []]], 1790000000001, "completed-held", [0], []],
+        ["turn", "06:1", "fresh", "main", [[], ["d"]], [["approved", [], ["x"], []]], 1790000000002, "completed", [0], [["k", 0, "x"]]],
+        ["deliver", "01:3"],
+        ["turn", "06:2", "history", "main", [[], ["k"]], [["approved", ["k"], ["x"], []]], 1790000000003, "completed", [0], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Repeat a mount observation from an independent session while earlier work settles."
+    },
+    {
+      "case_id": "T19", "competition": false, "family": "terminal-types",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000000, "completed", [1], []],
+        ["turn", "03:1", "fresh", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000001, "completed", [2], []],
+        ["turn", "04:1", "fresh", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000002, "completed", [3], []],
+        ["turn", "05:1", "fresh", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000003, "completed", [4], []],
+        ["turn", "06:1", "fresh", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000004, "completed", [5], []],
+        ["turn", "07:1", "fresh", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000005, "failed", ["launch_failure"], []],
+        ["turn", "08:1", "fresh", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000006, "cancelled", ["cancellation"], []],
+        ["turn", "09:1", "fresh", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000007, "failed", ["uncertain"], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Repeat a lens inspection across sessions with varied runner terminations."
+    },
+    {
+      "case_id": "T20", "competition": false, "family": "mixed-origins",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "pair", ["constrain", "u"], ["import", ["p"]],
+        ["turn", "01:2", "history", "main", [["u"], ["b", "d", "p"]], [["approved", ["d", "p", "u"], ["x"], []]], 1790000000000, "completed", [0], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Review the drawing and mount with user and workshop records available."
+    },
+    {
+      "case_id": "T21", "competition": false, "family": "workspace-conditions",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one", ["import", ["p", "i"]], ["remember", "f"],
+        ["turn", "03:1", "fresh", "side", [["f"], ["b", "p", "i"]], [["approved", [], ["x"], []]], 1790000000000, "completed", [0], []],
+        ["write", "src/gauge.py", "OFFSET = 8\n"]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Inspect the instrument on main following work on the side branch and a gauge edit."
+    },
+    {
+      "case_id": "T22", "competition": false, "family": "admission-provenance",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        ["turn", "01:1", "fresh", "main", [[], []], [["approved", [], ["x"], []]], 1789999999000, "completed", [1], [["b", 0, null]]],
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000000, "completed", [0], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Revisit a rim note after the initial inspection."
+    },
+    {
+      "case_id": "T23", "competition": false, "family": "corrective-rerun",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000000, "completed", [1], []],
+        ["turn", "01:3", "history", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], 1790000000001, "completed", [0], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Inspect the instrument again after an earlier check."
+    },
+    {
+      "case_id": "T24", "competition": false, "family": "multiple-directives",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": [
+        "one",
+        ["turn", "01:2", "history", "main", [[], ["b"]], [["approved", ["b"], ["x", "y"], []]], 1790000000000, "completed", [0, 0], []],
+        ["turn", "01:3", "history", "main", [[], ["b"]], [["approved", ["b"], ["x", "y"], []]], 1790000000001, "completed", [0, 1], []],
+        ["turn", "01:4", "history", "main", [[], ["b"]], [["approved", ["b"], ["x", "y"], []]], 1790000000002, "completed", [1, 0], []]
+      ], "prompt_budget_bytes": 16384},
+      "scenario": "Run paired lens and rim checks during successive inspections."
+    },
+    {
+      "case_id": "T25", "competition": false, "family": "initial-population",
+      "input": {"branch": "main", "clock_ms": 1790000002000, "events": ["three"], "prompt_budget_bytes": 16384},
+      "scenario": "Open the instrument project after its first inspection session."
+    }
+  ],
+  "schema": "plan12-memory-m6.trajectories.v1"
+}

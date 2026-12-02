@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -57,6 +58,70 @@ def current_branch(root: Path) -> str:
     if head:
         return head.strip()
     return _DETACHED if _git(root, "rev-parse", "HEAD") else _NO_GIT
+
+
+def _git_head(root: Path) -> tuple[Path, str] | None:
+    """The git directory and HEAD text, read from files without starting git; None outside Git or when unreadable. A linked
+    worktree's `.git` file names its own git directory and HEAD."""
+    for folder in (root, *root.parents):
+        dot = folder / ".git"
+        try:
+            if dot.is_file():
+                text = dot.read_text(encoding="utf-8", errors="replace").strip()
+                if not text.startswith("gitdir:"):
+                    return None
+                gitdir = Path(text[len("gitdir:"):].strip())
+                gitdir = gitdir if gitdir.is_absolute() else folder / gitdir
+            elif dot.is_dir():
+                gitdir = dot
+            else:
+                continue
+            return gitdir, (gitdir / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return None
+    return None
+
+
+def head_branch(root: Path) -> str:
+    """`current_branch` read from the repository's HEAD file, without starting git: Plan 12.16 samples it around every approved
+    TEST in the run's worker, and at the settlement handoff."""
+    found = _git_head(root)
+    if found is None:
+        return _NO_GIT
+    head = found[1]
+    return head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else _DETACHED
+
+
+def head_commit(root: Path) -> str:
+    """The commit HEAD names, read from files without starting git (Plan 12.16, at the settlement handoff); "" when it cannot be
+    read. A loose ref is read first, then packed-refs; a linked worktree's branches live in the common git directory."""
+    found = _git_head(root)
+    if found is None:
+        return ""
+    gitdir, head = found
+    if not head.startswith("ref: "):
+        return head if _COMMIT.fullmatch(head) else ""
+    ref = head[len("ref: "):]
+    try:
+        common = gitdir
+        if (gitdir / "commondir").is_file():
+            common = (gitdir / (gitdir / "commondir").read_text(encoding="utf-8").strip()).resolve()
+        for base in (gitdir, common):
+            if (base / ref).is_file():
+                value = (base / ref).read_text(encoding="utf-8", errors="replace").strip()
+                return value if _COMMIT.fullmatch(value) else ""
+        packed = common / "packed-refs"
+        if packed.is_file():
+            for line in packed.read_text(encoding="utf-8", errors="replace").splitlines():
+                value, _, name = line.partition(" ")
+                if name.strip() == ref and _COMMIT.fullmatch(value):
+                    return value
+    except OSError:
+        return ""
+    return ""
+
+
+_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 def index_scope(registration: ProjectRegistration, *, branch: str, embedding: str, parser_version: str) -> str:

@@ -1136,3 +1136,129 @@ def test_a_lock_file_that_cannot_be_opened_stays_the_callers_own_filesystem_erro
     with pytest.raises(OSError) as failed, mr._file_lock(tmp_path / "x.lock", wait=30.0, fault_code="SOME_LOCK_FAILED"):
         pytest.fail("the lock was not taken")
     assert not isinstance(failed.value, (mr.RecoveryError, optimus_file_lock.LockFault)) and failed.value.errno is not None
+
+
+def test_a_duplicate_retired_after_the_copy_stays_retired_and_restore_starts_with_no_outcome_evidence(tmp_path: Path, repo: Path) -> None:
+    """Plan 12.16 CP1 (Fable 5.2 findings 2 and 10): the copy holds the duplicate active; it is merged after the copy and its keeper
+    is then forgotten. A restore must not serve the duplicate again, and leftover outcome evidence never survives a restore."""
+    from context_engine import memory_gate
+    from optimus.context.memory_extraction import _state
+    from optimus_gateway.memory_store import MemoryStore
+    from tests.unit.optimus_gateway.test_memory_store_commit import append, call, event, lease
+
+    duplicate, keeper = "m-" + "9" * 16, "m-" + "1" * 16
+
+    def seed(service: Any, item: str) -> None:
+        token = lease(service, owner="seed")
+        assert append(service, token, event(item=item, trust="agent-derived", kind="lesson", scope="project", title="felt ring",
+                                            statement="A felt ring stops the rattle.", lineage=[f"{item[-4:]}:tool:0"]))[0] == 200
+        call(service, {"op": "lease", "project": "p-1", "owner": "seed", "action": "release", "token": token})
+
+    host = _Host(tmp_path, repo)
+    seed(host.service, duplicate)
+    host.run("/memory export")
+    seed(host.service, keeper)
+    with host.store.lease() as token:
+        draft = memory_gate.supersede_duplicate(_state(host.store.read(duplicate)), _state(host.store.read(keeper)),
+                                                user_items_in_scope=False).draft
+        assert draft is not None and host.store.supersede(token, draft).durable_state == "confirmed"
+    host.run(f"/forget {keeper}@1")
+    (generation,) = [g for g in mr.generations(mr.location(repo))]
+    server = Server()
+    lost = _Host(tmp_path, repo, server)
+    assert lost.items() == {}  # the empty store verifies itself first
+    outcomes = MemoryStore._key("p-1", "outcomes")
+    server.hashes[outcomes] = {duplicate: b'{"version": 1}'}  # left behind by a lost store; restore keeps event ids and versions
+    lost.run(f"/memory restore {generation.name}")
+    assert lost.items()[duplicate][2] != "active"  # re-retired, never served again
+    assert duplicate not in server.hashes.get(outcomes, {})
+
+
+def test_an_outcome_queued_before_a_restore_is_refused_after_it(tmp_path: Path, repo: Path) -> None:
+    """Codex CP1 (on Fable finding 10): an outcome captured from an actual served event, then a restore of that item at the same
+    version: the queued write names the old stream generation and is refused; one served after the restore is accepted."""
+    from optimus.context import memory_learning as ml
+    from tests.unit.optimus_gateway.test_memory_store_commit import append as seed_append
+    from tests.unit.optimus_gateway.test_memory_store_commit import call, event, lease
+
+    item = "m-" + "7" * 16
+    host = _Host(tmp_path, repo)
+    token = lease(host.service, owner="seed")
+    assert seed_append(host.service, token, event(item=item, trust="agent-derived", kind="lesson", scope="project", title="felt ring",
+                                                  statement="A felt ring stops the rattle.", lineage=["s:1:tool:0"]))[0] == 200
+    call(host.service, {"op": "lease", "project": "p-1", "owner": "seed", "action": "release", "token": token})
+    rows, _cursor, _mark, epoch = host.store.page_at("project", limit=100)
+    (row,) = [r for r in rows if r.event.item == item]
+    queued = ml.Outcome(item, 1, "s:2", "passed", 1_000, row.stream_id, True, epoch)
+    host.run("/memory export")
+    (generation,) = [g for g in mr.generations(mr.location(repo))]
+    lost = _Host(tmp_path, repo, Server())
+    lost.run(f"/memory restore {generation.name}")
+    assert lost.items()[item][:3] == (1, "agent-derived", "active")  # the same item at the same version
+    with lost.store.lease() as fresh:
+        with pytest.raises(MemoryStoreRefused) as refused:
+            lost.store.record_outcome(fresh, queued)
+        assert refused.value.code == "OUTCOME_STALE"
+        rows, _cursor, _mark, now = lost.store.page_at("project", limit=100)
+        (served,) = [r for r in rows if r.event.item == item]
+        assert now != epoch and lost.store.record_outcome(fresh, ml.Outcome(item, 1, "s:3", "passed", 2_000, served.stream_id, True, now))
+
+
+def test_a_refusal_clears_only_its_own_attempt(tmp_path: Path, repo: Path) -> None:
+    """Codex CP1 (third answer): the journal names the exact attempt; refusing one never clears another for the same item."""
+    host = _Host(tmp_path, repo)
+    host.recovery.retiring("m-" + "9" * 16, 1, "duplicate-of:m-" + "1" * 16 + "@1")
+    host.recovery.retiring("m-" + "9" * 16, 2, "duplicate-of:m-" + "1" * 16 + "@1")
+    host.recovery.retire_refused("m-" + "9" * 16, 2, "duplicate-of:m-" + "1" * 16 + "@1")
+    state = host.recovery.state()
+    assert state.retiring == [["m-" + "9" * 16, 1, "duplicate-of:m-" + "1" * 16 + "@1"]] and "m-" + "9" * 16 not in state.withdrawn
+
+
+def test_an_unresolved_retirement_withdraws_only_when_the_copy_holds_its_keeper(tmp_path: Path, repo: Path) -> None:
+    """Codex CP1 (third answer): restore withdraws a pending duplicate only when its keeper is in the chosen copy; with the
+    duplicate but not its keeper in the copy, whether the merge happened is unknown, so the restore is refused."""
+    duplicate, keeper = "m-" + "9" * 16, "m-" + "1" * 16
+    copy_with_keeper = [{"item": keeper, "version": 1, "status": "active"}, {"item": duplicate, "version": 1, "status": "active"}]
+    pending = [[duplicate, 1, f"duplicate-of:{keeper}@1"]]
+    assert mr._pending_retired(pending, copy_with_keeper) == {duplicate}
+    with pytest.raises(mr.RecoveryError) as refused:
+        mr._pending_retired(pending, [{"item": duplicate, "version": 1, "status": "active"}])
+    assert refused.value.code == "RECOVERY_RETIREMENT_UNRESOLVED"
+    assert mr._pending_retired(pending, [{"item": "m-" + "5" * 16, "version": 1, "status": "active"}]) == set()
+    assert mr._pending_retired(["m-" + "9" * 16], copy_with_keeper) == set()  # an older journal shape is ignored
+
+
+def test_a_pending_retirement_needs_the_exact_pair_in_the_restored_state() -> None:
+    """Codex CP1 (fourth answer): the keeper must survive the restore's own withdrawals and purges, and the copy must hold the
+    duplicate at the attempt's version; otherwise the restore is refused."""
+    duplicate, keeper = "m-" + "9" * 16, "m-" + "1" * 16
+    copy = [{"item": keeper, "version": 1, "status": "active"}, {"item": duplicate, "version": 1, "status": "active"}]
+    pending = [[duplicate, 1, f"duplicate-of:{keeper}@1"]]
+    assert mr._pending_retired(pending, copy, {"m-" + "5" * 16}) == {duplicate}
+    for removed, attempt in (({keeper}, pending), (set(), [[duplicate, 2, f"duplicate-of:{keeper}@1"]])):
+        with pytest.raises(mr.RecoveryError) as refused:
+            mr._pending_retired(attempt, copy, removed)  # a keeper the restore withdraws, or another version of the duplicate
+        assert refused.value.code == "RECOVERY_RETIREMENT_UNRESOLVED"
+    assert mr._pending_retired(pending, copy, {duplicate}) == set()  # withdrawn anyway: nothing to decide
+
+
+def test_a_mapped_restore_leaves_the_task_history_with_its_source_registration(tmp_path: Path, repo: Path) -> None:
+    """Plan 12.16 (Codex CP2 resume #1, F11): a mapped restore moves the copy's memory items into this project, never episodes;
+    the rows stay browsable and purgeable only through the source registration."""
+    from optimus_gateway.memory_episode_archive import EpisodeArchive
+    from tests.unit.optimus_gateway.test_memory_episode_browse import PagedLedger
+
+    ledger = PagedLedger()  # the one usage ledger both Gateways write to
+    old = _earlier(tmp_path, repo, "u-alpha-old")
+    old.service._store._archive = EpisodeArchive(ledger)
+    old.remember("Use tabs for indentation in this repository.")
+    ident = ledger.add("u-alpha-old", 1)
+    old.run("/memory export")
+    (generation,) = mr.generations(mr.location(repo))
+    new = _Host(tmp_path, repo, Server(), project="proj-alpha", registry=_snapshot({"git:x": "proj-alpha"}))
+    new.service._store._archive = EpisodeArchive(ledger)
+    restored = new.run(f"/memory restore {generation.name} --map").text
+    assert "into this project" in restored and new.items() == old.items()  # the items came over
+    assert "No task history is archived for this project." in new.run("/memory episodes").text
+    assert "No episode" in new.run(f"/memory episodes purge {ident}").text
+    assert ident in old.run("/memory episodes").text and ledger.rows[("u-alpha-old", "sess-1", 1)]["summary"] is not None

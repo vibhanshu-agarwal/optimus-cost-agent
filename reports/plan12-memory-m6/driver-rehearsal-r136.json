@@ -1,0 +1,211 @@
+{
+ "canonical_bytes": {
+  "format": "indent=1, sort_keys=True, ensure_ascii=True, final LF",
+  "round_trip": true
+ },
+ "contract_sha256": "hex:0c835655392d4a45644e15ab2551eee4ee4ccec145398cf8060636b56761b4b0",
+ "controls": {
+  "C01": {
+   "differences": [],
+   "error": null,
+   "pass": true
+  },
+  "C02": {
+   "differences": [],
+   "error": null,
+   "pass": true
+  },
+  "C03": {
+   "differences": [],
+   "error": null,
+   "pass": true
+  },
+  "C04": {
+   "differences": [],
+   "error": null,
+   "pass": true
+  }
+ },
+ "controls_pass": true,
+ "dirty": false,
+ "fuzz": {
+  "all_detected": true,
+  "classes": {
+   "identity": {
+    "detected": 26,
+    "mutations": 26
+   },
+   "membership": {
+    "detected": 171,
+    "mutations": 171
+   },
+   "order": {
+    "detected": 19,
+    "mutations": 19
+   },
+   "serialized": {
+    "detected": 16,
+    "mutations": 16
+   },
+   "ties": {
+    "detected": 19,
+    "mutations": 19
+   },
+   "types": {
+    "detected": 101,
+    "mutations": 101
+   }
+  },
+  "detected": 352,
+  "missed": [],
+  "mutations": 352
+ },
+ "gold_read": false,
+ "head": "git:5b415f764675fa7b4fcf5dc034c77a057178a1e9",
+ "inputs": {
+  "reports/plan12-memory-m6/sealed-set/controls.json": "hex:7c8cf369938b9b6e7e4c34dda8a813ca25d12b117897e9622ec3180037e2ae87",
+  "reports/plan12-memory-m6/sealed-set/gates.json": "hex:2dcad9d34579ca170ed1eb9e5b7ab63accc2c5efc73f48386cb583139b23b2ad",
+  "reports/plan12-memory-m6/sealed-set/schema.json": "hex:37fbf9fa5c7e42e1356aff6ec7fcdf82a5b49d9cbe053295f8e77154bac6c12c",
+  "reports/plan12-memory-m6/sealed-set/trajectories.json": "hex:fd1f6a9946e82ad8a1ca5011e8a52c82f52e723d39f01a548ce5eaa7f25a2ecf"
+ },
+ "phase": "rehearsal",
+ "schema": "plan12-memory-m6.driver-rehearsal.v1",
+ "sealed": {
+  "T01": {
+   "error": null,
+   "readback_sha256": "hex:3449a0d48cff5b75316bbf21dd9f5efebac03e97766d19495d81c1a4d5895dc6",
+   "replayed": true
+  },
+  "T02": {
+   "error": null,
+   "readback_sha256": "hex:19c20e6dc34b38bdaa8d6eb674a5a9f3fd62fe267cc3c6781c97fc7c1078405c",
+   "replayed": true
+  },
+  "T03": {
+   "error": null,
+   "readback_sha256": "hex:2fa257919d81d93d13abbd2acc67eb4c69aefcddc244fec5abe883bb3404a71e",
+   "replayed": true
+  },
+  "T04": {
+   "error": null,
+   "readback_sha256": "hex:9fe1ccf904e5ffb75ea896dcf2ff8a269e3a2a68f35fd677a7bd55faa1aa63fa",
+   "replayed": true
+  },
+  "T05": {
+   "error": null,
+   "readback_sha256": "hex:3449a0d48cff5b75316bbf21dd9f5efebac03e97766d19495d81c1a4d5895dc6",
+   "replayed": true
+  },
+  "T06": {
+   "error": null,
+   "readback_sha256": "hex:1c65b1a965e7a2f83113a1b460c8f878077fa45568b47afb2ba389aa452ff8e2",
+   "replayed": true
+  },
+  "T07": {
+   "error": null,
+   "readback_sha256": "hex:8e408970adb45018956114cfd3a1caa90570cbd8b1a00e36abf21e7a09fa86a4",
+   "replayed": true
+  },
+  "T08": {
+   "error": null,
+   "readback_sha256": "hex:2abe35292123e096505f26322ea8da8b36de7598605c7eed84f86b707d71d7a4",
+   "replayed": true
+  },
+  "T09": {
+   "error": null,
+   "readback_sha256": "hex:e7c781feb646573746ea75e98bf655bf97cd4a15f6b8b451539d3baefa8d0ae9",
+   "replayed": true
+  },
+  "T10": {
+   "error": null,
+   "readback_sha256": "hex:d913eff1a7573a84903fcaee569029723e38f37f200ff73d80fb0fb47f869f28",
+   "replayed": true
+  },
+  "T11": {
+   "error": null,
+   "readback_sha256": "hex:a4375e213f8d7e38325857e3d47be24e99b21fa70c62976bea3d5500d56a3c3c",
+   "replayed": true
+  },
+  "T12": {
+   "error": null,
+   "readback_sha256": "hex:0222b1a515c8d8fe74174bf025f45701c2aca1214fba5f5058138266cda6610b",
+   "replayed": true
+  },
+  "T13": {
+   "error": null,
+   "readback_sha256": "hex:c766a6620228e265d3a9f0690590d64020b469d74d62099705b2a7dc9a06e94f",
+   "replayed": true
+  },
+  "T14": {
+   "error": null,
+   "readback_sha256": "hex:c766a6620228e265d3a9f0690590d64020b469d74d62099705b2a7dc9a06e94f",
+   "replayed": true
+  },
+  "T15": {
+   "error": null,
+   "readback_sha256": "hex:c766a6620228e265d3a9f0690590d64020b469d74d62099705b2a7dc9a06e94f",
+   "replayed": true
+  },
+  "T16": {
+   "error": null,
+   "readback_sha256": "hex:c766a6620228e265d3a9f0690590d64020b469d74d62099705b2a7dc9a06e94f",
+   "replayed": true
+  },
+  "T17": {
+   "error": null,
+   "readback_sha256": "hex:c766a6620228e265d3a9f0690590d64020b469d74d62099705b2a7dc9a06e94f",
+   "replayed": true
+  },
+  "T18": {
+   "error": null,
+   "readback_sha256": "hex:d653850c7dedf030f965db9da9cb981bd304f41b746f59032393e74c75538c81",
+   "replayed": true
+  },
+  "T19": {
+   "error": null,
+   "readback_sha256": "hex:3575cba9cb40cb47ddb01cf6403865f83bef30385cfef46f7e05b0c0d30f3c45",
+   "replayed": true
+  },
+  "T20": {
+   "error": null,
+   "readback_sha256": "hex:2eb1d74e8c4d18f2e075e3e3854bab19e70efac2acacb224cd743a68484d1c7f",
+   "replayed": true
+  },
+  "T21": {
+   "error": null,
+   "readback_sha256": "hex:105d2feaae438d9372b4e39b229bc3aed78227a4d457d24f686b189656f57f02",
+   "replayed": true
+  },
+  "T22": {
+   "error": null,
+   "readback_sha256": "hex:c766a6620228e265d3a9f0690590d64020b469d74d62099705b2a7dc9a06e94f",
+   "replayed": true
+  },
+  "T23": {
+   "error": null,
+   "readback_sha256": "hex:47f7b7cb932f2c100e1bfae797bf7d7272478433b4378b8e25ac225b22443014",
+   "replayed": true
+  },
+  "T24": {
+   "error": null,
+   "readback_sha256": "hex:5c8cc5e2821c73fca96c574c0b1e56d4c19aaf2df600d40f33334765a76fe666",
+   "replayed": true
+  },
+  "T25": {
+   "error": null,
+   "readback_sha256": "hex:91d2ff7d1462f8113f822012912f2c8a3509e4e69442f584c84caea1ece4af26",
+   "replayed": true
+  }
+ },
+ "sealed_summary": {
+  "errors": {},
+  "failed": 0,
+  "replayed": 25
+ },
+ "stubbed": [
+  "container: the Gateway memory store on the in-memory Redis stand-in",
+  "index: none",
+  "retrieval: none"
+ ],
+ "tree": "git:84665c0288ae46aa5d96cccaa127c46c8be6ac1b"
+}

@@ -69,6 +69,10 @@ function heldTarget(stepIndex) {
   return null;
 }
 
+// Plan 12.16 Task 5: values a step captured from its text ("capture"), filled into later prompts as {{name}}.
+const captured = Object.create(null); // no prototype: {{constructor}} is not a captured name
+const fill = (text) => text.replace(/\{\{([a-z_]{1,32})\}\}/g, (whole, name) => captured[name] ?? whole);
+
 async function promptStep(handle, step, stepIndex) {
   const permissions = [];
   const answers = [...(step.answers ?? [])];
@@ -89,10 +93,13 @@ async function promptStep(handle, step, stepIndex) {
       await aborted;
       return undefined;
     }
-    return answer === null ? undefined : { outcome: "selected", optionId: answer };
+    if (answer === null) return undefined;
+    // "kind:<kind>" answers with the request's option of that kind (its id carries a fresh nonce); none such is denied
+    const chosen = answer.startsWith("kind:") ? request.raw.options.find((option) => option.kind === answer.slice(5))?.optionId : answer;
+    return chosen === undefined ? undefined : { outcome: "selected", optionId: chosen };
   };
   const started = Date.now();
-  turn = runtime.startTurn({ handle, text: step.prompt, mode: "prompt", requestId: `${step.id}-${started}`, onPermissionRequest });
+  turn = runtime.startTurn({ handle, text: fill(step.prompt), mode: "prompt", requestId: `${step.id}-${started}`, onPermissionRequest });
   let ended = false;
   // "in_model_call": cancel only while the stub holds this step's own scripted reply, admitted and not yet delivered
   const target = step.cancel === "in_model_call" ? heldTarget(stepIndex) : null;
@@ -114,7 +121,12 @@ async function promptStep(handle, step, stepIndex) {
   const result = await turn.result;
   ended = true;
   await canceller;
-  return { permissions, text: text.join(""), usage, result, cancelError, seconds: (Date.now() - started) / 1000 };
+  const joined = text.join("");
+  for (const [name, pattern] of Object.entries(step.capture ?? {})) {
+    const match = joined.match(new RegExp(pattern));
+    if (match) captured[name] = match[1];
+  }
+  return { permissions, text: joined, usage, result, cancelError, seconds: (Date.now() - started) / 1000, captured: { ...captured } };
 }
 
 let handle;

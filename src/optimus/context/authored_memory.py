@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import contextlib
 import json
-from collections.abc import Callable, Iterator, Mapping
-from typing import Any
+import threading
+import weakref
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from typing import Any, Final
 
 from context_engine.memory_contracts import (
     CheckpointResult,
@@ -39,6 +41,23 @@ class MemoryStoreRefused(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+# Plan 12.16 (Codex CP2 resume #2, major 1): the Gateway hands the same owner a new token on every acquire, which fences out that
+# owner's earlier holder. A session's writers (checkpoints, admissions, outcomes, commands) share the owner from different
+# threads, so their lease scopes are serialized here, per project and owner; a nested scope on the same thread is unchanged.
+LEASE_WAIT_SECONDS: Final = 10.0
+# weak values (Codex CP2 resume #3): a lock lives while a writer holds or waits on it, so ended sessions leave nothing behind
+_LEASE_LOCKS: weakref.WeakValueDictionary[tuple[str, str], Any] = weakref.WeakValueDictionary()
+_LEASE_LOCKS_GUARD = threading.Lock()
+
+
+def _lease_lock(project: str, owner: str) -> Any:
+    with _LEASE_LOCKS_GUARD:
+        lock = _LEASE_LOCKS.get((project, owner))
+        if lock is None:
+            lock = _LEASE_LOCKS[(project, owner)] = threading.RLock()
+        return lock
 
 
 class GatewayMemoryStore:
@@ -71,15 +90,25 @@ class GatewayMemoryStore:
         project that needs recovery takes no write but the restore (`guarded=False`)."""
         if guarded and self.guard is not None and self.guard():
             raise MemoryStoreRefused("RECOVERY_REQUIRED")
-        token = int(self.call("lease", project=self.project, owner=self._owner, action="acquire", ttl_ms=LEASE_TTL_MS)["token"])
+        scope = _lease_lock(self.project, self._owner)
+        if not scope.acquire(timeout=LEASE_WAIT_SECONDS):  # this host's other writer still holds the lease: a refusal, as for another
+            raise MemoryStoreRefused("LEASE_HELD")
+        try:
+            token = int(self.call("lease", project=self.project, owner=self._owner, action="acquire", ttl_ms=LEASE_TTL_MS)["token"])
+        except BaseException:
+            scope.release()
+            raise
         try:
             # asked again now, under the lease: a store emptied since the cached answer takes no write (Codex CP3 review 1, finding 4)
             if guarded and self.guard is not None and self.guard(fresh=True):
                 raise MemoryStoreRefused("RECOVERY_REQUIRED")
             yield token
         finally:
-            with contextlib.suppress(MemoryStoreUnavailable, MemoryStoreRefused):  # an expired lease ends by itself
-                self.call("lease", project=self.project, owner=self._owner, action="release", token=token)
+            try:
+                with contextlib.suppress(MemoryStoreUnavailable, MemoryStoreRefused):  # an expired lease ends by itself
+                    self.call("lease", project=self.project, owner=self._owner, action="release", token=token)
+            finally:
+                scope.release()
 
     def renew(self, token: int) -> None:
         """Keep this job's lease for another `LEASE_TTL_MS` (a long import); a lost lease is refused, never retaken."""
@@ -91,6 +120,19 @@ class GatewayMemoryStore:
                  "trust": draft.trust, "status": draft.status, "kind": draft.kind, "scope": draft.scope, "title": draft.title,
                  "statement": draft.statement, "anchors": list(draft.anchors), "lineage": list(draft.lineage), "valid_from_ms": 0,
                  "valid_until_ms": 0}
+        reply = self.call("append", project=self.project, token=token, expected_version=draft.expected_version, idempotency_key=key,
+                          event=event)
+        result = MemoryCommitResult(reply["event_id"], reply["item"], reply["version"], reply["durable_state"], reply["projection_state"])
+        self._heard(draft.action, result.item, result.durable_state)
+        return result
+
+    def supersede(self, token: int, draft: EventDraft) -> MemoryCommitResult:
+        """Plan 12.16: the Gate's supersede_duplicate draft. Its key binds the loser's version and the keeper reference, so a
+        replay can only repeat this exact decision; the store checks both items again under its fence."""
+        key = digest(f"plan12-memory-supersede/v1\0{draft.item}\0{draft.expected_version}\0{draft.lineage[0]}")
+        event = {"event_id": f"e-{key[:24]}", "item": draft.item, "version": draft.expected_version + 1, "action": draft.action,
+                 "trust": draft.trust, "status": draft.status, "kind": draft.kind, "scope": draft.scope, "title": "", "statement": "",
+                 "anchors": [], "lineage": list(draft.lineage), "valid_from_ms": 0, "valid_until_ms": 0}
         reply = self.call("append", project=self.project, token=token, expected_version=draft.expected_version, idempotency_key=key,
                           event=event)
         result = MemoryCommitResult(reply["event_id"], reply["item"], reply["version"], reply["durable_state"], reply["projection_state"])
@@ -116,14 +158,22 @@ class GatewayMemoryStore:
         reply = self.call("list", project=self.project, scope=scope, limit=limit, **({"cursor": cursor} if cursor else {}))
         return [StoredEvent.from_record(self.project, record) for record in reply["items"]], reply["cursor"], str(reply["watermark"])
 
+    def page_at(self, scope: str, *, limit: int, cursor: str | None = None) -> tuple[list[StoredEvent], str | None, str, str | None]:
+        """`page`, plus the stream's restore epoch the page was answered from (Plan 12.16, Codex CP1 finding 1)."""
+        reply = self.call("list", project=self.project, scope=scope, limit=limit, **({"cursor": cursor} if cursor else {}))
+        return ([StoredEvent.from_record(self.project, record) for record in reply["items"]], reply["cursor"], str(reply["watermark"]),
+                None if "epoch" not in reply else str(reply["epoch"]))
+
     def history(self, item: str, *, limit: int, before: int | None = None) -> tuple[list[dict[str, Any]], bool]:
         """One page of an item's versions, newest first, and whether older ones remain (Q4)."""
         reply = self.call("history", project=self.project, item=item, limit=limit, **({"before": before} if before else {}))
         return list(reply["versions"]), bool(reply["more"])
 
-    def checkpoint(self, token: int, point: ContinuationCheckpoint) -> CheckpointResult:
-        """One settled turn's continuation checkpoint, under the project's lease; a retry of the same one replays it."""
-        reply = self.call("checkpoint", project=self.project, token=token, checkpoint=point.to_record())
+    def checkpoint(self, token: int, point: ContinuationCheckpoint, *, episode: dict[str, Any] | None = None) -> CheckpointResult:
+        """One settled turn's continuation checkpoint, under the project's lease; a retry of the same one replays it. `episode`
+        (Plan 12.16) is the turn's checked summary for the plaintext task archive; the Gateway keeps it out of Redis."""
+        reply = self.call("checkpoint", project=self.project, token=token, checkpoint=point.to_record(),
+                          **({"episode": episode} if episode is not None else {}))
         return CheckpointResult(reply["session"], reply["sequence"], reply["stream_id"], reply["durable_state"], reply["projection_state"],
                                 bool(reply.get("replayed", False)))
 
@@ -140,6 +190,45 @@ class GatewayMemoryStore:
 
     def purge_status(self, item: str) -> dict[str, Any]:
         return self.call("purge_status", project=self.project, item=item)
+
+    def episode_status(self) -> dict[str, Any]:
+        """Plan 12.16: the plaintext archive's recent coverage (`unavailable`, `unknown`, `partial` or `recent`)."""
+        return self.call("episode_status", project=self.project)
+
+    def episodes(self, cursor: str | None = None) -> dict[str, Any]:
+        """Plan 12.16 `/memory episodes`: one page of this project's live archived episodes, newest first."""
+        return self.call("episodes", project=self.project, **({"cursor": cursor} if cursor else {}))
+
+    def episode(self, episode_id: str) -> dict[str, Any]:
+        """Plan 12.16: one episode of this project with the live row digest and ledger instance a purge binds."""
+        return self.call("episode", project=self.project, episode_id=episode_id)
+
+    def purge_episode(self, episode_id: str, digest: str, ledger: str, action: str) -> dict[str, Any]:
+        """Plan 12.16: the user's confirmed purge of one episode of this project."""
+        return self.call("episode_purge", project=self.project, episode_id=episode_id, digest=digest, ledger=ledger, action=action)
+
+    def capabilities(self) -> dict[str, Any]:
+        return self.call("capabilities")
+
+    def record_outcome(self, token: int, outcome: Any) -> bool:
+        """Plan 12.16: one verified outcome (`memory_learning.Outcome`) under the project's lease. True only once the store
+        confirmed it on disk; a stale version raises MemoryStoreRefused("OUTCOME_STALE")."""
+        reply = self.call("record_outcome", project=self.project, token=token, item=outcome.item, version=outcome.version,
+                          run_id=outcome.run_id, verdict=outcome.verdict, settled_at_ms=outcome.settled_at_ms,
+                          stream_id=outcome.stream_id, credit=outcome.credit, epoch=outcome.epoch)
+        return reply.get("durable_state") == "confirmed"
+
+    def outcomes(self, items: Sequence[str]) -> dict[str, Any]:
+        """Plan 12.16: the outcome evidence of up to one page of items at their current versions, proven on disk by the store.
+        Raises MemoryStoreUnavailable without that proof: the caller keeps the baseline order."""
+        return dict(self.call("outcomes", project=self.project, items=list(items))["outcomes"])
+
+    def outcomes_at(self, items: Sequence[str]) -> tuple[dict[str, Any], dict[str, tuple[int, str]], str, bool]:
+        """The same proven read, plus each requested active agent item's current (version, stream position), the stream's
+        restore epoch (Codex CP1 finding 4) and whether this Gateway ranks by strength now (Codex CP3 review, new 3)."""
+        reply = self.call("outcomes", project=self.project, items=list(items))
+        return (dict(reply["outcomes"]), {item: (int(at[0]), str(at[1])) for item, at in reply["current"].items()},
+                str(reply["epoch"]), reply.get("strength_ranking") is True)
 
     def user_items(self, scope: str, *, limit: int) -> list[ExistingItem]:
         """Live user-authored items in one scope, for a retraction to name; at most `limit`, never the payloads."""

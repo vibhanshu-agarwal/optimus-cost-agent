@@ -207,7 +207,7 @@ def test_migration_002_upgrades_a_001_ledger_in_place_and_a_reader_never_migrate
     assert instance == old.ledger_instance
     with psycopg.connect(scratch_database) as conn:
         applied = [row[0] for row in conn.execute("SELECT filename FROM optimus_usage_schema_migrations ORDER BY filename")]
-    assert applied == ["001_durable_capture.sql", "002_savings_report.sql"]
+    assert applied == ["001_durable_capture.sql", "002_savings_report.sql", "003_memory_episodes.sql"]
     status, body = _report(upgraded, session)
     assert status == 200 and body["session"]["attempts"] == 1 and body["session"]["known_usd"] == "0.0012"
 

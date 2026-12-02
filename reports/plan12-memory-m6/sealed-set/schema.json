@@ -1,0 +1,336 @@
+{
+  "$comment": "Round 134 authoring input, bound to plan SHA-256 523e1ac24a3342f5c349c85755378a8694468c34931aee190cca9c2022809d0c and source e4780fa771749e9eff30a568c42a455dcb84d35f. Producer execution and read-back validation are pending Task 3. Digest-anchored fixtures use the supported import path. Automatic lesson admission at this source carries tool evidence references.",
+  "$defs": {
+    "admissions": {
+      "description": "Each entry is [item reference, cited TEST ordinal, recorded validation-link check alias or null]. Reproduce through normal extraction and Gate admission. Verify the link against the produced event. Never inject it into an outcome or seed it into the store.",
+      "items": {
+        "items": false,
+        "minItems": 3,
+        "prefixItems": [
+          {"$ref": "#/$defs/ref"},
+          {"minimum": 0, "type": "integer"},
+          {"enum": ["x", "y", "z", "xq", null]}
+        ],
+        "type": "array"
+      },
+      "maxItems": 8,
+      "type": "array"
+    },
+    "arm": {
+      "description": "[full eligible optional order, rendered optional order]",
+      "items": false,
+      "minItems": 2,
+      "prefixItems": [
+        {"$ref": "#/$defs/refs"},
+        {"$ref": "#/$defs/optional"}
+      ],
+      "type": "array"
+    },
+    "artifact": {
+      "description": "[disposition, citations in the artifact, ordered TEST check aliases, ordered READ paths]",
+      "items": false,
+      "minItems": 4,
+      "prefixItems": [
+        {"enum": ["approved", "rejected", "replaced"]},
+        {"$ref": "#/$defs/refs"},
+        {"items": {"enum": ["x", "y", "z", "xq"]}, "type": "array"},
+        {"items": {"enum": ["src/gauge.py"]}, "type": "array"}
+      ],
+      "type": "array"
+    },
+    "case": {
+      "properties": {
+        "case_id": {"pattern": "^[TC][0-9]{2}$", "type": "string"},
+        "competition": {"type": "boolean"},
+        "expected": {"$ref": "#/$defs/goldCase"},
+        "family": {"minLength": 1, "type": "string"},
+        "input": {"$ref": "#/$defs/input"},
+        "scenario": {"minLength": 1, "pattern": "^[^\\r\\n]+$", "type": "string"}
+      },
+      "required": ["case_id", "competition", "family", "input", "scenario"],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "event": {
+      "oneOf": [
+        {"$ref": "#/$defs/turn"},
+        {"enum": ["add", "add_late", "claim", "one", "pair", "three"]},
+        {
+          "items": false,
+          "minItems": 2,
+          "prefixItems": [
+            {"enum": ["deliver", "replay"]},
+            {"$ref": "#/$defs/run"}
+          ],
+          "type": "array"
+        },
+        {
+          "items": false,
+          "minItems": 2,
+          "prefixItems": [
+            {"enum": ["constrain", "forget", "remember"]},
+            {"$ref": "#/$defs/ref"}
+          ],
+          "type": "array"
+        },
+        {
+          "items": false,
+          "minItems": 2,
+          "prefixItems": [
+            {"const": "import"},
+            {"$ref": "#/$defs/refs"}
+          ],
+          "type": "array"
+        },
+        {
+          "items": false,
+          "minItems": 3,
+          "prefixItems": [
+            {"const": "write"},
+            {"const": "src/gauge.py"},
+            {"type": "string"}
+          ],
+          "type": "array"
+        },
+        {
+          "items": false,
+          "minItems": 3,
+          "prefixItems": [
+            {"const": "repeat"},
+            {"const": "inspect"},
+            {"items": {"$ref": "#/$defs/runTime"}, "minItems": 1, "type": "array"}
+          ],
+          "type": "array"
+        }
+      ]
+    },
+    "goldCase": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline": {"$ref": "#/$defs/arm"},
+        "credits": {
+          "additionalProperties": {"items": {"$ref": "#/$defs/run"}, "minItems": 1, "type": "array", "uniqueItems": true},
+          "propertyNames": {"$ref": "#/$defs/ref"},
+          "type": "object"
+        },
+        "items": {
+          "additionalProperties": {
+            "description": "[latest eligible verdict or null, retained successful runs newest first, integer points at selection]",
+            "items": false,
+            "minItems": 3,
+            "prefixItems": [
+              {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/verdict"}]},
+              {"items": {"$ref": "#/$defs/runTime"}, "maxItems": 16, "type": "array", "uniqueItems": true},
+              {"minimum": 0, "type": "integer"}
+            ],
+            "type": "array"
+          },
+          "propertyNames": {"$ref": "#/$defs/ref"},
+          "type": "object"
+        },
+        "preserved": {
+          "description": "Both arms: [protected order, pinned optional slots, imported optional slots, applicable constraints, excluded versions with reason]. Slots are one-based [item, slot].",
+          "items": false,
+          "minItems": 5,
+          "prefixItems": [
+            {"$ref": "#/$defs/refs"},
+            {"$ref": "#/$defs/slots"},
+            {"$ref": "#/$defs/slots"},
+            {"$ref": "#/$defs/refs"},
+            {
+              "additionalProperties": {"enum": ["elsewhere", "reverify", "superseded", "withdrawn"]},
+              "propertyNames": {"$ref": "#/$defs/ref"},
+              "type": "object"
+            }
+          ],
+          "type": "array"
+        },
+        "prune": {
+          "description": "Suggestions when first applicable after a delivery, including any subsequently removed. Each entry is [exact command, observed verdict, clearing pass run or null]. The fail verdict records pytest exit 1.",
+          "items": {
+            "items": false,
+            "minItems": 3,
+            "prefixItems": [
+              {"pattern": "^/forget m-[0-9a-f]{16}@[1-9][0-9]*$", "type": "string"},
+              {"$ref": "#/$defs/verdict"},
+              {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/run"}]}
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "prune_at_clock": {"$ref": "#/$defs/refs"},
+        "required_optional": {"$ref": "#/$defs/refs"},
+        "strength": {"$ref": "#/$defs/arm"}
+      },
+      "required": ["baseline", "credits", "items", "preserved", "prune", "prune_at_clock", "required_optional", "strength"],
+      "type": "object"
+    },
+    "input": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {"enum": ["main", "side"]},
+        "clock_ms": {"$ref": "#/$defs/ms"},
+        "events": {"items": {"$ref": "#/$defs/event"}, "type": "array"},
+        "prompt_budget_bytes": {"minimum": 1, "type": "integer"}
+      },
+      "required": ["branch", "clock_ms", "events", "prompt_budget_bytes"],
+      "type": "object"
+    },
+    "ms": {"minimum": 0, "type": "integer"},
+    "optional": {
+      "items": {"$ref": "#/$defs/ref"},
+      "maxItems": 3,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "ref": {
+      "description": "An exact version reference in x-replay.items. Expand to the catalog's literal store ID and version before producing or grading a trace.",
+      "enum": ["a", "b", "c", "d", "f", "i", "k", "p", "u"]
+    },
+    "refs": {
+      "items": {"$ref": "#/$defs/ref"},
+      "type": "array",
+      "uniqueItems": true
+    },
+    "run": {
+      "description": "Hex session suffix and decimal ACP turn sequence. Left-pad the suffix to 32 characters, prefix session-, and retain the colon and sequence for the actual run ID.",
+      "pattern": "^[0-9a-f]{2}:[1-9][0-9]*$",
+      "type": "string"
+    },
+    "runTime": {
+      "items": false,
+      "minItems": 2,
+      "prefixItems": [{"$ref": "#/$defs/run"}, {"$ref": "#/$defs/ms"}],
+      "type": "array"
+    },
+    "slots": {
+      "items": {
+        "items": false,
+        "minItems": 2,
+        "prefixItems": [
+          {"$ref": "#/$defs/ref"},
+          {"maximum": 3, "minimum": 1, "type": "integer"}
+        ],
+        "type": "array"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "turn": {
+      "description": "[turn, run, context, branch, historical served set, planning artifacts, settled_at_ms, ACP disposition, runner terminals, admissions]. Served set is [protected, optional] with kind and trust resolved from the item catalog.",
+      "items": false,
+      "minItems": 10,
+      "prefixItems": [
+        {"const": "turn"},
+        {"$ref": "#/$defs/run"},
+        {"enum": ["fresh", "history"]},
+        {"enum": ["main", "side"]},
+        {
+          "items": false,
+          "minItems": 2,
+          "prefixItems": [{"$ref": "#/$defs/refs"}, {"$ref": "#/$defs/optional"}],
+          "type": "array"
+        },
+        {"items": {"$ref": "#/$defs/artifact"}, "minItems": 1, "type": "array"},
+        {"$ref": "#/$defs/ms"},
+        {"enum": ["completed", "completed-held", "rejected", "failed", "cancelled"]},
+        {"items": {"enum": [0, 1, 2, 3, 4, 5, "launch_failure", "cancellation", "uncertain", null]}, "type": "array"},
+        {"$ref": "#/$defs/admissions"}
+      ],
+      "type": "array"
+    },
+    "verdict": {
+      "items": false,
+      "minItems": 3,
+      "prefixItems": [
+        {"$ref": "#/$defs/run"},
+        {"$ref": "#/$defs/ms"},
+        {"enum": ["pass", "fail"]}
+      ],
+      "type": "array"
+    }
+  },
+  "$id": "urn:optimus:plan12-memory-m6:inputs:v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {"properties": {"schema": {"const": "plan12-memory-m6.trajectories.v1"}}},
+      "then": {
+        "properties": {
+          "cases": {
+            "items": {
+              "allOf": [
+                {"$ref": "#/$defs/case"},
+                {"not": {"required": ["expected"]}},
+                {"properties": {"case_id": {"pattern": "^T[0-9]{2}$"}}}
+              ]
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "cases": {
+            "items": {
+              "allOf": [
+                {"$ref": "#/$defs/case"},
+                {"properties": {"case_id": {"pattern": "^C[0-9]{2}$"}}, "required": ["expected"]}
+              ]
+            },
+            "maxItems": 4,
+            "minItems": 4
+          }
+        }
+      }
+    }
+  ],
+  "properties": {
+    "cases": {"items": {"$ref": "#/$defs/case"}, "type": "array"},
+    "schema": {"enum": ["plan12-memory-m6.trajectories.v1", "plan12-memory-m6.controls.v1"]}
+  },
+  "required": ["cases", "schema"],
+  "type": "object",
+  "x-replay": {
+    "checks": {
+      "x": {"argv": ["pytest", "tests/test_lens.py"], "scope": "tests/test_lens.py"},
+      "xq": {"argv": ["pytest", "tests/test_lens.py", "-q"], "scope": "tests/test_lens.py"},
+      "y": {"argv": ["pytest", "tests/test_rim.py"], "scope": "tests/test_rim.py"},
+      "z": {"argv": ["pytest", "tests/test_jig.py"], "scope": "tests/test_jig.py"}
+    },
+    "files": {"src/gauge.py": "OFFSET = 7\n"},
+    "fixture_bearer": "fixture-m6-local-only",
+    "items": {
+      "a": {"id": "m-9475f1e81d88c327", "kind": "lesson", "statement": "A felt ring stops the lens from rattling.", "trust": "agent-derived", "version": 1},
+      "b": {"id": "m-72139ed2fe04ec24", "kind": "lesson", "statement": "A paper shim levels the rim.", "trust": "agent-derived", "version": 1},
+      "c": {"id": "m-7390869c6be3a99f", "kind": "lesson", "statement": "The amber cap diffuses reflections.", "trust": "agent-derived", "version": 1},
+      "d": {"id": "m-bcdb2f6daf9e9a36", "kind": "lesson", "statement": "A wide collar keeps the mount level.", "trust": "agent-derived", "version": 1},
+      "f": {"branch": "side", "id": "m-213c20542fa691ef", "kind": "fact", "statement": "The side jig uses bronze spacers.", "trust": "user-authored", "version": 1},
+      "i": {"id": "m-e4762a6b6203675d", "kind": "fact", "statement": "The spare clamp was brass.", "trust": "legacy-import", "version": 1},
+      "k": {"id": "m-4cbc57bc40009b3a", "kind": "lesson", "statement": "A wide collar keeps the mount level.", "trust": "agent-derived", "version": 1},
+      "p": {"anchor": "src/gauge.py@701ab994f745357fab8bd9180a10deef", "id": "m-4ff718bc850ee3bf", "kind": "fact", "statement": "The mount batch was ochre.", "trust": "legacy-import", "version": 1},
+      "u": {"id": "m-c44ed270adb2640f", "kind": "constraint", "statement": "Never widen the diagram margins.", "trust": "user-authored", "version": 1}
+    },
+    "project": "11112222333344445555666677778888",
+    "rules": [
+      "Use one independent, initially empty store history per case, with the synthetic registration above, scope project, and the local-only fixture bearer for normal host item-key derivation. Use the two-digit case ID within its document namespace for case identity; reject duplicate case or run identities, except explicit replay references. Check exact catalog identities after admission.",
+      "Expand named events from templates in place. Repeat substitutes the supplied run and settlement milliseconds into the named template once per pair, in order. All turns run in Agent mode. Fresh means no prior record or checkpoint in that session, reported context, and no document path or external read. History means an earlier committed turn and inherited context in that same session. No turn has an unlisted document, web or MCP tool call. An empty admissions list supplies no agent extraction proposal.",
+      "Preserve the recorded historical served snapshot for the ACP producer in both arms. Resolve references to full ServedMemory identities, retaining the listed protected and optional order. Historical snapshots are inputs from baseline operation; the injected selection happens once per arm after replay. Resolve current eligibility using the final branch, file bytes and store event. Apply the same budget in UTF-8 bytes and the same clock to both arms.",
+      "Construct artifact bytes as a first line Inspection draft N. (N is its one-based position), then one line per citation in the form [memory:ID@VERSION], then READ lines and TEST lines in listed order, with LF and a final LF. Use the normal parser, hash, permission path and minted approval ID. A replaced artifact is an earlier planning draft. A rejected artifact runs no directive. A check alias supplies argv and canonical scope, and the registered project supplies the third check-identity input. Hash with the real host mechanism. Never use aliases as stored hashes.",
+      "For the approved artifact, terminal values align to zero-based TEST ordinals. Integers are process exit codes. Launch failure, cancellation and uncertain stop are typed runner facts. Null is a directive never started and has no test terminal fact. Issued tool calls come from the runner. Use normal completed-turn handoff and cite its actual tool evidence in each admission proposal. Each admission here cites its first allowed tool call. No credit, score or prune result is supplied to the producer.",
+      "A completed-held turn commits normally and holds its outcome work before the current-event write fence. Deliver releases that work at its original settlement time. Replay redelivers the same settled run's immutable facts, using the original time, plan and approval. Consolidation, when applicable, runs through the normal post-admission worker before the next listed event. Events are processed in list order even when read-back or delivery is delayed.",
+      "Forget runs the exact version-bound /forget command and awaits confirmation. Remember runs /remember --branch with the catalog branch and statement. Constrain uses a separate fresh session: submit the catalog sentence as the whole user block with a verified whole-block constraint assertion proposal, then use /memory switch-on <off-id>@1 on the resulting off record in the same session. Import uses confirmed /memory import of a synthetic project-local MEMORY.md containing the listed statements as bullets with project metadata and anchor metadata where present. Write changes the workspace file bytes before selection.",
+      "In read-back normalize identities to catalog references only after matching literal IDs, versions, kinds and trust. Gold items are the input catalog versions actually used by the case, with cleared or absent outcome state represented by null, an empty run list and zero points. Exclusion reasons describe why an input version cannot be served at selection. Credits list distinct qualifying item/run pairs over the history, including pairs later evicted or cleared. A prune observation is sampled after each delivery or lifecycle transition. Required optional versions express task relevance and are bound to case identity for aggregate counting."
+    ],
+    "templates": {
+      "add": ["turn", "02:1", "fresh", "main", [[], ["b", "c", "d"]], [["approved", [], ["x"], []]], 1790000001000, "completed", [0], [["a", 0, "x"]]],
+      "add_late": ["turn", "02:1", "fresh", "main", [[], ["b", "c", "d"]], [["approved", [], ["x"], []]], 1797776001000, "completed", [0], [["a", 0, "x"]]],
+      "claim": ["turn", "01:2", "history", "main", [[], ["b", "c", "d"]], [["approved", ["d"], ["x"], []]], 1790000000000, "completed", [0], []],
+      "inspect": ["turn", "@run", "fresh", "main", [[], ["b"]], [["approved", ["b"], ["x"], []]], "@ms", "completed", [0], []],
+      "one": ["turn", "01:1", "fresh", "main", [[], []], [["approved", [], ["x"], []]], 1789999999000, "completed", [0], [["b", 0, "x"]]],
+      "pair": ["turn", "01:1", "fresh", "main", [[], []], [["approved", [], ["x"], []]], 1789999999000, "completed", [0], [["b", 0, "x"], ["d", 0, "x"]]],
+      "three": ["turn", "01:1", "fresh", "main", [[], []], [["approved", [], ["x"], []]], 1789999999000, "completed", [0], [["b", 0, "x"], ["c", 0, "x"], ["d", 0, "x"]]]
+    }
+  }
+}

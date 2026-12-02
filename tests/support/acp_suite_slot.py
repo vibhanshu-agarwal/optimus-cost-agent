@@ -46,6 +46,9 @@ SEED_FILES = {"README.md": "# ACP scenario suite workspace\n", "b.py": "def b():
 PINNED_PATH = r"C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0;C:\Program Files\Git\cmd;C:\Program Files\Docker\Docker\resources\bin"
 RESERVED_PORTS = frozenset({8765})  # the default Gateway port: a slot never shares it
 SLOT_INDEXES = range(1, 8)
+# Plan 12.16 Task 5: what a slot serves beyond the plain launch (tests/support/acp_memory_slot.py adds both). A scenario's
+# "needs" must equal a slot's features for the run to take that slot, so plain scenarios never meet a memory store or ledger.
+FEATURES = frozenset({"memory_store", "usage_ledger"})
 REDIS_CONTAINER = "optimus-redis"
 REDIS_PORT = 6379
 REDIS_DATABASES = range(1, 16)  # never 0, the database every other launch uses
@@ -99,9 +102,12 @@ class Slot:
     stub_port: int
     seed_commit: str
     redis_db: int
+    features: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _validate(self.root, self.gateway_port, self.stub_port, self.redis_db)
+        if not set(self.features) <= FEATURES:
+            raise SlotError(f"slot features {list(self.features)} are not among {sorted(FEATURES)}")
 
     @property
     def workspace(self) -> Path:
@@ -123,7 +129,7 @@ class Slot:
         if "redis_db" not in data:
             raise SlotError(f"{root / 'slot.json'} names no redis_db (prepared before #748 step 4): add one, run scripts, re-approve")
         slot = cls(root=root, gateway_port=int(data["gateway_port"]), stub_port=int(data["stub_port"]),
-                   seed_commit=str(data["seed_commit"]), redis_db=data["redis_db"])
+                   seed_commit=str(data["seed_commit"]), redis_db=data["redis_db"], features=tuple(sorted(data.get("features", []))))
         if not re.fullmatch(r"[0-9a-f]{40}", slot.seed_commit):
             raise SlotError("slot.json seed_commit is not a full commit id")
         return slot
@@ -259,6 +265,12 @@ def load_pool(raw: str) -> list[Slot]:
     if len(set(ports)) != len(ports) or len({slot.redis_db for slot in slots}) != len(slots) or len(roots) != len(slots):
         raise SlotError("the slots of a pool must not share a folder, a port or a Redis database")
     return slots
+
+
+def serving(slots: list[Slot], needs: Iterable[str]) -> list[Slot]:
+    """The slots whose features are exactly a scenario's needs (Plan 12.16 Task 5)."""
+    wanted = set(needs)
+    return [slot for slot in slots if set(slot.features) == wanted]
 
 
 @contextlib.contextmanager

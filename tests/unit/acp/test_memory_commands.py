@@ -292,7 +292,7 @@ def test_authorized_command_still_requires_gate_and_durable_commit(tmp_path: Pat
     other = _adapter(service, owner="host-2")
     with other.lease():
         held = _run(commands, "/remember Use ruff.")
-    assert held.notices == () and "another session" in held.text
+    assert held.notices == () and "another writer" in held.text
     server.fsync = 0  # nothing can be proven on disk: the store stops admitting, and nothing is called saved
     unproven = _run(commands, "/remember Use mypy.")
     assert all(not notice.saved for notice, _label in unproven.notices) and "Remembered" not in unproven.text
@@ -554,9 +554,12 @@ def test_a_store_that_cannot_answer_serves_no_memory_and_the_turn_goes_on(tmp_pa
         await rpc(adapter, prompt_request(session_id, "/remember Never push to main.", "p-1"))
         _adapter_page = store.page  # a store that fails every listing from now on (serving lists through `page`)
         store.page = lambda *_a, **_k: (_ for _ in ()).throw(OSError("down"))  # type: ignore[method-assign]
+        _adapter_page_at = store.page_at  # Plan 12.16: serving lists through `page_at` (the page plus its restore epoch)
+        store.page_at = lambda *_a, **_k: (_ for _ in ()).throw(OSError("down"))  # type: ignore[method-assign]
         response = await rpc(adapter, prompt_request(session_id, "May I push?", "p-2"))
         assert response["result"]["stopReason"] == "end_turn" and runner.requests[-1].memory_context == ""
         store.page = _adapter_page  # type: ignore[method-assign]
+        store.page_at = _adapter_page_at  # type: ignore[method-assign]
     asyncio.run(scenario())
 
 

@@ -68,7 +68,23 @@ VALID = [
      "head": "1-9", "frontier": {"deletions": 0, "last": ""}, "withdrawn": ["m-0123456789abcdef"], "bind": _KEY, "journal": 0,
      "purged": []},
     {"op": "restore_status", "project": "p-1", "generation": _KEY},
+    {"op": "record_outcome", "project": "p-1", "token": 1, "item": "m-0123456789abcdef", "version": 1, "run_id": "s-1:2",
+     "verdict": "passed", "settled_at_ms": 1_790_000_000_000, "stream_id": "1790000000000-0", "credit": True, "epoch": ""},
+    {"op": "outcomes", "project": "p-1", "items": ["m-0123456789abcdef"]},
+    {"op": "episode_status", "project": "p-1"},
+    {"op": "episodes", "project": "p-1"},
+    {"op": "episode", "project": "p-1", "episode_id": "ep-0123456789abcdef"},
+    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-0123456789abcdef", "digest": "a" * 64, "ledger": "b" * 32,
+     "action": "c" * 64},
 ]
+
+# Plan 12.16: the checked episode a checkpoint may carry to the plaintext archive
+_EPISODE = {"branch": "main", "head": "b" * 40, "outcome": "completed", "paths": ["src/a.py"],
+            "tests": [{"label": "tests/unit/test_a.py", "result": "passed"}, {"label": "TEST 2", "result": "not run"}],
+            "subject": "Validate archive pages"}
+VALID.append({"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT, "episode": _EPISODE})
+VALID.append({"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT,
+              "episode": {**{k: v for k, v in _EPISODE.items() if k != "subject"}, "head": "", "paths": [], "tests": []}})
 
 
 @pytest.mark.parametrize("body", VALID, ids=lambda body: f"{body['op']}-{body.get('action') or body.get('event', {}).get('action', '')}")
@@ -80,8 +96,65 @@ def test_the_operation_set_is_closed_and_complete() -> None:
     assert {body["op"] for body in VALID} == msc.OPERATIONS
 
 
+_RETIRE = {"version": 2, "action": "supersede_duplicate", "status": "superseded", "trust": "agent-derived", "kind": "lesson", "title": "",
+           "statement": "", "anchors": [], "lineage": ["duplicate-of:m-1111111111111111@1"]}
+VALID.append(append(expected_version=1, event=event(**_RETIRE)))  # Plan 12.16: the payload-free supersession
+
+_OUTCOME = {"op": "record_outcome", "project": "p-1", "token": 1, "item": "m-0123456789abcdef", "version": 1, "run_id": "s-1:2",
+            "verdict": "passed", "settled_at_ms": 1_790_000_000_000, "stream_id": "1790000000000-0", "credit": True, "epoch": ""}
+
+def _checkpoint_with(**changes: Any) -> dict[str, Any]:
+    return {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT, "episode": {**_EPISODE, **changes}}
+
+
 INVALID = {
     "unknown-op": {"op": "eval"},
+    "episode-extra-field": _checkpoint_with(prompt="fix the bug"),
+    "episode-missing-field": {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT,
+                              "episode": {k: v for k, v in _EPISODE.items() if k != "tests"}},
+    "episode-not-object": {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT, "episode": []},
+    "episode-branch-space": _checkpoint_with(branch="main branch"),
+    "episode-branch-item-id": _checkpoint_with(branch="m-0123456789abcdef"),
+    "episode-outcome-item-id": _checkpoint_with(outcome="m-0123456789abcdef"),  # CP2 review 1, finding 8
+    "episode-head-shape": _checkpoint_with(head="abc"),
+    "episode-subject-without-head": _checkpoint_with(head=""),
+    "episode-subject-item-id": _checkpoint_with(subject="Recall m-0123456789abcdef"),
+    "episode-subject-citation": _checkpoint_with(subject="as [memory: m-01] says"),
+    "episode-subject-control": _checkpoint_with(subject="line one" + chr(10) + "line two"),
+    "episode-subject-too-long": _checkpoint_with(subject="x" * 121),
+    "episode-path-absolute": _checkpoint_with(paths=["/etc/passwd"]),
+    "episode-path-drive": _checkpoint_with(paths=["C:/x.py"]),
+    "episode-path-backslash": _checkpoint_with(paths=["src" + chr(92) + "a.py"]),
+    "episode-path-parent": _checkpoint_with(paths=["src/../../a.py"]),
+    "episode-path-duplicate": _checkpoint_with(paths=["src/a.py", "src/a.py"]),
+    "episode-path-too-many": _checkpoint_with(paths=[f"src/{n}.py" for n in range(21)]),
+    "episode-path-not-str": _checkpoint_with(paths=[1]),
+    "episode-test-result": _checkpoint_with(tests=[{"label": "TEST 1", "result": "green"}]),
+    "episode-test-extra": _checkpoint_with(tests=[{"label": "TEST 1", "result": "passed", "output": "ok"}]),
+    "episode-test-label-parent": _checkpoint_with(tests=[{"label": "../x.py", "result": "passed"}]),
+    "episode-tests-too-many": _checkpoint_with(tests=[{"label": "TEST 1", "result": "passed"}] * 21),
+    "episode-status-extra": {"op": "episode_status", "project": "p-1", "limit": 20},
+    "supersede-payload": append(expected_version=1, event=event(**{**_RETIRE, "statement": "Use plain pytest asserts."})),
+    "supersede-anchors": append(expected_version=1, event=event(**{**_RETIRE, "anchors": ["b-1"]})),
+    "supersede-status": append(expected_version=1, event=event(**{**_RETIRE, "status": "withdrawn"})),
+    "supersede-user": append(expected_version=1, event=event(**{**_RETIRE, "trust": "user-authored", "kind": "fact"})),
+    "supersede-no-keeper": append(expected_version=1, event=event(**{**_RETIRE, "lineage": []})),
+    "supersede-two-refs": append(expected_version=1, event=event(**{**_RETIRE, "lineage": ["duplicate-of:m-1111111111111111@1", "r:tool:0"]})),
+    "supersede-bad-ref": append(expected_version=1, event=event(**{**_RETIRE, "lineage": ["duplicate-of:m-1111111111111111@0"]})),
+    "outcome-verdict": {**_OUTCOME, "verdict": "unknown"},
+    "outcome-version-0": {**_OUTCOME, "version": 0},
+    "outcome-negative-time": {**_OUTCOME, "settled_at_ms": -1},
+    "outcome-run-shape": {**_OUTCOME, "run_id": "a b"},
+    "outcome-extra": {**_OUTCOME, "command": "pytest"},
+    "outcome-credit-on-failure": {**_OUTCOME, "verdict": "failed"},
+    "outcome-credit-not-bool": {**_OUTCOME, "credit": 1},
+    "outcome-stream-shape": {**_OUTCOME, "stream_id": "x"},
+    "outcome-epoch-shape": {**_OUTCOME, "epoch": "x"},
+    "outcome-epoch-int": {**_OUTCOME, "epoch": 0},
+    "outcomes-empty": {"op": "outcomes", "project": "p-1", "items": []},
+    "outcomes-too-many": {"op": "outcomes", "project": "p-1", "items": [f"m-{n:016x}" for n in range(101)]},
+    "outcomes-item-shape": {"op": "outcomes", "project": "p-1", "items": ["omem:x"]},
+    "outcomes-duplicate": {"op": "outcomes", "project": "p-1", "items": ["m-0123456789abcdef", "m-0123456789abcdef"]},
     "extra-field": {"op": "capabilities", "key": "omem:x"},
     "missing-field": {"op": "read", "project": "p-1"},
     "project-with-space": {"op": "read", "project": "p 1", "item": "m-0123456789abcdef"},

@@ -1,0 +1,174 @@
+{
+ "checkpoint_3": {
+  "isolated_copies": "the plan asks for isolated copies; every revert set here edits the worktree in place, runs the named test, and restores the exact bytes, checked by SHA-256 before the next check (the runner asserts it). The worktree was clean after every set (git status checked), and no other run used the worktree meanwhile, so the effect is the same as a copy without a second checkout's environment drift",
+  "released_sql_on_ec046dd": {
+   "caught": 12,
+   "checks": {
+    "a lost commit is reported uncertain, never done": true,
+    "a page never shows a purge marker": true,
+    "a purge confirmation holds its row lock through the send": true,
+    "a purge confirmation reads only the supplied project's row": true,
+    "a purge on an unlogged table is refused": true,
+    "a purge rechecks the confirmed row digest": true,
+    "a purge rechecks the ledger instance": true,
+    "archive SQL ends inside the request deadline (clip and cancel)": true,
+    "the page locks its rows against the purge": true,
+    "the purge commits synchronously whatever the role's default": true,
+    "the purge's SQL predicate stays within the supplied project": true,
+    "the runbook's UPDATE changes nothing unless durable": true
+   },
+   "total": 12
+  },
+  "unit": {
+   "caught": 11,
+   "checks": {
+    "F11 a hand-written slot is refused": true,
+    "F2 every served read compares the real restore identity": true,
+    "F3 a purge names the keeper's duplicates": true,
+    "F3 duplicates are warned before confirmation": true,
+    "F3 duplicates of duplicates are named": true,
+    "N1 a tested-source change refuses the report": true,
+    "N2 the purge confirmation's read is held through the send": true,
+    "N3 ranking needs this turn's capability in the outcome reply": true,
+    "N4 a foreign ledger container is never started": true,
+    "N6 a capture name is captured once": true,
+    "N7 qualification replays in a fresh directory": true
+   },
+   "set": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task5\\checks_cp3.py",
+   "total": 11
+  },
+  "isolated_copies_disposition": {
+   "date": "2026-12-01",
+   "operator": "Accept in-place",
+   "ruling": "the operator accepts in-place revert checks with byte restore (each restore checked by SHA-256, the worktree clean after every set) in place of the plan's isolated copies, for every revert set of Plan 12.16",
+   "asked_by": "Codex CP3 review (round 138), F5, kept pending through resumes #1-#4 (#738)"
+  },
+  "unit_on_5558637": {
+   "caught": 19,
+   "total": 19,
+   "checks": {
+    "F2 every served read compares the real restore identity": true,
+    "F3 a purge names the keeper's duplicates": true,
+    "F11 a hand-written slot is refused": true,
+    "N2 the purge confirmation's read is held through the send": true,
+    "N3 ranking needs this turn's capability in the outcome reply": true,
+    "F3 duplicates are warned before confirmation": true,
+    "F3 duplicates of duplicates are named": true,
+    "N1 a tested-source change refuses the report": true,
+    "N7 qualification replays in a fresh directory": true,
+    "N6 a capture name is captured once": true,
+    "R3-F3 every purge says unlinked copies are not checked": true,
+    "R3-major2 published evidence leaves the binding unchanged": true,
+    "R3-major3/R4-1 a foreign ledger container is never stopped": true,
+    "R4-1 only Docker's no-such-object is absence": true,
+    "R4-1 a failed stop raises": true,
+    "R4-2 a refused report carries no decision": true,
+    "R4-5 the scan budget bounds an in-flight read": true,
+    "R5-1 the scan stops asking for pages once the budget ends": true,
+    "R5-2 a Docker timeout or launch failure is a SlotError": true
+   },
+   "codex": "resume #4 of session 01a231be: ACCEPT at 5558637, no new findings (#738)"
+  },
+  "operator_acceptance": {
+   "accepted_head": "git:4c06826856767d9499338d8c1b3277c4a6c61a07",
+   "carried_forward": [
+    "the gold holder (Codex) checks the driver's gold reader on the real gold, pass or fail only, before Task 6 opens it",
+    "the production ledger role's grants remain unverified (#775)",
+    "live Redis progress during SQL refusal remains unverified",
+    "follow-ups #771, #773 and #774 stay open outside this plan"
+   ],
+   "date": "2026-12-01",
+   "words": "Accept CP3"
+  }
+ },
+ "earlier_sets": {
+  "CP1": "33 of 33 (p1216-task1/2 cp1 checks)",
+  "CP2": "28 of 28 unit, 11 of 11 SQL",
+  "Task 3": "22 of 22",
+  "Task 4 unit": "9 of 11 (the 2 misses are SQL, caught released)"
+ },
+ "head": "git:961bd7d4f3ee2a23313748232c56b77651851f9c",
+ "method": "each protection reverted alone in the worktree, its named test run, the exact bytes restored and checked by digest; caught only when pytest ran and a test failed (exit 1)",
+ "plan": "Plan 12.16 Task 5 box 2 (#738)",
+ "protections": {
+  "SQL scope predicate (boundary of the supplied project)": [
+   "a purge confirmation reads only the supplied project's row",
+   "the purge's SQL predicate stays within the supplied project"
+  ],
+  "approval join": [
+   "approval join: credit reads only the exact approved artifact"
+  ],
+  "confirmed hash barrier": [
+   "confirmed-hash barrier on the outcome read"
+  ],
+  "host screening": [
+   "host screening: an unsafe raw or rendered branch declines the episode",
+   "host screening: copied source text is left out",
+   "host screening: the route refuses memory item references in episode text"
+  ],
+  "paired supersession": [
+   "paired supersession: the Gateway re-checks the pair under its fence",
+   "paired supersession: the higher id retires, never the keeper"
+  ],
+  "purge replay fence": [
+   "purge replay fence: an insert never replaces an existing row",
+   "purge replay fence: only the same action reconciles a marker"
+  ],
+  "send-lock lifetime": [
+   "send-lock lifetime: the route keeps the page's locks until the reply is written",
+   "the page locks its rows against the purge"
+  ]
+ },
+ "released_sql_at_cp2": {
+  "checks": {
+   "a purge confirmation reads only the supplied project's row": true,
+   "the page locks its rows against the purge": true,
+   "the purge's SQL predicate stays within the supplied project": true
+  },
+  "head": "git:edc2041 (database code byte-identical to this head)"
+ },
+ "released_sql_task5": {
+  "caught": 2,
+  "checks": [
+   {
+    "caught": true,
+    "exit": 1,
+    "file": "src/optimus_gateway/usage_store.py",
+    "first_failure": "FAILED tests/integration/memory/test_learning_m6.py::test_a_purge_marker_is_final_and_a_replay_cannot_revive_it",
+    "protection": "purge replay fence: an insert never replaces an existing row",
+    "summary": "1 failed in 2.46s",
+    "tests": [
+     "tests/integration/memory/test_learning_m6.py::test_a_purge_marker_is_final_and_a_replay_cannot_revive_it",
+     "tests/integration/memory/test_learning_m6.py::test_an_insert_never_replaces_and_the_status_snapshot_counts_markers"
+    ]
+   },
+   {
+    "caught": true,
+    "exit": 1,
+    "file": "src/optimus_gateway/usage_store.py",
+    "first_failure": "FAILED tests/integration/memory/test_episode_purge_m6.py::test_a_lost_commit_and_a_lost_reply_are_reconciled_by_the_same_action",
+    "protection": "purge replay fence: only the same action reconciles a marker",
+    "summary": "1 failed in 2.35s",
+    "tests": [
+     "tests/integration/memory/test_episode_purge_m6.py::test_a_lost_commit_and_a_lost_reply_are_reconciled_by_the_same_action"
+    ]
+   }
+  ],
+  "total": 2
+ },
+ "schema": "plan12-memory-m6.revert-checks.v1",
+ "unit": {
+  "caught": 8,
+  "checks": {
+   "approval join: credit reads only the exact approved artifact": true,
+   "confirmed-hash barrier on the outcome read": true,
+   "host screening: an unsafe raw or rendered branch declines the episode": true,
+   "host screening: copied source text is left out": true,
+   "host screening: the route refuses memory item references in episode text": true,
+   "paired supersession: the Gateway re-checks the pair under its fence": true,
+   "paired supersession: the higher id retires, never the keeper": true,
+   "send-lock lifetime: the route keeps the page's locks until the reply is written": true
+  },
+  "total": 8
+ }
+}

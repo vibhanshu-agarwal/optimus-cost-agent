@@ -3,6 +3,7 @@ Gateway's handler over the in-memory stand-in. A controlled upstream proves plum
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 import time
@@ -429,3 +430,184 @@ def test_a_refused_receipt_never_drops_the_attempts_after_it() -> None:
     _until(outcomes, 1)
     extractor.close()
     assert offered == ["a-1", "a-2"] and outcomes[0].incomplete == "extractor_fault" and not outcomes[0].notices
+
+
+def test_verified_outcomes_are_written_under_the_lease_on_the_worker_with_no_model_call() -> None:
+    """Plan 12.16: the settled turn's outcomes go through the post-task worker; a stale version is refused by the store's fence."""
+    from optimus.context import memory_learning as ml
+    from tests.unit.optimus_gateway.test_memory_store_commit import append, call, event, lease
+
+    service, _server, _ = store()
+    token = lease(service, owner="seed")
+    assert append(service, token, event(trust="agent-derived", kind="lesson"))[0] == 200
+    call(service, {"op": "lease", "project": "p-1", "owner": "seed", "action": "release", "token": token})
+    upstream = _Upstream()
+    outcomes: list[mx.Outcome] = []
+    extractor = mx.MemoryExtractor(store=_adapter(service), settlement=TurnSettlement(session_id="s"), bind=upstream.bind,
+                                   sanitize=lambda value: value, report=outcomes.append)
+    item = "m-0123456789abcdef"
+    served = str(call(service, {"op": "read", "project": "p-1", "item": item})[1]["item"]["stream_id"])
+    credit, stale = ml.Outcome(item, 1, "s:2", "passed", 1_000, served, True, ""), ml.Outcome(item, 2, "s:2", "passed", 1_000, served, True, "")
+    extractor.submit(mx.TurnInput("s:2", "s-1", (), None, (), True, outcomes=(credit, stale)))
+    _until(outcomes, 1)
+    assert (outcomes[0].purpose, outcomes[0].refusals, upstream.calls) == (mx.OUTCOME_PURPOSE, ("OUTCOME_STALE",), [])
+    assert extractor.store.outcomes([item]) == {item: {"version": 1, "latest": [1_000, "s:2", "passed"], "passed": [[1_000, "s:2"]]}}
+    extractor.close()
+
+
+def _lesson_citing(ref: str, statement: str = "The scheduler test needs a fake clock.") -> str:
+    return json.dumps({"candidates": [{"speech_act": "assertion", "kind": "lesson", "title": "fake clock", "statement": statement,
+                                       "evidence": [ref]}]})
+
+
+def _two_runs(second: str) -> tuple[mx.MemoryExtractor, list[mx.Outcome], _Upstream]:
+    upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0", second), 2))
+    extractor, _settlement, outcomes, _receipts = _harness(upstream)
+    for n in (1, 2):
+        work = mx.CompletedWork("fixed", (mx.Evidence(f"s:{n}:tool:0", "verification"),))
+        extractor.submit(_turn(n, text="Fix the flaky timing assertion in test_scheduler.", work=work))
+        _until(outcomes, n)
+    return extractor, outcomes, upstream
+
+
+def test_two_independent_runs_that_learn_the_same_lesson_keep_the_lower_id_with_no_extra_call() -> None:
+    """Plan 12.16 worked supersession trace: independent admissions under distinct ids; the second worker retires the higher id."""
+    extractor, outcomes, upstream = _two_runs("The scheduler test needs a fake clock.")
+    extractor.close()
+    assert len(upstream.calls) == 2  # one extraction call per run; the merge spends none
+    assert [notice.action for notice in outcomes[1].notices] == ["admit", "supersede_duplicate"]
+    rows = extractor.store.page("s-1", limit=100)[0]
+    active = [row.event for row in rows if row.event.status == "active"]
+    superseded = [row.event for row in rows if row.event.status == "superseded"]
+    assert len(active) == 1 and len(superseded) == 1 and active[0].item < superseded[0].item
+    assert superseded[0].lineage == (f"duplicate-of:{active[0].item}@1",)
+
+
+def test_a_different_lesson_is_never_merged() -> None:
+    extractor, outcomes, _upstream = _two_runs("The scheduler test needs a frozen clock.")
+    extractor.close()
+    assert [notice.action for notice in outcomes[1].notices] == ["admit"]
+    assert sum(row.event.status == "active" for row in extractor.store.page("s-1", limit=100)[0]) == 2
+
+
+def test_a_user_item_saved_between_admission_and_merge_stops_the_merge() -> None:
+    """CP1 (Fable finding 10): the merge reads the scope's user items again under the same lease."""
+    upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0"), 2))
+    extractor, _settlement, outcomes, _receipts = _harness(upstream)
+    import sys
+
+    real = extractor.store.user_items
+    seen: list[str] = []
+
+    def saved_meanwhile(scope: str, *, limit: int) -> Any:
+        caller = sys._getframe(1).f_code.co_name
+        if caller == "_consolidate" and len(outcomes) == 1:  # the second run's merge: the rule was saved after admission
+            seen.append(caller)
+            return [mx.ExistingItem("m-" + "5" * 16, "rule")]
+        return real(scope, limit=limit)
+
+    extractor.store.user_items = saved_meanwhile  # type: ignore[method-assign]
+    for n in (1, 2):
+        work = mx.CompletedWork("fixed", (mx.Evidence(f"s:{n}:tool:0", "verification"),))
+        extractor.submit(_turn(n, text="Fix the flaky timing assertion in test_scheduler.", work=work))
+        _until(outcomes, n)
+    extractor.close()
+    assert [notice.action for notice in outcomes[1].notices] == ["admit"] and seen == ["_consolidate"]  # the merge's own read
+
+
+def test_an_incomplete_listing_decides_nothing() -> None:
+    upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0"), 2))
+    extractor, _settlement, outcomes, _receipts = _harness(upstream)
+    import sys
+
+    real = extractor.store.page
+
+    def endless(scope: str, *, limit: int, cursor: str | None = None) -> Any:
+        rows, more, mark = real(scope, limit=limit, cursor=None if cursor == "more" else cursor)
+        return (rows, "more", mark) if sys._getframe(1).f_code.co_name == "_consolidate" else (rows, more, mark)
+
+    extractor.store.page = endless  # type: ignore[method-assign]
+    for n in (1, 2):
+        work = mx.CompletedWork("fixed", (mx.Evidence(f"s:{n}:tool:0", "verification"),))
+        extractor.submit(_turn(n, text="Fix the flaky timing assertion in test_scheduler.", work=work))
+        _until(outcomes, n)
+    extractor.close()
+    assert [notice.action for notice in outcomes[1].notices] == ["admit"] and "DUPLICATE_GROUP_INCOMPLETE" in outcomes[1].refusals
+
+
+def test_an_outcome_only_submission_leaves_pending_compaction_blocks_alone() -> None:
+    """CP1 (Fable finding 5): a turn without a summarizer records its outcomes and drains nothing else."""
+    extractor, _settlement, _outcomes, _receipts = _harness(_Upstream())
+    assert extractor.covered([mx.UserBlock("b-9", "From now on we always tag releases with a v prefix.")], "s-1") == 1
+    extractor.submit_outcomes(mx.TurnInput("s:3", "s-1", (), None, (), True, outcomes=()))
+    assert [block.block for block in extractor._covered] == ["b-9"]
+    extractor.close()
+
+
+def test_existing_jobs_keep_their_queue_slots_before_an_outcome_job() -> None:
+    """Codex CP1 finding 6: with one slot left, the turn's extraction is queued and its outcome job is the one refused."""
+    from optimus.context import memory_learning as ml
+
+    pause = threading.Event()
+    upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0"), 2), pause=pause)
+    extractor, _settlement, outcomes, _receipts = _harness(upstream, workers=1, depth=1)
+    first = mx.CompletedWork("fixed", (mx.Evidence("s:1:tool:0", "verification"),))
+    extractor.submit(_turn(1, text="Fix the flaky timing assertion in test_scheduler.", work=first))
+    _running(upstream)  # the only worker is busy; the queue's one slot is free
+    second = mx.CompletedWork("fixed", (mx.Evidence("s:2:tool:0", "verification"),))
+    outcome = ml.Outcome("m-" + "1" * 16, 1, "s:2", "passed", 1_000, "1-0", True, "")
+    turn = dataclasses.replace(_turn(2, text="Fix the flaky timing assertion in test_scheduler.", work=second), outcomes=(outcome,))
+    extractor.submit(turn)
+    _until(outcomes, 1)
+    assert (outcomes[0].purpose, outcomes[0].skipped) == (mx.OUTCOME_PURPOSE, "queue_full")
+    pause.set()
+    _until(outcomes, 3)
+    extractor.close()
+    assert [o.purpose for o in outcomes[1:]] == [mx.AGENT_PURPOSE, mx.AGENT_PURPOSE]
+
+
+def test_a_retirement_is_listed_for_restore_before_it_is_sent() -> None:
+    """Codex CP1 (on Fable finding 2): a lost reply must not let an older copy serve the duplicate again."""
+    from optimus.context.authored_memory import MemoryStoreUnavailable
+
+    upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0"), 2))
+    extractor, _settlement, outcomes, _receipts = _harness(upstream)
+    listed: list[str] = []
+    extractor.recovery = type("Recovery", (), {"retiring": lambda _self, item, *_attempt: listed.append(item),
+                                               "retire_refused": lambda _self, item, *_attempt: listed.remove(item)})()
+
+    def lost(*_args: Any, **_kwargs: Any) -> Any:
+        raise MemoryStoreUnavailable("reply lost")
+
+    extractor.store.supersede = lost  # type: ignore[method-assign]
+    for n in (1, 2):
+        work = mx.CompletedWork("fixed", (mx.Evidence(f"s:{n}:tool:0", "verification"),))
+        extractor.submit(_turn(n, text="Fix the flaky timing assertion in test_scheduler.", work=work))
+        _until(outcomes, n)
+    extractor.close()
+    rows = extractor.store.page("s-1", limit=100)[0]
+    higher = max(row.event.item for row in rows)
+    assert listed == [higher] and "MEMORY_UNAVAILABLE" in outcomes[1].refusals
+
+
+def test_a_definite_refusal_clears_the_pending_retirement() -> None:
+    """Codex CP1 (on Fable finding 2): a lesson the store definitely did not retire stays active through a later restore."""
+    from optimus.context.authored_memory import MemoryStoreRefused
+
+    upstream = _Upstream(_completed(_lesson_citing("s:1:tool:0")), _completed(_lesson_citing("s:2:tool:0"), 2))
+    extractor, _settlement, outcomes, _receipts = _harness(upstream)
+    calls: list[tuple[str, str]] = []
+    extractor.recovery = type("Recovery", (), {"retiring": lambda _self, item, *_attempt: calls.append(("retiring", item)),
+                                               "retire_refused": lambda _self, item, *_attempt: calls.append(("refused", item))})()
+
+    def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise MemoryStoreRefused("DUPLICATE_REFUSED")
+
+    extractor.store.supersede = refused  # type: ignore[method-assign]
+    for n in (1, 2):
+        work = mx.CompletedWork("fixed", (mx.Evidence(f"s:{n}:tool:0", "verification"),))
+        extractor.submit(_turn(n, text="Fix the flaky timing assertion in test_scheduler.", work=work))
+        _until(outcomes, n)
+    extractor.close()
+    higher = max(row.event.item for row in extractor.store.page("s-1", limit=100)[0])
+    assert calls == [("retiring", higher), ("refused", higher)] and "DUPLICATE_REFUSED" in outcomes[1].refusals

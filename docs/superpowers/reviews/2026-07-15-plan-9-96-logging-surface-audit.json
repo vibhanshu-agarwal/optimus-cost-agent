@@ -6817,6 +6817,38 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus_gateway.memory_store:MemoryStore._op_record_outcome:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 writes one item version's outcome evidence (version, event id, latest settlement time, run id and verdict, and at most 16 successful run ids with their times) into the project's outcome hash under the item id, from validated fields only; no command, output or memory text, and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_store_outcomes.py::test_the_newest_sixteen_successes_are_kept_and_an_older_one_after_rollover_changes_nothing",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.memory_learning:check_link:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 serializes an approved TEST's parsed pytest arguments only as HMAC input for its check identity; the JSON is never written, logged or returned, and only a 32-hex keyed digest leaves the function.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_memory_learning.py::test_the_link_is_keyed_per_project_and_exact_arguments",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.memory_commands:MemoryCommands._gateway_agrees:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs one fixed sentence once per session when the launch enables strength ranking but the attached Gateway does not report it; no store reply, item, path or credential is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_memory_learning.py::test_strength_needs_the_host_flag_and_the_gateway_capability_and_a_proven_read",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.spec:AcpDuplexAdapter._submit_memory:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs only the exception's type name when the outcome join fails; no message, argument, memory text or path is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/acp/test_memory_outcome_credit.py::test_a_fault_in_the_join_never_costs_the_turn_its_extraction",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus_gateway.memory_store:MemoryStore._settle:exception_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection: a Redis refusal's text is only tested for 'in progress' to tell a concurrent rewrite from a real error; it is never logged or returned, and other refusals propagate to the service's stable code.",
@@ -7638,6 +7670,206 @@
       "rationale": "Inspection: canonical JSON of the corpus reading, hashed in memory to one digest and never written or logged.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/agent/test_directive_main_reading.py::test_every_unchanged_reading_is_main_s",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.spec:_episode_facts:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs only the exception's type name when the settlement handoff cannot capture a turn's episode facts; no branch, path, label, subject, source or memory text is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_memory_episode.py::test_a_capture_fault_gives_no_facts",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.memory_continuity:Continuity._episode:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs only the exception's type name when screening an episode fails, and the checkpoint is sent without it; no branch, path, label, subject or scan material is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_memory_episode.py::test_a_screening_fault_declines_the_episode_and_never_the_checkpoint",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.memory_commands:MemoryCommands.scan:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: Plan 12.16's advisory duplicate scan adds (item, version) pairs to an in-process dict under a lock (found_so_far.setdefault); nothing is written to Redis and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/acp/test_memory_prune_suggestions.py::test_every_purge_says_unlinked_copies_are_not_checked_and_a_slow_scan_stops",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.memory_continuity:Continuity._record:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs a fixed sentence when the Gateway refuses a checkpoint's episode shape (REQUEST_INVALID) and the checkpoint is resent without it; no branch, path, label, subject, checkpoint or memory text is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_memory_episode.py::test_a_gateway_without_the_episode_shape_still_gets_the_checkpoint",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:EpisodeArchive.__init__:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: Plan 12.16 creates an in-process collections.Counter of archive write outcomes; nothing is written to Redis and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_a_confirmed_checkpoint_queues_its_episode_and_keeps_the_summary_out_of_redis",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:EpisodeArchive._drain:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: Plan 12.16 increments an in-process counter keyed by a fixed outcome name (inserted, replayed, purged, conflict, failed); nothing is written to Redis and no episode text is used as a key.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_a_same_byte_replay_is_idempotent_and_different_bytes_are_refused",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:EpisodeArchive._drain:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: the call named `write` is EpisodeArchive.write, which hands the checked episode to the usage ledger's parameterized insert; no file, stream or log receives text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_later_turns_keep_their_history_beyond_the_twenty_redis_returns",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:EpisodeArchive.submit:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs one fixed sentence when the bounded archive lane is full; no project, key or episode text is formatted into it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_a_full_lane_drops_the_episode_and_status_shows_it_missing",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:EpisodeArchive.write:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 logs a fixed sentence with only the stable store error code or the exception's type name when an archive write fails, and a fixed sentence when different bytes are refused; no project, key or episode text is formatted.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_a_lane_write_fault_is_counted_and_logged_never_raised",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.memory_episode_archive:canonical:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.16 serializes an episode the route validated and the host screened (branch, commit, outcome, relative paths, test labels and results, commit subject) as the archive row's canonical bytes for the usage ledger only; it is never logged, and Redis never receives it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_memory_episode_archive.py::test_a_confirmed_checkpoint_queues_its_episode_and_keeps_the_summary_out_of_redis",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:Rig._register:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: rewrites the throwaway evaluation config's project registry so the synthetic workspace carries the sealed set's synthetic project id; only that registry's own fields are serialized, and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_the_controls_replay_through_the_producers_and_match",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:Rig.command:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: the call named `open` is the rig's async ACP session open (a synthetic session on the throwaway evaluation workspace); no file is opened and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_the_controls_replay_through_the_producers_and_match",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:Rig.constrain:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: the call named `open` is the rig's async ACP session open (a synthetic session on the throwaway evaluation workspace); no file is opened and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_the_controls_replay_through_the_producers_and_match",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:Rig.import_:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: the call named `open` is the rig's async ACP session open (a synthetic session on the throwaway evaluation workspace); no file is opened and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_the_controls_replay_through_the_producers_and_match",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:Rig.turn:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: the call named `open` is the rig's async ACP session open (a synthetic session on the throwaway evaluation workspace); no file is opened and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_the_controls_replay_through_the_producers_and_match",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:_Extraction.__call__:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the scripted extraction stand-in returns the public input's own candidate list as the summarizer reply; nothing is persisted or logged and no paid model is called.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_the_controls_replay_through_the_producers_and_match",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:_durable_write:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: creates the qualification opening record once (exclusive create, fsync): head, tree, contract and gold digests, the report path and the spent-gold rule; no gold content or label.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_qualification_writes_the_opening_before_reading_the_gold",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:_durable_write:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the opening record's canonical bytes (commit, digests, report path, rule); no gold content or label.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_qualification_writes_the_opening_before_reading_the_gold",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:_jsonable:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: serializes a value only to test whether it is JSON-typed and discards the result; nothing is written or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_the_parser_refuses_non_json_types",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:_replay:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: the call named `write` is Rig.write, which places a public input's synthetic file text into the throwaway evaluation workspace; nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_the_controls_replay_through_the_producers_and_match",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:canonical:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the M6 evaluation report written to the operator-named output path: input digests, controls, per-case replay results and differences of the synthetic public inputs, error classes only; no user data, prompt, secret or gold label (the rehearsal never opens the gold).",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_canonical_bytes_round_trip",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:expand:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: expands the public input's event templates in memory (a JSON round trip to substitute run and time placeholders); nothing is written or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_templates_expand_in_place_and_repeat_substitutes_in_order",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints a fixed-key summary (controls pass, sealed replay counts, fuzz result, or the qualification decision); no case content, user data or gold label.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_the_rehearsal_writes_digests_but_no_sealed_read_back",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints a fixed-key summary (controls pass, sealed replay counts, fuzz result, or the qualification decision); no case content, user data or gold label.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_the_rehearsal_writes_digests_but_no_sealed_read_back",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m6_evaluate:qualification:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the one Task 6 qualification report on the operator-named output path, written only after the opening record spends the gold: digests, controls, the driver's own read-backs, per-case differences against the gold of the synthetic sealed set, and the gates. Synthetic evaluation data only; no user data, prompt or secret; nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_qualification_writes_the_opening_before_reading_the_gold",
       "evidence_tier": "unit"
     },
     {

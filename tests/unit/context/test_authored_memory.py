@@ -67,3 +67,63 @@ def test_an_unreachable_store_is_unavailable_never_a_refusal() -> None:
     adapter = am.GatewayMemoryStore(object(), project="p-1", owner="h", post=post)  # type: ignore[arg-type]
     with pytest.raises(am.MemoryStoreUnavailable):
         adapter.read("m-0123456789abcdef")
+
+
+def test_one_owner_s_lease_scopes_are_serialized_on_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP2 resume #2, major 1: the Gateway hands the same owner a new token on every acquire, which would fence out the
+    owner's earlier holder. Two writers of one session (two client objects, two threads) take turns: the first keeps a valid
+    token for its whole scope, the second enters only after it, and a writer that waits too long is refused LEASE_HELD."""
+    import threading
+    import time
+
+    from optimus.context import authored_memory as am
+    from tests.unit.optimus_gateway.test_memory_store_commit import store as memory_service
+
+    service, _server, _ = memory_service()
+
+    def client() -> am.GatewayMemoryStore:
+        return am.GatewayMemoryStore(object(), project="p-1", owner="host-1",  # type: ignore[arg-type]
+                                     post=lambda *_a, **_k: (lambda body: service.handle(body, deadline=time.monotonic() + 5)))
+
+    first, second = client(), client()
+    entered, order = threading.Event(), []
+
+    def hold() -> None:
+        with first.lease() as token:
+            order.append("first in")
+            entered.set()
+            time.sleep(0.5)
+            first.renew(token)  # refused LEASE_LOST if another acquire had replaced this token
+            order.append("first out")
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert entered.wait(5)
+    with second.lease():
+        order.append("second in")
+    holder.join(5)
+    assert order == ["first in", "first out", "second in"]
+
+    monkeypatch.setattr(am, "LEASE_WAIT_SECONDS", 0.2)
+    entered.clear()
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert entered.wait(5)
+    with pytest.raises(am.MemoryStoreRefused) as refused:
+        with second.lease():
+            pass
+    holder.join(5)
+    assert refused.value.code == "LEASE_HELD"
+
+
+def test_an_ended_session_leaves_no_lease_lock_behind() -> None:
+    """Codex CP2 resume #3: the per-owner lease locks are held weakly, so an owner nobody holds or waits on is forgotten."""
+    import gc
+
+    from optimus.context import authored_memory as am
+
+    lock = am._lease_lock("p-gc", "owner-gc")
+    assert am._lease_lock("p-gc", "owner-gc") is lock  # one lock per project and owner while it is held
+    del lock
+    gc.collect()
+    assert ("p-gc", "owner-gc") not in am._LEASE_LOCKS

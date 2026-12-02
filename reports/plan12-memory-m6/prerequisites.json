@@ -1,0 +1,132 @@
+{
+ "schema": "plan12-memory-m6.prerequisites.v1",
+ "plan": "12.16",
+ "issue": 738,
+ "recorded": "2026-11-30",
+ "recorded_by": "claude (Opus 5.5), Task 0",
+ "authority": {
+  "plan_file": "docs/superpowers/plans/2026-11-30-plan-12-16-memory-learning-implementation.md",
+  "plan_sha256": "hex:523e1ac24a3342f5c349c85755378a8694468c34931aee190cca9c2022809d0c",
+  "adr_file": "docs/decisions/ADR-050-memory-m6-before-m5a-m7-and-m3-part-3.md",
+  "adr_sha256": "hex:150e6244a678b389bf622de4ed983a3381e7c0af35dd9a5428f12db0985c9733",
+  "bytes_verified_at": "git:e4780fa771749e9eff30a568c42a455dcb84d35f",
+  "approval": "operator, 2026-11-30, Claude's chat: \"Approve 523e1ac2…9d0c\" (plan v7; decisions approved with v6: \"Approve hash + decisions\")",
+  "filing": "PR #739, merged as git:e4780fa771749e9eff30a568c42a455dcb84d35f; issue #738 under #235 (Task 0 box 3, done)",
+  "task0_start": "operator, 2026-11-30, chat: \"Start Task 0 in a new thread\" (Task 0 only; Tasks 1 onward and every container, Zed, keyring or paid step need their own release)",
+  "labels": "#738 set status:active at Task 0 start (was status:open); priority:high, difficulty:high, estimate:13d, handler:claude, kind:plan, product:optimus kept; start comment 7268586041"
+ },
+ "checkout": {
+  "worktree": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-cost-agent-wt-claude-p1216",
+  "branch": "agent/claude/p1216-impl (no upstream: unset so nothing pushes to main by default)",
+  "base": "git:e4780fa771749e9eff30a568c42a455dcb84d35f",
+  "base_tree": "git:dfae895d18997c200ed2253a17ea8143ca45cc14",
+  "base_committed": "2026-11-30T09:38:29+05:30",
+  "clean_at_intake": true,
+  "venv": "own .venv, uv sync --frozen --all-extras (exit 0)",
+  "not_nested": "the starting session folder was nested under the main checkout's .claude/worktrees; no work was done there",
+  "lane_overlap": "open PR #742 (#555 retry prototype) touches src/optimus/acp/spec.py, src/optimus/agent/runner.py, src/optimus/context/assembly.py, context_why.py and memory_session.py; open PR #743 (Bundle M signing key) touches src/optimus_gateway/__main__.py; #703 none. Merge origin/main before each checkpoint and before the one final suite (gh pr list, 2026-11-30)"
+ },
+ "frozen_tools": {
+  "python": "3.14.4 (worktree .venv)",
+  "uv": "0.11.29",
+  "uv_lock_sha256": "hex:2112870d1f6166326749f820f79c0efc8327a110d52447338f9a1578f9c5b9c2",
+  "pyproject_sha256": "hex:9129f58ece5590dcb6ed1d065e442a4ecca2327ef4dd70b4b97253069a05ff49",
+  "ruff": "0.15.20",
+  "pytest": "9.1.1",
+  "mypy": "2.3.1",
+  "git": "2.56.0.windows.1",
+  "codex_cli": "codex-cli 0.172.0; reviews and gold authoring pass -m gpt-6.2-sol -c model_reasoning_effort=\"high\" -s read-only (never Astra; the banner's model line is checked)",
+  "docker": "29.9.3 (no container is created in Task 0)",
+  "acpx": "0.12.0",
+  "zed": "1.30.2+stable.398 (no session is opened in Task 0)",
+  "wsl": "Ubuntu-24.04, WSL 2, stopped",
+  "os": "Windows 11 Pro 10.0.26300"
+ },
+ "offline_inputs": [
+  {"path": "docs/superpowers/specs/2026-10-22-plan12-memory-design_v4.md", "sha256": "hex:708e0e7831f6d4c56b5f6442cd37c4e02eecffd2659db04f3e6a6b1c54506ff9", "matches_plan": true},
+  {"path": "docs/superpowers/plans/archive/2026-10-22-plan-12-5-memory-evaluation-implementation_v3.md", "sha256": "hex:c63bdbf26678be9d5d19f13d1270cf31b8e14427cd0308cff1ffa601d163a468", "matches_plan": true},
+  {"path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\plan-12-discovery\\2026-10-22-claude-memory-feature-scope-suggestions_v12.md", "sha256": "hex:33670c6b84aceccd629437c14f03609ba4293d70cde95b242dd93a2b0ad4fb14", "matches_plan": true, "note": "outside the repository; discovery v12"},
+  {"path": "migrations/optimus_usage/001_durable_capture.sql", "sha256": "hex:90b54892de149c8e6b73bfbdd5ea6f59cd0523c22e0b7c8f79c446e557cded77", "matches_pinned": true},
+  {"path": "migrations/optimus_usage/002_savings_report.sql", "sha256": "hex:3186ff75eb04a0bef1d00e746ff57f167cb0c3badffbfedf78f081c09ae2ff38", "matches_pinned": true}
+ ],
+ "governance": {
+  "result": "no governing document conflicts with the plan",
+  "inspected": [
+   {"path": "docs/Optimus-Cost-Agent-Architecture-v2.26.pdf", "sha256": "hex:cb75f9d46613d91dc1fc6501bd651d99779ae2881307f77b44215ea1a5bcd9a6", "note": "does not cover Plans 12.10 onward's memory (docs/README.md row; #733 owns the refresh); nothing binds or contradicts M6"},
+   {"path": "docs/Optimus-Cost-Agent-LLD-v2.50.pdf", "sha256": "hex:260ec305a2e7218085f91a42985731ffa7c5280a19bd3cef7a7f07ed0bfa5c75", "note": "the same"},
+   {"path": "docs/Optimus-Cost-Agent-Test-Strategy-v1.11.pdf", "sha256": "hex:f417e97e966e41d6603e29f19b649cfd2c810ef0aed0bf6f937f85ecbe107616", "note": "general test tiers only; the plan's targeted sets, marker-gated integration and one final Windows suite fit it"},
+   {"path": "docs/decisions/ADR-050", "note": "schedules M6 before M5a, M7 and M3 part 3; plaintext archive without item references; matches the plan"},
+   {"path": "docs/decisions/ADR-044", "note": "explicit user actions: the plan keeps /forget and /remember as the only user actions and rejects O16/O21"},
+   {"path": "docs/decisions/ADR-025", "note": "models are configuration: the plan adds no model call and names none"}
+  ]
+ },
+ "coverage_base": {
+  "rule": "compatible actual-base Linux CI coverage for tools.testing.coverage_products compare (Task 6)",
+  "receipt": {
+   "commit": "git:97fd0f28c7a8a208849864e5f68cdfe0d6042efb",
+   "workflow": "guardrails, job clean-environment-recheck, success",
+   "run_id": 46291208108,
+   "artifact": "product-coverage-97fd0f28c7a8a208849864e5f68cdfe0d6042efb-1",
+   "artifact_id": 15323192740,
+   "size_bytes": 515581,
+   "expires": "2027-02-27T17:43:41Z"
+  },
+  "compatibility": "the actual base git:e4780fa771749e9eff30a568c42a455dcb84d35f differs from git:97fd0f28c7a8a208849864e5f68cdfe0d6042efb only in five docs files (plan, ADR-050, two README indexes, backlog row), so its product source and tests are identical",
+  "actual_base_run": "guardrails run 46351344924 on git:e4780fa771749e9eff30a568c42a455dcb84d35f was in progress at intake; Task 6 prefers its artifact when it succeeds and otherwise uses the receipt above",
+  "not_downloaded": "Task 0 records identities only; Task 6 downloads at compare time"
+ },
+ "postgres": {
+  "configured_role": "none: no <config_root>/accounting/gateway-accounting.json exists on this machine (checked APPDATA and LOCALAPPDATA Optimus roots), so accounting and the archive are off by configuration; no connection was opened",
+  "planned_role": "a run-scoped LOGIN role created inside the released disposable container by the Plan 12.8 provisioner pattern (tests/support/plan12_capture_provisioner.py sha256 hex:9042c8b2ed0bf7d7cd59c75c36a71c904e6c61fd3d6907f984ef86cf311c16e1: CREATE ROLE <run role> LOGIN ... IN ROLE <container user>), its password only in the Gateway keyring namespace; that keyring write needs its own operator release",
+  "expected_ddl_grants_for_003": [
+   "CONNECT on the run database",
+   "USAGE and CREATE on schema optimus_usage (CREATE TABLE and CREATE INDEX for the episode table), via membership of the schema owner as in Plans 12.8 and 12.9",
+   "SELECT and INSERT on public.optimus_usage_schema_migrations (created by UsageStore.migrate)",
+   "ownership of the new episode table (SELECT, INSERT, UPDATE for live rows and purge markers; no DELETE or TRUNCATE needed)",
+   "no grant for pg_advisory_xact_lock or SET LOCAL synchronous_commit = 'local' (both user-level)",
+   "no superuser; fsync is a server setting read with SHOW fsync"
+  ],
+  "table_rule": "the episode table must be LOGGED (plan: a logged table and local fsync for purge)",
+  "live_grants": "not checked in Task 0; Task 3 verifies the actual role and grants after the driver rehearsal and under its own container release, before applying 003",
+  "current_migrate": "UsageStore.migrate (usage_store.py sha256 hex:699cee0a20d0674eeabfba33e85b8275becf303e574a9374fd5bd6151b82341d) takes no advisory lock today; Task 3 adds the database-scoped transaction advisory lock the plan specifies"
+ },
+ "isolated_topology": {
+  "rule": "every store and client below is dedicated to Plan 12.16, created only under its own release and removed afterwards; never the shared test Redis, another plan's database, the product store or the operator's Gateway on 8765",
+  "postgres": "disposable container p1216-archive-pg from the image digest recorded at release (Plans 12.8 and 12.9 used postgres:16-alpine), one loopback port, its own volume, run-specific databases; a second stop and start for the crash and restart cases (Task 4)",
+  "redis_memory": "dedicated p1216-memory-redis on a loopback port with appendonly yes (WAITAOF needs AOF), its own volume; marker requires_plan12_m6_stores",
+  "gateways": "two Gateway processes on dedicated loopback ports for the cross-process purge, replay and send-lock cases (Task 4), with a controlled stub upstream; zero provider sends",
+  "clients": "independent real acpx 0.12.0 for protocol and real Zed for changed copy (Task 5), each under its own release, following Plan 12.15's dedicated Gateway port, first-prompt gate, workspace and model binding",
+  "ports": "chosen and checked free at each release, not reserved now"
+ },
+ "plan_11_28": {
+  "registry": "issue #239 (Plan 11.28, status:blocked); backlog row 80 Moved to #239",
+  "holds_preserved": "activation of the parallel test context in workflows, branch folding and cleanup stay held; Plan 12.16 only adds its marker to the default exclusions and the run-context and child-launch inventories that the existing checks require"
+ },
+ "reachability": {
+  "method": "read the normal ACP, runner, extractor, Gate and serving code at git:e4780fa771749e9eff30a568c42a455dcb84d35f; ran the existing extractor and wiring tests with doubles: 116 passed (tests/unit/acp/test_memory_extraction_wiring.py, tests/unit/context/test_memory_extractor.py, tests/unit/context/test_memory_extraction.py); recorded before any gold exists",
+  "credit_trace": "reachable",
+  "findings": [
+   "R1 admission: an agent lesson is admitted only from a COMPLETED Agent turn whose tool calls include an allowed test_runner call (evidence kind verification), when the project has no live user item (extractor skip memory_extraction.py:750-752, rechecked under the commit lease :840-842 and by the Gate memory_gate.py:93-96), and when nothing taints it: no document, web or MCP read, reported context with no document path, and no earlier committed record or summary checkpoint in the session (assembly.py:866-877). In practice that is the first turn of a fresh session in a project without user items. A welcome-back brief does not enter memory_lineage, so it does not taint; M6 keeps summaries out of the brief, so that is unchanged.",
+   "R2 verdict: today every allowed test_runner call is verification evidence whatever its exit code (memory_extraction.py:943; tools.py:206-210 puts exit=N only in the summary text), so a lesson can be admitted from a failing check. Task 1's typed verdict and the Gate's validation link (stamped only for a passing approved check) are therefore what makes step 1 of the worked trace sound; the plan already specifies both as new.",
+   "R3 citations: in Agent mode the planning output_text is the plan artifact and plan_hash = sha256(output_text) (runner.py:939); parse_agent_plan skips non-directive lines (directives.py:269-330), so a [memory:m-…@N] citation in plan prose stays inside the hashed artifact; the citation check already reads the planning output (spec.py:2493-2494). A TEST-only Agent plan still goes to approval (runner.py:983 onward). The approval ID is minted in the same prompt turn (spec.py:2616-2623) and the approved run reloads the plan by (run_id, plan_hash) (runner.py:1334). So the (run_id, plan_hash, approval_id, directive_ordinal) join can be formed on one AcpPromptTurn.",
+   "R4 later turn: credit needs no admission eligibility, so a later turn can earn it in a tainted session or with user items present. The served set is every servable item that passes branch and file conditions; optional items are cut to three by (kind rank, id, version) (memory_serving.py:33, 88-95, 182-210). A lesson whose statement names a file is pinned to that file's digest; after the file changes it goes to reverify and is no longer served, so it can earn no more credit until the user edits it.",
+   "R5 four-way population: the three optional slots are shared across kinds and ranked kind first (lesson, procedure, episode), and strength reorders only within a kind, so a four-way contest needs four servable optional items of one kind. Two ways reach it today: one untainted first turn proposing four or more lessons in one extraction (MAX_CANDIDATES = 8, memory_extraction.py:40, 295), or independent fresh first-turn sessions before the project's first user item. No lesson can be admitted while a user item is live.",
+   "R6 ordering constraint: an item outside the three slots is never served, so it is never cited and never credited. Under the baseline (and the dormant default), credit therefore accrues only to items while they are in the top three by (kind, id). The reachable competition case is the plan's: credit is earned while at most three lessons exist, then a fourth independently admitted lesson with a lower ID competes. With the ranker on, a credited incumbent can keep its slot and the newcomer earns nothing until the incumbent's points decay (halving every complete 90 days); the gold must cover that case and the 'no loss of required gold items served by baseline' gate decides it.",
+   "R7 duplicates: candidate IDs depend on the run-issued evidence references (memory_extraction.py:541-568, memory_gate.py:56-58), so the duplicate-supersession case needs two independent fresh sessions; it is reachable under the same admission conditions."
+  ],
+  "blockers": [],
+  "plan_change_needed": "none: every finding fits the approved plan; R2 and R6 constrain the trajectories Codex authors"
+ },
+ "rows": [
+  {"prerequisite": "Delivered M3, evaluation contract and M0b ledger", "plan_value": "yes", "now": "yes", "evidence": "memory_store, memory_extraction, memory_gate, usage_store at the base; Plan 12.5 v3 contract hash matches"},
+  {"prerequisite": "Credit, supersession and episode operations", "plan_value": "no", "now": "no", "evidence": "genuinely absent; Tasks 1-4 build them (no record_outcome, supersede_duplicate or episode route at the base)"},
+  {"prerequisite": "Current source and document fit", "plan_value": "unknown", "now": "yes", "evidence": "governance above; clean worktree at the base"},
+  {"prerequisite": "Reviewers", "plan_value": "unknown", "now": "yes", "evidence": "Codex CLI 0.172.0 present (gpt-6.2-sol, high); Fable 5.2 through the Agent tool"},
+  {"prerequisite": "Frozen tools and offline inputs", "plan_value": "unknown", "now": "yes", "evidence": "frozen_tools and offline_inputs above"},
+  {"prerequisite": "Comparable base coverage", "plan_value": "unknown", "now": "yes", "evidence": "coverage_base above"},
+  {"prerequisite": "Isolated stores, role and grants, credentials and client setup", "plan_value": "unknown", "now": "designed, not provisioned", "evidence": "isolated_topology and postgres above; each container, keyring write and client session needs its own release; live grants are checked in Task 3"},
+  {"prerequisite": "Hash acceptance, issue and filing", "plan_value": "no", "now": "yes", "evidence": "authority above"},
+  {"prerequisite": "Sealed set and fixed gates", "plan_value": "no", "now": "yes", "evidence": "evaluation-contract.json; operator, 2026-11-30, chat: \"Approve the set\" (manifest, custody and gates)"},
+  {"prerequisite": "Paid provider work", "plan_value": "no", "now": "unneeded", "evidence": "required evidence is zero-paid; attempts and USD zero"}
+ ]
+}

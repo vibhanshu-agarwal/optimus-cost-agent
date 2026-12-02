@@ -22,8 +22,10 @@ and an item whose file changed is not served until the user edits it.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import re
 import secrets
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -47,21 +49,26 @@ from optimus.context.memory_extraction import digest, scans_pass, sentence_bound
 from optimus.context.memory_workspace import current_branch
 from optimus_security import memory_store_contract as msc
 
+_LOG = logging.getLogger(__name__)
+
 COMMANDS: Final = ("remember", "forget", "memory", "welcome")
 DESCRIPTIONS: Final = {
     "remember": ("Save a rule or fact to this project's memory", "[--branch <name>] <statement>"),
     "forget": ("Withdraw a memory item (history is kept); --purge deletes its text", "<id>@<version> [--purge]"),
     "memory": ("List memory, or view, edit, switch on or forget one item; export, restore or back up the recovery copy; "
-               "import an Agent Memory Repo",
+               "import an Agent Memory Repo; browse or purge the task history",
                "[view <id> | edit <id>@<version> <statement> | switch-on <id>@<version> | forget <id>@<version> | page <n> | "
                "export | restore [<generation>] | backup [configure <folder> [--cloud] | now | disable] | "
-               "import <folder> [--map <project>] | import show <preview> <page> | import apply <preview> | import status]"),
+               "import <folder> [--map <project>] | import show <preview> <page> | import apply <preview> | import status | "
+               "episodes [next | purge <episode>]]"),
     "welcome": ("Show the welcome-back brief for this project", ""),
 }
 PAGE_ITEMS: Final = 20
 HISTORY_PAGE: Final = 10
 PURGE_OPTION: Final = "memory-purge"
 PURGE_CANCEL: Final = "memory-purge-cancel"
+DUPLICATE_PAGES: Final = 20  # pages of the listing a purge reads to name the deleted item's duplicates
+DUPLICATE_SECONDS: Final = 3.0  # the advisory scan's whole budget, so it never eats the command's own wait
 USAGE: Final = (
     "Memory commands:\n"
     "- `/remember <statement>` saves a rule or fact for this project; `/remember --branch <name> <statement>` saves one that "
@@ -79,8 +86,15 @@ USAGE: Final = (
     "`/memory import apply <preview>` saves them after you confirm; "
     "`/memory import status` shows the last import.\n"
     "- `/memory backup` shows backups; `/memory backup configure <folder>` copies the recovery copy there daily (another drive; add `--cloud` for a synced folder), after you confirm; `/memory backup now` takes one now; `/memory backup disable` stops them.\n"
+    "- `/memory episodes` shows this project's task history, newest first (`/memory episodes next` for more); "
+    "`/memory episodes purge <episode>` deletes one entry's text, after you confirm. The history is plaintext and is not part of "
+    "recovery copies, backups, exports or imports; `/forget` does not reach it.\n"
     "A change names the version you saw in `/memory`, for example `m-0123456789abcdef@2`."
 )
+EPISODE_RESIDUE: Final = ("Copies outside the archive table can still hold the old text: the database's write-ahead log, old row "
+                          "versions until the database cleans them up, and any database backups or snapshots.")
+EPISODE_UNCONFIRMED: Final = ("The deletion of `{episode}` is not confirmed: the database did not report whether it committed. Run "
+                              "`/memory episodes purge {episode}` again; it reconciles this same request.")
 NEEDS_VERSION: Final = "Name the version you mean, as `/memory` shows it: for example `{verb} {item}@2`. Nothing was changed."
 READ_ONLY: Final = "Memory is read-only here: this workspace is not registered and trusted, so nothing can be saved or changed."
 UNAVAILABLE: Final = ("The memory store did not answer, so this is not confirmed: it may or may not have been changed. `/memory` "
@@ -88,6 +102,7 @@ UNAVAILABLE: Final = ("The memory store did not answer, so this is not confirmed
 _ITEM: Final = re.compile(r"m-[0-9a-f]{16}")  # the route's item id
 _REF: Final = re.compile(r"(m-[0-9a-f]{16})@([1-9][0-9]{0,9})")
 _GENERATION: Final = re.compile(r"gen-[0-9]{1,16}-[0-9a-f]{12}")
+_EPISODE: Final = re.compile(r"ep-[0-9a-f]{16}")
 _COMMAND_KEY: Final = "command"  # command keys are their own family: never an automatic candidate's item
 
 
@@ -108,6 +123,7 @@ class MemoryCommand:
     encrypted: bool = False  # backup configure: an encrypted backup was asked for (unavailable)
     preview: str | None = None  # import apply: the preview id
     source: str | None = None  # import: the one other project whose entries are mapped into this one
+    episode: str | None = None  # episodes purge: the episode id, as `/memory episodes` shows it
 
 
 @dataclass(frozen=True)
@@ -134,6 +150,7 @@ class PurgeRequest:
     version: int
     title: str
     nonce: str
+    note: str = ""  # Plan 12.16: what the purge does not reach (duplicates holding the same text), shown before confirming
 
     @property
     def option(self) -> str:
@@ -212,6 +229,14 @@ def parse_command(text: str, *, attachments: bool) -> MemoryCommand | str | None
         return _backup_command(text, rest[1:])
     if rest[0] == "import":
         return _import_command(text, rest[1:])
+    if rest[0] == "episodes":  # Plan 12.16: the task history of this registration only; no project can be named
+        if len(rest) == 1:
+            return MemoryCommand("episodes")
+        if rest[1:] == ["next"]:
+            return MemoryCommand("episodes", page=2)
+        if len(rest) == 3 and rest[1] == "purge" and _EPISODE.fullmatch(rest[2]):
+            return MemoryCommand("episode_purge", episode=rest[2])
+        return USAGE
     if rest[0] == "restore" and len(rest) <= 3:
         if len(rest) == 1:
             return MemoryCommand("restore")
@@ -335,8 +360,11 @@ class MemoryCommands:
                  scope: str = "project", source: Callable[[str], str | None] = lambda _block: None,
                  source_digest: Callable[[str], str] | None = None, recovery: Any = None, workspace: Path | None = None,
                  brief: Callable[[memory_serving.ServedSet], str] | None = None, registry_recovery: Any = None,
-                 backups: Any = None, imports: Any = None, backlog: Any = None) -> None:
+                 backups: Any = None, imports: Any = None, backlog: Any = None, strength: bool = False,
+                 clock_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000) -> None:
         self._store, self._trusted, self._sanitize, self._keyed = store, trusted, sanitize, keyed
+        # Plan 12.16: the host's approved store configuration enables strength ranking; the Gateway must agree once per session.
+        self._strength, self._clock_ms, self._strength_agreed = strength, clock_ms, False
         self._scope = scope
         self._source = source
         self._source_digest = source_digest
@@ -345,6 +373,8 @@ class MemoryCommands:
         self._brief = brief
         self._registry_recovery = registry_recovery  # set when the project registry is lost: only its repair is available
         self._backups = backups  # the project's `memory_backups.Backups`, or None
+        self._episode_cursor: str | None = None  # Plan 12.16: where `/memory episodes next` continues, in this session only
+        self._episode_pending: dict[str, tuple[str, str, str]] = {}  # an episode purge whose outcome is unknown: digest, ledger, action
         self._importer: Any = None
         if imports is not None and store is not None:  # the project's `memory_import.ImportLog`
             from optimus.context.memory_import import Importer
@@ -369,7 +399,51 @@ class MemoryCommands:
         """What a turn is served now: the project's servable items whose conditions hold in this workspace on its current
         branch. A store error raises."""
         branch = current_branch(self._workspace) if self._workspace is not None else None
-        return memory_serving.from_store(self._store, self._scope, root=self._workspace, branch=branch)
+        strength = self._strength_scores if self._strength and self._gateway_agrees() else None  # dormant: no extra read
+        return memory_serving.from_store(self._store, self._scope, root=self._workspace, branch=branch, strength=strength)
+
+    def _gateway_agrees(self) -> bool:
+        """Plan 12.16: strength ranking only when the attached Gateway, started from the same approved configuration, says it is
+        enabled. A legacy Gateway (no such capability) or one started without it permits the baseline only."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        if not self._strength_agreed:
+            try:
+                self._strength_agreed = self._store.capabilities().get("strength_ranking") is True
+            except (MemoryStoreUnavailable, MemoryStoreRefused):
+                return False  # asked again next turn
+            if not self._strength_agreed:
+                self._strength = False  # mismatched attachment: baseline for the rest of the session
+                _LOG.warning("Strength ranking is enabled for this launch but the attached Gateway does not report it; "
+                             "the baseline order is used for this session")
+        return self._strength_agreed
+
+    def _strength_scores(self, items: Sequence[Any], epoch: str | None = None) -> dict[tuple[str, int], int] | None:
+        """Plan 12.16: points for the servable agent items, given as (item, listed stream position), from their proven outcome
+        evidence. None (the baseline for the whole selection) without proof, or when any item is no longer at the listed event
+        (Codex CP1 finding 4): never a partial order."""
+        from optimus.context import memory_learning
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        listed = {i.item: (i.version, stream) for i, stream in items}
+        names = list(listed)
+        if epoch is None:
+            return None  # the listing's restore generation is unknown: no order can be shown to match it
+        if not names:
+            return {}
+        if len(names) > msc.MAX_OUTCOME_ITEMS:
+            return None  # shortcut: one page of evidence; more agent items keep the baseline rather than a partial order
+        try:
+            found, current, read_epoch, ranking = self._store.outcomes_at(names)
+        except (MemoryStoreUnavailable, MemoryStoreRefused):
+            return None
+        if not ranking:  # the Gateway answering now does not rank (replaced since the check): baseline, and ask again next turn
+            self._strength_agreed = False
+            return None
+        if read_epoch != epoch or any(tuple(current.get(name, ())) != listed[name] for name in names):
+            return None  # an item changed, or the store was restored, between the listing and the read
+        now = self._clock_ms()
+        return {(item, entry["version"]): memory_learning.points([at for at, _run in entry["passed"]], now) for item, entry in found.items()}
 
     def _conditions(self, lineage: Sequence[str], *, live: bool) -> str:
         """How `/memory` shows an item's host conditions: its branch, and a pinned file that changed."""
@@ -416,8 +490,13 @@ class MemoryCommands:
                 return self._backup_command(command)
             if command.verb.startswith("import"):
                 return self._import_command(command)
+            if command.verb == "episodes":
+                return MemoryAnswer(self._episodes(more=command.page > 1))
             if not self._trusted:
                 return MemoryAnswer(READ_ONLY)
+            if command.verb == "episode_purge":
+                assert command.episode is not None
+                return self._prepare_episode_purge(command.episode)
             if command.verb == "remember":
                 assert command.statement is not None
                 return self._remember(command.statement, Span(block, command.start, command.start + len(command.statement)),
@@ -433,8 +512,9 @@ class MemoryCommands:
                 return self._switch_on(command.item, command.version)
             if command.verb == "purge":
                 return self._prepare_purge(command.item, command.version)
-        except MemoryStoreUnavailable:
-            return MemoryAnswer(UNAVAILABLE)
+        except MemoryStoreUnavailable as lost:
+            archive = command.verb in {"episodes", "episode_purge"} and str(lost) in _ARCHIVE_REFUSED
+            return MemoryAnswer(_refused(str(lost)) if archive else UNAVAILABLE)
         except MemoryStoreRefused as refused:
             return MemoryAnswer(_refused(refused.code))
         raise AssertionError(f"unhandled memory command {command.verb}")
@@ -598,9 +678,10 @@ class MemoryCommands:
         if target is None:
             return MemoryAnswer(why or "")
         if target.status == "purged":
-            return self._purge_report(item, self._store.purge_status(item))
+            report = self._purge_report(item, self._store.purge_status(item))
+            return MemoryAnswer(report.text + self._duplicates_note(item), report.notices)
         title = target.title or self._earlier_title(item)
-        return MemoryAnswer("", purge=PurgeRequest(item, version, title, secrets.token_hex(16)))
+        return MemoryAnswer("", purge=PurgeRequest(item, version, title, secrets.token_hex(16), note=self._duplicates_note(item, before=True)))
 
     def purge(self, request: PurgeRequest) -> MemoryAnswer:
         """After the user chose Purge for exactly `request`: recheck the version confirmed, withdraw a live item first (its
@@ -634,7 +715,58 @@ class MemoryCommands:
         notice = MemoryNotice(reply["event_id"], reply["item"], reply["version"], "tombstone", reply["durable_state"],
                               reply["projection_state"])
         notices.append((notice, request.title))
-        return MemoryAnswer(self._purge_report(request.item, reply).text, tuple(notices))
+        return MemoryAnswer(self._purge_report(request.item, reply).text + self._duplicates_note(request.item), tuple(notices))
+
+    def _duplicates_note(self, item: str, *, before: bool = False) -> str:
+        """Plan 12.16 (CP3 reviews, finding 3): a lesson superseded as `item`'s duplicate, or as a duplicate of one of those,
+        keeps its own copy of the same statement in its history, which a purge of `item` does not reach. Name each, with the
+        purge that deletes it, before the confirmation and in every report; say when the listing could not be read in full."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        found_so_far: dict[str, list[tuple[str, int]]] = {}
+        lock, done = threading.Lock(), threading.Event()
+        budget = time.monotonic() + DUPLICATE_SECONDS
+
+        def scan() -> None:  # read-only; abandoned, never awaited, once the budget ends
+            cursor: str | None = None
+            try:
+                for _ in range(DUPLICATE_PAGES):
+                    if time.monotonic() >= budget:  # Codex CP3 resume #3, minor 1: only the read in flight outlives the budget
+                        return
+                    rows, cursor = self._store.items(self._scope, limit=PAGE_ITEMS, cursor=cursor)
+                    for row in rows:
+                        event = row.event
+                        if event.action == "supersede_duplicate" and event.status != "purged" and event.lineage:
+                            keeper = event.lineage[0].removeprefix("duplicate-of:").split("@", 1)[0]
+                            with lock:
+                                found_so_far.setdefault(keeper, []).append((event.item, event.version))
+                    if cursor is None:
+                        done.set()
+                        return
+            except (MemoryStoreUnavailable, MemoryStoreRefused):
+                return
+
+        worker = threading.Thread(target=scan, name="memory-duplicate-scan", daemon=True)
+        worker.start()
+        # Codex CP3 resume #2, minor 5: the budget bounds a read already in flight too, not only the start of the next page
+        complete = done.wait(max(0.0, budget - time.monotonic()))
+        with lock:  # what the scan found by now, never a dict it is still changing
+            losers = {key: list(value) for key, value in found_so_far.items()}
+        found: list[tuple[str, int]] = []
+        queue = [item]
+        while queue:  # transitive: a duplicate of a duplicate holds the same text too
+            for loser, version in losers.get(queue.pop(), []):
+                if loser != item and all(loser != name for name, _v in found):
+                    found.append((loser, version))
+                    queue.append(loser)
+        named = ", ".join(f"`/forget {loser}@{version} --purge`" for loser, version in found)
+        lead = " This purge does not reach" if before else " Not reached by this purge:"
+        text = f"{lead} {len(found)} lesson(s) kept as its duplicate, which hold the same text in their history; {named} deletes it." if found else ""
+        if not complete:
+            text += " The memory listing could not be read in full, so other duplicates holding the same text may exist."
+        # Codex CP3 resume #1, F3: a duplicate whose own keeper was purged earlier is no longer linked to this item
+        text += " Other items may hold the same text without being linked to this one; this purge does not check them."
+        return text
 
     def _purge_report(self, item: str, reply: dict[str, Any]) -> MemoryAnswer:
         state = reply.get("purge_state")
@@ -664,20 +796,43 @@ class MemoryCommands:
             text = "No memory items yet in this project." if page == 1 else f"No memory items on page {page}."
             return text + self._footer()
         lines = [f"**Memory** (page {page})"]
+        failed = self._failed_checks([stored.event for stored in rows])
         for stored in rows:
             event = stored.event
             title = escape_text(event.title or "(no text kept)", 80)
             archived = event.trust == "off" and event.status == "superseded"  # the overflow archive: kept, never used
             status = "archived: too many off items, kept but never used" if archived else _STATUS_WORDS[event.status]
+            if event.action == "supersede_duplicate" and event.lineage:  # Plan 12.16: a host reference, no markup can occur
+                status = f"duplicate of `{event.lineage[0].removeprefix('duplicate-of:')}`, kept in its history"
             state = _state(stored)
             line = f"- `{event.item}@{event.version}` · {_ORIGIN_WORDS[event.trust]} · {status}"
             line += self._conditions(event.lineage, live=state is not None and state.servable) + f" · {title}"
             if event.trust == "off" and state is not None and state.live:
                 line += f" · {self._availability(Locator.of(state))}"
+            if (event.item, event.version) in failed:
+                line += (f" · its approved check failed on {failed[(event.item, event.version)]}: "
+                         f"`/forget {event.item}@{event.version}` withdraws it")
             lines.append(line)
         if cursor is not None:
             lines.append(f"More: `/memory page {page + 1}`.")
         return "\n".join(lines) + self._footer()
+
+    def _failed_checks(self, events: Sequence[Any]) -> dict[tuple[str, int], str]:
+        """Plan 12.16 prune suggestions: the page's active agent lessons whose latest eligible verdict, proven by the store, is a
+        failure of their own approved check, with its UTC date. A later pass clears it. Age, use, citations alone and anything
+        the store cannot prove suggest nothing."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        names = [e.item for e in events if e.trust == "agent-derived" and e.status == "active"][:msc.MAX_OUTCOME_ITEMS]
+        if not names or not hasattr(self._store, "outcomes"):
+            return {}
+        try:
+            found = self._store.outcomes(names)
+        except (MemoryStoreUnavailable, MemoryStoreRefused):
+            return {}
+        current = {e.item: e.version for e in events}
+        return {(item, entry["version"]): time.strftime("%Y-%m-%d", time.gmtime(entry["latest"][0] / 1000)) for item, entry in found.items()
+                if entry.get("latest") and entry["latest"][2] == "failed" and current.get(item) == entry["version"]}
 
     def _availability(self, locator: Locator) -> str:
         """Whether switch-on could find this off record's source: shown, never acted on, and never a prompt to approve it."""
@@ -690,7 +845,155 @@ class MemoryCommands:
             recovery = ("**Recovery required:** the memory store holds nothing for this project although it held memory before. "
                         "Nothing is served or saved until you restore it: `/memory restore` lists the copies.\n" + recovery)
         backups = f"\n{self._backups.status_line()}" if self._backups is not None else ""
-        return f"\n\n{recovery}{backups}\nItems never expire through inactivity. `/memory view <id>` shows one item's history."
+        return (f"\n\n{recovery}{backups}{self._archive_line()}\nItems never expire through inactivity. `/memory view <id>` shows one "
+                "item's history.")
+
+    def _archive_line(self) -> str:
+        """Plan 12.16: the plaintext task-history archive and its recent coverage, from the Gateway's bounded status read. Only
+        a verified comparison of the newest checkpoints makes a claim; anything else is unknown."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        if not hasattr(self._store, "episode_status"):
+            return ""
+        try:
+            reply = self._store.episode_status()
+        except (MemoryStoreUnavailable, MemoryStoreRefused):
+            reply = {}
+        coverage = reply.get("coverage") if isinstance(reply, dict) else None
+        if coverage == "unavailable":
+            return "\nTask history archive (plaintext): not available; it needs the Gateway's usage ledger."
+        if coverage == "recent" and reply.get("empty") is True:
+            words = "empty, and no recent checkpoint that carried an episode is missing from it"
+        elif coverage == "recent" and not reply.get("checked"):
+            words = "no recent checkpoint carried an episode, so there is nothing recent to compare"
+        elif coverage == "recent":
+            words = f"the last {reply.get('checked', 0)} checkpoints with an episode are all accounted for"
+        elif coverage == "partial":
+            words = (f"{reply.get('missing', 0)} of the last {reply.get('checked', 0)} checkpoints with an episode are not in it; one "
+                     "another Gateway is still writing can appear later, and a lost one is never backfilled")
+        else:
+            words = "coverage unknown right now"
+        return f"\nTask history archive (plaintext, not encrypted): {words}. `/memory episodes` shows it."
+
+    # --- the task history (Plan 12.16) ----------------------------------------------------------------------------------
+
+    def _episode_line(self, episode: dict[str, Any]) -> str:
+        """One episode as `/memory episodes` shows it: the host facts the checkpoint archived, never a memory item."""
+        summary = episode.get("summary") or {}
+
+        def shown(value: Any) -> str:
+            return str(value).replace("`", "'")
+
+        paths = [shown(p) for p in summary.get("paths", [])]
+        touched = "touched " + ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "") if paths else "no files listed"
+        tests = summary.get("tests", [])
+        passed = sum(1 for t in tests if t.get("result") == "passed")
+        checks = f"{passed} of {len(tests)} approved tests passed" if tests else "no approved tests"
+        head = str(summary.get("head", ""))[:7] or "an unknown commit"
+        subject = f" · commit: {shown(summary['subject'])}" if summary.get("subject") else ""
+        line = (f"`{episode['episode_id']}` · {shown(summary.get('branch', ''))} at {head} · {shown(summary.get('outcome', ''))} · "
+                f"{touched} · {checks}{subject}")
+        return self._sanitize(line)
+
+    def _episodes(self, *, more: bool) -> str:
+        """`/memory episodes`: a page of this registration's task history, newest first. The project is the session's own."""
+        if not hasattr(self._store, "episodes"):
+            return "The task history is not available for this session."
+        if more and self._episode_cursor is None:
+            return "No more task history; `/memory episodes` starts again from the newest."
+        from optimus.context.authored_memory import MemoryStoreRefused
+
+        try:
+            reply = self._store.episodes(self._episode_cursor if more else None)
+        except MemoryStoreRefused:
+            self._episode_cursor = None  # a refused page is never continued from
+            raise
+        if not reply.get("available"):
+            return "Task history archive: not available; it needs the Gateway's usage ledger."
+        episodes = reply.get("episodes", [])
+        self._episode_cursor = reply.get("next")
+        if not episodes:
+            return "No task history is archived for this project." if not more else "No more task history."
+        lines = [self._episode_line(e) for e in episodes]
+        tail = "\n`/memory episodes next` shows older entries." if self._episode_cursor else ""
+        return ("Task history (plaintext, not encrypted; newest first). `/memory episodes purge <episode>` deletes one entry's text.\n"
+                + "\n".join(f"- {line}" for line in lines) + tail)
+
+    def _prepare_episode_purge(self, episode: str) -> MemoryAnswer:
+        """`/memory episodes purge <episode>`: show the entry and ask once, bound to this project, the episode, its live row
+        digest, the ledger instance and a fresh action. An entry already purged reconciles a purge whose outcome was unknown."""
+        if not hasattr(self._store, "episode"):
+            return MemoryAnswer("The task history is not available for this session.")
+        pending = self._episode_pending.get(episode)
+        if pending is not None:  # an unconfirmed purge of this entry: replay that same confirmed request, never a new one
+            return self._episode_send(episode, pending)
+        reply = self._store.episode(episode)
+        if not reply.get("available"):
+            return MemoryAnswer("Task history archive: not available; it needs the Gateway's usage ledger.")
+        found = reply.get("episode")
+        if found is None:
+            return MemoryAnswer(f"No episode `{episode}` in this project's task history.")
+        if found.get("summary") is None:
+            return MemoryAnswer(f"The task history of `{episode}` was already deleted.")
+        meta = {"project": self.project, "episode_id": episode, "digest": found["digest"], "ledger": reply["ledger"],
+                "action": secrets.token_hex(32)}
+        text = (f"Delete the task history of `{episode}`?\n{self._episode_line(found)}\n{EPISODE_RESIDUE} This cannot be undone.")
+        return MemoryAnswer("", confirm=Confirmation("episodes", f"Delete task history {episode}?", text, meta, secrets.token_hex(8)))
+
+    def _episode_purge_confirmed(self, confirmation: Confirmation) -> MemoryAnswer:
+        meta = confirmation.meta
+        if meta.get("project") != self.project:  # bound to the registration it was asked in
+            return MemoryAnswer("This confirmation belongs to another project, so nothing was deleted.")
+        return self._episode_send(meta["episode_id"], (meta["digest"], meta["ledger"], meta["action"]))
+
+    def _episode_send(self, episode: str, bound: tuple[str, str, str]) -> MemoryAnswer:
+        """Send one confirmed purge binding (Codex CP2 review, new 1). Only a definitive result forgets it: a lost answer keeps
+        it pending, so the next `/memory episodes purge <episode>` replays the same action whatever the row now shows, and a
+        refusal wrote nothing, so a pending binding stays too."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        try:
+            reply = self._store.purge_episode(episode, *bound)
+        except MemoryStoreUnavailable as lost:
+            if str(lost) in _ARCHIVE_REFUSED:  # the Gateway refused before the purge transaction: nothing was written
+                return MemoryAnswer(_refused(str(lost)) + self._still_pending(episode))
+            self._episode_pending[episode] = bound
+            return MemoryAnswer(EPISODE_UNCONFIRMED.format(episode=episode))
+        except MemoryStoreRefused as refused:
+            return MemoryAnswer(_refused(refused.code) + self._still_pending(episode))
+        return self._episode_report(episode, reply, bound)
+
+    def _still_pending(self, episode: str) -> str:
+        """Codex CP2 resume #3: a refused retry speaks for itself only; an earlier request whose answer was lost stays open."""
+        if episode not in self._episode_pending:
+            return ""
+        return (f" Your earlier deletion request for `{episode}` is still not confirmed; `/memory episodes purge {episode}` "
+                "settles it.")
+
+    def _episode_report(self, episode: str, reply: dict[str, Any], bound: tuple[str, str, str]) -> MemoryAnswer:
+        result = reply.get("result")
+        if result == "uncertain":
+            self._episode_pending[episode] = bound
+            return MemoryAnswer(EPISODE_UNCONFIRMED.format(episode=episode))
+        still_pending = result in {"timeout", "not_durable", "wrong_ledger"} and episode in self._episode_pending
+        if result not in {"timeout", "not_durable", "wrong_ledger"}:  # these settle nothing about an earlier unknown attempt
+            self._episode_pending.pop(episode, None)
+        text = {
+            "purged": f"Deleted the task history of `{episode}`: only its key and a purge receipt remain. {EPISODE_RESIDUE}",
+            "already_purged": f"The task history of `{episode}` was already deleted.",
+            "changed": (f"`{episode}` changed since you were asked, so nothing was deleted. `/memory episodes purge {episode}` shows "
+                        "it as it is now."),
+            "wrong_ledger": "The Gateway now uses a different usage ledger than the one you were asked about, so nothing was deleted.",
+            "not_found": f"No episode `{episode}` in this project's task history, so nothing was deleted.",
+            "not_durable": ("The archive's database cannot make a deletion durable right now (fsync is off or the table is not "
+                            "logged), so nothing was deleted."),
+            "timeout": "The task history was busy, so nothing was deleted. Try again.",
+        }.get(str(result), f"The task history of `{episode}` was not deleted.")
+        if still_pending:  # Codex CP2 resume #2, minor 3: this retry changed nothing, which says nothing about the earlier request
+            text = text.replace("so nothing was deleted", "so this retry deleted nothing").replace(
+                "nothing was deleted. Try again.", "this retry deleted nothing.")
+            text += self._still_pending(episode)
+        return MemoryAnswer(text)
 
     def _view(self, item: str, before: int | None) -> str:
         stored = self._store.read(item)
@@ -956,6 +1259,8 @@ class MemoryCommands:
         from optimus.context import memory_recovery as mr
         from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
 
+        if confirmation.kind == "episodes":
+            return self._episode_purge_confirmed(confirmation)
         if confirmation.kind == "registry" and self._registry_recovery is not None:
             try:
                 return MemoryAnswer(self._registry_recovery.recover(confirmation.meta["generation"], seal=confirmation.meta["seal"]))
@@ -1017,13 +1322,22 @@ def _said(notice: MemoryNotice, label: str) -> str:
     return f"{headline(notice)}{named}."
 
 
+# Plan 12.16: the task-history commands' refusals sent as 503 (CP2 review 1, finding 2). On those routes each is decided
+# before any SQL write (a full page slot or worker queue, SQL down or busy), so it is a refusal with nothing changed, never an
+# unknown outcome; MEMORY_TIMEOUT and a lost connection stay unknown. Other commands keep MEMORY_BUSY as unknown: a
+# multi-step write can meet it after a first step.
+_ARCHIVE_REFUSED: Final = frozenset({"ARCHIVE_UNAVAILABLE", "ARCHIVE_BUSY", "MEMORY_BUSY"})
 _REFUSALS: Final = {
+    "MEMORY_BUSY": "The memory store was busy, so nothing was shown or changed. Try again in a moment.",
+    "ARCHIVE_UNAVAILABLE": "The task history archive did not answer, so nothing was shown or deleted. Try again later.",
+    "ARCHIVE_BUSY": "The task history was busy (an entry on that page was being deleted), so nothing was shown or deleted. Try again.",
+    "CURSOR_INVALID": "That page of task history is no longer valid; `/memory episodes` starts again from the newest.",
     "MEMORY_FULL": "Not saved: this project's memory is full. Existing items are kept; forget some to make room.",
     "MEMORY_NOT_ADMITTING": "Not saved: the memory store is not accepting new saves right now (it cannot prove writes reach disk). "
                             "Existing items are kept.",
     "OFF_RECORDS_FULL": "Not saved: too many items that are off are kept for this project.",
     "VERSION_CONFLICT": "Nothing was changed: the item changed meanwhile. Look at it with `/memory view <id>` and try again.",
-    "LEASE_HELD": "Nothing was changed: another session is writing this project's memory. Try again in a moment.",
+    "LEASE_HELD": "Nothing was changed: another writer (this session's or another's) holds this project's memory. Try again in a moment.",
     "LEASE_LOST": "Nothing was changed: another session took over this project's memory meanwhile. Try again.",
     "ITEM_PURGED": "Nothing was changed: that item was deleted.",
     "ITEM_UNKNOWN": "No such memory item in this project.",

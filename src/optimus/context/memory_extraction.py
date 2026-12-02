@@ -26,7 +26,16 @@ from typing import Any, Final
 
 from context_engine import memory_gate
 from context_engine.contracts import ContractError
-from context_engine.memory_contracts import AGENT_KINDS, MAX_STATEMENT_CHARS, USER_KINDS, HostVerdict, MemoryCandidate, MemoryNotice, Span
+from context_engine.memory_contracts import (
+    AGENT_KINDS,
+    MAX_REFERENCES,
+    MAX_STATEMENT_CHARS,
+    USER_KINDS,
+    HostVerdict,
+    MemoryCandidate,
+    MemoryNotice,
+    Span,
+)
 from context_engine.memory_projection import ItemState
 from optimus.guardrails.prompt_injection import ConfigTrustScanner, TrustScanSubject
 
@@ -35,6 +44,8 @@ _LOG = logging.getLogger(__name__)
 USER_PURPOSE: Final = "memory.extract_user"
 AGENT_PURPOSE: Final = "memory.extract_agent"
 COMPACTION_PURPOSE: Final = "memory.compaction"  # shares the user slot: never a third call in a turn
+_CONSOLIDATION_PAGES: Final = 20  # Plan 12.16: list pages read for a duplicate group (as memory_serving.MAX_PAGES)
+OUTCOME_PURPOSE: Final = "memory.record_outcome"  # Plan 12.16: writes a settled turn's verified outcomes; no model call
 MAX_INPUT_TOKENS: Final = 8192  # frozen in reports/plan12-memory-m3/targets.json, framing included
 MAX_OUTPUT_TOKENS: Final = 512
 MAX_CANDIDATES: Final = 8
@@ -176,6 +187,7 @@ class Evidence:
     ref: str
     kind: str  # "verification", "command", "edit", "read", "document", "web" or "inherited"
     external: bool = False
+    check: str | None = None  # Plan 12.16: the validation link of a passing approved TEST (`memory_learning.check_link`)
 
 
 @dataclass(frozen=True)
@@ -558,6 +570,9 @@ def agent_candidates(proposals: Sequence[Proposal], *, project: str, scope: str,
         complete = bool(cited) and all(item is not None for item in cited) and proven and not tainted and whole
         key = keyed(f"agent\0{project}\0{scope}\0{proposal.statement}\0{','.join(sorted(proposal.evidence))}")
         evidence = tuple(ref for ref in proposal.evidence if ref in issued)
+        # Plan 12.16: the validation link of each cited passing approved TEST, the only thing that makes the lesson creditable.
+        links = sorted({item.check for item in cited if item is not None and item.check is not None})
+        evidence = (*evidence, *links[:max(0, MAX_REFERENCES - len(evidence))])
         try:
             candidate = MemoryCandidate(project, scope, "agent-derived", proposal.kind, "assertion", proposal.statement[:MAX_STATEMENT_CHARS],
                                         proposal.title[:120], evidence=evidence, idempotency_key=key)
@@ -592,6 +607,7 @@ class TurnInput:
     trusted: bool
     call: Callable[..., Any] | None = None  # the turn's bound summarizer; else the extractor's own `bind`
     record: Callable[[str, str, Any, str | None], None] | None = None  # the turn's receipt sink; else the extractor's own
+    outcomes: tuple[Any, ...] = ()  # Plan 12.16: the turn's verified outcomes (memory_learning.Outcome), written without a call
 
 
 @dataclass(frozen=True)
@@ -623,6 +639,7 @@ class MemoryExtractor:
                  worktree: str = "worktree:unknown") -> None:
         self._store, self._settlement, self._bind, self._record = store, settlement, bind, record
         self.worktree = worktree  # the registry's opaque worktree identity, for continuity checkpoints
+        self.strength_ranking = False  # Plan 12.16: set by the factory from the approved store configuration
         self.recovery: Any = None  # the project's recovery copy (`memory_recovery.Recovery`), set by the launch's factory
         self.backups: Any = None  # the project's configured backups (`memory_backups.Backups`), set by the launch's factory
         self.imports: Any = None  # the project's import progress log (`memory_import.ImportLog`), set by the launch's factory
@@ -681,7 +698,14 @@ class MemoryExtractor:
             self._enqueue(USER_PURPOSE, turn)
         if agent.call:
             self._enqueue(AGENT_PURPOSE, turn)
+        if turn.outcomes:  # after the existing jobs, which keep their queue slots (Codex CP1 finding 6)
+            self._enqueue(OUTCOME_PURPOSE, turn)
         return user, agent
+
+    def submit_outcomes(self, turn: TurnInput) -> None:
+        """Plan 12.16: a turn without a summarizer still records its verified outcomes; nothing else is queued or drained."""
+        if turn.outcomes:
+            self._enqueue(OUTCOME_PURPOSE, turn)
 
     def covered(self, blocks: Sequence[UserBlock], scope: str) -> int:
         """A summary is about to stand in for these turns in the model's view: their raw user text, never the summary, is
@@ -741,6 +765,9 @@ class MemoryExtractor:
 
     def _run(self, purpose: str, turn: TurnInput) -> Outcome:
         from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        if purpose == OUTCOME_PURPOSE:
+            return self._record_outcomes(turn)
 
         said = digest(turn.scope + "\0" + "\n".join(block.text for block in turn.blocks).strip())  # per scope: another is another item
         try:
@@ -834,6 +861,7 @@ class MemoryExtractor:
         refusals: list[str] = []
         reasons: list[str] = []
         written: list[tuple[str, int]] | None = []
+        admitted: list[str] = []  # Plan 12.16: agent lessons confirmed in this commit, checked for duplicates under the same lease
         store_refused = False
         if not candidates:
             return notices, refusals, reasons, store_refused, written
@@ -881,7 +909,81 @@ class MemoryExtractor:
                     written.append((result.item, result.version))
                 else:
                     written = None  # not proven on disk: never counted as extracted
+                if (decision.draft.action, decision.draft.trust, result.durable_state) == ("admit", "agent-derived", "confirmed"):
+                    admitted.append(result.item)
+            merged, merge_refusals = self._consolidate(token, candidates[0].candidate.scope, admitted)
+            notices.extend(merged)
+            refusals.extend(merge_refusals)
         return notices, refusals, reasons, store_refused, written
+
+    def _consolidate(self, token: int, scope: str, admitted: Sequence[str]) -> tuple[list[Any], list[str]]:
+        """Plan 12.16: after a confirmed admission, under the same lease, retire every higher id in each new lesson's duplicate
+        group to its lowest id (memory_gate.supersede_duplicate). No model call: the existing extraction is the only one. The
+        store checks the pair again under its fence; any refusal or doubt leaves both items as they are."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        notices: list[Any] = []
+        refusals: list[str] = []
+        if not admitted:
+            return notices, refusals
+        try:
+            if self._store.user_items(scope, limit=1):
+                return notices, refusals  # a user item in scope: nothing shows the merge leaves it standing
+            states: dict[str, ItemState] = {}
+            cursor: str | None = None
+            for _ in range(_CONSOLIDATION_PAGES):
+                rows, cursor, _watermark = self._store.page(scope, limit=100, cursor=cursor)
+                for row in rows:
+                    state = _state(row)
+                    if state is not None and state.trust == "agent-derived" and state.status == "active":
+                        states[state.item] = state
+                if cursor is None:
+                    break
+            else:
+                return notices, ["DUPLICATE_GROUP_INCOMPLETE"]  # more than could be read: nothing is decided
+            for item in admitted:
+                mine = states.get(item)
+                if mine is None:
+                    continue
+                group = sorted((s for s in states.values() if memory_gate.duplicates(s, mine)), key=lambda s: s.item)
+                for loser in group[1:]:
+                    decision = memory_gate.supersede_duplicate(loser, group[0], user_items_in_scope=False)
+                    if decision.draft is None:
+                        continue
+                    if self.recovery is not None:  # durable before dispatch: a lost reply still re-retires it at restore (CP1)
+                        self.recovery.retiring(loser.item, decision.draft.expected_version, decision.draft.lineage[0])
+                    try:
+                        result = self._store.supersede(token, decision.draft)
+                    except MemoryStoreRefused as refused:
+                        refusals.append(refused.code)
+                        if self.recovery is not None:  # definitely not retired: a restore keeps it active
+                            self.recovery.retire_refused(loser.item, decision.draft.expected_version, decision.draft.lineage[0])
+                        continue
+                    notices.append(MemoryNotice.of(result, decision.draft.action))
+                    states.pop(loser.item, None)
+        except MemoryStoreUnavailable:
+            refusals.append("MEMORY_UNAVAILABLE")  # the admission stands; a later admission in the group tries again
+        return notices, refusals
+
+    def _record_outcomes(self, turn: TurnInput) -> Outcome:
+        """Plan 12.16: each verified outcome under the project's lease, one store write each. The store refuses a version that
+        is no longer the item's active one (OUTCOME_STALE); an unconfirmed write is reported, never retried here."""
+        from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
+
+        refusals: list[str] = []
+        try:
+            with self._commit_lock, self._store.lease() as token:
+                for outcome in turn.outcomes:
+                    try:
+                        if not self._store.record_outcome(token, outcome):
+                            refusals.append("OUTCOME_UNCONFIRMED")
+                    except MemoryStoreRefused as refused:
+                        refusals.append(refused.code)
+        except MemoryStoreUnavailable:
+            return Outcome(turn.turn_id, OUTCOME_PURPOSE, refusals=tuple(refusals), incomplete="store_unavailable")
+        except MemoryStoreRefused as refused:  # the lease itself
+            return Outcome(turn.turn_id, OUTCOME_PURPOSE, refusals=(*refusals, refused.code), incomplete="store_refused")
+        return Outcome(turn.turn_id, OUTCOME_PURPOSE, refusals=tuple(refusals))
 
     def close(self, timeout: float = 5.0) -> None:
         """Stop taking jobs; queued ones never run and release their turns; running ones finish (bounded by the store's own
@@ -946,11 +1048,12 @@ DOCUMENT_NAMES: Final = re.compile(r"(^|/)(readme|contributing|changelog|agents|
                                     re.IGNORECASE)
 
 
-def evidence_from(run_id: str, tool_calls: Sequence[Any]) -> tuple[Evidence, ...]:
+def evidence_from(run_id: str, tool_calls: Sequence[Any], *, checks: Mapping[int, str] | None = None) -> tuple[Evidence, ...]:
     """Host-issued evidence for the work a run completed: one reference per allowed tool call. A check that ran is new evidence;
     reading a document (a README, the docs, prose files) or anything from an MCP server taints what the turn learned, since
     the work may be following its instructions. So does any other tool, an index search among them: its results are not
-    attributed to the files they came from (Codex CP2 review 2, finding 5). The file reader's summary is "read <relative path>"."""
+    attributed to the files they came from (Codex CP2 review 2, finding 5). The file reader's summary is "read <relative path>".
+    `checks` maps a tool call's index to the validation link of a passing approved TEST (Plan 12.16)."""
     found = []
     for number, call in enumerate(tool_calls):
         if call.authorization_outcome != "ALLOW":
@@ -959,7 +1062,8 @@ def evidence_from(run_id: str, tool_calls: Sequence[Any]) -> tuple[Evidence, ...
         kind = _TOOL_EVIDENCE.get(call.tool_name, "document")
         if kind == "read" and DOCUMENT_NAMES.search(call.summary.removeprefix("read ").strip()):
             kind = "document"
-        found.append(Evidence(f"{run_id}:tool:{number}", kind, external))
+        check = (checks or {}).get(number) if kind == "verification" else None
+        found.append(Evidence(f"{run_id}:tool:{number}", kind, external, check))
     return tuple(found)
 
 
@@ -974,6 +1078,9 @@ class RegistryRepair:
 
     def covered(self, _blocks: Any, _scope: str) -> int:
         return 0
+
+    def submit_outcomes(self, _turn: Any) -> None:
+        return None
 
     def close(self, timeout: float = 5.0) -> None:
         return None
@@ -1000,6 +1107,12 @@ def extractor_factory(*, config_root: Any, settings: Any, post: Callable[..., An
     post = post or gateway_post
 
     registry = ProjectRegistry(config_root)
+    # Plan 12.16: the launch approved these store bytes; the Gateway's capability must still agree before any session ranks.
+    from optimus_security.memory_store_config import memory_store_root
+    from optimus_security.memory_store_config import read as read_store_config
+
+    _literal, store_config, _refusal = read_store_config(memory_store_root(Path(config_root)))
+    strength_ranking = store_config is not None and store_config.strength_ranking_enabled
     # Ids derived from what was said are keyed with the host's own secret, which the store never holds: an id kept after a
     # purge cannot confirm a guess at the purged words.
     secret = hashlib.sha256(b"optimus-memory-candidate-v1\0" + settings.optimus_api_key.get_secret_value().encode("utf-8")).digest()
@@ -1043,6 +1156,7 @@ def extractor_factory(*, config_root: Any, settings: Any, post: Callable[..., An
         extractor.backups = backups
         extractor.imports = ImportLog(Path(config_root), project)
         extractor.notices = NoticeBacklog.shared(Path(config_root), project)
+        extractor.strength_ranking = strength_ranking
         return extractor
 
     return open_extractor

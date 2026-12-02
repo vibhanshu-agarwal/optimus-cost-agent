@@ -22,7 +22,7 @@ AGENT_KINDS = ("episode", "procedure", "lesson")  # always optional (§4)
 KINDS = USER_KINDS + AGENT_KINDS
 SPEECH_ACTS = ("assertion", "preference", "decision", "quotation", "question", "hypothetical", "retraction")
 ADMITTING_ACTS = ("assertion", "preference", "decision")
-ACTIONS = ("admit", "update", "withdraw", "tombstone", "off")
+ACTIONS = ("admit", "update", "withdraw", "tombstone", "off", "supersede_duplicate")  # Plan 12.16: a duplicate lesson retires
 DURABLE_STATES = ("confirmed", "unconfirmed", "refused")
 PROJECTION_STATES = ("current", "pending")
 
@@ -31,6 +31,7 @@ MAX_TITLE_CHARS = 120
 MAX_REFERENCES = 32
 _OPAQUE = re.compile(r"[A-Za-z0-9._:@/-]{1,128}")  # host-issued identities: project, scope, block, evidence, session, branch
 _ITEM = re.compile(r"m-[0-9a-f]{16}")
+DUPLICATE_OF = re.compile(r"duplicate-of:(m-[0-9a-f]{16})@([1-9][0-9]{0,9})")  # Plan 12.16: the keeper of a superseded duplicate
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
@@ -210,6 +211,11 @@ class MemoryEvent:
             raise ContractError("an off record carries no payload")
         if self.action in ("withdraw", "tombstone") and (self.statement or self.title):
             raise ContractError("a withdrawal or tombstone carries no payload; the history is in earlier events")
+        if self.action == "supersede_duplicate" and (self.statement or self.title or self.anchors):
+            raise ContractError("a supersession carries no payload; the history is in earlier events")
+        if self.action == "supersede_duplicate" and (self.status != "superseded" or self.trust != "agent-derived" or self.version < 2 or
+                                                     len(self.lineage) != 1 or not DUPLICATE_OF.fullmatch(self.lineage[0])):
+            raise ContractError("a supersession retires an agent lesson to its keeper's exact version, and names nothing else")
         if (self.action == "withdraw") != (self.status == "withdrawn") or (self.action == "tombstone") != (self.status == "purged"):
             raise ContractError("a withdrawal marks the item withdrawn and a tombstone marks it purged")
         if (self.action == "admit") != (self.version == 1) and self.action != "off":

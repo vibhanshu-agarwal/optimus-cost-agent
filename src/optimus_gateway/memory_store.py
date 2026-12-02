@@ -16,6 +16,8 @@ import errno
 import hashlib
 import hmac
 import json
+import re
+import secrets
 import socket
 import threading
 import time
@@ -384,7 +386,8 @@ class _Fold:
             else:
                 self.off.pop(item, None)
         else:
-            self.checkpoints.append({**record["checkpoint"], "stream_id": stream_id})
+            # Plan 12.16: whether the checkpoint carried an episode for the archive (a flag; the summary never enters Redis)
+            self.checkpoints.append({**record["checkpoint"], "stream_id": stream_id, **({"archived": True} if record.get("archived") else {})})
         self.keys[record["key"]] = (digest, _result(stream_id, record))
         self.head = stream_id
 
@@ -452,7 +455,8 @@ def _exported(record: dict[str, Any]) -> dict[str, Any]:
     if keep:
         return {**entry, "title": record["title"], "statement": record["statement"], "anchors": list(record["anchors"]),
                 "lineage": list(record["lineage"])}
-    return {**entry, "title": "", "statement": "", "anchors": [], "lineage": []}
+    pointer = list(record["lineage"]) if record["action"] == "supersede_duplicate" else []  # Plan 12.16: only the keeper reference
+    return {**entry, "title": "", "statement": "", "anchors": [], "lineage": pointer}
 
 
 def _frontier(entries: list[dict[str, Any]]) -> dict[str, Any]:
@@ -473,8 +477,94 @@ def _result(stream_id: str, record: dict[str, Any]) -> dict[str, Any]:
     return {"session": record["checkpoint"]["session"], "sequence": record["checkpoint"]["sequence"], "stream_id": stream_id}
 
 
+
+_RESOLVED: Final = re.compile(r"[A-Za-z0-9._@/-]+(?::[A-Za-z0-9._@/-]+)*:tool:[0-9]{1,6}|(?:branch|file|check):[A-Za-z0-9._:@/-]+")
+_RETAINED: Final = 16  # Plan 12.16: distinct successful runs kept per item version (memory_learning.MAX_RETAINED)
+
+
+def _outcome_state(raw: bytes | None, current: dict[str, Any]) -> dict[str, Any]:
+    """The stored outcome evidence for the exact version and event of current, or a neutral state for anything else."""
+    neutral: dict[str, Any] = {"version": current["version"], "event": current["event_id"], "stream": current["stream_id"], "latest": None,
+                               "passed": []}
+    if raw is None:
+        return neutral
+    try:
+        state = json.loads(raw)
+    except ValueError:
+        return neutral
+    if not isinstance(state, dict) or state.get("version") != current["version"] or state.get("event") != current["event_id"] or (
+            state.get("stream") != current["stream_id"]):
+        return neutral
+    return state
+
+
+def _check_duplicate(fold: Any, loser: dict[str, Any] | None, event: dict[str, Any], lineage: list[str]) -> None:
+    """Plan 12.16, under the append's fence: both items are active agent lessons at the named versions, the keeper has the lower
+    id, they are equivalent, and no live user item is in the project. Anything else is refused."""
+    keeper_id, _, version = lineage[0].removeprefix("duplicate-of:").partition("@")
+    keeper = fold.items.get(keeper_id)
+    if any(u["trust"] == "user-authored" and u["status"] in ("active", "reverify", "conflicted") for u in fold.items.values()):
+        raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)
+    for state in (loser, keeper):
+        if state is None or state["trust"] != "agent-derived" or state["status"] != "active":
+            raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)
+    assert loser is not None and keeper is not None
+    fields = ("statement", "kind", "scope", "valid_from_ms", "valid_until_ms", "anchors", "lineage")
+    if any(name not in state for state in (keeper, loser) for name in fields):
+        raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)  # a payload not read back: uncertain, so refused
+
+    def conditions(state: dict[str, Any]) -> list[str]:
+        return sorted(ref for ref in state["lineage"] if ref.startswith(("branch:", "file:", "check:")))
+
+    if any(sum(ref.startswith("branch:") for ref in state["lineage"]) > 1 for state in (keeper, loser)):
+        raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)  # ambiguous: serving reads only the first branch condition
+
+    if (keeper["version"] != int(version) or keeper_id >= event["item"] or loser["kind"] != event["kind"] or
+            loser["scope"] != event["scope"] or not all(_RESOLVED.fullmatch(ref) for s in (keeper, loser) for ref in s["lineage"]) or
+            any(keeper[f] != loser[f] for f in fields[:5]) or list(keeper["anchors"]) != list(loser["anchors"]) or
+            conditions(keeper) != conditions(loser)):
+        raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)
+
+
+def _merge_outcome(state: dict[str, Any], body: dict[str, Any]) -> dict[str, Any] | None:
+    """The state with one more run, unchanged for an exact replay, or None when the run is already recorded with other facts
+    (Codex CP1 finding 2). `latest` is the item's own check's verdict; `passed` holds only runs that earned strength credit."""
+    run, at, latest, passed = body["run_id"], body["settled_at_ms"], state["latest"], state["passed"]
+    retained = [entry for entry in passed if entry[1] == run]
+    if retained and (retained[0][0] != at or not body["credit"]):
+        return None  # a credited run replayed with another time or without credit
+    if latest is not None and latest[1] == run and (list(latest) != [at, run, body["verdict"]] or (body["credit"] and not retained)):
+        return None  # the newest run replayed with another time, verdict or credit (a credited newest run is always retained)
+    entry = [at, run]
+    if latest is None or entry > latest[:2]:
+        latest = [*entry, body["verdict"]]
+    if body["credit"] and not retained:
+        passed = sorted([*passed, entry], reverse=True)[:_RETAINED]
+    return {**state, "latest": latest, "passed": passed}
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+ARCHIVE_PAGES: Final = 2  # Plan 12.16: archive SQL requests at once (browse pages hold theirs until sent); never a Redis worker
+_ARCHIVE_ONLY: Final = frozenset({"episode_purge"})  # operations that touch only the archive's SQL, never Redis
+_HELD: Final = frozenset({"episodes", "episode"})  # replies whose SQL row locks last through the send (Codex CP3 review, new 2)
+
+
+def _op_of(raw: bytes) -> Any:
+    """The request's operation name before validation, to route an `episodes` page to its held path; None if unreadable."""
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):  # a deeply nested body is refused by parse_request, never dropped here
+        return None
+    op = body.get("op") if isinstance(body, dict) else None
+    return op if isinstance(op, str) else None  # an array or object here is left to parse_request, which refuses it
+
+
+def _archive_code(failure: BaseException) -> str:
+    """An archive SQL failure as a stable refusal: a lost race or bounded wait is busy, anything else unavailable."""
+    return "ARCHIVE_BUSY" if getattr(failure, "code", None) in ("busy", "timeout") else "ARCHIVE_UNAVAILABLE"
 
 
 def _digest(value: Any) -> str:
@@ -491,8 +581,10 @@ class MemoryStore:
 
     def __init__(self, client: redis.Redis, writer: redis.Redis, *, admission_ceiling_mb: int, cursor_key: bytes,
                  journal: PurgeJournal | None = None, inventory: Callable[[float], Inventory] | None = None,
-                 recovery_key: bytes | None = None) -> None:
+                 recovery_key: bytes | None = None, strength_ranking: bool = False, archive: Any = None) -> None:
+        self._archive = archive  # Plan 12.16: the episode archive lane (`EpisodeArchive`); None without a usage ledger
         self._purge_journal = journal
+        self._strength_ranking = strength_ranking  # Plan 12.16: from this Gateway's own approved store configuration
         self._recovery_key = recovery_key  # HMAC key for recovery generations, derived from the ACL password; None refuses them
         self._inventory = inventory  # lists the data directory; without one no purge's disk step is ever shown complete
         self._redis = client
@@ -507,18 +599,24 @@ class MemoryStore:
         self._verified_connects = (_connects(writer), _connects(client))
         self._local = threading.local()
         self._writer_folds: dict[str, _Fold] = {}
+        self._serving_epochs: dict[str, str] = {}  # Plan 12.16: the restore identity each serving fold was built from
+        self._writer_epochs: dict[str, str] = {}  # and each writer fold
         self._serving_folds: dict[str, _Fold] = {}
         self._generations: dict[tuple[str, str, str], _Pinned] = {}  # (project, head, bind) -> one generation, briefly
         self._generations_lock = threading.Lock()
 
-    def dispatch(self, body: dict[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
-        """Run one operation inside the request's deadline: no lock wait, fold page or append starts once it has passed."""
+    def dispatch(self, body: dict[str, Any], *, deadline: float | None = None, split: bool = False) -> dict[str, Any]:
+        """Run one operation inside the request's deadline: no lock wait, fold page or append starts once it has passed. With
+        `split`, an `episode_status` read returns its Redis sample (`_compare`) for the caller to compare in SQL after releasing
+        its Redis worker (`episode_compare`); otherwise the comparison runs here."""
         if body["op"] in msc.UNAVAILABLE:
             raise msc.MemoryRequestError("MEMORY_OPERATION_UNAVAILABLE", 501)
         self._local.deadline = deadline
         try:
             handler = getattr(self, f"_op_{body['op']}")
             result: dict[str, Any] = handler(body)
+            if "_compare" in result and not split:
+                result = self.episode_compare(result["_compare"], deadline=deadline)
             return result
         finally:
             self._local.deadline = None
@@ -681,6 +779,7 @@ class MemoryStore:
             "admitting": used < self._ceiling_bytes and not self._fsync_failed,
             "used_mb": used // _MIB,
             "admission_ceiling_mb": self._admission_ceiling_mb,
+            "strength_ranking": self._strength_ranking,  # Plan 12.16: the host ranks by strength only when both sides say so
         }
 
     # --- leases --------------------------------------------------------------------------------------------------------
@@ -784,25 +883,124 @@ class MemoryStore:
                 self._drop_generations(body["project"])
 
     def _op_checkpoint(self, body: dict[str, Any]) -> dict[str, Any]:
-        point = body["checkpoint"]  # host references only, never source text: it stays in the stream
+        """The checkpoint stays in the stream. Its optional checked episode (Plan 12.16) never does: the record carries only a flag,
+        and the episode is queued for the SQL archive once Redis confirmed the checkpoint. Archive refusal or absence never costs
+        the checkpoint; a same-byte replay is idempotent in SQL and different bytes for a live key are refused there."""
+        point = body["checkpoint"]  # host references only, never source text
         record = {"type": "checkpoint", "key": f"checkpoint:{point['session']}:{point['sequence']}", "digest": _digest(point),
-                  "checkpoint": point}
-        return self._append(body["project"], body["token"], record, None, expected=None)
+                  "checkpoint": point, **({"archived": True} if "episode" in body else {})}
+        reply = self._append(body["project"], body["token"], record, None, expected=None)
+        if "episode" in body and reply.get("durable_state") == "confirmed":
+            reply["episode"] = "unavailable" if self._archive is None else self._archive.submit(
+                body["project"], point["session"], point["sequence"], body["episode"])
+        return reply
 
     def _writer_fold(self, pipe: Any, project: str, token: int) -> tuple[_Fold, str]:
         """Inside a watching pipeline: the lease still names this holder, and the writer's fold is advanced to the stream's head."""
         stream, lease = self._key(project, "events"), self._key(project, "lease")
-        pipe.watch(lease, stream)
+        pipe.watch(lease, stream, self._key(project, "epoch"))  # Plan 12.16: a restore by another Gateway aborts this write
         if _text(pipe.get(lease) or b"").split(":", 1)[0] != str(token):
             pipe.unwatch()
             raise msc.MemoryRequestError("LEASE_LOST", 409)
+        return self._head_fold(pipe, project)
+
+    def _head_fold(self, pipe: Any, project: str) -> tuple[_Fold, str]:
+        """Inside a watching pipeline (which also watches the restore identity): the writer's fold advanced to the stream's head.
+        A new restore identity rebuilds the fold, whatever the head (Plan 12.16, Codex CP1)."""
+        stream = self._key(project, "events")
+        identity = _text(pipe.get(self._key(project, "epoch")) or b"")
         newest = pipe.xrevrange(stream, count=1)
         head = _text(newest[0][0]) if newest else "0-0"
         fold = self._writer_folds.setdefault(project, _Fold())
-        if _order(head) < _order(fold.head):
-            fold = self._writer_folds[project] = _Fold()  # the stream went back: rebuild, never trust the cache
+        if _order(head) < _order(fold.head) or self._writer_epochs.get(project, identity) != identity:
+            fold = self._writer_folds[project] = _Fold()  # the stream went back or was restored: rebuild, never trust the cache
+        self._writer_epochs[project] = identity
         fold.advance(pipe, stream, self._key(project, "payloads"), head, self._on_time)
         return fold, head
+
+    def _op_record_outcome(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Plan 12.16: one verified outcome for an item's exact current version, under the lease and fenced by the item's event:
+        any append since the read retries, and an item no longer at that active version is refused. The hash keeps the latest
+        eligible verdict by (settled_at_ms, run_id) and the newest _RETAINED successful runs; a replay, or a success older
+        than a full window, changes nothing. Confirmed with this connection's WAITAOF."""
+        project, item = body["project"], body["item"]
+        outcomes = self._key(project, "outcomes")
+        with self._writing():
+            connection = int(self._writer.client_id())
+            self._check_links()
+            for _ in range(_WATCH_ATTEMPTS):
+                with _pipeline(self._writer) as pipe:
+                    try:
+                        fold, _head = self._writer_fold(pipe, project, body["token"])
+                        pipe.watch(outcomes, self._key(project, "epoch"))
+                        current = fold.items.get(item)
+                        if _text(pipe.get(self._key(project, "epoch")) or b"") != body["epoch"]:
+                            pipe.unwatch()
+                            raise msc.MemoryRequestError("OUTCOME_STALE", 409)  # served before a restore: another stream generation
+                        if current is None or current["version"] != body["version"] or current["status"] != "active" or (
+                                current["trust"] != "agent-derived") or current["stream_id"] != body["stream_id"]:
+                            # only agent lessons, at the exact event the turn was served (a restore re-stamps every event)
+                            pipe.unwatch()
+                            raise msc.MemoryRequestError("OUTCOME_STALE", 409)
+                        state = _outcome_state(pipe.hmget(outcomes, [item])[0], current)
+                        merged = _merge_outcome(state, body)
+                        if merged is None or merged == state:
+                            pipe.unwatch()
+                        else:
+                            self._on_time()
+                            pipe.multi()
+                            pipe.hset(outcomes, item, _json(merged))
+                            self._execute(pipe)
+                    except WatchError:
+                        self._after_watch_error(connection)
+                        continue
+                if merged is None:
+                    raise msc.MemoryRequestError("OUTCOME_CONFLICT", 409)  # different facts for a run already recorded
+                if merged == state:
+                    self._writer.incr(self._key(project, "sync"))  # a replay: this connection's WAITAOF must still cover it
+                durable = self._durable(connection)
+                return {"status": "ok", "recorded": merged != state, "durable_state": "confirmed" if durable else "unconfirmed"}
+            raise msc.MemoryRequestError("MEMORY_CONTENDED", 409)
+
+    def _op_outcomes(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Plan 12.16: the named items' outcome evidence for their current active versions, captured with the item events in one
+        watched transaction that also moves the sync marker, and answered only after this connection's WAITAOF covers it.
+        Evidence of another version or event is left out. Without that proof, MEMORY_UNAVAILABLE: the host keeps the baseline."""
+        project = body["project"]
+        outcomes = self._key(project, "outcomes")
+        with self._writing():
+            connection = int(self._writer.client_id())
+            self._check_links()
+            for _ in range(_WATCH_ATTEMPTS):
+                with _pipeline(self._writer) as pipe:
+                    try:
+                        pipe.watch(outcomes, self._key(project, "events"), self._key(project, "epoch"))
+                        fold, _head = self._head_fold(pipe, project)
+                        raws = pipe.hmget(outcomes, list(body["items"]))
+                        epoch = _text(pipe.get(self._key(project, "epoch")) or b"")
+                        self._on_time()
+                        pipe.multi()
+                        pipe.incr(self._key(project, "sync"))
+                        self._execute(pipe)
+                    except WatchError:
+                        self._after_watch_error(connection)
+                        continue
+                if not self._durable(connection):
+                    raise msc.MemoryRequestError("MEMORY_UNAVAILABLE", 503)
+                found: dict[str, Any] = {}
+                identities: dict[str, list[Any]] = {}
+                for item, raw in zip(body["items"], raws, strict=True):
+                    current = fold.items.get(item)
+                    if current is None or current["status"] != "active" or current["trust"] != "agent-derived":
+                        continue
+                    identities[item] = [current["version"], current["stream_id"]]
+                    state = _outcome_state(raw, current)
+                    if state["latest"] is not None or state["passed"]:
+                        found[item] = {"version": state["version"], "latest": state["latest"], "passed": state["passed"]}
+                # the capability rides with the evidence (Codex CP3 review, new 3): a Gateway replaced since the session's
+                # capability check is judged on this reply, so a dormant one never lets a cached "yes" rank
+                return {"status": "ok", "outcomes": found, "current": identities, "epoch": epoch, "strength_ranking": self._strength_ranking}
+            raise msc.MemoryRequestError("MEMORY_CONTENDED", 409)
 
     @staticmethod
     def _execute(pipe: Any) -> list[Any]:
@@ -830,7 +1028,7 @@ class MemoryStore:
                             pipe.unwatch()
                             raise msc.MemoryRequestError("MEMORY_NOT_ADMITTING", 503)
                         else:
-                            self._check(fold, record, expected)
+                            self._check(fold, record, expected, payload)
                             if record.get("event", {}).get("trust") == "off" and record["event"]["action"] == "off" and (
                                     len(fold.off) >= msc.MAX_OFF_RECORDS or sum(fold.off.values()) >= msc.MAX_OFF_BYTES):
                                 if self._used() >= self._ceiling_bytes:  # the archive grows only below the ceiling (Fable CP2 M5)
@@ -845,6 +1043,8 @@ class MemoryStore:
                             pipe.xadd(stream, {"e": _json(record)})
                             if payload is not None:
                                 pipe.hset(payloads, record["event"]["event_id"], _json(payload))
+                            if record["type"] == "event" and record["event"]["action"] != "admit":
+                                pipe.hdel(self._key(project, "outcomes"), record["event"]["item"])  # Plan 12.16: its version retired
                             replies = self._execute(pipe)
                             stream_id = _text(replies[2 if archive is not None else 0])
                             if archive is not None:
@@ -860,7 +1060,7 @@ class MemoryStore:
             raise msc.MemoryRequestError("MEMORY_CONTENDED", 409)
 
     @staticmethod
-    def _check(fold: _Fold, record: dict[str, Any], expected: int | None) -> None:
+    def _check(fold: _Fold, record: dict[str, Any], expected: int | None, payload: dict[str, Any] | None = None) -> None:
         if record["type"] != "event":
             return
         event = record["event"]
@@ -871,6 +1071,8 @@ class MemoryStore:
             raise msc.MemoryRequestError("ITEM_PURGED", 409)
         if event["event_id"] in fold.event_ids:
             raise msc.MemoryRequestError("EVENT_ID_REUSED", 409)
+        if event["action"] == "supersede_duplicate":
+            _check_duplicate(fold, current, event, (payload or {}).get("lineage") or [""])
 
     def _replay(self, project: str, fold: _Fold, record: dict[str, Any], payload: dict[str, Any] | None, head: str,
                 connection: int) -> dict[str, Any]:
@@ -967,22 +1169,33 @@ class MemoryStore:
 
     # --- serving -------------------------------------------------------------------------------------------------------
 
-    def _served(self, project: str, answer: Callable[[_Fold], dict[str, Any]]) -> dict[str, Any]:
+    def _served(self, project: str, answer: Callable[[_Fold], dict[str, Any]], *, epoch_fenced: bool = False) -> dict[str, Any]:
         """Answer from the confirmed fold while holding the read lock: another request may advance the same fold. A watermark
-        behind the stream's head (a save confirmed just before a crash, or one whose proof was cut) is reconciled once first."""
+        behind the stream's head (a save confirmed just before a crash, or one whose proof was cut) is reconciled once first.
+        `epoch_fenced` (Plan 12.16): the reply carries the stream's restore identity, read before the fold and again after the
+        answer; a restore by any Gateway in between refuses the read, and a new identity starts a new fold."""
         self._drop_generations()  # lapsed kept generations go with any read, not only the next export
         for reconciled in (False, True):
             with self._reading():
+                # every read compares the stream's real restore identity (CP3 review 1, finding 2): an unfenced read that
+                # stored "" made the next fenced read discard the fold and replay the stream from its start
+                before = _text(self._redis.get(self._key(project, "epoch")) or b"")
                 watermark = _text(self._redis.get(self._key(project, "durable")) or b"0-0")
                 newest = self._redis.xrevrange(self._key(project, "events"), count=1)
                 head = _text(newest[0][0]) if newest else "0-0"
                 if reconciled or _order(watermark) >= _order(head):
                     fold = self._serving_folds.setdefault(project, _Fold())
-                    if _order(watermark) < _order(fold.head):
+                    if _order(watermark) < _order(fold.head) or self._serving_epochs.get(project, before) != before:
                         fold = self._serving_folds[project] = _Fold()
+                    self._serving_epochs[project] = before
                     fold.advance(self._redis, self._key(project, "events"), self._key(project, "payloads"), watermark, self._on_time)
                     self._check_links()  # nothing read from a connection re-established since verification is served
-                    return answer(fold)
+                    reply = answer(fold)
+                    if not epoch_fenced:
+                        return reply
+                    if _text(self._redis.get(self._key(project, "epoch")) or b"") != before:
+                        raise msc.MemoryRequestError("MEMORY_UNAVAILABLE", 503)  # restored while the page was read
+                    return {**reply, "epoch": before}
             try:
                 self._reconcile(project, head)  # outside the read lock: writers take it while they hold the write lock
             except msc.MemoryRequestError:
@@ -1029,7 +1242,7 @@ class MemoryStore:
             # #514: the confirmed stream position this page was answered from, so a turn's record can name it
             return {"status": "ok", "items": items, "cursor": cursor, "watermark": fold.head}
 
-        return self._served(body["project"], page)
+        return self._served(body["project"], page, epoch_fenced=True)
 
     def _op_history(self, body: dict[str, Any]) -> dict[str, Any]:
         """One page of an item's versions, newest first (Q4). Each version's text is read from the payload hash, so a withdrawal
@@ -1056,9 +1269,130 @@ class MemoryStore:
     def _op_checkpoints(self, body: dict[str, Any]) -> dict[str, Any]:
         def page(fold: _Fold) -> dict[str, Any]:
             chosen = [point for point in fold.checkpoints if all(point[name] == body[name] for name in ("branch", "worktree") if name in body)]
-            return {"status": "ok", "checkpoints": chosen[-body["limit"]:][::-1]}
+            return {"status": "ok", "checkpoints": [{k: v for k, v in point.items() if k != "archived"} for point in chosen[-body["limit"]:][::-1]]}
 
         return self._served(body["project"], page)
+
+    def _op_episode_status(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Plan 12.16: bounded archive coverage. The confirmed fold's newest checkpoints that carried an episode (at most
+        MAX_CHECKPOINTS) are compared with the archive's keys in one SQL snapshot, purge markers counting as accounted for.
+        `unknown` unless the fold provably covers the stream head sampled under the same read lock and SQL answered; `partial`
+        when a verified key is missing (lost between Redis confirmation and SQL); `recent` otherwise. `empty` is claimed only
+        with no missing key and no live row in that snapshot. Older history and unconfirmed checkpoints are not assessed."""
+        project = body["project"]
+
+        def sample(fold: _Fold) -> dict[str, Any]:
+            newest = self._redis.xrevrange(self._key(project, "events"), count=1)
+            head = _text(newest[0][0]) if newest else "0-0"
+            keys = [(p["session"], p["sequence"]) for p in fold.checkpoints if p.get("archived")][-msc.MAX_CHECKPOINTS:]
+            return {"covered": _order(fold.head) >= _order(head), "keys": keys}
+
+        sampled = self._served(project, sample)
+        keys = sampled["keys"]
+        if self._archive is None:
+            return {"status": "ok", "coverage": "unavailable", "checked": len(keys), "missing": 0, "empty": False}
+        unknown = {"status": "ok", "coverage": "unknown", "checked": len(keys), "missing": 0, "empty": False}
+        if not sampled["covered"] or not self._archive.idle():  # a key still in the lane is not yet missing
+            return unknown
+        return {"_compare": {"project": project, "keys": keys}}  # the SQL half: `episode_compare`, off the Redis worker
+
+    def episode_compare(self, pending: dict[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
+        """The status read's SQL half: the sampled keys against the archive in one snapshot. `partial` reports what that snapshot
+        lacks; another Gateway's lane may still be writing one (Codex CP2 review, F9), which the host's wording allows for."""
+        project, keys = pending["project"], [tuple(key) for key in pending["keys"]]
+        unknown = {"status": "ok", "coverage": "unknown", "checked": len(keys), "missing": 0, "empty": False}
+        if self._archive is None:
+            return unknown
+        try:
+            found, visible = self._archive.compare(project, keys, deadline=deadline or self._deadline())
+        except Exception:  # noqa: BLE001 - SQL unavailable or refused: coverage cannot be shown either way
+            return unknown
+        if not self._archive.idle():  # the lane took work while SQL answered: a queued key would read as missing
+            return unknown
+        missing = sum(1 for key in keys if key not in found)
+        return {"status": "ok", "coverage": "partial" if missing else "recent", "checked": len(keys), "missing": missing,
+                "empty": not missing and not visible}
+
+    def _deadline(self) -> float:
+        """This request's deadline on `time.monotonic`, for the archive's SQL (Plan 12.16)."""
+        return time.monotonic() + self._remaining()
+
+    @contextlib.contextmanager
+    def episodes(self, body: dict[str, Any], *, deadline: float | None = None) -> Iterator[dict[str, Any]]:
+        """Plan 12.16 `/memory episodes`: one page of the supplied project's live episodes, newest first. The page's SQL
+        transaction and row locks stay open while the caller is inside the block, so the Gateway handler writes the whole reply
+        before a purge of a row on it can commit. The cursor is sealed to the project and carries the ledger instance, so a
+        cursor from another project or another ledger is refused. Refusals (`CURSOR_INVALID`, `ARCHIVE_BUSY`,
+        `ARCHIVE_UNAVAILABLE`) are raised before anything is yielded."""
+        from datetime import datetime
+
+        project = body["project"]
+        if self._archive is None:
+            yield {"status": "ok", "available": False, "episodes": [], "next": None}
+            return
+        after, bound = None, None
+        if "cursor" in body:
+            bound, _, position = self._unseal(project, "episodes", body["cursor"]).partition("|")
+            stamp, _, episode = position.partition("|")
+            try:
+                after = (datetime.fromisoformat(stamp), episode)
+            except ValueError:
+                raise msc.MemoryRequestError("CURSOR_INVALID") from None
+        with contextlib.ExitStack() as held:
+            try:
+                ledger, rows = held.enter_context(self._archive.page(project, after, msc.MAX_EPISODE_PAGE + 1,
+                                                                     deadline=deadline or self._deadline()))
+            except Exception as exc:  # noqa: BLE001 - SQL refused or unavailable: a stable code, nothing sent from it
+                raise msc.MemoryRequestError(_archive_code(exc), 503) from None
+            if bound is not None and bound != ledger:
+                raise msc.MemoryRequestError("CURSOR_INVALID")
+            more, rows = len(rows) > msc.MAX_EPISODE_PAGE, rows[: msc.MAX_EPISODE_PAGE]
+            last = rows[-1] if rows else None
+            yield {"status": "ok", "available": True, "ledger": ledger,
+                   "episodes": [{"episode_id": e, "recorded_at_ms": int(at.timestamp() * 1000), "summary": json.loads(s), "digest": d}
+                                for at, e, s, d in rows],
+                   "next": self._seal(project, "episodes", f"{ledger}|{last[0].isoformat()}|{last[1]}") if more and last else None}
+
+    def _op_episodes(self, body: dict[str, Any]) -> dict[str, Any]:
+        with self.episodes(body) as reply:  # no send to hold for: the locks end with the page
+            return reply
+
+    @contextlib.contextmanager
+    def episode_held(self, body: dict[str, Any], *, deadline: float | None = None) -> Iterator[dict[str, Any]]:
+        """Plan 12.16: one episode of the supplied project, with its live row digest and the ledger instance a purge binds. Its
+        row lock lasts while the caller is inside the block (Codex CP3 review, new 2): the Gateway writes the confirmation's
+        text before a purge of that row can commit, so a confirmation never publishes text a purge already removed."""
+        if self._archive is None:
+            yield {"status": "ok", "available": False, "episode": None}
+            return
+        with contextlib.ExitStack() as held:
+            try:
+                ledger, row = held.enter_context(self._archive.row_held(body["project"], body["episode_id"],
+                                                                        deadline=deadline or self._deadline()))
+            except Exception as exc:  # noqa: BLE001 - SQL refused or unavailable: a stable code, nothing sent from it
+                raise msc.MemoryRequestError(_archive_code(exc), 503) from None
+            if row is None:
+                yield {"status": "ok", "available": True, "ledger": ledger, "episode": None}
+                return
+            at, summary, digest = row
+            yield {"status": "ok", "available": True, "ledger": ledger,
+                   "episode": {"episode_id": body["episode_id"], "recorded_at_ms": int(at.timestamp() * 1000),
+                               "summary": None if summary is None else json.loads(summary), "digest": digest}}
+
+    def _op_episode(self, body: dict[str, Any]) -> dict[str, Any]:
+        with self.episode_held(body) as reply:  # no send to hold for: the lock ends with the reply
+            return reply
+
+    def _op_episode_purge(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Plan 12.16: the user's confirmed purge of one episode, rechecked in SQL under the row lock (`UsageStore.purge_episode`)."""
+        if self._archive is None:
+            raise msc.MemoryRequestError("ARCHIVE_UNAVAILABLE", 503)
+        try:
+            outcome = self._archive.purge(body["project"], body["episode_id"], body["digest"], body["ledger"], body["action"],
+                                          deadline=self._deadline())
+        except Exception as exc:  # noqa: BLE001 - nothing was written: SQL unavailable before the purge
+            raise msc.MemoryRequestError(_archive_code(exc), 503) from None
+        return {"status": "ok", **outcome}
 
     # --- the recovery copy (D5, D8) --------------------------------------------------------------------------------------
 
@@ -1253,8 +1587,9 @@ class MemoryStore:
                     pipe.xadd(stream, {"e": _json(record)})
                     if kept is not None:
                         pipe.hset(payloads, record["event"]["event_id"], _json(kept))
-                pipe.delete(staged, cursor_key)
+                pipe.delete(staged, cursor_key, self._key(project, "outcomes"))  # Plan 12.16: a restore starts neutral
                 pipe.set(self._key(project, "restored"), body["generation"])
+                pipe.set(self._key(project, "epoch"), secrets.token_hex(16))  # Plan 12.16: a fresh identity for every restore
                 replies = self._execute(pipe)
             except WatchError:
                 raise msc.MemoryRequestError("RESTORE_TARGET_NOT_EMPTY", 409) from None
@@ -1347,6 +1682,7 @@ class MemoryStore:
                             pipe.xadd(stream, {"e": _json(record)})
                             if fold.history.get(item):
                                 pipe.hdel(payloads, *fold.history[item])
+                            pipe.hdel(self._key(project, "outcomes"), item)  # Plan 12.16: purge ends eligibility
                             stream_id = _text(self._execute(pipe)[0])
                     except WatchError:
                         self._after_watch_error(connection)
@@ -1512,8 +1848,74 @@ class MemoryStoreService:
         self._verified = verify is None
         self._workers = threading.BoundedSemaphore(msc.SERVING_WORKERS)
         self._waiting = threading.BoundedSemaphore(msc.QUEUE_DEPTH)
+        self._pages = threading.BoundedSemaphore(ARCHIVE_PAGES)  # Plan 12.16: browse pages holding SQL row locks
+
+    @contextlib.contextmanager
+    def held(self, raw_body: bytes, *, deadline: float) -> Iterator[tuple[int, dict[str, Any]]]:
+        """The HTTP handler's path. Plan 12.16: an `episodes` page keeps its SQL transaction, row locks and page slot until the
+        handler leaves the block, after writing the whole reply or failing to; a refusal before sending is a bounded error
+        body. Every other operation is `handle`, whose body is complete before the send."""
+        operation = _op_of(raw_body)
+        if operation not in _HELD:
+            yield self.handle(raw_body, deadline=deadline)
+            return
+        opener = self._store.episodes if operation == "episodes" else self._store.episode_held
+        with contextlib.ExitStack() as held:
+            if not self._pages.acquire(blocking=False):
+                status, body = 503, msc.error_body("MEMORY_BUSY")
+            else:
+                held.callback(self._pages.release)
+                try:
+                    reply = held.enter_context(opener(msc.parse_request(raw_body), deadline=deadline))
+                except msc.MemoryRequestError as refusal:
+                    status, body = refusal.status, msc.error_body(refusal.code)
+                except Exception:  # noqa: BLE001 - any other fault before the send is a stable code
+                    status, body = 503, msc.error_body("ARCHIVE_UNAVAILABLE")
+                else:
+                    status, body = 200, reply
+            yield status, body  # the caller writes the reply here; leaving the block rolls back, closes and frees the slot
 
     def handle(self, raw_body: bytes, *, deadline: float) -> tuple[int, dict[str, Any]]:
+        operation = _op_of(raw_body)
+        if operation in _HELD:
+            with self.held(raw_body, deadline=deadline) as reply:  # no send here: the locks end with the reply
+                return reply
+        if operation in _ARCHIVE_ONLY:
+            return self._archive_only(raw_body, deadline=deadline)
+        status, body = self._serve(raw_body, deadline=deadline, split=operation == "episode_status")
+        if status == 200 and "_compare" in body:
+            return self._archive_compare(body["_compare"], deadline=deadline)
+        return status, body
+
+    def _archive_only(self, raw_body: bytes, *, deadline: float) -> tuple[int, dict[str, Any]]:
+        """Plan 12.16 (Codex CP2 review, new 2): an operation on the archive's SQL alone takes an archive slot, never one of the
+        Redis serving workers, so a stalled Postgres cannot starve retrieval. No slot free is MEMORY_BUSY before any SQL."""
+        if not self._pages.acquire(blocking=False):
+            return 503, msc.error_body("MEMORY_BUSY")
+        try:
+            if time.monotonic() >= deadline:
+                return 503, msc.error_body("MEMORY_TIMEOUT")
+            result = self._store.dispatch(msc.parse_request(raw_body), deadline=deadline)
+            return self._late(deadline) or (200, result)
+        except msc.MemoryRequestError as refusal:
+            return self._late(deadline) or (refusal.status, msc.error_body(refusal.code))
+        except Exception:  # noqa: BLE001 - any other fault is a stable code, never a dropped connection
+            return self._late(deadline) or (503, msc.error_body("ARCHIVE_UNAVAILABLE"))
+        finally:
+            self._pages.release()
+
+    def _archive_compare(self, pending: dict[str, Any], *, deadline: float) -> tuple[int, dict[str, Any]]:
+        """The status read's SQL half, after its Redis worker was released, under an archive slot; none free is coverage
+        unknown (Codex CP2 review, new 2)."""
+        if not self._pages.acquire(blocking=False):
+            return 200, {"status": "ok", "coverage": "unknown", "checked": len(pending["keys"]), "missing": 0, "empty": False}
+        try:
+            reply = self._store.episode_compare(pending, deadline=deadline)
+        finally:
+            self._pages.release()
+        return self._late(deadline) or (200, reply)
+
+    def _serve(self, raw_body: bytes, *, deadline: float, split: bool = False) -> tuple[int, dict[str, Any]]:
         if not self._waiting.acquire(blocking=False):
             return 503, msc.error_body("MEMORY_BUSY")
         try:
@@ -1537,7 +1939,7 @@ class MemoryStoreService:
                 except MemoryStoreStartupError as refusal:
                     return self._late(deadline) or (503, msc.error_body(refusal.code))
                 self._verified = True
-            result = self._store.dispatch(request, deadline=deadline)
+            result = self._store.dispatch(request, deadline=deadline, **({"split": True} if split else {}))  # only the status read splits
             if time.monotonic() >= deadline:  # a late answer is not a success
                 return 503, msc.error_body("MEMORY_TIMEOUT")
             return 200, result
@@ -1557,11 +1959,12 @@ class MemoryStoreService:
 
 def build_memory_store_service(config: MemoryStoreConfig, *, keyring_backend: Any, hmac_key: bytes,
                                journal_root: Path | None = None,
-                               inventory: Callable[[float], Inventory] | None = None) -> MemoryStoreService:
+                               inventory: Callable[[float], Inventory] | None = None, archive: Any = None) -> MemoryStoreService:
     """The service for the approved configuration. Nothing connects until the first request. A missing password serves a
     stable refusal, so the Agent Panel can say setup is incomplete while models keep working. The purge journal lives under
     `journal_root`, outside the Redis volume; without one (or without a password) purge is refused. A purge's disk step ends
-    only once `inventory` (by default, the provisioned container's data directory read through Docker) shows no old file."""
+    only once `inventory` (by default, the provisioned container's data directory read through Docker) shows no old file.
+    `archive` is the Plan 12.16 episode archive lane over the usage ledger; without one, checkpoints settle with no episode."""
     try:
         password = keyring_backend.get_password(KEYRING_SERVICE, config.credential_name)
     except Exception:  # noqa: BLE001 - any backend failure means the same thing here: no usable credential
@@ -1571,7 +1974,8 @@ def build_memory_store_service(config: MemoryStoreConfig, *, keyring_backend: An
     journal = PurgeJournal(journal_root, journal_key(password)) if journal_root is not None and password else None
     store = MemoryStore(connect(endpoint), connect(endpoint), admission_ceiling_mb=config.admission_ceiling_mb, cursor_key=cursor_key,
                         journal=journal, inventory=inventory or docker_inventory(config),
-                        recovery_key=recovery_key(password) if password else None)
+                        recovery_key=recovery_key(password) if password else None,
+                        strength_ranking=config.strength_ranking_enabled, archive=archive)
 
     def verify(deadline: float) -> None:
         if not password:

@@ -83,6 +83,7 @@ class MemoryFacts:
     reverify: int
     elsewhere: int
     watermarks: tuple[str, ...]
+    selector: str = "baseline"  # Plan 12.16: the order that actually chose this turn's agent lessons
 
 
 Dispatch = tuple[int, int, int | None, int | None]
@@ -124,7 +125,8 @@ def capture(*, run_id: str, turn_seq: int, outcome: str, stop: str | None, index
     memory = None
     if memory_read is not None:
         memory = MemoryFacts(memory_read, tuple(f"{item.item}@{item.version}" for item in served.items), served.complete, served.omitted_protected,
-                             served.omitted_optional, len(served.reverify), len(served.elsewhere), tuple(str(mark) for mark in served.watermarks))
+                             served.omitted_optional, len(served.reverify), len(served.elsewhere), tuple(str(mark) for mark in served.watermarks),
+                             getattr(served, "selector", "baseline"))
     return Snapshot(
         run_id=run_id, turn_seq=turn_seq, outcome=outcome, stop=stop, index=index,
         contexts=None if contexts is None else tuple(_facts(result) for result in contexts),
@@ -302,6 +304,8 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
                      f"{memory.omitted_optional} agent lessons; needing re-verification: {memory.reverify}; for another branch: {memory.elsewhere}")
         if memory.watermarks:
             lines.append("- read at: " + ", ".join(show(mark) for mark in memory.watermarks))
+        lines.append("- agent lessons chosen by: " + ("strength (verified outcomes, within each kind)" if memory.selector == "strength"
+                                                       else "the baseline order (kind, id, version)"))
     lines.append(HISTORICAL)
     return lines
 

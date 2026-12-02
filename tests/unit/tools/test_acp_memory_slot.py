@@ -1,0 +1,171 @@
+"""Plan 12.16 Task 5: a memory slot for the ACP scenario suite, written with a stand-in keyring (no OS keyring, no Docker)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from optimus_security.accounting_config import KEYRING_SERVICE as LEDGER_SERVICE
+from optimus_security.accounting_config import accounting_root, load
+from optimus_security.memory_store_config import KEYRING_SERVICE as STORE_SERVICE
+from optimus_security.memory_store_config import memory_store_root
+from tests.support import acp_memory_slot as ms
+from tests.support.acp_suite_slot import Slot, SlotError, prepare, serving
+
+
+class _Keyring:
+    def __init__(self) -> None:
+        self.entries: dict[tuple[str, str], str] = {}
+
+    def set_password(self, service: str, name: str, password: str) -> None:
+        self.entries[(service, name)] = password
+
+    def get_password(self, service: str, name: str) -> str | None:
+        return self.entries.get((service, name))
+
+
+@pytest.fixture
+def slot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Slot:
+    from optimus.acp import operator_paths
+
+    monkeypatch.setattr(operator_paths, "resolve_trusted_operator_roots",
+                        lambda **_kwargs: SimpleNamespace(approval_runtime_root=tmp_path / "locks"))
+    return prepare(tmp_path / "slot3", index=3, scripts_dir=tmp_path / "scripts")
+
+
+def test_add_memory_writes_the_slot_s_own_store_and_ledger_and_marks_it(slot: Slot) -> None:
+    keyring = _Keyring()
+    report = ms.add_memory(slot, keyring_backend=keyring)
+    assert Path(report["memory_store"]) == memory_store_root(slot.config_root) / "memory-store.json"
+    store = json.loads(Path(report["memory_store"]).read_text(encoding="utf-8"))
+    # never the shipped container or port an operator's own setup uses
+    assert (store["container"], store["volume"], store["port"]) == ("acp-suite-memory-slot3", "acp-suite-memory-slot3-data", 18883)
+    ledger = load(accounting_root(slot.config_root))
+    assert ledger is not None and (ledger.host, ledger.port, ledger.database, ledger.user) == ("127.0.0.1", 18884, "acpsuite", "acpsuite")
+    services = sorted(service for service, _name in keyring.entries)
+    assert services == sorted([STORE_SERVICE, LEDGER_SERVICE])  # exactly two keyring entries, one in each Gateway namespace
+    assert keyring.get_password(LEDGER_SERVICE, ledger.credential_name)
+    written = [Path(report["memory_store"]), memory_store_root(slot.config_root) / "users.acl", Path(report["accounting"]), slot.root / "slot.json"]
+    text = "".join(path.read_text(encoding="utf-8") for path in written if path.exists())
+    assert not any(password in text for password in keyring.entries.values())  # no password reaches a file
+    again = Slot.load(slot.root)
+    assert again.features == ("memory_store", "usage_ledger")
+    with pytest.raises(SlotError, match="already has features"):
+        ms.add_memory(again, keyring_backend=keyring)
+
+
+def test_a_scenario_runs_only_on_a_slot_whose_features_equal_its_needs(slot: Slot, tmp_path: Path) -> None:
+    plain = prepare(tmp_path / "slot4", index=4, scripts_dir=tmp_path / "scripts")
+    ms.add_memory(slot, keyring_backend=_Keyring())
+    memory = Slot.load(slot.root)
+    assert serving([plain, memory], []) == [plain]
+    assert serving([plain, memory], ["memory_store", "usage_ledger"]) == [memory]
+    assert serving([plain], ["memory_store", "usage_ledger"]) == []
+
+
+def test_a_slot_refuses_unknown_features(tmp_path: Path) -> None:
+    with pytest.raises(SlotError, match="not among"):
+        Slot(root=tmp_path / "s", gateway_port=18881, stub_port=18889, seed_commit="0" * 40, redis_db=11, features=("gpu",))
+
+
+def test_the_ledger_password_reaches_docker_through_the_environment_only(slot: Slot, monkeypatch: pytest.MonkeyPatch) -> None:
+    keyring = _Keyring()
+    ms.add_memory(slot, keyring_backend=keyring)
+    memory = Slot.load(slot.root)
+    calls: list[tuple[tuple[str, ...], dict[str, str] | None]] = []
+
+    def docker(*args: str, env: dict[str, str] | None = None, timeout: int = 120) -> Any:
+        calls.append((args, env))
+        if args[0] == "inspect":  # no such container yet: Docker's own wording is the only absence
+            return SimpleNamespace(returncode=1, stdout="", stderr="Error: No such object: acp-suite-ledger-slot3")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(ms, "_docker", docker)
+    ms.ledger_up(memory, keyring_backend=keyring)
+    run = next((args, env) for args, env in calls if args[0] == "run")
+    password = keyring.get_password(LEDGER_SERVICE, load(accounting_root(memory.config_root)).credential_name)  # type: ignore[union-attr]
+    assert password not in " ".join(run[0]) and "POSTGRES_PASSWORD" in run[0] and run[1]["POSTGRES_PASSWORD"] == password
+    assert "127.0.0.1:18884:5432" in run[0]
+
+
+def test_a_hand_written_slot_is_refused_so_no_port_reaches_a_shipped_one(tmp_path: Path) -> None:
+    """CP3 review 1, finding 11: names and ports come only from a prepared slot (Gateway 18851+10N, stub +8)."""
+    odd = Slot(root=tmp_path / "odd", gateway_port=6392, stub_port=6400, seed_commit="0" * 40, redis_db=12)
+    with pytest.raises(SlotError, match="not a prepared slot"):
+        ms.memory_port(odd)
+
+
+def test_a_container_that_is_not_the_slot_s_own_is_never_started_or_stopped(slot: Slot, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP3 review, new 4 and resume #1: a container with the slot's name but another image, port or volume is someone
+    else's: the ledger neither starts nor stops it, and no keyring entry is touched."""
+    keyring = _Keyring()
+    keyring.delete_password = lambda service, name: keyring.entries.pop((service, name))  # type: ignore[attr-defined]
+    ms.add_memory(slot, keyring_backend=keyring)
+    memory = Slot.load(slot.root)
+    foreign = json.dumps([{"Config": {"Image": "postgres:17"}, "HostConfig": {"PortBindings": {"5432/tcp": [{"HostIp": "0.0.0.0", "HostPort": "18884"}]}},
+                           "Mounts": [{"Destination": "/var/lib/postgresql/data", "Name": "other"}]}])
+    calls: list[tuple[str, ...]] = []
+
+    def docker(*args: str, **_kw: Any) -> Any:
+        calls.append(args)
+        if args[0] == "inspect":
+            return SimpleNamespace(returncode=0, stdout=foreign, stderr="")
+        return SimpleNamespace(returncode=0, stdout="true", stderr="")
+
+    monkeypatch.setattr(ms, "_docker", docker)
+    with pytest.raises(SlotError, match="not this slot's"):
+        ms.ledger_up(memory, keyring_backend=keyring)
+    with pytest.raises(SlotError, match="not this slot's"):
+        ms.ledger_down(memory)
+    assert not any(a[0] in ("rm", "run", "start", "stop") or a[:2] == ("volume", "rm") for a in calls) and len(keyring.entries) == 2
+
+
+def test_an_inspection_failure_or_a_failed_stop_never_reads_as_success(slot: Slot, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP3 resume #2, finding 1: only Docker's "no such object" is absence; any other inspection failure refuses both
+    start and stop, and a stop Docker refused raises instead of passing for a stopped ledger."""
+    keyring = _Keyring()
+    ms.add_memory(slot, keyring_backend=keyring)
+    memory = Slot.load(slot.root)
+    calls: list[tuple[str, ...]] = []
+
+    def broken(*args: str, **_kw: Any) -> Any:
+        calls.append(args)
+        return SimpleNamespace(returncode=1, stdout="", stderr="error during connect: the docker daemon is not running")
+
+    monkeypatch.setattr(ms, "_docker", broken)
+    with pytest.raises(SlotError, match="could not inspect"):
+        ms.ledger_up(memory, keyring_backend=keyring)
+    with pytest.raises(SlotError, match="could not inspect"):
+        ms.ledger_down(memory)
+    assert all(a[0] == "inspect" for a in calls)
+    own = json.dumps([{"Config": {"Image": ms.LEDGER_IMAGE}, "State": {"Running": True},
+                       "HostConfig": {"PortBindings": {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18884"}]}},
+                       "Mounts": [{"Destination": "/var/lib/postgresql/data", "Name": "acp-suite-ledger-slot3-data"}]}])
+
+    def stop_refused(*args: str, **_kw: Any) -> Any:
+        if args[0] == "inspect":
+            return SimpleNamespace(returncode=0, stdout=own, stderr="")
+        return SimpleNamespace(returncode=1, stdout="", stderr="cannot stop")
+
+    monkeypatch.setattr(ms, "_docker", stop_refused)
+    with pytest.raises(SlotError, match="did not stop"):
+        ms.ledger_down(memory)
+
+
+
+def test_a_docker_call_that_times_out_or_cannot_start_raises_slot_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP3 resume #3, minor 2: the acpx run catches SlotError to keep its failure manifest, so a Docker timeout or a
+    missing executable reaches it as one."""
+    import subprocess
+
+    for failure in (subprocess.TimeoutExpired(["docker"], 1), FileNotFoundError("docker")):
+        def run(*_args: Any, _failure: BaseException = failure, **_kwargs: Any) -> Any:
+            raise _failure
+
+        monkeypatch.setattr(ms.subprocess, "run", run)
+        with pytest.raises(SlotError, match="docker stop failed"):
+            ms._docker("stop", "x")

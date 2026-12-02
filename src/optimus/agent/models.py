@@ -45,6 +45,15 @@ class AgentToolCall(BaseModel):
     authorization_outcome: str = "ALLOW"
     # The ACP card status it ends with; a closed set inside the schema's ToolCallStatus. Only a stopped TEST is failed (#707).
     status: Literal["completed", "failed"] = "completed"
+    # Plan 12.16: a finished TEST's process exit, read by outcome credit; None for every other call and a TEST that did not
+    # finish. In RAM only: excluded from every dump, so no record or card shape changes.
+    exit_code: int | None = Field(default=None, exclude=True)
+    # Plan 12.16 (Codex CP1 finding 3): which of the approved plan's TESTs this call ran; set by the runner, in RAM only.
+    directive_ordinal: int | None = Field(default=None, exclude=True)
+    # The branch the workspace was on before and after this TEST ran (equal samples), or "" when they differed; None outside Git.
+    execution_branch: str | None = Field(default=None, exclude=True)
+    # Plan 12.16 checked episodes: the repository-relative path a guarded WRITE or EDIT wrote; None for every other call.
+    written_path: str | None = Field(default=None, exclude=True)
 
 
 class AgentMcpToolOutput:
@@ -202,6 +211,8 @@ class AgentRunResult(BaseModel):
     mutation_count: int = Field(default=0, ge=0)
     provider_keys_resolvable: tuple[str, ...] = ()
     plan_hash: str | None = None
+    # Plan 12.16 (Codex CP1): the approval an approved run applied; in RAM only, excluded from every dump.
+    approval_id: str | None = Field(default=None, exclude=True)
     stop_reason: str | None = None
     edit_failure_code: str | None = None  # the closed EDIT_* code of an EDIT_NOT_APPLICABLE run (#407)
     candidate_plan_text: str | None = None

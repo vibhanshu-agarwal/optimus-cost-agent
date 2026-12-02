@@ -31,7 +31,7 @@ SCHEMA_VERSION: Final = 1
 TRUST: Final = ("user-authored", "agent-derived", "legacy-import", "off")
 STATUS: Final = ("active", "reverify", "conflicted", "superseded", "withdrawn", "purged")
 KINDS: Final = ("fact", "preference", "decision", "constraint", "episode", "procedure", "lesson")
-APPEND_ACTIONS: Final = ("admit", "update", "withdraw", "off")  # a tombstone is written only by purge
+APPEND_ACTIONS: Final = ("admit", "update", "withdraw", "off", "supersede_duplicate")  # a tombstone is written only by purge
 MAX_STATEMENT_CHARS: Final = 2000
 MAX_TITLE_CHARS: Final = 120
 MAX_REFERENCES: Final = 32
@@ -46,6 +46,8 @@ LEASE_TTL_MS: Final = (1_000, 300_000)
 
 _OPAQUE = re.compile(r"[A-Za-z0-9._:@/-]{1,128}")
 _ITEM = re.compile(r"m-[0-9a-f]{16}")
+_EPOCH = re.compile(r"(?:[0-9a-f]{32})?")  # Plan 12.16: a restore's random identity; empty before any restore
+_DUPLICATE_OF = re.compile(r"duplicate-of:m-[0-9a-f]{16}@[1-9][0-9]{0,9}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _BASELINE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})?")
 _PLAN_HASH = re.compile(r"(?:[0-9a-f]{64})?")
@@ -146,6 +148,10 @@ def event(value: Any) -> dict[str, Any]:
         raise _refuse()
     if action == "withdraw" and (title or statement):
         raise _refuse()
+    # Plan 12.16: a supersession is payload-free, retires an agent lesson and carries exactly its keeper's item@version
+    if (action == "supersede_duplicate") and (title or statement or value["anchors"] or status != "superseded" or trust != "agent-derived" or
+                                              len(value["lineage"]) != 1 or not _DUPLICATE_OF.fullmatch(str(value["lineage"][0]))):
+        raise _refuse()
     if (action == "withdraw") != (status == "withdrawn") or status == "purged":
         raise _refuse()
     if (action == "admit") != (value["version"] == 1) and action != "off":  # the engine's fold refuses anything else for good
@@ -172,13 +178,63 @@ def checkpoint(value: Any) -> dict[str, Any]:
     return value
 
 
+# Plan 12.16 checked episodes: the optional summary a checkpoint carries to the plaintext task archive. The host screened
+# every field; this checks the shape again, with lengths, lexical safety and no memory item reference. Never stored in Redis.
+MAX_EPISODE_PATHS: Final = 20
+MAX_EPISODE_TESTS: Final = 20
+MAX_EPISODE_TEXT: Final = 200
+MAX_EPISODE_SUBJECT: Final = 120
+EPISODE_RESULTS: Final = frozenset({"passed", "failed", "not run", "not eligible"})
+_EPISODE_FIELDS: Final = frozenset({"branch", "head", "outcome", "paths", "tests"})
+_ITEM_REFERENCE = re.compile(r"m-[0-9a-f]{16}|\[memory:", re.IGNORECASE)
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _episode_text(value: Any, limit: int) -> str:
+    if type(value) is not str or not value or len(value) > limit or _CONTROL.search(value) or _ITEM_REFERENCE.search(value):
+        raise _refuse()
+    return value
+
+
+def _episode_path(value: Any) -> str:
+    """A repository-relative POSIX path: never absolute, a drive, a backslash or a parent step."""
+    path = _episode_text(value, MAX_EPISODE_TEXT)
+    if path.startswith("/") or "\\" in path or re.match(r"[A-Za-z]:", path) or ".." in path.split("/"):
+        raise _refuse()
+    return path
+
+
+def episode(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or not _EPISODE_FIELDS <= set(value) <= _EPISODE_FIELDS | {"subject"}:
+        raise _refuse()
+    _episode_text(_opaque(value["branch"]), MAX_EPISODE_TEXT)
+    _match(value["head"], _BASELINE)
+    _episode_text(_opaque(value["outcome"]), MAX_EPISODE_TEXT)
+    paths, tests = value["paths"], value["tests"]
+    if type(paths) is not list or len(paths) > MAX_EPISODE_PATHS or len(set(map(str, paths))) != len(paths):
+        raise _refuse()
+    for path in paths:
+        _episode_path(path)
+    if type(tests) is not list or len(tests) > MAX_EPISODE_TESTS:
+        raise _refuse()
+    for test in tests:
+        if not isinstance(test, dict) or set(test) != {"label", "result"} or test["result"] not in EPISODE_RESULTS:
+            raise _refuse()
+        _episode_path(test["label"]) if not re.fullmatch(r"TEST [1-9][0-9]?", str(test["label"])) else None
+    if "subject" in value:
+        if not value["head"]:
+            raise _refuse()  # a subject is only ever the subject of the captured commit
+        _episode_text(value["subject"], MAX_EPISODE_SUBJECT)
+    return value
+
+
 def parse_request(raw: bytes) -> dict[str, Any]:
     """The validated request: a JSON object naming one known operation, with exactly that operation's fields."""
     try:
         body = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         raise _refuse() from None
-    if not isinstance(body, dict) or body.get("op") not in _SHAPES:
+    if not isinstance(body, dict) or not isinstance(body.get("op"), str) or body["op"] not in _SHAPES:
         raise _refuse()
     _SHAPES[body["op"]](body)
     return body
@@ -242,10 +298,12 @@ def _history(body: dict[str, Any]) -> None:
 
 
 def _checkpoint(body: dict[str, Any]) -> None:
-    _fields(body, {"op", "project", "token", "checkpoint"})
+    _fields(body, {"op", "project", "token", "checkpoint"}, frozenset({"episode"}))
     _opaque(body["project"])
     _integer(body["token"], 1, 2**63 - 1)
     checkpoint(body["checkpoint"])
+    if "episode" in body:
+        episode(body["episode"])
 
 
 def _checkpoints(body: dict[str, Any]) -> None:
@@ -378,11 +436,81 @@ def _restore_status(body: dict[str, Any]) -> None:
     _match(body["generation"], _DIGEST)
 
 
+VERDICTS: Final = ("passed", "failed")  # Plan 12.16: an approved TEST's eligible verdicts; every other terminal records nothing
+MAX_OUTCOME_ITEMS: Final = 100  # items per `outcomes` read: one list page
+
+
+def _record_outcome(body: dict[str, Any]) -> None:
+    """Plan 12.16: one verified outcome for an item's exact version: its run, verdict and settlement time. No command, output or
+    test name: only what the host already derived."""
+    _fields(body, {"op", "project", "token", "item", "version", "run_id", "verdict", "settled_at_ms", "stream_id", "credit", "epoch"})
+    _opaque(body["project"])
+    _integer(body["token"], 1, 2**63 - 1)
+    _match(body["item"], _ITEM)
+    _integer(body["version"], 1, MAX_VERSION)
+    _opaque(body["run_id"])
+    if body["verdict"] not in VERDICTS:
+        raise _refuse()
+    _integer(body["settled_at_ms"], 0, 2**53)
+    _match(body["stream_id"], _STREAM)  # the exact event the turn was served (Codex CP1 finding 1)
+    _match(body["epoch"], _EPOCH)  # and the restore identity of the stream it was served from
+    if type(body["credit"]) is not bool or (body["credit"] and body["verdict"] != "passed"):
+        raise _refuse()
+
+
+def _outcomes(body: dict[str, Any]) -> None:
+    _fields(body, {"op", "project", "items"})
+    _opaque(body["project"])
+    items = body["items"]
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_OUTCOME_ITEMS or len(set(map(str, items))) != len(items):
+        raise _refuse()
+    for item in items:
+        _match(item, _ITEM)
+
+
+def _episode_status(body: dict[str, Any]) -> None:
+    """Plan 12.16: the bounded archive-status read for one project."""
+    _fields(body, {"op", "project"})
+    _opaque(body["project"])
+
+
+MAX_EPISODE_PAGE: Final = 10  # live episodes per `/memory episodes` page
+_EPISODE_ID = re.compile(r"ep-[0-9a-f]{16}")
+_LEDGER = re.compile(r"[0-9a-f]{32}")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+def _episodes(body: dict[str, Any]) -> None:
+    """Plan 12.16: one page of the project's live archived episodes, newest first; the cursor is bound to project and ledger."""
+    _fields(body, {"op", "project"}, frozenset({"cursor"}))
+    _opaque(body["project"])
+    if "cursor" in body:
+        _match(body["cursor"], _CURSOR)
+
+
+def _episode(body: dict[str, Any]) -> None:
+    """Plan 12.16: one episode of the project, as a purge confirmation shows it (live row digest and ledger instance)."""
+    _fields(body, {"op", "project", "episode_id"})
+    _opaque(body["project"])
+    _match(body["episode_id"], _EPISODE_ID)
+
+
+def _episode_purge(body: dict[str, Any]) -> None:
+    """Plan 12.16: purge one episode the user confirmed, bound to project, episode, live row digest, ledger and action."""
+    _fields(body, {"op", "project", "episode_id", "digest", "ledger", "action"})
+    _opaque(body["project"])
+    _match(body["episode_id"], _EPISODE_ID)
+    _match(body["digest"], _DIGEST)
+    _match(body["ledger"], _LEDGER)
+    _match(body["action"], _DIGEST)
+
+
 _SHAPES: Final[dict[str, Callable[[dict[str, Any]], None]]] = {
     "capabilities": _capabilities, "lease": _lease, "append": _append, "read": _read, "list": _list, "history": _history,
     "checkpoint": _checkpoint,
     "checkpoints": _checkpoints, "purge": _purge, "purge_status": _purge_status, "export": _export, "restore": _restore,
-    "restore_status": _restore_status, "verify_bind": _verify_bind,
+    "restore_status": _restore_status, "verify_bind": _verify_bind, "record_outcome": _record_outcome, "outcomes": _outcomes,
+    "episode_status": _episode_status, "episodes": _episodes, "episode": _episode, "episode_purge": _episode_purge,
 }
 OPERATIONS: Final = frozenset(_SHAPES)
 UNAVAILABLE: Final[frozenset[str]] = frozenset()  # every operation is served since Task 4

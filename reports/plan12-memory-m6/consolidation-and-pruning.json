@@ -1,0 +1,197 @@
+{
+ "schema": "plan12-memory-m6.consolidation-and-pruning.v1",
+ "plan": "12.16",
+ "issue": 738,
+ "task": 2,
+ "recorded": "2026-11-30",
+ "recorded_by": "claude (Opus 5.5)",
+ "authority": "operator, 2026-11-30, chat: \"Start Task 2\" (no container, Zed, keyring or paid step)",
+ "base": "git:9823b52ac49527746475dc68e7b49dcebd317767",
+ "paid": {
+  "cases": 0,
+  "attempts": 0,
+  "usd": "0"
+ },
+ "delivered": [
+  "Equivalence (context_engine.memory_gate.duplicates): equal project, statement, kind, scope, validity, anchors and branch and file conditions; only the run evidence each was independently admitted with may differ",
+  "Gate decision (memory_gate.supersede_duplicate): the higher id of two active agent lessons retires to the keeper's exact item@version through a payload-free supersede_duplicate event (status superseded, lineage exactly duplicate-of:<keeper>@<version>); refused for a user item in scope, either item not an active agent lesson, the lower id, or a non-duplicate; no model call",
+  "Contracts: supersede_duplicate is in the engine's ACTIONS and the route's APPEND_ACTIONS (the vocabulary test still holds); both refuse a payload, another status or trust, and any lineage but one keeper reference",
+  "Fold and history: the engine's view keeps what was said with status superseded and the keeper pointer; the loser's earlier versions stay in history; superseded is neither live nor servable",
+  "Gateway re-check under the append's fence (_check_duplicate): both items are active agent lessons, the keeper at the named version and with the lower id, the pair is equivalent, and no live user item is in the project; anything else is DUPLICATE_REFUSED; a stale loser version is a version conflict; the loser's outcome evidence is removed and the keeper's kept (credit does not transfer)",
+  "Replay: the client key binds the loser's version and the keeper reference, so a replay only repeats that decision and appends nothing",
+  "Export and restore: a superseded item exports payload-free with only its keeper reference; the recovery validator accepts it",
+  "Worker (MemoryExtractor._consolidate): after a confirmed agent admission, under the same lease, the duplicate group is read in bounded pages and every higher id is retired to the lowest; a user item in scope, an incomplete listing, a refusal or an unavailable store leaves both items",
+  "Prune suggestions (/memory): an active agent lesson whose latest eligible verdict, proven by the store, is a failure of its own approved check shows its UTC date and '/forget <id>@<version> withdraws it'; a later pass clears it; age, use, citations and unproven reads suggest nothing; /forget withdraws the exact version; a separate /remember is an independent user item",
+  "Wording: a superseded duplicate reads 'duplicate of <keeper>@<version>, kept in its history'; its notice headline is 'Merged a duplicate'"
+ ],
+ "tests": {
+  "new_or_changed": [
+   "tests/unit/context_engine/test_memory_supersession.py",
+   "tests/unit/optimus_gateway/test_memory_store_supersession.py",
+   "tests/unit/optimus_gateway/test_memory_store_contract.py",
+   "tests/unit/context/test_memory_extractor.py",
+   "tests/unit/acp/test_memory_prune_suggestions.py"
+  ],
+  "worked_supersession_trace": "two independent runs admit the same checked lesson under distinct ids (different run evidence); the second worker retires the higher id with no extra model call (two extraction calls for two runs); one active lesson remains and the other points at it (test_memory_extractor.py::test_two_independent_runs_that_learn_the_same_lesson_keep_the_lower_id_with_no_extra_call); a different lesson is never merged",
+  "rejections": "stale versions, changed conditions (branch, file), a different statement, the keeper withdrawn, the lower id, a concurrently saved user item, non-agent trust (engine and Gateway); tainted work and unresolved lineage admit nothing, so they reach no consolidation (existing admission rules, unchanged)",
+  "plan_targeted_set": {
+   "command": "uv run --no-sync pytest --no-cov tests/unit/context_engine tests/unit/context tests/unit/acp tests/unit/optimus_gateway tests/unit/usage -q",
+   "shell": "PowerShell",
+   "result": "6627 passed, 33 skipped, 0 failed (50 min 34 s)"
+  },
+  "inventories": {
+   "result": "logging-surface audit, exception-site report and disposition, frozen exception state, run-context child sites and tracked repository files: 313 passed",
+   "refreshed": [
+    "docs/superpowers/reviews/2026-07-15-plan-9-96-logging-surface-audit.json: memory_learning.check_link:json_serialization classified; a Task 1 sink the audit saw only once the module was tracked, so 9823b52 was committed with that gate failing",
+    "reports/hardening-exception-site-disposition.json: 9 relocated rows took fresh source fields only; no site added or retired"
+   ]
+  },
+  "revert_checks": {
+   "script": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task2\\revert_checks.py (checks in checks.py)",
+   "caught": 11,
+   "total": 11,
+   "protections": [
+    "equivalence includes branch and file conditions",
+    "the higher id retires, never the keeper",
+    "no supersession with a user item in scope (Gate)",
+    "the Gateway re-checks the pair under its fence",
+    "the Gateway refuses with a live user item",
+    "the Gateway checks the keeper's exact version",
+    "the fold keeps the loser's text and points at the keeper",
+    "export keeps only the keeper reference",
+    "a supersession carries no payload (route)",
+    "only a failure suggests /forget",
+    "the worker merges only after a confirmed agent admission"
+   ]
+  },
+  "model_call_slots": "unchanged: consolidation and outcome writes add no purpose that calls a model; the user, agent and compaction slots and their accounting are as before"
+ },
+ "not_run": [
+  "real Redis for the supersession append and the fence (unit double only); Task 3 owns the marker-gated integration set under a container release",
+  "acpx and Zed for the duplicate and prune wording: Task 5"
+ ],
+ "limits": [
+  "a duplicate group larger than 20 list pages is left undecided",
+  "the worker checks only groups that contain a lesson it has just admitted; older duplicates admitted before M6 merge when one of them is next admitted alongside"
+ ],
+ "equivalence_note": "CP1 (Fable 5.2 finding 3, Claude ruling): validation links (check: lineage) must match too, so an unlinked or differently linked keeper never absorbs a creditable duplicate; stricter than 'only run evidence may differ', in line with refuse-on-uncertainty",
+ "checkpoint_1": {
+  "review": "Fable 5.2 (high), round 135, ACCEPT WITH CHANGES; posted verbatim on #738 (comment 7272240183)",
+  "fixed": [
+   "F1 the Zed probe's establishing import closure lists src/optimus/context/memory_learning.py (keyed on HEAD's memory_serving importing it)",
+   "F2 Recovery.written records supersede_duplicate in the withdrawn list, so a restore from an older copy never serves the duplicate again (round-trip test)",
+   "F3 merges need equal validation links (Gate and Gateway)",
+   "F4 a fault in the outcome join is logged by type and the turn's extraction still goes to the worker; the capability mismatch is logged once; merge refusals are kept in the outcome's refusals",
+   "F5 a turn without a summarizer queues only its outcomes (MemoryExtractor.submit_outcomes), never draining compaction blocks",
+   "F6 the Gateway refuses a pair whose payload was not read back",
+   "F7 more than one page of agent items keeps the baseline, never a partial strength order",
+   "F8 only agent lessons record or read outcomes",
+   "F10 tests: restore starts with no outcome evidence, ordinal mapping through failures and a stop, the real runner's TEST step feeding the join, a served pinned lesson keeping its slot, the event fence, a user item saved between admission and merge, an incomplete listing"
+  ],
+  "ruled_limits": [
+   "the mapped-restore residual is accepted as is: when the Gateway's journal purges a keeper while the host withdraws its pending duplicate, both copies of that statement are gone, the privacy-safe side; no Gateway-side keeper check is added"
+  ],
+  "revert_checks": "Task 1 12/12, Task 2 11/11 and the CP1 fixes 10/10 caught (optimus-handoff/p1216-task2/cp1_checks.py)",
+  "tests_after_fixes": {
+   "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider tests/unit/context_engine tests/unit/usage tests/unit/optimus_gateway -k \"memory or gate or projection or usage\" tests/unit/context/test_memory_learning.py tests/unit/context/test_memory_extractor.py tests/unit/context/test_memory_extraction.py tests/unit/context/test_memory_recovery.py tests/unit/context/test_memory_serving.py tests/unit/context/test_authored_memory.py tests/unit/context/test_context_why.py tests/unit/context/test_memory_store_setup.py tests/unit/acp/test_memory_commands.py tests/unit/acp/test_memory_outcome_credit.py tests/unit/acp/test_memory_prune_suggestions.py tests/unit/acp/test_memory_extraction_wiring.py tests/unit/acp/test_memory_notices.py",
+   "source": "the tree of git:e15daa4 (tree git:a056d0a0208d1b218571bcded605c019484eba62), committed after the run with no further edit",
+   "result": "2221 passed"
+  },
+  "codex_review": {
+   "review": "Codex CLI gpt-6.2-sol high read-only, session 01a22b93-b745-7ff2-97ee-e57776e7576f, ACCEPT WITH CHANGES; posted verbatim on #738 (comment 7273417620)",
+   "fixed": [
+    "F2 (Fable, reopened) Recovery.retiring lists a duplicate for restore before its supersession is dispatched, so a lost or unconfirmed reply never lets an older copy serve it",
+    "F9 (Fable, disputed) the item's own check decides its verdict (a matching pass clears a prune suggestion); strength credit is a separate flag, true only when every selected TEST passed",
+    "F10 (Fable, reopened) a real AgentRunner approval through stored-plan replay and the real toolbox TEST step into settlement; a delayed write for an event no longer served",
+    "1 each outcome carries the served event's stream position; record_outcome refuses any other (a restore re-stamps every event); the stored state is bound to it",
+    "2 a known run with other facts (verdict, time or credit) is OUTCOME_CONFLICT; exact replays change nothing",
+    "3 the runner records each TEST's directive ordinal (AgentToolCall.directive_ordinal, excluded from dumps); untyped, out-of-plan or duplicate facts earn nothing; a branch-scoped lesson earns nothing unless the settlement branch is its branch",
+    "4 the outcomes read returns each item's current (version, stream position); any mismatch with the listing keeps the baseline for the whole selection",
+    "5 engine and Gateway accept only '<run>:tool:<n>' and the branch:, file: and check: forms as lineage; the Gateway requires the retirement event to keep the loser's scope",
+    "6 the outcome job is queued after the existing jobs",
+    "7 revert runners count a revert as caught only on pytest exit 1 with a failing test, and record the first failure; each result here names its command and source"
+   ],
+   "revert_checks": "under the stricter rule: Task 1 12/12, Task 2 11/11, CP1 fixes 20/20 (optimus-handoff/p1216-task1/revert_checks.py, p1216-task2/revert_checks.py and revert_cp1.py)",
+   "tests": {
+    "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider tests/unit/agent tests/unit/context_engine tests/unit/optimus_gateway tests/unit/usage tests/unit/context/test_memory_learning.py tests/unit/context/test_memory_extractor.py tests/unit/context/test_memory_extraction.py tests/unit/context/test_memory_recovery.py tests/unit/context/test_memory_serving.py tests/unit/context/test_authored_memory.py tests/unit/context/test_context_why.py tests/unit/context/test_memory_store_setup.py tests/unit/context/test_memory_import.py tests/unit/acp/test_memory_commands.py tests/unit/acp/test_memory_outcome_credit.py tests/unit/acp/test_memory_prune_suggestions.py tests/unit/acp/test_memory_extraction_wiring.py tests/unit/acp/test_memory_served_record.py tests/unit/acp/test_memory_notices.py (PowerShell)",
+    "source": "the tree of git:df65db4d12844b5c27da913196734880b15234ee, committed after the run with no further edit",
+    "result": "4924 passed, 5 skipped, 0 failed"
+   },
+   "inventories": "logging surfaces, exception sites (one more one-for-one re-key of the _submit_memory suppress), Zed probe closure, child sites, tracked files: pass"
+  },
+  "codex_confirmation_2": {
+   "review": "Codex resume (same session), ACCEPT WITH CHANGES: F9, 2, 4, 6 confirmed; F2, F10, 1, 3, 5, 7 open plus a new major (git on the event loop); posted verbatim on #738 (comment 7274500412)",
+   "fixed": [
+    "F2 pending retirements are a separate journal (RecoveryState.retiring): retiring() before dispatch, written() moves a confirmed one to withdrawn, retire_refused() clears a definitely refused one; restore withdraws withdrawn and still-pending ones",
+    "1 and F10 a persisted per-project restore epoch, incremented in the restore's transaction, carried by every list reply (page_at) into ServedSet.epoch and each outcome; record_outcome and the outcomes read are fenced by it; tested by capturing an outcome from an actual served event, restoring the item at the same version and showing the queued write refused",
+    "3 settlement requires the result's run id and the approved plan hash; the runner samples the branch from HEAD (head_branch, no subprocess) before the TESTs and after each one, in its worker; a switch voids the branch",
+    "new major: no git on the ACP event loop (the settlement-time branch lookup is gone)",
+    "5 more than one branch condition is ambiguous and never merges (engine and Gateway)",
+    "7 literal invocations and exact tested trees recorded"
+   ],
+   "revert_checks": "strict rule (pytest exit 1 with a failing test): Task 1 12/12, Task 2 11/11, CP1 29/29",
+   "tests": {
+    "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider tests/unit/agent tests/unit/context_engine tests/unit/optimus_gateway tests/unit/usage tests/unit/context/test_memory_learning.py tests/unit/context/test_memory_extractor.py tests/unit/context/test_memory_extraction.py tests/unit/context/test_memory_recovery.py tests/unit/context/test_memory_serving.py tests/unit/context/test_authored_memory.py tests/unit/context/test_context_why.py tests/unit/context/test_memory_store_setup.py tests/unit/context/test_memory_import.py tests/unit/acp/test_memory_commands.py tests/unit/acp/test_memory_outcome_credit.py tests/unit/acp/test_memory_prune_suggestions.py tests/unit/acp/test_memory_extraction_wiring.py tests/unit/acp/test_memory_served_record.py tests/unit/acp/test_memory_notices.py tests/unit/context/test_memory_workspace.py (PowerShell)",
+    "source": "this commit's tree (run on the staged bytes, committed with no further edit)",
+    "result": "4957 passed, 5 skipped, 0 failed"
+   },
+   "inventories": "logging surfaces, exception sites (one more one-for-one re-key), Zed probe closure, child sites, tracked files: 473 passed",
+   "receipts": [
+    {
+     "run": "20261130T101023-50436-89241c",
+     "source": "exact source unavailable: the working tree after git:df65db4 with the round-3 fixes before the HEAD-file branch read; its diff was not retained and it was never committed",
+     "result": "3 failed, 4929 passed, 5 skipped",
+     "disposition": "fixed: the runner's branch sampling spawned git, seen by tests/unit/agent/test_directive_failures.py, so it now reads HEAD (head_branch); two tests/unit/acp/test_memory_served_record.py cases stubbed page while serving read page_at, so they stub both"
+    },
+    {
+     "run": "20261130T101850-48188-c6cff4",
+     "source": "the tree committed as git:7a3824a5148dadc4893cfea8d9d563d0b65623a4 (no edit after the run)",
+     "result": "4957 passed, 5 skipped, 0 failed",
+     "disposition": "the passing receipt for git:7a3824a"
+    }
+   ]
+  },
+  "codex_confirmation_3": {
+   "review": "Codex resume (same session), ACCEPT WITH CHANGES: F10, 5 and the event-loop major confirmed; F2, 1, 3, 7 open plus a new major (list epoch read after the page); posted verbatim on #738 (comment 7275946124)",
+   "fixed": [
+    "F2 the journal holds the exact attempt [item, version, keeper reference]; a refusal removes only that attempt; restore withdraws a pending duplicate only when the copy holds its keeper at that version and refuses (RECOVERY_RETIREMENT_UNRESOLVED) when the copy holds the duplicate without its keeper",
+    "1 each restore sets a fresh random identity (secrets.token_hex(16)); with it, a stream position names exactly one event, so the event ID is not repeated in the request",
+    "3 the runner result carries its approval ID (excluded from dumps); settlement needs run id, plan hash and approval ID to match exactly",
+    "7 receipts of every targeted run kept with run IDs, trees and dispositions",
+    "new major: the list reply reads the restore identity before the fold and after the page under the read lock, resets the serving fold on a new identity and refuses a page that raced a restore"
+   ],
+   "revert_checks": "strict rule: CP1 31/31 (Task 1 12/12 and Task 2 11/11 unchanged code)",
+   "tests": {
+    "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider tests/unit/agent tests/unit/context_engine tests/unit/optimus_gateway tests/unit/usage tests/unit/context/test_memory_learning.py tests/unit/context/test_memory_extractor.py tests/unit/context/test_memory_extraction.py tests/unit/context/test_memory_recovery.py tests/unit/context/test_memory_serving.py tests/unit/context/test_authored_memory.py tests/unit/context/test_context_why.py tests/unit/context/test_memory_store_setup.py tests/unit/context/test_memory_import.py tests/unit/acp/test_memory_commands.py tests/unit/acp/test_memory_outcome_credit.py tests/unit/acp/test_memory_prune_suggestions.py tests/unit/acp/test_memory_extraction_wiring.py tests/unit/acp/test_memory_served_record.py tests/unit/acp/test_memory_notices.py tests/unit/context/test_memory_workspace.py (PowerShell)",
+    "run": "20261130T111846-33548-436277",
+    "source": "this commit's tree (run on the staged bytes, committed with no further edit)",
+    "result": "4960 passed, 5 skipped, 0 failed"
+   },
+   "inventories": "473 passed (logging surfaces, exception sites with 13 relocations, Zed probe closure, child sites, tracked files)"
+  },
+  "codex_confirmation_4": {
+   "review": "Codex resume (same session), ACCEPT WITH CHANGES: 1, 3 and the list-race major confirmed; F2 and 7 open plus a new major (writer fold not reset on a restore identity change); posted verbatim on #738 (comment 7277130411)",
+   "fixed": [
+    "F2 restore judges a pending attempt in the restored state: the keeper must survive the restore's own withdrawals and purges, and the copy must hold the duplicate at the attempt's version; otherwise RECOVERY_RETIREMENT_UNRESOLVED",
+    "7 the failed receipt's exact source is marked unavailable (diff not retained, never committed)",
+    "new major: the writer fold watches the restore identity and is rebuilt when it changes, whatever the head"
+   ],
+   "revert_checks": "strict rule: CP1 33/33",
+   "tests": {
+    "command": ".venv/Scripts/python.exe -m pytest --no-cov -q -p no:cacheprovider tests/unit/tools/test_verify_plan996_logging_surfaces.py tests/unit/tools/test_exception_site_report_gate.py tests/unit/tools/test_exception_site_disposition.py tests/unit/acp/test_frozen_exception_state.py tests/unit/tools/test_probe_p11_zed_session_load.py tests/unit/tools/test_run_context_child_sites.py tests/unit/tools/test_tracked_repository_files.py tests/unit/agent tests/unit/context_engine tests/unit/optimus_gateway tests/unit/usage tests/unit/context/test_memory_learning.py tests/unit/context/test_memory_extractor.py tests/unit/context/test_memory_extraction.py tests/unit/context/test_memory_recovery.py tests/unit/context/test_memory_serving.py tests/unit/context/test_authored_memory.py tests/unit/context/test_context_why.py tests/unit/context/test_memory_store_setup.py tests/unit/context/test_memory_import.py tests/unit/context/test_memory_workspace.py tests/unit/acp/test_memory_commands.py tests/unit/acp/test_memory_outcome_credit.py tests/unit/acp/test_memory_prune_suggestions.py tests/unit/acp/test_memory_extraction_wiring.py tests/unit/acp/test_memory_served_record.py tests/unit/acp/test_memory_notices.py (PowerShell)",
+    "run": "20261130T114452-3172-305d6b",
+    "source": "this commit's tree (staged bytes, committed with no further edit)",
+    "result": "5435 passed, 5 skipped, 0 failed",
+    "receipt": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\p1216-task2\round5-targeted.log"
+   }
+  },
+  "operator_acceptance": {
+   "by": "operator",
+   "date": "2026-11-30",
+   "source": "Claude's chat",
+   "words": "Accept CP1 as ruled",
+   "ruling": "the mapped-restore residual is accepted as is: when the Gateway's journal purges a keeper while the host withdraws its pending duplicate, both copies of that statement are gone, the privacy-safe side; no Gateway-side keeper check is added",
+   "accepted_head": "git:464094c"
+  }
+ }
+}

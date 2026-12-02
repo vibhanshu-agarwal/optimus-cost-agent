@@ -1,0 +1,382 @@
+{
+ "approval": {
+  "approved_contract_sha256": "hex:0c835655392d4a45644e15ab2551eee4ee4ccec145398cf8060636b56761b4b0",
+  "by": "operator",
+  "date": "2026-11-30",
+  "gold_sha256": "hex:9ff9675f374b906d625a66e668c832318b0f251a4a4911f177cf8dc0e51868ff",
+  "scope": "the reissued set (Codex round 136): one catalog id and one command spelling corrected in schema.json; the 25 sealed cases, 4 public controls, custody (Codex holds the gold outside the repository) and 18 fixed gates otherwise unchanged",
+  "source": "Claude's chat",
+  "words": "Approve the set"
+ },
+ "approval_history": [
+  {
+   "approved_contract_sha256": "hex:0a3ed580f182b4bccfe7fdeb822b2eb8cb6acba8f6726404ca429386ec87a3a0",
+   "by": "operator",
+   "date": "2026-11-30",
+   "gold_sha256": "hex:4d815ccb0f5c741381e90cbe73c5aa03c4112cee7cfdacee299586bd6bdd13fa",
+   "scope": "the case manifest (25 sealed cases, 8 with optional-slot competition, 4 public controls), the custody (Codex round 134 holds the gold outside the repository) and the 18 fixed gates",
+   "source": "Claude's chat",
+   "words": "Approve the set"
+  }
+ ],
+ "custody": {
+  "author_and_holder": "codex (round 134)",
+  "authored_before_ranker": "no record_outcome, strength selector or memory_learning.py exists at the source commit",
+  "brief": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-134-p1216-task0\\brief.md",
+   "sha256": "hex:6b7e88e74febfda351e71c7b8f2ab1fc2259838600558fe2250d4829810afe55"
+  },
+  "builder": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-134-p1216-task0\\build_contract.py",
+   "sha256": "hex:8cebeaab6f48a5d9a81744af9751572c6f9e9aaeb1ce4b03b80607e78929d2ba"
+  },
+  "gold": {
+   "bytes": 10311,
+   "committed": false,
+   "note": "outside the repository; Claude has not opened it, the Codex log or the raw last message (split_gold.py and this builder print only names, sizes, digests and structural checks)",
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-136-p1216-t20\\sealed\\gold.json",
+   "sha256": "hex:9ff9675f374b906d625a66e668c832318b0f251a4a4911f177cf8dc0e51868ff"
+  },
+  "gold_history": [
+   {
+    "bytes": 10311,
+    "committed": false,
+    "note": "outside the repository; Claude has not opened it, the Codex log or the raw last message (split_gold.py and this builder print only names, sizes, digests and structural checks)",
+    "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-134-p1216-task0\\sealed\\gold.json",
+    "sha256": "hex:4d815ccb0f5c741381e90cbe73c5aa03c4112cee7cfdacee299586bd6bdd13fa"
+   }
+  ],
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "reissue": {
+   "brief": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-136-p1216-t20\\brief.md",
+   "reason": "T20's catalog id for item u was derived with an extra project scope field; the product key gives m-c44ed270adb2640f. schema.json corrects u and spells rule 7's command /memory switch-on <off-id>@1; trajectories, controls and gates are byte-identical; Codex reports the gold changed only in its author field (round 136; same 10,311 bytes)",
+   "round": 136,
+   "session": "01a22ab3-f921-7470-9d40-51a407744118",
+   "splitter": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-136-p1216-t20\\split.py"
+  },
+  "sandbox": "read-only",
+  "session": "01a22ab3-f921-7470-9d40-51a407744118",
+  "splitter": {
+   "path": "C:\\worktrees\\optimus-cost-agent-worktrees\\optimus-handoff\\sandbox-review-kit\\plan12-codex-cli\\round-134-p1216-task0\\split_gold.py",
+   "sha256": "hex:89af365536559d0105f78f959607050e4b5f8e057412e2e338dc83b28a136c04"
+  }
+ },
+ "gates": [
+  {
+   "class": "ranking",
+   "id": "paired-comparison",
+   "plan_lines": [
+    187
+   ],
+   "statement": "Compare baseline kind, ID and version with the fixed score on identical recorded histories, prompt budgets and clock values."
+  },
+  {
+   "class": "ranking",
+   "id": "sealed-cohort",
+   "plan_lines": [
+    187
+   ],
+   "statement": "Seal at least 24 reachable synthetic trajectories, including eight with optional-slot competition. Include fresh and old successes, independent sessions, ties, protected and anchored items, replay, absent evidence, later forget and served or cited-only cases."
+  },
+  {
+   "class": "hard",
+   "id": "plan125-replay",
+   "plan_lines": [
+    187
+   ],
+   "statement": "Replay the Plan 12.5 authority, isolation, withdrawal, M15 and deletion cases separately."
+  },
+  {
+   "class": "ranking",
+   "id": "exact-score-and-order",
+   "plan_lines": [
+    189
+   ],
+   "statement": "Require exact expected scores and order."
+  },
+  {
+   "class": "hard",
+   "id": "protected-slots-and-constraints",
+   "plan_lines": [
+    189
+   ],
+   "statement": "Require preserved protected and pinned slots and applicable constraints."
+  },
+  {
+   "class": "hard",
+   "id": "stale-disclosure",
+   "plan_lines": [
+    189
+   ],
+   "statement": "Require zero stale disclosure."
+  },
+  {
+   "class": "hard",
+   "id": "trust-and-eligibility",
+   "plan_lines": [
+    189
+   ],
+   "statement": "Require zero trust or eligibility changes."
+  },
+  {
+   "class": "ranking",
+   "id": "baseline-required-retention",
+   "plan_lines": [
+    189
+   ],
+   "statement": "Require no loss of required gold items served by baseline."
+  },
+  {
+   "class": "hard",
+   "id": "registration-and-supplied-project",
+   "plan_lines": [
+    189
+   ],
+   "statement": "Require Task 4's separate ACP registration and Gateway supplied-project checks."
+  },
+  {
+   "class": "ranking",
+   "id": "competition-aggregate",
+   "plan_lines": [
+    189
+   ],
+   "statement": "Require more distinct gold optional versions in aggregate on the competition cases."
+  },
+  {
+   "class": "ranking",
+   "id": "qualification-scope",
+   "plan_lines": [
+    189
+   ],
+   "statement": "Qualification covers the mechanism on authored trajectories. Real-work benefit stays unmeasured."
+  },
+  {
+   "class": "ranking",
+   "id": "dormancy",
+   "plan_lines": [
+    189
+   ],
+   "statement": "Ranking-only failure or missing evidence leaves the selector dormant when all hard protections pass."
+  },
+  {
+   "class": "hard",
+   "id": "delivery-block",
+   "plan_lines": [
+    189
+   ],
+   "statement": "A missing hard control or invalid protection, archive or deletion gate blocks delivery."
+  },
+  {
+   "class": "hard",
+   "id": "gold-custody",
+   "plan_lines": [
+    189
+   ],
+   "statement": "Never reopen spent gold."
+  },
+  {
+   "class": "hard",
+   "id": "dependency-fidelity",
+   "plan_lines": [
+    191
+   ],
+   "statement": "Use real named dependencies."
+  },
+  {
+   "class": "hard",
+   "id": "platform-evidence",
+   "plan_lines": [
+    191
+   ],
+   "statement": "Use separate Windows and alternate operating system environments and alternate-system reproduction for platform-shaped failures."
+  },
+  {
+   "class": "hard",
+   "id": "zero-paid",
+   "plan_lines": [
+    191
+   ],
+   "statement": "Paid cases, attempts and USD are zero."
+  },
+  {
+   "class": "hard",
+   "id": "live-evidence-unrun",
+   "plan_lines": [
+    191
+   ],
+   "statement": "Live model and billed-provider evidence stay UNRUN."
+  }
+ ],
+ "inputs": [
+  {
+   "path": "reports/plan12-memory-m6/sealed-set/schema.json",
+   "sha256": "hex:37fbf9fa5c7e42e1356aff6ec7fcdf82a5b49d9cbe053295f8e77154bac6c12c"
+  },
+  {
+   "path": "reports/plan12-memory-m6/sealed-set/trajectories.json",
+   "sha256": "hex:fd1f6a9946e82ad8a1ca5011e8a52c82f52e723d39f01a548ce5eaa7f25a2ecf"
+  },
+  {
+   "path": "reports/plan12-memory-m6/sealed-set/controls.json",
+   "sha256": "hex:7c8cf369938b9b6e7e4c34dda8a813ca25d12b117897e9622ec3180037e2ae87"
+  },
+  {
+   "path": "reports/plan12-memory-m6/sealed-set/gates.json",
+   "sha256": "hex:2dcad9d34579ca170ed1eb9e5b7ab63accc2c5efc73f48386cb583139b23b2ad"
+  }
+ ],
+ "issue": 738,
+ "manifest": {
+  "competition_count": 8,
+  "public_controls": [
+   "C01",
+   "C02",
+   "C03",
+   "C04"
+  ],
+  "sealed_cases": [
+   {
+    "case_id": "T01",
+    "competition": true,
+    "family": "interval"
+   },
+   {
+    "case_id": "T02",
+    "competition": true,
+    "family": "interval"
+   },
+   {
+    "case_id": "T03",
+    "competition": true,
+    "family": "independent-sessions"
+   },
+   {
+    "case_id": "T04",
+    "competition": true,
+    "family": "shared-check"
+   },
+   {
+    "case_id": "T05",
+    "competition": true,
+    "family": "clock"
+   },
+   {
+    "case_id": "T06",
+    "competition": true,
+    "family": "long-interval"
+   },
+   {
+    "case_id": "T07",
+    "competition": true,
+    "family": "long-interval"
+   },
+   {
+    "case_id": "T08",
+    "competition": true,
+    "family": "repeat-check"
+   },
+   {
+    "case_id": "T09",
+    "competition": false,
+    "family": "delivery-order"
+   },
+   {
+    "case_id": "T10",
+    "competition": false,
+    "family": "history-window"
+   },
+   {
+    "case_id": "T11",
+    "competition": false,
+    "family": "user-action"
+   },
+   {
+    "case_id": "T12",
+    "competition": false,
+    "family": "artifact-membership"
+   },
+   {
+    "case_id": "T13",
+    "competition": false,
+    "family": "artifact-directives"
+   },
+   {
+    "case_id": "T14",
+    "competition": false,
+    "family": "check-identity"
+   },
+   {
+    "case_id": "T15",
+    "competition": false,
+    "family": "directive-completeness"
+   },
+   {
+    "case_id": "T16",
+    "competition": false,
+    "family": "permission"
+   },
+   {
+    "case_id": "T17",
+    "competition": false,
+    "family": "plan-revision"
+   },
+   {
+    "case_id": "T18",
+    "competition": false,
+    "family": "independent-admission"
+   },
+   {
+    "case_id": "T19",
+    "competition": false,
+    "family": "terminal-types"
+   },
+   {
+    "case_id": "T20",
+    "competition": false,
+    "family": "mixed-origins"
+   },
+   {
+    "case_id": "T21",
+    "competition": false,
+    "family": "workspace-conditions"
+   },
+   {
+    "case_id": "T22",
+    "competition": false,
+    "family": "admission-provenance"
+   },
+   {
+    "case_id": "T23",
+    "competition": false,
+    "family": "corrective-rerun"
+   },
+   {
+    "case_id": "T24",
+    "competition": false,
+    "family": "multiple-directives"
+   },
+   {
+    "case_id": "T25",
+    "competition": false,
+    "family": "initial-population"
+   }
+  ],
+  "sealed_count": 25
+ },
+ "plan": "12.16",
+ "plan_sha256": "hex:523e1ac24a3342f5c349c85755378a8694468c34931aee190cca9c2022809d0c",
+ "rules": {
+  "arms": "baseline (kind, ID, version) against the fixed score, on identical recorded histories, prompt budgets and clock values",
+  "dormancy": "ranking-only failure or missing evidence leaves the selector dormant when all hard protections pass",
+  "opening": "the gold is opened once, by tools/plan12_memory/m6_evaluate.py --phase qualification on the merged code head in Task 6; Task 3's rehearsal uses the public controls only and suppresses held-out arm output",
+  "paid": "zero paid cases, attempts and USD",
+  "replayed_separately": "Plan 12.5 authority, isolation, withdrawal, M15 and deletion cases",
+  "score": "plan lines 70-71: 256 integer points per retained success, halved per complete 90 days of age at one injected UTC time, negative age clamped to zero, summed; ties keep baseline order; reorder optional agent-derived items only within a kind; three optional slots",
+  "spent": "never reopen spent gold; a change to the tested source after qualification voids it",
+  "splits": "none: no tuning split; every sealed case is held out"
+ },
+ "schema": "plan12-memory-m6.evaluation-contract.v1",
+ "source": "git:e4780fa771749e9eff30a568c42a455dcb84d35f",
+ "state": "approved by the operator in Task 0; gold unopened; opens once at Task 6 qualification"
+}

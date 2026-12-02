@@ -35,6 +35,7 @@ from optimus.acp.launch_approvals import ApprovalError, KeyringApprovalStore
 from optimus.acp.operator_paths import WorkspaceRuntimeRootError, require_workspace_runtime_root
 from optimus.acp.trusted_paths import resolve_trusted_operator_roots, resolve_workspace_identity
 from optimus.runtime.process_tree import kill_tree, popen, wait_for_empty
+from tests.support.acp_memory_slot import ledger_down, ledger_up
 from tests.support.acp_scenarios import (
     ANSWER,
     FIXTURE,
@@ -43,11 +44,12 @@ from tests.support.acp_scenarios import (
     SCENARIOS,
     calls_of,
     expected_files,
+    fill,
     model_calls_of,
     named_model,
     scenario_problems,
 )
-from tests.support.acp_suite_slot import SEED_FILES, SESSION_ID, Slot, SlotError, git, lease_any, load_pool
+from tests.support.acp_suite_slot import SEED_FILES, SESSION_ID, Slot, SlotError, git, lease_any, load_pool, serving
 from tests.support.keyring_isolation import keyring_for_test
 
 pytestmark = [
@@ -254,15 +256,21 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
     scenario = json.loads(scenario_path.read_text(encoding="utf-8"))
     problems = scenario_problems(name, scenario)
     assert not problems, f"{scenario_path.name}: " + "; ".join(problems)
+    pool = serving(slots, scenario.get("needs", []))  # Plan 12.16 Task 5: a slot whose features equal the scenario's needs
+    if not pool:
+        pytest.skip(f"no slot of {SLOT_ENV} serves needs {scenario.get('needs', [])} (tests/support/acp_memory_slot.py)")
     node = _require_acpx()
     manifest: dict[str, Any] = {"runner_exit": "not started", "cleanup": "not started", "before": _source_state(scenario_path)}
-    with lease_any(slots) as slot:
+    with lease_any(pool) as slot:
         out = slot.root / "runs" / f"{name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
         manifest["slot"] = str(slot.root)
         try:
             for port in (slot.gateway_port, slot.stub_port):
                 if not _port_is_free(port):
                     raise RuntimeError(f"port {port} is already in use; a stale Gateway or another process holds it")
+            if "usage_ledger" in slot.features:
+                ledger_up(slot, keyring_backend=keyring)  # the slot's own Postgres, its volume kept across runs
+                manifest["ledger"] = "up"
             slot.reset_workspace()
             out.mkdir(parents=True)
             launcher = slot.write_launcher(out / "run-agent.cmd", Path(sys.executable).parent, out / "debug-acp.ndjson")
@@ -285,6 +293,13 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
         except Exception as exc:
             manifest["error"] = f"{type(exc).__name__}: {exc}"
         finally:
+            if manifest.get("ledger") == "up":
+                try:
+                    ledger_down(slot)
+                    manifest["ledger"] = "stopped"
+                except SlotError as exc:  # a ledger left running fails the run (Codex CP3 resume #2, finding 1)
+                    manifest["ledger"] = f"not stopped: {exc}"
+                    manifest.setdefault("error", f"SlotError: the ledger was not stopped: {exc}")
             manifest["after"] = _source_state(scenario_path)
             manifest["artifacts"] = {n: (out / n).exists() for n in ("results.json", "wire.ndjson", "stub-requests.ndjson", "debug-acp.ndjson")}
             out.mkdir(parents=True, exist_ok=True)
@@ -556,6 +571,7 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
 
     def text() -> None:
         for part in [expect["text"]] if isinstance(expect["text"], str) else expect["text"]:
+            part = fill(part, got.get("captured") or {})  # {{name}}: a value an earlier step captured (Plan 12.16 Task 5)
             assert part in got["text"], f"{part!r} not in the agent's text"
 
     def cancel() -> None:
@@ -582,8 +598,12 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
 
     if "prompt" not in step:
         return {"files": files}
-    named = {"files": files, "calls": calls, "chat_models": chat_models, "permissions": permissions, "options": options, "stop": stop, "text": text, "trace": trace, "cancel": cancel, "max_seconds": max_seconds, "usage": usage}
-    present = {"options": "options" in expect, "text": "text" in expect, "cancel": "cancel" in step, "max_seconds": "max_seconds" in expect, "chat_models": "chat_models" in expect, "trace": "trace" in expect}
+    def capture() -> None:  # Codex CP3 review, new 6: a declared capture must match this turn's text
+        missing = [name for name in step.get("capture", {}) if name not in (got.get("captured") or {})]
+        assert not missing, f"capture {missing} did not match the agent's text"
+
+    named = {"files": files, "calls": calls, "chat_models": chat_models, "permissions": permissions, "options": options, "stop": stop, "text": text, "trace": trace, "cancel": cancel, "max_seconds": max_seconds, "usage": usage, "capture": capture}
+    present = {"options": "options" in expect, "text": "text" in expect, "cancel": "cancel" in step, "max_seconds": "max_seconds" in expect, "chat_models": "chat_models" in expect, "trace": "trace" in expect, "capture": "capture" in step}
     return {name: check for name, check in named.items() if present.get(name, True)}
 
 
