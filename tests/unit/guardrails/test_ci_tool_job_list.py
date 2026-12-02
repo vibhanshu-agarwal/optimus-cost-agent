@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from tools.testing import test_profiles
 from tools.tracked_repository_files import tracked_repository_files
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -20,13 +23,16 @@ NEVER_LISTED = {
     )
 }
 
+# Its nested `pytest --cov` erases the repository's coverage data files, so it never runs in a job that writes them.
+NESTED_COVERAGE = "tests/unit/tools/test_run_context_xdist.py"
 
-def _listed() -> list[str]:
-    return [line for line in LIST.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
+
+def _shards() -> dict[str, tuple[str, ...]]:
+    return test_profiles.ci_tool_shards(LIST.read_text(encoding="utf-8"))
 
 
 def _problems(listed: list[str], test_files: set[str]) -> list[str]:
-    """Why the list is not a partition: the tool job runs exactly the list, the product job every other test file."""
+    """Why the list is not a partition: the tool job runs exactly the list (each file in one shard), the product job every other test file."""
     problems = [f"listed more than once: {name}" for name in sorted({name for name in listed if listed.count(name) > 1})]
     problems += [f"listed but not a tracked test file, so it would run in neither job: {name}" for name in sorted(set(listed) - test_files)]
     problems += [f"outside tests/unit/tools: {name}" for name in listed if not name.startswith("tests/unit/tools/")]
@@ -40,10 +46,24 @@ def _test_files() -> set[str]:
 
 
 def test_every_test_file_is_in_exactly_one_job() -> None:
-    listed, test_files = _listed(), _test_files()
+    shards, test_files = _shards(), _test_files()
+    listed = [name for files in shards.values() for name in files]
     assert _problems(listed, test_files) == []
-    assert listed and listed == sorted(listed)
+    assert all(list(files) == sorted(files) for files in shards.values())
     assert NEVER_LISTED <= test_files - set(listed)
+    assert NESTED_COVERAGE in listed
+
+
+def test_the_four_jobs_select_every_node_exactly_once() -> None:
+    nodes = ("a.py::test_x", "a.py::test_y[1]", "b.py::test_z", "c.py::test_z", "tests/unit/acp/test_b.py::test_z")
+    shards = test_profiles.ci_tool_shards("# why\n[1]\na.py\n[2]\nb.py\n[3]\nc.py\n")
+    assert [test_profiles.ci_job_nodes(nodes, shards, job) for job in test_profiles.CI_JOBS] == [nodes[4:], nodes[:2], nodes[2:3], nodes[3:4]]
+    with pytest.raises(test_profiles.ClassificationError):
+        test_profiles.ci_job_nodes(nodes, shards, "tools")
+    # An empty list, an empty, missing, unknown or repeated shard, or a file outside every shard is never read as a list.
+    for text in ("", "[1]\na\n[2]\n[3]\nc\n", "[1]\na\n[2]\nb\n", "[1]\na\n[2]\nb\n[3]\nc\n[4]\nd\n", "[1]\na\n[1]\nb\n", "a\n[1]\nb\n"):
+        with pytest.raises(test_profiles.ClassificationError):
+            test_profiles.ci_tool_shards(text)
 
 
 def test_the_partition_check_refuses_each_broken_list() -> None:
