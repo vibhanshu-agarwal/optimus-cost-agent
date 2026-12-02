@@ -5,6 +5,7 @@ real Redis, across processes, is in tests/integration/memory/test_continuity.py.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -38,12 +39,20 @@ def _commit(repo: Path, message: str) -> str:
     return _run(repo, "rev-parse", "HEAD")
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    path = tmp_path / "repo"
+@pytest.fixture(scope="module")
+def _repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One committed repository per module; each test gets its own copy instead of three git subprocesses."""
+    path = tmp_path_factory.mktemp("repo-template") / "repo"
     path.mkdir()
     _run(path, "init", "-q")
     _commit(path, "first")
+    return path
+
+
+@pytest.fixture
+def repo(tmp_path: Path, _repo_template: Path) -> Path:
+    path = tmp_path / "repo"
+    shutil.copytree(_repo_template, path)
     return path
 
 

@@ -9,6 +9,7 @@ without a verdict fails here; a launch that begins to run product code that reac
 from __future__ import annotations
 
 import ast
+import functools
 import json
 import os
 import textwrap
@@ -50,6 +51,7 @@ def _launch_programs(source: str) -> list[str]:
     return [ast.unparse(call.args[0]) for call in _launch_calls(source) if call.args]
 
 
+@functools.cache  # one AST scan of every tracked test file per run; callers only read it
 def _test_module_names() -> dict[str, tuple[set[str], set[str]]]:
     """For each tracked test module: every identifier and attribute it uses, and the names it calls."""
     modules: dict[str, tuple[set[str], set[str]]] = {}

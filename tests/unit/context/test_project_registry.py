@@ -24,15 +24,25 @@ def _git(*args: str) -> None:
     subprocess.run([*_GIT, *args], check=True, capture_output=True)
 
 
-@pytest.fixture
-def repos(tmp_path):
-    """A repository, its linked worktree, a clone of it, a second clone, and a folder outside Git."""
-    origin, worktree, clone, fork = (tmp_path / name for name in ("origin", "worktree", "clone", "fork"))
+@pytest.fixture(scope="module")
+def _repos_template(tmp_path_factory):
+    """Built once per module: a repository, its linked worktree, two clones. Each test copies it (see `repos`)."""
+    root = tmp_path_factory.mktemp("repos-template")
+    origin, worktree, clone, fork = (root / name for name in ("origin", "worktree", "clone", "fork"))
     _git("init", "-q", str(origin))
     _git("-C", str(origin), "commit", "-q", "--allow-empty", "-m", "root")
     _git("-C", str(origin), "worktree", "add", "-q", str(worktree), "-b", "side")
     _git("clone", "-q", str(origin), str(clone))
     _git("clone", "-q", str(origin), str(fork))
+    return root
+
+
+@pytest.fixture
+def repos(tmp_path, _repos_template):
+    """A repository, its linked worktree, a clone of it, a second clone, and a folder outside Git."""
+    shutil.copytree(_repos_template, tmp_path / "repos")
+    origin, worktree, clone, fork = (tmp_path / "repos" / name for name in ("origin", "worktree", "clone", "fork"))
+    _git("-C", str(origin), "worktree", "repair", str(worktree))  # the copied worktree still names the template's paths
     plain = tmp_path / "plain"
     plain.mkdir()
     return {"origin": origin, "worktree": worktree, "clone": clone, "fork": fork, "plain": plain}

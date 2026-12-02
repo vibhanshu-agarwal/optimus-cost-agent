@@ -655,7 +655,7 @@ def test_every_upstream_and_usage_contract_reason_slugs_to_a_reason() -> None:
 
 def _serve(upstream_client: Any = None):
     server = serve_gateway(config=_config(), upstream_client=upstream_client)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     host, port = server.server_address[:2]
     return server, thread, str(host), int(port)

@@ -24,8 +24,7 @@ from tools.evidence_gather_support import plan117_current_client_contract as c
 D = c.GateDisposition
 
 
-@pytest.fixture
-def windows_shaped_paths(monkeypatch):
+def _windows_shaped(monkeypatch):
     import sys
     from pathlib import PurePosixPath
 
@@ -35,17 +34,41 @@ def windows_shaped_paths(monkeypatch):
         monkeypatch.setattr(col, "_canonical_text", lambda text: c.canonicalize_windows_path("Z:\\" + "\\".join(PurePosixPath(text).parts[1:])))
 
 
+@pytest.fixture
+def windows_shaped_paths(monkeypatch):
+    _windows_shaped(monkeypatch)
+
+
+_BASELINE: dict[str, Path] = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _baseline_bundle(tmp_path_factory):
+    """The default promoted bundle, built once by the real pipeline; each test copies it instead of rebuilding (about 4 s each)."""
+    root = tmp_path_factory.mktemp("baseline-bundle")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _windows_shaped(monkeypatch)
+        Bundle(root, monkeypatch)
+    _BASELINE["root"] = root
+    yield
+    _BASELINE.clear()
+
+
 class Bundle:
     def __init__(self, tmp_path, monkeypatch, options=None):
-        pipeline = Pipeline(tmp_path, monkeypatch, options)
-        pipeline.through_classify()
-        assert pipeline.redact() == 0
-        assert pipeline.redact(pipeline.receipt()) == 0
-        self.checkout = pipeline.checkout
+        self.checkout = tmp_path / "checkout"
         self.root = tmp_path / "public-checkout" / "reports" / "plan-11-7-v5-current-client-gate"
-        shutil.copytree(pipeline.sanitized / RUN_ID, self.root)
-        shutil.rmtree(tmp_path / "private")
-        shutil.rmtree(tmp_path / "host")
+        if options is None and _BASELINE:
+            for name in ("checkout", "public-checkout"):
+                shutil.copytree(_BASELINE["root"] / name, tmp_path / name)
+        else:
+            pipeline = Pipeline(tmp_path, monkeypatch, options)
+            pipeline.through_classify()
+            assert pipeline.redact() == 0
+            assert pipeline.redact(pipeline.receipt()) == 0
+            shutil.copytree(pipeline.sanitized / RUN_ID, self.root)
+            shutil.rmtree(tmp_path / "private")
+            shutil.rmtree(tmp_path / "host")
         self.manifest = self.root / "manifest.json"
         self.attestation = self.root / "redaction-attestation.json"
         self.report = self.root / "redaction-report.json"
