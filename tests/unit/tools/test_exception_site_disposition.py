@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 from copy import deepcopy
 from pathlib import Path
 
@@ -179,6 +181,191 @@ with suppress(Exception):
     problems = verify_report(after, _complete(before))
     assert any("missing" in item for item in problems)
     assert any("stale" in item for item in problems)
+
+
+@pytest.fixture
+def stale_source_report(tmp_path, monkeypatch):
+    source = "try:\n    pass\nexcept Exception:\n    pass\n"
+    before = _discover(source)
+    inventory = _discover(source + "# unrelated source change\n")
+    for snapshot in (before, inventory):
+        snapshot.update(config_sha256=f"sha256:{'a' * 64}", ruff="ruff 0.15.20")
+    report = _complete(before)
+    report["inventory_refresh"] = {"source_sha256": before["source_sha256"], "note": "Reviewed \u03c0"}
+    # Put the same key and value in nested evidence before the top-level field.
+    report = {"inventory_refresh": report.pop("inventory_refresh"), **report}
+    path = tmp_path / "exception site report.json"
+    monkeypatch.setattr(checker, "_inventory", lambda root: inventory)
+    return path, report, inventory
+
+
+def test_strict_verifier_suggests_source_digest_refresh_without_writing(stale_source_report, capsys):
+    path, report, _ = stale_source_report
+    original = json.dumps(report).encode("utf-8")
+    path.write_bytes(original)
+
+    assert checker.main(["--report", str(path)]) == 1
+    errors = capsys.readouterr().err
+    assert "source_sha256 differs from fresh discovery" in errors
+    assert "python -m tools.verify_exception_site_disposition --refresh-source-digest" in errors
+    command_argument = next(
+        line.partition(" --refresh-source-digest ")[2] for line in errors.splitlines() if "--refresh-source-digest" in line
+    )
+    assert shlex.split(command_argument) == [path.as_posix()]
+    assert path.read_bytes() == original
+
+
+def test_refresh_source_digest_changes_only_the_top_level_digest(stale_source_report, capsys):
+    path, report, inventory = stale_source_report
+    original = json.dumps(report, ensure_ascii=False, indent=2).replace("\n", "\r\n").encode("utf-8")
+    path.write_bytes(original)
+    prior_line = f'  "source_sha256": "{report["source_sha256"]}",\r\n'.encode()
+    new_line = f'  "source_sha256": "{inventory["source_sha256"]}",\r\n'.encode()
+
+    assert checker.main(["--refresh-source-digest", str(path)]) == 0
+    assert "Review the source diff" in capsys.readouterr().out
+    assert path.read_bytes() == original.replace(b"\r\n" + prior_line, b"\r\n" + new_line)
+    assert checker.main(["--report", str(path)]) == 0
+    assert capsys.readouterr().err == ""
+
+    refreshed_mtime = path.stat().st_mtime_ns
+    assert checker.main(["--refresh-source-digest", str(path)]) == 0
+    assert path.stat().st_mtime_ns == refreshed_mtime
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX mode bits")
+def test_source_digest_refresh_preserves_posix_report_permissions(stale_source_report):
+    path, report, _ = stale_source_report
+    path.write_bytes(json.dumps(report).encode("utf-8"))
+    initial_mode = 0o754
+    path.chmod(initial_mode)
+
+    assert checker.main(["--refresh-source-digest", str(path)]) == 0
+    assert path.stat().st_mode & 0o777 == initial_mode
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("config", "config_sha256 differs from fresh discovery"),
+        ("ruff", "ruff differs from fresh discovery"),
+        ("moved", "stale source fields"),
+        ("lint", "stale source fields"),
+        ("missing", "missing src/demo.py:3"),
+        ("retired", "stale sha256:"),
+        ("duplicate", "duplicate src/demo.py:3"),
+        ("pending", "pending src/demo.py:3"),
+        ("unreviewed", "unreviewed src/demo.py:3"),
+        ("unresolved", "unresolved src/demo.py:3"),
+        ("untrusted", "untrusted decorator src/demo.py:1"),
+    ],
+)
+def test_source_digest_refresh_refuses_other_verification_failures(stale_source_report, capsys, change, reason):
+    path, report, inventory = stale_source_report
+    if change == "config":
+        inventory["config_sha256"] = f"sha256:{'b' * 64}"
+    elif change == "ruff":
+        inventory["ruff"] = "ruff 0.15.21"
+    elif change == "moved":
+        inventory["sites"][0]["line"] += 1
+    elif change == "lint":
+        inventory["sites"][0]["lint"] = [{"code": "BLE001", "effective": False}]
+    elif change == "missing":
+        report["sites"].clear()
+    elif change == "retired":
+        inventory["sites"].clear()
+    elif change == "duplicate":
+        report["sites"].append(deepcopy(report["sites"][0]))
+    elif change == "pending":
+        report["sites"][0]["review_state"] = "pending"
+    elif change == "unreviewed":
+        del report["sites"][0]["evidence"]
+    elif change == "unresolved":
+        inventory["sites"][0]["unresolved"] = True
+    elif change == "untrusted":
+        inventory["untrusted_decorators"] = ["src/demo.py:1 dataclasses.dataclass: attribute write named dataclass"]
+    original = json.dumps(report).encode("utf-8")
+    path.write_bytes(original)
+
+    assert checker.main(["--report", str(path)]) == 1
+    assert "--refresh-source-digest" not in capsys.readouterr().err
+    assert checker.main(["--refresh-source-digest", str(path)]) == 1
+    assert reason in capsys.readouterr().err
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("problem", ["duplicate", "malformed"])
+def test_source_digest_refresh_refuses_invalid_top_level_digest(stale_source_report, capsys, problem):
+    path, report, _ = stale_source_report
+    if problem == "duplicate":
+        duplicate = f'{{"source\\u005fsha256": "{report["source_sha256"]}", '
+        original = (duplicate + json.dumps(report)[1:]).encode("utf-8")
+    else:
+        report["source_sha256"] = "wrong digest format"
+        original = json.dumps(report).encode("utf-8")
+    path.write_bytes(original)
+
+    for action in ("--report", "--refresh-source-digest"):
+        assert checker.main([action, str(path)]) == 1
+        errors = capsys.readouterr().err
+        assert "one top-level source_sha256" in errors
+        assert "--refresh-source-digest" not in errors
+        assert "differs from fresh discovery" not in errors
+    assert path.read_bytes() == original
+
+
+def test_refresh_source_digest_preserves_a_symlink(stale_source_report):
+    path, report, inventory = stale_source_report
+    path.write_bytes(json.dumps(report).encode("utf-8"))
+    link = path.with_name("linked-report.json")
+    try:
+        link.symlink_to(path)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        pytest.skip("Windows did not grant symlink creation privileges")
+
+    assert checker.main(["--refresh-source-digest", str(link)]) == 0
+    assert link.is_symlink()
+    assert json.loads(path.read_bytes())["source_sha256"] == inventory["source_sha256"]
+
+
+def test_source_digest_refresh_cleans_up_after_failed_replace(stale_source_report, monkeypatch, capsys):
+    path, report, _ = stale_source_report
+    original = json.dumps(report).encode("utf-8")
+    path.write_bytes(original)
+
+    def fail_replace(*_args):
+        raise OSError("controlled replace failure")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    assert checker.main(["--refresh-source-digest", str(path)]) == 2
+    assert "controlled replace failure" in capsys.readouterr().err
+    assert path.read_bytes() == original
+    assert set(path.parent.iterdir()) == {path}
+
+
+def test_source_digest_refresh_preserves_a_concurrent_edit(stale_source_report, monkeypatch, capsys):
+    path, report, _ = stale_source_report
+    original = json.dumps(report).encode("utf-8")
+    edited = original + b"\n"
+    path.write_bytes(original)
+    read_bytes = Path.read_bytes
+    reads = 0
+
+    def read_with_concurrent_edit(file):
+        nonlocal reads
+        if file == path:
+            reads += 1
+            if reads == 2:
+                file.write_bytes(edited)
+        return read_bytes(file)
+
+    monkeypatch.setattr(Path, "read_bytes", read_with_concurrent_edit)
+    assert checker.main(["--refresh-source-digest", str(path)]) == 2
+    assert "report changed during source digest refresh" in capsys.readouterr().err
+    assert read_bytes(path) == edited
+    assert set(path.parent.iterdir()) == {path}
 
 
 def test_pending_review_cannot_pass_with_a_proposed_terminal_disposition(tmp_path, monkeypatch, capsys):

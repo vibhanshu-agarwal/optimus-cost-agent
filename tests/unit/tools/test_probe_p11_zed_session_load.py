@@ -747,17 +747,27 @@ def test_absent_descriptor_already_running_relay_failure_and_nonempty_cleanup_pr
     assert zed_target_already_running(("notepad.exe",)) is False
 
 
-def test_opaque_relay_command_uses_custody_relay_not_project_client() -> None:
+def test_opaque_relay_command_uses_custody_relay_not_project_client(tmp_path: Path) -> None:
+    capture_root = tmp_path / "acpx-directory" / "capture"
     command = build_opaque_relay_command(
-        capture_root=Path(r"C:\scratch\capture"),
+        capture_root=capture_root,
         run_id="run-1",
         child_executable=Path(r"C:\scratch\optimus-agent.exe"),
         invocation=_valid_invocation(),
+        child_args=["--example"],
     )
-    joined = " ".join(command)
-    assert "plan117_custody_relay.py" in joined
-    assert "--child-executable" in command
-    assert "acpx" not in joined.casefold()
+    assert command == [
+        sys.executable,
+        str(Path(__file__).resolve().parents[3] / "tools" / "plan117_custody_relay.py"),
+        "--capture-root",
+        str(capture_root),
+        "--run-id",
+        "run-1",
+        "--child-executable",
+        str(Path(r"C:\scratch\optimus-agent.exe")),
+        "--",
+        "--example",
+    ]
 
 
 def test_opaque_relay_command_preserves_explicit_child_args_without_repeating_executable(

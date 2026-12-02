@@ -378,6 +378,7 @@ def test_the_binding_resolves_from_the_starting_commit_and_ignores_published_evi
     git("-c", "user.name=m6", "-c", "user.email=m6@example.invalid", "commit", "-q", "-m", "inputs")
     start = git("rev-parse", "HEAD").stdout.decode().strip()
     bound = ev.tested_source(repo, commit=start)
+    assert bound["objects"] == {p: "git:" + git("rev-parse", f"{start}:{p}").stdout.decode().strip() for p in bound["objects"]}
     assert "reports/plan12-memory-m6/evaluation-contract.json" in bound["objects"] and bound["environment"].startswith("hex:")
     assert not any(p == "reports/plan12-memory-m6" for p in bound["objects"])
     (repo / "reports" / "plan12-memory-m6" / "qualification.json").write_text("{}", encoding="utf-8")

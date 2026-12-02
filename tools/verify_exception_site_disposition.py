@@ -7,8 +7,13 @@ import ast
 import builtins
 import hashlib
 import json
+import os
+import re
+import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -18,6 +23,8 @@ from typing import Any
 from tools.tracked_repository_files import tracked_repository_files
 
 _SCHEMA = "optimus-exception-site-disposition-v1"
+_JSON_MEMBER = re.compile(r'\s*[{,]\s*("(?:[^"\\]|\\.)*")\s*:\s*')
+_SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 # These still-open A2A records retain custody under ADR-022.
 _LEDGER_BACKLOG_OWNERS = frozenset(
     {
@@ -631,11 +638,54 @@ def _inventory(root: Path) -> dict[str, Any]:
     return dict(inventory, config_sha256=_sha256_id(config), ruff=version)
 
 
+def _with_source_digest(report_bytes: bytes, digest: str) -> bytes:
+    text = report_bytes.decode("utf-8")
+    position = 1 if text.startswith("\ufeff") else 0
+    decoder = json.JSONDecoder()
+    digest_span = None
+    message = "source digest refresh requires exactly one top-level source_sha256 with a SHA-256 value"
+    # Decode whole member values to skip nested fields without changing any of their bytes.
+    while member := _JSON_MEMBER.match(text, position):
+        start = member.end()
+        value, position = decoder.raw_decode(text, start)
+        if decoder.decode(member[1]) == "source_sha256":
+            if digest_span is not None or not isinstance(value, str) or not _SHA256.fullmatch(value):
+                raise ValueError(message)
+            digest_span = start, position
+    if digest_span is None:
+        raise ValueError(message)
+    start, end = digest_span
+    return f'{text[:start]}"{digest}"{text[end:]}'.encode("utf-8")
+
+
+def _replace_report(path: Path, original: bytes, refreshed: bytes) -> None:
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(refreshed)
+        if os.name == "posix":
+            shutil.copymode(path, temporary)
+        if path.read_bytes() != original:
+            raise ValueError("report changed during source digest refresh")
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--report", type=Path, help="Verify a disposition report against fresh discovery.")
     action.add_argument("--inventory", action="store_true", help="Print a fresh source inventory as JSON.")
+    action.add_argument(
+        "--refresh-source-digest",
+        type=Path,
+        metavar="REPORT",
+        help="Update only source_sha256 in a UTF-8 report when all other verifier checks pass. "
+        "Review the source diff before running this command.",
+    )
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[1]
     try:
@@ -643,8 +693,38 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.inventory:
             print(json.dumps(inventory, indent=2, ensure_ascii=True))
             return 0
-        report = json.loads(args.report.read_bytes())
+        refresh = args.refresh_source_digest is not None
+        path = args.refresh_source_digest.resolve(strict=True) if refresh else args.report
+        original = path.read_bytes()
+        report = json.loads(original)
         errors = verify_report(inventory, report)
+        digest = inventory["source_sha256"]
+        if (refresh or errors) and isinstance(report, dict) and not verify_report(inventory, dict(report, source_sha256=digest)):
+            try:
+                refreshed = _with_source_digest(original, digest)
+            except ValueError as exc:
+                errors = [f"{exc}"]
+            else:
+                if refresh:
+                    if errors:
+                        _replace_report(path, original, refreshed)
+                        print(
+                            "Refreshed source_sha256 for the matching site inventory. "
+                            "The report retains the prior human review. "
+                            "Review the source diff before committing."
+                        )
+                    else:
+                        print("source_sha256 is already current.")
+                    return 0
+                errors.append(
+                    "Review the source diff, then refresh only source_sha256 with "
+                    "uv run --no-sync python -m tools.verify_exception_site_disposition "
+                    f"--refresh-source-digest {shlex.quote(path.as_posix())}"
+                )
+        elif refresh and errors:
+            errors.append(
+                "Source digest refresh requires matching site rows, reviewed dispositions, configuration digest, and Ruff version."
+            )
     except (OSError, RuntimeError, SyntaxError, ValueError, subprocess.SubprocessError) as exc:
         print(f"exception-site disposition: {exc}", file=sys.stderr)
         return 2
