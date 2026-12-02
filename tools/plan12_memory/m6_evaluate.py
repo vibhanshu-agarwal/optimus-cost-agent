@@ -1208,7 +1208,7 @@ def tested_source(repository: Path, only: Any = None, *, commit: str = "HEAD") -
     qualification; a change elsewhere (other tests, docs) does not. `only`: recompute exactly an earlier binding's paths."""
     root = repository.resolve()
     if only is not None:
-        return {"objects": {p: _git(repository, "rev-parse", f"{commit}:{p}") for p in sorted(only)},
+        return {"objects": {p: "git:" + _git(repository, "rev-parse", f"{commit}:{p}") for p in sorted(only)},
                 "python": sys.version.split()[0], "platform": sys.platform, "environment": _environment()}
     paths = {p for p in TESTED_PATHS if (root / p).exists()}
     tests = (root / "tests").resolve()
@@ -1216,7 +1216,7 @@ def tested_source(repository: Path, only: Any = None, *, commit: str = "HEAD") -
         location = getattr(module, "__file__", None)
         if location and Path(location).resolve().is_relative_to(tests):
             paths.add(Path(location).resolve().relative_to(root).as_posix())
-    return {"objects": {p: _git(repository, "rev-parse", f"{commit}:{p}") for p in sorted(paths)},
+    return {"objects": {p: "git:" + _git(repository, "rev-parse", f"{commit}:{p}") for p in sorted(paths)},
             "python": sys.version.split()[0], "platform": sys.platform, "environment": _environment()}
 
 

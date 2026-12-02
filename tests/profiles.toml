@@ -729,6 +729,14 @@ why = "Maintained signal: the module reads the running platform (sys.platform, o
 [[tags]]
 name = "platform"
 nodes = [
+  "tests/unit/tools/test_exception_site_disposition.py::test_refresh_source_digest_preserves_a_symlink",
+  "tests/unit/tools/test_exception_site_disposition.py::test_source_digest_refresh_preserves_posix_report_permissions",
+]
+why = "Source digest refresh tests that depend on symlink availability or POSIX mode bits."
+
+[[tags]]
+name = "platform"
+nodes = [
   "tests/unit/tools/plan1126_runtime_audit/test_current_measurement.py::test_short_sidecar_temp_path[native]",
   "tests/unit/tools/test_h5_failure_capture.py::test_capture_path_budget",
 ]
