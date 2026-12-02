@@ -182,6 +182,7 @@ ALLOWED_NON_REPOSITORY_WALKERS: dict[str, str] = {
     "tools/run_redaction_gate_live_evidence.py:run_inspect:rglob:manifest.json": "Finds generated manifests in a live-evidence output tree.",
     "tools/run_redaction_gate_live_evidence.py:run_verify:rglob:*": "Verifies a generated live-evidence output tree.",
     "tools/testing/coverage_products.py:_bound_record:glob:*/run.json": "Finds this checkout's run-context records in the git-ignored tmp/test-runs folder; they are run evidence written by test sessions, not repository files.",
+    "tools/testing/coverage_products.py:main:glob:*/run.json": "Finds this checkout's run-context records in the git-ignored tmp/test-runs folder for the CI partition facts; run evidence, not repository files.",
     "tests/unit/tools/test_coverage_products.py:test_the_one_eligible_full_session_is_found_among_nested_collection_and_foreign_records:glob:tmp/test-runs/*/run.json": "Lists run records this test planted in its tmp_path.",
     "tests/unit/tools/test_coverage_products.py:test_two_eligible_sessions_or_none_bind_nothing:glob:tmp/test-runs/*/run.json": "Lists run records this test planted in its tmp_path.",
     "tools/verify_plan99_noneditable_install.py:select_wheel:glob:*.whl": "Selects a wheel generated in an isolated build directory.",

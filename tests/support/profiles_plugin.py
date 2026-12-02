@@ -26,6 +26,7 @@ import pytest
 from tools.testing import test_profiles
 
 _MANIFEST = Path(__file__).resolve().parents[1] / "profiles.toml"
+_CI_TOOL_JOB = Path(__file__).resolve().parents[1] / "ci-tool-job.txt"
 _SUMMARY: pytest.StashKey[str] = pytest.StashKey()
 _AUDIT_USED: pytest.StashKey[list[dict[str, object]]] = pytest.StashKey()
 _H5_REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -67,6 +68,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         choices=tuple(test_profiles.STATIC_PROFILES),
         default=None,
         help="run one static test profile (tests/profiles.toml) of the selection; absent or 'full' runs it unchanged.",
+    )
+    parser.addoption(
+        "--ci-job",
+        dest="ci_job",
+        choices=test_profiles.CI_JOBS,
+        default=None,
+        help="run one job of the CI split (ADR-052, tests/ci-tool-job.txt); absent runs the whole selection.",
     )
     parser.addoption(
         "--audit-depth",
@@ -315,7 +323,9 @@ def audit_record(config: pytest.Config) -> dict[str, Any] | None:
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    profile = config.getoption("test_profile")
+    profile, job = config.getoption("test_profile"), config.getoption("ci_job")
+    if job is not None:
+        _select_ci_job(config, items, job)
     if profile is None:
         return
     try:
@@ -332,6 +342,18 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     config.stash[_SUMMARY] = (
         f"test-profiles: profile={profile} selected={len(selected)} deselected={len(deselected)} manifest={manifest.digest[:12]}"
     )
+
+
+def _select_ci_job(config: pytest.Config, items: list[pytest.Item], job: str) -> None:
+    try:
+        shards = test_profiles.ci_tool_shards(_CI_TOOL_JOB.read_text(encoding="utf-8"))
+        members = set(test_profiles.ci_job_nodes(tuple(item.nodeid for item in items), shards, job))
+    except (OSError, test_profiles.ClassificationError) as error:
+        raise pytest.UsageError(f"--ci-job {job}: {error}") from None
+    deselected = [item for item in items if item.nodeid not in members]
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = [item for item in items if item.nodeid in members]
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter, exitstatus: int, config: pytest.Config) -> None:

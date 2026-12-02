@@ -153,7 +153,7 @@ def test_static_profiles_select_by_tier_or_tag_and_full_selects_everything() -> 
     with pytest.raises(profiles.ClassificationError, match="commit"):
         profiles.profile_members(found, "commit")
     assert set(profiles.STATIC_PROFILES) == {
-        "full", "core", "core-parallel", "core-serial", "proc", "audit", "platform", "concurrency",
+        "full", "core", "core-parallel", "core-serial", "gates", "proc", "audit", "platform", "concurrency",
     }
 
 
