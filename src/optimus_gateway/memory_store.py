@@ -1130,7 +1130,7 @@ class MemoryStore:
                 confirmed = fsync_probe(self._writer, timeout_ms=budget) >= 1
             except (RedisConnectionError, TimeoutError, OSError) as exc:
                 self._connection_lost()
-                code = "MEMORY_TIMEOUT" if isinstance(exc, (TimeoutError, DeadlinePassed)) else "MEMORY_UNAVAILABLE"
+                code = "MEMORY_TIMEOUT" if isinstance(exc, TimeoutError) or _request_wait_expired(exc) else "MEMORY_UNAVAILABLE"
                 raise msc.MemoryRequestError(code, 503) from None
             except (RedisError, MemoryStoreStartupError):
                 confirmed = False

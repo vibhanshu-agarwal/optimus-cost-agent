@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:13d229062a204e55a6f589c6b4f6b600f73c60fbb326a480fc0d8ca7d4a65832",
+  "source_sha256": "sha256:d3a21650c3bc0899642026b561538012d4114c0a0ab27c59f2a57d6a2920474b",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -9752,15 +9752,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:025df9e2d87eb5dd6dcc887d1fdf3a396951099c",
-    "previous_source_pin": "git-sha1:93fe5e19e8e496416837433b5bf412620dbbb999",
-    "previous_report_sha256": "sha256:7436e2476bc0f7cf2bad5dc3874c832742c51f97373aa4cf36b1fc4333478919",
+    "source_pin": "git-sha1:c23650196f7e0a3f0f7a02af927d7db9e88ccd22",
+    "previous_source_pin": "git-sha1:025df9e2d87eb5dd6dcc887d1fdf3a396951099c",
+    "previous_report_sha256": "sha256:3145614bc7cfa9ba6ed4f74f931fd792f79c26476992719ca0770412c1b620ca",
     "preserved_rows": 392,
     "relocated_rows": 0,
     "reviewed_successor_rows": 0,
     "added_rows": 0,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) for Task 6: origin/main a73bdb3 merged in (tools only) and the gold-reader preflight's reader fix on top of the source pin. 0 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the fsync recheck's watchdog-cut classification on top of the source pin. 0 sites moved; no site was added or retired; the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -10240,6 +10240,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) after checkpoint 2's first review fixes on top of the source pin. 0 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:025df9e2d87eb5dd6dcc887d1fdf3a396951099c",
+      "previous_source_pin": "git-sha1:93fe5e19e8e496416837433b5bf412620dbbb999",
+      "previous_report_sha256": "sha256:7436e2476bc0f7cf2bad5dc3874c832742c51f97373aa4cf36b1fc4333478919",
+      "preserved_rows": 392,
+      "relocated_rows": 0,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe Plan 12.16's branch (#738, agent/claude/p1216-impl) for Task 6: origin/main a73bdb3 merged in (tools only) and the gold-reader preflight's reader fix on top of the source pin. 0 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
     }
   ]
 }
