@@ -91,6 +91,17 @@ jobs:
       - name: "optimus-check: ruff"
         run: uv run ruff check .
 
+      - name: Verify formatter checkout index
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          git rev-parse HEAD 'HEAD^{tree}'
+          git show -s --format='parents=%P' HEAD
+          git diff --cached --quiet --no-ext-diff --no-textconv HEAD --
+
+      - name: "optimus-check: ruff-format"
+        if: ${{ github.event_name == 'pull_request' }}
+        run: uv run --frozen --no-sync python tools/check_ruff_format.py --ci
+
       - name: "optimus-check: bandit"
         run: uv run bandit -q -r src -c pyproject.toml
 

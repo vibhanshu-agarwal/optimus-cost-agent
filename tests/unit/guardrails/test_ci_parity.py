@@ -2406,3 +2406,41 @@ def test_staged_secret_scan_rejects_test_text_and_restores_clean(tmp_path: Path)
         else:
             assert "Passed" in output, output
         assert baseline.read_bytes() == before
+
+
+def test_formatter_hook_uses_the_effective_index_at_every_installed_stage() -> None:
+    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+    hooks = [hook for repo in config["repos"] for hook in repo["hooks"] if hook["id"] == "optimus-ruff-format"]
+    (hook,) = hooks
+    assert hook == {
+        "id": "optimus-ruff-format",
+        "name": "optimus-check: ruff-format",
+        "entry": "uv run --frozen --no-sync python tools/check_ruff_format.py",
+        "language": "system",
+        "pass_filenames": False,
+        "always_run": True,
+        "stages": ["pre-commit", "pre-merge-commit", "manual"],
+    }
+
+
+def test_ci_formats_pr_head_and_preserves_the_checkout_for_guardrails() -> None:
+    path = ROOT / ".github/workflows/guardrails.yml"
+    workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    assert workflow["on"] == {"pull_request": "", "push": {"branches": ["main"]}}
+    steps = workflow["jobs"]["clean-environment-recheck"]["steps"]
+    checkout = steps[0]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"fetch-depth": "0", "persist-credentials": "false"}
+    lint = next(index for index, step in enumerate(steps) if step["name"] == "optimus-check: ruff")
+    index_check, formatter = steps[lint + 1 : lint + 3]
+    assert index_check["name"] == "Verify formatter checkout index"
+    assert "git diff --cached --quiet --no-ext-diff --no-textconv HEAD --" in index_check["run"].splitlines()
+    assert formatter["name"] == "optimus-check: ruff-format"
+    assert shlex.split(formatter["run"]) == ["uv", "run", "--frozen", "--no-sync", "python", "tools/check_ruff_format.py", "--ci"]
+    for step in (index_check, formatter):
+        assert step["if"] == "${{ github.event_name == 'pull_request' }}"
+        assert "working-directory" not in step and "continue-on-error" not in step
+    assert {step["name"] for step in steps if "if" in step and "github.event_name" in step["if"]} == {
+        index_check["name"],
+        formatter["name"],
+    }

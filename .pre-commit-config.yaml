@@ -19,6 +19,13 @@ repos:
         entry: ruff check .
         language: system
         pass_filenames: false
+      - id: optimus-ruff-format
+        name: "optimus-check: ruff-format"
+        entry: uv run --frozen --no-sync python tools/check_ruff_format.py
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit, pre-merge-commit, manual]
       - id: optimus-bandit
         name: "optimus-check: bandit"
         entry: bandit -q -r src -c pyproject.toml
