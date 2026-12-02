@@ -56,9 +56,7 @@ def test_check_config_prints_preflight_failure(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(
         acp_main,
         "run_preflight",
-        lambda environ, **kwargs: (_ for _ in ()).throw(
-            PreflightFailure(exit_code=2, user_message="Redis is not reachable.")
-        ),
+        lambda environ, **kwargs: (_ for _ in ()).throw(PreflightFailure(exit_code=2, user_message="Redis is not reachable.")),
     )
 
     assert acp_main.main(["--workspace-root", str(tmp_path), "--check-config"]) == 2

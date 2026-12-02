@@ -47,9 +47,20 @@ def _where(hit: Hit) -> str:
 
 
 class IndexTools:
-    def __init__(self, *, retriever: Retriever, storage: IndexStorage, read: Callable[[str], bytes | None], listing: Callable[[], Sequence[str]],
-                 cancelled: Callable[[], bool] = lambda: False, clock: Callable[[], float] = time.monotonic, unlisted: Callable[[], int] = lambda: 0,
-                 unsaved_symbols: Callable[[str], Sequence[str]] = lambda _name: (), before_each: Callable[[], None] = lambda: None, changed: Callable[[str], None] = lambda _path: None) -> None:
+    def __init__(
+        self,
+        *,
+        retriever: Retriever,
+        storage: IndexStorage,
+        read: Callable[[str], bytes | None],
+        listing: Callable[[], Sequence[str]],
+        cancelled: Callable[[], bool] = lambda: False,
+        clock: Callable[[], float] = time.monotonic,
+        unlisted: Callable[[], int] = lambda: 0,
+        unsaved_symbols: Callable[[str], Sequence[str]] = lambda _name: (),
+        before_each: Callable[[], None] = lambda: None,
+        changed: Callable[[str], None] = lambda _path: None,
+    ) -> None:
         self._before_each = before_each
         self._changed = changed
         self._unlisted = unlisted
@@ -79,7 +90,9 @@ class IndexTools:
             return f"Scope: the index could not answer ({result.state}), so this says nothing about the workspace. Use a quoted SEARCH, OUTLINE or LIST, which read disk."
         coverage = result.coverage
         state = "complete" if coverage.get("complete") else "still building"
-        silent = [f"{name} {outcome}" for name, outcome in sorted(result.channels.items()) if outcome.startswith(("refused", "unavailable"))]
+        silent = [
+            f"{name} {outcome}" for name, outcome in sorted(result.channels.items()) if outcome.startswith(("refused", "unavailable"))
+        ]
         missing = f" These searches did not answer, so they found nothing either way: {', '.join(silent)}." if silent else ""
         return f"Scope: index generation {result.epoch}, {state}, {coverage.get('files_indexed', 0)} of {coverage.get('files_total', 0)} files. Not finding something covers only this scope.{missing}"
 
@@ -163,11 +176,16 @@ class IndexTools:
         if data is None:
             return [f"{path} cannot be read: it does not exist or the file policy refuses it."]
         parsed = parse_file(path, data)
-        entries = sorted((record for record in parsed.records if record.kind != "file"), key=lambda record: (record.start_line or 0, record.symbol or ""))
+        entries = sorted(
+            (record for record in parsed.records if record.kind != "file"), key=lambda record: (record.start_line or 0, record.symbol or "")
+        )
         if not entries:
             return [f"{path}: read now, language {parsed.language}, no symbols or sections this parser understands."]
         lines = [f"{path}: read now, language {parsed.language}, {len(entries)} entries."]
-        lines.extend(f"{record.start_line}-{record.end_line} {record.symbol or record.kind}: {' '.join((record.signature or record.description or '').split())[:_LINE_CHARS]}" for record in entries[:OUTLINE_ENTRIES])
+        lines.extend(
+            f"{record.start_line}-{record.end_line} {record.symbol or record.kind}: {' '.join((record.signature or record.description or '').split())[:_LINE_CHARS]}"
+            for record in entries[:OUTLINE_ENTRIES]
+        )
         return lines
 
     def symbols(self, name: str) -> list[str]:
@@ -177,12 +195,28 @@ class IndexTools:
             if not current:
                 return ["The index has published nothing yet, so this says nothing about the workspace. Use a quoted SEARCH."]
             epoch = current["epoch"]
-            hits = [Hit.from_wire(record) for record in self._storage.call("query", mode="symbol", epoch=epoch, symbol=name, k=SYMBOL_RESULTS)["records"]] if len(name) <= MAX_SYMBOL_CHARS else []
+            hits = (
+                [
+                    Hit.from_wire(record)
+                    for record in self._storage.call("query", mode="symbol", epoch=epoch, symbol=name, k=SYMBOL_RESULTS)["records"]
+                ]
+                if len(name) <= MAX_SYMBOL_CHARS
+                else []
+            )
             terms = query_terms(name)
             if terms:
                 known = {hit.id for hit in hits}
-                hits.extend(hit for hit in (Hit.from_wire(record) for record in self._storage.call("query", mode="lexical", epoch=epoch, terms=terms, k=SYMBOL_RESULTS, kinds=["symbol"])["records"]) if hit.id not in known)
-        except (StorageRefusedError, StorageUnavailableError):
+                hits.extend(
+                    hit
+                    for hit in (
+                        Hit.from_wire(record)
+                        for record in self._storage.call(
+                            "query", mode="lexical", epoch=epoch, terms=terms, k=SYMBOL_RESULTS, kinds=["symbol"]
+                        )["records"]
+                    )
+                    if hit.id not in known
+                )
+        except StorageRefusedError, StorageUnavailableError:
             return ["The index could not answer, so this says nothing about the workspace. Use a quoted SEARCH."]
         coverage = current["coverage"]
         state = "complete" if coverage.get("complete") else "still building"
@@ -191,7 +225,9 @@ class IndexTools:
         fresh = [hit for hit in hits if self._current(hit, seen)]
         unsaved = list(self._unsaved_symbols(name))
         lines.extend(unsaved)
-        lines.extend(f"{_where(hit)} {hit.symbol}: {' '.join((hit.signature or '').split())[:_LINE_CHARS]}" for hit in fresh[:SYMBOL_RESULTS])
+        lines.extend(
+            f"{_where(hit)} {hit.symbol}: {' '.join((hit.signature or '').split())[:_LINE_CHARS]}" for hit in fresh[:SYMBOL_RESULTS]
+        )
         if not fresh and not unsaved:
             lines.append("No matching symbols in this scope.")
         if len(fresh) < len(hits):
@@ -206,15 +242,19 @@ class IndexTools:
         for path in paths:
             if not path.startswith(prefix):
                 continue
-            head, separator, _rest = path[len(prefix):].partition("/")
+            head, separator, _rest = path[len(prefix) :].partition("/")
             if separator:
                 folders[head] = folders.get(head, 0) + 1
             else:
                 files.append(head)
         if not folders and not files:
-            return [f"Nothing the file policy admits is listed under {prefix or '.'}. Excluded files are not shown here.{self._unseen_folders()}"]
+            return [
+                f"Nothing the file policy admits is listed under {prefix or '.'}. Excluded files are not shown here.{self._unseen_folders()}"
+            ]
         entries = [f"{name}/ ({count} files)" for name, count in sorted(folders.items())] + sorted(files)
-        lines = [f"Scope: {prefix or '.'} as the file policy admits it, {len(entries)} entries. Excluded files are not shown.{self._unseen_folders()}"]
+        lines = [
+            f"Scope: {prefix or '.'} as the file policy admits it, {len(entries)} entries. Excluded files are not shown.{self._unseen_folders()}"
+        ]
         lines.extend(entries[:LIST_ENTRIES])
         if len(entries) > LIST_ENTRIES:
             lines.append(f"... {len(entries) - LIST_ENTRIES} more entries left out")

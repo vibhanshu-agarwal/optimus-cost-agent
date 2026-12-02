@@ -184,7 +184,9 @@ class HistoricalSourceSnapshot:
             if len(blob) != row.get("size"):
                 raise HistoricalSourceError(f"{self.commit}: {relative!r} size does not match the manifest")
             return mode, object_id, blob
-        raise HistoricalSourceError(f"{self.commit}: {relative!r} could not be resolved")  # pragma: no cover - loop always returns or raises
+        raise HistoricalSourceError(
+            f"{self.commit}: {relative!r} could not be resolved"
+        )  # pragma: no cover - loop always returns or raises
 
     def _verify_content_digest(self) -> None:
         """Bind the WHOLE declared scope to the pinned SHA-256 content digest (independent of Git's SHA-1)."""

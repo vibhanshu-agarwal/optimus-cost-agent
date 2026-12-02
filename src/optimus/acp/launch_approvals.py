@@ -62,8 +62,15 @@ _HEX64_RE = re.compile(r"[0-9a-f]{64}")
 # Any malformed JSON, including nesting deeper than the parser's recursion limit (RecursionError).
 _JSON_FAILURES = (ValueError, RecursionError)
 _RECORD_STR_FIELDS = (
-    "approval_id", "ceremony_cli_version", "created_at", "creator_identity", "mode", "policy_compatibility",
-    "registry_version", "security_snapshot_digest", "workspace_digest",
+    "approval_id",
+    "ceremony_cli_version",
+    "created_at",
+    "creator_identity",
+    "mode",
+    "policy_compatibility",
+    "registry_version",
+    "security_snapshot_digest",
+    "workspace_digest",
 )
 _RECORD_MAP_FIELDS = ("security_literals", "secret_fingerprints", "monotonic_grants")
 _GRANT_STR_FIELDS = ("grant_id", "workspace_digest", "approval_id", "launch_session_id", "expires_at")
@@ -485,7 +492,8 @@ def _parse_migration_provenance(raw: object) -> ApprovalMigrationProvenance | No
         raise TypeError("migration_provenance must be an object or null")
     if (
         any(type(raw[name]) is not str for name in ("disposition", "source_workspace_digest", "inherited_trust"))
-        or type(raw["source_identity_format_version"]) is not int or raw["source_identity_format_version"] != 2
+        or type(raw["source_identity_format_version"]) is not int
+        or raw["source_identity_format_version"] != 2
     ):
         raise TypeError("migration_provenance field types")
     return ApprovalMigrationProvenance(
@@ -627,7 +635,7 @@ def _part_generation(raw: str | None) -> str | None:
     """The generation a publication value names, unverified: used to delete parts, never to authorize."""
     try:
         generation = json.loads(raw)["generation"] if raw else None
-    except (ValueError, RecursionError, TypeError, KeyError):
+    except ValueError, RecursionError, TypeError, KeyError:
         return None
     return generation if isinstance(generation, str) and _GENERATION_RE.fullmatch(generation) else None
 
@@ -710,9 +718,10 @@ class DurableWriteIntent:
             if len(data) != 7 or type(data["part_digests"]) is not list:
                 raise ValueError
             intent = cls(**{**data, "part_digests": tuple(data["part_digests"])})
-            if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (
-                intent.workspace_digest, intent.legacy_digest, intent.record_digest, intent.signature, *intent.part_digests
-            )) or not re.fullmatch(r"appr_[0-9a-f]{24}", intent.approval_id):
+            if not all(
+                re.fullmatch(r"[0-9a-f]{64}", value)
+                for value in (intent.workspace_digest, intent.legacy_digest, intent.record_digest, intent.signature, *intent.part_digests)
+            ) or not re.fullmatch(r"appr_[0-9a-f]{24}", intent.approval_id):
                 raise ValueError
             if intent.generation is None:
                 if intent.part_digests:
@@ -891,14 +900,21 @@ class KeyringApprovalStore:
         if record.policy_compatibility != LAUNCH_POLICY_COMPATIBILITY:
             raise ApprovalError(code="POLICY_MISMATCH")
         if (
-            record.mode != "durable" or record.migration_provenance is not None or record.consumed
-            or record.expires_at is not None or record.schema_version != APPROVAL_SCHEMA_VERSION
+            record.mode != "durable"
+            or record.migration_provenance is not None
+            or record.consumed
+            or record.expires_at is not None
+            or record.schema_version != APPROVAL_SCHEMA_VERSION
             or record.identity_format_version != 3
         ):
             raise ApprovalError(code="APPROVAL_NOT_EXACT_DURABLE")
 
     def read_exact_durable(
-        self, workspace_digest: str, legacy_digest: str, approval_id: str, record_digest: str | None = None,
+        self,
+        workspace_digest: str,
+        legacy_digest: str,
+        approval_id: str,
+        record_digest: str | None = None,
     ) -> ApprovalRecord:
         with self._service_lock():
             if self._get(f"durable:{legacy_digest}") is not None:
@@ -914,10 +930,15 @@ class KeyringApprovalStore:
     def _intent_signature(self, intent: DurableWriteIntent) -> str:
         values = asdict(intent)
         del values["signature"]
-        return hmac.new(self._hmac_key, b"optimus-scoped-durable-intent-v1\0" + _canonical_json(values).encode(), hashlib.sha256).hexdigest()
+        return hmac.new(
+            self._hmac_key, b"optimus-scoped-durable-intent-v1\0" + _canonical_json(values).encode(), hashlib.sha256
+        ).hexdigest()
 
     def publish_durable_if_absent(
-        self, record: ApprovalRecord, legacy_digest: str, persist_intent: Callable[[DurableWriteIntent], None],
+        self,
+        record: ApprovalRecord,
+        legacy_digest: str,
+        persist_intent: Callable[[DurableWriteIntent], None],
     ) -> DurableWriteIntent:
         self._require_exact_record(record, record.workspace_digest, record.approval_id)
         serialized = _policy_serialization(record)
@@ -961,8 +982,10 @@ class KeyringApprovalStore:
                     if intent.generation is not None or _record_digest(published) != intent.record_digest:
                         raise ApprovalError(code="APPROVAL_RECORD_MISMATCH")
                 elif (
-                    manifest.generation != intent.generation or manifest.payload_sha256 != intent.record_digest
-                    or manifest.workspace_digest != intent.workspace_digest or manifest.legacy_source_digest is not None
+                    manifest.generation != intent.generation
+                    or manifest.payload_sha256 != intent.record_digest
+                    or manifest.workspace_digest != intent.workspace_digest
+                    or manifest.legacy_source_digest is not None
                     or len(manifest.part_lengths) != len(intent.part_digests)
                 ):
                     raise ApprovalError(code="APPROVAL_RECORD_MISMATCH")
@@ -1323,7 +1346,8 @@ class KeyringApprovalStore:
         try:
             data = json.loads(raw)
             if (
-                not isinstance(data, dict) or any(type(data[name]) is not str for name in _GRANT_STR_FIELDS)
+                not isinstance(data, dict)
+                or any(type(data[name]) is not str for name in _GRANT_STR_FIELDS)
                 or not _is_hex64(data["record_hmac"])
             ):
                 raise TypeError("diagnostic grant field types")
@@ -1428,22 +1452,14 @@ def compute_client_mcp_credential_fingerprint(
     hmac_key: bytes,
 ) -> str:
     """Domain-separated HMAC fingerprint keyed by kind, canonical name, and index."""
-    msg = (
-        _CLIENT_MCP_CREDENTIAL_FP_DOMAIN
-        + b"\0"
-        + f"{kind}\0{name}\0{index}\0{value}".encode("utf-8")
-    )
+    msg = _CLIENT_MCP_CREDENTIAL_FP_DOMAIN + b"\0" + f"{kind}\0{name}\0{index}\0{value}".encode("utf-8")
     return hmac.new(hmac_key, msg, hashlib.sha256).hexdigest()
 
 
 def format_client_mcp_review_lines(display: ClientMcpReviewDisplay) -> tuple[str, ...]:
     """Render operator-facing review lines with names/fingerprints only."""
     names = ", ".join(display.credential_field_names) if display.credential_field_names else "(none)"
-    fingerprints = (
-        ", ".join(display.credential_name_fingerprints)
-        if display.credential_name_fingerprints
-        else "(none)"
-    )
+    fingerprints = ", ".join(display.credential_name_fingerprints) if display.credential_name_fingerprints else "(none)"
     rules = ", ".join(display.scanner_rule_ids) if display.scanner_rule_ids else "(none)"
     return (
         "optimus-trust: client MCP candidate for review:",

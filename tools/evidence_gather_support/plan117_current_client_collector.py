@@ -44,8 +44,15 @@ FIXTURE_ADAPTER_ID = "plan117_v5_isolated_source_fixture"
 # --------------------------------------------------------------------------- R census tracing
 
 _CENSUS_CLASS = "AcpDuplexAdapter"
-_CENSUS_FUNCTIONS = ("handle_client_request", "_handle_client_request", "_handle_session_prompt", "_refuse_prompt", "_mcp_refusal", "_handle_savings",
-                     "_handle_memory_command")
+_CENSUS_FUNCTIONS = (
+    "handle_client_request",
+    "_handle_client_request",
+    "_handle_session_prompt",
+    "_refuse_prompt",
+    "_mcp_refusal",
+    "_handle_savings",
+    "_handle_memory_command",
+)
 _ADMISSION_ANCHOR = "allocate_turn_seq"
 _LOCAL_ANSWER = "_answer_locally"  # the host's own command answers share its responses; each call site counts them with its own message
 
@@ -57,9 +64,9 @@ _SELECTOR_CODES = {"SESSION_UNAVAILABLE": ("RESOURCE_NOT_FOUND", -32002), "TURN_
 
 def _literal_values(module: ast.Module, name: str) -> list[ast.expr]:
     return [
-        node.value for node in module.body
-        if isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)
+        node.value
+        for node in module.body
+        if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)
     ]
 
 
@@ -72,7 +79,8 @@ def _require_wire_code(module: ast.Module, name: str, code: int | None) -> None:
 def _selector_site(module: ast.Module, selector: ast.FunctionDef, outcome: str, code_name: str, wire_code: int) -> str:
     _require_wire_code(module, code_name, wire_code)
     branches = [
-        case for statement in selector.body
+        case
+        for statement in selector.body
         if isinstance(statement, ast.Match) and ast.unparse(statement.subject) == "outcome"
         for case in statement.cases
         if isinstance(case.pattern, ast.MatchValue) and ast.unparse(case.pattern.value) == f"AcpErrorOutcome.{outcome}"
@@ -95,9 +103,11 @@ def _selector_site(module: ast.Module, selector: ast.FunctionDef, outcome: str, 
 
 def _selector_sites(spec: ast.Module, errors_text: str) -> dict[str, str]:
     imports = {
-        alias.name for node in spec.body
+        alias.name
+        for node in spec.body
         if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "optimus.acp.errors"
-        for alias in node.names if alias.asname is None
+        for alias in node.names
+        if alias.asname is None
     }
     if not {"AcpErrorOutcome", "select_acp_error"} <= imports:
         raise HostError("r_census_mismatch")
@@ -120,7 +130,10 @@ def _stop_reasons(value: ast.expr) -> list[object]:
 
 
 def _sites(
-    node: ast.AST, prior_idle: bool, selected: Mapping[str, str], local: tuple[str, ...] = (),
+    node: ast.AST,
+    prior_idle: bool,
+    selected: Mapping[str, str],
+    local: tuple[str, ...] = (),
 ) -> list[tuple[str, bool]]:
     found: list[tuple[str, bool]] = []
     for child in ast.iter_child_nodes(node):
@@ -176,8 +189,13 @@ def trace_first_prompt_census(spec_text: str, *, errors_text: str) -> tuple[tupl
     for node in module.body:
         if not isinstance(node, ast.ClassDef) or node.name != _CENSUS_CLASS:
             continue
-        local = tuple(site for function in node.body if isinstance(function, ast.AsyncFunctionDef) and function.name == _LOCAL_ANSWER
-                      for statement in function.body for site, _ in _sites(ast.Module(body=[statement], type_ignores=[]), False, selected))
+        local = tuple(
+            site
+            for function in node.body
+            if isinstance(function, ast.AsyncFunctionDef) and function.name == _LOCAL_ANSWER
+            for statement in function.body
+            for site, _ in _sites(ast.Module(body=[statement], type_ignores=[]), False, selected)
+        )
         for function in node.body:
             if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) or function.name not in _CENSUS_FUNCTIONS:
                 continue
@@ -212,8 +230,7 @@ def verify_census(fixture: contract.DescriptorFixture, spec_text: str, *, errors
 
 _LOAD_ONLY_OPERATIONS: tuple[tuple[str, str], ...] = (
     (
-        "            # session/load remains P11-FEAT-ZED-RESUME; do not advertise loadSession.\n"
-        '            "sessionCapabilities": {},\n',
+        '            # session/load remains P11-FEAT-ZED-RESUME; do not advertise loadSession.\n            "sessionCapabilities": {},\n',
         '            "loadSession": True,\n            "sessionCapabilities": {},\n',
     ),
     (
@@ -245,7 +262,7 @@ def _refusal_operation(descriptor: contract.Descriptor) -> tuple[str, str]:
     stub = (
         f"        # plan117-v5 throwaway refusal stub: {descriptor.descriptor_id}\n"
         '        if getattr(self, "_plan117_v5_prompted", False):\n'
-        "            return self._non_turn(error_response(request.get(\"id\"), JsonRpcError(code=INVALID_REQUEST, "
+        '            return self._non_turn(error_response(request.get("id"), JsonRpcError(code=INVALID_REQUEST, '
         'message="plan117-v5 stub allows one prompt")), ownership_slot)\n'
         "        self._plan117_v5_prompted = True\n"
         f"{notice}"
@@ -330,8 +347,12 @@ def parse_closure_report(payload: bytes, *, source_root_canonical: str) -> dict[
         entries.append({"module_name": name, "source_relative_path": relative, "sha256": digest})
     if len({entry["module_name"] for entry in entries}) != len(entries):
         raise _closure_error("$.entries")
-    return {"report_monotonic_ns": monotonic, "pid": pid, "entrypoint_module": document["entrypoint_module"],
-            "entries": sorted(entries, key=lambda item: item["module_name"])}
+    return {
+        "report_monotonic_ns": monotonic,
+        "pid": pid,
+        "entrypoint_module": document["entrypoint_module"],
+        "entries": sorted(entries, key=lambda item: item["module_name"]),
+    }
 
 
 # --------------------------------------------------------------------------- wire derivation from relay captures
@@ -386,7 +407,7 @@ def _lenient_object(payload: bytes) -> dict[str, Any] | None:
     """Permissive decode used only so a strictly invalid line cannot hide a positive signal; never for acceptance."""
     try:
         decoded = json.loads(payload.decode("utf-8", "replace"))
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return None
     return decoded if type(decoded) is dict else None
 
@@ -440,8 +461,12 @@ def wire_event(index: int, direction: str, relay_message: RelayMessage) -> dict[
         method = message["method"]
         if type(method) is not str or not _METHOD.fullmatch(method):
             return None
-        event.update(kind="request" if has_id else "notification", method=method, request_id=request_id if has_id else None,
-                     session_id=_session_id(params.get("sessionId")))
+        event.update(
+            kind="request" if has_id else "notification",
+            method=method,
+            request_id=request_id if has_id else None,
+            session_id=_session_id(params.get("sessionId")),
+        )
         if has_id and direction == "zed_to_agent" and method == "session/prompt":
             event["prompt_valid"] = _prompt_valid(message.get("params"))
         if method == "session/update":
@@ -463,7 +488,7 @@ def wire_event(index: int, direction: str, relay_message: RelayMessage) -> dict[
     if "result" in message:
         try:
             exact = _member_text(relay_message.text, "result")
-        except (ValueError, IndexError):
+        except ValueError, IndexError:
             exact = None
         event["result_bytes_sha256"] = contract.sha256_hex((exact or "").encode("utf-8"))
         if type(body) is dict:
@@ -483,8 +508,11 @@ def _initialize_facts(event: dict[str, Any], message: dict[str, Any]) -> dict[st
     capabilities = result["agentCapabilities"] if type(result.get("agentCapabilities")) is dict else {}
     session_caps = capabilities["sessionCapabilities"] if type(capabilities.get("sessionCapabilities")) is dict else {}
     load = capabilities.get("loadSession")
-    return {"result_sha256": event["response_sha256"], "load_session": load if type(load) is bool else None,
-            "has_resume": "resume" in capabilities or "resume" in session_caps}
+    return {
+        "result_sha256": event["response_sha256"],
+        "load_session": load if type(load) is bool else None,
+        "has_resume": "resume" in capabilities or "resume" in session_caps,
+    }
 
 
 def _relay_capture_valid(relay_dir: Path) -> bool:
@@ -492,7 +520,7 @@ def _relay_capture_valid(relay_dir: Path) -> bool:
 
     try:
         verify_relay_capture(relay_dir)
-    except (CustodyContractError, OSError, ValueError, TypeError):
+    except CustodyContractError, OSError, ValueError, TypeError:
         return False
     return True
 
@@ -520,7 +548,7 @@ def _derive_wire_payloads(payloads: dict[str, bytes], *, relay_valid: bool) -> D
                 raise ValueError
             if record.get("direction") in chunk_ends and int(record["size"]) > 0:
                 chunk_ends[record["direction"]].append((int(record["directional_offset"]) + int(record["size"]), int(record["sequence"])))
-    except (OSError, ValueError, KeyError, TypeError, contract.ContractError):
+    except OSError, ValueError, KeyError, TypeError, contract.ContractError:
         relay_valid = False
     ordered: list[tuple[int, int, str, RelayMessage]] = []
     undecodable = False
@@ -557,11 +585,12 @@ def _derive_wire_payloads(payloads: dict[str, bytes], *, relay_valid: bool) -> D
             if type(decoded) is not dict:
                 raise ValueError
             summary = decoded
-        except (OSError, ValueError, contract.ContractError):
+        except OSError, ValueError, contract.ContractError:
             relay_valid = False
     exit_code = summary.get("child_exit_code")
-    return DerivedWire(events, undecodable, initialize, relay_valid, summary.get("zed_to_agent_eof") is True,
-                       exit_code if type(exit_code) is int else None)
+    return DerivedWire(
+        events, undecodable, initialize, relay_valid, summary.get("zed_to_agent_eof") is True, exit_code if type(exit_code) is int else None
+    )
 
 
 # --------------------------------------------------------------------------- closed database copies
@@ -584,7 +613,9 @@ class DatabaseBinding:
 
 @contextmanager
 def _open_closed_database_copy(
-    main: Path, wal: Path | None, shm: Path | None,
+    main: Path,
+    wal: Path | None,
+    shm: Path | None,
 ) -> Iterator[sqlite3.Connection]:
     with tempfile.TemporaryDirectory(prefix="p117v5-db-") as scratch:
         target = Path(scratch) / "db.sqlite"
@@ -717,8 +748,18 @@ LAUNCH_CONFIG: dict[str, Any] = {
     "zed_drain_timeout_seconds": ZED_DRAIN_TIMEOUT_SECONDS,
     "hermetic_user_data_dir": True,
     "arm_ids": list(contract.ARM_IDS),
-    "child_argv": ["<interpreter>", "-I", "<launcher>", "--workspace-root", "<workspace>", "--expected-durable-approval",
-                   "<approval-id>:<record-digest>", "--launch-session-id", "<launch-session-id>", "--no-auto-start"],
+    "child_argv": [
+        "<interpreter>",
+        "-I",
+        "<launcher>",
+        "--workspace-root",
+        "<workspace>",
+        "--expected-durable-approval",
+        "<approval-id>:<record-digest>",
+        "--launch-session-id",
+        "<launch-session-id>",
+        "--no-auto-start",
+    ],
     "scope_approval": "exact-durable-with-intent-v1",
 }
 LAUNCH_CONFIG_SHA256 = contract.sha256_hex(contract.canonical_json_bytes(LAUNCH_CONFIG))
@@ -771,16 +812,36 @@ class LaunchRequest:
 
     @property
     def child_argv(self) -> list[str]:
-        return expected_child_argv(str(self.interpreter), str(self.launcher_path), str(self.workspace_root),
-                                   self.approval.approval_id, self.approval.record_digest, self.launch_session_id)
+        return expected_child_argv(
+            str(self.interpreter),
+            str(self.launcher_path),
+            str(self.workspace_root),
+            self.approval.approval_id,
+            self.approval.record_digest,
+            self.launch_session_id,
+        )
 
 
 def expected_child_argv(
-    interpreter: str, launcher: str, workspace: str, approval_id: str, record_digest: str, launch_session_id: str,
+    interpreter: str,
+    launcher: str,
+    workspace: str,
+    approval_id: str,
+    record_digest: str,
+    launch_session_id: str,
 ) -> list[str]:
-    return [interpreter, "-I", launcher, "--workspace-root", workspace,
-            "--expected-durable-approval", f"{approval_id}:{record_digest}",
-            "--launch-session-id", launch_session_id, "--no-auto-start"]
+    return [
+        interpreter,
+        "-I",
+        launcher,
+        "--workspace-root",
+        workspace,
+        "--expected-durable-approval",
+        f"{approval_id}:{record_digest}",
+        "--launch-session-id",
+        launch_session_id,
+        "--no-auto-start",
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -821,9 +882,7 @@ def _locate_zed_binding_database(profile_root: Path) -> DatabaseLocation:
                 if not resolved.is_file():
                     raise HostError("binding_database_unreadable")
             with _open_closed_database_copy(main, *sidecars) as connection:
-                table = connection.execute(
-                    "SELECT type FROM sqlite_schema WHERE name = 'sidebar_threads' COLLATE NOCASE"
-                ).fetchone()
+                table = connection.execute("SELECT type FROM sqlite_schema WHERE name = 'sidebar_threads' COLLATE NOCASE").fetchone()
                 if table is None:
                     continue
                 if table != ("table",):
@@ -899,19 +958,29 @@ class _Emitter:
                 raise HostError("artifact_exists")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(payload)
-        item = CapturedArtifact(role=role, media_type=media_type, relative_locator=locator, sha256=contract.sha256_hex(payload), size_bytes=len(payload))
+        item = CapturedArtifact(
+            role=role, media_type=media_type, relative_locator=locator, sha256=contract.sha256_hex(payload), size_bytes=len(payload)
+        )
         self.artifacts.append(item)
         return item
 
     def observe(self, kind: str, item: CapturedArtifact, arm_id: str = "", launch_id: str = "") -> None:
-        self.observations.append(Observation(
-            schema=OBSERVATION_SCHEMA, scenario_id=self.context.scenario_id, run_id=self.context.run_id,
-            collector_id=COLLECTOR_ID, sequence=len(self.observations),
-            monotonic_offset_ns=max(self.actions.monotonic_ns() - self.context.monotonic_origin_ns, 0),
-            observed_at=self.actions.wall_now(), observation_kind=f"plan117_v5_{kind}",
-            correlation=(("arm_id", arm_id), ("launch_id", launch_id)), artifact_role=item.role,
-            artifact_sha256=item.sha256, reason_code=None,
-        ))
+        self.observations.append(
+            Observation(
+                schema=OBSERVATION_SCHEMA,
+                scenario_id=self.context.scenario_id,
+                run_id=self.context.run_id,
+                collector_id=COLLECTOR_ID,
+                sequence=len(self.observations),
+                monotonic_offset_ns=max(self.actions.monotonic_ns() - self.context.monotonic_origin_ns, 0),
+                observed_at=self.actions.wall_now(),
+                observation_kind=f"plan117_v5_{kind}",
+                correlation=(("arm_id", arm_id), ("launch_id", launch_id)),
+                artifact_role=item.role,
+                artifact_sha256=item.sha256,
+                reason_code=None,
+            )
+        )
 
     def document(self, kind: str, role: str, locator: str, body: dict[str, Any], arm_id: str = "", launch_id: str = "") -> None:
         payload = contract.canonical_json_bytes({"schema": ARTIFACT_SCHEMA, "kind": kind, **body})
@@ -920,8 +989,12 @@ class _Emitter:
 
 def _preflight(inputs: CollectInputs, actions: HostActions, run_key: bytes) -> tuple[bytes, SourceObservation]:
     spec = inputs.run_spec
-    if (spec.run_id != inputs.context.run_id or spec.evidence_kind != contract.EVIDENCE_KIND_GATE
-            or spec.scenario_id != contract.SCENARIO_ID or inputs.context.scenario_id != spec.scenario_id):
+    if (
+        spec.run_id != inputs.context.run_id
+        or spec.evidence_kind != contract.EVIDENCE_KIND_GATE
+        or spec.scenario_id != contract.SCENARIO_ID
+        or inputs.context.scenario_id != spec.scenario_id
+    ):
         raise HostError("run_spec_mismatch")
     if inputs.descriptor_fixture_sha256 != spec.descriptor_fixture_sha256 or LAUNCH_CONFIG_SHA256 != spec.launch_config_sha256:
         raise HostError("run_spec_mismatch")
@@ -960,34 +1033,61 @@ def collect_current_client_gate(inputs: CollectInputs, actions: HostActions) -> 
         if run_root.exists():
             raise HostError("run_root_exists")
         run_root.mkdir()
-    except (HostError, contract.ContractError):
+    except HostError, contract.ContractError:
         raise
     except Exception as exc:
         raise HostError("host_action_failed") from exc
     try:
-
-        emit.document("run_start", "plan117_v5_run_start", "artifacts/plan117/run-start.json", {
-            "run_id": context.run_id, "approval_id": spec.approval_id,
-            "wall_started_at": actions.wall_now(), "monotonic_started_ns": actions.monotonic_ns()})
+        emit.document(
+            "run_start",
+            "plan117_v5_run_start",
+            "artifacts/plan117/run-start.json",
+            {
+                "run_id": context.run_id,
+                "approval_id": spec.approval_id,
+                "wall_started_at": actions.wall_now(),
+                "monotonic_started_ns": actions.monotonic_ns(),
+            },
+        )
         emit.observe("path_key", emit.artifact("plan117_v5_path_key", PATH_KEY_LOCATOR, None, "application/json"))
-        emit.document("source", "plan117_v5_source", "artifacts/plan117/source.json", {
-            "historical_pins": dict(contract.HISTORICAL_PINS), "approved_source_commit": spec.source_commit,
-            "actual_source_commit": source.actual_source_commit, "actual_source_tree": source.actual_source_tree,
-            "tracked_diff_sha256": source.tracked_diff_sha256, "untracked_digest_sha256": source.untracked_digest_sha256,
-            "normal_source_sha256_before": actions.normal_source_digest(normal_root),
-            "descriptor_fixture_sha256": inputs.descriptor_fixture_sha256, "launch_config_sha256": LAUNCH_CONFIG_SHA256,
-            "budget_policy_sha256": spec.budget_policy_sha256})
+        emit.document(
+            "source",
+            "plan117_v5_source",
+            "artifacts/plan117/source.json",
+            {
+                "historical_pins": dict(contract.HISTORICAL_PINS),
+                "approved_source_commit": spec.source_commit,
+                "actual_source_commit": source.actual_source_commit,
+                "actual_source_tree": source.actual_source_tree,
+                "tracked_diff_sha256": source.tracked_diff_sha256,
+                "untracked_digest_sha256": source.untracked_digest_sha256,
+                "normal_source_sha256_before": actions.normal_source_digest(normal_root),
+                "descriptor_fixture_sha256": inputs.descriptor_fixture_sha256,
+                "launch_config_sha256": LAUNCH_CONFIG_SHA256,
+                "budget_policy_sha256": spec.budget_policy_sha256,
+            },
+        )
         zed = actions.zed_identity()
         identities = [capture_path_identity("zed_executable", zed.executable, "file")]
         interpreter = actions.interpreter.resolve(strict=True)
         if identities[0]["sha256"] != zed.executable_sha256:
             raise HostError("zed_identity_mismatch")
-        emit.document("client", "plan117_v5_client", "artifacts/plan117/client.json", {
-            "executable_sha256": zed.executable_sha256, "cli_version": zed.cli_version,
-            "app_version": zed.app_version, "source_revision": zed.source_revision})
-        identities += [capture_path_identity("capture_root", context.capture_root, "directory"),
-                       capture_path_identity("normal_source_root", normal_root, "directory"),
-                       capture_path_identity("run_root", run_root, "directory")]
+        emit.document(
+            "client",
+            "plan117_v5_client",
+            "artifacts/plan117/client.json",
+            {
+                "executable_sha256": zed.executable_sha256,
+                "cli_version": zed.cli_version,
+                "app_version": zed.app_version,
+                "source_revision": zed.source_revision,
+            },
+        )
+        identities += [
+            capture_path_identity("capture_root", context.capture_root, "directory"),
+            capture_path_identity("normal_source_root", normal_root, "directory"),
+            capture_path_identity("run_root", run_root, "directory"),
+        ]
         run_root_text = identities[-1]["canonical_path"]
         identities.append(capture_path_identity("interpreter", interpreter, "file"))
         if not all(are_disjoint(item["canonical_path"], run_root_text) for item in identities[1:3]):
@@ -1008,18 +1108,31 @@ def collect_current_client_gate(inputs: CollectInputs, actions: HostActions) -> 
             if launcher.read_bytes() != render_launcher_bytes(source_root, report):
                 raise HostError("launcher_mismatch")
             sources[kind] = (source_root, launcher, report)
-            identities += [capture_path_identity(f"isolated_source:{kind}", source_root, "directory"),
-                           capture_path_identity(f"launcher:{kind}", launcher, "file")]
-            records.append({"source_kind": kind, "root_role": f"isolated_source:{kind}", "launcher_role": f"launcher:{kind}",
-                            "launcher_sha256": contract.sha256_hex(launcher.read_bytes()), "spec_sha256": contract.sha256_hex(spec_bytes),
-                            "patch_sha256": patch_sha256(kind, inputs.fixture)})
+            identities += [
+                capture_path_identity(f"isolated_source:{kind}", source_root, "directory"),
+                capture_path_identity(f"launcher:{kind}", launcher, "file"),
+            ]
+            records.append(
+                {
+                    "source_kind": kind,
+                    "root_role": f"isolated_source:{kind}",
+                    "launcher_role": f"launcher:{kind}",
+                    "launcher_sha256": contract.sha256_hex(launcher.read_bytes()),
+                    "spec_sha256": contract.sha256_hex(spec_bytes),
+                    "patch_sha256": patch_sha256(kind, inputs.fixture),
+                }
+            )
         emit.document("isolated_sources", "plan117_v5_isolated_sources", "artifacts/plan117/isolated-sources.json", {"sources": records})
         for arm_id in contract.ARM_IDS:
             for leaf in ("profile", "workspace"):
                 directory = run_root / "arms" / arm_id / leaf
                 directory.mkdir(parents=True)
                 identities.append(capture_path_identity(f"{leaf}:{arm_id}", directory, "directory"))
-        if not all(is_beneath(item["canonical_path"], run_root_text) for item in identities if item["role"].split(":")[0] in {"isolated_source", "launcher", "profile", "workspace"}):
+        if not all(
+            is_beneath(item["canonical_path"], run_root_text)
+            for item in identities
+            if item["role"].split(":")[0] in {"isolated_source", "launcher", "profile", "workspace"}
+        ):
             raise HostError("root_escape")
     except Exception as exc:
         # Refused before any launch: leave no scratch behind (the run directory keeps what was recorded).
@@ -1052,7 +1165,7 @@ def collect_current_client_gate(inputs: CollectInputs, actions: HostActions) -> 
     finally:
         try:
             recovered = workspace_approvals is None or workspace_approvals.recover(processes_stopped=processes_stopped)
-        except (Exception, KeyboardInterrupt):
+        except Exception, KeyboardInterrupt:
             recovered = False
 
     def tail_record(kind: str, body: dict[str, Any]) -> None:
@@ -1064,8 +1177,10 @@ def collect_current_client_gate(inputs: CollectInputs, actions: HostActions) -> 
             pass
 
     try:
-        tail_record("path_custody", {
-            "captured_monotonic_ns": actions.monotonic_ns(), "identities": sorted(identities, key=lambda item: item["role"])})
+        tail_record(
+            "path_custody",
+            {"captured_monotonic_ns": actions.monotonic_ns(), "identities": sorted(identities, key=lambda item: item["role"])},
+        )
         try:
             restored: str | None = actions.normal_source_digest(normal_root)
         except Exception as exc:
@@ -1082,24 +1197,51 @@ def collect_current_client_gate(inputs: CollectInputs, actions: HostActions) -> 
                 removed = True
             except OSError:
                 pass
-    tail_record("cleanup", {
-        "started_monotonic_ns": started, "ended_monotonic_ns": actions.monotonic_ns(),
-        "targets": [{"role": "run_root", "removed": removed, "absent_after": not run_root.exists()}]})
+    tail_record(
+        "cleanup",
+        {
+            "started_monotonic_ns": started,
+            "ended_monotonic_ns": actions.monotonic_ns(),
+            "targets": [{"role": "run_root", "removed": removed, "absent_after": not run_root.exists()}],
+        },
+    )
     tail_record("run_end", {"wall_ended_at": actions.wall_now(), "monotonic_ended_ns": actions.monotonic_ns(), "aborted": aborted})
-    return CollectionBatch(collector_id=COLLECTOR_ID, contract_version=CONTRACT_VERSION,observations=tuple(emit.observations), artifacts=tuple(emit.artifacts))
+    return CollectionBatch(
+        collector_id=COLLECTOR_ID, contract_version=CONTRACT_VERSION, observations=tuple(emit.observations), artifacts=tuple(emit.artifacts)
+    )
 
 
-def _collect_launch(emit: _Emitter, actions: HostActions, fixture: contract.DescriptorFixture, run_root: Path,
-                    sources: dict[str, tuple[Path, Path, Path]], arm_id: str, launch_id: str, identities: list[dict[str, Any]],
-                    approval: LaunchApproval, interpreter: Path) -> None:
+def _collect_launch(
+    emit: _Emitter,
+    actions: HostActions,
+    fixture: contract.DescriptorFixture,
+    run_root: Path,
+    sources: dict[str, tuple[Path, Path, Path]],
+    arm_id: str,
+    launch_id: str,
+    identities: list[dict[str, Any]],
+    approval: LaunchApproval,
+    interpreter: Path,
+) -> None:
     kind = contract.source_kind_for_arm(arm_id)
     source_root, launcher, report = sources[kind]
     report.unlink(missing_ok=True)
     profile = run_root / "arms" / arm_id / "profile"
     relay_dir = run_root / "relay" / arm_id / launch_id
     request = LaunchRequest(
-        arm_id, launch_id, kind, source_root, launcher, report, profile, run_root / "arms" / arm_id / "workspace",
-        relay_dir, fixture, approval, f"sess_{secrets.token_hex(12)}", interpreter,
+        arm_id,
+        launch_id,
+        kind,
+        source_root,
+        launcher,
+        report,
+        profile,
+        run_root / "arms" / arm_id / "workspace",
+        relay_dir,
+        fixture,
+        approval,
+        f"sess_{secrets.token_hex(12)}",
+        interpreter,
     )
     base = f"artifacts/plan117/arms/{arm_id}/{launch_id}"
     try:
@@ -1119,8 +1261,10 @@ def _collect_launch(emit: _Emitter, actions: HostActions, fixture: contract.Desc
                     if path.is_file():
                         with path.open("rb") as stream:
                             payload = stream.read(os.fstat(stream.fileno()).st_size)
-                        emit.artifact(f"plan117_v5_relay:{arm_id}:{launch_id}:{name}", f"{base}/relay/{name}", payload, "application/octet-stream")
-                except (OSError, HostError):
+                        emit.artifact(
+                            f"plan117_v5_relay:{arm_id}:{launch_id}:{name}", f"{base}/relay/{name}", payload, "application/octet-stream"
+                        )
+                except OSError, HostError:
                     continue
         except (Exception, KeyboardInterrupt) as capture_error:
             # A secondary capture failure cannot authorize approval recovery.
@@ -1133,13 +1277,39 @@ def _collect_launch(emit: _Emitter, actions: HostActions, fixture: contract.Desc
     emit.checkpoint_pending = True
     for name in _RELAY_FILES:
         path = relay_dir / name
-        emit.artifact(f"plan117_v5_relay:{arm_id}:{launch_id}:{name}", f"{base}/relay/{name}", path.read_bytes() if path.is_file() else b"", "application/octet-stream")
-    emit.artifact(f"plan117_v5_closure:{arm_id}:{launch_id}", f"{base}/module-closure.json", report.read_bytes() if report.is_file() else b"", "application/json")
-    emit.document("launch", f"plan117_v5_launch:{arm_id}:{launch_id}", f"{base}/launch.json", {
-        "arm_id": arm_id, "launch_id": launch_id, "source_kind": kind, "started_ns": result.started_ns,
-        "ended_ns": result.ended_ns, "zed_exit_code": result.zed_exit_code, "timed_out": result.timed_out,
-        "approval_id": approval.approval_id, "record_digest": approval.record_digest, "workspace_digest": approval.workspace_digest,
-        "launch_session_id": request.launch_session_id, "audit_event": result.audit_event}, arm_id, launch_id)
+        emit.artifact(
+            f"plan117_v5_relay:{arm_id}:{launch_id}:{name}",
+            f"{base}/relay/{name}",
+            path.read_bytes() if path.is_file() else b"",
+            "application/octet-stream",
+        )
+    emit.artifact(
+        f"plan117_v5_closure:{arm_id}:{launch_id}",
+        f"{base}/module-closure.json",
+        report.read_bytes() if report.is_file() else b"",
+        "application/json",
+    )
+    emit.document(
+        "launch",
+        f"plan117_v5_launch:{arm_id}:{launch_id}",
+        f"{base}/launch.json",
+        {
+            "arm_id": arm_id,
+            "launch_id": launch_id,
+            "source_kind": kind,
+            "started_ns": result.started_ns,
+            "ended_ns": result.ended_ns,
+            "zed_exit_code": result.zed_exit_code,
+            "timed_out": result.timed_out,
+            "approval_id": approval.approval_id,
+            "record_digest": approval.record_digest,
+            "workspace_digest": approval.workspace_digest,
+            "launch_session_id": request.launch_session_id,
+            "audit_event": result.audit_event,
+        },
+        arm_id,
+        launch_id,
+    )
     label = f"after_{launch_id}"
     location = actions.locate_database(profile)
     role = f"database:{arm_id}:{label}"
@@ -1155,9 +1325,20 @@ def _collect_launch(emit: _Emitter, actions: HostActions, fixture: contract.Desc
         presence[file_role] = sidecar is not None and sidecar.is_file()
         if sidecar is not None and presence[file_role]:
             identities.append(capture_path_identity(f"{role}:{file_role}", sidecar, "file"))
-            emit.artifact(f"plan117_v5_db:{arm_id}:{label}:{file_role}", f"{db_base}/db.sqlite-{file_role}", sidecar.read_bytes(), "application/octet-stream")
-    emit.document("checkpoint", f"plan117_v5_checkpoint:{arm_id}:{label}", f"artifacts/plan117/arms/{arm_id}/{label}/checkpoint.json", {
-        "arm_id": arm_id, "label": label, "copied_monotonic_ns": actions.monotonic_ns(), "presence": presence}, arm_id, launch_id)
+            emit.artifact(
+                f"plan117_v5_db:{arm_id}:{label}:{file_role}",
+                f"{db_base}/db.sqlite-{file_role}",
+                sidecar.read_bytes(),
+                "application/octet-stream",
+            )
+    emit.document(
+        "checkpoint",
+        f"plan117_v5_checkpoint:{arm_id}:{label}",
+        f"artifacts/plan117/arms/{arm_id}/{label}/checkpoint.json",
+        {"arm_id": arm_id, "label": label, "copied_monotonic_ns": actions.monotonic_ns(), "presence": presence},
+        arm_id,
+        launch_id,
+    )
     emit.checkpoint_pending = False
     if result.interrupted:
         raise HostError("run_interrupted")
@@ -1193,10 +1374,12 @@ def _transitions_valid(batch: CollectionBatch, aborted: bool) -> bool:
             return False
         previous = observation.monotonic_offset_ns
         correlation = dict(observation.correlation)
-        tokens.append((observation.observation_kind.removeprefix("plan117_v5_"), correlation.get("arm_id", ""), correlation.get("launch_id", "")))
+        tokens.append(
+            (observation.observation_kind.removeprefix("plan117_v5_"), correlation.get("arm_id", ""), correlation.get("launch_id", ""))
+        )
     tail = [(kind, "", "") for kind in _TAIL_KINDS]
     body = tokens[: len(tokens) - len(tail)]
-    if tokens[len(body):] != tail:
+    if tokens[len(body) :] != tail:
         return False
     expected = _expected_transitions()
     return body == expected[: len(body)] and len(body) >= len(_HEAD_KINDS) if aborted else body == expected
@@ -1240,18 +1423,33 @@ class _Artifacts:
             document = contract.strict_json_loads(payload if payload is not None else b"")
         except contract.ContractError:
             document = None
-        if type(document) is not dict or set(document) != {"schema", "kind", *keys} or (document.get("schema"), document.get("kind")) != (ARTIFACT_SCHEMA, kind):
+        if (
+            type(document) is not dict
+            or set(document) != {"schema", "kind", *keys}
+            or (document.get("schema"), document.get("kind")) != (ARTIFACT_SCHEMA, kind)
+        ):
             self.failures.append("artifact_malformed")
             return {"schema": None, "kind": None, **dict.fromkeys(keys)}
         return document
 
 
-_SOURCE_DOC_KEYS = ("historical_pins", "approved_source_commit", "actual_source_commit", "actual_source_tree", "tracked_diff_sha256",
-                    "untracked_digest_sha256", "normal_source_sha256_before", "descriptor_fixture_sha256", "launch_config_sha256", "budget_policy_sha256")
+_SOURCE_DOC_KEYS = (
+    "historical_pins",
+    "approved_source_commit",
+    "actual_source_commit",
+    "actual_source_tree",
+    "tracked_diff_sha256",
+    "untracked_digest_sha256",
+    "normal_source_sha256_before",
+    "descriptor_fixture_sha256",
+    "launch_config_sha256",
+    "budget_policy_sha256",
+)
 
 
-def derive_raw_document(context: RunContext, batches: Sequence[CollectionBatch], *, provisional_sha256: str | None,
-                        ingress_failures: Sequence[str] = ()) -> dict[str, Any]:
+def derive_raw_document(
+    context: RunContext, batches: Sequence[CollectionBatch], *, provisional_sha256: str | None, ingress_failures: Sequence[str] = ()
+) -> dict[str, Any]:
     if len(batches) != 1 or batches[0].collector_id != COLLECTOR_ID:
         raise HostError("collector_batch_mismatch")
     batch = batches[0]
@@ -1279,8 +1477,11 @@ def derive_raw_document(context: RunContext, batches: Sequence[CollectionBatch],
     custody = art.document("plan117_v5_path_custody", "path_custody", ("captured_monotonic_ns", "identities"))
     cleanup = art.document("plan117_v5_cleanup", "cleanup", ("started_monotonic_ns", "ended_monotonic_ns", "targets"))
     identities = custody["identities"] if type(custody["identities"]) is list else []
-    roots = {item["role"]: item["canonical_path"] for item in identities
-             if type(item) is dict and type(item.get("role")) is str and type(item.get("canonical_path")) is str}
+    roots = {
+        item["role"]: item["canonical_path"]
+        for item in identities
+        if type(item) is dict and type(item.get("role")) is str and type(item.get("canonical_path")) is str
+    }
     if len(roots) != len(identities):
         failures.append("path_custody_malformed")
     arms = []
@@ -1290,41 +1491,78 @@ def derive_raw_document(context: RunContext, batches: Sequence[CollectionBatch],
             launch_key = f"{arm_id}:{launch_id}"
             checkpoint_key = f"{arm_id}:after_{launch_id}"
             # A missing record affects custody, but must not hide independently captured payloads.
-            if (f"plan117_v5_launch:{launch_key}" in art.by_role or f"plan117_v5_closure:{launch_key}" in art.by_role
-                    or any(f"plan117_v5_relay:{launch_key}:{name}" in art.by_role for name in _RELAY_FILES)):
+            if (
+                f"plan117_v5_launch:{launch_key}" in art.by_role
+                or f"plan117_v5_closure:{launch_key}" in art.by_role
+                or any(f"plan117_v5_relay:{launch_key}:{name}" in art.by_role for name in _RELAY_FILES)
+            ):
                 launches.append(_derive_launch(art, arm_id, launch_id, roots))
-            if (f"plan117_v5_checkpoint:{checkpoint_key}" in art.by_role
-                    or any(f"plan117_v5_db:{checkpoint_key}:{role}" in art.by_role for role in ("main", "wal", "shm"))):
+            if f"plan117_v5_checkpoint:{checkpoint_key}" in art.by_role or any(
+                f"plan117_v5_db:{checkpoint_key}:{role}" in art.by_role for role in ("main", "wal", "shm")
+            ):
                 checkpoints.append(_derive_checkpoint(art, arm_id, launch_id))
         if launches or checkpoints:
-            arms.append({"arm_id": arm_id, "profile_role": f"profile:{arm_id}", "workspace_role": f"workspace:{arm_id}", "launches": launches, "checkpoints": checkpoints})
+            arms.append(
+                {
+                    "arm_id": arm_id,
+                    "profile_role": f"profile:{arm_id}",
+                    "workspace_role": f"workspace:{arm_id}",
+                    "launches": launches,
+                    "checkpoints": checkpoints,
+                }
+            )
     bundle = json.loads((run_dir / "raw-bundle.json").read_text(encoding="utf-8"))
     return {
-        "schema": contract.RAW_SCHEMA, "evidence_kind": contract.EVIDENCE_KIND_GATE, "scenario_id": context.scenario_id,
-        "scenario_sha256": context.scenario_sha256, "run_id": context.run_id, "approval_id": start["approval_id"],
-        "raw_bundle_sha256": bundle["bundle_sha256"], "provisional_classification_sha256": provisional_sha256,
-        "aborted": end["aborted"], "custody_failures": sorted(set(failures)),
-        "run_window": {"wall_started_at": start["wall_started_at"], "wall_ended_at": end["wall_ended_at"],
-                       "monotonic_started_ns": start["monotonic_started_ns"], "monotonic_ended_ns": end["monotonic_ended_ns"]},
-        "source": {**{key: source[key] for key in _SOURCE_DOC_KEYS}, "normal_source_sha256_after": restoration["normal_source_sha256_after"]},
-        "client": {"executable_role": "zed_executable", **{key: client[key] for key in ("executable_sha256", "cli_version", "app_version", "source_revision")}},
-        "isolated_sources": isolated["sources"], "path_identities": custody["identities"], "path_commitment_key_hex": None if run_key is None else run_key.hex(),
+        "schema": contract.RAW_SCHEMA,
+        "evidence_kind": contract.EVIDENCE_KIND_GATE,
+        "scenario_id": context.scenario_id,
+        "scenario_sha256": context.scenario_sha256,
+        "run_id": context.run_id,
+        "approval_id": start["approval_id"],
+        "raw_bundle_sha256": bundle["bundle_sha256"],
+        "provisional_classification_sha256": provisional_sha256,
+        "aborted": end["aborted"],
+        "custody_failures": sorted(set(failures)),
+        "run_window": {
+            "wall_started_at": start["wall_started_at"],
+            "wall_ended_at": end["wall_ended_at"],
+            "monotonic_started_ns": start["monotonic_started_ns"],
+            "monotonic_ended_ns": end["monotonic_ended_ns"],
+        },
+        "source": {
+            **{key: source[key] for key in _SOURCE_DOC_KEYS},
+            "normal_source_sha256_after": restoration["normal_source_sha256_after"],
+        },
+        "client": {
+            "executable_role": "zed_executable",
+            **{key: client[key] for key in ("executable_sha256", "cli_version", "app_version", "source_revision")},
+        },
+        "isolated_sources": isolated["sources"],
+        "path_identities": custody["identities"],
+        "path_commitment_key_hex": None if run_key is None else run_key.hex(),
         "arms": arms,
-        "custody": {"path_custody_monotonic_ns": custody["captured_monotonic_ns"],
-                    "cleanup": {key: cleanup[key] for key in ("started_monotonic_ns", "ended_monotonic_ns", "targets")}},
+        "custody": {
+            "path_custody_monotonic_ns": custody["captured_monotonic_ns"],
+            "cleanup": {key: cleanup[key] for key in ("started_monotonic_ns", "ended_monotonic_ns", "targets")},
+        },
     }
 
 
 def _matches_audit_event(event: Any, approval_id: Any, workspace_digest: Any, session: Any) -> bool:
     return (
         type(event) is dict
-        and type(approval_id) is str and re.fullmatch(r"appr_[0-9a-f]{24}", approval_id) is not None
-        and type(workspace_digest) is str and _HEX64.fullmatch(workspace_digest) is not None
-        and type(session) is str and re.fullmatch(r"sess_[0-9a-f]{24}", session) is not None
-        and event.get("event_type") == "authorization" and event.get("final_reason_code") == "AUTHORIZED"
-        and event.get("approval_mode") == "durable" and event.get("approval_migration_disposition") == "none"
-        and (event.get("approval_id"), event.get("workspace_digest"), event.get("launch_session_id")) ==
-            (approval_id, workspace_digest, session)
+        and type(approval_id) is str
+        and re.fullmatch(r"appr_[0-9a-f]{24}", approval_id) is not None
+        and type(workspace_digest) is str
+        and _HEX64.fullmatch(workspace_digest) is not None
+        and type(session) is str
+        and re.fullmatch(r"sess_[0-9a-f]{24}", session) is not None
+        and event.get("event_type") == "authorization"
+        and event.get("final_reason_code") == "AUTHORIZED"
+        and event.get("approval_mode") == "durable"
+        and event.get("approval_migration_disposition") == "none"
+        and (event.get("approval_id"), event.get("workspace_digest"), event.get("launch_session_id"))
+        == (approval_id, workspace_digest, session)
     )
 
 
@@ -1339,7 +1577,9 @@ def _verify_launch_argv(art: _Artifacts, record: dict[str, Any], arm_id: str, la
         interpreter = roots["interpreter"]
         launcher = roots[f"launcher:{record['source_kind']}"]
         workspace = roots[f"workspace:{arm_id}"]
-        if not all(type(value) is str for value in (interpreter, launcher, workspace, identifier, digest, session)) or not _HEX64.fullmatch(digest):
+        if not all(type(value) is str for value in (interpreter, launcher, workspace, identifier, digest, session)) or not _HEX64.fullmatch(
+            digest
+        ):
             raise ValueError
         payload = art.bytes(f"plan117_v5_relay:{arm_id}:{launch_id}:relay-summary.json")
         observed = contract.strict_json_loads(payload or b"{}")["child_argv"]
@@ -1350,21 +1590,34 @@ def _verify_launch_argv(art: _Artifacts, record: dict[str, Any], arm_id: str, la
             observed[index] = _canonical_text(observed[index])
         if observed != expected:
             raise ValueError
-    except (ValueError, TypeError, KeyError, contract.ContractError):
+    except ValueError, TypeError, KeyError, contract.ContractError:
         art.failures.append("launch_argv_mismatch")
 
 
 def _derive_launch(art: _Artifacts, arm_id: str, launch_id: str, roots: dict[Any, Any]) -> dict[str, Any]:
-    record = art.document(f"plan117_v5_launch:{arm_id}:{launch_id}", "launch", (
-        "arm_id", "launch_id", "source_kind", "started_ns", "ended_ns", "zed_exit_code", "timed_out",
-        "approval_id", "record_digest", "workspace_digest", "launch_session_id", "audit_event",
-    ))
+    record = art.document(
+        f"plan117_v5_launch:{arm_id}:{launch_id}",
+        "launch",
+        (
+            "arm_id",
+            "launch_id",
+            "source_kind",
+            "started_ns",
+            "ended_ns",
+            "zed_exit_code",
+            "timed_out",
+            "approval_id",
+            "record_digest",
+            "workspace_digest",
+            "launch_session_id",
+            "audit_event",
+        ),
+    )
     _verify_launch_argv(art, record, arm_id, launch_id, roots)
     if (record["arm_id"], record["launch_id"]) != (arm_id, launch_id):
         art.failures.append("launch_record_mismatch")
     payloads = {
-        name: payload for name in _RELAY_FILES
-        if (payload := art.bytes(f"plan117_v5_relay:{arm_id}:{launch_id}:{name}")) is not None
+        name: payload for name in _RELAY_FILES if (payload := art.bytes(f"plan117_v5_relay:{arm_id}:{launch_id}:{name}")) is not None
     }
     try:
         with tempfile.TemporaryDirectory(prefix="p117v5-relay-") as scratch:
@@ -1396,18 +1649,29 @@ def _derive_launch(art: _Artifacts, arm_id: str, launch_id: str, roots: dict[Any
     events = wire.events
     requests = [e for e in events if e["kind"] == "request" and e["direction"] == "zed_to_agent"]
     return {
-        "launch_id": launch_id, "source_kind": record["source_kind"],
-        "monotonic_started_ns": record["started_ns"], "monotonic_ended_ns": record["ended_ns"],
-        "module_closure": closure, "initialize": wire.initialize, "wire": events,
+        "launch_id": launch_id,
+        "source_kind": record["source_kind"],
+        "monotonic_started_ns": record["started_ns"],
+        "monotonic_ended_ns": record["ended_ns"],
+        "module_closure": closure,
+        "initialize": wire.initialize,
+        "wire": events,
         "counts": {
             "initialize": sum(e["method"] == "initialize" for e in requests),
             "session_new": sum(e["method"] == "session/new" for e in requests),
             "session_load": sum(e["method"] == "session/load" for e in requests),
             "session_prompt": sum(e["method"] == "session/prompt" for e in requests),
-            "session_update": sum(e["kind"] == "notification" and e["direction"] == "agent_to_zed" and e["method"] == "session/update" for e in events),
+            "session_update": sum(
+                e["kind"] == "notification" and e["direction"] == "agent_to_zed" and e["method"] == "session/update" for e in events
+            ),
         },
         "undecodable_bytes": wire.undecodable,
-        "shutdown": {"mechanism": mechanism, "agent_stdin_eof": wire.stdin_eof, "child_exit_code": wire.child_exit_code, "zed_exit_code": record["zed_exit_code"]},
+        "shutdown": {
+            "mechanism": mechanism,
+            "agent_stdin_eof": wire.stdin_eof,
+            "child_exit_code": wire.child_exit_code,
+            "zed_exit_code": record["zed_exit_code"],
+        },
     }
 
 
@@ -1426,10 +1690,16 @@ def _derive_checkpoint(art: _Artifacts, arm_id: str, launch_id: str) -> dict[str
         payload = art.bytes(role) if captured else None
         if payload is not None:
             payloads[file_role] = payload
-        files.append({
-            "file_role": file_role, "presence": "present" if payload is not None else "absent",
-            "path_role": None if payload is None else (f"database:{arm_id}:{label}" if file_role == "main" else f"database:{arm_id}:{label}:{file_role}"),
-            "copy_sha256": _EMPTY if payload is None else contract.sha256_hex(payload)})
+        files.append(
+            {
+                "file_role": file_role,
+                "presence": "present" if payload is not None else "absent",
+                "path_role": None
+                if payload is None
+                else (f"database:{arm_id}:{label}" if file_role == "main" else f"database:{arm_id}:{label}:{file_role}"),
+                "copy_sha256": _EMPTY if payload is None else contract.sha256_hex(payload),
+            }
+        )
 
     binding = DatabaseBinding(False, None, None)
     if "main" in payloads:
@@ -1443,8 +1713,15 @@ def _derive_checkpoint(art: _Artifacts, arm_id: str, launch_id: str) -> dict[str
             art.failures.append("checkpoint_copy_unreadable")
     if binding.cleanup_failed:
         art.failures.append("checkpoint_copy_cleanup_failed")
-    return {"label": label, "copied_monotonic_ns": record["copied_monotonic_ns"], "files": files, "readable": binding.readable,
-            "thread_id": binding.thread_id, "session_binding": binding.session_binding, "closed_copy": True}
+    return {
+        "label": label,
+        "copied_monotonic_ns": record["copied_monotonic_ns"],
+        "files": files,
+        "readable": binding.readable,
+        "thread_id": binding.thread_id,
+        "session_binding": binding.session_binding,
+        "closed_copy": True,
+    }
 
 
 # --------------------------------------------------------------------------- two-phase redaction
@@ -1487,14 +1764,36 @@ def _write_once(path: Path, payload: bytes) -> None:
 
 _BUNDLE_KEYS = ("schema", "complete", "scenario_id", "run_id", "scenario_sha256", "batches", "bundle_sha256")
 _BATCH_KEYS = ("collector_id", "contract_version", "observations", "artifacts")
-_OBSERVATION_KEYS = ("schema", "scenario_id", "run_id", "collector_id", "sequence", "monotonic_offset_ns", "observed_at",
-                     "observation_kind", "correlation", "artifact_role", "artifact_sha256", "reason_code")
+_OBSERVATION_KEYS = (
+    "schema",
+    "scenario_id",
+    "run_id",
+    "collector_id",
+    "sequence",
+    "monotonic_offset_ns",
+    "observed_at",
+    "observation_kind",
+    "correlation",
+    "artifact_role",
+    "artifact_sha256",
+    "reason_code",
+)
 _ARTIFACT_KEYS = ("role", "media_type", "relative_locator", "sha256", "size_bytes")
 _LOCATOR = re.compile(r"^(?!/)(?!.*(?:^|/)\.\.(?:/|$))[A-Za-z0-9._/-]+$")
 
 
-_LOADER_ENVELOPE_CODES = frozenset({"relative_path_rejected", "partial_stage", "bundle_missing", "invalid_json", "unknown_schema",
-                                    "foreign_run_id", "foreign_scenario_id", "digest_mismatch"})
+_LOADER_ENVELOPE_CODES = frozenset(
+    {
+        "relative_path_rejected",
+        "partial_stage",
+        "bundle_missing",
+        "invalid_json",
+        "unknown_schema",
+        "foreign_run_id",
+        "foreign_scenario_id",
+        "digest_mismatch",
+    }
+)
 
 
 def strict_bundle_ingress(context: RunContext) -> tuple[tuple[str, ...], tuple[CollectionBatch, ...] | None]:
@@ -1521,17 +1820,22 @@ def strict_bundle_ingress(context: RunContext) -> tuple[tuple[str, ...], tuple[C
     try:
         payload = (run_dir / "raw-bundle.json").read_bytes()
         document = json.loads(payload)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return ("raw_bundle_ingress_invalid",), None
     try:
         contract.strict_json_loads(payload)
     except contract.ContractError:
         bad()
     envelope = {key: value for key, value in document.items() if key != "bundle_sha256"} if type(document) is dict else {}
-    if (not envelope or "bundle_sha256" not in document or document.get("complete") is not True or type(document.get("batches")) is not list
-            or (document.get("schema"), document.get("run_id"), document.get("scenario_id"), document.get("scenario_sha256"))
-            != (RAW_BUNDLE_SCHEMA, context.run_id, context.scenario_id, context.scenario_sha256)
-            or document["bundle_sha256"] != _payload_sha256(envelope)):
+    if (
+        not envelope
+        or "bundle_sha256" not in document
+        or document.get("complete") is not True
+        or type(document.get("batches")) is not list
+        or (document.get("schema"), document.get("run_id"), document.get("scenario_id"), document.get("scenario_sha256"))
+        != (RAW_BUNDLE_SCHEMA, context.run_id, context.scenario_id, context.scenario_sha256)
+        or document["bundle_sha256"] != _payload_sha256(envelope)
+    ):
         return ("raw_bundle_ingress_invalid",), None
     if set(document) != set(_BUNDLE_KEYS):
         bad()
@@ -1560,18 +1864,31 @@ def strict_bundle_ingress(context: RunContext) -> tuple[tuple[str, ...], tuple[C
             if set(observation) != set(_OBSERVATION_KEYS):
                 bad()
             correlation = observation["correlation"]
-            if not (all(text(observation[key]) for key in ("schema", "scenario_id", "run_id", "collector_id", "observed_at", "observation_kind"))
-                    and count(observation["sequence"]) and count(observation["monotonic_offset_ns"])
-                    and all(observation[key] is None or text(observation[key]) for key in ("artifact_role", "artifact_sha256", "reason_code"))
-                    and type(correlation) is list
-                    and all(type(pair) is list and len(pair) == 2 and text(pair[0]) and text(pair[1]) for pair in correlation)):
+            if not (
+                all(
+                    text(observation[key]) for key in ("schema", "scenario_id", "run_id", "collector_id", "observed_at", "observation_kind")
+                )
+                and count(observation["sequence"])
+                and count(observation["monotonic_offset_ns"])
+                and all(observation[key] is None or text(observation[key]) for key in ("artifact_role", "artifact_sha256", "reason_code"))
+                and type(correlation) is list
+                and all(type(pair) is list and len(pair) == 2 and text(pair[0]) and text(pair[1]) for pair in correlation)
+            ):
                 bad()
                 continue
-            if (observation["schema"], observation["run_id"], observation["scenario_id"]) != (OBSERVATION_SCHEMA, context.run_id, context.scenario_id):
+            if (observation["schema"], observation["run_id"], observation["scenario_id"]) != (
+                OBSERVATION_SCHEMA,
+                context.run_id,
+                context.scenario_id,
+            ):
                 codes.add("raw_bundle_identity_mismatch")
                 continue
-            observations.append(Observation(**{key: observation[key] for key in _OBSERVATION_KEYS if key != "correlation"},
-                                            correlation=tuple((key, value) for key, value in correlation)))
+            observations.append(
+                Observation(
+                    **{key: observation[key] for key in _OBSERVATION_KEYS if key != "correlation"},
+                    correlation=tuple((key, value) for key, value in correlation),
+                )
+            )
         for artifact in containers["artifacts"]:
             if type(artifact) is not dict or not set(_ARTIFACT_KEYS) <= set(artifact):
                 bad()
@@ -1579,17 +1896,32 @@ def strict_bundle_ingress(context: RunContext) -> tuple[tuple[str, ...], tuple[C
             if set(artifact) != set(_ARTIFACT_KEYS):
                 bad()
             locator = artifact["relative_locator"]
-            if not (text(locator) and _LOCATOR.fullmatch(locator) and "\\" not in locator
-                    and run_dir.joinpath(*locator.split("/")).resolve().is_relative_to(run_dir.resolve())):
+            if not (
+                text(locator)
+                and _LOCATOR.fullmatch(locator)
+                and "\\" not in locator
+                and run_dir.joinpath(*locator.split("/")).resolve().is_relative_to(run_dir.resolve())
+            ):
                 codes.add("artifact_locator_invalid")
                 continue
-            if not (text(artifact["role"]) and text(artifact["media_type"]) and text(artifact["sha256"])
-                    and _HEX64.fullmatch(artifact["sha256"]) and count(artifact["size_bytes"])):
+            if not (
+                text(artifact["role"])
+                and text(artifact["media_type"])
+                and text(artifact["sha256"])
+                and _HEX64.fullmatch(artifact["sha256"])
+                and count(artifact["size_bytes"])
+            ):
                 bad()
                 continue
             artifacts.append(CapturedArtifact(**{key: artifact[key] for key in _ARTIFACT_KEYS}))
-        batches.append(CollectionBatch(collector_id=batch["collector_id"], contract_version=batch["contract_version"],
-                                       observations=tuple(observations), artifacts=tuple(artifacts)))
+        batches.append(
+            CollectionBatch(
+                collector_id=batch["collector_id"],
+                contract_version=batch["contract_version"],
+                observations=tuple(observations),
+                artifacts=tuple(artifacts),
+            )
+        )
     return tuple(sorted(codes)), tuple(batches)
 
 
@@ -1602,7 +1934,11 @@ def compute_redaction(context: RunContext, *, identity_tokens: Sequence[str]) ->
     except (TypeError, KeyError, ValueError) as exc:
         # The shared loader's envelope verdict stands; past a verified envelope only its per-item conversion can fail,
         # which ingress already recorded. Fixed codes only: a conversion message would echo the malformed value.
-        code = exc.args[0] if type(exc) is ValueError and exc.args and isinstance(exc.args[0], str) and exc.args[0] in _LOADER_ENVELOPE_CODES else None
+        code = (
+            exc.args[0]
+            if type(exc) is ValueError and exc.args and isinstance(exc.args[0], str) and exc.args[0] in _LOADER_ENVELOPE_CODES
+            else None
+        )
         if code is not None or batches is None:
             raise HostError(code or "bundle_invalid") from None
     if batches is None:
@@ -1634,14 +1970,31 @@ def compute_redaction(context: RunContext, *, identity_tokens: Sequence[str]) ->
     sanitized_bytes = contract.canonical_json_bytes(sanitized)
     mapping_bytes = contract.canonical_json_bytes(mapping)
     mapping_binding = contract.commit_private_mapping(mapping_bytes, raw.run_key)
-    violations = list(contract.find_privacy_violations(sanitized, forbidden_strings=contract.private_forbidden_strings(raw), identity_tokens=identity_tokens))
+    violations = list(
+        contract.find_privacy_violations(
+            sanitized, forbidden_strings=contract.private_forbidden_strings(raw), identity_tokens=identity_tokens
+        )
+    )
     if contract.reduce_document(sanitized, layer="sanitized") != gate:
         violations.append("layer_disagreement")
-    report = contract.build_redaction_report(raw=raw, raw_manifest_sha256=contract.sha256_hex(raw_bytes), sanitized_bytes=sanitized_bytes, gate=gate, privacy_violations=violations)
+    report = contract.build_redaction_report(
+        raw=raw,
+        raw_manifest_sha256=contract.sha256_hex(raw_bytes),
+        sanitized_bytes=sanitized_bytes,
+        gate=gate,
+        privacy_violations=violations,
+    )
     _write_once(run_dir.joinpath(*RAW_MANIFEST_LOCATOR.split("/")), raw_bytes)
     _write_once(run_dir.joinpath(*MAPPING_LOCATOR.split("/")), mapping_bytes)
-    return StagedRedaction("quarantined" if violations else "awaiting_review", gate, raw, contract.sha256_hex(raw_bytes),
-                           mapping_binding, sanitized_bytes, contract.canonical_json_bytes(report))
+    return StagedRedaction(
+        "quarantined" if violations else "awaiting_review",
+        gate,
+        raw,
+        contract.sha256_hex(raw_bytes),
+        mapping_binding,
+        sanitized_bytes,
+        contract.canonical_json_bytes(report),
+    )
 
 
 def stage_redaction(context: RunContext, *, staging_root: Path, quarantine_root: Path, identity_tokens: Sequence[str]) -> StagedRedaction:
@@ -1681,8 +2034,9 @@ class PromotionStop(HostError):
         self.gate = gate
 
 
-def promote_with_receipt(context: RunContext, *, staging_root: Path, sanitized_root: Path, receipt_path: Path,
-                         identity_tokens: Sequence[str]) -> Path:
+def promote_with_receipt(
+    context: RunContext, *, staging_root: Path, sanitized_root: Path, receipt_path: Path, identity_tokens: Sequence[str]
+) -> Path:
     """Phase 2: recompute, require the staged bytes and an accepting bound receipt, then promote atomically."""
     staged = compute_redaction(context, identity_tokens=identity_tokens)
     raw = staged.raw
@@ -1702,16 +2056,33 @@ def promote_with_receipt(context: RunContext, *, staging_root: Path, sanitized_r
     sanitized_sha = contract.sha256_hex(staged.sanitized_bytes)
     try:
         receipt = contract.parse_private_review_receipt(contract.strict_json_loads(Path(receipt_path).read_bytes()))
-        contract.verify_receipt_binding(receipt, contract.ReceiptExpectation(
-            run_id=raw.run_id, scenario_id=raw.scenario_id, scenario_sha256=raw.scenario_sha256,
-            source_commit=raw.source.actual_source_commit, raw_manifest_sha256=str(staged.raw_manifest_sha256),
-            raw_bundle_sha256=raw.raw_bundle_sha256, sanitized_manifest_sha256=sanitized_sha, mapping_sha256=str(staged.mapping_sha256),
-            derivatives=[{"locator": SANITIZED_NAME, "sha256": sanitized_sha}], redaction_report_sha256=contract.sha256_hex(staged.report_bytes),
-            not_before=raw.run_window.wall_ended_at.strftime("%Y-%m-%dT%H:%M:%SZ")))
+        contract.verify_receipt_binding(
+            receipt,
+            contract.ReceiptExpectation(
+                run_id=raw.run_id,
+                scenario_id=raw.scenario_id,
+                scenario_sha256=raw.scenario_sha256,
+                source_commit=raw.source.actual_source_commit,
+                raw_manifest_sha256=str(staged.raw_manifest_sha256),
+                raw_bundle_sha256=raw.raw_bundle_sha256,
+                sanitized_manifest_sha256=sanitized_sha,
+                mapping_sha256=str(staged.mapping_sha256),
+                derivatives=[{"locator": SANITIZED_NAME, "sha256": sanitized_sha}],
+                redaction_report_sha256=contract.sha256_hex(staged.report_bytes),
+                not_before=raw.run_window.wall_ended_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            ),
+        )
     except contract.ContractError as exc:
         raise HostError(exc.code) from None
-    attestation = contract.build_attestation(raw=raw, raw_manifest_sha256=str(staged.raw_manifest_sha256), sanitized_bytes=staged.sanitized_bytes,
-                                             mapping_sha256=str(staged.mapping_sha256), report_bytes=staged.report_bytes, receipt=receipt, gate=staged.gate)
+    attestation = contract.build_attestation(
+        raw=raw,
+        raw_manifest_sha256=str(staged.raw_manifest_sha256),
+        sanitized_bytes=staged.sanitized_bytes,
+        mapping_sha256=str(staged.mapping_sha256),
+        report_bytes=staged.report_bytes,
+        receipt=receipt,
+        gate=staged.gate,
+    )
     # The receipt's reviewer identity is deliberately public, so only private values are scanned here.
     if contract.find_privacy_violations(attestation, forbidden_strings=contract.private_forbidden_strings(raw)):
         raise HostError("attestation_privacy_violation")
@@ -1778,13 +2149,15 @@ def git_blob_sha1(payload: bytes) -> str:
     return hashlib.sha1(b"blob %d\x00" % len(payload) + payload, usedforsecurity=False).hexdigest()
 
 
-def verify_invocation_record(record_path: Path, *, checkout_root: Path, checkout_commit: str, forbidden_roots: Sequence[Path], run_id: str) -> None:
+def verify_invocation_record(
+    record_path: Path, *, checkout_root: Path, checkout_commit: str, forbidden_roots: Sequence[Path], run_id: str
+) -> None:
     resolved = Path(record_path).resolve()
     if any(resolved == Path(root).resolve() or resolved.is_relative_to(Path(root).resolve()) for root in forbidden_roots):
         raise HostError("invocation_record_inside_run_roots")
     try:
         record = contract.strict_json_loads(resolved.read_bytes())
-    except (OSError, contract.ContractError):
+    except OSError, contract.ContractError:
         raise HostError("invocation_record_invalid") from None
     if type(record) is not dict or set(record) != set(_INVOCATION_KEYS):
         raise HostError("invocation_record_invalid")
@@ -1793,8 +2166,11 @@ def verify_invocation_record(record_path: Path, *, checkout_root: Path, checkout
         return git_blob_sha1(checkout_root.joinpath(*relative.split("/")).read_bytes())
 
     expected = {
-        "schema": INVOCATION_RECORD_SCHEMA, "run_id": run_id, "checkout_commit": checkout_commit,
-        "scenario_blob_sha1": blob(SCENARIO_RELATIVE), "registry_blob_sha1": blob(APPROVED_RUNS_RELATIVE),
+        "schema": INVOCATION_RECORD_SCHEMA,
+        "run_id": run_id,
+        "checkout_commit": checkout_commit,
+        "scenario_blob_sha1": blob(SCENARIO_RELATIVE),
+        "registry_blob_sha1": blob(APPROVED_RUNS_RELATIVE),
         "descriptor_fixture_blob_sha1": blob(DESCRIPTOR_FIXTURE_RELATIVE),
     }
     if record != expected:
@@ -1817,14 +2193,15 @@ def _read_scoped_launch_audit(path: Path, offset: int, request: LaunchRequest) -
     if len(payload) > 1024 * 1024:
         return None
     matches = []
-    complete = payload[:payload.rfind(b"\n") + 1]
+    complete = payload[: payload.rfind(b"\n") + 1]
     for row in complete.splitlines():
         try:
             event = json.loads(row)
         except ValueError:
             return None
         if (
-            type(event) is dict and event.get("event_type") == "approval_migration"
+            type(event) is dict
+            and event.get("event_type") == "approval_migration"
             and event.get("launch_session_id") == request.launch_session_id
         ):
             return None
@@ -1855,8 +2232,12 @@ def real_host_actions(repo_root: Path) -> HostActions:
         digest = hashlib.sha256()
         for relative in untracked:
             digest.update(relative + b"\0" + root.joinpath(*relative.decode("utf-8").split("/")).read_bytes() + b"\0")
-        return SourceObservation(git(root, "rev-parse", "HEAD").decode().strip(), git(root, "rev-parse", "HEAD^{tree}").decode().strip(),
-                                 contract.sha256_hex(git(root, "diff", "HEAD", "--binary")), digest.hexdigest() if untracked else _EMPTY)
+        return SourceObservation(
+            git(root, "rev-parse", "HEAD").decode().strip(),
+            git(root, "rev-parse", "HEAD^{tree}").decode().strip(),
+            contract.sha256_hex(git(root, "diff", "HEAD", "--binary")),
+            digest.hexdigest() if untracked else _EMPTY,
+        )
 
     def zed_identity() -> ZedIdentity:
         executable = probe._resolve_zed_executable()
@@ -1868,24 +2249,44 @@ def real_host_actions(repo_root: Path) -> HostActions:
 
     def prepare_source(request: SourcePreparation) -> None:
         request.source_root.rmdir()
-        probe._copy_normal_workspace_sources(request.normal_source_root, request.source_root, probe.normal_workspace_source_paths(request.normal_source_root))
+        probe._copy_normal_workspace_sources(
+            request.normal_source_root, request.source_root, probe.normal_workspace_source_paths(request.normal_source_root)
+        )
         spec = request.source_root.joinpath("src", "optimus", "acp", "spec.py")
-        spec.write_bytes(render_isolated_spec(probe.git_cat_file_blob(request.normal_source_root, request.source_commit, "src/optimus/acp/spec.py"), request.source_kind, request.fixture))
+        spec.write_bytes(
+            render_isolated_spec(
+                probe.git_cat_file_blob(request.normal_source_root, request.source_commit, "src/optimus/acp/spec.py"),
+                request.source_kind,
+                request.fixture,
+            )
+        )
         request.launcher_path.parent.mkdir(parents=True, exist_ok=True)
         request.launcher_path.write_bytes(render_launcher_bytes(request.source_root, request.closure_report_path))
 
     def prepare_zed(request: LaunchRequest, executable: Path, version: str, help_text: str) -> tuple[list[str], Path, int]:
         request.profile_root.mkdir(parents=True, exist_ok=True)
         invocation = probe.discover_hermetic_zed_invocation(
-            executable=executable, version_output=version, help_output=help_text,
-            executable_sha256=probe._file_sha256(executable), hermetic_root=request.profile_root)
+            executable=executable,
+            version_output=version,
+            help_output=help_text,
+            executable_sha256=probe._file_sha256(executable),
+            hermetic_root=request.profile_root,
+        )
         probe.validate_zed_invocation(invocation, hermetic_root=request.profile_root)
         argv = probe.build_real_zed_launch_argv(invocation, workspace=request.workspace_root, launch_help=help_text)
         if invocation.environment_bind:
             raise HostError("unreviewed_zed_environment")
         relay_args = [
-            "-I", str(repo_root / "tools" / "plan117_custody_relay.py"), "--capture-root", str(request.relay_dir.parent),
-            "--run-id", request.relay_dir.name, "--child-executable", str(request.interpreter), "--", *request.child_argv[1:],
+            "-I",
+            str(repo_root / "tools" / "plan117_custody_relay.py"),
+            "--capture-root",
+            str(request.relay_dir.parent),
+            "--run-id",
+            request.relay_dir.name,
+            "--child-executable",
+            str(request.interpreter),
+            "--",
+            *request.child_argv[1:],
         ]
         probe.seed_hermetic_zed_settings(request.profile_root, relay_command=str(request.interpreter), relay_args=relay_args)
         audit_path = request.workspace_root / ".optimus" / "launch-audit.ndjson"
@@ -1910,14 +2311,14 @@ def real_host_actions(repo_root: Path) -> HostActions:
             if observed is None:
                 return False
             try:
-                closure = parse_closure_report(request.closure_report_path.read_bytes(),
-                                               source_root_canonical=_canonical_text(str(request.source_root)))
-                if (
-                    closure["report_monotonic_ns"] < started
-                    or not contract.REQUIRED_MODULE_PATHS.keys() <= {entry["module_name"] for entry in closure["entries"]}
-                ):
+                closure = parse_closure_report(
+                    request.closure_report_path.read_bytes(), source_root_canonical=_canonical_text(str(request.source_root))
+                )
+                if closure["report_monotonic_ns"] < started or not contract.REQUIRED_MODULE_PATHS.keys() <= {
+                    entry["module_name"] for entry in closure["entries"]
+                }:
                     return False
-            except (OSError, contract.ContractError):
+            except OSError, contract.ContractError:
                 return False
             if notify:
                 print(f"Zed {request.arm_id}/{request.launch_id}: verified ACP launch; follow this arm's prompt schedule.", flush=True)
@@ -1925,19 +2326,36 @@ def real_host_actions(repo_root: Path) -> HostActions:
 
         started = time.monotonic_ns()
         meta = probe._launch_zed_once(
-            argv, env=environment, cwd=request.workspace_root, ready=readiness,
-            log_path=request.relay_dir.parent / f"{request.relay_dir.name}-zed.log", timeout_s=ZED_LAUNCH_TIMEOUT_SECONDS,
+            argv,
+            env=environment,
+            cwd=request.workspace_root,
+            ready=readiness,
+            log_path=request.relay_dir.parent / f"{request.relay_dir.name}-zed.log",
+            timeout_s=ZED_LAUNCH_TIMEOUT_SECONDS,
             drain_timeout_s=ZED_DRAIN_TIMEOUT_SECONDS,
         )
         audit = _read_scoped_launch_audit(audit_path, offset, request) if meta.get("readiness_verified") is True else None
-        return LaunchResult(started, time.monotonic_ns(), meta.get("returncode"), meta.get("timed_out") is True,
-                            meta.get("tree_stopped") is True, audit, meta.get("interrupted") is True)
+        return LaunchResult(
+            started,
+            time.monotonic_ns(),
+            meta.get("returncode"),
+            meta.get("timed_out") is True,
+            meta.get("tree_stopped") is True,
+            audit,
+            meta.get("interrupted") is True,
+        )
 
     return HostActions(
-        source_facts=source_facts, normal_source_digest=probe.normal_workspace_source_digest,
+        source_facts=source_facts,
+        normal_source_digest=probe.normal_workspace_source_digest,
         base_module_bytes=probe.git_cat_file_blob,
-        zed_identity=zed_identity, prepare_source=prepare_source, launch=launch, locate_database=_locate_zed_binding_database,
+        zed_identity=zed_identity,
+        prepare_source=prepare_source,
+        launch=launch,
+        locate_database=_locate_zed_binding_database,
         approvals=lambda control, workspaces: NativeWorkspaceApprovals(control, workspaces, environment),
-        interpreter=Path(sys.executable), remove_tree=shutil.rmtree, monotonic_ns=time.monotonic_ns,
+        interpreter=Path(sys.executable),
+        remove_tree=shutil.rmtree,
+        monotonic_ns=time.monotonic_ns,
         wall_now=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     )

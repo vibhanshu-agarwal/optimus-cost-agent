@@ -65,10 +65,25 @@ def test_assembly_counts_only_the_turns_own_calls_and_summarises_them():
     worker.start()
     worker.join()
     assert counting.calls == {"query:dense": 1, "coverage": 1}
-    turns = [{"wall_ms": 10.0, "route_ms": 4.0, "route_calls": 3, "pack_tokens": 50, "budget_tokens": 100, "state": "ok", "blocked": None},
-             {"wall_ms": 20.0, "route_ms": 6.0, "route_calls": 9, "pack_tokens": None, "budget_tokens": None, "state": "unavailable", "blocked": "X"}]
+    turns = [
+        {"wall_ms": 10.0, "route_ms": 4.0, "route_calls": 3, "pack_tokens": 50, "budget_tokens": 100, "state": "ok", "blocked": None},
+        {
+            "wall_ms": 20.0,
+            "route_ms": 6.0,
+            "route_calls": 9,
+            "pack_tokens": None,
+            "budget_tokens": None,
+            "state": "unavailable",
+            "blocked": "X",
+        },
+    ]
     summary = m1_scale._assembly_summary(turns)
-    assert summary["route_calls_max"] == 9 and summary["pack_share_of_token_budget_max"] == 0.5 and summary["states"] == ["ok", "unavailable"] and summary["blocked"] == ["X"]
+    assert (
+        summary["route_calls_max"] == 9
+        and summary["pack_share_of_token_budget_max"] == 0.5
+        and summary["states"] == ["ok", "unavailable"]
+        and summary["blocked"] == ["X"]
+    )
 
 
 def test_the_k2_admin_user_leaves_the_index_user_alone_and_the_launch_path_still_accepts_the_file(tmp_path: Path) -> None:
@@ -112,7 +127,11 @@ def test_survival_is_by_identity_and_payload_not_by_count() -> None:
     from tools.plan12_memory.m1_qualify import compare_acknowledged
 
     assert compare_acknowledged({"a": "1", "b": "2"}, {"a": "1", "b": "2", "c": "3"}) == {"acknowledged": 2, "missing": 0, "conflicting": 0}
-    assert compare_acknowledged({"a": "1", "b": "2"}, {"a": "9", "c": "3"}) == {"acknowledged": 2, "missing": 1, "conflicting": 1}  # same count as stored would hide this
+    assert compare_acknowledged({"a": "1", "b": "2"}, {"a": "9", "c": "3"}) == {
+        "acknowledged": 2,
+        "missing": 1,
+        "conflicting": 1,
+    }  # same count as stored would hide this
 
 
 def test_every_canary_request_passes_the_routes_own_contract() -> None:
@@ -158,7 +177,9 @@ def test_the_edit_lands_on_a_file_the_index_admits(tmp_path: Path) -> None:
         path.parent.mkdir(parents=True)
         path.write_bytes(body.encode())
     (tmp_path / ".optimusignore").write_bytes(b"**/test/\n")
-    assert m1_scale.edit_target(tmp_path, ".java").name == "B.java"  # the sorted-first file is ignored, which measured nothing on 2026-11-06
+    assert (
+        m1_scale.edit_target(tmp_path, ".java").name == "B.java"
+    )  # the sorted-first file is ignored, which measured nothing on 2026-11-06
     (tmp_path / ".optimusignore").write_bytes(b"**/test/\n**/main/\n")
     with pytest.raises(SystemExit, match="no indexed"):
         m1_scale.edit_target(tmp_path, ".java")
@@ -186,7 +207,9 @@ def test_an_edit_counts_as_visible_when_it_can_be_queried_not_when_its_pass_ends
     assert pass_over_when_found == [False]  # run-then-query would only ask after the pass had finished
     assert result["pass_running_before_successful_probe"] is True
     assert result["seconds_until_queryable"] <= result["whole_pass_seconds"]
-    never = m1_scale.edit_visibility(lambda _cancel: type("Outcome", (), {"state": "complete", "records_written": 0})(), lambda: False, poll_seconds=0.01)
+    never = m1_scale.edit_visibility(
+        lambda _cancel: type("Outcome", (), {"state": "complete", "records_written": 0})(), lambda: False, poll_seconds=0.01
+    )
     assert never["new_symbol_found"] is False and never["seconds_until_queryable"] is None
 
 
@@ -234,7 +257,11 @@ def test_a_session_edit_is_timed_from_the_wake_to_the_symbol_in_that_file(tmp_pa
 
     session = Session()
     result = session_edit_visibility(session, tmp_path, Storage(session), poll_seconds=0.01)  # type: ignore[arg-type]
-    assert result["new_symbol_found"] and result["pass_state"] == "complete" and result["seconds_until_queryable"] <= result["whole_pass_seconds"]
+    assert (
+        result["new_symbol_found"]
+        and result["pass_state"] == "complete"
+        and result["seconds_until_queryable"] <= result["whole_pass_seconds"]
+    )
 
 
 def test_a_stalled_session_pass_stops_the_run_before_k2() -> None:
@@ -259,9 +286,14 @@ def test_a_stalled_session_pass_stops_the_run_before_k2() -> None:
 def test_assembly_without_the_dense_channel_is_flagged_as_not_what_a_person_gets() -> None:
     from tools.plan12_memory.m1_qualify import _dense_in_every_turn
 
-    assert _dense_in_every_turn([{"task": "a", "channels": {"dense": "40 results", "lexical": "40 results"}}]) == {"dense_in_every_turn": True}
+    assert _dense_in_every_turn([{"task": "a", "channels": {"dense": "40 results", "lexical": "40 results"}}]) == {
+        "dense_in_every_turn": True
+    }
     assert _dense_in_every_turn([{"task": "a", "channels": {"dense": "no embedding artifact", "lexical": "40 results"}}]) == {
-        "dense_in_every_turn": False, "turns_without_dense": ["a"], "channels_that_did_not_answer": ["dense: no embedding artifact"]}
+        "dense_in_every_turn": False,
+        "turns_without_dense": ["a"],
+        "channels_that_did_not_answer": ["dense: no embedding artifact"],
+    }
     refused = _dense_in_every_turn([{"task": "b", "channels": {"dense": "refused:INDEX_BUSY", "lexical": "unavailable"}}])
     assert refused["dense_in_every_turn"] is False  # it was asked, and retrieval still said ok
     assert refused["channels_that_did_not_answer"] == ["dense: refused:INDEX_BUSY", "lexical: unavailable"]
@@ -292,22 +324,41 @@ def test_logical_purge_is_timed_at_the_first_refusal_not_the_whole_sweep() -> No
     assert result["answer_after_first_step"] == "SCOPE_UNKNOWN"
 
 
-
 _RUN, _WAIT, _DONE = "running", "scheduled", "ended"
 
 
-@pytest.mark.parametrize(("polls", "status", "counted", "proven"), [
-    # Each poll: what the rewrite was when asked, how many acknowledgements landed just before that answer, and how many just after it.
-    ([(_RUN, 0, 0), (_RUN, 2, 0), (_RUN, 2, 0), (_DONE, 0, 0)], "ok", 2, True),  # the 2 before the third running answer are vouched for
-    ([(_DONE, 0, 0)], "ok", 0, False),  # ended before the watch began
-    ([(_RUN, 0, 0), (_RUN, 0, 0), (_DONE, 0, 0)], "ok", 0, False),  # ran, nothing acknowledged under it
-    ([(_RUN, 0, 0), (_RUN, 2, 0), (_RUN, 2, 0), (_DONE, 0, 0)], "err", 2, False),  # writes under a rewrite that failed
-    ([(_WAIT, 2, 0), (_WAIT, 2, 0), (_RUN, 0, 0), (_DONE, 0, 0)], "ok", 0, False),  # Codex review 31: writes while only scheduled are not overlap
-    ([(_RUN, 0, 0), (_RUN, 0, 3), (_DONE, 0, 0)], "ok", 0, False),  # Codex review 31: acknowledged after its last running answer, as it ended
-    ([(_RUN, 0, 0), (_RUN, 0, 0), (_DONE, 3, 0)], "ok", 0, False),  # acknowledged as it ended
-    ([(_RUN, 0, 0), (_RUN, 1, 0), (_DONE, 0, 0)], "ok", 0, False),  # landed before a running answer no later poll confirmed: undercounted, by design
-])
-def test_a_rewrite_phase_counts_only_writes_a_later_poll_saw_the_rewrite_still_running_after(polls: list, status: str, counted: int, proven: bool) -> None:
+@pytest.mark.parametrize(
+    ("polls", "status", "counted", "proven"),
+    [
+        # Each poll: what the rewrite was when asked, how many acknowledgements landed just before that answer, and how many just after it.
+        ([(_RUN, 0, 0), (_RUN, 2, 0), (_RUN, 2, 0), (_DONE, 0, 0)], "ok", 2, True),  # the 2 before the third running answer are vouched for
+        ([(_DONE, 0, 0)], "ok", 0, False),  # ended before the watch began
+        ([(_RUN, 0, 0), (_RUN, 0, 0), (_DONE, 0, 0)], "ok", 0, False),  # ran, nothing acknowledged under it
+        ([(_RUN, 0, 0), (_RUN, 2, 0), (_RUN, 2, 0), (_DONE, 0, 0)], "err", 2, False),  # writes under a rewrite that failed
+        (
+            [(_WAIT, 2, 0), (_WAIT, 2, 0), (_RUN, 0, 0), (_DONE, 0, 0)],
+            "ok",
+            0,
+            False,
+        ),  # Codex review 31: writes while only scheduled are not overlap
+        (
+            [(_RUN, 0, 0), (_RUN, 0, 3), (_DONE, 0, 0)],
+            "ok",
+            0,
+            False,
+        ),  # Codex review 31: acknowledged after its last running answer, as it ended
+        ([(_RUN, 0, 0), (_RUN, 0, 0), (_DONE, 3, 0)], "ok", 0, False),  # acknowledged as it ended
+        (
+            [(_RUN, 0, 0), (_RUN, 1, 0), (_DONE, 0, 0)],
+            "ok",
+            0,
+            False,
+        ),  # landed before a running answer no later poll confirmed: undercounted, by design
+    ],
+)
+def test_a_rewrite_phase_counts_only_writes_a_later_poll_saw_the_rewrite_still_running_after(
+    polls: list, status: str, counted: int, proven: bool
+) -> None:
     from tools.plan12_memory.m1_qualify import rewrite_under_writes
 
     order: list[str] = []
@@ -334,8 +385,11 @@ def test_a_rewrite_phase_counts_only_writes_a_later_poll_saw_the_rewrite_still_r
             assert section == "persistence"
             state, before, after = next(script)
             self.land(before)
-            answer = ({"aof_rewrite_in_progress": 0, "aof_rewrite_scheduled": 0, "aof_last_bgrewrite_status": status} if state == _DONE
-                      else {"aof_rewrite_in_progress": int(state == _RUN), "aof_rewrite_scheduled": int(state == _WAIT)})
+            answer = (
+                {"aof_rewrite_in_progress": 0, "aof_rewrite_scheduled": 0, "aof_last_bgrewrite_status": status}
+                if state == _DONE
+                else {"aof_rewrite_in_progress": int(state == _RUN), "aof_rewrite_scheduled": int(state == _WAIT)}
+            )
             self.land(after)  # once the answer is fixed, before the caller reads anything else
             return answer
 
@@ -353,8 +407,18 @@ def test_a_rewrite_phase_counts_only_writes_a_later_poll_saw_the_rewrite_still_r
 
 
 def _assembly_turn(progress: float | None = None, dense: str = "100 results", *, during: bool | None = None) -> dict:
-    turn = {"task": "t", "wall_ms": 1000.0, "route_ms": 100.0, "route_calls": 11, "calls": {}, "state": "ok", "channels": {"dense": dense, "lexical": "3 results"},
-            "pack_tokens": 16000, "budget_tokens": 16384, "blocked": None}
+    turn = {
+        "task": "t",
+        "wall_ms": 1000.0,
+        "route_ms": 100.0,
+        "route_calls": 11,
+        "calls": {},
+        "state": "ok",
+        "channels": {"dense": dense, "lexical": "3 results"},
+        "pack_tokens": 16000,
+        "budget_tokens": 16384,
+        "blocked": None,
+    }
     if progress is not None or during is not None:
         turn |= {"build_progress": progress, "during_build": True if during is None else during}
     return turn
@@ -371,9 +435,13 @@ def test_assembly_qualifies_only_with_twenty_completed_turns_dense_in_each_and_e
 
     early_only = _assembly_condition([_assembly_turn(0.01) for _ in range(24)], spread=True)
     assert early_only is not None and early_only["not_enough_because"] == ["no sample in the middle, late third of the build"]
-    assert _assembly_condition([_assembly_turn(0.01) for _ in range(4)], spread=False)["not_enough_because"] == ["4 completed turns, fewer than 20"]  # type: ignore[index]
+    assert _assembly_condition([_assembly_turn(0.01) for _ in range(4)], spread=False)["not_enough_because"] == [
+        "4 completed turns, fewer than 20"
+    ]  # type: ignore[index]
 
-    without_dense = _assembly_condition([*[_assembly_turn() for _ in range(20)], _assembly_turn(dense="unavailable: INDEX_DOWN")], spread=False)
+    without_dense = _assembly_condition(
+        [*[_assembly_turn() for _ in range(20)], _assembly_turn(dense="unavailable: INDEX_DOWN")], spread=False
+    )
     assert without_dense is not None and without_dense["enough_to_qualify"] is False and without_dense["turns"] == 21
 
     raised = _assembly_condition([*[_assembly_turn() for _ in range(20)], {"task": "t", "error": "TimeoutError: slow"}], spread=False)
@@ -410,7 +478,12 @@ def test_background_catalogue_reads_are_counted_apart_and_never_taken_from_a_tur
     condition = _assembly_condition(turns, spread=False)
     assert condition is not None and condition["route_calls_max"] == 11  # unchanged by the background reads
     background = condition["background_catalogue"]
-    assert (background["calls"], background["seconds"], background["sessions_not_settled"], background["complete"]) == (41, 15.5, 1, False)  # no partial cost counted as whole
+    assert (background["calls"], background["seconds"], background["sessions_not_settled"], background["complete"]) == (
+        41,
+        15.5,
+        1,
+        False,
+    )  # no partial cost counted as whole
     del turns[-1]["session_background"]
     assert _assembly_condition(turns, spread=False)["background_catalogue"]["complete"] is True  # type: ignore[index]
 
@@ -433,7 +506,9 @@ def test_a_background_read_still_running_is_reported_as_incomplete_never_as_its_
     assert _session_background(Session(False), [Counter()]) == {"settled": False, "incomplete_so_far": {"calls": 3, "seconds": 1.25}}  # type: ignore[arg-type]
 
 
-def test_an_unprimed_first_turn_is_each_in_its_own_session_and_its_background_read_finishes_first(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_an_unprimed_first_turn_is_each_in_its_own_session_and_its_background_read_finishes_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from tools.plan12_memory import m1_qualify
 
     events: list[str] = []
@@ -451,7 +526,11 @@ def test_an_unprimed_first_turn_is_each_in_its_own_session_and_its_background_re
             events.append(f"close {self.number}")
 
     monkeypatch.setattr(m1_qualify, "_session", lambda *args, **kwargs: Session())
-    monkeypatch.setattr(m1_qualify, "_turn_or_error", lambda session, counters, task, run_id: events.append(f"turn {session.number}") or {"task": task, "run_id": run_id})
+    monkeypatch.setattr(
+        m1_qualify,
+        "_turn_or_error",
+        lambda session, counters, task, run_id: events.append(f"turn {session.number}") or {"task": task, "run_id": run_id},
+    )
     turns = m1_qualify._first_turns_unprimed(tmp_path, None, "embedder", tmp_path, project="p", parser_version="v", rounds=2)
     assert len(turns) == 2 * len(m1_qualify._LARGE_TASKS) and all(turn["session_background"]["settled"] for turn in turns)
     assert events[:8] == ["open", "turn 0", "settle 0", "close 0", "open", "turn 1", "settle 1", "close 1"]
@@ -463,9 +542,16 @@ def test_a_batch_that_crosses_the_builds_end_keeps_its_idle_turns_but_never_coun
     from tools.plan12_memory.m1_qualify import _assembly_condition, mark_during_build
 
     build_ended = 1000.0
-    turns = [{**_assembly_turn(), "build_progress": progress, "ended_at": ended}
-             for progress, ended in [*[(p, e) for p, e in ((0.05, 100.0), (0.4, 400.0), (0.6, 600.0), (0.75, 800.0)) for _ in range(4)],
-                                     (0.97, 999.0), (0.99, 1000.5), (1.0, 1002.0), (1.0, 1003.5)]]
+    turns = [
+        {**_assembly_turn(), "build_progress": progress, "ended_at": ended}
+        for progress, ended in [
+            *[(p, e) for p, e in ((0.05, 100.0), (0.4, 400.0), (0.6, 600.0), (0.75, 800.0)) for _ in range(4)],
+            (0.97, 999.0),
+            (0.99, 1000.5),
+            (1.0, 1002.0),
+            (1.0, 1003.5),
+        ]
+    ]
     mark_during_build(turns, build_ended)
     assert [turn["during_build"] for turn in turns[-4:]] == [True, False, False, False]
     assert turns[-1]["seconds_before_build_end"] == -3.5 and "ended_at" not in turns[-1]
@@ -478,20 +564,29 @@ def test_a_batch_that_crosses_the_builds_end_keeps_its_idle_turns_but_never_coun
     assert unfinished[0]["during_build"] is False and unfinished[0]["seconds_before_build_end"] is None
 
 
-@pytest.mark.parametrize(("error", "expected"), [
-    (TimeoutError("route stalled"), "TimeoutError: route stalled"),
-    (FileNotFoundError(2, "No such file", str(Path.home() / "private" / "x.txt")), "FileNotFoundError: [Errno 2] No such file: '<path>'"),
-    (OSError("cannot open /home/someone/x/y.txt here"), "OSError: cannot open <path> here"),
-    (OSError(r"share \\server\share\x failed"), "OSError: share <path> failed"),
-    (ValueError("ratio 1/2 at 12:30, see http://127.0.0.1:8772/v1/memory"), "ValueError: ratio 1/2 at 12:30, see http://127.0.0.1:8772/v1/memory"),
-    (RuntimeError("token sk-or-v1-" + "a" * 48 + " refused"), "RuntimeError: token ********** refused"),
-    # review 37: a quoted path is replaced whole, spaces and all, and a one-part POSIX path is a path
-    (FileNotFoundError(2, "No such file", r"C:\Users\Jane Doe\private.txt"), "FileNotFoundError: [Errno 2] No such file: '<path>'"),
-    (OSError(r"cannot open '\\server\share name\x.txt' now"), "OSError: cannot open '<path>' now"),
-    (OSError('cannot open "/home/jane doe/x.txt" now'), 'OSError: cannot open "<path>" now'),
-    (OSError("cannot open /private.txt or '/private.txt'"), "OSError: cannot open <path> or '<path>'"),
-    (OSError("a relative src/x.py and and/or stay"), "OSError: a relative src/x.py and and/or stay"),
-])
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (TimeoutError("route stalled"), "TimeoutError: route stalled"),
+        (
+            FileNotFoundError(2, "No such file", str(Path.home() / "private" / "x.txt")),
+            "FileNotFoundError: [Errno 2] No such file: '<path>'",
+        ),
+        (OSError("cannot open /home/someone/x/y.txt here"), "OSError: cannot open <path> here"),
+        (OSError(r"share \\server\share\x failed"), "OSError: share <path> failed"),
+        (
+            ValueError("ratio 1/2 at 12:30, see http://127.0.0.1:8772/v1/memory"),
+            "ValueError: ratio 1/2 at 12:30, see http://127.0.0.1:8772/v1/memory",
+        ),
+        (RuntimeError("token sk-or-v1-" + "a" * 48 + " refused"), "RuntimeError: token ********** refused"),
+        # review 37: a quoted path is replaced whole, spaces and all, and a one-part POSIX path is a path
+        (FileNotFoundError(2, "No such file", r"C:\Users\Jane Doe\private.txt"), "FileNotFoundError: [Errno 2] No such file: '<path>'"),
+        (OSError(r"cannot open '\\server\share name\x.txt' now"), "OSError: cannot open '<path>' now"),
+        (OSError('cannot open "/home/jane doe/x.txt" now'), 'OSError: cannot open "<path>" now'),
+        (OSError("cannot open /private.txt or '/private.txt'"), "OSError: cannot open <path> or '<path>'"),
+        (OSError("a relative src/x.py and and/or stay"), "OSError: a relative src/x.py and and/or stay"),
+    ],
+)
 def test_a_failure_kept_in_a_committed_report_names_no_local_path_or_secret(error: BaseException, expected: str) -> None:
     from tools.plan12_memory.m1_qualify import _error_text
 
@@ -519,11 +614,15 @@ def test_a_paused_build_resumes_under_its_own_clock_and_keeps_every_pause() -> N
 
     def build(states, cancel=None, pauses=None, kept=None):
         kept = [] if kept is None else kept
-        build_with_resumes(outcomes(*states), cancel or threading.Event(), [] if pauses is None else pauses, lambda: 12.0, outcomes=kept, wait_seconds=0)
+        build_with_resumes(
+            outcomes(*states), cancel or threading.Event(), [] if pauses is None else pauses, lambda: 12.0, outcomes=kept, wait_seconds=0
+        )
         return kept
 
     pauses: list = []
-    assert [item.state for item in build(["paused", "paused", "complete"], pauses=pauses)] == ["paused", "paused", "complete"] and len(pauses) == 2
+    assert [item.state for item in build(["paused", "paused", "complete"], pauses=pauses)] == ["paused", "paused", "complete"] and len(
+        pauses
+    ) == 2
     assert pauses[0] == {"at_seconds": 12.0, "detail": "the index route cannot be reached", "files_written": 3, "records_written": 30}
 
     stopped = threading.Event()
@@ -558,7 +657,15 @@ def test_an_unreachable_route_call_keeps_its_transport_cause_and_still_raises() 
     recorded = recording_unavailable(call, failures, iter([5.0, 12.0]).__next__)
     with pytest.raises(StorageUnavailableError):
         recorded("batch", records=[])
-    assert failures == [{"at_seconds": 5.0, "op": "batch", "seconds": 7.0, "error": "StorageUnavailableError: the index route cannot be reached", "cause": "TimeoutError: timed out"}]
+    assert failures == [
+        {
+            "at_seconds": 5.0,
+            "op": "batch",
+            "seconds": 7.0,
+            "error": "StorageUnavailableError: the index route cannot be reached",
+            "cause": "TimeoutError: timed out",
+        }
+    ]
     assert recording_unavailable(call, failures, lambda: 0.0)("coverage") == {"ok": True} and len(failures) == 1
 
 
@@ -580,11 +687,15 @@ def test_build_progress_is_the_publications_own_share_and_unknown_when_unread() 
     assert _turn_or_error(Session(), [], "t", "r") == {"task": "t", "error": "TimeoutError: route stalled"}  # type: ignore[arg-type]
 
 
-def test_a_failed_acpx_start_or_turn_keeps_its_own_output_so_a_stopped_run_records_why(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_failed_acpx_start_or_turn_keeps_its_own_output_so_a_stopped_run_records_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     turns = object.__new__(m1_scale._AcpxTurns)
     turns._acpx, turns._common = "acpx", []
     refusal = '{"error":{"message":"ACP agent exited before initialize completed: no launch approval found for this workspace"}}'
-    answers = iter([subprocess.CompletedProcess([], 1, refusal, ""), subprocess.CompletedProcess([], 0, '{"stopReason":"cancelled"}', "turn stderr")])
+    answers = iter(
+        [subprocess.CompletedProcess([], 1, refusal, ""), subprocess.CompletedProcess([], 0, '{"stopReason":"cancelled"}', "turn stderr")]
+    )
     monkeypatch.setattr(m1_scale.subprocess, "run", lambda *_args, **_kwargs: next(answers))
     assert turns.open() == "1"
     assert turns.failure is not None and "no launch approval found" in turns.failure

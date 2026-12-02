@@ -37,7 +37,11 @@ def _nested(*arguments: str) -> tuple[int, dict[str, str], str]:
     """Run a real nested pytest and return its exit code, parsed summary line and output."""
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", *arguments],
-        cwd=_ROOT, capture_output=True, text=True, timeout=300, check=False,
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
     )
     output = completed.stdout + completed.stderr
     found = _SUMMARY.search(output)
@@ -62,12 +66,19 @@ def test_probe_sentinel(request: pytest.FixtureRequest) -> None:
 
     context = _context(request)
     owner = run_context_windows.owner()
-    Path(sentinel).write_text(json.dumps({
-        "mode": context.mode, "reason": context.reason, "guard": run_context_guard.mode(),
-        "owns_job": owner is not None and owner.handle is not None,
-        "real_adapter_replaced": trusted_paths._real_windows_known_folders is run_context_guard._refuse_real_adapter,  # noqa: SLF001
-        "protected_roots": len(run_context_guard.protected_roots()),
-    }), encoding="utf-8")
+    Path(sentinel).write_text(
+        json.dumps(
+            {
+                "mode": context.mode,
+                "reason": context.reason,
+                "guard": run_context_guard.mode(),
+                "owns_job": owner is not None and owner.handle is not None,
+                "real_adapter_replaced": trusted_paths._real_windows_known_folders is run_context_guard._refuse_real_adapter,  # noqa: SLF001
+                "protected_roots": len(run_context_guard.protected_roots()),
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 if os.environ.get("OPTIMUS_TEST_RUN_CONTEXT_PROBE_MARK"):
@@ -89,11 +100,43 @@ def test_records_hold_identifiers_only_and_are_bounded(request: pytest.FixtureRe
     record = run_context_records.read_record(context.record_dir / "run.json")
     assert record is not None
     allowed = {
-        "schema", "checkpoint", "run_id", "mode", "reason", "session_index", "started_utc", "worktree", "branch",
-        "head", "declared_agent", "withheld", "platform", "root", "root_parent", "parent_run", "native",
-        "guard_mode", "exit_status", "finished_utc", "accounting", "members", "accounting_baseline", "python",
-        "pytest", "lock_sha256", "config_sha256", "selection_sha256", "protected_roots", "protection", "selected",
-        "deselected", "collection_errors", "streams", "recording_errors", "deferred_appends", "last_sample_at",
+        "schema",
+        "checkpoint",
+        "run_id",
+        "mode",
+        "reason",
+        "session_index",
+        "started_utc",
+        "worktree",
+        "branch",
+        "head",
+        "declared_agent",
+        "withheld",
+        "platform",
+        "root",
+        "root_parent",
+        "parent_run",
+        "native",
+        "guard_mode",
+        "exit_status",
+        "finished_utc",
+        "accounting",
+        "members",
+        "accounting_baseline",
+        "python",
+        "pytest",
+        "lock_sha256",
+        "config_sha256",
+        "selection_sha256",
+        "protected_roots",
+        "protection",
+        "selected",
+        "deselected",
+        "collection_errors",
+        "streams",
+        "recording_errors",
+        "deferred_appends",
+        "last_sample_at",
         "completeness",
     }
     assert sorted(set(record) - allowed) == []
@@ -133,11 +176,17 @@ def test_the_pytest_process_owns_a_kill_on_close_job_without_breakaway(request: 
 
 
 def test_the_context_creates_no_thread() -> None:
-    offending = [thread.name for thread in threading.enumerate() if "run_context" in thread.name.lower() or "run-context" in thread.name.lower()]
+    offending = [
+        thread.name for thread in threading.enumerate() if "run_context" in thread.name.lower() or "run-context" in thread.name.lower()
+    ]
     assert offending == []
     for module in (run_context, run_context_guard, run_context_records, run_context_windows):
         source = Path(module.__file__).read_text(encoding="utf-8")
-        used = [name for name in ("import threading", "from threading", "import multiprocessing", "subprocess.", "OpenJobObject") if name in source]
+        used = [
+            name
+            for name in ("import threading", "from threading", "import multiprocessing", "subprocess.", "OpenJobObject")
+            if name in source
+        ]
         assert used == [], f"{module.__name__} must not use {used}"
 
 

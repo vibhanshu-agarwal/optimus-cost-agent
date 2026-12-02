@@ -43,9 +43,14 @@ def _turn_with(tmp_path: Path, failure: Any = None, runner: Runner | None = None
     runner = runner or Runner()
 
     async def scenario() -> str:
-        adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                   outbound=RecordingOutboundChannel(), context_attachment=make_attachment(),
-                                   memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store))
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(runner),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=RecordingOutboundChannel(),
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store),
+        )
         session_id = await new_session(adapter, tmp_path, mode="chat")
         await rpc(adapter, prompt_request(session_id, f"/remember {RULE}", "p-1"))
         ((item, *_),) = _events_any(store)
@@ -157,10 +162,17 @@ def test_the_brief_read_the_turn_reuses_is_recorded_as_the_briefs(tmp_path: Path
         notified.append(args)
 
     owner = SimpleNamespace(_outbound=SimpleNamespace(notify=notify))
-    session = SimpleNamespace(memory_commands=SimpleNamespace(served=lambda: served),
-                              continuity=SimpleNamespace(first_response_brief=lambda serve: f"Welcome back: {len(serve().items)} item"))
-    turn = SimpleNamespace(run_id="session-0123456789abcdef0123456789abcdef:3", session_id="s", served_memory=None, brief=None,
-                           turn_control=SimpleNamespace(transport_abandoned=lambda: False))
+    session = SimpleNamespace(
+        memory_commands=SimpleNamespace(served=lambda: served),
+        continuity=SimpleNamespace(first_response_brief=lambda serve: f"Welcome back: {len(serve().items)} item"),
+    )
+    turn = SimpleNamespace(
+        run_id="session-0123456789abcdef0123456789abcdef:3",
+        session_id="s",
+        served_memory=None,
+        brief=None,
+        turn_control=SimpleNamespace(transport_abandoned=lambda: False),
+    )
     asyncio.run(AcpDuplexAdapter._emit_brief(owner, session, turn))  # type: ignore[arg-type]
     assert turn.served_memory is served and notified
     (record,) = _records(log)
@@ -172,8 +184,12 @@ def test_the_brief_read_the_turn_reuses_is_recorded_as_the_briefs(tmp_path: Path
 def test_a_watermark_of_another_shape_is_never_written(tmp_path: Path) -> None:
     log = resolve_debug_log_path(workspace_root=tmp_path)
     configure_debug_trace(enabled=True, log_path=log)
-    log_memory_served(run_id="session-0123456789abcdef0123456789abcdef:1", source="turn", outcome="served",
-                      served=memory_serving.select([], watermarks=("Never push to main.",)))
+    log_memory_served(
+        run_id="session-0123456789abcdef0123456789abcdef:1",
+        source="turn",
+        outcome="served",
+        served=memory_serving.select([], watermarks=("Never push to main.",)),
+    )
     (record,) = _records(log)
     assert record["watermarks"] == ["unrecognized"]
 
@@ -181,8 +197,7 @@ def test_a_watermark_of_another_shape_is_never_written(tmp_path: Path) -> None:
 def test_a_turn_is_served_memory_through_the_sanitizer_it_was_saved_under() -> None:
     """#525: served statements go through the commands' workspace-aware sanitizer, so a saved file name is not masked when served."""
     served = memory_serving.select([_item(1, statement="Run the plain checks first.")])
-    session = SimpleNamespace(memory_commands=SimpleNamespace(served=lambda: served,
-                                                              sanitize=lambda text: text.replace("plain", "saved")))
+    session = SimpleNamespace(memory_commands=SimpleNamespace(served=lambda: served, sanitize=lambda text: text.replace("plain", "saved")))
     turn = SimpleNamespace(run_id="session-0123456789abcdef0123456789abcdef:4")
     _served, block = asyncio.run(AcpDuplexAdapter._serve_memory(SimpleNamespace(), session, turn))  # type: ignore[arg-type]
     assert "Run the saved checks first." in block

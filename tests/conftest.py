@@ -170,6 +170,7 @@ def pytest_terminal_summary(
     if context is not None:
         terminalreporter.write_sep("=", run_context.summary_line(context, config.stash.get(_RUN_CONTEXT_FINAL, None)))
 
+
 _INHERITED_GIT_ENV: dict[str, str] = {}
 
 
@@ -210,8 +211,10 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     _end_audit_export_reuse()
     if session.config.stash.get(_XDIST_WORKER, None) is not None:
         run_context_xdist.worker_output(
-            session.config, deselected=session.config.stash.get(_XDIST_DESELECTED, []),
-            unrun=session.config.stash[_PLAN1126_UNRUN_COUNT], summary=None,
+            session.config,
+            deselected=session.config.stash.get(_XDIST_DESELECTED, []),
+            unrun=session.config.stash[_PLAN1126_UNRUN_COUNT],
+            summary=None,
         )
         return
     context = session.config.stash.get(_RUN_CONTEXT, None)

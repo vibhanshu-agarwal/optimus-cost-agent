@@ -38,9 +38,7 @@ def test_resolve_debug_log_path_defaults_under_workspace_root(tmp_path):
 
 
 def test_resolve_debug_log_path_supports_relative_workspace_paths(tmp_path):
-    assert resolve_debug_log_path(workspace_root=tmp_path, log_path="reports/trace.ndjson") == (
-        tmp_path / "reports/trace.ndjson"
-    ).resolve()
+    assert resolve_debug_log_path(workspace_root=tmp_path, log_path="reports/trace.ndjson") == (tmp_path / "reports/trace.ndjson").resolve()
 
 
 def test_check_config_with_debug_trace_writes_default_provenance_log(monkeypatch, tmp_path):
@@ -142,13 +140,11 @@ def test_check_config_applies_diagnostic_level_to_authorized_trace(monkeypatch, 
     monkeypatch.setattr(acp_main, "ensure_local_redis", lambda *a, **k: None)
     monkeypatch.setattr(acp_main, "run_preflight", lambda *a, **k: "redis://127.0.0.1:6379/0")
 
-    assert acp_main.main([
-        "--workspace-root", str(tmp_path), "--check-config", "--debug-trace", "--diagnostic-level", "info"
-    ]) == 0
+    assert acp_main.main(["--workspace-root", str(tmp_path), "--check-config", "--debug-trace", "--diagnostic-level", "info"]) == 0
     debug_trace.acp_debug_log(location="test:debug", message="filtered")
 
     log_path = tmp_path / DEFAULT_DEBUG_LOG_RELATIVE_PATH
-    line, = log_path.read_text(encoding="utf-8").splitlines()
+    (line,) = log_path.read_text(encoding="utf-8").splitlines()
     record = json.loads(line)
     assert record["schemaVersion"] == 1
     assert record["level"] == "info"

@@ -129,9 +129,7 @@ class _RuntimeLifecycle:
         with self._lock:
             if self.teardown_thread is not None:
                 return
-            self.teardown_thread = threading.Thread(
-                target=target, name="optimus-redis-runtime-teardown", daemon=True
-            )
+            self.teardown_thread = threading.Thread(target=target, name="optimus-redis-runtime-teardown", daemon=True)
             self.teardown_thread.start()
 
     def teardown_exited(self, deadline: float) -> bool:
@@ -172,8 +170,7 @@ class _RuntimeLifecycle:
             return self.record, False
 
     def check_admission(self, *, deadline: float | None = None) -> None:
-        acquired = (self._lock.acquire() if deadline is None
-                    else self._lock.acquire(timeout=max(0.0, deadline - time.monotonic())))
+        acquired = self._lock.acquire() if deadline is None else self._lock.acquire(timeout=max(0.0, deadline - time.monotonic()))
         if not acquired:
             raise RedisOperationDeadlineExceeded("Redis runtime admission deadline expired")
         try:
@@ -436,8 +433,7 @@ class RedisRuntime:
         # budget also covers that thread's exit, so completion is never claimed while it lives.
         if not self.lifecycle.teardown_exited(deadline):
             raise RedisRuntimeShutdownIncomplete(
-                "the Redis runtime teardown thread has not exited within this observation "
-                "budget; the teardown and the owner are retained"
+                "the Redis runtime teardown thread has not exited within this observation budget; the teardown and the owner are retained"
             )
         # Completed: republish the retained terminal exception unchanged, so a resource
         # that failed with TimeoutError reaches the caller as that TimeoutError.
@@ -498,6 +494,5 @@ class RedisRuntime:
     async def _require_teardown_exited(self, deadline: float) -> None:
         if not await self.lifecycle.teardown_exited_async(deadline):
             raise RedisRuntimeShutdownIncomplete(
-                "the Redis runtime teardown thread has not exited within this observation "
-                "budget; the teardown and the owner are retained"
+                "the Redis runtime teardown thread has not exited within this observation budget; the teardown and the owner are retained"
             )

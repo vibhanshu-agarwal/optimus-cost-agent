@@ -90,7 +90,13 @@ H5_SOURCE_PATHS = (
 #: historical list above is bound to the historical baselines and must not gain paths
 #: those commits do not contain; the leaf bundle module exists only on current source,
 #: so the fresh `h5.shutdown_schedule` entry discovers from this list instead.
-H5_CURRENT_SOURCE_PATHS = (*H5_SOURCE_PATHS, "src/optimus/acp/harness_runtime.py", "src/optimus/acp/process_lifecycle.py", "src/optimus/acp/admission.py", "src/optimus/acp/session_retention.py")
+H5_CURRENT_SOURCE_PATHS = (
+    *H5_SOURCE_PATHS,
+    "src/optimus/acp/harness_runtime.py",
+    "src/optimus/acp/process_lifecycle.py",
+    "src/optimus/acp/admission.py",
+    "src/optimus/acp/session_retention.py",
+)
 
 _CLOSE_DEFINITION_NAMES = {
     "close",
@@ -176,8 +182,14 @@ class CloseSite:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> CloseSite:
         expected = {
-            "conceptual_id", "path", "line", "symbol", "reference", "site_kind",
-            "source_baseline", "evidence_digest",
+            "conceptual_id",
+            "path",
+            "line",
+            "symbol",
+            "reference",
+            "site_kind",
+            "source_baseline",
+            "evidence_digest",
         }
         if set(payload) != expected:
             raise ValueError("close site fields do not match the canonical schema")
@@ -218,9 +230,18 @@ class ResourceOwnershipRecord:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> ResourceOwnershipRecord:
         expected = {
-            "close_path_id", "resource_type", "close_method", "constructor", "owner_transfer",
-            "normal_close", "cancellation_close", "partial_failure_close", "repeated_close",
-            "dependency_rank", "baseline_presence", "schedule_applicable",
+            "close_path_id",
+            "resource_type",
+            "close_method",
+            "constructor",
+            "owner_transfer",
+            "normal_close",
+            "cancellation_close",
+            "partial_failure_close",
+            "repeated_close",
+            "dependency_rank",
+            "baseline_presence",
+            "schedule_applicable",
         }
         if set(payload) != expected:
             raise ValueError("resource ownership fields do not match the canonical schema")
@@ -272,8 +293,13 @@ class ClosePathScopeOut:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> ClosePathScopeOut:
         expected = {
-            "close_path_id", "resource_type", "close_method", "baseline_scope", "reason",
-            "owner", "next_gate",
+            "close_path_id",
+            "resource_type",
+            "close_method",
+            "baseline_scope",
+            "reason",
+            "owner",
+            "next_gate",
         }
         if set(payload) != expected:
             raise ValueError("close-path scope-out fields do not match the canonical schema")
@@ -433,14 +459,8 @@ def discover_shutdown_inventory(
     for close_path_id, variants in sorted(definitions.items()):
         exemplar = variants[0]
         resource_type = _resource_type(exemplar)
-        relevant_calls = [
-            call
-            for call in invocations
-            if call.reference.rsplit(".", 1)[-1] == exemplar.reference
-        ]
-        citations = ",".join(
-            f"{call.path}:{call.line}:{call.reference}" for call in relevant_calls
-        ) or "NONE_OBSERVED"
+        relevant_calls = [call for call in invocations if call.reference.rsplit(".", 1)[-1] == exemplar.reference]
+        citations = ",".join(f"{call.path}:{call.line}:{call.reference}" for call in relevant_calls) or "NONE_OBSERVED"
         baselines = tuple(sorted({item.source_baseline for item in variants}))
         resources.append(
             ResourceOwnershipRecord(
@@ -451,11 +471,13 @@ def discover_shutdown_inventory(
                 owner_transfer=f"LEXICAL_OWNER:{resource_type}",
                 normal_close=citations,
                 cancellation_close=(
-                    citations if any("cancel" in call.symbol or "finally" in call.symbol for call in relevant_calls)
+                    citations
+                    if any("cancel" in call.symbol or "finally" in call.symbol for call in relevant_calls)
                     else "NO_DISTINCT_CANCELLATION_CALL_OBSERVED"
                 ),
                 partial_failure_close=(
-                    citations if any("except" in call.symbol or "finally" in call.symbol for call in relevant_calls)
+                    citations
+                    if any("except" in call.symbol or "finally" in call.symbol for call in relevant_calls)
                     else "NO_DISTINCT_PARTIAL_FAILURE_CALL_OBSERVED"
                 ),
                 repeated_close="PENDING_THREE_CALL_CHARACTERIZATION",
@@ -464,9 +486,7 @@ def discover_shutdown_inventory(
                 schedule_applicable="merged" in baselines,
             )
         )
-    return ShutdownInventory(
-        close_sites=ordered, resources=tuple(resources), source_fingerprint=discovered_from
-    )
+    return ShutdownInventory(close_sites=ordered, resources=tuple(resources), source_fingerprint=discovered_from)
 
 
 _TERMINAL_CAUSES = (
@@ -498,7 +518,9 @@ class ShutdownScheduleObservation:
         if self.complete is not True or self.close_invocation_count != 3:
             raise ValueError("shutdown observation must record three complete close invocations")
         for field in (
-            "control_thread_names", "unexpected_persistent_threads", "unexpected_persistent_tasks",
+            "control_thread_names",
+            "unexpected_persistent_threads",
+            "unexpected_persistent_tasks",
         ):
             object.__setattr__(self, field, tuple(getattr(self, field)))
         if not self.control_thread_names:
@@ -539,9 +561,17 @@ class ShutdownScheduleObservation:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> ShutdownScheduleObservation:
         expected = {
-            "close_path_id", "terminal_cause", "complete", "close_invocation_count",
-            "control_thread_names", "unexpected_persistent_threads", "unexpected_persistent_tasks",
-            "repeat_latency_class", "underlying_close_count", "close_outcome", "cause_effect",
+            "close_path_id",
+            "terminal_cause",
+            "complete",
+            "close_invocation_count",
+            "control_thread_names",
+            "unexpected_persistent_threads",
+            "unexpected_persistent_tasks",
+            "repeat_latency_class",
+            "underlying_close_count",
+            "close_outcome",
+            "cause_effect",
         }
         if set(payload) != expected:
             raise ValueError("shutdown observation fields do not match the canonical schema")
@@ -632,7 +662,6 @@ def _repeat_actual_close(close: Callable[[], object], count: Callable[[], int]) 
     for _ in range(3):
         close()
     return count()
-
 
 
 def installed_source(paths: tuple[str, ...]) -> SourceTree:
@@ -841,12 +870,13 @@ def _probe_resource(
         hook = _CountedClose()
         state.register_close_hook(hook.close)
         session.client_mcp_state = state
-        adapter = AcpDuplexAdapter(runner=object(), workspace_root=Path.cwd(), sessions=sessions,
-                                   outbound=RecordingOutboundChannel())
+        adapter = AcpDuplexAdapter(runner=object(), workspace_root=Path.cwd(), sessions=sessions, outbound=RecordingOutboundChannel())
         if method == "aclose":
+
             async def close_three() -> None:
                 for _ in range(3):
                     await adapter.aclose()
+
             asyncio.run(close_three())
             return hook.count, cause_effect
         return _repeat_actual_close(adapter.close_all, lambda: hook.count), cause_effect
@@ -1077,7 +1107,7 @@ def _locations(frames: tuple[FrameLocation, ...], empty: str) -> str:
         path = Path(frame.filename)
         try:
             shown = path.resolve().relative_to(_REPOSITORY_ROOT).as_posix()
-        except (OSError, ValueError):
+        except OSError, ValueError:
             shown = path.name
         rendered.append(f"{shown}:{frame.lineno} in {frame.function}")
     return " < ".join(rendered)
@@ -1136,9 +1166,7 @@ def _describe_tasks(tasks: list[asyncio.Task[Any]]) -> tuple[str, ...]:
     entries = []
     for task in tasks:
         snapshot = snapshot_task(task, limit=_DIAGNOSTIC_FRAMES)
-        entries.append(
-            f"{snapshot.name} | coro={snapshot.coroutine} | at {_locations(snapshot.frames, '<no frame>')}"
-        )
+        entries.append(f"{snapshot.name} | coro={snapshot.coroutine} | at {_locations(snapshot.frames, '<no frame>')}")
     return tuple(sorted(_content_free(entry) for entry in entries))
 
 
@@ -1151,6 +1179,7 @@ _PROBE_METADATA_CONTROLS = re.compile(r"[\u0000-\u001f\u007f-\u009f\u2028\u2029]
 
 def _probe_error_effect(cause: str, exc: Exception) -> str:
     """Retain content-free throw-site metadata, never exception messages or values."""
+
     def _metadata(read: Callable[[], Any]) -> Any:
         try:
             return read()
@@ -1210,6 +1239,7 @@ def _probe_error_effect(cause: str, exc: Exception) -> str:
                 if PureWindowsPath(frame.filename).is_absolute() or PurePosixPath(frame.filename).is_absolute():
                     continue  # A foreign absolute path cannot identify this host's package.
                 return "unknown"
+
             def _inside_package(frame: FrameLocation = frame) -> bool:
                 return Path(frame.filename).resolve().is_relative_to(package)
 
@@ -1255,11 +1285,7 @@ def _run_schedule(observations, applicable, repeats, source, control_thread_name
                     underlying_count, cause_effect = _probe_resource(record, cause, source=source)
                     complete = True
                     outcome = (
-                        "IDEMPOTENT_NOOP"
-                        if underlying_count == 0
-                        else "CLOSED_ONCE"
-                        if underlying_count == 1
-                        else "DOUBLE_CLOSE_OBSERVED"
+                        "IDEMPOTENT_NOOP" if underlying_count == 0 else "CLOSED_ONCE" if underlying_count == 1 else "DOUBLE_CLOSE_OBSERVED"
                     )
                 except ExecutingSourceMismatch:
                     # NEVER downgraded. `_probe_resource` verifies each module it is about
@@ -1302,6 +1328,7 @@ def _run_schedule(observations, applicable, repeats, source, control_thread_name
                     )
                 )
 
+
 def characterize_shutdown_inventory(
     inventory: ShutdownInventory,
     observations: tuple[ShutdownScheduleObservation, ...],
@@ -1320,10 +1347,7 @@ def characterize_shutdown_inventory(
             outcomes = ",".join(sorted({item.close_outcome for item in path_observations}))
             max_underlying = max(item.underlying_close_count for item in path_observations)
             latency = ",".join(sorted({item.repeat_latency_class for item in path_observations}))
-            repeated_close = (
-                f"OBSERVED_OUTCOMES:{outcomes};MAX_UNDERLYING_CLOSE_COUNT:{max_underlying};"
-                f"REPEAT_LATENCY:{latency}"
-            )
+            repeated_close = f"OBSERVED_OUTCOMES:{outcomes};MAX_UNDERLYING_CLOSE_COUNT:{max_underlying};REPEAT_LATENCY:{latency}"
         resources.append(replace(record, repeated_close=repeated_close))
     return ShutdownInventory(
         close_sites=inventory.close_sites,
@@ -1461,10 +1485,7 @@ class ShutdownObservationSummary:
             raise ValueError("H5 raw observations do not cover every applicable close path")
         for path_id in path_ids:
             for cause in self.terminal_causes:
-                family = tuple(
-                    item for item in self.observations
-                    if item.close_path_id == path_id and item.terminal_cause == cause
-                )
+                family = tuple(item for item in self.observations if item.close_path_id == path_id and item.terminal_cause == cause)
                 if len(family) != self.repeats_per_family:
                     raise ValueError("H5 close-path/cause family is incomplete")
         assessments = {item.field_name: item for item in self.coverage_assessments}
@@ -1476,11 +1497,7 @@ class ShutdownObservationSummary:
             vocabulary_values = tuple(sorted(set(self.vocabulary[type_name].values())))
             observed_values = tuple(sorted({str(getattr(item, field_name)) for item in self.observations}))
             missing_values = tuple(sorted(set(vocabulary_values) - set(observed_values)))
-            expected_status = (
-                CoverageAssessmentStatus.SCOPED_OUT
-                if missing_values
-                else CoverageAssessmentStatus.FULLY_OBSERVED
-            )
+            expected_status = CoverageAssessmentStatus.SCOPED_OUT if missing_values else CoverageAssessmentStatus.FULLY_OBSERVED
             has_scope_out = has_scope_out or bool(missing_values)
             if (
                 assessment.type_name != type_name
@@ -1490,11 +1507,7 @@ class ShutdownObservationSummary:
                 or assessment.status is not expected_status
             ):
                 raise ValueError("H5 coverage assessment disagrees with raw observations")
-        expected_coverage = (
-            VocabularyCoverageStatus.PARTIAL_WITH_SCOPE_OUTS
-            if has_scope_out
-            else VocabularyCoverageStatus.FULLY_OBSERVED
-        )
+        expected_coverage = VocabularyCoverageStatus.PARTIAL_WITH_SCOPE_OUTS if has_scope_out else VocabularyCoverageStatus.FULLY_OBSERVED
         if self.vocabulary_coverage_status is not expected_coverage:
             raise ValueError("H5 aggregate coverage disagrees with its assessments")
 
@@ -1518,9 +1531,17 @@ class ShutdownObservationSummary:
         from .model import VocabularyCoverageAssessment
 
         expected = {
-            "repeats_per_family", "terminal_causes", "close_path_count", "total_observation_count",
-            "complete_observation_count", "observation_closure_status", "vocabulary_coverage_status",
-            "digest", "vocabulary", "coverage_assessments", "observations",
+            "repeats_per_family",
+            "terminal_causes",
+            "close_path_count",
+            "total_observation_count",
+            "complete_observation_count",
+            "observation_closure_status",
+            "vocabulary_coverage_status",
+            "digest",
+            "vocabulary",
+            "coverage_assessments",
+            "observations",
         }
         if set(payload) != expected:
             raise ValueError("H5 schedule fields do not match the canonical schema")
@@ -1569,9 +1590,13 @@ class ShutdownEvidenceRecord:
         object.__setattr__(self, "baseline_scope", BaselineScope(self.baseline_scope))
         object.__setattr__(self, "reviewer_status", ReviewerStatus(self.reviewer_status))
         for field in (
-            "vocabulary_names", "symbol_citations", "discovered_sites", "resource_ownership",
+            "vocabulary_names",
+            "symbol_citations",
+            "discovered_sites",
+            "resource_ownership",
             "close_path_scope_outs",
-            "commands", "content_free_evidence",
+            "commands",
+            "content_free_evidence",
         ):
             object.__setattr__(self, field, tuple(getattr(self, field)))
         object.__setattr__(self, "shutdown_order", {key: tuple(value) for key, value in self.shutdown_order.items()})
@@ -1579,30 +1604,24 @@ class ShutdownEvidenceRecord:
             raise ValueError("Task 6 evidence record identity is invalid")
         if self.baseline_scope is not BaselineScope.BOTH_DIVERGENT or self.binding_commit is not None:
             raise ValueError("H5 must preserve both-divergent unbound lineage")
-        definition_ids = {
-            site.conceptual_id for site in self.discovered_sites if site.site_kind == "CLOSE_DEFINITION"
-        }
+        definition_ids = {site.conceptual_id for site in self.discovered_sites if site.site_kind == "CLOSE_DEFINITION"}
         if self.close_path_count != len(definition_ids):
             raise ValueError("N_close_paths must be derived from conceptual close definitions")
         applicable = {item.close_path_id for item in self.resource_ownership if item.schedule_applicable}
         if self.schedule_observations.close_path_count != len(applicable):
             raise ValueError("H5 schedule count must derive from applicable merged close paths")
         scoped_ids = {item.close_path_id for item in self.close_path_scope_outs}
-        expected_scoped_ids = {
-            item.close_path_id for item in self.resource_ownership if not item.schedule_applicable
-        }
+        expected_scoped_ids = {item.close_path_id for item in self.resource_ownership if not item.schedule_applicable}
         if len(scoped_ids) != len(self.close_path_scope_outs) or scoped_ids != expected_scoped_ids:
             raise ValueError("H5 close-path scope-outs must cover exactly the overlay-only contracts")
         if any(
-            item.baseline_scope != "overlay"
-            or item.owner != "P11-FEAT-ZED-RESUME"
-            or not item.reason
-            or not item.next_gate
+            item.baseline_scope != "overlay" or item.owner != "P11-FEAT-ZED-RESUME" or not item.reason or not item.next_gate
             for item in self.close_path_scope_outs
         ):
             raise ValueError("H5 overlay-only close-path scope-out custody is invalid")
         if set(self.s1_redis_runtime_ruling) != {"merged", "overlay"} or dict(self.s1_redis_runtime_ruling) != {
-            "merged": "MISSING", "overlay": "PROVISIONAL_OVERLAY",
+            "merged": "MISSING",
+            "overlay": "PROVISIONAL_OVERLAY",
         }:
             raise ValueError("H5 S1 RedisRuntime ruling is invalid")
         if set(self.shutdown_order) != {"merged", "overlay"}:
@@ -1642,11 +1661,27 @@ class ShutdownEvidenceRecord:
         from .model import ContradictionSearchRecord, EvidenceReference
 
         expected = {
-            "record_id", "hypothesis_id", "subject", "baseline_scope", "baseline_anchor_commit",
-            "overlay_commit", "binding_commit", "vocabulary_names", "symbol_citations",
-            "discovered_sites", "resource_ownership", "close_path_scope_outs", "close_path_count", "contradiction_search",
-            "schedule_observations", "s1_redis_runtime_ruling", "shutdown_order", "commands",
-            "ruling", "reviewer_status", "content_free_evidence",
+            "record_id",
+            "hypothesis_id",
+            "subject",
+            "baseline_scope",
+            "baseline_anchor_commit",
+            "overlay_commit",
+            "binding_commit",
+            "vocabulary_names",
+            "symbol_citations",
+            "discovered_sites",
+            "resource_ownership",
+            "close_path_scope_outs",
+            "close_path_count",
+            "contradiction_search",
+            "schedule_observations",
+            "s1_redis_runtime_ruling",
+            "shutdown_order",
+            "commands",
+            "ruling",
+            "reviewer_status",
+            "content_free_evidence",
         }
         if set(payload) != expected:
             raise ValueError("H5 evidence record fields do not match the canonical schema")
@@ -1739,9 +1774,7 @@ def _build_h5_record(
         coverage_assessments=assessments,
         observations=observations,
     )
-    citations = tuple(
-        sorted(f"{item.source_baseline}:{item.path}:{item.line}:{item.reference}" for item in inventory.close_sites)
-    )
+    citations = tuple(sorted(f"{item.source_baseline}:{item.path}:{item.line}:{item.reference}" for item in inventory.close_sites))
     inventory_payload = {
         "close_sites": [item.to_dict() for item in inventory.close_sites],
         "resource_ownership": [item.to_dict() for item in inventory.resources],
@@ -1764,9 +1797,7 @@ def _build_h5_record(
                 resource_type=item.resource_type,
                 close_method=item.close_method,
                 baseline_scope="overlay",
-                reason=(
-                    "This close contract exists only on the non-binding overlay and cannot be executed as merged runtime evidence."
-                ),
+                reason=("This close contract exists only on the non-binding overlay and cannot be executed as merged runtime evidence."),
                 owner="P11-FEAT-ZED-RESUME",
                 next_gate="G3 binding baseline reconciliation and overlay runtime characterization",
             )
@@ -1778,9 +1809,7 @@ def _build_h5_record(
             searched_reference_count=len(inventory.close_sites),
             contradictory_site_count=1,
             contradictory_citations=("S1:merged-serving-RedisRuntime-has-no-close-owner",),
-            conclusion=(
-                "The merged serving graph does not retain or close RedisRuntime; the overlay retains it and closes it last."
-            ),
+            conclusion=("The merged serving graph does not retain or close RedisRuntime; the overlay retains it and closes it last."),
         ),
         schedule_observations=summary,
         s1_redis_runtime_ruling={"merged": "MISSING", "overlay": "PROVISIONAL_OVERLAY"},
@@ -1889,10 +1918,12 @@ def build_h5_audit_artifact(
         merged_commit=merged_commit,
         overlay_commit=overlay_commit,
     )
-    s1_digest = _canonical_digest({
-        "ruling": dict(record.s1_redis_runtime_ruling),
-        "shutdown_order": {key: list(value) for key, value in record.shutdown_order.items()},
-    })
+    s1_digest = _canonical_digest(
+        {
+            "ruling": dict(record.s1_redis_runtime_ruling),
+            "shutdown_order": {key: list(value) for key, value in record.shutdown_order.items()},
+        }
+    )
     h5_findings: list[Finding] = [
         Finding(
             finding_id="H5-S1-REDIS-RUNTIME-merged",
@@ -1919,61 +1950,78 @@ def build_h5_audit_artifact(
     double_close = tuple(item for item in observations if item.close_outcome == "DOUBLE_CLOSE_OBSERVED")
     if double_close:
         double_ids = tuple(sorted({item.close_path_id for item in double_close}))
-        h5_findings.append(Finding(
-            finding_id="H5-REPEATED-CLOSE-UNDERLYING-merged",
-            subject="H5 repeated owner close reached an underlying close more than once",
-            classification=Classification.MISSING,
-            baseline_scope=BaselineScope.MERGED,
-            symbols=tuple(
-                f"{resource_by_id[path_id].resource_type}.{resource_by_id[path_id].close_method}"
-                for path_id in double_ids
-            ),
-            evidence=(EvidenceReference(
-                "H5-DOUBLE-CLOSE-OBSERVATIONS",
-                BaselineScope.MERGED,
-                _canonical_digest([item.to_dict() for item in double_close]),
-            ),),
-            owner=_H5_OWNER,
-            ruling="Three owner-level closes reached the same underlying close three times; the missing idempotence contract is recorded without production repair.",
-        ))
+        h5_findings.append(
+            Finding(
+                finding_id="H5-REPEATED-CLOSE-UNDERLYING-merged",
+                subject="H5 repeated owner close reached an underlying close more than once",
+                classification=Classification.MISSING,
+                baseline_scope=BaselineScope.MERGED,
+                symbols=tuple(f"{resource_by_id[path_id].resource_type}.{resource_by_id[path_id].close_method}" for path_id in double_ids),
+                evidence=(
+                    EvidenceReference(
+                        "H5-DOUBLE-CLOSE-OBSERVATIONS",
+                        BaselineScope.MERGED,
+                        _canonical_digest([item.to_dict() for item in double_close]),
+                    ),
+                ),
+                owner=_H5_OWNER,
+                ruling="Three owner-level closes reached the same underlying close three times; the missing idempotence contract is recorded without production repair.",
+            )
+        )
     slow_close = tuple(item for item in observations if item.repeat_latency_class == "ABOVE_100MS")
     if slow_close:
-        h5_findings.append(Finding(
-            finding_id="H5-REPEAT-LATENCY-ABOVE-100MS-merged",
-            subject="H5 repeated close exceeded the 100 ms audit threshold on merged",
-            classification=Classification.CANONICAL_BYPASSED,
-            baseline_scope=BaselineScope.MERGED,
-            symbols=tuple(sorted({
-                f"{resource_by_id[item.close_path_id].resource_type}.{resource_by_id[item.close_path_id].close_method}:{item.terminal_cause}"
-                for item in slow_close
-            })),
-            evidence=(EvidenceReference(
-                "H5-SLOW-CLOSE-OBSERVATIONS",
-                BaselineScope.MERGED,
-                _canonical_digest([item.to_dict() for item in slow_close]),
-            ),),
-            owner=_H5_OWNER,
-            ruling="Measured above-threshold repeats remain raw audit findings; no production repair or timing excuse is inferred.",
-        ))
+        h5_findings.append(
+            Finding(
+                finding_id="H5-REPEAT-LATENCY-ABOVE-100MS-merged",
+                subject="H5 repeated close exceeded the 100 ms audit threshold on merged",
+                classification=Classification.CANONICAL_BYPASSED,
+                baseline_scope=BaselineScope.MERGED,
+                symbols=tuple(
+                    sorted(
+                        {
+                            f"{resource_by_id[item.close_path_id].resource_type}.{resource_by_id[item.close_path_id].close_method}:{item.terminal_cause}"
+                            for item in slow_close
+                        }
+                    )
+                ),
+                evidence=(
+                    EvidenceReference(
+                        "H5-SLOW-CLOSE-OBSERVATIONS",
+                        BaselineScope.MERGED,
+                        _canonical_digest([item.to_dict() for item in slow_close]),
+                    ),
+                ),
+                owner=_H5_OWNER,
+                ruling="Measured above-threshold repeats remain raw audit findings; no production repair or timing excuse is inferred.",
+            )
+        )
     error_close = tuple(item for item in observations if item.close_outcome == "ERROR")
     if error_close:
-        h5_findings.append(Finding(
-            finding_id="H5-CLOSE-ERROR-merged",
-            subject="H5 owner close raised during the offline shutdown matrix",
-            classification=Classification.MISSING,
-            baseline_scope=BaselineScope.MERGED,
-            symbols=tuple(sorted({
-                f"{resource_by_id[item.close_path_id].resource_type}.{resource_by_id[item.close_path_id].close_method}"
-                for item in error_close
-            })),
-            evidence=(EvidenceReference(
-                "H5-CLOSE-ERROR-OBSERVATIONS",
-                BaselineScope.MERGED,
-                _canonical_digest([item.to_dict() for item in error_close]),
-            ),),
-            owner=_H5_OWNER,
-            ruling="Close errors remain findings while structurally complete observations are preserved.",
-        ))
+        h5_findings.append(
+            Finding(
+                finding_id="H5-CLOSE-ERROR-merged",
+                subject="H5 owner close raised during the offline shutdown matrix",
+                classification=Classification.MISSING,
+                baseline_scope=BaselineScope.MERGED,
+                symbols=tuple(
+                    sorted(
+                        {
+                            f"{resource_by_id[item.close_path_id].resource_type}.{resource_by_id[item.close_path_id].close_method}"
+                            for item in error_close
+                        }
+                    )
+                ),
+                evidence=(
+                    EvidenceReference(
+                        "H5-CLOSE-ERROR-OBSERVATIONS",
+                        BaselineScope.MERGED,
+                        _canonical_digest([item.to_dict() for item in error_close]),
+                    ),
+                ),
+                owner=_H5_OWNER,
+                ruling="Close errors remain findings while structurally complete observations are preserved.",
+            )
+        )
     findings = tuple(base.findings) + tuple(h5_findings)
     cost = compute_cost(
         cancellation_points=base.discovered_multipliers["cancellation_points"],

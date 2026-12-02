@@ -43,7 +43,7 @@ class GatewayRefusalServer:
                 continue
             try:
                 message = json.loads(line)
-            except (ValueError, UnicodeDecodeError):
+            except ValueError, UnicodeDecodeError:
                 await outbound.submit_message(error_response(None, JsonRpcError(code=PARSE_ERROR, message="invalid JSON")))
                 continue
             for outgoing in self._answer(message):

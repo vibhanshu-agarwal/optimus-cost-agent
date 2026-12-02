@@ -59,9 +59,10 @@ def test_default_verify_workspace_root_is_gitignored_scratch_dir(tmp_path):
 
 
 def test_default_report_path_uses_explicit_repository_root(tmp_path):
-    assert operator_verify.default_live_agent_transcript_path(tmp_path) == (
-        tmp_path / "reports" / "plan-9-6-live-agent-transcript.json"
-    ).resolve()
+    assert (
+        operator_verify.default_live_agent_transcript_path(tmp_path)
+        == (tmp_path / "reports" / "plan-9-6-live-agent-transcript.json").resolve()
+    )
 
 
 def test_verify_live_agent_defaults_to_scratch_workspace(tmp_path, monkeypatch, capsys):
@@ -287,9 +288,7 @@ def test_run_operator_live_session_surfaces_no_approval_remediation(tmp_path, mo
         def latest_plan_for_run(self, *, run_id):
             return None
 
-    monkeypatch.setattr(
-        operator_verify_module.RedisAgentStateStore, "from_url", staticmethod(lambda url: _FakeRedisStore())
-    )
+    monkeypatch.setattr(operator_verify_module.RedisAgentStateStore, "from_url", staticmethod(lambda url: _FakeRedisStore()))
 
     config = operator_verify_module.OperatorLiveSessionConfig(
         workspace_root=workspace,
@@ -383,9 +382,7 @@ def test_run_operator_live_session_surfaces_config_root_rejection_cleanly(tmp_pa
         def latest_plan_for_run(self, *, run_id):
             return None
 
-    monkeypatch.setattr(
-        operator_verify_module.RedisAgentStateStore, "from_url", staticmethod(lambda url: _FakeRedisStore())
-    )
+    monkeypatch.setattr(operator_verify_module.RedisAgentStateStore, "from_url", staticmethod(lambda url: _FakeRedisStore()))
 
     config = operator_verify_module.OperatorLiveSessionConfig(
         workspace_root=workspace,
@@ -429,9 +426,7 @@ def test_run_operator_live_session_resolves_redis_default_for_parent_only(tmp_pa
 
     fake_agent_script = tmp_path / "fake_zero_env_agent.py"
     fake_agent_script.write_text(
-        "import sys\n"
-        "print('optimus-agent: no launch approval found for this workspace.', file=sys.stderr)\n"
-        "sys.exit(2)\n",
+        "import sys\nprint('optimus-agent: no launch approval found for this workspace.', file=sys.stderr)\nsys.exit(2)\n",
         encoding="utf-8",
     )
 
@@ -461,9 +456,7 @@ def test_run_operator_live_session_resolves_redis_default_for_parent_only(tmp_pa
         observed["parent_redis_url"] = url
         return _FakeRedisStore()
 
-    monkeypatch.setattr(
-        operator_verify_module.RedisAgentStateStore, "from_url", staticmethod(fake_from_url)
-    )
+    monkeypatch.setattr(operator_verify_module.RedisAgentStateStore, "from_url", staticmethod(fake_from_url))
 
     config = operator_verify_module.OperatorLiveSessionConfig(
         workspace_root=workspace,
@@ -485,9 +478,7 @@ def test_run_operator_live_session_resolves_redis_default_for_parent_only(tmp_pa
     assert not any(name.startswith("OPTIMUS_") for name in child_env)
 
 
-@pytest.mark.parametrize(
-    ("outcome", "passes"), [("failed", False), ("completed", True)], ids=["failed-end-turn", "completed-end-turn"]
-)
+@pytest.mark.parametrize(("outcome", "passes"), [("failed", False), ("completed", True)], ids=["failed-end-turn", "completed-end-turn"])
 def test_run_operator_live_session_fails_an_end_turn_that_did_not_complete(tmp_path, monkeypatch, outcome, passes):
     """#565: a failed stop also ends as end_turn, so the verifier must read the settled outcome before passing.
     In process only: the child, its session and the prompt turn are fakes, so no subprocess is started."""
@@ -527,8 +518,12 @@ def test_run_operator_live_session_fails_an_end_turn_that_did_not_complete(tmp_p
     monkeypatch.setattr(operator_verify, "_run_prompt_turn", lambda **kw: (response, "run-1", "PARSED"))
     monkeypatch.setattr(operator_verify, "_delete_plan_keys", lambda store, run_id: None)
     config = operator_verify.OperatorLiveSessionConfig(
-        workspace_root=tmp_path, repository_root=tmp_path, model="glm-5.2", task="irrelevant",
-        transcript_path=tmp_path / "transcript.json", wall_clock_timeout_seconds=10,
+        workspace_root=tmp_path,
+        repository_root=tmp_path,
+        model="glm-5.2",
+        task="irrelevant",
+        transcript_path=tmp_path / "transcript.json",
+        wall_clock_timeout_seconds=10,
     )
 
     result = operator_verify.run_operator_live_session(config, environ=env, transcript=E2eAcpTranscriptWriter())

@@ -189,7 +189,9 @@ def load_manifest(text: str) -> ProfileManifest:
                 seen.add(pattern)
     measurement = data.get("measurement", {"source": "", "explicit_seconds": 2.0, "slow_nodes": []})
     if not isinstance(measurement, dict) or sorted(set(measurement) - _MEASUREMENT_KEYS):
-        raise ManifestError(f"measurement: unknown keys {sorted(set(measurement) - _MEASUREMENT_KEYS) if isinstance(measurement, dict) else 'not a table'}")
+        raise ManifestError(
+            f"measurement: unknown keys {sorted(set(measurement) - _MEASUREMENT_KEYS) if isinstance(measurement, dict) else 'not a table'}"
+        )
     seconds = measurement.get("explicit_seconds")
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0:
         raise ManifestError("measurement.explicit_seconds must be a positive number")
@@ -266,7 +268,8 @@ def classify_nodes(nodeids: tuple[str, ...], manifest: ProfileManifest) -> Class
         tags[nodeid] = frozenset(found)
     unmatched = tuple(
         f"{rule.label}: {pattern}"
-        for rule in (*manifest.rules, *manifest.tags) for pattern in rule.patterns
+        for rule in (*manifest.rules, *manifest.tags)
+        for pattern in rule.patterns
         if (rule.label, pattern) not in deciding
     )
     parallel, dead = _parallel_members(tiers, tags, manifest.parallel_serial)
@@ -274,7 +277,9 @@ def classify_nodes(nodeids: tuple[str, ...], manifest: ProfileManifest) -> Class
 
 
 def _parallel_members(
-    tiers: dict[str, str], tags: dict[str, frozenset[str]], serial: tuple[str, ...] | None,
+    tiers: dict[str, str],
+    tags: dict[str, frozenset[str]],
+    serial: tuple[str, ...] | None,
 ) -> tuple[frozenset[str], tuple[str, ...]]:
     """The core nodes admitted to xdist workers, and the serial patterns that match no core node. Without a reviewed
     rule nothing is admitted. A tagged node (concurrency, platform) always stays serial."""
@@ -286,9 +291,7 @@ def _parallel_members(
         return _node_match(node, pattern) if "::" in pattern else _file(node).full_match(pattern)
 
     dead = tuple(f"parallel: {pattern}" for pattern in serial if not any(kept_serial(node, pattern) for node in core))
-    admitted = frozenset(
-        node for node in core if not tags.get(node) and not any(kept_serial(node, pattern) for pattern in serial)
-    )
+    admitted = frozenset(node for node in core if not tags.get(node) and not any(kept_serial(node, pattern) for pattern in serial))
     return admitted, dead
 
 
@@ -326,8 +329,13 @@ def _imports(tree: ast.AST) -> set[str]:
 
 _CONCURRENCY_MODULES = {"tests.support.concurrency", "tests.support.fault_injection"}
 _PLATFORM_ATTRIBUTES = {
-    ("sys", "platform"), ("sys", "getwindowsversion"), ("os", "name"),
-    ("platform", "system"), ("platform", "platform"), ("platform", "win32_ver"), ("platform", "uname"),
+    ("sys", "platform"),
+    ("sys", "getwindowsversion"),
+    ("os", "name"),
+    ("platform", "system"),
+    ("platform", "platform"),
+    ("platform", "win32_ver"),
+    ("platform", "uname"),
 }
 
 
@@ -479,7 +487,12 @@ def _path_texts(tree: ast.AST) -> tuple[set[str], set[str]]:
     loose: set[str] = set()
     joined: set[str] = set()
     # Only a whole `a / b / c` chain names a path; its inner sub-chains are prefixes nobody named.
-    inner = {id(child) for node in ast.walk(tree) if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) for child in (node.left, node.right)}
+    inner = {
+        id(child)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
+        for child in (node.left, node.right)
+    }
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) < 300:
             loose.add(node.value)
@@ -507,14 +520,19 @@ def _normal(text: str) -> str:
     return text.rstrip("/")
 
 
-def build_dependency_map(sources: dict[str, str], tracked: tuple[str, ...] | list[str] | frozenset[str], manifest: ProfileManifest) -> DependencyMap:
+def build_dependency_map(
+    sources: dict[str, str], tracked: tuple[str, ...] | list[str] | frozenset[str], manifest: ProfileManifest
+) -> DependencyMap:
     """Import, string-import and path-reference edges of every tracked Python source."""
     tracked_set = frozenset(tracked) | frozenset(sources)
     folders = {str(parent) for path in tracked_set for parent in PurePosixPath(path).parents if str(parent) != "."}
     # A folder holding Python code (outside fixtures) is scanned or run when named, never read as data.
     code_folders = {
-        str(parent) for path in tracked_set if path.endswith(".py")
-        for parent in PurePosixPath(path).parents if str(parent) != "." and not str(parent).startswith("tests/fixtures")
+        str(parent)
+        for path in tracked_set
+        if path.endswith(".py")
+        for parent in PurePosixPath(path).parents
+        if str(parent) != "." and not str(parent).startswith("tests/fixtures")
     }
     module_of = {path: name for path in sources if (name := module_name(path)) is not None}
     top_packages = {name.split(".", 1)[0] for name in module_of.values()}
@@ -550,9 +568,13 @@ def build_dependency_map(sources: dict[str, str], tracked: tuple[str, ...] | lis
         if platform_signal(source) or imported & _NATIVE_MODULES or (path.startswith("src/") and "subprocess" in imported):
             platform.add(path)
     return DependencyMap(
-        module_of=module_of, importers={name: frozenset(files) for name, files in importers.items()},
-        references=tuple(sorted(references)), platform_files=frozenset(platform), unparsed=frozenset(unparsed),
-        tracked=tracked_set, manifest=manifest,
+        module_of=module_of,
+        importers={name: frozenset(files) for name, files in importers.items()},
+        references=tuple(sorted(references)),
+        platform_files=frozenset(platform),
+        unparsed=frozenset(unparsed),
+        tracked=tracked_set,
+        manifest=manifest,
     )
 
 
@@ -582,10 +604,7 @@ def _scanners(path: str, dependencies: DependencyMap, *, through_tools: bool = F
     With `through_tools` (prose), the tests a scanning tool reaches by import count too: a tool that reads every
     document (`tools/doc_paths.py`) reads a new one as well, while a code change already runs every gate and a
     tool that runs a code folder gives its own tests nothing from each file there."""
-    readers = {
-        reader for referenced, reader, kind in dependencies.references
-        if kind == "scan" and path.startswith(referenced + "/")
-    }
+    readers = {reader for referenced, reader, kind in dependencies.references if kind == "scan" and path.startswith(referenced + "/")}
     found = {reader for reader in readers if _is_test_module(reader)}
     if through_tools:
         for tool in sorted(readers - found):
@@ -606,7 +625,8 @@ def _dependents(path: str, dependencies: DependencyMap) -> list[str]:
         reached = set(dependencies.importers.get(name, ())) if name else set()
         if current == path:
             reached |= {
-                reader for referenced, reader, kind in dependencies.references
+                reader
+                for referenced, reader, kind in dependencies.references
                 if kind == "data" and (path == referenced or path.startswith(referenced + "/"))
             }
         for file in sorted(reached - found):
@@ -643,7 +663,10 @@ def select_tests(changes: ChangeSet, classification: Classification, dependencie
     non_prose = False
     for path in paths:
         if _is_prose(path):
-            add([node for file, nodes in by_file.items() if _matches(file, manifest.prose_gates) for node in nodes], f"prose: docs gate for {path}")
+            add(
+                [node for file, nodes in by_file.items() if _matches(file, manifest.prose_gates) for node in nodes],
+                f"prose: docs gate for {path}",
+            )
             for file in _dependents(path, dependencies):
                 add(by_file.get(file, []), f"reads {path}")
             # Whole-folder readers read a new document too; the gates among them are the known gates for it.
@@ -688,7 +711,9 @@ def select_tests(changes: ChangeSet, classification: Classification, dependencie
         add([node for node, tier in tiers.items() if tier in {"core", "gates"}], "fallback:broad (" + "; ".join(fallback) + ")")
         triggers.append("fallback:broad")
     if triggers:
-        platform_nodes = [node for node, tier in tiers.items() if tier in {"core", "gates"} and "platform" in classification.tags.get(node, ())]
+        platform_nodes = [
+            node for node, tier in tiers.items() if tier in {"core", "gates"} and "platform" in classification.tags.get(node, ())
+        ]
         add(platform_nodes, f"platform trigger: {', '.join(sorted(triggers))}")
     current_audits = [node for node, tier in tiers.items() if tier == "audit-current"]
     if profile == "checkpoint":
@@ -719,9 +744,15 @@ def select_tests(changes: ChangeSet, classification: Classification, dependencie
     concurrency = tuple(node for node in nodes if "concurrency" in classification.tags.get(node, ())) if profile == "checkpoint" else ()
     real_triggers = tuple(sorted(set(triggers)))
     return Selection(
-        profile=profile, label=label, nodes=nodes, reasons={node: reasons[node] for node in nodes},
-        fallback=tuple(fallback), platform_triggers=real_triggers, domains=domains,
+        profile=profile,
+        label=label,
+        nodes=nodes,
+        reasons={node: reasons[node] for node in nodes},
+        fallback=tuple(fallback),
+        platform_triggers=real_triggers,
+        domains=domains,
         obligations=(WSL_OBLIGATION,) if real_triggers and profile == "commit" else (),
-        provisional=tuple(changes.provisional), concurrency=concurrency,
+        provisional=tuple(changes.provisional),
+        concurrency=concurrency,
         audit_depth="full" if profile == "checkpoint" else "quick" if any(tiers[node] == "audit-current" for node in nodes) else "none",
     )

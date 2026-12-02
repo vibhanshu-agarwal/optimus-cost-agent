@@ -47,9 +47,9 @@ def _commands(conn: socket.socket) -> Iterator[list[bytes]]:
                         raise EOFError
                     data += chunk
                 parts.append(data[:size])
-                data = data[size + 2:]
+                data = data[size + 2 :]
             yield parts
-        except (EOFError, OSError, ValueError):
+        except EOFError, OSError, ValueError:
             return
 
 
@@ -186,15 +186,18 @@ def fake() -> Iterator[Callable[[str], FakeRedis]]:
         server.close()
 
 
-
 def _endpoint(port: int) -> memory_store.MemoryStoreEndpoint:
-    return memory_store.MemoryStoreEndpoint("127.0.0.1", port, "optimus-memory", "x" * 32, "optimus-memory-store-test")  # pragma: allowlist secret
+    return memory_store.MemoryStoreEndpoint(
+        "127.0.0.1", port, "optimus-memory", "x" * 32, "optimus-memory-store-test"
+    )  # pragma: allowlist secret
 
 
 def test_a_redis_that_never_answers_costs_a_request_only_its_budget(fake: Callable[[str], FakeRedis]) -> None:
     server = fake("silent")
     endpoint = _endpoint(server.port)
-    store = memory_store.MemoryStore(memory_store.connect(endpoint), memory_store.connect(endpoint), admission_ceiling_mb=384, cursor_key=b"k")
+    store = memory_store.MemoryStore(
+        memory_store.connect(endpoint), memory_store.connect(endpoint), admission_ceiling_mb=384, cursor_key=b"k"
+    )
 
     def verify(deadline: float) -> None:
         try:
@@ -238,7 +241,9 @@ def test_verification_stops_between_commands_when_the_budget_runs_out(fake: Call
     """Each reply takes 150 ms, so verification's commands need about 1.2 s; inside a 0.35 s budget it must stop part way."""
     server = fake("slow-all")
     endpoint = _endpoint(server.port)
-    store = memory_store.MemoryStore(memory_store.connect(endpoint), memory_store.connect(endpoint), admission_ceiling_mb=384, cursor_key=b"k")
+    store = memory_store.MemoryStore(
+        memory_store.connect(endpoint), memory_store.connect(endpoint), admission_ceiling_mb=384, cursor_key=b"k"
+    )
     started = time.monotonic()
     with pytest.raises((msc.MemoryRequestError, memory_store.MemoryStoreStartupError)) as stopped:
         store.verify(endpoint.resource, deadline=time.monotonic() + 0.35)
@@ -249,12 +254,15 @@ def test_verification_stops_between_commands_when_the_budget_runs_out(fake: Call
 
 def _store(server: FakeRedis) -> tuple[memory_store.MemoryStore, memory_store.MemoryStoreEndpoint]:
     endpoint = _endpoint(server.port)
-    store = memory_store.MemoryStore(memory_store.connect(endpoint), memory_store.connect(endpoint), admission_ceiling_mb=384, cursor_key=b"k")
+    store = memory_store.MemoryStore(
+        memory_store.connect(endpoint), memory_store.connect(endpoint), admission_ceiling_mb=384, cursor_key=b"k"
+    )
     return store, endpoint
 
 
 def test_verification_refuses_a_proof_gathered_across_a_reconnect(
-    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch,
+    fake: Callable[[str], FakeRedis],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store, endpoint = _store(fake("fast"))
     writer = store._writer
@@ -326,8 +334,9 @@ def test_nothing_reconnects_after_the_deadline_not_even_redis_py_cleanup(fake: C
     connects = store._writer.optimus_link.connects
     started = time.monotonic()
     with pytest.raises(msc.MemoryRequestError) as stopped:
-        store.dispatch({"op": "lease", "project": "p-1", "owner": "host-1", "action": "acquire", "ttl_ms": 60_000},
-                       deadline=time.monotonic() + 0.5)
+        store.dispatch(
+            {"op": "lease", "project": "p-1", "owner": "host-1", "action": "acquire", "ttl_ms": 60_000}, deadline=time.monotonic() + 0.5
+        )
     assert stopped.value.code == "MEMORY_TIMEOUT" and time.monotonic() - started < 0.7
     assert store._writer.optimus_link.connects == connects  # no reconnect was attempted after the cut
     assert store.suspect is True
@@ -344,19 +353,22 @@ def test_cut_during_watched_get_refuses_reconnect_while_request_clock_has_time(f
     deadline = time.monotonic() + 5
 
     with pytest.raises(msc.MemoryRequestError) as stopped:
-        store.dispatch({"op": "lease", "project": "p-1", "owner": "host-1", "action": "acquire", "ttl_ms": 60_000},
-                       deadline=deadline)
+        store.dispatch({"op": "lease", "project": "p-1", "owner": "host-1", "action": "acquire", "ttl_ms": 60_000}, deadline=deadline)
     assert stopped.value.code == "MEMORY_TIMEOUT" and time.monotonic() < deadline
     assert store.suspect is True
     assert link.connects == connects
 
 
-@pytest.mark.parametrize(("fault", "code"), [
-    (memory_store.DeadlinePassed, "MEMORY_TIMEOUT"),
-    (memory_store.Reconnected, "MEMORY_UNAVAILABLE"),
-])
+@pytest.mark.parametrize(
+    ("fault", "code"),
+    [
+        (memory_store.DeadlinePassed, "MEMORY_TIMEOUT"),
+        (memory_store.Reconnected, "MEMORY_UNAVAILABLE"),
+    ],
+)
 def test_watch_recovery_returns_a_typed_refusal(
-        fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch, fault: type[Exception], code: str) -> None:
+    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch, fault: type[Exception], code: str
+) -> None:
     store, endpoint = _store(fake("fast"))
     store.verify(endpoint.resource, deadline=time.monotonic() + 5)
     real_client_id = store._writer.client_id
@@ -375,8 +387,9 @@ def test_watch_recovery_returns_a_typed_refusal(
     monkeypatch.setattr(store._writer, "client_id", client_id)
     monkeypatch.setattr(memory_store, "_pipeline", lambda _client: nullcontext(SimpleNamespace(watch=watch)))
     with pytest.raises(msc.MemoryRequestError) as stopped:
-        store.dispatch({"op": "lease", "project": "p-1", "owner": "host-1", "action": "acquire", "ttl_ms": 60_000},
-                       deadline=time.monotonic() + 5)
+        store.dispatch(
+            {"op": "lease", "project": "p-1", "owner": "host-1", "action": "acquire", "ttl_ms": 60_000}, deadline=time.monotonic() + 5
+        )
     assert stopped.value.code == code
     assert store.suspect is True
     assert calls == 2
@@ -397,7 +410,8 @@ def test_a_watchdog_cut_closes_the_budget_before_disconnect(fake: Callable[[str]
 
 
 def test_a_watchdog_cut_takes_the_readers_descriptor_before_it_can_wake_the_read(
-    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch,
+    fake: Callable[[str], FakeRedis],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """On Linux the shutdown alone wakes a blocked read: one still holding the descriptor can see end-of-file, which carries no
     evidence of the cut, instead of a closed socket (#614)."""
@@ -420,7 +434,8 @@ def test_a_watchdog_cut_takes_the_readers_descriptor_before_it_can_wake_the_read
 
 
 def test_socket_connect_rechecks_the_deadline_at_the_transport_boundary(
-        fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch) -> None:
+    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch
+) -> None:
     client = memory_store.connect(_endpoint(fake("fast").port))
     client.ping()
     link = client.optimus_link
@@ -436,7 +451,8 @@ def test_socket_connect_rechecks_the_deadline_at_the_transport_boundary(
 
 
 def test_a_watchdog_already_cutting_finishes_before_the_next_request_takes_the_connection(
-        fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch) -> None:
+    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch
+) -> None:
     server = fake("fast")
     store, endpoint = _store(server)
     store.verify(endpoint.resource, deadline=time.monotonic() + 5)
@@ -558,8 +574,11 @@ def test_connecting_takes_only_what_is_left_of_the_budget(fake: Callable[[str], 
     link = client.optimus_link
     link.connection.disconnect()
     seen: list[tuple[float, float]] = []
-    monkeypatch.setattr(memory_store.redis.Connection, "connect_check_health",
-                        lambda self, *a, **k: seen.append((self.socket_connect_timeout, self.socket_timeout)))
+    monkeypatch.setattr(
+        memory_store.redis.Connection,
+        "connect_check_health",
+        lambda self, *a, **k: seen.append((self.socket_connect_timeout, self.socket_timeout)),
+    )
     link.deadline = time.monotonic() + 0.3
     time.sleep(0.2)  # a delayed checkout used most of the budget
     link.connection.connect()
@@ -588,8 +607,22 @@ def test_a_lease_whose_confirmation_stalls_is_a_timeout(fake: Callable[[str], Fa
 
 
 def _admission() -> bytes:
-    event = {"event_id": "e-1", "item": "m-0123456789abcdef", "version": 1, "action": "admit", "trust": "user-authored", "status": "active",
-             "kind": "fact", "scope": "s-1", "title": "t", "statement": "s", "anchors": [], "lineage": [], "valid_from_ms": 0, "valid_until_ms": 0}
+    event = {
+        "event_id": "e-1",
+        "item": "m-0123456789abcdef",
+        "version": 1,
+        "action": "admit",
+        "trust": "user-authored",
+        "status": "active",
+        "kind": "fact",
+        "scope": "s-1",
+        "title": "t",
+        "statement": "s",
+        "anchors": [],
+        "lineage": [],
+        "valid_from_ms": 0,
+        "valid_until_ms": 0,
+    }
     body = {"op": "append", "project": "p-1", "token": 1, "expected_version": 0, "idempotency_key": "a" * 64, "event": event}
     return json.dumps(body).encode()
 
@@ -605,7 +638,8 @@ def test_a_fsync_recheck_that_stalls_is_a_timeout(fake: Callable[[str], FakeRedi
 
 
 def test_a_fsync_recheck_its_own_watchdog_cut_early_is_a_timeout(
-    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch,
+    fake: Callable[[str], FakeRedis],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A timed wait that follows the wall clock ends early when that clock steps forward: the watchdog then cuts the stalled
     WAITAOF while the request clock still has time, and `_late` cannot correct the answer (#614)."""
@@ -668,13 +702,22 @@ def _interrupted_reply(monkeypatch: pytest.MonkeyPatch, client: memory_store.red
         yield
 
 
-@pytest.mark.parametrize(("failure", "code"), [
-    ("budget", "MEMORY_TIMEOUT"), ("watchdog", "MEMORY_TIMEOUT"), ("drop-at-cut", "MEMORY_UNAVAILABLE"),
-    ("drop", "MEMORY_UNAVAILABLE"), ("short", "MEMORY_UNAVAILABLE"),
-    ("other-socket-cut", "MEMORY_UNAVAILABLE"),
-])
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        ("budget", "MEMORY_TIMEOUT"),
+        ("watchdog", "MEMORY_TIMEOUT"),
+        ("drop-at-cut", "MEMORY_UNAVAILABLE"),
+        ("drop", "MEMORY_UNAVAILABLE"),
+        ("short", "MEMORY_UNAVAILABLE"),
+        ("other-socket-cut", "MEMORY_UNAVAILABLE"),
+    ],
+)
 def test_handle_classifies_only_a_proven_read_budget_failure(
-    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch, failure: str, code: str,
+    fake: Callable[[str], FakeRedis],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    code: str,
 ) -> None:
     store, endpoint = _store(fake("fast"))
     store.verify(endpoint.resource, deadline=time.monotonic() + 5)
@@ -695,7 +738,8 @@ def test_handle_classifies_only_a_proven_read_budget_failure(
 
 
 def test_an_ordinary_read_keeps_unavailable_after_a_proven_read_budget_failure(
-    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch,
+    fake: Callable[[str], FakeRedis],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store, endpoint = _store(fake("fast"))
     store.verify(endpoint.resource, deadline=time.monotonic() + 5)
@@ -718,7 +762,9 @@ def test_an_ordinary_read_keeps_unavailable_after_a_proven_read_budget_failure(
 
 @pytest.mark.parametrize("failure", ["budget", "watchdog", "drop", "short"])
 def test_verification_preserves_the_read_failure_through_the_startup_wrapper(
-    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch, failure: str,
+    fake: Callable[[str], FakeRedis],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
 ) -> None:
     store, endpoint = _store(fake("fast"))
     client = store._writer
@@ -742,12 +788,21 @@ def test_verification_preserves_the_read_failure_through_the_startup_wrapper(
     assert client.optimus_link.connects == 1
 
 
-@pytest.mark.parametrize(("failure", "code"), [
-    ("budget", "MEMORY_TIMEOUT"), ("watchdog", "MEMORY_TIMEOUT"), ("drop", "LEASE_UNCONFIRMED"),
-    ("short", "LEASE_UNCONFIRMED"), ("zero", "LEASE_UNCONFIRMED"),
-])
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        ("budget", "MEMORY_TIMEOUT"),
+        ("watchdog", "MEMORY_TIMEOUT"),
+        ("drop", "LEASE_UNCONFIRMED"),
+        ("short", "LEASE_UNCONFIRMED"),
+        ("zero", "LEASE_UNCONFIRMED"),
+    ],
+)
 def test_a_sent_lease_requires_fsync_without_replay_after_a_read_failure(
-    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch, failure: str, code: str,
+    fake: Callable[[str], FakeRedis],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    code: str,
 ) -> None:
     server = fake("fast")
     store, endpoint = _store(server)
@@ -777,13 +832,22 @@ def test_a_sent_lease_requires_fsync_without_replay_after_a_read_failure(
     assert store._fsync_failed is (failure == "zero")
 
 
-@pytest.mark.parametrize(("failure", "code"), [
-    ("budget", "MEMORY_TIMEOUT"), ("watchdog", "MEMORY_TIMEOUT"), ("drop-at-cut", "MEMORY_UNAVAILABLE"),
-    ("drop", "MEMORY_UNAVAILABLE"), ("short", "MEMORY_TIMEOUT"),
-    ("other-socket-cut", "MEMORY_UNAVAILABLE"),
-])
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        ("budget", "MEMORY_TIMEOUT"),
+        ("watchdog", "MEMORY_TIMEOUT"),
+        ("drop-at-cut", "MEMORY_UNAVAILABLE"),
+        ("drop", "MEMORY_UNAVAILABLE"),
+        ("short", "MEMORY_TIMEOUT"),
+        ("other-socket-cut", "MEMORY_UNAVAILABLE"),
+    ],
+)
 def test_a_fsync_recheck_classifies_a_typed_timeout_or_its_own_watchdog_cut(
-    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch, failure: str, code: str,
+    fake: Callable[[str], FakeRedis],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    code: str,
 ) -> None:
     """Unlike the other boundaries, any typed Redis timeout counts here, a shorter socket wait included: its prior result."""
     server = fake("fast")
@@ -858,8 +922,9 @@ def test_pipeline_cleanup_that_times_out_finishes_inside_the_guarded_scope(fake:
     assert sum(len(names) for names in server.logs.values()) == sent  # finalization sent nothing
 
 
-def test_an_unavailable_operation_answered_after_the_deadline_is_a_timeout(fake: Callable[[str], FakeRedis],
-                                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unavailable_operation_answered_after_the_deadline_is_a_timeout(
+    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch
+) -> None:
     server = fake("fast")
     store, _endpoint_ = _store(server)
     real_parse = msc.parse_request

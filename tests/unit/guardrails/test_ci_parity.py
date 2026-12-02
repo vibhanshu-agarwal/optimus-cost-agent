@@ -65,9 +65,7 @@ def test_ci_requires_workflow_security_checks() -> None:
 def _concurrency_for(ref: str, run_id: int) -> tuple[str, bool]:
     """Evaluate the workflow's concurrency block for a ref the way GitHub does (only the two expression shapes used)."""
     block = yaml.safe_load((ROOT / ".github/workflows/guardrails.yml").read_text(encoding="utf-8"))["concurrency"]
-    assert block["group"] == (
-        "guardrails-${{ github.ref == 'refs/heads/main' && format('main-{0}', github.run_id) || github.ref }}"
-    )
+    assert block["group"] == ("guardrails-${{ github.ref == 'refs/heads/main' && format('main-{0}', github.run_id) || github.ref }}")
     assert block["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}"
     on_main = ref == "refs/heads/main"
     return "guardrails-" + (f"main-{run_id}" if on_main else ref), not on_main
@@ -84,16 +82,10 @@ def test_a_main_run_never_cancels_or_shares_a_group_but_a_pull_request_run_still
 
 
 def test_ci_dependency_sync_is_locked() -> None:
-    workflow = yaml.safe_load(
-        (ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8")
-    )
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["clean-environment-recheck"]["steps"]
     named_steps = [step for step in steps if step.get("name") == "Install dependencies"]
-    sync_steps = [
-        step
-        for step in steps
-        if shlex.split(str(step.get("run", "")))[:2] == ["uv", "sync"]
-    ]
+    sync_steps = [step for step in steps if shlex.split(str(step.get("run", "")))[:2] == ["uv", "sync"]]
 
     assert len(named_steps) == 1
     assert sync_steps == named_steps
@@ -125,9 +117,19 @@ def test_ci_runs_the_full_default_suite_with_every_product_measured_and_gated() 
     steps = yaml.safe_load(text)["jobs"]["clean-environment-recheck"]["steps"]
     step = next(step for step in steps if step.get("name") == "optimus-check: pytest-coverage")
     assert [shlex.split(line) for line in step["run"].strip().splitlines()] == [
-        ["uv", "run", "python", "tools/check_product_coverage.py", "--run-full-suite", "--groups", "tools/product-coverage-groups.json",
-         "--report-json", "${RUNNER_TEMP}/product-coverage/product-coverage-report.json",
-         "--coverage-json", "${RUNNER_TEMP}/product-coverage/coverage.json"],
+        [
+            "uv",
+            "run",
+            "python",
+            "tools/check_product_coverage.py",
+            "--run-full-suite",
+            "--groups",
+            "tools/product-coverage-groups.json",
+            "--report-json",
+            "${RUNNER_TEMP}/product-coverage/product-coverage-report.json",
+            "--coverage-json",
+            "${RUNNER_TEMP}/product-coverage/coverage.json",
+        ],
     ]
     validity = steps[steps.index(step) + 1]
     assert validity["name"] == "Validate the product coverage run" and "coverage_products validate" in validity["run"]
@@ -146,12 +148,23 @@ def test_ci_runs_the_requires_redis_tier_last_against_a_real_redis_service() -> 
     assert names[-2:] == ["Upload product coverage evidence", "Live tier: requires_redis"]
     step = job["steps"][-1]
     assert step["env"] == {  # the Gateway values are synthetic: preflight checks presence, nothing contacts them
-        "OPTIMUS_REDIS_URL": "redis://127.0.0.1:16379/0", "OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765",
+        "OPTIMUS_REDIS_URL": "redis://127.0.0.1:16379/0",
+        "OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765",
         "OPTIMUS_API_KEY": "opt-live-test",  # pragma: allowlist secret - synthetic test value, not a credential
     }
     assert "if" not in step and "continue-on-error" not in step
     assert shlex.split(step["run"]) == [
-        "uv", "run", "python", "-m", "pytest", "-m", "requires_redis", "-q", "-p", "no:cacheprovider", "--no-cov",
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-m",
+        "requires_redis",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "--no-cov",
         "--ignore=tests/integration/acp/test_local_redis_attach_live.py",
     ]
     assert "OPTIMUS_REDIS_URL" not in str(workflow.get("env", {})) + str(job.get("env", {}))
@@ -230,43 +243,228 @@ REPORT_EXCEPTION_SHA256 = {
 }
 
 EXPECTED_BASELINE_ENTRIES = [
-    (FROZEN_V9_RELPATH, 51, "Hex High Entropy String", "fe0cb7d0520c32a9541036d91d14e031c3b78580"),  # pragma: allowlist secret - one-way value hash
-    (FROZEN_V9_RELPATH, 53, "Hex High Entropy String", "64930e6006e5f8d3ffe66d522b3e9ff0071bc77e"),  # pragma: allowlist secret - one-way value hash
-    (FROZEN_V9_RELPATH, 54, "Hex High Entropy String", "0403fd38ba560b5623bb067d208062ba7aa1b6ee"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-acp-runtime-audit.json", 1, "Hex High Entropy String", "0636969988bd07ab875ed36827aaf25f26deb11f"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-acp-runtime-audit.json", 1, "Hex High Entropy String", "fe0cb7d0520c32a9541036d91d14e031c3b78580"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 25, "Hex High Entropy String", "97ecf39250f1f8a5db4269de10155443bcd668f8"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 26, "Hex High Entropy String", "ca4fa9cffd2ab400b86adabe108b114354b27bd0"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 27, "Hex High Entropy String", "fe0cb7d0520c32a9541036d91d14e031c3b78580"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 37, "Hex High Entropy String", "063bd102fb558beb00db9a4bbf2af4d82e51d1a5"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 41, "Hex High Entropy String", "be4bf49850daa66345fe70c55c434a7cbaae7b7a"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 48, "Hex High Entropy String", "b7188ded128bdfe5bf286932a14e9ce5747de417"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 52, "Hex High Entropy String", "d3701d64bdae36b3fef349c2ec3f835199650d8a"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 60, "Hex High Entropy String", "37306214ade0cafd0f4a4b598971e57d024e6b8a"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 64, "Hex High Entropy String", "9eb32e3f22d67bca3992e9265a75a2a5a4ac82ae"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 68, "Hex High Entropy String", "9732f50f0e9bc125f4c065bd81c7114d9dbed8f5"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 72, "Hex High Entropy String", "0a56802bdab32389baf93d8ab0c429723dbc1108"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 76, "Hex High Entropy String", "53ccc51f0b5780a1359c6bfe7c96cb9a5ad905bb"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-baseline-intake.json", 122, "Hex High Entropy String", "c81be5a39e5d6853ea193821054220346e7ab5e9"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-client-qualification.json", 3, "Hex High Entropy String", "14efb0439b285e945323bfc12391d46a1bc34e87"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-client-qualification.json", 3, "Hex High Entropy String", "364764e82e81afc21ae0077b3ed932c3ec744431"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-client-qualification.json", 4, "Hex High Entropy String", "06322d539a135a6679519665b8c9635469063dcd"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-client-qualification.json", 4, "Hex High Entropy String", "0ab6c6ec3c60dbe08df0dc5f2b7233c55979c905"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-client-qualification.json", 4, "Hex High Entropy String", "55e0e67370ad068a749dd05bb38359ce691f3df6"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-client-qualification.json", 4, "Hex High Entropy String", "72ed894cd3b8c040407e2514db7435c329678626"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-client-qualification.json", 4, "Hex High Entropy String", "af8f0dc25a951cbb8fe9929a48bc0892ba38eabb"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-client-qualification.json", 4, "Hex High Entropy String", "d52ea1ab4601cc20d0726808f4e6325e947b462c"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-client-qualification.json", 5, "Base64 High Entropy String", "00de58afbf0d75a6b0ee628e1d6b7adc7e5d779c"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-duplication-audit.json", 1, "Hex High Entropy String", "0a6bd7d9dbc27d62955e1af8b051d38a330721c6"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-duplication-audit.json", 1, "Hex High Entropy String", "0a8c592c15619864a61e7700642d5a7519e9b6b5"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-duplication-audit.json", 1, "Hex High Entropy String", "357013e775b5cdc2ba9c3ee21c7780bcfadcb870"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-duplication-audit.json", 1, "Hex High Entropy String", "4999f8803741a20dcac270e29d6bfec6dbfaed7e"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-duplication-audit.json", 1, "Hex High Entropy String", "d5c33f1e6383561156f83cb2828192bc97e385f7"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-duplication-audit.json", 1, "Hex High Entropy String", "dc68a3964378ca31f4ed28e5577fb2b951e18fe5"),  # pragma: allowlist secret - one-way value hash
-    ("reports/plan-11-26-prerequisite-intake.json", 5, "Hex High Entropy String", "c81be5a39e5d6853ea193821054220346e7ab5e9"),  # pragma: allowlist secret - one-way value hash
-    ("reports/static-typing-baseline-2026-10-16-exceptions.candidate.json", 3, "Hex High Entropy String", "e9f4449b1e166e764668450f68288649d12a9991"),  # pragma: allowlist secret - one-way published commit-ID fingerprint
-    ("reports/static-typing-baseline-2026-10-16-exceptions.candidate_v2.json", 3, "Hex High Entropy String", "e9f4449b1e166e764668450f68288649d12a9991"),  # pragma: allowlist secret - one-way published commit-ID fingerprint
-    ("tests/fixtures/typing/mypy-bootstrap.json", 3, "Hex High Entropy String", "e9f4449b1e166e764668450f68288649d12a9991"),  # pragma: allowlist secret - one-way published commit-ID fingerprint
+    (
+        FROZEN_V9_RELPATH,
+        51,
+        "Hex High Entropy String",
+        "fe0cb7d0520c32a9541036d91d14e031c3b78580",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        FROZEN_V9_RELPATH,
+        53,
+        "Hex High Entropy String",
+        "64930e6006e5f8d3ffe66d522b3e9ff0071bc77e",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        FROZEN_V9_RELPATH,
+        54,
+        "Hex High Entropy String",
+        "0403fd38ba560b5623bb067d208062ba7aa1b6ee",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-acp-runtime-audit.json",
+        1,
+        "Hex High Entropy String",
+        "0636969988bd07ab875ed36827aaf25f26deb11f",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-acp-runtime-audit.json",
+        1,
+        "Hex High Entropy String",
+        "fe0cb7d0520c32a9541036d91d14e031c3b78580",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        25,
+        "Hex High Entropy String",
+        "97ecf39250f1f8a5db4269de10155443bcd668f8",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        26,
+        "Hex High Entropy String",
+        "ca4fa9cffd2ab400b86adabe108b114354b27bd0",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        27,
+        "Hex High Entropy String",
+        "fe0cb7d0520c32a9541036d91d14e031c3b78580",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        37,
+        "Hex High Entropy String",
+        "063bd102fb558beb00db9a4bbf2af4d82e51d1a5",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        41,
+        "Hex High Entropy String",
+        "be4bf49850daa66345fe70c55c434a7cbaae7b7a",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        48,
+        "Hex High Entropy String",
+        "b7188ded128bdfe5bf286932a14e9ce5747de417",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        52,
+        "Hex High Entropy String",
+        "d3701d64bdae36b3fef349c2ec3f835199650d8a",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        60,
+        "Hex High Entropy String",
+        "37306214ade0cafd0f4a4b598971e57d024e6b8a",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        64,
+        "Hex High Entropy String",
+        "9eb32e3f22d67bca3992e9265a75a2a5a4ac82ae",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        68,
+        "Hex High Entropy String",
+        "9732f50f0e9bc125f4c065bd81c7114d9dbed8f5",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        72,
+        "Hex High Entropy String",
+        "0a56802bdab32389baf93d8ab0c429723dbc1108",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        76,
+        "Hex High Entropy String",
+        "53ccc51f0b5780a1359c6bfe7c96cb9a5ad905bb",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-baseline-intake.json",
+        122,
+        "Hex High Entropy String",
+        "c81be5a39e5d6853ea193821054220346e7ab5e9",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-client-qualification.json",
+        3,
+        "Hex High Entropy String",
+        "14efb0439b285e945323bfc12391d46a1bc34e87",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-client-qualification.json",
+        3,
+        "Hex High Entropy String",
+        "364764e82e81afc21ae0077b3ed932c3ec744431",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-client-qualification.json",
+        4,
+        "Hex High Entropy String",
+        "06322d539a135a6679519665b8c9635469063dcd",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-client-qualification.json",
+        4,
+        "Hex High Entropy String",
+        "0ab6c6ec3c60dbe08df0dc5f2b7233c55979c905",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-client-qualification.json",
+        4,
+        "Hex High Entropy String",
+        "55e0e67370ad068a749dd05bb38359ce691f3df6",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-client-qualification.json",
+        4,
+        "Hex High Entropy String",
+        "72ed894cd3b8c040407e2514db7435c329678626",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-client-qualification.json",
+        4,
+        "Hex High Entropy String",
+        "af8f0dc25a951cbb8fe9929a48bc0892ba38eabb",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-client-qualification.json",
+        4,
+        "Hex High Entropy String",
+        "d52ea1ab4601cc20d0726808f4e6325e947b462c",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-client-qualification.json",
+        5,
+        "Base64 High Entropy String",
+        "00de58afbf0d75a6b0ee628e1d6b7adc7e5d779c",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-duplication-audit.json",
+        1,
+        "Hex High Entropy String",
+        "0a6bd7d9dbc27d62955e1af8b051d38a330721c6",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-duplication-audit.json",
+        1,
+        "Hex High Entropy String",
+        "0a8c592c15619864a61e7700642d5a7519e9b6b5",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-duplication-audit.json",
+        1,
+        "Hex High Entropy String",
+        "357013e775b5cdc2ba9c3ee21c7780bcfadcb870",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-duplication-audit.json",
+        1,
+        "Hex High Entropy String",
+        "4999f8803741a20dcac270e29d6bfec6dbfaed7e",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-duplication-audit.json",
+        1,
+        "Hex High Entropy String",
+        "d5c33f1e6383561156f83cb2828192bc97e385f7",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-duplication-audit.json",
+        1,
+        "Hex High Entropy String",
+        "dc68a3964378ca31f4ed28e5577fb2b951e18fe5",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/plan-11-26-prerequisite-intake.json",
+        5,
+        "Hex High Entropy String",
+        "c81be5a39e5d6853ea193821054220346e7ab5e9",
+    ),  # pragma: allowlist secret - one-way value hash
+    (
+        "reports/static-typing-baseline-2026-10-16-exceptions.candidate.json",
+        3,
+        "Hex High Entropy String",
+        "e9f4449b1e166e764668450f68288649d12a9991",
+    ),  # pragma: allowlist secret - one-way published commit-ID fingerprint
+    (
+        "reports/static-typing-baseline-2026-10-16-exceptions.candidate_v2.json",
+        3,
+        "Hex High Entropy String",
+        "e9f4449b1e166e764668450f68288649d12a9991",
+    ),  # pragma: allowlist secret - one-way published commit-ID fingerprint
+    (
+        "tests/fixtures/typing/mypy-bootstrap.json",
+        3,
+        "Hex High Entropy String",
+        "e9f4449b1e166e764668450f68288649d12a9991",
+    ),  # pragma: allowlist secret - one-way published commit-ID fingerprint
 ]
 
 # COMPLETE detector settings, not names. A name-only comparison accepts a
@@ -303,33 +501,148 @@ EXPECTED_DETECTORS = [
 
 # Operator-adopted 2026-11-17: #361 comment6956341398, exact public checksums; no detector/filter change.
 PDF_CHECKSUM_EXCEPTION_SHA256 = {
-    'docs/sources/issue361-search-independent-metadata/build-manifest.json': '7166e0b97a1020a2fd812e60f74616d6ed4b211ff157c8cf531412d647c31867',  # pragma: allowlist secret - public artifact digest
-    'docs/sources/issue361-search-independent-metadata/document-validation.json': 'e2f57241aefd404c35cc625737c9b23b2fc0e7fa0ce65b7b69e2831ab17de471',  # pragma: allowlist secret - public artifact digest
+    "docs/sources/issue361-search-independent-metadata/build-manifest.json": "7166e0b97a1020a2fd812e60f74616d6ed4b211ff157c8cf531412d647c31867",  # pragma: allowlist secret - public artifact digest
+    "docs/sources/issue361-search-independent-metadata/document-validation.json": "e2f57241aefd404c35cc625737c9b23b2fc0e7fa0ce65b7b69e2831ab17de471",  # pragma: allowlist secret - public artifact digest
 }
 PDF_CHECKSUM_BASELINE_ENTRIES = [
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 6, 'Hex High Entropy String', 'ec537f60e7a12d33cde369cd46f884b79477e8f1'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 7, 'Hex High Entropy String', 'df2e3cb2f79bf4cc727925d72601f52d8c91766b'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 12, 'Hex High Entropy String', 'cc666bc6446ca028b3f7d7250d727cb66d93acbc'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 14, 'Hex High Entropy String', '5b9139e33f98e38fe9f927e01f81c4a420a143af'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 16, 'Hex High Entropy String', '144eebab5def93e8c337247fa9ed1efacc84b3b2'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 215, 'Hex High Entropy String', 'c35d131f827c84fee239c1e676d3231b848d9189'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 217, 'Hex High Entropy String', 'c63b47d7f6929ee47910a8eef013bae61b69d608'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 218, 'Hex High Entropy String', 'db3ee2ca3e1d2233443638625a55dec88989e0d0'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 224, 'Hex High Entropy String', '64f4ee2bfe1ec203546e67ba076c27639c2c2b5d'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 226, 'Hex High Entropy String', '83b41db1949a11407d2bda5c693245b8058e942f'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 228, 'Hex High Entropy String', 'e5f8c6faac011c8fc5be6676d9243e58a08e1ab0'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 755, 'Hex High Entropy String', '054e4f167dbd0f6a1b6f377d3844e8918a034e27'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 757, 'Hex High Entropy String', '2669230fccbb678f615e619a306e7e427546461e'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 758, 'Hex High Entropy String', 'd2e7268e432c75afaf0ea4508452f36a9d1b4cbb'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 764, 'Hex High Entropy String', 'e126659f472b8dcc16a526a223093b952f959576'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 766, 'Hex High Entropy String', 'bd62496c51e2264504d8bf3280037946a643c0d5'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 768, 'Hex High Entropy String', 'ce3baaa1c84761dfb942887d28514f0dfec52d9f'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 967, 'Hex High Entropy String', '819c988bd574bc835e7ea15460b5ad0be4bbb1c0'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 969, 'Hex High Entropy String', 'c9bd77e26a5e786879dad380be657962d8ba1255'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/build-manifest.json', 970, 'Hex High Entropy String', 'ae585bca74aa182498c5b769b059b52f50ba97e5'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/document-validation.json', 23, 'Hex High Entropy String', 'cc666bc6446ca028b3f7d7250d727cb66d93acbc'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/document-validation.json', 44, 'Hex High Entropy String', '64f4ee2bfe1ec203546e67ba076c27639c2c2b5d'),  # pragma: allowlist secret - one-way public checksum hash
-    ('docs/sources/issue361-search-independent-metadata/document-validation.json', 65, 'Hex High Entropy String', 'e126659f472b8dcc16a526a223093b952f959576'),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        6,
+        "Hex High Entropy String",
+        "ec537f60e7a12d33cde369cd46f884b79477e8f1",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        7,
+        "Hex High Entropy String",
+        "df2e3cb2f79bf4cc727925d72601f52d8c91766b",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        12,
+        "Hex High Entropy String",
+        "cc666bc6446ca028b3f7d7250d727cb66d93acbc",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        14,
+        "Hex High Entropy String",
+        "5b9139e33f98e38fe9f927e01f81c4a420a143af",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        16,
+        "Hex High Entropy String",
+        "144eebab5def93e8c337247fa9ed1efacc84b3b2",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        215,
+        "Hex High Entropy String",
+        "c35d131f827c84fee239c1e676d3231b848d9189",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        217,
+        "Hex High Entropy String",
+        "c63b47d7f6929ee47910a8eef013bae61b69d608",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        218,
+        "Hex High Entropy String",
+        "db3ee2ca3e1d2233443638625a55dec88989e0d0",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        224,
+        "Hex High Entropy String",
+        "64f4ee2bfe1ec203546e67ba076c27639c2c2b5d",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        226,
+        "Hex High Entropy String",
+        "83b41db1949a11407d2bda5c693245b8058e942f",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        228,
+        "Hex High Entropy String",
+        "e5f8c6faac011c8fc5be6676d9243e58a08e1ab0",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        755,
+        "Hex High Entropy String",
+        "054e4f167dbd0f6a1b6f377d3844e8918a034e27",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        757,
+        "Hex High Entropy String",
+        "2669230fccbb678f615e619a306e7e427546461e",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        758,
+        "Hex High Entropy String",
+        "d2e7268e432c75afaf0ea4508452f36a9d1b4cbb",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        764,
+        "Hex High Entropy String",
+        "e126659f472b8dcc16a526a223093b952f959576",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        766,
+        "Hex High Entropy String",
+        "bd62496c51e2264504d8bf3280037946a643c0d5",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        768,
+        "Hex High Entropy String",
+        "ce3baaa1c84761dfb942887d28514f0dfec52d9f",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        967,
+        "Hex High Entropy String",
+        "819c988bd574bc835e7ea15460b5ad0be4bbb1c0",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        969,
+        "Hex High Entropy String",
+        "c9bd77e26a5e786879dad380be657962d8ba1255",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/build-manifest.json",
+        970,
+        "Hex High Entropy String",
+        "ae585bca74aa182498c5b769b059b52f50ba97e5",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/document-validation.json",
+        23,
+        "Hex High Entropy String",
+        "cc666bc6446ca028b3f7d7250d727cb66d93acbc",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/document-validation.json",
+        44,
+        "Hex High Entropy String",
+        "64f4ee2bfe1ec203546e67ba076c27639c2c2b5d",
+    ),  # pragma: allowlist secret - one-way public checksum hash
+    (
+        "docs/sources/issue361-search-independent-metadata/document-validation.json",
+        65,
+        "Hex High Entropy String",
+        "e126659f472b8dcc16a526a223093b952f959576",
+    ),  # pragma: allowlist secret - one-way public checksum hash
 ]
 EXPECTED_BASELINE_ENTRIES = sorted([*EXPECTED_BASELINE_ENTRIES, *PDF_CHECKSUM_BASELINE_ENTRIES])
 APPROVED_BASELINE_RELPATHS = (*APPROVED_BASELINE_RELPATHS, *PDF_CHECKSUM_EXCEPTION_SHA256)
@@ -371,13 +684,9 @@ def _assert_baseline_policy(baseline: dict) -> None:
     """The exact approved exception — nothing wider, nothing narrower."""
     # Path binding first, so a relocated entry trips the assertion it targets
     # rather than the broader structural comparison.
-    assert len(baseline["results"]) == len(APPROVED_BASELINE_RELPATHS), (
-        "exactly the eleven approved documents may carry baseline entries"
-    )
+    assert len(baseline["results"]) == len(APPROVED_BASELINE_RELPATHS), "exactly the eleven approved documents may carry baseline entries"
     for path, entries in baseline["results"].items():
-        assert _canonical(path) in APPROVED_BASELINE_RELPATHS, (
-            f"only the approved documents may carry baseline entries; found {path}"
-        )
+        assert _canonical(path) in APPROVED_BASELINE_RELPATHS, f"only the approved documents may carry baseline entries; found {path}"
         for entry in entries:
             assert _canonical(entry["filename"]) == _canonical(path), (
                 f"each entry's embedded filename must match the allowlisted path; found {entry['filename']}"
@@ -389,12 +698,12 @@ def _assert_baseline_policy(baseline: dict) -> None:
     )
     # Sorted by identity so serialization order is irrelevant, but each entry is
     # compared whole: a changed threshold or option must not slip through.
-    assert sorted(baseline["plugins_used"], key=lambda p: p["name"]) == sorted(
-        EXPECTED_DETECTORS, key=lambda p: p["name"]
-    ), "detector configuration must be unchanged, including every threshold and option"
-    assert sorted(baseline["filters_used"], key=lambda f: f["path"]) == sorted(
-        EXPECTED_FILTERS, key=lambda f: f["path"]
-    ), "filter configuration must be unchanged, including every threshold and option"
+    assert sorted(baseline["plugins_used"], key=lambda p: p["name"]) == sorted(EXPECTED_DETECTORS, key=lambda p: p["name"]), (
+        "detector configuration must be unchanged, including every threshold and option"
+    )
+    assert sorted(baseline["filters_used"], key=lambda f: f["path"]) == sorted(EXPECTED_FILTERS, key=lambda f: f["path"]), (
+        "filter configuration must be unchanged, including every threshold and option"
+    )
 
 
 _FIXTURE_SET_SHA256 = "5c7fce60c18ce867b2bc7064045d5ba7c769f3eb4249f1d1ab43543d2c0b1f59"  # pragma: allowlist secret - cohort checksum
@@ -409,7 +718,9 @@ _REPEATABILITY_FILE_SHA256 = {
     "reports/repeatability-attribution/residual-dispositions.json": "6d5c76ae90ba7d2c3d106f70b03a65f5a998a5580c99499b344e14dde011c870",  # pragma: allowlist secret - reviewed file checksum
     "tests/unit/tools/plan1126_runtime_audit/test_composite_report.py": "0fb11637e5b29f1a84d6497f88c9e6daefad1f0bd6164fd189270f8f21f2a59f",  # pragma: allowlist secret - reviewed file checksum
 }
-_REPEATABILITY_FINDINGS_SHA256 = "d007368627106044c5e370c35d5885ac3fc91b0ca5a27e0bc33003e6cb709596"  # pragma: allowlist secret - reviewed finding-set checksum
+_REPEATABILITY_FINDINGS_SHA256 = (
+    "d007368627106044c5e370c35d5885ac3fc91b0ca5a27e0bc33003e6cb709596"  # pragma: allowlist secret - reviewed finding-set checksum
+)
 
 
 def _unique_baseline_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -457,9 +768,7 @@ def _assert_live_baseline_policy(baseline: dict) -> None:
     repeatability = {path: entries for path, entries in canonical_results.items() if path in _REPEATABILITY_FILE_SHA256}
     _assert_repeatability_baseline(repeatability)
 
-    fixtures = {
-        path: entries for path, entries in canonical_results.items() if path not in legacy and path not in repeatability
-    }
+    fixtures = _split_ruff_migration_rows(baseline["results"], legacy, repeatability)
     rows: list[tuple[str, str, str]] = []
     for path, entries in fixtures.items():
         root, *parts = path.split("/")
@@ -526,12 +835,7 @@ def test_repeatability_baseline_rejects_an_unreviewed_finding() -> None:
 @pytest.fixture
 def fixture_baseline_delta() -> tuple[dict, str]:
     baseline = _read_live_baseline(ROOT / ".secrets.baseline")
-    path = next(
-        path for path, entries in sorted(baseline["results"].items())
-        if _canonical(path) not in APPROVED_BASELINE_RELPATHS
-        and _canonical(path) not in _REPEATABILITY_FILE_SHA256
-        and len(entries) > 1
-    )
+    path = next(path for path, entries in sorted(baseline["results"].items()) if _is_reviewed_legacy_fixture_for_mutants(path, entries))
     return baseline, path
 
 
@@ -544,7 +848,7 @@ def fixture_baseline_delta() -> tuple[dict, str]:
         ("filename", "tests/elsewhere.py", "fixture embedded filename must match"),
         ("is_secret", True, "fixture classification must remain false"),
         ("is_verified", True, "fixture classification must remain false"),
-        ("line_number", 1, "unexpected fixture exception row fields"),
+        ("line_number", 1, "Ruff migration row or path counts changed"),
     ],
     ids=["detector", "fingerprint", "malformed-fingerprint", "embedded-path", "classification", "verification", "line"],
 )
@@ -615,8 +919,7 @@ def test_public_pdf_checksum_artifact_is_unchanged(relpath: str) -> None:
 
 
 @pytest.mark.parametrize("relpath", sorted(PDF_CHECKSUM_EXCEPTION_SHA256))
-@pytest.mark.parametrize("field,value", [("hashed_secret", "0" * 40), ("line_number", 999),
-                                        ("filename", "docs/elsewhere.json")])
+@pytest.mark.parametrize("field,value", [("hashed_secret", "0" * 40), ("line_number", 999), ("filename", "docs/elsewhere.json")])
 def test_public_pdf_checksum_exception_binding_rejects_drift(relpath: str, field: str, value: object) -> None:
     baseline = _approved_baseline()
     baseline["results"][relpath][0][field] = value
@@ -658,8 +961,7 @@ def _approved_baseline() -> dict:
         "filters_used": copy.deepcopy(EXPECTED_FILTERS),
         "results": {
             path: [
-                {"type": detector, "filename": path, "hashed_secret": digest,
-                 "is_verified": False, "is_secret": False, "line_number": line}
+                {"type": detector, "filename": path, "hashed_secret": digest, "is_verified": False, "is_secret": False, "line_number": line}
                 for entry_path, line, detector, digest in EXPECTED_BASELINE_ENTRIES
                 if entry_path == path
             ]
@@ -670,8 +972,15 @@ def _approved_baseline() -> dict:
 
 def _mutate_extra_entry(baseline: dict) -> None:
     baseline["results"][FROZEN_V9_RELPATH].append(
-        {"type": "Hex High Entropy String", "filename": FROZEN_V9_RELPATH,
-         "hashed_secret": "0" * 40, "is_verified": False, "is_secret": False, "line_number": 99})
+        {
+            "type": "Hex High Entropy String",
+            "filename": FROZEN_V9_RELPATH,
+            "hashed_secret": "0" * 40,
+            "is_verified": False,
+            "is_secret": False,
+            "line_number": 99,
+        }
+    )
 
 
 def _mutate_missing_entry(baseline: dict) -> None:
@@ -699,10 +1008,7 @@ def _mutate_dropped_detector(baseline: dict) -> None:
 
 
 def _mutate_dropped_filter(baseline: dict) -> None:
-    baseline["filters_used"] = [
-        f for f in baseline["filters_used"]
-        if f["path"] != "detect_secrets.filters.heuristic.is_lock_file"
-    ]
+    baseline["filters_used"] = [f for f in baseline["filters_used"] if f["path"] != "detect_secrets.filters.heuristic.is_lock_file"]
 
 
 def _mutate_entropy_threshold(baseline: dict) -> None:
@@ -731,16 +1037,21 @@ def _mutate_embedded_filename(baseline: dict) -> None:
 
 def _mutate_unapproved_report_path(baseline: dict) -> None:
     """Same document count, but one approved report relocated to an unapproved sibling path."""
-    baseline["results"]["reports/plan-11-26-terminal-characterization.md"] = baseline["results"].pop(
-        REPORT_EXCEPTION_RELPATHS[0]
-    )
+    baseline["results"]["reports/plan-11-26-terminal-characterization.md"] = baseline["results"].pop(REPORT_EXCEPTION_RELPATHS[0])
 
 
 def _mutate_extra_report_document(baseline: dict) -> None:
     """A seventh document under the same directory must fail the exact document-count binding."""
     baseline["results"]["reports/plan-11-26-terminal-characterization.md"] = [
-        {"type": "Hex High Entropy String", "filename": "reports/plan-11-26-terminal-characterization.md",
-         "hashed_secret": "2" * 40, "is_verified": False, "is_secret": False, "line_number": 1}]
+        {
+            "type": "Hex High Entropy String",
+            "filename": "reports/plan-11-26-terminal-characterization.md",
+            "hashed_secret": "2" * 40,
+            "is_verified": False,
+            "is_secret": False,
+            "line_number": 1,
+        }
+    ]
 
 
 def _mutate_report_changed_hash(baseline: dict) -> None:
@@ -752,7 +1063,8 @@ def _mutate_swapped_line_binding(baseline: dict) -> None:
     """Same three hashes, wrong hash-to-line mapping."""
     entries = baseline["results"][FROZEN_V9_RELPATH]
     entries[0]["line_number"], entries[2]["line_number"] = (
-        entries[2]["line_number"], entries[0]["line_number"],
+        entries[2]["line_number"],
+        entries[0]["line_number"],
     )
 
 
@@ -790,9 +1102,7 @@ def test_baseline_policy_rejects_each_independent_mutant(mutant_name: str):
     with pytest.raises(AssertionError) as excinfo:
         _assert_baseline_policy(baseline)
 
-    assert expected_message in str(excinfo.value), (
-        f"{mutant_name} tripped the wrong assertion: {excinfo.value}"
-    )
+    assert expected_message in str(excinfo.value), f"{mutant_name} tripped the wrong assertion: {excinfo.value}"
 
 
 # ---------------------------------------------------------------------------
@@ -885,14 +1195,14 @@ def _terminate_tree(process: subprocess.Popen) -> None:
         # always signalled and reaped rather than left behind.
         try:
             process.kill()
-        except (ProcessLookupError, OSError):
+        except ProcessLookupError, OSError:
             pass
         # poll() only *checks* for an exit; it does not reap a child that has
         # not been waited on. wait() with a deadline reaps without depending on
         # the pipes being drained first.
         try:
             process.wait(timeout=TREE_KILL_TIMEOUT_SECONDS)
-        except (subprocess.TimeoutExpired, OSError, ValueError):
+        except subprocess.TimeoutExpired, OSError, ValueError:
             pass
 
 
@@ -942,12 +1252,8 @@ def _assert_git_dir_inside_fixture(repo: Path) -> None:
     if not common_raw.is_absolute():
         common_raw = repo / common_raw
     common_dir = common_raw.resolve()
-    assert common_dir.parent == root, (
-        f"refusing to act: git common dir {common_dir} is outside fixture {root}"
-    )
-    assert common_dir == git_dir, (
-        f"fixture must not be a linked worktree: git dir {git_dir} != common dir {common_dir}"
-    )
+    assert common_dir.parent == root, f"refusing to act: git common dir {common_dir} is outside fixture {root}"
+    assert common_dir == git_dir, f"fixture must not be a linked worktree: git dir {git_dir} != common dir {common_dir}"
 
 
 def stage_fixture_files(repo: Path) -> None:
@@ -1025,8 +1331,7 @@ def run_configured_step(repo: Path) -> subprocess.CompletedProcess[str]:
     resolved = Path(identity["executable"]).resolve()
     expected = (_venv_scripts_dir() / resolved.name).resolve()
     assert resolved == expected, (
-        f"uv resolved {resolved} instead of the locked environment {expected}; "
-        "scanner output would not be trustworthy"
+        f"uv resolved {resolved} instead of the locked environment {expected}; scanner output would not be trustworthy"
     )
     assert Path(identity["prefix"]).resolve() == _venv_root().resolve(), "uv resolved a prefix outside the locked environment"
     return _run([bash, "-e", "-o", "pipefail", "-c", _configured_run_string(repo)], repo)
@@ -1173,8 +1478,7 @@ def test_production_secret_scan_selects_exact_tracked_text(production_repo: Path
     inventory = set(_python_json(_INVENTORY_PROGRAM, repo))
 
     assert selected == inventory, (
-        f"selection drift.\n  only pre-commit: {sorted(selected - inventory)}"
-        f"\n  only inventory : {sorted(inventory - selected)}"
+        f"selection drift.\n  only pre-commit: {sorted(selected - inventory)}\n  only inventory : {sorted(inventory - selected)}"
     )
     # Every real source package is represented in the selected set.
     for package_name in SOURCE_PACKAGES:
@@ -1222,7 +1526,7 @@ def _force_kill_pid(pid: int) -> None:
             )
         else:
             os.kill(pid, signal.SIGKILL)
-    except (subprocess.TimeoutExpired, ProcessLookupError, PermissionError, OSError):
+    except subprocess.TimeoutExpired, ProcessLookupError, PermissionError, OSError:
         pass
 
 
@@ -1264,7 +1568,10 @@ def test_run_timeout_terminates_descendant_processes(tmp_path: Path, monkeypatch
             with pytest.raises(AssertionError, match="^" + re.escape("fixture-owned process exceeded")):
                 _run_expecting_timeout([bash, "-c", script], repo)
             assert_descendants_killed(
-                recorder, ["grandchild"], deadline=started + STEP_TIMEOUT_SECONDS + 15, what="timeout cleanup",
+                recorder,
+                ["grandchild"],
+                deadline=started + STEP_TIMEOUT_SECONDS + 15,
+                what="timeout cleanup",
             )
         finally:
             pid, _, gone_at = recorder.outcome("grandchild")
@@ -1296,9 +1603,7 @@ def test_terminate_tree_reaps_even_when_tree_kill_fails(tmp_path: Path, monkeypa
 
         _terminate_tree(process)
 
-        assert process.returncode is not None, (
-            "child must be reaped even when the tree kill raises; poll() alone would not reap it"
-        )
+        assert process.returncode is not None, "child must be reaped even when the tree kill raises; poll() alone would not reap it"
     finally:
         monkeypatch.undo()
         if process.poll() is None:
@@ -1349,9 +1654,7 @@ def test_containment_rejects_escaping_common_dir(tmp_path: Path):
     assert (outer / ".git" / "config").read_bytes() == outer_config, (
         "guard must reject before any config write reaches the outer repository"
     )
-    assert (outer / ".git" / "index").read_bytes() == outer_index, (
-        "guard must reject before any staging write reaches the outer repository"
-    )
+    assert (outer / ".git" / "index").read_bytes() == outer_index, "guard must reject before any staging write reaches the outer repository"
 
 
 def test_containment_rejects_linked_worktree(tmp_path: Path):
@@ -1391,18 +1694,12 @@ def _assert_production_binding(workflow: dict, config: dict) -> None:
 
     assert "if" not in step, "the production secret scan must be unconditional"
     assert "if" not in job, "the recheck job must be unconditional"
-    assert step.get("continue-on-error") in (None, False), (
-        "step-level continue-on-error must not be set"
-    )
-    assert job.get("continue-on-error") in (None, False), (
-        "job-level continue-on-error must not be set"
-    )
+    assert step.get("continue-on-error") in (None, False), "step-level continue-on-error must not be set"
+    assert job.get("continue-on-error") in (None, False), "job-level continue-on-error must not be set"
     run_body = step["run"]
     assert PRODUCTION_HOOK_ID in run_body, "step must invoke the production hook"
     assert "--hook-stage manual" in run_body
-    assert "|| true" not in run_body and "|| exit 0" not in run_body, (
-        "the step must not mask failure with a shell success fallback"
-    )
+    assert "|| true" not in run_body and "|| exit 0" not in run_body, "the step must not mask failure with a shell success fallback"
 
     local = [entry for entry in config["repos"] if entry["repo"] == "local"]
     assert len(local) == 1
@@ -1416,8 +1713,7 @@ def _assert_production_binding(workflow: dict, config: dict) -> None:
     assert hook["pass_filenames"] is True, "filename passing must stay explicitly enabled"
     assert hook["language"] == "system"
     assert hook["entry"] == PRODUCTION_HOOK_ENTRY, (
-        "the production hook entry must match the approved command exactly, not merely contain it; "
-        f"got {hook['entry']!r}"
+        f"the production hook entry must match the approved command exactly, not merely contain it; got {hook['entry']!r}"
     )
     assert "exclude" not in hook, "the production hook must not carry a broadened exclusion"
 
@@ -1440,9 +1736,7 @@ def _production_hook(config: dict) -> dict:
 
 
 def _secret_scan_step(workflow: dict) -> dict:
-    return next(
-        step for step in workflow["jobs"][RECHECK_JOB]["steps"] if step.get("name") == SECRET_SCAN_STEP
-    )
+    return next(step for step in workflow["jobs"][RECHECK_JOB]["steps"] if step.get("name") == SECRET_SCAN_STEP)
 
 
 def _mutate_skip_condition(workflow: dict, config: dict) -> None:
@@ -1545,9 +1839,7 @@ def test_production_binding_rejects_each_independent_mutant(mutant_name: str):
     with pytest.raises(AssertionError) as excinfo:
         _assert_production_binding(workflow, config)
 
-    assert expected_message in str(excinfo.value), (
-        f"{mutant_name} tripped the wrong assertion: {excinfo.value}"
-    )
+    assert expected_message in str(excinfo.value), f"{mutant_name} tripped the wrong assertion: {excinfo.value}"
 
 
 def _replace_run_body(repo: Path, new_run: str) -> None:
@@ -1566,9 +1858,7 @@ def test_production_secret_scan_regression_controls(production_repo: Path):
     write_canary(repo / NESTED_PROBE_RELPATH)
     stage_fixture_files(repo)
     control = run_configured_step(repo)
-    assert control.returncode == 1, (
-        f"unchanged control must reject: {_normalize(control.stdout + control.stderr)}"
-    )
+    assert control.returncode == 1, f"unchanged control must reject: {_normalize(control.stdout + control.stderr)}"
 
     # Mutant: restore the old directory-only command. Its exit 0 is false, and
     # the canary oracle must reject it. Mutates the fixture copy only.
@@ -1576,15 +1866,19 @@ def test_production_secret_scan_regression_controls(production_repo: Path):
     mutant = run_configured_step(repo)
     assert mutant.returncode == 0, "sanity: the old directory-only form is the no-op under test"
     assert CANARY_VALUE not in _normalize(mutant.stdout + mutant.stderr)
-    assert mutant.returncode != control.returncode, (
-        "the directory-only form must be distinguishable from the real gate"
-    )
+    assert mutant.returncode != control.returncode, "the directory-only form must be distinguishable from the real gate"
 
 
 @pytest.mark.parametrize(
     "layout, executable",
-    [("cmd", "git.exe"), ("bin", "git.exe"), ("Cmd", "git.EXE"), ("ucrt64/libexec/git-core", "git.exe"),
-     ("mingw64/libexec/git-core", "git.exe"), ("mingw32/libexec/git-core", "git.exe")],
+    [
+        ("cmd", "git.exe"),
+        ("bin", "git.exe"),
+        ("Cmd", "git.EXE"),
+        ("ucrt64/libexec/git-core", "git.exe"),
+        ("mingw64/libexec/git-core", "git.exe"),
+        ("mingw32/libexec/git-core", "git.exe"),
+    ],
     ids=["cmd", "bin", "mixed-case", "ucrt-hook", "mingw64-hook", "mingw32-hook"],
 )
 def test_native_bash_uses_git_installation(tmp_path: Path, monkeypatch, layout: str, executable: str) -> None:
@@ -1757,7 +2051,9 @@ def test_timeout_return_is_failure_with_bounded_evidence(tmp_path: Path, monkeyp
     assert message.split("stdout tail:\n", 1)[1].split("\nstderr tail:\n", 1) == ["O" * 2048, "E" * 2048]
 
 
-@pytest.mark.parametrize("message", ["fixture-owned process exceeded 5s", "unrelated exceeded assertion"], ids=["owned-timeout", "unrelated"])
+@pytest.mark.parametrize(
+    "message", ["fixture-owned process exceeded 5s", "unrelated exceeded assertion"], ids=["owned-timeout", "unrelated"]
+)
 def test_timeout_helper_preserves_assertion_identity(tmp_path: Path, monkeypatch, message: str) -> None:
     error = AssertionError(message)
 
@@ -1777,11 +2073,23 @@ def test_timeout_script_preserves_two_path_arguments(tmp_path: Path, component: 
     grandchild = tmp_path / component / "grandchild.py"
     assert shlex.split(_timeout_script(str(python), grandchild)) == [python.as_posix(), grandchild.as_posix(), "&", "wait"]
 
-_B310_CALLS = frozenset({
-    "_build_attempt_opener", "_open_watched", "_read_reply", "_urlopen_json",
-    "build_http_opener", "open_http_url", "request_bytes", "request_json", "urlopen_fn",
-    "watched_https_urlopen", "watched_urlopen", "self.do_open",
-})
+
+_B310_CALLS = frozenset(
+    {
+        "_build_attempt_opener",
+        "_open_watched",
+        "_read_reply",
+        "_urlopen_json",
+        "build_http_opener",
+        "open_http_url",
+        "request_bytes",
+        "request_json",
+        "urlopen_fn",
+        "watched_https_urlopen",
+        "watched_urlopen",
+        "self.do_open",
+    }
+)
 _B310_GUARDS = frozenset({"_model_url_allowed", "_require_model_url", "allows", "http_url_allowed", "https_url_allowed", "self._allows"})
 _B310_URL_NAMES = frozenset({"urlopen", "urlretrieve", "URLopener", "FancyURLopener", "build_opener", "OpenerDirector"})
 
@@ -1831,16 +2139,15 @@ _B310_OPENERS = {
     (_B310_PROVIDERS, "OsvAdvisoryToolProvider.lookup"): ("request_json", "request_json"),
 }
 _B310_EXPECTED_DEFAULTS = {
-    (_B310_TOOLS, "request_json"), (_B310_TOOLS, "request_bytes"),
+    (_B310_TOOLS, "request_json"),
+    (_B310_TOOLS, "request_bytes"),
     (_B310_PROVIDERS, "TavilyWebToolProvider.__init__"),
     (_B310_PROVIDERS, "PackageRegistryToolProvider.__init__"),
     (_B310_PROVIDERS, "OsvAdvisoryToolProvider.__init__"),
 }
 
 
-_B310_EXPECTED_BINDINGS = {
-    (_B310_PROVIDER_FACTORY, "build_tool_dependencies", name): ((),) for name in _B310_PROVIDER_CLASS_NAMES
-} | {
+_B310_EXPECTED_BINDINGS = {(_B310_PROVIDER_FACTORY, "build_tool_dependencies", name): ((),) for name in _B310_PROVIDER_CLASS_NAMES} | {
     (_B310_PROVIDERS, "TavilyWebToolProvider._post_json", "request_json"): (("self._urlopen",),),
     (_B310_PROVIDERS, "PackageRegistryToolProvider._lookup_maven", "request_bytes"): (("self._urlopen",),),
     (_B310_PROVIDERS, "PackageRegistryToolProvider._get_json", "request_json"): (("self._urlopen",),),
@@ -1924,8 +2231,11 @@ def _assert_b310_configuration(config: str) -> None:
 
 @pytest.fixture(scope="module")
 def b310_sources() -> dict[str, str]:
-    return {path: (ROOT / path).read_text(encoding="utf-8") for path in _python_json(_TRACKED_PROGRAM, ROOT)
-            if path.startswith("src/") and path.endswith(".py")}
+    return {
+        path: (ROOT / path).read_text(encoding="utf-8")
+        for path in _python_json(_TRACKED_PROGRAM, ROOT)
+        if path.startswith("src/") and path.endswith(".py")
+    }
 
 
 def test_b310_current_inventory_and_configuration(b310_sources: dict[str, str]) -> None:
@@ -1936,12 +2246,20 @@ def test_b310_current_inventory_and_configuration(b310_sources: dict[str, str]) 
 @pytest.mark.parametrize(
     ("file", "before", "after"),
     [
-        (_B310_GATEWAY, "from urllib.request import Request", "from urllib.request import Request, urlopen as new_open\nnew_open('https://fixture.invalid')"),
+        (
+            _B310_GATEWAY,
+            "from urllib.request import Request",
+            "from urllib.request import Request, urlopen as new_open\nnew_open('https://fixture.invalid')",
+        ),
         (_B310_UPSTREAM, "_require_model_url(request.full_url)", "pass"),
         (_B310_PROVIDERS, "urlopen: ToolUrlOpen = watched_https_urlopen", "urlopen: ToolUrlOpen = unreviewed_opener"),
         (_B310_PROVIDERS, "urlopen_fn=self._urlopen", "urlopen_fn=unreviewed_opener"),
         (_B310_PROVIDER_FACTORY, "web_provider=TavilyWebToolProvider(", "web_provider=TavilyWebToolProvider(urlopen=unreviewed_opener,"),
-        (_B310_SHARED, "return _http_opener().open(request, timeout=timeout)", "return _http_opener().open(request, timeout=timeout)  # nosec B310"),
+        (
+            _B310_SHARED,
+            "return _http_opener().open(request, timeout=timeout)",
+            "return _http_opener().open(request, timeout=timeout)  # nosec B310",
+        ),
     ],
 )
 def test_b310_inventory_rejects_unreviewed_changes(b310_sources: dict[str, str], file: str, before: str, after: str) -> None:
@@ -1955,3 +2273,136 @@ def test_b310_configuration_rejects_the_old_global_skip() -> None:
     config = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     with pytest.raises(AssertionError):
         _assert_b310_configuration(config.replace('"B105",', '"B105", "B310",', 1))
+
+
+@pytest.mark.parametrize("change", ["production-pin", "co-located-donor", "new-fixture-line", "unapproved-production-path"])
+def test_ruff_migration_baseline_rejects_row_drift(change):
+    baseline = _read_live_baseline(ROOT / ".secrets.baseline")
+    production_path = "src/optimus_gateway/usage_store.py"
+    production = baseline["results"].get(production_path)
+    assert production and len(production) == 3, "the approved migration checksum rows must all be present"
+    fixture_path = "tests/unit/guardrails/test_ci_parity.py"
+    if change == "production-pin":
+        production[0]["line_number"] += 1
+    elif change == "co-located-donor":
+        donor, recipient, *_ = baseline["results"][fixture_path]
+        recipient["hashed_secret"] = donor["hashed_secret"]
+        recipient["type"] = donor["type"]
+    elif change == "new-fixture-line":
+        baseline["results"][fixture_path][0]["line_number"] += 1
+    else:
+        path = "src/unapproved_migration.py"
+        baseline["results"][path] = [{**production.pop(), "filename": path}]
+    with pytest.raises(AssertionError, match="Ruff migration|fixture exception"):
+        _assert_live_baseline_policy(baseline)
+
+
+# #325 v13/v6. Pins come from the operator's exact row dispositions, independently of the live baseline.
+_RUFF_MIGRATION_CHECKSUM_PATH = "src/optimus_gateway/usage_store.py"
+_RUFF_MIGRATION_PRODUCTION_SHA256 = (
+    "f77707bf5aa0fa92b6e7879cb727828ec8e1efd075479702889d449fc2d0750d"  # pragma: allowlist secret - reviewed migration finding-set checksum
+)
+_RUFF_MIGRATION_TEST_TOOL_SHA256 = (
+    "28d803cac2013107746a116c7e2e11c356438b6b792612866570237b9000670a"  # pragma: allowlist secret - reviewed migration finding-set checksum
+)
+
+
+def _split_ruff_migration_rows(results: dict, legacy: dict, repeatability: dict) -> dict:
+    old_fixtures: dict[str, list[dict]] = {}
+    production: list[tuple[str, str, str, int]] = []
+    test_tool: list[tuple[str, str, str, int]] = []
+    for raw_path, entries in results.items():
+        path = _canonical(raw_path)
+        if path in legacy or path in repeatability:
+            continue
+        assert entries, "fixture exception path must have at least one record"
+        for entry in entries:
+            if path != _RUFF_MIGRATION_CHECKSUM_PATH and "line_number" not in entry:
+                old_fixtures.setdefault(path, []).append(entry)
+                continue
+
+            assert raw_path == path, "Ruff migration result path must be canonical"
+            assert set(entry) == _FIXTURE_ROW_FIELDS | {"line_number"}, "unexpected Ruff migration row fields"
+            assert entry["filename"] == path, "Ruff migration embedded filename must match its path"
+            assert entry["is_secret"] is False and entry["is_verified"] is False, "Ruff migration row classification changed"
+            line = entry["line_number"]
+            detector = entry["type"]
+            fingerprint = entry["hashed_secret"]
+            assert type(line) is int and line > 0, "invalid Ruff migration line pin"
+            assert isinstance(detector, str) and detector, "missing Ruff migration detector"
+            assert isinstance(fingerprint, str) and re.fullmatch(r"[0-9a-f]{40}", fingerprint), "invalid Ruff migration fingerprint"
+
+            pin = (path, detector, fingerprint, line)
+            if path == _RUFF_MIGRATION_CHECKSUM_PATH:
+                production.append(pin)
+            else:
+                root, *parts = path.split("/")
+                assert root in {"tests", "tools"} and parts and all(part not in {"", ".", ".."} for part in parts), (
+                    "Ruff migration test/tool exception path must be strictly below tests or tools"
+                )
+                test_tool.append(pin)
+
+    for rows, count, paths, expected in (
+        (production, 3, 1, _RUFF_MIGRATION_PRODUCTION_SHA256),
+        (test_tool, 94, 35, _RUFF_MIGRATION_TEST_TOOL_SHA256),
+    ):
+        assert len(rows) == count and len({row[0] for row in rows}) == paths, "Ruff migration row or path counts changed"
+        assert len({row[:3] for row in rows}) == len(rows), "duplicate Ruff migration finding identity"
+        payload = json.dumps(sorted(rows), separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+        assert hashlib.sha256(payload).hexdigest() == expected, "Ruff migration pinned rows changed"
+    return old_fixtures
+
+
+def _is_reviewed_legacy_fixture_for_mutants(path: str, entries: list[dict]) -> bool:
+    canonical = _canonical(path)
+    return (
+        canonical not in APPROVED_BASELINE_RELPATHS
+        and canonical not in _REPEATABILITY_FILE_SHA256
+        and len(entries) > 1
+        and all("line_number" not in entry for entry in entries)
+    )
+
+
+def test_staged_secret_scan_rejects_test_text_and_restores_clean(tmp_path: Path):
+    repo = _make_fixture_repo(tmp_path, "staged-test-canary")
+    config_path = repo / ".pre-commit-config.yaml"
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    hook = next(
+        hook for source in config["repos"] if source["repo"] == "local" for hook in source["hooks"] if hook["id"] == "optimus-secret-scan"
+    )
+    config["repos"] = [{"repo": "local", "hooks": [hook]}]
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    adapter = Path("tools/local_secret_scan.py")
+    (repo / adapter).parent.mkdir()
+    shutil.copy2(ROOT / adapter, repo / adapter)
+    (repo / "src").mkdir()
+    (repo / "src/__init__.py").write_text("", encoding="utf-8")
+    stage_fixture_files(repo)
+    seed = _run(["git", "commit", "-m", "Seed staged test control"], repo)
+    assert seed.returncode == 0, seed.stderr
+
+    relpath = Path("tests/unit/staged_secret_canary.py")
+    target = repo / relpath
+    target.parent.mkdir(parents=True)
+    baseline = repo / ".secrets.baseline"
+    before = baseline.read_bytes()
+    canary = "AKIA" + hashlib.sha256(b"Optimus staged test selection control").hexdigest()[:16].upper()
+    command = [
+        str(_venv_scripts_dir() / ("pre-commit.exe" if os.name == "nt" else "pre-commit")),
+        "run",
+        "optimus-secret-scan",
+        "--hook-stage",
+        "pre-commit",
+    ]
+    for content, expected in ((CLEAN_PROBE_LINE, 0), (f"access_key = {canary!r}\n", 1), (CLEAN_PROBE_LINE, 0)):
+        target.write_text(content, encoding="utf-8", newline="\n")
+        stage = _run(["git", "add", "--", relpath.as_posix()], repo)
+        assert stage.returncode == 0, stage.stderr
+        result = _run(command, repo)
+        output = _normalize(result.stdout + result.stderr)
+        assert result.returncode == expected, output
+        if expected:
+            assert "AWS Access Key" in output and f"{relpath.as_posix()}:1" in output, output
+        else:
+            assert "Passed" in output, output
+        assert baseline.read_bytes() == before

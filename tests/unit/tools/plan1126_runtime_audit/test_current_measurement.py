@@ -99,8 +99,8 @@ def _tree(paths) -> SourceTree:
     return SourceTree({path: (ROOT / path).read_text(encoding="utf-8") for path in paths})
 
 
-@pytest.mark.parametrize('entry', ['h5.shutdown_schedule', 's1.serving_custody'])
-@pytest.mark.parametrize('path', ['src/optimus/acp/session_retention.py', 'src/optimus/acp/debug_trace.py'])
+@pytest.mark.parametrize("entry", ["h5.shutdown_schedule", "s1.serving_custody"])
+@pytest.mark.parametrize("path", ["src/optimus/acp/session_retention.py", "src/optimus/acp/debug_trace.py"])
 async def test_current_retention_execution_is_bound_and_omission_is_refused(entry, path, tmp_path):
     from dataclasses import replace
     from time import monotonic
@@ -109,17 +109,19 @@ async def test_current_retention_execution_is_bound_and_omission_is_refused(entr
     from optimus.acp.spec import InMemoryAcpSpecSessionStore
     from tools.plan1126_runtime_audit.measurement import ExecutionClosureRecorder, verify_execution_closure
 
-    plan, = default_measurement_plan(repository_root=ROOT, entries=(entry,))
-    binding = capture_environment_binding(measured=plan.source, identity=_tree(plan.spec.paths),
-        spec=plan.spec, cache_prefix=None)
+    (plan,) = default_measurement_plan(repository_root=ROOT, entries=(entry,))
+    binding = capture_environment_binding(measured=plan.source, identity=_tree(plan.spec.paths), spec=plan.spec, cache_prefix=None)
     store = InMemoryAcpSpecSessionStore()
+
     async def close(_session, _states):
         return SessionCloseResult((), False)
+
     # Construct the real session before tracing: this control measures the owner
     # and its diagnostic dependency, not the store's unrelated lazy imports.
     session = store.create(cwd=tmp_path)
-    owner = SessionRetentionOwner(policy=SessionRetentionPolicy(), clock=monotonic,
-        close_session=close, detach_session=lambda _session: True)
+    owner = SessionRetentionOwner(
+        policy=SessionRetentionPolicy(), clock=monotonic, close_session=close, detach_session=lambda _session: True
+    )
     with ExecutionClosureRecorder(ROOT) as executed:
         owner.create(lambda: session)
         owner.remove_sync(session.session_id)
@@ -127,7 +129,7 @@ async def test_current_retention_execution_is_bound_and_omission_is_refused(entr
     # Real entry creation/retirement executes both owner and its diagnostic dependency.
     verify_execution_closure(executed, binding)
     omitted = replace(binding, module_origins=tuple(origin for origin in binding.module_origins if origin[0] != path))
-    with pytest.raises(ExecutingSourceMismatch, match=path.rsplit('/', 1)[-1].removesuffix('.py')):
+    with pytest.raises(ExecutingSourceMismatch, match=path.rsplit("/", 1)[-1].removesuffix(".py")):
         verify_execution_closure(executed, omitted)
 
 
@@ -150,7 +152,10 @@ def _measure(entry: str, evidence_directory: Path, **options):
 
     plans = default_measurement_plan(repository_root=ROOT, entries=(entry,), options=options)
     return measure_current(
-        plans=plans, repository_root=ROOT, evidence_directory=evidence_directory, measure=measure_current_entry,
+        plans=plans,
+        repository_root=ROOT,
+        evidence_directory=evidence_directory,
+        measure=measure_current_entry,
     )
 
 
@@ -167,7 +172,10 @@ def _child_case(case: str) -> dict:
     with tempfile.TemporaryDirectory(prefix="plan1126-control-cache-") as cache:
         completed = subprocess.run(
             [sys.executable, str(CHILD_CASES), str(ROOT), case],
-            cwd=str(ROOT), capture_output=True, text=True, timeout=1800,
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=1800,
             env=child_keyring.environment(fresh_child_environment(cache)),
         )
     assert completed.returncode == 0, f"{case}: {completed.stderr[-2000:]}"
@@ -190,10 +198,12 @@ def _seal_raw(directory: Path, record_id: str, payload: dict) -> RetainedEvidenc
         kind="sidecar",
         location=location,
         file_digest=hashlib.sha256(encoded).hexdigest(),
-        inventory_digest=canonical_digest({
-            "inventory": payload["inventory"],
-            "inventory_identifiers": list(payload["inventory_identifiers"]),
-        }),
+        inventory_digest=canonical_digest(
+            {
+                "inventory": payload["inventory"],
+                "inventory_identifiers": list(payload["inventory_identifiers"]),
+            }
+        ),
         observation_digest=canonical_digest(payload["observations"]),
         observation_count=len(payload["observations"]),
     )
@@ -219,9 +229,7 @@ _REVIEW_BINDING = _review_binding("a.py")
 
 
 def _assert_validated(verdicts: SchemaVerdicts, artifact: Path, schema: Path) -> None:
-    verdicts.assert_requested(
-        json.loads(schema.read_text(encoding="utf-8")), json.loads(artifact.read_text(encoding="utf-8"))
-    )
+    verdicts.assert_requested(json.loads(schema.read_text(encoding="utf-8")), json.loads(artifact.read_text(encoding="utf-8")))
 
 
 # --- Historical replay ------------------------------------------------------------
@@ -270,17 +278,13 @@ def test_a_fabricated_binding_buys_zero_probe_calls(monkeypatch) -> None:
 
     for impostor in (fabricated, SimpleNamespace(binding=fabricated)):
         with pytest.raises(ExecutingSourceMismatch, match="verified execution context"):
-            shutdown.shutdown_schedule_observations(
-                inventory=inventory, repeats=1, source=source, execution=impostor
-            )
+            shutdown.shutdown_schedule_observations(inventory=inventory, repeats=1, source=source, execution=impostor)
 
     queue_source = _tree(queue_policy.H9_SOURCE_PATHS)
     queue_inventory = queue_policy.discover_queue_inventory(queue_source)
     for impostor in (fabricated, SimpleNamespace(binding=fabricated)):
         with pytest.raises(ExecutingSourceMismatch, match="verified execution context"):
-            queue_policy.connection_health_observations(
-                inventory=queue_inventory, source=queue_source, execution=impostor
-            )
+            queue_policy.connection_health_observations(inventory=queue_inventory, source=queue_source, execution=impostor)
 
     assert h5_calls == [], "a fabricated binding reached the H5 probes"
     assert h9_calls == [], "a fabricated binding reached the H9 probes"
@@ -289,7 +293,9 @@ def test_a_fabricated_binding_buys_zero_probe_calls(monkeypatch) -> None:
 def test_a_verified_execution_cannot_be_constructed_directly() -> None:
     """The context is minted by the verification, so it cannot be manufactured."""
     spec = MeasurementSpecification(
-        paths=(_GATE,), import_roots=(str(ROOT),), dependencies=(),
+        paths=(_GATE,),
+        import_roots=(str(ROOT),),
+        dependencies=(),
         source_fingerprint="a" * 64,
     )
     with pytest.raises(ExecutingSourceMismatch, match="cannot be constructed directly"):
@@ -355,19 +361,25 @@ def test_an_under_scoped_specification_is_widened_by_the_issuer() -> None:
     # Binding only the subject leaves the rest of what executes unbound, which is the same
     # gap one level down.
     assert set(outcome["bound_modules"]) >= {
-        _BRIDGE, _RUNTIME, _GATE, "tools/plan1126_runtime_audit/shutdown.py",
-        "src/optimus/acp/local_infra.py", "src/optimus/acp/outbound_writer.py",
-        "src/optimus/acp/spec.py", "src/optimus/mcp/client_disposition.py",
-        "src/optimus/mcp/client_sdk.py", "src/optimus/mcp/client_supervisor.py",
-        "src/optimus/mcp/local_ipc.py", "src/optimus/redis/__init__.py",
+        _BRIDGE,
+        _RUNTIME,
+        _GATE,
+        "tools/plan1126_runtime_audit/shutdown.py",
+        "src/optimus/acp/local_infra.py",
+        "src/optimus/acp/outbound_writer.py",
+        "src/optimus/acp/spec.py",
+        "src/optimus/mcp/client_disposition.py",
+        "src/optimus/mcp/client_sdk.py",
+        "src/optimus/mcp/client_supervisor.py",
+        "src/optimus/mcp/local_ipc.py",
+        "src/optimus/redis/__init__.py",
     }
     assert outcome["dependencies"] == ["redis"]
     # Every applicable close path under every terminal cause, once: derived from the tree
     # this child measured rather than pinned as a literal, so a new owner close path (Seam
     # 2, checkpoint B added three) raises the expectation with the inventory.
     applicable = sum(
-        record.schedule_applicable
-        for record in shutdown.discover_shutdown_inventory(_tree(shutdown.H5_CURRENT_SOURCE_PATHS)).resources
+        record.schedule_applicable for record in shutdown.discover_shutdown_inventory(_tree(shutdown.H5_CURRENT_SOURCE_PATHS)).resources
     )
     assert applicable >= 13
     assert outcome["probe_calls"] == applicable * len(shutdown._TERMINAL_CAUSES)
@@ -436,13 +448,18 @@ def test_a_truncated_measured_tree_is_refused() -> None:
     full = queue_policy.H9_SOURCE_PATHS
     truncated = _tree(full[:2])
     spec = MeasurementSpecification(
-        paths=(_GATE,), import_roots=(str(ROOT / "src"), str(ROOT)),
-        dependencies=(), source_fingerprint=source_fingerprint(truncated, truncated.paths()),
+        paths=(_GATE,),
+        import_roots=(str(ROOT / "src"), str(ROOT)),
+        dependencies=(),
+        source_fingerprint=source_fingerprint(truncated, truncated.paths()),
     )
     with pytest.raises(ExecutingSourceMismatch, match="omits paths"):
         run_fresh_measurement(
-            source=truncated, spec=spec, entry="h9.connection_health",
-            options={}, repository_root=ROOT,
+            source=truncated,
+            spec=spec,
+            entry="h9.connection_health",
+            options={},
+            repository_root=ROOT,
         )
 
 
@@ -462,9 +479,7 @@ def test_a_missing_execution_context_fails_before_any_observation() -> None:
 
     queue_source = _tree(queue_policy.H9_SOURCE_PATHS)
     with pytest.raises(TypeError):
-        queue_policy.connection_health_observations(
-            inventory=queue_policy.discover_queue_inventory(queue_source), source=queue_source
-        )
+        queue_policy.connection_health_observations(inventory=queue_policy.discover_queue_inventory(queue_source), source=queue_source)
 
 
 def test_an_entry_binds_its_own_runtime_even_when_the_caller_omits_it() -> None:
@@ -481,8 +496,11 @@ def test_an_entry_binds_its_own_runtime_even_when_the_caller_omits_it() -> None:
         source_fingerprint=source_fingerprint(source, source.paths()),
     )
     binding, result = run_fresh_measurement(
-        source=source, spec=minimal, entry="h9.connection_health",
-        options={}, repository_root=ROOT,
+        source=source,
+        spec=minimal,
+        entry="h9.connection_health",
+        options={},
+        repository_root=ROOT,
     )
 
     bound = {path for path, _, _ in binding.module_origins}
@@ -511,12 +529,12 @@ def test_the_fresh_child_executes_verified_source_not_stale_bytecode(tmp_path) -
     # The trap is real: an ordinary fresh interpreter executes the OLD text.
     plain = subprocess.run(
         [sys.executable, "-c", "import plan1126_stale_probe as m; print(m.PLAN1126_STALE_MARKER)"],
-        cwd=root, capture_output=True, text=True,
+        cwd=root,
+        capture_output=True,
+        text=True,
         env=child_keyring.environment({**os.environ, "PYTHONDONTWRITEBYTECODE": "1", CACHE_PREFIX_VARIABLE: ""}),
     )
-    assert plain.stdout.strip() == "old", (
-        "the stale-bytecode trap did not reproduce, so this control proves nothing"
-    )
+    assert plain.stdout.strip() == "old", "the stale-bytecode trap did not reproduce, so this control proves nothing"
 
     source = SourceTree({"plan1126_stale_probe.py": module_path.read_text(encoding="utf-8")})
     spec = MeasurementSpecification(
@@ -526,49 +544,51 @@ def test_the_fresh_child_executes_verified_source_not_stale_bytecode(tmp_path) -
         source_fingerprint=source_fingerprint(source, source.paths()),
     )
     _binding, result = run_fresh_measurement(
-        source=source, spec=spec, entry="identity.echo_bound_modules",
-        options={}, repository_root=ROOT,
+        source=source,
+        spec=spec,
+        entry="identity.echo_bound_modules",
+        options={},
+        repository_root=ROOT,
     )
-    row = next(
-        item for item in result["observations"]
-        if item["observation_id"] == "plan1126_stale_probe.py"
-    )
+    row = next(item for item in result["observations"] if item["observation_id"] == "plan1126_stale_probe.py")
     assert row["constants"]["PLAN1126_STALE_MARKER"] == "new", (
         "the verified child executed cached bytecode compiled from source it did not bind"
     )
-    assert row["cached_under_private_prefix"] is True, (
-        "the module was loaded from a bytecode cache this measurement did not create"
-    )
+    assert row["cached_under_private_prefix"] is True, "the module was loaded from a bytecode cache this measurement did not create"
 
 
 def test_the_child_refuses_to_measure_without_a_private_bytecode_cache(monkeypatch) -> None:
     """The defence fails closed: no private cache means no measurement."""
     monkeypatch.delenv(CACHE_PREFIX_VARIABLE, raising=False)
     with pytest.raises(ExecutingSourceMismatch, match="private bytecode cache"):
-        run_child_measurement({
-            "entry": "identity.echo_bound_modules",
-            "spec": MeasurementSpecification(
-                paths=(_GATE,), import_roots=(str(ROOT),), dependencies=(),
-                source_fingerprint=source_fingerprint(SourceTree({}), ()),
-            ).to_dict(),
-            "source_files": {},
-            "identity_files": {_GATE: (ROOT / _GATE).read_text(encoding="utf-8")},
-            "options": {},
-            "repository_root": str(ROOT),
-        })
+        run_child_measurement(
+            {
+                "entry": "identity.echo_bound_modules",
+                "spec": MeasurementSpecification(
+                    paths=(_GATE,),
+                    import_roots=(str(ROOT),),
+                    dependencies=(),
+                    source_fingerprint=source_fingerprint(SourceTree({}), ()),
+                ).to_dict(),
+                "source_files": {},
+                "identity_files": {_GATE: (ROOT / _GATE).read_text(encoding="utf-8")},
+                "options": {},
+                "repository_root": str(ROOT),
+            }
+        )
 
 
 def test_an_unknown_measurement_entry_is_refused() -> None:
     """The child executes an allowlist, not an arbitrary importable name."""
     source = _tree(queue_policy.H9_SOURCE_PATHS)
     spec = MeasurementSpecification(
-        paths=(_GATE,), import_roots=(str(ROOT),), dependencies=(),
+        paths=(_GATE,),
+        import_roots=(str(ROOT),),
+        dependencies=(),
         source_fingerprint=source_fingerprint(source, source.paths()),
     )
     with pytest.raises(ValueError, match="not an allowlisted measurement entry"):
-        run_fresh_measurement(
-            source=source, spec=spec, entry="os.system", options={}, repository_root=ROOT
-        )
+        run_fresh_measurement(source=source, spec=spec, entry="os.system", options={}, repository_root=ROOT)
 
 
 # --- R5b: dependency integrity is validated, not described ------------------------
@@ -581,9 +601,7 @@ def _install_synthetic_distribution(directory: Path, *, body: str = "VALUE = 1\n
     digest = base64.urlsafe_b64encode(hashlib.sha256(module.read_bytes()).digest()).decode().rstrip("=")
     info = directory / "plan1126_faux-1.0.dist-info"
     info.mkdir()
-    (info / "METADATA").write_text(
-        "Metadata-Version: 2.1\nName: plan1126-faux\nVersion: 1.0\n", encoding="utf-8"
-    )
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: plan1126-faux\nVersion: 1.0\n", encoding="utf-8")
     (info / "RECORD").write_text(
         f"plan1126_faux_module.py,sha256={digest},{module.stat().st_size}\n"
         "plan1126_faux-1.0.dist-info/METADATA,,\n"
@@ -640,9 +658,7 @@ def test_a_dependency_edited_during_execution_is_refused(synthetic_distribution)
         dependencies=(name,),
         source_fingerprint=source_fingerprint(source, source.paths()),
     )
-    binding = capture_environment_binding(
-        measured=source, identity=source, spec=spec, cache_prefix=None
-    )
+    binding = capture_environment_binding(measured=source, identity=source, spec=spec, cache_prefix=None)
 
     module.write_text("VALUE = 3\n", encoding="utf-8")
     with pytest.raises(ExecutingSourceMismatch):
@@ -659,9 +675,7 @@ def test_a_dependency_the_specification_names_must_be_installed() -> None:
         source_fingerprint=source_fingerprint(source, source.paths()),
     )
     with pytest.raises(ExecutingSourceMismatch, match="not installed"):
-        capture_environment_binding(
-            measured=source, identity=_tree((_GATE,)), spec=spec, cache_prefix=None
-        )
+        capture_environment_binding(measured=source, identity=_tree((_GATE,)), spec=spec, cache_prefix=None)
 
 
 # --- R5c: the evidence is retained, not hashed away -------------------------------
@@ -794,9 +808,11 @@ def test_a_partial_observation_set_does_not_verify_as_complete(tmp_path) -> None
     reference = _seal_raw(tmp_path, "CM-identity-echo_bound_modules", payload)
     with pytest.raises(RetainedEvidenceError, match="do not cover every identifier"):
         verify_retained_evidence(
-            record_id="CM-identity-echo_bound_modules", measurement_binding=binding,
+            record_id="CM-identity-echo_bound_modules",
+            measurement_binding=binding,
             observation_digest=reference.observation_digest,
-            reference=reference, base_directory=tmp_path,
+            reference=reference,
+            base_directory=tmp_path,
         )
 
 
@@ -807,6 +823,7 @@ def test_a_sidecar_must_name_the_entry_it_is_filed_under(tmp_path) -> None:
     that does not exist -- is filed under a name nothing produced.
     """
     binding = _review_binding("a.py")
+
     def payload_for(entry: str) -> dict:
         return {
             "schema_version": "plan-11-26-current-evidence-v1",
@@ -821,17 +838,21 @@ def test_a_sidecar_must_name_the_entry_it_is_filed_under(tmp_path) -> None:
     unknown = _seal_raw(tmp_path, "CM-identity-echo_bound_modules", payload_for("not.an.entry"))
     with pytest.raises(RetainedEvidenceError, match="not an allowlisted measurement entry"):
         verify_retained_evidence(
-            record_id="CM-identity-echo_bound_modules", measurement_binding=binding,
+            record_id="CM-identity-echo_bound_modules",
+            measurement_binding=binding,
             observation_digest=unknown.observation_digest,
-            reference=unknown, base_directory=tmp_path,
+            reference=unknown,
+            base_directory=tmp_path,
         )
 
     mismatched = _seal_raw(tmp_path, "CM-identity-echo_bound_modules", payload_for("h9.connection_health"))
     with pytest.raises(RetainedEvidenceError, match="rather than"):
         verify_retained_evidence(
-            record_id="CM-identity-echo_bound_modules", measurement_binding=binding,
+            record_id="CM-identity-echo_bound_modules",
+            measurement_binding=binding,
             observation_digest=mismatched.observation_digest,
-            reference=mismatched, base_directory=tmp_path,
+            reference=mismatched,
+            base_directory=tmp_path,
         )
 
 
@@ -846,9 +867,12 @@ def test_a_second_measurement_cannot_damage_the_first(tmp_path) -> None:
     longer verified. Distinct results must land at distinct paths and BOTH must stay
     verifiable.
     """
+
     def seal(value: int):
         return write_evidence_sidecar(
-            directory=tmp_path, record_id="CM-identity-echo_bound_modules", entry="identity.echo_bound_modules",
+            directory=tmp_path,
+            record_id="CM-identity-echo_bound_modules",
+            entry="identity.echo_bound_modules",
             binding=_REVIEW_BINDING,
             result={
                 "inventory": {"kind": "bound-modules", "paths": ["a.py"]},
@@ -859,9 +883,11 @@ def test_a_second_measurement_cannot_damage_the_first(tmp_path) -> None:
 
     def check(reference):
         return verify_retained_evidence(
-            record_id="CM-identity-echo_bound_modules", measurement_binding=_REVIEW_BINDING,
+            record_id="CM-identity-echo_bound_modules",
+            measurement_binding=_REVIEW_BINDING,
             observation_digest=reference.observation_digest,
-            reference=reference, base_directory=tmp_path,
+            reference=reference,
+            base_directory=tmp_path,
         )
 
     first = seal(1)
@@ -871,7 +897,7 @@ def test_a_second_measurement_cannot_damage_the_first(tmp_path) -> None:
     second = seal(2)
     assert first.location != second.location, "a different result reused the same sealed path"
     assert (tmp_path / first.location).read_bytes() == before, "the first sidecar was rewritten"
-    check(first)   # the earlier record is still verifiable ...
+    check(first)  # the earlier record is still verifiable ...
     check(second)  # ... and so is the later one
 
 
@@ -915,20 +941,31 @@ def test_build_evidence_payload_returns_the_exact_bytes_the_sidecar_persists_and
         "observations": [{"observation_id": "a.py", "value": 1}],
     }
     payload, encoded, reference = evidence_store.build_evidence_payload(
-        record_id="CM-identity-echo_bound_modules", entry="identity.echo_bound_modules",
-        binding=_REVIEW_BINDING, result=result,
+        record_id="CM-identity-echo_bound_modules",
+        entry="identity.echo_bound_modules",
+        binding=_REVIEW_BINDING,
+        result=result,
     )
     assert _files_under(tmp_path) == set(), "building the payload wrote to disk"
     assert set(payload) == {
-        "schema_version", "record_id", "entry", "measurement_binding", "inventory", "inventory_identifiers", "observations",
+        "schema_version",
+        "record_id",
+        "entry",
+        "measurement_binding",
+        "inventory",
+        "inventory_identifiers",
+        "observations",
     }, "the payload carries keys outside the fixed schema"
     assert payload["measurement_binding"] == dict(_REVIEW_BINDING)
     assert json.loads(encoded.decode("utf-8")) == payload
     assert reference.file_digest == hashlib.sha256(encoded).hexdigest()
 
     persisted = write_evidence_sidecar(
-        directory=tmp_path, record_id="CM-identity-echo_bound_modules", entry="identity.echo_bound_modules",
-        binding=_REVIEW_BINDING, result=result,
+        directory=tmp_path,
+        record_id="CM-identity-echo_bound_modules",
+        entry="identity.echo_bound_modules",
+        binding=_REVIEW_BINDING,
+        result=result,
     )
     assert persisted == reference
     assert _files_under(tmp_path) == {reference.location}, "the sidecar writer left more than the sealed file"
@@ -943,12 +980,18 @@ def test_an_identical_result_reseals_idempotently(tmp_path) -> None:
         "observations": [{"observation_id": "a.py", "value": 1}],
     }
     first = write_evidence_sidecar(
-        directory=tmp_path, record_id="CM-identity-echo_bound_modules", entry="identity.echo_bound_modules",
-        binding=_REVIEW_BINDING, result=result,
+        directory=tmp_path,
+        record_id="CM-identity-echo_bound_modules",
+        entry="identity.echo_bound_modules",
+        binding=_REVIEW_BINDING,
+        result=result,
     )
     again = write_evidence_sidecar(
-        directory=tmp_path, record_id="CM-identity-echo_bound_modules", entry="identity.echo_bound_modules",
-        binding=_REVIEW_BINDING, result=result,
+        directory=tmp_path,
+        record_id="CM-identity-echo_bound_modules",
+        entry="identity.echo_bound_modules",
+        binding=_REVIEW_BINDING,
+        result=result,
     )
     assert again.location == first.location and again.file_digest == first.file_digest
     assert len(list(tmp_path.glob("*.evidence.json"))) == 1
@@ -962,16 +1005,22 @@ def test_an_occupied_evidence_path_is_refused_not_replaced(tmp_path) -> None:
         "observations": [{"observation_id": "a.py", "value": 1}],
     }
     reference = write_evidence_sidecar(
-        directory=tmp_path, record_id="CM-identity-echo_bound_modules", entry="identity.echo_bound_modules",
-        binding=_REVIEW_BINDING, result=result,
+        directory=tmp_path,
+        record_id="CM-identity-echo_bound_modules",
+        entry="identity.echo_bound_modules",
+        binding=_REVIEW_BINDING,
+        result=result,
     )
     occupied = tmp_path / reference.location
     occupied.write_bytes(b'{"someone else": "was here"}')
 
     with pytest.raises(EvidenceCollisionError, match="refusing to replace"):
         write_evidence_sidecar(
-            directory=tmp_path, record_id="CM-identity-echo_bound_modules", entry="identity.echo_bound_modules",
-            binding=_REVIEW_BINDING, result=result,
+            directory=tmp_path,
+            record_id="CM-identity-echo_bound_modules",
+            entry="identity.echo_bound_modules",
+            binding=_REVIEW_BINDING,
+            result=result,
         )
     assert occupied.read_bytes() == b'{"someone else": "was here"}', "the occupied path was replaced"
 
@@ -982,9 +1031,7 @@ def test_duplicate_entries_in_one_run_are_refused_before_any_measurement(tmp_pat
     Refused in the preflight, so nothing is measured and nothing is written -- rather than
     discovered halfway through, leaving a directory nobody can attribute.
     """
-    plans = default_measurement_plan(
-        repository_root=ROOT, entries=("identity.echo_bound_modules", "identity.echo_bound_modules")
-    )
+    plans = default_measurement_plan(repository_root=ROOT, entries=("identity.echo_bound_modules", "identity.echo_bound_modules"))
     with pytest.raises(RetainedEvidenceError, match="more than once"):
         measure_current(plans=plans, repository_root=ROOT, evidence_directory=tmp_path)
     assert list(tmp_path.glob("*.evidence.json")) == [], "a refused run still wrote evidence"
@@ -992,9 +1039,7 @@ def test_duplicate_entries_in_one_run_are_refused_before_any_measurement(tmp_pat
 
 def test_a_later_stage_failure_leaves_earlier_evidence_verifiable(tmp_path) -> None:
     """MUTATION: a failed run damaging the evidence that already succeeded."""
-    good = default_measurement_plan(
-        repository_root=ROOT, entries=("identity.echo_bound_modules",)
-    )[0]
+    good = default_measurement_plan(repository_root=ROOT, entries=("identity.echo_bound_modules",))[0]
     queue_source = _tree(queue_policy.H9_SOURCE_PATHS)
     doomed = MeasurementPlan(
         entry="h9.connection_health",
@@ -1002,8 +1047,10 @@ def test_a_later_stage_failure_leaves_earlier_evidence_verifiable(tmp_path) -> N
         # A fingerprint the measured tree does not have: the child refuses after the first
         # plan has already sealed its evidence.
         spec=MeasurementSpecification(
-            paths=(_GATE,), import_roots=(str(ROOT / "src"), str(ROOT)),
-            dependencies=(), source_fingerprint="0" * 64,
+            paths=(_GATE,),
+            import_roots=(str(ROOT / "src"), str(ROOT)),
+            dependencies=(),
+            source_fingerprint="0" * 64,
         ),
         options={},
     )
@@ -1035,11 +1082,23 @@ def test_the_cli_refuses_to_replace_an_existing_artifact(tmp_path) -> None:
 
     artifact = tmp_path / "successor.json"
     artifact.write_text('{"schema_version": "someone-elses-artifact"}', encoding="utf-8")
-    assert main([
-        "current-measurement", "measure",
-        "--sealed", str(SEALED), "--artifact", str(artifact),
-        "--evidence-dir", str(tmp_path), "--entry", "identity.echo_bound_modules",
-    ]) == 1
+    assert (
+        main(
+            [
+                "current-measurement",
+                "measure",
+                "--sealed",
+                str(SEALED),
+                "--artifact",
+                str(artifact),
+                "--evidence-dir",
+                str(tmp_path),
+                "--entry",
+                "identity.echo_bound_modules",
+            ]
+        )
+        == 1
+    )
     assert artifact.read_text(encoding="utf-8") == '{"schema_version": "someone-elses-artifact"}'
 
 
@@ -1048,13 +1107,12 @@ def test_the_cli_refuses_to_replace_an_existing_artifact(tmp_path) -> None:
 
 def test_identifiers_are_derived_from_each_inventory_kind() -> None:
     """The derivation reads the inventory's primitive contents, not its own summary."""
-    assert derive_inventory_identifiers(
-        {"kind": "bound-modules", "paths": ["b.py", "a.py"]}, _review_binding("a.py", "b.py")
-    ) == ("a.py", "b.py")
+    assert derive_inventory_identifiers({"kind": "bound-modules", "paths": ["b.py", "a.py"]}, _review_binding("a.py", "b.py")) == (
+        "a.py",
+        "b.py",
+    )
     with pytest.raises(RetainedEvidenceError, match="does not match the modules the binding names"):
-        derive_inventory_identifiers(
-            {"kind": "bound-modules", "paths": ["a.py"]}, _review_binding("a.py", "b.py")
-        )
+        derive_inventory_identifiers({"kind": "bound-modules", "paths": ["a.py"]}, _review_binding("a.py", "b.py"))
 
     shutdown_inventory = {
         "kind": "shutdown-close-paths",
@@ -1074,10 +1132,7 @@ def test_identifiers_are_derived_from_each_inventory_kind() -> None:
         ],
     }
     derived = derive_inventory_identifiers(health_inventory)
-    assert derived == tuple(sorted(
-        f"{_RUNTIME}:41:RedisRuntime.ping|{scenario.value}"
-        for scenario in queue_policy.HealthScenario
-    ))
+    assert derived == tuple(sorted(f"{_RUNTIME}:41:RedisRuntime.ping|{scenario.value}" for scenario in queue_policy.HealthScenario))
     assert len(derived) == len(list(queue_policy.HealthScenario))
 
 
@@ -1090,8 +1145,7 @@ def test_the_h9_identifier_universe_comes_from_the_enum_not_the_observed_rows() 
     """
     inventory = {
         "kind": "queue-and-health-sites",
-        "sites": [{"path": _RUNTIME, "line": 41, "symbol": "RedisRuntime.ping",
-                   "site_kind": "HEALTH_PROBE"}],
+        "sites": [{"path": _RUNTIME, "line": 41, "symbol": "RedisRuntime.ping", "site_kind": "HEALTH_PROBE"}],
     }
     derived = set(derive_inventory_identifiers(inventory))
     assert f"{_RUNTIME}:41:RedisRuntime.ping|INVENTED_SCENARIO" not in derived
@@ -1107,10 +1161,12 @@ def test_an_unknown_or_malformed_inventory_is_refused() -> None:
     with pytest.raises(RetainedEvidenceError, match="missing or malformed"):
         derive_inventory_identifiers({"kind": "shutdown-close-paths"})
     with pytest.raises(RetainedEvidenceError, match="no applicable close path"):
-        derive_inventory_identifiers({
-            "kind": "shutdown-close-paths",
-            "resources": [{"close_path_id": "skip", "schedule_applicable": False}],
-        })
+        derive_inventory_identifiers(
+            {
+                "kind": "shutdown-close-paths",
+                "resources": [{"close_path_id": "skip", "schedule_applicable": False}],
+            }
+        )
     with pytest.raises(RetainedEvidenceError, match="no health probe"):
         derive_inventory_identifiers({"kind": "queue-and-health-sites", "sites": []})
     with pytest.raises(RetainedEvidenceError, match="no usable path list"):
@@ -1132,8 +1188,11 @@ def test_an_inventory_that_disagrees_with_its_identifier_list_is_refused(tmp_pat
     }
     with pytest.raises(RetainedEvidenceError, match="do not match the ones its own"):
         write_evidence_sidecar(
-            directory=tmp_path, record_id="CM-inconsistent",
-            entry="identity.echo_bound_modules", binding=_REVIEW_BINDING, result=inconsistent,
+            directory=tmp_path,
+            record_id="CM-inconsistent",
+            entry="identity.echo_bound_modules",
+            binding=_REVIEW_BINDING,
+            result=inconsistent,
         )
 
     payload = {
@@ -1146,9 +1205,11 @@ def test_an_inventory_that_disagrees_with_its_identifier_list_is_refused(tmp_pat
     reference = _seal_raw(tmp_path, "CM-inconsistent", payload)
     with pytest.raises(RetainedEvidenceError) as excinfo:
         verify_retained_evidence(
-            record_id="CM-inconsistent", measurement_binding=_REVIEW_BINDING,
+            record_id="CM-inconsistent",
+            measurement_binding=_REVIEW_BINDING,
             observation_digest=reference.observation_digest,
-            reference=reference, base_directory=tmp_path,
+            reference=reference,
+            base_directory=tmp_path,
         )
     assert "not an authority" in str(excinfo.value)
     assert "digest" not in str(excinfo.value), "the refusal came from a digest, not the derivation"
@@ -1172,9 +1233,11 @@ def test_a_retained_inventory_from_another_tree_is_refused(tmp_path) -> None:
     reference = _seal_raw(tmp_path, "CM-foreign-tree", payload)
     with pytest.raises(RetainedEvidenceError, match="discovered from a different tree"):
         verify_retained_evidence(
-            record_id="CM-foreign-tree", measurement_binding=_REVIEW_BINDING,
+            record_id="CM-foreign-tree",
+            measurement_binding=_REVIEW_BINDING,
             observation_digest=reference.observation_digest,
-            reference=reference, base_directory=tmp_path,
+            reference=reference,
+            base_directory=tmp_path,
         )
 
 
@@ -1188,8 +1251,7 @@ def test_swapping_the_h5_and_h9_inventories_is_refused(tmp_path) -> None:
         # H9's inventory kind, carrying H5's close-path observation.
         "inventory": {
             "kind": "queue-and-health-sites",
-            "sites": [{"path": _RUNTIME, "line": 41, "symbol": "RedisRuntime.ping",
-                       "site_kind": "HEALTH_PROBE"}],
+            "sites": [{"path": _RUNTIME, "line": 41, "symbol": "RedisRuntime.ping", "site_kind": "HEALTH_PROBE"}],
         },
         "inventory_identifiers": ["src/optimus/redis/runtime.py:12:close"],
         "observations": [{"observation_id": "src/optimus/redis/runtime.py:12:close", "value": 1}],
@@ -1197,9 +1259,11 @@ def test_swapping_the_h5_and_h9_inventories_is_refused(tmp_path) -> None:
     reference = _seal_raw(tmp_path, "CM-swapped", payload)
     with pytest.raises(RetainedEvidenceError, match="not an authority"):
         verify_retained_evidence(
-            record_id="CM-swapped", measurement_binding=_REVIEW_BINDING,
+            record_id="CM-swapped",
+            measurement_binding=_REVIEW_BINDING,
             observation_digest=reference.observation_digest,
-            reference=reference, base_directory=tmp_path,
+            reference=reference,
+            base_directory=tmp_path,
         )
 
 
@@ -1207,8 +1271,11 @@ def test_an_empty_measurement_retains_nothing_and_says_so(tmp_path) -> None:
     """A record whose evidence is empty is not a record; it is an unfalsifiable claim."""
     with pytest.raises(RetainedEvidenceError, match="no observations"):
         write_evidence_sidecar(
-            directory=tmp_path, record_id="CM-empty", entry="identity.echo_bound_modules",
-            binding={}, result={"inventory": {}, "inventory_identifiers": [], "observations": []},
+            directory=tmp_path,
+            record_id="CM-empty",
+            entry="identity.echo_bound_modules",
+            binding={},
+            result={"inventory": {}, "inventory_identifiers": [], "observations": []},
         )
 
 
@@ -1228,26 +1295,41 @@ def test_the_cli_measures_verifies_renders_and_replays_in_fresh_processes(tmp_pa
     def _cli(*arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(CLI), *arguments],
-            cwd=ROOT, capture_output=True, text=True, timeout=1800, env=child_keyring.environment(os.environ),
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            env=child_keyring.environment(os.environ),
         )
 
     measured = _cli(
-        "current-measurement", "measure",
-        "--sealed", str(SEALED), "--artifact", str(artifact),
-        "--evidence-dir", str(tmp_path), "--entry", "identity.echo_bound_modules",
+        "current-measurement",
+        "measure",
+        "--sealed",
+        str(SEALED),
+        "--artifact",
+        str(artifact),
+        "--evidence-dir",
+        str(tmp_path),
+        "--entry",
+        "identity.echo_bound_modules",
     )
     assert measured.returncode == 0, measured.stderr
     assert json.loads(measured.stdout)["status"] == "PASS"
 
-    verified = _cli(
-        "current-measurement", "verify", "--artifact", str(artifact), "--evidence-dir", str(tmp_path)
-    )
+    verified = _cli("current-measurement", "verify", "--artifact", str(artifact), "--evidence-dir", str(tmp_path))
     assert verified.returncode == 0, verified.stdout + verified.stderr
     assert json.loads(verified.stdout)["reasons"] == ["CM-identity-echo_bound_modules"]
 
     rendered = _cli(
-        "current-measurement", "render", "--artifact", str(artifact),
-        "--evidence-dir", str(tmp_path), "--report", str(report),
+        "current-measurement",
+        "render",
+        "--artifact",
+        str(artifact),
+        "--evidence-dir",
+        str(tmp_path),
+        "--report",
+        str(report),
     )
     assert rendered.returncode == 0, rendered.stdout + rendered.stderr
 
@@ -1270,11 +1352,19 @@ def test_the_cli_current_measurement_reports_invalid_input_without_raising(tmp_p
     """The command reports INVALID rather than propagating; this is its raw-exception sink."""
     from tools.run_plan1126_runtime_audit import main
 
-    assert main([
-        "current-measurement", "verify",
-        "--artifact", str(tmp_path / "there-is-no-such-artifact.json"),
-        "--evidence-dir", str(tmp_path),
-    ]) == 1
+    assert (
+        main(
+            [
+                "current-measurement",
+                "verify",
+                "--artifact",
+                str(tmp_path / "there-is-no-such-artifact.json"),
+                "--evidence-dir",
+                str(tmp_path),
+            ]
+        )
+        == 1
+    )
 
 
 def test_the_renderer_distinguishes_current_records_from_historical_ones(tmp_path) -> None:
@@ -1343,7 +1433,9 @@ def test_frozen_fixtures_are_unchanged() -> None:
     """The v1 schema fixture stays byte-identical; the successor is a NEW file."""
     committed = subprocess.run(
         ["git", "show", "HEAD:tests/fixtures/plan1126_runtime_audit/audit-artifact.schema.json"],
-        cwd=ROOT, capture_output=True, check=True,
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
     ).stdout
     assert V1_SCHEMA.read_bytes().replace(b"\r\n", b"\n") == committed.replace(b"\r\n", b"\n")
     assert V2_SCHEMA.exists()
@@ -1381,7 +1473,9 @@ def test_a_current_record_rejects_a_malformed_binding_or_a_dangling_reference() 
 
     def _build(binding=None, retained=None, digest="d" * 64):
         return CurrentMeasurementRecord(
-            record_id="review-only", hypothesis_id="H5", subject="test",
+            record_id="review-only",
+            hypothesis_id="H5",
+            subject="test",
             schema_version=CURRENT_MEASUREMENT_SCHEMA_VERSION,
             measurement_binding=binding if binding is not None else _valid_binding(),
             observation_digest=digest,
@@ -1392,18 +1486,24 @@ def test_a_current_record_rejects_a_malformed_binding_or_a_dangling_reference() 
     _build()  # the well-formed shape is accepted
 
     with pytest.raises(ValueError, match="binding is invalid"):
-        _build(binding={
-            "interpreter": "", "source_fingerprint": "invalid",
-            "module_digests": [["path", "invalid"]], "dependency_digests": [],
-        })
+        _build(
+            binding={
+                "interpreter": "",
+                "source_fingerprint": "invalid",
+                "module_digests": [["path", "invalid"]],
+                "dependency_digests": [],
+            }
+        )
     for mutation in (
         {"interpreter_executable": ""},
         {"source_fingerprint": "not-a-digest"},
         {"module_origins": []},
-        {"module_origins": [
-            ["src/x.py", str(ROOT / "src" / "x.py"), "b" * 64],
-            ["src/x.py", str(ROOT / "src" / "x.py"), "b" * 64],
-        ]},
+        {
+            "module_origins": [
+                ["src/x.py", str(ROOT / "src" / "x.py"), "b" * 64],
+                ["src/x.py", str(ROOT / "src" / "x.py"), "b" * 64],
+            ]
+        },
     ):
         with pytest.raises(ValueError, match="binding is invalid"):
             _build(binding={**_valid_binding(), **mutation})
@@ -1490,9 +1590,18 @@ def test_the_cumulative_artifact_commands_execute_no_probe(monkeypatch, tmp_path
 
     for command in ("semantic", "telemetry", "queue-policy", "session-lease"):
         artifact = tmp_path / f"{command}.json"
-        assert main([
-            command, "--artifact", str(artifact), "--report", str(tmp_path / f"{command}.md"),
-        ]) == 0, command
+        assert (
+            main(
+                [
+                    command,
+                    "--artifact",
+                    str(artifact),
+                    "--report",
+                    str(tmp_path / f"{command}.md"),
+                ]
+            )
+            == 0
+        ), command
         _assert_validated(verdicts, artifact, V1_SCHEMA)
     assert executed == [], executed
 
@@ -1508,11 +1617,23 @@ def test_successor_verification_resolves_sidecars_without_remeasuring(monkeypatc
     from tools.run_plan1126_runtime_audit import main
 
     artifact = tmp_path / "successor.json"
-    assert main([
-        "current-measurement", "measure", "--sealed", str(SEALED),
-        "--artifact", str(artifact), "--evidence-dir", str(tmp_path),
-        "--entry", "identity.echo_bound_modules",
-    ]) == 0
+    assert (
+        main(
+            [
+                "current-measurement",
+                "measure",
+                "--sealed",
+                str(SEALED),
+                "--artifact",
+                str(artifact),
+                "--evidence-dir",
+                str(tmp_path),
+                "--entry",
+                "identity.echo_bound_modules",
+            ]
+        )
+        == 0
+    )
 
     executed: list = []
     _disable_every_probe(monkeypatch, executed)
@@ -1522,21 +1643,43 @@ def test_successor_verification_resolves_sidecars_without_remeasuring(monkeypatc
         (measurement, "run_fresh_measurement"),
         (measurement, "establish_verified_execution"),
     ):
+
         def refuse_measure(*args, _label=f"{module.__name__}.{name}", **kwargs):
             executed.append(_label)
             raise AssertionError(f"verification re-measured via {_label}")
 
         monkeypatch.setattr(module, name, refuse_measure)
 
-    assert main([
-        "current-measurement", "verify", "--artifact", str(artifact), "--evidence-dir", str(tmp_path),
-    ]) == 0
+    assert (
+        main(
+            [
+                "current-measurement",
+                "verify",
+                "--artifact",
+                str(artifact),
+                "--evidence-dir",
+                str(tmp_path),
+            ]
+        )
+        == 0
+    )
     _assert_validated(verdicts, artifact, V2_SCHEMA)
     verdicts.requests.clear()
-    assert main([
-        "current-measurement", "render", "--artifact", str(artifact),
-        "--evidence-dir", str(tmp_path), "--report", str(tmp_path / "successor.md"),
-    ]) == 0
+    assert (
+        main(
+            [
+                "current-measurement",
+                "render",
+                "--artifact",
+                str(artifact),
+                "--evidence-dir",
+                str(tmp_path),
+                "--report",
+                str(tmp_path / "successor.md"),
+            ]
+        )
+        == 0
+    )
     _assert_validated(verdicts, artifact, V2_SCHEMA)
     assert executed == [], executed
 
@@ -1559,9 +1702,16 @@ def test_the_replay_carrier_reads_every_family_and_refuses_a_gap() -> None:
 
     assert set(counts) == set(FAMILY_NAMES)
     assert counts == {
-        "cancellation": 8320, "delivery": 1004, "shutdown": 6500, "semantic": 800,
-        "schema": 10000, "redaction": 1000, "correlation": 19, "sink_failure": 500,
-        "admission": 30000, "health": 4,
+        "cancellation": 8320,
+        "delivery": 1004,
+        "shutdown": 6500,
+        "semantic": 800,
+        "schema": 10000,
+        "redaction": 1000,
+        "correlation": 19,
+        "sink_failure": 500,
+        "admission": 30000,
+        "health": 4,
     }
 
     # TWO ways a family's evidence can be absent, and they take different branches. An
@@ -1569,9 +1719,16 @@ def test_the_replay_carrier_reads_every_family_and_refuses_a_gap() -> None:
     # refusal was never reached and a mutation that deleted it survived: the assertion was
     # about the wrong absence.
     hypotheses = {
-        "cancellation": "H3", "delivery": "H4", "shutdown": "H5", "semantic": "H7",
-        "schema": "H8", "redaction": "H8", "correlation": "H8", "sink_failure": "H8",
-        "admission": "H9", "health": "H9",
+        "cancellation": "H3",
+        "delivery": "H4",
+        "shutdown": "H5",
+        "semantic": "H7",
+        "schema": "H8",
+        "redaction": "H8",
+        "correlation": "H8",
+        "sink_failure": "H8",
+        "admission": "H9",
+        "health": "H9",
     }
     containers = {
         "cancellation": ("schedule_observations", "observations"),
@@ -1591,8 +1748,7 @@ def test_the_replay_carrier_reads_every_family_and_refuses_a_gap() -> None:
 
         without_record = json.loads(SEALED.read_text(encoding="utf-8"))
         without_record["evidence_records"] = [
-            record for record in without_record["evidence_records"]
-            if record["hypothesis_id"] != hypothesis
+            record for record in without_record["evidence_records"] if record["hypothesis_id"] != hypothesis
         ]
         with pytest.raises(MissingSealedEvidence, match=hypothesis):
             SealedObservations.from_sealed(without_record)
@@ -1604,7 +1760,6 @@ def test_the_replay_carrier_reads_every_family_and_refuses_a_gap() -> None:
                 record[field][key] = []
         with pytest.raises(MissingSealedEvidence, match=re.escape(f"{field}.{key}")):
             SealedObservations.from_sealed(without_rows)
-
 
 
 def _pad_budget_directory(root: Path, length: int) -> Path:
@@ -1641,9 +1796,17 @@ def _budget_tempfile_facade(reference_name: str, facts: dict, *, simulated: bool
         parent = Path(dir)
         actual_length = len(str(parent / (prefix + "0" * 8 + suffix)))
         old_length = len(str(parent / ("." + reference_name + "." + "0" * 8 + suffix)))
-        facts.update(selected_case=selected, parent=str(parent), basename_length=len(reference_name), parent_length=len(str(parent)),
-                     final_length=len(str(parent / reference_name)), old_temp_length=old_length,
-                     actual_temp_length=actual_length, simulated=simulated, real_mkstemp_delegated=False)
+        facts.update(
+            selected_case=selected,
+            parent=str(parent),
+            basename_length=len(reference_name),
+            parent_length=len(str(parent)),
+            final_length=len(str(parent / reference_name)),
+            old_temp_length=old_length,
+            actual_temp_length=actual_length,
+            simulated=simulated,
+            real_mkstemp_delegated=False,
+        )
         print("ISSUE287_V19_PATH_FACTS " + json.dumps({**facts, "event": "geometry"}, sort_keys=True))
         assert len(reference_name) == basename_length
         assert actual_length == (260 if prefix == "." + reference_name + "." else short_length)
@@ -1654,12 +1817,21 @@ def _budget_tempfile_facade(reference_name: str, facts: dict, *, simulated: bool
         assert max(map(len, parent.parts[1:])) < 256 and len(reference_name) < 256
         assert prefix in {"." + reference_name + ".", ".evidence-"}
         before = parent.stat()
-        facts.update(parent=str(parent), parent_length=len(str(parent)), final_length=len(str(parent / reference_name)), old_temp_length=old_length,
-                     actual_temp_length=actual_length, parent_identity=[before.st_dev, before.st_ino],
-                     parent_component_max=max(map(len, parent.parts[1:])),
-                     final_component_max=max(map(len, (parent / reference_name).parts[1:])),
-                     temp_component_max=max(map(len, (parent / (prefix + "0" * 8 + suffix)).parts[1:])),
-                     simulated=simulated, controls=[], native_error=None, real_mkstemp_delegated=False)
+        facts.update(
+            parent=str(parent),
+            parent_length=len(str(parent)),
+            final_length=len(str(parent / reference_name)),
+            old_temp_length=old_length,
+            actual_temp_length=actual_length,
+            parent_identity=[before.st_dev, before.st_ino],
+            parent_component_max=max(map(len, parent.parts[1:])),
+            final_component_max=max(map(len, (parent / reference_name).parts[1:])),
+            temp_component_max=max(map(len, (parent / (prefix + "0" * 8 + suffix)).parts[1:])),
+            simulated=simulated,
+            controls=[],
+            native_error=None,
+            real_mkstemp_delegated=False,
+        )
         if not simulated:
             for filename in ("short-control", "b" * (259 - len(str(parent)) - 1)):
                 control = parent / filename
@@ -1690,13 +1862,24 @@ def _budget_tempfile_facade(reference_name: str, facts: dict, *, simulated: bool
                 signals.append("winerror")
             if error.errno in {errno.ENOENT, errno.ENAMETOOLONG}:
                 signals.append("errno")
-            facts["native_error"] = dict(category="OS_ERROR", errno=error.errno,
-                winerror=getattr(error, "winerror", None), filename_length=len(filename) if filename else None,
+            facts["native_error"] = dict(
+                category="OS_ERROR",
+                errno=error.errno,
+                winerror=getattr(error, "winerror", None),
+                filename_length=len(filename) if filename else None,
                 filename_parent_matches=Path(filename).parent == parent if filename else False,
-                parent_stable=stable, qualifying_signals=signals)
-            facts["qualifying_native_red"] = bool(not simulated and stable and signals and filename
-                and len(filename) == 260 and Path(filename).parent == parent
-                and [row["length"] for row in facts["controls"]] == [len(str(parent / "short-control")), 259])
+                parent_stable=stable,
+                qualifying_signals=signals,
+            )
+            facts["qualifying_native_red"] = bool(
+                not simulated
+                and stable
+                and signals
+                and filename
+                and len(filename) == 260
+                and Path(filename).parent == parent
+                and [row["length"] for row in facts["controls"]] == [len(str(parent / "short-control")), 259]
+            )
             raise
         else:
             facts["created_temp_length"] = len(result[1])
@@ -1705,12 +1888,20 @@ def _budget_tempfile_facade(reference_name: str, facts: dict, *, simulated: bool
     return SimpleNamespace(mkstemp=mkstemp)
 
 
-@pytest.mark.parametrize("mode", [pytest.param("native", marks=pytest.mark.skipif(sys.platform != "win32", reason="native Windows IO")), "simulated"], ids=["native", "simulated"])
+@pytest.mark.parametrize(
+    "mode",
+    [pytest.param("native", marks=pytest.mark.skipif(sys.platform != "win32", reason="native Windows IO")), "simulated"],
+    ids=["native", "simulated"],
+)
 def test_short_sidecar_temp_path(tmp_path, monkeypatch, mode):
-    result = {"inventory": {"kind": "bound-modules", "paths": ["a.py"]},
-              "inventory_identifiers": ["a.py"], "observations": [{"observation_id": "a.py", "value": 1}]}
-    _, encoded, reference = evidence_store.build_evidence_payload(record_id="CM-identity-echo_bound_modules",
-        entry="identity.echo_bound_modules", binding=_REVIEW_BINDING, result=result)
+    result = {
+        "inventory": {"kind": "bound-modules", "paths": ["a.py"]},
+        "inventory_identifiers": ["a.py"],
+        "observations": [{"observation_id": "a.py", "value": 1}],
+    }
+    _, encoded, reference = evidence_store.build_evidence_payload(
+        record_id="CM-identity-echo_bound_modules", entry="identity.echo_bound_modules", binding=_REVIEW_BINDING, result=result
+    )
     assert len(reference.location) == 77
     directory = _pad_budget_directory(tmp_path, 168)
     assert len(str(directory / reference.location)) == 246 and len(str(directory)) < 248
@@ -1719,11 +1910,21 @@ def test_short_sidecar_temp_path(tmp_path, monkeypatch, mode):
     facts = {"kind": "ISSUE287_V19_PATH_BUDGET", "mode": mode, "pid": os.getpid()}
     monkeypatch.setattr(evidence_store, "tempfile", _budget_tempfile_facade(reference.location, facts, simulated=mode == "simulated"))
     try:
-        actual = write_evidence_sidecar(directory=directory, record_id="CM-identity-echo_bound_modules",
-            entry="identity.echo_bound_modules", binding=_REVIEW_BINDING, result=result)
+        actual = write_evidence_sidecar(
+            directory=directory,
+            record_id="CM-identity-echo_bound_modules",
+            entry="identity.echo_bound_modules",
+            binding=_REVIEW_BINDING,
+            result=result,
+        )
         assert actual == reference and (directory / reference.location).read_bytes() == encoded
-        restored = evidence_store.verify_retained_evidence(record_id="CM-identity-echo_bound_modules", measurement_binding=_REVIEW_BINDING,
-            observation_digest=reference.observation_digest, reference=actual, base_directory=directory)
+        restored = evidence_store.verify_retained_evidence(
+            record_id="CM-identity-echo_bound_modules",
+            measurement_binding=_REVIEW_BINDING,
+            observation_digest=reference.observation_digest,
+            reference=actual,
+            base_directory=directory,
+        )
         assert restored["observations"] == result["observations"] and restored["inventory"] == result["inventory"]
         assert _files_under(directory) == {reference.location}
         assert facts["created_temp_length"] < 260
@@ -1736,8 +1937,11 @@ def test_short_sidecar_temp_path(tmp_path, monkeypatch, mode):
 def test_short_sidecar_fault_cleanup(tmp_path, monkeypatch, failure):
     sentinel = tmp_path / "unrelated"
     sentinel.write_bytes(b"preserve")
-    result = {"inventory": {"kind": "bound-modules", "paths": ["a.py"]},
-              "inventory_identifiers": ["a.py"], "observations": [{"observation_id": "a.py", "value": 1}]}
+    result = {
+        "inventory": {"kind": "bound-modules", "paths": ["a.py"]},
+        "inventory_identifiers": ["a.py"],
+        "observations": [{"observation_id": "a.py", "value": 1}],
+    }
     error = OSError("ISSUE287_SYNTHETIC_WRITE_FAILURE")
     real_fdopen, real_fsync, real_replace = os.fdopen, os.fsync, os.replace
 
@@ -1758,13 +1962,20 @@ def test_short_sidecar_fault_cleanup(tmp_path, monkeypatch, failure):
         def write(self, data):
             raise error
 
-    facade = SimpleNamespace(fdopen=FailingWrite if failure == "write" else real_fdopen,
-                             fsync=fail if failure == "fsync" else real_fsync,
-                             replace=fail if failure == "replace" else real_replace)
+    facade = SimpleNamespace(
+        fdopen=FailingWrite if failure == "write" else real_fdopen,
+        fsync=fail if failure == "fsync" else real_fsync,
+        replace=fail if failure == "replace" else real_replace,
+    )
     monkeypatch.setattr(evidence_store, "os", facade)
     with pytest.raises(OSError) as caught:
-        write_evidence_sidecar(directory=tmp_path, record_id="CM-identity-echo_bound_modules",
-            entry="identity.echo_bound_modules", binding=_REVIEW_BINDING, result=result)
+        write_evidence_sidecar(
+            directory=tmp_path,
+            record_id="CM-identity-echo_bound_modules",
+            entry="identity.echo_bound_modules",
+            binding=_REVIEW_BINDING,
+            result=result,
+        )
     assert caught.value is error
     assert _files_under(tmp_path) == {"unrelated"}
     assert sentinel.read_bytes() == b"preserve"

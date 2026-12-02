@@ -156,8 +156,12 @@ def _run(tmp_path: Path, mode: ExecutionMode, scenario: str, *, observer=log_pro
     make = SCENARIOS[scenario][0]
     receipts: list[StageReceipt] = []
     gateway = FakeGateway(make(STAGES[mode][1]))
-    request = AgentRunRequest(run_id=RUN, session_id=SESSION, task=f"Change the greeting. {CANARY}", workspace_root=tmp_path, execution_mode=mode)
-    result = AgentRunner(gateway_client=gateway, model="fake/model", provider_attempt_observer=observer).run(request, stage_receipts=receipts.append)
+    request = AgentRunRequest(
+        run_id=RUN, session_id=SESSION, task=f"Change the greeting. {CANARY}", workspace_root=tmp_path, execution_mode=mode
+    )
+    result = AgentRunner(gateway_client=gateway, model="fake/model", provider_attempt_observer=observer).run(
+        request, stage_receipts=receipts.append
+    )
     return result, receipts
 
 
@@ -205,8 +209,14 @@ def _settlement_holding(gateway_request_id: str | None) -> TurnSettlement:
     if gateway_request_id is not None:
         settlement.record_attempt(
             StageReceipt(
-                session_id=SESSION, turn_id=RUN, stage="summarization", attempt_id="earlier:1", gateway_request_id=gateway_request_id,
-                outcome="completed", reported_cost_usd=Decimal("0.009"), recorded_at=EARLIER,
+                session_id=SESSION,
+                turn_id=RUN,
+                stage="summarization",
+                attempt_id="earlier:1",
+                gateway_request_id=gateway_request_id,
+                outcome="completed",
+                reported_cost_usd=Decimal("0.009"),
+                recorded_at=EARLIER,
             )
         )
     return settlement
@@ -235,9 +245,15 @@ class Summary:
         )  # fmt: skip
         self.offered: list[MaintenanceReceipt] = []
         call = GatewaySummarizerCall(
-            gateway_client=FakeGateway(outcome), model_id="fake/summarizer", session_id=SESSION, request_ids=lambda: REQ, attempt_observer=observer
+            gateway_client=FakeGateway(outcome),
+            model_id="fake/summarizer",
+            session_id=SESSION,
+            request_ids=lambda: REQ,
+            attempt_observer=observer,
         )
-        self.host = HostMaintenance(call=call, sanitizer=SANITIZER, identity=SUMMARY_IDENTITY, record_receipt=self._offer, cancelled=lambda: False)
+        self.host = HostMaintenance(
+            call=call, sanitizer=SANITIZER, identity=SUMMARY_IDENTITY, record_receipt=self._offer, cancelled=lambda: False
+        )
 
     def _offer(self, receipt: MaintenanceReceipt) -> None:
         self.offered.append(receipt)
@@ -252,7 +268,9 @@ class Summary:
 
     def accounting(self) -> tuple:
         """The session settlement's receipts and totals, and the usage ledger's entries."""
-        receipts = [(r.attempt_id, r.gateway_request_id, r.outcome, r.reported_cost_usd, r.http_status) for r in self.settlement.receipts(RUN)]
+        receipts = [
+            (r.attempt_id, r.gateway_request_id, r.outcome, r.reported_cost_usd, r.http_status) for r in self.settlement.receipts(RUN)
+        ]
         turn = self.settlement.settle_turn(RUN)
         totals = (turn.known_subtotal_usd, len(turn.unknown_attempt_ids), turn.integrity_failures, turn.complete)
         return receipts, totals, [(entry.gateway_request_id, entry.cost_usd) for entry in self.service.provider_ledger.entries]
@@ -290,7 +308,13 @@ def test_each_summarization_attempt_is_logged_content_free(tmp_path, scenario) -
     summary.settle()
 
     [record] = _records(log)
-    assert record["data"] == {"stage": "summary", "session_id": SESSION, "request_id": REQ, "attempts": SCENARIOS[scenario][1], **SCENARIOS[scenario][2]}
+    assert record["data"] == {
+        "stage": "summary",
+        "session_id": SESSION,
+        "request_id": REQ,
+        "attempts": SCENARIOS[scenario][1],
+        **SCENARIOS[scenario][2],
+    }
     assert CANARY not in log.read_text(encoding="utf-8")
     # The log names exactly the attempts the host offered as receipts, in order, with the same statuses.
     assert [(a["outcome"], a["upstream_http_status"] if a["routed"] else a["gateway_http_status"]) for a in record["data"]["attempts"]] == [
@@ -306,7 +330,9 @@ def test_a_status_that_is_not_an_integer_is_logged_as_null_never_parsed(tmp_path
     attempt = ProviderAttempt(number=1, outcome="rejected", cost_usd=Decimal("0"), http_status=status, routed=True)
     log_provider_attempts(stage="answer", correlation=lambda: {}, attempts=(attempt,))
     [record] = _records(log)
-    assert record["data"]["attempts"] == [{**_attempt("1", "rejected", True, None, None), "gateway_request_id": None}]  # built without an id
+    assert record["data"]["attempts"] == [
+        {**_attempt("1", "rejected", True, None, None), "gateway_request_id": None}
+    ]  # built without an id
 
 
 def test_a_refused_attempt_keeps_the_router_pipeline_stage_types_the_gateway_reported(tmp_path) -> None:
@@ -354,7 +380,11 @@ def test_the_gateway_summarizer_attaches_its_diagnostic_without_running_it() -> 
     assert observed.diagnostic is not None
     observed.diagnostic()
     [kwargs] = calls
-    assert (kwargs["stage"], kwargs["correlation"](), [a.key for a in kwargs["attempts"]]) == ("summary", {"session_id": SESSION, "request_id": REQ}, ["1", "2"])
+    assert (kwargs["stage"], kwargs["correlation"](), [a.key for a in kwargs["attempts"]]) == (
+        "summary",
+        {"session_id": SESSION, "request_id": REQ},
+        ["1", "2"],
+    )
 
 
 # --- Disabled tracing ---------------------------------------------------------------------------------------------
@@ -427,7 +457,9 @@ def _cancel(**_kwargs):
 def test_a_chat_cancellation_propagates_after_every_receipt_is_kept(tmp_path) -> None:
     _, baseline_receipts = _run(tmp_path / "off", ExecutionMode.CHAT, "429-then-403", observer=None)
     receipts: list[StageReceipt] = []
-    request = AgentRunRequest(run_id=RUN, session_id=SESSION, task="Change the greeting.", workspace_root=tmp_path, execution_mode=ExecutionMode.CHAT)
+    request = AgentRunRequest(
+        run_id=RUN, session_id=SESSION, task="Change the greeting.", workspace_root=tmp_path, execution_mode=ExecutionMode.CHAT
+    )
     runner = AgentRunner(gateway_client=FakeGateway(_rejected_twice(429, 403)), model="fake/model", provider_attempt_observer=_cancel)
     with pytest.raises(asyncio.CancelledError):
         runner.run(request, stage_receipts=receipts.append)
@@ -545,12 +577,21 @@ def test_an_attached_turn_keeps_its_summary_charge_and_refusal_when_the_diagnost
     def prepare(observer):
         settlement, service = TurnSettlement(), _ledger_holding(GW2)
         call = GatewaySummarizerCall(
-            gateway_client=FakeGateway(_recovered(SUMMARY_TEXT)), model_id="m", session_id=SESSION, request_ids=lambda: "r", attempt_observer=observer
+            gateway_client=FakeGateway(_recovered(SUMMARY_TEXT)),
+            model_id="m",
+            session_id=SESSION,
+            request_ids=lambda: "r",
+            attempt_observer=observer,
         )
         attachment = dataclasses.replace(
-            make_attachment(tail=10), summarizer=lambda identity, deliver: call, record_receipt=UsageLedgerAdapter(service).record_maintenance
+            make_attachment(tail=10),
+            summarizer=lambda identity, deliver: call,
+            record_receipt=UsageLedgerAdapter(service).record_maintenance,
         )
-        records = {seq: ConversationTurn(f"q{seq} " + "w " * 200, "", "a " * 200, ConversationOutcome.COMPLETED, EffectState.NONE) for seq in (1, 2, 3)}
+        records = {
+            seq: ConversationTurn(f"q{seq} " + "w " * 200, "", "a " * 200, ConversationOutcome.COMPLETED, EffectState.NONE)
+            for seq in (1, 2, 3)
+        }
         turn = AttachedTurn.capture(
             attachment=attachment, session_key="s", records=records, approvals={}, generation=3, sanitizer=SANITIZER, strategy="compaction",
             mode=ExecutionMode.CHAT, checkpoint=None, current_prompt="now", turn_seq=4, cancelled=lambda: False, **_turn_sinks(settlement),

@@ -80,8 +80,7 @@ def _approval(
         "settings_path": str(settings_path.resolve()),
         "pre_image_sha256": pre_image_sha256,
         "operator_identity": operator_identity,
-        "approved_at_utc": approved_at_utc
-        or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "approved_at_utc": approved_at_utc or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
 
@@ -132,10 +131,7 @@ def test_plan117_scenario_loads_via_public_loader() -> None:
 
 def test_prompt_fixture_hash_and_readme_precondition(custody_roots: dict[str, Path]) -> None:
     runner = _import_runner()
-    assert PROMPT_FIXTURE.read_bytes() == (
-        b"Read README.md and answer with one sentence naming this project. "
-        b"Do not modify files.\n"
-    )
+    assert PROMPT_FIXTURE.read_bytes() == (b"Read README.md and answer with one sentence naming this project. Do not modify files.\n")
     assert _sha256_bytes(PROMPT_FIXTURE.read_bytes()).upper() == PROMPT_SHA256_UPPER
     assert runner.PROMPT_FIXTURE_SHA256.upper() == PROMPT_SHA256_UPPER
     readme = runner.require_readme_precondition(custody_roots["workspace_root"])
@@ -146,9 +142,7 @@ def test_prompt_fixture_hash_and_readme_precondition(custody_roots: dict[str, Pa
 # --- Path containment ---------------------------------------------------------
 
 
-def test_path_containment_and_symlink_rejection(
-    tmp_path: Path, custody_roots: dict[str, Path]
-) -> None:
+def test_path_containment_and_symlink_rejection(tmp_path: Path, custody_roots: dict[str, Path]) -> None:
     runner = _import_runner()
     outside = (tmp_path / "outside" / "settings.json").resolve()
     outside.parent.mkdir(parents=True, exist_ok=True)
@@ -281,9 +275,7 @@ def test_settings_preimage_allowlist_atomic_replace_and_restore_success(
 
 
 @pytest.mark.parametrize("failure_mode", ["exception", "timeout", "crash"])
-def test_settings_restore_on_every_exception_path(
-    custody_roots: dict[str, Path], failure_mode: str
-) -> None:
+def test_settings_restore_on_every_exception_path(custody_roots: dict[str, Path], failure_mode: str) -> None:
     runner = _import_runner()
     settings = custody_roots["settings_path"]
     original = settings.read_bytes()
@@ -541,9 +533,7 @@ def test_powershell_cim_process_records_limited_to_requested_pids(
         "command_line_sha256",
     }
     assert record["pid"] == 101
-    assert record["command_line_sha256"] == _sha256_bytes(
-        b"zed.exe --workspace secret-token"
-    )
+    assert record["command_line_sha256"] == _sha256_bytes(b"zed.exe --workspace secret-token")
     assert "CommandLine" not in record
     assert "secret-token" not in json.dumps(record)
 
@@ -930,10 +920,7 @@ def test_completed_copy_transcript_parsing_only_after_relay_termination(
     custody_roots: dict[str, Path],
 ) -> None:
     runner = _import_runner()
-    raw = (
-        b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n'
-        b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n'
-    )
+    raw = b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n'
     bin_path = custody_roots["capture_root"] / "zed-to-agent.bin"
     bin_path.write_bytes(raw)
     with pytest.raises(runner.CustodyRunnerError) as exc:
@@ -1035,9 +1022,7 @@ def test_no_forbidden_imports_or_apis() -> None:
     assert imported.isdisjoint(forbidden_modules)
 
 
-def test_operator_instructions_print_exact_prompt_and_labels(
-    custody_roots: dict[str, Path], capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_operator_instructions_print_exact_prompt_and_labels(custody_roots: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
     runner = _import_runner()
     runner.print_origin_a_instructions()
     out = capsys.readouterr().out
@@ -1063,9 +1048,7 @@ def test_operator_instructions_print_exact_prompt_and_labels(
     assert observation["machine_proof"] is False
 
 
-def test_json_artifacts_use_atomic_write_json(
-    custody_roots: dict[str, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_json_artifacts_use_atomic_write_json(custody_roots: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     runner = _import_runner()
     calls: list[Path] = []
     real = runner.atomic_write_json
@@ -1788,9 +1771,7 @@ def test_settings_mutation_accepts_uppercase_approval_digest_on_jsonc(
     runner = _import_runner()
     settings = custody_roots["settings_path"]
     settings.write_text(
-        "// header\n"
-        '{\n  "agent_servers": {"optimus": {"command": "optimus-agent", "args": ["a"],}},\n'
-        '  "keep": true,\n}\n',
+        '// header\n{\n  "agent_servers": {"optimus": {"command": "optimus-agent", "args": ["a"],}},\n  "keep": true,\n}\n',
         encoding="utf-8",
         newline="\n",
     )
@@ -1846,10 +1827,7 @@ def test_restore_settings_falls_back_when_direct_replace_permission_denied(
         src_path = Path(src)
         dst_path = Path(dst)
         # Simulate Zed holding the live path: replacing *onto* settings.json fails.
-        if (
-            dst_path.resolve() == settings_resolved
-            and "partial-" in src_path.name
-        ):
+        if dst_path.resolve() == settings_resolved and "partial-" in src_path.name:
             raise PermissionError(5, "Access is denied", str(dst_path))
         real_replace(src, dst)
 
@@ -1865,11 +1843,7 @@ def test_restore_settings_falls_back_when_direct_replace_permission_denied(
     assert settings.read_bytes() == original
     assert restored["final_sha256"] == pre
     assert restored.get("restore_method") == "rename_away_then_replace"
-    meta = json.loads(
-        (custody_roots["custody_root"] / "settings-transaction.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    meta = json.loads((custody_roots["custody_root"] / "settings-transaction.json").read_text(encoding="utf-8"))
     assert meta["restored"] is True
     assert meta["final_sha256"] == pre
     assert meta["restore_method"] == "rename_away_then_replace"
@@ -1909,11 +1883,7 @@ def test_restore_settings_still_fails_when_rename_away_also_blocked(
     assert exc.value.reason_code == "settings_atomic_replace_failed"
     # Mutated bytes must remain; do not claim restored.
     assert settings.read_bytes() != original
-    meta = json.loads(
-        (custody_roots["custody_root"] / "settings-transaction.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    meta = json.loads((custody_roots["custody_root"] / "settings-transaction.json").read_text(encoding="utf-8"))
     assert meta.get("restored") is False
 
 
@@ -1967,21 +1937,12 @@ def test_restore_settings_rollback_when_final_place_fails_after_rename_away(
     assert exc.value.reason_code == "settings_atomic_replace_failed"
     assert settings.is_file()
     assert settings.read_bytes() == mutated
-    meta = json.loads(
-        (custody_roots["custody_root"] / "settings-transaction.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    meta = json.loads((custody_roots["custody_root"] / "settings-transaction.json").read_text(encoding="utf-8"))
     assert meta.get("restored") is False
     leftovers = [
         path
         for path in settings_dir.iterdir()
-        if path.is_file()
-        and (
-            ".partial-" in path.name
-            or ".restored-" in path.name
-            or ".mutated-hold-" in path.name
-        )
+        if path.is_file() and (".partial-" in path.name or ".restored-" in path.name or ".mutated-hold-" in path.name)
     ]
     assert leftovers == [], f"unexpected leftover settings siblings: {leftovers}"
 
@@ -2065,9 +2026,7 @@ def test_direct_and_relay_control_are_not_noop(
     relay_obs = json.loads((relay / "phase-observation.json").read_text(encoding="utf-8"))
     assert relay_obs["settings_mutated"] is True
     assert settings.read_bytes() == original
-    tx = json.loads(
-        (custody_roots["custody_root"] / "settings-transaction.json").read_text(encoding="utf-8")
-    )
+    tx = json.loads((custody_roots["custody_root"] / "settings-transaction.json").read_text(encoding="utf-8"))
     assert tx["restored"] is True
     assert set(tx["changed_key_paths"]) == {
         "agent_servers.optimus.command",
@@ -2149,21 +2108,10 @@ def test_parse_jsonc_commented_fallback_preserves_comma_bracket_inside_strings()
     Pre-fix trailing-comma pass silently turns ``\"a, ]\"`` into ``\"a ]\"``.
     """
     runner = _import_runner()
-    text = (
-        "// Zed settings\n"
-        "{\n"
-        '  "label": "a, ]",\n'
-        '  "pair": "b,}",\n'
-        '  "agent_servers": {"optimus": {"command": "x", "args": [],}},\n'
-        "}\n"
-    )
+    text = '// Zed settings\n{\n  "label": "a, ]",\n  "pair": "b,}",\n  "agent_servers": {"optimus": {"command": "x", "args": [],}},\n}\n'
     stripped = runner._strip_jsonc(text)
-    assert '"a, ]"' in stripped, (
-        f"silent corruption: expected '\"a, ]\"' preserved, got {stripped!r}"
-    )
-    assert '"b,}"' in stripped, (
-        f"silent corruption: expected '\"b,}}\"' preserved, got {stripped!r}"
-    )
+    assert '"a, ]"' in stripped, f"silent corruption: expected '\"a, ]\"' preserved, got {stripped!r}"
+    assert '"b,}"' in stripped, f"silent corruption: expected '\"b,}}\"' preserved, got {stripped!r}"
     payload = runner.parse_jsonc(text)
     assert payload["label"] == "a, ]"
     assert payload["pair"] == "b,}"
@@ -2207,14 +2155,7 @@ def test_parse_jsonc_preserves_line_and_block_comment_markers_inside_strings() -
 
 def test_parse_jsonc_strips_real_trailing_commas_outside_strings() -> None:
     runner = _import_runner()
-    text = (
-        "// keep comments\n"
-        "{\n"
-        '  "arr": [1, 2, 3,],\n'
-        '  "obj": {"a": 1, "b": 2,},\n'
-        '  "nested": [{"x": "y",},],\n'
-        "}\n"
-    )
+    text = '// keep comments\n{\n  "arr": [1, 2, 3,],\n  "obj": {"a": 1, "b": 2,},\n  "nested": [{"x": "y",},],\n}\n'
     payload = runner.parse_jsonc(text)
     assert payload == {
         "arr": [1, 2, 3],
@@ -2645,9 +2586,7 @@ def test_assert_prompt_retry_preflight_rejects_proof_vs_launch_identity_mismatch
     assert exc.value.reason_code == "invalid_probe_retry_process_identity_mismatch"
 
 
-def test_stage_outcome_exclusive_write_and_originals_untouched(
-    custody_roots: dict[str, Path], tmp_path: Path
-) -> None:
+def test_stage_outcome_exclusive_write_and_originals_untouched(custody_roots: dict[str, Path], tmp_path: Path) -> None:
     runner = _runner_stage_api(_import_runner())
     from tools.plan117_custody_contract import (
         EvidenceReference,
@@ -2894,9 +2833,7 @@ def _prime_retry_prereq_phases(runner: Any, capture_root: Path) -> None:
 
 
 def _prepare_retry_workspace(custody_roots: dict[str, Path]) -> None:
-    (custody_roots["workspace_root"] / "pyproject.toml").write_bytes(
-        PYPROJECT_FIXTURE_V2.read_bytes()
-    )
+    (custody_roots["workspace_root"] / "pyproject.toml").write_bytes(PYPROJECT_FIXTURE_V2.read_bytes())
 
 
 def _start_retry_control_endpoint(tmp_path: Path, **kwargs: Any) -> Any:
@@ -3137,9 +3074,7 @@ def test_origin_a_prompt_retry_cli_order_ledger_proof_gate_reserve_prompt(
     assert not (custody_roots["capture_root"] / "attempts" / "origin-a-4").exists()
     assert endpoint._test_forwarded  # type: ignore[attr-defined]
     # Ledger next prompt was 3 before; reservation consumed ordinal 3.
-    reservation = (
-        custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json"
-    )
+    reservation = custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json"
     assert reservation.is_file()
     ledger = normalize_stage_ledger(_retry_eligible_records())
     assert ledger.next_prompt_ordinal == 3
@@ -3273,9 +3208,7 @@ def test_origin_a_prompt_retry_second_reservation_stops(
     with pytest.raises(runner.CustodyRunnerError) as first:
         runner.main(args)
     assert first.value.reason_code == "invalid_probe_retry_control_channel_failure"
-    reservation = (
-        custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json"
-    )
+    reservation = custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json"
     assert reservation.is_file()
     before = reservation.read_bytes()
     # Descriptor must remain usable so the second attempt can reach reserve.
@@ -3346,9 +3279,7 @@ def test_origin_a_prompt_retry_stale_proof_cannot_reserve(
             )
         )
     assert exc.value.reason_code == "invalid_probe_retry_acp_session_identity_mismatch"
-    assert not (
-        custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json"
-    ).exists()
+    assert not (custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json").exists()
     assert not endpoint._test_forwarded  # type: ignore[attr-defined]
     endpoint.close()
 
@@ -3393,12 +3324,8 @@ def test_origin_a_prompt_retry_exit_after_proof_before_prompt_no_relaunch(
     finally:
         runner_mod.reserve_prompt_ordinal = original  # type: ignore[assignment]
 
-    assert (
-        exc.value.reason_code == "invalid_probe_retry_process_identity_mismatch"
-    ), exc.value.reason_code
-    reservation = (
-        custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json"
-    )
+    assert exc.value.reason_code == "invalid_probe_retry_process_identity_mismatch", exc.value.reason_code
+    reservation = custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json"
     assert reservation.is_file()
     assert not (custody_roots["capture_root"] / "attempts" / "origin-a-4").exists()
     assert custody_roots["settings_path"].read_bytes() == settings_before
@@ -3431,9 +3358,7 @@ def test_origin_a_prompt_retry_prompt_failure_cannot_reclaim_ordinal(
     with pytest.raises(runner.CustodyRunnerError) as first:
         runner.main(args)
     assert first.value.reason_code == "invalid_probe_retry_control_channel_failure"
-    reservation = (
-        custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json"
-    )
+    reservation = custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json"
     assert reservation.is_file()
     before = reservation.read_bytes()
     with pytest.raises(runner.CustodyRunnerError) as second:
@@ -3537,7 +3462,5 @@ def test_origin_a_prompt_retry_ineligible_ledger_skips_live_proof(
         )
     assert exc.value.reason_code == "invalid_probe_stage_accounting"
     assert exc.value.field_path == "prompt_ordinal_2"
-    assert not (
-        custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json"
-    ).exists()
+    assert not (custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json").exists()
     endpoint.close()

@@ -45,8 +45,16 @@ class EpisodeFacts:
     plan: str | None = None  # the approved plan's text: scanned for free text, not for the typed paths and labels it names
 
 
-def capture(*, workspace: Path, outcome: str, tool_calls: Sequence[Any], plan_tests: Sequence[Sequence[str]] | None,
-            sources: tuple[str, ...] | None, served: Sequence[str], plan: str | None = None) -> EpisodeFacts:
+def capture(
+    *,
+    workspace: Path,
+    outcome: str,
+    tool_calls: Sequence[Any],
+    plan_tests: Sequence[Sequence[str]] | None,
+    sources: tuple[str, ...] | None,
+    served: Sequence[str],
+    plan: str | None = None,
+) -> EpisodeFacts:
     """The settlement handoff's capture. File reads only (no git process on the ACP event loop): the branch and HEAD come
     from the repository's own files; paths and results from the runner's typed facts, never from card text."""
     from optimus.context import memory_learning
@@ -76,8 +84,9 @@ def _target(argv: Sequence[str]) -> str:
         if token == "--" and not operands:
             operands = True
             continue
-        operand = operands or (not token.startswith("-") and (
-            not previous.startswith("-") or "=" in previous or bool(_BARE_FLAGS.fullmatch(previous))))
+        operand = operands or (
+            not token.startswith("-") and (not previous.startswith("-") or "=" in previous or bool(_BARE_FLAGS.fullmatch(previous)))
+        )
         path = token.split("::", 1)[0]
         if operand and _PATH.fullmatch(path) and (path.endswith(".py") or "/" in path):
             return path
@@ -122,8 +131,9 @@ def safe(text: str, *, facts: EpisodeFacts, sanitize: Callable[[str], str], limi
     return not any(_copies(text, served) for served in facts.served)
 
 
-def summarize(facts: EpisodeFacts, *, subject: str | None, workspace: Path, sanitize: Callable[[str], str],
-              render: Callable[[str], str]) -> dict[str, Any] | None:
+def summarize(
+    facts: EpisodeFacts, *, subject: str | None, workspace: Path, sanitize: Callable[[str], str], render: Callable[[str], str]
+) -> dict[str, Any] | None:
     """The checked envelope sent with the checkpoint, or None when a checkpoint field is unsafe or uncheckable (the archive row
     is declined; the ordinary checkpoint still settles). Both the raw branch and its rendered form (`render`, the checkpoint's
     own identity form) are screened. Unsafe summary fields are left out; an unsafe label is shown by its ordinal."""
@@ -134,8 +144,13 @@ def summarize(facts: EpisodeFacts, *, subject: str | None, workspace: Path, sani
         return None
     admits = FilePolicy(workspace).name_admitter()
     paths = [p for p in facts.paths if admits(p) and safe(p, facts=facts, sanitize=sanitize, typed=True)]
-    tests = [{"label": label if label and admits(label) and safe(label, facts=facts, sanitize=sanitize, typed=True) else f"TEST {n + 1}",
-              "result": result} for n, (label, result) in enumerate(facts.tests)]
+    tests = [
+        {
+            "label": label if label and admits(label) and safe(label, facts=facts, sanitize=sanitize, typed=True) else f"TEST {n + 1}",
+            "result": result,
+        }
+        for n, (label, result) in enumerate(facts.tests)
+    ]
     envelope: dict[str, Any] = {"branch": branch, "head": facts.head, "outcome": render(facts.outcome), "paths": paths, "tests": tests}
     if subject is not None and facts.head and safe(subject, facts=facts, sanitize=sanitize, limit=MAX_SUBJECT):
         envelope["subject"] = subject

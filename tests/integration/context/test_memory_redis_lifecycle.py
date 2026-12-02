@@ -66,7 +66,9 @@ def test_without_the_password_nothing_can_be_read(provisioned: Provisioned) -> N
         wrong.ping()
 
 
-@pytest.mark.parametrize("command", [("FLUSHALL",), ("CONFIG", "GET", "*"), ("KEYS", "*"), ("EVAL", "return 1", "0"), ("ACL", "LIST"), ("SHUTDOWN",)])
+@pytest.mark.parametrize(
+    "command", [("FLUSHALL",), ("CONFIG", "GET", "*"), ("KEYS", "*"), ("EVAL", "return 1", "0"), ("ACL", "LIST"), ("SHUTDOWN",)]
+)
 def test_the_index_user_cannot_run_administrative_commands(provisioned: Provisioned, command: tuple[str, ...]) -> None:
     client = provisioned.connect()
     with pytest.raises((NoPermissionError, ResponseError)):
@@ -149,10 +151,44 @@ def test_a_lookalike_container_is_refused_and_left_alone(provisioned: Provisione
     acl = provisioned.root / "users.acl"
     docker("volume", "create", "--label", f"optimus.memory.resource={config.resource}", config.volume, check=True)
     mount = ["--mount", f"type=bind,src={acl.resolve()},dst=/etc/redis/users.acl,readonly"] if override.get("acl", True) else []
-    args = override.get("args", ["redis-server", "--aclfile", "/etc/redis/users.acl", "--appendonly", "yes", "--appendfsync", "everysec", "--save", "300 1",
-                                 "--maxmemory", f"{config.maxmemory_mb}mb", "--maxmemory-policy", "noeviction", "--search-on-oom", "IGNORE"])
-    docker("run", "-d", "--name", config.container, "--label", f"optimus.memory.resource={config.resource}", "-p", f"{config.host}:{config.port}:6379",
-           "--memory", override.get("memory", f"{config.maxmemory_mb + 512}m"), "-v", f"{config.volume}:/data", *mount, config.image, *args, check=True)
+    args = override.get(
+        "args",
+        [
+            "redis-server",
+            "--aclfile",
+            "/etc/redis/users.acl",
+            "--appendonly",
+            "yes",
+            "--appendfsync",
+            "everysec",
+            "--save",
+            "300 1",
+            "--maxmemory",
+            f"{config.maxmemory_mb}mb",
+            "--maxmemory-policy",
+            "noeviction",
+            "--search-on-oom",
+            "IGNORE",
+        ],
+    )
+    docker(
+        "run",
+        "-d",
+        "--name",
+        config.container,
+        "--label",
+        f"optimus.memory.resource={config.resource}",
+        "-p",
+        f"{config.host}:{config.port}:6379",
+        "--memory",
+        override.get("memory", f"{config.maxmemory_mb + 512}m"),
+        "-v",
+        f"{config.volume}:/data",
+        *mount,
+        config.image,
+        *args,
+        check=True,
+    )
     lookalike = _container_id()
     status = local_infra.ensure_memory_redis(provisioned.root)
     assert status.state == "conflict" and "will not change it" in status.detail and reason in status.detail, status
@@ -164,7 +200,9 @@ def test_a_lookalike_container_is_refused_and_left_alone(provisioned: Provisione
 def test_a_stranger_on_the_port_is_refused_and_left_alone(provisioned: Provisioned) -> None:
     remove_released_resources()
     with socket.socket() as listener:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE if hasattr(socket, "SO_EXCLUSIVEADDRUSE") else socket.SO_REUSEADDR, 1)
+        listener.setsockopt(
+            socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE if hasattr(socket, "SO_EXCLUSIVEADDRUSE") else socket.SO_REUSEADDR, 1
+        )
         listener.bind(("127.0.0.1", PORT))
         listener.listen(1)
         status = local_infra.ensure_memory_redis(provisioned.root)
@@ -189,7 +227,9 @@ def test_an_outage_refuses_index_requests_and_recovery_proves_itself_again(provi
         verified.append(1)
 
     service = memory_index.IndexService(memory_index.IndexStore(client, cursor_key=b"c" * 32), verify=verify)
-    request = json.dumps({"op": "generation", "scope": "ab" * 32, "action": "open", "embedding": "e", "dimensions": 8, "schema_version": 1}).encode()
+    request = json.dumps(
+        {"op": "generation", "scope": "ab" * 32, "action": "open", "embedding": "e", "dimensions": 8, "schema_version": 1}
+    ).encode()
     assert service.handle(request, deadline=time.monotonic() + 5)[0] == 200
     docker("kill", CONTAINER, check=True)
     assert service.handle(request, deadline=time.monotonic() + 5) == (503, mic.error_body("INDEX_UNAVAILABLE"))

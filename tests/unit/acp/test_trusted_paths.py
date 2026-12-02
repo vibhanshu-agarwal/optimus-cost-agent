@@ -359,7 +359,6 @@ class TestWindowsCaseNormalization:
             assert id_upper.digest == id_lower.digest
 
 
-
 # --- Platform-guarded real adapter smoke tests ---
 
 
@@ -376,7 +375,11 @@ class TestWindowsAdapterBoundary:
 
         shell32 = ctypes.windll.shell32  # type: ignore[attr-defined]
         shell32.SHGetFolderPathW.argtypes = [
-            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint, ctypes.c_wchar_p,
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_uint,
+            ctypes.c_wchar_p,
         ]
         shell32.SHGetFolderPathW.restype = ctypes.c_long
 
@@ -461,9 +464,7 @@ def _oserror(*, winerror: int | None = None, errno_value: int | None = None) -> 
 class TestGitContextDispositions:
     """Git discovery is PRESENT / ABSENT / UNAVAILABLE from one coherent probe."""
 
-    def test_git_context_present_ordinary_git_directory_uses_one_invocation(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_git_context_present_ordinary_git_directory_uses_one_invocation(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -493,9 +494,7 @@ class TestGitContextDispositions:
         assert result.repository_root == str(workspace.resolve())
         assert result.git_common_dir == str((workspace / ".git").resolve())
 
-    def test_git_context_present_worktree_git_file(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_git_context_present_worktree_git_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "worktree"
@@ -521,9 +520,7 @@ class TestGitContextDispositions:
         serialized = repr(result.diagnostics)
         assert "fatal:" not in serialized
 
-    def test_git_context_absent_without_subprocess(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_git_context_absent_without_subprocess(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "plain"
@@ -542,9 +539,7 @@ class TestGitContextDispositions:
         assert result.git_common_dir is None
         assert calls == []
 
-    def test_git_context_unavailable_when_git_executable_missing(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_git_context_unavailable_when_git_executable_missing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -593,9 +588,7 @@ class TestGitContextDispositions:
         assert result.diagnostics[0].classification == "permanent"
         assert "raw git stderr" not in repr(result.diagnostics)
 
-    def test_git_context_unavailable_for_inconsistent_nonzero_status(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_git_context_unavailable_for_inconsistent_nonzero_status(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -613,9 +606,7 @@ class TestGitContextDispositions:
         assert result.diagnostics[0].return_code == 128
         assert "fatal:" not in repr(result.diagnostics)
 
-    def test_git_context_unavailable_on_marker_walk_access_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_git_context_unavailable_on_marker_walk_access_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -659,9 +650,7 @@ class TestGitRetryContract:
         monkeypatch.setattr(trusted_paths.shutil, "which", lambda _name: "git")
         return workspace
 
-    def _present_run(
-        self, workspace: Path, failures: list[BaseException]
-    ) -> tuple[object, list[int]]:
+    def _present_run(self, workspace: Path, failures: list[BaseException]) -> tuple[object, list[int]]:
         attempts: list[int] = []
 
         def run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -688,13 +677,9 @@ class TestGitRetryContract:
 
         workspace = self._present_workspace(tmp_path, monkeypatch)
         sleeps: list[float] = []
-        failures: list[BaseException] = [
-            _oserror(winerror=6) for _ in range(success_attempt - 1)
-        ]
+        failures: list[BaseException] = [_oserror(winerror=6) for _ in range(success_attempt - 1)]
         run, attempts = self._present_run(workspace, failures)
-        result = trusted_paths.resolve_git_context(
-            workspace, run=run, sleeper=sleeps.append
-        )
+        result = trusted_paths.resolve_git_context(workspace, run=run, sleeper=sleeps.append)
         expected_sleeps = [0.025, 0.100][: success_attempt - 1]
 
         assert result.disposition is trusted_paths.GitContextDisposition.PRESENT
@@ -727,9 +712,7 @@ class TestGitRetryContract:
         sleeps: list[float] = []
         remaining = [factory() for _ in range(3)]  # type: ignore[operator]
         run, attempts = self._present_run(workspace, remaining)
-        result = trusted_paths.resolve_git_context(
-            workspace, run=run, sleeper=sleeps.append
-        )
+        result = trusted_paths.resolve_git_context(workspace, run=run, sleeper=sleeps.append)
 
         assert result.disposition is trusted_paths.GitContextDisposition.UNAVAILABLE
         assert result.repository_root is None
@@ -740,17 +723,13 @@ class TestGitRetryContract:
         assert all(item.classification == "transient" for item in result.diagnostics)
         assert result.diagnostics[-1].disposition == "retry_exhausted"
 
-    def test_retry_contract_permanent_error_invokes_once_and_never_sleeps(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_retry_contract_permanent_error_invokes_once_and_never_sleeps(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = self._present_workspace(tmp_path, monkeypatch)
         sleeps: list[float] = []
         run, attempts = self._present_run(workspace, [_oserror(errno_value=999)])
-        result = trusted_paths.resolve_git_context(
-            workspace, run=run, sleeper=sleeps.append
-        )
+        result = trusted_paths.resolve_git_context(workspace, run=run, sleeper=sleeps.append)
 
         assert result.disposition is trusted_paths.GitContextDisposition.UNAVAILABLE
         assert attempts == [1]
@@ -762,9 +741,7 @@ class TestGitRetryContract:
 class TestGitRedirectEnvironment:
     """Repository-redirection variables cannot select a different identity."""
 
-    def test_git_redirect_strips_hostile_keys_and_keeps_path_and_sentinel(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_git_redirect_strips_hostile_keys_and_keeps_path_and_sentinel(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -792,9 +769,7 @@ class TestGitRedirectEnvironment:
             "GIT_WORK_TREE": str(hostile),
             "GIT_COMMON_DIR": str(hostile / ".git"),
         }
-        result = trusted_paths.resolve_git_context(
-            workspace, environ=environ, run=run
-        )
+        result = trusted_paths.resolve_git_context(workspace, environ=environ, run=run)
         env = captured["env"]
         assert isinstance(env, dict)
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
@@ -811,9 +786,7 @@ class TestGitRedirectEnvironment:
         sys.platform != "win32",
         reason="Windows-only: repository-redirect env keys are stripped case-insensitively",
     )
-    def test_git_redirect_strips_case_variants_on_windows(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_git_redirect_strips_case_variants_on_windows(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -843,9 +816,7 @@ class TestGitRedirectEnvironment:
         )
         env = captured["env"]
         assert isinstance(env, dict)
-        assert {key.lower() for key in env}.isdisjoint(
-            {"git_dir", "git_work_tree", "git_common_dir"}
-        )
+        assert {key.lower() for key in env}.isdisjoint({"git_dir", "git_work_tree", "git_common_dir"})
         assert env["PATH"] == "C:\\Windows\\System32"
         assert result.disposition is trusted_paths.GitContextDisposition.PRESENT
 
@@ -856,9 +827,7 @@ class TestGitRedirectEnvironment:
 class TestWorkspaceIdentityV3:
     """v3 digest is length-delimited, Git-tri-state, and independent of ctime."""
 
-    def test_v3_absent_sentinel_is_length_delimited_and_ignores_ctime(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_v3_absent_sentinel_is_length_delimited_and_ignores_ctime(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -882,9 +851,7 @@ class TestWorkspaceIdentityV3:
         assert first.identity.git_context.disposition is trusted_paths.GitContextDisposition.ABSENT
         assert "change_time_ns" not in first.identity.__dataclass_fields__
 
-    def test_v3_present_binds_both_git_paths_not_diagnostics(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_v3_present_binds_both_git_paths_not_diagnostics(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -931,9 +898,7 @@ class TestWorkspaceIdentityV3:
         moved_state = trusted_paths.resolve_workspace_security_state(workspace)
         assert moved_state.identity.digest != quiet_state.identity.digest
 
-    def test_v3_unavailable_produces_no_identity_digest(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_v3_unavailable_produces_no_identity_digest(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -965,7 +930,9 @@ class TestWorkspaceIdentityV3:
             repository_root=None,
             git_common_dir=None,
         )
-        assert digest == "24cce4d45cd7207882167783cc65d2071f3724cd49a5c5b0550050e523d8b95c"  # pragma: allowlist secret - synthetic golden identity digest, not a credential
+        assert (
+            digest == "24cce4d45cd7207882167783cc65d2071f3724cd49a5c5b0550050e523d8b95c"
+        )  # pragma: allowlist secret - synthetic golden identity digest, not a credential
 
 
 class TestExclusionPolicyV1:
@@ -1004,9 +971,7 @@ class TestExclusionPolicyV1:
             ("foo/.coverage", False),
         ),
     )
-    def test_exclusion_policy_anchored_patterns_and_near_misses(
-        self, name: str, excluded: bool
-    ) -> None:
+    def test_exclusion_policy_anchored_patterns_and_near_misses(self, name: str, excluded: bool) -> None:
         from optimus.acp import trusted_paths
 
         assert trusted_paths.is_excluded_immediate_basename(name) is excluded
@@ -1025,9 +990,7 @@ class TestExclusionPolicyV1:
         assert trusted_paths.is_excluded_immediate_basename(".Coverage") is False
         assert trusted_paths.is_excluded_immediate_basename("HS_ERR_PID9.LOG") is False
 
-    def test_exclusion_policy_invalid_is_permanent_unavailable(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_exclusion_policy_invalid_is_permanent_unavailable(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -1041,9 +1004,7 @@ class TestExclusionPolicyV1:
 
 
 class TestTopologySnapshot:
-    def test_topology_detects_add_remove_rename_and_ignores_nested_content(
-        self, tmp_path: Path
-    ) -> None:
+    def test_topology_detects_add_remove_rename_and_ignores_nested_content(self, tmp_path: Path) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -1059,9 +1020,7 @@ class TestTopologySnapshot:
         added = trusted_paths.resolve_workspace_security_state(workspace)
         assert added.change_snapshot.immediate_root_digest != before.change_snapshot.immediate_root_digest
 
-    def test_fu18_equal_ctime_non_excluded_add_is_root_topology_mismatch(
-        self, tmp_path: Path
-    ) -> None:
+    def test_fu18_equal_ctime_non_excluded_add_is_root_topology_mismatch(self, tmp_path: Path) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"
@@ -1083,9 +1042,7 @@ class TestTopologySnapshot:
             assert initial.identity.digest == after.identity.digest
 
     @pytest.mark.parametrize("name", (".coverage", "hs_err_pid123.log"))
-    def test_fu18_excluded_immediate_names_are_accepted_residuals(
-        self, tmp_path: Path, name: str
-    ) -> None:
+    def test_fu18_excluded_immediate_names_are_accepted_residuals(self, tmp_path: Path, name: str) -> None:
         from optimus.acp import trusted_paths
 
         workspace = tmp_path / "workspace"

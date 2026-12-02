@@ -31,9 +31,13 @@ def probe_config() -> probes.ProbeConfig:
 
 def test_the_shared_server_is_refused_on_every_database(probe_config: probes.ProbeConfig) -> None:
     for endpoint in ("redis://127.0.0.1:6379/0", "redis://localhost:6379/15", "redis://[::1]:6379/1"):
-        shared = probes.RedisResource(endpoint=endpoint, container=probe_config.redis.container,
-                                      image=probe_config.redis.image, image_id=probe_config.redis.image_id,
-                                      volume=probe_config.redis.volume)
+        shared = probes.RedisResource(
+            endpoint=endpoint,
+            container=probe_config.redis.container,
+            image=probe_config.redis.image,
+            image_id=probe_config.redis.image_id,
+            volume=probe_config.redis.volume,
+        )
         with pytest.raises(probes.AdmissionError):
             probes.admit_redis_endpoint(shared)
 

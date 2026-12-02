@@ -69,8 +69,9 @@ DUE_AFTER_MS: Final = 24 * 3600 * 1000
 RETENTION_MS: Final = 30 * 24 * 3600 * 1000
 TRANSIENT_TRIES: Final = 3
 LOCK_SECONDS: Final = 2.0
-ENCRYPTION_UNAVAILABLE: Final = ("Encryption unavailable: the recovery-secret channel and key rotation are not qualified. "
-                                 "These copies are plaintext.")
+ENCRYPTION_UNAVAILABLE: Final = (
+    "Encryption unavailable: the recovery-secret channel and key rotation are not qualified. These copies are plaintext."
+)
 _TRANSIENT_ERRNOS: Final = frozenset({errno.EAGAIN, errno.EBUSY, errno.EINTR, errno.ETIMEDOUT})
 _SHARING_VIOLATION: Final = 32  # Windows ERROR_SHARING_VIOLATION
 _REPARSE_POINT: Final = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
@@ -137,14 +138,22 @@ def _manifest_and_entries(captured: dict[str, bytes], name: str, project: str) -
     try:
         manifest = json.loads(captured["manifest.json"].decode("ascii"))
         entries = [json.loads(line) for line in captured["entries.jsonl"].splitlines() if line.strip()]
-    except (UnicodeDecodeError, ValueError):
+    except UnicodeDecodeError, ValueError:
         raise damaged from None
     metadata = manifest.get("metadata") if isinstance(manifest, dict) else None
-    if (not isinstance(metadata, dict) or manifest.get("format") != mr.FORMAT or metadata.get("format") != mr.FORMAT
-            or metadata.get("project") != project or tuple(metadata.get("layout", ())) != mr.LAYOUT):
+    if (
+        not isinstance(metadata, dict)
+        or manifest.get("format") != mr.FORMAT
+        or metadata.get("format") != mr.FORMAT
+        or metadata.get("project") != project
+        or tuple(metadata.get("layout", ())) != mr.LAYOUT
+    ):
         raise BackupError("RECOVERY_GENERATION_FOREIGN", "That generation is not this project's, or not a format this host reads.")
-    if (hashlib.sha256(captured["entries.jsonl"]).hexdigest() != manifest.get("entries_sha256")
-            or mr.bind_digest(metadata) != manifest.get("bind") or captured["MEMORY.md"] not in mr.entry_points(entries, name)):
+    if (
+        hashlib.sha256(captured["entries.jsonl"]).hexdigest() != manifest.get("entries_sha256")
+        or mr.bind_digest(metadata) != manifest.get("bind")
+        or captured["MEMORY.md"] not in mr.entry_points(entries, name)
+    ):
         raise damaged
     return manifest, entries
 
@@ -168,19 +177,32 @@ _PRIOR: Final = {"path": _STR, "owes_cleanup": _BOOL, "unreachable": _BOOL}
 def _valid(state: BackupState) -> bool:
     """Every persisted field's type, outer types before anything nested is read (each check short-circuits)."""
     return bool(
-        _optional(state.target, str) and isinstance(state.enabled, bool)
+        _optional(state.target, str)
+        and isinstance(state.enabled, bool)
         and (state.identity is None or _fields(state.identity, _IDENTITY))
-        and isinstance(state.domain, str) and state.domain in _DOMAINS and isinstance(state.domain_reason, str)
-        and _optional(state.synced, str) and _optional(state.consent, str)
+        and isinstance(state.domain, str)
+        and state.domain in _DOMAINS
+        and isinstance(state.domain_reason, str)
+        and _optional(state.synced, str)
+        and _optional(state.consent, str)
         and (state.last_success is None or _fields(state.last_success, _SUCCESS))
         and (state.last_attempt_ms is None or _int(state.last_attempt_ms))
-        and (state.failure is None or _fields(state.failure, _FAILURE)) and _optional(state.held, str)
-        and isinstance(state.cleanup_pending, list) and all(isinstance(item, str) for item in state.cleanup_pending)
-        and isinstance(state.unreadable, list) and all(isinstance(name, str) for name in state.unreadable)
+        and (state.failure is None or _fields(state.failure, _FAILURE))
+        and _optional(state.held, str)
+        and isinstance(state.cleanup_pending, list)
+        and all(isinstance(item, str) for item in state.cleanup_pending)
+        and isinstance(state.unreadable, list)
+        and all(isinstance(name, str) for name in state.unreadable)
         and _int(state.deletion_revision)
-        and isinstance(state.prior, list) and all(
-            _fields(entry, _PRIOR) and (entry.get("identity") is None or _fields(entry["identity"], _IDENTITY))
-            and _optional(entry.get("synced"), str) and isinstance(entry.get("held", False), bool) for entry in state.prior))
+        and isinstance(state.prior, list)
+        and all(
+            _fields(entry, _PRIOR)
+            and (entry.get("identity") is None or _fields(entry["identity"], _IDENTITY))
+            and _optional(entry.get("synced"), str)
+            and isinstance(entry.get("held", False), bool)
+            for entry in state.prior
+        )
+    )
 
 
 class BackupStateFile:
@@ -205,7 +227,7 @@ class BackupStateFile:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return BackupState(self.project)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             raise _corrupt() from None
         return BackupState.from_json(data, self.project)
 
@@ -217,8 +239,10 @@ class BackupStateFile:
                 mr._durable_json(self.path, state.to_json())
                 return state
         except OSError as failure:  # a full or read-only disk: an answer, never a raw error (Codex CP3 review 1, finding 2)
-            raise BackupError("BACKUP_STATE_UNWRITABLE", f"The backup settings could not be saved "
-                              f"({mr.os_reason(failure, self.path)}); the earlier settings are kept.") from None
+            raise BackupError(
+                "BACKUP_STATE_UNWRITABLE",
+                f"The backup settings could not be saved ({mr.os_reason(failure, self.path)}); the earlier settings are kept.",
+            ) from None
         except mr.RecoveryError as refused:  # a fault keeps its own code: only another holder is busy (#529 review 2)
             code = refused.code if refused.code == "BACKUP_LOCK_FAILED" else "BACKUP_BUSY"
             raise BackupError(code, refused.message, transient=True) from None
@@ -278,8 +302,16 @@ def _windows_physical(disk: int) -> bool:
         return False
     try:
         control = kernel.DeviceIoControl
-        control.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
-                            ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+        control.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        ]
         query = ctypes.create_string_buffer(12)  # STORAGE_PROPERTY_QUERY: StorageDeviceProperty, PropertyStandardQuery
         out = ctypes.create_string_buffer(1024)
         returned = wintypes.DWORD()
@@ -313,15 +345,23 @@ def _disks_windows(path: Path) -> frozenset[str] | None:
         return None
     try:
         control = kernel.DeviceIoControl
-        control.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
-                            ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+        control.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        ]
         out = ctypes.create_string_buffer(8 + 24 * 32)
         returned = wintypes.DWORD()
         if not control(handle, 0x00560000, None, 0, out, len(out), ctypes.byref(returned), None):  # VOLUME_GET_VOLUME_DISK_EXTENTS
             return None
         raw = out.raw
         count = int.from_bytes(raw[0:4], "little")  # VOLUME_DISK_EXTENTS: count, then 24-byte DISK_EXTENTs from offset 8
-        numbers = {int.from_bytes(raw[8 + 24 * n:12 + 24 * n], "little") for n in range(min(count, 32))}
+        numbers = {int.from_bytes(raw[8 + 24 * n : 12 + 24 * n], "little") for n in range(min(count, 32))}
     finally:
         kernel.CloseHandle(handle)
     if not numbers or not all(_windows_physical(number) for number in numbers):
@@ -352,7 +392,7 @@ def disks(path: Path) -> frozenset[str] | None:
         return None
     try:
         return _disks_windows(existing) if sys.platform == "win32" else _disks_linux(existing)
-    except (OSError, AttributeError, ValueError):
+    except OSError, AttributeError, ValueError:
         return None
 
 
@@ -376,12 +416,18 @@ def docker_data_location() -> Path | None:
             return None
         try:
             settings = json.loads((Path(appdata) / "Docker" / "settings-store.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return None  # unreadable settings never fall back to a possibly stale default image
         if not isinstance(settings, dict) or settings.get("WslEngineEnabled") is False:
             return None
-        custom = next((settings[key] for key in ("CustomWslDistroDir", "customWslDistroDir", "DataFolder", "dataFolder")
-                       if isinstance(settings.get(key), str) and settings[key]), None)
+        custom = next(
+            (
+                settings[key]
+                for key in ("CustomWslDistroDir", "customWslDistroDir", "DataFolder", "dataFolder")
+                if isinstance(settings.get(key), str) and settings[key]
+            ),
+            None,
+        )
         if custom is not None:  # a moved disk image: only its own location counts, never the stale default
             return next((p for p in (Path(custom) / "disk" / "docker_data.vhdx", Path(custom) / "docker_data.vhdx") if p.is_file()), None)
         image = Path(local) / "Docker" / "wsl" / "disk" / "docker_data.vhdx" if local else None
@@ -390,7 +436,7 @@ def docker_data_location() -> Path | None:
     try:
         configured = json.loads(Path("/etc/docker/daemon.json").read_text(encoding="utf-8")).get("data-root")
         root = Path(configured) if isinstance(configured, str) and configured else root
-    except (OSError, ValueError, AttributeError):
+    except OSError, ValueError, AttributeError:
         pass
     if (Path.home() / ".local" / "share" / "docker").is_dir():
         return None  # a rootless engine may be the one running the store: not established
@@ -407,14 +453,15 @@ def _default_engine_selected() -> bool:
         current = json.loads(config.read_text(encoding="utf-8")).get("currentContext")
     except FileNotFoundError:
         current = None
-    except (OSError, ValueError, AttributeError):
+    except OSError, ValueError, AttributeError:
         return False
     allowed = {None, "", "default", "desktop-linux"} if sys.platform == "win32" else {None, "", "default"}
     return current in allowed
 
 
-def failure_domain(target: Path, references: dict[str, Path | None],
-                   disk_of: Callable[[Path], frozenset[str] | None] = disks) -> tuple[str, str]:
+def failure_domain(
+    target: Path, references: dict[str, Path | None], disk_of: Callable[[Path], frozenset[str] | None] = disks
+) -> tuple[str, str]:
     """("separate" | "same" | "unknown", the evidence). Separate only when every reference's disks and the target's are known and
     disjoint; same when any known disk is shared."""
     mine = disk_of(target)
@@ -430,7 +477,8 @@ def failure_domain(target: Path, references: dict[str, Path | None],
     if unknown:
         return "unknown", f"the disk of the {', '.join(unknown)} could not be established (target on {', '.join(sorted(mine))})"
     return "separate", f"target on {', '.join(sorted(mine))}; " + "; ".join(
-        f"{name} on {', '.join(sorted(disk_of(path) or ()))}" for name, path in references.items() if path is not None)
+        f"{name} on {', '.join(sorted(disk_of(path) or ()))}" for name, path in references.items() if path is not None
+    )
 
 
 def identity(path: Path) -> dict[str, Any]:
@@ -452,12 +500,20 @@ def _inside(child: Path, parent: Path) -> bool:
 class Backups:
     """One project's configured backups, shared by every session of that project in this host."""
 
-    def __init__(self, recovery: mr.Recovery, state: BackupStateFile, *, workspace: Path | None, config_root: Path,
-                 store_data: Callable[[], Path | None] = unbound_store_disk,
-                 runtime_data: Callable[[], Path | None] = docker_data_location,
-                 disk_of: Callable[[Path], frozenset[str] | None] = disks,
-                 clock: Callable[[], int] = lambda: int(time.time() * 1000), git: Callable[..., str | None] = _git,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(
+        self,
+        recovery: mr.Recovery,
+        state: BackupStateFile,
+        *,
+        workspace: Path | None,
+        config_root: Path,
+        store_data: Callable[[], Path | None] = unbound_store_disk,
+        runtime_data: Callable[[], Path | None] = docker_data_location,
+        disk_of: Callable[[Path], frozenset[str] | None] = disks,
+        clock: Callable[[], int] = lambda: int(time.time() * 1000),
+        git: Callable[..., str | None] = _git,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._recovery, self._state, self._workspace, self._config = recovery, state, workspace, config_root
         self._store_data, self._disk_of, self._clock, self._git, self._sleep = store_data, disk_of, clock, git, sleep
         self._runtime_data = runtime_data
@@ -482,18 +538,25 @@ class Backups:
         tree."""
         recovery_place = self._recovery.state().destination
         stores = [path for path in (self._store_data(), self._runtime_data()) if path is not None]
-        for name, other in (("workspace", self._workspace), ("Optimus configuration", self._config),
-                            ("recovery copy", Path(recovery_place) if recovery_place else None),
-                            *(("memory store's data", store.parent if store.is_file() else store) for store in stores)):
+        for name, other in (
+            ("workspace", self._workspace),
+            ("Optimus configuration", self._config),
+            ("recovery copy", Path(recovery_place) if recovery_place else None),
+            *(("memory store's data", store.parent if store.is_file() else store) for store in stores),
+        ):
             if other is None:
                 continue
             other = Path(os.path.realpath(other))
             if _inside(resolved, other) or _inside(other, resolved):
-                raise BackupError("BACKUP_TARGET_OVERLAP", f"The backup folder overlaps the {name} ({other}); choose one outside it. "
-                                  "Nothing was changed.")
+                raise BackupError(
+                    "BACKUP_TARGET_OVERLAP", f"The backup folder overlaps the {name} ({other}); choose one outside it. Nothing was changed."
+                )
         if _in_repository(resolved, self._git):
-            raise BackupError("BACKUP_TARGET_IN_GIT", f"{resolved} is inside a Git work tree, so backups could be committed. Choose a "
-                              "folder outside any repository. Nothing was changed.")
+            raise BackupError(
+                "BACKUP_TARGET_IN_GIT",
+                f"{resolved} is inside a Git work tree, so backups could be committed. Choose a "
+                "folder outside any repository. Nothing was changed.",
+            )
 
     def _domain(self, target: Path) -> tuple[str, str]:
         recovery_place = self._recovery.state().destination
@@ -511,8 +574,11 @@ class Backups:
             raise BackupError("BACKUP_TARGET_RELATIVE", "Give the backup folder as an absolute path. Nothing was changed.")
         linked = _reparse_in_chain(target)
         if linked is not None:
-            raise BackupError("BACKUP_TARGET_LINKED", f"{linked} is a link or reparse point, so the backup folder could be redirected. "
-                              "Choose a folder reached without links. Nothing was changed.")
+            raise BackupError(
+                "BACKUP_TARGET_LINKED",
+                f"{linked} is a link or reparse point, so the backup folder could be redirected. "
+                "Choose a folder reached without links. Nothing was changed.",
+            )
         resolved = Path(os.path.realpath(target))
         self._placement(resolved)
         anchor = _existing(resolved)
@@ -520,8 +586,13 @@ class Backups:
             raise BackupError("BACKUP_TARGET_MISSING", f"No part of {resolved} exists; check the drive. Nothing was changed.")
         synced = mr.sync_root(resolved)
         domain, reason = self._domain(resolved)
-        return {"target": str(resolved), "synced": synced or ("declared" if declared_sync else None), "domain": domain, "reason": reason,
-                "anchor": identity(anchor)}
+        return {
+            "target": str(resolved),
+            "synced": synced or ("declared" if declared_sync else None),
+            "domain": domain,
+            "reason": reason,
+            "anchor": identity(anchor),
+        }
 
     def configure(self, assessed: dict[str, Any], *, consent: bool) -> BackupState:
         """Record a target the user confirmed, with their consent when it is synced, and switch backups on. The folder must still
@@ -532,8 +603,12 @@ class Backups:
         target = Path(assessed["target"])
         anchor = assessed.get("anchor") or {}
         changed = BackupError("BACKUP_TARGET_CHANGED", "The backup folder changed while you confirmed it; nothing was changed.")
-        if _reparse_in_chain(target) is not None or not anchor.get("path") or not Path(anchor["path"]).exists() \
-                or identity(Path(anchor["path"])) != anchor:
+        if (
+            _reparse_in_chain(target) is not None
+            or not anchor.get("path")
+            or not Path(anchor["path"]).exists()
+            or identity(Path(anchor["path"])) != anchor
+        ):
             raise changed
         self._placement(target)
         if mr.sync_root(target) and not assessed["synced"]:
@@ -541,24 +616,37 @@ class Backups:
         try:
             target.mkdir(parents=True, exist_ok=True)
         except OSError as failure:
-            raise BackupError("BACKUP_TARGET_UNWRITABLE", f"{target} could not be created ({mr.os_reason(failure, target)}). Choose "
-                              "another folder. Nothing was changed.") from None
+            raise BackupError(
+                "BACKUP_TARGET_UNWRITABLE",
+                f"{target} could not be created ({mr.os_reason(failure, target)}). Choose another folder. Nothing was changed.",
+            ) from None
         if _reparse_in_chain(target) is not None or str(target.resolve()) != assessed["target"]:
             raise changed
         found = identity(target)
         if not found["folder"]:
-            raise BackupError("BACKUP_TARGET_NO_IDENTITY", f"{target} has no stable folder identity (some network shares), so a "
-                              "replaced folder could not be told apart. Choose a local drive. Nothing was changed.")
+            raise BackupError(
+                "BACKUP_TARGET_NO_IDENTITY",
+                f"{target} has no stable folder identity (some network shares), so a "
+                "replaced folder could not be told apart. Choose a local drive. Nothing was changed.",
+            )
 
         def change(state: BackupState) -> None:
             if state.target is not None and state.target != assessed["target"] and not any(p["path"] == state.target for p in state.prior):
-                state.prior.append({"path": state.target, "identity": state.identity, "synced": state.synced,
-                                    "owes_cleanup": bool(state.cleanup_pending), "unreachable": False})
+                state.prior.append(
+                    {
+                        "path": state.target,
+                        "identity": state.identity,
+                        "synced": state.synced,
+                        "owes_cleanup": bool(state.cleanup_pending),
+                        "unreachable": False,
+                    }
+                )
             state.prior = [p for p in state.prior if p["path"] != assessed["target"]]  # the new target is never also an earlier one
             state.target, state.identity, state.enabled = assessed["target"], found, True
             state.domain, state.domain_reason, state.synced = assessed["domain"], assessed["reason"], assessed["synced"]
             state.consent = assessed["target"] if assessed["synced"] else None
             state.failure = state.held = None
+
         return self._state.update(change)
 
     def disable(self) -> BackupState:
@@ -568,6 +656,7 @@ class Backups:
     def withdrawn(self, item: str) -> None:
         """A withdrawal or purge: older generations may hold the item, so they owe cleanup until a generation provably without
         its text is published. Nothing is recorded for a project that never had a backup target."""
+
         def change(state: BackupState) -> None:
             if state.target is None and not state.prior:
                 return
@@ -577,6 +666,7 @@ class Backups:
             state.deletion_revision += 1
             for prior in state.prior:
                 prior["owes_cleanup"] = True
+
         self._state.update(change)
 
     # --- taking a backup ---------------------------------------------------------------------------------------------
@@ -619,10 +709,20 @@ class Backups:
         lock = self._state.path.with_name(self._state.path.name + ".publish.lock")
         try:
             unopened = lambda failure: BackupError(  # noqa: E731 - the publisher lock lives in the config folder (Codex CP3 review 2)
-                "BACKUP_STATE_UNWRITABLE", f"The backup's lock file could not be opened ({mr.os_reason(failure, lock)}); nothing "
-                "was written.")
-            with self._lock, mr._opened_lock(lock, unopened, wait=LOCK_SECONDS, code="BACKUP_BUSY", fault_code="BACKUP_LOCK_FAILED",
-                                             message="Another session is taking this project's backup; try again shortly."):
+                "BACKUP_STATE_UNWRITABLE",
+                f"The backup's lock file could not be opened ({mr.os_reason(failure, lock)}); nothing was written.",
+            )
+            with (
+                self._lock,
+                mr._opened_lock(
+                    lock,
+                    unopened,
+                    wait=LOCK_SECONDS,
+                    code="BACKUP_BUSY",
+                    fault_code="BACKUP_LOCK_FAILED",
+                    message="Another session is taking this project's backup; try again shortly.",
+                ),
+            ):
                 attempts = 0
                 while True:
                     attempts += 1
@@ -646,16 +746,23 @@ class Backups:
         """Record `failure` as the last attempt's. When even that record cannot be saved (often the same full disk), the answer
         is still this failure's, and says the record is missing too."""
         now = self._clock()
-        record: dict[str, Any] = {"code": failure.code, "message": failure.message, "at_ms": now, "attempts": attempts,
-                                  "transient": failure.transient}
+        record: dict[str, Any] = {
+            "code": failure.code,
+            "message": failure.message,
+            "at_ms": now,
+            "attempts": attempts,
+            "transient": failure.transient,
+        }
 
         def change(state: BackupState) -> None:
             state.failure, state.last_attempt_ms = record, now
+
         try:
             self._state.update(change)
         except BackupError as unsaved:
-            return BackupError(failure.code, f"{failure.message} It could not be recorded either: {unsaved.message}",
-                               transient=failure.transient)
+            return BackupError(
+                failure.code, f"{failure.message} It could not be recorded either: {unsaved.message}", transient=failure.transient
+            )
         return failure
 
     def _checked_target(self, state: BackupState) -> Path:
@@ -664,24 +771,32 @@ class Backups:
             raise BackupError("BACKUP_OFF", "Backups are off for this project: `/memory backup configure <folder>` sets them up.")
         target = Path(state.target)
         if not target.is_dir():
-            raise BackupError("BACKUP_TARGET_MISSING", f"The backup folder {target} is not available (drive missing or folder removed). "
-                              "The last backup is kept; nothing was written.")
+            raise BackupError(
+                "BACKUP_TARGET_MISSING",
+                f"The backup folder {target} is not available (drive missing or folder removed). "
+                "The last backup is kept; nothing was written.",
+            )
         if _reparse_in_chain(target) is not None or identity(target) != state.identity:
-            raise BackupError("BACKUP_TARGET_CHANGED", f"The backup folder {target} is not the folder you configured (it was replaced, "
-                              "linked or remounted). Nothing was written or removed; configure it again.")
+            raise BackupError(
+                "BACKUP_TARGET_CHANGED",
+                f"The backup folder {target} is not the folder you configured (it was replaced, "
+                "linked or remounted). Nothing was written or removed; configure it again.",
+            )
         self._placement(target)
         synced = mr.sync_root(target) or (state.synced if state.synced == "declared" else None)
         if synced and state.consent != state.target:
-            raise BackupError("BACKUP_SYNC_CONSENT", f"{target} is synced ({synced}) and has no consent for it; configure it again. "
-                              "Nothing was written.")
+            raise BackupError(
+                "BACKUP_SYNC_CONSENT", f"{target} is synced ({synced}) and has no consent for it; configure it again. Nothing was written."
+            )
         return target
 
     def _source(self, project: str) -> tuple[mr.Generation, Path]:
         """This project's newest recovery generation, exported first when changes are not in it yet, and checked before use."""
         recovery_state = self._recovery.state()
         if recovery_state.destination is None:
-            raise BackupError("BACKUP_NEEDS_RECOVERY_COPY", "Backups copy the recovery copy, which is not set up: `/memory export` sets "
-                              "it up first.")
+            raise BackupError(
+                "BACKUP_NEEDS_RECOVERY_COPY", "Backups copy the recovery copy, which is not set up: `/memory export` sets it up first."
+            )
         try:
             if recovery_state.dirty or recovery_state.exported is None or recovery_state.cleanup_pending or self._refresh:
                 self._refresh = False
@@ -697,8 +812,9 @@ class Backups:
             raise BackupError(failure.code, failure.message, transient=transient) from None
         chosen = next((g for g in mr.generations(place) if g.name == name), None)
         if chosen is None:
-            raise BackupError("BACKUP_NO_GENERATION", "The recovery copy's newest generation moved meanwhile; it will be tried again.",
-                              transient=True)
+            raise BackupError(
+                "BACKUP_NO_GENERATION", "The recovery copy's newest generation moved meanwhile; it will be tried again.", transient=True
+            )
         return chosen, place / name
 
     @staticmethod
@@ -709,8 +825,9 @@ class Backups:
         try:
             captured = {name: (directory / name).read_bytes() for name in mr.LAYOUT}
         except OSError:
-            raise BackupError("BACKUP_SOURCE_MOVED", "The recovery copy changed while it was read; it will be tried again.",
-                              transient=True) from None
+            raise BackupError(
+                "BACKUP_SOURCE_MOVED", "The recovery copy changed while it was read; it will be tried again.", transient=True
+            ) from None
         _manifest_and_entries(captured, directory.name, project)
         return captured
 
@@ -720,8 +837,7 @@ class Backups:
         same deletion frontier and the same seal; the manifest's count must be its entries'. Memory moving on (head or journal)
         is transient: the generation is refreshed. Returns the entries."""
         manifest, entries = _manifest_and_entries(captured, name, project)
-        moved = BackupError("BACKUP_SOURCE_MOVED", "Memory changed while the backup was checked; it will be read again.",
-                            transient=True)
+        moved = BackupError("BACKUP_SOURCE_MOVED", "Memory changed while the backup was checked; it will be read again.", transient=True)
         try:
             fresh, final = self._recovery._read_generation(manifest["bind"], pin=manifest["head"])  # at the copy's own head
         except mr.RecoveryError as failure:
@@ -732,10 +848,16 @@ class Backups:
         if final["head"] != manifest["head"] or final["journal"] != manifest["journal"]:
             self._refresh = True
             raise moved
-        if (final["seal"] != manifest["seal"] or fresh != entries or final["frontier"] != manifest["frontier"]
-                or manifest["count"] != len(entries)):
-            raise BackupError("BACKUP_GENERATION_UNAUTHENTIC", "The backup does not match what the memory store sealed; it was not "
-                              "counted and no older backup was removed.")
+        if (
+            final["seal"] != manifest["seal"]
+            or fresh != entries
+            or final["frontier"] != manifest["frontier"]
+            or manifest["count"] != len(entries)
+        ):
+            raise BackupError(
+                "BACKUP_GENERATION_UNAUTHENTIC",
+                "The backup does not match what the memory store sealed; it was not counted and no older backup was removed.",
+            )
         return entries
 
     def _backup(self, *, explicit: bool) -> mr.Generation:
@@ -750,13 +872,17 @@ class Backups:
         try:
             with mr.writer_lock(target):
                 if identity(target) != state.identity or _reparse_in_chain(target) is not None:
-                    raise BackupError("BACKUP_TARGET_CHANGED", f"The backup folder {target} changed while the backup started; nothing "
-                                      "was written or removed.")
+                    raise BackupError(
+                        "BACKUP_TARGET_CHANGED",
+                        f"The backup folder {target} changed while the backup started; nothing was written or removed.",
+                    )
                 if published.is_dir():
                     for name in mr.LAYOUT:  # an earlier run published it: it must be byte for byte the authenticated capture
                         if (published / name).read_bytes() != captured[name]:
-                            raise BackupError("BACKUP_GENERATION_UNAUTHENTIC", f"The existing backup {generation.name} differs from "
-                                              "what the memory store sealed; nothing was removed.")
+                            raise BackupError(
+                                "BACKUP_GENERATION_UNAUTHENTIC",
+                                f"The existing backup {generation.name} differs from what the memory store sealed; nothing was removed.",
+                            )
                 else:
                     self._publish(captured, published, self._staging_prefix)  # only the authenticated captured bytes
                 mr.read_generation(published, project)
@@ -770,8 +896,11 @@ class Backups:
         except OSError as failure:  # the source was captured before this block: every OS error here is the target's
             transient = failure.errno in _TRANSIENT_ERRNOS or getattr(failure, "winerror", None) == _SHARING_VIOLATION
             reason = mr.os_reason(failure, Path(failure.filename) if failure.filename else target)
-            raise BackupError("BACKUP_WRITE_FAILED", f"The backup could not be written to {target} ({reason}). "
-                              "The last backup is kept.", transient=transient) from None
+            raise BackupError(
+                "BACKUP_WRITE_FAILED",
+                f"The backup could not be written to {target} ({reason}). The last backup is kept.",
+                transient=transient,
+            ) from None
         domain, reason = self._domain(target)
         now = self._clock()
         cleared = proven if proven == pending and not unreadable else []
@@ -783,6 +912,7 @@ class Backups:
             current.domain, current.domain_reason = domain, reason
             current.unreadable = unreadable
             current.cleanup_pending = [item for item in current.cleanup_pending if item not in cleared]
+
         self._state.update(change)
         if not self._state.load().cleanup_pending:
             self._clean_prior(explicit=explicit)
@@ -818,16 +948,22 @@ class Backups:
                 continue
             shutil.rmtree(folder / generation.name, ignore_errors=True)
             if (folder / generation.name).exists():
-                raise BackupError("BACKUP_CLEANUP_FAILED", f"An older backup ({generation.name}) could not be removed; withdrawn text "
-                                  "may remain in it. Cleanup stays pending.")
+                raise BackupError(
+                    "BACKUP_CLEANUP_FAILED",
+                    f"An older backup ({generation.name}) could not be removed; withdrawn text may remain in it. Cleanup stays pending.",
+                )
         if not all_older:
             return []
         known = {g.name for g in readable}
         return sorted(p.name for p in folder.glob("gen-*") if p.is_dir() and p.name not in known and p.name != keep)
 
     def _prior_usable(self, prior: dict[str, Any], folder: Path) -> bool:
-        if not folder.is_dir() or prior.get("identity") is None or _reparse_in_chain(folder) is not None \
-                or identity(folder) != prior["identity"]:
+        if (
+            not folder.is_dir()
+            or prior.get("identity") is None
+            or _reparse_in_chain(folder) is not None
+            or identity(folder) != prior["identity"]
+        ):
             return False
         try:
             self._placement(folder)
@@ -858,7 +994,7 @@ class Backups:
                     if identity(folder) != prior["identity"] or _reparse_in_chain(folder) is not None:
                         raise BackupError("BACKUP_TARGET_CHANGED", "changed under its lock")
                     unreadable = self._retire(folder, keep=None, all_older=bool(prior.get("owes_cleanup")))
-            except (BackupError, mr.RecoveryError, OSError):
+            except BackupError, mr.RecoveryError, OSError:
                 outcome[prior["path"]] = {"unreachable": True, "held": False, "holds": True, "owes": bool(prior.get("owes_cleanup"))}
                 continue
             left = [g for g in mr.generations(folder) if g.project == self.project]
@@ -878,6 +1014,7 @@ class Backups:
                     prior["owes_cleanup"] = result["owes"]  # cleaned: it still owes only for what it could not read
                 kept.append(prior)
             current.prior = kept
+
         self._state.update(change)
 
     # --- restore and status ------------------------------------------------------------------------------------------
@@ -908,9 +1045,14 @@ class Backups:
             return "Backups: off (not configured). `/memory backup configure <folder>` copies the recovery copy to another drive daily."
         lines = [f"Backups: {'on' if state.enabled else 'off'}, to {state.target}" if state.target else "Backups: off"]
         if state.target:
-            lines.append({"separate": "a separate physical disk", "same": "SAME physical disk as the memory store or recovery copy: "
-                          "no protection against losing that drive", "unknown": "drive independence unknown"}[state.domain]
-                         + (f" ({state.domain_reason})" if state.domain_reason else ""))
+            lines.append(
+                {
+                    "separate": "a separate physical disk",
+                    "same": "SAME physical disk as the memory store or recovery copy: no protection against losing that drive",
+                    "unknown": "drive independence unknown",
+                }[state.domain]
+                + (f" ({state.domain_reason})" if state.domain_reason else "")
+            )
             if state.synced:
                 lines.append(f"synced folder ({state.synced}): the sync service may keep copies Optimus cannot erase")
             if not Path(state.target).is_dir():
@@ -932,8 +1074,11 @@ class Backups:
         if state.held:
             lines.append(f"held: {state.held}")
         if state.failure:
-            retry = ("next scheduled attempt a day later" if state.failure.get("transient")
-                     else "not retried until `/memory backup now` or a new configuration")
+            retry = (
+                "next scheduled attempt a day later"
+                if state.failure.get("transient")
+                else "not retried until `/memory backup now` or a new configuration"
+            )
             lines.append(f"last attempt failed: {state.failure['message']} ({retry})")
         if state.cleanup_pending:
             lines.append(f"backup cleanup pending for {len(state.cleanup_pending)} withdrawn item(s)")

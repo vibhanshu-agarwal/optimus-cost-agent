@@ -88,9 +88,7 @@ def test_delivery_models_reuse_integrity_witness() -> None:
         (["context:ctx-1"], "context_alias_recipient"),
     ],
 )
-def test_recipient_validation_rejects_forbidden_shapes(
-    recipients: list[str], code: str
-) -> None:
+def test_recipient_validation_rejects_forbidden_shapes(recipients: list[str], code: str) -> None:
     from evidence_handoff_runtime.policy import PolicyError, validate_recipients
 
     with pytest.raises(PolicyError) as raised:
@@ -183,9 +181,12 @@ def test_read_entries_filters_after_unfiltered_verify_and_returns_token() -> Non
         watermark=3,
     )
     store.head_witness.return_value = witness
-    store.issue_delivery_token.side_effect = lambda **kwargs: kwargs.get("token") or MagicMock(
-        token_id="tok-issued",
-        **{k: v for k, v in kwargs.items() if k != "token"},
+    store.issue_delivery_token.side_effect = lambda **kwargs: (
+        kwargs.get("token")
+        or MagicMock(
+            token_id="tok-issued",
+            **{k: v for k, v in kwargs.items() if k != "token"},
+        )
     )
 
     service = DeliveryService(store=store, now=lambda: datetime(2026, 8, 9, 12, 0, 0, tzinfo=UTC))
@@ -320,9 +321,7 @@ def test_lost_confirmation_allows_redelivery() -> None:
     )
     store.get_cursor.return_value = MagicMock(confirmed_sequence=0, chain_head_sha256=None)
     entry = _fake_entry(sequence=1, entry_id="e1", recipients=("implementer-1",))
-    store.verify_unfiltered_range.return_value = MagicMock(
-        entries=(entry,), start=1, watermark=1
-    )
+    store.verify_unfiltered_range.return_value = MagicMock(entries=(entry,), start=1, watermark=1)
     store.head_witness.return_value = IntegrityWitness(
         ledger_instance_id="ledger-inst-1",
         last_committed=1,

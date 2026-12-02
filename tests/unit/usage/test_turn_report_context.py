@@ -117,14 +117,17 @@ class _Capabilities:
         return answer
 
 
-@pytest.mark.parametrize(("answers", "enabled", "asked"), [
-    ([(200, urc.capabilities_body())], True, 1),
-    ([(404, {"error": "not found"})], False, 1),  # an older Gateway: never asked again, never sent a context
-    ([(200, {"status": "ok"})], False, 1),  # an answer this contract does not know
-    ([ReportTransportError("unreachable"), (503, urc.error_body("LEDGER_UNAVAILABLE")[1]), (200, urc.capabilities_body())], True, 3),
-    ([ReportTransportError("timeout"), (200, urc.capabilities_body())], True, 2),  # a stalled answer, cut at its bound
-    ([RuntimeError("unexpected"), (200, urc.capabilities_body())], True, 2),  # contained, asked again
-])
+@pytest.mark.parametrize(
+    ("answers", "enabled", "asked"),
+    [
+        ([(200, urc.capabilities_body())], True, 1),
+        ([(404, {"error": "not found"})], False, 1),  # an older Gateway: never asked again, never sent a context
+        ([(200, {"status": "ok"})], False, 1),  # an answer this contract does not know
+        ([ReportTransportError("unreachable"), (503, urc.error_body("LEDGER_UNAVAILABLE")[1]), (200, urc.capabilities_body())], True, 3),
+        ([ReportTransportError("timeout"), (200, urc.capabilities_body())], True, 2),  # a stalled answer, cut at its bound
+        ([RuntimeError("unexpected"), (200, urc.capabilities_body())], True, 2),  # contained, asked again
+    ],
+)
 def test_delivery_enables_contexts_only_for_a_gateway_that_lists_the_feature(tmp_path, answers, enabled, asked):
     capture = _capture(tmp_path, enabled=False)
     capabilities = _Capabilities(*answers)
@@ -160,18 +163,30 @@ class _Paid:
 
     def __call__(self, contract: Any, stops: Any, call: Any) -> ClassifierOutcome:
         usage = GatewayUsage(gateway_request_id="gw-c1", provider="p-1", billing_units=1, cost_usd=Decimal("0.0001"))
-        call.record_receipt(StageReceipt(
-            session_id=call.session_id, turn_id=call.run_id, stage="classification", attempt_id=f"{call.run_id}:classification:1:1",
-            gateway_request_id="gw-c1", outcome="completed", reported_cost_usd=Decimal("0.0001"), recorded_at=_AT, gateway_usage=usage,
-        ))
+        call.record_receipt(
+            StageReceipt(
+                session_id=call.session_id,
+                turn_id=call.run_id,
+                stage="classification",
+                attempt_id=f"{call.run_id}:classification:1:1",
+                gateway_request_id="gw-c1",
+                outcome="completed",
+                reported_cost_usd=Decimal("0.0001"),
+                recorded_at=_AT,
+                gateway_usage=usage,
+            )
+        )
         return ClassifierOutcome(tier="easy", confidence_band="high", predicted_tier="easy", answered_by="classifier")
 
 
 def _adapter(tmp_path: Path, capture: DurableCapture, classifier: Any | None):
     outbound = RecordingOutboundChannel()
     adapter = AcpDuplexAdapter(
-        runner=checked_agent_runner(Runner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(capture=capture),
-        outbound=outbound, auto_router=None if classifier is None else _router(classifier),
+        runner=checked_agent_runner(Runner()),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(capture=capture),
+        outbound=outbound,
+        auto_router=None if classifier is None else _router(classifier),
     )
     return adapter, outbound
 
@@ -191,13 +206,16 @@ async def _one_turn(tmp_path: Path, classifier: Any | None, *, stop: str | None 
     return f"{session_id}:1", _records(capture), response
 
 
-@pytest.mark.parametrize(("classifier", "stop", "selection"), [
-    (None, None, "fixed"),  # an ordinary turn
-    (Classifier(["easy"]), None, "auto"),  # routed
-    (_Paid(), None, "auto"),  # routed after a paid classification
-    (Classifier(["complex"]), GEMINI, "auto"),  # refused: no routable model
-    (Classifier([ClassifierHalted()]), None, "auto"),  # cancelled by a refused lease
-])
+@pytest.mark.parametrize(
+    ("classifier", "stop", "selection"),
+    [
+        (None, None, "fixed"),  # an ordinary turn
+        (Classifier(["easy"]), None, "auto"),  # routed
+        (_Paid(), None, "auto"),  # routed after a paid classification
+        (Classifier(["complex"]), GEMINI, "auto"),  # refused: no routable model
+        (Classifier([ClassifierHalted()]), None, "auto"),  # cancelled by a refused lease
+    ],
+)
 async def test_every_admitted_turn_records_its_selection_once_before_classification_and_closes(tmp_path, classifier, stop, selection):
     turn, records, _ = await _one_turn(tmp_path, classifier, stop=stop)
     own = _turn_records(records, turn)
@@ -216,8 +234,13 @@ async def test_every_admitted_turn_records_its_selection_once_before_classificat
 
 async def test_without_capture_a_turn_is_unchanged(tmp_path):
     outbound = RecordingOutboundChannel()
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(Runner()), workspace_root=tmp_path,
-                               sessions=InMemoryAcpSpecSessionStore(), outbound=outbound, auto_router=_router(Classifier(["easy"])))
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(Runner()),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+        auto_router=_router(Classifier(["easy"])),
+    )
     session_id = await new_session(adapter, tmp_path, mode="chat")
 
     response = await prompt(adapter, outbound, session_id, "Hello?", "q1")
@@ -229,11 +252,18 @@ async def test_a_turn_torn_down_during_classification_keeps_its_context_and_late
     class TearsDown:
         def __call__(self, contract: Any, stops: Any, call: Any) -> ClassifierOutcome:
             call.operation_control.request_transport_teardown()
-            call.record_receipt(StageReceipt(
-                session_id=call.session_id, turn_id=call.run_id, stage="classification",
-                attempt_id=f"{call.run_id}:classification:1:1", gateway_request_id=None, outcome="uncertain",
-                reported_cost_usd=None, recorded_at=_AT,
-            ))
+            call.record_receipt(
+                StageReceipt(
+                    session_id=call.session_id,
+                    turn_id=call.run_id,
+                    stage="classification",
+                    attempt_id=f"{call.run_id}:classification:1:1",
+                    gateway_request_id=None,
+                    outcome="uncertain",
+                    reported_cost_usd=None,
+                    recorded_at=_AT,
+                )
+            )
             return ClassifierOutcome(tier="easy", confidence_band="high", predicted_tier="easy", answered_by="classifier")
 
     turn, records, _ = await _one_turn(tmp_path, TearsDown())
@@ -252,7 +282,6 @@ def test_records_still_being_written_put_the_frontier_beyond_anything_the_ledger
     assert capture.report_scope("s") == (0, (("f" * 32, 7),))
 
 
-
 class _AckingClient:
     """A Gateway capture route that commits every batch it is sent."""
 
@@ -263,8 +292,14 @@ class _AckingClient:
         assert path == uc.PATH
         self.batches += 1
         last = ob.parse_line(payload["records"][-1].encode("ascii"))
-        return {"status": "committed", "ledger_instance": "a" * 32, "stream_id": payload["stream_id"],
-                "sequence": last.sequence, "digest": last.digest, "conflicts": 0}
+        return {
+            "status": "committed",
+            "ledger_instance": "a" * 32,
+            "stream_id": payload["stream_id"],
+            "sequence": last.sequence,
+            "digest": last.digest,
+            "conflicts": 0,
+        }
 
 
 def test_a_stalled_capabilities_endpoint_never_holds_up_ordinary_receipt_delivery(tmp_path):
@@ -290,7 +325,9 @@ def test_a_stalled_capabilities_endpoint_never_holds_up_ordinary_receipt_deliver
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Stalls)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    settings = OptimusGatewaySettings(gateway_url=f"http://127.0.0.1:{server.server_address[1]}", optimus_api_key="opt_live_k")  # pragma: allowlist secret
+    settings = OptimusGatewaySettings(
+        gateway_url=f"http://127.0.0.1:{server.server_address[1]}", optimus_api_key="opt_live_k"
+    )  # pragma: allowlist secret
     capture = _capture(tmp_path, enabled=False)
     capture.invocation_opened("s:1", "s")
     for _ in range(100):

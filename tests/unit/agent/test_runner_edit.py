@@ -213,9 +213,7 @@ def test_a_failed_edit_persists_its_closed_code_in_the_agent_run_event(tmp_path:
     (tmp_path / "small.py").write_text("a = 1\n", encoding="utf-8")
     plan = "EDIT small.py\n<<<<<<< OLD\nb = 2\n======= NEW\nb = 3\n>>>>>>> END\n"
     events: list[TelemetryEvent] = []
-    runner = AgentRunner(
-        gateway_client=_Plan(plan), model="glm-5.2", state_store=InMemoryAgentStateStore(), event_sink=events.append
-    )
+    runner = AgentRunner(gateway_client=_Plan(plan), model="glm-5.2", state_store=InMemoryAgentStateStore(), event_sink=events.append)
 
     _, result = _plan_then_approve(runner, tmp_path, "Change small.py")
 
@@ -233,9 +231,7 @@ def test_a_guard_denied_edit_keeps_the_typed_no_effect_classification(tmp_path: 
     (tmp_path / "small.py").write_text("a = 1\n", encoding="utf-8")
     plan = "EDIT small.py\n<<<<<<< OLD\na = 1\n======= NEW\na = 2\n>>>>>>> END\n"
     control = TurnControl(session_id="sess-1", turn_seq=1)
-    runner = AgentRunner(
-        gateway_client=_Plan(plan), model="glm-5.2", guard=_BlockWrites(), state_store=InMemoryAgentStateStore()
-    )
+    runner = AgentRunner(gateway_client=_Plan(plan), model="glm-5.2", guard=_BlockWrites(), state_store=InMemoryAgentStateStore())
     planned = runner.run(_request(tmp_path, "Change small.py"))
     approval = AgentApproval(approved=True, approval_id="approval-1", plan_hash=planned.plan_hash)
 
@@ -329,9 +325,7 @@ def test_an_edit_target_no_longer_utf8_after_approval_fails_typed_and_runs_no_te
     control = TurnControl(session_id="sess-1", turn_seq=1)
     runner = AgentRunner(gateway_client=_Plan(plan), model="glm-5.2", state_store=InMemoryAgentStateStore(), shell_runner=shell)
 
-    _, result = _plan_then_approve(
-        runner, tmp_path, "Change small.py", between=lambda: target.write_bytes(b"a = \xff\n"), control=control
-    )
+    _, result = _plan_then_approve(runner, tmp_path, "Change small.py", between=lambda: target.write_bytes(b"a = \xff\n"), control=control)
 
     assert result.stop_reason == "EDIT_NOT_APPLICABLE"
     assert "EDIT_NOT_UTF8" in result.output_text

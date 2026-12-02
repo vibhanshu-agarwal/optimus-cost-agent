@@ -69,15 +69,24 @@ def registry_payload(snapshot: RegistrySnapshot) -> dict[str, Any] | None:
         for model_id in model_ids:
             roles.setdefault(model_id, []).append(str(role))
     payload: dict[str, Any] = {
-        "kind": uc.REGISTRY_SNAPSHOT, "at": _now(), "registry_hash": snapshot.effective_hash,
+        "kind": uc.REGISTRY_SNAPSHOT,
+        "at": _now(),
+        "registry_hash": snapshot.effective_hash,
         "price_as_of": None,  # the registry's price date is a YAML comment, not data
         "entries": [
-            {"model": model_id, "tier": str(entry.tier), "roles": sorted(roles.get(model_id, [])),
-             "input_usd_per_million": canonical_decimal(entry.prices.input_usd_per_million),
-             "output_usd_per_million": canonical_decimal(entry.prices.output_usd_per_million),
-             "route": {"providers": [e.provider for e in entry.route.endpoints],
-                       "quantizations": [e.quantization for e in entry.route.endpoints],
-                       "allow_fallbacks": entry.route.allow_fallbacks, "require_parameters": entry.route.require_parameters}}
+            {
+                "model": model_id,
+                "tier": str(entry.tier),
+                "roles": sorted(roles.get(model_id, [])),
+                "input_usd_per_million": canonical_decimal(entry.prices.input_usd_per_million),
+                "output_usd_per_million": canonical_decimal(entry.prices.output_usd_per_million),
+                "route": {
+                    "providers": [e.provider for e in entry.route.endpoints],
+                    "quantizations": [e.quantization for e in entry.route.endpoints],
+                    "allow_fallbacks": entry.route.allow_fallbacks,
+                    "require_parameters": entry.route.require_parameters,
+                },
+            }
             for model_id, entry in sorted(policy.models.items())
         ],
     }
@@ -86,8 +95,9 @@ def registry_payload(snapshot: RegistrySnapshot) -> dict[str, Any] | None:
 
 
 def reference_payload(reference: Reference) -> dict[str, Any] | None:
-    return _valid({"kind": uc.REFERENCE_SNAPSHOT, "at": _now(), "snapshot_id": reference.snapshot_id,
-                   "reference": reference.model_dump(mode="json")})
+    return _valid(
+        {"kind": uc.REFERENCE_SNAPSHOT, "at": _now(), "snapshot_id": reference.snapshot_id, "reference": reference.model_dump(mode="json")}
+    )
 
 
 def _write(writer: OutboxWriter, payload: dict[str, Any]) -> Ticket:

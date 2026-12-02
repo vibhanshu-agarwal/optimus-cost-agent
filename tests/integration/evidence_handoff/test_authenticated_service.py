@@ -97,10 +97,7 @@ def authenticated_ledger(tmp_path: Path):
         assert started.backend_id == "docker"
         instance_id = started.ledger_instance_id
         assert instance_id
-        conninfo = (
-            f"host=127.0.0.1 port={pg_port} user=handoff password={password} "
-            "dbname=postgres connect_timeout=5"
-        )
+        conninfo = f"host=127.0.0.1 port={pg_port} user=handoff password={password} dbname=postgres connect_timeout=5"
         apply_migrations(conninfo)
         store = PostgresLedgerStore(
             conninfo=conninfo,
@@ -228,9 +225,7 @@ async def _mcp_call_tool(
                 except Exception as exc:
                     detail = getattr(exc, "data", None) or getattr(exc, "message", None) or repr(exc)
                     code = getattr(exc, "code", None)
-                    raise AssertionError(
-                        f"call_tool failed: {type(exc).__name__}: code={code!r} detail={detail!r}"
-                    ) from exc
+                    raise AssertionError(f"call_tool failed: {type(exc).__name__}: code={code!r} detail={detail!r}") from exc
                 return result, bound
 
 

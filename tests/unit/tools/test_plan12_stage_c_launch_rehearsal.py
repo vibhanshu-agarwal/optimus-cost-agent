@@ -172,11 +172,17 @@ def test_a_missing_or_extra_launch_or_a_wrong_exit_is_a_problem() -> None:
 def test_the_negative_control_must_reproduce_r5s_stripped_path() -> None:
     wrapper = Path(r"C:\plan12-rehearsal-x\run-optimus-agent.cmd")
     stripped = str(wrapper).replace("\\", "")
-    run = {"exit_code": 1, "stdout": json.dumps({"error": {"message": f"'{stripped}' is not recognized", "data": {"detailCode": "AGENT_STARTUP_FAILED"}}})}
+    run = {
+        "exit_code": 1,
+        "stdout": json.dumps({"error": {"message": f"'{stripped}' is not recognized", "data": {"detailCode": "AGENT_STARTUP_FAILED"}}}),
+    }
     assert rehearsal.check_negative_control(run, started=0, wrapper=wrapper) == []
     assert rehearsal.check_negative_control({**run, "exit_code": 0}, started=0, wrapper=wrapper)
     assert rehearsal.check_negative_control(run, started=1, wrapper=wrapper)  # the double started: not reproduced
-    intact = {"exit_code": 1, "stdout": json.dumps({"error": {"message": f"'{wrapper}' failed", "data": {"detailCode": "AGENT_STARTUP_FAILED"}}})}
+    intact = {
+        "exit_code": 1,
+        "stdout": json.dumps({"error": {"message": f"'{wrapper}' failed", "data": {"detailCode": "AGENT_STARTUP_FAILED"}}}),
+    }
     assert rehearsal.check_negative_control(intact, started=0, wrapper=wrapper)
     with pytest.raises(rehearsal.RehearsalError, match="no space"):
         rehearsal.check_negative_control(run, started=0, wrapper=Path(r"C:\with space\run-optimus-agent.cmd"))
@@ -229,7 +235,10 @@ def test_the_double_answers_as_optimus_advertises_and_records_the_denial(monkeyp
     assert initialize["protocolVersion"] == 1 and "loadSession" not in initialize["agentCapabilities"] and initialize["authMethods"] == []
     assert [m["id"] for m in sent[1]["result"]["modes"]["availableModes"]] == ["agent", "chat"]
     permission = sent[2]
-    assert permission["method"] == "session/request_permission" and [o["kind"] for o in permission["params"]["options"]] == ["allow_once", "reject_once"]
+    assert permission["method"] == "session/request_permission" and [o["kind"] for o in permission["params"]["options"]] == [
+        "allow_once",
+        "reject_once",
+    ]
     assert sent[-1] == {"jsonrpc": "2.0", "id": 2, "result": {"stopReason": "end_turn"}}
     assert [r["event"] for r in records] == ["start", "request", "request", "request", "permission", "exit"]
     assert records[4]["outcome"] == {"outcome": "selected", "optionId": "cancel"}
@@ -246,7 +255,12 @@ def test_the_double_answers_chat_without_asking_and_refuses_what_it_does_not_off
     assert not any(m.get("method") == "session/request_permission" for m in sent)
     assert {"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "end_turn"}} in sent
     assert next(m for m in sent if m.get("id") == 4)["error"]["code"] == -32601
-    assert [r.get("method") for r in records if r["event"] == "request"] == ["session/new", "session/set_mode", "session/prompt", "session/load"]
+    assert [r.get("method") for r in records if r["event"] == "request"] == [
+        "session/new",
+        "session/set_mode",
+        "session/prompt",
+        "session/load",
+    ]
 
 
 WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="the rehearsal packs and runs Windows launchers on the operator's host")
@@ -268,7 +282,13 @@ def test_the_double_is_packed_as_a_real_executable_under_a_path_with_spaces(tmp_
 
 
 _PIDS = {A6: 1, NEW: 2, MODE: 3, PROMPT: 4}
-_STDOUTS = {A6: "", NEW: '{"action":"session_ensured","created":true}', MODE: '{"action":"mode_set"}', PROMPT: "", CLOSE: '{"action":"session_closed"}'}
+_STDOUTS = {
+    A6: "",
+    NEW: '{"action":"session_ensured","created":true}',
+    MODE: '{"action":"mode_set"}',
+    PROMPT: "",
+    CLOSE: '{"action":"session_closed"}',
+}
 
 
 def _fake_execute(shell: str, script: Path, env: dict) -> dict:
@@ -279,8 +299,16 @@ def _fake_execute(shell: str, script: Path, env: dict) -> dict:
     agent = command.split('--agent "')[1].split('"')[0]
     if agent.endswith("run-optimus-agent.cmd"):  # the negative control
         message = f"'{agent.replace(chr(92), '')}' is not recognized"
-        return {"exit_code": 1, "stdout": json.dumps({"error": {"message": message, "data": {"detailCode": "AGENT_STARTUP_FAILED"}}}), "stderr": ""}
-    title = next(t for marker, t in ((" exec ", A6), ("sessions new", NEW), ("set-mode", MODE), (" prompt ", PROMPT), ("sessions close", CLOSE)) if marker in command)
+        return {
+            "exit_code": 1,
+            "stdout": json.dumps({"error": {"message": message, "data": {"detailCode": "AGENT_STARTUP_FAILED"}}}),
+            "stderr": "",
+        }
+    title = next(
+        t
+        for marker, t in ((" exec ", A6), ("sessions new", NEW), ("set-mode", MODE), (" prompt ", PROMPT), ("sessions close", CLOSE))
+        if marker in command
+    )
     if title in _PIDS:
         exe, workspace = agent.split("'")[1], command.split('--cwd "')[1].split('"')[0]
         _, records = _passing()
@@ -299,7 +327,9 @@ def test_run_writes_one_new_receipt_with_every_outcome(tmp_path, monkeypatch) ->
     schedule = {"schedule": "stage-c-schedule-v7", **_schedule(Path(r"C:\venv\Scripts\optimus-agent.exe"), Path(r"C:\run\workspace"))}
     schedule_path.write_text(json.dumps(schedule), encoding="utf-8")
     pins = schedule["runbook"]["acpx"]["inspection_sha256"]
-    monkeypatch.setattr(rehearsal, "current_identity", lambda _s, _env=None: {**IDENTITY, "acpx": {**IDENTITY["acpx"], "files": dict(pins)}})
+    monkeypatch.setattr(
+        rehearsal, "current_identity", lambda _s, _env=None: {**IDENTITY, "acpx": {**IDENTITY["acpx"], "files": dict(pins)}}
+    )
 
     def build(root: Path) -> Path:
         exe = root / "venv with spaces" / "Scripts" / "optimus-agent.exe"
@@ -350,7 +380,13 @@ def _client_off_pins(change: str) -> dict:
 @WINDOWS_ONLY
 @pytest.mark.parametrize(
     "change",
-    [*(f"{kind}:{name}" for kind in ("mismatched", "missing") for name in rehearsal.ACPX_FILES), "type:function", "type:alias", "type:", "node:"],
+    [
+        *(f"{kind}:{name}" for kind in ("mismatched", "missing") for name in rehearsal.ACPX_FILES),
+        "type:function",
+        "type:alias",
+        "type:",
+        "node:",
+    ],
 )
 def test_a_client_off_its_pins_stops_the_rehearsal_before_any_execution(tmp_path, monkeypatch, change: str) -> None:
     """Codex's review of c1134e1, M1.2: an unverified client is never executed. A missing, mismatched, unresolvable or
@@ -361,7 +397,9 @@ def test_a_client_off_its_pins_stops_the_rehearsal_before_any_execution(tmp_path
     schedule_path.write_text(json.dumps(schedule), encoding="utf-8")
     monkeypatch.setattr(rehearsal, "current_identity", lambda _s, _env=None: _client_off_pins(change))
     executed: list[str] = []
-    monkeypatch.setattr(rehearsal, "_execute", lambda shell, command, env: executed.append(command) or pytest.fail("an unverified client was executed"))
+    monkeypatch.setattr(
+        rehearsal, "_execute", lambda shell, command, env: executed.append(command) or pytest.fail("an unverified client was executed")
+    )
     monkeypatch.setattr(rehearsal, "build_double", lambda root: pytest.fail("the rehearsal started after a client problem"))
     out = tmp_path / "receipt.json"
 
@@ -385,7 +423,10 @@ IDENTITY = {
 
 def _receipt(tmp_path: Path, *, pins: dict | None = None, **changes) -> tuple[Path, Path]:
     schedule = tmp_path / "stage-c-schedule.json"
-    body = {"schedule": "stage-c-schedule-v7", "runbook": {"acpx_shell": schedule_tool.ACPX_SHELL, "acpx": {"inspection_sha256": dict(pins or PINS)}}}
+    body = {
+        "schedule": "stage-c-schedule-v7",
+        "runbook": {"acpx_shell": schedule_tool.ACPX_SHELL, "acpx": {"inspection_sha256": dict(pins or PINS)}},
+    }
     schedule.write_text(json.dumps(body) + "\n", encoding="utf-8")
     receipt = tmp_path / "rehearsal" / "receipt.json"
     receipt.parent.mkdir(exist_ok=True)
@@ -447,7 +488,9 @@ def _fake_client(folder: Path, *, adjacent_node: bool) -> None:
     (dist / "cli.js").write_text(f"// cli {folder.name}\n", encoding="utf-8")
     (dist / "live-checkpoint-ClPCSdrW.js").write_text(f"// bundle {folder.name}\n", encoding="utf-8")
     if adjacent_node:
-        (folder / "node").write_text(f"#!/bin/sh\nprintf '%s\\n' 'node_version=v0.0.0-adjacent' 'node_exec={folder / 'node'}'\n", encoding="utf-8", newline="\n")
+        (folder / "node").write_text(
+            f"#!/bin/sh\nprintf '%s\\n' 'node_version=v0.0.0-adjacent' 'node_exec={folder / 'node'}'\n", encoding="utf-8", newline="\n"
+        )
 
 
 def _env_with(*folders: Path) -> dict[str, str]:
@@ -467,7 +510,11 @@ def test_the_client_is_resolved_as_the_declared_bash_runs_it_and_a_path_shadow_s
 
     client = rehearsal.resolve_client(shell, _env_with(installed))
     assert (client["type"], Path(client["shim"])) == ("file", installed / "acpx")
-    assert (client["node"]["branch"], client["node"]["version"], Path(client["node"]["path"])) == ("adjacent", "v0.0.0-adjacent", installed / "node")
+    assert (client["node"]["branch"], client["node"]["version"], Path(client["node"]["path"])) == (
+        "adjacent",
+        "v0.0.0-adjacent",
+        installed / "node",
+    )
     assert client["files"]["dist/cli.js"] == rehearsal.sha256_file(installed / "node_modules" / "acpx" / "dist" / "cli.js")
     shadowed = rehearsal.resolve_client(shell, _env_with(shadow, installed))
     assert Path(shadowed["shim"]) == shadow / "acpx" and shadowed["files"]["dist/cli.js"] is None
@@ -476,7 +523,9 @@ def test_the_client_is_resolved_as_the_declared_bash_runs_it_and_a_path_shadow_s
     schedule = {"runbook": {"acpx_shell": schedule_tool.ACPX_SHELL, "acpx": {"inspection_sha256": pins}}}
     receipt, schedule_path = _receipt(tmp_path, pins=pins, identity=rehearsal.current_identity(schedule, _env_with(installed)))
     assert rehearsal.verify(receipt, schedule_path, now=NOW, identity=lambda s: rehearsal.current_identity(s, _env_with(installed))) == []
-    refused = rehearsal.verify(receipt, schedule_path, now=NOW, identity=lambda s: rehearsal.current_identity(s, _env_with(shadow, installed)))
+    refused = rehearsal.verify(
+        receipt, schedule_path, now=NOW, identity=lambda s: rehearsal.current_identity(s, _env_with(shadow, installed))
+    )
     assert any("acpx" in p for p in refused)
 
 
@@ -489,7 +538,9 @@ def test_a_shell_function_or_no_acpx_on_path_is_not_a_bound_client(tmp_path) -> 
     assert function["type"] == "function" and any("function" in p for p in rehearsal.client_problems(_identity_of(function), {}))
     git_only = {**os.environ, "PATH": str(Path(shell).parents[1] / "usr" / "bin")}
     absent = rehearsal.resolve_client(shell, git_only)
-    assert absent["type"] == "" and any("not on the declared shell's PATH" in p for p in rehearsal.client_problems(_identity_of(absent), {}))
+    assert absent["type"] == "" and any(
+        "not on the declared shell's PATH" in p for p in rehearsal.client_problems(_identity_of(absent), {})
+    )
 
 
 def _identity_of(client: dict) -> dict:
@@ -514,7 +565,9 @@ def test_the_gate_command_prints_fresh_only_when_it_opens(tmp_path, monkeypatch,
 # --- The real rehearsal, only when explicitly requested -------------------------------------------------------------
 
 
-@pytest.mark.skipif(os.environ.get("PLAN12_RUN_LAUNCH_REHEARSAL") != "1", reason="explicit only: a skip is never rehearsal evidence; the receipt is")
+@pytest.mark.skipif(
+    os.environ.get("PLAN12_RUN_LAUNCH_REHEARSAL") != "1", reason="explicit only: a skip is never rehearsal evidence; the receipt is"
+)
 def test_the_real_rehearsal_passes_through_the_pinned_acpx(tmp_path) -> None:
     schedule = Path(os.environ["PLAN12_REHEARSAL_SCHEDULE"])
     receipt = tmp_path / "receipt.json"
@@ -550,7 +603,9 @@ def test_the_doubles_new_session_is_optimuss_own_shape(monkeypatch, tmp_path, ar
 
 
 @pytest.mark.parametrize(("args", "strategy"), [(ARGS, None), (ATTACHED_ARGS, "compaction")], ids=["qualification", "attached"])
-def test_the_double_changes_the_mode_through_either_setter_as_optimus_does(monkeypatch, tmp_path, args: list[str], strategy: str | None) -> None:
+def test_the_double_changes_the_mode_through_either_setter_as_optimus_does(
+    monkeypatch, tmp_path, args: list[str], strategy: str | None
+) -> None:
     session = f"double-{os.getpid()}-1"
     sent, records = _drive(monkeypatch, tmp_path, [
         _rpc(1, "session/new", cwd=str(WS)),
@@ -570,12 +625,19 @@ def test_the_double_changes_the_mode_through_either_setter_as_optimus_does(monke
         build_config_option_update_notification(session_id=session, config_options=agent),
     ]
     changes = [(r["method"], r.get("configId"), r.get("value") or r.get("modeId")) for r in records if r["event"] == "request"][1:]
-    assert changes == [("session/set_config_option", "mode", "chat"), ("session/set_mode", None, "agent"), ("session/set_config_option", "mode", "agent")]
+    assert changes == [
+        ("session/set_config_option", "mode", "chat"),
+        ("session/set_mode", None, "agent"),
+        ("session/set_config_option", "mode", "agent"),
+    ]
 
 
 def test_the_strategy_is_settable_only_on_the_attached_double(monkeypatch, tmp_path) -> None:
     session = f"double-{os.getpid()}-1"
-    lines = [_rpc(1, "session/new", cwd=str(WS)), _rpc(2, "session/set_config_option", sessionId=session, configId="context_strategy", value="hybrid")]
+    lines = [
+        _rpc(1, "session/new", cwd=str(WS)),
+        _rpc(2, "session/set_config_option", sessionId=session, configId="context_strategy", value="hybrid"),
+    ]
     sent, _ = _drive(monkeypatch, tmp_path, lines, args=ATTACHED_ARGS)
     hybrid = build_session_config_options(SessionConfigSnapshot(mode_id="agent", strategy="hybrid"))
     assert next(m for m in sent if m.get("id") == 2)["result"] == {"configOptions": hybrid}
@@ -616,7 +678,11 @@ def test_the_zed_entries_are_the_schedules_own_launches_with_only_the_executable
         QUALIFICATION: {"type": "custom", "command": str(EXE), "args": ARGS, "env": {double.RECORD_ENV: str(RECORD)}},
         ATTACHED: {"type": "custom", "command": str(EXE), "args": ATTACHED_ARGS, "env": {double.RECORD_ENV: str(RECORD)}},
     }
-    generated = {s["title"]: json.loads(s["commands"][0].removeprefix(rehearsal.ZED_PREFIX)) for s in _schedule(EXE, WS)["runbook"]["steps"] if s["kind"] == "zed-launch"}
+    generated = {
+        s["title"]: json.loads(s["commands"][0].removeprefix(rehearsal.ZED_PREFIX))
+        for s in _schedule(EXE, WS)["runbook"]["steps"]
+        if s["kind"] == "zed-launch"
+    }
     assert [{k: e[k] for k in ("command", "args")} for e in entries.values()] == [generated[L1], generated[L2]]
 
 
@@ -655,7 +721,9 @@ def test_a_passing_zed_check_has_no_problem() -> None:
 
 
 def test_a_chat_change_through_set_mode_also_passes() -> None:
-    records = [r if r.get("method") != "session/set_config_option" else _request(11, "session/set_mode", modeId="chat") for r in _zed_passing()]
+    records = [
+        r if r.get("method") != "session/set_config_option" else _request(11, "session/set_mode", modeId="chat") for r in _zed_passing()
+    ]
     assert _zed_check(records) == []
 
 
@@ -669,15 +737,32 @@ def _without(records: list[dict], predicate) -> list[dict]:
         (lambda rs: _without(rs, lambda r: r["pid"] == 12), "no attached launch"),
         (lambda rs: _without(rs, lambda r: r["pid"] == 11), "no qualification launch"),
         (lambda rs: [{**r, "args": ARGS[:-1]} if r["event"] == "start" and r["pid"] == 11 else r for r in rs], "argv"),
-        (lambda rs: [{**r, "argv0": r"C:\other\optimus-agent.exe"} if r["event"] == "start" and r["pid"] == 12 else r for r in rs], "executable"),
+        (
+            lambda rs: [{**r, "argv0": r"C:\other\optimus-agent.exe"} if r["event"] == "start" and r["pid"] == 12 else r for r in rs],
+            "executable",
+        ),
         (lambda rs: _without(rs, lambda r: r.get("method") == "session/set_config_option"), "Chat"),
         (lambda rs: [{**r, "value": "agent"} if r.get("method") == "session/set_config_option" else r for r in rs], "Chat"),
-        (lambda rs: [{**r, "cwd": r"C:\elsewhere"} if r.get("method") == "session/new" and r["pid"] == 12 else r for r in rs], "session/new"),
+        (
+            lambda rs: [{**r, "cwd": r"C:\elsewhere"} if r.get("method") == "session/new" and r["pid"] == 12 else r for r in rs],
+            "session/new",
+        ),
         (lambda rs: _without(rs, lambda r: r.get("method") == "session/new" and r["pid"] == 12), "session/new"),
         (lambda rs: _without(rs, lambda r: r.get("method") == "initialize" and r["pid"] == 11), "initialize"),
         (lambda rs: [*rs[:3], _request(11, "session/load"), *rs[3:]], "session/load"),
     ],
-    ids=["no-attached", "no-qualification", "argv", "executable", "no-chat", "agent-not-chat", "new-cwd", "no-new", "no-initialize", "load"],
+    ids=[
+        "no-attached",
+        "no-qualification",
+        "argv",
+        "executable",
+        "no-chat",
+        "agent-not-chat",
+        "new-cwd",
+        "no-new",
+        "no-initialize",
+        "load",
+    ],
 )
 def test_each_zed_check_failure_is_a_problem(change, expected: str) -> None:
     problems = _zed_check(change(copy.deepcopy(_zed_passing())))
@@ -687,7 +772,11 @@ def test_each_zed_check_failure_is_a_problem(change, expected: str) -> None:
 def test_a_graceful_exit_record_is_neither_required_nor_a_problem() -> None:
     """A client that closes the agent's input lets the double record its exit; Zed's quit does not. Both pass when no
     double is left running."""
-    graceful = [*_zed_passing(), {"pid": 11, "event": "exit", "reason": "stdin closed"}, {"pid": 12, "event": "exit", "reason": "stdin closed"}]
+    graceful = [
+        *_zed_passing(),
+        {"pid": 11, "event": "exit", "reason": "stdin closed"},
+        {"pid": 12, "event": "exit", "reason": "stdin closed"},
+    ]
     assert _zed_check(graceful) == [] and _zed_check(_zed_passing()) == []
 
 
@@ -764,7 +853,9 @@ def test_a_double_or_schedule_changed_after_the_fixture_fails_the_zed_check(tmp_
 
     out = tmp_path / "receipt.json"
     assert rehearsal.zed_check(fixture_path, out) == 1
-    assert json.loads(out.read_text(encoding="utf-8"))["problems"] == [f"the {'double' + chr(39) + 's executable' if changed == 'double' else 'schedule'} changed since the fixture was built"]
+    assert json.loads(out.read_text(encoding="utf-8"))["problems"] == [
+        f"the {'double' + chr(39) + 's executable' if changed == 'double' else 'schedule'} changed since the fixture was built"
+    ]
 
 
 # --- The r7 offline Zed walk: every prompt-free scheduled Zed step against the double --------------------------------
@@ -837,7 +928,12 @@ def _is(pid: int, method: str, sid: str | None = None, value: str | None = None)
         (lambda rs: [*rs[:16], _new(21, "q5"), *rs[16:]], "qualification: 5 session/new"),
         (lambda rs: [r for r in rs if r.get("sessionId") != "q4"], "qualification: 3 session/new"),
         (lambda rs: _drop(rs, _is(21, "session/set_config_option", "q4")), "A5"),
-        (lambda rs: [{**r, "value": "agent"} if r.get("sessionId") == "q4" and r.get("method") == "session/set_config_option" else r for r in rs], "A5"),
+        (
+            lambda rs: [
+                {**r, "value": "agent"} if r.get("sessionId") == "q4" and r.get("method") == "session/set_config_option" else r for r in rs
+            ],
+            "A5",
+        ),
         (lambda rs: _drop(rs, lambda r: r is rs[13]), "A5"),
         (lambda rs: _drop(rs, lambda r: r is rs[12]), "A5"),
         (lambda rs: _insert_after(rs, _is(21, "session/set_config_option", "q4"), _prompt(21, "q4")), "A5"),
@@ -850,38 +946,109 @@ def _is(pid: int, method: str, sid: str | None = None, value: str | None = None)
         (lambda rs: [r for r in rs if r.get("sessionId") != "t2"], "attached: 1 session/new"),
         (lambda rs: [r for r in rs if not (r["pid"] == 22 and r.get("method") == "session/prompt" and r.get("sessionId") == "t1")], "T1"),
         (lambda rs: [*rs, _start(23), _request(23, "initialize", protocolVersion=1)], "qualification: 2 launches"),
-        (lambda rs: [{**r, "sessionId": "q3"} if r.get("sessionId") == "q4" and r.get("method") == "session/set_config_option" else r for r in rs], "A5"),
+        (
+            lambda rs: [
+                {**r, "sessionId": "q3"} if r.get("sessionId") == "q4" and r.get("method") == "session/set_config_option" else r for r in rs
+            ],
+            "A5",
+        ),
         (lambda rs: _drop(rs, _is(22, "session/set_config_option", "t1", "compaction")), "strategy"),
-        (lambda rs: [{**r, "value": {"compaction": "hybrid", "hybrid": "compaction"}[r["value"]]}
-                     if r.get("configId") == "context_strategy" and r["value"] in ("compaction", "hybrid") else r for r in rs], "strategy"),
-        (lambda rs: [{**r, "sessionId": "t2"} if r.get("configId") == "context_strategy" and r["value"] == "hybrid" else r for r in rs], "strategy"),
-        (lambda rs: [r for i, r in enumerate(rs) if not (r.get("method") == "session/prompt" and r.get("sessionId") == "t1"
-                     and i < next(j for j, x in enumerate(rs) if x.get("value") == "sliding_window"))], "T1"),
+        (
+            lambda rs: [
+                {**r, "value": {"compaction": "hybrid", "hybrid": "compaction"}[r["value"]]}
+                if r.get("configId") == "context_strategy" and r["value"] in ("compaction", "hybrid")
+                else r
+                for r in rs
+            ],
+            "strategy",
+        ),
+        (
+            lambda rs: [{**r, "sessionId": "t2"} if r.get("configId") == "context_strategy" and r["value"] == "hybrid" else r for r in rs],
+            "strategy",
+        ),
+        (
+            lambda rs: [
+                r
+                for i, r in enumerate(rs)
+                if not (
+                    r.get("method") == "session/prompt"
+                    and r.get("sessionId") == "t1"
+                    and i < next(j for j, x in enumerate(rs) if x.get("value") == "sliding_window")
+                )
+            ],
+            "T1",
+        ),
         (lambda rs: _drop(rs, _is(22, "session/new", "t2")), "attached: 1 session/new"),
         (lambda rs: [*rs, _strategy(22, "t2", "hybrid")], "T2"),
-        (lambda rs: [{**r, "value": "compaction"} if r.get("sessionId") == "t2" and r.get("configId") == "context_strategy" else r for r in rs], "T2"),
+        (
+            lambda rs: [
+                {**r, "value": "compaction"} if r.get("sessionId") == "t2" and r.get("configId") == "context_strategy" else r for r in rs
+            ],
+            "T2",
+        ),
         (lambda rs: [*_drop(rs, _is(22, "session/set_config_option", "t2", "hybrid")), _strategy(22, "t2", "hybrid")], "T2"),
         (lambda rs: _drop(rs, _is(22, "session/set_config_option", "t2", "chat")), "T2"),
         (lambda rs: _drop(rs, _is(22, "session/set_config_option", "t2", "hybrid")), "T2"),
         (lambda rs: [*rs, _mode(22, "t2", "agent")], "T2"),
         (lambda rs: _insert_after(rs, _is(22, "session/set_config_option", "t2", "hybrid"), _strategy(22, "t2", "hybrid")), "T2"),
-        (lambda rs: [r for r in rs if not _is(22, "session/set_config_option", "t1", "sliding_window")(r)][:23]
-                    + [_strategy(22, "t1", "sliding_window")] + [r for r in rs if not _is(22, "session/set_config_option", "t1", "sliding_window")(r)][23:],
-         "boundar"),
+        (
+            lambda rs: (
+                [r for r in rs if not _is(22, "session/set_config_option", "t1", "sliding_window")(r)][:23]
+                + [_strategy(22, "t1", "sliding_window")]
+                + [r for r in rs if not _is(22, "session/set_config_option", "t1", "sliding_window")(r)][23:]
+            ),
+            "boundar",
+        ),
         (lambda rs: _drop(rs, lambda r: r is [x for x in rs if _is(22, "session/prompt", "t1")(x)][-1]), "prompts"),
         (lambda rs: _drop(rs, _is(22, "session/prompt", "t2")), "prompts"),
         (lambda rs: [*rs, _prompt(22, "t2")], "prompts"),
         (lambda rs: _insert_after(rs, _is(21, "session/prompt", "q2"), _prompt(21, "q2")), "prompts"),
-        (lambda rs: _insert_after(_drop(rs, _is(22, "session/prompt", "t2")), lambda r: r is [x for x in rs if _is(22, "session/prompt", "t1")(x)][-1],
-                                  _prompt(22, "t1")), "prompts"),
+        (
+            lambda rs: _insert_after(
+                _drop(rs, _is(22, "session/prompt", "t2")),
+                lambda r: r is [x for x in rs if _is(22, "session/prompt", "t1")(x)][-1],
+                _prompt(22, "t1"),
+            ),
+            "prompts",
+        ),
     ],
-    ids=["negative-control-made-a-session", "no-a5-session", "a5-no-persisted-setter", "a5-persisted-agent", "a5-ended-on-agent",
-         "a5-never-left-chat", "a5-prompted", "a5-not-first", "no-a2-switch", "agent-prompt", "permission", "s2-empty", "s1-empty",
-         "no-b2-session", "t1-empty", "two-qualification-launches", "a5-stale-s3-setter", "strategy-omitted", "strategy-reordered",
-         "strategy-on-wrong-session", "t1-no-content-before-strategy", "b2-new-session-missing", "strategy-on-t2", "t2-persisted-strategy-mismatch",
-         "t2-strategy-after-its-prompt", "t2-no-persisted-mode", "t2-no-persisted-strategy", "t2-mode-after-its-prompt",
-         "t2-extra-leading-strategy", "t1-strategy-off-its-boundary", "t1-final-prompt-missing", "t2-no-prompt", "t2-extra-prompt",
-         "s2-extra-prompt", "prompt-moved-from-t2-to-t1"],
+    ids=[
+        "negative-control-made-a-session",
+        "no-a5-session",
+        "a5-no-persisted-setter",
+        "a5-persisted-agent",
+        "a5-ended-on-agent",
+        "a5-never-left-chat",
+        "a5-prompted",
+        "a5-not-first",
+        "no-a2-switch",
+        "agent-prompt",
+        "permission",
+        "s2-empty",
+        "s1-empty",
+        "no-b2-session",
+        "t1-empty",
+        "two-qualification-launches",
+        "a5-stale-s3-setter",
+        "strategy-omitted",
+        "strategy-reordered",
+        "strategy-on-wrong-session",
+        "t1-no-content-before-strategy",
+        "b2-new-session-missing",
+        "strategy-on-t2",
+        "t2-persisted-strategy-mismatch",
+        "t2-strategy-after-its-prompt",
+        "t2-no-persisted-mode",
+        "t2-no-persisted-strategy",
+        "t2-mode-after-its-prompt",
+        "t2-extra-leading-strategy",
+        "t1-strategy-off-its-boundary",
+        "t1-final-prompt-missing",
+        "t2-no-prompt",
+        "t2-extra-prompt",
+        "s2-extra-prompt",
+        "prompt-moved-from-t2-to-t1",
+    ],
 )
 def test_each_walk_failure_is_a_problem(change, expected: str) -> None:
     problems = _walk(change(copy.deepcopy(_walk_passing())))
@@ -912,11 +1079,16 @@ def test_the_negative_control_label_shows_an_extra_session() -> None:
 
 def test_the_walk_summary_names_each_sessions_steps() -> None:
     summary = rehearsal.walk_summary(_walk_passing())
-    assert [(s["profile"], [x["session"] for x in s["sessions"]]) for s in summary] == [("qualification", ["q1", "q2", "q3", "q4"]), ("attached", ["t1", "t2"])]
+    assert [(s["profile"], [x["session"] for x in s["sessions"]]) for s in summary] == [
+        ("qualification", ["q1", "q2", "q3", "q4"]),
+        ("attached", ["t1", "t2"]),
+    ]
     assert summary[0]["sessions"][3] == {"session": "q4", "steps": ["mode=chat"]}
     assert summary[0]["sessions"][2]["steps"] == ["mode=chat", "prompt(chat)", "mode=agent", "mode=chat"]
     assert [step for step in summary[1]["sessions"][0]["steps"] if step.startswith("strategy=")] == [
-        "strategy=sliding_window", "strategy=compaction", "strategy=hybrid"
+        "strategy=sliding_window",
+        "strategy=compaction",
+        "strategy=hybrid",
     ]
 
 
@@ -946,7 +1118,9 @@ def test_the_walk_check_writes_a_new_receipt(tmp_path, monkeypatch) -> None:
     assert (receipt["schema"], receipt["passed"], receipt["problems"]) == (rehearsal.ZED_WALK_RECEIPT_SCHEMA, True, [])
     assert [s["profile"] for s in receipt["walk"]] == ["qualification", "attached"] and receipt["double_records"] == walked
     assert receipt["negative_control"] == {
-        "action": "a new thread from the empty S4 (r6's A5 defect, reproduced on purpose)", "expected": "no session/new", "result": "no session/new",
+        "action": "a new thread from the empty S4 (r6's A5 defect, reproduced on purpose)",
+        "expected": "no session/new",
+        "result": "no session/new",
     }
     with pytest.raises(FileExistsError):
         rehearsal.zed_check(fixture_path, out, walk=True)
@@ -988,8 +1162,19 @@ def test_a_passing_handshake_rehearsal_has_no_problem() -> None:
         (lambda rs: [*rs, _request(31, "session/load")], "session/load"),
         (lambda rs: [], "never started"),
     ],
-    ids=["approved", "cancelled", "no-a2-prompt", "no-agent-switch", "agent-prompt-before-switch", "extra-session", "attached-launch",
-         "second-qualification-launch", "argv", "load", "empty"],
+    ids=[
+        "approved",
+        "cancelled",
+        "no-a2-prompt",
+        "no-agent-switch",
+        "agent-prompt-before-switch",
+        "extra-session",
+        "attached-launch",
+        "second-qualification-launch",
+        "argv",
+        "load",
+        "empty",
+    ],
 )
 def test_each_handshake_failure_is_a_problem(change, expected: str) -> None:
     problems = _handshake(change(copy.deepcopy(_handshake_passing())))
@@ -1024,7 +1209,10 @@ def test_the_handshake_check_writes_a_new_receipt(tmp_path, monkeypatch) -> None
     assert rehearsal.main(["--zed-handshake-check", str(fixture_path), "--out", str(out)]) == 0
     receipt = json.loads(out.read_text(encoding="utf-8"))
     assert (receipt["schema"], receipt["passed"], receipt["problems"]) == (rehearsal.ZED_HANDSHAKE_RECEIPT_SCHEMA, True, [])
-    assert receipt["handshake"][0]["sessions"] == [{"session": "h1", "steps": rehearsal.HANDSHAKE_STEPS}] and receipt["permission_outcomes"] == []
+    assert (
+        receipt["handshake"][0]["sessions"] == [{"session": "h1", "steps": rehearsal.HANDSHAKE_STEPS}]
+        and receipt["permission_outcomes"] == []
+    )
     with pytest.raises(FileExistsError):
         rehearsal.zed_check(fixture_path, out, handshake=True)
 
@@ -1053,13 +1241,27 @@ def _dress_passing(early: bool = True) -> list[dict]:
     where Zed applies T1's persisted Chat and the driver sets Hybrid (B2's original Chat/Hybrid state, which Zed persisted
     from T1 when B2 ran last), then B2's prompt; back on T1 for B4.2 to B8.7 with the strategy changes at their
     boundaries. B2 last: the walk's own attached order."""
-    attached = [_start(43, args=ATTACHED_ARGS), _request(43, "initialize", protocolVersion=1), _new(43, "t1"), _mode(43, "t1", "chat"), _prompt(43, "t1")]
+    attached = [
+        _start(43, args=ATTACHED_ARGS),
+        _request(43, "initialize", protocolVersion=1),
+        _new(43, "t1"),
+        _mode(43, "t1", "chat"),
+        _prompt(43, "t1"),
+    ]
     t2 = [_new(43, "t2"), _mode(43, "t2", "chat"), _strategy(43, "t2", "hybrid"), _prompt(43, "t2")]
     rest = [_prompt(43, "t1"), _strategy(43, "t1", "sliding_window"), _prompt(43, "t1"), _strategy(43, "t1", "compaction"), _prompt(43, "t1"),
             _prompt(43, "t1"), _prompt(43, "t1"), _strategy(43, "t1", "hybrid"), _prompt(43, "t1")]  # fmt: skip
     if early:
         return [*_dress_qualification(), *attached, *t2, *rest]
-    return [*_dress_qualification(), *attached, *rest, _new(43, "t2"), _mode(43, "t2", "chat"), _strategy(43, "t2", "hybrid"), _prompt(43, "t2")]
+    return [
+        *_dress_qualification(),
+        *attached,
+        *rest,
+        _new(43, "t2"),
+        _mode(43, "t2", "chat"),
+        _strategy(43, "t2", "hybrid"),
+        _prompt(43, "t2"),
+    ]
 
 
 def _dress(records: list[dict], early: bool = True, alive=lambda pid: False) -> list[str]:
@@ -1074,8 +1276,14 @@ def test_a_passing_dress_rehearsal_has_no_problem(early: bool) -> None:
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
-        (lambda rs: [*rs, {"pid": 41, "event": "permission", "outcome": {"outcome": "selected", "optionId": "approve"}}], "permission outcome"),
-        (lambda rs: [*rs, {"pid": 41, "event": "permission", "outcome": {"outcome": "selected", "optionId": "cancel"}}], "permission outcome"),
+        (
+            lambda rs: [*rs, {"pid": 41, "event": "permission", "outcome": {"outcome": "selected", "optionId": "approve"}}],
+            "permission outcome",
+        ),
+        (
+            lambda rs: [*rs, {"pid": 41, "event": "permission", "outcome": {"outcome": "selected", "optionId": "cancel"}}],
+            "permission outcome",
+        ),
         (lambda rs: _drop(rs, _is(41, "session/prompt", "d1", None)), "L1"),
         (lambda rs: [r for r in rs if not (r["pid"] == 41 and r.get("mode") == "agent" and r.get("method") == "session/prompt")], "L1"),
         (lambda rs: _insert_after(rs, _is(42, "session/prompt", "r1"), _prompt(42, "r1", "agent")), "Agent"),
@@ -1084,10 +1292,21 @@ def test_a_passing_dress_rehearsal_has_no_problem(early: bool) -> None:
         (lambda rs: _drop(rs, _is(42, "session/set_config_option", "r3")), "restart drill"),
         (lambda rs: _insert_after(rs, _is(42, "session/set_config_option", "r3"), _prompt(42, "r3")), "restart drill"),
         (lambda rs: [r for r in rs if r.get("sessionId") != "r3"], "restart drill"),
-        (lambda rs: [*rs, _start(44, args=ATTACHED_ARGS), _request(44, "initialize", protocolVersion=1), _new(44, "t9")], "attached: 2 launches"),
+        (
+            lambda rs: [*rs, _start(44, args=ATTACHED_ARGS), _request(44, "initialize", protocolVersion=1), _new(44, "t9")],
+            "attached: 2 launches",
+        ),
         (lambda rs: _insert_after(rs, _is(43, "session/prompt", "t2"), _new(43, "t3")), "attached: 3 session/new"),
-        (lambda rs: [*rs[: rs.index(next(r for r in rs if _is(43, "session/prompt", "t1")(r)))], _new(43, "t2"), _mode(43, "t2", "chat"), _prompt(43, "t2"),
-                     *[r for r in rs[rs.index(next(r for r in rs if _is(43, "session/prompt", "t1")(r))):] if r.get("sessionId") != "t2"]], "T2"),
+        (
+            lambda rs: [
+                *rs[: rs.index(next(r for r in rs if _is(43, "session/prompt", "t1")(r)))],
+                _new(43, "t2"),
+                _mode(43, "t2", "chat"),
+                _prompt(43, "t2"),
+                *[r for r in rs[rs.index(next(r for r in rs if _is(43, "session/prompt", "t1")(r))) :] if r.get("sessionId") != "t2"],
+            ],
+            "T2",
+        ),
         (lambda rs: [r for r in rs if r.get("sessionId") != "t2"] + [_new(43, "t2"), _mode(43, "t2", "chat"), _prompt(43, "t2")], "T2"),
         (lambda rs: _insert_after(rs, _is(43, "session/set_config_option", "t2", "hybrid"), _strategy(43, "t2", "hybrid")), "T2"),
         (lambda rs: _drop(rs, _is(43, "session/set_config_option", "t2", "chat")), "T2"),
@@ -1096,11 +1315,35 @@ def test_a_passing_dress_rehearsal_has_no_problem(early: bool) -> None:
         (lambda rs: _drop(rs, _is(43, "session/set_config_option", "t1", "compaction")), "strategy"),
         (lambda rs: _drop(rs, lambda r: r is [x for x in rs if _is(43, "session/prompt", "t1")(x)][-1]), "prompts"),
         (lambda rs: [*rs, _request(43, "session/load")], "session/load"),
-        (lambda rs: [{**r, "args": ARGS[:-1]} if r["event"] == "start" and r["pid"] == 42 else r for r in rs], "not a generated Zed launch"),
+        (
+            lambda rs: [{**r, "args": ARGS[:-1]} if r["event"] == "start" and r["pid"] == 42 else r for r in rs],
+            "not a generated Zed launch",
+        ),
     ],
-    ids=["approved", "cancelled", "no-a1-prompt", "no-a2-prompt", "agent-prompt-in-restart", "no-restart-drill", "r1-two-prompts",
-         "r3-no-persisted-chat", "r3-prompted", "no-r3", "second-attached-launch", "t1-replaced-by-a-new-session", "t2-before-b3.1",
-         "t2-last-in-early-branch", "t2-extra-strategy", "t2-no-persisted-chat", "t2-no-hybrid", "t2-compaction-not-hybrid", "strategy-omitted", "t1-final-prompt-missing", "load", "argv"],
+    ids=[
+        "approved",
+        "cancelled",
+        "no-a1-prompt",
+        "no-a2-prompt",
+        "agent-prompt-in-restart",
+        "no-restart-drill",
+        "r1-two-prompts",
+        "r3-no-persisted-chat",
+        "r3-prompted",
+        "no-r3",
+        "second-attached-launch",
+        "t1-replaced-by-a-new-session",
+        "t2-before-b3.1",
+        "t2-last-in-early-branch",
+        "t2-extra-strategy",
+        "t2-no-persisted-chat",
+        "t2-no-hybrid",
+        "t2-compaction-not-hybrid",
+        "strategy-omitted",
+        "t1-final-prompt-missing",
+        "load",
+        "argv",
+    ],
 )
 def test_each_dress_failure_is_a_problem(change, expected: str) -> None:
     problems = _dress(change(copy.deepcopy(_dress_passing())))
@@ -1147,8 +1390,15 @@ def test_the_dress_check_writes_a_new_receipt(tmp_path, monkeypatch) -> None:
     out = tmp_path / "dress" / "receipt.json"
     assert rehearsal.main(["--zed-dress-check", str(fixture_path), "--out", str(out)]) == 0
     receipt = json.loads(out.read_text(encoding="utf-8"))
-    assert (receipt["schema"], receipt["passed"], receipt["problems"], receipt["b2_early"]) == (rehearsal.ZED_DRESS_RECEIPT_SCHEMA, True, [], True)
-    assert [s["profile"] for s in receipt["dress"]] == ["qualification", "qualification", "attached"] and receipt["permission_outcomes"] == []
+    assert (receipt["schema"], receipt["passed"], receipt["problems"], receipt["b2_early"]) == (
+        rehearsal.ZED_DRESS_RECEIPT_SCHEMA,
+        True,
+        [],
+        True,
+    )
+    assert [s["profile"] for s in receipt["dress"]] == ["qualification", "qualification", "attached"] and receipt[
+        "permission_outcomes"
+    ] == []
     with pytest.raises(FileExistsError):
         rehearsal.zed_check(fixture_path, out, dress=True)
 

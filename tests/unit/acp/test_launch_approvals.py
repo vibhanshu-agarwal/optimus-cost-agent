@@ -52,6 +52,7 @@ def _sample_diagnostic_grant(
     )
     return replace(unsigned, record_hmac=compute_grant_hmac(unsigned, hmac_key=hmac_key))
 
+
 # --- Fake keyring backend for unit testing ---
 
 
@@ -260,7 +261,7 @@ class TestOneShotHandle:
     def test_handle_uses_unpadded_base64url(self) -> None:
         nonce = b"\xff" * 32
         handle = derive_one_shot_handle(nonce)
-        suffix = handle[len("p996_"):]
+        suffix = handle[len("p996_") :]
         # Unpadded base64url: no '=' padding, no '+' or '/'.
         assert "=" not in suffix
         assert "+" not in suffix
@@ -570,7 +571,6 @@ class TestDiagnosticGrant:
         assert exc_info.value.code == "GRANT_INTEGRITY_FAILURE"
 
 
-
 # --- Task 3 Step 4: Additional coverage for concurrency, boundary, and policy ---
 
 
@@ -620,22 +620,16 @@ class TestOneShotConcurrency:
             t.join()
 
         # Every thread must report a result (no silent crashes).
-        assert len(results) == num_threads, (
-            f"Expected {num_threads} results, got {len(results)}: {results}"
-        )
+        assert len(results) == num_threads, f"Expected {num_threads} results, got {len(results)}: {results}"
         # Exactly one succeeds.
         successes = [r for r in results if r == "success"]
-        assert len(successes) == 1, (
-            f"Expected exactly 1 success, got {len(successes)}: {results}"
-        )
+        assert len(successes) == 1, f"Expected exactly 1 success, got {len(successes)}: {results}"
         # Every failure must be a proper coded error, not an uncaught exception.
         failures = [r for r in results if r != "success"]
         for f in failures:
             assert f.startswith("error:"), f"Unexpected result (not a coded error): {f}"
-            code = f[len("error:"):]
-            assert code in ("ONE_SHOT_NOT_FOUND", "LOCK_CONTENTION"), (
-                f"Unexpected error code: {code}"
-            )
+            code = f[len("error:") :]
+            assert code in ("ONE_SHOT_NOT_FOUND", "LOCK_CONTENTION"), f"Unexpected error code: {code}"
 
 
 class TestRecordSizeBoundary:
@@ -913,6 +907,7 @@ def _build_padded_record(*, target_bytes: int, hmac_key: bytes) -> ApprovalRecor
 
     return padded
 
+
 def test_client_mcp_policy_constant_is_not_launch_policy() -> None:
     """P11-FU-9 Task 2: client MCP policy must not reuse launch approval policy."""
     from optimus.mcp.client_trust import MCP_POLICY_COMPATIBILITY
@@ -927,15 +922,9 @@ def test_client_mcp_keyed_credential_fingerprint_is_domain_separated() -> None:
 
     hmac_key = b"0" * 32
     same_value = "raw-secret-value"
-    fp_header = compute_client_mcp_credential_fingerprint(
-        same_value, kind="header", name="authorization", index=0, hmac_key=hmac_key
-    )
-    fp_env = compute_client_mcp_credential_fingerprint(
-        same_value, kind="env", name="authorization", index=0, hmac_key=hmac_key
-    )
-    fp_query = compute_client_mcp_credential_fingerprint(
-        same_value, kind="query", name="authorization", index=0, hmac_key=hmac_key
-    )
+    fp_header = compute_client_mcp_credential_fingerprint(same_value, kind="header", name="authorization", index=0, hmac_key=hmac_key)
+    fp_env = compute_client_mcp_credential_fingerprint(same_value, kind="env", name="authorization", index=0, hmac_key=hmac_key)
+    fp_query = compute_client_mcp_credential_fingerprint(same_value, kind="query", name="authorization", index=0, hmac_key=hmac_key)
     fp_header_other_index = compute_client_mcp_credential_fingerprint(
         same_value, kind="header", name="authorization", index=1, hmac_key=hmac_key
     )
@@ -943,10 +932,7 @@ def test_client_mcp_keyed_credential_fingerprint_is_domain_separated() -> None:
     assert fp_header != fp_env != fp_query
     assert fp_header != fp_header_other_index
     assert (
-        compute_client_mcp_credential_fingerprint(
-            same_value, kind="header", name="authorization", index=0, hmac_key=hmac_key
-        )
-        == fp_header
+        compute_client_mcp_credential_fingerprint(same_value, kind="header", name="authorization", index=0, hmac_key=hmac_key) == fp_header
     )
 
 

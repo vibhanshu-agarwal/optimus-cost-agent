@@ -44,9 +44,7 @@ def _tool_payload(result: object) -> str:
         text = getattr(item, "text", None)
         if text:
             chunks.append(str(text))
-    structured = getattr(result, "structuredContent", None) or getattr(
-        result, "structured_content", None
-    )
+    structured = getattr(result, "structuredContent", None) or getattr(result, "structured_content", None)
     if structured is not None:
         chunks.append(json.dumps(structured, default=str))
     chunks.append(repr(result))
@@ -54,9 +52,7 @@ def _tool_payload(result: object) -> str:
 
 
 def _structured(result: object) -> dict:
-    structured = getattr(result, "structuredContent", None) or getattr(
-        result, "structured_content", None
-    )
+    structured = getattr(result, "structuredContent", None) or getattr(result, "structured_content", None)
     if isinstance(structured, dict):
         return structured
     for item in getattr(result, "content", ()) or ():
@@ -121,10 +117,7 @@ def capability_ledger(tmp_path: Path):
                 store_admin_password=password,
             )
             manager = LifecycleManager(config, bootstrap)
-            conninfo = (
-                f"host=127.0.0.1 port={pg_port} user=handoff password={password} "
-                "dbname=postgres connect_timeout=5"
-            )
+            conninfo = f"host=127.0.0.1 port={pg_port} user=handoff password={password} dbname=postgres connect_timeout=5"
             try:
                 started = manager.start()
                 if not started.running:
@@ -336,10 +329,7 @@ async def test_activation_blocked_until_all_active_readers_report_support_live(
         arguments={"schema_id": "handoff.v1", "action": "activate_writer"},
     )
     assert _is_tool_error(blocked) is True
-    assert any(
-        part in _tool_payload(blocked).lower()
-        for part in ("activation_blocked", "readers_not_ready", "stale", "missing")
-    )
+    assert any(part in _tool_payload(blocked).lower() for part in ("activation_blocked", "readers_not_ready", "stale", "missing"))
 
     # Codex catches up — activation may proceed.
     caught_up, _ = await _mcp_call_tool(
@@ -386,10 +376,7 @@ async def test_non_admin_cannot_retire_or_activate_writer_live(capability_ledger
     )
     assert _is_tool_error(denied_retire) is True
     retire_payload = _tool_payload(denied_retire).lower()
-    assert any(
-        part in retire_payload
-        for part in ("admin_required", "scope_not_permitted", "role_not_permitted")
-    ), retire_payload
+    assert any(part in retire_payload for part in ("admin_required", "scope_not_permitted", "role_not_permitted")), retire_payload
 
     denied_activate, _ = await _mcp_call_tool(
         harness["endpoint"],
@@ -401,10 +388,7 @@ async def test_non_admin_cannot_retire_or_activate_writer_live(capability_ledger
     )
     assert _is_tool_error(denied_activate) is True
     activate_payload = _tool_payload(denied_activate).lower()
-    assert any(
-        part in activate_payload
-        for part in ("admin_required", "scope_not_permitted", "role_not_permitted")
-    ), activate_payload
+    assert any(part in activate_payload for part in ("admin_required", "scope_not_permitted", "role_not_permitted")), activate_payload
 
 
 @pytest.mark.asyncio

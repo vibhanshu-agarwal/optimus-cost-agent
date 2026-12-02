@@ -41,9 +41,21 @@ RECEIPTS = "receipts.jsonl"
 EXIT_REFUSED = 3
 EXIT_MISMATCH = 4
 # A receipt is proof only when it is exactly the receipt this tool writes for that entry under that grant.
-_RECEIPT_FIELDS = frozenset({
-    "schema", "name", "sha256", "run_id", "source", "target", "end_status", "end_basis", "disposition", "class_digest", "utc",
-})
+_RECEIPT_FIELDS = frozenset(
+    {
+        "schema",
+        "name",
+        "sha256",
+        "run_id",
+        "source",
+        "target",
+        "end_status",
+        "end_basis",
+        "disposition",
+        "class_digest",
+        "utc",
+    }
+)
 _POSITIVE_ENDS = frozenset({"not_found", "replaced", "terminated", "proc_absent"})
 _DISPOSITIONS = frozenset({"archived", "reconciled"})
 _UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?\+00:00")
@@ -78,10 +90,15 @@ def _entry(path: Path) -> dict[str, object]:
     if path.name != f"{run_id}.json":
         return {**found, "disposition": "keep", "reason": "misfiled"}
     status, basis = run_context.process_end_status(root["pid"], root["creation_time"])  # type: ignore[index]
-    found.update({
-        "worktree": worktree, "root_pid": root["pid"], "root_creation_time": root["creation_time"],  # type: ignore[index]
-        "end_status": status, "end_basis": basis,
-    })
+    found.update(
+        {
+            "worktree": worktree,
+            "root_pid": root["pid"],
+            "root_creation_time": root["creation_time"],  # type: ignore[index]
+            "end_status": status,
+            "end_basis": basis,
+        }
+    )
     if not isinstance(worktree, str):
         return {**found, "worktree_exists": None, "disposition": "keep", "reason": "worktree_unrecorded"}
     found["worktree_exists"] = Path(worktree).exists()
@@ -109,9 +126,15 @@ def inventory(registry: Path) -> dict[str, object]:
     for entry in entries:
         reasons[str(entry["reason"])] = reasons.get(str(entry["reason"]), 0) + 1
     return {
-        "schema": MANIFEST_SCHEMA, "registry": str(registry), "taken_utc": datetime.now(timezone.utc).isoformat(),
-        "platform": sys.platform, "total": len(entries), "eligible": len(eligible), "reasons": reasons,
-        "class_digest": class_digest(eligible), "entries": entries,
+        "schema": MANIFEST_SCHEMA,
+        "registry": str(registry),
+        "taken_utc": datetime.now(timezone.utc).isoformat(),
+        "platform": sys.platform,
+        "total": len(entries),
+        "eligible": len(eligible),
+        "reasons": reasons,
+        "class_digest": class_digest(eligible),
+        "entries": entries,
     }
 
 
@@ -138,8 +161,12 @@ def _receipts(ended: Path) -> list[dict[str, object]]:
             receipt = json.loads(line)
         except ValueError:
             raise ReceiptsUnreadable(number) from None
-        if not isinstance(receipt, dict) or receipt.get("schema") != RECEIPT_SCHEMA or set(receipt) != _RECEIPT_FIELDS \
-                or not all(isinstance(value, str) for value in receipt.values()):
+        if (
+            not isinstance(receipt, dict)
+            or receipt.get("schema") != RECEIPT_SCHEMA
+            or set(receipt) != _RECEIPT_FIELDS
+            or not all(isinstance(value, str) for value in receipt.values())
+        ):
             raise ReceiptsUnreadable(number)
         found.append(receipt)
     return found
@@ -156,10 +183,16 @@ def _append_receipt(ended: Path, receipt: dict[str, object]) -> None:
 def _receipt(planned: dict[str, object], manifest: dict[str, object], disposition: str) -> dict[str, object]:
     registry = Path(str(manifest["registry"]))
     return {
-        "name": planned["name"], "sha256": planned["sha256"], "run_id": planned["run_id"],
-        "source": str(registry / str(planned["name"])), "target": str(registry / ENDED_FOLDER / str(planned["name"])),
-        "end_status": planned["end_status"], "end_basis": planned["end_basis"], "disposition": disposition,
-        "class_digest": manifest["class_digest"], "utc": datetime.now(timezone.utc).isoformat(),
+        "name": planned["name"],
+        "sha256": planned["sha256"],
+        "run_id": planned["run_id"],
+        "source": str(registry / str(planned["name"])),
+        "target": str(registry / ENDED_FOLDER / str(planned["name"])),
+        "end_status": planned["end_status"],
+        "end_basis": planned["end_basis"],
+        "disposition": disposition,
+        "class_digest": manifest["class_digest"],
+        "utc": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -218,7 +251,8 @@ def archive(manifest: dict[str, object], granted_digest: str, *, execute: bool) 
     ended = registry / ENDED_FOLDER
     findings, foreign = _receipt_findings(manifest, _receipts(ended))
     outcomes: list[dict[str, object]] = [
-        {"name": problem.split(": ", 1)[0], "outcome": "refused", "reason": "foreign_receipt_in_class"} for problem in foreign]
+        {"name": problem.split(": ", 1)[0], "outcome": "refused", "reason": "foreign_receipt_in_class"} for problem in foreign
+    ]
     for planned in planned_entries:
         name, digest = str(planned["name"]), str(planned["sha256"])
         source, target = registry / name, ended / name
@@ -226,8 +260,11 @@ def archive(manifest: dict[str, object], granted_digest: str, *, execute: bool) 
         finding = findings[name]
         if finding is None:
             archived = target.exists() and _digest(target.read_bytes()) == digest and not source.exists()
-            outcomes.append({**outcome, "outcome": "already_archived"} if archived
-                            else {**outcome, "outcome": "refused", "reason": "receipt_without_archive"})
+            outcomes.append(
+                {**outcome, "outcome": "already_archived"}
+                if archived
+                else {**outcome, "outcome": "refused", "reason": "receipt_without_archive"}
+            )
             continue
         if finding != "0 receipts":
             outcomes.append({**outcome, "outcome": "refused", "reason": f"receipt_mismatch:{finding}"})
@@ -283,8 +320,9 @@ def verify(manifest: dict[str, object]) -> tuple[int, list[str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m tools.testing.registry_maintenance",
-                                     description="Inventory, archive or verify run-context registry entries.")
+    parser = argparse.ArgumentParser(
+        prog="python -m tools.testing.registry_maintenance", description="Inventory, archive or verify run-context registry entries."
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     taken = commands.add_parser("inventory", help="read-only: write a manifest of every entry and the eligible class")
     taken.add_argument("--registry", type=Path, default=None, help="registry folder (default: this host's)")

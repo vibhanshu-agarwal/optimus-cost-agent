@@ -32,12 +32,7 @@ def reject_network_endpoint_address(address: object) -> None:
         lowered = address.strip().lower()
         if lowered.startswith(("tcp://", "http://", "https://")):
             raise LocalIpcError("client_mcp.ipc_network_endpoint")
-        if (
-            "\\" not in address
-            and "/" not in address
-            and address.count(":") == 1
-            and not address.lower().startswith("af_unix:")
-        ):
+        if "\\" not in address and "/" not in address and address.count(":") == 1 and not address.lower().startswith("af_unix:"):
             host, _, port = address.partition(":")
             if host and port.isdigit():
                 raise LocalIpcError("client_mcp.ipc_network_endpoint")
@@ -170,8 +165,7 @@ class PendingClientMcpCandidateEndpoint:
         listener = Listener(address, authkey=self._authkey)
         self._listener = listener
         self._generation += 1
-        self._thread = threading.Thread(target=self._serve, args=(listener, self._stop),
-                                        name=f"client-mcp-ipc-{kind}", daemon=True)
+        self._thread = threading.Thread(target=self._serve, args=(listener, self._stop), name=f"client-mcp-ipc-{kind}", daemon=True)
         self._thread.start()
 
     def _reap_listener_locked(self) -> None:
@@ -199,9 +193,16 @@ class PendingClientMcpCandidateEndpoint:
             with contextlib.suppress(OSError):
                 if sys.platform == "win32":
                     import _winapi
-                    handle = _winapi.CreateFile(endpoint[1], _winapi.GENERIC_READ | _winapi.GENERIC_WRITE,
-                                               0, _winapi.NULL, _winapi.OPEN_EXISTING,
-                                               _winapi.FILE_FLAG_OVERLAPPED, _winapi.NULL)
+
+                    handle = _winapi.CreateFile(
+                        endpoint[1],
+                        _winapi.GENERIC_READ | _winapi.GENERIC_WRITE,
+                        0,
+                        _winapi.NULL,
+                        _winapi.OPEN_EXISTING,
+                        _winapi.FILE_FLAG_OVERLAPPED,
+                        _winapi.NULL,
+                    )
                     _winapi.CloseHandle(handle)
                 else:
                     with socket.socket(socket.AF_UNIX) as wake:
@@ -211,11 +212,7 @@ class PendingClientMcpCandidateEndpoint:
             with contextlib.suppress(OSError, ValueError):
                 listener.close()
         # consume_snapshot() may stop the listener from inside _serve; never join self.
-        if (
-            thread is not None
-            and thread.is_alive()
-            and thread is not threading.current_thread()
-        ):
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=2.0)
         with self._lock:
             if self._generation == generation:
@@ -230,7 +227,7 @@ class PendingClientMcpCandidateEndpoint:
             conn = None
             try:
                 conn = listener.accept()
-            except (OSError, EOFError, ValueError):
+            except OSError, EOFError, ValueError:
                 # Closed/interrupted listener while stopping, or transient accept failure.
                 conn = None
             if conn is None:
@@ -304,10 +301,7 @@ class PendingClientMcpCandidateEndpoint:
 
 def _to_snapshot(candidate_id: str, candidate: PendingClientMcpCandidate) -> SafeCandidateSnapshot:
     identity = candidate.identity
-    summary = (
-        f"{identity.transport}:{identity.server_name}:{identity.canonical_target}:"
-        f"{list(identity.arguments)}"
-    )
+    summary = f"{identity.transport}:{identity.server_name}:{identity.canonical_target}:{list(identity.arguments)}"
     return SafeCandidateSnapshot(
         candidate_id=candidate_id,
         workspace_digest=candidate.workspace_digest,

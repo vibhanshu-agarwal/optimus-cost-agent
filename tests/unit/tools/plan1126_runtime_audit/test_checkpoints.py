@@ -13,11 +13,15 @@ from tools.plan1126_runtime_audit.checkpoints import CheckpointConflict, Checkpo
 def _concurrent_append(path: str, start, results) -> None:
     start.wait()
     try:
-        revision = CheckpointStore(path).append(
-            f"writer-{multiprocessing.current_process().pid}",
-            {"padding": "x" * 8_000_000},
-            expected_revision=0,
-        ).revision
+        revision = (
+            CheckpointStore(path)
+            .append(
+                f"writer-{multiprocessing.current_process().pid}",
+                {"padding": "x" * 8_000_000},
+                expected_revision=0,
+            )
+            .revision
+        )
         results.put(("ok", revision))
     except CheckpointConflict:
         results.put(("conflict", None))

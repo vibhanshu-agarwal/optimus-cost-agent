@@ -90,7 +90,15 @@ def write_data(repo: Path, executed: dict[str, int], *, touched: tuple[str, ...]
     return repo / ".coverage"
 
 
-ALL_FILES = ("alpha/__init__.py", "alpha/big.py", "alpha_extra/__init__.py", "alpha_extra/small.py", "beta/ns_module.py", "gamma/__init__.py", "gamma/handoff.py")
+ALL_FILES = (
+    "alpha/__init__.py",
+    "alpha/big.py",
+    "alpha_extra/__init__.py",
+    "alpha_extra/small.py",
+    "beta/ns_module.py",
+    "gamma/__init__.py",
+    "gamma/handoff.py",
+)
 
 
 def floors(report: dict) -> dict[str, tuple[float, bool]]:
@@ -99,7 +107,9 @@ def floors(report: dict) -> dict[str, tuple[float, bool]]:
 
 def test_a_low_required_package_fails_despite_a_high_aggregate(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
-    data = write_data(repo, {"alpha/big.py": 90, "alpha_extra/small.py": 10, "beta/ns_module.py": 2, "gamma/handoff.py": 10}, touched=ALL_FILES)
+    data = write_data(
+        repo, {"alpha/big.py": 90, "alpha_extra/small.py": 10, "beta/ns_module.py": 2, "gamma/handoff.py": 10}, touched=ALL_FILES
+    )
 
     report = gate.report_dataset(data, gate.load_groups(repo / "groups.json"), repo=repo)
 
@@ -112,7 +122,9 @@ def test_a_low_required_package_fails_despite_a_high_aggregate(tmp_path: Path) -
 def test_an_include_pattern_selects_its_package_only(tmp_path: Path) -> None:
     """`alpha` must not swallow `alpha_extra` (as `optimus` must not swallow `optimus_gateway`)."""
     repo = make_repo(tmp_path)
-    data = write_data(repo, {"alpha/big.py": 90, "alpha_extra/small.py": 0, "beta/ns_module.py": 10, "gamma/handoff.py": 10}, touched=ALL_FILES)
+    data = write_data(
+        repo, {"alpha/big.py": 90, "alpha_extra/small.py": 0, "beta/ns_module.py": 10, "gamma/handoff.py": 10}, touched=ALL_FILES
+    )
 
     rows = floors(gate.report_dataset(data, gate.load_groups(repo / "groups.json"), repo=repo))
 
@@ -132,7 +144,9 @@ def test_a_never_imported_file_counts_and_one_missing_from_the_data_is_refused(t
 
 def test_an_informational_group_below_its_floor_never_fails_the_gate(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
-    data = write_data(repo, {"alpha/big.py": 90, "alpha_extra/small.py": 10, "beta/ns_module.py": 10, "gamma/handoff.py": 3}, touched=ALL_FILES)
+    data = write_data(
+        repo, {"alpha/big.py": 90, "alpha_extra/small.py": 10, "beta/ns_module.py": 10, "gamma/handoff.py": 3}, touched=ALL_FILES
+    )
 
     report = gate.report_dataset(data, gate.load_groups(repo / "groups.json"), repo=repo)
 
@@ -159,7 +173,9 @@ def test_every_src_package_maps_to_exactly_one_group(tmp_path: Path, change, mes
 
     with pytest.raises(CoverageGateError, match=message):
         config = gate.load_groups(repo / "groups.json")
-        gate.validate_inventory(config, gate.discover_packages(gate.tracked_sources(repo)), gate.configured_sources(repo / "pyproject.toml"))
+        gate.validate_inventory(
+            config, gate.discover_packages(gate.tracked_sources(repo)), gate.configured_sources(repo / "pyproject.toml")
+        )
 
 
 def test_namespace_packages_are_discovered_from_the_git_index_only(tmp_path: Path) -> None:
@@ -195,7 +211,9 @@ def test_a_top_level_src_module_is_refused(tmp_path: Path) -> None:
     [(10000, 7949, "79", False), (200, 159, "80", True), (200, 158, "79", False), (200, 160, "80", True)],
     ids=["79.49", "79.5-compares-as-80", "79.0", "80"],
 )
-def test_the_floor_comparison_is_coverages_own_fail_under_rule(tmp_path: Path, statements: int, executed: int, compared: str, passed: bool) -> None:
+def test_the_floor_comparison_is_coverages_own_fail_under_rule(
+    tmp_path: Path, statements: int, executed: int, compared: str, passed: bool
+) -> None:
     """The rule pytest-cov's `--cov-fail-under`, pyproject's `fail_under` and `coverage report
     --fail-under` apply: the total rounded to the configured precision (0 here; Python's `round`, ties
     to even) against the floor. The measured value is kept beside the compared one."""
@@ -252,7 +270,9 @@ def test_run_mode_launches_the_one_fixed_selection_and_keeps_its_true_exit(tmp_p
     runner, calls = _stand_in(repo, 1, FULL)
     report_path = tmp_path / "out" / "report.json"
 
-    exit_code = gate.main(["--run-full-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path)], runner=runner, repo=repo)
+    exit_code = gate.main(
+        ["--run-full-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path)], runner=runner, repo=repo
+    )
 
     assert exit_code == 1
     [command] = calls
@@ -268,10 +288,22 @@ def test_report_mode_needs_the_identified_dataset(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
     runner, _ = _stand_in(repo, 0, FULL)
     report_path = tmp_path / "out" / "report.json"
-    assert gate.main(["--run-full-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path)], runner=runner, repo=repo) == 0
+    assert (
+        gate.main(["--run-full-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path)], runner=runner, repo=repo)
+        == 0
+    )
     record = report_path.with_suffix(".run.json")
 
-    args = ["--data-file", str(repo / ".coverage"), "--run-record", str(record), "--groups", str(repo / "groups.json"), "--report-json", str(tmp_path / "again.json")]
+    args = [
+        "--data-file",
+        str(repo / ".coverage"),
+        "--run-record",
+        str(record),
+        "--groups",
+        str(repo / "groups.json"),
+        "--report-json",
+        str(tmp_path / "again.json"),
+    ]
     assert gate.main(args, repo=repo) == 0
 
     write_data(repo, {"alpha/big.py": 1}, touched=ALL_FILES)  # a different dataset than the run recorded
@@ -337,7 +369,9 @@ def test_json_rows_that_are_not_repository_relative_fail_the_gate(tmp_path: Path
     monkeypatch.chdir(tmp_path)  # outside the repository root: rows would be keyed "repo/src/..."
 
     with pytest.raises(CoverageGateError, match="repository-relative"):
-        gate.report_dataset(write_data(repo, FULL, touched=ALL_FILES), gate.load_groups(repo / "groups.json"), repo=repo, json_out=tmp_path / "c.json")
+        gate.report_dataset(
+            write_data(repo, FULL, touched=ALL_FILES), gate.load_groups(repo / "groups.json"), repo=repo, json_out=tmp_path / "c.json"
+        )
 
 
 def test_a_dataset_that_cannot_be_exported_fails_the_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -348,7 +382,11 @@ def test_a_dataset_that_cannot_be_exported_fails_the_gate(tmp_path: Path, monkey
     blocked.mkdir()  # a folder where the JSON file should be: the export cannot write it
     report_path = tmp_path / "out" / "report.json"
 
-    exit_code = gate.main(["--run-full-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path), "--coverage-json", str(blocked)], runner=runner, repo=repo)
+    exit_code = gate.main(
+        ["--run-full-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path), "--coverage-json", str(blocked)],
+        runner=runner,
+        repo=repo,
+    )
 
     assert exit_code == 1
     [failure] = json.loads(report_path.read_text(encoding="utf-8"))["verdict"]["failures"]
@@ -364,7 +402,19 @@ def test_an_older_json_is_removed_before_the_gate_measures(tmp_path: Path, monke
     out.parent.mkdir()
     out.write_text("{}", encoding="utf-8")  # an earlier run's export
 
-    exit_code = gate.main(["--run-full-suite", "--groups", str(repo / "groups.json"), "--report-json", str(tmp_path / "out" / "r.json"), "--coverage-json", str(out)], runner=runner, repo=repo)
+    exit_code = gate.main(
+        [
+            "--run-full-suite",
+            "--groups",
+            str(repo / "groups.json"),
+            "--report-json",
+            str(tmp_path / "out" / "r.json"),
+            "--coverage-json",
+            str(out),
+        ],
+        runner=runner,
+        repo=repo,
+    )
 
     assert (exit_code, calls, out.exists()) == (1, [], False)  # no older export can pass as this run's
 
@@ -376,7 +426,11 @@ def test_a_failed_suite_still_exports_its_data_and_receipts_and_keeps_its_verdic
     report_path = tmp_path / "out" / "report.json"
     out = tmp_path / "out" / "coverage.json"
 
-    exit_code = gate.main(["--run-full-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path), "--coverage-json", str(out)], runner=runner, repo=repo)
+    exit_code = gate.main(
+        ["--run-full-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path), "--coverage-json", str(out)],
+        runner=runner,
+        repo=repo,
+    )
 
     assert exit_code == 1
     result = json.loads(report_path.read_text(encoding="utf-8"))
@@ -400,7 +454,10 @@ def test_a_run_record_names_the_clean_checkout_before_and_after_the_run(tmp_path
     runner, _ = _stand_in(repo, 0, FULL)
     report_path = tmp_path / "out" / "report.json"
 
-    assert gate.main(["--run-full-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path)], runner=runner, repo=repo) == 0
+    assert (
+        gate.main(["--run-full-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path)], runner=runner, repo=repo)
+        == 0
+    )
 
     record = json.loads(report_path.with_suffix(".run.json").read_text(encoding="utf-8"))
     head, tree = _git(repo, "rev-parse", "HEAD"), _git(repo, "rev-parse", "HEAD^{tree}")
@@ -459,28 +516,45 @@ def test_a_groups_policy_outside_the_repository_is_named_by_its_absolute_path(tm
 
 
 def test_ci_keeps_the_one_full_run_and_uploads_its_evidence_even_when_it_fails() -> None:
-    steps = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8"))["jobs"]["clean-environment-recheck"]["steps"]
+    steps = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8"))["jobs"][
+        "clean-environment-recheck"
+    ]["steps"]
     names = [step.get("name") for step in steps]
     position = names.index("optimus-check: pytest-coverage")
     gate_step, validity, copy, upload = steps[position : position + 4]
     assert (validity["name"], copy["name"], upload["name"]) == (
-        "Validate the product coverage run", "Keep the full run's run-context records", "Upload product coverage evidence")
+        "Validate the product coverage run",
+        "Keep the full run's run-context records",
+        "Upload product coverage evidence",
+    )
     # Plan 11.30 v5 I2: the same dataset's full-run validity, kept with the evidence; bash keeps its exit through tee.
     assert (validity["if"], validity["shell"]) == ("${{ !cancelled() }}", "bash")
     assert validity["run"] == (
         'uv run python -m tools.testing.coverage_products validate --coverage-json "${RUNNER_TEMP}/product-coverage/coverage.json" '
-        '--gate-report "${RUNNER_TEMP}/product-coverage/product-coverage-report.json" | tee "${RUNNER_TEMP}/product-coverage/validity.txt"')
+        '--gate-report "${RUNNER_TEMP}/product-coverage/product-coverage-report.json" | tee "${RUNNER_TEMP}/product-coverage/validity.txt"'
+    )
     assert shlex.split(gate_step["run"]) == [
-        "uv", "run", "python", "tools/check_product_coverage.py", "--run-full-suite", "--groups", "tools/product-coverage-groups.json",
-        "--report-json", "${RUNNER_TEMP}/product-coverage/product-coverage-report.json",
-        "--coverage-json", "${RUNNER_TEMP}/product-coverage/coverage.json",
+        "uv",
+        "run",
+        "python",
+        "tools/check_product_coverage.py",
+        "--run-full-suite",
+        "--groups",
+        "tools/product-coverage-groups.json",
+        "--report-json",
+        "${RUNNER_TEMP}/product-coverage/product-coverage-report.json",
+        "--coverage-json",
+        "${RUNNER_TEMP}/product-coverage/coverage.json",
     ]
     # No second suite exports the JSON: the one other pytest step (#620's live tier) runs after the upload, coverage off.
     pytest_steps = [step for step in steps if "pytest" in str(step.get("run", ""))]
     assert [step["name"] for step in pytest_steps] == ["Live tier: requires_redis"] and steps[-1] is pytest_steps[0]
     assert "--no-cov" in shlex.split(pytest_steps[0]["run"])
     assert copy["if"] == upload["if"] == "${{ !cancelled() }}"
-    assert copy["run"] == 'mkdir -p "${RUNNER_TEMP}/product-coverage/test-runs" && cp --parents tmp/test-runs/*/run.json "${RUNNER_TEMP}/product-coverage/test-runs/"'
+    assert (
+        copy["run"]
+        == 'mkdir -p "${RUNNER_TEMP}/product-coverage/test-runs" && cp --parents tmp/test-runs/*/run.json "${RUNNER_TEMP}/product-coverage/test-runs/"'
+    )
     assert upload["uses"].startswith("actions/upload-artifact@")
     assert upload["with"] == {
         "name": "product-coverage-${{ github.sha }}-${{ github.run_attempt }}",
@@ -491,9 +565,15 @@ def test_ci_keeps_the_one_full_run_and_uploads_its_evidence_even_when_it_fails()
 
 def test_the_repository_groups_cover_the_real_src_packages_exactly() -> None:
     config = gate.load_groups(REPO_ROOT / "tools" / "product-coverage-groups.json")
-    gate.validate_inventory(config, gate.discover_packages(gate.tracked_sources(REPO_ROOT)), gate.configured_sources(REPO_ROOT / "pyproject.toml"))
+    gate.validate_inventory(
+        config, gate.discover_packages(gate.tracked_sources(REPO_ROOT)), gate.configured_sources(REPO_ROOT / "pyproject.toml")
+    )
     required = {row.name: (row.packages, row.floor, row.enforced) for row in (*config.groups, *config.package_floors)}
-    assert required["optimus"] == (("optimus", "optimus_gateway", "optimus_security", "optimus_file_lock", "optimus_model_policy"), 80.0, True)
+    assert required["optimus"] == (
+        ("optimus", "optimus_gateway", "optimus_security", "optimus_file_lock", "optimus_model_policy"),
+        80.0,
+        True,
+    )
     assert required["context_engine"] == (("context_engine",), 80.0, True)
     assert required["optimus_model_policy"] == (("optimus_model_policy",), 80.0, True)
     assert required["evidence_handoff"][2] is False and config.aggregate.enforced is False

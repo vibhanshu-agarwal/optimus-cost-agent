@@ -47,7 +47,9 @@ _MAX_IGNORE_FILE_BYTES = 1024 * 1024
 _CASE_INSENSITIVE = sys.platform in ("win32", "darwin")
 _WINDOWS_PATH_ROOM: Final = 240  # below MAX_PATH, and below the shorter limit on folders
 _EXTENDED: Final = "\\\\?\\"
-_WINDOWS_DEVICES: Final = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$", *(f"{port}{n}" for port in ("com", "lpt") for n in "123456789¹²³")})
+_WINDOWS_DEVICES: Final = frozenset(
+    {"con", "prn", "aux", "nul", "conin$", "conout$", *(f"{port}{n}" for port in ("com", "lpt") for n in "123456789¹²³")}
+)
 
 ALLOWED = "allowed"
 REASON_TEXT = {
@@ -112,9 +114,7 @@ class FilePolicy:
     def revision(self) -> str:
         """The policy version bound to every ignore file consulted so far."""
         entries = sorted(
-            ("/".join((*folder, item.name)), item.sha256)
-            for folder, items in self._ignore_files.items()
-            for item in items or ()
+            ("/".join((*folder, item.name)), item.sha256) for folder, items in self._ignore_files.items() for item in items or ()
         )
         unavailable = sorted("/".join(folder) for folder, items in self._ignore_files.items() if items is None)
         digest = hashlib.sha256(repr((entries, unavailable)).encode("utf-8")).hexdigest()[:16]
@@ -169,7 +169,9 @@ class FilePolicy:
             if links and any(parts[:end] in links for end in range(1, len(parts) + 1)):
                 admitted = admits("/".join(parts))
             else:
-                admitted = _relative_parts("/".join(parts)) == parts and _parts_denial(parts) is None and self._ignored(parts, folders) is None
+                admitted = (
+                    _relative_parts("/".join(parts)) == parts and _parts_denial(parts) is None and self._ignored(parts, folders) is None
+                )
             if admitted:
                 kept.append("/".join(parts))
         return tuple(kept), sum(1 for _parts, listed in entries if not listed)
@@ -182,7 +184,9 @@ class FilePolicy:
             relative = path.relative_to(self._root).as_posix()
             yield self.decide(relative, purpose=purpose) if found[path] else self._decision(relative, "excluded.unreadable", ())
 
-    def _listing(self, folder: str, parts: tuple[str, ...], ancestors: frozenset[tuple[int, int]], links: set[tuple[str, ...]] | None = None) -> Iterator[tuple[tuple[str, ...], bool]]:
+    def _listing(
+        self, folder: str, parts: tuple[str, ...], ancestors: frozenset[tuple[int, int]], links: set[tuple[str, ...]] | None = None
+    ) -> Iterator[tuple[tuple[str, ...], bool]]:
         """(parts, True) for each file and (parts, False) for each folder that cannot be listed. A junction is followed, so what
         it reaches is judged by its real target, and one leading back to its own ancestor ends here: no path limit stops it now."""
         try:
@@ -208,7 +212,9 @@ class FilePolicy:
             if is_file:
                 yield child, True
 
-    def _gate(self, relative_path: str, folders: dict[tuple[tuple[str, ...], bool], str | None] | None = None) -> FileDecision | tuple[Path, Path, str, tuple[tuple[str, ...], ...]]:
+    def _gate(
+        self, relative_path: str, folders: dict[tuple[tuple[str, ...], bool], str | None] | None = None
+    ) -> FileDecision | tuple[Path, Path, str, tuple[tuple[str, ...], ...]]:
         """Everything decided before a file is opened: a refusal, or what reading it needs."""
         parts = _relative_parts(relative_path)
         if parts is None:
@@ -254,9 +260,7 @@ class FilePolicy:
             return self._decision(relative_path, "excluded.binary", chains), None
         return self._decision(relative_path, ALLOWED, chains, identity), data
 
-    def _decision(
-        self, relative_path: str, reason: str, chains: tuple[tuple[str, ...], ...], identity: str | None = None
-    ) -> FileDecision:
+    def _decision(self, relative_path: str, reason: str, chains: tuple[tuple[str, ...], ...], identity: str | None = None) -> FileDecision:
         return FileDecision(
             relative_path=relative_path,
             allowed=reason == ALLOWED,
@@ -431,7 +435,10 @@ def _read_validated(path: Path, target: Path, limit: int | None) -> tuple[str, b
     if limit is not None and len(data) > limit:
         return "excluded.too_large", None
     unchanged = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == (
-        before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns,
+        before.st_dev,
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
     )
     if not unchanged or _resolved(path) != target:
         return "deny.identity_changed", None
@@ -460,7 +467,7 @@ def _handle_path(fd: int) -> str | None:
             raw = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))
             return os.fsdecode(raw.split(b"\x00", 1)[0])
         return os.readlink(f"/proc/self/fd/{fd}")
-    except (OSError, AttributeError, ValueError):
+    except OSError, AttributeError, ValueError:
         return None
 
 

@@ -433,7 +433,7 @@ class LifecycleManager:
             return None
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except OSError, json.JSONDecodeError:
             return None
         value = payload.get("ledger_instance_id")
         return value if isinstance(value, str) and value else None

@@ -15,14 +15,31 @@ SAID = "A felt ring stops the rattle."
 
 
 def lesson(item: str, version: int = 1, **changes: Any) -> dict[str, Any]:
-    fields = {"trust": "agent-derived", "kind": "lesson", "scope": "project", "title": "felt ring", "statement": SAID,
-              "lineage": [f"{item[-4:]}:tool:0"], **changes}
+    fields = {
+        "trust": "agent-derived",
+        "kind": "lesson",
+        "scope": "project",
+        "title": "felt ring",
+        "statement": SAID,
+        "lineage": [f"{item[-4:]}:tool:0"],
+        **changes,
+    }
     return event(version, item=item, **fields)
 
 
 def retire(loser: str = LOSER, keeper: str = KEEPER, keeper_version: int = 1, version: int = 2) -> dict[str, Any]:
-    return event(version, item=loser, action="supersede_duplicate", status="superseded", trust="agent-derived", kind="lesson",
-                 scope="project", title="", statement="", lineage=[f"duplicate-of:{keeper}@{keeper_version}"])
+    return event(
+        version,
+        item=loser,
+        action="supersede_duplicate",
+        status="superseded",
+        trust="agent-derived",
+        kind="lesson",
+        scope="project",
+        title="",
+        statement="",
+        lineage=[f"duplicate-of:{keeper}@{keeper_version}"],
+    )
 
 
 @pytest.fixture
@@ -36,8 +53,22 @@ def pair() -> tuple[Any, Any, int]:
 
 def outcome(service: Any, token: int, item: str, run: str) -> int:
     served = str(call(service, {"op": "read", "project": "p-1", "item": item})[1]["item"]["stream_id"])
-    return call(service, {"op": "record_outcome", "project": "p-1", "token": token, "item": item, "version": 1, "run_id": run,
-                          "verdict": "passed", "settled_at_ms": 1_000, "stream_id": served, "credit": True, "epoch": ""})[0]
+    return call(
+        service,
+        {
+            "op": "record_outcome",
+            "project": "p-1",
+            "token": token,
+            "item": item,
+            "version": 1,
+            "run_id": run,
+            "verdict": "passed",
+            "settled_at_ms": 1_000,
+            "stream_id": served,
+            "credit": True,
+            "epoch": "",
+        },
+    )[0]
 
 
 def test_the_higher_id_retires_keeps_its_history_and_the_keeper_keeps_only_its_own_outcomes(pair: tuple[Any, Any, int]) -> None:
@@ -79,8 +110,9 @@ def test_a_stale_loser_version_is_a_version_conflict(pair: tuple[Any, Any, int])
     service, _, token = pair
     assert append(service, token, lesson(LOSER, 2))[0] == 200  # changed meanwhile: the decision was for version 1
     request = {**retire(), "event_id": "e-other-2"}
-    status, _ = call(service, {"op": "append", "project": "p-1", "token": token, "expected_version": 1,
-                               "idempotency_key": "d" * 64, "event": request})
+    status, _ = call(
+        service, {"op": "append", "project": "p-1", "token": token, "expected_version": 1, "idempotency_key": "d" * 64, "event": request}
+    )
     assert status == 409
 
 

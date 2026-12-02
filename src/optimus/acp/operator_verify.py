@@ -48,8 +48,7 @@ from optimus.agent.state_store import RedisAgentStateStore
 from optimus.runtime import process_tree
 
 DEFAULT_VERIFY_TASK = (
-    "Add a module docstring to `example.py` describing its function. "
-    "Modify only `example.py`; do not create any other files or tests."
+    "Add a module docstring to `example.py` describing its function. Modify only `example.py`; do not create any other files or tests."
 )
 _DEFAULT_EXAMPLE_SOURCE = "def greet():\n    return 'hello'\n"
 _WALL_CLOCK_TIMEOUT_SECONDS = 120
@@ -366,8 +365,7 @@ def run_operator_live_session(
             if retry_outcome == "UNPARSEABLE_PLAN":
                 retry_output = latest_plan_text_from_transcript(transcript)
                 return _failure(
-                    "Model returned UNPARSEABLE_PLAN after one retry.\n\n"
-                    f"First output:\n{first_output}\n\nRetry output:\n{retry_output}"
+                    f"Model returned UNPARSEABLE_PLAN after one retry.\n\nFirst output:\n{first_output}\n\nRetry output:\n{retry_output}"
                 )
             prompt_response = retry_response
             run_id = retry_run_id
@@ -477,7 +475,7 @@ def snapshot_workspace_text_files(workspace: Path) -> dict[str, str]:
             continue
         try:
             files[path.relative_to(workspace).as_posix()] = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except OSError, UnicodeDecodeError:
             continue
     return files
 

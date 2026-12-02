@@ -35,27 +35,41 @@ _IDENTIFIER_CHARS = 64
 COMMAND = "savings"
 COMMAND_DESCRIPTION = "Show this session's measured cost and the Auto comparison with configured reference models"
 COMMAND_HINT = "[turn <run-id> | next]"
-USAGE = ("Usage: `/savings` for this session, `/savings turn <run-id>` for one turn, or `/savings next` to continue the "
-         "last report (`/savings next <continuation>` continues a particular one). The command takes no attachments.")
+USAGE = (
+    "Usage: `/savings` for this session, `/savings turn <run-id>` for one turn, or `/savings next` to continue the "
+    "last report (`/savings next <continuation>` continues a particular one). The command takes no attachments."
+)
 NOTHING_TO_CONTINUE = "This session has no report with more to show. Run `/savings` first."
 
 _REASONS = {
-    "epoch_missing": "a turn's coverage record is missing", "epoch_open": "a turn is still open",
-    "epoch_incomplete": "a turn's coverage is incomplete", "turn_not_captured": "a turn has not reached the ledger",
-    "unknown_cost": "a request's cost is unknown", "receipt_conflict": "contradictory receipts",
-    "late_receipt": "a receipt arrived after its turn closed", "delivery_pending": "records are still being delivered",
-    "scope_too_large": "the scope is larger than one report can total", "attribution_unavailable":
-        "some turns are not recorded as Auto or fixed", "expected_turns_unknown": "the host's turn count is unknown",
-    "frontier_unknown": "the host's delivery position is unknown", "stream_gap": "a capture stream has a gap",
+    "epoch_missing": "a turn's coverage record is missing",
+    "epoch_open": "a turn is still open",
+    "epoch_incomplete": "a turn's coverage is incomplete",
+    "turn_not_captured": "a turn has not reached the ledger",
+    "unknown_cost": "a request's cost is unknown",
+    "receipt_conflict": "contradictory receipts",
+    "late_receipt": "a receipt arrived after its turn closed",
+    "delivery_pending": "records are still being delivered",
+    "scope_too_large": "the scope is larger than one report can total",
+    "attribution_unavailable": "some turns are not recorded as Auto or fixed",
+    "expected_turns_unknown": "the host's turn count is unknown",
+    "frontier_unknown": "the host's delivery position is unknown",
+    "stream_gap": "a capture stream has a gap",
 }
 _COLUMN_REASONS = {
-    "source_missing": "no price source", "source_date_missing": "no price date", "unpriced_attempts": "some requests cannot be priced",
-    "actual_incomplete": "the measured total is not complete", "no_attempts": "no Auto requests",
+    "source_missing": "no price source",
+    "source_date_missing": "no price date",
+    "unpriced_attempts": "some requests cannot be priced",
+    "actual_incomplete": "the measured total is not complete",
+    "no_attempts": "no Auto requests",
 }
 _UNPRICED = {
-    "tokens_unreported": "tokens not reported", "cached_split_unreported": "cached split not reported",
-    "reasoning_split_unreported": "reasoning split not reported", "categories_inconsistent": "inconsistent token counts",
-    "price_missing_input": "no input price", "price_missing_cached_input": "no cached-input price",
+    "tokens_unreported": "tokens not reported",
+    "cached_split_unreported": "cached split not reported",
+    "reasoning_split_unreported": "reasoning split not reported",
+    "categories_inconsistent": "inconsistent token counts",
+    "price_missing_input": "no input price",
+    "price_missing_cached_input": "no cached-input price",
     "price_missing_output": "no output price",
 }
 _FAILURES = {
@@ -136,8 +150,14 @@ def gateway_post(settings: OptimusGatewaySettings, *, timeout: float = READ_SECO
                 raise ReportTransportError("timeout")
             return remaining
 
-        headers = {**settings.auth_headers(), "Host": f"{host}:{port}", "Content-Type": "application/json",
-                   "Accept": "application/json", "Content-Length": str(len(body)), "Connection": "close"}
+        headers = {
+            **settings.auth_headers(),
+            "Host": f"{host}:{port}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Content-Length": str(len(body)),
+            "Connection": "close",
+        }
         head = f"POST {parts.path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in headers.items()) + "\r\n"
         sock = _connect(host, port, left)
         try:
@@ -223,12 +243,12 @@ def _bounded_reply(sock: socket.socket, left: Callable[[], float]) -> tuple[int,
             break
     if body_start < 0:
         raise ReportTransportError("malformed")
-    payload = bytes(raw[body_start:]) if length is None else bytes(raw[body_start:body_start + length])
+    payload = bytes(raw[body_start:]) if length is None else bytes(raw[body_start : body_start + length])
     if length is not None and len(payload) < length:
         raise ReportTransportError("malformed")  # the connection closed before the declared body arrived
     try:
         return status, json.loads(payload)
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         raise ReportTransportError("malformed") from None
 
 
@@ -281,8 +301,9 @@ class SavingsReports:
             with self._lock:
                 turn_id = self._continued.get((session_id, cursor))
         expected_turns, frontier = self._scope(session_id)
-        request = urc.ReportRequest(session_id, turn_id, None, PAGE_SIZE, cursor,
-                                    1 if turn_id is not None else expected_turns, frontier or None)
+        request = urc.ReportRequest(
+            session_id, turn_id, None, PAGE_SIZE, cursor, 1 if turn_id is not None else expected_turns, frontier or None
+        )
         try:
             status, body = self._post(urc.build_request(request))
         except ReportTransportError as exc:
@@ -340,8 +361,10 @@ def _count(number: int, noun: str) -> str:
 
 def _totals_line(name: str, totals: Mapping[str, Any]) -> str:
     unknown = f", {totals['unknown_attempts']} with unknown cost" if totals["unknown_attempts"] else ""
-    return (f"- **{name}:** {_usd(totals['known_usd'])} across {_count(totals['attempts'], 'request')} in {_count(totals['turns'], 'turn')}"
-            f"{unknown}. {_coverage(totals)}.")
+    return (
+        f"- **{name}:** {_usd(totals['known_usd'])} across {_count(totals['attempts'], 'request')} in {_count(totals['turns'], 'turn')}"
+        f"{unknown}. {_coverage(totals)}."
+    )
 
 
 def _comparison_table(columns: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -350,7 +373,11 @@ def _comparison_table(columns: Sequence[Mapping[str, Any]]) -> list[str]:
     def status(column: Mapping[str, Any]) -> str:
         text = "complete" if column["complete"] else _reasons(column["reasons"], _COLUMN_REASONS)
         if column["unpriced"]:
-            text += " (" + ", ".join(f"{_count(u['attempts'], 'request')}: {_UNPRICED.get(u['reason'], u['reason'])}" for u in column["unpriced"]) + ")"
+            text += (
+                " ("
+                + ", ".join(f"{_count(u['attempts'], 'request')}: {_UNPRICED.get(u['reason'], u['reason'])}" for u in column["unpriced"])
+                + ")"
+            )
         return _text(text, 200)
 
     rows: tuple[tuple[str, Callable[[Mapping[str, Any]], str]], ...] = (
@@ -360,25 +387,37 @@ def _comparison_table(columns: Sequence[Mapping[str, Any]]) -> list[str]:
         ("Savings %", lambda c: f"{c['savings_percent']}%" if c["savings_percent"] is not None else "—"),
         ("Status", status),
     )
-    return ["| Reference | " + " | ".join(_text(c["display"]) for c in columns) + " |", "|---|" + "---|" * len(columns),
-            *("| " + name + " | " + " | ".join(cell(c) for c in columns) + " |" for name, cell in rows)]
+    return [
+        "| Reference | " + " | ".join(_text(c["display"]) for c in columns) + " |",
+        "|---|" + "---|" * len(columns),
+        *("| " + name + " | " + " | ".join(cell(c) for c in columns) + " |" for name, cell in rows),
+    ]
 
 
 def render_savings_report(report: Mapping[str, Any]) -> str:
     """Markdown for one validated report page."""
     scope = report["scope"]
     title = "this session" if scope["turn_id"] is None else f"turn {_text(scope['turn_id'])}"
-    lines = [f"## Usage and savings for {title}", "", f"### {urc.LABELS['measured']}",
-             _totals_line("Session", report["session"]), _totals_line("Auto turns", report["auto"])]
+    lines = [
+        f"## Usage and savings for {title}",
+        "",
+        f"### {urc.LABELS['measured']}",
+        _totals_line("Session", report["session"]),
+        _totals_line("Auto turns", report["auto"]),
+    ]
     attribution = report["attribution"]
-    lines.append(f"- **Turns:** {attribution['auto_turns']} Auto, {attribution['fixed_turns']} fixed, "
-                 f"{attribution['unattributed_turns']} not recorded either way.")
+    lines.append(
+        f"- **Turns:** {attribution['auto_turns']} Auto, {attribution['fixed_turns']} fixed, "
+        f"{attribution['unattributed_turns']} not recorded either way."
+    )
     unallocated = report["unallocated"]
     if unallocated["attempts"]:
         unknown = unallocated["unknown_attempts"]
-        lines.append(f"- **Not part of any session** (startup checks and probes in this process): known "
-                     f"{_usd(unallocated['known_usd'])} across {_count(unallocated['attempts'], 'request')}"
-                     + (f", {unknown} of them with unknown cost." if unknown else "."))
+        lines.append(
+            f"- **Not part of any session** (startup checks and probes in this process): known "
+            f"{_usd(unallocated['known_usd'])} across {_count(unallocated['attempts'], 'request')}"
+            + (f", {unknown} of them with unknown cost." if unknown else ".")
+        )
     lines += ["", urc.LABELS["history"]]
 
     comparisons = report["comparisons"]
@@ -387,27 +426,43 @@ def render_savings_report(report: Mapping[str, Any]) -> str:
         lines += _comparison_table(comparisons["columns"])
         shown = comparisons["offset"] + len(comparisons["columns"])
         first = comparisons["offset"] + 1
-        lines += ["", (f"Reference {first} of {comparisons['total']}. " if first == shown else f"References {first}–{shown} of {comparisons['total']}. ")
-                  + urc.LABELS["cache_writes"]]
+        lines += [
+            "",
+            (
+                f"Reference {first} of {comparisons['total']}. "
+                if first == shown
+                else f"References {first}–{shown} of {comparisons['total']}. "
+            )
+            + urc.LABELS["cache_writes"],
+        ]
 
-    lines += ["", f"### {urc.LABELS['b2']}", urc.LABELS["b2_unavailable"], "", f"### {urc.LABELS['b3']}",
-              urc.LABELS["b3_unavailable"]]
+    lines += ["", f"### {urc.LABELS['b2']}", urc.LABELS["b2_unavailable"], "", f"### {urc.LABELS['b3']}", urc.LABELS["b3_unavailable"]]
     benchmark = report["benchmark"]
     if benchmark is not None:
-        lines += ["", f"### {urc.LABELS['b4']}", _text(benchmark["text"], 512),
-                  f"*{_text(benchmark['limitations'], 512)}* Source: {_text(benchmark['source'], 300)}"
-                  + (f", {benchmark['as_of']}." if benchmark["as_of"] else ".")]
+        lines += [
+            "",
+            f"### {urc.LABELS['b4']}",
+            _text(benchmark["text"], 512),
+            f"*{_text(benchmark['limitations'], 512)}* Source: {_text(benchmark['source'], 300)}"
+            + (f", {benchmark['as_of']}." if benchmark["as_of"] else "."),
+        ]
 
     if report["detail"]:
-        lines += ["", "### Requests", "| Turn | Stage | Outcome | Selection | Model | Cost | Tokens in / cached / out |",
-                  "|---|---|---|---|---|---|---|"]
+        lines += [
+            "",
+            "### Requests",
+            "| Turn | Stage | Outcome | Selection | Model | Cost | Tokens in / cached / out |",
+            "|---|---|---|---|---|---|---|",
+        ]
         for row in report["detail"]:
             tokens = " / ".join("?" if row[k] is None else str(row[k]) for k in ("input_tokens", "cached_tokens", "output_tokens"))
             flags = " (late)" if row["late"] else ""
             flags += " (conflict)" if row["conflict"] else ""
-            lines.append(f"| {_text(row['turn_id'])} | {_text(row['stage'])} | {_text(row['outcome'])}{flags} | "
-                         f"{row['selection'] or 'unknown'} | {_text(row['resolved_model'] or row['requested_model'] or 'unknown')} | "
-                         f"{_usd(row['cost_usd'])} | {tokens} |")
+            lines.append(
+                f"| {_text(row['turn_id'])} | {_text(row['stage'])} | {_text(row['outcome'])}{flags} | "
+                f"{row['selection'] or 'unknown'} | {_text(row['resolved_model'] or row['requested_model'] or 'unknown')} | "
+                f"{_usd(row['cost_usd'])} | {tokens} |"
+            )
     if report["next_cursor"] is not None:
         lines += ["", f"More of this report: send `/savings next`. To return to this point later: `/savings next {report['next_cursor']}`"]
     lines += ["", f"_Ledger {report['ledger_instance'][:8]}, as of {report['as_of']}._"]

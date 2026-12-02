@@ -83,9 +83,8 @@ class ToolInvocationPolicy:
         security/CVE signals route here, never through generic web search.
     :type PACKAGE_ADVISORY_TRIGGERS: frozenset
     """
-    SUPPORTED_EXECUTION_MODES = frozenset(
-        {ExecutionMode.PLAN, ExecutionMode.CHAT, ExecutionMode.AGENT}
-    )
+
+    SUPPORTED_EXECUTION_MODES = frozenset({ExecutionMode.PLAN, ExecutionMode.CHAT, ExecutionMode.AGENT})
 
     WEB_SEARCH_TRIGGERS = frozenset(
         {
@@ -123,10 +122,7 @@ class ToolInvocationPolicy:
         return _allow(request, "policy trigger matched")
 
     def _authorize_web_extract(self, request: ToolInvocationRequest) -> ToolInvocationDecision:
-        if (
-            request.policy_signal != ToolPolicySignal.APPROVED_SEARCH_RESULT_PROVENANCE
-            or request.reason == EvidenceReasonCode.NONE
-        ):
+        if request.policy_signal != ToolPolicySignal.APPROVED_SEARCH_RESULT_PROVENANCE or request.reason == EvidenceReasonCode.NONE:
             return _reject(request, "web extract requires approved search-result provenance")
         if request.target_url is None:
             return _reject(request, "target_url required for web extract")
@@ -161,4 +157,3 @@ def _reject(request: ToolInvocationRequest, reason: str) -> ToolInvocationDecisi
         policy_signal=request.policy_signal,
         reason_code=request.reason,
     )
-

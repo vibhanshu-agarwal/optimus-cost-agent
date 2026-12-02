@@ -35,12 +35,22 @@ class CompletedRunner:
     def __init__(self):
         self.requests = []
         self.runtime_kwargs = []
+
     def run(self, request, **kwargs):
         self.requests.append(request)
         self.runtime_kwargs.append(kwargs)
-        return AgentRunResult(run_id=request.run_id, session_id=request.session_id, execution_mode=request.execution_mode,
-                              status=AgentRunStatus.COMPLETED, final_state="CHAT_ONLY", output_text="done",
-                              tool_calls=(), total_cost_usd=Decimal("0"), mutation_count=0, provider_keys_resolvable=())
+        return AgentRunResult(
+            run_id=request.run_id,
+            session_id=request.session_id,
+            execution_mode=request.execution_mode,
+            status=AgentRunStatus.COMPLETED,
+            final_state="CHAT_ONLY",
+            output_text="done",
+            tool_calls=(),
+            total_cost_usd=Decimal("0"),
+            mutation_count=0,
+            provider_keys_resolvable=(),
+        )
 
 
 _ASSERTED_SHUTDOWN_FAILURE: pytest.StashKey[BaseException] = pytest.StashKey()
@@ -62,29 +72,48 @@ async def composed(tmp_path, request):
     class ReadOnlyKeyring:
         def get_password(self, _service, _key):
             return None
+
         def set_password(self, *_args):
             raise AssertionError("renewal must never write durable trust")
+
     supervisor = MCPAsyncSupervisor()
     supervisor.start()
-    sdk = ClientMcpSdkAdapter(supervisor=supervisor, session_factory=lambda _: None,
-                              http_client_factory=lambda: None, stdio_transport_factory=lambda _: None,
-                              process_control=Mock(spec_set=["terminate_tree"]))
-    disposition = ClientMcpDisposition(normalizer=ClientMcpConfigNormalizer(),
+    sdk = ClientMcpSdkAdapter(
+        supervisor=supervisor,
+        session_factory=lambda _: None,
+        http_client_factory=lambda: None,
+        stdio_transport_factory=lambda _: None,
+        process_control=Mock(spec_set=["terminate_tree"]),
+    )
+    disposition = ClientMcpDisposition(
+        normalizer=ClientMcpConfigNormalizer(),
         lease_authority=ClientMcpLeaseAuthority(store=ClientMcpDurableStore(keyring_backend=ReadOnlyKeyring(), hmac_key=b"i" * 32)),
-        hmac_key=b"i" * 32, controlled_path=str(tmp_path), workspace_digest="d" * 64)
+        hmac_key=b"i" * 32,
+        controlled_path=str(tmp_path),
+        workspace_digest="d" * 64,
+    )
     runtime = ClientMcpRuntime(disposition=disposition, sdk_adapter=sdk, supervisor=supervisor)
     clock = [100.0]
     sessions = InMemoryAcpSpecSessionStore()
     outbound = RecordingOutboundChannel()
     runner = CompletedRunner()
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path,
-                              sessions=sessions, outbound=outbound, client_mcp_runtime=runtime,
-                              mcp_idle_seconds=10, monotonic_clock=lambda: clock[0])
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(runner),
+        workspace_root=tmp_path,
+        sessions=sessions,
+        outbound=outbound,
+        client_mcp_runtime=runtime,
+        mcp_idle_seconds=10,
+        monotonic_clock=lambda: clock[0],
+    )
     session = sessions.create(cwd=tmp_path, conversation=adapter._new_conversation())
+
     async def allow(_params):
         return "allow"
-    session.client_mcp_state = await disposition.disposition_for_new_session(session.session_id, tmp_path,
-        [{"type": "http", "name": "peer", "url": "https://mcp.example.com/a", "headers": []}], allow)
+
+    session.client_mcp_state = await disposition.disposition_for_new_session(
+        session.session_id, tmp_path, [{"type": "http", "name": "peer", "url": "https://mcp.example.com/a", "headers": []}], allow
+    )
     try:
         yield adapter, session, clock, outbound, runner
     finally:
@@ -92,9 +121,15 @@ async def composed(tmp_path, request):
 
 
 async def prompt(adapter, session, request_id=1, *, defer_response=False):
-    return await adapter.handle_client_request({"jsonrpc": "2.0", "id": request_id, "method": "session/prompt",
-        "params": {"sessionId": session.session_id, "prompt": [{"type": "text", "text": "hello"}]}},
-        ownership_slot=ResponseOwnershipSlot() if defer_response else None)
+    return await adapter.handle_client_request(
+        {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "session/prompt",
+            "params": {"sessionId": session.session_id, "prompt": [{"type": "text", "text": "hello"}]},
+        },
+        ownership_slot=ResponseOwnershipSlot() if defer_response else None,
+    )
 
 
 def flush(control):
@@ -115,6 +150,7 @@ def suspend(state):
 class PermissionWire:
     def __init__(self):
         self.requests = asyncio.Queue()
+
     async def write_line(self, message):
         if message.get("method") == "session/request_permission":
             self.requests.put_nowait(message)
@@ -164,6 +200,7 @@ async def test_a_cancel_while_the_names_are_found_never_asks_for_the_renewal(com
     assert state.suspended and not runner.requests
     assert channel._futures == {} and adapter._reopen_reservations == {} and adapter._reopen_cancelled == set()
 
+
 async def test_an_approved_renewal_keeps_the_prompts_workspace_names(composed, tmp_path):
     """Codex round 116 attempt 2 (#530): the admission after a renewal keeps the names the first admission kept."""
     from tests.unit.context.test_memory_serving import RUNNER_ID
@@ -176,13 +213,22 @@ async def test_an_approved_renewal_keeps_the_prompts_workspace_names(composed, t
     wire = PermissionWire()
     adapter._outbound = channel = NdjsonOutboundChannel(wire)
     text = f"Run {RUNNER_ID} and fix what fails."
-    task = asyncio.create_task(adapter.handle_client_request({"jsonrpc": "2.0", "id": 1, "method": "session/prompt",
-        "params": {"sessionId": session.session_id, "prompt": [{"type": "text", "text": text}]}}))
+    task = asyncio.create_task(
+        adapter.handle_client_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "session/prompt",
+                "params": {"sessionId": session.session_id, "prompt": [{"type": "text", "text": text}]},
+            }
+        )
+    )
     pending = await asyncio.wait_for(wire.requests.get(), 1)
     channel.deliver_client_response({"id": pending["id"], "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}})
     assert "result" in (await asyncio.wait_for(task, 5)).response
     assert runner.requests[-1].task == text
     assert [record.user_prompt for record in session.conversation.records.values()] == [text]
+
 
 async def test_setter_during_renewal_preserves_admitted_mode_and_chat_has_no_mcp(composed):
     adapter, session, _, _, runner = composed
@@ -191,8 +237,12 @@ async def test_setter_during_renewal_preserves_admitted_mode_and_chat_has_no_mcp
     adapter._outbound = channel = NdjsonOutboundChannel(wire)
     task = asyncio.create_task(prompt(adapter, session))
     pending = await asyncio.wait_for(wire.requests.get(), 1)
-    setter = await asyncio.wait_for(adapter.handle_client_request({"jsonrpc": "2.0", "id": 2, "method": "session/set_mode",
-        "params": {"sessionId": session.session_id, "modeId": "chat"}}), 0.25)
+    setter = await asyncio.wait_for(
+        adapter.handle_client_request(
+            {"jsonrpc": "2.0", "id": 2, "method": "session/set_mode", "params": {"sessionId": session.session_id, "modeId": "chat"}}
+        ),
+        0.25,
+    )
     assert "result" in setter.response and not task.done()
     channel.deliver_client_response({"id": pending["id"], "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}})
     assert "result" in (await task).response
@@ -207,9 +257,11 @@ async def test_setter_during_renewal_preserves_admitted_mode_and_chat_has_no_mcp
 async def test_second_shutdown_cancellation_keeps_worker_owned_until_release(composed):
     adapter, session, _, _, _ = composed
     entered, release = threading.Event(), threading.Event()
+
     def held_close():
         entered.set()
         assert release.wait(2)
+
     session.client_mcp_state.register_close_hook(held_close, peer=True)
     task = asyncio.create_task(adapter.aclose())
     try:
@@ -232,9 +284,11 @@ async def test_failed_owned_close_does_not_skip_other_session_hooks(composed, re
     failure = RuntimeError("controlled owned-close failure")
     closed = []
     session.client_mcp_state.register_close_hook(lambda: closed.append("peer"), peer=True)
+
     async def fail_close():
         await release.wait()
         raise failure
+
     owned = asyncio.create_task(fail_close())
     adapter._mcp_close_tasks.add(owned)
     closing = asyncio.create_task(adapter.aclose())
@@ -247,12 +301,12 @@ async def test_failed_owned_close_does_not_skip_other_session_hooks(composed, re
     request.node.stash[_ASSERTED_SHUTDOWN_FAILURE] = caught.value
 
 
-@pytest.mark.parametrize('previous_failure', [False, True], ids=['unexpected-first', 'different-from-observed'])
+@pytest.mark.parametrize("previous_failure", [False, True], ids=["unexpected-first", "different-from-observed"])
 async def test_composed_teardown_rejects_unexpected_failure_and_closes_runtime(composed, monkeypatch, previous_failure, request):
     adapter, _, _, _, _ = composed
     runtime = adapter._client_mcp_runtime
     if previous_failure:
-        failure = RuntimeError('previously observed failure')
+        failure = RuntimeError("previously observed failure")
 
         async def failed_work():
             raise failure
@@ -262,13 +316,13 @@ async def test_composed_teardown_rejects_unexpected_failure_and_closes_runtime(c
             await adapter.aclose()
         assert caught.value is failure
         request.node.stash[_ASSERTED_SHUTDOWN_FAILURE] = caught.value
-    unexpected = RuntimeError('unexpected teardown failure')
+    unexpected = RuntimeError("unexpected teardown failure")
 
     async def fail_differently():
         raise unexpected
 
     with monkeypatch.context() as patch:
-        patch.setattr(adapter, 'aclose', fail_differently)
+        patch.setattr(adapter, "aclose", fail_differently)
         with pytest.raises(RuntimeError) as caught:
             await _close_composed_runtime(adapter, runtime, asserted=request.node.stash.get(_ASSERTED_SHUTDOWN_FAILURE, None))
         assert caught.value is unexpected
@@ -278,7 +332,7 @@ async def test_composed_teardown_rejects_unexpected_failure_and_closes_runtime(c
 async def test_composed_teardown_does_not_consume_unasserted_failed_shutdown(composed, request):
     adapter, _, _, _, _ = composed
     runtime = adapter._client_mcp_runtime
-    failure = RuntimeError('unasserted shutdown failure')
+    failure = RuntimeError("unasserted shutdown failure")
 
     async def failed_work():
         raise failure
@@ -307,9 +361,17 @@ async def test_strategy_setter_during_renewal_applies_only_to_next_prompt(compos
     adapter._outbound = channel = NdjsonOutboundChannel(wire)
     task = asyncio.create_task(prompt(adapter, session))
     pending = await asyncio.wait_for(wire.requests.get(), 1)
-    setter = await asyncio.wait_for(adapter.handle_client_request({"jsonrpc": "2.0", "id": 2,
-        "method": "session/set_config_option", "params": {"sessionId": session.session_id,
-        "configId": "context_strategy", "value": "sliding_window"}}), 0.25)
+    setter = await asyncio.wait_for(
+        adapter.handle_client_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/set_config_option",
+                "params": {"sessionId": session.session_id, "configId": "context_strategy", "value": "sliding_window"},
+            }
+        ),
+        0.25,
+    )
     assert "result" in setter.response and not task.done()
     channel.deliver_client_response({"id": pending["id"], "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}})
     assert "result" in (await task).response
@@ -324,8 +386,10 @@ async def test_known_noncommit_normal_error_envelope_can_arm_after_flush(compose
     adapter, session, clock, _, runner = composed
     closed = []
     session.client_mcp_state.register_close_hook(lambda: closed.append("peer"), peer=True)
+
     def refused(*_args, **_kwargs):
         raise AcpPeerResponseError()
+
     monkeypatch.setattr(runner, "run", refused)
     envelope = await prompt(adapter, session, defer_response=True)
     assert "error" in envelope.response and not session.conversation.records
@@ -342,13 +406,17 @@ async def test_real_commit_marker_survives_prepare_failure_or_postcommit_cancell
     closed = []
     session.client_mcp_state.register_close_hook(lambda: closed.append("peer"), peer=True)
     if failure_point == "prepare":
+
         def fail_prepare(*_args, **_kwargs):
             raise RuntimeError("controlled prepare failure")
+
         monkeypatch.setattr(session.conversation, "prepare_commit", fail_prepare)
         expected = RuntimeError
     else:
+
         async def cancel_notice(**_kwargs):
             raise asyncio.CancelledError
+
         monkeypatch.setattr(adapter, "_emit_usage_update", cancel_notice)
         expected = asyncio.CancelledError
     with pytest.raises(expected):
@@ -373,16 +441,18 @@ async def test_pending_sdk_release_quarantines_and_blocks_future_prompts(compose
     await adapter.sweep_idle_mcp_once()
     refusal = await prompt(adapter, session, 2)
     assert refusal.response["error"] == {
-        "code": -32800, "message": "session unavailable", "data": {"reason": "mcp_cleanup_uncertain"},
+        "code": -32800,
+        "message": "session unavailable",
+        "data": {"reason": "mcp_cleanup_uncertain"},
     }
     assert len(runner.requests) == 1
-    with pytest.raises(RuntimeError, match='session cleanup incomplete') as caught:
+    with pytest.raises(RuntimeError, match="session cleanup incomplete") as caught:
         await adapter.aclose()
     request.node.stash[_ASSERTED_SHUTDOWN_FAILURE] = caught.value
 
 
-@pytest.mark.parametrize('operation', ['remove', 'close_all', 'async'])
-@pytest.mark.parametrize('cause', ['hook_failure', 'timeout'])
+@pytest.mark.parametrize("operation", ["remove", "close_all", "async"])
+@pytest.mark.parametrize("cause", ["hook_failure", "timeout"])
 async def test_attached_retirement_keeps_completed_idle_quarantine(composed, request, operation, cause):
     from optimus.acp.session_retention import RetirementReason, RetirementStatus, SessionCapacityError
 
@@ -392,14 +462,16 @@ async def test_attached_retirement_keeps_completed_idle_quarantine(composed, req
     runtime.disposition.attach_runtime_resolver(state, sdk_adapter=runtime.sdk_adapter)
     entered, release = threading.Event(), threading.Event()
     closed = []
-    original = OSError('owned idle hook failure')
+    original = OSError("owned idle hook failure")
+
     def close_peer():
-        closed.append('attempt')
+        closed.append("attempt")
         entered.set()
-        if cause == 'timeout':
+        if cause == "timeout":
             assert release.wait(2)
         else:
             raise original
+
     state.register_close_hook(close_peer, peer=True)
     live = adapter._sessions.create(cwd=session.cwd, conversation=adapter._new_conversation())
     envelope = await prompt(adapter, session, defer_response=True)
@@ -410,24 +482,24 @@ async def test_attached_retirement_keeps_completed_idle_quarantine(composed, req
     try:
         clock[0] += 10
         await adapter.sweep_idle_mcp_once()
-        assert entered.is_set() and closed == ['attempt']
+        assert entered.is_set() and closed == ["attempt"]
         idle = adapter._idle_mcp[session.session_id]
-        assert idle.phase == 'QUARANTINED' and runtime.disposition.close_failure_recorded
+        assert idle.phase == "QUARANTINED" and runtime.disposition.close_failure_recorded
         jobs = tuple(adapter._mcp_close_tasks)
-        if cause == 'timeout':
+        if cause == "timeout":
             assert jobs and any(not job.done() for job in jobs)
             assert adapter.retention._entries[session.session_id].uses == 1
         release.set()
         if jobs:
             await asyncio.wait_for(asyncio.gather(*jobs), 1)
-        assert idle.phase == 'QUARANTINED' and not state._suspending
+        assert idle.phase == "QUARANTINED" and not state._suspending
         assert not runtime.sdk_adapter.has_pending_connections_for_session(session.session_id)
         assert adapter.retention._entries[session.session_id].uses == 0
         assert state._owned_close is None and not state._close_hooks
 
-        if operation == 'remove':
+        if operation == "remove":
             adapter._sessions.remove(session.session_id)
-        elif operation == 'close_all':
+        elif operation == "close_all":
             adapter._sessions.close_all()
         else:
             adapter.retention.request_retire(session.session_id, reason=RetirementReason.EXPLICIT_REMOVE)
@@ -435,18 +507,18 @@ async def test_attached_retirement_keeps_completed_idle_quarantine(composed, req
         assert adapter._sessions.get(session.session_id) is session
         first = await adapter.retention.wait_retired(session.session_id)
         assert first.status is RetirementStatus.QUARANTINED and first.close.failures
-        expected_first = 'SESSION_CLOSE_FAILED' if cause == 'hook_failure' else 'CLEANUP_UNCERTAIN'
+        expected_first = "SESSION_CLOSE_FAILED" if cause == "hook_failure" else "CLEANUP_UNCERTAIN"
         assert first.close.failures[0] == expected_first
         assert adapter._idle_mcp[session.session_id] is idle
         assert state.prepare_owned_close().result.result() == ()
         assert state.prepare_owned_close().pending is False
-        assert closed == ['attempt'] and runtime.disposition.close_failure_recorded
+        assert closed == ["attempt"] and runtime.disposition.close_failure_recorded
         adapter._sessions.remove(session.session_id)
         assert await adapter.retention.wait_retired(session.session_id) is first
-        if operation != 'close_all':
+        if operation != "close_all":
             assert adapter._sessions.get(live.session_id) is live
             assert adapter.retention.retained_count == 2
-            assert 'result' in (await prompt(adapter, live, 2)).response
+            assert "result" in (await prompt(adapter, live, 2)).response
             for _ in range(adapter.retention.policy.max_sessions - 2):
                 adapter._sessions.create(cwd=session.cwd)
             with pytest.raises(SessionCapacityError):
@@ -454,7 +526,7 @@ async def test_attached_retirement_keeps_completed_idle_quarantine(composed, req
         else:
             assert adapter._sessions.get(live.session_id) is None
             assert adapter.retention.retained_count == 1
-        with pytest.raises(RuntimeError, match='session cleanup incomplete') as caught:
+        with pytest.raises(RuntimeError, match="session cleanup incomplete") as caught:
             await adapter.aclose()
         request.node.stash[_ASSERTED_SHUTDOWN_FAILURE] = caught.value
     finally:
@@ -463,40 +535,43 @@ async def test_attached_retirement_keeps_completed_idle_quarantine(composed, req
             await asyncio.wait_for(asyncio.gather(*jobs, return_exceptions=True), 1)
 
 
-@pytest.mark.parametrize('operation', ['remove', 'close_all'])
+@pytest.mark.parametrize("operation", ["remove", "close_all"])
 async def test_attached_clean_idle_suspension_can_retire_synchronously(composed, operation):
     adapter, session, clock, _, _ = composed
     closed = []
-    session.client_mcp_state.register_close_hook(lambda: closed.append('clean'), peer=True)
+    session.client_mcp_state.register_close_hook(lambda: closed.append("clean"), peer=True)
     live = adapter._sessions.create(cwd=session.cwd, conversation=adapter._new_conversation())
     envelope = await prompt(adapter, session, defer_response=True)
     flush(envelope.turn_control)
     adapter.note_turn_delivered(envelope.turn_control)
     clock[0] += 10
     await adapter.sweep_idle_mcp_once()
-    assert closed == ['clean'] and session.client_mcp_state.suspended
-    assert adapter._idle_mcp[session.session_id].phase == 'MCP_SUSPENDED'
-    if operation == 'remove':
+    assert closed == ["clean"] and session.client_mcp_state.suspended
+    assert adapter._idle_mcp[session.session_id].phase == "MCP_SUSPENDED"
+    if operation == "remove":
         adapter._sessions.remove(session.session_id)
         assert adapter._sessions.get(live.session_id) is live
-        assert 'result' in (await prompt(adapter, live, 2)).response
+        assert "result" in (await prompt(adapter, live, 2)).response
     else:
         adapter._sessions.close_all()
         assert adapter._sessions.get(live.session_id) is None
     assert adapter._sessions.get(session.session_id) is None
     assert session.session_id not in adapter.retention.session_ids
     assert session.session_id not in adapter._idle_mcp
-    assert closed == ['clean'] and not adapter._client_mcp_runtime.disposition.close_failure_recorded
+    assert closed == ["clean"] and not adapter._client_mcp_runtime.disposition.close_failure_recorded
 
 
 async def test_unobservable_warning_preflight_keeps_peer_open_until_a_later_turn_rearms(composed, monkeypatch, caplog):
     caplog.set_level(logging.WARNING, logger="mcp.client.stdio")
     adapter, session, clock, _, _ = composed
+
     async def allow(_params):
         return "allow"
+
     runtime = adapter._client_mcp_runtime
-    session.client_mcp_state = await runtime.disposition.disposition_for_new_session(session.session_id, session.cwd,
-        [{"name": "peer", "command": sys.executable, "args": [], "env": []}], allow)
+    session.client_mcp_state = await runtime.disposition.disposition_for_new_session(
+        session.session_id, session.cwd, [{"name": "peer", "command": sys.executable, "args": [], "env": []}], allow
+    )
     closed = []
     session.client_mcp_state.register_close_hook(lambda: closed.append("peer"), peer=True)
     response = await prompt(adapter, session, defer_response=True)
@@ -523,6 +598,7 @@ async def test_pre_admission_capacity_refusal_preserves_deadline_and_asks_no_per
     adapter.note_turn_delivered(envelope.turn_control)
     deadline = adapter._idle_mcp[session.session_id].deadline
     from optimus.acp.conversation import ConversationDisposition
+
     session.conversation._disposition = ConversationDisposition.CAP_CLOSED
     await prompt(adapter, session, 2)
     assert adapter._idle_mcp[session.session_id].deadline == deadline
@@ -625,11 +701,15 @@ async def test_retained_shared_listener_does_not_quarantine_released_peers(compo
     endpoint = PendingClientMcpCandidateEndpoint(authkey=b"held-shared-permission-listener")
     runtime.candidate_endpoint = endpoint
     runtime.disposition._candidate_endpoint = endpoint
+
     async def allow(_params):
         return "allow"
+
     state = session.client_mcp_state = await runtime.disposition.disposition_for_new_session(
-        session.session_id, tmp_path,
-        [{"type": "http", "name": "peer", "url": "https://mcp.example.com/a", "headers": []}], allow,
+        session.session_id,
+        tmp_path,
+        [{"type": "http", "name": "peer", "url": "https://mcp.example.com/a", "headers": []}],
+        allow,
     )
     peer = None
     owner = None
@@ -678,7 +758,7 @@ async def test_retained_shared_listener_does_not_quarantine_released_peers(compo
         endpoint.close()
         assert owner is None or not owner.is_alive()
     if uncertain_peer:
-        with pytest.raises(RuntimeError, match='session cleanup incomplete') as caught:
+        with pytest.raises(RuntimeError, match="session cleanup incomplete") as caught:
             await adapter.aclose()
         request.node.stash[_ASSERTED_SHUTDOWN_FAILURE] = caught.value
 
@@ -686,9 +766,11 @@ async def test_retained_shared_listener_does_not_quarantine_released_peers(compo
 async def test_slow_close_leaves_serving_loop_responsive(composed):
     adapter, session, clock, _, _ = composed
     entered, release = threading.Event(), threading.Event()
+
     def slow_peer():
         entered.set()
         assert release.wait(0.5)
+
     session.client_mcp_state.register_close_hook(slow_peer, peer=True)
     envelope = await prompt(adapter, session, defer_response=True)
     flush(envelope.turn_control)

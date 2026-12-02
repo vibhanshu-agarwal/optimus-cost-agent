@@ -105,12 +105,14 @@ def _event_payload(*, event_id: str, trace_id: str) -> dict[str, object]:
 
 def test_trace_batch_rejects_missing_identity_and_accepts_unknown_top_level():
     event = _event_payload(event_id="event-1", trace_id="trace-1")
-    batch = TraceBatch.model_validate({
-        "schema_version": "1.0",
-        "batch_id": "batch-1",
-        "events": [event],
-        "future_hint": {"enabled": True},
-    })
+    batch = TraceBatch.model_validate(
+        {
+            "schema_version": "1.0",
+            "batch_id": "batch-1",
+            "events": [event],
+            "future_hint": {"enabled": True},
+        }
+    )
     assert batch.batch_id == "batch-1"
     with pytest.raises(ValidationError, match="event_id"):
         TraceBatch.model_validate({"schema_version": "1.0", "batch_id": "batch-1", "events": [{"kind": "model_call"}]})
@@ -155,7 +157,7 @@ def test_levelled_local_record_does_not_enter_gateway_export(tmp_path, capsys):
         disposition="recorded",
     )
     domain_sink(event)
-    request, = transport.requests
+    (request,) = transport.requests
     assert "domain event control" in domain_path.read_text(encoding="utf-8")
     assert "local diagnostic marker" not in domain_path.read_text(encoding="utf-8")
     assert request.url == f"{LOOPBACK_GATEWAY_URL}/v1/observability/traces"

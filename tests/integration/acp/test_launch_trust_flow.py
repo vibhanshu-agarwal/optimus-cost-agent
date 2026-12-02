@@ -467,9 +467,7 @@ def test_full_launch_trust_flow_authorizes_identical_credential_uri(tmp_path: Pa
     runtime_root = workspace_root / ".optimus-runtime"
     keyring = FakeKeyring()
     env = _base_env(workspace_root=workspace_root)
-    env["OPTIMUS_REDIS_URL"] = (
-        f"redis://{_URI_TRUST_CANARY_OLD}:pass@127.0.0.1:6379/0"  # pragma: allowlist secret - synthetic test fixture
-    )
+    env["OPTIMUS_REDIS_URL"] = f"redis://{_URI_TRUST_CANARY_OLD}:pass@127.0.0.1:6379/0"  # pragma: allowlist secret - synthetic test fixture
 
     authoring_candidate, store = _real_launch_pipeline(
         env=env, workspace_root=workspace_root, keyring=keyring, runtime_root=runtime_root, authoring=True
@@ -517,9 +515,7 @@ def test_full_launch_trust_flow_uri_userinfo_mutation_fails_closed(tmp_path: Pat
     runtime_root = workspace_root / ".optimus-runtime"
     keyring = FakeKeyring()
     env = _base_env(workspace_root=workspace_root)
-    env["OPTIMUS_REDIS_URL"] = (
-        f"redis://{_URI_TRUST_CANARY_OLD}:pass@127.0.0.1:6379/0"  # pragma: allowlist secret - synthetic test fixture
-    )
+    env["OPTIMUS_REDIS_URL"] = f"redis://{_URI_TRUST_CANARY_OLD}:pass@127.0.0.1:6379/0"  # pragma: allowlist secret - synthetic test fixture
 
     authoring_candidate, store = _real_launch_pipeline(
         env=env, workspace_root=workspace_root, keyring=keyring, runtime_root=runtime_root, authoring=True
@@ -639,11 +635,7 @@ def test_full_launch_trust_flow_audit_self_consistency(tmp_path: Path) -> None:
         launch_session_id="sess_self_consistency",
     )
 
-    included_before = sorted(
-        child.name
-        for child in workspace_root.iterdir()
-        if not is_excluded_immediate_basename(child.name)
-    )
+    included_before = sorted(child.name for child in workspace_root.iterdir() if not is_excluded_immediate_basename(child.name))
     assert ".optimus" in included_before
     initial = resolve_workspace_security_state(workspace_root)
     runtime = launch_candidate.operator_paths.runtime_root
@@ -655,11 +647,7 @@ def test_full_launch_trust_flow_audit_self_consistency(tmp_path: Path) -> None:
     assert audit_failure is None
 
     recaptured = resolve_workspace_security_state(workspace_root)
-    included_after = sorted(
-        child.name
-        for child in workspace_root.iterdir()
-        if not is_excluded_immediate_basename(child.name)
-    )
+    included_after = sorted(child.name for child in workspace_root.iterdir() if not is_excluded_immediate_basename(child.name))
     optimus_stat_after = runtime.stat()
     revalidate_workspace_security_state(authorized.candidate.workspace_state)
 
@@ -672,11 +660,7 @@ def test_full_launch_trust_flow_audit_self_consistency(tmp_path: Path) -> None:
         optimus_stat_before.st_dev,
         optimus_stat_before.st_ino,
     )
-    events = [
-        json.loads(line)
-        for line in (runtime / "launch-audit.ndjson").read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    events = [json.loads(line) for line in (runtime / "launch-audit.ndjson").read_text(encoding="utf-8").splitlines() if line.strip()]
     assert [event["event_type"] for event in events] == ["authorization"]
 
 
@@ -713,12 +697,15 @@ def test_migrated_authorization_appends_migration_then_equal_revalidation(tmp_pa
         model_observation=authoring_candidate.model_observation,
         hmac_key=store.hmac_key,
     )
-    record = replace(record, migration_provenance=ApprovalMigrationProvenance(
-        disposition="legacy_v2_to_v3",
-        source_identity_format_version=2,
-        source_workspace_digest=state.legacy_v2_digest,
-        inherited_trust="pre_migration_assurance_not_upgraded",
-    ))
+    record = replace(
+        record,
+        migration_provenance=ApprovalMigrationProvenance(
+            disposition="legacy_v2_to_v3",
+            source_identity_format_version=2,
+            source_workspace_digest=state.legacy_v2_digest,
+            inherited_trust="pre_migration_assurance_not_upgraded",
+        ),
+    )
     store.write_durable(replace(record, record_hmac=compute_record_hmac(record, hmac_key=store.hmac_key)))
 
     launch_candidate, launch_store = _real_launch_pipeline(
@@ -734,24 +721,14 @@ def test_migrated_authorization_appends_migration_then_equal_revalidation(tmp_pa
     assert authorized.migration_provenance.inherited_trust == "pre_migration_assurance_not_upgraded"
 
     initial = resolve_workspace_security_state(workspace_root)
-    included_before = sorted(
-        child.name
-        for child in workspace_root.iterdir()
-        if not is_excluded_immediate_basename(child.name)
-    )
-    audit_failure = acp_main._append_audit_or_exit(
-        authorized, runtime_root=launch_candidate.operator_paths.runtime_root
-    )
+    included_before = sorted(child.name for child in workspace_root.iterdir() if not is_excluded_immediate_basename(child.name))
+    audit_failure = acp_main._append_audit_or_exit(authorized, runtime_root=launch_candidate.operator_paths.runtime_root)
     assert audit_failure is None
     recaptured = resolve_workspace_security_state(workspace_root)
     revalidate_workspace_security_state(authorized.candidate.workspace_state)
     assert recaptured.change_snapshot.immediate_root_digest == initial.change_snapshot.immediate_root_digest
     assert recaptured.identity.digest == initial.identity.digest
-    included_after = sorted(
-        child.name
-        for child in workspace_root.iterdir()
-        if not is_excluded_immediate_basename(child.name)
-    )
+    included_after = sorted(child.name for child in workspace_root.iterdir() if not is_excluded_immediate_basename(child.name))
     assert included_after == included_before
 
     audit_path = launch_candidate.operator_paths.runtime_root / "launch-audit.ndjson"

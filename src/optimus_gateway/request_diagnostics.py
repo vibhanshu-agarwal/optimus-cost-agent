@@ -65,7 +65,7 @@ def write_log_line(line: str) -> None:
         try:
             sys.stderr.write(line + "\n")
             sys.stderr.flush()
-        except (OSError, ValueError):
+        except OSError, ValueError:
             _stderr_failures += 1
     copy = _copy
     if copy is not None:

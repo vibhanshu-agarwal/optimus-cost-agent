@@ -44,8 +44,10 @@ def report_data(result: CompositeResult, source: ParsedInput) -> dict:
         "product_variability_observed": result.product_variability_observed,
         "product_repeatability": result.product_repeatability if validity == "VALID" else "INDETERMINATE",
         "diagnostics": [
-            asdict(issue) for issue in sorted(
-                diagnostics, key=lambda item: (item.cohort or "", item.observation_id or "", item.code, item.field or ""),
+            asdict(issue)
+            for issue in sorted(
+                diagnostics,
+                key=lambda item: (item.cohort or "", item.observation_id or "", item.code, item.field or ""),
             )
         ],
         "cohorts": [
@@ -101,27 +103,36 @@ def _line(*values: object) -> str:
 def _summary(name: str, record: dict) -> str:
     counts = record["counts"]
     return _line(
-        name, record["input_validity"],
+        name,
+        record["input_validity"],
         *(counts[key] for key in ("observations", "pass", "fail", "timeout", "error", "harness_count", "unresolved_count")),
-        record["harness_instability_observed"], record["product_variability_observed"], record["product_repeatability"],
+        record["harness_instability_observed"],
+        record["product_variability_observed"],
+        record["product_repeatability"],
     )
 
 
 def render_markdown(result: CompositeResult, source: ParsedInput) -> bytes:
     report = report_data(result, source)
     lines = [
-        "# Repeatability attribution", "",
+        "# Repeatability attribution",
+        "",
         "This report describes supplied observations. Supported facts on an INVALID input do not establish aggregate acceptance.",
-        "A historical PASS or a terminal residual disposition does not establish stable product behavior.", "",
+        "A historical PASS or a terminal residual disposition does not establish stable product behavior.",
+        "",
         f"- Input SHA-256: {source.input_sha256}",
         f"- Manifest SHA-256: {source.manifest_sha256}",
-        f"- Selection: {_cell(source.manifest.get('selection'))}", "",
-        "## Cohort results", "",
+        f"- Selection: {_cell(source.manifest.get('selection'))}",
+        "",
+        "## Cohort results",
+        "",
         "| Scope | Input | Observations | PASS | FAIL | TIMEOUT | ERROR | HARNESS | UNRESOLVED | Harness instability | Product variability | Product repeatability |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |",
         _summary("Overall", report),
         *(_summary(cohort["cohort"], cohort) for cohort in report["cohorts"]),
-        "", "## Observations", "",
+        "",
+        "## Observations",
+        "",
         "| Observation | Cohort | Repeat | Outcome | Subject | Original timeout subject | Evidence kind | Valid row |",
         "| --- | --- | ---: | --- | --- | --- | --- | --- |",
     ]
@@ -129,28 +140,46 @@ def render_markdown(result: CompositeResult, source: ParsedInput) -> bytes:
         raw = row["observation"]
         outcome = raw.get("outcome")
         claim = raw.get("attribution")
-        lines.append(_line(
-            raw.get("observation_id"), raw.get("cohort"), raw.get("repeat_index"), row["observed_outcome"], row["subject"],
-            outcome.get("timeout_subject") if isinstance(outcome, dict) else None,
-            claim.get("evidence_kind") if isinstance(claim, dict) else None, not row["diagnostics"],
-        ))
+        lines.append(
+            _line(
+                raw.get("observation_id"),
+                raw.get("cohort"),
+                raw.get("repeat_index"),
+                row["observed_outcome"],
+                row["subject"],
+                outcome.get("timeout_subject") if isinstance(outcome, dict) else None,
+                claim.get("evidence_kind") if isinstance(claim, dict) else None,
+                not row["diagnostics"],
+            )
+        )
     lines += [
-        "", "## Ancillary dispositions", "",
+        "",
+        "## Ancillary dispositions",
+        "",
         "| ID | Preserved verdict | Decision | Owner | Decision source | Disposition |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for item in report["residual_dispositions"]:
         owner = item.get("owning_issue")
-        lines.append(_line(
-            item.get("id"), item.get("preserved_verdict"), item.get("state"),
-            f"#{owner}" if type(owner) is int else owner, item.get("decision_source_ref"), item.get("decision_text"),
-        ))
+        lines.append(
+            _line(
+                item.get("id"),
+                item.get("preserved_verdict"),
+                item.get("state"),
+                f"#{owner}" if type(owner) is int else owner,
+                item.get("decision_source_ref"),
+                item.get("decision_text"),
+            )
+        )
     if not report["residual_dispositions"]:
         lines.append("| — | — | — | — | — | No dispositions declared. |")
     if report["diagnostics"]:
         lines += [
-            "", "## Validation diagnostics", "",
-            "| Code | Cohort | Observation | Field |", "| --- | --- | --- | --- |",
+            "",
+            "## Validation diagnostics",
+            "",
+            "| Code | Cohort | Observation | Field |",
+            "| --- | --- | --- | --- |",
         ]
         for issue in report["diagnostics"]:
             lines.append(_line(issue["code"], issue["cohort"], issue["observation_id"], issue["field"]))

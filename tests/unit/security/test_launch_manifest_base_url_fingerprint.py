@@ -21,20 +21,30 @@ _CREDS = {"provider_api_key": "sk-or-v1-" + "c" * 24, "shared_secret": "shared-"
 
 
 def _serialized(base_url: str | None, *, key: bytes = _KEY) -> str:
-    return serialize_gateway_child_manifest(build_gateway_child_manifest(
-        workspace_digest="a" * 64, security_snapshot_digest="b" * 64, provider="openrouter", base_url=base_url,
-        bind_host="127.0.0.1", bind_port=8765, hmac_key=key, policy_version="P9.99-v1", **_CREDS,
-    ))
+    return serialize_gateway_child_manifest(
+        build_gateway_child_manifest(
+            workspace_digest="a" * 64,
+            security_snapshot_digest="b" * 64,
+            provider="openrouter",
+            base_url=base_url,
+            bind_host="127.0.0.1",
+            bind_port=8765,
+            hmac_key=key,
+            policy_version="P9.99-v1",
+            **_CREDS,
+        )
+    )
 
 
 def _verify(serialized: str, base_url: str | None) -> None:
-    verify_gateway_child_manifest(serialized, hmac_key=_KEY, provider="openrouter", base_url=base_url,
-                                  bind_host="127.0.0.1", bind_port=8765, **_CREDS)
+    verify_gateway_child_manifest(
+        serialized, hmac_key=_KEY, provider="openrouter", base_url=base_url, bind_host="127.0.0.1", bind_port=8765, **_CREDS
+    )
 
 
 def test_the_serialized_manifest_names_no_part_of_the_url_and_still_verifies() -> None:
     serialized = _serialized(_URL)
-    assert "gw-synthetic" not in serialized and _PW not in serialized and "base_url\"" not in serialized
+    assert "gw-synthetic" not in serialized and _PW not in serialized and 'base_url"' not in serialized
     _verify(serialized, _URL)
 
 

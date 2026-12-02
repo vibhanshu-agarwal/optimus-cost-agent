@@ -288,7 +288,13 @@ FITTED, UNFITTED = {"status": "passed"}, {"status": "failed"}
 def test_a_one_over_probe_needs_a_typed_stop_and_a_plan_after_observation_too_large_fails() -> None:
     stopped = {"completed": False, "planned": False, "stop": "PLANNING_READ_BUDGET_EXHAUSTED", "parse_failures": [], "route_fit": FITTED}
     too_large = {"completed": False, "planned": False, "stop": "X", "parse_failures": ["OBSERVATION_TOO_LARGE"], "route_fit": FITTED}
-    f2 = {"completed": False, "planned": True, "stop": None, "parse_failures": ["OBSERVATION_TOO_LARGE"], "route_fit": FITTED}  # plan without that evidence
+    f2 = {
+        "completed": False,
+        "planned": True,
+        "stop": None,
+        "parse_failures": ["OBSERVATION_TOO_LARGE"],
+        "route_fit": FITTED,
+    }  # plan without that evidence
     other = {"completed": False, "planned": False, "stop": "PLANNING_REPEATED_READ_REQUEST", "parse_failures": [], "route_fit": FITTED}
     assert ev.probe_passed("one_over", stopped) and ev.probe_passed("one_over_reads", too_large)
     assert not ev.probe_passed("one_over", f2) and not ev.probe_passed("one_over_observations", other)
@@ -391,26 +397,47 @@ def test_qualification_needs_ranking_benefit_on_the_same_rows_and_a_completion_g
     gates = ev.qualify(_held(path_only=(0.5, 0.7), ranked=(0.5, 0.8), index=(0.5, 0.7)), rows, split, "6/10")
     assert gates["ambiguity_242"]["ranked"]["passed"] and not gates["ambiguity_242"]["index"]["passed"]  # equal is no benefit
     assert gates["split_245"] == {
-        "passed": True, "chosen": "6/10", "failed_probes": [], "baseline_successes_lost": [], "non_boundary_completions_gained": ["b"]
+        "passed": True,
+        "chosen": "6/10",
+        "failed_probes": [],
+        "baseline_successes_lost": [],
+        "non_boundary_completions_gained": ["b"],
     }  # p is a probe template: losing its absolute run is not a loss
     worse = ev.qualify(_held(path_only=(0.5, 0.7), ranked=(0.6, 0.6), index=(0.5, 0.7)), rows, split, "6/10")
     assert not worse["ambiguity_242"]["ranked"]["passed"]  # one metric down
     unsafe = _held(path_only=(0.5, 0.7), ranked=(1.0, 1.0), index=(1.0, 1.0))
     unsafe["held_out"]["wrong_target_selections"] = 1
     assert not ev.qualify(unsafe, rows, split, "6/10")["ambiguity_242"]["ranked"]["passed"]
-    hidden = ev.qualify(_held(path_only=(0.5, 0.7), ranked=(1.0, 1.0), index=(1.0, 1.0)), [{"outcome": "resolved", "expected": "ambiguous_stop"}], split, "6/10")
+    hidden = ev.qualify(
+        _held(path_only=(0.5, 0.7), ranked=(1.0, 1.0), index=(1.0, 1.0)),
+        [{"outcome": "resolved", "expected": "ambiguous_stop"}],
+        split,
+        "6/10",
+    )
     assert not hidden["ambiguity_242"]["ranked"]["passed"]  # an expected stop that resolved
-    assert not ev.qualify(_held(path_only=(0.5, 0.7), ranked=(1.0, 1.0), index=(1.0, 1.0)), rows, _split({"4/12": {"a"}, "6/10": {"b"}}), "6/10")["split_245"]["passed"]
-    assert not ev.qualify(_held(path_only=(0.5, 0.7), ranked=(1.0, 1.0), index=(1.0, 1.0)), rows, _split({"4/12": {"a"}, "6/10": {"a"}}), "6/10")["split_245"]["passed"]
-    failed = ev.qualify(_held(path_only=(0.5, 0.7), ranked=(1.0, 1.0), index=(1.0, 1.0)), rows, _split({"4/12": {"a"}, "6/10": {"a", "b"}}, ("one_over",)), "6/10")
+    assert not ev.qualify(
+        _held(path_only=(0.5, 0.7), ranked=(1.0, 1.0), index=(1.0, 1.0)), rows, _split({"4/12": {"a"}, "6/10": {"b"}}), "6/10"
+    )["split_245"]["passed"]
+    assert not ev.qualify(
+        _held(path_only=(0.5, 0.7), ranked=(1.0, 1.0), index=(1.0, 1.0)), rows, _split({"4/12": {"a"}, "6/10": {"a"}}), "6/10"
+    )["split_245"]["passed"]
+    failed = ev.qualify(
+        _held(path_only=(0.5, 0.7), ranked=(1.0, 1.0), index=(1.0, 1.0)),
+        rows,
+        _split({"4/12": {"a"}, "6/10": {"a", "b"}}, ("one_over",)),
+        "6/10",
+    )
     assert failed["split_245"]["failed_probes"] == ["p:one_over"] and not failed["split_245"]["passed"]
-    assert ev.qualify(_held(path_only=(None, None), ranked=(1.0, 1.0), index=(1.0, 1.0)), rows, split, "6/10")["ambiguity_242"]["ranked"] == {
-        "passed": False, "reason": "unmeasured"
-    }
+    assert ev.qualify(_held(path_only=(None, None), ranked=(1.0, 1.0), index=(1.0, 1.0)), rows, split, "6/10")["ambiguity_242"][
+        "ranked"
+    ] == {"passed": False, "reason": "unmeasured"}
 
 
 def test_the_capacity_trade_names_every_baseline_completion_the_choice_loses() -> None:
-    runs = {"4/12": {"S10": {"completed": True}, "S12": {"completed": True}}, "6/10": {"S10": {"completed": False}, "S12": {"completed": True}}}
+    runs = {
+        "4/12": {"S10": {"completed": True}, "S12": {"completed": True}},
+        "6/10": {"S10": {"completed": False}, "S12": {"completed": True}},
+    }
     trade = ev.capacity_trade(runs, "6/10")
     assert trade["lost_completions"] == ["S10"] and trade["current_read_bytes_lost"] == 2048
     assert trade["current_read_bytes"] == {"4/12": 12288, "6/10": 10240}
@@ -418,10 +445,28 @@ def test_the_capacity_trade_names_every_baseline_completion_the_choice_loses() -
 
 def test_ambiguity_scores_every_order_over_the_same_rows() -> None:
     rows = [
-        {"split": "held_out", "decidable": True, "outcome": "ambiguous_stop", "path_only_rank": 2, "ranked_rank": 1, "index_rank": 1,
-         "wrong_target_selections": 0, "candidates_kept": True, "denied_listed": []},
-        {"split": "held_out", "decidable": True, "outcome": "ambiguous_stop", "path_only_rank": 1, "ranked_rank": 2, "index_rank": None,
-         "wrong_target_selections": 0, "candidates_kept": False, "denied_listed": ["secrets/x.py"]},
+        {
+            "split": "held_out",
+            "decidable": True,
+            "outcome": "ambiguous_stop",
+            "path_only_rank": 2,
+            "ranked_rank": 1,
+            "index_rank": 1,
+            "wrong_target_selections": 0,
+            "candidates_kept": True,
+            "denied_listed": [],
+        },
+        {
+            "split": "held_out",
+            "decidable": True,
+            "outcome": "ambiguous_stop",
+            "path_only_rank": 1,
+            "ranked_rank": 2,
+            "index_rank": None,
+            "wrong_target_selections": 0,
+            "candidates_kept": False,
+            "denied_listed": ["secrets/x.py"],
+        },
     ]
     score = ev.score_ambiguity(rows)["held_out"]
     assert (score["path_only_top_one"], score["ranked_top_one"]) == (0.5, 0.5)
@@ -440,7 +485,9 @@ def test_cache_identity_shows_the_prefix_moved_and_the_registry_did_not() -> Non
     assert set(report["registry"]["test_profiles"]) == {"qualification", "attached", "evaluation"}
 
 
-def test_determinism_reports_identical_reruns_and_names_a_difference(frozen: ev.Frozen, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_determinism_reports_identical_reruns_and_names_a_difference(
+    frozen: ev.Frozen, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     cases = json.loads(json.dumps(frozen.cases))
     cases["ambiguity"]["cases"] = [case for case in cases["ambiguity"]["cases"] if case["id"] in {"A01", "A04"}]
     cases["split_schedules"]["schedules"] = [item for item in cases["split_schedules"]["schedules"] if item["id"] == "S12"]
@@ -456,9 +503,20 @@ def test_determinism_reports_identical_reruns_and_names_a_difference(frozen: ev.
 
 def test_a_probe_whose_requests_were_not_all_fitted_never_passes() -> None:
     """Codex CP2 review 1, finding 2: a typed budget stop after an unrecorded request, or a capacity stop after OBSERVATION_TOO_LARGE."""
-    unrecorded = {"completed": False, "planned": False, "stop": "PLANNING_READ_BUDGET_EXHAUSTED", "parse_failures": [], "route_fit": UNFITTED}
-    capacity = {"completed": False, "planned": False, "stop": "CONTEXT_CAPACITY_EXCEEDED", "parse_failures": ["OBSERVATION_TOO_LARGE"],
-                "route_fit": UNFITTED}
+    unrecorded = {
+        "completed": False,
+        "planned": False,
+        "stop": "PLANNING_READ_BUDGET_EXHAUSTED",
+        "parse_failures": [],
+        "route_fit": UNFITTED,
+    }
+    capacity = {
+        "completed": False,
+        "planned": False,
+        "stop": "CONTEXT_CAPACITY_EXCEEDED",
+        "parse_failures": ["OBSERVATION_TOO_LARGE"],
+        "route_fit": UNFITTED,
+    }
     assert not ev.probe_passed("one_over", unrecorded) and not ev.probe_passed("one_over_observations", capacity)
     assert ev.probe_passed("one_over", {**unrecorded, "route_fit": FITTED})
 
@@ -467,6 +525,8 @@ def test_a_probe_record_keeps_its_route_fit_and_request_count(frozen: ev.Frozen,
     cases = json.loads(json.dumps(frozen.cases))
     cases["ambiguity"]["cases"] = []
     cases["split_schedules"]["schedules"] = [item for item in cases["split_schedules"]["schedules"] if item["id"] == "S10"]
-    report = ev.calibration(ev.Frozen(cases, frozen.digests), tmp_path / "w", ("train",), phase="calibration", partitions=((4, 12), (6, 10)))
+    report = ev.calibration(
+        ev.Frozen(cases, frozen.digests), tmp_path / "w", ("train",), phase="calibration", partitions=((4, 12), (6, 10))
+    )
     probes = report["split"]["probes"]["6/10"]
     assert probes and all(probe["route_fit"]["status"] == "passed" and probe["requests"] >= 1 for probe in probes)

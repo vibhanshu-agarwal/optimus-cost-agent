@@ -28,8 +28,14 @@ DeliveryReport = DrainReport
 
 
 class CaptureDelivery(OutboxDrain):
-    def __init__(self, capture: DurableCapture, client: GatewayClient, *,
-                 capabilities: Callable[[bytes], tuple[int, Any]] | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        capture: DurableCapture,
+        client: GatewayClient,
+        *,
+        capabilities: Callable[[bytes], tuple[int, Any]] | None = None,
+        **kwargs: Any,
+    ) -> None:
         self._client = client
         self._capture = capture
         # Plan 12.9: a bounded POST to the report route (`savings_report.gateway_post`); None never negotiates.

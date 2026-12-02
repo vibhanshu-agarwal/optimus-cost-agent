@@ -24,7 +24,16 @@ from tests.support.contract_doubles import checked_agent_runner
 AT = datetime(2026, 10, 3, 12, 0, tzinfo=UTC)
 
 
-def receipt(attempt: str, cost: str | None, *, stage: str = "planning", turn: str = "s:1", outcome: str = "completed", gateway: str | None = None, at=AT) -> StageReceipt:
+def receipt(
+    attempt: str,
+    cost: str | None,
+    *,
+    stage: str = "planning",
+    turn: str = "s:1",
+    outcome: str = "completed",
+    gateway: str | None = None,
+    at=AT,
+) -> StageReceipt:
     return StageReceipt(
         session_id="s",
         turn_id=turn,
@@ -419,7 +428,12 @@ def test_an_identical_gateway_replay_on_another_host_attempt_is_charged_once():
 def test_a_summarization_receipt_keeps_the_exact_route_and_resolved_provider():
     import dataclasses
 
-    raw = dataclasses.replace(_maintenance_receipt("m1", Decimal("0.0003")), provider="alibaba", resolved_provider="alibaba", resolved_model="qwen/qwen3.7-flash-0901")
+    raw = dataclasses.replace(
+        _maintenance_receipt("m1", Decimal("0.0003")),
+        provider="alibaba",
+        resolved_provider="alibaba",
+        resolved_model="qwen/qwen3.7-flash-0901",
+    )
 
     converted = receipt_from_maintenance(raw)
 
@@ -531,7 +545,15 @@ def test_every_fact_but_arrival_bookkeeping_is_authoritative():
 
     names = {field.name for field in dataclasses.fields(StageReceipt)}
     covered = set(_divergent_values()) | {"attempt_id", "gateway_request_id", "outcome", "reported_cost_usd", "purpose"}  # purpose: below
-    usage_carried = {"provider", "resolved_provider", "resolved_model", "input_tokens", "output_tokens", "cached_tokens", "provider_request_id"}
+    usage_carried = {
+        "provider",
+        "resolved_provider",
+        "resolved_model",
+        "input_tokens",
+        "output_tokens",
+        "cached_tokens",
+        "provider_request_id",
+    }
     # Each fact is either changed one at a time below, or repeats the usage it carries (changing it
     # alone is refused at construction), or is the receipt's own identity or arrival bookkeeping.
     assert names == covered | usage_carried | {"recorded_at", "post_teardown"}
@@ -563,7 +585,9 @@ def test_another_attempt_settling_the_same_gateway_request_with_one_fact_changed
         settlement.record_attempt(_full_receipt(attempt_id="another-host-attempt", **{field: _divergent_values()[field]}))
 
 
-@pytest.mark.parametrize("name", ["provider", "resolved_provider", "resolved_model", "input_tokens", "output_tokens", "cached_tokens", "provider_request_id"])
+@pytest.mark.parametrize(
+    "name", ["provider", "resolved_provider", "resolved_model", "input_tokens", "output_tokens", "cached_tokens", "provider_request_id"]
+)
 def test_a_flattened_fact_cannot_contradict_the_usage_it_carries(name):
     with pytest.raises(ValueError):
         _full_receipt(**{name: 99 if "tokens" in name else "relabelled"})

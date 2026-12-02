@@ -167,9 +167,7 @@ def test_mocked_package_lookup_and_security_advisory_use_only_optimus_credential
     # Gateway-issued gateway_request_id.
     assert len(service.ledger.entries_for_run("run-1")) == 2
     assert service.ledger.gateway_request_ids(run_id="run-1") == {"gw-pkg-1", "gw-adv-1"}
-    assert {entry.tool_class for entry in service.ledger.entries_for_run("run-1")} == {
-        ToolClass.PACKAGE_AND_ADVISORY_METADATA
-    }
+    assert {entry.tool_class for entry in service.ledger.entries_for_run("run-1")} == {ToolClass.PACKAGE_AND_ADVISORY_METADATA}
     # Citations/summary text travel through untouched (untrusted, never executed).
     assert package_response["result"]["citations"] == ["https://pypi.org/project/pytest-asyncio/"]
     assert advisory_response["result"]["advisories"][0]["summary"] == "Untrusted summary text"

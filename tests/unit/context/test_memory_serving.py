@@ -18,8 +18,13 @@ def _item(n: int, trust: str = "user-authored", kind: str = "constraint", versio
 
 
 def test_user_items_are_protected_and_agent_lessons_are_optional_and_bounded() -> None:
-    items = [_item(9, "agent-derived", "episode"), _item(1, kind="fact"), _item(8, "agent-derived", "lesson"),
-             _item(2, kind="constraint"), *[_item(20 + n, "agent-derived", "lesson") for n in range(4)]]
+    items = [
+        _item(9, "agent-derived", "episode"),
+        _item(1, kind="fact"),
+        _item(8, "agent-derived", "lesson"),
+        _item(2, kind="constraint"),
+        *[_item(20 + n, "agent-derived", "lesson") for n in range(4)],
+    ]
     served = ms.select(items)
     assert [i.item for i in served.protected] == [_item(2).item, _item(1).item]  # constraints first, every user item kept
     assert [i.kind for i in served.optional] == ["lesson", "lesson", "lesson"]  # ranked, at most three
@@ -45,8 +50,11 @@ def test_the_block_is_sanitized_and_kept_to_one_line_per_item() -> None:
 
 def test_only_what_was_served_can_be_cited() -> None:
     served = ms.select([_item(1, version=3), _item(2, "agent-derived", "lesson")])
-    report = ms.check_citations("Per [memory:m-0000000000000001@3] and [memory:m-0000000000000002@1], also "
-                                "[memory:m-0000000000000001@2] and [memory:m-00000000000000ff@1].", served)
+    report = ms.check_citations(
+        "Per [memory:m-0000000000000001@3] and [memory:m-0000000000000002@1], also "
+        "[memory:m-0000000000000001@2] and [memory:m-00000000000000ff@1].",
+        served,
+    )
     assert report.cited == ((_item(1).item, 3), (_item(2).item, 1))
     assert report.obsolete == ((_item(1).item, 2, 3),) and report.invented == ("m-00000000000000ff",)
     assert ms.citation_note(report) is not None and ms.citation_note(ms.check_citations("[memory:m-0000000000000001@3]", served)) is None
@@ -61,15 +69,28 @@ def test_memory_binds_the_plan_context_digest_and_none_leaves_it_alone() -> None
 
 def _chat(memory_context: str, *, indexed: bool) -> str:
     if indexed:
-        return prompts.build_indexed_chat_input("Q?", workspace_context="", conversation_envelope="history", repo_map="map",
-                                                index_results="", tools_enabled=True, memory_context=memory_context)
+        return prompts.build_indexed_chat_input(
+            "Q?",
+            workspace_context="",
+            conversation_envelope="history",
+            repo_map="map",
+            index_results="",
+            tools_enabled=True,
+            memory_context=memory_context,
+        )
     return prompts.build_agent_planner_input("Q?", conversation_envelope="history", advisory=True, memory_context=memory_context)
 
 
 def _plan(memory_context: str, *, indexed: bool) -> str:
-    return prompts.build_multi_turn_planner_input("Fix it", planning_turn=1, max_planning_turns=3, remaining_wall_clock_minutes=30,
-                                                  conversation_envelope="history", repo_map="map" if indexed else None,
-                                                  memory_context=memory_context)
+    return prompts.build_multi_turn_planner_input(
+        "Fix it",
+        planning_turn=1,
+        max_planning_turns=3,
+        remaining_wall_clock_minutes=30,
+        conversation_envelope="history",
+        repo_map="map" if indexed else None,
+        memory_context=memory_context,
+    )
 
 
 def test_both_prefix_builders_keep_their_cache_prefix_whatever_the_memory_holds() -> None:
@@ -82,7 +103,10 @@ def test_both_prefix_builders_keep_their_cache_prefix_whatever_the_memory_holds(
     for build, prefix in ((_chat, chat_prefix), (_plan, plan_prefix)):
         with_first, with_changed = build(first, indexed=True), build(changed, indexed=True)
         assert with_first.startswith(prefix) and with_changed.startswith(prefix)
-        assert with_first[len(prefix):].lstrip("\n").startswith(ms.HEADER) and with_changed.encode()[: len(prefix.encode())] == prefix.encode()
+        assert (
+            with_first[len(prefix) :].lstrip("\n").startswith(ms.HEADER)
+            and with_changed.encode()[: len(prefix.encode())] == prefix.encode()
+        )
         assert with_first.index(ms.HEADER) < with_first.index("history")  # memory before history
         assert build("", indexed=True) == build("", indexed=True) and ms.HEADER not in build("", indexed=True)
     for build in (_chat, _plan):  # without the index, memory still works and still precedes history
@@ -120,7 +144,7 @@ def test_the_brief_yields_first_cut_on_a_character_boundary_and_memory_is_never_
         joined = ms.with_brief(block, brief)
         assert joined.startswith(block)  # memory first and whole
         assert len(joined.encode("utf-8")) <= max(ms.MEMORY_AND_BRIEF_MAX_BYTES, len(block.encode()) + len(ms.BRIEF_LEFT_OUT) + 1)
-        tail = joined[len(block):]
+        tail = joined[len(block) :]
         if len(block.encode()) < ms.MEMORY_AND_BRIEF_MAX_BYTES - 1024:
             assert tail.startswith(ms.BRIEF_HEADER) and tail.endswith(f"\n{ms.BRIEF_CUT}\n{ms.BRIEF_FOOTER}\n")
             assert "Último" in tail
@@ -129,8 +153,9 @@ def test_the_brief_yields_first_cut_on_a_character_boundary_and_memory_is_never_
     roomy = ms.with_brief("", BRIEF)
     assert ms.BRIEF_CUT not in roomy  # a brief that fits is never marked
     assert prompts.build_agent_planner_input("Q?", conversation_envelope="history", advisory=True) == _chat("", indexed=False)
-    assert prompts.build_multi_turn_planner_input("Fix it", planning_turn=1, max_planning_turns=3, remaining_wall_clock_minutes=30,
-                                                  conversation_envelope="history", repo_map="map") == _plan("", indexed=True)
+    assert prompts.build_multi_turn_planner_input(
+        "Fix it", planning_turn=1, max_planning_turns=3, remaining_wall_clock_minutes=30, conversation_envelope="history", repo_map="map"
+    ) == _plan("", indexed=True)
 
 
 # --- #525: a workspace file name is not a secret -------------------------------------------------------------------------
@@ -154,7 +179,9 @@ def _aware(workspace: Path, *known: str) -> Any:
     """The session's sanitizer for this workspace, off the loop: it keeps the workspace's file names (#525, #530)."""
     from optimus.acp.conversation import ConversationSanitizer, ConversationSanitizerInputs
 
-    return ConversationSanitizer(ConversationSanitizerInputs(known_secrets=known, path_aliases=()), workspace=workspace).sanitize_in_workspace
+    return ConversationSanitizer(
+        ConversationSanitizerInputs(known_secrets=known, path_aliases=()), workspace=workspace
+    ).sanitize_in_workspace
 
 
 def _secret() -> str:
@@ -171,16 +198,27 @@ def _prefixed() -> str:
 
 def _workspace(tmp_path: Path) -> Path:
     workspace = tmp_path / "ws"
-    for name in ("tests/unit/tools/test_runner.py", BUILD_PATH, "build/generated/LocalRunnerOutputCollector.py",
-                 f"docs/keys/{_prefixed()}.md"):
+    for name in (
+        "tests/unit/tools/test_runner.py",
+        BUILD_PATH,
+        "build/generated/LocalRunnerOutputCollector.py",
+        f"docs/keys/{_prefixed()}.md",
+    ):
         (workspace / name).parent.mkdir(parents=True, exist_ok=True)
         (workspace / name).write_text("x = 1\n", encoding="utf-8")
     (workspace / ".gitignore").write_text("build/\n", encoding="utf-8")
     return workspace
 
 
-@pytest.mark.parametrize("note", [f"Run {RUNNER_ID} before committing.", f"Run {BUILD_PATH} first.",
-                                  f"See {BUILD_PATH}: it builds the doc.", f"Both `{RUNNER_ID}` and {BUILD_PATH}."])
+@pytest.mark.parametrize(
+    "note",
+    [
+        f"Run {RUNNER_ID} before committing.",
+        f"Run {BUILD_PATH} first.",
+        f"See {BUILD_PATH}: it builds the doc.",
+        f"Both `{RUNNER_ID}` and {BUILD_PATH}.",
+    ],
+)
 def test_a_note_naming_workspace_files_is_kept_as_written(tmp_path: Path, note: str) -> None:
     assert _persisted(note) != note  # the false refusal: the entropy rule takes each name for a random token
     assert _aware(_workspace(tmp_path))(note) == note
@@ -192,8 +230,12 @@ def test_secrets_beside_or_inside_a_workspace_file_name_are_still_masked(tmp_pat
     beside = sanitize(f"Run {RUNNER_ID} with the key {secret} set.")
     assert beside == f"Run {RUNNER_ID} with the key {REDACTION_MASK} set."
     # a key written as a test name, glued to a name, or behind a character no path holds leaves the whole token judged
-    for word in (f"tests/unit/tools/test_runner.py::{secret}", f"{secret}/tests/unit/tools/test_runner.py",
-                 f"x+{BUILD_PATH}", f"{BUILD_PATH}{secret}"):
+    for word in (
+        f"tests/unit/tools/test_runner.py::{secret}",
+        f"{secret}/tests/unit/tools/test_runner.py",
+        f"x+{BUILD_PATH}",
+        f"{BUILD_PATH}{secret}",
+    ):
         out = sanitize(f"See {word} now.")
         assert secret not in out and out == _persisted(f"See {word} now.") != f"See {word} now.", word
 
@@ -202,8 +244,10 @@ def test_every_other_rule_still_reads_a_workspace_file_name(tmp_path: Path) -> N
     """Codex round 114, finding 1: an exact known secret spelled across a test id's names, or inside a path, and a key prefix in
     a real file's name, are masked as before. Only the entropy rule skips an exempt name."""
     workspace = _workspace(tmp_path)
-    for known, note in (("TestLocalRunner::test_job_object", f"Run {RUNNER_ID} before committing."),
-                        ("agent-localized-edit", f"Run {BUILD_PATH} first.")):
+    for known, note in (
+        ("TestLocalRunner::test_job_object", f"Run {RUNNER_ID} before committing."),
+        ("agent-localized-edit", f"Run {BUILD_PATH} first."),
+    ):
         out = _aware(workspace, known)(note)
         assert known not in out and out == _conversation(known)(note) != note, known
     keyed = f"Read docs/keys/{_prefixed()}.md first."
@@ -211,9 +255,14 @@ def test_every_other_rule_still_reads_a_workspace_file_name(tmp_path: Path) -> N
     assert _prefixed() not in out and out == _persisted(keyed)
 
 
-@pytest.mark.parametrize("named", ["tests/unit/tools/test_missing_runner.py::TestLocalRunner",  # no such file
-                                   "build/generated/LocalRunnerOutputCollector.py",  # ignored by the workspace
-                                   f"../ws/{BUILD_PATH}"])  # spelled through the parent
+@pytest.mark.parametrize(
+    "named",
+    [
+        "tests/unit/tools/test_missing_runner.py::TestLocalRunner",  # no such file
+        "build/generated/LocalRunnerOutputCollector.py",  # ignored by the workspace
+        f"../ws/{BUILD_PATH}",
+    ],
+)  # spelled through the parent
 def test_a_name_that_is_not_a_file_the_workspace_admits_is_judged_as_before(tmp_path: Path, named: str) -> None:
     note = f"Run {named} first."
     assert _persisted(note) != note

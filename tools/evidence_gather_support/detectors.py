@@ -45,11 +45,7 @@ def detect_claims(
 
 def _integrity_claims(*, context: RunContext, batch: CollectionBatch) -> tuple[EvidenceClaim, ...]:
     failure = next(
-        (
-            observation.reason_code
-            for observation in batch.observations
-            if observation.reason_code in _FAILURE_CODES
-        ),
+        (observation.reason_code for observation in batch.observations if observation.reason_code in _FAILURE_CODES),
         None,
     )
     if failure is not None:
@@ -116,19 +112,13 @@ def _crash_claims(*, context: RunContext, batch: CollectionBatch) -> tuple[Evide
     if batch.collector_id != "zed_crash_collector":
         return ()
     crash_obs = [
-        observation
-        for observation in batch.observations
-        if observation.artifact_role in _CRASH_ROLES and observation.reason_code is None
+        observation for observation in batch.observations if observation.artifact_role in _CRASH_ROLES and observation.reason_code is None
     ]
     if not crash_obs:
         return ()
     # Ambiguous multi-instance is fail-closed at collect; classify still refuses
     # multiple independent crash candidates in one batch.
-    digests = tuple(
-        observation.artifact_sha256
-        for observation in crash_obs
-        if observation.artifact_sha256 is not None
-    )
+    digests = tuple(observation.artifact_sha256 for observation in crash_obs if observation.artifact_sha256 is not None)
     if len(digests) != len(crash_obs):
         raise HostError("bad_digest")
     if len(set(digests)) != len(digests):

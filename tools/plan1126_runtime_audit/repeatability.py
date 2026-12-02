@@ -28,7 +28,10 @@ def _fingerprint(outcome: Any) -> str:
 
 
 def classify_repeatability(
-    *, outcomes: Sequence[Any], harness_fingerprints: Sequence[str], provenance_fingerprints: Sequence[str],
+    *,
+    outcomes: Sequence[Any],
+    harness_fingerprints: Sequence[str],
+    provenance_fingerprints: Sequence[str],
     harness_behavior_unstable: Sequence[bool] = (),
 ) -> RepeatabilityResult:
     if not outcomes or len(outcomes) != len(harness_fingerprints) or len(outcomes) != len(provenance_fingerprints):

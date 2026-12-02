@@ -58,8 +58,7 @@ def _env_gateway(root: Path, *lines: str) -> Path:
 
 
 def test_an_unreadable_store_refuses_instead_of_defaulting_the_provider(tmp_path: Path) -> None:
-    root = _env_gateway(tmp_path, f"OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY={_KEY}",
-                        f"OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET={_SHARED}")
+    root = _env_gateway(tmp_path, f"OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY={_KEY}", f"OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET={_SHARED}")
     with pytest.raises(CredentialStoreUnavailable) as caught:
         resolve_provider_credentials({}, config_root=root, keyring_backend=_Store(unreadable=True))
 
@@ -82,8 +81,12 @@ def test_an_absent_entry_keeps_todays_defaults_and_a_complete_file_never_reads_t
     empty = resolve_provider_credentials({}, config_root=tmp_path, keyring_backend=_Store())
     assert empty.secrets is None and empty.provider_provenance.layer.value == "default"
 
-    root = _env_gateway(tmp_path / "full", _PROVIDER_LINE,
-                        f"OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY={_KEY}", f"OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET={_SHARED}")
+    root = _env_gateway(
+        tmp_path / "full",
+        _PROVIDER_LINE,
+        f"OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY={_KEY}",
+        f"OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET={_SHARED}",
+    )
     resolved = resolve_provider_credentials({}, config_root=root, keyring_backend=_Store(unreadable=True))
     shared, _ = resolve_shared_secret_with_provenance({}, config_root=root, keyring_backend=_Store(unreadable=True))
     assert resolved.secrets is not None and resolved.secrets.model_provider_api_key == _KEY and shared == _SHARED
@@ -110,8 +113,13 @@ def _wizard(store: _Store, tmp_path: Path) -> tuple[int, list[str], list[str]]:
         asked.append(prompt)
         return _KEY
 
-    code = run_setup_wizard(config_root=tmp_path, keyring_backend=store, input_fn=lambda _prompt: "y",
-                            getpass_fn=secret_prompt, print_fn=lambda *args, **_k: printed.append(" ".join(map(str, args))))
+    code = run_setup_wizard(
+        config_root=tmp_path,
+        keyring_backend=store,
+        input_fn=lambda _prompt: "y",
+        getpass_fn=secret_prompt,
+        print_fn=lambda *args, **_k: printed.append(" ".join(map(str, args))),
+    )
     return code, printed, asked
 
 
@@ -138,8 +146,7 @@ def test_a_partial_setup_names_what_it_wrote_and_deletes_nothing(tmp_path: Path)
 
 def test_no_keyring_backend_at_all_is_absent_not_unknown(tmp_path: Path) -> None:
     """keyring's fail backend (no backend on this machine) can hold nothing, so today's fallback stands."""
-    root = _env_gateway(tmp_path, f"OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY={_KEY}",
-                        f"OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET={_SHARED}")
+    root = _env_gateway(tmp_path, f"OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY={_KEY}", f"OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET={_SHARED}")
     resolved = resolve_provider_credentials({}, config_root=root, keyring_backend=_Store(unreadable=True, error=NoKeyringError))
     assert resolved.secrets is not None and resolved.provider_provenance.layer.value == "default"
 

@@ -53,8 +53,9 @@ def test_the_controls_replay_through_the_producers_and_match(loaded: dict[str, A
         assert ev.compare(case["expected"], actual) == [], case["case_id"]
 
 
-def test_the_controls_still_match_when_each_job_s_hand_off_is_slow(loaded: dict[str, Any], tmp_path: Path,
-                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_controls_still_match_when_each_job_s_hand_off_is_slow(
+    loaded: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Codex CP2 resume #2, major 2: a worker delayed between taking a job and running it is still unfinished, so the replay
     never samples the store early (control C04's one unreproduced mismatch)."""
     import time
@@ -82,8 +83,9 @@ def test_an_item_id_that_does_not_reproduce_stops_naming_the_item(loaded: dict[s
         ev.replay_case(case, xr, tmp_path)
 
 
-def test_the_rehearsal_writes_digests_but_no_sealed_read_back(loaded: dict[str, Any], tmp_path: Path,
-                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_rehearsal_writes_digests_but_no_sealed_read_back(
+    loaded: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     controls = {case["case_id"]: case["expected"] for case in loaded["controls"]["cases"]}
     synthetic = controls["C04"]  # gold-shaped, with arm orders and a prune entry
 
@@ -103,8 +105,9 @@ def test_the_rehearsal_writes_digests_but_no_sealed_read_back(loaded: dict[str, 
     assert report["sealed_summary"] == {"replayed": 25, "failed": 0, "errors": {}}
 
 
-def test_the_rehearsal_records_a_sealed_failure_by_class_only(loaded: dict[str, Any], tmp_path: Path,
-                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_rehearsal_records_a_sealed_failure_by_class_only(
+    loaded: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     controls = {case["case_id"]: case["expected"] for case in loaded["controls"]["cases"]}
 
     def replay(case: dict[str, Any], _xr: Any, _work: Path) -> dict[str, Any]:
@@ -187,16 +190,24 @@ def test_templates_expand_in_place_and_repeat_substitutes_in_order(loaded: dict[
 def test_artifact_bytes_follow_rule_four(loaded: dict[str, Any]) -> None:
     xr = loaded["schema"]["x-replay"]
     text = ev.artifact_text(2, ["approved", ["b", "d"], ["x", "y"], ["src/gauge.py"]], xr["items"], xr["checks"])
-    assert text == ("Inspection draft 2.\n[memory:m-72139ed2fe04ec24@1]\n[memory:m-bcdb2f6daf9e9a36@1]\nREAD src/gauge.py\n"
-                    "TEST pytest tests/test_lens.py\nTEST pytest tests/test_rim.py\n")
+    assert text == (
+        "Inspection draft 2.\n[memory:m-72139ed2fe04ec24@1]\n[memory:m-bcdb2f6daf9e9a36@1]\nREAD src/gauge.py\n"
+        "TEST pytest tests/test_lens.py\nTEST pytest tests/test_rim.py\n"
+    )
 
 
 # --- qualification, on a fake contract and a fake gold ------------------------------------------------------------------------
 
+
 def _repo(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True)
-    git = lambda *args: subprocess.run(["git", "-c", "init.defaultBranch=main", *args], cwd=path, check=True,  # noqa: E731
-                                       capture_output=True, stdin=subprocess.DEVNULL)
+    git = lambda *args: subprocess.run(  # noqa: E731
+        ["git", "-c", "init.defaultBranch=main", *args],
+        cwd=path,
+        check=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+    )
     git("init", "-q")
     (path / "tracked.txt").write_text("clean\n", encoding="utf-8")
     git("add", ".")
@@ -237,8 +248,9 @@ def test_qualification_refuses_a_dirty_checkout(loaded: dict[str, Any], tmp_path
     assert not opening.exists() and not out.exists()
 
 
-def test_qualification_writes_the_opening_before_reading_the_gold(loaded: dict[str, Any], tmp_path: Path,
-                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+def test_qualification_writes_the_opening_before_reading_the_gold(
+    loaded: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     fake, repo, gold, out = _fake(loaded, tmp_path)
     opening = out.with_name("opening.json")
     reads: list[bool] = []
@@ -318,8 +330,7 @@ def test_qualification_refuses_a_gold_digest_mismatch(loaded: dict[str, Any], tm
     assert not [case_id for case_id, _ in seen if case_id.startswith("T")]
 
 
-def test_a_failed_control_stops_before_the_opening(loaded: dict[str, Any], tmp_path: Path,
-                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_failed_control_stops_before_the_opening(loaded: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake, repo, gold, out = _fake(loaded, tmp_path)
     opening = out.with_name("opening.json")
     original = Path.read_bytes
@@ -330,8 +341,9 @@ def test_a_failed_control_stops_before_the_opening(loaded: dict[str, Any], tmp_p
     assert not opening.exists() and report["gold_opened"] is False and report["controls"]["C02"]["differences"] == ["prune_at_clock"]
 
 
-def test_qualification_binds_its_tested_source_and_refuses_a_change_during_the_run(loaded: dict[str, Any], tmp_path: Path,
-                                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+def test_qualification_binds_its_tested_source_and_refuses_a_change_during_the_run(
+    loaded: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Codex CP3 review, new 1: the opening record and report bind what the run executes (including imported test fixtures);
     a change before the report is accepted refuses it. New 7: each qualification replays in a fresh work directory."""
     fake, repo, _gold, out = _fake(loaded, tmp_path)
@@ -373,4 +385,3 @@ def test_the_binding_resolves_from_the_starting_commit_and_ignores_published_evi
     git("-c", "user.name=m6", "-c", "user.email=m6@example.invalid", "commit", "-q", "-m", "evidence")
     assert ev.tested_source(repo, only=bound["objects"], commit="HEAD") == bound  # an evidence-only commit keeps the binding
     assert ev.tested_source(repo, only=bound["objects"], commit=start) == bound
-

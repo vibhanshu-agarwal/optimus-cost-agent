@@ -50,14 +50,24 @@ def captured_launch(monkeypatch, tmp_path):
     monkeypatch.setattr("optimus.acp.preflight.run_preflight", lambda environ, **kwargs: "redis://localhost:6379/0")
     monkeypatch.setattr("optimus.acp.bootstrap.RedisRuntime.from_url", lambda url: FakeRedisRuntime())
     monkeypatch.setattr("optimus.acp.bootstrap.build_client_mcp_runtime", lambda **kwargs: _fake_client_runtime())
-    monkeypatch.setattr(bootstrap_module, "_build_gateway_client", lambda *, settings, timeout_seconds, durable_capture=None: GatewayClient(
-        settings=settings, transport=gateway, **({} if durable_capture is None else {"capture": durable_capture.hook})))
+    monkeypatch.setattr(
+        bootstrap_module,
+        "_build_gateway_client",
+        lambda *, settings, timeout_seconds, durable_capture=None: GatewayClient(
+            settings=settings, transport=gateway, **({} if durable_capture is None else {"capture": durable_capture.hook})
+        ),
+    )
     monkeypatch.setattr(TelemetryFanout, "__call__", lambda self, event: None)
     monkeypatch.setattr(acp_server, "AcpDuplexAdapter", lambda **kwargs: adapters.append(AcpDuplexAdapter(**kwargs)) or adapters[-1])
-    environ = {"OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765", "OPTIMUS_API_KEY": SHARED_SECRET, "OPTIMUS_REDIS_URL": "redis://localhost:6379/0"}
+    environ = {
+        "OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765",
+        "OPTIMUS_API_KEY": SHARED_SECRET,
+        "OPTIMUS_REDIS_URL": "redis://localhost:6379/0",
+    }
     (tmp_path / "a.py").write_text("0123456789abcdef", encoding="utf-8")
-    server = build_configured_server(environ=environ, workspace_root=tmp_path, auto_composition=AutoComposition(snapshot),
-                                     durable_capture=capture)
+    server = build_configured_server(
+        environ=environ, workspace_root=tmp_path, auto_composition=AutoComposition(snapshot), durable_capture=capture
+    )
     return server, provider, capture, snapshot
 
 
@@ -76,7 +86,9 @@ async def _escalate(server, tmp_path) -> str:
         await reader.send({"jsonrpc": "2.0", "id": "t1", "method": "session/prompt", "params": prompt})
         seen: set[Any] = set()
         checkin = await asyncio.wait_for(_next_permission(writer, seen), timeout=10)
-        await reader.send({"jsonrpc": "2.0", "id": checkin["id"], "result": {"outcome": {"outcome": "selected", "optionId": LOOP_CONTINUE_OPTION_ID}}})
+        await reader.send(
+            {"jsonrpc": "2.0", "id": checkin["id"], "result": {"outcome": {"outcome": "selected", "optionId": LOOP_CONTINUE_OPTION_ID}}}
+        )
         approval = await asyncio.wait_for(_next_permission(writer, seen), timeout=10)
         await reader.send({"jsonrpc": "2.0", "id": approval["id"], "result": {"outcome": {"outcome": "selected", "optionId": "approve"}}})
         assert (await asyncio.wait_for(writer.wait_for_response("t1"), timeout=10))["result"]["stopReason"] == "end_turn"
@@ -107,14 +119,21 @@ async def test_an_escalated_turn_is_one_auto_context_and_every_model_s_receipt_c
 
     # The report over exactly these captured receipts: all of them in the Auto scope, fully loaded, and each B1 column
     # reprices all of them (one subtraction against the same total).
-    facts = ReportFacts("a" * 32, datetime(2026, 11, 2, tzinfo=UTC), tuple((r, False, False) for r in receipts),
-                        {turn: ("complete",)}, {turn: ("auto",)}, uncommitted_streams=0)
+    facts = ReportFacts(
+        "a" * 32,
+        datetime(2026, 11, 2, tzinfo=UTC),
+        tuple((r, False, False) for r in receipts),
+        {turn: ("complete",)},
+        {turn: ("auto",)},
+        uncommitted_streams=0,
+    )
     request = urc.ReportRequest(session_id, None, None, 100, None, 1, ((capture.writer.stream_id, 1),))
     # A flat schedule (cached priced as uncached) prices every request even though this provider reports no cached
     # split; a split schedule leaves them unpriced and says so (the disclosed classification/cached-split limit).
     flat, split = _reference("ref-flat", input="1", output="4", cached="1"), _reference("ref-split", input="1", output="4", cached="0.1")
-    body = urc.validate_report(report.report_body(facts, request, ReferenceSet(version=1, references=(flat, split)),
-                                                  key=b"k" * 32, principal="p"))
+    body = urc.validate_report(
+        report.report_body(facts, request, ReferenceSet(version=1, references=(flat, split)), key=b"k" * 32, principal="p")
+    )
     total = sum(Decimal(r["reported_cost_usd"]) for r in receipts)
     assert {r["stage"] for r in receipts} == {"classification", "planning"}, "the classifier's overhead is in the turn"
     assert body["auto"]["attempts"] == len(receipts) == 6 and Decimal(body["auto"]["known_usd"]) == total
@@ -124,4 +143,5 @@ async def test_an_escalated_turn_is_one_auto_context_and_every_model_s_receipt_c
     assert flat_column["complete"] and flat_column["priced_attempts"] == 6 and Decimal(flat_column["baseline_known_usd"]) == baseline
     assert Decimal(flat_column["savings_usd"]) == baseline - total, "one subtraction against the fully loaded total"
     assert not split_column["complete"] and split_column["unpriced"] == [
-        {"reason": "cached_split_unreported", "attempts": 6, "tokens": sum(r["input_tokens"] + r["output_tokens"] for r in receipts)}]
+        {"reason": "cached_split_unreported", "attempts": 6, "tokens": sum(r["input_tokens"] + r["output_tokens"] for r in receipts)}
+    ]

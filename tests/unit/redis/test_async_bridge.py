@@ -322,8 +322,10 @@ def test_is_terminated_is_owner_identity_not_a_process_wide_name(owner):
         assert owner.is_terminated
         assert owner.loop_is_closed
         assert_threads_stopped([owner.thread], "the owner owner thread is still alive")
-        assert_threads_alive([decoy], 'decoy is not alive')
-        assert_some_row(threading.enumerate(), lambda thread: thread.name == owner.thread.name, 'must hold for some: thread.name == owner.thread.name')
+        assert_threads_alive([decoy], "decoy is not alive")
+        assert_some_row(
+            threading.enumerate(), lambda thread: thread.name == owner.thread.name, "must hold for some: thread.name == owner.thread.name"
+        )
     finally:
         decoy_release.set()
         decoy.join(5)
@@ -476,7 +478,6 @@ def test_a_failing_admission_guard_prevents_registration_entirely(owner):
     assert not ran.is_set(), "the operation ran despite a refusing guard"
     assert len(owner._live) == live_before, "a refused submission was still registered"  # noqa: SLF001
     assert owner.state is RedisLoopOwnerState.OPEN
-
 
 
 def _dead_before_loop_owner(monkeypatch, name: str):

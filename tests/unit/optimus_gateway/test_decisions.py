@@ -35,7 +35,11 @@ from tests.unit.optimus_gateway.model_policy_support import AUTH, PROVIDER_KEY, 
 JEV = "typesafe/jev-1.14"
 HAIKU = "anthropic/claude-haiku-5.5"
 QUESTIONS = {
-    "tier": {"type": "choice", "instructions": "Which tier?", "criteria": {"easy": "one file", "medium": "a module", "complex": "crosses modules"}},
+    "tier": {
+        "type": "choice",
+        "instructions": "Which tier?",
+        "criteria": {"easy": "one file", "medium": "a module", "complex": "crosses modules"},
+    },
 }
 STATE = {"contract": "auto-input-v1", "prompt": "rename foo"}
 # Jev in the classifier role, as the evaluation composition admits it: the catalogue's facts (2026-10-25), the
@@ -85,7 +89,9 @@ def _result(**changes: Any) -> DecisionResult:
         "decision_id": "gen-dec-1",
         "resolved_model": JEV + "-20261014",
         "resolved_provider": "TypeSafe",
-        "answers": {"tier": {"type": "choice", "choice": "easy", "confidence": 0.9, "probabilities": {"easy": 0.95, "medium": 0.05, "complex": 0}}},
+        "answers": {
+            "tier": {"type": "choice", "choice": "easy", "confidence": 0.9, "probabilities": {"easy": 0.95, "medium": 0.05, "complex": 0}}
+        },
         "input_tokens": 100,
         "output_tokens": 10,
         "cost_usd": Decimal("0.0000042"),
@@ -106,8 +112,21 @@ class Deciding:
         return outcome
 
 
-def _post(policy, upstream, snapshot: RegistrySnapshot, *, model: str = JEV, questions: dict | None = None, state: dict | None = None, bind: bool = True):
-    body: dict[str, Any] = {"model": model, "state": STATE if state is None else state, "questions": QUESTIONS if questions is None else questions}
+def _post(
+    policy,
+    upstream,
+    snapshot: RegistrySnapshot,
+    *,
+    model: str = JEV,
+    questions: dict | None = None,
+    state: dict | None = None,
+    bind: bool = True,
+):
+    body: dict[str, Any] = {
+        "model": model,
+        "state": STATE if state is None else state,
+        "questions": QUESTIONS if questions is None else questions,
+    }
     if bind:
         body["route_binding"] = binding(snapshot, model=model, output_cap=1)
     return handle_decision_request(authorization_header=AUTH, request_body=body, config=gateway_config(policy), upstream_client=upstream)
@@ -143,7 +162,9 @@ def test_a_decision_request_cannot_name_a_cached_prefix(tmp_path: Path) -> None:
     upstream = Deciding()
     bound = {**binding(snapshot, model=JEV, output_cap=1), "cache_prefix_chars": 1}
     body = {"model": JEV, "state": STATE, "questions": QUESTIONS, "route_binding": bound}
-    status, reply = handle_decision_request(authorization_header=AUTH, request_body=body, config=gateway_config(model_policy(snapshot)), upstream_client=upstream)
+    status, reply = handle_decision_request(
+        authorization_header=AUTH, request_body=body, config=gateway_config(model_policy(snapshot)), upstream_client=upstream
+    )
     assert (status, reply["code"]) == (400, "CACHE_PREFIX_INVALID")
     assert upstream.calls == []
 
@@ -258,11 +279,18 @@ def test_an_unverifiable_decision_reply_is_refused(reply: dict[str, Any]) -> Non
 def test_answers_that_do_not_fit_keep_the_verified_usage(answers: Any, reason: str) -> None:
     """CP4 review 9 (A1): an answers problem never discards the billed reply's id and usage."""
     result = parse_decision_response(_reply(answers=answers), questions=QUESTIONS)
-    assert (result.answers_error, dict(result.answers), result.decision_id, result.cost_usd) == (reason, {}, "gen-dec-1", Decimal("0.0000042"))
+    assert (result.answers_error, dict(result.answers), result.decision_id, result.cost_usd) == (
+        reason,
+        {},
+        "gen-dec-1",
+        Decimal("0.0000042"),
+    )
 
 
 @pytest.mark.parametrize("choice", [[], {}, ["easy"], None, 1])
-def test_a_choice_of_the_wrong_type_is_refused_billed_and_stops_the_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, choice: Any) -> None:
+def test_a_choice_of_the_wrong_type_is_refused_billed_and_stops_the_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, choice: Any
+) -> None:
     # Codex round 68: an unhashable choice once raised TypeError past the attempt contract, leaving Jev routable.
     # CP4 review 9: the billed reply keeps its usage; it is refused as malformed, not as an attempt of unknown cost.
     snapshot = _snapshot(tmp_path)
@@ -285,7 +313,10 @@ def test_noul_and_score_answers_are_range_checked() -> None:
     questions = {"bug": {"type": "noul", "criteria": {"true": "a", "false": "b"}}, "size": {"type": "score", "criteria": ["s", "m", "l"]}}
     ok = _reply(answers={"bug": {"type": "noul", "noul": 0.2}, "size": {"type": "score", "score": 1.5}})
     assert parse_decision_response(ok, questions=questions).answers["size"]["score"] == 1.5
-    for bad in ({"bug": {"type": "noul", "noul": 1.5}, "size": {"type": "score", "score": 1}}, {"bug": {"type": "noul", "noul": 0}, "size": {"type": "score", "score": 3}}):
+    for bad in (
+        {"bug": {"type": "noul", "noul": 1.5}, "size": {"type": "score", "score": 1}},
+        {"bug": {"type": "noul", "noul": 0}, "size": {"type": "score", "score": 3}},
+    ):
         assert parse_decision_response(_reply(answers=bad), questions=questions).answers_error is not None
 
 
@@ -293,12 +324,19 @@ def test_the_real_client_posts_to_system_one_with_the_route_controls(monkeypatch
     wire = Wire(reply=http_reply(200, json.dumps(_reply()).encode("utf-8"))).install(monkeypatch)
     client = UrllibOpenAICompatibleClient(api_key=PROVIDER_KEY, base_url="https://openrouter.ai/api/v1", sleep=lambda _s: None)
 
-    result = client.create_decision_once(model=JEV, state=STATE, questions=QUESTIONS, provider_controls={"only": ["typesafe"], "allow_fallbacks": False})
+    result = client.create_decision_once(
+        model=JEV, state=STATE, questions=QUESTIONS, provider_controls={"only": ["typesafe"], "allow_fallbacks": False}
+    )
 
     assert (result.decision_id, result.resolved_provider, result.cost_usd) == ("gen-dec-1", "TypeSafe", Decimal("0.0000042"))
     head, _, sent_body = bytes(wire.sent[-1]).partition(b"\r\n\r\n")
     assert head.startswith(b"POST /api/v1/systemone HTTP/1.1\r\n")
-    assert json.loads(sent_body) == {"model": JEV, "state": STATE, "questions": QUESTIONS, "provider": {"only": ["typesafe"], "allow_fallbacks": False}}
+    assert json.loads(sent_body) == {
+        "model": JEV,
+        "state": STATE,
+        "questions": QUESTIONS,
+        "provider": {"only": ["typesafe"], "allow_fallbacks": False},
+    }
 
 
 def test_a_decision_that_could_outlast_the_host_is_never_dispatched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

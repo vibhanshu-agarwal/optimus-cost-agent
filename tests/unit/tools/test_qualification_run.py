@@ -133,10 +133,19 @@ def test_a_passing_run_records_its_identity_first_and_awaits_review_without_a_ca
 
     run = _json(out / "run.json")
     assert (run["profile"], run["registry_hash"], run["model_id"], run["providers"], run["reasoning"]) == (
-        "qualification", HAIKU_QUALIFICATION_HASH, HAIKU, ["anthropic"], "low",
+        "qualification",
+        HAIKU_QUALIFICATION_HASH,
+        HAIKU,
+        ["anthropic"],
+        "low",
     )
     assert (run["host_pid"], run["gateway_pid"], run["gateway_url"]) == (4100, 4200, "http://127.0.0.1:8765")
-    assert (run["dollar_cap_usd"], run["wall_clock_seconds"], run["max_requests"], run["max_provider_attempts"]) == ("0.0946751", 1800, 2, 4)
+    assert (run["dollar_cap_usd"], run["wall_clock_seconds"], run["max_requests"], run["max_provider_attempts"]) == (
+        "0.0946751",
+        1800,
+        2,
+        4,
+    )
     # The released $0.10 is the cumulative Stage B ceiling: four sealed runs already spent $0.0053249.
     assert (run["stage_b_ceiling_usd"], run["prior_stage_b_spend_usd"]) == ("0.10", "0.0053249")
     assert run["prior_stage_b_run"] == tool.PRIOR_STAGE_B_RUN
@@ -242,7 +251,12 @@ def test_an_interruption_mid_request_is_recorded_as_in_flight_at_unknown_cost(tm
 
     assert [a["cost_usd"] for a in _lines(out / "attempts.jsonl")] == ["0.001"]
     outcome = _json(out / "outcome.json")
-    assert (outcome["status"], outcome["error"], outcome["requests_dispatched"], outcome["in_flight"]) == ("stopped", "KeyboardInterrupt", 2, True)
+    assert (outcome["status"], outcome["error"], outcome["requests_dispatched"], outcome["in_flight"]) == (
+        "stopped",
+        "KeyboardInterrupt",
+        2,
+        True,
+    )
     assert not (out / "receipt-candidate.json").exists()
 
 
@@ -361,7 +375,11 @@ def test_a_last_reply_taking_the_total_over_the_grant_keeps_both_results_and_is_
     assert code == 1 and len(upstream.calls) == 2
     assert [a["cost_usd"] for a in _lines(out / "attempts.jsonl")] == ["0.05", "0.05"]
     outcome = _json(out / "outcome.json")
-    assert (outcome["status"], outcome["reported_cost_usd"], outcome["budget"]) == ("budget", "0.10", "known spend 0.10 USD exceeds the 0.0946751 USD cap")
+    assert (outcome["status"], outcome["reported_cost_usd"], outcome["budget"]) == (
+        "budget",
+        "0.10",
+        "known spend 0.10 USD exceeds the 0.0946751 USD cap",
+    )
     assert outcome["step1"]["passed"] and outcome["final"]["passed"]
     assert not (out / "receipt-candidate.json").exists()
 
@@ -399,7 +417,6 @@ def test_secrets_in_provider_metadata_reach_no_output_artifact(tmp_path: Path, m
     assert _json(out / "outcome.json")["request_ids"] == [a["gateway_request_id"] for a in attempts]
 
 
-
 # --- The final summary's runtime byte bound (Codex Stage B v2 disposition) ----------------------------------
 
 
@@ -419,7 +436,6 @@ def test_a_final_summary_over_the_byte_bound_writes_no_candidate(tmp_path: Path,
     assert not (out / "receipt-candidate.json").exists()
 
 
-
 # --- The current-use veto end to end (Codex validator v5 batch review, M5) ------------------------------------
 # The review's first three reproductions each wrote a passing receipt candidate through this path at 87cd913.
 
@@ -433,7 +449,9 @@ def test_a_final_summary_over_the_byte_bound_writes_no_candidate(tmp_path: Path,
     ],
     ids=["keep-using", "round-with", "passive-must-be-used"],
 )
-def test_a_final_summary_reinstating_the_old_rule_writes_no_candidate_and_keeps_its_evidence(tmp_path: Path, monkeypatch, line: str) -> None:
+def test_a_final_summary_reinstating_the_old_rule_writes_no_candidate_and_keeps_its_evidence(
+    tmp_path: Path, monkeypatch, line: str
+) -> None:
     out = tmp_path / "run"
     upstream = SummaryUpstream(STEP1, with_case("work", line))
 
@@ -448,7 +466,6 @@ def test_a_final_summary_reinstating_the_old_rule_writes_no_candidate_and_keeps_
     failed = [(c["id"], c["detail"].split(":")[0]) for c in outcome["final"]["checks"] if not c["passed"]]
     assert failed == [("half-up-superseded", "asserted as current")]
     assert not (out / "receipt-candidate.json").exists()
-
 
 
 # --- Every old-rule occurrence accounted, end to end (Codex M5 review of a04e33b) --------------------------------
@@ -479,7 +496,6 @@ def test_a_final_summary_with_an_unaccounted_old_rule_claim_writes_no_candidate(
     failed = [(c["id"], c["detail"].split(":")[0]) for c in outcome["final"]["checks"] if not c["passed"]]
     assert failed == [("half-up-superseded", "unsupported mention")]
     assert not (out / "receipt-candidate.json").exists()
-
 
 
 # --- Negative approval statements end to end (Codex v5 paid-result disposition, 2026-10-10) -----------------
@@ -542,7 +558,12 @@ def test_the_ledger_deducts_all_four_sealed_runs_and_the_full_reservation_still_
     assert reserved == Decimal("0.0945550") <= tool.LIVE_DOLLAR_CAP
     assert tool.PRIOR_STAGE_B_SPEND + reserved == Decimal("0.0998799")
     assert tool.LIVE_DOLLAR_CAP - reserved == Decimal("0.0001201")
-    for run in ("stage-b-qualification/run-1", "stage-b-qualification-v2/run-1", "stage-b-qualification-v5/run-1", "stage-b-qualification-v6/run-1"):
+    for run in (
+        "stage-b-qualification/run-1",
+        "stage-b-qualification-v2/run-1",
+        "stage-b-qualification-v5/run-1",
+        "stage-b-qualification-v6/run-1",
+    ):
         assert run in tool.PRIOR_STAGE_B_RUN
     assert "$0.0053249 over six physical attempts" in tool.PRIOR_STAGE_B_RUN
 
@@ -564,7 +585,9 @@ def _step_two_reservation() -> Decimal:
 
 
 @pytest.mark.parametrize(("over", "calls"), [(Decimal("0"), 2), (Decimal("0.0000001"), 1)], ids=["exactly-fits", "one-unit-over"])
-def test_step_two_is_admitted_only_while_its_whole_reservation_fits_the_new_allowance(tmp_path: Path, monkeypatch, over: Decimal, calls: int) -> None:
+def test_step_two_is_admitted_only_while_its_whole_reservation_fits_the_new_allowance(
+    tmp_path: Path, monkeypatch, over: Decimal, calls: int
+) -> None:
     first = tool.LIVE_DOLLAR_CAP - _step_two_reservation() + over
     out = tmp_path / "run"
     upstream = SummaryUpstream(STEP1, FINAL, costs=(str(first), "0"))
@@ -579,7 +602,9 @@ def test_step_two_is_admitted_only_while_its_whole_reservation_fits_the_new_allo
         assert not (out / "receipt-candidate.json").exists()
 
 
-@pytest.mark.parametrize(("last", "status"), [("0.0936751", "awaiting-review"), ("0.0936752", "budget")], ids=["total-at-the-allowance", "total-one-unit-over"])
+@pytest.mark.parametrize(
+    ("last", "status"), [("0.0936751", "awaiting-review"), ("0.0936752", "budget")], ids=["total-at-the-allowance", "total-one-unit-over"]
+)
 def test_a_settled_total_over_the_new_allowance_is_never_a_pass(tmp_path: Path, monkeypatch, last: str, status: str) -> None:
     out = tmp_path / "run"
     upstream = SummaryUpstream(STEP1, FINAL, costs=("0.001", last))

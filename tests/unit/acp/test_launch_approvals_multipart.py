@@ -716,9 +716,7 @@ class _OddBackendError(Exception):
         pytest.param(_OddBackendError(), "keyring backend _OddBackendError", id="unlisted-attributes"),
     ],
 )
-def test_a_backend_failure_is_typed_and_its_traceback_carries_no_backend_message(
-    tmp_path: Path, error: Exception, detail: str
-) -> None:
+def test_a_backend_failure_is_typed_and_its_traceback_carries_no_backend_message(tmp_path: Path, error: Exception, detail: str) -> None:
     import traceback
 
     keyring, record, _key = _written(tmp_path)
@@ -993,9 +991,7 @@ def test_only_lock_contention_is_retried(tmp_path: Path, monkeypatch: pytest.Mon
     ("before", "after"), [(None, 1700), (1600, None), (1600, 1700)], ids=["inline-to-parts", "parts-to-inline", "parts-to-parts"]
 )
 @pytest.mark.parametrize("succeeds", [True, False], ids=["ok", "failed"])
-def test_replacement_between_inline_and_multipart_storage(
-    tmp_path: Path, before: int | None, after: int | None, succeeds: bool
-) -> None:
+def test_replacement_between_inline_and_multipart_storage(tmp_path: Path, before: int | None, after: int | None, succeeds: bool) -> None:
     keyring = WindowsLimitKeyring()
     previous, replacement = _record(before), _record(after)
     assert len(serialize_approval_record(_record())) <= MAX_KEYRING_VALUE_UTF16_BYTES // 2

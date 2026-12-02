@@ -1,4 +1,5 @@
 """Consumer controls for signature drift, swallowed defaults and observer custody."""
+
 from __future__ import annotations
 
 import asyncio
@@ -33,28 +34,45 @@ class RecordingScript:
     def run(self, request, **kwargs):
         self.requests.append(request)
         self.kwargs.append(kwargs)
-        return AgentRunResult(run_id=request.run_id, session_id=request.session_id,
-                              execution_mode=request.execution_mode, status=AgentRunStatus.COMPLETED,
-                              final_state="CHAT_ONLY", output_text="checked answer", total_cost_usd=Decimal("0"))
+        return AgentRunResult(
+            run_id=request.run_id,
+            session_id=request.session_id,
+            execution_mode=request.execution_mode,
+            status=AgentRunStatus.COMPLETED,
+            final_state="CHAT_ONLY",
+            output_text="checked answer",
+            total_cost_usd=Decimal("0"),
+        )
 
 
 def _adapter(tmp_path, script):
-    return AcpDuplexAdapter(runner=checked_agent_runner(script), workspace_root=tmp_path,
-                            sessions=InMemoryAcpSpecSessionStore(), outbound=RecordingOutboundChannel(),
-                            interactive_recovery=False)
+    return AcpDuplexAdapter(
+        runner=checked_agent_runner(script),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=RecordingOutboundChannel(),
+        interactive_recovery=False,
+    )
 
 
 def _request(tmp_path):
-    return AgentRunRequest(run_id="contract-run", task="Explain the value", execution_mode=ExecutionMode.PLAN,
-                           workspace_root=tmp_path)
+    return AgentRunRequest(run_id="contract-run", task="Explain the value", execution_mode=ExecutionMode.PLAN, workspace_root=tmp_path)
 
 
 def test_adapter_receives_complete_runner_runtime_contract(tmp_path):
     script = FakeRunner()
     adapter = _adapter(tmp_path, script)
     session = AcpSpecSession(session_id="contract-session", cwd=tmp_path)
-    names = ("planning_progress_observer", "halt_requested", "operation_control", "context_packer",
-             "stage_receipts", "route_binder", "integrity_failure", "recovery_checkin")
+    names = (
+        "planning_progress_observer",
+        "halt_requested",
+        "operation_control",
+        "context_packer",
+        "stage_receipts",
+        "route_binder",
+        "integrity_failure",
+        "recovery_checkin",
+    )
     sentinels = {name: object() for name in names}
     actual = adapter._runner_runtime_kwargs(session=session, **sentinels)
     assert set(actual) == set(names) | {"client_mcp_service", "mcp_permission_broker"}
@@ -70,11 +88,14 @@ def test_legacy_signature_demonstrates_the_narrow_mapping(tmp_path):
     class LegacyScript:
         def run(self, request, *, planning_progress_observer=None, client_mcp_service=None, mcp_permission_broker=None):
             raise AssertionError("signature inspection must not call the runner")
-    adapter = AcpDuplexAdapter(runner=LegacyScript(), workspace_root=tmp_path,
-                               sessions=InMemoryAcpSpecSessionStore(), outbound=RecordingOutboundChannel())
+
+    adapter = AcpDuplexAdapter(
+        runner=LegacyScript(), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=RecordingOutboundChannel()
+    )
     session = AcpSpecSession(session_id="legacy-session", cwd=tmp_path)
-    actual = adapter._runner_runtime_kwargs(session=session, planning_progress_observer=object(),
-                                             stage_receipts=object(), route_binder=object())
+    actual = adapter._runner_runtime_kwargs(
+        session=session, planning_progress_observer=object(), stage_receipts=object(), route_binder=object()
+    )
     assert set(actual) == {"planning_progress_observer", "client_mcp_service", "mcp_permission_broker"}
 
 
@@ -99,6 +120,7 @@ def test_invalid_runner_call_fails_before_script(tmp_path, bad_call):
 def test_runner_factory_requires_explicit_script_opt_in(kind):
     class Subclass(AgentRunner):
         pass
+
     if kind == "real":
         value = object.__new__(AgentRunner)
     elif kind == "subclass":
@@ -118,8 +140,14 @@ def test_runner_factory_requires_explicit_script_opt_in(kind):
 def test_dispatcher_uses_checked_runner_and_real_result(tmp_path):
     script = RecordingScript()
     dispatcher = JsonRpcDispatcher(agent_runner=checked_agent_runner(script), workspace_root=tmp_path)
-    reply = dispatcher.dispatch({"jsonrpc": "2.0", "id": "r", "method": "optimus.agent.run", "params": {
-        "run_id": "contract-run", "task": "Explain the value", "execution_mode": "plan", "workspace_root": str(tmp_path)}})
+    reply = dispatcher.dispatch(
+        {
+            "jsonrpc": "2.0",
+            "id": "r",
+            "method": "optimus.agent.run",
+            "params": {"run_id": "contract-run", "task": "Explain the value", "execution_mode": "plan", "workspace_root": str(tmp_path)},
+        }
+    )
     assert reply["result"]["output_text"] == "checked answer"
     assert reply["result"]["status"] == "completed"
     assert len(script.requests) == 1 and isinstance(script.requests[0], AgentRunRequest)
@@ -133,8 +161,14 @@ async def test_adapter_passes_real_callbacks_and_non_none_mcp_state(tmp_path):
     sid = opened.response["result"]["sessionId"]
     session = adapter._sessions.get(sid)
     session.client_mcp_state = ClientMcpSessionState(session_id=sid)
-    reply = await adapter.handle_client_request({"jsonrpc": "2.0", "id": "p", "method": "session/prompt", "params": {
-        "sessionId": sid, "prompt": [{"type": "text", "text": "Explain the value"}]}})
+    reply = await adapter.handle_client_request(
+        {
+            "jsonrpc": "2.0",
+            "id": "p",
+            "method": "session/prompt",
+            "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "Explain the value"}]},
+        }
+    )
     assert reply.response["result"]["stopReason"] == "end_turn"
     assert len(script.requests) == 1
     kwargs = script.kwargs[0]
@@ -156,8 +190,10 @@ def test_runner_delegate_tracks_override_and_exception_identity(tmp_path):
     first = boundary.run(_request(tmp_path))
     assert isinstance(first, AgentRunResult)
     failure = RuntimeError("intentional scripted failure")
+
     def fail(_request, **_kwargs):
         raise failure
+
     script.run = fail
     with pytest.raises(RuntimeError) as caught:
         boundary.run(_request(tmp_path))
@@ -201,6 +237,7 @@ def test_session_default_is_recorded_even_when_cleanup_absorbs_it(contract_call_
     class EmptySession:
         def __init__(self, **kwargs):
             pass
+
     factory = _checked_session_factory(EmptySession)
     session = factory(process=object(), transcript=object())
     log = contract_call_log[-1]
@@ -223,6 +260,7 @@ def test_model_validation_is_separate_from_autospec():
 def test_http_contract_needs_no_real_client_template(monkeypatch):
     def forbidden_init(*_args, **_kwargs):
         raise AssertionError("real HTTP client template allocated")
+
     monkeypatch.setattr(httpx2.AsyncClient, "__init__", forbidden_init)
     client = FakeHttpClient(follow_redirects=False, trust_env=False)
     assert client.checked.follow_redirects is False and client.checked.trust_env is False

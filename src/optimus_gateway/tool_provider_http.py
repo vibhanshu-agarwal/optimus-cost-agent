@@ -1,4 +1,5 @@
 """Shared, sanitized HTTP transport for Gateway tool providers."""
+
 from __future__ import annotations
 
 import json
@@ -60,7 +61,7 @@ def request_json(
             if is_retryable_upstream_fault(exc):
                 raise RetryableUpstreamError(f"{label} network failure") from None
             raise RuntimeError(f"{label} network failure") from None
-        except (OSError, UnicodeError, json.JSONDecodeError):
+        except OSError, UnicodeError, json.JSONDecodeError:
             raise RuntimeError(f"{label} response failure") from None
         if not isinstance(body, dict):
             raise RuntimeError(f"{label} response was not an object")
@@ -103,7 +104,7 @@ def request_bytes(
             if is_retryable_upstream_fault(exc):
                 raise RetryableUpstreamError(f"{label} network failure") from None
             raise RuntimeError(f"{label} network failure") from None
-        except (OSError, UnicodeError):
+        except OSError, UnicodeError:
             raise RuntimeError(f"{label} response failure") from None
 
     try:

@@ -27,8 +27,9 @@ def test_the_driver_shows_every_page_before_it_asks_to_apply(tmp_path: Path) -> 
     from tests.unit.optimus_gateway.test_memory_store_purge import store as purge_store
 
     store = _adapter(purge_store(tmp_path / "store")[0])
-    commands = mc.MemoryCommands(store, trusted=True, sanitize=lambda v: v, scope="project",
-                                 imports=mi.ImportLog(tmp_path / "config", store.project))
+    commands = mc.MemoryCommands(
+        store, trusted=True, sanitize=lambda v: v, scope="project", imports=mi.ImportLog(tmp_path / "config", store.project)
+    )
     c.import_source(tmp_path / "src", store.project)
     asked = c.prepare_import(commands, tmp_path / "src")
     assert asked.confirm is not None and asked.confirm.kind == "import"

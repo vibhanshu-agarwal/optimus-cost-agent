@@ -101,7 +101,11 @@ def _enforced_over_wire(monkeypatch: pytest.MonkeyPatch, reply: bytes, *, reques
     def run():
         return handle_responses_request(
             authorization_header=AUTH,
-            request_body={"model": HAIKU, "input": "hi", "route_binding": binding(policy.snapshot, model=HAIKU, input_text="hi", output_cap=32_768, request_id=route_id)},
+            request_body={
+                "model": HAIKU,
+                "input": "hi",
+                "route_binding": binding(policy.snapshot, model=HAIKU, input_text="hi", output_cap=32_768, request_id=route_id),
+            },
             config=gateway_config(policy),
             upstream_client=client,
         )
@@ -163,7 +167,10 @@ def test_a_prose_binding_request_id_is_projected_in_the_log(monkeypatch) -> None
 def test_a_legacy_unsupported_model_is_logged_as_fixed_text() -> None:
     def run():
         return handle_responses_request(
-            authorization_header=AUTH, request_body={"model": PROSE, "input": "hi"}, config=gateway_config(None), upstream_client=RecordingUpstream()
+            authorization_header=AUTH,
+            request_body={"model": PROSE, "input": "hi"},
+            config=gateway_config(None),
+            upstream_client=RecordingUpstream(),
         )
 
     status, body, line, raw = _logged(None, run)
@@ -280,7 +287,15 @@ _UNRESOLVED_ARGUMENTS = {
     ("src/optimus_model_policy/test_profiles.py", "compose_test_profile_snapshot", 2, "profile.unavailable_reason or 'not available'"),
     ("src/optimus_model_policy/test_profiles.py", "compose_test_profile_snapshot", 3, "type(exc).__name__"),
 }
-_REFUSALS = {"ModelPolicyRefusal", "BindingError", "StageCRefusal", "ValueError", "RuntimeError", "RetryableUpstreamError", "ModelRequestValidationError"}
+_REFUSALS = {
+    "ModelPolicyRefusal",
+    "BindingError",
+    "StageCRefusal",
+    "ValueError",
+    "RuntimeError",
+    "RetryableUpstreamError",
+    "ModelRequestValidationError",
+}
 
 
 _NESTED_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
@@ -301,7 +316,9 @@ def _plain_assignments(name: str, scope: ast.AST) -> list[ast.expr] | None:
     """The values `name` gets from plain `name = value` statements in `scope`, or None when anything else there binds it:
     a parameter, `+=`, an annotated, unpacking or walrus assignment, a loop, `with`, `except`, an import, `global` or
     `nonlocal`, a nested definition or a pattern. Only then can its text be read from its assignments."""
-    if isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef) and name in {node.arg for node in ast.walk(scope.args) if isinstance(node, ast.arg)}:
+    if isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef) and name in {
+        node.arg for node in ast.walk(scope.args) if isinstance(node, ast.arg)
+    }:
         return None
     values: list[ast.expr] = []
     stores = 0
@@ -407,7 +424,9 @@ def _control_findings(sources: dict[str, str]) -> tuple[list[str], set[tuple[str
                 (relative, function, ordinal, found) for argument in (*texts, *log_detail) for found in _unresolved(argument, scope)
             }
             seen |= positional | logged | unresolved
-            allowed = _WIRE_ONLY_UNDER_LOG_DETAIL | _REVIEWED_INTERPOLATIONS if log_detail else _REVIEWED_INTERPOLATIONS | _FIXED_TEXT_IN_THE_LOG
+            allowed = (
+                _WIRE_ONLY_UNDER_LOG_DETAIL | _REVIEWED_INTERPOLATIONS if log_detail else _REVIEWED_INTERPOLATIONS | _FIXED_TEXT_IN_THE_LOG
+            )
             unreviewed += [f"{relative}:{call.lineno} {key[3]}" for key in sorted(positional - allowed)]
             unreviewed += [f"{relative}:{call.lineno} log_detail {key[3]}" for key in sorted(logged - _LOG_PROJECTIONS)]
             unreviewed += [f"{relative}:{call.lineno} unresolved {key[3]}" for key in sorted(unresolved - _UNRESOLVED_ARGUMENTS)]
@@ -515,7 +534,9 @@ def test_the_wire_bodies_match_the_72947dba_baseline(tmp_path) -> None:
 
 
 # The scenario module the baseline was generated from (generate_wire_baseline.py at 72947dba), LF-normalized.
-WIRE_BASELINE_SCENARIOS_SHA256 = "d18ebe5a8ca7bcb4c67fb1bfd7cfc482c07aaf6b8c7d0bf936506f9514948daa"  # pragma: allowlist secret - a file digest
+WIRE_BASELINE_SCENARIOS_SHA256 = (
+    "d18ebe5a8ca7bcb4c67fb1bfd7cfc482c07aaf6b8c7d0bf936506f9514948daa"  # pragma: allowlist secret - a file digest
+)
 
 
 # --- C2: the ledger write fact is log-only --------------------------------------------------------------------------
@@ -564,7 +585,11 @@ def _guarded(policy, guard, upstream, request_id: str):
     config = dataclasses.replace(gateway_config(policy), stage_c_guard=guard)
     return lambda: handle_responses_request(
         authorization_header=AUTH,
-        request_body={"model": "cn/alpha", "input": "plan the change", "route_binding": binding(policy.snapshot, input_text="plan the change", request_id=request_id)},
+        request_body={
+            "model": "cn/alpha",
+            "input": "plan the change",
+            "route_binding": binding(policy.snapshot, input_text="plan the change", request_id=request_id),
+        },
         config=config,
         upstream_client=upstream,
     )
@@ -587,7 +612,9 @@ def test_a_settlement_write_failure_is_logged_on_its_own_request_and_every_later
 def test_a_failed_halt_append_after_an_existing_halt_reason_keeps_both_facts_in_the_log(ledger) -> None:
     policy, guard, disk = ledger
     uncertain = UpstreamAttemptFailure("uncertain", failure={"kind": "http"}, http_status=502)
-    _logged(policy, _guarded(policy, guard, _Arming(disk, ok=1, attempts=[uncertain]), _host_route_id()))  # the settle is durable, the halt is not
+    _logged(
+        policy, _guarded(policy, guard, _Arming(disk, ok=1, attempts=[uncertain]), _host_route_id())
+    )  # the settle is durable, the halt is not
 
     status, body, line, _raw = _logged(policy, _guarded(policy, guard, RecordingUpstream(), _host_route_id()))
     assert (status, body["code"]) == (503, "STAGE_C_HALTED")
@@ -641,7 +668,11 @@ def test_every_upstream_and_usage_contract_reason_slugs_to_a_reason() -> None:
         and (isinstance(node, ast.Return) or any(getattr(target, "id", None) == "content_error" for target in node.targets))
         and node.value.value.startswith(("upstream response", "decision", "a "))
     ]  # fmt: skip
-    assert {"upstream response missing choices[0]", "upstream response message content is not text", "a score answer is outside its scale"} <= set(kept)
+    assert {
+        "upstream response missing choices[0]",
+        "upstream response message content is not text",
+        "a score answer is outside its scale",
+    } <= set(kept)
     reasons += kept
     assert "upstream response missing id" in reasons
     assert [reason for reason in reasons if slug(reason) == UNRECOGNIZED] == []
@@ -701,7 +732,9 @@ def test_malformed_framing_is_a_logged_400_on_both_model_routes(capsys, path: st
     finally:
         _stop(server, thread)
     assert (status, reply) == (400, {"error": error})
-    assert [(line["path"], line["status"], line["error"]) for line in _log(capsys) if line["event"] == "model_request"] == [(path, 400, error)]
+    assert [(line["path"], line["status"], line["error"]) for line in _log(capsys) if line["event"] == "model_request"] == [
+        (path, 400, error)
+    ]
 
 
 class _ClosedStream:
@@ -731,17 +764,26 @@ def _legacy_post(host: str, port: int) -> tuple[int, dict[str, Any]]:
 @pytest.mark.parametrize(
     ("wire", "status", "facts"),
     [
-        (Wire(connect=ConnectionRefusedError(10061, PROSE), connect_failures=1, reply=http_reply(200, ok_completion_body())), 200,
-         [{"kind": "transport", "class": "URLError", "cause": "ConnectionRefusedError", "errno": 10061}]),
+        (
+            Wire(connect=ConnectionRefusedError(10061, PROSE), connect_failures=1, reply=http_reply(200, ok_completion_body())),
+            200,
+            [{"kind": "transport", "class": "URLError", "cause": "ConnectionRefusedError", "errno": 10061}],
+        ),
         (Wire(replies=[http_reply(503, b"{}"), http_reply(200, ok_completion_body())]), 200, [{"kind": "http", "status": 503}]),
-        (Wire(replies=[TimeoutError(110, PROSE), http_reply(200, ok_completion_body())]), 200, [{"kind": "transport", "class": "TimeoutError", "errno": 110}]),
+        (
+            Wire(replies=[TimeoutError(110, PROSE), http_reply(200, ok_completion_body())]),
+            200,
+            [{"kind": "transport", "class": "TimeoutError", "errno": 110}],
+        ),
         (Wire(reply=http_reply(200, b"\xff\xfe not utf-8")), 502, [{"kind": "invalid_utf8"}]),
         (Wire(reply=http_reply(200, b"{not json")), 502, [{"kind": "invalid_json"}]),
         (Wire(reply=http_reply(200, b'{"choices": []}')), 502, [{"kind": "schema", "reason": "upstream_response_missing_id"}]),
     ],
     ids=["transport-then-ok", "503-then-ok", "timeout-then-ok", "invalid-utf8", "invalid-json", "schema"],
 )
-def test_every_failed_legacy_attempt_is_logged_with_its_cause_and_the_request_id(monkeypatch, capsys, wire: Wire, status: int, facts: list) -> None:
+def test_every_failed_legacy_attempt_is_logged_with_its_cause_and_the_request_id(
+    monkeypatch, capsys, wire: Wire, status: int, facts: list
+) -> None:
     server, thread, host, port = _serve()  # the production upstream client and its retry observer
     wire.install(monkeypatch)
     try:
@@ -774,7 +816,9 @@ def test_the_request_context_is_cleared_when_the_request_ends() -> None:
 
 def test_concurrent_legacy_requests_keep_their_own_request_ids(monkeypatch, capsys) -> None:
     server, thread, host, port = _serve()
-    Wire(connect=ConnectionRefusedError(10061, "refused"), connect_failures=2, reply=http_reply(200, ok_completion_body())).install(monkeypatch)
+    Wire(connect=ConnectionRefusedError(10061, "refused"), connect_failures=2, reply=http_reply(200, ok_completion_body())).install(
+        monkeypatch
+    )
     results: list[tuple[int, dict[str, Any]]] = []
     try:
         workers = [threading.Thread(target=lambda: results.append(_legacy_post(host, port))) for _ in range(2)]

@@ -54,19 +54,27 @@ def test_an_exited_process_whose_handle_is_still_held_has_terminated() -> None:
 @pytest.mark.parametrize(
     ("identity", "expected"),
     [
-        (run_context_windows.ProcessIdentity(pid=7, creation_time=None, error=run_context_windows.ERROR_INVALID_PARAMETER),
-         (run_context.ENDED, "not_found")),
+        (
+            run_context_windows.ProcessIdentity(pid=7, creation_time=None, error=run_context_windows.ERROR_INVALID_PARAMETER),
+            (run_context.ENDED, "not_found"),
+        ),
         (run_context_windows.ProcessIdentity(pid=7, creation_time=None, error=5), (run_context.UNKNOWN, "query_failed")),
-        (run_context_windows.ProcessIdentity(pid=7, creation_time=11, live=None, error=5, opened=True),
-         (run_context.UNKNOWN, "query_failed")),
-        (run_context_windows.ProcessIdentity(pid=7, creation_time=None, live=True, error=6, opened=True),
-         (run_context.UNKNOWN, "query_failed")),
+        (
+            run_context_windows.ProcessIdentity(pid=7, creation_time=11, live=None, error=5, opened=True),
+            (run_context.UNKNOWN, "query_failed"),
+        ),
+        (
+            run_context_windows.ProcessIdentity(pid=7, creation_time=None, live=True, error=6, opened=True),
+            (run_context.UNKNOWN, "query_failed"),
+        ),
         (run_context_windows.ProcessIdentity(pid=7, creation_time=11, live=True, opened=True), (run_context.LIVE, "running")),
     ],
     ids=["no-such-process", "open-denied", "wait-denied", "creation-time-unreadable", "running"],
 )
 def test_only_a_positive_native_answer_ends_a_process(
-    monkeypatch: pytest.MonkeyPatch, identity: run_context_windows.ProcessIdentity, expected: tuple[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    identity: run_context_windows.ProcessIdentity,
+    expected: tuple[str, str],
 ) -> None:
     monkeypatch.setattr(run_context_windows, "process_identity", lambda _pid: identity)
     assert run_context.process_end_status(7, 11) == expected
@@ -88,8 +96,14 @@ def test_posix_presence_is_never_identity_proof() -> None:
 
 def _record(run_id: str, worktree: Path) -> dict[str, object]:
     pid = int(run_id.split("-")[1])
-    return {"checkpoint": "start", "run_id": run_id, "mode": "active", "reason": "default_selection",
-            "worktree": str(worktree), "root": {"pid": pid, "creation_time": 1000 + pid}}
+    return {
+        "checkpoint": "start",
+        "run_id": run_id,
+        "mode": "active",
+        "reason": "default_selection",
+        "worktree": str(worktree),
+        "root": {"pid": pid, "creation_time": 1000 + pid},
+    }
 
 
 def _plant(registry: Path, run_id: str, worktree: Path) -> Path:
@@ -104,8 +118,13 @@ def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder.mkdir()
     gone, here = tmp_path / "removed-worktree", tmp_path / "present-worktree"
     here.mkdir()
-    statuses = {11: (run_context.ENDED, "not_found"), 12: (run_context.ENDED, "replaced"), 13: (run_context.LIVE, "running"),
-                14: (run_context.UNKNOWN, "query_failed"), 15: (run_context.ENDED, "terminated")}
+    statuses = {
+        11: (run_context.ENDED, "not_found"),
+        12: (run_context.ENDED, "replaced"),
+        13: (run_context.LIVE, "running"),
+        14: (run_context.UNKNOWN, "query_failed"),
+        15: (run_context.ENDED, "terminated"),
+    }
     monkeypatch.setattr(run_context, "process_end_status", lambda pid, _created: statuses[pid])
     _plant(folder, "20260101T000000-11-aaaaaa", gone)
     _plant(folder, "20260101T000000-12-bbbbbb", gone)
@@ -164,8 +183,11 @@ def test_a_dry_run_moves_nothing_and_a_wrong_grant_is_refused(registry: Path) ->
 
 def test_the_granted_class_is_archived_with_one_receipt_each_and_the_rest_stays(registry: Path) -> None:
     manifest = maintenance.inventory(registry)
-    kept = {name: data for name, data in _snapshot(registry).items() if not name.startswith("20260101T000000-1") or
-            name.split("-")[1] not in {"11", "12"}}
+    kept = {
+        name: data
+        for name, data in _snapshot(registry).items()
+        if not name.startswith("20260101T000000-1") or name.split("-")[1] not in {"11", "12"}
+    }
     code, outcomes = maintenance.archive(manifest, str(manifest["class_digest"]), execute=True)
     assert code == 0 and sorted(outcome["outcome"] for outcome in outcomes) == ["archived", "archived"]
     after = _snapshot(registry)
@@ -227,7 +249,9 @@ def test_an_interrupted_move_is_reconciled_from_what_is_on_disk(registry: Path) 
     code, outcomes = maintenance.archive(manifest, str(manifest["class_digest"]), execute=True)
     assert code == 0
     assert {outcome["name"]: outcome["outcome"] for outcome in outcomes} == {
-        "20260101T000000-11-aaaaaa.json": "archived", "20260101T000000-12-bbbbbb.json": "reconciled"}
+        "20260101T000000-11-aaaaaa.json": "archived",
+        "20260101T000000-12-bbbbbb.json": "reconciled",
+    }
     assert maintenance.verify(manifest) == (0, [])
 
 
@@ -258,7 +282,9 @@ def test_the_cli_refuses_a_manifest_the_shared_sanitizer_would_change(registry: 
     assert not out.exists()
 
 
-def test_a_damaged_receipt_file_is_a_named_mismatch_never_a_crash(registry: Path, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+def test_a_damaged_receipt_file_is_a_named_mismatch_never_a_crash(
+    registry: Path, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
     """A run interrupted while appending a receipt leaves a partial last line; archive and verify say so and move nothing."""
     manifest = maintenance.inventory(registry)
     maintenance.archive(manifest, str(manifest["class_digest"]), execute=True)
@@ -268,7 +294,10 @@ def test_a_damaged_receipt_file_is_a_named_mismatch_never_a_crash(registry: Path
     assert maintenance.verify(manifest)[0] == maintenance.EXIT_MISMATCH
     out = tmp_path / "m.json"
     out.write_text(json.dumps(manifest), encoding="utf-8")
-    assert maintenance.main(["archive", "--manifest", str(out), "--class-digest", str(manifest["class_digest"]), "--execute"]) == maintenance.EXIT_MISMATCH
+    assert (
+        maintenance.main(["archive", "--manifest", str(out), "--class-digest", str(manifest["class_digest"]), "--execute"])
+        == maintenance.EXIT_MISMATCH
+    )
     assert "receipts unreadable" in capsys.readouterr().out
     assert _snapshot(registry) == before
 
@@ -279,10 +308,17 @@ def test_a_damaged_receipt_file_is_a_named_mismatch_never_a_crash(registry: Path
 def _honest(registry: Path, manifest: dict[str, object], planned: dict[str, object], **changes: object) -> dict[str, object]:
     """The receipt the tool would write for `planned` under this manifest, with the given fields changed."""
     receipt: dict[str, object] = {
-        "schema": maintenance.RECEIPT_SCHEMA, "name": planned["name"], "sha256": planned["sha256"], "run_id": planned["run_id"],
-        "source": str(registry / str(planned["name"])), "target": str(registry / "ended" / str(planned["name"])),
-        "end_status": run_context.ENDED, "end_basis": planned["end_basis"], "disposition": "archived",
-        "class_digest": manifest["class_digest"], "utc": "2026-10-04T00:00:00+00:00",
+        "schema": maintenance.RECEIPT_SCHEMA,
+        "name": planned["name"],
+        "sha256": planned["sha256"],
+        "run_id": planned["run_id"],
+        "source": str(registry / str(planned["name"])),
+        "target": str(registry / "ended" / str(planned["name"])),
+        "end_status": run_context.ENDED,
+        "end_basis": planned["end_basis"],
+        "disposition": "archived",
+        "class_digest": manifest["class_digest"],
+        "utc": "2026-10-04T00:00:00+00:00",
     }
     receipt.update(changes)
     return receipt
@@ -305,8 +341,16 @@ def test_codex_forged_receipt_never_passes_verify_or_counts_as_archived(registry
     """Correct archived bytes, one schema-valid receipt with the wrong digest, class, paths and a LIVE root."""
     manifest = maintenance.inventory(registry)
     first, second = _eligible_entries(manifest)
-    forged = _honest(registry, manifest, first, sha256="0" * 64, class_digest="f" * 64, source="C:/elsewhere/x.json",
-                     target="C:/elsewhere/ended/x.json", end_status=run_context.LIVE)
+    forged = _honest(
+        registry,
+        manifest,
+        first,
+        sha256="0" * 64,
+        class_digest="f" * 64,
+        source="C:/elsewhere/x.json",
+        target="C:/elsewhere/ended/x.json",
+        end_status=run_context.LIVE,
+    )
     _place(registry, manifest, [forged, _honest(registry, manifest, second)])
     code, problems = maintenance.verify(manifest)
     assert code == maintenance.EXIT_MISMATCH and any(str(first["name"]) in problem for problem in problems), problems
@@ -319,9 +363,15 @@ def test_codex_forged_receipt_never_passes_verify_or_counts_as_archived(registry
 @pytest.mark.parametrize(
     "change",
     [
-        {"sha256": "0" * 64}, {"run_id": "20260101T000000-11-bbbbbb"}, {"source": "C:/elsewhere/x.json"},
-        {"target": "C:/elsewhere/ended/x.json"}, {"end_status": "UNKNOWN"}, {"end_basis": "running"},
-        {"disposition": "moved"}, {"class_digest": "f" * 64}, {"utc": "yesterday"},
+        {"sha256": "0" * 64},
+        {"run_id": "20260101T000000-11-bbbbbb"},
+        {"source": "C:/elsewhere/x.json"},
+        {"target": "C:/elsewhere/ended/x.json"},
+        {"end_status": "UNKNOWN"},
+        {"end_basis": "running"},
+        {"disposition": "moved"},
+        {"class_digest": "f" * 64},
+        {"utc": "yesterday"},
     ],
     ids=["digest", "run-id", "source", "target", "status", "basis", "disposition", "class", "utc"],
 )
@@ -341,8 +391,11 @@ def test_duplicate_and_foreign_receipts_in_the_class_are_named(registry: Path) -
     first, second = _eligible_entries(manifest)
     foreign_name = "20260101T000000-99-999999.json"
     foreign = _honest(registry, manifest, {**first, "name": foreign_name, "run_id": foreign_name[:-5]})
-    _place(registry, manifest, [_honest(registry, manifest, first), _honest(registry, manifest, second),
-                                _honest(registry, manifest, first), foreign])
+    _place(
+        registry,
+        manifest,
+        [_honest(registry, manifest, first), _honest(registry, manifest, second), _honest(registry, manifest, first), foreign],
+    )
     code, problems = maintenance.verify(manifest)
     assert code == maintenance.EXIT_MISMATCH
     assert any(str(first["name"]) in problem and "2 receipts" in problem for problem in problems), problems
@@ -380,8 +433,11 @@ _RECEIPT_VALUE_FIELDS = ("name", "sha256", "run_id", "source", "target", "end_st
 
 
 _STRUCTURAL_DAMAGE = [
-    *[pytest.param(field, value, id=f"{field}-{kind}") for field in _RECEIPT_VALUE_FIELDS
-      for kind, value in (("list", ["archived"]), ("dict", {"x": 1}), ("int", 7), ("null", None))],
+    *[
+        pytest.param(field, value, id=f"{field}-{kind}")
+        for field in _RECEIPT_VALUE_FIELDS
+        for kind, value in (("list", ["archived"]), ("dict", {"x": 1}), ("int", 7), ("null", None))
+    ],
     pytest.param("disposition", [], id="codex-disposition-empty-list"),
     pytest.param("extra", "field", id="extra-field"),
     pytest.param("sha256", "<missing>", id="missing-field"),
@@ -390,7 +446,11 @@ _STRUCTURAL_DAMAGE = [
 
 @pytest.mark.parametrize(("field", "value"), _STRUCTURAL_DAMAGE)
 def test_a_structurally_damaged_receipt_file_is_a_named_mismatch_and_moves_nothing(
-    registry: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], field: str, value: object,
+    registry: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    field: str,
+    value: object,
 ) -> None:
     """A receipt line that is not exactly the receipt schema with text values cannot be attributed to any
     entry, so the whole file is untrusted: verify names the line, archive refuses and nothing moves."""
@@ -406,17 +466,36 @@ def test_a_structurally_damaged_receipt_file_is_a_named_mismatch_and_moves_nothi
     assert maintenance.verify(manifest) == (maintenance.EXIT_MISMATCH, ["receipts unreadable at line 2"])
     out = tmp_path / "m.json"
     out.write_text(json.dumps(manifest), encoding="utf-8")
-    assert maintenance.main(["archive", "--manifest", str(out), "--class-digest", str(manifest["class_digest"]), "--execute"]) \
+    assert (
+        maintenance.main(["archive", "--manifest", str(out), "--class-digest", str(manifest["class_digest"]), "--execute"])
         == maintenance.EXIT_MISMATCH
+    )
     assert "receipts unreadable at line 2" in capsys.readouterr().out
     assert _snapshot(registry) == before
 
 
 @pytest.mark.parametrize(
     "utc",
-    ["2026-99-99T99:99:99+00:00", "2026-13-45T25:61:61+00:00", "2026-02-30T00:00:00+00:00", "２０２６-10-04T00:00:00+00:00",
-     "2026-10-04T00:00:00+05:30", "2026-10-04 00:00:00+00:00", "2026-10-04T00:00:00Z", "2026-10-04T00:00:00.1234567+00:00"],
-    ids=["codex-impossible-everything", "impossible-fields", "impossible-day", "non-ascii-digits", "not-utc", "space-separator", "z-suffix", "seven-fraction-digits"],
+    [
+        "2026-99-99T99:99:99+00:00",
+        "2026-13-45T25:61:61+00:00",
+        "2026-02-30T00:00:00+00:00",
+        "２０２６-10-04T00:00:00+00:00",
+        "2026-10-04T00:00:00+05:30",
+        "2026-10-04 00:00:00+00:00",
+        "2026-10-04T00:00:00Z",
+        "2026-10-04T00:00:00.1234567+00:00",
+    ],
+    ids=[
+        "codex-impossible-everything",
+        "impossible-fields",
+        "impossible-day",
+        "non-ascii-digits",
+        "not-utc",
+        "space-separator",
+        "z-suffix",
+        "seven-fraction-digits",
+    ],
 )
 def test_a_receipt_time_must_be_a_real_utc_time_in_the_tool_s_form(registry: Path, utc: str) -> None:
     manifest = maintenance.inventory(registry)

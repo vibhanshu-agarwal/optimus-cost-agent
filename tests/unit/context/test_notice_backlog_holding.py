@@ -29,16 +29,23 @@ def _refusing(monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
 
 
 def _record(number: int) -> dict[str, Any]:
-    return {"event_id": f"e-{number}", "item": f"m-{number}", "version": 1, "action": "admit", "durable_state": "confirmed",
-            "projection_state": "current"}
+    return {
+        "event_id": f"e-{number}",
+        "item": f"m-{number}",
+        "version": 1,
+        "action": "admit",
+        "durable_state": "confirmed",
+        "projection_state": "current",
+    }
 
 
 def _on_disk(tmp_path: Path) -> list[str]:
     return [record["event_id"] for record in mr.NoticeBacklog(tmp_path, "p-1").pending()]
 
 
-def test_refused_writes_are_held_capped_and_logged_once_each_way(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                                  caplog: pytest.LogCaptureFixture) -> None:
+def test_refused_writes_are_held_capped_and_logged_once_each_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     disk = _refusing(monkeypatch)
     backlog = mr.NoticeBacklog(tmp_path, "p-1")
     limit = mr.NoticeBacklog.HELD_LIMIT
@@ -59,8 +66,7 @@ def test_refused_writes_are_held_capped_and_logged_once_each_way(tmp_path: Path,
     ]
 
 
-def test_a_tombstone_hides_a_record_already_on_disk_until_its_removal_is_written(tmp_path: Path,
-                                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_tombstone_hides_a_record_already_on_disk_until_its_removal_is_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     disk = _refusing(monkeypatch)
     disk["full"] = False
     backlog = mr.NoticeBacklog(tmp_path, "p-1")
@@ -135,8 +141,9 @@ def test_concurrent_adds_and_reads_of_a_failing_backlog_lose_nothing(tmp_path: P
 
 def test_closing_the_extractor_writes_what_its_backlog_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     disk = _refusing(monkeypatch)
-    extractor = mx.MemoryExtractor(store=None, settlement=TurnSettlement(), sanitize=lambda text: text,
-                                   report=lambda _outcome: None, workers=0)
+    extractor = mx.MemoryExtractor(
+        store=None, settlement=TurnSettlement(), sanitize=lambda text: text, report=lambda _outcome: None, workers=0
+    )
     extractor.notices = mr.NoticeBacklog(tmp_path, "p-1")
     with pytest.raises(OSError):
         extractor.notices.add([_record(1)])
@@ -145,8 +152,9 @@ def test_closing_the_extractor_writes_what_its_backlog_held(tmp_path: Path, monk
     assert _on_disk(tmp_path) == ["e-1"]
 
 
-def test_tombstones_are_capped_too_and_a_dropped_one_is_counted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                                caplog: pytest.LogCaptureFixture) -> None:
+def test_tombstones_are_capped_too_and_a_dropped_one_is_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     disk = _refusing(monkeypatch)
     disk["full"] = False
     backlog = mr.NoticeBacklog(tmp_path, "p-1")
@@ -159,8 +167,7 @@ def test_tombstones_are_capped_too_and_a_dropped_one_is_counted(tmp_path: Path, 
     disk["full"] = False
     backlog.add([_record(1000)])  # a real write
     assert _on_disk(tmp_path) == ["e-0", "e-1000"]  # the stated limit: a delivered card a restart could show again
-    assert caplog.messages[-1] == ("Memory notice backlog written again; 1 held notice(s) or removal(s) were dropped at the cap "
-                                   "meanwhile")
+    assert caplog.messages[-1] == ("Memory notice backlog written again; 1 held notice(s) or removal(s) were dropped at the cap meanwhile")
 
 
 def test_a_malformed_event_id_never_hides_a_valid_notice(tmp_path: Path) -> None:
@@ -198,8 +205,9 @@ def test_a_lock_release_error_after_the_write_never_re_applies_it(tmp_path: Path
     assert backlog.pending() == [] and _on_disk(tmp_path) == []
 
 
-def test_a_call_that_writes_nothing_is_not_reported_as_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                                caplog: pytest.LogCaptureFixture) -> None:
+def test_a_call_that_writes_nothing_is_not_reported_as_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """#643 review 1, finding 7: a held add removed before any write leaves nothing to write; that proves nothing about the disk,
     so the outage is logged once, not once per command."""
     _refusing(monkeypatch)
@@ -232,8 +240,9 @@ def test_removals_of_notices_never_on_disk_never_evict_a_real_tombstone(tmp_path
     assert _on_disk(tmp_path) == []
 
 
-def test_a_lock_release_error_keeps_the_recovery_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                         caplog: pytest.LogCaptureFixture) -> None:
+def test_a_lock_release_error_keeps_the_recovery_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """#643 review 2, finding 4: the recovery is logged before the lock is released, so a release error loses no diagnostic."""
     import contextlib
 

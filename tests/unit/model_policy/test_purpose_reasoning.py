@@ -86,7 +86,9 @@ def test_only_memory_purposes_may_carry_their_own_reasoning(tmp_path: Path) -> N
 
 
 def test_a_purpose_setting_the_route_does_not_support_makes_the_model_ineligible(tmp_path: Path) -> None:
-    override = _override(tmp_path, "models:\n  anthropic/claude-haiku-5.5:\n    capabilities: {reasoning_levels: [low, medium, high, xhigh, max]}\n")
+    override = _override(
+        tmp_path, "models:\n  anthropic/claude-haiku-5.5:\n    capabilities: {reasoning_levels: [low, medium, high, xhigh, max]}\n"
+    )
     snapshot = load_registry(packaged_defaults(), override)
     assert HAIKU not in select_eligible_models(snapshot, Role.SUMMARIZER)
     assert HAIKU in select_eligible_models(trusted_snapshot(), Role.SUMMARIZER)
@@ -158,10 +160,10 @@ def test_a_model_without_purpose_settings_refuses_a_scoped_binding(tmp_path: Pat
 # --- The Contributor disclosure covers the bound reasoning --------------------------------------------------------
 
 _CONTRIBUTOR = VERIFIED_POLICY.replace(
-    "    data_use: {provider_may_train_on_inputs: \"yes\", disclosure: contributor}\n"
+    '    data_use: {provider_may_train_on_inputs: "yes", disclosure: contributor}\n'
     "    capabilities: {native_tools: true, text_planning_grammar: true, structured_output: true, reasoning_levels: [high]}\n"
     "    default_reasoning: high\n",
-    "    data_use: {provider_may_train_on_inputs: \"yes\", disclosure: contributor}\n"
+    '    data_use: {provider_may_train_on_inputs: "yes", disclosure: contributor}\n'
     "    capabilities: {native_tools: true, text_planning_grammar: true, structured_output: true, reasoning_levels: [none, high]}\n"
     "    default_reasoning: high\n"
     "    purpose_reasoning: {memory.extract_user: none}\n",
@@ -206,14 +208,19 @@ def test_the_disclosure_digest_binds_the_purpose_reasoning(tmp_path: Path) -> No
 def _summarizer():
     snapshot = _attached()
     entry = snapshot.policy.models[HAIKU]
-    route = SummarizerRoute(model_id=HAIKU, role="summarizer", route=entry.route.providers, reasoning="low", quantizations=entry.route.quantizations)
+    route = SummarizerRoute(
+        model_id=HAIKU, role="summarizer", route=entry.route.providers, reasoning="low", quantizations=entry.route.quantizations
+    )
     identity = MaintenanceIdentity(
         session_id="s", turn_seq=1, model_id=HAIKU, role="summarizer", route=route.route, reasoning="low",
         quantizations=route.quantizations, strategy="test", revision_digest="rev", registry_hash=snapshot.effective_hash,
     )  # fmt: skip
     upstream = Replying()
     factory = gateway_summarizer_factory(
-        gateway_client=_client(InProcessGateway(snapshot, upstream)), route=route, snapshot=snapshot, disclosure_key=disclosure_key(SHARED_SECRET)
+        gateway_client=_client(InProcessGateway(snapshot, upstream)),
+        route=route,
+        snapshot=snapshot,
+        disclosure_key=disclosure_key(SHARED_SECRET),
     )
     return factory(identity, lambda _text: True), identity, upstream
 
@@ -234,7 +241,9 @@ def test_each_memory_call_records_none_through_the_production_receipt_path() -> 
 
     assert [sent["reasoning"] for sent in upstream.calls] == ["none"] * 3
     stage = [receipt_from_maintenance(receipt) for receipt in receipts]
-    assert [(receipt.purpose, receipt.reasoning, receipt.outcome) for receipt in stage] == [(purpose, "none", "completed") for purpose in MEMORY]
+    assert [(receipt.purpose, receipt.reasoning, receipt.outcome) for receipt in stage] == [
+        (purpose, "none", "completed") for purpose in MEMORY
+    ]
     assert identity.reasoning == "low"  # the shared turn identity is never changed
     [user] = [receipt for receipt in stage if receipt.purpose == "memory.extract_user"]
     payload = receipt_payload(user, epoch_id="e-1", late=False, purpose=user.purpose)

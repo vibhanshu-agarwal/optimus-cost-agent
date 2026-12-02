@@ -68,10 +68,7 @@ def test_planning_evidence_partition_matches_workspace_context_cap():
 
 
 def test_parse_planning_turn_accepts_single_ranged_read():
-    decision = parse_planning_turn(
-        "OBSERVE: Need the header.\n"
-        "READ: src/example.py#bytes=0:128\n"
-    )
+    decision = parse_planning_turn("OBSERVE: Need the header.\nREAD: src/example.py#bytes=0:128\n")
     assert decision.kind is PlanningTurnKind.READ_MORE
     assert decision.observation_text == "Need the header."
     assert len(decision.read_requests) == 1
@@ -82,15 +79,9 @@ def test_parse_planning_turn_accepts_single_ranged_read():
 
 
 def test_parse_planning_turn_normalizes_failure_signature_for_multiple_reads():
-    decision = parse_planning_turn(
-        "OBSERVE: Need both definitions.\n"
-        "READ: src/b.py#bytes=0:128\n"
-        "READ: src/a.py#bytes=128:256\n"
-    )
+    decision = parse_planning_turn("OBSERVE: Need both definitions.\nREAD: src/b.py#bytes=0:128\nREAD: src/a.py#bytes=128:256\n")
     assert decision.kind is PlanningTurnKind.READ_MORE
-    assert decision.failure_signature == (
-        "src/a.py#bytes=128:256|src/b.py#bytes=0:128"
-    )
+    assert decision.failure_signature == ("src/a.py#bytes=128:256|src/b.py#bytes=0:128")
 
 
 @pytest.mark.parametrize(
@@ -123,21 +114,13 @@ def test_parse_planning_turn_rejects_malformed_read_ranges(read_line: str):
 
 
 def test_parse_planning_turn_rejects_overlapping_ranges_for_same_file():
-    text = (
-        "OBSERVE: overlapping\n"
-        "READ: src/a.py#bytes=0:128\n"
-        "READ: src/a.py#bytes=64:192\n"
-    )
+    text = "OBSERVE: overlapping\nREAD: src/a.py#bytes=0:128\nREAD: src/a.py#bytes=64:192\n"
     with pytest.raises(PlanningTurnParseError, match="overlapping"):
         parse_planning_turn(text)
 
 
 def test_parse_planning_turn_rejects_duplicate_ranges_for_same_file():
-    text = (
-        "OBSERVE: duplicate\n"
-        "READ: src/a.py#bytes=0:128\n"
-        "READ: src/a.py#bytes=0:128\n"
-    )
+    text = "OBSERVE: duplicate\nREAD: src/a.py#bytes=0:128\nREAD: src/a.py#bytes=0:128\n"
     with pytest.raises(PlanningTurnParseError, match="duplicate"):
         parse_planning_turn(text)
 
@@ -157,32 +140,17 @@ def test_parse_planning_turn_rejects_oversized_observation():
 
 def test_parse_planning_turn_rejects_intermediate_write():
     with pytest.raises(PlanningTurnParseError):
-        parse_planning_turn(
-            "OBSERVE: note\n"
-            "READ: src/a.py#bytes=0:10\n"
-            "WRITE: src/a.py\n"
-            "content\n"
-        )
+        parse_planning_turn("OBSERVE: note\nREAD: src/a.py#bytes=0:10\nWRITE: src/a.py\ncontent\n")
 
 
 def test_parse_planning_turn_rejects_intermediate_test():
     with pytest.raises(PlanningTurnParseError):
-        parse_planning_turn(
-            "OBSERVE: note\n"
-            "READ: src/a.py#bytes=0:10\n"
-            "TEST pytest tests/unit -q\n"
-        )
+        parse_planning_turn("OBSERVE: note\nREAD: src/a.py#bytes=0:10\nTEST pytest tests/unit -q\n")
 
 
 def test_parse_planning_turn_rejects_mixed_intermediate_and_final_grammar():
     with pytest.raises(PlanningTurnParseError):
-        parse_planning_turn(
-            "OBSERVE: note\n"
-            "READ: src/a.py#bytes=0:10\n"
-            "READ: src/a.py\n"
-            "WRITE: src/a.py\n"
-            "content\n"
-        )
+        parse_planning_turn("OBSERVE: note\nREAD: src/a.py#bytes=0:10\nREAD: src/a.py\nWRITE: src/a.py\ncontent\n")
 
 
 def test_parse_planning_turn_accepts_valid_final_plan():
@@ -197,12 +165,7 @@ def test_parse_planning_turn_accepts_valid_final_plan():
 
 def test_parse_planning_turn_accepts_final_plan_whose_write_content_contains_ranged_read_example():
     plan_text = (
-        "READ src/example.py\n"
-        "WRITE docs/example.md\n"
-        "Some doc text.\n"
-        "READ: src/b.py#bytes=0:128\n"
-        "More doc text.\n"
-        "TEST pytest tests/unit -q"
+        "READ src/example.py\nWRITE docs/example.md\nSome doc text.\nREAD: src/b.py#bytes=0:128\nMore doc text.\nTEST pytest tests/unit -q"
     )
     decision = parse_planning_turn(plan_text)
     assert decision.kind is PlanningTurnKind.FINAL_PLAN
@@ -350,18 +313,17 @@ def test_parse_and_pack_share_observation_budget_at_boundary_for_multi_range_tur
         PlanningReadRequest(path="src/a.py", start_byte=128, end_byte=256),
     )
     observation = "x" * max_planning_observation_text_bytes(read_requests)
-    decision = parse_planning_turn(
-        f"OBSERVE: {observation}\n"
-        "READ: src/b.py#bytes=0:128\n"
-        "READ: src/a.py#bytes=128:256\n"
-    )
+    decision = parse_planning_turn(f"OBSERVE: {observation}\nREAD: src/b.py#bytes=0:128\nREAD: src/a.py#bytes=128:256\n")
     assert decision.kind is PlanningTurnKind.READ_MORE
     assert decision.read_requests == read_requests
-    assert planning_observation_carryover_bytes(
-        observation_text=observation,
-        read_requests=read_requests,
-        source_sha256="a" * 64,
-    ) <= PLANNING_OBSERVATION_MAX_BYTES
+    assert (
+        planning_observation_carryover_bytes(
+            observation_text=observation,
+            read_requests=read_requests,
+            source_sha256="a" * 64,
+        )
+        <= PLANNING_OBSERVATION_MAX_BYTES
+    )
 
     hash_b = "b" * 64
     hash_a = "c" * 64
@@ -429,11 +391,7 @@ def test_parse_rejects_multi_range_observation_when_duplicated_carryover_would_o
     )
     observation = "x" * (max_planning_observation_text_bytes(read_requests) + 1)
     with pytest.raises(PlanningTurnParseError, match="observation"):
-        parse_planning_turn(
-            f"OBSERVE: {observation}\n"
-            "READ: src/b.py#bytes=0:128\n"
-            "READ: src/a.py#bytes=128:256\n"
-        )
+        parse_planning_turn(f"OBSERVE: {observation}\nREAD: src/b.py#bytes=0:128\nREAD: src/a.py#bytes=128:256\n")
 
 
 def test_parse_rejects_a_raw_full_budget_observe_when_serialized_record_would_overflow():
@@ -475,9 +433,7 @@ from optimus.agent.planning_loop import PlanningProgressEvent, planning_read_tel
         (0, ("bogus.py#bytes=0:1",), (), (), "read_identities"),
     ],
 )
-def test_progress_event_rejects_mismatched_read_telemetry_cardinality(
-    read_request_count, identities, sha256s, byte_counts, expected_field
-):
+def test_progress_event_rejects_mismatched_read_telemetry_cardinality(read_request_count, identities, sha256s, byte_counts, expected_field):
     with pytest.raises(ValidationError, match=expected_field):
         PlanningProgressEvent(
             run_id="run-1",
@@ -508,12 +464,8 @@ def test_progress_event_accepts_zero_read_count_with_empty_tuples():
 def test_planning_read_telemetry_fields_sorts_once_from_evidence():
     """The helper derives all three tuples from one canonical sort, not three independent sorts."""
     evidence = (
-        PlanningReadEvidence(
-            path="zeta.py", start_byte=0, end_byte=3, source_sha256="z" * 64, range_text="ZZZ", line_endings="none"
-        ),
-        PlanningReadEvidence(
-            path="alpha.py", start_byte=2, end_byte=9, source_sha256="a" * 64, range_text="AAAAAAA", line_endings="none"
-        ),
+        PlanningReadEvidence(path="zeta.py", start_byte=0, end_byte=3, source_sha256="z" * 64, range_text="ZZZ", line_endings="none"),
+        PlanningReadEvidence(path="alpha.py", start_byte=2, end_byte=9, source_sha256="a" * 64, range_text="AAAAAAA", line_endings="none"),
     )
     identities, sha256s, byte_counts = planning_read_telemetry_fields(evidence)
 
@@ -539,7 +491,9 @@ def _current_read(path: str, text: str) -> PlanningReadEvidence:
 
 
 def _serialized(side: str, records: list) -> int:
-    serialize = planning_module._serialize_planning_observation if side == "observations" else planning_module._serialize_planning_read_evidence
+    serialize = (
+        planning_module._serialize_planning_observation if side == "observations" else planning_module._serialize_planning_read_evidence
+    )
     return sum(len(serialize(record).encode("utf-8")) for record in records)
 
 
@@ -555,7 +509,12 @@ def test_three_multibyte_records_exactly_at_their_own_limit_pack_and_one_byte_ov
     exact = [*fixed, make("src/c.py", _multibyte(size))]
 
     def pack(records: list):
-        return pack_planning_evidence(**{"observations": tuple(records) if side == "observations" else (), "current_reads": tuple(records) if side == "current_reads" else ()})
+        return pack_planning_evidence(
+            **{
+                "observations": tuple(records) if side == "observations" else (),
+                "current_reads": tuple(records) if side == "current_reads" else (),
+            }
+        )
 
     assert pack(exact).byte_size == limit
     over = [*fixed, make("src/c.py", _multibyte(size) + "o")]

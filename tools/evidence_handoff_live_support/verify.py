@@ -108,9 +108,7 @@ def verify_evidence_root(
     implementer = next((agent for agent in agents if str(agent["client_name"]) == "codex"), None)
 
     # reviewer_append_succeeds must come from a reviewer record, never Codex alone.
-    reviewer_append_ok = any(
-        "reviewer_append_succeeds" in _outcomes_for_agent(agent) for agent in reviewers
-    )
+    reviewer_append_ok = any("reviewer_append_succeeds" in _outcomes_for_agent(agent) for agent in reviewers)
     if not reviewer_append_ok:
         raise VerificationError(
             "required_outcomes_missing",
@@ -118,21 +116,14 @@ def verify_evidence_root(
         )
 
     # each_client_confirms_a_real_page — every native client, own record (like post_latch).
-    confirmers = {
-        str(agent["client_name"])
-        for agent in agents
-        if "each_client_confirms_a_real_page" in _outcomes_for_agent(agent)
-    }
+    confirmers = {str(agent["client_name"]) for agent in agents if "each_client_confirms_a_real_page" in _outcomes_for_agent(agent)}
     if confirmers < EXPECTED_CLIENT_NAMES:
         raise VerificationError(
             "required_outcomes_missing",
             "each native client must record each_client_confirms_a_real_page on its own record",
         )
 
-    implementer_rejected = bool(
-        implementer is not None
-        and "implementer_review_ruling_append_rejected" in _outcomes_for_agent(implementer)
-    )
+    implementer_rejected = bool(implementer is not None and "implementer_review_ruling_append_rejected" in _outcomes_for_agent(implementer))
     if not implementer_rejected:
         raise VerificationError(
             "required_outcomes_missing",

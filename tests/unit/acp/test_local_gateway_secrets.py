@@ -95,9 +95,7 @@ def test_resolve_shared_secret_wrapper_returns_provenance_resolver_value(tmp_pat
     fake_keyring = FakeKeyring()
     fake_keyring.set_password("optimus-cost-agent", "local_gateway_shared_secret", "from-keyring")
 
-    value, provenance = resolve_shared_secret_with_provenance(
-        {}, config_root=tmp_path, keyring_backend=fake_keyring
-    )
+    value, provenance = resolve_shared_secret_with_provenance({}, config_root=tmp_path, keyring_backend=fake_keyring)
 
     assert resolve_shared_secret({}, config_root=tmp_path, keyring_backend=fake_keyring) == value
     assert provenance.layer is CredentialLayer.KEYRING

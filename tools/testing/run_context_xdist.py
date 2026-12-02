@@ -52,8 +52,9 @@ def node_key(nodeid: str) -> str:
 def sign(token: str, record: dict[str, object]) -> str:
     """The record's signature under the run's secret: an HMAC of its canonical text, without the signature and the
     schema tag the sink adds. Digest only: the canonical text is never persisted or sent anywhere."""
-    body = json.dumps({name: value for name, value in record.items() if name not in ("signature", "schema")},
-                      sort_keys=True, separators=(",", ":"))
+    body = json.dumps(
+        {name: value for name, value in record.items() if name not in ("signature", "schema")}, sort_keys=True, separators=(",", ":")
+    )
     return hmac.new(token.encode("ascii"), body.encode("utf-8"), sha256).hexdigest()
 
 
@@ -88,9 +89,14 @@ def _metadata(payload: object) -> dict[str, Any] | None:
     if not isinstance(payload, dict):
         return None
     root = payload.get("root")
-    wanted = (isinstance(payload.get("run_id"), str) and isinstance(payload.get("token"), str)
-              and isinstance(payload.get("records"), str) and payload.get("mode") in (run_context.ACTIVE, run_context.PASSIVE)
-              and isinstance(root, dict) and isinstance(root.get("pid"), int))
+    wanted = (
+        isinstance(payload.get("run_id"), str)
+        and isinstance(payload.get("token"), str)
+        and isinstance(payload.get("records"), str)
+        and payload.get("mode") in (run_context.ACTIVE, run_context.PASSIVE)
+        and isinstance(root, dict)
+        and isinstance(root.get("pid"), int)
+    )
     return payload if wanted else None
 
 
@@ -105,7 +111,7 @@ def _proc_parent(pid: int) -> int | None:
     try:
         text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
         return int(text.rsplit(")", 1)[1].split()[1])
-    except (OSError, ValueError, IndexError):
+    except OSError, ValueError, IndexError:
         return None
 
 
@@ -147,14 +153,16 @@ def start_worker(config: object) -> Worker:
     # Taken out of the worker's configuration once read: no test in the worker can read the run's secret.
     payload = _metadata(workerinput.pop(WORKER_INPUT, None))
     if payload is None:
-        raise pytest.UsageError(
-            f"TEST_RUN_CONTEXT_XDIST_WORKER_METADATA: worker {worker} has no valid run metadata from its controller"
-        )
+        raise pytest.UsageError(f"TEST_RUN_CONTEXT_XDIST_WORKER_METADATA: worker {worker} has no valid run metadata from its controller")
     guard_mode = guard.install() if payload["mode"] == run_context.ACTIVE else "not_installed"
     pid, created = _identity()
     record: dict[str, object] = {
-        "run_id": payload["run_id"], "worker": worker, "pid": pid, "creation_time": created,
-        "ancestry": _ancestry(payload["root"]), "guard_mode": guard_mode,
+        "run_id": payload["run_id"],
+        "worker": worker,
+        "pid": pid,
+        "creation_time": created,
+        "ancestry": _ancestry(payload["root"]),
+        "guard_mode": guard_mode,
         "facts": _source_facts(Path(str(config.rootpath))),  # type: ignore[attr-defined]
     }
     write_worker_record(Path(payload["records"]) / f"{worker}.json", record, token=payload["token"])
@@ -172,8 +180,12 @@ def worker_output(config: object, *, deselected: list[str], unrun: int, summary:
     if _worker is None:
         return
     config.workeroutput[WORKER_OUTPUT] = {  # type: ignore[attr-defined]
-        "pid": _worker.pid, "creation_time": _worker.creation_time, "phases": _worker.phases,
-        "deselected": list(deselected), "unrun": int(unrun), "summary": summary,
+        "pid": _worker.pid,
+        "creation_time": _worker.creation_time,
+        "phases": _worker.phases,
+        "deselected": list(deselected),
+        "unrun": int(unrun),
+        "summary": summary,
     }
 
 
@@ -196,8 +208,18 @@ class WorkerFacts:
 class Controller:
     """The controller's view of its workers, and the terminal verdict on them."""
 
-    def __init__(self, *, run_id: str, root: dict[str, object], guard_mode: str, facts: dict[str, object],
-                 records: Path, native: bool, mode: str = run_context.ACTIVE, token: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        run_id: str,
+        root: dict[str, object],
+        guard_mode: str,
+        facts: dict[str, object],
+        records: Path,
+        native: bool,
+        mode: str = run_context.ACTIVE,
+        token: str | None = None,
+    ) -> None:
         self.run_id, self.root, self.guard_mode, self.facts = run_id, dict(root), guard_mode, dict(facts)
         self.records, self.native, self.mode = records, native, mode
         self.token = token or secrets.token_hex(32)
@@ -215,8 +237,7 @@ class Controller:
         """The run metadata handed to one worker before it starts."""
         self.expected.append(worker)
         self.workers[worker] = WorkerFacts()
-        return {"run_id": self.run_id, "token": self.token, "root": dict(self.root), "mode": self.mode,
-                "records": str(self.records)}
+        return {"run_id": self.run_id, "token": self.token, "root": dict(self.root), "mode": self.mode, "records": str(self.records)}
 
     def collection(self, worker: str, ids: list[str] | tuple[str, ...]) -> bool:
         """One worker's collected tests. True the first time, when the caller records the selection."""
@@ -347,8 +368,11 @@ class Controller:
             problems.append("escaped_descendants")
         unique = list(dict.fromkeys(problems))
         verdict: dict[str, object] = {
-            "workers": len(self.expected), "verdict": "INVALID" if unique else "valid",
-            "capability": "native" if self.native else "weaker", "problems": unique, "identities": identities,
+            "workers": len(self.expected),
+            "verdict": "INVALID" if unique else "valid",
+            "capability": "native" if self.native else "weaker",
+            "problems": unique,
+            "identities": identities,
         }
         if survivors:
             verdict["escaped"] = list(survivors)  # each with its parent, so it is attributable to a worker
@@ -364,9 +388,13 @@ def controller_for(context: run_context.RunContext) -> Controller:
     if _controller is None or _controller.run_id != context.run_id:
         facts = {name: context.facts.get(name) for name in _FACTS}
         _controller = Controller(
-            run_id=context.run_id, root={"pid": context.root.get("pid"), "creation_time": context.root.get("creation_time")},
-            guard_mode=context.guard_mode, facts={**facts, "head": context.head}, records=context.record_dir / "workers",
-            native=native.supported(), mode=context.mode,
+            run_id=context.run_id,
+            root={"pid": context.root.get("pid"), "creation_time": context.root.get("creation_time")},
+            guard_mode=context.guard_mode,
+            facts={**facts, "head": context.head},
+            records=context.record_dir / "workers",
+            native=native.supported(),
+            mode=context.mode,
         )
     return _controller
 
@@ -379,8 +407,10 @@ def _wait_ended(identities: list[dict[str, object]]) -> dict[str, str]:
     """Each worker's end status, waiting up to END_WAIT_SECONDS for all of them to end."""
     deadline = time.monotonic() + END_WAIT_SECONDS
     while True:
-        status = {str(item["worker"]): run_context.process_end_status(int(item["pid"]), item["creation_time"])[0]  # type: ignore[arg-type]
-                  for item in identities}
+        status = {
+            str(item["worker"]): run_context.process_end_status(int(item["pid"]), item["creation_time"])[0]  # type: ignore[arg-type]
+            for item in identities
+        }
         if all(value == run_context.ENDED for value in status.values()) or time.monotonic() >= deadline:
             return status
         time.sleep(0.2)
@@ -404,8 +434,7 @@ def _survivors() -> list[dict[str, object]] | None:
             if found is None:
                 return None
             parents, _failure = native._parent_map(native._kernel32())  # noqa: SLF001 - one snapshot for attribution
-            return [{"pid": item.pid, "creation_time": item.creation_time, "parent_pid": (parents or {}).get(item.pid)}
-                    for item in others]
+            return [{"pid": item.pid, "creation_time": item.creation_time, "parent_pid": (parents or {}).get(item.pid)} for item in others]
         time.sleep(0.2)
 
 
@@ -415,9 +444,13 @@ def finish_controller(controller: Controller) -> dict[str, object]:
     try:
         return _finish_controller(controller)
     except Exception:  # noqa: BLE001 - a terminal query that failed proves nothing about the workers
-        return {"workers": len(controller.expected), "verdict": "INVALID",
-                "capability": "native" if controller.native else "weaker", "problems": ["controller_failure"],
-                "identities": []}
+        return {
+            "workers": len(controller.expected),
+            "verdict": "INVALID",
+            "capability": "native" if controller.native else "weaker",
+            "problems": ["controller_failure"],
+            "identities": [],
+        }
 
 
 def _finish_controller(controller: Controller) -> dict[str, object]:

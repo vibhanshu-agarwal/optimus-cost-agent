@@ -44,8 +44,14 @@ _WHOLE_TREE = "*"  # the path set every export covers
 # Environment that changes what an export of a fixed commit contains: attributes, replace objects, and which
 # repository and object store git actually reads, whatever the working directory.
 _EXPORT_ENVIRONMENT = (
-    "GIT_ATTR_NOSYSTEM", "GIT_ATTR_SOURCE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE",
-    "GIT_DIR", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_ATTR_NOSYSTEM",
+    "GIT_ATTR_SOURCE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_DIR",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 )
 _exported = threading.local()
 
@@ -90,8 +96,12 @@ class GitCommitSource:
         """One configuration value, or "" when it is unset (git exits 1); any other failure raises."""
         completed = subprocess.run(
             ["git", "config", "--get", name],
-            cwd=self.repository, capture_output=True, text=True, encoding="utf-8",
-            timeout=self._GIT_TIMEOUT_SECONDS, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+            cwd=self.repository,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=self._GIT_TIMEOUT_SECONDS,
+            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
         )
         if completed.returncode == 1:
             return ""
@@ -109,8 +119,13 @@ class GitCommitSource:
     def _git_bytes(self, *args: str, stdin: bytes | None = None) -> bytes:
         """Raw git output: tree paths are bytes and need not be UTF-8."""
         return subprocess.run(
-            ["git", *args], input=stdin, cwd=self.repository, check=True, capture_output=True,
-            timeout=self._GIT_TIMEOUT_SECONDS, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+            ["git", *args],
+            input=stdin,
+            cwd=self.repository,
+            check=True,
+            capture_output=True,
+            timeout=self._GIT_TIMEOUT_SECONDS,
+            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
         ).stdout
 
     def _attributes_in_effect(self, external: tuple[str, ...]) -> bytes:
@@ -119,9 +134,11 @@ class GitCommitSource:
         as rules too), never only what `git grep` chooses to print (Fable C7). Paths are compared as bytes; a blob
         whose header is not `<id> <type> <size>` (missing, ambiguous) raises ValueError, so the key is None."""
         found = b"".join(self._located(path).read_bytes() for path in external if self._located(path).is_file())
-        objects = b"".join(entry.split(b"\t", 1)[0].split(b" ")[2] + b"\n"
-                           for entry in self._git_bytes("ls-tree", "-r", "-z", self.commit).split(b"\0")
-                           if entry and entry.split(b"\t", 1)[1].rsplit(b"/", 1)[-1] == b".gitattributes")
+        objects = b"".join(
+            entry.split(b"\t", 1)[0].split(b" ")[2] + b"\n"
+            for entry in self._git_bytes("ls-tree", "-r", "-z", self.commit).split(b"\0")
+            if entry and entry.split(b"\t", 1)[1].rsplit(b"/", 1)[-1] == b".gitattributes"
+        )
         if not objects:
             return found
         batch, at = self._git_bytes("cat-file", "--batch", stdin=objects), 0
@@ -131,7 +148,7 @@ class GitCommitSource:
             if len(header) != 3:
                 raise ValueError("an attribute blob of the exported tree cannot be read")
             size = int(header[2])
-            found += batch[end + 1:end + 1 + size]
+            found += batch[end + 1 : end + 1 + size]
             at = end + 1 + size + 1
         return found
 
@@ -159,8 +176,11 @@ class GitCommitSource:
             lines.append(f"{' '.join(query)}\0{path}\0{self._content(path)}")
         lines.append("git-dir\0" + self._run("rev-parse", "--absolute-git-dir").strip())
         in_effect = self._attributes_in_effect(tuple(external))
-        drivers = [line for line in self._run("config", "--list").splitlines()
-                   if line.startswith("filter.") and (".smudge=" in line or ".process=" in line)]
+        drivers = [
+            line
+            for line in self._run("config", "--list").splitlines()
+            if line.startswith("filter.") and (".smudge=" in line or ".process=" in line)
+        ]
         if b"filter=" in in_effect and drivers:
             raise _Unreusable("a filter driver may shape this export")
         if b"export-subst" in in_effect:  # placeholders read where HEAD points, refs, history and the wall clock (%cr)
@@ -173,7 +193,7 @@ class GitCommitSource:
         try:
             rules = self._export_rules()
             tool = "\0".join((*_EXPORT_ARGUMENTS, self._run("version"), self._run("config", "--list"), rules))
-        except (OSError, ValueError, subprocess.SubprocessError):  # ValueError: undecodable git output
+        except OSError, ValueError, subprocess.SubprocessError:  # ValueError: undecodable git output
             return None
         return (str(self.repository), self.commit, _WHOLE_TREE, hashlib.sha256(tool.encode("utf-8")).hexdigest())
 
@@ -356,9 +376,7 @@ def verify_executing_module(source: "SourceTree | GitCommitSource", path: str, m
     """
     executing_file = getattr(module, "__file__", None)
     if executing_file is None:
-        raise ExecutingSourceMismatch(
-            f"{path}: the executing module exposes no __file__, so its identity cannot be verified"
-        )
+        raise ExecutingSourceMismatch(f"{path}: the executing module exposes no __file__, so its identity cannot be verified")
     try:
         bound_text = source.read_text(path)
     except KeyError as exc:

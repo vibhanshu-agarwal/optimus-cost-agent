@@ -296,8 +296,10 @@ def test_a_held_lock_cannot_be_acquired_again(tmp_path: Path) -> None:
         lock.release()
 
 
-@pytest.mark.parametrize(("wait", "poll"), [(-1, 0.02), (float("nan"), 0.02), (float("inf"), 0.02), (True, 0.02), ("1", 0.02),
-                                            (1, 0), (1, -0.1), (1, float("inf"))])
+@pytest.mark.parametrize(
+    ("wait", "poll"),
+    [(-1, 0.02), (float("nan"), 0.02), (float("inf"), 0.02), (True, 0.02), ("1", 0.02), (1, 0), (1, -0.1), (1, float("inf"))],
+)
 def test_a_wait_or_poll_that_is_not_a_finite_duration_is_refused(tmp_path: Path, wait: Any, poll: Any) -> None:
     with pytest.raises(ValueError):
         fl.FileLock(tmp_path / "x.lock").acquire(wait=wait, poll=poll)

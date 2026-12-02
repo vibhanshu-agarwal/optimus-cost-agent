@@ -66,9 +66,7 @@ def test_scratch_ignore_candidates_cover_plan_paths() -> None:
     assert "tmp/" in SCRATCH_IGNORE_CANDIDATES
 
 
-def test_assert_scratch_paths_ignored_fails_closed_when_git_check_ignore_misses(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_assert_scratch_paths_ignored_fails_closed_when_git_check_ignore_misses(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     calls: list[list[str]] = []
 
     def fake_run(cmd, **_kwargs):  # type: ignore[no-untyped-def]
@@ -84,9 +82,7 @@ def test_assert_scratch_paths_ignored_fails_closed_when_git_check_ignore_misses(
     assert calls[0][:3] == ["git", "check-ignore", "-q"]
 
 
-def test_assert_scratch_paths_ignored_falls_back_to_gitignore_when_git_unusable(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_assert_scratch_paths_ignored_falls_back_to_gitignore_when_git_unusable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     (tmp_path / ".gitignore").write_text(".acpxrc.json\nmcpServers.json\ntmp/\n", encoding="utf-8")
     monkeypatch.setattr(
         "tools.run_p11_fu_9_acpx_evidence.subprocess.run",
@@ -95,9 +91,7 @@ def test_assert_scratch_paths_ignored_falls_back_to_gitignore_when_git_unusable(
     assert_scratch_paths_ignored(repo_root=tmp_path)  # must not raise
 
 
-def test_assert_scratch_paths_ignored_fails_when_gitignore_fallback_incomplete(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_assert_scratch_paths_ignored_fails_when_gitignore_fallback_incomplete(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     (tmp_path / ".gitignore").write_text(".acpxrc.json\n", encoding="utf-8")
     monkeypatch.setattr(
         "tools.run_p11_fu_9_acpx_evidence.subprocess.run",
@@ -107,9 +101,7 @@ def test_assert_scratch_paths_ignored_fails_when_gitignore_fallback_incomplete(
         assert_scratch_paths_ignored(repo_root=tmp_path)
 
 
-def test_assert_scratch_paths_ignored_passes_when_all_ignored(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_assert_scratch_paths_ignored_passes_when_all_ignored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         "tools.run_p11_fu_9_acpx_evidence.subprocess.run",
         lambda *_a, **_k: type("P", (), {"returncode": 0})(),
@@ -119,7 +111,8 @@ def test_assert_scratch_paths_ignored_passes_when_all_ignored(
 
 def test_resolve_acpx_uses_shutil_which_for_the_external_binary(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        shutil, "which",
+        shutil,
+        "which",
         lambda name: r"C:\tools\acpx.exe" if name == "acpx" else None,
     )
     assert resolve_acpx() == r"C:\tools\acpx.exe"
@@ -326,9 +319,7 @@ def test_main_prints_controlled_stderr_when_acpx_missing(
     assert "sk-" not in err
 
 
-def test_run_capture_writes_raw_transcript_only_under_ignored_scratch(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_run_capture_writes_raw_transcript_only_under_ignored_scratch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from tools.run_p11_fu_9_acpx_evidence import run_capture
 
     monkeypatch.setattr(
@@ -343,8 +334,7 @@ def test_run_capture_writes_raw_transcript_only_under_ignored_scratch(
     )
 
     transcript = (
-        '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"session-safe"}}\n'
-        '{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}\n'
+        '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"session-safe"}}\n{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}\n'
     )
 
     def fake_run(cmd, **_kwargs):  # type: ignore[no-untyped-def]

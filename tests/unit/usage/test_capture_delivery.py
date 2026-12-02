@@ -47,14 +47,23 @@ class _RouteTransport:
     """Hands each host request to the real Gateway capture handler and raises as the urllib transport would."""
 
     def __init__(self, store: _AckingStore | None) -> None:
-        self.config = GatewayServiceConfig(bind_host="127.0.0.1", bind_port=0, shared_secret=_SECRET, provider="openrouter",
-                                           provider_api_key="or-test", base_url="https://openrouter.ai/api/v1", usage_store=store)  # pragma: allowlist secret
+        self.config = GatewayServiceConfig(
+            bind_host="127.0.0.1",
+            bind_port=0,
+            shared_secret=_SECRET,
+            provider="openrouter",
+            provider_api_key="or-test",
+            base_url="https://openrouter.ai/api/v1",
+            usage_store=store,
+        )  # pragma: allowlist secret
         self.bodies: list[bytes] = []
 
     def post_json(self, request: GatewayRequest) -> dict[str, Any]:
         raw = json.dumps(request.payload).encode("utf-8")
         self.bodies.append(raw)
-        status, body = handle_usage_capture_request(authorization_header=request.headers.get("Authorization"), raw_body=raw, config=self.config)
+        status, body = handle_usage_capture_request(
+            authorization_header=request.headers.get("Authorization"), raw_body=raw, config=self.config
+        )
         if status != 200:
             raise GatewayHttpError(status, json.dumps(body))
         return body
@@ -233,7 +242,9 @@ def test_a_dead_writers_withheld_tail_and_its_damaged_bytes_stay_visible_in_the_
         handle.write(torn)
     capture = DurableCapture(ob.OutboxWriter(root), clock=lambda: _AT)
     warnings: list[str] = []
-    delivery = CaptureDelivery(capture, _client(_RouteTransport(_AckingStore())), warn=warnings.append, clock=lambda: _AT + timedelta(hours=24))
+    delivery = CaptureDelivery(
+        capture, _client(_RouteTransport(_AckingStore())), warn=warnings.append, clock=lambda: _AT + timedelta(hours=24)
+    )
 
     passes = [delivery.drain_once().backlog for _ in range(2)]
     capture.stop()
@@ -308,7 +319,9 @@ def test_the_ledger_recomputes_the_hosts_identity_digest_exactly():
     from optimus.usage.turn_settlement import TurnCostSummary
     from optimus_gateway.usage_store import _identities_digest
 
-    summary = TurnCostSummary(turn_id="s:1", known_subtotal_usd=Decimal("0"), unknown_attempt_ids=("u:1", "café"), receipt_ids=("s:1:planning:1:1", "u:1"))
+    summary = TurnCostSummary(
+        turn_id="s:1", known_subtotal_usd=Decimal("0"), unknown_attempt_ids=("u:1", "café"), receipt_ids=("s:1:planning:1:1", "u:1")
+    )
     parts, host_digest = identity_parts("e" * 32, summary)
 
     settled = sum((p["settled_attempt_ids"] for p in parts), [])

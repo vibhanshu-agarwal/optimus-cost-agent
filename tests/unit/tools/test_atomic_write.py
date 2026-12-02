@@ -50,7 +50,12 @@ def test_a_write_replaces_the_file_and_leaves_no_staging_file(tmp_path):
 
 
 def test_an_exact_write_translates_newlines_as_write_text_did(tmp_path):
-    for newline, expected in (("", b"a\nb\n"), ("\n", b"a\nb\n"), ("\r\n", b"a\r\nb\r\n"), (None, os.linesep.join(["a", "b", ""]).encode())):
+    for newline, expected in (
+        ("", b"a\nb\n"),
+        ("\n", b"a\nb\n"),
+        ("\r\n", b"a\r\nb\r\n"),
+        (None, os.linesep.join(["a", "b", ""]).encode()),
+    ):
         write_file(tmp_path / "e.py", "a\nb\n", context=_context(), guard=_Allow(), newline=newline)
         assert (tmp_path / "e.py").read_bytes() == expected, newline
 
@@ -251,7 +256,9 @@ def test_a_hidden_or_system_file_is_refused_unchanged(tmp_path, monkeypatch):
         def __getattr__(self, name):
             return getattr(self._facts, name)
 
-    monkeypatch.setattr(os, "stat", lambda path, *a, **k: _Hidden(real_stat(path, *a, **k)) if Path(path) == target else real_stat(path, *a, **k))
+    monkeypatch.setattr(
+        os, "stat", lambda path, *a, **k: _Hidden(real_stat(path, *a, **k)) if Path(path) == target else real_stat(path, *a, **k)
+    )
     with pytest.raises(WriteFailed) as failed:
         _write(target)
     assert failed.value.step == "refused" and target.read_bytes() == b"old\n"
@@ -317,7 +324,13 @@ def test_the_staging_name_rule_refuses_only_the_exact_shape(tmp_path):
     policy = FilePolicy(tmp_path)
     assert policy.path_denial(LEFTOVER) == "deny.staging_file"
     assert policy.path_denial(f"src/deep/{staging_name()}") == "deny.staging_file"
-    for name in (".optimus-write-xyz.tmp", ".optimus-writer.txt", "optimus-write-0123456789abcdef.tmp", f"{LEFTOVER}.bak", ".optimus-write-0123456789abcde.tmp"):
+    for name in (
+        ".optimus-write-xyz.tmp",
+        ".optimus-writer.txt",
+        "optimus-write-0123456789abcdef.tmp",
+        f"{LEFTOVER}.bak",
+        ".optimus-write-0123456789abcde.tmp",
+    ):
         assert policy.path_denial(name) is None, name
 
 
@@ -584,7 +597,9 @@ def test_a_target_that_is_not_a_regular_file_is_refused_without_being_opened(tmp
         def __getattr__(self, name):
             return getattr(self._facts, name)
 
-    monkeypatch.setattr(os, "stat", lambda path, *a, **k: _Fifo(real_stat(path, *a, **k)) if Path(path) == target else real_stat(path, *a, **k))
+    monkeypatch.setattr(
+        os, "stat", lambda path, *a, **k: _Fifo(real_stat(path, *a, **k)) if Path(path) == target else real_stat(path, *a, **k)
+    )
     real_open = os.open
     monkeypatch.setattr(os, "open", lambda path, *a, **k: opened.append(path) or real_open(path, *a, **k))
     with pytest.raises(WriteFailed) as failed:
@@ -631,15 +646,24 @@ def test_a_case_variant_of_a_leftover_is_refused_too(tmp_path):
 UNCONFIRMED = "Optimus could not confirm whether the file change in the approved plan was applied."
 
 
-@pytest.mark.parametrize(("effect", "starts"), [("NONE", "The file change in the approved plan was not applied."), ("INDETERMINATE", UNCONFIRMED)])
+@pytest.mark.parametrize(
+    ("effect", "starts"), [("NONE", "The file change in the approved plan was not applied."), ("INDETERMINATE", UNCONFIRMED)]
+)
 def test_the_not_executed_text_follows_the_recorded_effect(effect, starts):
     # orchestrator ruling on Codex r2 M5: no effect never shows the uncertain text, unknown never shows "was not applied"
     from optimus.acp.settlement import EffectState
     from optimus.acp.spec import _completion_message
     from optimus.agent.models import AgentRunResult, AgentRunStatus, ExecutionMode
 
-    result = AgentRunResult(run_id="r", session_id="s", execution_mode=ExecutionMode.AGENT, status=AgentRunStatus.FAILED,
-                            final_state="FAILED", output_text="WRITE a.py\nx", stop_reason="WRITE_DIRECTIVE_NOT_EXECUTED")
+    result = AgentRunResult(
+        run_id="r",
+        session_id="s",
+        execution_mode=ExecutionMode.AGENT,
+        status=AgentRunStatus.FAILED,
+        final_state="FAILED",
+        output_text="WRITE a.py\nx",
+        stop_reason="WRITE_DIRECTIVE_NOT_EXECUTED",
+    )
     text = _completion_message(result, effect=EffectState[effect])
     assert text.startswith(starts) and (effect == "NONE") == ("was not applied" in text)
 

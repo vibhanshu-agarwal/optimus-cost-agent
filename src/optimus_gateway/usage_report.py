@@ -100,8 +100,14 @@ def _unique(attempts: Sequence[AttemptFact]) -> None:
         raise ValueError("an attempt appears more than once; the reader must fold aliases and replays")
 
 
-def totals(attempts: Sequence[AttemptFact], turns: Sequence[TurnFact], *, expected_turns: int | None = None,
-           delivery_pending: bool = False, unattributed_turns: int = 0) -> Totals:
+def totals(
+    attempts: Sequence[AttemptFact],
+    turns: Sequence[TurnFact],
+    *,
+    expected_turns: int | None = None,
+    delivery_pending: bool = False,
+    unattributed_turns: int = 0,
+) -> Totals:
     """Measured known cost for one scope, and every reason it is not definitive (empty when it is).
     ``unattributed_turns`` counts session turns of unknown selection: any of them might belong to an Auto scope."""
     _unique(attempts)
@@ -191,8 +197,7 @@ def compare(attempts: Sequence[AttemptFact], actual: Totals, reference: Referenc
         result = price_attempt(attempt, reference)
         if isinstance(result, str):
             unpriced[result] += 1
-            tokens = None if attempt.input_tokens is None or attempt.output_tokens is None \
-                else attempt.input_tokens + attempt.output_tokens
+            tokens = None if attempt.input_tokens is None or attempt.output_tokens is None else attempt.input_tokens + attempt.output_tokens
             previous = unpriced_tokens.get(result, 0)
             unpriced_tokens[result] = None if previous is None or tokens is None else previous + tokens
         else:
@@ -216,9 +221,15 @@ def compare(attempts: Sequence[AttemptFact], actual: Totals, reference: Referenc
             percent = (savings * 100 / baseline).quantize(_PERCENT_STEP)
     as_of = reference.source.price_as_of
     return Column(
-        reference.id, reference.snapshot_id, None if as_of is None else as_of.isoformat(), baseline, priced,
+        reference.id,
+        reference.snapshot_id,
+        None if as_of is None else as_of.isoformat(),
+        baseline,
+        priced,
         tuple((reason, unpriced[reason], unpriced_tokens[reason]) for reason in sorted(unpriced)),
-        tuple(sorted(reasons)), savings, percent,
+        tuple(sorted(reasons)),
+        savings,
+        percent,
     )
 
 
@@ -248,9 +259,19 @@ def _turn(turn_id: str, states: Sequence[str | None], selections: Sequence[str])
 
 def _attempt(payload: Mapping[str, Any], late: bool, conflict: bool) -> AttemptFact:
     cost, usage = payload["reported_cost_usd"], payload["usage"] or {}
-    return AttemptFact(payload["attempt_id"], payload["turn_id"], payload["stage"], payload["outcome"],
-                       None if cost is None else Decimal(cost), payload["input_tokens"], payload["output_tokens"],
-                       payload["cached_tokens"], usage.get("reasoning_tokens"), late=late, conflict=conflict)
+    return AttemptFact(
+        payload["attempt_id"],
+        payload["turn_id"],
+        payload["stage"],
+        payload["outcome"],
+        None if cost is None else Decimal(cost),
+        payload["input_tokens"],
+        payload["output_tokens"],
+        payload["cached_tokens"],
+        usage.get("reasoning_tokens"),
+        late=late,
+        conflict=conflict,
+    )
 
 
 def _money(value: Decimal | None) -> str | None:
@@ -262,28 +283,52 @@ def _with(t: Totals, reasons: Sequence[str]) -> Totals:
 
 
 def _totals_body(t: Totals) -> dict[str, Any]:
-    return {"known_usd": _money(t.known_usd), "attempts": t.attempts, "unknown_attempts": t.unknown_attempts,
-            "conflicts": t.conflicts, "late": t.late, "turns": t.turns, "definitive": t.definitive, "reasons": list(t.reasons)}
+    return {
+        "known_usd": _money(t.known_usd),
+        "attempts": t.attempts,
+        "unknown_attempts": t.unknown_attempts,
+        "conflicts": t.conflicts,
+        "late": t.late,
+        "turns": t.turns,
+        "definitive": t.definitive,
+        "reasons": list(t.reasons),
+    }
 
 
 def _column_body(column: Column, reference: Reference) -> dict[str, Any]:
     return {
-        "reference_id": column.reference_id, "display": reference.display, "snapshot_id": column.snapshot_id,
-        "source": reference.source.locator, "price_as_of": column.price_as_of,
-        "baseline_known_usd": _money(column.baseline_known_usd), "priced_attempts": column.priced_attempts,
+        "reference_id": column.reference_id,
+        "display": reference.display,
+        "snapshot_id": column.snapshot_id,
+        "source": reference.source.locator,
+        "price_as_of": column.price_as_of,
+        "baseline_known_usd": _money(column.baseline_known_usd),
+        "priced_attempts": column.priced_attempts,
         "unpriced": [{"reason": r, "attempts": n, "tokens": tokens} for r, n, tokens in column.unpriced],
-        "complete": column.complete, "reasons": list(column.reasons), "savings_usd": _money(column.savings_usd),
+        "complete": column.complete,
+        "reasons": list(column.reasons),
+        "savings_usd": _money(column.savings_usd),
         "savings_percent": _money(column.savings_percent),
     }
 
 
 def _row(payload: Mapping[str, Any], fact: AttemptFact, selection: str | None) -> dict[str, Any]:
     return {
-        "turn_id": fact.turn_id, "attempt_id": fact.attempt_id, "stage": fact.stage, "purpose": payload["purpose"],
-        "outcome": fact.outcome, "cost_usd": _money(fact.cost_usd), "selection": selection,
-        "requested_model": payload["requested_model"], "resolved_model": payload["resolved_model"],
-        "provider": payload["provider"], "input_tokens": fact.input_tokens, "output_tokens": fact.output_tokens,
-        "cached_tokens": fact.cached_tokens, "reasoning_tokens": fact.reasoning_tokens, "late": fact.late,
+        "turn_id": fact.turn_id,
+        "attempt_id": fact.attempt_id,
+        "stage": fact.stage,
+        "purpose": payload["purpose"],
+        "outcome": fact.outcome,
+        "cost_usd": _money(fact.cost_usd),
+        "selection": selection,
+        "requested_model": payload["requested_model"],
+        "resolved_model": payload["resolved_model"],
+        "provider": payload["provider"],
+        "input_tokens": fact.input_tokens,
+        "output_tokens": fact.output_tokens,
+        "cached_tokens": fact.cached_tokens,
+        "reasoning_tokens": fact.reasoning_tokens,
+        "late": fact.late,
         "conflict": fact.conflict,
     }
 
@@ -304,8 +349,17 @@ def _digest(value: object) -> str:
 
 def cursor_scope(request: urc.ReportRequest, selected: Sequence[Reference], principal: str) -> str:
     """A bounded digest of everything a continuation must repeat: any number of references fits in a cursor."""
-    return _digest([principal, request.session_id, request.turn_id, [r.id for r in selected], request.page_size,
-                    request.expected_turns, None if request.frontier is None else [list(f) for f in request.frontier]])
+    return _digest(
+        [
+            principal,
+            request.session_id,
+            request.turn_id,
+            [r.id for r in selected],
+            request.page_size,
+            request.expected_turns,
+            None if request.frontier is None else [list(f) for f in request.frontier],
+        ]
+    )
 
 
 def open_position(request: urc.ReportRequest, references: ReferenceSet, *, key: bytes, principal: str) -> dict[str, Any] | None:
@@ -321,37 +375,76 @@ def open_position(request: urc.ReportRequest, references: ReferenceSet, *, key: 
     return sealed
 
 
-def report_body(facts: ReportFacts, request: urc.ReportRequest, references: ReferenceSet, *, key: bytes, principal: str,
-                position: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def report_body(
+    facts: ReportFacts,
+    request: urc.ReportRequest,
+    references: ReferenceSet,
+    *,
+    key: bytes,
+    principal: str,
+    position: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """One response page for ``facts``; `Changed` when ``position`` was sealed for another ledger or revision."""
     selected = _selected(references, request.reference_ids)
     scope = cursor_scope(request, selected, principal)
     body: dict[str, Any] = {
-        "schema_version": urc.SCHEMA_VERSION, "status": "ok", "ledger_instance": facts.ledger_instance,
-        "as_of": facts.as_of.isoformat(), "scope": {"session_id": request.session_id, "turn_id": request.turn_id},
-        "b2": {"state": "unavailable"}, "b3": {"state": "unavailable"},
+        "schema_version": urc.SCHEMA_VERSION,
+        "status": "ok",
+        "ledger_instance": facts.ledger_instance,
+        "as_of": facts.as_of.isoformat(),
+        "scope": {"session_id": request.session_id, "turn_id": request.turn_id},
+        "b2": {"state": "unavailable"},
+        "b3": {"state": "unavailable"},
         # B4 needs its provenance: a benchmark without a source locator is not shown at all.
-        "benchmark": None if references.benchmark is None or references.benchmark.source.locator is None else {
-            "text": references.benchmark.text, "limitations": references.benchmark.limitations,
+        "benchmark": None
+        if references.benchmark is None or references.benchmark.source.locator is None
+        else {
+            "text": references.benchmark.text,
+            "limitations": references.benchmark.limitations,
             "source": references.benchmark.source.locator,
             "as_of": None if references.benchmark.source.price_as_of is None else references.benchmark.source.price_as_of.isoformat(),
         },
     }
     if facts.too_large:
-        unavailable = {"known_usd": None, "attempts": 0, "unknown_attempts": 0, "conflicts": 0, "late": 0, "turns": 0,
-                       "definitive": False, "reasons": ["scope_too_large"]}
+        unavailable = {
+            "known_usd": None,
+            "attempts": 0,
+            "unknown_attempts": 0,
+            "conflicts": 0,
+            "late": 0,
+            "turns": 0,
+            "definitive": False,
+            "reasons": ["scope_too_large"],
+        }
         revision = _digest([facts.ledger_instance, "scope_too_large", scope, references.digest])
         if position is not None and position.get("revision") != revision:
             raise Changed
-        return {**body, "revision": revision, "session": unavailable, "auto": unavailable,
-                "attribution": {"auto_turns": 0, "fixed_turns": 0, "unattributed_turns": 0},
-                "unallocated": {"known_usd": "0", "attempts": 0, "unknown_attempts": 0},
-                "comparisons": {"offset": 0, "total": len(selected), "columns": []}, "detail": [], "next_cursor": None}
+        return {
+            **body,
+            "revision": revision,
+            "session": unavailable,
+            "auto": unavailable,
+            "attribution": {"auto_turns": 0, "fixed_turns": 0, "unattributed_turns": 0},
+            "unallocated": {"known_usd": "0", "attempts": 0, "unknown_attempts": 0},
+            "comparisons": {"offset": 0, "total": len(selected), "columns": []},
+            "detail": [],
+            "next_cursor": None,
+        }
     attempts = [_attempt(*receipt) for receipt in facts.receipts]
     turns = [_turn(turn_id, facts.epochs[turn_id], facts.selections.get(turn_id, ())) for turn_id in sorted(facts.epochs)]
-    revision = _digest([facts.ledger_instance, scope, references.digest, [dataclasses.astuple(a) for a in attempts],
-                        [dataclasses.astuple(t) for t in turns], facts.uncommitted_streams, facts.uncovered_streams,
-                        facts.stream_gaps, list(facts.unallocated_costs)])
+    revision = _digest(
+        [
+            facts.ledger_instance,
+            scope,
+            references.digest,
+            [dataclasses.astuple(a) for a in attempts],
+            [dataclasses.astuple(t) for t in turns],
+            facts.uncommitted_streams,
+            facts.uncovered_streams,
+            facts.stream_gaps,
+            list(facts.unallocated_costs),
+        ]
+    )
     if position is not None and (position.get("ledger_instance"), position.get("revision")) != (facts.ledger_instance, revision):
         raise Changed
     unattributed = sum(turn.selection is None for turn in turns)
@@ -367,33 +460,46 @@ def report_body(facts: ReportFacts, request: urc.ReportRequest, references: Refe
     auto = _with(totals(auto_attempts, auto_turns, unattributed_turns=unattributed + uncaptured), delivery)
 
     offset, after = (0, None) if position is None else (position["offset"], position["after"])
-    group = selected[offset:offset + urc.REFERENCE_GROUP]
+    group = selected[offset : offset + urc.REFERENCE_GROUP]
     selection = {turn.turn_id: turn.selection for turn in turns}
     page: dict[str, Any] = {
-        **body, "revision": revision, "session": _totals_body(session), "auto": _totals_body(auto),
-        "attribution": {"auto_turns": len(auto_turns), "fixed_turns": sum(t.selection == "fixed" for t in turns),
-                        "unattributed_turns": unattributed},
-        "unallocated": {"known_usd": _money(sum((Decimal(c) for c in facts.unallocated_costs if c is not None), Decimal(0))),
-                        "attempts": len(facts.unallocated_costs),
-                        "unknown_attempts": sum(c is None for c in facts.unallocated_costs)},
-        "comparisons": {"offset": offset, "total": len(selected),
-                        "columns": [_column_body(compare(auto_attempts, auto, r), r) for r in group]},
-        "detail": [], "next_cursor": _LONGEST_CURSOR,
+        **body,
+        "revision": revision,
+        "session": _totals_body(session),
+        "auto": _totals_body(auto),
+        "attribution": {
+            "auto_turns": len(auto_turns),
+            "fixed_turns": sum(t.selection == "fixed" for t in turns),
+            "unattributed_turns": unattributed,
+        },
+        "unallocated": {
+            "known_usd": _money(sum((Decimal(c) for c in facts.unallocated_costs if c is not None), Decimal(0))),
+            "attempts": len(facts.unallocated_costs),
+            "unknown_attempts": sum(c is None for c in facts.unallocated_costs),
+        },
+        "comparisons": {
+            "offset": offset,
+            "total": len(selected),
+            "columns": [_column_body(compare(auto_attempts, auto, r), r) for r in group],
+        },
+        "detail": [],
+        "next_cursor": _LONGEST_CURSOR,
     }
     detail: list[dict[str, Any]] = page["detail"]
     following: tuple[int, int | None] | None = None
     if offset + urc.REFERENCE_GROUP < len(selected):
         following = (offset + urc.REFERENCE_GROUP, None)
     else:
-        ordered = sorted(zip((receipt[0] for receipt in facts.receipts), attempts, strict=True),
-                         key=lambda pair: (pair[1].turn_id, pair[1].attempt_id))  # Python's order, not the database collation's
+        ordered = sorted(
+            zip((receipt[0] for receipt in facts.receipts), attempts, strict=True), key=lambda pair: (pair[1].turn_id, pair[1].attempt_id)
+        )  # Python's order, not the database collation's
         # ``after`` counts the rows already shown: the revision binds exactly these facts in this order, so an offset is
         # as safe as a key and stays bounded however long the identifiers are.
-        rows = ordered[after or 0:]
+        rows = ordered[after or 0 :]
         # Rows are bounded by count and by the page's own serialized size, measured with the longest cursor (escaped
         # text can take six bytes a character); a page always carries at least one row.
         room = urc.MAX_RESPONSE_BYTES - wire_size(page)
-        for payload, fact in rows[:request.page_size]:
+        for payload, fact in rows[: request.page_size]:
             row = _row(payload, fact, selection.get(fact.turn_id))
             room -= wire_size(row) + 1
             if detail and room < 0:
@@ -401,9 +507,20 @@ def report_body(facts: ReportFacts, request: urc.ReportRequest, references: Refe
             detail.append(row)
         if len(detail) < len(rows):
             following = (len(selected), (after or 0) + len(detail))
-    page["next_cursor"] = None if following is None else urc.seal_cursor(key, {
-        "scope": scope, "ledger_instance": facts.ledger_instance, "revision": revision, "offset": following[0], "after": following[1],
-    })
+    page["next_cursor"] = (
+        None
+        if following is None
+        else urc.seal_cursor(
+            key,
+            {
+                "scope": scope,
+                "ledger_instance": facts.ledger_instance,
+                "revision": revision,
+                "offset": following[0],
+                "after": following[1],
+            },
+        )
+    )
     return page
 
 
@@ -455,10 +572,15 @@ def handle_usage_report_request(*, raw_body: bytes, config: GatewayServiceConfig
 
     def report() -> None:
         try:
-            facts = store.report_facts(request.session_id, request.turn_id, frontier=request.frontier, deadline=deadline,
-                                       max_attempts=urc.MAX_ATTEMPTS, max_turns=urc.MAX_TURNS)
-            outcome.append((200, report_body(facts, request, references, key=_CURSOR_KEY, principal=principal,
-                                             position=position)))
+            facts = store.report_facts(
+                request.session_id,
+                request.turn_id,
+                frontier=request.frontier,
+                deadline=deadline,
+                max_attempts=urc.MAX_ATTEMPTS,
+                max_turns=urc.MAX_TURNS,
+            )
+            outcome.append((200, report_body(facts, request, references, key=_CURSOR_KEY, principal=principal, position=position)))
         except StoreError as exc:
             outcome.append(urc.error_body("REPORT_TIMEOUT" if exc.code == "timeout" else "LEDGER_UNAVAILABLE"))
         except Changed:

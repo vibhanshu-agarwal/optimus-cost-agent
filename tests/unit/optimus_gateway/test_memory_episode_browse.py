@@ -43,21 +43,34 @@ class PagedLedger(Ledger):
     def add(self, project: str, n: int) -> str:
         summary = canonical({**EPISODE, "subject": f"Change {n}"})
         ident = f"ep-{n:016x}"
-        self.rows[(project, "sess-1", n)] = {"id": ident, "summary": summary, "digest": hashlib.sha256(summary.encode()).hexdigest(),
-                                             "at": START + timedelta(seconds=n), "action": None}
+        self.rows[(project, "sess-1", n)] = {
+            "id": ident,
+            "summary": summary,
+            "digest": hashlib.sha256(summary.encode()).hexdigest(),
+            "at": START + timedelta(seconds=n),
+            "action": None,
+        }
         return ident
 
     @contextlib.contextmanager
-    def episode_page(self, project: str, after: Any, limit: int, *,
-                     deadline: float | None = None) -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
+    def episode_page(
+        self, project: str, after: Any, limit: int, *, deadline: float | None = None
+    ) -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
         self.deadlines.append(deadline)
         if self.down:
             raise StoreError("unavailable")
         if self.busy:
             raise StoreError("busy")
         self.page_calls.append((project, after))
-        live = sorted(((r["at"], r["id"], r["summary"], r["digest"]) for (p, _s, _n), r in self.rows.items()
-                       if p == project and r["summary"] is not None), key=lambda row: (row[0], row[1]), reverse=True)
+        live = sorted(
+            (
+                (r["at"], r["id"], r["summary"], r["digest"])
+                for (p, _s, _n), r in self.rows.items()
+                if p == project and r["summary"] is not None
+            ),
+            key=lambda row: (row[0], row[1]),
+            reverse=True,
+        )
         if after is not None:
             live = [row for row in live if (row[0], row[1]) < after]
         self.open_pages += 1
@@ -84,8 +97,9 @@ class PagedLedger(Ledger):
         finally:
             self.open_pages -= 1
 
-    def purge_episode(self, project: str, ident: str, digest: str, ledger: str, action: str, *,
-                      deadline: float | None = None) -> dict[str, str]:
+    def purge_episode(
+        self, project: str, ident: str, digest: str, ledger: str, action: str, *, deadline: float | None = None
+    ) -> dict[str, str]:
         self.deadlines.append(deadline)
         if self.down:
             raise StoreError("unavailable")
@@ -127,8 +141,7 @@ def test_stalled_archive_sql_never_holds_a_redis_worker(rig: Any) -> None:
         return row(*args, **kwargs)
 
     ledger.episode_row = stalled  # type: ignore[method-assign]
-    lookups = [threading.Thread(target=call, args=(service, {"op": "episode", "project": "p-1", "episode_id": ident}))
-               for _ in range(2)]
+    lookups = [threading.Thread(target=call, args=(service, {"op": "episode", "project": "p-1", "episode_id": ident})) for _ in range(2)]
     for thread in lookups:
         thread.start()
     assert entered.acquire(timeout=5) and entered.acquire(timeout=5)  # both archive slots are stalled in SQL
@@ -172,28 +185,62 @@ def page(service: Any, project: str = "p-1", cursor: str | None = None) -> tuple
 # --- the contract ---------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("body", [
-    {"op": "episodes", "project": "p-1"},
-    {"op": "episodes", "project": "p-1", "cursor": "YWJj." + "0" * 64},
-    {"op": "episode", "project": "p-1", "episode_id": "ep-" + "0" * 16},
-    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64, "ledger": "0" * 32, "action": "f" * 64},
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"op": "episodes", "project": "p-1"},
+        {"op": "episodes", "project": "p-1", "cursor": "YWJj." + "0" * 64},
+        {"op": "episode", "project": "p-1", "episode_id": "ep-" + "0" * 16},
+        {
+            "op": "episode_purge",
+            "project": "p-1",
+            "episode_id": "ep-" + "0" * 16,
+            "digest": "0" * 64,
+            "ledger": "0" * 32,
+            "action": "f" * 64,
+        },
+    ],
+)
 def test_the_closed_shapes_accept(body: dict[str, Any]) -> None:
     assert msc.parse_request(json.dumps(body).encode()) == body
 
 
-@pytest.mark.parametrize("body", [
-    {"op": "episodes"},
-    {"op": "episodes", "project": "p-1", "limit": 50},
-    {"op": "episodes", "project": "p-1", "cursor": "not a cursor"},
-    {"op": "episodes", "project": ""},
-    {"op": "episode", "project": "p-1", "episode_id": "m-" + "0" * 16},
-    {"op": "episode", "project": "p-1", "episode_id": "ep-" + "0" * 16, "session": "s"},
-    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 63, "ledger": "0" * 32, "action": "f" * 64},
-    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64, "ledger": "0" * 31, "action": "f" * 64},
-    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64, "ledger": "0" * 32},
-    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64, "ledger": "0" * 32, "action": "F" * 64},
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"op": "episodes"},
+        {"op": "episodes", "project": "p-1", "limit": 50},
+        {"op": "episodes", "project": "p-1", "cursor": "not a cursor"},
+        {"op": "episodes", "project": ""},
+        {"op": "episode", "project": "p-1", "episode_id": "m-" + "0" * 16},
+        {"op": "episode", "project": "p-1", "episode_id": "ep-" + "0" * 16, "session": "s"},
+        {
+            "op": "episode_purge",
+            "project": "p-1",
+            "episode_id": "ep-" + "0" * 16,
+            "digest": "0" * 63,
+            "ledger": "0" * 32,
+            "action": "f" * 64,
+        },
+        {
+            "op": "episode_purge",
+            "project": "p-1",
+            "episode_id": "ep-" + "0" * 16,
+            "digest": "0" * 64,
+            "ledger": "0" * 31,
+            "action": "f" * 64,
+        },
+        {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64, "ledger": "0" * 32},
+        {
+            "op": "episode_purge",
+            "project": "p-1",
+            "episode_id": "ep-" + "0" * 16,
+            "digest": "0" * 64,
+            "ledger": "0" * 32,
+            "action": "F" * 64,
+        },
+    ],
+)
 def test_the_closed_shapes_refuse(body: dict[str, Any]) -> None:
     with pytest.raises(msc.MemoryRequestError):
         msc.parse_request(json.dumps(body).encode())
@@ -241,8 +288,10 @@ def test_a_cursor_from_another_project_or_ledger_is_refused(rig: Any) -> None:
 def test_without_a_ledger_the_archive_is_unavailable_and_sql_failures_are_stable_codes(rig: Any) -> None:
     bare, _server, _ = store()
     assert page(bare) == (200, {"status": "ok", "available": False, "episodes": [], "next": None})
-    assert call(bare, {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64,
-                       "ledger": LEDGER, "action": ACTION}) == (503, msc.error_body("ARCHIVE_UNAVAILABLE"))
+    assert call(
+        bare,
+        {"op": "episode_purge", "project": "p-1", "episode_id": "ep-" + "0" * 16, "digest": "0" * 64, "ledger": LEDGER, "action": ACTION},
+    ) == (503, msc.error_body("ARCHIVE_UNAVAILABLE"))
     service, ledger = rig
     ledger.busy = True
     assert page(service) == (503, msc.error_body("ARCHIVE_BUSY"))
@@ -273,8 +322,9 @@ def test_the_page_holds_its_locks_and_slot_until_the_caller_leaves(rig: Any) -> 
 
 
 def purge(service: Any, ident: str, digest: str, *, ledger: str = LEDGER, action: str = ACTION, project: str = "p-1") -> dict[str, Any]:
-    code, reply = call(service, {"op": "episode_purge", "project": project, "episode_id": ident, "digest": digest, "ledger": ledger,
-                                 "action": action})
+    code, reply = call(
+        service, {"op": "episode_purge", "project": project, "episode_id": ident, "digest": digest, "ledger": ledger, "action": action}
+    )
     assert code == 200, reply
     return reply
 
@@ -306,7 +356,9 @@ def test_each_purge_outcome_is_distinct_and_replay_reconciles(rig: Any) -> None:
 
 def _post(host: str, port: int, body: dict[str, Any], token: str) -> tuple[int, dict[str, Any]]:
     connection = http.client.HTTPConnection(host, port, timeout=10)
-    connection.request("POST", msc.PATH, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+    connection.request(
+        "POST", msc.PATH, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
+    )
     response = connection.getresponse()
     payload = json.loads(response.read() or b"{}")
     connection.close()

@@ -187,9 +187,22 @@ def _project_allow_decision(request: PermissionRequest, impact: ImpactClass) -> 
     if request.tool_surface is ToolSurface.SHELL and request.command:
         command = request.command
         if command[0] == "pytest":
-            return PermissionDecision(PermissionVerdict.ALLOW, PermissionLayer.PROJECT_ALLOW, "allow.shell.pytest", "pytest is project-allowed", impact)
-        if command[:2] == ("git", "status") or command[:2] == ("git", "diff") or command[:2] == ("git", "log") or command[:2] == ("git", "show"):
-            return PermissionDecision(PermissionVerdict.ALLOW, PermissionLayer.PROJECT_ALLOW, "allow.shell.git_readonly", "read-only git inspection is project-allowed", impact)
+            return PermissionDecision(
+                PermissionVerdict.ALLOW, PermissionLayer.PROJECT_ALLOW, "allow.shell.pytest", "pytest is project-allowed", impact
+            )
+        if (
+            command[:2] == ("git", "status")
+            or command[:2] == ("git", "diff")
+            or command[:2] == ("git", "log")
+            or command[:2] == ("git", "show")
+        ):
+            return PermissionDecision(
+                PermissionVerdict.ALLOW,
+                PermissionLayer.PROJECT_ALLOW,
+                "allow.shell.git_readonly",
+                "read-only git inspection is project-allowed",
+                impact,
+            )
         if request.approval_granted:
             return PermissionDecision(
                 PermissionVerdict.ALLOW,
@@ -199,13 +212,37 @@ def _project_allow_decision(request: PermissionRequest, impact: ImpactClass) -> 
                 impact,
             )
     if request.tool_surface is ToolSurface.FILE_READ:
-        return PermissionDecision(PermissionVerdict.ALLOW, PermissionLayer.PROJECT_ALLOW, "allow.file_read.pre_tool_validation", "file read may proceed to deterministic path validation", impact)
+        return PermissionDecision(
+            PermissionVerdict.ALLOW,
+            PermissionLayer.PROJECT_ALLOW,
+            "allow.file_read.pre_tool_validation",
+            "file read may proceed to deterministic path validation",
+            impact,
+        )
     if request.tool_surface is ToolSurface.FILE_WRITE and request.approval_granted:
-        return PermissionDecision(PermissionVerdict.ALLOW, PermissionLayer.PROJECT_ALLOW, "allow.file_write.approved_pre_tool_validation", "approved file write may proceed to deterministic path validation", impact)
+        return PermissionDecision(
+            PermissionVerdict.ALLOW,
+            PermissionLayer.PROJECT_ALLOW,
+            "allow.file_write.approved_pre_tool_validation",
+            "approved file write may proceed to deterministic path validation",
+            impact,
+        )
     if request.tool_surface is ToolSurface.SHADOW_APPLY and request.approval_granted:
-        return PermissionDecision(PermissionVerdict.ALLOW, PermissionLayer.PROJECT_ALLOW, "allow.shadow_apply.approved_pre_tool_validation", "approved shadow apply may proceed to deterministic pre-tool validation", impact)
+        return PermissionDecision(
+            PermissionVerdict.ALLOW,
+            PermissionLayer.PROJECT_ALLOW,
+            "allow.shadow_apply.approved_pre_tool_validation",
+            "approved shadow apply may proceed to deterministic pre-tool validation",
+            impact,
+        )
     if request.tool_surface is ToolSurface.WEB and request.approval_granted:
-        return PermissionDecision(PermissionVerdict.ALLOW, PermissionLayer.PROJECT_ALLOW, "allow.web.approved_pre_tool_validation", "approved web call may proceed to deterministic pre-tool validation", impact)
+        return PermissionDecision(
+            PermissionVerdict.ALLOW,
+            PermissionLayer.PROJECT_ALLOW,
+            "allow.web.approved_pre_tool_validation",
+            "approved web call may proceed to deterministic pre-tool validation",
+            impact,
+        )
     if request.tool_surface is ToolSurface.MCP:
         metadata = request.metadata or {}
         if metadata.get("mcp_authority") == "client_session":
@@ -227,7 +264,13 @@ def _project_allow_decision(request: PermissionRequest, impact: ImpactClass) -> 
                 requires_human_approval=True,
             )
         if request.approval_granted:
-            return PermissionDecision(PermissionVerdict.ALLOW, PermissionLayer.PROJECT_ALLOW, "allow.mcp.approved_pre_tool_validation", "approved MCP call may proceed to deterministic pre-tool validation", impact)
+            return PermissionDecision(
+                PermissionVerdict.ALLOW,
+                PermissionLayer.PROJECT_ALLOW,
+                "allow.mcp.approved_pre_tool_validation",
+                "approved MCP call may proceed to deterministic pre-tool validation",
+                impact,
+            )
     return None
 
 

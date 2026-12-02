@@ -33,8 +33,7 @@ _CONFIG_DIR_NAME = "optimus-cost-agent"
 class TrustedPathError(ValueError):
     """Raised when trusted path resolution or workspace identity fails."""
 
-    def __init__(self, *, code: str, detail: str = "", reason: str | None = None,
-                 diagnostics: tuple[ProbeDiagnostic, ...] = ()) -> None:
+    def __init__(self, *, code: str, detail: str = "", reason: str | None = None, diagnostics: tuple[ProbeDiagnostic, ...] = ()) -> None:
         self.code = code
         self.detail = detail
         self.reason = reason
@@ -175,15 +174,8 @@ def format_trusted_path_operator_message(
         return f"{prefix}: WORKSPACE_NOT_FOUND"
     if exc.code == "WORKSPACE_IDENTITY_UNAVAILABLE":
         exhausted = any(item.disposition == "retry_exhausted" for item in exc.diagnostics)
-        action = (
-            "Retry the launch after the probe condition clears."
-            if exhausted
-            else "Repair Git or filesystem access, then retry."
-        )
-        return (
-            f"{prefix}: WORKSPACE_IDENTITY_UNAVAILABLE: workspace identity could not be confirmed "
-            f"(phase={phase}). {action}"
-        )
+        action = "Retry the launch after the probe condition clears." if exhausted else "Repair Git or filesystem access, then retry."
+        return f"{prefix}: WORKSPACE_IDENTITY_UNAVAILABLE: workspace identity could not be confirmed (phase={phase}). {action}"
     if exc.code == "WORKSPACE_IDENTITY_CHANGED":
         reason = exc.reason or "stable_identity_mismatch"
         return (
@@ -211,6 +203,8 @@ def present_git_context(repository_root: str, git_common_dir: str) -> GitContext
         git_common_dir=git_common_dir,
         diagnostics=(),
     )
+
+
 WORKSPACE_IDENTITY_FORMAT_VERSION = 3
 WORKSPACE_EXCLUSION_POLICY_VERSION = 1
 _EXCLUSION_EXACT_NAMES = frozenset(
@@ -346,12 +340,16 @@ class _RealWindowsKnownFolders:
 
             # FOLDERID_RoamingAppData = {3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}
             folderid_roaming = _GUID(
-                0x3EB685DB, 0x65F9, 0x4CF6,
+                0x3EB685DB,
+                0x65F9,
+                0x4CF6,
                 (ctypes.c_ubyte * 8)(0xA0, 0x3A, 0xE3, 0xEF, 0x65, 0x72, 0x9F, 0x3D),
             )
             # FOLDERID_LocalAppData = {F1B32785-6FBA-4FCF-9D55-7B8E7F157091}
             folderid_local = _GUID(
-                0xF1B32785, 0x6FBA, 0x4FCF,
+                0xF1B32785,
+                0x6FBA,
+                0x4FCF,
                 (ctypes.c_ubyte * 8)(0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91),
             )
 
@@ -368,23 +366,19 @@ class _RealWindowsKnownFolders:
 
             # Resolve RoamingAppData
             path_ptr = ctypes.c_wchar_p()
-            hr = shell32.SHGetKnownFolderPath(
-                ctypes.byref(folderid_roaming), 0, None, ctypes.byref(path_ptr)
-            )
+            hr = shell32.SHGetKnownFolderPath(ctypes.byref(folderid_roaming), 0, None, ctypes.byref(path_ptr))
             if hr == 0 and path_ptr.value:
                 self.roaming_appdata = Path(path_ptr.value)
                 ole32.CoTaskMemFree(path_ptr)
 
             # Resolve LocalAppData
             path_ptr = ctypes.c_wchar_p()
-            hr = shell32.SHGetKnownFolderPath(
-                ctypes.byref(folderid_local), 0, None, ctypes.byref(path_ptr)
-            )
+            hr = shell32.SHGetKnownFolderPath(ctypes.byref(folderid_local), 0, None, ctypes.byref(path_ptr))
             if hr == 0 and path_ptr.value:
                 self.local_appdata = Path(path_ptr.value)
                 ole32.CoTaskMemFree(path_ptr)
 
-        except (OSError, AttributeError, ImportError):
+        except OSError, AttributeError, ImportError:
             pass
 
 
@@ -404,7 +398,7 @@ class _RealPosixHome:
             pw_entry = pwd.getpwuid(os.getuid())
             if pw_entry.pw_dir:
                 self.home_dir = Path(pw_entry.pw_dir)
-        except (ImportError, KeyError, OSError):
+        except ImportError, KeyError, OSError:
             pass
 
 
@@ -666,10 +660,8 @@ def _parse_git_rev_parse_paths(
     try:
         repository_root = str(Path(fields[0]).resolve())
         common = Path(fields[1])
-        git_common_dir = str(
-            common.resolve() if common.is_absolute() else (workspace / common).resolve()
-        )
-    except (OSError, ValueError):
+        git_common_dir = str(common.resolve() if common.is_absolute() else (workspace / common).resolve())
+    except OSError, ValueError:
         return None
     if not repository_root or not git_common_dir:
         return None
@@ -832,11 +824,7 @@ def is_excluded_immediate_basename(name: str) -> bool:
             detail="exclusion policy is missing or invalid",
         )
     candidate = name.casefold() if sys.platform == "win32" else name
-    exact = (
-        {item.casefold() for item in policy.exact_names}
-        if sys.platform == "win32"
-        else policy.exact_names
-    )
+    exact = {item.casefold() for item in policy.exact_names} if sys.platform == "win32" else policy.exact_names
     if candidate in exact:
         return True
     return any(pattern.fullmatch(candidate) is not None for pattern in policy.patterns)

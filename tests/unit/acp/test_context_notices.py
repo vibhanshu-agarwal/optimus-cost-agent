@@ -452,7 +452,9 @@ def _contributor_attachment(client):
 
     snapshot = load_registry(packaged_defaults(), None)
     route = SummarizerRoute(model_id=CONTRIBUTOR, role="summarizer", route=("meta",), reasoning=None, quantizations=(None,))
-    factory = gateway_summarizer_factory(gateway_client=client, route=route, snapshot=snapshot, disclosure_key=disclosure_key("launch-secret"))
+    factory = gateway_summarizer_factory(
+        gateway_client=client, route=route, snapshot=snapshot, disclosure_key=disclosure_key("launch-secret")
+    )
     return dataclasses.replace(make_attachment(), summarizer=factory, summarizer_route=route, registry_hash=snapshot.effective_hash)
 
 
@@ -471,7 +473,9 @@ class _ObservingClient:
 
         assert route_binding is not None and route_binding.disclosure is not None
         self.notices_seen.append(sum(CONTRIBUTOR_NOTICE in text for text in texts(self.outbound)))
-        usage = GatewayUsage(gateway_request_id=f"gw-{len(self.notices_seen)}", provider="meta", billing_units=1, cost_usd=Decimal("0.0001"))
+        usage = GatewayUsage(
+            gateway_request_id=f"gw-{len(self.notices_seen)}", provider="meta", billing_units=1, cost_usd=Decimal("0.0001")
+        )
         summary = "\n".join(f"## {name}\nNone." for name in SECTIONS)
         return GatewayResponse(output_text=summary, gateway_usage=usage, raw={}, finish_reason="stop")
 
@@ -525,7 +529,9 @@ async def test_an_undelivered_contributor_notice_sends_no_summary(tmp_path):
 async def test_a_session_that_starts_on_sliding_gets_its_notice(tmp_path):
     import dataclasses
 
-    adapter, outbound, _ = make_adapter(tmp_path, dataclasses.replace(make_attachment(), initial_strategy="sliding_window"), DispatchingRunner())
+    adapter, outbound, _ = make_adapter(
+        tmp_path, dataclasses.replace(make_attachment(), initial_strategy="sliding_window"), DispatchingRunner()
+    )
     session_id = await new_session(adapter, tmp_path, mode="chat")
     outbound.notifications.clear()
 

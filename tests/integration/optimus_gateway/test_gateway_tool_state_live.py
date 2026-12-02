@@ -5,6 +5,7 @@ tool_class`` call-cap enforcement and bounded-TTL search-provenance behavior
 against a real Redis instance, using ``RedisGatewayToolStateStore``'s own
 direct ``redis>=5`` client (no agent-side Redis wrapper).
 """
+
 from __future__ import annotations
 
 import concurrent.futures

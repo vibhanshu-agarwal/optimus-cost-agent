@@ -70,9 +70,7 @@ def test_agent_child_projection_derives_full_registry_set():
     from optimus.acp.launch_policy import LAUNCH_VARIABLE_POLICIES, PropagationTarget
 
     registry_agent_child_names = {
-        name
-        for name, policy in LAUNCH_VARIABLE_POLICIES.items()
-        if PropagationTarget.AGENT_CHILD in policy.propagation
+        name for name, policy in LAUNCH_VARIABLE_POLICIES.items() if PropagationTarget.AGENT_CHILD in policy.propagation
     }
     assert subprocess_env_module._agent_child_registry_names() == registry_agent_child_names
     assert not hasattr(subprocess_env_module, "_REQUIRED_AGENT_ENV_KEYS")

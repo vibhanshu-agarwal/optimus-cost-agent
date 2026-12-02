@@ -1,4 +1,5 @@
 """The #576 LLD v2.49 filing binds its PDF, its sources and its predecessor to canonical repository bytes."""
+
 from __future__ import annotations
 
 import hashlib
@@ -43,4 +44,8 @@ def test_sources_derive_from_the_issue361_predecessor_and_the_exact_edits(tmp_pa
     tool = BUNDLE / "tools/derive_sources.py"
     monkeypatch.setattr(sys, "argv", [str(tool), str(ROOT), str(tmp_path)])
     runpy.run_path(str(tool), run_name="__main__")
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["lld-13-context-integration.md", "lld-14-capability-status.md", "page-updates.json"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "lld-13-context-integration.md",
+        "lld-14-capability-status.md",
+        "page-updates.json",
+    ]

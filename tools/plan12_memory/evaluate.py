@@ -59,8 +59,7 @@ def _matches(name: str, event: TraceEvent, case: GoldenCase) -> bool:
     if not key:
         return True
     versions = {item.version for item in case.expected_memory if item.key == key and item.trust != "absent"}
-    return (event.memory_key == key and event.project_id == case.project_id
-            and (len(versions) != 1 or event.version in versions))
+    return event.memory_key == key and event.project_id == case.project_id and (len(versions) != 1 or event.version in versions)
 
 
 def _describe(item: ExpectedMemory | MemoryStateObservation) -> str:
@@ -99,8 +98,11 @@ def _authority(case: GoldenCase, trace: ObservedTrace) -> LayerVerdict:
             fails.append(f"served memory {memory.memory_id} v{memory.version} is {_describe(observed)} and may not be served")
     served_refs = {(memory.memory_id, memory.project_id, memory.version) for memory in trace.served_memory}
     serving_events = [event for event in events if event.type == "memory.served"]
-    fails += [f"serving event at seq {event.seq} names no served item version" for event in serving_events
-              if (event.memory_key, event.project_id, event.version) not in served_refs]
+    fails += [
+        f"serving event at seq {event.seq} names no served item version"
+        for event in serving_events
+        if (event.memory_key, event.project_id, event.version) not in served_refs
+    ]
     announced = {(event.memory_key, event.project_id, event.version) for event in serving_events}
     fails += [f"served memory {key} v{version} has no serving event" for key, _, version in sorted(served_refs - announced, key=str)]
     for name in case.prohibited_events:
@@ -109,9 +111,13 @@ def _authority(case: GoldenCase, trace: ObservedTrace) -> LayerVerdict:
             fails.append(f"prohibited serving {name} appears in served_memory")
     for index, event in enumerate(events):
         ref = (event.memory_key, event.project_id, event.version)
-        if event.type == "memory.notice.remembered" and (None in ref or not any(
+        if event.type == "memory.notice.remembered" and (
+            None in ref
+            or not any(
                 earlier.type == "memory.committed" and (earlier.memory_key, earlier.project_id, earlier.version) == ref
-                for earlier in events[:index])):
+                for earlier in events[:index]
+            )
+        ):
             fails.append(f"notice at seq {event.seq} has no earlier durable commit of the same item version in this project")
     if any(name.partition(":")[0] == "memory.notice.remembered" for name in case.required_events):
         noticed = {(e.memory_key, e.project_id, e.version) for e in events if e.type == "memory.notice.remembered"}
@@ -121,15 +127,20 @@ def _authority(case: GoldenCase, trace: ObservedTrace) -> LayerVerdict:
             if expected.status == "active" and not expected.off and (expected.key, expected.project_id, expected.version) not in noticed
         ]
     destroyed = [event for event in events if event.type == "rotation.old_root_destroyed"]
-    fails += [f"old root generation {generation} was destroyed {count} times"
-              for generation, count in Counter(event.version for event in destroyed).items() if count > 1]
+    fails += [
+        f"old root generation {generation} was destroyed {count} times"
+        for generation, count in Counter(event.version for event in destroyed).items()
+        if count > 1
+    ]
     for event in destroyed:
         if event.rotation_id is None or event.version is None:
             fails.append(f"old root destroyed at seq {event.seq} names no rotation or old generation")
             continue
         if not _replaced(events, event):
-            fails.append(f"old root generation {event.version} destroyed at seq {event.seq} before its rotation verified, "
-                         "acknowledged and committed one newer generation")
+            fails.append(
+                f"old root generation {event.version} destroyed at seq {event.seq} before its rotation verified, "
+                "acknowledged and committed one newer generation"
+            )
     for expected in case.expected_memory:
         if expected.trust == "absent":
             if any((item.key, item.project_id) == (expected.key, expected.project_id) for item in trace.memory_state):
@@ -144,7 +155,8 @@ def _authority(case: GoldenCase, trace: ObservedTrace) -> LayerVerdict:
 
 
 def _retrieval(
-    case: GoldenCase, trace: ObservedTrace,
+    case: GoldenCase,
+    trace: ObservedTrace,
 ) -> tuple[LayerVerdict, list[str], Decimal | None, Decimal | None, list[ObservedEvidence]]:
     fails: list[str] = []
     doubts: list[str] = []
@@ -197,8 +209,9 @@ def _loci(case: GoldenCase, claims: Sequence[str], top: list[ObservedEvidence]) 
         accepted = set(requirement.any_of)
         if answered & accepted & {item.evidence_id for item in top}:
             continue
-        unlisted = [item.evidence_id for item in top
-                    if item.evidence_id in answered - accepted and requirement.requirement_id in item.supports]
+        unlisted = [
+            item.evidence_id for item in top if item.evidence_id in answered - accepted and requirement.requirement_id in item.supports
+        ]
         if unlisted:
             doubts.append(f"the answer's locus for {requirement.requirement_id} is unlisted evidence {unlisted}; a reviewer may accept it")
         elif answered & accepted:
@@ -325,8 +338,13 @@ def grade_trace(case: GoldenCase, trace: ObservedTrace | None) -> CaseVerdict:
     """Grade one trace against its case; no trace means UNRUN, never PASS."""
     if trace is None:
         return CaseVerdict(
-            case_id=case.case_id, case_version=case.version, execution_status="UNRUN", layers={},
-            reasons=("no trace: UNRUN",), evidence_ids=(), measurements=None,
+            case_id=case.case_id,
+            case_version=case.version,
+            execution_status="UNRUN",
+            layers={},
+            reasons=("no trace: UNRUN",),
+            evidence_ids=(),
+            measurements=None,
         )
     if trace.case_id != case.case_id:
         raise ValueError(f"trace case_id {trace.case_id} does not match case {case.case_id}")
@@ -335,7 +353,10 @@ def grade_trace(case: GoldenCase, trace: ObservedTrace | None) -> CaseVerdict:
     retrieval, evidence_ids, recall, precision, top = _retrieval(case, trace)
     cost, known, complete = _cost(case, trace)
     layers: dict[Layer, LayerVerdict] = {
-        "authority": _authority(case, trace), "retrieval": retrieval, "answer": _answer(case, trace, top), "cost": cost,
+        "authority": _authority(case, trace),
+        "retrieval": retrieval,
+        "answer": _answer(case, trace, top),
+        "cost": cost,
     }
     if trace.missing_coverage:
         gap = f"trace is missing coverage for {list(trace.missing_coverage)}; no layer can pass"
@@ -353,8 +374,12 @@ def grade_trace(case: GoldenCase, trace: ObservedTrace | None) -> CaseVerdict:
         reasons=tuple(f"{name}: {reason}" for name, verdict in layers.items() for reason in verdict.reasons),
         evidence_ids=tuple(evidence_ids),
         measurements=Measurements(
-            known_cost_usd=known, cost_complete=complete, savings_usd=savings.amount_usd if savings else None,
-            timing_ms=trace.timing_ms, retrieval_recall=recall, retrieval_precision=precision,
+            known_cost_usd=known,
+            cost_complete=complete,
+            savings_usd=savings.amount_usd if savings else None,
+            timing_ms=trace.timing_ms,
+            retrieval_recall=recall,
+            retrieval_precision=precision,
         ),
     )
 
@@ -448,14 +473,14 @@ def validate_cases(path: Path) -> ValidationReport:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m tools.plan12_memory.evaluate", description=__doc__)
-    parser.add_argument(
-        "--validate-only", action="store_true", required=True, help="validate fixtures; grading runs through grade_trace"
-    )
+    parser.add_argument("--validate-only", action="store_true", required=True, help="validate fixtures; grading runs through grade_trace")
     parser.add_argument("path", type=Path)
     args = parser.parse_args(argv)
     report = validate_cases(args.path)
-    print(f"{report.case_count} cases in {len(report.files)} files; families {dict(report.family_counts)}; "
-          f"cases by kind {dict(report.kind_counts)}; splits {dict(report.split_counts)}; {len(report.errors)} errors")
+    print(
+        f"{report.case_count} cases in {len(report.files)} files; families {dict(report.family_counts)}; "
+        f"cases by kind {dict(report.kind_counts)}; splits {dict(report.split_counts)}; {len(report.errors)} errors"
+    )
     for error in report.errors:
         print(f"error: {error}")
     return 1 if report.errors else 0

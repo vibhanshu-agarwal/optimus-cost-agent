@@ -72,8 +72,7 @@ class FeatureConfig:
             backend_id=(values.get("backend_id") or _DEFAULT_BACKEND).strip() or _DEFAULT_BACKEND,
             bind_host=(values.get("bind_host") or _DEFAULT_BIND_HOST).strip() or _DEFAULT_BIND_HOST,
             postgres_port=port,
-            container_name=(values.get("container_name") or _DEFAULT_CONTAINER_NAME).strip()
-            or _DEFAULT_CONTAINER_NAME,
+            container_name=(values.get("container_name") or _DEFAULT_CONTAINER_NAME).strip() or _DEFAULT_CONTAINER_NAME,
             image=(values.get("image") or _DEFAULT_IMAGE).strip() or _DEFAULT_IMAGE,
             volume_name=(values.get("volume_name") or _DEFAULT_VOLUME_NAME).strip() or _DEFAULT_VOLUME_NAME,
         )

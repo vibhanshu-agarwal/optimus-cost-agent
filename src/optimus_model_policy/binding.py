@@ -194,7 +194,13 @@ def route_digest(model_id: str, entry: ModelEntry) -> str:
 
 
 def payload_digest(
-    model_id: str, messages: Sequence[Message], output_cap: int, *, reasoning: str | None, prompt_cache: str | None = None, cache_prefix_chars: int | None = None
+    model_id: str,
+    messages: Sequence[Message],
+    output_cap: int,
+    *,
+    reasoning: str | None,
+    prompt_cache: str | None = None,
+    cache_prefix_chars: int | None = None,
 ) -> str:
     """Identity of the final upstream payload, after every host and Gateway transformation: model,
     messages, output cap and the approved reasoning setting it is sent with. Only ``top_level`` caching
@@ -216,9 +222,7 @@ WIRE_REASONING_EFFORTS: Final = frozenset({"max", "xhigh", "high", "medium", "lo
 """Reasoning levels OpenRouter's ``reasoning.effort`` request field expresses. A route's approved
 level must be one of these, or the request could not carry it."""
 
-WIRE_QUANTIZATIONS: Final = frozenset(
-    {"int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32", "unknown"}
-)
+WIRE_QUANTIZATIONS: Final = frozenset({"int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32", "unknown"})
 """Values OpenRouter's ``provider.quantizations`` filter accepts. A recorded quantization outside this
 set could not be expressed, so the route could never be constrained to it."""
 
@@ -345,7 +349,11 @@ class RouteBinding:
         """Strict parse: unknown fields, other versions and malformed values are rejected."""
         if not isinstance(raw, Mapping):
             raise BindingError("BINDING_MALFORMED", "route_binding must be an object")
-        _exact_keys(raw, required={"version", "registry_hash", "request_id", "output_cap"}, optional={"disclosure", "cache_prefix_chars", "purpose", "reasoning"})
+        _exact_keys(
+            raw,
+            required={"version", "registry_hash", "request_id", "output_cap"},
+            optional={"disclosure", "cache_prefix_chars", "purpose", "reasoning"},
+        )
         version = raw["version"]
         if isinstance(version, bool) or not isinstance(version, int):
             raise BindingError("BINDING_MALFORMED", "version must be an integer")
@@ -369,7 +377,9 @@ class RouteBinding:
                 mac=_hex_digest(item["mac"], "mac"),
             )
         cache_prefix_chars = raw.get("cache_prefix_chars")
-        if cache_prefix_chars is not None and (isinstance(cache_prefix_chars, bool) or not isinstance(cache_prefix_chars, int) or cache_prefix_chars <= 0):
+        if cache_prefix_chars is not None and (
+            isinstance(cache_prefix_chars, bool) or not isinstance(cache_prefix_chars, int) or cache_prefix_chars <= 0
+        ):
             raise BindingError("BINDING_MALFORMED", "cache_prefix_chars must be a positive integer")
         purpose, reasoning = raw.get("purpose"), raw.get("reasoning")
         if (purpose is None) != (reasoning is None):
@@ -400,10 +410,6 @@ def _exact_keys(raw: Mapping[Any, Any], *, required: set[str], optional: set[str
 
 
 def _hex_digest(value: object, field: str) -> str:
-    if (
-        not isinstance(value, str)
-        or len(value) != _HEX_DIGEST_LENGTH
-        or any(character not in "0123456789abcdef" for character in value)
-    ):
+    if not isinstance(value, str) or len(value) != _HEX_DIGEST_LENGTH or any(character not in "0123456789abcdef" for character in value):
         raise BindingError("BINDING_MALFORMED", f"{field} must be a lower-case SHA-256 hex digest")
     return value

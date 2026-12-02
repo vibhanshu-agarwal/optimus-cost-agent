@@ -221,11 +221,7 @@ def test_scope_with_canonical_mcp_protocol_version_collapses_duplicates() -> Non
         ],
     }
     rewritten = _scope_with_canonical_mcp_protocol_version(scope, "2025-11-25")
-    versions = [
-        value.decode("latin-1")
-        for key, value in rewritten["headers"]
-        if key.lower() == b"mcp-protocol-version"
-    ]
+    versions = [value.decode("latin-1") for key, value in rewritten["headers"] if key.lower() == b"mcp-protocol-version"]
     assert versions == ["2025-11-25"]
 
 
@@ -239,11 +235,7 @@ def test_scope_with_canonical_mcp_protocol_version_rewrites_joined_value() -> No
         ],
     }
     rewritten = _scope_with_canonical_mcp_protocol_version(scope, "2025-11-25")
-    versions = [
-        value.decode("latin-1")
-        for key, value in rewritten["headers"]
-        if key.lower() == b"mcp-protocol-version"
-    ]
+    versions = [value.decode("latin-1") for key, value in rewritten["headers"] if key.lower() == b"mcp-protocol-version"]
     assert versions == ["2025-11-25"]
 
 
@@ -259,9 +251,7 @@ def test_scope_with_canonical_mcp_protocol_version_leaves_absent_header_absent()
     }
     rewritten = _scope_with_canonical_mcp_protocol_version(scope, "2025-11-25")
     assert rewritten is scope
-    assert not any(
-        key.lower() == b"mcp-protocol-version" for key, _ in rewritten["headers"]
-    )
+    assert not any(key.lower() == b"mcp-protocol-version" for key, _ in rewritten["headers"])
 
 
 def test_session_validate_requires_resolved_protocol_not_raw_joined_header() -> None:
@@ -429,9 +419,7 @@ def test_service_runtime_manifest_never_persists_store_password(tmp_path: Path) 
     class _Bootstrap:
         control_root = control
 
-    running = LedgerService.start(
-        config, _Store(), _Bootstrap(), allow_unauthenticated_stub=True
-    )
+    running = LedgerService.start(config, _Store(), _Bootstrap(), allow_unauthenticated_stub=True)
     try:
         runtime_path = control / "service_runtime.json"
         assert runtime_path.is_file()

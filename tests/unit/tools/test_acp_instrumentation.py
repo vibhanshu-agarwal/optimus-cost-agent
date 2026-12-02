@@ -103,14 +103,18 @@ def test_an_import_after_the_class_cannot_authorize_a_decorator():
     ],
 )
 def test_runtime_replacement_cannot_keep_a_callable_classified(inside, outside):
-    source = dedent("""\
+    source = (
+        dedent("""\
         from optimus.acp.debug_trace import observe_operation
 
         class DedicatedOutboundWriter:
             @observe_operation
             def start(self):
                 return None
-        """) + inside + outside
+        """)
+        + inside
+        + outside
+    )
     with pytest.raises(CoverageError, match=r"rebound.*DedicatedOutboundWriter\.start"):
         classify_source(WRITER, source)
 

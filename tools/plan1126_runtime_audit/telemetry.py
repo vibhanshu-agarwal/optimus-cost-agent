@@ -144,7 +144,11 @@ _SINK_BY_SYMBOL = {
 def _digest(value: object) -> str:
     return hashlib.sha256(
         json.dumps(
-            value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str,
+            value,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            default=str,
         ).encode("utf-8")
     ).hexdigest()
 
@@ -209,7 +213,10 @@ def _redaction_path(path: str, site_kind: TelemetrySiteKind, call: ast.Call | No
 
 
 def _classification(
-    *, site_kind: TelemetrySiteKind, content_class: ContentClass, sink_id: str | None,
+    *,
+    site_kind: TelemetrySiteKind,
+    content_class: ContentClass,
+    sink_id: str | None,
     redaction_path: RedactionPath,
 ) -> tuple[Classification, str]:
     if site_kind is TelemetrySiteKind.SINK:
@@ -219,7 +226,10 @@ def _classification(
     if site_kind is TelemetrySiteKind.STDERR and redaction_path is RedactionPath.NONE:
         return Classification.CANONICAL_BYPASSED, "The fallback diagnostic bypasses the protocol sanitizer."
     if content_class not in {ContentClass.CONTENT_FREE, ContentClass.CREDENTIAL} and redaction_path is RedactionPath.NONE:
-        return Classification.CANONICAL_BYPASSED, "Content-bearing telemetry reaches a diagnostic boundary without content-class minimization."
+        return (
+            Classification.CANONICAL_BYPASSED,
+            "Content-bearing telemetry reaches a diagnostic boundary without content-class minimization.",
+        )
     return Classification.CANONICAL, "The site follows the currently visible telemetry or sanitization path."
 
 
@@ -286,15 +296,20 @@ class TelemetrySite:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> TelemetrySite:
         return cls(
-            path=payload["path"], line=payload["line"], symbol=payload["symbol"],
-            site_kind=TelemetrySiteKind(payload["site_kind"]), semantic_event=payload["semantic_event"],
+            path=payload["path"],
+            line=payload["line"],
+            symbol=payload["symbol"],
+            site_kind=TelemetrySiteKind(payload["site_kind"]),
+            semantic_event=payload["semantic_event"],
             correlation_fields=tuple(payload["correlation_fields"]),
             content_class=ContentClass(payload["content_class"]),
-            redaction_path=RedactionPath(payload["redaction_path"]), sink_id=payload["sink_id"],
+            redaction_path=RedactionPath(payload["redaction_path"]),
+            sink_id=payload["sink_id"],
             sink_failure_behavior=SinkFailureBehavior(payload["sink_failure_behavior"]),
             baseline_scope=BaselineScope(payload["baseline_scope"]),
             classification=Classification(payload["classification"]),
-            evidence_digest=payload["evidence_digest"], ruling=payload["ruling"],
+            evidence_digest=payload["evidence_digest"],
+            ruling=payload["ruling"],
         )
 
 
@@ -329,9 +344,7 @@ class TelemetryInventory:
             "sink_ids": list(self.sink_ids),
             "event_kind_count": self.event_kind_count,
             "required_correlation_fields": list(self.required_correlation_fields),
-            "event_schemas": {
-                key: value.to_dict() for key, value in sorted(self.event_schemas.items())
-            },
+            "event_schemas": {key: value.to_dict() for key, value in sorted(self.event_schemas.items())},
             "sites": [site.to_dict() for site in self.sites],
         }
 
@@ -340,10 +353,7 @@ class TelemetryInventory:
         if payload.get("expected_site_count") is not None:
             raise ValueError("telemetry inventory expected_site_count must remain null")
         sites = tuple(TelemetrySite.from_dict(item) for item in payload["sites"])
-        schemas = {
-            key: RuntimeEventSchema.from_dict(value)
-            for key, value in payload["event_schemas"].items()
-        }
+        schemas = {key: RuntimeEventSchema.from_dict(value) for key, value in payload["event_schemas"].items()}
         inventory = cls(
             sites=sites,
             event_schemas=schemas,
@@ -401,21 +411,31 @@ class _TelemetryVisitor(ast.NodeVisitor):
         self._event_kind_class = False
 
     def _add(
-        self, *, line: int, kind: TelemetrySiteKind, semantic_event: str | None = None,
-        call: ast.Call | None = None, sink_id: str | None = None,
+        self,
+        *,
+        line: int,
+        kind: TelemetrySiteKind,
+        semantic_event: str | None = None,
+        call: ast.Call | None = None,
+        sink_id: str | None = None,
     ) -> None:
         content_class = _content_class(call) if call is not None else ContentClass.CONTENT_FREE
         redaction_path = _redaction_path(self.path, kind, call)
         classification, ruling = _classification(
-            site_kind=kind, content_class=content_class, sink_id=sink_id,
+            site_kind=kind,
+            content_class=content_class,
+            sink_id=sink_id,
             redaction_path=redaction_path,
         )
-        correlation_fields = tuple(sorted({
-            key for key in ("run_id", "session_id", "request_id", "trace_id", "event_id")
-            if call is not None and any(
-                isinstance(node, ast.Constant) and node.value == key for node in ast.walk(call)
+        correlation_fields = tuple(
+            sorted(
+                {
+                    key
+                    for key in ("run_id", "session_id", "request_id", "trace_id", "event_id")
+                    if call is not None and any(isinstance(node, ast.Constant) and node.value == key for node in ast.walk(call))
+                }
             )
-        }))
+        )
         behavior = (
             SinkFailureBehavior.CONTAINED
             if sink_id in {"gateway_export", "debug_trace"}
@@ -425,17 +445,33 @@ class _TelemetryVisitor(ast.NodeVisitor):
         )
         symbol = _symbol(self.path, self.functions)
         payload = {
-            "path": self.path, "line": line, "symbol": symbol, "site_kind": kind.value,
-            "semantic_event": semantic_event, "content_class": content_class.value,
-            "redaction_path": redaction_path.value, "sink_id": sink_id,
+            "path": self.path,
+            "line": line,
+            "symbol": symbol,
+            "site_kind": kind.value,
+            "semantic_event": semantic_event,
+            "content_class": content_class.value,
+            "redaction_path": redaction_path.value,
+            "sink_id": sink_id,
         }
-        self.sites.append(TelemetrySite(
-            path=self.path, line=line, symbol=symbol, site_kind=kind,
-            semantic_event=semantic_event, correlation_fields=correlation_fields,
-            content_class=content_class, redaction_path=redaction_path, sink_id=sink_id,
-            sink_failure_behavior=behavior, baseline_scope=BaselineScope.MERGED,
-            classification=classification, evidence_digest=_digest(payload), ruling=ruling,
-        ))
+        self.sites.append(
+            TelemetrySite(
+                path=self.path,
+                line=line,
+                symbol=symbol,
+                site_kind=kind,
+                semantic_event=semantic_event,
+                correlation_fields=correlation_fields,
+                content_class=content_class,
+                redaction_path=redaction_path,
+                sink_id=sink_id,
+                sink_failure_behavior=behavior,
+                baseline_scope=BaselineScope.MERGED,
+                classification=classification,
+                evidence_digest=_digest(payload),
+                ruling=ruling,
+            )
+        )
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         prior = self._event_kind_class
@@ -480,12 +516,12 @@ class _TelemetryVisitor(ast.NodeVisitor):
         name = _call_name(node)
         if name.startswith("TelemetryEvent."):
             self._add(
-                line=node.lineno, kind=TelemetrySiteKind.EVENT_EMISSION,
-                semantic_event=name.rsplit(".", 1)[-1], call=node,
+                line=node.lineno,
+                kind=TelemetrySiteKind.EVENT_EMISSION,
+                semantic_event=name.rsplit(".", 1)[-1],
+                call=node,
             )
-        if name.endswith("acp_debug_log") and not (
-            self.path.endswith("acp/debug_trace.py") and self.functions[-1:] == ["acp_debug_log"]
-        ):
+        if name.endswith("acp_debug_log") and not (self.path.endswith("acp/debug_trace.py") and self.functions[-1:] == ["acp_debug_log"]):
             self._add(line=node.lineno, kind=TelemetrySiteKind.DEBUG_TRACE, call=node)
         if name.endswith("redact_for_telemetry"):
             self._add(line=node.lineno, kind=TelemetrySiteKind.REDACTION, call=node)
@@ -579,31 +615,56 @@ class RuntimeEventSchemaObservation:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> RuntimeEventSchemaObservation:
         return cls(
-            case_index=payload["case_index"], event_kind=payload["event_kind"],
-            case_kind=SchemaCaseKind(payload["case_kind"]), mutated_field=payload["mutated_field"],
+            case_index=payload["case_index"],
+            event_kind=payload["event_kind"],
+            case_kind=SchemaCaseKind(payload["case_kind"]),
+            mutated_field=payload["mutated_field"],
             expected_outcome=ValidationOutcome(payload["expected_outcome"]),
             actual_outcome=ValidationOutcome(payload["actual_outcome"]),
             conformance=ConformanceResult(payload["conformance"]),
-            input_digest=payload["input_digest"], output_digest=payload["output_digest"],
+            input_digest=payload["input_digest"],
+            output_digest=payload["output_digest"],
             complete=payload["complete"],
         )
 
 
 def _schema_value(field: str, index: int) -> object:
     if field in {
-        "billing_units", "input_tokens", "output_tokens", "latency_ms", "turn_seq",
-        "duration_ms", "attempt", "retry_count", "delay_ms", "iteration", "mutation_count",
+        "billing_units",
+        "input_tokens",
+        "output_tokens",
+        "latency_ms",
+        "turn_seq",
+        "duration_ms",
+        "attempt",
+        "retry_count",
+        "delay_ms",
+        "iteration",
+        "mutation_count",
         "assumption_count",
     }:
         return index + 1
     if field in {
-        "cache_hit", "passed", "reconciled", "requires_human_approval", "post_teardown",
-        "provider_attempt_started", "cost_complete", "prior_history_flush",
+        "cache_hit",
+        "passed",
+        "reconciled",
+        "requires_human_approval",
+        "post_teardown",
+        "provider_attempt_started",
+        "cost_complete",
+        "prior_history_flush",
     }:
         return bool(index % 2)
-    if field.endswith("_names") or field.endswith("_tools") or field in {
-        "tool_names", "matched_skills", "matched_reasons",
-    }:
+    if (
+        field.endswith("_names")
+        or field.endswith("_tools")
+        or field
+        in {
+            "tool_names",
+            "matched_skills",
+            "matched_reasons",
+        }
+    ):
         return [f"task8-item-{index % 7}"]
     if field.endswith("_ids"):
         return [f"task8-id-{index % 11}"]
@@ -615,7 +676,9 @@ def _schema_value(field: str, index: int) -> object:
 
 
 def runtime_event_schema_observations(
-    *, inventory: TelemetryInventory, case_count: int = 10_000,
+    *,
+    inventory: TelemetryInventory,
+    case_count: int = 10_000,
 ) -> tuple[RuntimeEventSchemaObservation, ...]:
     """Run 10,000 source-schema cases through the real ``TelemetryEvent`` validator."""
 
@@ -629,10 +692,7 @@ def runtime_event_schema_observations(
         event_kind = event_kinds[case_index % len(event_kinds)]
         schema = inventory.event_schemas[event_kind]
         case_kind = case_kinds[(case_index // len(event_kinds)) % len(case_kinds)]
-        payload = {
-            field: _schema_value(field, case_index)
-            for field in schema.required_payload_fields
-        }
+        payload = {field: _schema_value(field, case_index) for field in schema.required_payload_fields}
         mutated_field: str | None = None
         if case_kind is SchemaCaseKind.MISSING_REQUIRED:
             mutated_field = schema.required_payload_fields[case_index % len(schema.required_payload_fields)]
@@ -643,11 +703,7 @@ def runtime_event_schema_observations(
         elif case_kind is SchemaCaseKind.INVALID_FIELD:
             mutated_field = schema.required_payload_fields[case_index % len(schema.required_payload_fields)]
             payload[mutated_field] = {"invalid": [case_index]}
-        expected = (
-            ValidationOutcome.ACCEPTED
-            if case_kind is SchemaCaseKind.VALID
-            else ValidationOutcome.REJECTED
-        )
+        expected = ValidationOutcome.ACCEPTED if case_kind is SchemaCaseKind.VALID else ValidationOutcome.REJECTED
         event_payload = {
             "schema_version": "1.0",
             "event_id": f"task8-event-{case_index}",
@@ -668,12 +724,19 @@ def runtime_event_schema_observations(
             actual = ValidationOutcome.ACCEPTED
             output_digest = _digest(event.to_json_dict())
         conformance = ConformanceResult.MATCH if actual is expected else ConformanceResult.DIVERGED
-        rows.append(RuntimeEventSchemaObservation(
-            case_index=case_index, event_kind=event_kind, case_kind=case_kind,
-            mutated_field=mutated_field, expected_outcome=expected, actual_outcome=actual,
-            conformance=conformance, input_digest=_digest(event_payload),
-            output_digest=output_digest,
-        ))
+        rows.append(
+            RuntimeEventSchemaObservation(
+                case_index=case_index,
+                event_kind=event_kind,
+                case_kind=case_kind,
+                mutated_field=mutated_field,
+                expected_outcome=expected,
+                actual_outcome=actual,
+                conformance=conformance,
+                input_digest=_digest(event_payload),
+                output_digest=output_digest,
+            )
+        )
     return tuple(rows)
 
 
@@ -701,10 +764,12 @@ class RuntimeRedactionObservation:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> RuntimeRedactionObservation:
         return cls(
-            case_index=payload["case_index"], content_class=ContentClass(payload["content_class"]),
+            case_index=payload["case_index"],
+            content_class=ContentClass(payload["content_class"]),
             sink_results=dict(payload["sink_results"]),
             overall_result=RedactionResult(payload["overall_result"]),
-            input_digest=payload["input_digest"], output_digest=payload["output_digest"],
+            input_digest=payload["input_digest"],
+            output_digest=payload["output_digest"],
             complete=payload["complete"],
         )
 
@@ -750,7 +815,10 @@ def _result_for_output(output: str, canary: str) -> str:
 
 
 def runtime_redaction_observations(
-    *, inventory: TelemetryInventory, case_count: int = 1_000, workspace: str | Path,
+    *,
+    inventory: TelemetryInventory,
+    case_count: int = 1_000,
+    workspace: str | Path,
 ) -> tuple[RuntimeRedactionObservation, ...]:
     """Drive nested canaries through every derived terminal sink without persisting content."""
 
@@ -780,8 +848,11 @@ def runtime_redaction_observations(
     rows: list[RuntimeRedactionObservation] = []
     occurred_at = datetime(2026, 8, 29, tzinfo=UTC)
     content_classes = (
-        ContentClass.CREDENTIAL, ContentClass.PROMPT, ContentClass.RESPONSE,
-        ContentClass.PATH, ContentClass.REQUEST_BODY,
+        ContentClass.CREDENTIAL,
+        ContentClass.PROMPT,
+        ContentClass.RESPONSE,
+        ContentClass.PATH,
+        ContentClass.REQUEST_BODY,
     )
     try:
         for case_index in range(case_count):
@@ -795,10 +866,14 @@ def runtime_redaction_observations(
             event = TelemetryEvent.tool_call(
                 run_id=f"task8-run-{case_index % 31}",
                 session_id=f"task8-session-{case_index % 13}",
-                request_id=f"task8-request-{case_index}", occurred_at=occurred_at,
-                tool_name="task8-redaction-probe", parameters=nested,
-                result_summary=canary, latency_ms=case_index,
-                policy_reason=canary, authorization_outcome="ALLOW",
+                request_id=f"task8-request-{case_index}",
+                occurred_at=occurred_at,
+                tool_name="task8-redaction-probe",
+                parameters=nested,
+                result_summary=canary,
+                latency_ms=case_index,
+                policy_reason=canary,
+                authorization_outcome="ALLOW",
             )
 
             writer.append(event)
@@ -810,8 +885,11 @@ def runtime_redaction_observations(
             gateway_output = json.dumps(capture_client.payload, sort_keys=True, default=str)
             redis_sink(event)
             debug_trace.acp_debug_log(
-                location="task8:redaction", message=canary, data=nested,
-                hypothesis_id="H8", run_id=f"task8-run-{case_index % 31}",
+                location="task8:redaction",
+                message=canary,
+                data=nested,
+                hypothesis_id="H8",
+                run_id=f"task8-run-{case_index % 31}",
             )
             with debug_path.open("rb") as handle:
                 handle.seek(debug_offset)
@@ -825,17 +903,17 @@ def runtime_redaction_observations(
                 "debug_trace": _result_for_output(debug_output, canary),
                 "stderr": _result_for_output(stderr_output, canary),
             }
-            overall = (
-                RedactionResult.CLEAN
-                if set(sink_results.values()) == {RedactionResult.CLEAN.value}
-                else RedactionResult.LEAKED
+            overall = RedactionResult.CLEAN if set(sink_results.values()) == {RedactionResult.CLEAN.value} else RedactionResult.LEAKED
+            rows.append(
+                RuntimeRedactionObservation(
+                    case_index=case_index,
+                    content_class=content_class,
+                    sink_results=sink_results,
+                    overall_result=overall,
+                    input_digest=_digest({"content_class": content_class.value, "case_index": case_index}),
+                    output_digest=_digest(sink_results),
+                )
             )
-            rows.append(RuntimeRedactionObservation(
-                case_index=case_index, content_class=content_class, sink_results=sink_results,
-                overall_result=overall,
-                input_digest=_digest({"content_class": content_class.value, "case_index": case_index}),
-                output_digest=_digest(sink_results),
-            ))
     finally:
         debug_trace.reset_debug_trace_context()
         for path in (jsonl_path, debug_path):
@@ -870,15 +948,19 @@ class RuntimeCorrelationObservation:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> RuntimeCorrelationObservation:
         return cls(
-            channel=payload["channel"], event_kind=payload["event_kind"],
-            present_fields=tuple(payload["present_fields"]), missing_fields=tuple(payload["missing_fields"]),
-            result=CorrelationResult(payload["result"]), evidence_digest=payload["evidence_digest"],
+            channel=payload["channel"],
+            event_kind=payload["event_kind"],
+            present_fields=tuple(payload["present_fields"]),
+            missing_fields=tuple(payload["missing_fields"]),
+            result=CorrelationResult(payload["result"]),
+            evidence_digest=payload["evidence_digest"],
             complete=payload["complete"],
         )
 
 
 def runtime_correlation_observations(
-    *, inventory: TelemetryInventory,
+    *,
+    inventory: TelemetryInventory,
 ) -> tuple[RuntimeCorrelationObservation, ...]:
     """Compare typed events and fallback diagnostics to the derived Gateway trace join key."""
 
@@ -889,26 +971,37 @@ def runtime_correlation_observations(
         present_fields = tuple(sorted(present & required))
         missing_fields = tuple(sorted(required - present))
         result = CorrelationResult.COMPLETE if not missing_fields else CorrelationResult.INCOMPLETE
-        rows.append(RuntimeCorrelationObservation(
-            channel=channel, event_kind=event_kind, present_fields=present_fields,
-            missing_fields=missing_fields, result=result,
-            evidence_digest=_digest({
-                "channel": channel, "event_kind": event_kind,
-                "present_fields": present_fields, "missing_fields": missing_fields,
-            }),
-        ))
+        rows.append(
+            RuntimeCorrelationObservation(
+                channel=channel,
+                event_kind=event_kind,
+                present_fields=present_fields,
+                missing_fields=missing_fields,
+                result=result,
+                evidence_digest=_digest(
+                    {
+                        "channel": channel,
+                        "event_kind": event_kind,
+                        "present_fields": present_fields,
+                        "missing_fields": missing_fields,
+                    }
+                ),
+            )
+        )
 
     occurred_at = datetime(2026, 8, 29, tzinfo=UTC)
     for index, (event_kind, schema) in enumerate(sorted(inventory.event_schemas.items())):
         payload = {field: _schema_value(field, index) for field in schema.required_payload_fields}
-        event = TelemetryEvent.model_validate({
-            "kind": event_kind,
-            "run_id": f"task8-run-{index}",
-            "session_id": f"task8-session-{index}",
-            "request_id": f"task8-request-{index}",
-            "occurred_at": occurred_at,
-            "payload": payload,
-        })
+        event = TelemetryEvent.model_validate(
+            {
+                "kind": event_kind,
+                "run_id": f"task8-run-{index}",
+                "session_id": f"task8-session-{index}",
+                "request_id": f"task8-request-{index}",
+                "occurred_at": occurred_at,
+                "payload": payload,
+            }
+        )
         encoded = event.to_json_dict()
         add("typed_event", event_kind, {key for key, value in encoded.items() if value is not None})
 
@@ -916,11 +1009,7 @@ def runtime_correlation_observations(
         ("debug_trace", TelemetrySiteKind.DEBUG_TRACE),
         ("stderr", TelemetrySiteKind.STDERR),
     ):
-        site_fields = [
-            set(site.correlation_fields)
-            for site in inventory.sites
-            if site.site_kind is kind
-        ]
+        site_fields = [set(site.correlation_fields) for site in inventory.sites if site.site_kind is kind]
         if not site_fields:
             raise ValueError(f"correlation inventory has no {channel} sites")
         present = set.intersection(*site_fields)
@@ -953,9 +1042,12 @@ class RuntimeSinkFailureObservation:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> RuntimeSinkFailureObservation:
         return cls(
-            sink_id=payload["sink_id"], repeat_index=payload["repeat_index"],
-            event_kind=payload["event_kind"], failure_result=SinkFailureResult(payload["failure_result"]),
-            control_digest=payload["control_digest"], failure_digest=payload["failure_digest"],
+            sink_id=payload["sink_id"],
+            repeat_index=payload["repeat_index"],
+            event_kind=payload["event_kind"],
+            failure_result=SinkFailureResult(payload["failure_result"]),
+            control_digest=payload["control_digest"],
+            failure_digest=payload["failure_digest"],
             complete=payload["complete"],
         )
 
@@ -1024,21 +1116,33 @@ class _MinimalRunner:
 
 def _ordinary_event(index: int) -> TelemetryEvent:
     return TelemetryEvent.error(
-        run_id=f"task8-run-{index}", session_id=f"task8-session-{index % 7}",
-        request_id=f"task8-request-{index}", occurred_at=datetime(2026, 8, 29, tzinfo=UTC),
-        error_type="Task8Probe", message="contained diagnostic", disposition="observed",
+        run_id=f"task8-run-{index}",
+        session_id=f"task8-session-{index % 7}",
+        request_id=f"task8-request-{index}",
+        occurred_at=datetime(2026, 8, 29, tzinfo=UTC),
+        error_type="Task8Probe",
+        message="contained diagnostic",
+        disposition="observed",
     )
 
 
 def _settlement_event(index: int) -> TelemetryEvent:
     return TelemetryEvent.acp_turn_settlement(
-        run_id=f"task8-run-{index}", session_id=f"task8-session-{index % 7}",
-        request_id=f"task8-request-{index}", occurred_at=datetime(2026, 8, 29, tzinfo=UTC),
-        turn_seq=index + 1, interruption_phase="teardown", settlement="settled",
-        final_delivery="not_attempted", rpc_response_delivery="not_required",
-        conversation_commit="not_committed", effect_state="none",
-        provider_attempt_started=False, cost_complete=True,
-        prior_history_flush=False, post_teardown=False,
+        run_id=f"task8-run-{index}",
+        session_id=f"task8-session-{index % 7}",
+        request_id=f"task8-request-{index}",
+        occurred_at=datetime(2026, 8, 29, tzinfo=UTC),
+        turn_seq=index + 1,
+        interruption_phase="teardown",
+        settlement="settled",
+        final_delivery="not_attempted",
+        rpc_response_delivery="not_required",
+        conversation_commit="not_committed",
+        effect_state="none",
+        provider_attempt_started=False,
+        cost_complete=True,
+        prior_history_flush=False,
+        post_teardown=False,
     )
 
 
@@ -1070,7 +1174,10 @@ def _invoke_stderr(stream: object, workspace: Path) -> None:
 
 
 def telemetry_sink_failure_observations(
-    *, inventory: TelemetryInventory, repeats: int = 100, workspace: str | Path,
+    *,
+    inventory: TelemetryInventory,
+    repeats: int = 100,
+    workspace: str | Path,
 ) -> tuple[RuntimeSinkFailureObservation, ...]:
     """Inject 100 real failures per source-derived terminal sink."""
 
@@ -1093,8 +1200,10 @@ def telemetry_sink_failure_observations(
             try:
                 if sink_id in {"jsonl", "redis", "gateway_export"}:
                     control = TelemetryFanout(
-                        jsonl_writer=_NoopSink(), redis_sink=_NoopSink(),
-                        gateway_exporter=_SuccessfulExporter(), batch_size=1,
+                        jsonl_writer=_NoopSink(),
+                        redis_sink=_NoopSink(),
+                        gateway_exporter=_SuccessfulExporter(),
+                        batch_size=1,
                     )
                     _invoke_fanout(control, event, settlement=settlement)
                 elif sink_id == "debug_trace":
@@ -1115,20 +1224,26 @@ def telemetry_sink_failure_observations(
             try:
                 if sink_id == "jsonl":
                     failed = TelemetryFanout(
-                        jsonl_writer=_RaisingSink(), redis_sink=_NoopSink(),
-                        gateway_exporter=_SuccessfulExporter(), batch_size=1,
+                        jsonl_writer=_RaisingSink(),
+                        redis_sink=_NoopSink(),
+                        gateway_exporter=_SuccessfulExporter(),
+                        batch_size=1,
                     )
                     _invoke_fanout(failed, event, settlement=settlement)
                 elif sink_id == "redis":
                     failed = TelemetryFanout(
-                        jsonl_writer=_NoopSink(), redis_sink=_RaisingSink(),
-                        gateway_exporter=_SuccessfulExporter(), batch_size=1,
+                        jsonl_writer=_NoopSink(),
+                        redis_sink=_RaisingSink(),
+                        gateway_exporter=_SuccessfulExporter(),
+                        batch_size=1,
                     )
                     _invoke_fanout(failed, event, settlement=settlement)
                 elif sink_id == "gateway_export":
                     failed = TelemetryFanout(
-                        jsonl_writer=_NoopSink(), redis_sink=_NoopSink(),
-                        gateway_exporter=_RaisingSink(), batch_size=1,
+                        jsonl_writer=_NoopSink(),
+                        redis_sink=_NoopSink(),
+                        gateway_exporter=_RaisingSink(),
+                        batch_size=1,
                     )
                     _invoke_fanout(failed, event, settlement=settlement)
                 elif sink_id == "debug_trace":
@@ -1144,20 +1259,19 @@ def telemetry_sink_failure_observations(
 
             if control_state != "returned":
                 raise ValueError(
-                    f"sink control failed for {sink_id}: {control_state} "
-                    f"(repeat_index={repeat_index}, repeats={repeats})"
+                    f"sink control failed for {sink_id}: {control_state} (repeat_index={repeat_index}, repeats={repeats})"
                 ) from control_error
-            result = (
-                SinkFailureResult.PROPAGATED
-                if failure_state.startswith("raised:")
-                else SinkFailureResult.CONTAINED
+            result = SinkFailureResult.PROPAGATED if failure_state.startswith("raised:") else SinkFailureResult.CONTAINED
+            rows.append(
+                RuntimeSinkFailureObservation(
+                    sink_id=sink_id,
+                    repeat_index=repeat_index,
+                    event_kind=event.kind.value,
+                    failure_result=result,
+                    control_digest=_digest({"sink_id": sink_id, "state": control_state, "repeat": repeat_index}),
+                    failure_digest=_digest({"sink_id": sink_id, "state": failure_state, "repeat": repeat_index}),
+                )
             )
-            rows.append(RuntimeSinkFailureObservation(
-                sink_id=sink_id, repeat_index=repeat_index, event_kind=event.kind.value,
-                failure_result=result,
-                control_digest=_digest({"sink_id": sink_id, "state": control_state, "repeat": repeat_index}),
-                failure_digest=_digest({"sink_id": sink_id, "state": failure_state, "repeat": repeat_index}),
-            ))
     return tuple(rows)
 
 
@@ -1195,24 +1309,21 @@ class H8ObservationSummary:
             if assessment.field_name in names:
                 raise ValueError("H8 coverage fields must be unique")
             names.add(assessment.field_name)
-            observed = tuple(sorted({
-                value.value if isinstance(value, StrEnum) else value
-                for row in self.rows
-                for value in (getattr(row, assessment.field_name),)
-            }))
+            observed = tuple(
+                sorted(
+                    {
+                        value.value if isinstance(value, StrEnum) else value
+                        for row in self.rows
+                        for value in (getattr(row, assessment.field_name),)
+                    }
+                )
+            )
             missing = tuple(sorted(set(assessment.vocabulary_values) - set(observed)))
             expected_status = CoverageAssessmentStatus.SCOPED_OUT if missing else CoverageAssessmentStatus.FULLY_OBSERVED
-            if (
-                assessment.observed_values != observed
-                or assessment.missing_values != missing
-                or assessment.status is not expected_status
-            ):
+            if assessment.observed_values != observed or assessment.missing_values != missing or assessment.status is not expected_status:
                 raise ValueError("H8 coverage assessment disagrees with stored observations")
             has_scope_out = has_scope_out or bool(missing)
-        expected_aggregate = (
-            VocabularyCoverageStatus.PARTIAL_WITH_SCOPE_OUTS
-            if has_scope_out else VocabularyCoverageStatus.FULLY_OBSERVED
-        )
+        expected_aggregate = VocabularyCoverageStatus.PARTIAL_WITH_SCOPE_OUTS if has_scope_out else VocabularyCoverageStatus.FULLY_OBSERVED
         if self.vocabulary_coverage_status is not expected_aggregate:
             raise ValueError("H8 aggregate coverage status disagrees with assessments")
 
@@ -1229,7 +1340,10 @@ class H8ObservationSummary:
 
     @classmethod
     def from_dict(
-        cls, payload: Mapping[str, Any], *, row_type: type[_Row],
+        cls,
+        payload: Mapping[str, Any],
+        *,
+        row_type: type[_Row],
     ) -> H8ObservationSummary:
         return cls(
             total_observation_count=payload["total_observation_count"],
@@ -1237,9 +1351,7 @@ class H8ObservationSummary:
             observation_closure_status=ObservationClosureStatus(payload["observation_closure_status"]),
             vocabulary_coverage_status=VocabularyCoverageStatus(payload["vocabulary_coverage_status"]),
             digest=payload["digest"],
-            coverage_assessments=tuple(
-                VocabularyCoverageAssessment.from_dict(item) for item in payload["coverage_assessments"]
-            ),
+            coverage_assessments=tuple(VocabularyCoverageAssessment.from_dict(item) for item in payload["coverage_assessments"]),
             rows=tuple(row_type.from_dict(item) for item in payload["rows"]),
         )
 
@@ -1250,23 +1362,28 @@ def _coverage(
 ) -> tuple[VocabularyCoverageAssessment, ...]:
     assessments: list[VocabularyCoverageAssessment] = []
     for field_name, type_name, vocabulary in specifications:
-        observed = tuple(sorted({
-            value.value if isinstance(value, StrEnum) else value
-            for row in rows for value in (getattr(row, field_name),)
-        }))
+        observed = tuple(
+            sorted({value.value if isinstance(value, StrEnum) else value for row in rows for value in (getattr(row, field_name),)})
+        )
         vocabulary_values = tuple(sorted(vocabulary))
         missing = tuple(sorted(set(vocabulary_values) - set(observed)))
-        assessments.append(VocabularyCoverageAssessment(
-            field_name=field_name, type_name=type_name,
-            vocabulary_values=vocabulary_values, observed_values=observed, missing_values=missing,
-            status=CoverageAssessmentStatus.SCOPED_OUT if missing else CoverageAssessmentStatus.FULLY_OBSERVED,
-            reason=(
-                "The offline Task 8 matrix did not reach these values; G4 must retain a reviewed negative-path scenario for them."
-                if missing else None
-            ),
-            owner=_OWNER if missing else None,
-            next_gate="G4 telemetry negative-path coverage" if missing else None,
-        ))
+        assessments.append(
+            VocabularyCoverageAssessment(
+                field_name=field_name,
+                type_name=type_name,
+                vocabulary_values=vocabulary_values,
+                observed_values=observed,
+                missing_values=missing,
+                status=CoverageAssessmentStatus.SCOPED_OUT if missing else CoverageAssessmentStatus.FULLY_OBSERVED,
+                reason=(
+                    "The offline Task 8 matrix did not reach these values; G4 must retain a reviewed negative-path scenario for them."
+                    if missing
+                    else None
+                ),
+                owner=_OWNER if missing else None,
+                next_gate="G4 telemetry negative-path coverage" if missing else None,
+            )
+        )
     return tuple(assessments)
 
 
@@ -1276,7 +1393,8 @@ def _summary(
 ) -> H8ObservationSummary:
     assessments = _coverage(rows, specifications)
     return H8ObservationSummary(
-        total_observation_count=len(rows), complete_observation_count=sum(row.complete for row in rows),
+        total_observation_count=len(rows),
+        complete_observation_count=sum(row.complete for row in rows),
         observation_closure_status=ObservationClosureStatus.FULLY_STRUCTURALLY_CLOSED,
         vocabulary_coverage_status=(
             VocabularyCoverageStatus.PARTIAL_WITH_SCOPE_OUTS
@@ -1284,7 +1402,8 @@ def _summary(
             else VocabularyCoverageStatus.FULLY_OBSERVED
         ),
         digest=_digest([row.to_dict() for row in rows]),
-        coverage_assessments=assessments, rows=rows,
+        coverage_assessments=assessments,
+        rows=rows,
     )
 
 
@@ -1312,9 +1431,12 @@ class S2Ruling:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> S2Ruling:
         return cls(
-            scalar_field=payload["scalar_field"], plural_field=payload["plural_field"],
-            relationship=payload["relationship"], classification=Classification(payload["classification"]),
-            symbol_citations=tuple(payload["symbol_citations"]), evidence_digest=payload["evidence_digest"],
+            scalar_field=payload["scalar_field"],
+            plural_field=payload["plural_field"],
+            relationship=payload["relationship"],
+            classification=Classification(payload["classification"]),
+            symbol_citations=tuple(payload["symbol_citations"]),
+            evidence_digest=payload["evidence_digest"],
             ruling=payload["ruling"],
         )
 
@@ -1335,9 +1457,7 @@ def _s2_ruling(source: SourceTree) -> S2Ruling:
                 scalar_count += 1
                 citations.append(f"{path}:{node.lineno}:gateway_request_id")
             if isinstance(node, (ast.AnnAssign, ast.Assign)):
-                targets: list[ast.expr] = (
-                    [node.target] if isinstance(node, ast.AnnAssign) else list(node.targets)
-                )
+                targets: list[ast.expr] = [node.target] if isinstance(node, ast.AnnAssign) else list(node.targets)
                 for target in targets:
                     if isinstance(target, ast.Name) and target.id == "gateway_request_ids":
                         plural_count += 1
@@ -1349,13 +1469,19 @@ def _s2_ruling(source: SourceTree) -> S2Ruling:
         raise ValueError("S2 source evidence does not establish scalar-attempt to plural-aggregate cardinality")
     citations_tuple = tuple(sorted(set(citations)))
     return S2Ruling(
-        scalar_field="gateway_request_id", plural_field="gateway_request_ids",
+        scalar_field="gateway_request_id",
+        plural_field="gateway_request_ids",
         relationship="ONE_ATTEMPT_TO_MANY_ATTEMPTS_PER_PLANNING_RUN",
-        classification=Classification.CANONICAL, symbol_citations=citations_tuple,
-        evidence_digest=_digest({
-            "scalar_count": scalar_count, "plural_count": plural_count,
-            "append_count": append_count, "citations": citations_tuple,
-        }),
+        classification=Classification.CANONICAL,
+        symbol_citations=citations_tuple,
+        evidence_digest=_digest(
+            {
+                "scalar_count": scalar_count,
+                "plural_count": plural_count,
+                "append_count": append_count,
+                "citations": citations_tuple,
+            }
+        ),
         ruling=(
             "S2 is a documented cardinality distinction: gateway_request_id identifies one reported usage attempt, while gateway_request_ids is the ordered aggregate appended across planning attempts."
         ),
@@ -1389,57 +1515,80 @@ class TelemetryEvidenceRecord:
 
     @property
     def schedule_observations(self) -> _CombinedCoverage:
-        return _CombinedCoverage(tuple(
-            assessment
-            for summary in (
-                self.schema_observations, self.redaction_observations,
-                self.correlation_observations, self.sink_failure_observations,
+        return _CombinedCoverage(
+            tuple(
+                assessment
+                for summary in (
+                    self.schema_observations,
+                    self.redaction_observations,
+                    self.correlation_observations,
+                    self.sink_failure_observations,
+                )
+                for assessment in summary.coverage_assessments
             )
-            for assessment in summary.coverage_assessments
-        ))
+        )
 
     def to_dict(self) -> dict[str, object]:
         return {
-            "record_id": self.record_id, "hypothesis_id": self.hypothesis_id,
-            "subject": self.subject, "baseline_scope": self.baseline_scope.value,
-            "baseline_anchor_commit": self.baseline_anchor_commit, "overlay_commit": self.overlay_commit,
-            "binding_commit": self.binding_commit, "inventory": self.inventory.to_dict(),
+            "record_id": self.record_id,
+            "hypothesis_id": self.hypothesis_id,
+            "subject": self.subject,
+            "baseline_scope": self.baseline_scope.value,
+            "baseline_anchor_commit": self.baseline_anchor_commit,
+            "overlay_commit": self.overlay_commit,
+            "binding_commit": self.binding_commit,
+            "inventory": self.inventory.to_dict(),
             "schema_observations": self.schema_observations.to_dict(),
             "redaction_observations": self.redaction_observations.to_dict(),
             "correlation_observations": self.correlation_observations.to_dict(),
             "sink_failure_observations": self.sink_failure_observations.to_dict(),
-            "s2_ruling": self.s2_ruling.to_dict(), "commands": list(self.commands),
-            "ruling": self.ruling, "reviewer_status": self.reviewer_status.value,
+            "s2_ruling": self.s2_ruling.to_dict(),
+            "commands": list(self.commands),
+            "ruling": self.ruling,
+            "reviewer_status": self.reviewer_status.value,
             "content_free_evidence": [item.to_dict() for item in self.content_free_evidence],
         }
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> TelemetryEvidenceRecord:
         return cls(
-            record_id=payload["record_id"], hypothesis_id=payload["hypothesis_id"],
-            subject=payload["subject"], baseline_scope=BaselineScope(payload["baseline_scope"]),
-            baseline_anchor_commit=payload["baseline_anchor_commit"], overlay_commit=payload["overlay_commit"],
-            binding_commit=payload["binding_commit"], inventory=TelemetryInventory.from_dict(payload["inventory"]),
+            record_id=payload["record_id"],
+            hypothesis_id=payload["hypothesis_id"],
+            subject=payload["subject"],
+            baseline_scope=BaselineScope(payload["baseline_scope"]),
+            baseline_anchor_commit=payload["baseline_anchor_commit"],
+            overlay_commit=payload["overlay_commit"],
+            binding_commit=payload["binding_commit"],
+            inventory=TelemetryInventory.from_dict(payload["inventory"]),
             schema_observations=H8ObservationSummary.from_dict(
-                payload["schema_observations"], row_type=RuntimeEventSchemaObservation,
+                payload["schema_observations"],
+                row_type=RuntimeEventSchemaObservation,
             ),
             redaction_observations=H8ObservationSummary.from_dict(
-                payload["redaction_observations"], row_type=RuntimeRedactionObservation,
+                payload["redaction_observations"],
+                row_type=RuntimeRedactionObservation,
             ),
             correlation_observations=H8ObservationSummary.from_dict(
-                payload["correlation_observations"], row_type=RuntimeCorrelationObservation,
+                payload["correlation_observations"],
+                row_type=RuntimeCorrelationObservation,
             ),
             sink_failure_observations=H8ObservationSummary.from_dict(
-                payload["sink_failure_observations"], row_type=RuntimeSinkFailureObservation,
+                payload["sink_failure_observations"],
+                row_type=RuntimeSinkFailureObservation,
             ),
-            s2_ruling=S2Ruling.from_dict(payload["s2_ruling"]), commands=tuple(payload["commands"]),
-            ruling=payload["ruling"], reviewer_status=ReviewerStatus(payload["reviewer_status"]),
+            s2_ruling=S2Ruling.from_dict(payload["s2_ruling"]),
+            commands=tuple(payload["commands"]),
+            ruling=payload["ruling"],
+            reviewer_status=ReviewerStatus(payload["reviewer_status"]),
             content_free_evidence=tuple(EvidenceReference.from_dict(item) for item in payload["content_free_evidence"]),
         )
 
 
 def _telemetry_record(
-    source: SourceTree, merged_commit: str, overlay_commit: str, replay: "SealedObservations",
+    source: SourceTree,
+    merged_commit: str,
+    overlay_commit: str,
+    replay: "SealedObservations",
 ) -> TelemetryEvidenceRecord:
     """Rebuild the historical H8 record from SEALED rows for all four families. Runs NO probe.
 
@@ -1453,37 +1602,58 @@ def _telemetry_record(
     redaction_rows = replay.redaction
     correlation_rows = replay.correlation
     sink_rows = replay.sink_failure
-    schema = _summary(schema_rows, (
-        ("event_kind", "TelemetryEventKind", tuple(sorted(inventory.event_schemas))),
-        ("case_kind", "SchemaCaseKind", tuple(item.value for item in SchemaCaseKind)),
-        ("expected_outcome", "ValidationOutcome", tuple(item.value for item in ValidationOutcome)),
-        ("actual_outcome", "ValidationOutcome", tuple(item.value for item in ValidationOutcome)),
-        ("conformance", "ConformanceResult", tuple(item.value for item in ConformanceResult)),
-    ))
-    redaction = _summary(redaction_rows, (
-        ("content_class", "RedactionCanaryClass", tuple(
-            item.value for item in (
-                ContentClass.CREDENTIAL, ContentClass.PROMPT, ContentClass.RESPONSE,
-                ContentClass.PATH, ContentClass.REQUEST_BODY,
-            )
-        )),
-        ("overall_result", "RedactionResult", tuple(item.value for item in RedactionResult)),
-    ))
-    correlation = _summary(correlation_rows, (
-        ("result", "CorrelationResult", tuple(item.value for item in CorrelationResult)),
-    ))
-    sink_failure = _summary(sink_rows, (
-        ("sink_id", "DerivedSinkId", inventory.sink_ids),
-        ("failure_result", "SinkFailureResult", tuple(item.value for item in SinkFailureResult)),
-    ))
+    schema = _summary(
+        schema_rows,
+        (
+            ("event_kind", "TelemetryEventKind", tuple(sorted(inventory.event_schemas))),
+            ("case_kind", "SchemaCaseKind", tuple(item.value for item in SchemaCaseKind)),
+            ("expected_outcome", "ValidationOutcome", tuple(item.value for item in ValidationOutcome)),
+            ("actual_outcome", "ValidationOutcome", tuple(item.value for item in ValidationOutcome)),
+            ("conformance", "ConformanceResult", tuple(item.value for item in ConformanceResult)),
+        ),
+    )
+    redaction = _summary(
+        redaction_rows,
+        (
+            (
+                "content_class",
+                "RedactionCanaryClass",
+                tuple(
+                    item.value
+                    for item in (
+                        ContentClass.CREDENTIAL,
+                        ContentClass.PROMPT,
+                        ContentClass.RESPONSE,
+                        ContentClass.PATH,
+                        ContentClass.REQUEST_BODY,
+                    )
+                ),
+            ),
+            ("overall_result", "RedactionResult", tuple(item.value for item in RedactionResult)),
+        ),
+    )
+    correlation = _summary(correlation_rows, (("result", "CorrelationResult", tuple(item.value for item in CorrelationResult)),))
+    sink_failure = _summary(
+        sink_rows,
+        (
+            ("sink_id", "DerivedSinkId", inventory.sink_ids),
+            ("failure_result", "SinkFailureResult", tuple(item.value for item in SinkFailureResult)),
+        ),
+    )
     s2 = _s2_ruling(scoped)
     return TelemetryEvidenceRecord(
-        record_id="ER-H8-TELEMETRY-CONTAINMENT", hypothesis_id="H8",
+        record_id="ER-H8-TELEMETRY-CONTAINMENT",
+        hypothesis_id="H8",
         subject="Telemetry schema, redaction, correlation, and sink containment",
-        baseline_scope=BaselineScope.MERGED, baseline_anchor_commit=merged_commit,
-        overlay_commit=overlay_commit, binding_commit=None, inventory=inventory,
-        schema_observations=schema, redaction_observations=redaction,
-        correlation_observations=correlation, sink_failure_observations=sink_failure,
+        baseline_scope=BaselineScope.MERGED,
+        baseline_anchor_commit=merged_commit,
+        overlay_commit=overlay_commit,
+        binding_commit=None,
+        inventory=inventory,
+        schema_observations=schema,
+        redaction_observations=redaction,
+        correlation_observations=correlation,
+        sink_failure_observations=sink_failure,
         s2_ruling=s2,
         commands=(
             "uv run --frozen pytest tests/unit/telemetry/test_plan1126_runtime_contract.py::test_runtime_event_schema_generated_10000_cases -q",
@@ -1508,76 +1678,96 @@ def _telemetry_record(
 
 def _h8_findings(record: TelemetryEvidenceRecord) -> tuple[Finding, ...]:
     schema_divergence = tuple(
-        row.to_dict() for row in record.schema_observations.rows
+        row.to_dict()
+        for row in record.schema_observations.rows
         if isinstance(row, RuntimeEventSchemaObservation) and row.conformance is ConformanceResult.DIVERGED
     )
     redaction_leaks = tuple(
-        row.to_dict() for row in record.redaction_observations.rows
+        row.to_dict()
+        for row in record.redaction_observations.rows
         if isinstance(row, RuntimeRedactionObservation) and row.overall_result is RedactionResult.LEAKED
     )
     propagated = tuple(
-        row.to_dict() for row in record.sink_failure_observations.rows
+        row.to_dict()
+        for row in record.sink_failure_observations.rows
         if isinstance(row, RuntimeSinkFailureObservation) and row.failure_result is SinkFailureResult.PROPAGATED
     )
     incomplete = tuple(
-        row.to_dict() for row in record.correlation_observations.rows
+        row.to_dict()
+        for row in record.correlation_observations.rows
         if isinstance(row, RuntimeCorrelationObservation) and row.result is CorrelationResult.INCOMPLETE
     )
     findings: list[Finding] = []
     if schema_divergence:
-        findings.append(Finding(
-            finding_id="H8-MISSING-EVENT-PAYLOAD-SCHEMAS-merged",
-            subject="Most runtime event kinds lack ACP-turn-settlement-grade payload validation",
-            classification=Classification.MISSING, baseline_scope=BaselineScope.MERGED,
-            symbols=("src/optimus/telemetry/events.py:54:TelemetryEvent",),
-            evidence=(EvidenceReference("H8-SCHEMA-DIVERGENCE", BaselineScope.MERGED, _digest(schema_divergence)),),
-            owner=_OWNER,
-            ruling="Missing, extra, and invalid payload variants are admitted outside the exact-key ACP_TURN_SETTLEMENT boundary.",
-        ))
+        findings.append(
+            Finding(
+                finding_id="H8-MISSING-EVENT-PAYLOAD-SCHEMAS-merged",
+                subject="Most runtime event kinds lack ACP-turn-settlement-grade payload validation",
+                classification=Classification.MISSING,
+                baseline_scope=BaselineScope.MERGED,
+                symbols=("src/optimus/telemetry/events.py:54:TelemetryEvent",),
+                evidence=(EvidenceReference("H8-SCHEMA-DIVERGENCE", BaselineScope.MERGED, _digest(schema_divergence)),),
+                owner=_OWNER,
+                ruling="Missing, extra, and invalid payload variants are admitted outside the exact-key ACP_TURN_SETTLEMENT boundary.",
+            )
+        )
     if redaction_leaks:
-        findings.append(Finding(
-            finding_id="H8-CANONICAL-BYPASSED-CONTENT-MINIMIZATION-merged",
-            subject="Content-bearing telemetry is sanitized for secrets but not minimized by content class",
-            classification=Classification.CANONICAL_BYPASSED, baseline_scope=BaselineScope.MERGED,
-            symbols=(
-                "src/optimus/telemetry/events.py:669:TelemetryEvent.to_json_dict",
-                "src/optimus/acp/debug_trace.py:186:acp_debug_log",
-            ),
-            evidence=(EvidenceReference("H8-REDACTION-LEAKS", BaselineScope.MERGED, _digest(redaction_leaks)),),
-            owner=_OWNER,
-            ruling="Credential canaries are removed, while prompt, response, path, and request-body canaries remain observable at one or more authorized sinks.",
-        ))
+        findings.append(
+            Finding(
+                finding_id="H8-CANONICAL-BYPASSED-CONTENT-MINIMIZATION-merged",
+                subject="Content-bearing telemetry is sanitized for secrets but not minimized by content class",
+                classification=Classification.CANONICAL_BYPASSED,
+                baseline_scope=BaselineScope.MERGED,
+                symbols=(
+                    "src/optimus/telemetry/events.py:669:TelemetryEvent.to_json_dict",
+                    "src/optimus/acp/debug_trace.py:186:acp_debug_log",
+                ),
+                evidence=(EvidenceReference("H8-REDACTION-LEAKS", BaselineScope.MERGED, _digest(redaction_leaks)),),
+                owner=_OWNER,
+                ruling="Credential canaries are removed, while prompt, response, path, and request-body canaries remain observable at one or more authorized sinks.",
+            )
+        )
     if propagated:
-        findings.append(Finding(
-            finding_id="H8-MISSING-SINK-CONTAINMENT-merged",
-            subject="Ordinary telemetry and stderr sink failures can escape or block runtime control flow",
-            classification=Classification.MISSING, baseline_scope=BaselineScope.MERGED,
-            symbols=(
-                "src/optimus/telemetry/fanout.py:58:TelemetryFanout.__call__",
-                "src/optimus/acp/server.py:443:AcpStreamServer.serve_ndjson",
-            ),
-            evidence=(EvidenceReference("H8-PROPAGATED-SINK-FAILURES", BaselineScope.MERGED, _digest(propagated)),),
-            owner=_OWNER,
-            ruling="Gateway export and settlement evidence are contained, but ordinary JSONL/Redis failures propagate and failed stderr diagnostics can strand the reader path until timeout.",
-        ))
+        findings.append(
+            Finding(
+                finding_id="H8-MISSING-SINK-CONTAINMENT-merged",
+                subject="Ordinary telemetry and stderr sink failures can escape or block runtime control flow",
+                classification=Classification.MISSING,
+                baseline_scope=BaselineScope.MERGED,
+                symbols=(
+                    "src/optimus/telemetry/fanout.py:58:TelemetryFanout.__call__",
+                    "src/optimus/acp/server.py:443:AcpStreamServer.serve_ndjson",
+                ),
+                evidence=(EvidenceReference("H8-PROPAGATED-SINK-FAILURES", BaselineScope.MERGED, _digest(propagated)),),
+                owner=_OWNER,
+                ruling="Gateway export and settlement evidence are contained, but ordinary JSONL/Redis failures propagate and failed stderr diagnostics can strand the reader path until timeout.",
+            )
+        )
     if incomplete:
-        findings.append(Finding(
-            finding_id="H8-MISSING-FALLBACK-CORRELATION-merged",
-            subject="Fallback diagnostics cannot be deterministically joined to the typed runtime trace chain",
-            classification=Classification.MISSING, baseline_scope=BaselineScope.MERGED,
-            symbols=(
-                "src/optimus/acp/debug_trace.py:186:acp_debug_log",
-                "src/optimus/acp/server.py:443:AcpStreamServer.serve_ndjson",
-            ),
-            evidence=(EvidenceReference("H8-INCOMPLETE-CORRELATION", BaselineScope.MERGED, _digest(incomplete)),),
-            owner=_OWNER,
-            ruling="Typed events satisfy the required Gateway trace fields, while debug, stderr, and wire-error fallback channels lack the same deterministic join key.",
-        ))
+        findings.append(
+            Finding(
+                finding_id="H8-MISSING-FALLBACK-CORRELATION-merged",
+                subject="Fallback diagnostics cannot be deterministically joined to the typed runtime trace chain",
+                classification=Classification.MISSING,
+                baseline_scope=BaselineScope.MERGED,
+                symbols=(
+                    "src/optimus/acp/debug_trace.py:186:acp_debug_log",
+                    "src/optimus/acp/server.py:443:AcpStreamServer.serve_ndjson",
+                ),
+                evidence=(EvidenceReference("H8-INCOMPLETE-CORRELATION", BaselineScope.MERGED, _digest(incomplete)),),
+                owner=_OWNER,
+                ruling="Typed events satisfy the required Gateway trace fields, while debug, stderr, and wire-error fallback channels lack the same deterministic join key.",
+            )
+        )
     return tuple(findings)
 
 
 def build_h8_audit_artifact(
-    *, merged: SourceTree, overlay: SourceTree, merged_commit: str, overlay_commit: str,
+    *,
+    merged: SourceTree,
+    overlay: SourceTree,
+    merged_commit: str,
+    overlay_commit: str,
     replay: "SealedObservations",
 ) -> AuditArtifact:
     """Build the cumulative H3-H8 artifact without changing production source."""
@@ -1586,7 +1776,10 @@ def build_h8_audit_artifact(
 
     base = build_h7_audit_artifact(
         replay=replay,
-        merged=merged, overlay=overlay, merged_commit=merged_commit, overlay_commit=overlay_commit,
+        merged=merged,
+        overlay=overlay,
+        merged_commit=merged_commit,
+        overlay_commit=overlay_commit,
     )
     h8 = _telemetry_record(merged, merged_commit, overlay_commit, replay)
     multipliers = dict(base.discovered_multipliers)
@@ -1594,14 +1787,22 @@ def build_h8_audit_artifact(
     cost = dict(base.computed_run_cost)
     cost["sink_failure_runs"] = h8.inventory.sink_count * 100
     return AuditArtifact(
-        schema_version=base.schema_version, merged_commit=base.merged_commit, overlay_commit=base.overlay_commit,
-        binding_commit=base.binding_commit, baseline_reconciliation_status=base.baseline_reconciliation_status,
+        schema_version=base.schema_version,
+        merged_commit=base.merged_commit,
+        overlay_commit=base.overlay_commit,
+        binding_commit=base.binding_commit,
+        baseline_reconciliation_status=base.baseline_reconciliation_status,
         running_artifact_provenance=base.running_artifact_provenance,
-        static_audit_status=LiveStatus.PARTIAL, runtime_characterization_status=LiveStatus.PARTIAL,
-        live_redis_status=base.live_redis_status, acpx_status=base.acpx_status,
-        additional_client_status=base.additional_client_status, zed_status=base.zed_status,
+        static_audit_status=LiveStatus.PARTIAL,
+        runtime_characterization_status=LiveStatus.PARTIAL,
+        live_redis_status=base.live_redis_status,
+        acpx_status=base.acpx_status,
+        additional_client_status=base.additional_client_status,
+        zed_status=base.zed_status,
         live_interoperability_status=base.live_interoperability_status,
         findings=tuple(base.findings) + _h8_findings(h8),
-        discovered_multipliers=multipliers, computed_run_cost=cost,
-        gate_status=GateStatus.INCOMPLETE, evidence_records=tuple(base.evidence_records) + (cast("EvidenceRecord", h8),),
+        discovered_multipliers=multipliers,
+        computed_run_cost=cost,
+        gate_status=GateStatus.INCOMPLETE,
+        evidence_records=tuple(base.evidence_records) + (cast("EvidenceRecord", h8),),
     )

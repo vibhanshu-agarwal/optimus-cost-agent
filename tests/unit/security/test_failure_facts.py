@@ -154,8 +154,17 @@ def test_slug_keeps_a_module_authored_reason_and_rejects_anything_else() -> None
 
 def test_a_received_failure_cause_is_re_bounded_before_it_is_persisted() -> None:
     hostile = {"kind": CANARY, "class": CANARY, "cause": "ConnectionResetError", "errno": "111", "reason": CANARY, "message": CANARY}
-    assert bounded_failure(hostile) == {"kind": "unrecognized", "class": "unrecognized", "cause": "ConnectionResetError", "errno": None, "reason": "unrecognized"}
-    assert bounded_failure({"kind": "schema", "reason": "upstream_response_has_invalid_usage"}) == {"kind": "schema", "reason": "upstream_response_has_invalid_usage"}
+    assert bounded_failure(hostile) == {
+        "kind": "unrecognized",
+        "class": "unrecognized",
+        "cause": "ConnectionResetError",
+        "errno": None,
+        "reason": "unrecognized",
+    }
+    assert bounded_failure({"kind": "schema", "reason": "upstream_response_has_invalid_usage"}) == {
+        "kind": "schema",
+        "reason": "upstream_response_has_invalid_usage",
+    }
     assert bounded_failure(CANARY) is None
 
 

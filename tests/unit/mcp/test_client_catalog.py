@@ -460,14 +460,10 @@ def test_one_call_token_replay_and_mismatch_denied(tmp_path) -> None:
         arguments=args,
     )
 
-    first = guard.check(
-        _client_request(tool_name="delete_resource", arguments=args, one_call=approval.token)
-    )
+    first = guard.check(_client_request(tool_name="delete_resource", arguments=args, one_call=approval.token))
     assert first.verdict is PreToolVerdict.ALLOW
 
-    replay = guard.check(
-        _client_request(tool_name="delete_resource", arguments=args, one_call=approval.token)
-    )
+    replay = guard.check(_client_request(tool_name="delete_resource", arguments=args, one_call=approval.token))
     assert replay.verdict in {PreToolVerdict.BLOCK, PreToolVerdict.HOLD}
     assert replay.allowed is False
 
@@ -647,9 +643,7 @@ def test_session_registry_issuance_returns_none_without_creating_token(tmp_path)
     absent = empty.issue_one_call_approval(bound)
     assert absent is None
 
-    wrong_server = registry.issue_one_call_approval(
-        _client_request(tool_name="delete_resource", arguments=args, mcp_server_id="other")
-    )
+    wrong_server = registry.issue_one_call_approval(_client_request(tool_name="delete_resource", arguments=args, mcp_server_id="other"))
     assert wrong_server is None
 
     wrong_session = registry.issue_one_call_approval(
@@ -666,9 +660,7 @@ def test_session_registry_issuance_returns_none_without_creating_token(tmp_path)
     )
     assert non_client is None
 
-    missing_server = registry.issue_one_call_approval(
-        _client_request(tool_name="delete_resource", arguments=args, mcp_server_id=None)
-    )
+    missing_server = registry.issue_one_call_approval(_client_request(tool_name="delete_resource", arguments=args, mcp_server_id=None))
     assert missing_server is None
 
     assert authorizer._tokens == {}
@@ -678,9 +670,7 @@ def test_session_registry_issuance_returns_none_without_creating_token(tmp_path)
 def test_session_registry_issued_token_is_consumed_once_by_service_guard(tmp_path) -> None:
     _catalog, authorizer, service, registry, dispatch_calls = _write_registry_stack(tmp_path)
     args = {"id": "abc"}
-    approval = registry.issue_one_call_approval(
-        _client_request(tool_name="delete_resource", arguments=args)
-    )
+    approval = registry.issue_one_call_approval(_client_request(tool_name="delete_resource", arguments=args))
     assert approval is not None
     assert dispatch_calls == []
 
@@ -701,9 +691,7 @@ def test_session_registry_issued_token_is_consumed_once_by_service_guard(tmp_pat
     assert replay.authorization_outcome != "ALLOW"
     assert dispatch_calls == [("delete_resource", args)]
 
-    mismatched = registry.issue_one_call_approval(
-        _client_request(tool_name="delete_resource", arguments=args)
-    )
+    mismatched = registry.issue_one_call_approval(_client_request(tool_name="delete_resource", arguments=args))
     assert mismatched is not None
     _mismatch_out, mismatch = service.call_tool(
         "delete_resource",

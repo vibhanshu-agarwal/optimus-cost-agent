@@ -1,4 +1,3 @@
-
 from optimus.guardrails.path_safety import PathSafetyValidator, ValidationVerdict
 
 

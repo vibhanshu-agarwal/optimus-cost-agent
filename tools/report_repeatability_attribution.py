@@ -15,7 +15,6 @@ from typing import Never
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 
-
 class UsageError(ValueError):
     """The requested invocation does not match the CLI contract."""
 
@@ -43,9 +42,7 @@ def _destination(path: Path, input_file: Path, manifest_file: Path) -> Path:
     lexical_output = Path(os.path.abspath(literal))
     lexical_roots = (reports, *(Path(os.path.abspath(file)).parent for file in inputs))
     real_roots = (reports.resolve(), *(file.resolve(strict=True).parent for file in inputs))
-    if any(lexical_output.is_relative_to(root) for root in lexical_roots) or any(
-        destination.is_relative_to(root) for root in real_roots
-    ):
+    if any(lexical_output.is_relative_to(root) for root in lexical_roots) or any(destination.is_relative_to(root) for root in real_roots):
         raise PermissionError("output directory is in a protected input or reports tree")
     if os.path.lexists(destination):
         raise FileExistsError("resolved output directory must be absent")
@@ -90,6 +87,7 @@ def _publish(destination: Path, json_data: bytes, markdown_data: bytes) -> None:
 def main(argv: list[str] | None = None) -> int:
     from tools.plan1126_runtime_audit.composite_repeatability import InputParseError, classify_composite, parse_input
     from tools.plan1126_runtime_audit.composite_report import render_json, render_markdown
+
     try:
         args = _args(argv)
     except UsageError:
@@ -108,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     except RecursionError:
         print("diagnostic_kind=PARSE: input nesting exceeds supported JSON depth", file=sys.stderr)
         return 2
-    except (OSError, RuntimeError):
+    except OSError, RuntimeError:
         print("diagnostic_kind=IO: could not read the inputs or publish the report pair", file=sys.stderr)
         return 1
     if parsed.diagnostics or result.input_validity == "INVALID":

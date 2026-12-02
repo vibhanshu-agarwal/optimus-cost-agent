@@ -120,7 +120,9 @@ class _RedisObserved(_Observed):
 def _redis_server(tmp_path, runtime, mcp_runtime=None):
     base = _server(tmp_path, mcp_runtime)
     return server.AcpStreamServer(
-        dispatcher=base._dispatcher, client_mcp_runtime=mcp_runtime, redis_runtime=runtime  # noqa: SLF001
+        dispatcher=base._dispatcher,
+        client_mcp_runtime=mcp_runtime,
+        redis_runtime=runtime,  # noqa: SLF001
     )
 
 
@@ -182,9 +184,7 @@ async def test_the_event_loop_is_not_blocked_while_the_runtime_tears_down(tmp_pa
     assert runtime.state is RedisRuntimeState.CLOSED
 
 
-async def test_cancellation_teardown_still_closes_the_runtime_after_the_reader_decision(
-    tmp_path, monkeypatch, redis_trace
-):
+async def test_cancellation_teardown_still_closes_the_runtime_after_the_reader_decision(tmp_path, monkeypatch, redis_trace):
     observed = _RedisObserved(monkeypatch)
     observed.observe_owned_writer(monkeypatch)
     runtime = _runtime()
@@ -211,9 +211,7 @@ async def test_an_absent_runtime_reports_nothing(tmp_path, monkeypatch, redis_tr
 # --------------------------------------------------------------------------------------
 
 
-async def test_an_incomplete_teardown_reports_once_retains_ownership_and_returns_normally(
-    tmp_path, monkeypatch, redis_trace
-):
+async def test_an_incomplete_teardown_reports_once_retains_ownership_and_returns_normally(tmp_path, monkeypatch, redis_trace):
     """MUTATION: false clean outcome with a live thread."""
     monkeypatch.setattr(server, "REDIS_SHUTDOWN_OBSERVATION_SECONDS", 0.2)
     client = _BlockedClient()
@@ -240,9 +238,7 @@ async def test_an_incomplete_teardown_reports_once_retains_ownership_and_returns
     assert client.count == 1
 
 
-async def test_a_failed_resource_stage_is_reported_and_the_teardown_returns_normally(
-    tmp_path, monkeypatch, redis_trace
-):
+async def test_a_failed_resource_stage_is_reported_and_the_teardown_returns_normally(tmp_path, monkeypatch, redis_trace):
     client = _CountingResource(error=RuntimeError("client close failed"))
     pool = _CountingResource()
     runtime = _runtime(client, pool)
@@ -294,9 +290,7 @@ async def test_a_redis_failure_does_not_skip_or_reorder_the_earlier_stages(tmp_p
 
     await _drive_eof(srv, writer=_PhysicalWriter())
 
-    assert observed.sequence == ["close_all", "mcp_close", "writer", "redis_close", "redis_incomplete"], (
-        observed.sequence
-    )
+    assert observed.sequence == ["close_all", "mcp_close", "writer", "redis_close", "redis_incomplete"], observed.sequence
 
 
 # --------------------------------------------------------------------------------------
@@ -304,9 +298,7 @@ async def test_a_redis_failure_does_not_skip_or_reorder_the_earlier_stages(tmp_p
 # --------------------------------------------------------------------------------------
 
 
-async def test_a_late_worker_submission_after_teardown_gets_a_stable_closed_error_and_reopens_nothing(
-    tmp_path, monkeypatch
-):
+async def test_a_late_worker_submission_after_teardown_gets_a_stable_closed_error_and_reopens_nothing(tmp_path, monkeypatch):
     """MUTATION: replacement owner after admission closes, from the serving side."""
     runtime = _runtime()
     owner = runtime.owner
@@ -376,9 +368,7 @@ async def test_a_setup_failure_after_the_handoff_still_closes_the_runtime(tmp_pa
     assert runtime.owner.is_terminated
 
 
-async def test_an_earlier_cleanup_stage_failure_still_closes_the_runtime_and_keeps_its_error(
-    tmp_path, monkeypatch
-):
+async def test_an_earlier_cleanup_stage_failure_still_closes_the_runtime_and_keeps_its_error(tmp_path, monkeypatch):
     """R1 MUTATION: adapter.aclose raises inside teardown; Redis closes and the error survives."""
     from optimus.acp import spec
 
@@ -402,20 +392,25 @@ async def test_mcp_failure_closes_physical_writer_before_redis_and_preserves_ide
     owned = []
     failure = ValueError("adapter close failure")
     runtime_failure = RuntimeError("runtime close failure")
+
     class Writer(server.DedicatedOutboundWriter):
         def start(self):
             super().start()
             owned.append(self)
+
         def close_and_join(self):
             observed.sequence.append("writer")
             super().close_and_join()
+
     async def fail(_adapter):
         observed.sequence.append("close_all")
         raise failure
+
     class McpRuntime:
         def close(self):
             observed.sequence.append("mcp_close")
             raise runtime_failure
+
     monkeypatch.setattr(server.AcpDuplexAdapter, "aclose", fail)
     monkeypatch.setattr(server, "DedicatedOutboundWriter", Writer)
     client, pool = _CountingResource(), _CountingResource()

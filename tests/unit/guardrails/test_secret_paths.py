@@ -64,7 +64,9 @@ def test_a_target_inside_the_workspace_is_judged_by_its_relative_parts(tmp_path)
 
 
 def _toolbox(workspace: Path) -> AgentToolbox:
-    context = RuntimeContext(execution_mode=ExecutionMode.AGENT, state=AgentState.EXECUTING, approval_granted=True, user_approval_id="approval-1")
+    context = RuntimeContext(
+        execution_mode=ExecutionMode.AGENT, state=AgentState.EXECUTING, approval_granted=True, user_approval_id="approval-1"
+    )
     return AgentToolbox.for_workspace(workspace_root=workspace, context=context, run_id="run-1")
 
 

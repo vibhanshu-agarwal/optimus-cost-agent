@@ -852,12 +852,7 @@ def test_verify_manifest_eligible_flag_mismatch(tmp_path: Path) -> None:
 def _make_valid_relay_capture(tmp_path: Path, *, run_id: str = "v1") -> Path:
     parent_in = __import__("io").BytesIO(b"abc\x00\xff")
     parent_out = __import__("io").BytesIO()
-    code = (
-        "import sys;"
-        "data=sys.stdin.buffer.read();"
-        "sys.stdout.buffer.write(data);"
-        "sys.stdout.buffer.flush()"
-    )
+    code = "import sys;data=sys.stdin.buffer.read();sys.stdout.buffer.write(data);sys.stdout.buffer.flush()"
     exit_code = run_relay(
         capture_root=tmp_path,
         run_id=run_id,
@@ -879,9 +874,7 @@ def test_verify_relay_capture_accepts_valid(tmp_path: Path) -> None:
     ("mutator", "reason_substr"),
     [
         (
-            lambda d: (d / "zed-to-agent.bin").write_bytes(
-                (d / "zed-to-agent.bin").read_bytes() + b"Z"
-            ),
+            lambda d: (d / "zed-to-agent.bin").write_bytes((d / "zed-to-agent.bin").read_bytes() + b"Z"),
             "relay_",
         ),
         (
@@ -1458,8 +1451,7 @@ def _task3_valid_bundle() -> dict[str, Any]:
         "reason_code": "stop_probe_zed_client_crashed",
         "evidence": [
             _ev(
-                "reports/plan-11-7-server-custody-artifacts/amendments/"
-                "origin-a-fixture-v2/event-facts.json",
+                "reports/plan-11-7-server-custody-artifacts/amendments/origin-a-fixture-v2/event-facts.json",
                 _EVENT_FACTS,
             ),
             {
@@ -1487,8 +1479,7 @@ def _task3_valid_bundle() -> dict[str, Any]:
     # use a dedicated absent marker object instead for the crash fact in real files.
     client["evidence"] = [
         _ev(
-            "reports/plan-11-7-server-custody-artifacts/amendments/"
-            "origin-a-fixture-v2/event-facts.json",
+            "reports/plan-11-7-server-custody-artifacts/amendments/origin-a-fixture-v2/event-facts.json",
             _EVENT_FACTS,
         ),
         _ev("event-facts/origin-a-2-exception-0xc0000409", _EVENT_FACTS),
@@ -1560,27 +1551,17 @@ def test_verify_classifications_bundle_accepts_settled_accounting(tmp_path: Path
             remapped[relative] = sha256_file(path)
     # Rewrite evidence + supersedes to remapped digests while preserving structure.
     a1 = dict(bundle["origin_a_1_correlation"])
-    a1["evidence"] = [
-        _ev(item["relative_path"], remapped[item["relative_path"]])
-        for item in a1["evidence"]
-    ]
+    a1["evidence"] = [_ev(item["relative_path"], remapped[item["relative_path"]]) for item in a1["evidence"]]
     a1["supersedes_sha256"] = remapped["attempts/origin-a-1/attempt-manifest.json"]
     a2c = dict(bundle["origin_a_2_correlation"])
-    a2c["evidence"] = [
-        _ev(item["relative_path"], remapped[item["relative_path"]])
-        for item in a2c["evidence"]
-    ]
+    a2c["evidence"] = [_ev(item["relative_path"], remapped[item["relative_path"]]) for item in a2c["evidence"]]
     a2c["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
     a2p = dict(bundle["origin_a_2_prompt"])
-    a2p["evidence"] = [
-        _ev("attempts/origin-a-2/phase-observation.json", remapped["attempts/origin-a-2/phase-observation.json"])
-    ]
+    a2p["evidence"] = [_ev("attempts/origin-a-2/phase-observation.json", remapped["attempts/origin-a-2/phase-observation.json"])]
     a2p["supersedes_sha256"] = remapped["attempts/origin-a-2/phase-observation.json"]
     client = dict(bundle["origin_a_2_client"])
     client["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
-    client["evidence"] = [
-        _ev("event-facts/origin-a-2-exception-0xc0000409", remapped["attempts/origin-a-2/attempt-manifest.json"])
-    ]
+    client["evidence"] = [_ev("event-facts/origin-a-2-exception-0xc0000409", remapped["attempts/origin-a-2/attempt-manifest.json"])]
     ledger = {
         "schema": "plan117-custody-stage-ledger-v1",
         "amendment_sha256": AMENDMENT_SHA256.lower(),
@@ -1624,30 +1605,20 @@ def test_verify_classifications_rejects_falsely_restored_correlation_slot(
     def _remap_stage(payload: dict[str, Any], supersede_key: str) -> dict[str, Any]:
         out = dict(payload)
         out["evidence"] = [
-            _ev(item["relative_path"], remapped[item["relative_path"]])
-            for item in payload["evidence"]
-            if item["relative_path"] in remapped
+            _ev(item["relative_path"], remapped[item["relative_path"]]) for item in payload["evidence"] if item["relative_path"] in remapped
         ]
         out["supersedes_sha256"] = remapped[supersede_key]
         return out
 
-    a1 = _remap_stage(
-        bundle["origin_a_1_correlation"], "attempts/origin-a-1/attempt-manifest.json"
-    )
+    a1 = _remap_stage(bundle["origin_a_1_correlation"], "attempts/origin-a-1/attempt-manifest.json")
     a1["status"] = "succeeded"
     a1["failure_class"] = "none"
     a1["reason_code"] = None
-    a2c = _remap_stage(
-        bundle["origin_a_2_correlation"], "attempts/origin-a-2/attempt-manifest.json"
-    )
-    a2p = _remap_stage(
-        bundle["origin_a_2_prompt"], "attempts/origin-a-2/phase-observation.json"
-    )
+    a2c = _remap_stage(bundle["origin_a_2_correlation"], "attempts/origin-a-2/attempt-manifest.json")
+    a2p = _remap_stage(bundle["origin_a_2_prompt"], "attempts/origin-a-2/phase-observation.json")
     client = dict(bundle["origin_a_2_client"])
     client["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
-    client["evidence"] = [
-        _ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])
-    ]
+    client["evidence"] = [_ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])]
     ledger = {
         "schema": "plan117-custody-stage-ledger-v1",
         "amendment_sha256": AMENDMENT_SHA256.lower(),
@@ -1690,22 +1661,14 @@ def test_verify_classifications_rejects_missing_crash_fact(tmp_path: Path) -> No
     def _remap_stage(payload: dict[str, Any], supersede_key: str) -> dict[str, Any]:
         out = dict(payload)
         out["evidence"] = [
-            _ev(item["relative_path"], remapped[item["relative_path"]])
-            for item in payload["evidence"]
-            if item["relative_path"] in remapped
+            _ev(item["relative_path"], remapped[item["relative_path"]]) for item in payload["evidence"] if item["relative_path"] in remapped
         ]
         out["supersedes_sha256"] = remapped[supersede_key]
         return out
 
-    a1 = _remap_stage(
-        bundle["origin_a_1_correlation"], "attempts/origin-a-1/attempt-manifest.json"
-    )
-    a2c = _remap_stage(
-        bundle["origin_a_2_correlation"], "attempts/origin-a-2/attempt-manifest.json"
-    )
-    a2p = _remap_stage(
-        bundle["origin_a_2_prompt"], "attempts/origin-a-2/phase-observation.json"
-    )
+    a1 = _remap_stage(bundle["origin_a_1_correlation"], "attempts/origin-a-1/attempt-manifest.json")
+    a2c = _remap_stage(bundle["origin_a_2_correlation"], "attempts/origin-a-2/attempt-manifest.json")
+    a2p = _remap_stage(bundle["origin_a_2_prompt"], "attempts/origin-a-2/phase-observation.json")
     ledger = {
         "schema": "plan117-custody-stage-ledger-v1",
         "amendment_sha256": AMENDMENT_SHA256.lower(),
@@ -1744,27 +1707,17 @@ def test_verify_classifications_rejects_changed_original_hash(tmp_path: Path) ->
     def _remap_stage(payload: dict[str, Any], supersede_key: str) -> dict[str, Any]:
         out = dict(payload)
         out["evidence"] = [
-            _ev(item["relative_path"], remapped[item["relative_path"]])
-            for item in payload["evidence"]
-            if item["relative_path"] in remapped
+            _ev(item["relative_path"], remapped[item["relative_path"]]) for item in payload["evidence"] if item["relative_path"] in remapped
         ]
         out["supersedes_sha256"] = remapped[supersede_key]
         return out
 
-    a1 = _remap_stage(
-        bundle["origin_a_1_correlation"], "attempts/origin-a-1/attempt-manifest.json"
-    )
-    a2c = _remap_stage(
-        bundle["origin_a_2_correlation"], "attempts/origin-a-2/attempt-manifest.json"
-    )
-    a2p = _remap_stage(
-        bundle["origin_a_2_prompt"], "attempts/origin-a-2/phase-observation.json"
-    )
+    a1 = _remap_stage(bundle["origin_a_1_correlation"], "attempts/origin-a-1/attempt-manifest.json")
+    a2c = _remap_stage(bundle["origin_a_2_correlation"], "attempts/origin-a-2/attempt-manifest.json")
+    a2p = _remap_stage(bundle["origin_a_2_prompt"], "attempts/origin-a-2/phase-observation.json")
     client = dict(bundle["origin_a_2_client"])
     client["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
-    client["evidence"] = [
-        _ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])
-    ]
+    client["evidence"] = [_ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])]
     ledger = {
         "schema": "plan117-custody-stage-ledger-v1",
         "amendment_sha256": AMENDMENT_SHA256.lower(),
@@ -1805,27 +1758,17 @@ def test_verify_classifications_rejects_replaced_original_file(tmp_path: Path) -
     def _remap_stage(payload: dict[str, Any], supersede_key: str) -> dict[str, Any]:
         out = dict(payload)
         out["evidence"] = [
-            _ev(item["relative_path"], remapped[item["relative_path"]])
-            for item in payload["evidence"]
-            if item["relative_path"] in remapped
+            _ev(item["relative_path"], remapped[item["relative_path"]]) for item in payload["evidence"] if item["relative_path"] in remapped
         ]
         out["supersedes_sha256"] = remapped[supersede_key]
         return out
 
-    a1 = _remap_stage(
-        bundle["origin_a_1_correlation"], "attempts/origin-a-1/attempt-manifest.json"
-    )
-    a2c = _remap_stage(
-        bundle["origin_a_2_correlation"], "attempts/origin-a-2/attempt-manifest.json"
-    )
-    a2p = _remap_stage(
-        bundle["origin_a_2_prompt"], "attempts/origin-a-2/phase-observation.json"
-    )
+    a1 = _remap_stage(bundle["origin_a_1_correlation"], "attempts/origin-a-1/attempt-manifest.json")
+    a2c = _remap_stage(bundle["origin_a_2_correlation"], "attempts/origin-a-2/attempt-manifest.json")
+    a2p = _remap_stage(bundle["origin_a_2_prompt"], "attempts/origin-a-2/phase-observation.json")
     client = dict(bundle["origin_a_2_client"])
     client["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
-    client["evidence"] = [
-        _ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])
-    ]
+    client["evidence"] = [_ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])]
     ledger = {
         "schema": "plan117-custody-stage-ledger-v1",
         "amendment_sha256": AMENDMENT_SHA256.lower(),
@@ -1882,10 +1825,7 @@ def test_verify_classifications_rejects_prompt_only_origin_a1(tmp_path: Path) ->
         supersedes_sha256=remapped["attempts/origin-a-1/phase-observation.json"],
     )
     a2c = dict(bundle["origin_a_2_correlation"])
-    a2c["evidence"] = [
-        _ev(item["relative_path"], remapped[item["relative_path"]])
-        for item in a2c["evidence"]
-    ]
+    a2c["evidence"] = [_ev(item["relative_path"], remapped[item["relative_path"]]) for item in a2c["evidence"]]
     a2c["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
     a2p = dict(bundle["origin_a_2_prompt"])
     a2p["evidence"] = [
@@ -1905,9 +1845,7 @@ def test_verify_classifications_rejects_prompt_only_origin_a1(tmp_path: Path) ->
     }
     client = dict(bundle["origin_a_2_client"])
     client["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
-    client["evidence"] = [
-        _ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])
-    ]
+    client["evidence"] = [_ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])]
     with pytest.raises(CustodyContractError) as exc:
         v.verify_origin_a_fixture_v2_classifications_bundle(
             origin_a_1_correlation=a1_prompt_only,
@@ -1942,19 +1880,13 @@ def test_verify_classifications_rejects_missing_origin_a2_correlation_success(
             remapped[relative] = sha256_file(path)
 
     a1 = dict(bundle["origin_a_1_correlation"])
-    a1["evidence"] = [
-        _ev(item["relative_path"], remapped[item["relative_path"]])
-        for item in a1["evidence"]
-    ]
+    a1["evidence"] = [_ev(item["relative_path"], remapped[item["relative_path"]]) for item in a1["evidence"]]
     a1["supersedes_sha256"] = remapped["attempts/origin-a-1/attempt-manifest.json"]
     a2_failed = dict(bundle["origin_a_2_correlation"])
     a2_failed["status"] = "failed"
     a2_failed["failure_class"] = "permanent"
     a2_failed["reason_code"] = "invalid_probe_relay_capture_tooling_failure"
-    a2_failed["evidence"] = [
-        _ev(item["relative_path"], remapped[item["relative_path"]])
-        for item in a2_failed["evidence"]
-    ]
+    a2_failed["evidence"] = [_ev(item["relative_path"], remapped[item["relative_path"]]) for item in a2_failed["evidence"]]
     a2_failed["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
     a2p = dict(bundle["origin_a_2_prompt"])
     a2p["evidence"] = [
@@ -1966,9 +1898,7 @@ def test_verify_classifications_rejects_missing_origin_a2_correlation_success(
     a2p["supersedes_sha256"] = remapped["attempts/origin-a-2/phase-observation.json"]
     client = dict(bundle["origin_a_2_client"])
     client["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
-    client["evidence"] = [
-        _ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])
-    ]
+    client["evidence"] = [_ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])]
     ledger = {
         "schema": "plan117-custody-stage-ledger-v1",
         "amendment_sha256": AMENDMENT_SHA256.lower(),
@@ -2008,16 +1938,10 @@ def test_verify_classifications_rejects_ledger_allocating_origin_a4(tmp_path: Pa
             remapped[relative] = sha256_file(path)
 
     a1 = dict(bundle["origin_a_1_correlation"])
-    a1["evidence"] = [
-        _ev(item["relative_path"], remapped[item["relative_path"]])
-        for item in a1["evidence"]
-    ]
+    a1["evidence"] = [_ev(item["relative_path"], remapped[item["relative_path"]]) for item in a1["evidence"]]
     a1["supersedes_sha256"] = remapped["attempts/origin-a-1/attempt-manifest.json"]
     a2c = dict(bundle["origin_a_2_correlation"])
-    a2c["evidence"] = [
-        _ev(item["relative_path"], remapped[item["relative_path"]])
-        for item in a2c["evidence"]
-    ]
+    a2c["evidence"] = [_ev(item["relative_path"], remapped[item["relative_path"]]) for item in a2c["evidence"]]
     a2c["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
     a2p = dict(bundle["origin_a_2_prompt"])
     a2p["evidence"] = [
@@ -2053,9 +1977,7 @@ def test_verify_classifications_rejects_ledger_allocating_origin_a4(tmp_path: Pa
     )
     client = dict(bundle["origin_a_2_client"])
     client["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
-    client["evidence"] = [
-        _ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])
-    ]
+    client["evidence"] = [_ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])]
     ledger = {
         "schema": "plan117-custody-stage-ledger-v1",
         "amendment_sha256": AMENDMENT_SHA256.lower(),
@@ -2078,11 +2000,10 @@ def test_verify_classifications_rejects_ledger_allocating_origin_a4(tmp_path: Pa
 
 def test_cli_origin_a_fixture_v2_classifications_checkpoint_choice() -> None:
     """argparse must accept the Task 3 classifications checkpoint name."""
-    parser_src = (ROOT / "tools" / "verify_plan117_custody_feasibility.py").read_text(
-        encoding="utf-8"
-    )
+    parser_src = (ROOT / "tools" / "verify_plan117_custody_feasibility.py").read_text(encoding="utf-8")
     assert "origin-a-fixture-v2-classifications" in parser_src
     assert "verify_origin_a_fixture_v2_classifications" in parser_src
+
 
 # --- Origin-A fixture v2 Task 4: execution-preflight checkpoint ---
 
@@ -2132,10 +2053,7 @@ def test_verify_execution_preflight_payload_accepts_matching_identity() -> None:
         }
         for path in v.EXECUTION_IDENTITY_PATHS
     ]
-    actual = {
-        path: {"raw_file_sha256": digest, "git_blob_sha256": digest}
-        for path in v.EXECUTION_IDENTITY_PATHS
-    }
+    actual = {path: {"raw_file_sha256": digest, "git_blob_sha256": digest} for path in v.EXECUTION_IDENTITY_PATHS}
     payload = _valid_execution_preflight_payload(head="abc123", files=files)
     v.verify_execution_preflight_payload(
         payload,
@@ -2156,10 +2074,7 @@ def test_verify_execution_preflight_rejects_wrong_commit_digest() -> None:
         }
         for path in v.EXECUTION_IDENTITY_PATHS
     ]
-    actual = {
-        path: {"raw_file_sha256": digest, "git_blob_sha256": digest}
-        for path in v.EXECUTION_IDENTITY_PATHS
-    }
+    actual = {path: {"raw_file_sha256": digest, "git_blob_sha256": digest} for path in v.EXECUTION_IDENTITY_PATHS}
     payload = _valid_execution_preflight_payload(head="deadbeef", files=files)
     with pytest.raises(CustodyContractError) as exc:
         v.verify_execution_preflight_payload(
@@ -2210,9 +2125,7 @@ def test_verify_execution_preflight_rejects_dirty_execution_identity() -> None:
 
 
 def test_cli_origin_a_fixture_v2_preflight_checkpoint_choice() -> None:
-    parser_src = (ROOT / "tools" / "verify_plan117_custody_feasibility.py").read_text(
-        encoding="utf-8"
-    )
+    parser_src = (ROOT / "tools" / "verify_plan117_custody_feasibility.py").read_text(encoding="utf-8")
     assert "origin-a-fixture-v2-preflight" in parser_src
     assert "verify_origin_a_fixture_v2_preflight" in parser_src
     assert "ORIGIN_A_FIXTURE_V2_PREFLIGHT_CHECKPOINT" in parser_src
@@ -2251,27 +2164,17 @@ def _a3_seal_valid_bundle(tmp_path: Path) -> dict[str, Any]:
     def _remap_stage(payload: dict[str, Any], supersede_key: str) -> dict[str, Any]:
         out = dict(payload)
         out["evidence"] = [
-            _ev(item["relative_path"], remapped[item["relative_path"]])
-            for item in payload["evidence"]
-            if item["relative_path"] in remapped
+            _ev(item["relative_path"], remapped[item["relative_path"]]) for item in payload["evidence"] if item["relative_path"] in remapped
         ]
         out["supersedes_sha256"] = remapped[supersede_key]
         return out
 
-    a1 = _remap_stage(
-        base["origin_a_1_correlation"], "attempts/origin-a-1/attempt-manifest.json"
-    )
-    a2c = _remap_stage(
-        base["origin_a_2_correlation"], "attempts/origin-a-2/attempt-manifest.json"
-    )
-    a2p = _remap_stage(
-        base["origin_a_2_prompt"], "attempts/origin-a-2/phase-observation.json"
-    )
+    a1 = _remap_stage(base["origin_a_1_correlation"], "attempts/origin-a-1/attempt-manifest.json")
+    a2c = _remap_stage(base["origin_a_2_correlation"], "attempts/origin-a-2/attempt-manifest.json")
+    a2p = _remap_stage(base["origin_a_2_prompt"], "attempts/origin-a-2/phase-observation.json")
     client = dict(base["origin_a_2_client"])
     client["supersedes_sha256"] = remapped["attempts/origin-a-2/attempt-manifest.json"]
-    client["evidence"] = [
-        _ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])
-    ]
+    client["evidence"] = [_ev("event-facts/x", remapped["attempts/origin-a-2/attempt-manifest.json"])]
     a3c = _task3_stage_payload(
         record_id="origin-a-3-correlation",
         run_attempt_id="origin-a-3",
@@ -2322,8 +2225,7 @@ def _a3_seal_valid_bundle(tmp_path: Path) -> dict[str, Any]:
                 remapped["origin-a-3/relay-index.ndjson"],
             ),
             _ev(
-                "reports/plan-11-7-server-custody-artifacts/amendments/"
-                "origin-a-fixture-v2/origin-a-3-exchange-facts.json",
+                "reports/plan-11-7-server-custody-artifacts/amendments/origin-a-fixture-v2/origin-a-3-exchange-facts.json",
                 exchange_digest,
             ),
         ],
@@ -2342,8 +2244,7 @@ def _a3_seal_valid_bundle(tmp_path: Path) -> dict[str, Any]:
             _ev("origin-a-3/zed-to-agent.bin", remapped["origin-a-3/zed-to-agent.bin"]),
             _ev("origin-a-3/agent-to-zed.bin", remapped["origin-a-3/agent-to-zed.bin"]),
             _ev(
-                "reports/plan-11-7-server-custody-artifacts/amendments/"
-                "origin-a-fixture-v2/origin-a-3-exchange-facts.json",
+                "reports/plan-11-7-server-custody-artifacts/amendments/origin-a-fixture-v2/origin-a-3-exchange-facts.json",
                 exchange_digest,
             ),
         ],
@@ -2417,9 +2318,7 @@ def _a3_seal_valid_bundle(tmp_path: Path) -> dict[str, Any]:
         "continue_flag_created": True,
         "completed_restore": {
             "matches_approved_preimage": True,
-            "final_sha256": (
-                "DA99A0CDC4381092E4927A21CEC5217D0249D214969515F1022228DBA1D3A1F5"
-            ),
+            "final_sha256": ("DA99A0CDC4381092E4927A21CEC5217D0249D214969515F1022228DBA1D3A1F5"),
             "method": "rename_away_then_replace",
         },
     }
@@ -2517,9 +2416,7 @@ def test_verify_origin_a3_seal_bundle_rejects_unrestored_settings(tmp_path: Path
 
 
 def test_cli_origin_a3_and_final_checkpoint_choices() -> None:
-    parser_src = (ROOT / "tools" / "verify_plan117_custody_feasibility.py").read_text(
-        encoding="utf-8"
-    )
+    parser_src = (ROOT / "tools" / "verify_plan117_custody_feasibility.py").read_text(encoding="utf-8")
     assert "origin-a-3" in parser_src
     assert "origin-a-fixture-v2-final" in parser_src
     assert "verify_origin_a3" in parser_src

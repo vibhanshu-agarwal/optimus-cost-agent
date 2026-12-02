@@ -100,9 +100,7 @@ DANGLING_TEXT_REFERENCE_EXEMPTIONS = {
 # A repository path to a document, written as plain text rather than a Markdown link (for
 # example "Plan file: docs/superpowers/plans/X.md"). Frozen documents keep such text when the
 # document they name later moves into archive/, so it is checked with archive tolerance.
-REPOSITORY_DOC_PATH = re.compile(
-    r"docs/superpowers/(?:plans|specs|reviews|reports)/(?P<target>[A-Za-z0-9_./-]+\.md)"
-)
+REPOSITORY_DOC_PATH = re.compile(r"docs/superpowers/(?:plans|specs|reviews|reports)/(?P<target>[A-Za-z0-9_./-]+\.md)")
 
 
 def _tracked_repository_files() -> tuple[Path, ...]:
@@ -129,29 +127,17 @@ def _registry_section() -> str:
 
 
 def _live_registry_rows() -> list[re.Match[str]]:
-    rows = [
-        match
-        for line in _registry_section().splitlines()
-        if (match := LIVE_REGISTRY_ROW.fullmatch(line)) is not None
-    ]
+    rows = [match for line in _registry_section().splitlines() if (match := LIVE_REGISTRY_ROW.fullmatch(line)) is not None]
     assert rows, "the live-plan registry must contain at least one Active or Blocked plan"
     return rows
 
 
 def _moved_registry_rows() -> list[re.Match[str]]:
-    return [
-        match
-        for line in _registry_section().splitlines()
-        if (match := MOVED_REGISTRY_ROW.fullmatch(line)) is not None
-    ]
+    return [match for line in _registry_section().splitlines() if (match := MOVED_REGISTRY_ROW.fullmatch(line)) is not None]
 
 
 def _issue_only_registry_rows() -> list[re.Match[str]]:
-    return [
-        match
-        for line in _registry_section().splitlines()
-        if (match := ISSUE_ONLY_REGISTRY_ROW.fullmatch(line)) is not None
-    ]
+    return [match for line in _registry_section().splitlines() if (match := ISSUE_ONLY_REGISTRY_ROW.fullmatch(line)) is not None]
 
 
 def _registered_paths() -> list[str]:
@@ -171,9 +157,7 @@ def _hardening_child_plan_rows() -> list[dict[str, str | None]]:
     rows: list[dict[str, str | None]] = []
     allowed_statuses = {"Not drafted", "In review", "Ready", "Active", "Blocked", "Complete"}
     plain_plan = re.compile(r"^`(?P<filename>hardening-[a-z0-9-]+(?:_v[0-9]+)?\.md)`$")
-    linked_plan = re.compile(
-        r"^\[[^]]+\]\((?P<target>(?:archive/)?hardening-[a-z0-9-]+(?:_v[0-9]+)?\.md)\)$"
-    )
+    linked_plan = re.compile(r"^\[[^]]+\]\((?P<target>(?:archive/)?hardening-[a-z0-9-]+(?:_v[0-9]+)?\.md)\)$")
     for line in section.group("body").splitlines():
         if not line.startswith("| `HARDENING-TRACK-"):
             continue
@@ -211,11 +195,7 @@ def test_plan_root_contains_only_governance_and_registered_live_plans() -> None:
     assert all("/" not in path and "\\" not in path for path in registry_paths)
 
     hardening_rows = _hardening_child_plan_rows()
-    hardening_root_paths = {
-        str(row["filename"])
-        for row in hardening_rows
-        if row["status"] in {"In review", "Ready", "Active", "Blocked"}
-    }
+    hardening_root_paths = {str(row["filename"]) for row in hardening_rows if row["status"] in {"In review", "Ready", "Active", "Blocked"}}
     assert hardening_root_paths.isdisjoint(registry_paths), (
         "hardening child-plan status belongs to the masterplan, not the backlog registry"
     )
@@ -261,9 +241,7 @@ def test_hardening_masterplan_owns_exactly_fifteen_child_plan_statuses() -> None
         if link_target is None:
             continue
         child_text = (PLANS_ROOT / str(link_target)).read_text(encoding="utf-8")
-        assert PLAN_LEVEL_STATUS.search(child_text) is None, (
-            f"hardening child plan {row['track']} must not declare its own status"
-        )
+        assert PLAN_LEVEL_STATUS.search(child_text) is None, f"hardening child plan {row['track']} must not declare its own status"
 
 
 def test_plan_archive_is_flat_and_contains_no_registered_live_plan() -> None:
@@ -274,20 +252,12 @@ def test_plan_archive_is_flat_and_contains_no_registered_live_plan() -> None:
     archived_names = {path.name for path in ARCHIVE_ROOT.glob("*.md")}
     assert archived_names
     assert archived_names.isdisjoint(registry_paths)
-    completed_hardening = {
-        str(row["filename"])
-        for row in _hardening_child_plan_rows()
-        if row["status"] == "Complete"
-    }
+    completed_hardening = {str(row["filename"]) for row in _hardening_child_plan_rows() if row["status"] == "Complete"}
     assert completed_hardening <= archived_names
 
 
 def test_separately_named_amendments_cannot_be_live_root_plans() -> None:
-    root_plan_names = {
-        path.name
-        for path in PLANS_ROOT.glob("*.md")
-        if path.name not in ROOT_GOVERNANCE_DOCUMENTS
-    }
+    root_plan_names = {path.name for path in PLANS_ROOT.glob("*.md") if path.name not in ROOT_GOVERNANCE_DOCUMENTS}
     assert not {name for name in root_plan_names if "amendment" in name.lower()}
 
 
@@ -322,14 +292,10 @@ def test_relative_markdown_links_resolve_except_registered_stale_links() -> None
             if link_resolves(document, target.path):
                 continue
             exemption = (relative_document, raw_target)
-            assert exemption in STALE_LINK_EXEMPTIONS, (
-                f"broken relative link in {relative_document}: {raw_target}"
-            )
+            assert exemption in STALE_LINK_EXEMPTIONS, f"broken relative link in {relative_document}: {raw_target}"
             used_exemptions.add(exemption)
 
-    assert used_exemptions == STALE_LINK_EXEMPTIONS, (
-        "stale-link exemptions must be exact; remove exemptions for links that now resolve"
-    )
+    assert used_exemptions == STALE_LINK_EXEMPTIONS, "stale-link exemptions must be exact; remove exemptions for links that now resolve"
 
 
 def test_repository_document_paths_in_text_resolve() -> None:

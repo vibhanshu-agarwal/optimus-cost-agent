@@ -101,8 +101,7 @@ def test_concurrent_processes_allocate_exactly_one_id(tmp_path, repos):
     )
     targets = [repos["origin"], repos["worktree"]] * 3
     workers = [
-        subprocess.Popen([sys.executable, "-c", script, str(config), str(target)], stdout=subprocess.PIPE, text=True)
-        for target in targets
+        subprocess.Popen([sys.executable, "-c", script, str(config), str(target)], stdout=subprocess.PIPE, text=True) for target in targets
     ]
     outputs = [worker.communicate(timeout=120)[0].strip() for worker in workers]
 
@@ -132,8 +131,13 @@ def test_an_interrupted_replacement_keeps_the_previous_registry(tmp_path, repos,
 
 @pytest.mark.parametrize(
     "content",
-    [b"{not json", b'{"registry_version": 99, "projects": {}}', b'{"registry_version": 1, "projects": []}',
-     b'{"registry_version": 1, "projects": {"git:x": {"project_id": "short", "worktrees": []}}}', b"\xff\xfe"],
+    [
+        b"{not json",
+        b'{"registry_version": 99, "projects": {}}',
+        b'{"registry_version": 1, "projects": []}',
+        b'{"registry_version": 1, "projects": {"git:x": {"project_id": "short", "worktrees": []}}}',
+        b"\xff\xfe",
+    ],
 )
 def test_a_corrupt_registry_is_reported_and_never_replaced(tmp_path, repos, content):
     registry = _registry(tmp_path)

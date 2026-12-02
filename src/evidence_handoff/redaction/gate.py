@@ -60,10 +60,7 @@ def _result(
 def _alias_locator(path: Path, aliases: Sequence[PathAliasRule]) -> str:
     text_path = path.resolve().as_posix()
     ranked = sorted(
-        (
-            PathAliasRule(source_root=str(Path(rule.source_root).resolve()), alias=rule.alias)
-            for rule in aliases
-        ),
+        (PathAliasRule(source_root=str(Path(rule.source_root).resolve()), alias=rule.alias) for rule in aliases),
         key=lambda item: len(item.source_root),
         reverse=True,
     )
@@ -318,11 +315,7 @@ def run_redaction_gate(
                     runtime=runtime,
                     approval=screenshot_approval,
                 )
-            locator = (
-                _alias_locator(image_outcome.staging_path, aliases)
-                if image_outcome.staging_path is not None
-                else None
-            )
+            locator = _alias_locator(image_outcome.staging_path, aliases) if image_outcome.staging_path is not None else None
             return _result(
                 Disposition.AWAITING_HUMAN_APPROVAL,
                 artifact_locator=locator,
@@ -337,9 +330,7 @@ def run_redaction_gate(
             return _result(
                 Disposition.QUARANTINED,
                 reason_code=dump.reason_code,
-                artifact_locator=(
-                    _alias_locator(dump.quarantine_path, aliases) if dump.quarantine_path else None
-                ),
+                artifact_locator=(_alias_locator(dump.quarantine_path, aliases) if dump.quarantine_path else None),
             )
 
         return _result(Disposition.REJECTED, reason_code="unsupported_artifact_kind")

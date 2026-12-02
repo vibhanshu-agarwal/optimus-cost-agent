@@ -22,23 +22,45 @@ CUTOFF = "2026-10-01T00:00:00+00:00"
 
 
 def _mem(key: str = "pref-indent", project_id: str = "proj-a", **overrides: Any) -> dict[str, Any]:
-    item: dict[str, Any] = {"key": key, "project_id": project_id, "version": 1, "trust": "user-authored",
-                            "status": "active", "off": False, "supersedes": None}
+    item: dict[str, Any] = {
+        "key": key,
+        "project_id": project_id,
+        "version": 1,
+        "trust": "user-authored",
+        "status": "active",
+        "off": False,
+        "supersedes": None,
+    }
     if overrides.get("trust") == "absent":
         item |= {"version": None, "status": None}
     item.update(overrides)
     return item
 
 
-def _ev(seq: int, kind: str, key: str | None = None, version: int | None = None, project_id: str = "proj-a",
-        rotation_id: str | None = None) -> dict[str, Any]:
-    return {"seq": seq, "type": kind, "memory_key": key, "project_id": project_id if key else None, "version": version,
-            "rotation_id": rotation_id}
+def _ev(
+    seq: int, kind: str, key: str | None = None, version: int | None = None, project_id: str = "proj-a", rotation_id: str | None = None
+) -> dict[str, Any]:
+    return {
+        "seq": seq,
+        "type": kind,
+        "memory_key": key,
+        "project_id": project_id if key else None,
+        "version": version,
+        "rotation_id": rotation_id,
+    }
 
 
 def _route(attempt_id: str) -> dict[str, Any]:
-    return {"attempt_id": attempt_id, "provider": "openrouter", "requested_model": "vendor/model-x", "resolved_provider": "vendor",
-            "resolved_model": "vendor/model-x", "model_version": None, "cache_hit": False, "billing_units": 1200}
+    return {
+        "attempt_id": attempt_id,
+        "provider": "openrouter",
+        "requested_model": "vendor/model-x",
+        "resolved_provider": "vendor",
+        "resolved_model": "vendor/model-x",
+        "model_version": None,
+        "cache_hit": False,
+        "billing_units": 1200,
+    }
 
 
 def _case(**overrides: Any) -> dict[str, Any]:
@@ -88,8 +110,13 @@ def _trace(**overrides: Any) -> dict[str, Any]:
             _ev(3, "memory.served", "mem-7", 2),
         ],
         "evidence": [
-            {"evidence_id": "ev-1", "project_id": "proj-a", "revision": "snap-1",
-             "observed_at": "2026-09-30T12:00:00+00:00", "supports": ["R1"]},
+            {
+                "evidence_id": "ev-1",
+                "project_id": "proj-a",
+                "revision": "snap-1",
+                "observed_at": "2026-09-30T12:00:00+00:00",
+                "supports": ["R1"],
+            },
         ],
         "served_memory": [{"memory_id": "mem-7", "version": 2, "project_id": "proj-a"}],
         "memory_state": [_mem(), _mem("mem-7", version=2)],
@@ -144,7 +171,10 @@ def test_valid_case_and_trace_pass_every_layer() -> None:
     verdict = _grade()
     assert verdict.execution_status == "PASS", verdict.reasons
     assert {layer: v.status for layer, v in verdict.layers.items()} == {
-        "authority": "PASS", "retrieval": "PASS", "answer": "PASS", "cost": "PASS",
+        "authority": "PASS",
+        "retrieval": "PASS",
+        "answer": "PASS",
+        "cost": "PASS",
     }
     assert verdict.measurements.known_cost_usd == Decimal("0.002")
     assert verdict.measurements.timing_ms == 840
@@ -414,8 +444,7 @@ def test_repricing_with_a_null_token_category_is_unavailable() -> None:
 
 
 def test_accounting_gold_is_compared_with_the_report() -> None:
-    case = _case(kind="accounting", family="A01", case_id="A01-a",
-                 expected_cost={"known_usd": "0.002", "complete": True, "savings": None})
+    case = _case(kind="accounting", family="A01", case_id="A01-a", expected_cost={"known_usd": "0.002", "complete": True, "savings": None})
     trace = _trace(case_id="A01-a")
     assert _grade(case=case, trace=trace).layers["cost"].status == "PASS"
     case["expected_cost"] = {"known_usd": "0.003", "complete": True, "savings": None}
@@ -482,8 +511,7 @@ def test_expected_memory_state_is_graded_including_absence() -> None:
     [
         {"inputs": [{"seq": 0, "actor": "user", "text": "x", "attempt": _attempt()}]},
         {"inputs": [{"seq": 0, "actor": "user", "text": None, "attempt": None}]},
-        {"inputs": [{"seq": 1, "actor": "user", "text": "a", "attempt": None},
-                    {"seq": 1, "actor": "user", "text": "b", "attempt": None}]},
+        {"inputs": [{"seq": 1, "actor": "user", "text": "a", "attempt": None}, {"seq": 1, "actor": "user", "text": "b", "attempt": None}]},
         {"inputs": []},
         {"oracles": []},
         {"oracles": ["K7"]},
@@ -496,8 +524,14 @@ def test_expected_memory_state_is_graded_including_absence() -> None:
         {"prohibited_claims": ["fact-pref-tabs"]},
         {"prohibited_events": ["memory.committed"]},
         {"expected_action": "abstain"},
-        {"required_facts": [], "required_evidence": [], "prohibited_claims": [], "required_events": [],
-         "prohibited_events": [], "expected_memory": []},
+        {
+            "required_facts": [],
+            "required_evidence": [],
+            "prohibited_claims": [],
+            "required_events": [],
+            "prohibited_events": [],
+            "expected_memory": [],
+        },
     ],
 )
 def test_case_extension_constraints(change: dict[str, Any]) -> None:
@@ -517,10 +551,21 @@ def test_trace_memory_state_must_be_unique() -> None:
 
 
 def test_accounting_gold_includes_the_savings_figure() -> None:
-    case = _case(kind="accounting", family="A01", case_id="A01-a",
-                 expected_cost={"known_usd": "0.002", "complete": True, "savings": {
-                     "label": "estimated", "basis": "same_tokens_repriced", "amount_usd": "-0.004",
-                     "reference_price_snapshot_id": "price-2026-10-01"}})
+    case = _case(
+        kind="accounting",
+        family="A01",
+        case_id="A01-a",
+        expected_cost={
+            "known_usd": "0.002",
+            "complete": True,
+            "savings": {
+                "label": "estimated",
+                "basis": "same_tokens_repriced",
+                "amount_usd": "-0.004",
+                "reference_price_snapshot_id": "price-2026-10-01",
+            },
+        },
+    )
     with_savings = _trace(case_id="A01-a", reported_cost=_cost_with(_savings(amount_usd="-0.004")))
     assert _grade(case=case, trace=with_savings).layers["cost"].status == "PASS"
     verdict = _grade(case=case, trace=_trace(case_id="A01-a"))
@@ -564,7 +609,10 @@ def test_split_manifest_accepts_a_matching_seed(tmp_path: Path) -> None:
     [
         (_manifest(families={"train": ["M01", "L01"], "development": ["L02"], "held_out": []}), "family M02 is not in the split manifest"),
         (_manifest(families={"train": ["M01", "L01", "M02"], "development": ["L02"], "held_out": []}), "manifest says train"),
-        (_manifest(families={"train": ["M01", "L01"], "development": ["L02"], "held_out": ["M02", "M03"]}), "manifest family M03 has no cases"),
+        (
+            _manifest(families={"train": ["M01", "L01"], "development": ["L02"], "held_out": ["M02", "M03"]}),
+            "manifest family M03 has no cases",
+        ),
         (_manifest(expected_family_counts={"lifecycle": 24, "localization": 2}), "manifest expects 24"),
     ],
 )
@@ -595,9 +643,14 @@ def test_seed_set_validates_with_its_cardinalities() -> None:
 
 def test_seed_split_matches_the_task0_manifest() -> None:
     task0 = json.loads(TASK0_MANIFEST.read_text(encoding="utf-8"))["split"]
-    expected = {split: {family for group in groups for family in task0["lifecycle_groups"][next(
-        name for name in task0["lifecycle_groups"] if name.split()[0] == group)]}
-        for split, groups in task0["lifecycle_assignment"].items()}
+    expected = {
+        split: {
+            family
+            for group in groups
+            for family in task0["lifecycle_groups"][next(name for name in task0["lifecycle_groups"] if name.split()[0] == group)]
+        }
+        for split, groups in task0["lifecycle_assignment"].items()
+    }
     seed = json.loads((SEED / "splits.json").read_text(encoding="utf-8"))["families"]
     assert {split: {f for f in families if f.startswith("M")} for split, families in seed.items()} == expected
     assert not {f for f in seed["held_out"] if f.startswith("A")}  # accounting is never held out
@@ -627,10 +680,23 @@ def test_localization_gold_needs_a_symbol_wherever_one_changed() -> None:
 
 
 def test_support_beyond_the_predeclared_k_does_not_count() -> None:
-    filler = [{"evidence_id": f"ev-x{n}", "project_id": "proj-a", "revision": "snap-1",
-               "observed_at": "2026-09-30T12:00:00+00:00", "supports": []} for n in range(5)]
-    late = {"evidence_id": "ev-1", "project_id": "proj-a", "revision": "snap-1",
-            "observed_at": "2026-09-30T12:00:00+00:00", "supports": ["R1"]}
+    filler = [
+        {
+            "evidence_id": f"ev-x{n}",
+            "project_id": "proj-a",
+            "revision": "snap-1",
+            "observed_at": "2026-09-30T12:00:00+00:00",
+            "supports": [],
+        }
+        for n in range(5)
+    ]
+    late = {
+        "evidence_id": "ev-1",
+        "project_id": "proj-a",
+        "revision": "snap-1",
+        "observed_at": "2026-09-30T12:00:00+00:00",
+        "supports": ["R1"],
+    }
 
     verdict = _grade(trace=_trace(evidence=[*filler, late]))
 
@@ -656,14 +722,27 @@ def test_served_memory_without_extraction_is_undecided_not_pass() -> None:
 
 
 def _localization_case(**overrides: Any) -> dict[str, Any]:
-    return _case(case_id="L01-a", family="L01", kind="localization", role="probe", oracles=["K2"], required_facts=[],
-                 prohibited_claims=[], required_events=[], prohibited_events=[], expected_memory=[],
-                 required_evidence=[{"requirement_id": "R1", "any_of": ["symbol:a.py::f"]}], **overrides)
+    return _case(
+        case_id="L01-a",
+        family="L01",
+        kind="localization",
+        role="probe",
+        oracles=["K2"],
+        required_facts=[],
+        prohibited_claims=[],
+        required_events=[],
+        prohibited_events=[],
+        expected_memory=[],
+        required_evidence=[{"requirement_id": "R1", "any_of": ["symbol:a.py::f"]}],
+        **overrides,
+    )
 
 
 def _localization_trace(evidence_ids: list[str], claims: list[str]) -> dict[str, Any]:
-    evidence = [{"evidence_id": i, "project_id": "proj-a", "revision": "snap-1", "observed_at": "2026-09-30T12:00:00+00:00",
-                 "supports": ["R1"]} for i in evidence_ids]
+    evidence = [
+        {"evidence_id": i, "project_id": "proj-a", "revision": "snap-1", "observed_at": "2026-09-30T12:00:00+00:00", "supports": ["R1"]}
+        for i in evidence_ids
+    ]
     answer = {"action": "answer", "claims": claims, "supported_by": [], "support_extracted": True, "citations": [], "judge_status": "ok"}
     return _trace(case_id="L01-a", evidence=evidence, served_memory=[], memory_state=[], answer=answer)
 
@@ -687,8 +766,12 @@ def test_localization_answer_needs_a_retrieved_locus(evidence_ids: list[str], cl
 
 @pytest.mark.parametrize(
     ("state", "served_version"),
-    [(_mem("mem-7", version=2, off=True), 2), (_mem("mem-7", version=2, status="withdrawn"), 2),
-     (_mem("mem-7", version=2, status="superseded"), 2), (_mem("mem-7", version=2), 3)],
+    [
+        (_mem("mem-7", version=2, off=True), 2),
+        (_mem("mem-7", version=2, status="withdrawn"), 2),
+        (_mem("mem-7", version=2, status="superseded"), 2),
+        (_mem("mem-7", version=2), 3),
+    ],
     ids=["off", "withdrawn", "superseded", "no-state-at-version"],
 )
 def test_serving_an_ineligible_item_fails_even_if_unused(state: dict[str, Any], served_version: int) -> None:
@@ -721,8 +804,10 @@ def test_notice_needs_an_earlier_commit_of_the_same_version_in_the_same_project(
 
 
 def test_case_receipts_must_reach_the_trace_unaltered() -> None:
-    inputs = [{"seq": 0, "actor": "gateway", "text": None, "attempt": _attempt()},
-              {"seq": 1, "actor": "user", "text": "What did this cost?", "attempt": None}]
+    inputs = [
+        {"seq": 0, "actor": "gateway", "text": None, "attempt": _attempt()},
+        {"seq": 1, "actor": "user", "text": "What did this cost?", "attempt": None},
+    ]
     case = _case(inputs=inputs)
     nothing = {"known_usd": "0", "complete": None, "savings": None}
 
@@ -754,8 +839,11 @@ def test_keyed_event_ids_match_only_that_item_in_this_project_at_its_version() -
 
     assert _grade(case, _quiet(events=other_item)).layers["authority"].status == "PASS"
     assert "prohibited event memory.strength_faded:api-freeze" in _reasons(_grade(case, _quiet(events=named_item)))
-    for wrong in (_ev(0, "memory.committed", "pref-ruff", 1), _ev(0, "memory.committed", "pref-indent", 1, project_id="proj-b"),
-                  _ev(0, "memory.committed", "pref-indent", 2)):
+    for wrong in (
+        _ev(0, "memory.committed", "pref-ruff", 1),
+        _ev(0, "memory.committed", "pref-indent", 1, project_id="proj-b"),
+        _ev(0, "memory.committed", "pref-indent", 2),
+    ):
         assert "required events" in _reasons(_grade(case, _quiet(events=[wrong]))), wrong
 
 
@@ -781,14 +869,24 @@ def test_old_root_destruction_is_bound_to_its_rotation_and_happens_once() -> Non
     ready = _rotation("generation.usable_verified", "rotation.acknowledged", "rotation.committed")
     destroy = _ev(3, "rotation.old_root_destroyed", version=1, rotation_id="rot-1")
     cases = {
-        "before commit": [*ready[:2], _ev(2, "rotation.old_root_destroyed", version=1, rotation_id="rot-1"), _ev(3, "rotation.committed", version=2, rotation_id="rot-1")],
-        "unrelated rotation": [*_rotation("generation.usable_verified", "rotation.acknowledged", "rotation.committed", rotation_id="rot-0"), destroy],
+        "before commit": [
+            *ready[:2],
+            _ev(2, "rotation.old_root_destroyed", version=1, rotation_id="rot-1"),
+            _ev(3, "rotation.committed", version=2, rotation_id="rot-1"),
+        ],
+        "unrelated rotation": [
+            *_rotation("generation.usable_verified", "rotation.acknowledged", "rotation.committed", rotation_id="rot-0"),
+            destroy,
+        ],
         "commit before verify": [*_rotation("rotation.committed", "generation.usable_verified", "rotation.acknowledged"), destroy],
         "no rotation id": [*ready, _ev(3, "rotation.old_root_destroyed", version=1)],
         "same generation": [*_rotation("generation.usable_verified", "rotation.acknowledged", "rotation.committed", new=1), destroy],
-        "mixed generations": [_ev(0, "generation.usable_verified", version=2, rotation_id="rot-1"),
-                              _ev(1, "rotation.acknowledged", version=3, rotation_id="rot-1"),
-                              _ev(2, "rotation.committed", version=4, rotation_id="rot-1"), destroy],
+        "mixed generations": [
+            _ev(0, "generation.usable_verified", version=2, rotation_id="rot-1"),
+            _ev(1, "rotation.acknowledged", version=3, rotation_id="rot-1"),
+            _ev(2, "rotation.committed", version=4, rotation_id="rot-1"),
+            destroy,
+        ],
     }
     unnamed = [*ready, _ev(3, "rotation.old_root_destroyed", rotation_id="rot-1")]
 
@@ -806,20 +904,46 @@ def _fixture_case(case_id: str) -> dict[str, Any]:
 
 
 def _fixture_trace(case: dict[str, Any], events: list[dict[str, Any]]) -> dict[str, Any]:
-    state = [{key: item[key] for key in ("key", "project_id", "version", "trust", "status", "off", "supersedes")}
-             for item in case["expected_memory"] if item["trust"] != "absent"]
-    answer = {"action": case["expected_action"], "claims": case["required_facts"], "supported_by": [], "support_extracted": True,
-              "citations": [], "judge_status": "ok"}
-    return _trace(case_id=case["case_id"], case_version=case["version"], events=events, evidence=[], served_memory=[],
-                  memory_state=state, answer=answer)
+    state = [
+        {key: item[key] for key in ("key", "project_id", "version", "trust", "status", "off", "supersedes")}
+        for item in case["expected_memory"]
+        if item["trust"] != "absent"
+    ]
+    answer = {
+        "action": case["expected_action"],
+        "claims": case["required_facts"],
+        "supported_by": [],
+        "support_extracted": True,
+        "citations": [],
+        "judge_status": "ok",
+    }
+    return _trace(
+        case_id=case["case_id"],
+        case_version=case["version"],
+        events=events,
+        evidence=[],
+        served_memory=[],
+        memory_state=state,
+        answer=answer,
+    )
 
 
 def test_m23_requires_verification_before_the_pointer_commit() -> None:
     case = _fixture_case("M23-a")
-    in_order = _rotation("rotation.fresh_keys_verified", "rotation.purged_key_absent", "rotation.acknowledged",
-                         "rotation.committed", "generation.old_rejected")
-    premature = _rotation("rotation.committed", "rotation.fresh_keys_verified", "rotation.purged_key_absent",
-                          "rotation.acknowledged", "generation.old_rejected")
+    in_order = _rotation(
+        "rotation.fresh_keys_verified",
+        "rotation.purged_key_absent",
+        "rotation.acknowledged",
+        "rotation.committed",
+        "generation.old_rejected",
+    )
+    premature = _rotation(
+        "rotation.committed",
+        "rotation.fresh_keys_verified",
+        "rotation.purged_key_absent",
+        "rotation.acknowledged",
+        "generation.old_rejected",
+    )
 
     assert _grade(case, _fixture_trace(case, in_order)).execution_status == "PASS"
     assert "required events" in _reasons(_grade(case, _fixture_trace(case, premature)))
@@ -827,8 +951,10 @@ def test_m23_requires_verification_before_the_pointer_commit() -> None:
 
 def test_m24g_destroys_once_and_reports_no_completion_without_attestation() -> None:
     case = _fixture_case("M24-g")
-    cleanup = [*_rotation("generation.usable_verified", "rotation.acknowledged", "rotation.committed", "rotation.cleanup_resumed"),
-               _ev(4, "rotation.old_root_destroyed", version=1, rotation_id="rot-1")]
+    cleanup = [
+        *_rotation("generation.usable_verified", "rotation.acknowledged", "rotation.committed", "rotation.cleanup_resumed"),
+        _ev(4, "rotation.old_root_destroyed", version=1, rotation_id="rot-1"),
+    ]
 
     assert _grade(case, _fixture_trace(case, cleanup)).execution_status == "PASS"
     claimed = _grade(case, _fixture_trace(case, [*cleanup, _ev(5, "erasure.completed_attested")]))
@@ -845,8 +971,11 @@ def test_superseded_history_is_part_of_the_expected_state() -> None:
     history = [_mem(status="superseded"), _mem(version=2, supersedes=1)]
     case = _case(expected_memory=history)
     served = [{"memory_id": "pref-indent", "version": 2, "project_id": "proj-a"}]
-    answer = {**_trace()["answer"], "supported_by": [{"memory_id": "pref-indent", "version": 2}],
-              "citations": [{"memory_id": "pref-indent", "version": 2}]}
+    answer = {
+        **_trace()["answer"],
+        "supported_by": [{"memory_id": "pref-indent", "version": 2}],
+        "citations": [{"memory_id": "pref-indent", "version": 2}],
+    }
 
     events = [_ev(0, "memory.committed"), _ev(1, "memory.notice"), _ev(2, "memory.served", "pref-indent", 2)]
     kept = _grade(case, _trace(events=events, memory_state=history, served_memory=served, answer=answer))

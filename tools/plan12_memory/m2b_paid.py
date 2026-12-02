@@ -79,7 +79,9 @@ class Ceiling:
         """Reserve the next send's MAX_ROUTE_ATTEMPTS. A row sends at most once and settles before the next row, so nothing is pending."""
         bound = self.usd_settled + self.per_attempt_usd * (self.unknown_attempts + MAX_ROUTE_ATTEMPTS)
         if self.attempts_used + MAX_ROUTE_ATTEMPTS > self.attempts_max or bound > self.usd_max:
-            raise CapRefused(f"cannot reserve {MAX_ROUTE_ATTEMPTS} attempts: {self.attempts_used} used of {self.attempts_max}, worst case USD {bound} of {self.usd_max}")
+            raise CapRefused(
+                f"cannot reserve {MAX_ROUTE_ATTEMPTS} attempts: {self.attempts_used} used of {self.attempts_max}, worst case USD {bound} of {self.usd_max}"
+            )
 
     def settle(self, attempts: Sequence[Mapping[str, Any]]) -> None:
         """Attempts from Gateway evidence count against the attempt bound; an unknown amount is priced at the worst case. There is no
@@ -104,7 +106,9 @@ class Tariff:
         tokens = (getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None))
         if usage is None or None in tokens:
             return None
-        return str((Decimal(tokens[0]) * self.input_usd_per_million + Decimal(tokens[1]) * self.output_usd_per_million) / Decimal(1_000_000))
+        return str(
+            (Decimal(tokens[0]) * self.input_usd_per_million + Decimal(tokens[1]) * self.output_usd_per_million) / Decimal(1_000_000)
+        )
 
 
 D3_TARIFF: Final = Tariff("d3-haiku-5.5-uncached-2026-09-30", Decimal("0.50"), Decimal("2.50"))
@@ -138,9 +142,15 @@ class Guard:
     sent: list[dict[str, Any]] = field(default_factory=list)
     refusal: str | None = None
     receipts_at_refusal: int | None = None  # receipts after this index are the host's own records of a request never forwarded
-    expected_input_sha256: str | None = None  # the row's input from the launcher's dry preparation pass; anything else is refused (gate item 14)
-    write_input: Callable[[str, str], None] | None = None  # (input_sha256, text) to the sink outside the repository, before forwarding (item 15)
-    expected_cache_prefix_chars: Any = UNCHECKED  # the dry pass's cached-prefix boundary: the same text split elsewhere is refused (Codex round 124 B2)
+    expected_input_sha256: str | None = (
+        None  # the row's input from the launcher's dry preparation pass; anything else is refused (gate item 14)
+    )
+    write_input: Callable[[str, str], None] | None = (
+        None  # (input_sha256, text) to the sink outside the repository, before forwarding (item 15)
+    )
+    expected_cache_prefix_chars: Any = (
+        UNCHECKED  # the dry pass's cached-prefix boundary: the same text split elsewhere is refused (Codex round 124 B2)
+    )
 
     def __post_init__(self) -> None:
         if self.allowance not in (0, 1):  # Fable 5.2, CP1: the intra-row multi-send path is deleted
@@ -184,9 +194,19 @@ class Guard:
         # The host request identity the runner gives this send's receipts: the Q turn is one Chat request, so turn 1, wire attempt = dispatch
         # (AgentRunner._report_receipts; Codex CP1 attempt 4 finding 4).
         receipt_base = None if self.run_id is None else f"{self.run_id}:answer:1:{dispatch}"
-        entry: dict[str, Any] = {"dispatch": dispatch, "receipt_base": receipt_base, "route_request_id": binding.request_id, "input_sha256": _sha(text), "input_tokens_estimated": tokens,
-                                 "cache_prefix_chars": prefix_chars, "prefix_sha256": None if prefix_chars is None else _sha(text[:prefix_chars]),
-                                 "started": round(time.time(), 3), "finish_reason": None, "gateway_attempts": [], "error": None}
+        entry: dict[str, Any] = {
+            "dispatch": dispatch,
+            "receipt_base": receipt_base,
+            "route_request_id": binding.request_id,
+            "input_sha256": _sha(text),
+            "input_tokens_estimated": tokens,
+            "cache_prefix_chars": prefix_chars,
+            "prefix_sha256": None if prefix_chars is None else _sha(text[:prefix_chars]),
+            "started": round(time.time(), 3),
+            "finish_reason": None,
+            "gateway_attempts": [],
+            "error": None,
+        }
         self.sent.append(entry)
         started = time.perf_counter()
         try:
@@ -216,8 +236,14 @@ class NoSummaries:
 
 
 def _gateway_attempt(item: Any) -> dict[str, Any]:
-    return {"attempt": item.attempt, "gateway_request_id": item.gateway_request_id, "outcome": item.outcome, "http_status": item.http_status,
-            "provider_request_id": item.provider_request_id, "physical": item.outcome in PHYSICAL}
+    return {
+        "attempt": item.attempt,
+        "gateway_request_id": item.gateway_request_id,
+        "outcome": item.outcome,
+        "http_status": item.http_status,
+        "provider_request_id": item.provider_request_id,
+        "physical": item.outcome in PHYSICAL,
+    }
 
 
 def _jsonable(value: Any) -> Any:
@@ -287,27 +313,57 @@ def reconcile(sent: Sequence[Mapping[str, Any]], receipts: Sequence[Mapping[str,
             own = [i for i, r in enumerate(receipts) if i not in claimed and base is not None and _of_send(r, base)]
             claimed.update(own)
             problems.append(f"{rid}: no Gateway attempt reported")
-            attempts.extend({"route_request_id": rid, "attempt": None, "gateway_request_id": None, "outcome": None, "receipt_attempt_ids": [receipts[i]["attempt_id"] for i in own],
-                             "cost_usd": None, "reason": "no Gateway attempt reported"} for _ in range(MAX_ROUTE_ATTEMPTS))
+            attempts.extend(
+                {
+                    "route_request_id": rid,
+                    "attempt": None,
+                    "gateway_request_id": None,
+                    "outcome": None,
+                    "receipt_attempt_ids": [receipts[i]["attempt_id"] for i in own],
+                    "cost_usd": None,
+                    "reason": "no Gateway attempt reported",
+                }
+                for _ in range(MAX_ROUTE_ATTEMPTS)
+            )
             continue
         for attempt in entry["gateway_attempts"]:
 
             def fits(r: Mapping[str, Any], attempt: Mapping[str, Any] = attempt, base: str | None = base, rid: str = rid) -> bool:
                 usage = r.get("usage") or {}
-                return _base(r["attempt_id"]) == base and _ordinal(r["attempt_id"]) == str(attempt["attempt"]) \
-                    and r["gateway_request_id"] == attempt["gateway_request_id"] and _disposition_matches(attempt["outcome"], r["outcome"]) \
-                    and usage.get("route_request_id") in (None, rid) and usage.get("attempt") in (None, attempt["attempt"])
+                return (
+                    _base(r["attempt_id"]) == base
+                    and _ordinal(r["attempt_id"]) == str(attempt["attempt"])
+                    and r["gateway_request_id"] == attempt["gateway_request_id"]
+                    and _disposition_matches(attempt["outcome"], r["outcome"])
+                    and usage.get("route_request_id") in (None, rid)
+                    and usage.get("attempt") in (None, attempt["attempt"])
+                )
 
             matches = [i for i, r in enumerate(receipts) if i not in claimed and fits(r)]
             claimed.update(matches)
             cost = receipts[matches[0]]["cost_usd"] if len(matches) == 1 else None
-            reason = None if len(matches) == 1 else "no matching host receipt" if not matches else f"{len(matches)} host receipts match (charge unknown)"
+            reason = (
+                None
+                if len(matches) == 1
+                else "no matching host receipt"
+                if not matches
+                else f"{len(matches)} host receipts match (charge unknown)"
+            )
             if reason:
                 problems.append(f"{rid} attempt {attempt['attempt']}: {reason}")
             if attempt["physical"]:
-                attempts.append({"route_request_id": rid, "attempt": attempt["attempt"], "gateway_request_id": attempt["gateway_request_id"], "outcome": attempt["outcome"],
-                                 "receipt_attempt_ids": [receipts[i]["attempt_id"] for i in matches], "receipt_outcomes": [receipts[i]["outcome"] for i in matches],
-                                 "cost_usd": cost, "reason": reason})
+                attempts.append(
+                    {
+                        "route_request_id": rid,
+                        "attempt": attempt["attempt"],
+                        "gateway_request_id": attempt["gateway_request_id"],
+                        "outcome": attempt["outcome"],
+                        "receipt_attempt_ids": [receipts[i]["attempt_id"] for i in matches],
+                        "receipt_outcomes": [receipts[i]["outcome"] for i in matches],
+                        "cost_usd": cost,
+                        "reason": reason,
+                    }
+                )
     unclaimed = [r for i, r in enumerate(receipts) if i not in claimed]
     problems.extend(f"host receipt {r['attempt_id']} ({r['outcome']}) matches no Gateway attempt" for r in unclaimed)
     return {"attempts": attempts, "unclaimed_receipts": unclaimed, "problems": problems}
@@ -366,7 +422,9 @@ def emitted_answer(stop_reason: str | None, text: str | None, required: Sequence
     is an emitted answer."""
     if not text:
         return False
-    notices = {blocking_from_diagnostics((WorkspaceReferenceDiagnostic(path, WorkspaceReferenceStatus.TOO_LARGE, (path,)),)) for path in required}
+    notices = {
+        blocking_from_diagnostics((WorkspaceReferenceDiagnostic(path, WorkspaceReferenceStatus.TOO_LARGE, (path,)),)) for path in required
+    }
     return (stop_reason, text.strip()) not in notices
 
 
@@ -383,7 +441,10 @@ def terminal(row: Mapping[str, Any], *, expected_stop: str | None = None) -> tup
         return "incomplete", f"{row['logical_requests']} logical requests, {row['expected_logical_requests']} expected"
     if row["expected_logical_requests"] == 0:
         if row["stop_reason"] != expected_stop or row["emitted_answer"]:
-            return "incomplete", f"zero calls with stop {row['stop_reason']!r} and emitted answer {row['emitted_answer']}; expected {expected_stop!r} and none"
+            return (
+                "incomplete",
+                f"zero calls with stop {row['stop_reason']!r} and emitted answer {row['emitted_answer']}; expected {expected_stop!r} and none",
+            )
         return "expected_zero_call", row["stop_reason"]
     if any(a["cost_usd"] is None for a in row["attempts"]):
         return "incomplete", "an attempt's cost is unknown"
@@ -392,21 +453,53 @@ def terminal(row: Mapping[str, Any], *, expected_stop: str | None = None) -> tup
     return "settled", None
 
 
-def run_one(case: Mapping[str, Any], arm: str, *, position: int, gateway: Any, approved: Approved, model: str, packer: Any, binder: Any, workspace: Path,
-            ceiling: Ceiling, allowance: int, release: str = "Q", expected_input_sha256: str | None = None,
-            write_input: Callable[[str, str], None] | None = None, observe_context: Callable[[Any, Any], None] | None = None,
-            expected_cache_prefix_chars: Any = UNCHECKED) -> dict[str, Any]:
+def run_one(
+    case: Mapping[str, Any],
+    arm: str,
+    *,
+    position: int,
+    gateway: Any,
+    approved: Approved,
+    model: str,
+    packer: Any,
+    binder: Any,
+    workspace: Path,
+    ceiling: Ceiling,
+    allowance: int,
+    release: str = "Q",
+    expected_input_sha256: str | None = None,
+    write_input: Callable[[str, str], None] | None = None,
+    observe_context: Callable[[Any, Any], None] | None = None,
+    expected_cache_prefix_chars: Any = UNCHECKED,
+) -> dict[str, Any]:
     """One logical request through the real runner, its Gateway client wrapped in the Guard. The frozen schedule allows at most one send
     per row, enforced by the Guard (Codex CP1 attempt 3 finding 3). Any failure of the run, an accounting integrity error included, still yields
     its row with every receipt the host reported, so the sink keeps it before the run stops (finding 4). `observe_context` is the runner's
     own workspace-context observer, through which the launcher takes the row's pack."""
     receipts: list[Any] = []  # the Guard refuses any allowance but 0 or 1 at construction
     run_id = f"m2b-q-{case['case_id']}-{arm}"
-    guard = Guard(gateway, approved, ceiling, allowance, receipts, run_id, expected_input_sha256=expected_input_sha256, write_input=write_input,
-                  expected_cache_prefix_chars=expected_cache_prefix_chars)
-    request = AgentRunRequest(run_id=run_id, task=case["task"], execution_mode=ExecutionMode.CHAT, workspace_root=workspace,
-                              max_planning_turns=1, max_cost_usd=ceiling.usd_max)
-    runner = AgentRunner(gateway_client=guard, model=model, state_store=InMemoryAgentStateStore(), workspace_context_observer=observe_context)
+    guard = Guard(
+        gateway,
+        approved,
+        ceiling,
+        allowance,
+        receipts,
+        run_id,
+        expected_input_sha256=expected_input_sha256,
+        write_input=write_input,
+        expected_cache_prefix_chars=expected_cache_prefix_chars,
+    )
+    request = AgentRunRequest(
+        run_id=run_id,
+        task=case["task"],
+        execution_mode=ExecutionMode.CHAT,
+        workspace_root=workspace,
+        max_planning_turns=1,
+        max_cost_usd=ceiling.usd_max,
+    )
+    runner = AgentRunner(
+        gateway_client=guard, model=model, state_store=InMemoryAgentStateStore(), workspace_context_observer=observe_context
+    )
     stop_reason: str | None
     answer: str | None
     error: str | None = None
@@ -420,41 +513,90 @@ def run_one(case: Mapping[str, Any], arm: str, *, position: int, gateway: Any, a
         stop_reason, answer, error = None, None, type(failure).__name__
     host = [receipt_row(r) for r in receipts]
     cut = guard.receipts_at_refusal
-    forwarded, unforwarded = (host, []) if cut is None else (host[:cut], host[cut:])  # the host's own record of a refused request is no charge
+    forwarded, unforwarded = (
+        (host, []) if cut is None else (host[:cut], host[cut:])
+    )  # the host's own record of a refused request is no charge
     reconciled = reconcile(guard.sent, forwarded)
     ceiling.settle(reconciled["attempts"])  # attempts from Gateway evidence only
-    return {"release": release, "case_id": case["case_id"], "arm": arm, "position": position, "logical_request_id": run_id,
-            "logical_requests": len(guard.sent), "sent": guard.sent, "host_receipts": host, "attempts": reconciled["attempts"],
-            "reconciliation": {"unclaimed_receipt_ids": [r["attempt_id"] for r in reconciled["unclaimed_receipts"]], "problems": reconciled["problems"],
-                               "unforwarded_receipt_ids": [r["attempt_id"] for r in unforwarded]},
-            "settlement": settlement(reconciled["attempts"], reconciled["problems"]),
-            "guard_refusal": guard.refusal, "error": error, "stop_reason": stop_reason, "answer": answer}
+    return {
+        "release": release,
+        "case_id": case["case_id"],
+        "arm": arm,
+        "position": position,
+        "logical_request_id": run_id,
+        "logical_requests": len(guard.sent),
+        "sent": guard.sent,
+        "host_receipts": host,
+        "attempts": reconciled["attempts"],
+        "reconciliation": {
+            "unclaimed_receipt_ids": [r["attempt_id"] for r in reconciled["unclaimed_receipts"]],
+            "problems": reconciled["problems"],
+            "unforwarded_receipt_ids": [r["attempt_id"] for r in unforwarded],
+        },
+        "settlement": settlement(reconciled["attempts"], reconciled["problems"]),
+        "guard_refusal": guard.refusal,
+        "error": error,
+        "stop_reason": stop_reason,
+        "answer": answer,
+    }
 
 
-def run(cases: Sequence[Mapping[str, Any]], *, u_equals_b: bool, outline_available: bool, gateway: Any, approved: Approved, model: str,
-        packer_for: Callable[[Mapping[str, Any], str], Any], binder_for: Callable[[Mapping[str, Any], str], Any],
-        workspace_for: Callable[[Mapping[str, Any]], Path], ceiling: Ceiling, write: Callable[[Mapping[str, Any]], None],
-        write_answers: Callable[[Mapping[str, Any]], None], release: str = "Q", write_input: Callable[[str, str], None] | None = None,
-        expected_inputs: Mapping[tuple[str, str], Mapping[str, Any]] | None = None, observe_context: Callable[[Any, Any], None] | None = None,
-        row_evidence: Callable[[Mapping[str, Any], str, Mapping[str, Any]], Mapping[str, Any]] | None = None,
-        order: Sequence[tuple[str, str, int]] | None = None, allowances: Mapping[tuple[str, str], int] | None = None,
-        schema: str = "plan12-memory-m2b.paid-attempts.v2", header: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def run(
+    cases: Sequence[Mapping[str, Any]],
+    *,
+    u_equals_b: bool,
+    outline_available: bool,
+    gateway: Any,
+    approved: Approved,
+    model: str,
+    packer_for: Callable[[Mapping[str, Any], str], Any],
+    binder_for: Callable[[Mapping[str, Any], str], Any],
+    workspace_for: Callable[[Mapping[str, Any]], Path],
+    ceiling: Ceiling,
+    write: Callable[[Mapping[str, Any]], None],
+    write_answers: Callable[[Mapping[str, Any]], None],
+    release: str = "Q",
+    write_input: Callable[[str, str], None] | None = None,
+    expected_inputs: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
+    observe_context: Callable[[Any, Any], None] | None = None,
+    row_evidence: Callable[[Mapping[str, Any], str, Mapping[str, Any]], Mapping[str, Any]] | None = None,
+    order: Sequence[tuple[str, str, int]] | None = None,
+    allowances: Mapping[tuple[str, str], int] | None = None,
+    schema: str = "plan12-memory-m2b.paid-attempts.v2",
+    header: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """The whole release in its frozen order. Stops at the first row that is not settled or an expected zero call. With `expected_inputs`
     (the launcher's dry preparation pass, gate item 14), each row's Guard forwards only that row's input with that row's prefix boundary;
     a row the pass did not prepare has none, so it is refused. `row_evidence` adds the launcher's observation (pack, epoch, tree) to each
     row before it is written. `order` and `allowances` (Plan 12.15, m2c-v1) are another contract's frozen schedule and per-row send
     allowances; without them the M2b schedule runs. `header` is recorded on the report before the first row."""
     by_id = {case["case_id"]: case for case in cases}
-    expected = dict(allowances) if allowances is not None else expected_calls(cases, u_equals_b=u_equals_b, outline_available=outline_available)
+    expected = (
+        dict(allowances) if allowances is not None else expected_calls(cases, u_equals_b=u_equals_b, outline_available=outline_available)
+    )
     report: dict[str, Any] = {"schema": schema, **(header or {}), "release": release, "u_equals_b": u_equals_b, "rows": [], "stopped": None}
     answers: dict[str, str | None] = {}
-    for case_id, arm, position in (schedule(cases, u_equals_b=u_equals_b) if order is None else order):
+    for case_id, arm, position in schedule(cases, u_equals_b=u_equals_b) if order is None else order:
         case = by_id[case_id]
         prepared = None if expected_inputs is None else expected_inputs.get((case_id, arm))
-        row = run_one(case, arm, position=position, gateway=gateway, approved=approved, model=model, packer=packer_for(case, arm), binder=binder_for(case, arm),
-                      workspace=workspace_for(case), ceiling=ceiling, allowance=expected[(case_id, arm)], release=release, write_input=write_input,
-                      expected_input_sha256=None if expected_inputs is None else (prepared or {}).get("input_sha256", "not prepared by the dry pass"),
-                      expected_cache_prefix_chars=UNCHECKED if prepared is None else prepared["cache_prefix_chars"], observe_context=observe_context)
+        row = run_one(
+            case,
+            arm,
+            position=position,
+            gateway=gateway,
+            approved=approved,
+            model=model,
+            packer=packer_for(case, arm),
+            binder=binder_for(case, arm),
+            workspace=workspace_for(case),
+            ceiling=ceiling,
+            allowance=expected[(case_id, arm)],
+            release=release,
+            write_input=write_input,
+            expected_input_sha256=None if expected_inputs is None else (prepared or {}).get("input_sha256", "not prepared by the dry pass"),
+            expected_cache_prefix_chars=UNCHECKED if prepared is None else prepared["cache_prefix_chars"],
+            observe_context=observe_context,
+        )
         row["expected_logical_requests"] = expected[(case_id, arm)]
         answer = row.pop("answer")
         answers[f"{case_id}/{arm}"] = answer
@@ -468,7 +610,10 @@ def run(cases: Sequence[Mapping[str, Any]], *, u_equals_b: bool, outline_availab
         try:
             write_answers(answers)
         except Exception as failure:  # noqa: BLE001 - kept on the record; the run stops and the Gateway ledger holds any charge
-            report["stopped"] = {"at": [case_id, arm], "reason": f"the answers sink could not be written ({type(failure).__name__}); the Gateway ledger is the authority"}
+            report["stopped"] = {
+                "at": [case_id, arm],
+                "reason": f"the answers sink could not be written ({type(failure).__name__}); the Gateway ledger is the authority",
+            }
             write(report)
             break
         if row["terminal"] not in {"settled", "expected_zero_call", "failed"} or (row["terminal"] == "failed" and row["logical_requests"]):
@@ -476,7 +621,11 @@ def run(cases: Sequence[Mapping[str, Any]], *, u_equals_b: bool, outline_availab
             break
     if u_equals_b:
         report["aliases"] = {"U": "B"}
-    report["ceiling"] = {"attempts_used": ceiling.attempts_used, "usd_settled": str(ceiling.usd_settled), "unknown_attempts": ceiling.unknown_attempts}
+    report["ceiling"] = {
+        "attempts_used": ceiling.attempts_used,
+        "usd_settled": str(ceiling.usd_settled),
+        "unknown_attempts": ceiling.unknown_attempts,
+    }
     write(report)
     return report
 

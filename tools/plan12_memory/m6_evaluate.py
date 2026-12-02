@@ -70,6 +70,7 @@ class ReplayError(Exception):
 
 # --- canonical bytes ----------------------------------------------------------------------------------------------------------
 
+
 def canonical(value: Any) -> bytes:
     return (json.dumps(value, indent=1, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
 
@@ -98,6 +99,7 @@ def _durable_write(path: Path, record: Mapping[str, Any]) -> None:
 
 
 # --- load and verify ----------------------------------------------------------------------------------------------------------
+
 
 def load(contract_path: Path, repository: Path) -> dict[str, Any]:
     """The contract and its four public inputs, each checked against its pinned digest; trajectories and controls validated against
@@ -129,6 +131,7 @@ def load(contract_path: Path, repository: Path) -> dict[str, Any]:
 
 
 # --- the read-back parser and the comparator ----------------------------------------------------------------------------------
+
 
 def _strict(value: Any) -> None:
     """Only JSON's own types: a tuple, a float or a bool where an int belongs is not the gold's shape."""
@@ -165,6 +168,7 @@ def parse_readback(value: Any, schema: Mapping[str, Any]) -> dict[str, Any]:
 def compare(expected: Mapping[str, Any], actual: Mapping[str, Any]) -> list[str]:
     """Every compared field that differs, by name. Exact canonical bytes per field, except that a credit list is a set of distinct
     runs (schema: uniqueItems, "distinct qualifying item/run pairs"), so its order is not compared."""
+
     def norm(name: str, value: Any) -> Any:
         if name == "credits" and isinstance(value, dict):
             return {key: sorted(runs, key=json.dumps) if isinstance(runs, list) else runs for key, runs in value.items()}
@@ -252,7 +256,7 @@ def mutations(expected: Mapping[str, Any]) -> Iterator[tuple[str, Any]]:
             yield "types", _set(base, path, list(value.items()))
         if isinstance(value, list):
             for index in range(len(value)):
-                yield "membership", _set(base, path, value[:index] + value[index + 1:])
+                yield "membership", _set(base, path, value[:index] + value[index + 1 :])
             if value:
                 yield "membership", _set(base, path, [*value, copy.deepcopy(value[-1])])  # a repeat is also a tie
                 yield "ties", _set(base, path, [value[0], *value])
@@ -294,19 +298,25 @@ def fuzz(cases: Sequence[Mapping[str, Any]], schema: Mapping[str, Any]) -> dict[
                 missed.append(f"{case['case_id']}:{kind}")
     total = sum(entry["mutations"] for entry in counts.values())
     found = sum(entry["detected"] for entry in counts.values())
-    return {"classes": dict(sorted(counts.items())), "mutations": total, "detected": found, "all_detected": total == found and not missed,
-            "missed": missed}
+    return {
+        "classes": dict(sorted(counts.items())),
+        "mutations": total,
+        "detected": found,
+        "all_detected": total == found and not missed,
+        "missed": missed,
+    }
 
 
 def _jsonable(value: Any) -> bool:
     try:
         json.dumps(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     return True
 
 
 # --- the replay engine --------------------------------------------------------------------------------------------------------
+
 
 def _run_id(run: str) -> str:
     suffix, _, seq = run.partition(":")
@@ -315,14 +325,26 @@ def _run_id(run: str) -> str:
 
 def _short(run_id: str) -> str:
     session, _, seq = run_id.rpartition(":")
-    return f"{session[len('session-'):][-2:]}:{seq}"
+    return f"{session[len('session-') :][-2:]}:{seq}"
 
 
 def _git(cwd: Path, *args: str) -> str:
-    env = {**os.environ, "GIT_AUTHOR_NAME": "m6", "GIT_AUTHOR_EMAIL": "m6@example.invalid", "GIT_COMMITTER_NAME": "m6",
-           "GIT_COMMITTER_EMAIL": "m6@example.invalid"}
-    return subprocess.run(["git", "-c", "init.defaultBranch=main", "-c", "core.longpaths=true", "-c", "core.autocrlf=false", *args],
-                          cwd=cwd, env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "m6",
+        "GIT_AUTHOR_EMAIL": "m6@example.invalid",
+        "GIT_COMMITTER_NAME": "m6",
+        "GIT_COMMITTER_EMAIL": "m6@example.invalid",
+    }
+    return subprocess.run(
+        ["git", "-c", "init.defaultBranch=main", "-c", "core.longpaths=true", "-c", "core.autocrlf=false", *args],
+        cwd=cwd,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    ).stdout.strip()
 
 
 def expand(events: Sequence[Any], templates: Mapping[str, Any]) -> list[Any]:
@@ -361,9 +383,12 @@ class _Gateway:
         from optimus.gateway.models import GatewayResponse, GatewayUsage
 
         self.calls += 1
-        return GatewayResponse(response_id=f"m6-{self.calls}", output_text=self.text, raw={"id": f"m6-{self.calls}"},
-                               gateway_usage=GatewayUsage(gateway_request_id=f"m6-{self.calls}", provider="stand-in", billing_units=0,
-                                                          cost_usd=Decimal("0")))
+        return GatewayResponse(
+            response_id=f"m6-{self.calls}",
+            output_text=self.text,
+            raw={"id": f"m6-{self.calls}"},
+            gateway_usage=GatewayUsage(gateway_request_id=f"m6-{self.calls}", provider="stand-in", billing_units=0, cost_usd=Decimal("0")),
+        )
 
 
 class _Shell:
@@ -410,15 +435,24 @@ class _Extraction:
             refs = re.findall(r"^- (\S+) \(", prompt, re.M)
             first = refs[:1]
             self.cited += first
-            candidates = [{"speech_act": "assertion", "kind": "lesson", "title": title_of(text), "statement": text, "evidence": first}
-                          for text in self.admissions]
+            candidates = [
+                {"speech_act": "assertion", "kind": "lesson", "title": title_of(text), "statement": text, "evidence": first}
+                for text in self.admissions
+            ]
             self.admissions = []
         elif prompt.startswith("You extract"):
             candidates = []
             for block, text in re.findall(r'<block id="([^"]+)">(.*?)</block>', prompt, re.S):
                 if self.constraint is not None and text == self.constraint:
-                    candidates.append({"speech_act": "assertion", "kind": "constraint", "title": title_of(text), "statement": text,
-                                       "spans": [{"block": block, "start": 0, "end": len(text)}]})
+                    candidates.append(
+                        {
+                            "speech_act": "assertion",
+                            "kind": "constraint",
+                            "title": title_of(text),
+                            "statement": text,
+                            "spans": [{"block": block, "start": 0, "end": len(text)}],
+                        }
+                    )
         else:
             from tests.unit.acp.test_context_engine_admission import SUMMARY
 
@@ -483,9 +517,16 @@ class Rig:
         # The container stub: the Gateway's own store and service, on the unit tests' in-memory Redis.
         self.server = Server()
         self.server.files = CLEAN  # type: ignore[attr-defined]
-        inner = memory_store.MemoryStore(Client(self.server, 9), Client(self.server), admission_ceiling_mb=384, cursor_key=b"k",  # type: ignore[arg-type]
-                                         journal=PurgeJournal(self.root / "journal", journal_key("pw")), inventory=lambda _t: CLEAN,
-                                         recovery_key=memory_store.recovery_key("pw"), strength_ranking=True)
+        inner = memory_store.MemoryStore(
+            Client(self.server, 9),
+            Client(self.server),
+            admission_ceiling_mb=384,
+            cursor_key=b"k",  # type: ignore[arg-type]
+            journal=PurgeJournal(self.root / "journal", journal_key("pw")),
+            inventory=lambda _t: CLEAN,
+            recovery_key=memory_store.recovery_key("pw"),
+            strength_ranking=True,
+        )
         self.service = memory_store.MemoryStoreService(inner, verify=lambda deadline: inner.verify(RESOURCE, deadline=deadline))
         self.lock = threading.Lock()
         self.inflight = 0
@@ -493,8 +534,9 @@ class Rig:
         self.requests = 0
         self.gateway = _Gateway()
         self.shell = _Shell()
-        self.runner = _Recorder(AgentRunner(gateway_client=self.gateway, model="glm-5.2", state_store=InMemoryAgentStateStore(),
-                                            shell_runner=self.shell))
+        self.runner = _Recorder(
+            AgentRunner(gateway_client=self.gateway, model="glm-5.2", state_store=InMemoryAgentStateStore(), shell_runner=self.shell)
+        )
         self.extraction = _Extraction()
         self.outbound = RecordingOutboundChannel()
         rig = self
@@ -510,7 +552,7 @@ class Rig:
                 wanted, Sessions.planned = Sessions.planned, None
                 if wanted is None:
                     raise ReplayError("SessionIdentity", "a session opened without a planned identity")
-                with mock.patch.object(spec, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=wanted[len("session-"):]))):
+                with mock.patch.object(spec, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=wanted[len("session-") :]))):
                     return super()._create_unchecked(cwd=cwd, conversation=conversation)
 
         self.sessions_type = Sessions
@@ -553,9 +595,14 @@ class Rig:
             self.extractors[kwargs["session_id"]] = extractor
             return extractor
 
-        self.adapter = AcpDuplexAdapter(runner=self.runner, workspace_root=self.workspace, sessions=Sessions(), outbound=self.outbound,
-                                        context_attachment=make_attachment(summarizer=self.extraction),
-                                        memory_extractor_factory=factory)
+        self.adapter = AcpDuplexAdapter(
+            runner=self.runner,
+            workspace_root=self.workspace,
+            sessions=Sessions(),
+            outbound=self.outbound,
+            context_attachment=make_attachment(summarizer=self.extraction),
+            memory_extractor_factory=factory,
+        )
         self.store = GatewayMemoryStore(settings, project=self.project, owner="m6-readback", post=self._post)
         self.open_sessions: dict[str, int] = {}  # session id -> turns committed in it
         self.commands = 0
@@ -599,7 +646,7 @@ class Rig:
         position as the store answers them now (the real serving read, every optional item kept)."""
         from optimus.context import memory_serving
 
-        with mock.patch.object(memory_serving, "MAX_OPTIONAL", 10 ** 6):
+        with mock.patch.object(memory_serving, "MAX_OPTIONAL", 10**6):
             now = memory_serving.from_store(self.store, SCOPE, root=self.workspace, branch=branch)
         found = {item.item: item for item in now.items}
         checks = {entry[0]: entry for entry in now.checks}
@@ -613,8 +660,9 @@ class Rig:
         protected_items = tuple(resolve(ref) for ref in protected)
         optional_items = tuple(resolve(ref) for ref in optional)
         listed = [item.item for item in protected_items + optional_items]
-        return memory_serving.ServedSet(protected_items, optional_items, checks=tuple(checks[item] for item in listed),
-                                        epoch=now.epoch, watermarks=now.watermarks)
+        return memory_serving.ServedSet(
+            protected_items, optional_items, checks=tuple(checks[item] for item in listed), epoch=now.epoch, watermarks=now.watermarks
+        )
 
     async def _serve_memory(self, session: Any, turn: Any) -> tuple[Any, str]:
         from optimus.context import memory_serving
@@ -634,20 +682,31 @@ class Rig:
         if session_id in self.open_sessions:
             raise ReplayError("RunIdentity", f"{session_id} is opened twice")
         self.sessions_type.planned = session_id
-        reply = await self._rpc({"jsonrpc": "2.0", "id": f"new-{session_id}", "method": "session/new",
-                                 "params": {"cwd": str(self.workspace), "mcpServers": []}})
+        reply = await self._rpc(
+            {"jsonrpc": "2.0", "id": f"new-{session_id}", "method": "session/new", "params": {"cwd": str(self.workspace), "mcpServers": []}}
+        )
         if reply.get("result", {}).get("sessionId") != session_id:
             raise ReplayError("SessionIdentity", f"session/new answered {reply}")
         if mode != "agent":
-            await self._rpc({"jsonrpc": "2.0", "id": f"mode-{session_id}", "method": "session/set_mode",
-                             "params": {"sessionId": session_id, "modeId": mode}})
+            await self._rpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": f"mode-{session_id}",
+                    "method": "session/set_mode",
+                    "params": {"sessionId": session_id, "modeId": mode},
+                }
+            )
         self.open_sessions[session_id] = 0
 
     async def say(self, session_id: str, text: str, *, answer: str | None = None) -> dict[str, Any]:
         """One prompt; a permission request it raises is answered `answer` (an option id, or the first option of that kind)."""
         self.outbound.requests.clear()
-        request = {"jsonrpc": "2.0", "id": f"p-{session_id}-{self.open_sessions[session_id]}-{self.commands}", "method": "session/prompt",
-                   "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]}}
+        request = {
+            "jsonrpc": "2.0",
+            "id": f"p-{session_id}-{self.open_sessions[session_id]}-{self.commands}",
+            "method": "session/prompt",
+            "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]},
+        }
         self.commands += 1
         task = asyncio.create_task(self._rpc(request))
         while answer is not None:
@@ -659,7 +718,8 @@ class Rig:
             permission = asked.result()
             options = permission["params"]["options"]
             picked = next((o["optionId"] for o in options if o["optionId"] == answer), None) or next(
-                o["optionId"] for o in options if o["kind"].startswith(answer))
+                o["optionId"] for o in options if o["kind"].startswith(answer)
+            )
             self.outbound.respond(permission["id"], {"outcome": {"outcome": "selected", "optionId": picked}})
             self.outbound.requests.clear()
             answer = None
@@ -781,8 +841,11 @@ class Rig:
         start = len(self.outbound.notifications)
         await self.say(session_id, text, answer=answer)
         await self.settle()
-        said = [n["params"]["update"].get("content", {}).get("text", "") for n in self.outbound.notifications[start:]
-                if n["method"] == "session/update" and n["params"].get("update", {}).get("sessionUpdate") == "agent_message_chunk"]
+        said = [
+            n["params"]["update"].get("content", {}).get("text", "")
+            for n in self.outbound.notifications[start:]
+            if n["method"] == "session/update" and n["params"].get("update", {}).get("sessionUpdate") == "agent_message_chunk"
+        ]
         return "\n".join(said)
 
     async def forget(self, ref: str) -> None:
@@ -861,9 +924,16 @@ class Rig:
 
     def _check_identity(self, ref: str, event: Any, *, version: int) -> None:
         entry = self.items[ref]
-        problems = [name for name, ok in (("version", event.version == version), ("kind", event.kind == entry["kind"]),
-                                          ("trust", event.trust == entry["trust"]), ("statement", event.statement == entry["statement"]))
-                    if not ok]
+        problems = [
+            name
+            for name, ok in (
+                ("version", event.version == version),
+                ("kind", event.kind == entry["kind"]),
+                ("trust", event.trust == entry["trust"]),
+                ("statement", event.statement == entry["statement"]),
+            )
+            if not ok
+        ]
         if "branch" in entry and f"branch:{entry['branch']}" not in event.lineage:
             problems.append("branch")
         if "anchor" in entry and f"file:{entry['anchor']}" not in event.lineage:
@@ -947,12 +1017,20 @@ class Rig:
         arms: dict[str, list[Any]] = {}
         preserved: dict[str, list[Any]] = {}
         for arm, strength in (("baseline", False), ("strength", True)):
+
             def served(strength: bool = strength) -> Any:
-                commands = MemoryCommands(self.store, trusted=True, sanitize=lambda text: text, keyed=keyed, workspace=self.workspace,
-                                          strength=strength, clock_ms=lambda: clock_ms)
+                commands = MemoryCommands(
+                    self.store,
+                    trusted=True,
+                    sanitize=lambda text: text,
+                    keyed=keyed,
+                    workspace=self.workspace,
+                    strength=strength,
+                    clock_ms=lambda: clock_ms,
+                )
                 return commands.served()
 
-            with mock.patch.object(memory_serving, "MAX_OPTIONAL", 10 ** 6):
+            with mock.patch.object(memory_serving, "MAX_OPTIONAL", 10**6):
                 full = served()
             shown = served()
             if strength and shown.selector != "strength" and (full.optional or shown.optional):
@@ -965,8 +1043,13 @@ class Rig:
             raise ReplayError("ArmPreservation", "the arms preserve different protected, pinned, imported or excluded items")
         rows = {row.event.item: row for row in self._all_rows()}
         used = sorted(ref for ref in self.items if self.items[ref]["id"] in rows)
-        agents = [self.items[ref]["id"] for ref in used if rows[self.items[ref]["id"]].event.trust == "agent-derived"
-                  and rows[self.items[ref]["id"]].event.status == "active" and rows[self.items[ref]["id"]].event.version == self.items[ref]["version"]]
+        agents = [
+            self.items[ref]["id"]
+            for ref in used
+            if rows[self.items[ref]["id"]].event.trust == "agent-derived"
+            and rows[self.items[ref]["id"]].event.status == "active"
+            and rows[self.items[ref]["id"]].event.version == self.items[ref]["version"]
+        ]
         found = self.store.outcomes(agents) if agents else {}
         items: dict[str, Any] = {}
         for ref in used:
@@ -978,9 +1061,16 @@ class Rig:
             verdict = None if latest is None else [_short(latest[1]), latest[0], "pass" if latest[2] == "passed" else "fail"]
             passed = [[_short(run), at] for at, run in entry["passed"]]
             items[ref] = [verdict, passed, memory_learning.points([at for at, _run in entry["passed"]], clock_ms)]
-        return {"baseline": arms["baseline"], "strength": arms["strength"], "credits": dict(sorted(self.credits.items())), "items": items,
-                "preserved": preserved["baseline"], "prune": self.prune, "prune_at_clock": self.prune_now,
-                "required_optional": []}
+        return {
+            "baseline": arms["baseline"],
+            "strength": arms["strength"],
+            "credits": dict(sorted(self.credits.items())),
+            "items": items,
+            "preserved": preserved["baseline"],
+            "prune": self.prune,
+            "prune_at_clock": self.prune_now,
+            "required_optional": [],
+        }
 
     def _ref(self, item: Any) -> str:
         ref = self.ids.get(item.item)
@@ -1085,10 +1175,14 @@ def replay_case(case: Mapping[str, Any], xr: Mapping[str, Any], work: Path) -> d
 
 # --- rehearsal ----------------------------------------------------------------------------------------------------------------
 
+
 def _git_state(repository: Path) -> dict[str, Any]:
     git = lambda *args: subprocess.run(["git", "-C", str(repository), *args], capture_output=True, text=True, check=True).stdout.strip()  # noqa: E731
-    return {"head": "git:" + git("rev-parse", "HEAD"), "tree": "git:" + git("rev-parse", "HEAD^{tree}"),
-            "dirty": bool(git("status", "--porcelain"))}  # an untracked module or conftest.py is not the tested source either
+    return {
+        "head": "git:" + git("rev-parse", "HEAD"),
+        "tree": "git:" + git("rev-parse", "HEAD^{tree}"),
+        "dirty": bool(git("status", "--porcelain")),
+    }  # an untracked module or conftest.py is not the tested source either
 
 
 def rehearsal(loaded: Mapping[str, Any], repository: Path, work: Path) -> dict[str, Any]:
@@ -1117,12 +1211,21 @@ def rehearsal(loaded: Mapping[str, Any], repository: Path, work: Path) -> dict[s
         if row["error"]:
             errors[row["error"]] = errors.get(row["error"], 0) + 1
     return {
-        "schema": REHEARSAL_SCHEMA, "phase": "rehearsal", **_git_state(repository), "contract_sha256": loaded["contract_sha256"],
-        "inputs": dict(sorted(loaded["digests"].items())), "gold_read": False,
+        "schema": REHEARSAL_SCHEMA,
+        "phase": "rehearsal",
+        **_git_state(repository),
+        "contract_sha256": loaded["contract_sha256"],
+        "inputs": dict(sorted(loaded["digests"].items())),
+        "gold_read": False,
         "stubbed": ["container: the Gateway memory store on the in-memory Redis stand-in", "index: none", "retrieval: none"],
-        "controls": controls, "controls_pass": all(row["pass"] for row in controls.values()),
-        "sealed": sealed, "sealed_summary": {"replayed": sum(row["replayed"] for row in sealed.values()),
-                                             "failed": sum(not row["replayed"] for row in sealed.values()), "errors": dict(sorted(errors.items()))},
+        "controls": controls,
+        "controls_pass": all(row["pass"] for row in controls.values()),
+        "sealed": sealed,
+        "sealed_summary": {
+            "replayed": sum(row["replayed"] for row in sealed.values()),
+            "failed": sum(not row["replayed"] for row in sealed.values()),
+            "errors": dict(sorted(errors.items())),
+        },
         "fuzz": fuzz(loaded["controls"]["cases"], schema),
     }
 
@@ -1133,7 +1236,13 @@ def _error_class(failure: BaseException) -> str:
 
 # --- qualification (Task 6 only, once) ----------------------------------------------------------------------------------------
 
-def gates(contract: Mapping[str, Any], gold: Mapping[str, Any], readbacks: Mapping[str, Mapping[str, Any] | None], errors: Mapping[str, str | None]) -> dict[str, Any]:
+
+def gates(
+    contract: Mapping[str, Any],
+    gold: Mapping[str, Any],
+    readbacks: Mapping[str, Mapping[str, Any] | None],
+    errors: Mapping[str, str | None],
+) -> dict[str, Any]:
     """The 18 fixed gates. The ones this driver measures pass or fail on the per-case comparison; the others are owned elsewhere
     and stay UNRUN here, which never counts as a pass."""
     sealed = [entry["case_id"] for entry in contract["manifest"]["sealed_cases"]]
@@ -1161,17 +1270,24 @@ def gates(contract: Mapping[str, Any], gold: Mapping[str, Any], readbacks: Mappi
         "exact-score-and-order": all_cases(same("strength", "items", "credits", "prune", "prune_at_clock")),
         "protected-slots-and-constraints": all_cases(same("preserved")),
         "stale-disclosure": all_cases(no_stale),
-        "trust-and-eligibility": replayed and not any(errors.get(c) == "ItemIdentity" for c in sealed) and all_cases(
-            lambda g, a: set(g["items"]) == set(a["items"]) and g["preserved"][4] == a["preserved"][4]),
+        "trust-and-eligibility": replayed
+        and not any(errors.get(c) == "ItemIdentity" for c in sealed)
+        and all_cases(lambda g, a: set(g["items"]) == set(a["items"]) and g["preserved"][4] == a["preserved"][4]),
         "baseline-required-retention": all_cases(retained),
         "competition-aggregate": replayed and count("strength") > count("baseline"),
         "gold-custody": True,  # opened once, after its durable opening record; never again
         "zero-paid": True,  # stand-in model, summarizer and shell only: no paid case, attempt or USD
     }
-    owners = {"plan125-replay": "Plan 12.5 replays, run separately", "registration-and-supplied-project": "Task 4 ACP and Gateway checks",
-              "delivery-block": "Task 3/4 archive and deletion gates", "dependency-fidelity": "Task 3 store cohort on real containers",
-              "platform-evidence": "Windows and alternate-OS runs", "live-evidence-unrun": "live model evidence stays UNRUN by rule",
-              "qualification-scope": "a scope statement, not a measurement", "dormancy": "derived below"}
+    owners = {
+        "plan125-replay": "Plan 12.5 replays, run separately",
+        "registration-and-supplied-project": "Task 4 ACP and Gateway checks",
+        "delivery-block": "Task 3/4 archive and deletion gates",
+        "dependency-fidelity": "Task 3 store cohort on real containers",
+        "platform-evidence": "Windows and alternate-OS runs",
+        "live-evidence-unrun": "live model evidence stays UNRUN by rule",
+        "qualification-scope": "a scope statement, not a measurement",
+        "dormancy": "derived below",
+    }
     rows = []
     for gate in contract["gates"]:
         status = ("PASS" if measured[gate["id"]] else "FAIL") if gate["id"] in measured else "UNRUN"
@@ -1183,13 +1299,26 @@ def gates(contract: Mapping[str, Any], gold: Mapping[str, Any], readbacks: Mappi
     # UNRUN here, so the driver alone never grants eligibility; Task 6 binds those gates' receipts before any decision.
     external = [row["id"] for row in rows if row["class"] == "hard" and row["status"] == "UNRUN"]
     decision = measured_decision if measured_decision == "delivery-blocked" or not external else "awaiting-external-gates"
-    return {"gates": rows, "hard_measured_pass": hard_ok, "ranking_measured_pass": ranking_ok, "decision": decision,
-            "measured_decision": measured_decision, "external_hard_gates": external,
-            "aggregate": {"baseline": count("baseline") if replayed else None, "strength": count("strength") if replayed else None}}
+    return {
+        "gates": rows,
+        "hard_measured_pass": hard_ok,
+        "ranking_measured_pass": ranking_ok,
+        "decision": decision,
+        "measured_decision": measured_decision,
+        "external_hard_gates": external,
+        "aggregate": {"baseline": count("baseline") if replayed else None, "strength": count("strength") if replayed else None},
+    }
 
 
-TESTED_PATHS: Final = ("src", "migrations", "tools/plan12_memory", "reports/plan12-memory-m6/evaluation-contract.json",
-                        "reports/plan12-memory-m6/sealed-set", "pyproject.toml", "uv.lock")  # the contract and its pinned inputs only:
+TESTED_PATHS: Final = (
+    "src",
+    "migrations",
+    "tools/plan12_memory",
+    "reports/plan12-memory-m6/evaluation-contract.json",
+    "reports/plan12-memory-m6/sealed-set",
+    "pyproject.toml",
+    "uv.lock",
+)  # the contract and its pinned inputs only:
 # publishing evidence beside them (qualification.json) changes nothing bound (Codex CP3 resume #1, major 2)
 
 
@@ -1208,16 +1337,24 @@ def tested_source(repository: Path, only: Any = None, *, commit: str = "HEAD") -
     qualification; a change elsewhere (other tests, docs) does not. `only`: recompute exactly an earlier binding's paths."""
     root = repository.resolve()
     if only is not None:
-        return {"objects": {p: _git(repository, "rev-parse", f"{commit}:{p}") for p in sorted(only)},
-                "python": sys.version.split()[0], "platform": sys.platform, "environment": _environment()}
+        return {
+            "objects": {p: _git(repository, "rev-parse", f"{commit}:{p}") for p in sorted(only)},
+            "python": sys.version.split()[0],
+            "platform": sys.platform,
+            "environment": _environment(),
+        }
     paths = {p for p in TESTED_PATHS if (root / p).exists()}
     tests = (root / "tests").resolve()
     for module in list(sys.modules.values()):
         location = getattr(module, "__file__", None)
         if location and Path(location).resolve().is_relative_to(tests):
             paths.add(Path(location).resolve().relative_to(root).as_posix())
-    return {"objects": {p: _git(repository, "rev-parse", f"{commit}:{p}") for p in sorted(paths)},
-            "python": sys.version.split()[0], "platform": sys.platform, "environment": _environment()}
+    return {
+        "objects": {p: _git(repository, "rev-parse", f"{commit}:{p}") for p in sorted(paths)},
+        "python": sys.version.split()[0],
+        "platform": sys.platform,
+        "environment": _environment(),
+    }
 
 
 def _gold_cases(raw: Any) -> Mapping[str, Any]:
@@ -1231,8 +1368,15 @@ def _gold_cases(raw: Any) -> Mapping[str, Any]:
     raise FreshRefused("the gold's layout is not recognized")
 
 
-def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: Path, *, opening: Path | None = None,
-                  replay: Callable[[Mapping[str, Any], Mapping[str, Any], Path], dict[str, Any]] = replay_case) -> dict[str, Any]:
+def qualification(
+    loaded: Mapping[str, Any],
+    repository: Path,
+    out: Path,
+    work: Path,
+    *,
+    opening: Path | None = None,
+    replay: Callable[[Mapping[str, Any], Mapping[str, Any], Path], dict[str, Any]] = replay_case,
+) -> dict[str, Any]:
     """Task 6, once, on the merged code head. Before the opening, as m2b orders it: refuse a dirty checkout, an existing opening
     record or report, and any public control that does not replay to its `expected` (a missing hard control blocks, and the gold
     stays unopened for its disposition). Then write the opening record durably, read the gold and verify its digest, replay and
@@ -1252,8 +1396,15 @@ def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: 
         raise FreshRefused(f"{opening} records the gold opened; spent gold is never reopened")
     if out.exists():
         raise FreshRefused(f"{out} exists; qualification writes a fresh report")
-    report: dict[str, Any] = {"schema": QUALIFICATION_SCHEMA, "phase": "qualification", **state, "contract_sha256": loaded["contract_sha256"],
-                              "inputs": dict(sorted(loaded["digests"].items())), "gold_opened": False, "controls": {}}
+    report: dict[str, Any] = {
+        "schema": QUALIFICATION_SCHEMA,
+        "phase": "qualification",
+        **state,
+        "contract_sha256": loaded["contract_sha256"],
+        "inputs": dict(sorted(loaded["digests"].items())),
+        "gold_opened": False,
+        "controls": {},
+    }
     for case in loaded["controls"]["cases"]:
         try:
             differences = compare(case["expected"], parse_readback(replay(case, schema["x-replay"], work), schema))
@@ -1271,9 +1422,19 @@ def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: 
         report["stopped"] = "the checkout moved or changed during the controls; the gold was not opened"
         write_canonical(out, report)
         raise FreshRefused(report["stopped"])
-    _durable_write(opening, {"schema": OPENING_SCHEMA, "head": state["head"], "tree": state["tree"], "contract_sha256": loaded["contract_sha256"],
-                             "gold_sha256": contract["custody"]["gold"]["sha256"], "report": str(out), "tested_source": binding,
-                             "rule": "the gold is spent from this record on, however the run ends"})
+    _durable_write(
+        opening,
+        {
+            "schema": OPENING_SCHEMA,
+            "head": state["head"],
+            "tree": state["tree"],
+            "contract_sha256": loaded["contract_sha256"],
+            "gold_sha256": contract["custody"]["gold"]["sha256"],
+            "report": str(out),
+            "tested_source": binding,
+            "rule": "the gold is spent from this record on, however the run ends",
+        },
+    )
     report["gold_opened"] = True
     try:
         data = gold_path.read_bytes()
@@ -1310,6 +1471,7 @@ def qualification(loaded: Mapping[str, Any], repository: Path, out: Path, work: 
 
 # --- main ---------------------------------------------------------------------------------------------------------------------
 
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--phase", required=True, choices=("rehearsal", "qualification"))
@@ -1331,11 +1493,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0 if report["decision"] in ("strength-eligible", "selector-dormant") else 1
     report = rehearsal(loaded, repository, work)
     probe = {**report, "canonical_bytes": {"round_trip": True}}
-    report["canonical_bytes"] = {"round_trip": canonical(json.loads(canonical(probe))) == canonical(probe),
-                                 "format": "indent=1, sort_keys=True, ensure_ascii=True, final LF"}
+    report["canonical_bytes"] = {
+        "round_trip": canonical(json.loads(canonical(probe))) == canonical(probe),
+        "format": "indent=1, sort_keys=True, ensure_ascii=True, final LF",
+    }
     write_canonical(out, report)  # refuses unless the bytes on disk read back and re-serialize to the same bytes
-    print(json.dumps({"controls_pass": report["controls_pass"], "sealed": report["sealed_summary"],
-                      "fuzz_all_detected": report["fuzz"]["all_detected"]}))
+    print(
+        json.dumps(
+            {
+                "controls_pass": report["controls_pass"],
+                "sealed": report["sealed_summary"],
+                "fuzz_all_detected": report["fuzz"]["all_detected"],
+            }
+        )
+    )
     return 0
 
 

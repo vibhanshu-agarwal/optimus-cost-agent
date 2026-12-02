@@ -468,6 +468,7 @@ def test_gateway_approved_scheme_rejects_before_the_opener(monkeypatch, url):
     with pytest.raises(ValueError, match="Gateway URL must use HTTP or HTTPS"):
         UrllibGatewayTransport().post_json(GatewayRequest("POST", url, {}, {}))
 
+
 def test_gateway_approved_scheme_redirect_refusal_preserves_transport_error(monkeypatch):
     def rejected_redirect(*args, **kwargs):
         raise URLPolicyError("redirect destination rejected by scheme policy")

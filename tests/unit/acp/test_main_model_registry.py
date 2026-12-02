@@ -28,8 +28,14 @@ _ENV = {
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        (AgentModelError("model 'claude-haiku' is not eligible in the trusted model registry"), "optimus-agent: AGENT_MODEL_INVALID: model 'claude-haiku'"),
-        (BindingError("FIXTURE_POLICY", "a fixture registry cannot be trusted at launch"), "optimus-agent: MODEL_REGISTRY_INVALID: FIXTURE_POLICY"),
+        (
+            AgentModelError("model 'claude-haiku' is not eligible in the trusted model registry"),
+            "optimus-agent: AGENT_MODEL_INVALID: model 'claude-haiku'",
+        ),
+        (
+            BindingError("FIXTURE_POLICY", "a fixture registry cannot be trusted at launch"),
+            "optimus-agent: MODEL_REGISTRY_INVALID: FIXTURE_POLICY",
+        ),
     ],
 )
 def test_an_unusable_model_stops_startup_before_any_side_effect(monkeypatch, tmp_path, capsys, error, expected) -> None:

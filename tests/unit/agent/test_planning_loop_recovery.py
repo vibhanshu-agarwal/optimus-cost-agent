@@ -224,7 +224,11 @@ def test_an_a_b_cycle_over_three_cycles_is_detected(tmp_path, source):
 
 
 def test_fully_covered_re_reads_are_no_progress(tmp_path, source):
-    covered = ["OBSERVE: again\nREAD: a.py#bytes=0:5\n", "OBSERVE: again\nREAD: a.py#bytes=5:10\n", "OBSERVE: again\nREAD: a.py#bytes=2:8\n"]
+    covered = [
+        "OBSERVE: again\nREAD: a.py#bytes=0:5\n",
+        "OBSERVE: again\nREAD: a.py#bytes=5:10\n",
+        "OBSERVE: again\nREAD: a.py#bytes=2:8\n",
+    ]
     gateway = Gateway(["OBSERVE: all\nREAD: a.py#bytes=0:10\n", *covered, FINAL_PLAN])
     checkins = CheckIns(CheckInDecision.STOP)
     result = _run(tmp_path, gateway, checkins, policy=PlanningLoopPolicy(max_planning_turns=5))

@@ -202,7 +202,11 @@ _B_EXPECTED = {
     "B5": ["the sliding-window warning on the first admitted sliding turn"],
     "B6": [host.UNAVAILABLE_NOTICE, "the readable unavailable refusal: above the 512 KiB floor no full-history fallback"],
     "B7": ["a healthy compaction turn"],
-    "B8": ["the pause notice after the turn's first summary call", "the turn ends cancelled after the operator presses Cancel", "no second summary call; the first charge kept"],
+    "B8": [
+        "the pause notice after the turn's first summary call",
+        "the turn ends cancelled after the operator presses Cancel",
+        "no second summary call; the first charge kept",
+    ],
 }
 _B_CLAIMS = {
     "B3": ["attached-history-over-512kib", "attached-picker", "meter-versus-storage-notices"], "B4": ["checkpoint-reuse"], "B5": ["sliding-warning"],
@@ -218,11 +222,19 @@ class Call:
     note: str = ""
 
     def reserve_usd(self, prices: tuple[Decimal, Decimal]) -> Decimal:
-        return stage_c.reservation_usd(input_tokens=self.input_tokens, output_tokens=self.output_cap, input_usd_per_million=prices[0], output_usd_per_million=prices[1])
+        return stage_c.reservation_usd(
+            input_tokens=self.input_tokens, output_tokens=self.output_cap, input_usd_per_million=prices[0], output_usd_per_million=prices[1]
+        )
 
     def row(self, prices: tuple[Decimal, Decimal]) -> dict[str, Any]:
         reserve = str(self.reserve_usd(prices).quantize(CENT, ROUND_CEILING))
-        return {"kind": self.kind, "input_tokens": self.input_tokens, "output_cap": self.output_cap, "reserve_usd": reserve, "note": self.note}
+        return {
+            "kind": self.kind,
+            "input_tokens": self.input_tokens,
+            "output_cap": self.output_cap,
+            "reserve_usd": reserve,
+            "note": self.note,
+        }
 
 
 @dataclass
@@ -340,15 +352,28 @@ def _cases(b2_early: bool = B2_AFTER_FIRST_TURN) -> list[Case]:
         elif strategy == "sliding_window":
             bound = (1, 0, "a sliding view makes no maintenance call; one answer")
         else:
-            bound = (1, host.MAX_MAINTENANCE_CALLS, f"at most the turn-wide maintenance allowance ({host.MAX_MAINTENANCE_CALLS}, view and repack together), then one answer")
+            bound = (
+                1,
+                host.MAX_MAINTENANCE_CALLS,
+                f"at most the turn-wide maintenance allowance ({host.MAX_MAINTENANCE_CALLS}, view and repack together), then one answer",
+            )
         steps = ([f"Set Context strategy to {change}."] if change else []) + [f"Prompt: {text}"]
         if case_id == "B8":
             steps.append("When the pause notice appears, press Cancel within 30 seconds.")
         ledger = "the Gateway ledger's reserve/settle records for the turn" if bound[0] + bound[1] else NO_LEDGER_RECORD
         cases.append(
-            Case(f"{case_id}.{live}", zed_attached, "zed", "seeded session (Chat; the launch's first new session)", steps, _B_EXPECTED[case_id],
-                 [ledger, "the session's cost settlement"], _B_CLAIMS[case_id], bound,
-                 f"cancellation not exercised within 30 s, or {DEFAULT_UNRUN}" if case_id == "B8" else DEFAULT_UNRUN)  # fmt: skip
+            Case(
+                f"{case_id}.{live}",
+                zed_attached,
+                "zed",
+                "seeded session (Chat; the launch's first new session)",
+                steps,
+                _B_EXPECTED[case_id],
+                [ledger, "the session's cost settlement"],
+                _B_CLAIMS[case_id],
+                bound,
+                f"cancellation not exercised within 30 s, or {DEFAULT_UNRUN}" if case_id == "B8" else DEFAULT_UNRUN,
+            )  # fmt: skip
         )
     b2_steps = (
         [f"After B3.1, open a second thread T2 from the content-bearing T1 (Zed applies its persisted Chat); set Context strategy to {B2_STRATEGY} on T2 "
@@ -412,7 +437,9 @@ async def _attached_run(summary_bytes: int, reply_bytes: int, b2_early: bool = B
         envelope = stage_c.compose_stage_c_envelope(ledger=ledger)
         stage_c.initialize_stage_c_ledger(ledger, envelope, clock=lambda: T0)
         stage_c.StageCGuard.open(ledger, envelope, clock=lambda: T0).close()
-        composition = compose_test_composition("attached", approved_literal=approval_literal(profiles.compose_test_profile_snapshot("attached")))
+        composition = compose_test_composition(
+            "attached", approved_literal=approval_literal(profiles.compose_test_profile_snapshot("attached"))
+        )
         gateway, planner = _Gateway(summary_bytes), _Planner(reply_bytes)
         paused, cancel_sent = threading.Event(), threading.Event()
 
@@ -421,7 +448,12 @@ async def _attached_run(summary_bytes: int, reply_bytes: int, b2_early: bool = B
             cancel_sent.wait(10)
 
         attachment, scenario = host.compose_stage_c_attachment(
-            composition=composition, gateway_client=gateway, shared_secret="schedule", launch=host.StageCLaunch(envelope, ledger), clock=lambda: T0, sleep=sleep
+            composition=composition,
+            gateway_client=gateway,
+            shared_secret="schedule",
+            launch=host.StageCLaunch(envelope, ledger),
+            clock=lambda: T0,
+            sleep=sleep,
         )
         outbound = RecordingOutboundChannel()
         adapter = AcpDuplexAdapter(
@@ -445,7 +477,11 @@ async def _attached_run(summary_bytes: int, reply_bytes: int, b2_early: bool = B
         async def small_session() -> None:
             small = await chat_session()
             if b2_early:  # B2's original Chat/Hybrid state (Zed persisted Hybrid from T1 when B2 ran last)
-                await rpc("session/set_config_option", {"sessionId": small, "configId": STRATEGY_CONFIG_ID, "value": B2_STRATEGY}, "small-strategy")
+                await rpc(
+                    "session/set_config_option",
+                    {"sessionId": small, "configId": STRATEGY_CONFIG_ID, "value": B2_STRATEGY},
+                    "small-strategy",
+                )
             before = len(planner.requests)
             await rpc("session/prompt", {"sessionId": small, "prompt": [{"type": "text", "text": SMALL_SESSION_PROMPT}]}, "small")
             small_envelopes.extend(len((r.conversation_envelope or "").encode("utf-8")) for r in planner.requests[before:])
@@ -461,7 +497,9 @@ async def _attached_run(summary_bytes: int, reply_bytes: int, b2_early: bool = B
                     await asyncio.sleep(0.01)
                 pause_started = paused.is_set()
                 if pause_started:
-                    await adapter.handle_client_notification({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": seeded}})
+                    await adapter.handle_client_notification(
+                        {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": seeded}}
+                    )
                 cancel_sent.set()
             response = await task
             turns.append(
@@ -522,7 +560,15 @@ def _acpx_agent(paths: RunbookPaths) -> dict[str, Any]:
     acpx splits this value itself, treating a backslash as an escape except inside single quotes, and runs a .cmd
     agent through cmd; so there is no wrapper and every part is single-quoted. The value sits inside the declared
     shell's double quotes, so a path holding a quote, `$` or a backtick cannot be carried and is refused."""
-    argv = [str(paths.agent_exe), "--workspace-root", str(paths.workspace), "--plan12-test-profile", "qualification", "--plan12-stage-c", "--debug-trace"]
+    argv = [
+        str(paths.agent_exe),
+        "--workspace-root",
+        str(paths.workspace),
+        "--plan12-test-profile",
+        "qualification",
+        "--plan12-stage-c",
+        "--debug-trace",
+    ]
     for part in argv:
         if _UNQUOTABLE.search(part):
             raise ValueError(f"a launch path that cannot be quoted for acpx: {part!r}")
@@ -547,7 +593,10 @@ def _runbook(paths: RunbookPaths, b2_early: bool = B2_AFTER_FIRST_TURN) -> dict[
         steps.append({"kind": kind, "title": title, "commands": commands, "evidence": evidence, "note": note})
 
     runtime = ws / ".optimus"
-    copied = ", ".join(str(runtime / name) for name in RUNTIME_FILES) + f" and {runtime / 'plan12-stage-c' / f'{stage_c.STAGE_C_RELEASE_ID}.jsonl'}"
+    copied = (
+        ", ".join(str(runtime / name) for name in RUNTIME_FILES)
+        + f" and {runtime / 'plan12-stage-c' / f'{stage_c.STAGE_C_RELEASE_ID}.jsonl'}"
+    )
 
     def capture(label: str) -> None:
         out = str(ev / "runtime" / f"{len(checks):02d}-{label}")
@@ -562,14 +611,19 @@ def _runbook(paths: RunbookPaths, b2_early: bool = B2_AFTER_FIRST_TURN) -> dict[
         if after_launch:
             capture(label)
         out = str(ev / "checks" / f"{len(checks):02d}-{label}.json")
-        command = f'python tools/plan12_stage_c_transition_check.py --workspace-root "{ws}" --out {out}' + (f" --previous {checks[-1]}" if checks else "")
+        command = f'python tools/plan12_stage_c_transition_check.py --workspace-root "{ws}" --out {out}' + (
+            f" --previous {checks[-1]}" if checks else ""
+        )
         step("custody-check", f"custody check {len(checks):02d}: {label}", [command], [out],
              "Must print 'custody clear' (exit 0) before the next step; otherwise stop: the remaining cases are UNRUN.")  # fmt: skip
         checks.append(out)
 
     def zed_args(profile: str) -> str:
         return json.dumps(
-            {"command": str(paths.agent_exe), "args": ["--workspace-root", str(ws), "--plan12-test-profile", profile, "--plan12-stage-c", "--debug-trace"]}
+            {
+                "command": str(paths.agent_exe),
+                "args": ["--workspace-root", str(ws), "--plan12-test-profile", profile, "--plan12-stage-c", "--debug-trace"],
+            }
         )
 
     receipt = ev / "rehearsal" / "receipt.json"
@@ -590,7 +644,12 @@ def _runbook(paths: RunbookPaths, b2_early: bool = B2_AFTER_FIRST_TURN) -> dict[
     step("zed-launch", "L1 Zed launch (qualification)", [f"Zed settings agent_servers Optimus: {zed_args('qualification')}", zed_start],
          [str(ev / "L1" / "zed-agent-server.json"), str(ev / "L1" / "zed-start.json")],
          "Open the workspace in Zed and start a new Optimus thread: the host starts its own Gateway; the 60-minute window starts.")  # fmt: skip
-    step("operator", "cases A1-A5 in Zed", ["Run cases A1, A2, A3, A4 and A5 as listed."], [str(ev / case) for case in ("A1", "A2", "A3", "A4", "A5")])
+    step(
+        "operator",
+        "cases A1-A5 in Zed",
+        ["Run cases A1, A2, A3, A4 and A5 as listed."],
+        [str(ev / case) for case in ("A1", "A2", "A3", "A4", "A5")],
+    )
     stopped_capture, stopped_check = ev / "runtime" / "01a-L1-route-stop", ev / "checks" / "01a-L1-route-stop.json"
     step("zed-restart", "qualification Zed restart (conditional, at most once)",
          [f"Only if A1 or A2 ends in a charged, fully settled reply-policy refusal (Gateway 422 with its usage kept; every charge known and settled; "
@@ -636,7 +695,12 @@ def _runbook(paths: RunbookPaths, b2_early: bool = B2_AFTER_FIRST_TURN) -> dict[
              ["Run B3.1 in the seeded thread T1; then open T2 from T1, set Hybrid on T2 and run B2; return to T1 through Zed's thread history (no new "
               "thread) and run B4.2 to B8.7 in order."], [str(ev / "L2" / "cases")])  # fmt: skip
     else:
-        step("operator", "cases B3-B8 then B2 in Zed", ["Run cases B3.1 to B8.7 in order in the seeded thread, then B2 in a second new thread."], [str(ev / "L2" / "cases")])
+        step(
+            "operator",
+            "cases B3-B8 then B2 in Zed",
+            ["Run cases B3.1 to B8.7 in order in the seeded thread, then B2 in a second new thread."],
+            [str(ev / "L2" / "cases")],
+        )
     step("operator", "end the L2 Zed launch", ["Quit Zed."], [])
     check("final", after_launch=True)
     return {
@@ -678,8 +742,12 @@ def build_schedule(
 
     # The bound: each call at the most its request can reserve.
     widest_summary = build_summary_prompt("x" * math.floor(limits.limits.maintenance_input_tokens / profile.tokens_per_byte))
-    max_answer = Call("answer", limits.usable_input_tokens, answer_cap, "the route's usable input: the Gateway refuses more before any attempt")
-    max_summary = Call("summary", limits.estimate_request(widest_summary), summary_cap, "the maintenance input limit inside the summary prompt")
+    max_answer = Call(
+        "answer", limits.usable_input_tokens, answer_cap, "the route's usable input: the Gateway refuses more before any attempt"
+    )
+    max_summary = Call(
+        "summary", limits.estimate_request(widest_summary), summary_cap, "the maintenance input limit inside the summary prompt"
+    )
     answer_usd = max_answer.reserve_usd(prices).quantize(CENT, ROUND_CEILING)  # rounded up: still a bound
     summary_usd = max_summary.reserve_usd(prices).quantize(CENT, ROUND_CEILING)
     cases = _cases(b2_early)
@@ -751,7 +819,10 @@ def build_schedule(
         }  # fmt: skip
         for turn in run["turns"]:
             live = turn["live"]
-            calls = [Call("summary", _tokens(size, profile), summary_cap, f"maintenance call {n} of live turn {live}") for n, size in enumerate(turn["summary_inputs"], 1)]
+            calls = [
+                Call("summary", _tokens(size, profile), summary_cap, f"maintenance call {n} of live turn {live}")
+                for n, size in enumerate(turn["summary_inputs"], 1)
+            ]
             calls += [answer(turn["prompt"], size, "chat", f"answer of live turn {live}") for size in turn["answer_envelopes"]]
             calls_by_case[f"{turn['case']}.{live}"] = calls
         calls_by_case["B2"] = [answer(SMALL_SESSION_PROMPT, size) for size in run["small_session_envelopes"]]
@@ -776,11 +847,19 @@ def build_schedule(
 
     claims = sorted({claim for case in cases for claim in case.claims})
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, check=False).stdout.strip()
-    dirty = bool(subprocess.run(["git", "status", "--porcelain"], cwd=REPO_ROOT, capture_output=True, text=True, check=False).stdout.strip())
+    dirty = bool(
+        subprocess.run(["git", "status", "--porcelain"], cwd=REPO_ROOT, capture_output=True, text=True, check=False).stdout.strip()
+    )
     return {
         "schedule": SCHEDULE_VERSION,
-        "source": {"head": head, "dirty": dirty, "attached_hash": snapshot.effective_hash, "qualification_hash": profiles.TEST_PROFILES["qualification"].effective_hash,
-                   "scenario_catalogue": stage_c.scenario_catalogue_digest(), "seed": stage_c.STAGE_C_SCENARIOS[stage_c.STAGE_C_ATTACHED_SCENARIO]["seed"]},  # fmt: skip
+        "source": {
+            "head": head,
+            "dirty": dirty,
+            "attached_hash": snapshot.effective_hash,
+            "qualification_hash": profiles.TEST_PROFILES["qualification"].effective_hash,
+            "scenario_catalogue": stage_c.scenario_catalogue_digest(),
+            "seed": stage_c.STAGE_C_SCENARIOS[stage_c.STAGE_C_ATTACHED_SCENARIO]["seed"],
+        },  # fmt: skip
         "envelope": {
             "release": stage_c.STAGE_C_RELEASE_ID,
             "usd": str(limit_usd),
@@ -788,7 +867,10 @@ def build_schedule(
             "window_minutes": stage_c.STAGE_C_WINDOW_SECONDS // 60,
         },
         "fixed_request_material_bytes": fixed,
-        "prompt_files": {name: {"bytes": len(text.encode("utf-8")), "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()} for name, text in PROMPT_FILES.items()},
+        "prompt_files": {
+            name: {"bytes": len(text.encode("utf-8")), "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+            for name, text in PROMPT_FILES.items()
+        },
         "workspace_files": {name: hashlib.sha256(text.encode("utf-8")).hexdigest() for name, text in WORKSPACE_FILES.items()},
         "workspace_dirs": list(WORKSPACE_DIRS),
         "workspace_targets": list(WORKSPACE_TARGETS),
@@ -862,10 +944,20 @@ def _markdown(schedule: Mapping[str, Any]) -> str:
         "",
     ]
     lines += [f"- {text}" for text in bound["assumptions"]]
-    lines += ["", "## Measured fixed-fake allocations (not a bound)", "", schedule["measured"]["basis"], "", "| Reply bytes | Calls | Allocation | Attempts |", "|---:|---:|---:|---|"]
+    lines += [
+        "",
+        "## Measured fixed-fake allocations (not a bound)",
+        "",
+        schedule["measured"]["basis"],
+        "",
+        "| Reply bytes | Calls | Allocation | Attempts |",
+        "|---:|---:|---:|---|",
+    ]
     for path in schedule["measured"]["paths"]:
         t = path["totals"]
-        lines.append(f"| {path['reply_bytes']} | {t['calls']} | ${t['billed_attempt_allocation_usd']} | {t['physical_attempts_planned_max'][0]}-{t['physical_attempts_planned_max'][1]} |")
+        lines.append(
+            f"| {path['reply_bytes']} | {t['calls']} | ${t['billed_attempt_allocation_usd']} | {t['physical_attempts_planned_max'][0]}-{t['physical_attempts_planned_max'][1]} |"
+        )
     lines += ["", "## Expected spend (informational)", "", schedule["expected_spend"]["basis"], "", "## Runbook", ""]
     for n, step in enumerate(schedule["runbook"]["steps"], 1):
         lines.append(f"{n}. **{step['title']}** ({step['kind']}): " + " / ".join(f"`{command}`" for command in step["commands"]))
@@ -875,7 +967,9 @@ def _markdown(schedule: Mapping[str, Any]) -> str:
             lines.append("   Evidence: " + ", ".join(step["evidence"]))
     lines += ["", "## Dependencies (schedule v10)", "", "| Case | After | Needs route | Requires |", "|---|---|---|---|"]
     for row in schedule["cases"]:
-        lines.append(f"| {row['case']} | {', '.join(row['after']) or '-'} | {'yes' if row['needs_route'] else 'no'} | {'; '.join(row['requires'])} |")
+        lines.append(
+            f"| {row['case']} | {', '.join(row['after']) or '-'} | {'yes' if row['needs_route'] else 'no'} | {'; '.join(row['requires'])} |"
+        )
     lines += ["", "## Stop rules", ""] + [f"- {rule}" for rule in schedule["stop_rules"]]
     return "\n".join(lines) + "\n"
 
@@ -898,10 +992,19 @@ def verify_workspace(workspace: Path) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, help="a new folder for the schedule, its prompt files and the workspace")
-    parser.add_argument("--verify-workspace", type=Path, help="check a generated workspace before the first launch and exit (0 only when it is the fixture)")
-    parser.add_argument("--summary-bytes", type=int, default=8_192, help="the summary size each fake summary call returns (8192 is the bound)")
+    parser.add_argument(
+        "--verify-workspace", type=Path, help="check a generated workspace before the first launch and exit (0 only when it is the fixture)"
+    )
+    parser.add_argument(
+        "--summary-bytes", type=int, default=8_192, help="the summary size each fake summary call returns (8192 is the bound)"
+    )
     parser.add_argument("--reply-bytes", type=int, nargs="+", default=list(REPLY_SIZES), help="fake reply sizes, one measured path each")
-    parser.add_argument("--agent-exe", type=Path, default=REPO_ROOT / ".venv" / "Scripts" / "optimus-agent.exe", help="the installed optimus-agent executable")
+    parser.add_argument(
+        "--agent-exe",
+        type=Path,
+        default=REPO_ROOT / ".venv" / "Scripts" / "optimus-agent.exe",
+        help="the installed optimus-agent executable",
+    )
     parser.add_argument("--evidence", type=Path, default=None, help="where live evidence is saved (default: <out>/live-evidence)")
     args = parser.parse_args(argv)
     if args.verify_workspace is not None:
@@ -913,7 +1016,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.out.exists():
         parser.error(f"{args.out} exists; every schedule gets a new folder")
     out = args.out.resolve()
-    paths = RunbookPaths(agent_exe=args.agent_exe.resolve(), workspace=out / "workspace", evidence=(args.evidence or out / "live-evidence").resolve())
+    paths = RunbookPaths(
+        agent_exe=args.agent_exe.resolve(), workspace=out / "workspace", evidence=(args.evidence or out / "live-evidence").resolve()
+    )
     schedule = build_schedule(summary_bytes=args.summary_bytes, reply_sizes=tuple(args.reply_bytes), paths=paths)
     args.out.mkdir(parents=True)
     for name in WORKSPACE_DIRS:
@@ -924,7 +1029,15 @@ def main(argv: list[str] | None = None) -> int:
         target.write_text(text, encoding="utf-8", newline="\n")
     (args.out / "stage-c-schedule.json").write_text(json.dumps(schedule, indent=2, default=str) + "\n", encoding="utf-8", newline="\n")
     (args.out / "stage-c-schedule.md").write_text(_markdown(schedule), encoding="utf-8", newline="\n")
-    print(json.dumps({"bound": schedule["bound"]["totals"], "measured": [p["totals"] | {"reply_bytes": p["reply_bytes"]} for p in schedule["measured"]["paths"]]}, indent=2))
+    print(
+        json.dumps(
+            {
+                "bound": schedule["bound"]["totals"],
+                "measured": [p["totals"] | {"reply_bytes": p["reply_bytes"]} for p in schedule["measured"]["paths"]],
+            },
+            indent=2,
+        )
+    )
     return 0
 
 

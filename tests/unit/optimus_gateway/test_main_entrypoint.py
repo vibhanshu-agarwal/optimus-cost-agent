@@ -69,9 +69,7 @@ class TestInheritedBindRejection:
         exit_code = gateway_main.main(["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", "irrelevant"])
         assert exit_code == 2
 
-    def test_rejection_happens_before_manifest_validation(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-    ) -> None:
+    def test_rejection_happens_before_manifest_validation(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
         """The inherited-bind rejection message appears, not a manifest error —
         proving the check runs first and stops before any manifest/keyring work."""
         monkeypatch.setenv("OPTIMUS_LOCAL_GATEWAY_BIND_HOST", "0.0.0.0")
@@ -96,9 +94,7 @@ class TestManifestValidation:
         monkeypatch.setenv("OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET", "shared-secret-value")
         monkeypatch.setenv("OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY", "sk-or-test-key")
         monkeypatch.setattr(gateway_main, "_keyring_module", FakeKeyring())
-        exit_code = gateway_main.main(
-            ["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", "not valid json {{{"]
-        )
+        exit_code = gateway_main.main(["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", "not valid json {{{"])
         assert exit_code == 2
 
     def test_manifest_credential_mismatch_fails_closed(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -118,9 +114,7 @@ class TestManifestValidation:
         exit_code = gateway_main.main(["--bind-host", "127.0.0.1", "--port", "9999", "--manifest", manifest])
         assert exit_code == 2
 
-    def test_manifest_base_url_redirect_fails_closed(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-    ) -> None:
+    def test_manifest_base_url_redirect_fails_closed(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
         """The base_url-redirect attack at the entrypoint level: a manifest
         signed for one base_url, paired with an env pointing the actually
         constructed GatewayServiceConfig at a different (attacker-controlled)
@@ -164,9 +158,7 @@ class TestManifestValidation:
         exit_code = gateway_main.main(["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", manifest])
         assert exit_code == 2
 
-    def test_valid_manifest_with_matching_inputs_passes_gate(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_valid_manifest_with_matching_inputs_passes_gate(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A correct manifest + matching env passes the gate and proceeds to
         server construction (mocked to avoid actually binding a socket)."""
         monkeypatch.setenv("OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET", "shared-secret-value")

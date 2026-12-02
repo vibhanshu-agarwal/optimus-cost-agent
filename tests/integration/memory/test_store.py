@@ -49,8 +49,20 @@ def test_without_the_password_nothing_can_be_read(provisioned: Provisioned) -> N
         wrong.ping()
 
 
-@pytest.mark.parametrize("command", [("FLUSHALL",), ("FLUSHDB",), ("CONFIG", "GET", "*"), ("CONFIG", "SET", "appendonly", "no"), ("KEYS", "*"),
-                                     ("EVAL", "return 1", "0"), ("ACL", "LIST"), ("SHUTDOWN",), ("DEBUG", "SLEEP", "0")])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("FLUSHALL",),
+        ("FLUSHDB",),
+        ("CONFIG", "GET", "*"),
+        ("CONFIG", "SET", "appendonly", "no"),
+        ("KEYS", "*"),
+        ("EVAL", "return 1", "0"),
+        ("ACL", "LIST"),
+        ("SHUTDOWN",),
+        ("DEBUG", "SLEEP", "0"),
+    ],
+)
 def test_the_memory_user_cannot_run_administrative_commands(provisioned: Provisioned, command: tuple[str, ...]) -> None:
     with pytest.raises((NoPermissionError, ResponseError)):
         provisioned.connect().execute_command(*command)
@@ -106,8 +118,23 @@ def test_a_restart_keeps_what_was_confirmed(provisioned: Provisioned) -> None:
 
 def test_a_container_with_other_settings_is_never_adopted(provisioned: Provisioned) -> None:
     docker("rm", "-f", CONTAINER, check=True)
-    docker("run", "-d", "--name", CONTAINER, "--label", f"optimus.memory.resource={provisioned.config.resource}", "-p", f"127.0.0.1:{PORT}:6379",
-           "-v", f"{provisioned.config.volume}:/data", IMAGE, "redis-server", "--appendonly", "no", check=True)
+    docker(
+        "run",
+        "-d",
+        "--name",
+        CONTAINER,
+        "--label",
+        f"optimus.memory.resource={provisioned.config.resource}",
+        "-p",
+        f"127.0.0.1:{PORT}:6379",
+        "-v",
+        f"{provisioned.config.volume}:/data",
+        IMAGE,
+        "redis-server",
+        "--appendonly",
+        "no",
+        check=True,
+    )
     try:
         status = local_infra.ensure_memory_store_redis(provisioned.root)
         assert status.state == "conflict" and "will not change it" in status.detail
@@ -140,16 +167,45 @@ def _lease(service: memory_store.MemoryStoreService, project: str, owner: str = 
 
 def _event(item: str = "m-0123456789abcdef", version: int = 1, **changes: Any) -> dict[str, Any]:
     action = "admit" if version == 1 else "update"
-    base = {"event_id": f"e-{uuid.uuid4().hex[:12]}", "item": item, "version": version, "action": action, "trust": "user-authored",
-            "status": "active", "kind": "preference", "scope": "s-1", "title": "asserts", "statement": f"Use plain asserts, v{version}.",
-            "anchors": ["b-1"], "lineage": [], "valid_from_ms": 0, "valid_until_ms": 0}
+    base = {
+        "event_id": f"e-{uuid.uuid4().hex[:12]}",
+        "item": item,
+        "version": version,
+        "action": action,
+        "trust": "user-authored",
+        "status": "active",
+        "kind": "preference",
+        "scope": "s-1",
+        "title": "asserts",
+        "statement": f"Use plain asserts, v{version}.",
+        "anchors": ["b-1"],
+        "lineage": [],
+        "valid_from_ms": 0,
+        "valid_until_ms": 0,
+    }
     return {**base, **changes}
 
 
-def _append(service: memory_store.MemoryStoreService, project: str, token: int, event: dict[str, Any], *, key: str | None = None,
-            expected: int | None = None) -> tuple[int, dict[str, Any]]:
-    return _call(service, {"op": "append", "project": project, "token": token, "idempotency_key": key or uuid.uuid4().hex * 2,
-                           "expected_version": event["version"] - 1 if expected is None else expected, "event": event})
+def _append(
+    service: memory_store.MemoryStoreService,
+    project: str,
+    token: int,
+    event: dict[str, Any],
+    *,
+    key: str | None = None,
+    expected: int | None = None,
+) -> tuple[int, dict[str, Any]]:
+    return _call(
+        service,
+        {
+            "op": "append",
+            "project": project,
+            "token": token,
+            "idempotency_key": key or uuid.uuid4().hex * 2,
+            "expected_version": event["version"] - 1 if expected is None else expected,
+            "event": event,
+        },
+    )
 
 
 def _stream_length(provisioned: Provisioned, project: str) -> int:
@@ -178,8 +234,14 @@ def test_a_retry_returns_the_first_result_and_appends_nothing(provisioned: Provi
     again = _append(service, project, token, event, key=key)[1]
     assert again["replayed"] is True and again["stream_id"] == first["stream_id"] and again["durable_state"] == "confirmed"
     assert _stream_length(provisioned, project) == 1
-    assert _append(service, project, token, {**event, "statement": "Something else."}, key=key) == (409, msc.error_body("IDEMPOTENCY_CONFLICT"))
-    assert _append(service, project, token, {**_event(item="m-00000000000000aa"), "event_id": event["event_id"]}) == (409, msc.error_body("EVENT_ID_REUSED"))
+    assert _append(service, project, token, {**event, "statement": "Something else."}, key=key) == (
+        409,
+        msc.error_body("IDEMPOTENCY_CONFLICT"),
+    )
+    assert _append(service, project, token, {**_event(item="m-00000000000000aa"), "event_id": event["event_id"]}) == (
+        409,
+        msc.error_body("EVENT_ID_REUSED"),
+    )
     assert _stream_length(provisioned, project) == 1
 
 
@@ -196,7 +258,10 @@ def test_a_fresh_gateway_rebuilds_the_same_view_from_the_stream(provisioned: Pro
 def test_only_the_lease_holder_appends_and_a_new_holder_fences_the_old_one(provisioned: Provisioned) -> None:
     service, project = _service(provisioned), _project()
     first = _lease(service, project, "host-1")
-    assert _call(service, {"op": "lease", "project": project, "owner": "host-2", "action": "acquire", "ttl_ms": 60_000}) == (409, msc.error_body("LEASE_HELD"))
+    assert _call(service, {"op": "lease", "project": project, "owner": "host-2", "action": "acquire", "ttl_ms": 60_000}) == (
+        409,
+        msc.error_body("LEASE_HELD"),
+    )
     resumed = _lease(service, project, "host-1")
     assert resumed > first
     assert _append(service, project, first, _event()) == (409, msc.error_body("LEASE_LOST"))
@@ -237,7 +302,10 @@ def test_lists_page_by_item_and_a_cursor_works_only_where_it_was_issued(provisio
     for elsewhere in ({"project": _project(), "scope": "s-1"}, {"project": project, "scope": "s-2"}):
         assert _call(service, {"op": "list", "limit": 3, "cursor": first["cursor"], **elsewhere}) == (400, msc.error_body("CURSOR_INVALID"))
     other_key = _service(provisioned, hmac_key=b"z" * 32)
-    assert _call(other_key, {"op": "list", "project": project, "scope": "s-1", "limit": 3, "cursor": first["cursor"]}) == (400, msc.error_body("CURSOR_INVALID"))
+    assert _call(other_key, {"op": "list", "project": project, "scope": "s-1", "limit": 3, "cursor": first["cursor"]}) == (
+        400,
+        msc.error_body("CURSOR_INVALID"),
+    )
 
 
 def test_projects_are_separate_but_any_holder_of_the_key_can_name_any_project(provisioned: Provisioned) -> None:
@@ -251,14 +319,33 @@ def test_projects_are_separate_but_any_holder_of_the_key_can_name_any_project(pr
 def test_checkpoints_are_kept_once_and_served_newest_first(provisioned: Provisioned) -> None:
     service, project = _service(provisioned), _project()
     token = _lease(service, project)
-    point = {"session": "sess-1", "sequence": 1, "branch": "main", "worktree": "wt-1", "baseline": "", "settled_at_ms": 1,
-             "outcome": "settled", "objective": "obj-1", "provenance": "turn-1", "plan_hash": "", "pending": [], "amendments": [],
-             "completion": [], "verification": [], "remaining": []}
+    point = {
+        "session": "sess-1",
+        "sequence": 1,
+        "branch": "main",
+        "worktree": "wt-1",
+        "baseline": "",
+        "settled_at_ms": 1,
+        "outcome": "settled",
+        "objective": "obj-1",
+        "provenance": "turn-1",
+        "plan_hash": "",
+        "pending": [],
+        "amendments": [],
+        "completion": [],
+        "verification": [],
+        "remaining": [],
+    }
     for sequence in (1, 2, 3):
-        status, reply = _call(service, {"op": "checkpoint", "project": project, "token": token, "checkpoint": {**point, "sequence": sequence}})
+        status, reply = _call(
+            service, {"op": "checkpoint", "project": project, "token": token, "checkpoint": {**point, "sequence": sequence}}
+        )
         assert status == 200 and reply["durable_state"] == "confirmed"
     assert _call(service, {"op": "checkpoint", "project": project, "token": token, "checkpoint": point})[1]["replayed"] is True
-    assert _call(service, {"op": "checkpoint", "project": project, "token": token, "checkpoint": {**point, "outcome": "failed"}}) == (409, msc.error_body("IDEMPOTENCY_CONFLICT"))
+    assert _call(service, {"op": "checkpoint", "project": project, "token": token, "checkpoint": {**point, "outcome": "failed"}}) == (
+        409,
+        msc.error_body("IDEMPOTENCY_CONFLICT"),
+    )
     served = _call(service, {"op": "checkpoints", "project": project, "limit": 2})[1]["checkpoints"]
     assert [entry["sequence"] for entry in served] == [3, 2]
 
@@ -296,7 +383,10 @@ def test_a_reconnect_to_another_resource_is_refused(provisioned: Provisioned) ->
     admin.set("omem:resource", "optimus-memory-store-someone-else")
     try:
         _drop(service._store._redis)
-        assert _call(service, {"op": "read", "project": project, "item": "m-0123456789abcdef"}) == (503, msc.error_body("MEMORY_UNAVAILABLE"))
+        assert _call(service, {"op": "read", "project": project, "item": "m-0123456789abcdef"}) == (
+            503,
+            msc.error_body("MEMORY_UNAVAILABLE"),
+        )
         assert _append(service, project, token, _event()) == (503, msc.error_body("MEMORY_STORE_RESOURCE_MISMATCH"))
         assert _stream_length(provisioned, project) == 0
     finally:

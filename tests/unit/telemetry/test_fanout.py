@@ -95,7 +95,6 @@ def _submit(operation):
     return asyncio.run(operation())
 
 
-
 def _model_call_event(*, run_id: str = "run-1", request_id: str = "req-1") -> TelemetryEvent:
     return TelemetryEvent.model_call(
         run_id=run_id,
@@ -421,8 +420,9 @@ def test_fanout_contains_local_errors_independently_and_warns_without_private_te
             deliver("jsonl", event)
 
     exporter = RecordingExporter()
-    fanout = TelemetryFanout(jsonl_writer=Writer(), redis_sink=lambda event: deliver("redis", event),
-                             gateway_exporter=exporter, batch_size=1)
+    fanout = TelemetryFanout(
+        jsonl_writer=Writer(), redis_sink=lambda event: deliver("redis", event), gateway_exporter=exporter, batch_size=1
+    )
     event = _agent_run_event()
     with caplog.at_level(logging.WARNING, logger="optimus.telemetry.fanout"):
         fanout(event)
@@ -465,8 +465,13 @@ def test_fanout_preserves_control_flow_exceptions(failed_sink, exception_type, c
     class Exporter:
         def export(self, events):
             deliver("gateway")
-            return {"trace_batch_id": "batch-1", "trace_ids": [], "delivery_state": "delivered",
-                    "retry_count": 0, "final_disposition": "delivered"}
+            return {
+                "trace_batch_id": "batch-1",
+                "trace_ids": [],
+                "delivery_state": "delivered",
+                "retry_count": 0,
+                "final_disposition": "delivered",
+            }
 
     fanout = TelemetryFanout(jsonl_writer=Writer(), redis_sink=lambda event: deliver("redis"), gateway_exporter=Exporter(), batch_size=1)
     with pytest.raises(exception):

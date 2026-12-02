@@ -44,9 +44,7 @@ def _tool_payload(result: object) -> str:
         text = getattr(item, "text", None)
         if text:
             chunks.append(str(text))
-    structured = getattr(result, "structuredContent", None) or getattr(
-        result, "structured_content", None
-    )
+    structured = getattr(result, "structuredContent", None) or getattr(result, "structured_content", None)
     if structured is not None:
         chunks.append(json.dumps(structured, default=str))
     chunks.append(repr(result))
@@ -54,9 +52,7 @@ def _tool_payload(result: object) -> str:
 
 
 def _structured(result: object) -> dict:
-    structured = getattr(result, "structuredContent", None) or getattr(
-        result, "structured_content", None
-    )
+    structured = getattr(result, "structuredContent", None) or getattr(result, "structured_content", None)
     if isinstance(structured, dict):
         return structured
     for item in getattr(result, "content", ()) or ():
@@ -122,10 +118,7 @@ def delivery_ledger(tmp_path: Path):
                 store_admin_password=password,
             )
             manager = LifecycleManager(config, bootstrap)
-            conninfo = (
-                f"host=127.0.0.1 port={pg_port} user=handoff password={password} "
-                "dbname=postgres connect_timeout=5"
-            )
+            conninfo = f"host=127.0.0.1 port={pg_port} user=handoff password={password} dbname=postgres connect_timeout=5"
             try:
                 started = manager.start()
                 if not started.running:

@@ -107,9 +107,7 @@ class CapabilityCoordinator:
         blocked: set[str] = set()
         now = self._now()
         caps = {str(cap.principal_id): cap for cap in self._store.list_reader_capabilities()}
-        principal_ids = (
-            set(self._registered_readers) if self._registered_readers else set(caps)
-        )
+        principal_ids = set(self._registered_readers) if self._registered_readers else set(caps)
         for principal_id in principal_ids:
             cap = caps.get(str(principal_id))
             if cap is not None and cap.retired:

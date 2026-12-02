@@ -97,9 +97,7 @@ class TestRegistryInventory:
                 continue
             missing.add(name)
 
-        assert not missing, (
-            f"Source-referenced OPTIMUS_* names with no policy entry: {sorted(missing)}"
-        )
+        assert not missing, f"Source-referenced OPTIMUS_* names with no policy entry: {sorted(missing)}"
         assert RETIRED_AGENT_ENVIRON_KEYS.isdisjoint(LAUNCH_VARIABLE_POLICIES)
 
     def test_local_gateway_prefix_literal_has_one_fail_closed_prefix_rule(self) -> None:
@@ -123,8 +121,7 @@ class TestRegistryInventory:
         provider_keys_in_registry = {
             name
             for name, policy in LAUNCH_VARIABLE_POLICIES.items()
-            if policy.tier == LaunchVariableTier.SECRET
-            and name in LOCAL_PROVIDER_KEY_NAMES
+            if policy.tier == LaunchVariableTier.SECRET and name in LOCAL_PROVIDER_KEY_NAMES
         }
         assert provider_keys_in_registry == LOCAL_PROVIDER_KEY_NAMES
 
@@ -134,9 +131,7 @@ class TestRegistryInventory:
             assert policy.name == name, f"Policy name mismatch for {name}"
             assert policy.tier in LaunchVariableTier, f"Invalid tier for {name}"
             assert policy.propagation, f"Empty propagation for {name}"
-            assert all(
-                t in PropagationTarget for t in policy.propagation
-            ), f"Invalid propagation target in {name}"
+            assert all(t in PropagationTarget for t in policy.propagation), f"Invalid propagation target in {name}"
             assert callable(policy.parser), f"Non-callable parser for {name}"
             assert callable(policy.display), f"Non-callable display for {name}"
             assert policy.approval, f"Empty approval rule for {name}"
@@ -173,12 +168,8 @@ class TestFailClosedBehavior:
         ]
         for name in internal_names:
             policy = LAUNCH_VARIABLE_POLICIES[name]
-            assert policy.tier == LaunchVariableTier.INTERNAL_ONLY, (
-                f"{name} must be classified as INTERNAL_ONLY"
-            )
-            assert PropagationTarget.NEVER in policy.propagation, (
-                f"{name} must have NEVER propagation"
-            )
+            assert policy.tier == LaunchVariableTier.INTERNAL_ONLY, f"{name} must be classified as INTERNAL_ONLY"
+            assert PropagationTarget.NEVER in policy.propagation, f"{name} must have NEVER propagation"
 
 
 class TestMonotonicAndModelDecisions:
@@ -263,18 +254,18 @@ class TestMonotonicAndModelDecisions:
     )
     def test_model_parser_rejects_credential_shaped_values(self, credential_shaped_value: str) -> None:
         (
-            'Frozen contract, Tier 4 condition 4 (bounded-model exception):\n'
+            "Frozen contract, Tier 4 condition 4 (bounded-model exception):\n"
             "        'The model value is logged only as non-secret configuration and\n"
             "        cannot contain URI user information or credentials.' _parse_model\n"
-            '        must fail closed on a userinfo-shaped model string BEFORE it is\n'
-            '        ever displayed (_display_literal echoes it verbatim) or stored in\n'
-            '        model_observation/the approval record/the audit event — a value\n'
-            '        rejected at parse time never reaches those sinks. Covers both the\n'
-            '        schemed form (scheme://user:pass@host) AND the schemeless form\n'  # pragma: allowlist secret - same finding value as S032: synthetic userinfo example in a docstring, not a credential
+            "        must fail closed on a userinfo-shaped model string BEFORE it is\n"
+            "        ever displayed (_display_literal echoes it verbatim) or stored in\n"
+            "        model_observation/the approval record/the audit event — a value\n"
+            "        rejected at parse time never reaches those sinks. Covers both the\n"
+            "        schemed form (scheme://user:pass@host) AND the schemeless form\n"  # pragma: allowlist secret - same finding value as S032: synthetic userinfo example in a docstring, not a credential
             "        (user:pass@host) deliberately: the sanitizer's existing\n"
-            '        _URL_USERINFO_RE requires a `\\w+://` scheme prefix and would MISS\n'
-            '        the schemeless case entirely, so this parser cannot simply reuse\n'
-            '        that regex as-is.'
+            "        _URL_USERINFO_RE requires a `\\w+://` scheme prefix and would MISS\n"
+            "        the schemeless case entirely, so this parser cannot simply reuse\n"
+            "        that regex as-is."
         )
         policy = LAUNCH_VARIABLE_POLICIES["OPTIMUS_AGENT_MODEL"]
         with pytest.raises(ValueError):
@@ -309,14 +300,24 @@ class TestImmutableSnapshot:
     """LaunchEnvironmentSnapshot captures once and is immutable."""
 
     def test_capture_freezes_values(self) -> None:
-        env = {"OPTIMUS_API_KEY": "secret", "PATH": "/usr/bin", "OTHER": "val"}  # pragma: allowlist secret - Synthetic API-key value tests that launch policy snapshots the supplied environment
+        env = {
+            "OPTIMUS_API_KEY": "secret",
+            "PATH": "/usr/bin",
+            "OTHER": "val",
+        }  # pragma: allowlist secret - Synthetic API-key value tests that launch policy snapshots the supplied environment
         snapshot = LaunchEnvironmentSnapshot.capture(env)
         # The captured values are immutable — modifying the source dict has no effect.
-        env["OPTIMUS_API_KEY"] = "changed"  # pragma: allowlist secret - Synthetic changed value tests that a later environment mutation cannot alter the captured policy
-        assert snapshot.values["OPTIMUS_API_KEY"] == "secret"  # pragma: allowlist secret - same finding value as S033: Synthetic API-key value tests that launch policy snapshots the supplied environment
+        env["OPTIMUS_API_KEY"] = (
+            "changed"  # pragma: allowlist secret - Synthetic changed value tests that a later environment mutation cannot alter the captured policy
+        )
+        assert (
+            snapshot.values["OPTIMUS_API_KEY"] == "secret"
+        )  # pragma: allowlist secret - same finding value as S033: Synthetic API-key value tests that launch policy snapshots the supplied environment
 
     def test_snapshot_values_are_readonly(self) -> None:
-        env = {"OPTIMUS_API_KEY": "secret"}  # pragma: allowlist secret - same finding value as S033: Synthetic API-key value tests that launch policy snapshots the supplied environment
+        env = {
+            "OPTIMUS_API_KEY": "secret"
+        }  # pragma: allowlist secret - same finding value as S033: Synthetic API-key value tests that launch policy snapshots the supplied environment
         snapshot = LaunchEnvironmentSnapshot.capture(env)
         with pytest.raises(TypeError):
             snapshot.values["new_key"] = "value"  # type: ignore[index]
@@ -364,12 +365,15 @@ class TestGatewayToolChildProjection:
                 "OPTIMUS_GATEWAY_TOOL_ALLOWED_DOMAINS_UNUSED": "must-not-appear",
             }
         )
-        assert projected == {
-            "TAVILY_API_KEY": "tvly-test",  # pragma: allowlist secret - same finding value as S035: Synthetic Tavily API-key fixture;
-            "OPTIMUS_GATEWAY_TOOL_ALLOWED_DOMAINS": "python.org,pypi.org",
-            "OPTIMUS_GATEWAY_TOOL_REDIS_URL": "redis://127.0.0.1:6379/0",
-            "OPTIMUS_GATEWAY_OSV_API_KEY": "osv-secret",  # pragma: allowlist secret - same finding value as S036: Synthetic OSV API-key fixture;
-        }
+        assert (
+            projected
+            == {
+                "TAVILY_API_KEY": "tvly-test",  # pragma: allowlist secret - same finding value as S035: Synthetic Tavily API-key fixture;
+                "OPTIMUS_GATEWAY_TOOL_ALLOWED_DOMAINS": "python.org,pypi.org",
+                "OPTIMUS_GATEWAY_TOOL_REDIS_URL": "redis://127.0.0.1:6379/0",
+                "OPTIMUS_GATEWAY_OSV_API_KEY": "osv-secret",  # pragma: allowlist secret - same finding value as S036: Synthetic OSV API-key fixture;
+            }
+        )
 
     def test_project_gateway_tool_child_env_skips_blank_values(self) -> None:
         projected = project_gateway_tool_child_env(

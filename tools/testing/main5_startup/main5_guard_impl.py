@@ -57,8 +57,11 @@ class _FILETIME(ctypes.Structure):
 
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _kernel32.GetProcessTimes.argtypes = [
-    wintypes.HANDLE, ctypes.POINTER(_FILETIME), ctypes.POINTER(_FILETIME),
-    ctypes.POINTER(_FILETIME), ctypes.POINTER(_FILETIME),
+    wintypes.HANDLE,
+    ctypes.POINTER(_FILETIME),
+    ctypes.POINTER(_FILETIME),
+    ctypes.POINTER(_FILETIME),
+    ctypes.POINTER(_FILETIME),
 ]
 _kernel32.GetProcessTimes.restype = wintypes.BOOL
 _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
@@ -71,8 +74,11 @@ _kernel32.GetCurrentProcess.restype = wintypes.HANDLE
 def _creation_time(handle: object) -> tuple[int | None, int | None]:
     created, exited, kernel, user = (_FILETIME() for _ in range(4))
     if not _kernel32.GetProcessTimes(
-        int(handle), ctypes.byref(created), ctypes.byref(exited),
-        ctypes.byref(kernel), ctypes.byref(user),
+        int(handle),
+        ctypes.byref(created),
+        ctypes.byref(exited),
+        ctypes.byref(kernel),
+        ctypes.byref(user),
     ):
         return None, ctypes.get_last_error()
     return (int(created.high) << 32) | int(created.low), None
@@ -90,8 +96,10 @@ def _parent_creation_time(pid: int) -> tuple[int | None, int | None]:
 
 def _refuse(code: str, error_type: str | None = None) -> None:
     row = {
-        "kind": "guard_refusal", "pid": os.getpid(),
-        "creation_time": globals().get("_own_creation"), "code": code,
+        "kind": "guard_refusal",
+        "pid": os.getpid(),
+        "creation_time": globals().get("_own_creation"),
+        "code": code,
     }
     if error_type is not None:
         row["error_type"] = error_type
@@ -216,13 +224,19 @@ def _recorded_create_process(*args, **kwargs):
     created_at, creation_error = _creation_time(process_handle)
     flags, shape = _interpreter_shape(args[1] if len(args) > 1 else kwargs.get("command_line"))
     _handles[int(process_handle)] = (child_pid, created_at)
-    _write_spawn({
-        "kind": "create_process", "parent_pid": os.getpid(),
-        "parent_creation_time": _own_creation,
-        "child_pid": child_pid, "creation_time": created_at,
-        "creation_error": creation_error, "image": image, "flags": flags,
-        "shape": shape,
-    })
+    _write_spawn(
+        {
+            "kind": "create_process",
+            "parent_pid": os.getpid(),
+            "parent_creation_time": _own_creation,
+            "child_pid": child_pid,
+            "creation_time": created_at,
+            "creation_error": creation_error,
+            "image": image,
+            "flags": flags,
+            "shape": shape,
+        }
+    )
     return created
 
 
@@ -230,10 +244,14 @@ def _recorded_get_exit_code(process_handle: object) -> int:
     result = _original_get_exit_code(process_handle)
     identity = _handles.get(int(process_handle))
     if identity is not None and result != _winapi.STILL_ACTIVE:
-        _write_spawn({
-            "kind": "exit_code", "child_pid": identity[0],
-            "creation_time": identity[1], "exit_code": result,
-        })
+        _write_spawn(
+            {
+                "kind": "exit_code",
+                "child_pid": identity[0],
+                "creation_time": identity[1],
+                "exit_code": result,
+            }
+        )
     return result
 
 
@@ -266,7 +284,9 @@ def _known_folder(folder_id: _GUID) -> Path:
     shell32 = ctypes.windll.shell32
     ole32 = ctypes.windll.ole32
     shell32.SHGetKnownFolderPath.argtypes = [
-        ctypes.POINTER(_GUID), wintypes.DWORD, wintypes.HANDLE,
+        ctypes.POINTER(_GUID),
+        wintypes.DWORD,
+        wintypes.HANDLE,
         ctypes.POINTER(ctypes.c_wchar_p),
     ]
     shell32.SHGetKnownFolderPath.restype = ctypes.c_long
@@ -282,14 +302,22 @@ def _known_folder(folder_id: _GUID) -> Path:
             ole32.CoTaskMemFree(path_ptr)
 
 
-_roaming_appdata = _known_folder(_GUID(
-    0x3EB685DB, 0x65F9, 0x4CF6,
-    (ctypes.c_ubyte * 8)(0xA0, 0x3A, 0xE3, 0xEF, 0x65, 0x72, 0x9F, 0x3D),
-))
-_local_appdata = _known_folder(_GUID(
-    0xF1B32785, 0x6FBA, 0x4FCF,
-    (ctypes.c_ubyte * 8)(0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91),
-))
+_roaming_appdata = _known_folder(
+    _GUID(
+        0x3EB685DB,
+        0x65F9,
+        0x4CF6,
+        (ctypes.c_ubyte * 8)(0xA0, 0x3A, 0xE3, 0xEF, 0x65, 0x72, 0x9F, 0x3D),
+    )
+)
+_local_appdata = _known_folder(
+    _GUID(
+        0xF1B32785,
+        0x6FBA,
+        0x4FCF,
+        (ctypes.c_ubyte * 8)(0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91),
+    )
+)
 _program_data = os.environ.get("ProgramData") or _config.get("program_data")
 if not _program_data:
     raise RuntimeError("MAIN5_PROGRAM_DATA_UNAVAILABLE")
@@ -312,9 +340,7 @@ def _local_path_name(value: str) -> str:
         # Extended DOS disk paths are required for disk-handle classification.
         if not (ntpath.isabs(value) and ntpath.splitdrive(value)[0].endswith(":")):
             raise ValueError("MAIN5_UNCLASSIFIABLE_EXTENDED_PATH")
-    if value.startswith("\\\\") or value.casefold().startswith(
-        ("\\??\\", "\\device\\", "\\dosdevices\\", "\\global??\\")
-    ):
+    if value.startswith("\\\\") or value.casefold().startswith(("\\??\\", "\\device\\", "\\dosdevices\\", "\\global??\\")):
         raise ValueError("MAIN5_NETWORK_OR_DEVICE_PATH")
     if ntpath.splitdrive(value)[0] and not ntpath.isabs(value):
         raise ValueError("MAIN5_DRIVE_RELATIVE_PATH")
@@ -461,7 +487,7 @@ def _audit(event: str, args: tuple[object, ...]) -> None:
         else:
             try:
                 target = _sqlite_target(args[0])
-            except (TypeError, ValueError, OSError):
+            except TypeError, ValueError, OSError:
                 ambiguous = True
             else:
                 if target is not None:
@@ -470,7 +496,7 @@ def _audit(event: str, args: tuple[object, ...]) -> None:
         return
     try:
         blocked = ambiguous or any(_is_protected(path) for path in paths)
-    except (TypeError, ValueError, OSError):
+    except TypeError, ValueError, OSError:
         blocked = True
     if blocked:
         _record("MAIN5_WRITE", event)

@@ -18,32 +18,64 @@ from optimus.mcp.client_config import ClientMcpRuntimeCapability, ClientMcpSafeI
 def context_attachment() -> ContextAttachment:
     def estimate(text: str) -> int:
         return (len(text.encode("utf-8")) + 3) // 4
+
     return ContextAttachment(
         engine=ContextEngine(),
-        parameters=StrategyParameters(anchor_input_tokens=200, compaction_tail_input_tokens=30, hybrid_tail_input_tokens=30,
-            summary_output_tokens=300, max_maintenance_calls=4, prompt_version=PROMPT_VERSION, format_version=SUMMARY_FORMAT),
-        limits=ViewLimits(history_input_tokens=4000, source_max_bytes=2_000_000, transient_max_bytes=2_000_000,
-            maintenance_input_tokens=400_000, maintenance_output_tokens=300, summary_max_bytes=1200,
-            estimate_history=estimate, estimator_id="utf8-bytes-div-4-test"),
-        source_max_bytes=2_000_000, record_reservation_bytes=0, usable_input_tokens=500_000,
-        estimate_request=estimate, registry_hash="e" * 64, model_id="test/planner", summarizer=None,
-        summarizer_route=None, record_receipt=lambda _: None, max_repacks=2,
+        parameters=StrategyParameters(
+            anchor_input_tokens=200,
+            compaction_tail_input_tokens=30,
+            hybrid_tail_input_tokens=30,
+            summary_output_tokens=300,
+            max_maintenance_calls=4,
+            prompt_version=PROMPT_VERSION,
+            format_version=SUMMARY_FORMAT,
+        ),
+        limits=ViewLimits(
+            history_input_tokens=4000,
+            source_max_bytes=2_000_000,
+            transient_max_bytes=2_000_000,
+            maintenance_input_tokens=400_000,
+            maintenance_output_tokens=300,
+            summary_max_bytes=1200,
+            estimate_history=estimate,
+            estimator_id="utf8-bytes-div-4-test",
+        ),
+        source_max_bytes=2_000_000,
+        record_reservation_bytes=0,
+        usable_input_tokens=500_000,
+        estimate_request=estimate,
+        registry_hash="e" * 64,
+        model_id="test/planner",
+        summarizer=None,
+        summarizer_route=None,
+        record_receipt=lambda _: None,
+        max_repacks=2,
     )
 
 
 def capability(*, command: str, arguments: tuple[str, ...] = (), name: str = "owned-peer") -> ClientMcpRuntimeCapability:
     identity = ClientMcpSafeIdentity(
-        transport="stdio", server_name=name, canonical_target=command,
-        arguments=arguments, credential_name_fingerprints=(),
+        transport="stdio",
+        server_name=name,
+        canonical_target=command,
+        arguments=arguments,
+        credential_name_fingerprints=(),
     )
     return ClientMcpRuntimeCapability(
         safe_identity=identity,
         safe_view=ClientMcpSafeView(
-            provenance="client_supplied_acp", transport="stdio", server_name=name,
-            canonical_target=command, arguments=arguments, credential_names=(),
-            credential_name_fingerprints=(), scanner_rule_ids=(), disposition="normalized",
+            provenance="client_supplied_acp",
+            transport="stdio",
+            server_name=name,
+            canonical_target=command,
+            arguments=arguments,
+            credential_names=(),
+            credential_name_fingerprints=(),
+            scanner_rule_ids=(),
+            disposition="normalized",
         ),
-        header_values={}, env_values={},
+        header_values={},
+        env_values={},
     )
 
 
@@ -60,6 +92,7 @@ class ContextWitness:
                     yield value
             finally:
                 self.tasks.append((label + ":exit", asyncio.current_task()))
+
         return context
 
 

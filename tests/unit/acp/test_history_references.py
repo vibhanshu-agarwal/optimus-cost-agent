@@ -77,8 +77,13 @@ async def _session(tmp_path: Path, shape: str, mode: str):
     gateway = _SamePlan("WRITE out.py" + NL + "x" + NL)
     outbound = _recording_outbound()
     attachment = make_attachment(summarizer=SummarizerCall(), tail=100_000) if shape == "attached" else None
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(_RealRunner(gateway)), workspace_root=tmp_path,
-                               sessions=InMemoryAcpSpecSessionStore(), outbound=outbound, context_attachment=attachment)
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(_RealRunner(gateway)),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+        context_attachment=attachment,
+    )
     new = {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
     session_id = (await _rpc(adapter, new))["result"]["sessionId"]
     set_mode = {"jsonrpc": "2.0", "id": "m", "method": "session/set_mode", "params": {"sessionId": session_id, "modeId": mode}}
@@ -118,7 +123,13 @@ async def _turns(tmp_path: Path, shape: str, mode: str, texts, required, between
             assert (tmp_path / "out.py").read_text(encoding="utf-8").strip() == "x"  # the approval took effect: the turn committed
         if chunks is not None:
             chunks.append(_chunks(outbound.notifications[seen:]))
-        out.append((response["result"].get("_meta", {}).get("runStopReason"), gateway.calls[before] if len(gateway.calls) > before else "", list(required[-1])))
+        out.append(
+            (
+                response["result"].get("_meta", {}).get("runStopReason"),
+                gateway.calls[before] if len(gateway.calls) > before else "",
+                list(required[-1]),
+            )
+        )
     return out
 
 
@@ -155,7 +166,9 @@ async def test_row1_the_current_prompts_own_reference_still_stops(tmp_path, kind
 @pytest.mark.parametrize("kind", sorted(FIRST))
 async def test_row2_a_later_turn_that_names_no_file_is_not_stopped_by_history(tmp_path, kind, mode, shape, required):
     text, _stop = FIRST[kind]
-    [_, (got, sent, paths)] = await _turns(_workspace(tmp_path), shape, mode, [text, "What is a good name for a counter variable?"], required)
+    [_, (got, sent, paths)] = await _turns(
+        _workspace(tmp_path), shape, mode, [text, "What is a good name for a counter variable?"], required
+    )
     assert got is None and not HISTORY_ONLY & set(paths)
     assert NOTE not in sent  # the model is told nothing new
     if mode == "agent" and kind == "too_large":  # only this turn 1 plans (ranged reads) and writes; the others stop
@@ -191,8 +204,9 @@ async def test_row5_a_completed_turns_file_that_later_breaks_never_stops_the_fol
         data = b"caf" + bytes([0xE9]) + NL.encode() if change == "not_readable" else b"y" * (MAX + 1)
         (root / "c.py").write_bytes(data)
 
-    [(first, _, first_paths), (got, sent, paths)] = await _turns(root, shape, mode, ["Explain c.py", "Now explain the second function."], required,
-                                                                 between={1: breaks})
+    [(first, _, first_paths), (got, sent, paths)] = await _turns(
+        root, shape, mode, ["Explain c.py", "Now explain the second function."], required, between={1: breaks}
+    )
     assert first not in STOPS and "c.py" in first_paths
     assert got is None and "c.py" not in paths and NOTE not in sent
     if mode == "agent":
@@ -212,7 +226,9 @@ async def test_f4_a_newline_in_history_never_reads_as_a_path_separator(tmp_path,
     root = _workspace(tmp_path)
     (root / "docs").mkdir()
     (root / "docs" / "nnotes.py").write_bytes(b"SPURIOUS" + NL.encode())
-    [_, (got, _sent, paths)] = await _turns(root, shape, mode, ["Compare docs" + NL + "notes.py please", "What is a good name for a counter?"], required)
+    [_, (got, _sent, paths)] = await _turns(
+        root, shape, mode, ["Compare docs" + NL + "notes.py please", "What is a good name for a counter?"], required
+    )
     assert got is None and "docs/nnotes.py" not in paths
 
 
@@ -237,14 +253,18 @@ def test_a_history_file_exactly_at_the_single_file_limit_is_not_too_large_alone(
     """Main's own test: a block of exactly the cap fits alone. So it is not dropped in step 3; beside small.py it overflows, and
     step 4 prepares the prompt alone."""
     root = _limit_workspace(tmp_path, 2_000, 0)
-    result = assemble_workspace_context_for_prompt(root, task=f"Explain big.txt and small.py{NL}What now?", prompt="What now?", max_total_bytes=2_000)
+    result = assemble_workspace_context_for_prompt(
+        root, task=f"Explain big.txt and small.py{NL}What now?", prompt="What now?", max_total_bytes=2_000
+    )
     assert result.blocking_stop_reason is None and result.prioritized_paths == ()
     assert _omitted(result) == [("big.txt", "not_attached"), ("small.py", "not_attached")]
 
 
 def test_a_history_file_one_byte_over_the_single_file_limit_is_dropped_alone(tmp_path):
     root = _limit_workspace(tmp_path, 2_000, 1)
-    result = assemble_workspace_context_for_prompt(root, task=f"Explain big.txt and small.py{NL}What now?", prompt="What now?", max_total_bytes=2_000)
+    result = assemble_workspace_context_for_prompt(
+        root, task=f"Explain big.txt and small.py{NL}What now?", prompt="What now?", max_total_bytes=2_000
+    )
     assert result.blocking_stop_reason is None and result.prioritized_paths == ("small.py",)
     assert _omitted(result) == [("big.txt", "too_large")]
 
@@ -257,12 +277,16 @@ def test_a_history_file_one_byte_over_the_single_file_limit_is_dropped_alone(tmp
 
 BAD = ["a.py", "latin1.txt", "big.txt", ".env", "pkg", "nope.py"]  # ambiguous, not readable, too large, secret, a folder, not found
 GOOD = ["b.py", "c.py", "one/a.py"]
-GENERATED = settings(derandomize=True, database=None, max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+GENERATED = settings(
+    derandomize=True, database=None, max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
+)
 
 
 @GENERATED
-@given(history=st.lists(st.sampled_from([*BAD, *GOOD]), min_size=1, max_size=6),
-       prompt=st.sampled_from(["What now?", "Explain b.py", "Explain c.py and b.py"]))
+@given(
+    history=st.lists(st.sampled_from([*BAD, *GOOD]), min_size=1, max_size=6),
+    prompt=st.sampled_from(["What now?", "Explain b.py", "Explain c.py and b.py"]),
+)
 def test_i2_and_i3_no_history_only_reference_yields_a_workspace_evidence_stop_or_adds_to_the_workspace_section(tmp_path, history, prompt):
     root = tmp_path / "i2"
     if not root.exists():
@@ -313,7 +337,10 @@ async def test_the_person_is_told_once_per_session_and_the_model_never(tmp_path,
     out = await _turns(_workspace(tmp_path), shape, mode, texts, required, chunks=chunks)
     told = [[chunk for chunk in turn if NOTE in chunk] for turn in chunks]
     assert told[0] == [] and told[2] == [] and len(told[1]) == 1
-    assert "1 file named in earlier messages may be missing from this message's context. Name one again to make sure it is included." in told[1][0]
+    assert (
+        "1 file named in earlier messages may be missing from this message's context. Name one again to make sure it is included."
+        in told[1][0]
+    )
     assert ("`/why` shows which." in told[1][0]) is (shape == "attached")  # an engine-absent turn records nothing for /why
     assert all(NOTE not in sent for _stop, sent, _paths in out[1:])  # the model is never told
 
@@ -367,7 +394,9 @@ async def test_why_names_what_an_earlier_message_named_and_the_turn_left_out(tmp
     root = _workspace(tmp_path)
     _write(root, {".env": b"X=1" + NL.encode()})
     chunks: list[list[str]] = []
-    await _turns(root, "attached", mode, ["Explain big.txt and .env", "What is a good name for a counter?", "/why"], required, chunks=chunks)
+    await _turns(
+        root, "attached", mode, ["Explain big.txt and .env", "What is a good name for a counter?", "/why"], required, chunks=chunks
+    )
     answer = NL.join(chunks[2])
     assert f"- from an earlier message, no longer required: big{BS}.txt (too large for the context)" in answer
     assert ".env" not in answer and "no longer required: (a file not disclosed now)" in answer  # /why's own admission
@@ -381,8 +410,14 @@ def test_the_public_agent_run_refuses_a_workspace_selection_and_never_returns_th
     runner = FakeAgentRunner()
     dispatcher = JsonRpcDispatcher(agent_runner=checked_agent_runner(runner), workspace_root=tmp_path)
     params = {"run_id": "run-1", "task": "Explain code", "execution_mode": "plan", "workspace_root": str(tmp_path)}
-    refused = dispatcher.dispatch({"jsonrpc": "2.0", "id": "1", "method": "optimus.agent.run",
-                                   "params": {**params, "workspace_selection": {"prompt": "p", "text": "t"}}})
+    refused = dispatcher.dispatch(
+        {
+            "jsonrpc": "2.0",
+            "id": "1",
+            "method": "optimus.agent.run",
+            "params": {**params, "workspace_selection": {"prompt": "p", "text": "t"}},
+        }
+    )
     assert refused["error"]["message"] == "invalid request" and runner.requests == []
     ran = dispatcher.dispatch({"jsonrpc": "2.0", "id": "2", "method": "optimus.agent.run", "params": params})
     assert "history_dropped" not in ran["result"]

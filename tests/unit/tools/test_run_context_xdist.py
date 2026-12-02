@@ -39,16 +39,24 @@ def _facts() -> dict[str, object]:
 
 def _controller(tmp_path: Path) -> xdist_context.Controller:
     return xdist_context.Controller(
-        run_id="20261007T000000-100-abcdef", root={"pid": 100, "creation_time": 7}, guard_mode="pytest_process_guard",
-        facts=_facts(), records=tmp_path / "workers", native=True,
+        run_id="20261007T000000-100-abcdef",
+        root={"pid": 100, "creation_time": 7},
+        guard_mode="pytest_process_guard",
+        facts=_facts(),
+        records=tmp_path / "workers",
+        native=True,
     )
 
 
 def _worker_record(controller: xdist_context.Controller, worker: str, number: int, **changes: object) -> dict[str, object]:
     record = {
-        "run_id": controller.run_id, "worker": worker, "pid": number, "creation_time": number * 10,
+        "run_id": controller.run_id,
+        "worker": worker,
+        "pid": number,
+        "creation_time": number * 10,
         "ancestry": {"status": "controller", "method": "validated_process_ancestry"},
-        "guard_mode": "pytest_process_guard", "facts": _facts(),
+        "guard_mode": "pytest_process_guard",
+        "facts": _facts(),
     }
     record.update(changes)
     return record
@@ -74,8 +82,7 @@ def _valid_run(tmp_path: Path, **record_changes: dict[str, object]) -> xdist_con
             for when in ("setup", "call", "teardown"):
                 controller.phase(_Report(nodeid, when, worker))
         controller.workers[worker].member = True  # the controller confirmed it in the run's job while it ran
-        controller.down(worker, {"p1130_worker": {"pid": pid, "creation_time": pid * 10, "phases": 6,
-                                                   "deselected": [], "unrun": 0}}, None)
+        controller.down(worker, {"p1130_worker": {"pid": pid, "creation_time": pid * 10, "phases": 6, "deselected": [], "unrun": 0}}, None)
     return controller
 
 
@@ -88,8 +95,7 @@ def _problems(controller: xdist_context.Controller, **kwargs: object) -> list[st
 def test_a_worker_signature_is_a_digest_that_writes_nothing_and_holds_no_record_value(tmp_path: Path, monkeypatch) -> None:
     """The signature's canonical text exists only to be hashed: nothing is written, and no record value survives."""
     monkeypatch.chdir(tmp_path)
-    record = {"run_id": "20261007T000000-100-abcdef", "worker": "gw0", "pid": 4242, "creation_time": 777,
-              "facts": {"head": "c" * 40}}
+    record = {"run_id": "20261007T000000-100-abcdef", "worker": "gw0", "pid": 4242, "creation_time": 777, "facts": {"head": "c" * 40}}
     signature = xdist_context.sign("a" * 64, record)
     assert re.fullmatch(r"[0-9a-f]{64}", signature)
     assert list(tmp_path.iterdir()) == []
@@ -127,8 +133,9 @@ def test_a_worker_record_signed_with_another_token_is_forged(tmp_path: Path) -> 
 def test_a_record_from_another_run_or_worker_is_refused(tmp_path: Path) -> None:
     assert "run_mismatch:gw1" in _problems(_valid_run(tmp_path, gw1={"run_id": "20261007T000000-999-abcdef"}))
     controller = _valid_run(tmp_path / "second")
-    xdist_context.write_worker_record(controller.records / "gw1.json", _worker_record(controller, "gw0", 201),
-                                      token=controller.token)  # gw0's own record, reused as gw1's
+    xdist_context.write_worker_record(
+        controller.records / "gw1.json", _worker_record(controller, "gw0", 201), token=controller.token
+    )  # gw0's own record, reused as gw1's
     problems = _problems(controller)
     assert "worker_mismatch:gw1" in problems and "identity_mismatch:gw1" in problems
 
@@ -196,7 +203,9 @@ def test_a_test_whose_phases_came_from_two_workers_is_invalid_even_when_counts_b
     controller = _valid_run(tmp_path)
     first, second = (xdist_context.node_key(f"tests/t.py::test_{index}") for index in (0, 2))
     controller.phases[(first, "call")], controller.phases[(second, "call")] = (
-        controller.phases[(second, "call")], controller.phases[(first, "call")])
+        controller.phases[(second, "call")],
+        controller.phases[(first, "call")],
+    )
     assert "mixed_owner" in _problems(controller)
 
 
@@ -214,46 +223,78 @@ def _run_of(tmp_path: Path, phases: dict[str, list[tuple[str, str, str]]]) -> xd
     nodes = sorted({node for sent in phases.values() for node, _, _ in sent})
     for worker, pid in (("gw0", 201), ("gw1", 202)):
         controller.node_input(worker)
-        xdist_context.write_worker_record(controller.records / f"{worker}.json",
-                                          _worker_record(controller, worker, pid), token=controller.token)
+        xdist_context.write_worker_record(
+            controller.records / f"{worker}.json", _worker_record(controller, worker, pid), token=controller.token
+        )
         controller.collection(worker, nodes)
         for node, when, outcome in phases.get(worker, []):
             controller.phase(_Report(node, when, worker, outcome, channel=worker))
         controller.workers[worker].member = True
-        controller.down(worker, {"p1130_worker": {"pid": pid, "creation_time": pid * 10, "phases": len(phases.get(worker, [])),
-                                                   "deselected": [], "unrun": 0}}, None)
+        controller.down(
+            worker,
+            {"p1130_worker": {"pid": pid, "creation_time": pid * 10, "phases": len(phases.get(worker, [])), "deselected": [], "unrun": 0}},
+            None,
+        )
     return controller
 
 
 def test_a_setup_that_skipped_or_failed_legitimately_has_no_call(tmp_path: Path) -> None:
     """A genuine setup skip or failure ends the test without a call: valid, beside complete passing, failing and
     skipping tests."""
-    controller = _run_of(tmp_path, {
-        "gw0": [("tests/t.py::test_skip", "setup", "skipped"), ("tests/t.py::test_skip", "teardown", "passed"),
-                ("tests/t.py::test_pass", "setup", "passed"), ("tests/t.py::test_pass", "call", "passed"),
-                ("tests/t.py::test_pass", "teardown", "passed")],
-        "gw1": [("tests/t.py::test_error", "setup", "failed"), ("tests/t.py::test_error", "teardown", "passed"),
-                ("tests/t.py::test_fail", "setup", "passed"), ("tests/t.py::test_fail", "call", "failed"),
+    controller = _run_of(
+        tmp_path,
+        {
+            "gw0": [
+                ("tests/t.py::test_skip", "setup", "skipped"),
+                ("tests/t.py::test_skip", "teardown", "passed"),
+                ("tests/t.py::test_pass", "setup", "passed"),
+                ("tests/t.py::test_pass", "call", "passed"),
+                ("tests/t.py::test_pass", "teardown", "passed"),
+            ],
+            "gw1": [
+                ("tests/t.py::test_error", "setup", "failed"),
+                ("tests/t.py::test_error", "teardown", "passed"),
+                ("tests/t.py::test_fail", "setup", "passed"),
+                ("tests/t.py::test_fail", "call", "failed"),
                 ("tests/t.py::test_fail", "teardown", "passed"),
-                ("tests/t.py::test_inner_skip", "setup", "passed"), ("tests/t.py::test_inner_skip", "call", "skipped"),
-                ("tests/t.py::test_inner_skip", "teardown", "passed")],
-    })
+                ("tests/t.py::test_inner_skip", "setup", "passed"),
+                ("tests/t.py::test_inner_skip", "call", "skipped"),
+                ("tests/t.py::test_inner_skip", "teardown", "passed"),
+            ],
+        },
+    )
     verdict = controller.verdict(ended={"gw0": "ENDED", "gw1": "ENDED"}, survivors=[])
     assert verdict["verdict"] == "valid" and verdict["problems"] == [], verdict
 
 
 def test_a_call_after_a_setup_that_did_not_pass_is_invalid(tmp_path: Path) -> None:
     """pytest never runs a call after a skipped or failed setup: one that arrives is not a valid phase sequence."""
-    controller = _run_of(tmp_path, {"gw0": [("tests/t.py::test_0", "setup", "skipped"), ("tests/t.py::test_0", "call", "passed"),
-                                            ("tests/t.py::test_0", "teardown", "passed")]})
+    controller = _run_of(
+        tmp_path,
+        {
+            "gw0": [
+                ("tests/t.py::test_0", "setup", "skipped"),
+                ("tests/t.py::test_0", "call", "passed"),
+                ("tests/t.py::test_0", "teardown", "passed"),
+            ]
+        },
+    )
     assert "call_unexpected" in _problems(controller)
 
 
 def test_a_phase_is_attributed_to_the_channel_it_arrived_on_not_to_the_worker_it_names(tmp_path: Path) -> None:
     """A report's `worker_id` is the worker's own claim; the channel xdist received it on is the controller's
     knowledge. A report from gw1's channel naming gw0 is attributed to gw1, and the disagreement is refused."""
-    controller = _run_of(tmp_path, {"gw1": [("tests/t.py::test_0", "setup", "passed"), ("tests/t.py::test_0", "call", "passed"),
-                                            ("tests/t.py::test_0", "teardown", "passed")]})
+    controller = _run_of(
+        tmp_path,
+        {
+            "gw1": [
+                ("tests/t.py::test_0", "setup", "passed"),
+                ("tests/t.py::test_0", "call", "passed"),
+                ("tests/t.py::test_0", "teardown", "passed"),
+            ]
+        },
+    )
     controller.phase(_Report("tests/t.py::test_1", "setup", "gw0", channel="gw1"))
     _balanced(controller, "gw1", 1)
     assert controller.phases[(xdist_context.node_key("tests/t.py::test_1"), "setup")][0] == "gw1"
@@ -298,17 +339,21 @@ def test_workers_that_collected_different_tests_disagree(tmp_path: Path) -> None
 
 def test_without_native_ancestry_the_capability_is_labelled_weaker(tmp_path: Path) -> None:
     controller = xdist_context.Controller(
-        run_id="20261007T000000-100-abcdef", root={"pid": 100, "creation_time": None}, guard_mode="unsupported_platform",
-        facts=_facts(), records=tmp_path / "workers", native=False,
+        run_id="20261007T000000-100-abcdef",
+        root={"pid": 100, "creation_time": None},
+        guard_mode="unsupported_platform",
+        facts=_facts(),
+        records=tmp_path / "workers",
+        native=False,
     )
     for worker, pid in (("gw0", 201), ("gw1", 202)):
         controller.node_input(worker)
-        record = _worker_record(controller, worker, pid, guard_mode="unsupported_platform",
-                                ancestry={"status": "pid_ancestry", "method": "proc_parent_chain"})
+        record = _worker_record(
+            controller, worker, pid, guard_mode="unsupported_platform", ancestry={"status": "pid_ancestry", "method": "proc_parent_chain"}
+        )
         xdist_context.write_worker_record(controller.records / f"{worker}.json", record, token=controller.token)
         controller.collection(worker, [])
-        controller.down(worker, {"p1130_worker": {"pid": pid, "creation_time": pid * 10, "phases": 0,
-                                                   "deselected": [], "unrun": 0}}, None)
+        controller.down(worker, {"p1130_worker": {"pid": pid, "creation_time": pid * 10, "phases": 0, "deselected": [], "unrun": 0}}, None)
     verdict = controller.verdict(ended={"gw0": "ENDED", "gw1": "ENDED"}, survivors=[])
     assert verdict["verdict"] == "valid" and verdict["capability"] == "weaker", verdict
 
@@ -323,7 +368,12 @@ def _nested(tmp_path: Path, *arguments: str, extra_env: dict[str, str] | None = 
     env = {**os.environ, "TMPDIR": str(scratch), "TEMP": str(scratch), "TMP": str(scratch), **(extra_env or {})}
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", *arguments],
-        cwd=_ROOT, env=env, capture_output=True, text=True, timeout=timeout, check=False,
+        cwd=_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
     )
     return completed.returncode, completed.stdout + completed.stderr
 
@@ -342,7 +392,7 @@ def _probe_lines(path: Path) -> list[dict[str, object]]:
     for index in range(len(_PROBES)):
         try:
             found.append(json.loads((path / f"{index}.json").read_text(encoding="utf-8")))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             continue  # a probe that has not run, or is still writing its file
     return found
 
@@ -350,8 +400,12 @@ def _probe_lines(path: Path) -> list[dict[str, object]]:
 def test_two_real_workers_run_under_one_controller_owned_run(tmp_path: Path) -> None:
     out = tmp_path / "probes"
     # #538: the run starts on a host-selected backend; every worker's tests must still see keyring's `fail` backend.
-    code, output = _nested(tmp_path, *_PARALLEL, *_PROBES, extra_env={"P1130_XDIST_PROBE_OUT": str(out),
-                                                                       "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"})
+    code, output = _nested(
+        tmp_path,
+        *_PARALLEL,
+        *_PROBES,
+        extra_env={"P1130_XDIST_PROBE_OUT": str(out), "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"},
+    )
     assert code == 0, output
     record = _terminal(output)
     verdict = record["xdist"]
@@ -369,8 +423,7 @@ def test_two_real_workers_run_under_one_controller_owned_run(tmp_path: Path) -> 
     assert all(line["pid"] != controller_pid for line in lines), lines
     identities = {item["worker"]: item for item in verdict["identities"]}
     assert {line["worker"]: line["pid"] for line in lines} == {worker: item["pid"] for worker, item in identities.items()}
-    phases, _refused, how = run_context_records.read_entries(
-        _ROOT / "tmp" / "test-runs" / record["run_id"] / "phases.jsonl", "phases")
+    phases, _refused, how = run_context_records.read_entries(_ROOT / "tmp" / "test-runs" / record["run_id"] / "phases.jsonl", "phases")
     assert how == "ok" and len(phases) == 12, phases
     assert {entry["worker"] for entry in phases} == {"gw0", "gw1"}  # every phase names the worker that ran it
     assert record["selected"] == 4, record
@@ -378,8 +431,7 @@ def test_two_real_workers_run_under_one_controller_owned_run(tmp_path: Path) -> 
 
 def test_a_crashed_worker_is_not_restarted_and_the_run_is_invalid(tmp_path: Path) -> None:
     out = tmp_path / "probes"
-    code, output = _nested(tmp_path, *_PARALLEL, *_PROBES,
-                           extra_env={"P1130_XDIST_PROBE_OUT": str(out), "P1130_XDIST_PROBE": "crash"})
+    code, output = _nested(tmp_path, *_PARALLEL, *_PROBES, extra_env={"P1130_XDIST_PROBE_OUT": str(out), "P1130_XDIST_PROBE": "crash"})
     assert code != 0, output
     record = _terminal(output)
     assert record["xdist"]["verdict"] == "INVALID" and "crashed:gw0" in record["xdist"]["problems"], output
@@ -396,13 +448,15 @@ def test_a_crashed_worker_is_not_restarted_and_the_run_is_invalid(tmp_path: Path
         ("duplicate_report", "duplicate_phase"),
         ("missing_call", "call_missing"),  # Codex D-M1: gw1 really skips one test's call; every count balances
         ("foreign_node", "unselected_phase"),  # Codex D-M1: gw1 sends a report for a test nobody selected, counted
-        pytest.param("foreign_identity", "membership:gw1", marks=pytest.mark.skipif(
-            not _WINDOWS, reason="membership in the run's job is the native capability")),
+        pytest.param(
+            "foreign_identity",
+            "membership:gw1",
+            marks=pytest.mark.skipif(not _WINDOWS, reason="membership in the run's job is the native capability"),
+        ),
     ],
 )
 def test_a_planted_worker_or_report_fault_makes_the_run_invalid(tmp_path: Path, fault: str, problem: str) -> None:
-    code, output = _nested(tmp_path, "-p", "tests.support.xdist_faults", *_PARALLEL, *_PROBES,
-                           extra_env={"P1130_XDIST_FAULT": fault})
+    code, output = _nested(tmp_path, "-p", "tests.support.xdist_faults", *_PARALLEL, *_PROBES, extra_env={"P1130_XDIST_FAULT": fault})
     record = _terminal(output)
     assert record["xdist"]["verdict"] == "INVALID" and problem in record["xdist"]["problems"], output
     assert record["completeness"] == "INVALID", output
@@ -412,8 +466,9 @@ def test_a_planted_worker_or_report_fault_makes_the_run_invalid(tmp_path: Path, 
 
 
 def test_a_worker_without_run_metadata_refuses_to_start(tmp_path: Path) -> None:
-    code, output = _nested(tmp_path, "-p", "tests.support.xdist_faults", *_PARALLEL, *_PROBES,
-                           extra_env={"P1130_XDIST_FAULT": "absent_metadata"})
+    code, output = _nested(
+        tmp_path, "-p", "tests.support.xdist_faults", *_PARALLEL, *_PROBES, extra_env={"P1130_XDIST_FAULT": "absent_metadata"}
+    )
     assert code != 0, output
     assert "TEST_RUN_CONTEXT_XDIST_WORKER_METADATA" in output, output
     record = _terminal(output)
@@ -421,8 +476,9 @@ def test_a_worker_without_run_metadata_refuses_to_start(tmp_path: Path) -> None:
 
 
 def test_workers_that_collect_different_tests_fail_the_run(tmp_path: Path) -> None:
-    code, output = _nested(tmp_path, "-p", "tests.support.xdist_faults", *_PARALLEL, *_PROBES,
-                           extra_env={"P1130_XDIST_FAULT": "collection_disagreement"})
+    code, output = _nested(
+        tmp_path, "-p", "tests.support.xdist_faults", *_PARALLEL, *_PROBES, extra_env={"P1130_XDIST_FAULT": "collection_disagreement"}
+    )
     assert code != 0, output
     record = _terminal(output)
     assert record["xdist"]["verdict"] == "INVALID" and "collection_disagreement" in record["xdist"]["problems"], output
@@ -475,11 +531,21 @@ def test_an_interrupted_controller_leaves_no_worker_running(tmp_path: Path) -> N
     out = tmp_path / "probes"
     scratch = tmp_path / "child-temp"
     scratch.mkdir()
-    env = {**os.environ, "TMPDIR": str(scratch), "TEMP": str(scratch), "TMP": str(scratch),
-           "P1130_XDIST_PROBE_OUT": str(out), "P1130_XDIST_PROBE": "sleep"}
+    env = {
+        **os.environ,
+        "TMPDIR": str(scratch),
+        "TEMP": str(scratch),
+        "TMP": str(scratch),
+        "P1130_XDIST_PROBE_OUT": str(out),
+        "P1130_XDIST_PROBE": "sleep",
+    }
     launched = subprocess.Popen(  # noqa: S603 - this repository's own pytest
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", *_PARALLEL, *_PROBES],
-        cwd=_ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        cwd=_ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
     )
     workers: list[int] = []
     try:
@@ -504,8 +570,7 @@ def test_an_interrupted_controller_leaves_no_worker_running(tmp_path: Path) -> N
 
 def test_a_grandchild_left_running_by_a_worker_is_an_escaped_descendant(tmp_path: Path) -> None:
     out = tmp_path / "probes"
-    code, output = _nested(tmp_path, *_PARALLEL, *_PROBES,
-                           extra_env={"P1130_XDIST_PROBE_OUT": str(out), "P1130_XDIST_PROBE": "grandchild"})
+    code, output = _nested(tmp_path, *_PARALLEL, *_PROBES, extra_env={"P1130_XDIST_PROBE_OUT": str(out), "P1130_XDIST_PROBE": "grandchild"})
     grandchildren = [int(line["grandchild"]) for line in _probe_lines(out) if "grandchild" in line]
     try:
         assert grandchildren, output

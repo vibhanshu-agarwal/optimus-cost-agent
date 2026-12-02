@@ -42,19 +42,26 @@ def _store_for(monkeypatch, runtime: RedisRuntime):
     store = RedisAgentStateStore(
         async_store=AsyncRedisAgentStateStore(client=runtime.client), submit=runtime.run_sync, owned_runtime=runtime
     )
-    monkeypatch.setattr(operator_verify.RedisAgentStateStore, "from_url", create_autospec(operator_verify.RedisAgentStateStore.from_url, return_value=store))
+    monkeypatch.setattr(
+        operator_verify.RedisAgentStateStore, "from_url", create_autospec(operator_verify.RedisAgentStateStore.from_url, return_value=store)
+    )
     return store
 
 
 def _config(tmp_path) -> operator_verify.OperatorLiveSessionConfig:
     return operator_verify.OperatorLiveSessionConfig(
-        workspace_root=tmp_path, repository_root=tmp_path, model="glm-5.2",
-        task="Offline custody control", transcript_path=tmp_path / "transcript.ndjson", wall_clock_timeout_seconds=1,
+        workspace_root=tmp_path,
+        repository_root=tmp_path,
+        model="glm-5.2",
+        task="Offline custody control",
+        transcript_path=tmp_path / "transcript.ndjson",
+        wall_clock_timeout_seconds=1,
     )
 
 
 def _checked_session_factory(script_type):
     constructor = create_autospec(NdjsonSubprocessSession, spec_set=True)
+
     def build(*args, **kwargs):
         script = script_type(*args, **kwargs)
         checked = create_autospec(NdjsonSubprocessSession, instance=True, spec_set=True)
@@ -64,6 +71,7 @@ def _checked_session_factory(script_type):
             if hasattr(script, name):
                 getattr(checked, name).side_effect = getattr(script, name)
         return checked
+
     constructor.side_effect = build
     return constructor
 
@@ -78,9 +86,7 @@ def test_a_projection_failure_before_the_subprocess_closes_the_store_runtime(mon
     # Force the REAL Windows folding rules on either platform: conflicting PATH spellings
     # are refused by the genuine projection, before any subprocess exists.
     monkeypatch.setattr(subprocess_env, "_windows_semantics_default", lambda: True)
-    monkeypatch.setattr(
-        operator_verify.process_tree, "popen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no subprocess"))
-    )
+    monkeypatch.setattr(operator_verify.process_tree, "popen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no subprocess")))
 
     with pytest.raises(subprocess_env.SubprocessEnvConfigurationError):
         operator_verify.run_operator_live_session(_config(tmp_path), environ=env, transcript=None)
@@ -189,7 +195,11 @@ def test_a_store_that_owns_no_runtime_is_refused_before_anything_is_launched(mon
     """Fail closed: the factory contract is an OWNING store; a borrowed seam cannot be closed here."""
     runtime, _client, _pool = _runtime()
     borrowed = runtime.sync_state_store()
-    monkeypatch.setattr(operator_verify.RedisAgentStateStore, "from_url", create_autospec(operator_verify.RedisAgentStateStore.from_url, return_value=borrowed))
+    monkeypatch.setattr(
+        operator_verify.RedisAgentStateStore,
+        "from_url",
+        create_autospec(operator_verify.RedisAgentStateStore.from_url, return_value=borrowed),
+    )
     launched: list[int] = []
     monkeypatch.setattr(operator_verify.process_tree, "popen", lambda *a, **k: launched.append(1))
     env = {"OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379/0"}
@@ -234,11 +244,14 @@ def test_contract_operator_configuration_is_real_model(tmp_path):
 
 def test_contract_ndjson_session_rejects_drift_and_preserves_send():
     sent = []
+
     class Script:
         def __init__(self, *, process, transcript):
             pass
+
         def send(self, message):
             sent.append(message)
+
     factory = _checked_session_factory(Script)
     with pytest.raises(TypeError):
         factory(obsolete_process=object(), transcript=None)

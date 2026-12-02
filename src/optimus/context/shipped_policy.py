@@ -83,7 +83,9 @@ def attachment_limits(snapshot: RegistrySnapshot, model_id: str) -> AttachmentLi
         return math.ceil(ratio * len(text.encode("utf-8")))
 
     def estimate_request(text: str) -> int:
-        request = PackedModelRequest(model_id=model_id, messages=(Message(role="user", content=text),), tools_json="", output_cap=output_reserve)
+        request = PackedModelRequest(
+            model_id=model_id, messages=(Message(role="user", content=text),), tools_json="", output_cap=output_reserve
+        )
         return estimate_complete_input(request, estimator).tokens
 
     parameters = StrategyParameters(
@@ -106,9 +108,15 @@ def attachment_limits(snapshot: RegistrySnapshot, model_id: str) -> AttachmentLi
         estimator_id=entry.route.estimator,
     )
     target = entry.context_budget.input_target_usd if entry.context_budget is not None else None
-    pack_budget = plan_budget(usable, input_target_usd=target, input_usd_per_million=entry.prices.input_usd_per_million,
-                              cache_write=entry.route.prompt_cache in {"top_level", "prefix"})
-    return AttachmentLimits(parameters=parameters, limits=limits, usable_input_tokens=usable, estimate_request=estimate_request, pack_budget=pack_budget)
+    pack_budget = plan_budget(
+        usable,
+        input_target_usd=target,
+        input_usd_per_million=entry.prices.input_usd_per_million,
+        cache_write=entry.route.prompt_cache in {"top_level", "prefix"},
+    )
+    return AttachmentLimits(
+        parameters=parameters, limits=limits, usable_input_tokens=usable, estimate_request=estimate_request, pack_budget=pack_budget
+    )
 
 
 def no_attachment_ledger(_receipt: MaintenanceReceipt) -> None:

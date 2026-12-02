@@ -40,8 +40,7 @@ class LaunchApproval:
 
 def scoped_process_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return {
-        name: value for name, value in environ.items()
-        if not name.upper().startswith("PYTHON") or name.upper() == "PYTHON_KEYRING_BACKEND"
+        name: value for name, value in environ.items() if not name.upper().startswith("PYTHON") or name.upper() == "PYTHON_KEYRING_BACKEND"
     }
 
 
@@ -84,8 +83,10 @@ class NativeWorkspaceApprovals:
                 document = contract.strict_json_loads(stream.read(65536))
             states = document["arms"]
             if (
-                type(states) is not dict or document["control"] != control_dir.name
-                or not states or not states.keys() <= set(contract.ARM_IDS)
+                type(states) is not dict
+                or document["control"] != control_dir.name
+                or not states
+                or not states.keys() <= set(contract.ARM_IDS)
             ):
                 raise ValueError
             workspaces = []
@@ -94,7 +95,8 @@ class NativeWorkspaceApprovals:
                 source_kind = contract.source_kind_for_arm(arm)
                 source = run_root / "src" / source_kind.replace(":", "-").replace("_", "-")
                 if (
-                    workspace.resolve() != workspace or source.resolve(strict=True) != source
+                    workspace.resolve() != workspace
+                    or source.resolve(strict=True) != source
                     or (Path(state["workspace"]), Path(state["source"])) != (workspace, source)
                 ):
                     raise ValueError
@@ -106,7 +108,8 @@ class NativeWorkspaceApprovals:
                 expected = resumed._launcher_bytes(item)
                 digest = hashlib.sha256(expected).hexdigest()
                 if (
-                    launcher.read_bytes() != expected or state["trust_launcher_sha256"] != digest
+                    launcher.read_bytes() != expected
+                    or state["trust_launcher_sha256"] != digest
                     or state["trust_source_sha256"] != resumed._source_hash(item)
                     or state["interpreter"] != str(resumed.interpreter)
                     or state["interpreter_sha256"] != hashlib.sha256(resumed.interpreter.read_bytes()).hexdigest()
@@ -133,7 +136,10 @@ class NativeWorkspaceApprovals:
 
     def _state(self, arm: str, state: str, **fields: str) -> None:
         self.states[arm] = {
-            **self.states.get(arm, {}), "state": state, "updated_utc": datetime.now(timezone.utc).isoformat(), **fields,
+            **self.states.get(arm, {}),
+            "state": state,
+            "updated_utc": datetime.now(timezone.utc).isoformat(),
+            **fields,
         }
         _write_journal(self.directory / "approval-recovery.json", {"control": self.directory.name, "arms": self.states})
 
@@ -145,7 +151,11 @@ class NativeWorkspaceApprovals:
         self.command_stop_unconfirmed = True
         try:
             child = process_tree.popen(
-                command, cwd=self.directory, env=dict(self.environment), text=True, encoding="utf-8",
+                command,
+                cwd=self.directory,
+                env=dict(self.environment),
+                text=True,
+                encoding="utf-8",
                 stdin=None if tty else subprocess.DEVNULL,
                 stdout=None if tty else subprocess.PIPE,
                 stderr=None if tty else subprocess.PIPE,
@@ -194,11 +204,18 @@ class NativeWorkspaceApprovals:
             except (ValueError, TypeError, KeyError) as exc:
                 raise HostError("scoped_approval_identity_invalid") from exc
             self._state(
-                item.arm, "prepared", workspace=str(item.workspace), workspace_digest=digest, source=str(item.source),
-                interpreter=str(self.interpreter), trust_launcher_sha256=self.launcher_hashes[launcher],
+                item.arm,
+                "prepared",
+                workspace=str(item.workspace),
+                workspace_digest=digest,
+                source=str(item.source),
+                interpreter=str(self.interpreter),
+                trust_launcher_sha256=self.launcher_hashes[launcher],
                 interpreter_sha256=hashlib.sha256(self.interpreter.read_bytes()).hexdigest(),
                 trust_source_sha256=self._source_hash(item),
-                device=str(identity["device"]), inode=str(identity["inode"]), git_context=identity["git_context"],
+                device=str(identity["device"]),
+                inode=str(identity["inode"]),
+                git_context=identity["git_context"],
             )
 
         for item in self.workspaces.values():
@@ -223,7 +240,9 @@ class NativeWorkspaceApprovals:
             verified = json.loads(result.stdout)
             intent = DurableWriteIntent.read(path)
             expected = {
-                "workspace_digest": digest, "approval_id": intent.approval_id, "record_digest": intent.record_digest,
+                "workspace_digest": digest,
+                "approval_id": intent.approval_id,
+                "record_digest": intent.record_digest,
                 "configuration_sha256": verified["configuration_sha256"],
             }
             if verified != expected or any(state.get(key, value) != value for key, value in expected.items()):
@@ -269,7 +288,7 @@ class NativeWorkspaceApprovals:
                 if result.returncode not in {0, 3}:
                     raise HostError("scoped_approval_revoke_refused")
                 self._state(arm, "cleared")
-            except (ApprovalError, HostError, OSError, subprocess.SubprocessError):
+            except ApprovalError, HostError, OSError, subprocess.SubprocessError:
                 clean = False
                 self._state(arm, "conflict")
                 if self.command_stop_unconfirmed:

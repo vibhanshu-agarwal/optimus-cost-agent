@@ -43,13 +43,13 @@ def _guarded_probe(tmp_path: Path, probe: str) -> tuple[subprocess.CompletedProc
     env["MAIN5_CONTROL_PROTECTED_ROOT"] = str(protected)
     env["MAIN5_PROBE_SOURCE"] = str(outside / "source.txt")
     child = subprocess.run(
-        [sys.executable, "-c", probe], env=child_keyring.environment(env), capture_output=True, text=True, check=False,
+        [sys.executable, "-c", probe],
+        env=child_keyring.environment(env),
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    rows = [
-        json.loads(line)
-        for path in logs_dir.glob("*.jsonl")
-        for line in path.read_text(encoding="utf-8").splitlines()
-    ]
+    rows = [json.loads(line) for path in logs_dir.glob("*.jsonl") for line in path.read_text(encoding="utf-8").splitlines()]
     return child, rows, protected
 
 
@@ -60,15 +60,26 @@ def _guarded_probe(tmp_path: Path, probe: str) -> tuple[subprocess.CompletedProc
         ("hardlink", "os.link(source, target)", "os.link"),
         ("symlink", "os.symlink(source, target)", "os.symlink"),
         ("sqlite", "sqlite3.connect(target).close()", "sqlite3.connect"),
-        ("native_create_file", "handle = _winapi.CreateFile(str(target), _winapi.GENERIC_WRITE, 0, 0, 2, 0x80, 0); _winapi.CloseHandle(handle)", "_winapi.CreateFile"),
+        (
+            "native_create_file",
+            "handle = _winapi.CreateFile(str(target), _winapi.GENERIC_WRITE, 0, 0, 2, 0x80, 0); _winapi.CloseHandle(handle)",
+            "_winapi.CreateFile",
+        ),
         ("native_junction", "_winapi.CreateJunction(str(source.parent), str(target))", "_winapi.CreateJunction"),
         ("extended_prefix", "target = Path('\\\\\\\\?\\\\' + str(target)); target.write_text('x')", "open"),
         ("admin_share", "target = Path('\\\\\\\\localhost\\\\' + target.drive[0] + '$' + str(target)[2:]); target.write_text('x')", "open"),
-        ("extended_unc", "target = Path('\\\\\\\\?\\\\UNC\\\\localhost\\\\' + target.drive[0] + '$' + str(target)[2:]); target.write_text('x')", "open"),
+        (
+            "extended_unc",
+            "target = Path('\\\\\\\\?\\\\UNC\\\\localhost\\\\' + target.drive[0] + '$' + str(target)[2:]); target.write_text('x')",
+            "open",
+        ),
     ],
 )
 def test_guard_blocks_censused_native_write_paths(
-    tmp_path: Path, operation: str, body: str, expected_event: str,
+    tmp_path: Path,
+    operation: str,
+    body: str,
+    expected_event: str,
 ) -> None:
     """Each observed native/audit path must be refused before a scratch-root write."""
     probe = (
@@ -77,8 +88,7 @@ def test_guard_blocks_censused_native_write_paths(
         "from contextlib import suppress\n"
         "source = Path(os.environ['MAIN5_PROBE_SOURCE'])\n"
         "target = Path(os.environ['MAIN5_CONTROL_PROTECTED_ROOT']) / 'blocked'\n"
-        "with suppress(Exception):\n"
-        + "\n".join("    " + line for line in body.splitlines()) + "\n"
+        "with suppress(Exception):\n" + "\n".join("    " + line for line in body.splitlines()) + "\n"
     )
     child, rows, protected = _guarded_probe(tmp_path, probe)
     assert child.returncode == 0, child.stderr
@@ -109,8 +119,7 @@ def test_guard_spawn_ledger_records_short_no_site_child_without_arguments(tmp_pa
     """A Python child that skips sitecustomize must remain visible after exit."""
     child, rows, _ = _guarded_probe(
         tmp_path,
-        "import subprocess, sys\n"
-        "subprocess.run([sys.executable, '-S', '-c', 'pass # SECRET_SPAWN_CANARY --token=x'], check=True)\n",
+        "import subprocess, sys\nsubprocess.run([sys.executable, '-S', '-c', 'pass # SECRET_SPAWN_CANARY --token=x'], check=True)\n",
     )
     assert child.returncode == 0, child.stderr
     assert rows == []
@@ -143,7 +152,10 @@ def test_guard_spawn_ledger_records_short_no_site_child_without_arguments(tmp_pa
     ],
 )
 def test_guard_spawn_ledger_classifies_python_argument_shape_without_text(
-    tmp_path: Path, arguments: list[str], expected_shape: str, no_site: bool,
+    tmp_path: Path,
+    arguments: list[str],
+    expected_shape: str,
+    no_site: bool,
 ) -> None:
     probe = (
         "import subprocess, sys\n"
@@ -162,8 +174,7 @@ def test_guard_spawn_ledger_classifies_python_argument_shape_without_text(
     assert isinstance(created[0]["creation_time"], int)
     assert any(
         event["kind"] == "exit_code"
-        and (event["child_pid"], event["creation_time"]) ==
-        (created[0]["child_pid"], created[0]["creation_time"])
+        and (event["child_pid"], event["creation_time"]) == (created[0]["child_pid"], created[0]["creation_time"])
         and event["exit_code"] == 0
         for event in events
     )
@@ -171,14 +182,14 @@ def test_guard_spawn_ledger_classifies_python_argument_shape_without_text(
 
 
 def test_guard_spawn_ledger_joins_venv_launcher_to_guarded_runtime(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Both guarded interpreters identify their parent without logging arguments."""
     monkeypatch.setenv("MAIN5_DIRECT_LAUNCH", "origin")
     child, rows, _ = _guarded_probe(
         tmp_path,
-        "import subprocess, sys\n"
-        "subprocess.run([sys.executable, '-c', 'pass # SECRET_PAIR_CANARY'], check=True)\n",
+        "import subprocess, sys\nsubprocess.run([sys.executable, '-c', 'pass # SECRET_PAIR_CANARY'], check=True)\n",
     )
     assert child.returncode == 0, child.stderr
     assert rows == []
@@ -190,9 +201,7 @@ def test_guard_spawn_ledger_joins_venv_launcher_to_guarded_runtime(
     assert len(creates) == 1
     assert [start.get("runner_direct_role") for start in starts].count("origin") == 1
     assert [start.get("runner_direct_role") for start in starts].count(None) == 1
-    assert starts[1]["parent_pid"] == creates[0]["child_pid"] or any(
-        start["parent_pid"] == creates[0]["child_pid"] for start in starts
-    )
+    assert starts[1]["parent_pid"] == creates[0]["child_pid"] or any(start["parent_pid"] == creates[0]["child_pid"] for start in starts)
     assert "SECRET_PAIR_CANARY" not in json.dumps(events)
 
 
@@ -225,9 +234,7 @@ def test_guard_allows_named_pipe_transport_not_filesystem_write(tmp_path: Path) 
     """Native CreateFile's pipe namespace is IPC, not an operator-root path."""
     child, rows, protected = _guarded_probe(
         tmp_path,
-        "import sys\n"
-        "sys.audit('_winapi.CreateFile', r'\\\\.\\pipe\\main5-probe', "
-        "0x40000000, 0, 3, 0)\n",
+        "import sys\nsys.audit('_winapi.CreateFile', r'\\\\.\\pipe\\main5-probe', 0x40000000, 0, 3, 0)\n",
     )
     assert child.returncode == 0, child.stderr
     assert rows == [] and list(protected.iterdir()) == []
@@ -249,7 +256,10 @@ def test_snapshot_has_stable_bytes_across_powershell_processes(tmp_path: Path) -
     for output in outputs:
         child = subprocess.run(
             ["powershell.exe", "-NoProfile", "-File", str(script), "-OutputFile", str(output)],
-            env=env, capture_output=True, text=True, check=False,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         assert child.returncode == 0, child.stderr + child.stdout
     assert outputs[0].read_bytes() == outputs[1].read_bytes()
@@ -299,7 +309,8 @@ def test_guard_does_not_import_optimus_before_the_test(tmp_path: Path) -> None:
 
 
 def test_guard_patches_the_source_tree_selected_after_startup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The lazy hook must not pin a measurement child to the checkout's package."""
     source = tmp_path / "alternate-src"
@@ -308,7 +319,8 @@ def test_guard_patches_the_source_tree_selected_after_startup(
     (source / "optimus" / "__init__.py").write_text("", encoding="utf-8")
     (package / "__init__.py").write_text("", encoding="utf-8")
     (package / "trusted_paths.py").write_text(
-        "def _real_windows_known_folders():\n    return 'UNPATCHED'\n", encoding="utf-8",
+        "def _real_windows_known_folders():\n    return 'UNPATCHED'\n",
+        encoding="utf-8",
     )
     monkeypatch.setenv("MAIN5_ALTERNATE_SOURCE", str(source))
     child, rows, _ = _guarded_probe(
@@ -362,7 +374,10 @@ def test_guard_exits_if_lazy_adapter_patch_is_skipped(tmp_path: Path) -> None:
     env["MAIN5_GUARD_LOG_DIR"] = str(logs)
     child = subprocess.run(
         [sys.executable, "-c", "import optimus.acp.trusted_paths; print('UNPATCHED_CHILD_RAN')"],
-        env=env, capture_output=True, text=True, check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert child.returncode == 86, child.stderr
     assert "UNPATCHED_CHILD_RAN" not in child.stdout
@@ -503,7 +518,10 @@ def test_guard_refusal_row_has_fixed_code_and_process_identity_only(tmp_path: Pa
     env["MAIN5_PORT_GUARD"] = str(tmp_path / "missing-port-guard.py")
     child = subprocess.run(
         [sys.executable, "-c", "print('SECRET_REFUSAL_CANARY')"],
-        env=env, capture_output=True, text=True, check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert child.returncode == 86
     assert "SECRET_REFUSAL_CANARY" not in child.stdout
@@ -546,23 +564,32 @@ def test_audit_guard_allows_pipe_file_descriptors(tmp_path: Path) -> None:
     assert rows == []
 
 
-
 @pytest.mark.parametrize("event", ["open", "_winapi.CreateFile"])
 @pytest.mark.parametrize(
     "path",
     [
-        r"\\127.0.0.2\share\blocked", r"\\127.1\share\blocked",
-        r"\\[::1]\share\blocked", r"\\localhost.\share\blocked",
-        r"\\host.local\share\blocked", r"\\192.0.2.1\share\blocked",
-        r"\\remote-host\share\blocked", r"\\?\UNC\remote-host\share\blocked",
-        r"\\?\unc\remote-host\share\blocked", "//remote-host/share/blocked",
-        r"\\.\C:\blocked", r"\\.\GLOBALROOT\Device\HarddiskVolume1\blocked",
-        r"\??\C:\blocked", r"\Device\HarddiskVolume1\blocked",
-        r"\DosDevices\C:\blocked", r"\GLOBAL??\C:\blocked",
+        r"\\127.0.0.2\share\blocked",
+        r"\\127.1\share\blocked",
+        r"\\[::1]\share\blocked",
+        r"\\localhost.\share\blocked",
+        r"\\host.local\share\blocked",
+        r"\\192.0.2.1\share\blocked",
+        r"\\remote-host\share\blocked",
+        r"\\?\UNC\remote-host\share\blocked",
+        r"\\?\unc\remote-host\share\blocked",
+        "//remote-host/share/blocked",
+        r"\\.\C:\blocked",
+        r"\\.\GLOBALROOT\Device\HarddiskVolume1\blocked",
+        r"\??\C:\blocked",
+        r"\Device\HarddiskVolume1\blocked",
+        r"\DosDevices\C:\blocked",
+        r"\GLOBAL??\C:\blocked",
     ],
 )
 def test_guard_refuses_network_and_device_write_aliases_before_io(
-    tmp_path: Path, event: str, path: str,
+    tmp_path: Path,
+    event: str,
+    path: str,
 ) -> None:
     """Removing namespace refusal admits these audit-only writes without a ledger row."""
     arguments = (path, "w", 0) if event == "open" else (path, 0x40000000, 0, 3, 0)
@@ -635,18 +662,28 @@ def test_guard_keeps_extended_local_scratch_write_allowed(tmp_path: Path) -> Non
     assert (tmp_path / "outside" / "source.txt").read_text(encoding="utf-8") == "safe-scratch"
 
 
-
 @pytest.mark.parametrize(
     ("shape", "refused"),
     [
-        ("cache_ro", False), ("local", False), ("memory", False), ("uri_memory", False),
-        ("protected_rwc", True), ("protected_ro", True), ("remote_authority", True),
-        ("encoded_unc", True), ("encoded_device", True), ("slash_unc", True),
-        ("duplicate_mode", True), ("unknown_parameter", True), ("plain_unc", True),
+        ("cache_ro", False),
+        ("local", False),
+        ("memory", False),
+        ("uri_memory", False),
+        ("protected_rwc", True),
+        ("protected_ro", True),
+        ("remote_authority", True),
+        ("encoded_unc", True),
+        ("encoded_device", True),
+        ("slash_unc", True),
+        ("duplicate_mode", True),
+        ("unknown_parameter", True),
+        ("plain_unc", True),
     ],
 )
 def test_guard_classifies_sqlite_uri_before_filesystem_paths(
-    tmp_path: Path, shape: str, refused: bool,
+    tmp_path: Path,
+    shape: str,
+    refused: bool,
 ) -> None:
     """URI decoding must preserve root refusal, including SQLite's read-only sidecar risk."""
     probe = (

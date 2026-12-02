@@ -63,8 +63,17 @@ def test_an_ignore_file_can_never_negate_a_denial(tmp_path):
 
 
 def test_gitignore_and_optimusignore_rules_with_negation_and_nesting(tmp_path):
-    for relative in ("a.log", "keep.log", "sub/b.log", "build/out.txt", "build/keep.txt", "private/notes.md",
-                     "docs/guide.md", "docs/keep.md", "src/app.py"):
+    for relative in (
+        "a.log",
+        "keep.log",
+        "sub/b.log",
+        "build/out.txt",
+        "build/keep.txt",
+        "private/notes.md",
+        "docs/guide.md",
+        "docs/keep.md",
+        "src/app.py",
+    ):
         _write(tmp_path, relative)
     _write(tmp_path, ".gitignore", "*.log\n!keep.log\nbuild/\n!build/keep.txt\n")
     _write(tmp_path, "sub/.gitignore", "!*.log\n")
@@ -253,8 +262,24 @@ def test_a_folder_that_cannot_be_listed_is_reported_and_not_skipped_in_silence(t
 
 @pytest.mark.parametrize(
     ("name", "special"),
-    [(".env ", True), (".env.", True), ("private.key ", True), ("a.txt...", True), ("CON", True), ("nul.txt", True), ("Com1.log", True), ("LPT9", True), ("conin$", True), ("aux .txt", True),
-     (".env", False), ("console.log", False), ("nullable.java", False), ("com10.txt", False), ("a b.txt", False), (".hidden", False)],
+    [
+        (".env ", True),
+        (".env.", True),
+        ("private.key ", True),
+        ("a.txt...", True),
+        ("CON", True),
+        ("nul.txt", True),
+        ("Com1.log", True),
+        ("LPT9", True),
+        ("conin$", True),
+        ("aux .txt", True),
+        (".env", False),
+        ("console.log", False),
+        ("nullable.java", False),
+        ("com10.txt", False),
+        ("a b.txt", False),
+        (".hidden", False),
+    ],
 )
 def test_the_names_windows_would_change_or_read_as_a_device(name, special):
     assert file_policy.windows_special_name(name) is special
@@ -335,8 +360,20 @@ def test_invalid_paths_are_denied_without_touching_the_filesystem(tmp_path):
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs a real Git to compare ignore semantics")
 def test_gitignore_semantics_match_native_git(tmp_path):
     files = (
-        "a.log", "keep.log", "sub/b.log", "sub/deep/c.log", "build/out.txt", "build/keep.txt", "src/app.py",
-        "src/gen/x.py", "docs/a.md", "docs/sub/b.md", "notes/todo.txt", "root.tmp", "nested/root.tmp", "data/raw.csv",
+        "a.log",
+        "keep.log",
+        "sub/b.log",
+        "sub/deep/c.log",
+        "build/out.txt",
+        "build/keep.txt",
+        "src/app.py",
+        "src/gen/x.py",
+        "docs/a.md",
+        "docs/sub/b.md",
+        "notes/todo.txt",
+        "root.tmp",
+        "nested/root.tmp",
+        "data/raw.csv",
     )
     for relative in files:
         _write(tmp_path, relative)
@@ -346,7 +383,9 @@ def test_gitignore_semantics_match_native_git(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     listed = subprocess.run(
         ["git", "-C", str(tmp_path), "ls-files", "--others", "--ignored", "--exclude-standard"],
-        check=True, capture_output=True, text=True,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.split()
 
     decided = {path for path, reason in _reasons(FilePolicy(tmp_path)).items() if reason == "ignored.gitignore"}
@@ -544,12 +583,8 @@ def test_the_read_observer_sees_an_ordinary_read(tmp_path, monkeypatch):
     assert decision.allowed and data is not None and [path.name for path in reads] == ["a.md"]
 
 
-@pytest.mark.parametrize(
-    ("handle_path_available", "reason"), [(True, "deny.identity_changed"), (False, "deny.unverifiable")]
-)
-def test_a_folder_swapped_after_validation_is_caught_before_any_byte_is_read(
-    tmp_path, monkeypatch, handle_path_available, reason
-):
+@pytest.mark.parametrize(("handle_path_available", "reason"), [(True, "deny.identity_changed"), (False, "deny.unverifiable")])
+def test_a_folder_swapped_after_validation_is_caught_before_any_byte_is_read(tmp_path, monkeypatch, handle_path_available, reason):
     if not handle_path_available:  # e.g. a filesystem without final-path support: never the weaker read
         monkeypatch.setattr(file_policy, "_handle_path", lambda fd: None)
     _write(tmp_path, "docs/a.md")

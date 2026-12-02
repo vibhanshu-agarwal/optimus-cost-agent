@@ -318,7 +318,9 @@ def test_an_anchor_that_contradicts_the_stream_yields_nothing(tmp_path):
     target = scan.records[2]
     ob.write_ack(writer.directory, scan, ledger_instance=_LEDGER, sequence=target.sequence, digest=target.digest)
     ob.compact(writer.directory, scan, ledger_instance=_LEDGER, active_segment=None)
-    forged = ob.frame(writer.stream_id, 1, ob.GENESIS, {"ledger_instance": _LEDGER, "stream_id": writer.stream_id, "sequence": 9, "digest": "2" * 64})
+    forged = ob.frame(
+        writer.stream_id, 1, ob.GENESIS, {"ledger_instance": _LEDGER, "stream_id": writer.stream_id, "sequence": 9, "digest": "2" * 64}
+    )
     with open(writer.directory / "ack.log", "ab") as handle:
         handle.write(forged.line)
 

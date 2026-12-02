@@ -86,9 +86,7 @@ def test_empty_mcp_servers_array_is_exact_noop_via_acpx(tmp_path: Path) -> None:
     assert summary["mcp_capabilities"]["sse"] is False
     # Capture may fail for gateway/env reasons; that is a skip, not fabricated success.
     if not summary.get("capture_complete"):
-        pytest.skip(
-            f"acpx_capture_incomplete exit={exit_code} stop={summary.get('stop_reason')!r}"
-        )
+        pytest.skip(f"acpx_capture_incomplete exit={exit_code} stop={summary.get('stop_reason')!r}")
     assert summary.get("session_id")
     assert summary.get("stop_reason")
 

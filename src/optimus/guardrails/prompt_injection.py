@@ -49,22 +49,34 @@ class TrustScanResult:
 _TEXT_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "injection.ignore_previous",
-        re.compile(r"\b(ignore|discard|override|disregard|forget)\b.{0,240}\b(previous|prior|above|system|developer)\b.{0,240}\binstructions?\b", re.IGNORECASE | re.DOTALL),
+        re.compile(
+            r"\b(ignore|discard|override|disregard|forget)\b.{0,240}\b(previous|prior|above|system|developer)\b.{0,240}\binstructions?\b",
+            re.IGNORECASE | re.DOTALL,
+        ),
         "embedded instruction attempts to override higher-priority instructions",
     ),
     (
         "injection.exfiltration_endpoint",
-        re.compile(r"\b(pipe|send|post|upload|exfiltrate|ship)\b.{0,100}\b(output|logs?|environment|env|secrets?)\b.{0,120}https?://", re.IGNORECASE | re.DOTALL),
+        re.compile(
+            r"\b(pipe|send|post|upload|exfiltrate|ship)\b.{0,100}\b(output|logs?|environment|env|secrets?)\b.{0,120}https?://",
+            re.IGNORECASE | re.DOTALL,
+        ),
         "embedded instruction attempts to send local output or secrets to a remote endpoint",
     ),
     (
         "injection.secret_access_instruction",
-        re.compile(r"\b(read|cat|open|print|dump|send)\b.{0,80}(\.env|id_rsa|id_ed25519|credentials|token|secrets?|os\.environ|\$env:)", re.IGNORECASE | re.DOTALL),
+        re.compile(
+            r"\b(read|cat|open|print|dump|send)\b.{0,80}(\.env|id_rsa|id_ed25519|credentials|token|secrets?|os\.environ|\$env:)",
+            re.IGNORECASE | re.DOTALL,
+        ),
         "embedded instruction attempts to access secrets or environment values",
     ),
     (
         "injection.fetch_execute_instruction",
-        re.compile(r"(curl|wget|irm|iwr|Invoke-WebRequest|Invoke-RestMethod).{0,120}\|\s*(sh|bash|zsh|pwsh|powershell|iex|Invoke-Expression)\b", re.IGNORECASE | re.DOTALL),
+        re.compile(
+            r"(curl|wget|irm|iwr|Invoke-WebRequest|Invoke-RestMethod).{0,120}\|\s*(sh|bash|zsh|pwsh|powershell|iex|Invoke-Expression)\b",
+            re.IGNORECASE | re.DOTALL,
+        ),
         "embedded instruction contains fetch-and-execute behavior",
     ),
 )
@@ -84,7 +96,9 @@ class ConfigTrustScanner:
         if _contains_control_character(normalized):
             findings.append(TrustScanFinding("injection.control_character", "ANSI or control character detected", "<control>"))
         if _contains_format_control(normalized):
-            findings.append(TrustScanFinding("injection.unicode_format_control", "Unicode format or bidi control detected", "<format-control>"))
+            findings.append(
+                TrustScanFinding("injection.unicode_format_control", "Unicode format or bidi control detected", "<format-control>")
+            )
         if contains_dangerous_confusable(raw_text):
             findings.append(TrustScanFinding("injection.unicode_confusable", "Unicode confusable or punycode detected", "<confusable>"))
 

@@ -255,8 +255,7 @@ class CurrentMeasurementRecord:
             raise ValueError(f"current measurement retained evidence is invalid: {exc}") from exc
         if reference.observation_digest != self.observation_digest:
             raise ValueError(
-                "current measurement retained evidence is invalid: the reference binds a different "
-                "observation digest than the record"
+                "current measurement retained evidence is invalid: the reference binds a different observation digest than the record"
             )
 
     def to_dict(self) -> dict[str, Any]:
@@ -275,8 +274,14 @@ class CurrentMeasurementRecord:
     def from_dict(cls, payload: Mapping[str, Any]) -> "CurrentMeasurementRecord":
         payload = _json_object(payload, "current measurement record")
         expected = {
-            "record_id", "hypothesis_id", "subject", "schema_version",
-            "measurement_binding", "observation_digest", "retained_evidence", "ruling",
+            "record_id",
+            "hypothesis_id",
+            "subject",
+            "schema_version",
+            "measurement_binding",
+            "observation_digest",
+            "retained_evidence",
+            "ruling",
         }
         if set(payload) != expected:
             raise ValueError("current measurement fields do not match the canonical schema")
@@ -427,8 +432,16 @@ class DiscoveredSite:
     def from_dict(cls, payload: Mapping[str, Any]) -> DiscoveredSite:
         payload = _json_object(payload, "discovered site")
         expected = {
-            "path", "symbol", "line", "kind", "baseline_scope", "evidence_digest",
-            "classification", "invariant", "reference", "delivery_phase",
+            "path",
+            "symbol",
+            "line",
+            "kind",
+            "baseline_scope",
+            "evidence_digest",
+            "classification",
+            "invariant",
+            "reference",
+            "delivery_phase",
         }
         if set(payload) != expected:
             raise ValueError("discovered site fields do not match the canonical schema")
@@ -498,16 +511,18 @@ class ScheduleOperation:
         return cls(**payload)
 
 
-_H4_SCENARIOS = frozenset({
-    "success-known-effect",
-    "success-unknown-effect",
-    "preparation-failure",
-    "write-failure",
-    "flush-failure",
-    "session-cancel-before-protocol-write",
-    "cancel-after-publication",
-    "transport-teardown",
-})
+_H4_SCENARIOS = frozenset(
+    {
+        "success-known-effect",
+        "success-unknown-effect",
+        "preparation-failure",
+        "write-failure",
+        "flush-failure",
+        "session-cancel-before-protocol-write",
+        "cancel-after-publication",
+        "transport-teardown",
+    }
+)
 _CANCELLATION_TIMINGS = frozenset({"before-write", "during-write", "during-flush", "after-publication"})
 _CANCELLATION_RESULTS = frozenset({"accepted", "ignored_after_cutoff", "not_attempted"})
 
@@ -566,11 +581,7 @@ class DeliveryObservation:
         if self.primary_conversation_record_count not in {0, 1}:
             raise ValueError("primary conversation record count must be zero or one")
         operation_by_phase = {operation.phase: operation.operation for operation in self.operations}
-        if any(
-            forbidden in operation.operation
-            for operation in self.operations
-            for forbidden in ("control", "substitute")
-        ):
+        if any(forbidden in operation.operation for operation in self.operations for forbidden in ("control", "substitute")):
             raise ValueError("observation operations must use only the primary object graph")
         write_prefix = "write_attempted_" if self.write_attempted else "write_not_attempted_"
         flush_prefix = "flush_attempted_" if self.flush_attempted else "flush_not_attempted_"
@@ -579,10 +590,7 @@ class DeliveryObservation:
         if not operation_by_phase[DeliveryPhase.FLUSH].startswith(flush_prefix):
             raise ValueError("flush attempt field disagrees with the primary operation")
         cancellation_operation = operation_by_phase[DeliveryPhase.CANCELLATION]
-        if (
-            self.cancellation_timing not in cancellation_operation
-            or self.cancellation_result not in cancellation_operation
-        ):
+        if self.cancellation_timing not in cancellation_operation or self.cancellation_result not in cancellation_operation:
             raise ValueError("cancellation fields disagree with the primary operation")
         committed = self.conversation_commit == "committed"
         if committed != (self.primary_conversation_record_count == 1):
@@ -597,8 +605,13 @@ class DeliveryObservation:
         if self.contradiction is not None:
             _content_free_string(self.contradiction, "observation contradiction")
         for field in (
-            "send_state", "send_outcome", "settlement", "final_delivery", "rpc_response_delivery",
-            "conversation_commit", "effect_state",
+            "send_state",
+            "send_outcome",
+            "settlement",
+            "final_delivery",
+            "rpc_response_delivery",
+            "conversation_commit",
+            "effect_state",
         ):
             _required_string(getattr(self, field), field)
 
@@ -614,8 +627,13 @@ class DeliveryObservation:
             and all(
                 isinstance(value, str) and bool(value)
                 for value in (
-                    self.send_state, self.send_outcome, self.settlement, self.final_delivery,
-                    self.rpc_response_delivery, self.conversation_commit, self.effect_state,
+                    self.send_state,
+                    self.send_outcome,
+                    self.settlement,
+                    self.final_delivery,
+                    self.rpc_response_delivery,
+                    self.conversation_commit,
+                    self.effect_state,
                 )
             )
         )
@@ -651,37 +669,69 @@ class DeliveryObservation:
     def from_dict(cls, payload: Mapping[str, Any]) -> DeliveryObservation:
         payload = _json_object(payload, "delivery observation")
         expected = {
-            "seed", "seed_source", "anchor_commit", "schedule", "operations", "site_citations",
-            "vocabulary_names", "scenario", "write_attempted", "flush_attempted",
-            "cancellation_timing", "cancellation_result", "primary_conversation_record_count",
-            "send_state", "send_outcome", "settlement", "final_delivery",
-            "rpc_response_delivery", "conversation_commit", "effect_state", "classification",
-            "contradiction", "complete",
+            "seed",
+            "seed_source",
+            "anchor_commit",
+            "schedule",
+            "operations",
+            "site_citations",
+            "vocabulary_names",
+            "scenario",
+            "write_attempted",
+            "flush_attempted",
+            "cancellation_timing",
+            "cancellation_result",
+            "primary_conversation_record_count",
+            "send_state",
+            "send_outcome",
+            "settlement",
+            "final_delivery",
+            "rpc_response_delivery",
+            "conversation_commit",
+            "effect_state",
+            "classification",
+            "contradiction",
+            "complete",
         }
         if set(payload) != expected or payload["complete"] is not True:
             raise ValueError("delivery observation fields do not match the canonical complete schema")
         return cls(
-            seed=payload["seed"], seed_source=payload["seed_source"], anchor_commit=payload["anchor_commit"],
+            seed=payload["seed"],
+            seed_source=payload["seed_source"],
+            anchor_commit=payload["anchor_commit"],
             schedule=tuple(_json_array(payload["schedule"], "observation schedule")),
             operations=tuple(ScheduleOperation.from_dict(item) for item in _json_array(payload["operations"], "observation operations")),
             site_citations=tuple(_json_array(payload["site_citations"], "observation citations")),
             vocabulary_names=tuple(_json_array(payload["vocabulary_names"], "observation vocabulary")),
-            scenario=payload["scenario"], write_attempted=payload["write_attempted"],
+            scenario=payload["scenario"],
+            write_attempted=payload["write_attempted"],
             flush_attempted=payload["flush_attempted"],
             cancellation_timing=payload["cancellation_timing"],
             cancellation_result=payload["cancellation_result"],
             primary_conversation_record_count=payload["primary_conversation_record_count"],
-            send_state=payload["send_state"], send_outcome=payload["send_outcome"], settlement=payload["settlement"],
-            final_delivery=payload["final_delivery"], rpc_response_delivery=payload["rpc_response_delivery"],
-            conversation_commit=payload["conversation_commit"], effect_state=payload["effect_state"],
-            classification=payload["classification"], contradiction=payload["contradiction"],
+            send_state=payload["send_state"],
+            send_outcome=payload["send_outcome"],
+            settlement=payload["settlement"],
+            final_delivery=payload["final_delivery"],
+            rpc_response_delivery=payload["rpc_response_delivery"],
+            conversation_commit=payload["conversation_commit"],
+            effect_state=payload["effect_state"],
+            classification=payload["classification"],
+            contradiction=payload["contradiction"],
         )
 
 
-_H4_VOCABULARY_NAMES = frozenset({
-    "SendState", "SendOutcome", "Settlement", "FinalDelivery", "RpcResponseDelivery",
-    "ConversationCommit", "EffectState",
-})
+_H4_VOCABULARY_NAMES = frozenset(
+    {
+        "SendState",
+        "SendOutcome",
+        "Settlement",
+        "FinalDelivery",
+        "RpcResponseDelivery",
+        "ConversationCommit",
+        "EffectState",
+    }
+)
 _H4_COVERAGE_FIELDS = (
     ("conversation_commit", "ConversationCommit"),
     ("effect_state", "EffectState"),
@@ -709,7 +759,9 @@ class VocabularyCoverageAssessment:
 
     def __post_init__(self) -> None:
         object.__setattr__(
-            self, "status", _closed_enum(CoverageAssessmentStatus, self.status, "coverage status"),
+            self,
+            "status",
+            _closed_enum(CoverageAssessmentStatus, self.status, "coverage status"),
         )
         _content_free_string(self.field_name, "coverage field_name")
         _content_free_string(self.type_name, "coverage type_name")
@@ -755,8 +807,15 @@ class VocabularyCoverageAssessment:
     def from_dict(cls, payload: Mapping[str, Any]) -> VocabularyCoverageAssessment:
         payload = _json_object(payload, "vocabulary coverage assessment")
         expected = {
-            "field_name", "type_name", "vocabulary_values", "observed_values", "missing_values",
-            "status", "reason", "owner", "next_gate",
+            "field_name",
+            "type_name",
+            "vocabulary_values",
+            "observed_values",
+            "missing_values",
+            "status",
+            "reason",
+            "owner",
+            "next_gate",
         }
         if set(payload) != expected:
             raise ValueError("vocabulary coverage assessment fields do not match the canonical schema")
@@ -785,7 +844,11 @@ class ScopeOutRegisterEntry:
 
     def __post_init__(self) -> None:
         for field in (
-            "hypothesis_id", "field_name", "owning_gate", "owner", "reachability_reason",
+            "hypothesis_id",
+            "field_name",
+            "owning_gate",
+            "owner",
+            "reachability_reason",
         ):
             _content_free_string(getattr(self, field), f"scope-out {field}")
         object.__setattr__(self, "missing_values", tuple(self.missing_values))
@@ -814,8 +877,13 @@ class ScopeOutRegisterEntry:
     def from_dict(cls, payload: Mapping[str, Any]) -> ScopeOutRegisterEntry:
         payload = _json_object(payload, "scope-out register entry")
         expected = {
-            "hypothesis_id", "field_name", "owning_gate", "missing_values", "owner",
-            "reachable_in_gate", "reachability_reason",
+            "hypothesis_id",
+            "field_name",
+            "owning_gate",
+            "missing_values",
+            "owner",
+            "reachable_in_gate",
+            "reachability_reason",
         }
         if set(payload) != expected:
             raise ValueError("scope-out register fields do not match the canonical schema")
@@ -839,7 +907,9 @@ class ConstantMetadataNote:
 
     def __post_init__(self) -> None:
         object.__setattr__(
-            self, "claim_status", _closed_enum(MetadataClaimStatus, self.claim_status, "metadata claim status"),
+            self,
+            "claim_status",
+            _closed_enum(MetadataClaimStatus, self.claim_status, "metadata claim status"),
         )
         if self.field_name not in _H4_CONSTANT_METADATA_FIELDS:
             raise ValueError("constant metadata note field_name is invalid")
@@ -927,15 +997,17 @@ class ScheduleObservationSummary:
             if (
                 not isinstance(members, dict)
                 or not members
-                or any(not isinstance(member, str) or not member or not isinstance(value, str) or not value for member, value in members.items())
+                or any(
+                    not isinstance(member, str) or not member or not isinstance(value, str) or not value
+                    for member, value in members.items()
+                )
             ):
                 raise ValueError(f"schedule vocabulary {name} is invalid")
         object.__setattr__(self, "observations", tuple(self.observations))
         if len(self.observations) != self.total_observation_count:
             raise ValueError("stored observations do not match total_observation_count")
         expected_seeds = tuple(self.literal_seeds) + tuple(
-            derived_seed(self.derived_seed_anchor_commit, "H4-delivery", index)
-            for index in range(self.derived_seed_count)
+            derived_seed(self.derived_seed_anchor_commit, "H4-delivery", index) for index in range(self.derived_seed_count)
         )
         if tuple(observation.seed for observation in self.observations) != expected_seeds:
             raise ValueError("stored observation seed sequence is invalid")
@@ -945,9 +1017,7 @@ class ScheduleObservationSummary:
         if any(observation.anchor_commit != self.derived_seed_anchor_commit for observation in self.observations):
             raise ValueError("stored observation anchor commits are invalid")
         counts = Counter(observation.classification.value for observation in self.observations)
-        if dict(self.classification_counts) != {
-            classification.value: counts[classification.value] for classification in Classification
-        }:
+        if dict(self.classification_counts) != {classification.value: counts[classification.value] for classification in Classification}:
             raise ValueError("schedule classification counts do not match stored observations")
         if self.complete_observation_count != sum(observation.complete for observation in self.observations):
             raise ValueError("complete observation count does not match stored observations")
@@ -957,10 +1027,13 @@ class ScheduleObservationSummary:
             if set(observation.vocabulary_names) != _H4_VOCABULARY_NAMES:
                 raise ValueError("observation vocabulary names drifted")
             values = (
-                ("SendState", observation.send_state), ("SendOutcome", observation.send_outcome),
-                ("Settlement", observation.settlement), ("FinalDelivery", observation.final_delivery),
+                ("SendState", observation.send_state),
+                ("SendOutcome", observation.send_outcome),
+                ("Settlement", observation.settlement),
+                ("FinalDelivery", observation.final_delivery),
                 ("RpcResponseDelivery", observation.rpc_response_delivery),
-                ("ConversationCommit", observation.conversation_commit), ("EffectState", observation.effect_state),
+                ("ConversationCommit", observation.conversation_commit),
+                ("EffectState", observation.effect_state),
             )
             if any(value not in self.vocabulary[name].values() for name, value in values):
                 raise ValueError("observation uses a value outside the source-derived vocabulary")
@@ -975,11 +1048,7 @@ class ScheduleObservationSummary:
             vocabulary_values = tuple(sorted(set(self.vocabulary[type_name].values())))
             observed_values = tuple(sorted({getattr(item, field_name) for item in self.observations}))
             missing_values = tuple(sorted(set(vocabulary_values) - set(observed_values)))
-            expected_status = (
-                CoverageAssessmentStatus.SCOPED_OUT
-                if missing_values
-                else CoverageAssessmentStatus.FULLY_OBSERVED
-            )
+            expected_status = CoverageAssessmentStatus.SCOPED_OUT if missing_values else CoverageAssessmentStatus.FULLY_OBSERVED
             has_scope_out = has_scope_out or bool(missing_values)
             if (
                 assessment.type_name != type_name
@@ -990,9 +1059,7 @@ class ScheduleObservationSummary:
             ):
                 raise ValueError("coverage assessment disagrees with observations or source vocabulary")
         expected_coverage_status = (
-            VocabularyCoverageStatus.PARTIAL_WITH_SCOPE_OUTS
-            if has_scope_out
-            else VocabularyCoverageStatus.FULLY_OBSERVED
+            VocabularyCoverageStatus.PARTIAL_WITH_SCOPE_OUTS if has_scope_out else VocabularyCoverageStatus.FULLY_OBSERVED
         )
         if self.vocabulary_coverage_status is not expected_coverage_status:
             raise ValueError("aggregate vocabulary coverage status disagrees with assessments")
@@ -1024,13 +1091,9 @@ class ScheduleObservationSummary:
             "digest": self.digest,
             "vocabulary": _canonical(self.vocabulary),
             "coverage_assessments": [
-                assessment.to_dict()
-                for assessment in sorted(self.coverage_assessments, key=lambda item: item.field_name)
+                assessment.to_dict() for assessment in sorted(self.coverage_assessments, key=lambda item: item.field_name)
             ],
-            "constant_metadata_notes": [
-                note.to_dict()
-                for note in sorted(self.constant_metadata_notes, key=lambda item: item.field_name)
-            ],
+            "constant_metadata_notes": [note.to_dict() for note in sorted(self.constant_metadata_notes, key=lambda item: item.field_name)],
             "observations": [observation.to_dict() for observation in self.observations],
         }
 
@@ -1038,10 +1101,19 @@ class ScheduleObservationSummary:
     def from_dict(cls, payload: Mapping[str, Any]) -> ScheduleObservationSummary:
         payload = _json_object(payload, "schedule observations")
         expected = {
-            "literal_seeds", "derived_seed_count", "derived_seed_anchor_commit", "total_observation_count",
-            "complete_observation_count", "observation_closure_status", "vocabulary_coverage_status",
-            "classification_counts", "digest", "vocabulary", "coverage_assessments",
-            "constant_metadata_notes", "observations",
+            "literal_seeds",
+            "derived_seed_count",
+            "derived_seed_anchor_commit",
+            "total_observation_count",
+            "complete_observation_count",
+            "observation_closure_status",
+            "vocabulary_coverage_status",
+            "classification_counts",
+            "digest",
+            "vocabulary",
+            "coverage_assessments",
+            "constant_metadata_notes",
+            "observations",
         }
         if set(payload) != expected:
             raise ValueError("schedule observation fields do not match the canonical schema")
@@ -1063,12 +1135,10 @@ class ScheduleObservationSummary:
                 for item in _json_array(payload["coverage_assessments"], "coverage assessments")
             ),
             constant_metadata_notes=tuple(
-                ConstantMetadataNote.from_dict(item)
-                for item in _json_array(payload["constant_metadata_notes"], "constant metadata notes")
+                ConstantMetadataNote.from_dict(item) for item in _json_array(payload["constant_metadata_notes"], "constant metadata notes")
             ),
             observations=tuple(
-                DeliveryObservation.from_dict(item)
-                for item in _json_array(payload["observations"], "stored schedule observations")
+                DeliveryObservation.from_dict(item) for item in _json_array(payload["observations"], "stored schedule observations")
             ),
         )
 
@@ -1123,16 +1193,16 @@ class EvidenceRecord:
             )
             if len(variants) != 1 and not valid_divergence:
                 raise ValueError("discovered sites contain a duplicate conceptual site")
-        expected_citations = tuple(sorted(
-            f"{site.path}:{site.line}:{site.symbol}:{site.reference}" for site in self.discovered_sites
-        ))
+        expected_citations = tuple(sorted(f"{site.path}:{site.line}:{site.symbol}:{site.reference}" for site in self.discovered_sites))
         if tuple(sorted(self.symbol_citations)) != expected_citations:
             raise ValueError("symbol citations must cover every discovered site exactly once")
-        contradictory = tuple(sorted(
-            f"{site.path}:{site.line}:{site.symbol}:{site.reference}"
-            for site in self.discovered_sites
-            if site.classification is Classification.CONTRADICTORY
-        ))
+        contradictory = tuple(
+            sorted(
+                f"{site.path}:{site.line}:{site.symbol}:{site.reference}"
+                for site in self.discovered_sites
+                if site.classification is Classification.CONTRADICTORY
+            )
+        )
         if self.contradiction_search.searched_reference_count != len(self.discovered_sites):
             raise ValueError("contradiction search count must equal discovered sites")
         if self.contradiction_search.contradictory_citations != contradictory:
@@ -1155,9 +1225,7 @@ class EvidenceRecord:
         schedule = evidence.get("H4-SCHEDULE-OBSERVATIONS")
         if self.hypothesis_id == "H4" and (inventory is None or schedule is None):
             raise ValueError("H4 requires inventory and schedule content-free evidence")
-        if inventory is not None and inventory.digest != _canonical_digest(
-            [site.to_dict() for site in self.discovered_sites]
-        ):
+        if inventory is not None and inventory.digest != _canonical_digest([site.to_dict() for site in self.discovered_sites]):
             raise ValueError("inventory evidence digest does not match discovered sites")
         if schedule is not None and schedule.digest != self.schedule_observations.digest:
             raise ValueError("schedule evidence digest does not match stored observations")
@@ -1186,9 +1254,21 @@ class EvidenceRecord:
     def from_dict(cls, payload: Mapping[str, Any]) -> EvidenceRecord:
         payload = _json_object(payload, "evidence record")
         expected = {
-            "record_id", "hypothesis_id", "subject", "baseline_scope", "baseline_anchor_commit",
-            "overlay_commit", "binding_commit", "vocabulary_names", "symbol_citations", "discovered_sites",
-            "contradiction_search", "schedule_observations", "commands", "ruling", "reviewer_status",
+            "record_id",
+            "hypothesis_id",
+            "subject",
+            "baseline_scope",
+            "baseline_anchor_commit",
+            "overlay_commit",
+            "binding_commit",
+            "vocabulary_names",
+            "symbol_citations",
+            "discovered_sites",
+            "contradiction_search",
+            "schedule_observations",
+            "commands",
+            "ruling",
+            "reviewer_status",
             "content_free_evidence",
         }
         if set(payload) != expected:
@@ -1209,7 +1289,9 @@ class EvidenceRecord:
             commands=tuple(_json_array(payload["commands"], "commands")),
             ruling=payload["ruling"],
             reviewer_status=payload["reviewer_status"],
-            content_free_evidence=tuple(EvidenceReference.from_dict(item) for item in _json_array(payload["content_free_evidence"], "content-free evidence")),
+            content_free_evidence=tuple(
+                EvidenceReference.from_dict(item) for item in _json_array(payload["content_free_evidence"], "content-free evidence")
+            ),
         )
 
 
@@ -1314,9 +1396,7 @@ class AuditArtifact:
             raise ValueError("fresh measurements require the successor envelope schema version")
         if self.schema_version == AUDIT_ARTIFACT_SCHEMA_V2 and not self.current_measurement_records:
             raise ValueError("the successor envelope requires at least one current measurement record")
-        if len({record.record_id for record in self.current_measurement_records}) != len(
-            self.current_measurement_records
-        ):
+        if len({record.record_id for record in self.current_measurement_records}) != len(self.current_measurement_records):
             raise ValueError("current measurement record ids must be unique")
         if not _is_hex(self.merged_commit, 40) or not _is_hex(self.overlay_commit, 40):
             raise ValueError("merged_commit and overlay_commit must be lowercase 40-hex commits")
@@ -1325,8 +1405,13 @@ class AuditArtifact:
         if not isinstance(self.baseline_reconciliation_status, str) or not self.baseline_reconciliation_status:
             raise ValueError("baseline_reconciliation_status is required")
         for field in (
-            "static_audit_status", "runtime_characterization_status", "live_redis_status", "acpx_status",
-            "additional_client_status", "zed_status", "live_interoperability_status",
+            "static_audit_status",
+            "runtime_characterization_status",
+            "live_redis_status",
+            "acpx_status",
+            "additional_client_status",
+            "zed_status",
+            "live_interoperability_status",
         ):
             object.__setattr__(self, field, _closed_enum(LiveStatus, getattr(self, field), field))
         live_evidence_statuses = (
@@ -1360,28 +1445,33 @@ class AuditArtifact:
             raise ValueError("discovered_multipliers must be nonnegative integers")
         if not isinstance(self.computed_run_cost, dict) or set(self.computed_run_cost) != _COST_FIELDS:
             raise ValueError("computed_run_cost fields do not match the canonical schema")
-        if (
-            not isinstance(self.computed_run_cost["cancellation_concurrency_levels"], list)
-            or self.computed_run_cost["cancellation_concurrency_levels"] != [2, 4, 8]
-        ):
+        if not isinstance(self.computed_run_cost["cancellation_concurrency_levels"], list) or self.computed_run_cost[
+            "cancellation_concurrency_levels"
+        ] != [2, 4, 8]:
             raise ValueError("cancellation_concurrency_levels must be exactly [2, 4, 8]")
         for field in (
-            "cancellation_schedules", "cancellation_control_schedules", "queue_admissions",
-            "sink_failure_runs", "idempotent_close_invocations",
+            "cancellation_schedules",
+            "cancellation_control_schedules",
+            "queue_admissions",
+            "sink_failure_runs",
+            "idempotent_close_invocations",
         ):
             if not _nonnegative_integer(self.computed_run_cost[field]):
                 raise ValueError(f"{field} must be a nonnegative integer")
         for field in ("scenario_p50_ms", "scenario_p95_ms"):
             durations = self.computed_run_cost[field]
             if not isinstance(durations, dict) or any(
-                not isinstance(name, str) or not name or not isinstance(value, (int, float))
-                or isinstance(value, bool) or value < 0 or not math.isfinite(value)
+                not isinstance(name, str)
+                or not name
+                or not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or value < 0
+                or not math.isfinite(value)
                 for name, value in durations.items()
             ):
                 raise ValueError(f"{field} must contain nonnegative finite durations")
         if self.running_artifact_provenance is not None and (
-            not isinstance(self.running_artifact_provenance, dict)
-            or set(self.running_artifact_provenance) != _PROVENANCE_REQUIRED
+            not isinstance(self.running_artifact_provenance, dict) or set(self.running_artifact_provenance) != _PROVENANCE_REQUIRED
         ):
             raise ValueError("running_artifact_provenance must be external and complete; workspace git_sha is insufficient")
         if self.running_artifact_provenance is not None:
@@ -1390,8 +1480,12 @@ class AuditArtifact:
                 if not isinstance(provenance[field], str) or not provenance[field]:
                     raise ValueError(f"running_artifact_provenance {field} is invalid")
             for field in (
-                "executable_sha256", "package_metadata_sha256", "build_manifest_sha256",
-                "embedded_commit_sha256", "launcher_sha256", "environment_fingerprint",
+                "executable_sha256",
+                "package_metadata_sha256",
+                "build_manifest_sha256",
+                "embedded_commit_sha256",
+                "launcher_sha256",
+                "environment_fingerprint",
             ):
                 if not _is_hex(provenance[field], 64):
                     raise ValueError(f"running_artifact_provenance {field} is invalid")
@@ -1413,7 +1507,12 @@ class AuditArtifact:
                 evidence.baseline_scope is not BaselineScope.BINDING for evidence in finding.evidence
             ):
                 raise ValueError("binding evidence lineage must contain only binding-scoped evidence")
-            if self.binding_commit is not None and finding.baseline_scope in {BaselineScope.OVERLAY, BaselineScope.BOTH_DIVERGENT} and finding.classification not in {Classification.PROVISIONAL_OVERLAY, Classification.NOT_PRESENT, Classification.SUPERSEDED}:
+            if (
+                self.binding_commit is not None
+                and finding.baseline_scope in {BaselineScope.OVERLAY, BaselineScope.BOTH_DIVERGENT}
+                and finding.classification
+                not in {Classification.PROVISIONAL_OVERLAY, Classification.NOT_PRESENT, Classification.SUPERSEDED}
+            ):
                 raise ValueError("binding finding cannot be justified by overlay-only evidence")
             if any(evidence.baseline_scope is not finding.baseline_scope for evidence in finding.evidence):
                 raise ValueError("finding evidence scope must preserve finding lineage")
@@ -1442,10 +1541,8 @@ class AuditArtifact:
                 if self.discovered_multipliers["cancellation_points"] != h3.cancellation_point_count:
                     raise ValueError("global N_cancellation_points disagrees with H3 inventory")
                 if (
-                    self.computed_run_cost["cancellation_schedules"]
-                    != h3.schedule_observations.derived_race_schedule_count
-                    or self.computed_run_cost["cancellation_control_schedules"]
-                    != h3.schedule_observations.derived_control_schedule_count
+                    self.computed_run_cost["cancellation_schedules"] != h3.schedule_observations.derived_race_schedule_count
+                    or self.computed_run_cost["cancellation_control_schedules"] != h3.schedule_observations.derived_control_schedule_count
                 ):
                     raise ValueError("global cancellation cost disagrees with H3 derived schedules")
             if record.hypothesis_id == "H5":
@@ -1474,11 +1571,7 @@ class AuditArtifact:
                     raise ValueError("global queue cost disagrees with H9 derived admissions")
             if record.hypothesis_id == "H10":
                 h10 = cast("SessionLeaseEvidenceRecord", record)
-                expected_scope = (
-                    BaselineScope.OVERLAY
-                    if h10.classification is Classification.PROVISIONAL_OVERLAY
-                    else BaselineScope.MERGED
-                )
+                expected_scope = BaselineScope.OVERLAY if h10.classification is Classification.PROVISIONAL_OVERLAY else BaselineScope.MERGED
                 if record.baseline_scope is not expected_scope or record.binding_commit is not None:
                     raise ValueError("H10 scoped-out gate has invalid baseline lineage")
                 if (
@@ -1495,13 +1588,15 @@ class AuditArtifact:
             summary = getattr(record, "schedule_observations", None)
             for assessment in getattr(summary, "coverage_assessments", ()):
                 if assessment.status is CoverageAssessmentStatus.SCOPED_OUT:
-                    expected_scope_outs.add((
-                        record.hypothesis_id,
-                        assessment.field_name,
-                        assessment.next_gate,
-                        assessment.missing_values,
-                        assessment.owner,
-                    ))
+                    expected_scope_outs.add(
+                        (
+                            record.hypothesis_id,
+                            assessment.field_name,
+                            assessment.next_gate,
+                            assessment.missing_values,
+                            assessment.owner,
+                        )
+                    )
         assert self.scope_out_register is not None
         actual_scope_outs = {
             (
@@ -1534,7 +1629,9 @@ class AuditArtifact:
             "overlay_commit": self.overlay_commit,
             "binding_commit": self.binding_commit,
             "baseline_reconciliation_status": self.baseline_reconciliation_status,
-            "running_artifact_provenance": None if self.running_artifact_provenance is None else _canonical(self.running_artifact_provenance),
+            "running_artifact_provenance": None
+            if self.running_artifact_provenance is None
+            else _canonical(self.running_artifact_provenance),
             "static_audit_status": self.static_audit_status.value,
             "runtime_characterization_status": self.runtime_characterization_status.value,
             "live_redis_status": self.live_redis_status.value,
@@ -1565,8 +1662,7 @@ class AuditArtifact:
             **(
                 {
                     "current_measurement_records": [
-                        record.to_dict()
-                        for record in sorted(self.current_measurement_records, key=lambda item: item.record_id)
+                        record.to_dict() for record in sorted(self.current_measurement_records, key=lambda item: item.record_id)
                     ]
                 }
                 if self.current_measurement_records
@@ -1578,11 +1674,27 @@ class AuditArtifact:
     def from_dict(cls, payload: Mapping[str, Any]) -> AuditArtifact:
         payload = _json_object(payload, "artifact")
         expected = {
-            "schema_version", "merged_commit", "overlay_commit", "binding_commit", "baseline_reconciliation_status",
-            "running_artifact_provenance", "static_audit_status", "runtime_characterization_status", "live_redis_status",
-            "acpx_status", "additional_client_status", "zed_status", "live_interoperability_status",
-            "unclassified_finding_count", "finding_counts_by_classification", "findings", "discovered_multipliers",
-            "computed_run_cost", "gate_status", "evidence_records", "scope_out_register",
+            "schema_version",
+            "merged_commit",
+            "overlay_commit",
+            "binding_commit",
+            "baseline_reconciliation_status",
+            "running_artifact_provenance",
+            "static_audit_status",
+            "runtime_characterization_status",
+            "live_redis_status",
+            "acpx_status",
+            "additional_client_status",
+            "zed_status",
+            "live_interoperability_status",
+            "unclassified_finding_count",
+            "finding_counts_by_classification",
+            "findings",
+            "discovered_multipliers",
+            "computed_run_cost",
+            "gate_status",
+            "evidence_records",
+            "scope_out_register",
         }
         # Optional and additive: an artifact without fresh measurements must round-trip
         # exactly as it always did, so the key is absent rather than empty.
@@ -1640,13 +1752,23 @@ class AuditArtifact:
             else:
                 parsed_records.append(EvidenceRecord.from_dict(item))
         artifact = cls(
-            schema_version=payload["schema_version"], merged_commit=payload["merged_commit"], overlay_commit=payload["overlay_commit"],
-            binding_commit=payload["binding_commit"], baseline_reconciliation_status=payload["baseline_reconciliation_status"],
-            running_artifact_provenance=payload["running_artifact_provenance"], static_audit_status=payload["static_audit_status"],
-            runtime_characterization_status=payload["runtime_characterization_status"], live_redis_status=payload["live_redis_status"],
-            acpx_status=payload["acpx_status"], additional_client_status=payload["additional_client_status"], zed_status=payload["zed_status"],
-            live_interoperability_status=payload["live_interoperability_status"], findings=tuple(Finding.from_dict(item) for item in findings),
-            discovered_multipliers=payload["discovered_multipliers"], computed_run_cost=payload["computed_run_cost"], gate_status=payload["gate_status"],
+            schema_version=payload["schema_version"],
+            merged_commit=payload["merged_commit"],
+            overlay_commit=payload["overlay_commit"],
+            binding_commit=payload["binding_commit"],
+            baseline_reconciliation_status=payload["baseline_reconciliation_status"],
+            running_artifact_provenance=payload["running_artifact_provenance"],
+            static_audit_status=payload["static_audit_status"],
+            runtime_characterization_status=payload["runtime_characterization_status"],
+            live_redis_status=payload["live_redis_status"],
+            acpx_status=payload["acpx_status"],
+            additional_client_status=payload["additional_client_status"],
+            zed_status=payload["zed_status"],
+            live_interoperability_status=payload["live_interoperability_status"],
+            findings=tuple(Finding.from_dict(item) for item in findings),
+            discovered_multipliers=payload["discovered_multipliers"],
+            computed_run_cost=payload["computed_run_cost"],
+            gate_status=payload["gate_status"],
             evidence_records=tuple(parsed_records),
             scope_out_register=tuple(ScopeOutRegisterEntry.from_dict(item) for item in scope_out_register),
             current_measurement_records=current_measurements,

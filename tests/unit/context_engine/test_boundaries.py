@@ -85,11 +85,7 @@ def test_a_package_relative_import_is_allowed() -> None:
 
 
 def test_a_fresh_interpreter_importing_the_engine_loads_no_forbidden_package() -> None:
-    probe = (
-        "import json, sys\n"
-        "import context_engine\n"
-        "print(json.dumps(sorted({name.split('.')[0] for name in sys.modules})))\n"
-    )
+    probe = "import json, sys\nimport context_engine\nprint(json.dumps(sorted({name.split('.')[0] for name in sys.modules})))\n"
     result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False, cwd=_REPO_ROOT)
     assert result.returncode == 0, result.stderr
     loaded = set(json.loads(result.stdout))

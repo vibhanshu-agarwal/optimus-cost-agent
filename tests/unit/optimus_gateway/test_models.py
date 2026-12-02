@@ -104,9 +104,7 @@ def test_validate_responses_envelope_accepts_input_and_unknown_fields():
 
 def test_validate_responses_envelope_rejects_messages_mix():
     with pytest.raises(ModelRequestValidationError, match="messages"):
-        validate_responses_envelope(
-            {"model": "claude-haiku", "input": "hello", "messages": [{"role": "user", "content": "x"}]}
-        )
+        validate_responses_envelope({"model": "claude-haiku", "input": "hello", "messages": [{"role": "user", "content": "x"}]})
 
 
 def test_validate_responses_envelope_rejects_missing_model_and_input():

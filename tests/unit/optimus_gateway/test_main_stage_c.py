@@ -91,7 +91,9 @@ def test_a_stage_c_gateway_guards_the_envelope_the_manifest_binds(started: list,
     [(None, True), ("envelope", False), ("other", True)],
     ids=["ledger-but-unsigned", "signed-but-no-ledger", "another-envelope"],
 )
-def test_a_manifest_that_does_not_bind_this_envelope_refuses_to_start(started: list, ledger, capsys, signed: str | None, argv_ledger: bool) -> None:
+def test_a_manifest_that_does_not_bind_this_envelope_refuses_to_start(
+    started: list, ledger, capsys, signed: str | None, argv_ledger: bool
+) -> None:
     path, envelope = ledger
     literal = {"envelope": envelope, "other": "optimus-stage-c-envelope-v1:" + "e" * 64, None: None}[signed]
     extra = ["--plan12-test-profile", "attached"] + (["--plan12-stage-c-ledger", str(path)] if argv_ledger else [])

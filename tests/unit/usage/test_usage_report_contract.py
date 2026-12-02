@@ -13,32 +13,68 @@ _KEY = b"k" * 32
 
 
 def _report_request(**changes) -> dict:
-    request = {"schema_version": 1, "operation": "report", "session_id": "s", "turn_id": None, "reference_ids": None,
-               "page_size": 20, "cursor": None, "expected_turns": 3}
+    request = {
+        "schema_version": 1,
+        "operation": "report",
+        "session_id": "s",
+        "turn_id": None,
+        "reference_ids": None,
+        "page_size": 20,
+        "cursor": None,
+        "expected_turns": 3,
+    }
     request.update(changes)
     return request
 
 
 def _column(ref_id="ref-a") -> dict:
-    return {"reference_id": ref_id, "display": "Reference A", "snapshot_id": "hex:" + "0" * 64,
-            "source": "https://example.test/p", "price_as_of": "2026-11-01", "baseline_known_usd": "0.00154",
-            "priced_attempts": 2, "unpriced": [], "complete": True, "reasons": [], "savings_usd": "-0.00024",
-            "savings_percent": "-15.6"}
+    return {
+        "reference_id": ref_id,
+        "display": "Reference A",
+        "snapshot_id": "hex:" + "0" * 64,
+        "source": "https://example.test/p",
+        "price_as_of": "2026-11-01",
+        "baseline_known_usd": "0.00154",
+        "priced_attempts": 2,
+        "unpriced": [],
+        "complete": True,
+        "reasons": [],
+        "savings_usd": "-0.00024",
+        "savings_percent": "-15.6",
+    }
 
 
 def _totals() -> dict:
-    return {"known_usd": "0.0013", "attempts": 2, "unknown_attempts": 0, "conflicts": 0, "late": 0, "turns": 1,
-            "definitive": True, "reasons": []}
+    return {
+        "known_usd": "0.0013",
+        "attempts": 2,
+        "unknown_attempts": 0,
+        "conflicts": 0,
+        "late": 0,
+        "turns": 1,
+        "definitive": True,
+        "reasons": [],
+    }
 
 
 def _report() -> dict:
     return {
-        "schema_version": 1, "status": "ok", "ledger_instance": "a" * 32, "as_of": "2026-11-01T00:00:00+00:00",
-        "revision": "hex:" + "1" * 64, "scope": {"session_id": "s", "turn_id": None}, "session": _totals(),
-        "auto": _totals(), "attribution": {"auto_turns": 1, "fixed_turns": 0, "unattributed_turns": 0},
+        "schema_version": 1,
+        "status": "ok",
+        "ledger_instance": "a" * 32,
+        "as_of": "2026-11-01T00:00:00+00:00",
+        "revision": "hex:" + "1" * 64,
+        "scope": {"session_id": "s", "turn_id": None},
+        "session": _totals(),
+        "auto": _totals(),
+        "attribution": {"auto_turns": 1, "fixed_turns": 0, "unattributed_turns": 0},
         "unallocated": {"known_usd": "0", "attempts": 0, "unknown_attempts": 0},
-        "comparisons": {"offset": 0, "total": 1, "columns": [_column()]}, "detail": [], "next_cursor": None,
-        "b2": {"state": "unavailable"}, "b3": {"state": "unavailable"}, "benchmark": None,
+        "comparisons": {"offset": 0, "total": 1, "columns": [_column()]},
+        "detail": [],
+        "next_cursor": None,
+        "b2": {"state": "unavailable"},
+        "b3": {"state": "unavailable"},
+        "benchmark": None,
     }
 
 

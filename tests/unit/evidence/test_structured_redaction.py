@@ -182,10 +182,7 @@ def test_joined_scan_detects_secret_split_across_records(tmp_path: Path) -> None
     capture, staging = _setup(tmp_path)
     source = capture / "split.ndjson"
     source.write_text(
-        json.dumps({"part": left}, separators=(",", ":"))
-        + "\n"
-        + json.dumps({"part": right}, separators=(",", ":"))
-        + "\n",
+        json.dumps({"part": left}, separators=(",", ":")) + "\n" + json.dumps({"part": right}, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
     result = structured.sanitize_ndjson_artifact(

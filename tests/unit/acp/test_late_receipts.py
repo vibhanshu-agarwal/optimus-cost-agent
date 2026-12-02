@@ -72,7 +72,9 @@ def bound_session() -> SimpleNamespace:
     """A session whose conversation follows its settlement, as `AcpSpecSession` wires it."""
     session = SimpleNamespace(conversation=conversation(), cost_settlement=TurnSettlement())
     session.cost_settlement.subscribe(
-        lambda turn_id, summary: session.conversation.project_turn_cost(turn_id, known_usd=summary.known_subtotal_usd, complete=summary.complete)
+        lambda turn_id, summary: session.conversation.project_turn_cost(
+            turn_id, known_usd=summary.known_subtotal_usd, complete=summary.complete
+        )
     )
     return session
 
@@ -199,7 +201,9 @@ async def test_a_worker_left_behind_by_teardown_still_settles_and_nothing_live_i
     session_id = await new_session(adapter, tmp_path, mode="chat")
     session = store.get(session_id)
     ended = threading.Event()
-    session.cost_settlement.subscribe(lambda turn_id, summary: ended.set() if summary.receipt_ids and not summary.pending_invocations else None)
+    session.cost_settlement.subscribe(
+        lambda turn_id, summary: ended.set() if summary.receipt_ids and not summary.pending_invocations else None
+    )
 
     task = asyncio.create_task(rpc(adapter, prompt_request(session_id, "A question?", "p1")))
     assert await asyncio.to_thread(entered.wait, 5)
@@ -221,7 +225,11 @@ async def test_a_worker_left_behind_by_teardown_still_settles_and_nothing_live_i
     if late == "known":
         assert (session.conversation.known_cost_usd, session.conversation.cost_complete) == (Decimal("0.004"), True)
     else:
-        assert (settled.outcome, session.conversation.known_cost_usd, session.conversation.cost_complete) == ("uncertain", Decimal("0"), False)
+        assert (settled.outcome, session.conversation.known_cost_usd, session.conversation.cost_complete) == (
+            "uncertain",
+            Decimal("0"),
+            False,
+        )
     assert len(outbound.notifications) == sent  # no alert, meter or text after teardown
 
 
@@ -352,9 +360,17 @@ def _raising_summarizer():
     [
         (lambda: make_attachment(engine=_RaisingEngine()), "engine_error", "RuntimeError"),
         (lambda: make_attachment(engine=_StrangeReasonEngine()), "other", "other"),
-        (lambda: dataclasses.replace(make_attachment(tail=10), summarizer=lambda identity, deliver: _raising_summarizer()), "maintenance_error", "RuntimeError"),
+        (
+            lambda: dataclasses.replace(make_attachment(tail=10), summarizer=lambda identity, deliver: _raising_summarizer()),
+            "maintenance_error",
+            "RuntimeError",
+        ),
         (lambda: dataclasses.replace(make_attachment(tail=10), summarizer=_refusing_factory), "config_error", "RouteIdentityError"),
-        (lambda: dataclasses.replace(make_attachment(tail=10), summarizer=lambda identity, deliver: _length_summarizer), "maintenance_failed", "finish_length"),
+        (
+            lambda: dataclasses.replace(make_attachment(tail=10), summarizer=lambda identity, deliver: _length_summarizer),
+            "maintenance_failed",
+            "finish_length",
+        ),
     ],
     ids=["engine-raises", "unlisted-reason", "maintenance-raises", "summarizer-identity-refused", "summary-truncated"],
 )
@@ -371,7 +387,9 @@ async def test_a_view_fault_leaves_one_content_free_operator_line(tmp_path, caps
     categories = {re.search(r"category=(\S+)", line).group(1) for line in lines}
     assert category in categories and categories <= FAULT_CATEGORIES
     # Codex round 13 finding 2: the bounded subtype beside the broad category (class, reason or finish status).
-    assert (category, detail) in {(re.search(r"category=(\S+)", line).group(1), re.search(r"detail=(\S+)", line).group(1)) for line in lines}
+    assert (category, detail) in {
+        (re.search(r"category=(\S+)", line).group(1), re.search(r"detail=(\S+)", line).group(1)) for line in lines
+    }
     assert all("PRIVATE-MARKER" not in line and "private history" not in line for line in lines)
 
 
@@ -418,7 +436,13 @@ def test_a_repack_fault_is_recorded_with_its_phase_and_category() -> None:
             return PreparedView((), (), None, snapshot.protected, (), (), False, "history capacity too small for a summary")
 
     records = {
-        seq: ConversationTurn(user_prompt=f"q{seq}", plan_text="", completion_text="a" * 6000, outcome=ConversationOutcome.COMPLETED, effect_state=EffectState.NONE)
+        seq: ConversationTurn(
+            user_prompt=f"q{seq}",
+            plan_text="",
+            completion_text="a" * 6000,
+            outcome=ConversationOutcome.COMPLETED,
+            effect_state=EffectState.NONE,
+        )
         for seq in (1, 2)
     }
     attachment = dataclasses.replace(make_attachment(engine=ShrinkingEngine()), usable_input_tokens=2500)
@@ -431,7 +455,9 @@ def test_a_repack_fault_is_recorded_with_its_phase_and_category() -> None:
 
     assert turn.fit(lambda envelope: f"Q\n{envelope}") is None
 
-    assert [(fault.phase, fault.category, fault.detail) for fault in turn.take_faults()] == [("repack", "capacity", "history_capacity_too_small_for_a_summary")]
+    assert [(fault.phase, fault.category, fault.detail) for fault in turn.take_faults()] == [
+        ("repack", "capacity", "history_capacity_too_small_for_a_summary")
+    ]
 
 
 def test_a_fault_only_ever_carries_its_bounded_vocabulary() -> None:

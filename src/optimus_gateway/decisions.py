@@ -93,7 +93,11 @@ def handle_decision_request(
         # As for a model attempt: nothing is dispatched that could still be running once the host stops waiting.
         usage_capture.abandon_attempt()
         attempts.append(_attempt_record(1, attempt_id, ATTEMPT_NOT_SENT, failure=dict(_REQUEST_BUDGET_FAILURE)))
-        return 502, {"error": sanitize_error_message("upstream attempt failed (UPSTREAM_ATTEMPT_NOT_SENT)"), "code": "UPSTREAM_ATTEMPT_NOT_SENT", **correlation}
+        return 502, {
+            "error": sanitize_error_message("upstream attempt failed (UPSTREAM_ATTEMPT_NOT_SENT)"),
+            "code": "UPSTREAM_ATTEMPT_NOT_SENT",
+            **correlation,
+        }
     try:
         result = upstream_client.create_decision_once(
             model=admitted.model_id, state=state, questions=questions, provider_controls=admitted.provider_controls
@@ -110,7 +114,9 @@ def handle_decision_request(
     try:
         assert_gateway_usage_contract(gateway_usage)
     except ValueError:
-        attempts.append(_attempt_record(1, attempt_id, ATTEMPT_UNCERTAIN, provider_request_id=result.decision_id, failure={"kind": "usage_contract"}))
+        attempts.append(
+            _attempt_record(1, attempt_id, ATTEMPT_UNCERTAIN, provider_request_id=result.decision_id, failure={"kind": "usage_contract"})
+        )
         _stop_experimental_route(policy, admitted, "UPSTREAM_ATTEMPT_UNCERTAIN")
         return 502, {"error": "upstream usage could not be verified", "code": "UPSTREAM_ATTEMPT_UNCERTAIN", **correlation}
     gateway_usage["cost_usd"] = format_cost_usd(result.cost_usd)
@@ -123,26 +129,35 @@ def handle_decision_request(
         _stop_experimental_route(policy, admitted, exc.code)
         status, body = policy_refusal(exc)
         return status, {**body, **correlation, "gateway_usage": gateway_usage}
-    return 200, {"id": result.decision_id, "model": result.resolved_model, "answers": dict(result.answers), "gateway_usage": gateway_usage, "route_attempts": attempts}
+    return 200, {
+        "id": result.decision_id,
+        "model": result.resolved_model,
+        "answers": dict(result.answers),
+        "gateway_usage": gateway_usage,
+        "route_attempts": attempts,
+    }
 
 
 def _decision_usage(*, config: GatewayServiceConfig, model: str, result: DecisionResult, gateway_request_id: str) -> dict[str, Any]:
     """The same usage fields a model reply carries; a decision has no cache, reasoning or finish facts."""
-    return usage_price_snapshots.stamp({
-        "gateway_request_id": gateway_request_id,
-        "provider": config.provider,
-        "provider_request_id": result.decision_id,
-        "billing_units": result.input_tokens + result.output_tokens,
-        "cost_usd": result.cost_usd,
-        "cache_hit": False,
-        "model": model,
-        "resolved_provider": result.resolved_provider,
-        "resolved_model": result.resolved_model,
-        "model_version": None,
-        "input_tokens": result.input_tokens,
-        "output_tokens": result.output_tokens,
-        "total_tokens": result.input_tokens + result.output_tokens,
-        "reasoning_tokens": None,
-        "cached_tokens": None,
-        "cache_age_seconds": None,
-    }, config.model_policy)
+    return usage_price_snapshots.stamp(
+        {
+            "gateway_request_id": gateway_request_id,
+            "provider": config.provider,
+            "provider_request_id": result.decision_id,
+            "billing_units": result.input_tokens + result.output_tokens,
+            "cost_usd": result.cost_usd,
+            "cache_hit": False,
+            "model": model,
+            "resolved_provider": result.resolved_provider,
+            "resolved_model": result.resolved_model,
+            "model_version": None,
+            "input_tokens": result.input_tokens,
+            "output_tokens": result.output_tokens,
+            "total_tokens": result.input_tokens + result.output_tokens,
+            "reasoning_tokens": None,
+            "cached_tokens": None,
+            "cache_age_seconds": None,
+        },
+        config.model_policy,
+    )

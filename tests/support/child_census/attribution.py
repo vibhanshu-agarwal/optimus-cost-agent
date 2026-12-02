@@ -16,8 +16,15 @@ from collections.abc import Iterable
 HOOK_FOLDER = "child_census"
 # Verdicts for one launch, worst first. A site is `launched_and_clean` only when every launch is clean.
 LAUNCH_VERDICTS = (
-    "real_adapter_requested", "launched_without_hook", "launch_failed", "launch_identity_unread", "child_unobserved",
-    "child_unarmed", "child_incomplete", "pytest_session", "clean",
+    "real_adapter_requested",
+    "launched_without_hook",
+    "launch_failed",
+    "launch_identity_unread",
+    "child_unobserved",
+    "child_unarmed",
+    "child_incomplete",
+    "pytest_session",
+    "clean",
 )
 BINDINGS = ("identity", "via_parent", "via_ancestor", "none")
 
@@ -110,8 +117,11 @@ def launch_verdict(launch: dict[str, object], bound: list[dict[str, object]]) ->
 
 
 def per_site_table(
-    site_map: dict[str, dict[str, object]], sites: list[dict[str, object]], launches: list[dict[str, object]],
-    children: list[dict[str, object]], collected: set[str],
+    site_map: dict[str, dict[str, object]],
+    sites: list[dict[str, object]],
+    launches: list[dict[str, object]],
+    children: list[dict[str, object]],
+    collected: set[str],
 ) -> dict[str, dict[str, object]]:
     """One row per mapped site.
 
@@ -131,8 +141,13 @@ def per_site_table(
         site = inventory.get(key, {})
         file, function = key.split("::")[0], str(site.get("function", ""))
         test_node = f"{file}::{function}"
-        reachable = "collected" if any(node == test_node or node.startswith(test_node + "[") for node in collected) \
-            else "helper" if not function.startswith("test_") else "not_collected"
+        reachable = (
+            "collected"
+            if any(node == test_node or node.startswith(test_node + "[") for node in collected)
+            else "helper"
+            if not function.startswith("test_")
+            else "not_collected"
+        )
         rows = by_site.get(key, [])
         verdicts: dict[str, int] = {}
         bindings: dict[str, int] = {}
@@ -149,11 +164,16 @@ def per_site_table(
             worst = next(verdict for verdict in LAUNCH_VERDICTS if verdict in verdicts)
             status = "launched_and_clean" if worst == "clean" else worst.upper() if worst == "real_adapter_requested" else worst
         table[key] = {
-            "disposition": entry["disposition"], "proof": entry["proof"], "reachability": reachable, "launches": len(rows),
+            "disposition": entry["disposition"],
+            "proof": entry["proof"],
+            "reachability": reachable,
+            "launches": len(rows),
             "tests": sorted({str(row.get("test", "")).split(" (")[0] for row in rows}),
             "hook_env_on_every_launch": bool(rows) and all(bool(row.get("hook_env")) for row in rows),
-            "children_bound": sum(count for how, count in bindings.items() if how != "none"), "bindings": bindings,
-            "verdicts": verdicts, "status": status,
+            "children_bound": sum(count for how, count in bindings.items() if how != "none"),
+            "bindings": bindings,
+            "verdicts": verdicts,
+            "status": status,
         }
     return table
 
@@ -166,9 +186,20 @@ def unproven(table: dict[str, dict[str, object]]) -> list[str]:
 def child_record(rows: Iterable[dict[str, object]]) -> dict[str, object]:
     """Fold one hooked process's rows (one row file) into the child record the table consumes."""
     state: dict[str, object] = {
-        "pid": None, "creation_time": None, "ppid": None, "parent_creation_time": None, "ancestors": [], "test": "",
-        "armed": False, "ended": False, "is_pytest": None, "imported": False, "imported_unarmed": False, "calls": 0,
-        "script": None, "launches": 0,
+        "pid": None,
+        "creation_time": None,
+        "ppid": None,
+        "parent_creation_time": None,
+        "ancestors": [],
+        "test": "",
+        "armed": False,
+        "ended": False,
+        "is_pytest": None,
+        "imported": False,
+        "imported_unarmed": False,
+        "calls": 0,
+        "script": None,
+        "launches": 0,
     }
     for row in rows:
         state["pid"] = state["pid"] if state["pid"] is not None else row.get("pid")
@@ -177,8 +208,13 @@ def child_record(rows: Iterable[dict[str, object]]) -> dict[str, object]:
         if event == "launch":
             state["launches"] = int(state["launches"]) + 1  # type: ignore[call-overload]
         elif event == "start":
-            state.update(armed=bool(row.get("armed")), ppid=row.get("ppid"), creation_time=row.get("creation_time"),
-                         parent_creation_time=row.get("parent_creation_time"), ancestors=row.get("ancestors") or [])
+            state.update(
+                armed=bool(row.get("armed")),
+                ppid=row.get("ppid"),
+                creation_time=row.get("creation_time"),
+                parent_creation_time=row.get("parent_creation_time"),
+                ancestors=row.get("ancestors") or [],
+            )
         elif event == "trusted_paths_imported":
             state["imported"] = True
             state["imported_unarmed"] = not bool(row.get("armed"))

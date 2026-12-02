@@ -19,16 +19,42 @@ from pathlib import Path
 
 from tools.tracked_repository_files import tracked_repository_files
 
-_CALLS = {"subprocess.Popen", "subprocess.run", "subprocess.check_output", "subprocess.check_call", "subprocess.call",
-          "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell", "stdio_client", "StdioServerParameters"}
+_CALLS = {
+    "subprocess.Popen",
+    "subprocess.run",
+    "subprocess.check_output",
+    "subprocess.check_call",
+    "subprocess.call",
+    "asyncio.create_subprocess_exec",
+    "asyncio.create_subprocess_shell",
+    "stdio_client",
+    "StdioServerParameters",
+}
 WRAPPER_MODULE = "tools.process_tree"
 WRAPPER_FUNCTION = "popen"
-_EXCLUDED_MARKERS = {"requires_redis", "requires_gateway", "requires_mcp_http", "requires_mcp_stdio", "e2e",
-                     "requires_live_gateway", "requires_phoenix", "requires_os_keyring", "requires_os_keyring_write",
-                     "requires_acpx", "requires_zed", "requires_windows_desktop", "evidence_investigation",
-                     "requires_evidence_handoff_postgres", "requires_evidence_handoff_service", "requires_real_agents",
-                     "requires_plan12_probe_redis", "requires_plan12_capture_postgres", "requires_plan12_index_redis",
-                     "requires_plan12_memory_redis", "requires_plan12_m6_stores"}
+_EXCLUDED_MARKERS = {
+    "requires_redis",
+    "requires_gateway",
+    "requires_mcp_http",
+    "requires_mcp_stdio",
+    "e2e",
+    "requires_live_gateway",
+    "requires_phoenix",
+    "requires_os_keyring",
+    "requires_os_keyring_write",
+    "requires_acpx",
+    "requires_zed",
+    "requires_windows_desktop",
+    "evidence_investigation",
+    "requires_evidence_handoff_postgres",
+    "requires_evidence_handoff_service",
+    "requires_real_agents",
+    "requires_plan12_probe_redis",
+    "requires_plan12_capture_postgres",
+    "requires_plan12_index_redis",
+    "requires_plan12_memory_redis",
+    "requires_plan12_m6_stores",
+}
 
 
 def _name(node: ast.expr) -> str:
@@ -60,7 +86,22 @@ def _mechanism(program: str, command: str) -> str:
         if "'-m'" in lowered or '"-m"' in lowered:
             return "python:module"
         return "python:script_file"
-    for tool in ("git", "taskkill", "tasklist", "uv", "pre-commit", "powershell", "pwsh", "bash", "node", "npm", "docker", "cmd", "icacls", "wsl"):
+    for tool in (
+        "git",
+        "taskkill",
+        "tasklist",
+        "uv",
+        "pre-commit",
+        "powershell",
+        "pwsh",
+        "bash",
+        "node",
+        "npm",
+        "docker",
+        "cmd",
+        "icacls",
+        "wsl",
+    ):
         if program.strip("'\"").lower() in {tool, f"{tool}.exe"}:
             return f"tool:{tool}"
     return "indirect"
@@ -105,7 +146,11 @@ def launch_sites(root: Path) -> list[dict[str, object]]:
         positions: dict[str, int] = {}
 
         def visit(
-            node: ast.AST, function: str, markers: set[str], relative: str = relative, positions: dict[str, int] = positions,
+            node: ast.AST,
+            function: str,
+            markers: set[str],
+            relative: str = relative,
+            positions: dict[str, int] = positions,
             wrappers: set[str] = wrappers,
         ) -> None:
             for child in ast.iter_child_nodes(node):
@@ -123,14 +168,26 @@ def launch_sites(root: Path) -> list[dict[str, object]]:
                     if child.args:
                         first = child.args[0]
                         command = ast.unparse(first)[:200]
-                        program = ast.unparse(first.elts[0]) if isinstance(first, (ast.List, ast.Tuple)) and first.elts else ast.unparse(first)[:60]
+                        program = (
+                            ast.unparse(first.elts[0])
+                            if isinstance(first, (ast.List, ast.Tuple)) and first.elts
+                            else ast.unparse(first)[:60]
+                        )
                     positions[function] = positions.get(function, 0) + 1
-                    sites.append({
-                        "key": f"{relative}::{function}#{positions[function]}", "file": relative, "line": child.lineno,
-                        "function": function, "program": program, "command": command,
-                        "mechanism": _mechanism(program, command), "excluded_by_marker": sorted(markers),
-                        "call": call_name, "wrapper": WRAPPER_MODULE + "." + WRAPPER_FUNCTION if call_name in wrappers else None,
-                    })
+                    sites.append(
+                        {
+                            "key": f"{relative}::{function}#{positions[function]}",
+                            "file": relative,
+                            "line": child.lineno,
+                            "function": function,
+                            "program": program,
+                            "command": command,
+                            "mechanism": _mechanism(program, command),
+                            "excluded_by_marker": sorted(markers),
+                            "call": call_name,
+                            "wrapper": WRAPPER_MODULE + "." + WRAPPER_FUNCTION if call_name in wrappers else None,
+                        }
+                    )
                 visit(child, function, markers)
 
         visit(tree, "<module>", module_markers)
@@ -140,6 +197,7 @@ def launch_sites(root: Path) -> list[dict[str, object]]:
 def default_python_sites(root: Path) -> list[dict[str, object]]:
     """Launch sites with no default-excluded marker that start Python or pass a prepared command."""
     return [
-        site for site in launch_sites(root)
+        site
+        for site in launch_sites(root)
         if not site["excluded_by_marker"] and (str(site["mechanism"]).startswith("python") or site["mechanism"] == "indirect")
     ]

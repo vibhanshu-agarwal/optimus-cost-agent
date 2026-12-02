@@ -108,6 +108,7 @@ def _abort_staging(handle: object | None, staging_path: Path | None) -> None:
         with suppress(Exception):
             cleanup_private_path(staging_path)
 
+
 def sanitize_screenshot_artifact(
     *,
     source_path: Path,

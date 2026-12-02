@@ -40,19 +40,41 @@ def _double_reply(*outcomes: str, status: int = 200, usage_for: int | None = Non
     ids = [f"gw-{n:032x}" for n in range(1, len(outcomes) + 1)]
     attempts = [_attempt_record(n, ids[n - 1], outcome) for n, outcome in enumerate(outcomes, 1)]
     result = ProviderMessageResult(
-        message_id="gen-1", output_text="THOUGHT: done\n\n```mswea_bash_command\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```",
-        input_tokens=1200, output_tokens=80, total_tokens=1280, billing_units=1280, cost_usd=Decimal("0.0123"),
-        provider="openrouter", resolved_provider="vendor", requested_model=ROUTE.model_id, resolved_model=ROUTE.model_id,
-        model_version=None, cache_hit=False, cached_tokens=0, reasoning_tokens=None, finish_reason="stop",
+        message_id="gen-1",
+        output_text="THOUGHT: done\n\n```mswea_bash_command\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```",
+        input_tokens=1200,
+        output_tokens=80,
+        total_tokens=1280,
+        billing_units=1280,
+        cost_usd=Decimal("0.0123"),
+        provider="openrouter",
+        resolved_provider="vendor",
+        requested_model=ROUTE.model_id,
+        resolved_model=ROUTE.model_id,
+        model_version=None,
+        cache_hit=False,
+        cached_tokens=0,
+        reasoning_tokens=None,
+        finish_reason="stop",
     )
     usage = None
     if usage_for is not None:
-        usage = _gateway_usage(config=SimpleNamespace(provider="openrouter", model_policy=None), model=ROUTE.model_id,  # type: ignore[arg-type]
-                               provider_result=result, gateway_request_id=ids[usage_for])
+        usage = _gateway_usage(
+            config=SimpleNamespace(provider="openrouter", model_policy=None),
+            model=ROUTE.model_id,  # type: ignore[arg-type]
+            provider_result=result,
+            gateway_request_id=ids[usage_for],
+        )
         usage.update(route_request_id="case-L01:1", attempt=usage_for + 1, cost_usd=format_cost_usd(result.cost_usd))
     if status == 200:
         return {**_build_chat_completions_success(provider_result=result, gateway_usage=usage or {}), "route_attempts": attempts}
-    body: dict[str, Any] = {"error": "refused", "code": code, "route_request_id": "case-L01:1", "route_attempts": attempts, "retryable": False}
+    body: dict[str, Any] = {
+        "error": "refused",
+        "code": code,
+        "route_request_id": "case-L01:1",
+        "route_attempts": attempts,
+        "retryable": False,
+    }
     return body if usage is None else body | {"gateway_usage": usage}
 
 
@@ -65,7 +87,11 @@ def test_request_passes_the_real_gateway_envelope_and_binding() -> None:
     assert (model, metadata) == (ROUTE.model_id, None)
     assert flatten_messages_to_input_text(messages) == encode_transcript(MESSAGES)
     assert (binding.registry_hash, binding.request_id, binding.output_cap, binding.disclosure) == (
-        ROUTE.registry_hash, "case-L01:1", 4096, None)
+        ROUTE.registry_hash,
+        "case-L01:1",
+        4096,
+        None,
+    )
     assert set(body) == {"model", "messages", "route_binding"}  # no credential and no tools field
 
 
@@ -81,7 +107,12 @@ def test_roles_survive_the_gateway_flattening() -> None:
 
 @pytest.mark.parametrize(
     "messages",
-    [[], [{"role": "tool", "content": "x"}], [{"role": "exit", "content": "x"}], [{"role": "user", "content": [{"type": "text", "text": "x"}]}]],
+    [
+        [],
+        [{"role": "tool", "content": "x"}],
+        [{"role": "exit", "content": "x"}],
+        [{"role": "user", "content": [{"type": "text", "text": "x"}]}],
+    ],
     ids=["empty", "tool-role", "exit-role", "multimodal"],
 )
 def test_unsupported_messages_are_refused(messages: list[dict[str, Any]]) -> None:
@@ -107,7 +138,12 @@ def test_success_settles_the_completed_attempt_and_skips_the_unbilled_one() -> N
     assert receipt.price_snapshot_id == f"registry:{ROUTE.registry_hash}"
     [route] = reply.provenance
     assert (route.attempt_id, route.provider, route.requested_model, route.resolved_provider, route.resolved_model) == (
-        receipt.attempt_id, "openrouter", ROUTE.model_id, "vendor", ROUTE.model_id)
+        receipt.attempt_id,
+        "openrouter",
+        ROUTE.model_id,
+        "vendor",
+        ROUTE.model_id,
+    )
     assert (route.model_version, route.cache_hit, route.billing_units) == (None, False, 1280)
 
 

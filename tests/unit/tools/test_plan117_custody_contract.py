@@ -144,23 +144,24 @@ def test_probe_disposition_has_exactly_fourteen_values_in_stop_taxonomy_order() 
         (11, "dependency_unavailable"),
     ],
 )
-def test_reducer_selects_first_true_invalid_or_block_predicate(
-    index: int, flag_name: str
-) -> None:
-    flags = {name: False for name in (
-        "trigger_chain_mismatch",
-        "target_identity_mismatch",
-        "relay_environment_mismatch",
-        "settings_not_restored",
-        "non_zed_or_injected_traffic",
-        "process_custody_ambiguous",
-        "transcript_debug_divergence",
-        "correlation_inventory_incomplete",
-        "redaction_or_seal_failure",
-        "zed_client_crashed",
-        "post_new_prompt_unavailable",
-        "dependency_unavailable",
-    )}
+def test_reducer_selects_first_true_invalid_or_block_predicate(index: int, flag_name: str) -> None:
+    flags = {
+        name: False
+        for name in (
+            "trigger_chain_mismatch",
+            "target_identity_mismatch",
+            "relay_environment_mismatch",
+            "settings_not_restored",
+            "non_zed_or_injected_traffic",
+            "process_custody_ambiguous",
+            "transcript_debug_divergence",
+            "correlation_inventory_incomplete",
+            "redaction_or_seal_failure",
+            "zed_client_crashed",
+            "post_new_prompt_unavailable",
+            "dependency_unavailable",
+        )
+    }
     flags[flag_name] = True
     # Lower-precedence outcomes that must not win when a higher predicate is true.
     result = reduce_disposition(
@@ -178,9 +179,7 @@ def test_reducer_selects_first_true_invalid_or_block_predicate(
 
 
 def test_settings_restore_precedes_crash() -> None:
-    result = reduce_disposition(
-        _reducer_input(settings_not_restored=True, zed_client_crashed=True)
-    )
+    result = reduce_disposition(_reducer_input(settings_not_restored=True, zed_client_crashed=True))
     assert result is ProbeDisposition.INVALID_SETTINGS_RESTORE
 
 
@@ -277,10 +276,7 @@ def test_compute_eligible_requires_all_eight_rules_and_non_ancestry() -> None:
     ):
         assert compute_eligible(**_eligible_kwargs(**{key: False})) is False
     assert compute_eligible(**_eligible_kwargs(ancestry_derived=True)) is False
-    assert (
-        compute_eligible(**_eligible_kwargs(ancestry_derived=True, ancestry_revalidated=True))
-        is True
-    )
+    assert compute_eligible(**_eligible_kwargs(ancestry_derived=True, ancestry_revalidated=True)) is True
 
 
 @pytest.mark.parametrize(
@@ -317,9 +313,7 @@ def test_ancestry_candidate_ineligible_until_direct_revalidation() -> None:
     with pytest.raises(CustodyContractError):
         model_claiming_eligible.to_verified_signal(revalidated_field_paths=frozenset())
 
-    ok = model_claiming_eligible.to_verified_signal(
-        revalidated_field_paths=frozenset({model_claiming_eligible.field_path})
-    )
+    ok = model_claiming_eligible.to_verified_signal(revalidated_field_paths=frozenset({model_claiming_eligible.field_path}))
     assert ok.eligible is True
 
 
@@ -331,9 +325,7 @@ def test_ancestry_candidate_ineligible_until_direct_revalidation() -> None:
         ("eligible", False),
     ],
 )
-def test_rejects_supplied_relationship_or_eligible_disagreeing_with_recompute(
-    field: str, bad_value: bool
-) -> None:
+def test_rejects_supplied_relationship_or_eligible_disagreeing_with_recompute(field: str, bad_value: bool) -> None:
     model = _signal_model(**{field: bad_value})
     with pytest.raises(CustodyContractError):
         model.to_verified_signal(revalidated_field_paths=frozenset())
@@ -742,9 +734,7 @@ def test_one_physical_run_may_consume_both_correlation_and_prompt_stages() -> No
     contract = _stage_api()
     records = _fixed_origin_a1_a2_records()
     ledger = contract.normalize_stage_ledger(records)
-    a2_stages = {
-        record.stage for record in ledger.terminal_records if record.run_attempt_id == "origin-a-2"
-    }
+    a2_stages = {record.stage for record in ledger.terminal_records if record.run_attempt_id == "origin-a-2"}
     assert a2_stages == {
         contract.StageKind.CORRELATION_CAPTURE,
         contract.StageKind.POST_NEW_PROMPT,
@@ -836,9 +826,7 @@ def test_same_session_prompt_only_retry_allocates_no_correlation_stage() -> None
     )
     ledger = contract.normalize_stage_ledger((*base, a3_corr, a3_prompt_fail, prompt_retry))
     corr_for_a3 = [
-        r
-        for r in ledger.terminal_records
-        if r.run_attempt_id == "origin-a-3" and r.stage is contract.StageKind.CORRELATION_CAPTURE
+        r for r in ledger.terminal_records if r.run_attempt_id == "origin-a-3" and r.stage is contract.StageKind.CORRELATION_CAPTURE
     ]
     assert len(corr_for_a3) == 1
     assert corr_for_a3[0].ordinal == 3
@@ -1079,14 +1067,10 @@ def test_supplemental_fact_record_does_not_falsify_stage_outcomes() -> None:
     assert fact.reason_code == "stop_probe_zed_client_crashed"
     # Correlation remains succeeded; prompt remains failed; fact is separate.
     a2_corr = next(
-        r
-        for r in ledger.terminal_records
-        if r.run_attempt_id == "origin-a-2" and r.stage is contract.StageKind.CORRELATION_CAPTURE
+        r for r in ledger.terminal_records if r.run_attempt_id == "origin-a-2" and r.stage is contract.StageKind.CORRELATION_CAPTURE
     )
     a2_prompt = next(
-        r
-        for r in ledger.terminal_records
-        if r.run_attempt_id == "origin-a-2" and r.stage is contract.StageKind.POST_NEW_PROMPT
+        r for r in ledger.terminal_records if r.run_attempt_id == "origin-a-2" and r.stage is contract.StageKind.POST_NEW_PROMPT
     )
     assert a2_corr.status is contract.StageStatus.SUCCEEDED
     assert a2_prompt.status is contract.StageStatus.FAILED
@@ -1113,12 +1097,8 @@ def test_stage_accounting_schema_constants_and_pinned_amendment_digest() -> None
 
 # --- Retry preflight gate: LiveSessionProof + pure eligibility ---------------
 
-PROMPT_FIXTURE_V2_SHA256 = (
-    "9195efeee3a2180cfb85ede409ff7785f159f64e36426dcdb369251560e28a50"
-)
-PYPROJECT_TARGET_SHA256 = (
-    "ae28c0c3776f6b78df23e86fc0e88b0088febb7241a04650c604d713e23ef697"
-)
+PROMPT_FIXTURE_V2_SHA256 = "9195efeee3a2180cfb85ede409ff7785f159f64e36426dcdb369251560e28a50"
+PYPROJECT_TARGET_SHA256 = "ae28c0c3776f6b78df23e86fc0e88b0088febb7241a04650c604d713e23ef697"
 _PROOF_EVIDENCE_DIGEST = "f" * 64
 
 
@@ -1537,4 +1517,3 @@ def test_build_live_session_proof_rejects_empty_evidence_and_digest_tamper() -> 
         "invalid_probe_retry_proof_unavailable",
         "blocked_probe_same_session_prompt_retry_unavailable",
     }
-

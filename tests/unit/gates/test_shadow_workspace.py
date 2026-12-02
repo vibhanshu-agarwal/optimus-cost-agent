@@ -24,10 +24,7 @@ def _plan(tmp_path: Path) -> sw.ShadowPromotionPlan:
         (workspace / name).write_bytes(body)
     for name, body in (("a.txt", b"A1"), ("b.txt", b"B1"), ("c.txt", b"C1")):
         (shadow / name).write_bytes(body)
-    changes = tuple(
-        sw.ShadowChange(relative_path=Path(name), kind=sw.ShadowChangeKind.WRITE)
-        for name in ("a.txt", "b.txt", "c.txt")
-    )
+    changes = tuple(sw.ShadowChange(relative_path=Path(name), kind=sw.ShadowChangeKind.WRITE) for name in ("a.txt", "b.txt", "c.txt"))
     return sw.ShadowPromotionPlan(workspace_root=workspace, shadow_root=shadow, changes=changes)
 
 

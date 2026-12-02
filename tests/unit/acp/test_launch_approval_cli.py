@@ -69,9 +69,7 @@ class TestElevatedDebugGrantSigning:
     would now be rejected by Batch 2's own HMAC verification added to
     consume_diagnostic_grant)."""
 
-    def test_elevated_debug_writes_a_grant_that_verifies_against_its_own_store(
-        self, tmp_path: Path, monkeypatch
-    ) -> None:
+    def test_elevated_debug_writes_a_grant_that_verifies_against_its_own_store(self, tmp_path: Path, monkeypatch) -> None:
         import sys as _sys
 
         from optimus.acp import launch_approval_cli as cli_module
@@ -255,9 +253,7 @@ class TestApprovalTimeRuntimeBootstrap:
             monkeypatch.setenv(name, value)
         return environment
 
-    def test_durable_approval_bootstraps_before_workspace_identity_capture(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_durable_approval_bootstraps_before_workspace_identity_capture(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import launch_approval_cli as cli_module
         from optimus.acp.launch_approvals import KeyringApprovalStore
         from tests.unit.acp.conftest import FakeKeyring
@@ -283,9 +279,7 @@ class TestApprovalTimeRuntimeBootstrap:
         assert observations == [True]
         assert store.read_durable(original_resolve_state(workspace).identity.digest) is not None
 
-    def test_one_shot_approval_bootstraps_before_workspace_identity_capture(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_one_shot_approval_bootstraps_before_workspace_identity_capture(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import launch_approval_cli as cli_module
         from optimus.acp.launch_approvals import KeyringApprovalStore
         from tests.unit.acp.conftest import FakeKeyring
@@ -310,9 +304,7 @@ class TestApprovalTimeRuntimeBootstrap:
         assert cli_module._cmd_approve(workspace, mode="one-shot", target_argv=[]) == 0
         assert observations == [True]
 
-    def test_bootstrap_failure_exits_before_store_or_record_write(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_bootstrap_failure_exits_before_store_or_record_write(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import launch_approval_cli as cli_module
 
         workspace = tmp_path / "workspace"
@@ -365,9 +357,7 @@ class TestApprovalTimeRuntimeBootstrap:
         assert paths.config_root == approved_config_root.resolve()
         assert paths.config_root != attacker_config_root.resolve()
 
-    def test_run_does_not_bootstrap_a_missing_runtime_root(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_run_does_not_bootstrap_a_missing_runtime_root(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import launch_approval_cli as cli_module
         from optimus.acp.launch_approvals import KeyringApprovalStore
         from tests.unit.acp.conftest import FakeKeyring, authorize_workspace_for_test
@@ -519,9 +509,7 @@ class TestConfirmationGate:
         cli_module, workspace, store = _approval_cli_case(tmp_path, monkeypatch)
         monkeypatch.setattr(cli_module, "_require_tty", lambda: None)
         monkeypatch.setattr("builtins.input", lambda _prompt: "n")
-        monkeypatch.setattr(
-            store, "write_one_shot", lambda *_a, **_k: pytest.fail("one-shot record must not write")
-        )
+        monkeypatch.setattr(store, "write_one_shot", lambda *_a, **_k: pytest.fail("one-shot record must not write"))
         real_subprocess_run = cli_module.subprocess.run
 
         def selective_subprocess_run(argv, **kwargs):
@@ -535,10 +523,7 @@ class TestConfirmationGate:
 
         monkeypatch.setattr(cli_module.subprocess, "run", selective_subprocess_run)
 
-        assert (
-            cli_module._cmd_approve(workspace, mode="one-shot", target_argv=[sys.executable, "-c", "pass"])
-            == 1
-        )
+        assert cli_module._cmd_approve(workspace, mode="one-shot", target_argv=[sys.executable, "-c", "pass"]) == 1
 
 
 class TestOneShotArgvSpawning:
@@ -548,11 +533,19 @@ class TestOneShotArgvSpawning:
         """Placeholder {approval_id} and {launch_session_id} are substituted."""
         from optimus.acp.launch_approval_cli import _parse_args
 
-        args = _parse_args([
-            "--workspace-root", ".",
-            "approve", "--mode", "one-shot",
-            "--", "python", "-c", "print('{approval_id}')",
-        ])
+        args = _parse_args(
+            [
+                "--workspace-root",
+                ".",
+                "approve",
+                "--mode",
+                "one-shot",
+                "--",
+                "python",
+                "-c",
+                "print('{approval_id}')",
+            ]
+        )
         assert args.mode == "one-shot"
         # REMAINDER captures everything including the -- separator; strip it.
         target = [a for a in args.target_argv if a != "--"]
@@ -562,11 +555,18 @@ class TestOneShotArgvSpawning:
         """The run subcommand supports --elevated-debug flag."""
         from optimus.acp.launch_approval_cli import _parse_args
 
-        args = _parse_args([
-            "--workspace-root", ".",
-            "run", "--elevated-debug",
-            "--", "python", "-c", "pass",
-        ])
+        args = _parse_args(
+            [
+                "--workspace-root",
+                ".",
+                "run",
+                "--elevated-debug",
+                "--",
+                "python",
+                "-c",
+                "pass",
+            ]
+        )
         assert args.elevated_debug is True
         target = [a for a in args.target_argv if a != "--"]
         assert target == ["python", "-c", "pass"]
@@ -662,7 +662,9 @@ class TestConfigFilePermissionsWiredIntoResolution:
         config_root = tmp_path / "config"
         config_root.mkdir()
         env_gateway = config_root / ".env.gateway"
-        env_gateway.write_text("OPTIMUS_LOCAL_GATEWAY_PROVIDER=openrouter\n", encoding="utf-8")  # pragma: allowlist secret - synthetic test fixture
+        env_gateway.write_text(
+            "OPTIMUS_LOCAL_GATEWAY_PROVIDER=openrouter\n", encoding="utf-8"
+        )  # pragma: allowlist secret - synthetic test fixture
         env_gateway.chmod(0o640)  # group-readable — must be rejected
 
         workspace = tmp_path / "workspace"
@@ -698,7 +700,9 @@ class TestConfigFilePermissionsWiredIntoResolution:
         config_root = tmp_path / "config"
         config_root.mkdir()
         env_gateway = config_root / ".env.gateway"
-        env_gateway.write_text("OPTIMUS_LOCAL_GATEWAY_PROVIDER=openrouter\n", encoding="utf-8")  # pragma: allowlist secret - synthetic test fixture
+        env_gateway.write_text(
+            "OPTIMUS_LOCAL_GATEWAY_PROVIDER=openrouter\n", encoding="utf-8"
+        )  # pragma: allowlist secret - synthetic test fixture
         env_gateway.chmod(0o600)  # owner-only — must pass
 
         workspace = tmp_path / "workspace"
@@ -740,7 +744,9 @@ class TestConfigFilePermissionsWiredIntoResolution:
         config_root = tmp_path / "config"
         config_root.mkdir()
         env_gateway = config_root / ".env.gateway"
-        env_gateway.write_text("OPTIMUS_LOCAL_GATEWAY_PROVIDER=openrouter\n", encoding="utf-8")  # pragma: allowlist secret - synthetic test fixture
+        env_gateway.write_text(
+            "OPTIMUS_LOCAL_GATEWAY_PROVIDER=openrouter\n", encoding="utf-8"
+        )  # pragma: allowlist secret - synthetic test fixture
 
         workspace = tmp_path / "workspace"
         workspace.mkdir()
@@ -760,6 +766,7 @@ class TestConfigFilePermissionsWiredIntoResolution:
         store = KeyringApprovalStore(keyring_backend=FakeKeyring(), runtime_root=tmp_path / "runtime")
 
         calls: list[Path] = []
+
         def recording_validate(path: Path, **_kwargs: object) -> str:
             calls.append(path)
             return ""
@@ -904,9 +911,7 @@ class TestRunGatewayCommand:
         assert result == 0
         assert order == ["child_started", "child_finished", "returned"]
 
-    def test_run_gateway_with_local_phoenix_injects_otlp_into_child_env(
-        self, tmp_path, monkeypatch
-    ) -> None:
+    def test_run_gateway_with_local_phoenix_injects_otlp_into_child_env(self, tmp_path, monkeypatch) -> None:
         """Plan 11.6 Task 4: --with-local-phoenix overlays OTLP on the Gateway child only."""
         from optimus.acp.launch_approval_cli import _cmd_run_gateway
         from optimus.acp.trusted_paths import TrustedOperatorRoots
@@ -1045,7 +1050,9 @@ class TestRunGatewayCommand:
         from optimus.acp.trusted_paths import TrustedOperatorRoots
 
         env_gateway = tmp_path / ".env.gateway"
-        env_gateway.write_text("OPTIMUS_LOCAL_GATEWAY_PROVIDER=openrouter\n", encoding="utf-8")  # pragma: allowlist secret - synthetic test fixture
+        env_gateway.write_text(
+            "OPTIMUS_LOCAL_GATEWAY_PROVIDER=openrouter\n", encoding="utf-8"
+        )  # pragma: allowlist secret - synthetic test fixture
         if _sys_platform_is_posix():
             env_gateway.chmod(0o600)
 
@@ -1342,9 +1349,7 @@ class TestClientMcpReviewSubcommand:
         assert args.canonical_target == "https://mcp.example.com/a"
         assert args.no_ipc is True
 
-    def test_mcp_review_rejects_mismatched_manual_fingerprint(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+    def test_mcp_review_rejects_mismatched_manual_fingerprint(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         from optimus.acp.launch_approvals import KeyringApprovalStore
         from optimus.mcp.client_trust import ClientMcpDurableStore
         from tests.unit.mcp.test_client_trust import FakeKeyring
@@ -1438,9 +1443,7 @@ class TestClientMcpReviewSubcommand:
         assert stored is not None
         assert stored.canonical_target == "https://mcp.example.com/real"
 
-    def test_mcp_review_consumes_ipc_snapshot_and_binds_its_fingerprint(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+    def test_mcp_review_consumes_ipc_snapshot_and_binds_its_fingerprint(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         from optimus.acp.launch_approvals import KeyringApprovalStore
         from optimus.mcp.client_config import ClientMcpSafeIdentity
         from optimus.mcp.client_trust import (
@@ -1565,9 +1568,7 @@ class TestClientMcpReviewCeremonyTask7:
             )
             assert result == 2
 
-    def test_mcp_review_rejects_missing_candidate(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+    def test_mcp_review_rejects_missing_candidate(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         self._patch_store(monkeypatch, tmp_path)
         result = main(
             [
@@ -1583,9 +1584,7 @@ class TestClientMcpReviewCeremonyTask7:
         )
         assert result == 2
 
-    def test_mcp_review_rejects_unreadable_or_expired_candidate(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+    def test_mcp_review_rejects_unreadable_or_expired_candidate(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         """Already-consumed / unreadable IPC snapshots must not write a durable record."""
         from optimus.mcp.client_config import ClientMcpSafeIdentity
         from optimus.mcp.client_trust import (
@@ -1706,9 +1705,7 @@ class TestClientMcpReviewCeremonyTask7:
         finally:
             endpoint.close()
 
-    def test_mcp_review_immutable_fingerprint_round_trip(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+    def test_mcp_review_immutable_fingerprint_round_trip(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         from optimus.mcp.client_config import ClientMcpSafeIdentity
         from optimus.mcp.client_trust import ClientMcpDurableStore, compute_identity_fingerprint
 
@@ -1795,9 +1792,7 @@ class TestClientMcpReviewCeremonyTask7:
         assert result == 0
         assert "manual" in capsys.readouterr().out.lower()
 
-    def test_mcp_review_persists_selected_ceiling(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+    def test_mcp_review_persists_selected_ceiling(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         from optimus.mcp.client_config import ClientMcpSafeIdentity
         from optimus.mcp.client_trust import ClientMcpDurableStore, compute_identity_fingerprint
 
@@ -1833,9 +1828,7 @@ class TestClientMcpReviewCeremonyTask7:
         assert stored is not None
         assert stored.effect_ceiling == "side_effect_eligible"
 
-    def test_mcp_review_record_lookup_after_separate_cli_exit(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+    def test_mcp_review_record_lookup_after_separate_cli_exit(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         """Durable write from one CLI invocation must be readable after a fresh store open."""
         from optimus.acp.launch_approvals import KeyringApprovalStore
         from optimus.mcp.client_config import ClientMcpSafeIdentity

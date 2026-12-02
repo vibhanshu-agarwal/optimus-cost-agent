@@ -236,7 +236,9 @@ class AutoComposition:
         if not eligible:
             raise BindingError("AUTO_CLASSIFIER_MISSING", "the Auto composition assigns no eligible classifier")
         if self.snapshot.policy.models[eligible[0]].data_use.disclosure == "contributor":
-            raise BindingError("AUTO_CLASSIFIER_DISCLOSURE_UNSUPPORTED", "the classifier needs a disclosure the decision route cannot verify")
+            raise BindingError(
+                "AUTO_CLASSIFIER_DISCLOSURE_UNSUPPORTED", "the classifier needs a disclosure the decision route cannot verify"
+            )
         return eligible[0]
 
 

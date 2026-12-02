@@ -52,9 +52,7 @@ def _docker_cmd(docker: str, *args: str) -> str:
         text=True,
         shell=False,
     )
-    assert result.returncode == 0, (
-        f"docker {' '.join(args)!r} failed rc={result.returncode} stderr={result.stderr!r}"
-    )
+    assert result.returncode == 0, f"docker {' '.join(args)!r} failed rc={result.returncode} stderr={result.stderr!r}"
     return (result.stdout or "").strip()
 
 
@@ -78,9 +76,7 @@ def test_docker_postgres_lifecycle_loopback_restart_persistence(tmp_path: Path) 
     client_version = _docker_cmd(docker, "version", "--format", "{{.Client.Version}}")
     server_version = _docker_cmd(docker, "info", "--format", "{{.ServerVersion}}")
     image_id = _docker_cmd(docker, "image", "inspect", "postgres:16-alpine", "--format", "{{.Id}}")
-    repo_digests = _docker_cmd(
-        docker, "image", "inspect", "postgres:16-alpine", "--format", "{{json .RepoDigests}}"
-    )
+    repo_digests = _docker_cmd(docker, "image", "inspect", "postgres:16-alpine", "--format", "{{json .RepoDigests}}")
     assert client_version, "Docker client version must be non-empty"
     assert server_version, "Docker server version must be non-empty"
     assert image_id.startswith("sha256:"), f"unexpected image id: {image_id!r}"
@@ -140,8 +136,7 @@ def test_docker_postgres_lifecycle_loopback_restart_persistence(tmp_path: Path) 
     try:
         started = manager.start()
         assert started.running is True, (
-            f"Docker start failed: summary_code={started.summary_code!r} "
-            f"(daemon/readiness failure is a blocker, not a skip)"
+            f"Docker start failed: summary_code={started.summary_code!r} (daemon/readiness failure is a blocker, not a skip)"
         )
         assert started.availability is None
         assert started.backend_id == "docker"
@@ -155,14 +150,9 @@ def test_docker_postgres_lifecycle_loopback_restart_persistence(tmp_path: Path) 
         artifact["ledger_instance_id"] = health.ledger_instance_id
         artifact["docker_cli_version_report"] = manager.docker_version()
 
-        conninfo = (
-            f"host=127.0.0.1 port={port} user=handoff password={password} dbname=postgres "
-            "connect_timeout=5"
-        )
+        conninfo = f"host=127.0.0.1 port={port} user=handoff password={password} dbname=postgres connect_timeout=5"
         with psycopg.connect(conninfo) as conn:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS lifecycle_probe (id int PRIMARY KEY, marker text NOT NULL)"
-            )
+            conn.execute("CREATE TABLE IF NOT EXISTS lifecycle_probe (id int PRIMARY KEY, marker text NOT NULL)")
             conn.execute("DELETE FROM lifecycle_probe")
             conn.execute("INSERT INTO lifecycle_probe(id, marker) VALUES (1, %s)", (marker_value,))
             conn.commit()

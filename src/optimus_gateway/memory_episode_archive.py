@@ -72,8 +72,16 @@ class EpisodeArchive:
 
         summary = canonical(episode)
         try:
-            outcome = str(self._store.record_episode(project, session, sequence, episode_id(project, session, sequence), summary,
-                                                     hashlib.sha256(summary.encode("ascii")).hexdigest()))
+            outcome = str(
+                self._store.record_episode(
+                    project,
+                    session,
+                    sequence,
+                    episode_id(project, session, sequence),
+                    summary,
+                    hashlib.sha256(summary.encode("ascii")).hexdigest(),
+                )
+            )
         except StoreError as exc:
             _LOG.warning("Memory episode archive write failed (%s); the checkpoint stands without its episode", exc.code)
             return "failed"
@@ -94,8 +102,9 @@ class EpisodeArchive:
 
     # The serving calls below run on a request's worker, so each is bounded by that request's `deadline` (time.monotonic).
 
-    def compare(self, project: str, keys: list[tuple[str, int]], *,
-                deadline: float | None = None) -> tuple[frozenset[tuple[str, int]], bool]:
+    def compare(
+        self, project: str, keys: list[tuple[str, int]], *, deadline: float | None = None
+    ) -> tuple[frozenset[tuple[str, int]], bool]:
         """The status read's one SQL snapshot (`UsageStore.episode_keys`). ``StoreError`` when SQL is unavailable."""
         return self._store.episode_keys(project, keys, deadline=deadline)  # type: ignore[no-any-return]
 
@@ -111,7 +120,6 @@ class EpisodeArchive:
         """A context manager over one episode's confirmation read, its row lock held until the block is left."""
         return self._store.episode_row_held(project, episode, deadline=deadline)
 
-    def purge(self, project: str, episode: str, digest: str, ledger: str, action: str, *,
-              deadline: float | None = None) -> dict[str, str]:
+    def purge(self, project: str, episode: str, digest: str, ledger: str, action: str, *, deadline: float | None = None) -> dict[str, str]:
         """The confirmed direct purge (`UsageStore.purge_episode`); its own connection, apart from the write lane."""
         return self._store.purge_episode(project, episode, digest, ledger, action, deadline=deadline)  # type: ignore[no-any-return]

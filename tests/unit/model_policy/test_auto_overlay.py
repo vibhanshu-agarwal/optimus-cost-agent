@@ -56,7 +56,10 @@ def test_replacing_a_model_is_an_edit_to_the_overlay(tmp_path: Path) -> None:
         text = overlay.read_text(encoding="utf-8")
     assert text.count("  easy: [anthropic/claude-haiku-5.5, openai/gpt-6-luna]\n") == 1
     edited = tmp_path / "auto_overlay.yaml"
-    edited.write_text(text.replace("  easy: [anthropic/claude-haiku-5.5, openai/gpt-6-luna]\n", "  easy: [anthropic/claude-haiku-5.5]\n"), encoding="utf-8")
+    edited.write_text(
+        text.replace("  easy: [anthropic/claude-haiku-5.5, openai/gpt-6-luna]\n", "  easy: [anthropic/claude-haiku-5.5]\n"),
+        encoding="utf-8",
+    )
     assert select_eligible_models(load_registry(packaged_defaults(), edited), Role.EASY) == (HAIKU,)
 
 

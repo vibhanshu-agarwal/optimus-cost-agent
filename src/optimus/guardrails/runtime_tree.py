@@ -42,7 +42,7 @@ def resolve_target(path: Path) -> Path | None:
     lexical rule still applies). A caller treats None as unresolvable and never reads the path."""
     try:
         return path.resolve()
-    except (OSError, RuntimeError):
+    except OSError, RuntimeError:
         return None
 
 

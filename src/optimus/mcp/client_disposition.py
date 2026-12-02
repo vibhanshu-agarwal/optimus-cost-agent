@@ -72,8 +72,7 @@ class ClientMcpServiceFactory(Protocol):
         guard: PreToolGuard,
         catalog: ClientMcpCatalog,
         authorizer: ClientMcpCallAuthorizer,
-    ) -> ClientMcpToolService:
-        ...
+    ) -> ClientMcpToolService: ...
 
 
 ClientMcpServiceFactoryBuilder = Callable[
@@ -85,8 +84,7 @@ ClientMcpServiceFactoryBuilder = Callable[
 class ClientMcpOwnedClose:
     """The first physical close owns the verdict, including an empty first close."""
 
-    def __init__(self, hooks: tuple[Callable[[], None], ...], *,
-                 adapter: ClientMcpSdkAdapter | None = None, session_id: str = '') -> None:
+    def __init__(self, hooks: tuple[Callable[[], None], ...], *, adapter: ClientMcpSdkAdapter | None = None, session_id: str = "") -> None:
         self._hooks: tuple[Callable[[], None], ...] | None = hooks
         self._lock = threading.RLock()
         self._adapter = adapter
@@ -105,8 +103,9 @@ class ClientMcpOwnedClose:
             if self.result.done():
                 return
             try:
-                self.pending = (self._adapter is not None and
-                                self._adapter.has_pending_connections_for_session(self._session_id) is not False)
+                self.pending = (
+                    self._adapter is not None and self._adapter.has_pending_connections_for_session(self._session_id) is not False
+                )
             except BaseException as exc:
                 self.pending = True
                 self.failure_fact = exception_fact(exc)
@@ -182,8 +181,7 @@ class ClientMcpSessionState:
             self._close_hooks.append(hook)
 
     def has_leased_stdio_server(self) -> bool:
-        return any(cap.safe_identity.transport == "stdio" and self.is_leased(cap.safe_identity.server_name)
-                   for cap in self._capabilities)
+        return any(cap.safe_identity.transport == "stdio" and self.is_leased(cap.safe_identity.server_name) for cap in self._capabilities)
 
     def _detach_hooks(self) -> tuple[Callable[[], None], ...]:
         hooks = tuple(self._close_hooks)
@@ -241,11 +239,7 @@ class ClientMcpSessionState:
 
     def _capability_for(self, server_name: str) -> ClientMcpRuntimeCapability | None:
         return next(
-            (
-                capability
-                for capability in self._capabilities
-                if capability.safe_identity.server_name == server_name
-            ),
+            (capability for capability in self._capabilities if capability.safe_identity.server_name == server_name),
             None,
         )
 
@@ -354,9 +348,7 @@ class ClientMcpRuntime:
             self._stage_failure_recorded = True
         if isinstance(self.disposition, ClientMcpDisposition) and self.disposition.close_failure_recorded:
             self._stage_failure_recorded = True
-        complete = (not self._stage_failure_recorded) and (
-            supervisor_state is MCPSupervisorState.DEAD
-        )
+        complete = (not self._stage_failure_recorded) and (supervisor_state is MCPSupervisorState.DEAD)
         return ClientMcpShutdownOutcome(
             sdk_closed=sdk_closed,
             endpoint_closed=endpoint_closed,
@@ -429,6 +421,7 @@ class ClientMcpDisposition:
         endpoint = self._candidate_endpoint
         if endpoint is not None:
             session_id = state.session_id
+
             def retire() -> None:
                 try:
                     endpoint.retire_session(session_id)
@@ -436,6 +429,7 @@ class ClientMcpDisposition:
                     # Candidate removal succeeded; the shared generation remains owned by the endpoint.
                     if exc.code != "client_mcp.ipc_stop_incomplete":
                         raise
+
             state.own_candidate_cleanup(retire)
 
     async def disposition_for_new_session(
@@ -449,8 +443,9 @@ class ClientMcpDisposition:
     ) -> ClientMcpSessionState:
         # Normalization also resolves paths synchronously; offloading needs a broader worker/cancellation/shutdown contract.
         workspace_root = cwd.resolve()  # noqa: ASYNC240 - slow filesystems can still delay the serving loop
-        state = ClientMcpSessionState(session_id=session_id, _workspace_root=workspace_root,
-                                     _record_close_failure=self.record_session_close_failure)
+        state = ClientMcpSessionState(
+            session_id=session_id, _workspace_root=workspace_root, _record_close_failure=self.record_session_close_failure
+        )
         try:
             if on_provisional_state is not None:
                 on_provisional_state(state)
@@ -544,9 +539,10 @@ class ClientMcpDisposition:
                 raise cancel from failure
             raise
 
-
     async def reopen_suspended(
-        self, state: ClientMcpSessionState, request_permission: RequestPermissionFn,
+        self,
+        state: ClientMcpSessionState,
+        request_permission: RequestPermissionFn,
     ) -> PermissionOutcome:
         if state._closed or not state.suspended:
             return "reject"
@@ -563,24 +559,37 @@ class ClientMcpDisposition:
                 endpoint = self._candidate_endpoint
                 view = capability.safe_view()
                 candidate = PendingClientMcpCandidate(
-                    workspace_digest=self._workspace_digest, session_id=state.session_id,
-                    identity=capability.safe_identity, rendered_fingerprint=entry.identity_fingerprint,
-                    provenance=view.provenance, scanner_rule_ids=view.scanner_rule_ids,
+                    workspace_digest=self._workspace_digest,
+                    session_id=state.session_id,
+                    identity=capability.safe_identity,
+                    rendered_fingerprint=entry.identity_fingerprint,
+                    provenance=view.provenance,
+                    scanner_rule_ids=view.scanner_rule_ids,
                 )
                 candidate_id = await self.run_blocking(partial(endpoint.publish, candidate))
             params = build_client_mcp_permission_params(
-                session_id=state.session_id, candidate_id=candidate_id, server_name=name,
-                transport=capability.safe_identity.transport, identity_fingerprint=entry.identity_fingerprint,
+                session_id=state.session_id,
+                candidate_id=candidate_id,
+                server_name=name,
+                transport=capability.safe_identity.transport,
+                identity_fingerprint=entry.identity_fingerprint,
             )
             outcome = await self._await_permission(request_permission, params)
             if outcome != "allow":
                 return outcome
-            durable = await self.run_blocking(partial(self._lease_authority.lookup_durable,
-                self._workspace_digest, name, entry.identity_fingerprint,
-            ))
+            durable = await self.run_blocking(
+                partial(
+                    self._lease_authority.lookup_durable,
+                    self._workspace_digest,
+                    name,
+                    entry.identity_fingerprint,
+                )
+            )
             lease = self._lease_authority.acquire_allow_once(
-                session_id=state.session_id, workspace_digest=self._workspace_digest,
-                identity=capability.safe_identity, identity_fingerprint=entry.identity_fingerprint,
+                session_id=state.session_id,
+                workspace_digest=self._workspace_digest,
+                identity=capability.safe_identity,
+                identity_fingerprint=entry.identity_fingerprint,
             )
             if durable is not None:
                 lease = replace(lease, effect_ceiling=durable.effect_ceiling)
@@ -701,6 +710,7 @@ class ClientMcpDisposition:
             )
             if service is None:
                 raise ClientMcpCatalogError("SERVICE_UNAVAILABLE")
+
             def close_opened(
                 adapter: ClientMcpSdkAdapter = sdk_adapter,
                 opened: ClientMcpConnection = connection,

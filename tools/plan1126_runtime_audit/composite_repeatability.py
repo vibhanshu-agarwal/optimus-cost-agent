@@ -20,8 +20,11 @@ from typing import TypeGuard
 INPUT_SCHEMA = "optimus-repeatability-input-v1"
 MANIFEST_SCHEMA = "optimus-repeatability-manifest-v1"
 HASH_FIELDS = (
-    "artifact_digest", "provenance_fingerprint", "harness_fingerprint_before",
-    "harness_fingerprint_after", "original_command_sha256",
+    "artifact_digest",
+    "provenance_fingerprint",
+    "harness_fingerprint_before",
+    "harness_fingerprint_after",
+    "original_command_sha256",
 )
 IDENTITY_FIELDS = (*HASH_FIELDS, "measurement_generation", "command", "platform", "python")
 OUTCOMES = frozenset({"PASS", "FAIL", "TIMEOUT", "ERROR"})
@@ -137,7 +140,10 @@ def _parse_float(raw: str) -> float:
 def _load_document(payload: bytes, name: str) -> object:
     try:
         result = json.loads(
-            payload.decode("utf-8"), object_pairs_hook=_unique_object, parse_float=_parse_float, parse_constant=_parse_float,
+            payload.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_float=_parse_float,
+            parse_constant=_parse_float,
         )
     except (ValueError, RecursionError) as exc:
         raise InputParseError(f"{name} is not strict UTF-8 JSON") from exc
@@ -231,11 +237,17 @@ def _parse_specs(manifest: dict, issues: list[ValidationIssue], refs: Mapping[st
         if not usable or not _integer(count, 1) or sorted(index for index, _ in expected.values()) != list(range(1, len(items) + 1)):
             issues.append(ValidationIssue("invalid_cohort_declarations", cohort=name))
             continue
-        result.append(CohortSpec(
-            name, count, MappingProxyType(expected),
-            MappingProxyType({key: identity[key] for key in IDENTITY_FIELDS}),
-            MappingProxyType(dict(assertions)), frozenset(raw_nodes), MappingProxyType(dict(refs)),
-        ))
+        result.append(
+            CohortSpec(
+                name,
+                count,
+                MappingProxyType(expected),
+                MappingProxyType({key: identity[key] for key in IDENTITY_FIELDS}),
+                MappingProxyType(dict(assertions)),
+                frozenset(raw_nodes),
+                MappingProxyType(dict(refs)),
+            )
+        )
     return tuple(result)
 
 
@@ -247,9 +259,12 @@ def _parse_dispositions(raw: Sequence, refs: Mapping[str, str], issues: list[Val
         name = _text(item.get("id"))
         reference = _text(item.get("decision_source_ref"))
         if (
-            name is None or name in seen or not _text(item.get("preserved_verdict"))
+            name is None
+            or name in seen
+            or not _text(item.get("preserved_verdict"))
             or not _listed(item.get("state"), {"PROPOSED", "ACCEPTED"})
-            or not _text(item.get("decision_text")) or not _integer(item.get("owning_issue"), 1)
+            or not _text(item.get("decision_text"))
+            or not _integer(item.get("owning_issue"), 1)
             or _reference_kind(refs, reference) != "DECISION"
         ):
             issues.append(ValidationIssue("invalid_disposition", observation_id=name))
@@ -290,7 +305,12 @@ def parse_input(payload: bytes, manifest: bytes) -> ParsedInput:
     dispositions = _parse_dispositions(declared["residual_dispositions"], refs, issues)
     return ParsedInput(
         tuple(Observation(_freeze_mapping(row if isinstance(row, dict) else {"unreadable_observation": row})) for row in observations),
-        specs, dispositions, input_hash, hashlib.sha256(manifest).hexdigest(), _freeze_mapping(declared), tuple(issues),
+        specs,
+        dispositions,
+        input_hash,
+        hashlib.sha256(manifest).hexdigest(),
+        _freeze_mapping(declared),
+        tuple(issues),
     )
 
 
@@ -336,8 +356,12 @@ def _product_fingerprint(raw: object, spec: CohortSpec) -> Fingerprint | None:
         ref = _text(assertion.get("evidence_ref"))
         result = assertion.get("result")
         if (
-            name is None or name in seen or key is None or spec.assertions.get(name) != key
-            or _reference_kind(spec.evidence_refs, ref) != "PRODUCT_ASSERTION" or not _listed(result, {"PASS", "FAIL"})
+            name is None
+            or name in seen
+            or key is None
+            or spec.assertions.get(name) != key
+            or _reference_kind(spec.evidence_refs, ref) != "PRODUCT_ASSERTION"
+            or not _listed(result, {"PASS", "FAIL"})
         ):
             return None
         seen.add(name)
@@ -364,14 +388,14 @@ def _attribution(raw: Mapping, spec: CohortSpec, outcome: Mapping, fingerprint: 
     ):
         expected = "UNRESOLVED"
     elif kind == "DECLARED_HARNESS_NODE_MATCH" and (
-        _reference_kind(spec.evidence_refs, reference) == kind and outcome.get("timeout_subject") == "HARNESS"
-        and _text(outcome.get("last_test_nodeid")) in spec.harness_nodes and not fingerprint
+        _reference_kind(spec.evidence_refs, reference) == kind
+        and outcome.get("timeout_subject") == "HARNESS"
+        and _text(outcome.get("last_test_nodeid")) in spec.harness_nodes
+        and not fingerprint
     ):
         expected = "HARNESS"
     elif kind == "PRODUCT_ASSERTION" and _reference_kind(spec.evidence_refs, reference) == kind and fingerprint:
-        expected = "PRODUCT" if any(result == "FAIL" for _, _, result in fingerprint) else (
-            "NONE" if status == "PASS" else "UNRESOLVED"
-        )
+        expected = "PRODUCT" if any(result == "FAIL" for _, _, result in fingerprint) else ("NONE" if status == "PASS" else "UNRESOLVED")
     else:
         return None
     return expected if claimed == expected else None
@@ -383,9 +407,7 @@ def _classify_row(observation: Observation, spec: CohortSpec | None, duplicate: 
     row_id = _text(raw.get("observation_id"))
     outcome = _mapping(raw.get("outcome"))
     observed = _text(outcome.get("status"))
-    diagnostics = [
-        ValidationIssue("invalid_field", name, row_id, field) for field in _outcome_issues(outcome)
-    ]
+    diagnostics = [ValidationIssue("invalid_field", name, row_id, field) for field in _outcome_issues(outcome)]
     if duplicate:
         diagnostics.append(ValidationIssue("duplicate_observation", name, row_id))
     subject: str | None = None
@@ -403,8 +425,11 @@ def _classify_row(observation: Observation, spec: CohortSpec | None, duplicate: 
             if raw.get(field) != wanted:
                 diagnostics.append(ValidationIssue("observation_identity_mismatch", name, row_id, field))
         duration = raw.get("duration_ms")
-        if not isinstance(duration, (float, int)) or type(duration) is bool or duration < 0 or (
-            isinstance(duration, float) and not math.isfinite(duration)
+        if (
+            not isinstance(duration, (float, int))
+            or type(duration) is bool
+            or duration < 0
+            or (isinstance(duration, float) and not math.isfinite(duration))
         ):
             diagnostics.append(ValidationIssue("invalid_field", name, row_id, "duration_ms"))
         for field in ("omitted_fields", "limitations", "provenance_refs"):
@@ -429,11 +454,13 @@ def _classify_row(observation: Observation, spec: CohortSpec | None, duplicate: 
 def _count_rows(rows: Sequence[RowResult]) -> Mapping[str, int]:
     counts = Counter(row.observed_outcome for row in rows)
     subjects = Counter(row.subject for row in rows)
-    return MappingProxyType({
-        **{name.lower(): counts[name] for name in sorted(OUTCOMES)},
-        **{f"{name.lower()}_count": subjects[name] for name in sorted(SUBJECTS)},
-        "observations": len(rows),
-    })
+    return MappingProxyType(
+        {
+            **{name.lower(): counts[name] for name in sorted(OUTCOMES)},
+            **{f"{name.lower()}_count": subjects[name] for name in sorted(SUBJECTS)},
+            "observations": len(rows),
+        }
+    )
 
 
 def _cohort_result(name: str, rows: Sequence[RowResult], valid: bool) -> CohortResult:
@@ -453,10 +480,7 @@ def classify_composite(observations: Sequence[Observation], specs: Sequence[Coho
     """Keep outcomes, validation, harness facts and comparable product evidence separate."""
     by_name = {spec.cohort: spec for spec in specs}
     ids = Counter(_text(row.raw.get("observation_id")) for row in observations)
-    indices = Counter(
-        (_text(row.raw.get("cohort")), value)
-        for row in observations if _integer(value := row.raw.get("repeat_index"), 1)
-    )
+    indices = Counter((_text(row.raw.get("cohort")), value) for row in observations if _integer(value := row.raw.get("repeat_index"), 1))
     grouped = defaultdict(list)
     rows = []
     diagnostics: list[ValidationIssue] = []
@@ -490,6 +514,12 @@ def classify_composite(observations: Sequence[Observation], specs: Sequence[Coho
     elif valid and all(cohort.product_repeatability == "STABLE_OBSERVED" for cohort in cohorts):
         repeatability = "STABLE_OBSERVED"
     return CompositeResult(
-        tuple(rows), tuple(cohorts), tuple(diagnostics), _count_rows(rows), "VALID" if valid else "INVALID",
-        any(cohort.harness_instability_observed for cohort in cohorts), variability, repeatability,
+        tuple(rows),
+        tuple(cohorts),
+        tuple(diagnostics),
+        _count_rows(rows),
+        "VALID" if valid else "INVALID",
+        any(cohort.harness_instability_observed for cohort in cohorts),
+        variability,
+        repeatability,
     )

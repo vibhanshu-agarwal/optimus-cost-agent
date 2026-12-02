@@ -92,6 +92,7 @@ class TelemetryEvent(BaseModel):
         if any, at the top level of the event envelope.
     :type gateway_request_id: str | None
     """
+
     model_config = ConfigDict(frozen=True)
 
     schema_version: str = Field(default=TELEMETRY_EVENT_SCHEMA_VERSION, min_length=1)

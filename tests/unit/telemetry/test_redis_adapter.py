@@ -147,7 +147,14 @@ async def test_record_settled_usage_writes_exact_ts_create_and_ts_add_sequence()
         ("TS.ADD", "optimus:usage:run-1:cost_usd", "*", "0.002"),
         ("TS.ADD", "optimus:usage:run-1:billing_units", "*", "10"),
     ]
-    assert client.commands[3][:6] == ("EVAL", _SETTLE_SCRIPT, 3, _CLAIMS, "optimus:usage:run-1:cost_usd", "optimus:usage:run-1:billing_units")
+    assert client.commands[3][:6] == (
+        "EVAL",
+        _SETTLE_SCRIPT,
+        3,
+        _CLAIMS,
+        "optimus:usage:run-1:cost_usd",
+        "optimus:usage:run-1:billing_units",
+    )
 
 
 async def test_record_settled_usage_identical_replay_is_a_noop():
@@ -234,7 +241,6 @@ async def test_record_settled_usage_rejects_missing_run_id():
         )
 
 
-
 _BASE = dict(
     run_id="run-1",
     gateway_request_id="gw-1",
@@ -245,8 +251,7 @@ _BASE = dict(
 )
 _CLAIMS = "optimus:usage:claims"
 _CANONICAL = (
-    '{"billing_units": 10, "cost_usd": "0.003", "gateway_request_id": "gw-1", '
-    '"provider": "tavily", "provider_request_id": "provider-1"}'
+    '{"billing_units": 10, "cost_usd": "0.003", "gateway_request_id": "gw-1", "provider": "tavily", "provider_request_id": "provider-1"}'
 )
 
 

@@ -42,14 +42,22 @@ def _credentials(base_url: str = _STUB) -> ProviderCredentialResolution:
     provenance = CredentialProvenance(CredentialLayer.ENVIRONMENT, "test")
     return ProviderCredentialResolution(
         secrets=ProviderSecrets(provider="openrouter", model_provider_api_key=_PROVIDER_KEY, base_url=base_url),
-        provider_provenance=provenance, api_key_provenance=provenance, base_url_provenance=provenance,
+        provider_provenance=provenance,
+        api_key_provenance=provenance,
+        base_url_provenance=provenance,
     )
 
 
 def _expected(base_url: str = _STUB, **overrides: object) -> gi.GatewayIdentity:
     identity = local_infra.expected_gateway_identity(
-        **{"gateway_url": "http://127.0.0.1:8765", "provider_credentials": _credentials(base_url),
-           "shared_secret": _SECRET, "manifest_hmac_key": _KEY, "model_registry": "registry", **overrides}
+        **{
+            "gateway_url": "http://127.0.0.1:8765",
+            "provider_credentials": _credentials(base_url),
+            "shared_secret": _SECRET,
+            "manifest_hmac_key": _KEY,
+            "model_registry": "registry",
+            **overrides,
+        }
     )
     assert identity is not None
     return identity
@@ -61,9 +69,21 @@ class _Upstream:
 
     def create_message(self, *, model: str, input_text: str) -> ProviderMessageResult:
         self.calls += 1
-        return ProviderMessageResult(message_id="m", output_text=input_text, input_tokens=1, output_tokens=1, total_tokens=2,
-                                     billing_units=2, cost_usd=Decimal("0.00001"), provider="openrouter", resolved_provider=None, requested_model=model,
-                                     resolved_model=model, model_version=None, cache_hit=False)
+        return ProviderMessageResult(
+            message_id="m",
+            output_text=input_text,
+            input_tokens=1,
+            output_tokens=1,
+            total_tokens=2,
+            billing_units=2,
+            cost_usd=Decimal("0.00001"),
+            provider="openrouter",
+            resolved_provider=None,
+            requested_model=model,
+            resolved_model=model,
+            model_version=None,
+            cache_hit=False,
+        )
 
 
 class _Listener:
@@ -90,8 +110,13 @@ def listeners() -> Iterator[list[_Listener]]:
 def _real_gateway(listeners: list[_Listener], identity: gi.GatewayIdentity | None, *, secret: str = _SECRET) -> tuple[_Listener, _Upstream]:
     upstream = _Upstream()
     config = GatewayServiceConfig(
-        bind_host="127.0.0.1", bind_port=0, shared_secret=secret, provider="openrouter", provider_api_key=_PROVIDER_KEY,
-        base_url=_STUB, local_identity=None if identity is None else gi.ServedIdentity(identity, gi.proof_key(_KEY)),
+        bind_host="127.0.0.1",
+        bind_port=0,
+        shared_secret=secret,
+        provider="openrouter",
+        provider_api_key=_PROVIDER_KEY,
+        base_url=_STUB,
+        local_identity=None if identity is None else gi.ServedIdentity(identity, gi.proof_key(_KEY)),
     )
     listener = _Listener(serve_gateway(config=config, upstream_client=upstream))  # type: ignore[arg-type]
     listeners.append(listener)
@@ -117,9 +142,18 @@ def _answering(listeners: list[_Listener], status: int, body: bytes) -> _Listene
 
 def _ensure(url: str, tmp_path: Path, **overrides: object) -> local_infra.LocalGatewayProcess | None:
     return local_infra.ensure_local_gateway(
-        **{"gateway_url": url, "provider_credentials": _credentials(), "shared_secret": _SECRET, "workspace_digest": "a" * 64,
-           "security_snapshot_digest": "b" * 64, "manifest_hmac_key": _KEY, "policy_version": "P9.96-v1",
-           "runtime_root": tmp_path / ".optimus", "expected_identity": _expected(), **overrides}
+        **{
+            "gateway_url": url,
+            "provider_credentials": _credentials(),
+            "shared_secret": _SECRET,
+            "workspace_digest": "a" * 64,
+            "security_snapshot_digest": "b" * 64,
+            "manifest_hmac_key": _KEY,
+            "policy_version": "P9.96-v1",
+            "runtime_root": tmp_path / ".optimus",
+            "expected_identity": _expected(),
+            **overrides,
+        }
     )
 
 
@@ -175,9 +209,16 @@ async def test_a_lost_gateway_refuses_a_prompt_through_configured_ndjson(listene
     [check] = checks
 
     runner = Runner()
-    monkeypatch.setattr(bootstrap, "build_agent_harness_runtime", lambda **_: SimpleNamespace(
-        agent_runner=checked_agent_runner(runner), redis_runtime=None, telemetry_writer=None, attempt_observer=None,
-    ))
+    monkeypatch.setattr(
+        bootstrap,
+        "build_agent_harness_runtime",
+        lambda **_: SimpleNamespace(
+            agent_runner=checked_agent_runner(runner),
+            redis_runtime=None,
+            telemetry_writer=None,
+            attempt_observer=None,
+        ),
+    )
     monkeypatch.setattr(bootstrap, "build_client_mcp_runtime", lambda **_: None)
     server = bootstrap.build_configured_server(
         environ={"OPTIMUS_GATEWAY_URL": listener.url, "OPTIMUS_API_KEY": _SECRET},
@@ -195,8 +236,7 @@ async def test_a_lost_gateway_refuses_a_prompt_through_configured_ndjson(listene
             release.wait(4)
 
     try:
-        await reader.send({"jsonrpc": "2.0", "id": "new", "method": "session/new",
-                           "params": {"cwd": str(tmp_path), "mcpServers": []}})
+        await reader.send({"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
         session = (await asyncio.wait_for(writer.wait_for_response("new"), 5))["result"]["sessionId"]
         if failure == "closed":
             listeners.remove(listener)
@@ -204,8 +244,14 @@ async def test_a_lost_gateway_refuses_a_prompt_through_configured_ndjson(listene
         else:
             listener.server.RequestHandlerClass = StalledIdentity
             monkeypatch.setattr(gi, "READ_SECONDS", 0.4)
-        await reader.send({"jsonrpc": "2.0", "id": "prompt", "method": "session/prompt",
-                           "params": {"sessionId": session, "prompt": [{"type": "text", "text": "Check status"}]}})
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": "prompt",
+                "method": "session/prompt",
+                "params": {"sessionId": session, "prompt": [{"type": "text", "text": "Check status"}]},
+            }
+        )
         reply = await asyncio.wait_for(writer.wait_for_response("prompt"), 2.5)
         assert reply["result"]["stopReason"] == "end_turn"
         assert "The shared local Gateway could not be verified" in json.dumps(writer.messages)
@@ -316,10 +362,18 @@ def test_a_host_with_no_upstream_of_its_own_still_needs_a_current_gateway(listen
 
 
 def test_no_identity_is_expected_without_a_local_upstream() -> None:
-    assert local_infra.expected_gateway_identity(gateway_url="http://127.0.0.1:8765", provider_credentials=None,
-                                                 shared_secret=_SECRET, manifest_hmac_key=_KEY) is None
-    assert local_infra.expected_gateway_identity(gateway_url="https://gateway.optimus.ai", provider_credentials=_credentials(),
-                                                 shared_secret=_SECRET, manifest_hmac_key=_KEY) is None
+    assert (
+        local_infra.expected_gateway_identity(
+            gateway_url="http://127.0.0.1:8765", provider_credentials=None, shared_secret=_SECRET, manifest_hmac_key=_KEY
+        )
+        is None
+    )
+    assert (
+        local_infra.expected_gateway_identity(
+            gateway_url="https://gateway.optimus.ai", provider_credentials=_credentials(), shared_secret=_SECRET, manifest_hmac_key=_KEY
+        )
+        is None
+    )
 
 
 class _ExitedChild:
@@ -496,8 +550,9 @@ async def _serve(payload: bytes) -> tuple[int, list[dict[str, object]]]:
     server = GatewayRefusalServer(code="GATEWAY_CONFIGURATION_MISMATCH", reason=_REASON)
     from optimus.acp.__main__ import _run_serving_process
 
-    code = await _run_serving_process(server, lifecycle=lifecycle, reader=StdioNdjsonLineReader(io.BytesIO(payload)),
-                                      writer=StdioNdjsonLineWriter(output))
+    code = await _run_serving_process(
+        server, lifecycle=lifecycle, reader=StdioNdjsonLineReader(io.BytesIO(payload)), writer=StdioNdjsonLineWriter(output)
+    )
     return code, [json.loads(line) for line in output.getvalue().splitlines()]
 
 
@@ -508,7 +563,12 @@ async def test_the_panel_opens_and_every_prompt_shows_the_reason_and_ends_normal
 
     server = GatewayRefusalServer(code="GATEWAY_CONFIGURATION_MISMATCH", reason=_REASON)
     created = server._answer({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "."}})[0]["result"]["sessionId"]
-    prompt = {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": created, "prompt": [{"type": "text", "text": "hi"}]}}
+    prompt = {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "session/prompt",
+        "params": {"sessionId": created, "prompt": [{"type": "text", "text": "hi"}]},
+    }
     for _ in range(2):
         update, result = server._answer(prompt)
         text = update["params"]["update"]["content"]["text"]
@@ -531,8 +591,13 @@ async def test_the_diagnostic_host_answers_only_the_framed_transport_too() -> No
 
     output = io.BytesIO()
     server = GatewayRefusalServer(code="C", reason=_REASON)
-    code = await _run_serving_process(server, lifecycle=ProcessLifecycle(), framed=True,
-                                      reader=StdioByteReader(io.BytesIO(encode_message(_dialogue()[0]))), writer=StdioByteWriter(output))
+    code = await _run_serving_process(
+        server,
+        lifecycle=ProcessLifecycle(),
+        framed=True,
+        reader=StdioByteReader(io.BytesIO(encode_message(_dialogue()[0]))),
+        writer=StdioByteWriter(output),
+    )
     assert code == 0
     assert b'"protocolVersion":1' in output.getvalue().replace(b" ", b"")
 
@@ -556,10 +621,15 @@ async def test_shutdown_waits_for_a_diagnostic_write_the_client_is_blocking() ->
     lifecycle = ProcessLifecycle()
     # The window counts from cleanup start, and the blocked write alone takes 0.3 s of it: a shorter one leaves the
     # reader's close a zero-length check, which failed about 1 run in 15 when the reader thread had not yet exited.
-    call = asyncio.create_task(_run_serving_process(
-        GatewayRefusalServer(code="C", reason=_REASON), lifecycle=lifecycle, observation_seconds=5.0,
-        reader=StdioNdjsonLineReader(io.BytesIO(_lines(_dialogue()[0]))), writer=StdioNdjsonLineWriter(BlockedOutput()),
-    ))
+    call = asyncio.create_task(
+        _run_serving_process(
+            GatewayRefusalServer(code="C", reason=_REASON),
+            lifecycle=lifecycle,
+            observation_seconds=5.0,
+            reader=StdioNdjsonLineReader(io.BytesIO(_lines(_dialogue()[0]))),
+            writer=StdioNdjsonLineWriter(BlockedOutput()),
+        )
+    )
     try:
         assert await asyncio.to_thread(entered.wait, 5)
         lifecycle.request_stop(StopReason.SIGTERM)
@@ -586,8 +656,18 @@ def test_the_diagnostic_host_is_given_no_path_to_a_model() -> None:
     """The channel is only its writer. Nothing else here can send anything anywhere."""
     source = Path(gateway_refusal.__file__).read_text(encoding="utf-8")
     imported = {node.module for node in ast.walk(ast.parse(source)) if isinstance(node, ast.ImportFrom)}
-    assert imported <= {"__future__", "collections.abc", "typing", "optimus.acp.errors", "optimus.acp.framing",
-                        "optimus.acp.server", "optimus.acp.shapes"}
-    names = {node.names[0].name for node in ast.walk(ast.parse(source))
-             if isinstance(node, ast.ImportFrom) and node.module == "optimus.acp.server"}
+    assert imported <= {
+        "__future__",
+        "collections.abc",
+        "typing",
+        "optimus.acp.errors",
+        "optimus.acp.framing",
+        "optimus.acp.server",
+        "optimus.acp.shapes",
+    }
+    names = {
+        node.names[0].name
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.ImportFrom) and node.module == "optimus.acp.server"
+    }
     assert names == {"NdjsonOutboundChannel"}

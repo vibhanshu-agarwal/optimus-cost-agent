@@ -25,7 +25,9 @@ def _omitted(result) -> list[tuple[str, str]]:
 
 def test_an_earlier_too_large_file_is_dropped_alone_and_the_prompts_file_is_attached(workspace):
     _write(workspace, "big.txt", "x" * 60_000)
-    result = _assemble(_session(workspace, _Storage()).turn(), task="explain pkg/a.py", selection_text=f"explain big.txt and notes.md{NL}explain pkg/a.py")
+    result = _assemble(
+        _session(workspace, _Storage()).turn(), task="explain pkg/a.py", selection_text=f"explain big.txt and notes.md{NL}explain pkg/a.py"
+    )
     assert result.blocking_stop_reason is None
     assert result.prioritized_paths == ("pkg/a.py", "notes.md")  # N1: the earlier file that fits stays
     assert _omitted(result) == [("big.txt", "too_large")] and NOTE not in result.text
@@ -51,8 +53,12 @@ def test_earlier_files_that_fit_alone_but_not_together_leave_the_prompt_alone(wo
     """Aggregate overflow of earlier files that each fit: step 4, a fresh thread's turn (the accepted coarseness)."""
     _write(workspace, "h1.py", "#" * 4_000)
     _write(workspace, "h2.py", "#" * 4_000)
-    result = _assemble(_session(workspace, _Storage()).turn(), task="explain pkg/a.py", selection_text=f"compare h1.py and h2.py{NL}explain pkg/a.py",
-                       usable=20_000)
+    result = _assemble(
+        _session(workspace, _Storage()).turn(),
+        task="explain pkg/a.py",
+        selection_text=f"compare h1.py and h2.py{NL}explain pkg/a.py",
+        usable=20_000,
+    )
     assert result.blocking_stop_reason is None and result.prioritized_paths == ("pkg/a.py",)
     assert _omitted(result) == [("h1.py", "not_attached"), ("h2.py", "not_attached")]
 
@@ -146,8 +152,15 @@ def test_a_fit_retry_onto_the_legacy_pack_keeps_what_was_dropped_for_why(workspa
     for folder in ("one", "two"):
         _write(workspace, f"{folder}/x.py", "X = 1" + NL)
     turn = _session(workspace, _SymbolsOnly(_records())).turn()
-    result = turn.assemble(run_id="run-1", task=TASK, selection_text=f"explain x.py{NL}{TASK}", model_id="m", estimate=len,
-                           usable_input_tokens=50_000, pack_budget=BudgetPolicy("model-aware", 1_500, 1_200, 150))
+    result = turn.assemble(
+        run_id="run-1",
+        task=TASK,
+        selection_text=f"explain x.py{NL}{TASK}",
+        model_id="m",
+        estimate=len,
+        usable_input_tokens=50_000,
+        pack_budget=BudgetPolicy("model-aware", 1_500, 1_200, 150),
+    )
     assert result.blocking_stop_reason is None and result.fallback_text is not None, "step 2 answered with a pack that grew"
     assert _omitted(result) == [("x.py", "ambiguous")]
     legacy = turn.record_fit_retry()
@@ -180,9 +193,15 @@ def _widget_turn(workspace, task: str):
     _write(workspace, "pkg/b.py", LOADER)  # the prompt names `Loader`: optional evidence both turns find, so the model-aware pack grows
     for folder in ("old", "new"):
         _write(workspace, f"{folder}/retired_widget.py", WIDGET)
-    session = _session(workspace, _ByTerm([_record("w", "old/retired_widget.py", "retired_widget", _sha(WIDGET), lines=(1, 2),
-                                                    signature="def retired_widget():"),
-                                            _record("y", "pkg/b.py", "Loader", _sha(LOADER), lines=(1, 3), signature="class Loader:")]))
+    session = _session(
+        workspace,
+        _ByTerm(
+            [
+                _record("w", "old/retired_widget.py", "retired_widget", _sha(WIDGET), lines=(1, 2), signature="def retired_widget():"),
+                _record("y", "pkg/b.py", "Loader", _sha(LOADER), lines=(1, 3), signature="class Loader:"),
+            ]
+        ),
+    )
     session.turn().assemble(run_id="warm", task=task, selection_text=task, model_id="m", estimate=len, usable_input_tokens=50_000)
     return session.turn()
 
@@ -201,10 +220,12 @@ def test_a_dropped_earlier_name_never_retrieves_evidence_a_fresh_thread_would_no
     earlier = f"explain retired_widget.py{NL}{task}"
     for policy in (BudgetPolicy("model-aware", 1_500, 1_200, 150), None):
         retried, fresh = _widget_turn(workspace, task), _widget_turn(workspace, task)
-        got = retried.assemble(run_id="run-1", task=task, selection_text=earlier, model_id="m", estimate=len, usable_input_tokens=50_000,
-                               pack_budget=policy)
-        want = fresh.assemble(run_id="run-2", task=task, selection_text=task, model_id="m", estimate=len, usable_input_tokens=50_000,
-                              pack_budget=policy)
+        got = retried.assemble(
+            run_id="run-1", task=task, selection_text=earlier, model_id="m", estimate=len, usable_input_tokens=50_000, pack_budget=policy
+        )
+        want = fresh.assemble(
+            run_id="run-2", task=task, selection_text=task, model_id="m", estimate=len, usable_input_tokens=50_000, pack_budget=policy
+        )
         assert got.blocking_stop_reason is None and _omitted(got) == [("retired_widget.py", "ambiguous")], policy
         assert got.prioritized_paths == want.prioritized_paths == ("pkg/a.py",), policy
         assert got.text == want.text and got.fallback_text == want.fallback_text and _rows(retried) == _rows(fresh), policy

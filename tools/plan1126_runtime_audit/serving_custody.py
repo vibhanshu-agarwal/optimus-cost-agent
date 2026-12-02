@@ -108,8 +108,11 @@ class CustodySite:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "path": self.path, "line": self.line, "symbol": self.symbol,
-            "kind": self.kind.value, "reference": self.reference,
+            "path": self.path,
+            "line": self.line,
+            "symbol": self.symbol,
+            "kind": self.kind.value,
+            "reference": self.reference,
         }
 
 
@@ -332,9 +335,7 @@ _ERROR_CATEGORIES: tuple[tuple[str, type[BaseException]], ...] = (
     ("runtime-error", RuntimeError),
 )
 TASK_OUTCOME_VOCABULARY: frozenset[str] = frozenset({"pending", "cancelled", "returned"})
-ERROR_CATEGORY_VOCABULARY: frozenset[str] = frozenset(
-    {"none", *(name for name, _ in _ERROR_CATEGORIES), "other"}
-)
+ERROR_CATEGORY_VOCABULARY: frozenset[str] = frozenset({"none", *(name for name, _ in _ERROR_CATEGORIES), "other"})
 REFUSAL_VOCABULARY: frozenset[str] = frozenset({"RedisLoopOwnerClosed", "ADMITTED", "other-exception"})
 
 
@@ -384,9 +385,7 @@ def derive_s1_ruling(
     classification = derive_s1_classification(observations)
     outcomes = _outcomes(observations)
     demonstrated = sorted(name for name, value in outcomes.items() if value == "DEMONSTRATED")
-    missing = sorted(
-        scenario.value for scenario in CustodyScenario if outcomes.get(scenario.value) != "DEMONSTRATED"
-    )
+    missing = sorted(scenario.value for scenario in CustodyScenario if outcomes.get(scenario.value) != "DEMONSTRATED")
     return (
         f"S1 serving RedisRuntime custody on the measured revision: {classification}. "
         f"Demonstrated: {', '.join(demonstrated) or 'none'}. "
@@ -458,8 +457,11 @@ class _OfflineMcpRuntime:
         from optimus.mcp.client_supervisor import MCPSupervisorState
 
         return ClientMcpShutdownOutcome(
-            sdk_closed=True, endpoint_closed=True, supervisor_closed=True,
-            supervisor_state=MCPSupervisorState.DEAD, complete=True,
+            sdk_closed=True,
+            endpoint_closed=True,
+            supervisor_closed=True,
+            supervisor_state=MCPSupervisorState.DEAD,
+            complete=True,
         )
 
 
@@ -489,9 +491,7 @@ def _server_for(runtime: Any, workspace: Path) -> Any:
     gateway = cast("GatewayClient", _StubGateway())
     guard = PreToolGuard.for_workspace(workspace_root=workspace, allowed_network_hosts=())
     runner = AgentRunner(gateway_client=gateway, model="glm-5.2", guard=guard, state_store=InMemoryAgentStateStore())
-    dispatcher = JsonRpcDispatcher(
-        gateway_client=gateway, agent_runner=runner, pre_tool_guard=guard, workspace_root=workspace
-    )
+    dispatcher = JsonRpcDispatcher(gateway_client=gateway, agent_runner=runner, pre_tool_guard=guard, workspace_root=workspace)
     return AcpStreamServer(dispatcher=dispatcher, redis_runtime=runtime)
 
 
@@ -562,8 +562,11 @@ def _disposition(runtime: Any, client: _CountingResource, pool: _CountingResourc
 
 def _closed_once(facts: Mapping[str, Any]) -> bool:
     return (
-        facts["state"] == "CLOSED" and facts["record_clean"] and facts["client_closes"] == 1
-        and facts["pool_closes"] == 1 and facts["owner_terminated"]
+        facts["state"] == "CLOSED"
+        and facts["record_clean"]
+        and facts["client_closes"] == 1
+        and facts["pool_closes"] == 1
+        and facts["owner_terminated"]
     )
 
 
@@ -576,7 +579,9 @@ def _probe_configured_handoff(workspace: Path) -> CustodyObservation:
     facts: dict[str, Any] = {}
     try:
         with _composition_patches(runtime, mcp):
-            server = bootstrap.build_configured_server(environ=dict(_PROBE_ENVIRON), workspace_root=workspace, model="anthropic/claude-haiku-5.5")
+            server = bootstrap.build_configured_server(
+                environ=dict(_PROBE_ENVIRON), workspace_root=workspace, model="anthropic/claude-haiku-5.5"
+            )
         runner = server._dispatcher.agent_runner  # noqa: SLF001 - the composed runner, read only
         store = getattr(runner, "_state_store", None)
         sink = getattr(getattr(runner, "event_sink", None), "redis_sink", None)
@@ -595,9 +600,12 @@ def _probe_configured_handoff(workspace: Path) -> CustodyObservation:
         with contextlib.suppress(Exception):
             runtime.close(timeout=10.0)
     demonstrated = (
-        facts.get("server_holds_same_runtime") is True and facts.get("store_submits_to_runtime") is True
-        and facts.get("sink_submits_to_runtime") is True and _closed_once(facts)
-        and facts.get("stage_sequence") == ["adapter", "redis_runtime"] and facts.get("mcp_closes") == 1
+        facts.get("server_holds_same_runtime") is True
+        and facts.get("store_submits_to_runtime") is True
+        and facts.get("sink_submits_to_runtime") is True
+        and _closed_once(facts)
+        and facts.get("stage_sequence") == ["adapter", "redis_runtime"]
+        and facts.get("mcp_closes") == 1
         and facts.get("shared_owner_untouched") is True
     )
     return _observation(CustodyScenario.CONFIGURED_HANDOFF_TEARDOWN, demonstrated, facts)
@@ -617,8 +625,10 @@ def _probe_normal_eof(workspace: Path) -> CustodyObservation:
         with contextlib.suppress(Exception):
             runtime.close(timeout=10.0)
     demonstrated = (
-        _closed_once(facts) and facts.get("closed_on_owner") is True
-        and facts.get("stage_sequence") == ["adapter", "redis_runtime"] and facts.get("shared_owner_untouched") is True
+        _closed_once(facts)
+        and facts.get("closed_on_owner") is True
+        and facts.get("stage_sequence") == ["adapter", "redis_runtime"]
+        and facts.get("shared_owner_untouched") is True
     )
     return _observation(CustodyScenario.NORMAL_EOF_TEARDOWN, demonstrated, facts)
 
@@ -654,8 +664,7 @@ def _probe_cancellation(workspace: Path) -> CustodyObservation:
         with contextlib.suppress(Exception):
             runtime.close(timeout=10.0)
     demonstrated = (
-        facts.get("task_outcome") == "cancelled" and _closed_once(facts)
-        and facts.get("stage_sequence") == ["adapter", "redis_runtime"]
+        facts.get("task_outcome") == "cancelled" and _closed_once(facts) and facts.get("stage_sequence") == ["adapter", "redis_runtime"]
     )
     return _observation(CustodyScenario.CANCELLATION_TEARDOWN, demonstrated, facts)
 
@@ -717,8 +726,10 @@ def _probe_late_submission(workspace: Path) -> CustodyObservation:
         with contextlib.suppress(Exception):
             runtime.close(timeout=10.0)
     demonstrated = (
-        facts.get("refusal") == "RedisLoopOwnerClosed" and facts.get("same_owner") is True
-        and facts.get("shared_owner_untouched") is True and _closed_once(facts)
+        facts.get("refusal") == "RedisLoopOwnerClosed"
+        and facts.get("same_owner") is True
+        and facts.get("shared_owner_untouched") is True
+        and _closed_once(facts)
     )
     return _observation(CustodyScenario.LATE_SUBMISSION_AFTER_CLOSE, demonstrated, facts)
 
@@ -761,10 +772,7 @@ def _probe_startup_rollback(workspace: Path) -> CustodyObservation:
         setattr(PreToolGuard, for_workspace_name, real_for_workspace)
         with contextlib.suppress(Exception):
             runtime.close(timeout=10.0)
-    demonstrated = (
-        facts.get("original_error_preserved") is True and _closed_once(facts)
-        and facts.get("fallback_cleanup_needed") is False
-    )
+    demonstrated = facts.get("original_error_preserved") is True and _closed_once(facts) and facts.get("fallback_cleanup_needed") is False
     return _observation(CustodyScenario.STARTUP_ROLLBACK, demonstrated, facts)
 
 
@@ -777,8 +785,10 @@ def _source_retention(inventory: ServingCustodyInventory) -> CustodyObservation:
         "serving_shutdown_order": list(inventory.serving_shutdown_order),
     }
     demonstrated = (
-        inventory.retained_handle and inventory.redis_stage_last
-        and inventory.shared_loop_reaches == 0 and inventory.submission_injections >= 2
+        inventory.retained_handle
+        and inventory.redis_stage_last
+        and inventory.shared_loop_reaches == 0
+        and inventory.submission_injections >= 2
     )
     return _observation(CustodyScenario.SOURCE_RETENTION, demonstrated, facts)
 
@@ -818,8 +828,7 @@ def serving_custody_observations(
     binding = execution.binding
     if inventory.source_fingerprint != binding.source_fingerprint:
         raise ExecutingSourceMismatch(
-            "the serving custody inventory was discovered from a different tree than this "
-            "measurement is bound to"
+            "the serving custody inventory was discovered from a different tree than this measurement is bound to"
         )
     if source_fingerprint(source, source.paths()) != binding.source_fingerprint:
         raise ExecutingSourceMismatch("the supplied source does not match the environment binding")

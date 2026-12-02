@@ -38,9 +38,7 @@ def _sealed_replay():
     from tools.plan1126_runtime_audit.replay import SealedObservations
 
     root = Path(__file__).resolve().parents[3]
-    payload = _json.loads(
-        (root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8")
-    )
+    payload = _json.loads((root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8"))
     return SealedObservations.from_sealed(payload)
 
 
@@ -58,15 +56,7 @@ def _immutable_source(commit: str, paths: tuple[str, ...]) -> SourceTree:
 
 def _cumulative_source(commit: str, telemetry_paths: tuple[str, ...]) -> SourceTree:
     source = GitCommitSource(commit)
-    paths = tuple(
-        sorted(
-            set(H3_SOURCE_PATHS)
-            | set(H4_SOURCE_PATHS)
-            | set(H5_SOURCE_PATHS)
-            | set(H7_SOURCE_PATHS)
-            | set(telemetry_paths)
-        )
-    )
+    paths = tuple(sorted(set(H3_SOURCE_PATHS) | set(H4_SOURCE_PATHS) | set(H5_SOURCE_PATHS) | set(H7_SOURCE_PATHS) | set(telemetry_paths)))
     return SourceTree({path: source.read_text(path) for path in paths})
 
 
@@ -98,10 +88,7 @@ def _lexical_inventory_oracle(source: SourceTree) -> set[_LexicalSite]:
         lines = raw.splitlines()
         ignored_rows: set[int] = set()
         tokens = list(tokenize.generate_tokens(io.StringIO(raw).readline))
-        significant = [
-            token for token in tokens
-            if token.type not in {tokenize.NL, tokenize.COMMENT, tokenize.ENCODING}
-        ]
+        significant = [token for token in tokens if token.type not in {tokenize.NL, tokenize.COMMENT, tokenize.ENCODING}]
         for index, token in enumerate(significant):
             if token.type != tokenize.STRING:
                 continue
@@ -134,11 +121,7 @@ def _lexical_inventory_oracle(source: SourceTree) -> set[_LexicalSite]:
 
 
 def _sealed_payload():
-    return json.loads(
-        (Path(__file__).resolve().parents[3] / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    return json.loads((Path(__file__).resolve().parents[3] / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8"))
 
 
 def _sealed_observations():
@@ -169,31 +152,23 @@ def test_telemetry_inventory_is_independent_complete_and_not_seeded() -> None:
 
 def test_runtime_event_schema_generated_10000_cases() -> None:
     module = _telemetry_module()
-    inventory = module.discover_telemetry_inventory(
-        _immutable_source(_MERGED, module.H8_SOURCE_PATHS)
-    )
+    inventory = module.discover_telemetry_inventory(_immutable_source(_MERGED, module.H8_SOURCE_PATHS))
     observations = module.runtime_event_schema_observations(inventory=inventory, case_count=10_000)
 
     assert len(observations) == 10_000
     assert {row.event_kind for row in observations} == set(inventory.event_schemas)
-    assert {row.case_kind.value for row in observations} == {
-        "VALID", "MISSING_REQUIRED", "EXTRA_FIELD", "INVALID_FIELD"
-    }
+    assert {row.case_kind.value for row in observations} == {"VALID", "MISSING_REQUIRED", "EXTRA_FIELD", "INVALID_FIELD"}
     assert {row.conformance.value for row in observations} == {"MATCH", "DIVERGED"}
     assert all(row.complete for row in observations)
     for row in observations:
         expected = "ACCEPTED" if row.case_kind.value == "VALID" else "REJECTED"
         assert row.expected_outcome.value == expected
-        assert row.conformance.value == (
-            "MATCH" if row.actual_outcome is row.expected_outcome else "DIVERGED"
-        )
+        assert row.conformance.value == ("MATCH" if row.actual_outcome is row.expected_outcome else "DIVERGED")
 
 
 def test_runtime_redaction_generated_1000_cases(tmp_path: Path) -> None:
     module = _telemetry_module()
-    inventory = module.discover_telemetry_inventory(
-        _immutable_source(_MERGED, module.H8_SOURCE_PATHS)
-    )
+    inventory = module.discover_telemetry_inventory(_immutable_source(_MERGED, module.H8_SOURCE_PATHS))
     observations = module.runtime_redaction_observations(
         inventory=inventory,
         case_count=1_000,
@@ -201,9 +176,7 @@ def test_runtime_redaction_generated_1000_cases(tmp_path: Path) -> None:
     )
 
     assert len(observations) == 1_000
-    assert {row.content_class.value for row in observations} == {
-        "CREDENTIAL", "PROMPT", "RESPONSE", "PATH", "REQUEST_BODY"
-    }
+    assert {row.content_class.value for row in observations} == {"CREDENTIAL", "PROMPT", "RESPONSE", "PATH", "REQUEST_BODY"}
     assert {row.overall_result.value for row in observations} == {"CLEAN", "LEAKED"}
     assert all(row.complete for row in observations)
     for row in observations:
@@ -214,9 +187,7 @@ def test_runtime_redaction_generated_1000_cases(tmp_path: Path) -> None:
 
 def test_runtime_correlation_chain_is_complete() -> None:
     module = _telemetry_module()
-    inventory = module.discover_telemetry_inventory(
-        _immutable_source(_MERGED, module.H8_SOURCE_PATHS)
-    )
+    inventory = module.discover_telemetry_inventory(_immutable_source(_MERGED, module.H8_SOURCE_PATHS))
     observations = module.runtime_correlation_observations(inventory=inventory)
 
     assert observations
@@ -233,11 +204,7 @@ def test_runtime_correlation_chain_is_complete() -> None:
         ("debug_trace", module.TelemetrySiteKind.DEBUG_TRACE),
         ("stderr", module.TelemetrySiteKind.STDERR),
     ):
-        site_fields = [
-            set(site.correlation_fields)
-            for site in inventory.sites
-            if site.site_kind is site_kind
-        ]
+        site_fields = [set(site.correlation_fields) for site in inventory.sites if site.site_kind is site_kind]
         assert site_fields
         fields_present_at_every_site = set.intersection(*site_fields)
         expected = tuple(sorted(fields_present_at_every_site & set(inventory.required_correlation_fields)))
@@ -246,9 +213,7 @@ def test_runtime_correlation_chain_is_complete() -> None:
 
 def test_telemetry_sink_failures_are_contained(tmp_path: Path) -> None:
     module = _telemetry_module()
-    inventory = module.discover_telemetry_inventory(
-        _immutable_source(_MERGED, module.H8_SOURCE_PATHS)
-    )
+    inventory = module.discover_telemetry_inventory(_immutable_source(_MERGED, module.H8_SOURCE_PATHS))
     observations = module.telemetry_sink_failure_observations(
         inventory=inventory,
         repeats=100,
@@ -256,9 +221,7 @@ def test_telemetry_sink_failures_are_contained(tmp_path: Path) -> None:
     )
 
     assert len(observations) == inventory.sink_count * 100
-    assert Counter(row.sink_id for row in observations) == {
-        sink_id: 100 for sink_id in inventory.sink_ids
-    }
+    assert Counter(row.sink_id for row in observations) == {sink_id: 100 for sink_id in inventory.sink_ids}
     assert {row.failure_result.value for row in observations} == {"CONTAINED", "PROPAGATED"}
     assert all(row.complete for row in observations)
     assert all(row.control_digest for row in observations)
@@ -301,9 +264,7 @@ def test_sink_control_timeout_retains_chain_and_iteration(tmp_path: Path, monkey
     assert len(observed_timeouts) == 1
     assert caught.value.__cause__ is observed_timeouts[0]
     assert isinstance(observed_timeouts[0].__cause__, asyncio.CancelledError)
-    assert str(caught.value) == (
-        f"sink control failed for stderr: raised:TimeoutError (repeat_index={repeat_index}, repeats=100)"
-    )
+    assert str(caught.value) == (f"sink control failed for stderr: raised:TimeoutError (repeat_index={repeat_index}, repeats=100)")
     rendered = "".join(traceback.format_exception(caught.value))
     assert "CancelledError" in rendered
     assert "_invoke_stderr" in rendered
@@ -332,7 +293,8 @@ def test_sink_control_error_retains_original_exception(tmp_path: Path, monkeypat
 
 def test_h8_artifact_recomputes_s2_cost_coverage_and_findings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = _telemetry_module()
-    artifact = module.build_h8_audit_artifact(replay=_sealed_replay(),
+    artifact = module.build_h8_audit_artifact(
+        replay=_sealed_replay(),
         merged=_cumulative_source(_MERGED, module.H8_SOURCE_PATHS),
         overlay=_cumulative_source(_OVERLAY, module.H8_SOURCE_PATHS),
         merged_commit=_MERGED,
@@ -361,7 +323,9 @@ def test_h8_artifact_recomputes_s2_cost_coverage_and_findings(tmp_path: Path, mo
     assert h8["s2_ruling"]["symbol_citations"]
 
     for summary_name in (
-        "schema_observations", "redaction_observations", "correlation_observations",
+        "schema_observations",
+        "redaction_observations",
+        "correlation_observations",
         "sink_failure_observations",
     ):
         summary = h8[summary_name]

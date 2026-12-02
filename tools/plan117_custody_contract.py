@@ -27,17 +27,13 @@ SCHEMA_STAGE_ATTEMPT_RECORD = "plan117-custody-stage-attempt-record-v1"
 SCHEMA_SUPPLEMENTAL_FACT_RECORD = "plan117-custody-supplemental-fact-record-v1"
 SCHEMA_STAGE_LEDGER = "plan117-custody-stage-ledger-v1"
 SCHEMA_RUN_RESERVATION = "plan117-custody-run-reservation-v1"
-ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256 = (
-    "5BB327D88761AE329869B90866839D03F61EFF6AF0E5AE47F8D3D7551F849A4D"
-)
+ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256 = "5BB327D88761AE329869B90866839D03F61EFF6AF0E5AE47F8D3D7551F849A4D"
 MAX_ATTEMPTS_PER_KIND = 3
 MAX_CORRELATION_ORDINAL_UNDER_AMENDMENT = 3
 MAX_PROMPT_ORDINAL_UNDER_AMENDMENT = 3
 HASH_CHUNK_SIZE = 1 << 20  # 1 MiB
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_PRESUMPTIVE_INELIGIBLE_TOKENS = frozenset(
-    {"workspace", "cwd", "recency", "pid", "title", "prompt"}
-)
+_PRESUMPTIVE_INELIGIBLE_TOKENS = frozenset({"workspace", "cwd", "recency", "pid", "title", "prompt"})
 _PARTIAL_CHECKPOINTS = frozenset({"task4", "task5"})
 _JSON_HASH_METHODS = frozenset({"raw_file_sha256"})
 _SUPPORTED_SUPERSESSION_REASON_CODES = frozenset(
@@ -344,9 +340,7 @@ class CorrelationSignalModel(_StrictModel):
             return None
         return _require_lowercase_sha256(value, field_path="correlation_signals.sha256")
 
-    def to_verified_signal(
-        self, *, revalidated_field_paths: frozenset[str]
-    ) -> CorrelationSignal:
+    def to_verified_signal(self, *, revalidated_field_paths: frozenset[str]) -> CorrelationSignal:
         restart_stable = derive_restart_stable(self.a_sha256, self.b_sha256)
         fresh_thread_distinct = derive_fresh_thread_distinct(self.b_sha256, self.c_sha256)
         if self.restart_stable != restart_stable:
@@ -568,9 +562,7 @@ def stage_attempt_record_payload(record: StageAttemptRecord) -> dict[str, Any]:
         "stage": record.stage.value,
         "status": record.status.value,
         "supersedes_record_id": record.supersedes_record_id,
-        "supersedes_sha256": (
-            None if record.supersedes_sha256 is None else record.supersedes_sha256.lower()
-        ),
+        "supersedes_sha256": (None if record.supersedes_sha256 is None else record.supersedes_sha256.lower()),
     }
 
 
@@ -606,17 +598,12 @@ def verify_supersession_chain(records: Sequence[StageAttemptRecord]) -> None:
                     f"{record.record_id}.supersedes_sha256",
                 )
             continue
-        if record.supersedes_sha256 is None or not _SHA256_RE.fullmatch(
-            record.supersedes_sha256.lower()
-        ):
+        if record.supersedes_sha256 is None or not _SHA256_RE.fullmatch(record.supersedes_sha256.lower()):
             raise CustodyContractError(
                 "invalid_probe_attempt_supersession_chain",
                 f"{record.record_id}.supersedes_sha256",
             )
-        if (
-            record.reason_code is not None
-            and record.reason_code not in _SUPPORTED_SUPERSESSION_REASON_CODES
-        ):
+        if record.reason_code is not None and record.reason_code not in _SUPPORTED_SUPERSESSION_REASON_CODES:
             raise CustodyContractError(
                 "invalid_probe_attempt_supersession_chain",
                 f"{record.record_id}.reason_code",
@@ -665,8 +652,7 @@ def normalize_stage_ledger(records: Sequence[StageAttemptRecord]) -> StageLedger
     superseded_ids = {
         record.supersedes_record_id
         for record in records
-        if record.supersedes_record_id is not None
-        and any(item.record_id == record.supersedes_record_id for item in records)
+        if record.supersedes_record_id is not None and any(item.record_id == record.supersedes_record_id for item in records)
     }
     terminals: list[StageAttemptRecord] = []
     for record in records:
@@ -701,9 +687,7 @@ def normalize_stage_ledger(records: Sequence[StageAttemptRecord]) -> StageLedger
                 f"ordinal_gap:{stage.value}",
             )
         max_allowed = (
-            MAX_CORRELATION_ORDINAL_UNDER_AMENDMENT
-            if stage is StageKind.CORRELATION_CAPTURE
-            else MAX_PROMPT_ORDINAL_UNDER_AMENDMENT
+            MAX_CORRELATION_ORDINAL_UNDER_AMENDMENT if stage is StageKind.CORRELATION_CAPTURE else MAX_PROMPT_ORDINAL_UNDER_AMENDMENT
         )
         if max(ordinals) > max_allowed:
             raise CustodyContractError(
@@ -712,24 +696,14 @@ def normalize_stage_ledger(records: Sequence[StageAttemptRecord]) -> StageLedger
             )
 
     for record in terminals:
-        if (
-            record.run_attempt_id == "origin-a-3"
-            and record.stage is StageKind.CORRELATION_CAPTURE
-            and record.ordinal != 3
-        ):
+        if record.run_attempt_id == "origin-a-3" and record.stage is StageKind.CORRELATION_CAPTURE and record.ordinal != 3:
             raise CustodyContractError(
                 "invalid_probe_stage_accounting",
                 "origin-a-3.correlation_ordinal",
             )
 
-    corr_ordinals = [
-        record.ordinal
-        for record in terminals
-        if record.stage is StageKind.CORRELATION_CAPTURE
-    ]
-    prompt_ordinals = [
-        record.ordinal for record in terminals if record.stage is StageKind.POST_NEW_PROMPT
-    ]
+    corr_ordinals = [record.ordinal for record in terminals if record.stage is StageKind.CORRELATION_CAPTURE]
+    prompt_ordinals = [record.ordinal for record in terminals if record.stage is StageKind.POST_NEW_PROMPT]
     next_corr = (max(corr_ordinals) + 1) if corr_ordinals else 1
     next_prompt = (max(prompt_ordinals) + 1) if prompt_ordinals else 1
     ordered = tuple(
@@ -1142,10 +1116,7 @@ def verify_manifest(path: Path, *, checkpoint: str | None = None) -> Verificatio
             if artifact.sha256 is not None:
                 raise CustodyContractError("unexpected_digest", f"{field}.sha256")
             continue
-        if (
-            artifact.hash_method not in _JSON_HASH_METHODS
-            and artifact.hash_method != "git_blob_sha256"
-        ):
+        if artifact.hash_method not in _JSON_HASH_METHODS and artifact.hash_method != "git_blob_sha256":
             raise CustodyContractError("unsupported_hash_method", f"{field}.hash_method")
         if artifact.sha256 is None:
             raise CustodyContractError("missing_digest", f"{field}.sha256")
@@ -1181,15 +1152,11 @@ def verify_manifest(path: Path, *, checkpoint: str | None = None) -> Verificatio
     verified_signals: list[CorrelationSignal] = []
     for index, signal_model in enumerate(manifest.correlation_signals):
         try:
-            verified_signals.append(
-                signal_model.to_verified_signal(revalidated_field_paths=revalidated)
-            )
+            verified_signals.append(signal_model.to_verified_signal(revalidated_field_paths=revalidated))
         except CustodyContractError:
             raise
         except Exception as exc:
-            raise CustodyContractError(
-                "signal_recompute_mismatch", f"correlation_signals[{index}]"
-            ) from exc
+            raise CustodyContractError("signal_recompute_mismatch", f"correlation_signals[{index}]") from exc
 
     if checkpoint == "task4":
         disposition = ProbeDisposition.INVALID_CORRELATION_INVENTORY
@@ -1197,8 +1164,7 @@ def verify_manifest(path: Path, *, checkpoint: str | None = None) -> Verificatio
             disposition = ProbeDisposition.INVALID_SETTINGS_RESTORE
         return VerificationResult(
             disposition=disposition,
-            reason_codes=tuple(manifest.reason_codes)
-            or ("task4_partial_before_correlation",),
+            reason_codes=tuple(manifest.reason_codes) or ("task4_partial_before_correlation",),
             verified_artifact_count=verified,
         )
 

@@ -131,7 +131,9 @@ def _parse_session_result(transcript: str) -> SessionResultEvidence:
             tool_names.append(update["title"])
     if session_id is None or prompt_request_id is None or stop_reason is None:
         raise ValueError("incomplete ACP session result")
-    return SessionResultEvidence(session_id, prompt_request_id, f"{session_id}:{prompt_request_id}", stop_reason, tuple(tool_names), len(tool_names))
+    return SessionResultEvidence(
+        session_id, prompt_request_id, f"{session_id}:{prompt_request_id}", stop_reason, tuple(tool_names), len(tool_names)
+    )
 
 
 def _collect_external_session_evidence(
@@ -179,9 +181,7 @@ SESSION_TASK = (
 _EVIDENCE_RUN_NONCE_RE = re.compile(r"^run_[0-9a-f]{24}$")
 _CORRELATION_TAG_RE = re.compile(r"^[0-9a-f]{32}$")
 _ALLOWED_CORRELATION_TAG_FIELDS = frozenset(
-    name
-    for name, policy in LAUNCH_VARIABLE_POLICIES.items()
-    if policy.tier is LaunchVariableTier.SECRET
+    name for name, policy in LAUNCH_VARIABLE_POLICIES.items() if policy.tier is LaunchVariableTier.SECRET
 )
 
 
@@ -219,7 +219,6 @@ def _build_capture_command(
     if agent is None:
         raise ValueError("agent is required for --drive-session")
     return [*acpx, "--format", "json", "--approve-all", "--cwd", str(workspace), *agent, "exec", SESSION_TASK]
-
 
 
 def authorize_capture(
@@ -288,17 +287,14 @@ def authorize_capture(
                 detail=exc.detail,
             ) from exc
         from dataclasses import replace
+
         authorized = replace(authorized, diagnostic_grant=grant)
     agent_environ = apply_local_defaults(
         authorized.candidate.agent_environ,
         config_root=authorized.candidate.operator_paths.config_root,
         resolved_shared_secret=authorized.candidate.shared_secret,
     )
-    acpx_client_environ = {
-        name: value
-        for name in _SYSTEM_ENV_KEYS
-        if (value := authorized.candidate.inherited.values.get(name, ""))
-    }
+    acpx_client_environ = {name: value for name in _SYSTEM_ENV_KEYS if (value := authorized.candidate.inherited.values.get(name, ""))}
     return CaptureLaunch(
         authorized=authorized,
         agent_environ=agent_environ,
@@ -328,20 +324,12 @@ def append_authorized_audit(capture: CaptureLaunch) -> AuditedLaunch:
         registry_version=LAUNCH_POLICY_COMPATIBILITY,
         policy_version=LAUNCH_POLICY_COMPATIBILITY,
         setting_decisions=setting_decisions,
-        monotonic_dispositions=tuple(
-            {"name": name, "disposition": "recorded"} for name in sorted(candidate.monotonic_grants)
-        ),
+        monotonic_dispositions=tuple({"name": name, "disposition": "recorded"} for name in sorted(candidate.monotonic_grants)),
         rejected_names=(),
         child_propagation_decisions={
             "agent_child": tuple(sorted(capture.agent_environ)),
             "gateway_child": tuple(sorted(candidate.gateway_environ)),
-            "acpx_client": tuple(
-                sorted(
-                    name
-                    for name in capture.acpx_client_environ
-                    if name not in _SYSTEM_ENV_KEYS
-                )
-            ),
+            "acpx_client": tuple(sorted(name for name in capture.acpx_client_environ if name not in _SYSTEM_ENV_KEYS)),
         },
         diagnostic_grant_state="none" if authorized.diagnostic_grant is None else "granted",
         sanitizer_rule_counts={},
@@ -351,9 +339,7 @@ def append_authorized_audit(capture: CaptureLaunch) -> AuditedLaunch:
     return AuditedLaunch(capture=capture)
 
 
-def spawn_authorized_capture(
-    audited: AuditedLaunch, *, command: Sequence[str], drive_session: bool = False
-) -> subprocess.Popen[str]:
+def spawn_authorized_capture(audited: AuditedLaunch, *, command: Sequence[str], drive_session: bool = False) -> subprocess.Popen[str]:
     """Revalidate the workspace and start the authorized capture child."""
     if not command:
         raise ValueError("capture command must not be empty")
@@ -434,19 +420,14 @@ def _known_secrets(capture: CaptureLaunch) -> tuple[str, ...]:
     # key is projected into the gateway child env. Both must be folded in or an
     # acpx echo of OPTIMUS_API_KEY goes raw to disk — Task 8's purpose defeated
     # in precisely the configuration Task 9 runs.
-    if (
-        candidate.provider_credentials is not None
-        and candidate.provider_credentials.secrets is not None
-    ):
+    if candidate.provider_credentials is not None and candidate.provider_credentials.secrets is not None:
         secrets.append(candidate.provider_credentials.secrets.model_provider_api_key)
     if candidate.shared_secret:
         secrets.append(candidate.shared_secret)
     return tuple(secrets)
 
 
-def _stream_sanitized(
-    source: TextIO, destination: Path, *, known_secrets: tuple[str, ...]
-) -> Mapping[str, int]:
+def _stream_sanitized(source: TextIO, destination: Path, *, known_secrets: tuple[str, ...]) -> Mapping[str, int]:
     """Stream-sanitize source to destination. Returns the sanitizer's rule
     counts (content-free metadata for the evidence manifest)."""
     sanitizer = StreamingTextSanitizer(known_secrets=known_secrets)
@@ -562,17 +543,10 @@ def _snapshot_run_scoped_launch_logs(
 
     if debug_records:
         debug_session_ids = {record.get("sessionId") for record in debug_records}
-        if (
-            len(debug_session_ids) != 1
-            or any(not isinstance(session_id, str) or not session_id for session_id in debug_session_ids)
-        ):
+        if len(debug_session_ids) != 1 or any(not isinstance(session_id, str) or not session_id for session_id in debug_session_ids):
             raise ValueError("run-scoped debug suffix contains multiple or malformed sessions")
 
-    comparison_records = tuple(
-        record
-        for record in debug_records
-        if record.get("location") == "launch_authorization_comparison"
-    )
+    comparison_records = tuple(record for record in debug_records if record.get("location") == "launch_authorization_comparison")
     expected_comparisons = 1 if session_mode == "elevated" else 0
     if session_mode not in {"ordinary", "elevated"}:
         raise ValueError("session mode must be ordinary or elevated")
@@ -623,7 +597,11 @@ class CaptureResult:
 
 
 def _capture_to_disk(
-    audited: AuditedLaunch, *, command: Sequence[str], output_dir: Path, drive_session: bool = False,
+    audited: AuditedLaunch,
+    *,
+    command: Sequence[str],
+    output_dir: Path,
+    drive_session: bool = False,
     wait_timeout_seconds: float | None = None,
 ) -> CaptureResult:
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -662,9 +640,7 @@ def _capture_to_disk(
     ]
     for worker in workers:
         worker.start()
-    timeout = wait_timeout_seconds or (
-        _DRIVE_SESSION_WAIT_TIMEOUT_SECONDS if drive_session else _CAPTURE_WAIT_TIMEOUT_SECONDS
-    )
+    timeout = wait_timeout_seconds or (_DRIVE_SESSION_WAIT_TIMEOUT_SECONDS if drive_session else _CAPTURE_WAIT_TIMEOUT_SECONDS)
     deadline = time.monotonic() + timeout
     timed_out = False
     for worker in workers:
@@ -718,7 +694,7 @@ def _extract_decoded_strings(content: str) -> list[str]:
             continue
         try:
             obj = json.loads(stripped)
-        except (json.JSONDecodeError, ValueError):
+        except json.JSONDecodeError, ValueError:
             continue
         _collect_strings(obj, decoded)
     return decoded
@@ -745,15 +721,13 @@ def _extract_decoded_strings_by_path(content: str) -> dict[str, list[str]]:
             continue
         try:
             obj = json.loads(stripped)
-        except (json.JSONDecodeError, ValueError):
+        except json.JSONDecodeError, ValueError:
             continue
         _collect_strings_by_path(obj, (), by_path)
     return by_path
 
 
-def _collect_strings_by_path(
-    obj: object, path: tuple[str, ...], out: dict[str, list[str]]
-) -> None:
+def _collect_strings_by_path(obj: object, path: tuple[str, ...], out: dict[str, list[str]]) -> None:
     """Recursively collect string values with their key path (dict keys only,
     array indices ignored)."""
     if isinstance(obj, str):
@@ -879,9 +853,7 @@ def _joined_scan(artifact_dir: Path, known_secrets: tuple[str, ...]) -> dict[str
             continue
         scanned.append(name)
         content = path.read_text(encoding="utf-8")
-        rules_fired.extend(
-            _scan_content_for_secrets(content, known_secrets, artifact_name=name)
-        )
+        rules_fired.extend(_scan_content_for_secrets(content, known_secrets, artifact_name=name))
 
     return {
         "hit": len(rules_fired) > 0,
@@ -992,17 +964,11 @@ def _write_evidence_manifest(
                 "total_cost_usd": str(total_cost_usd),
                 "stop_reason": session_result.stop_reason,
                 "child_key_names": list(log_evidence.child_key_names),
-                "elevated_comparison_record_present": (
-                    log_evidence.elevated_comparison_record_present
-                ),
+                "elevated_comparison_record_present": (log_evidence.elevated_comparison_record_present),
                 "evidence_run_nonce": evidence_run_nonce,
             }
         )
-        if (
-            session_result.stop_reason == "end_turn"
-            and session_result.tool_call_count > 0
-            and "write_file" in session_result.tool_names
-        ):
+        if session_result.stop_reason == "end_turn" and session_result.tool_call_count > 0 and "write_file" in session_result.tool_names:
             manifest_fields["final_agent_state"] = "COMPLETED"
     manifest_fields["hmac"] = _compute_evidence_manifest_hmac(manifest_fields, hmac_key)
 
@@ -1181,8 +1147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # rejects it (must not burn a single-use grant on an ordinary capture).
     if args.mode == "elevated" and args.diagnostic_grant_id is None:
         print(
-            "optimus-agent: --mode elevated requires --diagnostic-grant-id "
-            "(author one with optimus-trust run --elevated-debug)",
+            "optimus-agent: --mode elevated requires --diagnostic-grant-id (author one with optimus-trust run --elevated-debug)",
             file=sys.stderr,
         )
         return 2
@@ -1252,9 +1217,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 agent=agent,
                 drive_session=args.drive_session,
             )
-            result = _capture_to_disk(
-                audited, command=command, output_dir=args.output_dir, drive_session=args.drive_session
-            )
+            result = _capture_to_disk(audited, command=command, output_dir=args.output_dir, drive_session=args.drive_session)
         if result.exit_code != 0:
             _quarantine_artifacts(args.output_dir)
             return result.exit_code

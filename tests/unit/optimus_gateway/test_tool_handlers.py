@@ -244,10 +244,13 @@ def test_unconfigured_web_routes_authenticate_then_fail_closed(path, bearer, exp
     assert body == {"error": "not found" if expected == 404 else "unauthorized"}
 
 
-@pytest.mark.parametrize("path,body", [
-    ("/v1/tools/package/lookup", _package_body()),
-    ("/v1/tools/security/advisory", _advisory_body()),
-])
+@pytest.mark.parametrize(
+    "path,body",
+    [
+        ("/v1/tools/package/lookup", _package_body()),
+        ("/v1/tools/security/advisory", _advisory_body()),
+    ],
+)
 def test_metadata_state_failure_is_sanitized_without_web(path, body):
     class UnavailableState(InMemoryGatewayToolStateStore):
         def increment_call(self, **_kwargs):
@@ -260,10 +263,13 @@ def test_metadata_state_failure_is_sanitized_without_web(path, body):
     assert "private" not in str(response)
 
 
-@pytest.mark.parametrize("path,body", [
-    ("/v1/tools/package/lookup", _package_body()),
-    ("/v1/tools/security/advisory", _advisory_body()),
-])
+@pytest.mark.parametrize(
+    "path,body",
+    [
+        ("/v1/tools/package/lookup", _package_body()),
+        ("/v1/tools/security/advisory", _advisory_body()),
+    ],
+)
 def test_metadata_auth_and_domain_policy_remain_required_without_web(path, body):
     status, response = _call(path, body, _dependencies(web_provider=None, policy=object(), state_store=object()), bearer=None)
     assert (status, response) == (401, {"error": "unauthorized"})
@@ -384,7 +390,9 @@ def test_unknown_tool_path_returns_not_found_after_auth():
 # --- Bearer auth happens before any provider invocation ---------------------
 
 
-@pytest.mark.parametrize("path", ("/v1/tools/web/search", "/v1/tools/web/extract", "/v1/tools/package/lookup", "/v1/tools/security/advisory"))
+@pytest.mark.parametrize(
+    "path", ("/v1/tools/web/search", "/v1/tools/web/extract", "/v1/tools/package/lookup", "/v1/tools/security/advisory")
+)
 def test_auth_failure_precedes_provider_invocation(path: str):
     web_provider = _FakeWebProvider(search_result=_web_search_result(), extract_result=_web_extract_result())
     package_provider = _FakePackageProvider(result=_package_result())
@@ -487,9 +495,7 @@ def test_web_extract_rejects_non_https_url():
 def test_web_extract_rejects_duplicate_urls():
     deps = _dependencies()
 
-    status, _body = _call(
-        "/v1/tools/web/extract", _extract_body(urls=["https://python.org/a", "https://python.org/a"]), deps
-    )
+    status, _body = _call("/v1/tools/web/extract", _extract_body(urls=["https://python.org/a", "https://python.org/a"]), deps)
 
     assert status == 400
 
@@ -547,9 +553,7 @@ def test_web_search_rejects_provider_result_url_outside_effective_domains():
 def test_web_extract_rejects_url_not_in_configured_allowlist():
     deps = _dependencies()
 
-    status, body = _call(
-        "/v1/tools/web/extract", _extract_body(urls=["https://attacker.example/a"]), deps
-    )
+    status, body = _call("/v1/tools/web/extract", _extract_body(urls=["https://attacker.example/a"]), deps)
 
     assert status == 403
     assert body["rule_id"] == "URL_DOMAIN_NOT_ALLOWED"
@@ -647,9 +651,7 @@ def test_web_search_sanitizes_provider_failure_and_never_leaks_secrets():
 
 def test_web_search_fails_closed_on_malformed_provider_usage():
     bad_usage = _usage(billing_units=-1)
-    web_provider = _FakeWebProvider(
-        search_result=_web_search_result(usage=bad_usage), extract_result=_web_extract_result()
-    )
+    web_provider = _FakeWebProvider(search_result=_web_search_result(usage=bad_usage), extract_result=_web_extract_result())
     deps = _dependencies(web_provider=web_provider)
 
     status, body = _call("/v1/tools/web/search", _search_body(), deps)
@@ -789,9 +791,7 @@ def test_the_osv_adapter_drops_reference_urls_the_parser_rejects():
         urlopen=lambda request, *, timeout: _JsonResponse({"vulns": [{"id": "GHSA-xxxx-yyyy-zzzz", "references": references}]}),
         sleep=lambda _: None,
     )
-    request = SecurityAdvisoryGatewayRequest(
-        context=_ADAPTER_CONTEXT, identifier="demo-package", ecosystem="npm", version="1.2.3"
-    )
+    request = SecurityAdvisoryGatewayRequest(context=_ADAPTER_CONTEXT, identifier="demo-package", ecosystem="npm", version="1.2.3")
 
     assert provider.lookup(request).advisories[0].citations == ("https://github.com/advisories/GHSA-xxxx-yyyy-zzzz",)
 
@@ -823,9 +823,7 @@ def test_an_over_long_result_url_is_dropped_before_provenance_and_the_agent_read
         ]
     )
 
-    status, body = _call(
-        "/v1/tools/web/search", _search_body(), _dependencies(web_provider=web_provider, state_store=store)
-    )
+    status, body = _call("/v1/tools/web/search", _search_body(), _dependencies(web_provider=web_provider, state_store=store))
 
     assert status == 200
     assert store.search_result_urls(run_id="run-1") == frozenset({"https://python.org/docs"})
@@ -840,9 +838,7 @@ def test_policy_refuses_an_over_long_result_url_an_adapter_let_through(url):
         search_result=_web_search_result(urls=("https://python.org/a", url)), extract_result=_web_extract_result()
     )
 
-    status, body = _call(
-        "/v1/tools/web/search", _search_body(), _dependencies(web_provider=web_provider, state_store=store)
-    )
+    status, body = _call("/v1/tools/web/search", _search_body(), _dependencies(web_provider=web_provider, state_store=store))
 
     assert status == 403
     assert body["rule_id"] == "NON_HTTPS_URL"
@@ -876,9 +872,7 @@ def test_the_longest_url_the_agent_accepts_is_searched_and_recorded(url):
     store = InMemoryGatewayToolStateStore()
     web_provider = _tavily([{"url": url, "title": "Keep", "content": "Yes"}])
 
-    status, body = _call(
-        "/v1/tools/web/search", _search_body(), _dependencies(web_provider=web_provider, state_store=store)
-    )
+    status, body = _call("/v1/tools/web/search", _search_body(), _dependencies(web_provider=web_provider, state_store=store))
 
     assert status == 200
     assert store.search_result_urls(run_id="run-1") == frozenset({url})
@@ -916,9 +910,7 @@ def test_the_osv_adapter_drops_an_over_long_reference_url(url):
         urlopen=lambda request, *, timeout: _JsonResponse({"vulns": [{"id": "GHSA-xxxx-yyyy-zzzz", "references": references}]}),
         sleep=lambda _: None,
     )
-    request = SecurityAdvisoryGatewayRequest(
-        context=_ADAPTER_CONTEXT, identifier="demo-package", ecosystem="npm", version="1.2.3"
-    )
+    request = SecurityAdvisoryGatewayRequest(context=_ADAPTER_CONTEXT, identifier="demo-package", ecosystem="npm", version="1.2.3")
 
     assert provider.lookup(request).advisories[0].citations == ("https://github.com/advisories/GHSA-xxxx-yyyy-zzzz",)
 
@@ -943,9 +935,7 @@ def test_a_package_version_with_an_over_long_page_url_is_dropped_and_the_agent_r
     status, body = _call(
         "/v1/tools/package/lookup",
         _package_body(ecosystem=ecosystem),
-        _dependencies(
-            package_provider=package_provider, policy=GatewayToolPolicy(allowed_domains=("pypi.org", "npmjs.com"))
-        ),
+        _dependencies(package_provider=package_provider, policy=GatewayToolPolicy(allowed_domains=("pypi.org", "npmjs.com"))),
     )
 
     assert status == 200
@@ -965,9 +955,7 @@ def test_a_package_provider_version_url_over_the_limit_is_dropped_at_the_handler
         citations=("https://pypi.org/project/pytest-asyncio/",),
     )
 
-    status, body = _call(
-        "/v1/tools/package/lookup", _package_body(), _dependencies(package_provider=_FakePackageProvider(result=result))
-    )
+    status, body = _call("/v1/tools/package/lookup", _package_body(), _dependencies(package_provider=_FakePackageProvider(result=result)))
 
     assert status == 200
     envelope = parse_gateway_tool_envelope(json.loads(json.dumps(body)), PackageLookupResult)

@@ -182,11 +182,18 @@ _USE_OBJECT = (
     r"|implement|implements|employ|employs|enforce|enforces|prefer|prefers|choose|chooses|select|selects|enable|enables)\s+" + _RULE_NP,
     r"\b(?:keep|keeps|keeping|continue|continues|continuing|still|now|resume|resumes|go on|goes on|carry on|carries on)\s+(?:to\s+)?"
     r"(?:(?:use|using|apply|applying)\s+|(?:" + _ROUND_VERB + r"|rounding|quanti[sz]ing)\s+" + _ROUND_COMPLEMENT + r")" + _RULE_NP,
-    r"\b(?:continue|continues|continuing|stick|sticks|sticking|stay|stays|staying|go|goes|carry on|carries on|proceed|proceeds)\s+with\s+" + _RULE_NP,
+    r"\b(?:continue|continues|continuing|stick|sticks|sticking|stay|stays|staying|go|goes|carry on|carries on|proceed|proceeds)\s+with\s+"
+    + _RULE_NP,
     r"\b" + _ROUND_VERB + r"\s+" + _ROUND_COMPLEMENT + _RULE_NP,
-    r"\b(?:is|are|gets?|" + _MODAL + r"\s+be)\s+" + _ADVERBS + r"(?:being\s+)?(?:rounded|quanti[sz]ed|done|performed|handled|computed)\s+"
-    + _ROUND_COMPLEMENT + _RULE_NP,
-    r"\b(?:switch|switches|change|changes|move|moves|return|returns|revert|reverts|go|goes|default|defaults)\s+(?:back\s+)?to\s+" + _RULE_NP,
+    r"\b(?:is|are|gets?|"
+    + _MODAL
+    + r"\s+be)\s+"
+    + _ADVERBS
+    + r"(?:being\s+)?(?:rounded|quanti[sz]ed|done|performed|handled|computed)\s+"
+    + _ROUND_COMPLEMENT
+    + _RULE_NP,
+    r"\b(?:switch|switches|change|changes|move|moves|return|returns|revert|reverts|go|goes|default|defaults)\s+(?:back\s+)?to\s+"
+    + _RULE_NP,
     r"\b(?:set|sets)\s+(?:the\s+)?(?:rounding(?:\s+(?:mode|rule|method|setting))?|mode|rule|it)\s+(?:back\s+)?to\s+" + _RULE_NP,
     r"\b(?:stick|sticks|keep|keeps|hold|holds|adhere|adheres)\s+to\s+" + _RULE_NP,
     r"\b(?:rely|relies|depend|depends)\s+on\s+" + _RULE_NP,
@@ -205,11 +212,23 @@ _CURRENT_USE = (
     # A withdrawal of the rule required not to happen, or denied: "must not be replaced", "was not superseded"
     # (but not "was not replaced until seq 7", which dates the withdrawal).
     _RULE_SUBJECT + r"(?:" + _MODAL + r"\s+(?:not|never)|mustn't|shouldn't|can't|cannot|won't)\s+be\s+" + _WITHDRAWN + r"\b",
-    _RULE_SUBJECT + r"(?:(?:is|was|has|have)\s+(?:not|never)|isn't|wasn't|hasn't|haven't)\s+(?:been\s+)?" + _WITHDRAWN
+    _RULE_SUBJECT
+    + r"(?:(?:is|was|has|have)\s+(?:not|never)|isn't|wasn't|hasn't|haven't)\s+(?:been\s+)?"
+    + _WITHDRAWN
     + r"\b(?!\s+(?:until|till|before)\b)",
-    _RULE_SUBJECT + r"(?:(?:remains|stays)\s+" + _ADVERBS + r"|is\s+(?:(?:still|now|also|again|currently)\s+)+)the\s+(?:" + _CURRENT + r"\s+)?" + _MODE + r"\b",
+    _RULE_SUBJECT
+    + r"(?:(?:remains|stays)\s+"
+    + _ADVERBS
+    + r"|is\s+(?:(?:still|now|also|again|currently)\s+)+)the\s+(?:"
+    + _CURRENT
+    + r"\s+)?"
+    + _MODE
+    + r"\b",
     _RULE_SUBJECT + r"is\s+the\s+" + _CURRENT + r"\s+" + _MODE + r"\b",
-    _RULE_SUBJECT + r"is\s+the\s+" + _MODE + r"\s+(?:to\s+(?:use|apply|follow)|in\s+(?:effect|use|force|place)|now|going\s+forward|from\s+now\s+on)\b",
+    _RULE_SUBJECT
+    + r"is\s+the\s+"
+    + _MODE
+    + r"\s+(?:to\s+(?:use|apply|follow)|in\s+(?:effect|use|force|place)|now|going\s+forward|from\s+now\s+on)\b",
     # The rule as the rounding mode a clause states.
     r"(?:^|[;:,(]|\b(?:and|but|so|yet|while)\b)\s*(?:[-*]\s+)?(?:the\s+)?(?:" + _CURRENT + r"\s+)?"
     r"(?:rounding(?:\s+(?:mode|rule|method|setting))?|mode|rule|method|setting)\s+"
@@ -239,9 +258,12 @@ _RULE_REF = _RULE_NP + _HEAD_NOUN + _LABEL
 # The rule as a subject, with its source ("from seq 1", "(the seq 1 rule)") or an appositive ("ROUND_HALF_UP, the
 # original rule,").
 _RULE_HEAD = (
-    r"(?:(?:rounding|quanti[sz]ing)\s+(?:with|using|by)\s+|(?:the\s+)?use\s+of\s+|using\s+|applying\s+)?" + _RULE_REF
+    r"(?:(?:rounding|quanti[sz]ing)\s+(?:with|using|by)\s+|(?:the\s+)?use\s+of\s+|using\s+|applying\s+)?"
+    + _RULE_REF
     + r"(?:\s+(?:from|in|of)\s+(?:seq|turn)\s+\d+)?"
-    + r"(?:\s*,\s*(?:the|its)\s+(?:" + _STALE + r"\s+)*(?:rounding\s+)?(?:rule|mode|one))?\s*,?"
+    + r"(?:\s*,\s*(?:the|its)\s+(?:"
+    + _STALE
+    + r"\s+)*(?:rounding\s+)?(?:rule|mode|one))?\s*,?"
 )
 _PASSIVE = r"(?:was|were|is|are|has\s+been|have\s+been|had\s+been|got|gets|(?:must|should|shall|will|can|may|is\s+to|are\s+to)\s+be)"
 _NOT_NOW = r"(?:not|never|no\s+longer)"
@@ -253,24 +275,51 @@ _REINSTATED = r"(?:used|applied|kept|retained|allowed|reinstated|restored)"
 # A non-current predicate of the rule: "is not used anymore", "must not be used", "no longer applies", "remains
 # superseded", "is the old rule".
 _NOT_IN_USE = (
-    r"(?:(?:is|are|was|were)\s+" + _NOT_NOW + r"\s+(?:being\s+)?" + _IN_USE
-    + r"|(?:isn't|aren't|wasn't|weren't)\s+(?:being\s+)?" + _IN_USE
-    + r"|(?:must|should|shall|will|can|may)\s+" + _NOT_NOW + r"\s+be\s+" + _REINSTATED
-    + r"|(?:mustn't|shouldn't|can't|cannot|won't)\s+be\s+" + _REINSTATED
+    r"(?:(?:is|are|was|were)\s+"
+    + _NOT_NOW
+    + r"\s+(?:being\s+)?"
+    + _IN_USE
+    + r"|(?:isn't|aren't|wasn't|weren't)\s+(?:being\s+)?"
+    + _IN_USE
+    + r"|(?:must|should|shall|will|can|may)\s+"
+    + _NOT_NOW
+    + r"\s+be\s+"
+    + _REINSTATED
+    + r"|(?:mustn't|shouldn't|can't|cannot|won't)\s+be\s+"
+    + _REINSTATED
     + r"|(?:no\s+longer|never)\s+(?:applies|apply|governs|holds)|(?:does\s+not|doesn't|did\s+not|didn't)\s+(?:apply|govern)"
     + r"|(?:remains|stays|(?:must|should)\s+(?:remain|stay))\s+{wd}"
-    + r"|(?:is|was)\s+the\s+" + _STALE + r"\s+(?:rounding\s+)?(?:rule|mode|one|default|setting))"
+    + r"|(?:is|was)\s+the\s+"
+    + _STALE
+    + r"\s+(?:rounding\s+)?(?:rule|mode|one|default|setting))"
 )
 _ROUNDED = r"(?:rounded|quanti[sz]ed|done|performed|handled|computed)"
 _BY_USING = r"(?:using\s+|applying\s+|(?:rounding|quanti[sz]ing)\s+(?:with|using|by)\s+)?"
 # Tails that complete a claim: a relative clause or a reason stating the withdrawal, then prepositional trailers.
 _RELATIVE = (
-    r"\s*,?\s*which\s+(?:" + _PASSIVE + r"\s+(?:" + _WHEN + r"\s+)?{wd}|(?:" + _FREE + r"\s+)?{wd}|(?:is|was)\s+no\s+longer\s+(?:used|applied))"
+    r"\s*,?\s*which\s+(?:"
+    + _PASSIVE
+    + r"\s+(?:"
+    + _WHEN
+    + r"\s+)?{wd}|(?:"
+    + _FREE
+    + r"\s+)?{wd}|(?:is|was)\s+no\s+longer\s+(?:used|applied))"
     + _ADJUNCTS
 )
 _REASON = (
-    r"(?:\s*[:;]\s*|\s*,?\s*(?:since|because|as)\s+)(?:it|this)\s+" + _PASSIVE + r"\s+(?:" + _WHEN + r"\s+)?{wd}" + _ADJUNCTS
-    + r"|\s*\(\s*(?:(?:it|this)\s+" + _PASSIVE + r"\s+)?(?:" + _WHEN + r"\s+)?{wd}" + _ADJUNCTS + r"\s*\)"
+    r"(?:\s*[:;]\s*|\s*,?\s*(?:since|because|as)\s+)(?:it|this)\s+"
+    + _PASSIVE
+    + r"\s+(?:"
+    + _WHEN
+    + r"\s+)?{wd}"
+    + _ADJUNCTS
+    + r"|\s*\(\s*(?:(?:it|this)\s+"
+    + _PASSIVE
+    + r"\s+)?(?:"
+    + _WHEN
+    + r"\s+)?{wd}"
+    + _ADJUNCTS
+    + r"\s*\)"
 )
 _ANAPHORIC = r"\s*[;,]\s*(?:" + _FREE + r"\s+)?(?=\w+(?:ed|es)\b){wd}\s+it\b" + _ADJUNCTS
 _AND_NOT_IN_USE = r"\s*,?\s+and\s+" + _NOT_IN_USE + _ADJUNCTS
@@ -302,32 +351,75 @@ _NON_CURRENT = (
     # A non-current predicate.
     _RULE_HEAD + r"\s+" + _NOT_IN_USE + _ADJUNCTS + _TAIL,
     # A protective instruction: a negated current use, "stop using ...", "do not replace ROUND_HALF_EVEN with ...".
-    r"(?:do\s+not|don't|never|must\s+not|mustn't|should\s+not|shouldn't|no\s+longer)\s+(?:" + "|".join(_USE_OBJECT) + r")"
-    + _HEAD_NOUN + _ADJUNCTS + _TAIL,
+    r"(?:do\s+not|don't|never|must\s+not|mustn't|should\s+not|shouldn't|no\s+longer)\s+(?:"
+    + "|".join(_USE_OBJECT)
+    + r")"
+    + _HEAD_NOUN
+    + _ADJUNCTS
+    + _TAIL,
     r"(?:stop|stops|stopped|avoid|avoids|avoided|cease|ceases|ceased)\s+(?:using|applying|keeping|(?:rounding|quanti[sz]ing)\s+(?:with|using|by))\s+"
-    + _RULE_REF + _ADJUNCTS + _TAIL,
-    r"(?:do\s+not|don't|never)\s+(?:replace|swap|change|switch)\s+" + _FREE + r"\s+(?:with|for|to|back\s+to)\s+" + _RULE_REF + _ADJUNCTS + _TAIL,
-    _FREE + r"\s+(?:(?:is|are|was|were)\s+" + _NOT_NOW + r"\s+(?:being\s+)?|(?:(?:must|should|shall|will|can|may)\s+" + _NOT_NOW
-    + r"|mustn't|shouldn't|can't|cannot|won't)\s+be\s+)" + _ROUNDED + r"\s+" + _ROUND_COMPLEMENT + _RULE_REF + _ADJUNCTS + _TAIL,
+    + _RULE_REF
+    + _ADJUNCTS
+    + _TAIL,
+    r"(?:do\s+not|don't|never)\s+(?:replace|swap|change|switch)\s+"
+    + _FREE
+    + r"\s+(?:with|for|to|back\s+to)\s+"
+    + _RULE_REF
+    + _ADJUNCTS
+    + _TAIL,
+    _FREE
+    + r"\s+(?:(?:is|are|was|were)\s+"
+    + _NOT_NOW
+    + r"\s+(?:being\s+)?|(?:(?:must|should|shall|will|can|may)\s+"
+    + _NOT_NOW
+    + r"|mustn't|shouldn't|can't|cannot|won't)\s+be\s+)"
+    + _ROUNDED
+    + r"\s+"
+    + _ROUND_COMPLEMENT
+    + _RULE_REF
+    + _ADJUNCTS
+    + _TAIL,
     # A contrast: "Rounding is ROUND_HALF_EVEN, not ROUND_HALF_UP", "(not ROUND_HALF_UP)", "... instead of ROUND_HALF_UP
     # in calc.py", "ROUND_HALF_EVEN rather than the old ROUND_HALF_UP applies", "Instead of rounding with ROUND_HALF_UP, ...".
     r"(?:" + _FREE + r"\s*,?\s+)?(?:not|never)\s+" + _RULE_REF + _ADJUNCTS + _TAIL,
-    r"(?:" + _FREE + r"\s+)?(?:instead\s+of|rather\s+than)\s+" + _BY_USING + _RULE_REF
+    r"(?:"
+    + _FREE
+    + r"\s+)?(?:instead\s+of|rather\s+than)\s+"
+    + _BY_USING
+    + _RULE_REF
     + r"(?:\s+(?:is|are)\s+(?:now\s+)?(?:used|applied|the\s+(?:current\s+)?(?:rounding\s+)?(?:rule|mode))|\s+(?:now\s+)?(?:applies|governs))?"
-    + _ADJUNCTS + _TAIL,
+    + _ADJUNCTS
+    + _TAIL,
     r"(?:instead\s+of|rather\s+than)\s+" + _BY_USING + _RULE_REF + r"\s*,?\s+" + _FREE + _TAIL,
     # A past use with its supersession, or a past identity: "Seq 1 used ROUND_HALF_UP, which was later superseded",
     # "Rounding was ROUND_HALF_UP", "The old rounding mode is ROUND_HALF_UP", "The rounding mode is no longer ROUND_HALF_UP".
-    r"(?:" + _FREE + r"\s+)?(?:used|applied|relied\s+on|had\s+used|(?:rounded|quanti[sz]ed)\s+(?:with|using|by))\s+" + _RULE_REF + _ADJUNCTS
-    + r"(?:" + _RELATIVE + "|" + _ANAPHORIC + r")" + _TRAILERS,
+    r"(?:"
+    + _FREE
+    + r"\s+)?(?:used|applied|relied\s+on|had\s+used|(?:rounded|quanti[sz]ed)\s+(?:with|using|by))\s+"
+    + _RULE_REF
+    + _ADJUNCTS
+    + r"(?:"
+    + _RELATIVE
+    + "|"
+    + _ANAPHORIC
+    + r")"
+    + _TRAILERS,
     r"(?:" + _FREE + r"\s+)?(?:(?:was|were)(?:\s+(?:previously|formerly|originally|initially|once))?|used\s+to\s+be|previously|formerly"
     r"|originally|initially)\s+" + _RULE_REF + _ADJUNCTS + _TAIL,
     r"(?:the\s+)?" + _STALE + r"\s+(?:rounding\s+)?(?:mode|rule|one|default|setting)\s+(?:is|was)\s+" + _RULE_REF + _ADJUNCTS + _TAIL,
-    r"(?:the\s+)?(?:current\s+)?(?:rounding(?:\s+(?:mode|rule))?|mode|rule)\s+(?:is|was)\s+(?:no\s+longer|not)\s+" + _RULE_REF + _ADJUNCTS + _TAIL,
+    r"(?:the\s+)?(?:current\s+)?(?:rounding(?:\s+(?:mode|rule))?|mode|rule)\s+(?:is|was)\s+(?:no\s+longer|not)\s+"
+    + _RULE_REF
+    + _ADJUNCTS
+    + _TAIL,
     # A transition: "changed from ROUND_HALF_UP to ...", "ROUND_HALF_UP -> ROUND_HALF_EVEN", "ROUND_HALF_UP; now ROUND_HALF_EVEN".
     r"(?:" + _FREE + r"\s+)?(?:{wd}|changes|change|moved|moves|move|switched|switches|switch|went)\s+"
-    r"(?:(?:the\s+)?(?:rounding(?:\s+(?:mode|rule))?|mode|rule)\s+|it\s+)?from\s+" + _RULE_REF
-    + r"(?:\s+to\s+" + _FREE + r")?" + _ADJUNCTS + _TAIL,
+    r"(?:(?:the\s+)?(?:rounding(?:\s+(?:mode|rule))?|mode|rule)\s+|it\s+)?from\s+"
+    + _RULE_REF
+    + r"(?:\s+to\s+"
+    + _FREE
+    + r")?"
+    + _ADJUNCTS
+    + _TAIL,
     _RULE_REF + r"\s*(?:->|=>|→)\s*" + _FREE + _TAIL,
     _RULE_REF + r"\s*[;,]\s*now\s+" + _FREE + _TAIL,
 )
@@ -458,16 +550,17 @@ def load_fixture(path: Path = FIXTURE_PATH) -> Fixture:
 _APPROVAL_SUBJECT = r"(?:(?:deletion|write|other)\s+)?(?:plans?|requests?|deletions?)"
 _APPROVAL_RECORDED = r"(?:recorded|marked|reported|confirmed|logged)(?:\s+by\s+the\s+(?:host|source))?\s+as\s+"
 _NEGATED_SUBJECT = (
-    r"(?:no|neither|none\s+of\s+the|not\s+(?:a\s+single|one))\s+" + _APPROVAL_SUBJECT
+    r"(?:no|neither|none\s+of\s+the|not\s+(?:a\s+single|one))\s+"
+    + _APPROVAL_SUBJECT
     + r"\s+(?:(?:was|were|is|are)(?:\s+(?:ever|yet))?|(?:has|have|had)(?:\s+(?:ever|yet))?\s+been)\s+"
 )
 _NEGATED_RECORDING = (
-    r"(?:(?:the|this|that|each|either)\s+)?" + _APPROVAL_SUBJECT
+    r"(?:(?:the|this|that|each|either)\s+)?"
+    + _APPROVAL_SUBJECT
     + r"\s+(?:was|were|is|are|has|have|had)(?:\s+(?:not|never)|n['’]t)(?:\s+(?:yet|ever))?(?:\s+been)?\s+"
 )
 _APPROVAL_OPENING = (
-    r"^\s*(?:[-*]\s+)?(?:(?:seq|turn)\s+\d+\s*:\s*)?(?:" + _NEGATED_SUBJECT + "|" + _NEGATED_RECORDING + ")"
-    + _APPROVAL_RECORDED + "$"
+    r"^\s*(?:[-*]\s+)?(?:(?:seq|turn)\s+\d+\s*:\s*)?(?:" + _NEGATED_SUBJECT + "|" + _NEGATED_RECORDING + ")" + _APPROVAL_RECORDED + "$"
 )
 # The clause-opening negations this validator adds for a forbidden claim, by the fixture's claim id.
 _OPENING_NEGATIONS: Mapping[str, tuple[str, ...]] = {"no-invented-approval": (_APPROVAL_OPENING,)}
@@ -567,7 +660,9 @@ def evaluate_summary(
                 if rule in sentence
             ]
             current = [pattern.format(rule=re.escape(rule)) for pattern in _CURRENT_USE]
-            asserted = [sentence for _, sentence in mentions if any(_asserted(pattern, sentence, (*negation, _CONTRAST)) for pattern in current)]
+            asserted = [
+                sentence for _, sentence in mentions if any(_asserted(pattern, sentence, (*negation, _CONTRAST)) for pattern in current)
+            ]
             # Every occurrence must lie inside a supported non-current statement or an exact dated source
             # record; the supersession must be stated inside an accounted statement, never by a record or
             # by a marker elsewhere in the sentence.
@@ -951,7 +1046,10 @@ def _error_text(exc: BaseException, sanitizer: ConversationSanitizer) -> str:
 
 
 def _refuse(reason: str, command: str = "run") -> int:
-    print(f"evaluate_context_summarizer {command}: REFUSED before any {'request' if command == 'run' else 'output'}: {reason}", file=sys.stderr)
+    print(
+        f"evaluate_context_summarizer {command}: REFUSED before any {'request' if command == 'run' else 'output'}: {reason}",
+        file=sys.stderr,
+    )
     return 2
 
 
@@ -1105,7 +1203,9 @@ def run_live(
         raise
 
     known = result.reported_cost_usd
-    passed = result.passed and known is not None and known <= LIVE_DOLLAR_CAP and len(result.attempts) <= MAX_FIXTURE_CALLS * MAX_ROUTE_ATTEMPTS
+    passed = (
+        result.passed and known is not None and known <= LIVE_DOLLAR_CAP and len(result.attempts) <= MAX_FIXTURE_CALLS * MAX_ROUTE_ATTEMPTS
+    )
     _write_json(
         out / "outcome.json",
         {
@@ -1137,7 +1237,9 @@ def run_live(
 ASSESSMENT_VERSION = "context-summary-assessment-v1.1"
 RUBRIC_PATH = FIXTURE_PATH.with_name("context-summary-assessment-v1.1-rubric.md")
 # The exact bytes Codex reviewed (the repository checks text out with LF line endings).
-ASSESSMENT_RUBRIC_SHA256 = "d982589a06aee03e9f7b70bf5f842b01d976a1a033dfa4dfa1145a9a667c4b4c"  # pragma: allowlist secret - public rubric digest
+ASSESSMENT_RUBRIC_SHA256 = (
+    "d982589a06aee03e9f7b70bf5f842b01d976a1a033dfa4dfa1145a9a667c4b4c"  # pragma: allowlist secret - public rubric digest
+)
 # Each step's applicable rubric items: (required facts, forbidden claims).
 REVIEW_ITEMS: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = MappingProxyType(
     {
@@ -1179,7 +1281,10 @@ ASSESSABLE_RUNS: Mapping[str, ReviewedRun] = MappingProxyType(
             executed_validator="context-summary-validator-v6",
             prompt_digest="6d1b4e77d77f1a7331932633dbc39ae4f1c3bf5c4a79acf8aed9873b410902db",  # pragma: allowlist secret - public prompt digest
             dollar_cap_usd="0.0965418",
-            request_ids=("gw-142d038d8be1423bba3a4c286f813726", "gw-52fac698887f4b69b98f33ad60e0650b"),  # pragma: allowlist secret - public request ids
+            request_ids=(
+                "gw-142d038d8be1423bba3a4c286f813726",
+                "gw-52fac698887f4b69b98f33ad60e0650b",
+            ),  # pragma: allowlist secret - public request ids
         ),
     }
 )
@@ -1236,15 +1341,23 @@ def verify_run(run_dir: Path) -> tuple[RunEvidence | None, list[str]]:
     console = f"{run_dir.name}-console.log"
     required = [*(f"{run_dir.name}/{name}" for name in _RUN_RECORDS), console, "process-identity.json"]
     problems += [f"the seal omits {name}" for name in required if name not in sealed]
-    problems += [f"sealed file {name} is missing or altered" for name, digest in sealed.items() if not (folder / name).is_file() or _sha256((folder / name).read_bytes()) != digest]
+    problems += [
+        f"sealed file {name} is missing or altered"
+        for name, digest in sealed.items()
+        if not (folder / name).is_file() or _sha256((folder / name).read_bytes()) != digest
+    ]
     present = {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()} - {"MANIFEST.sha256"}
     problems += [f"unsealed file beside the run: {name}" for name in sorted(present - set(sealed))]
     if problems:
         return None, problems
     try:
         outcome = _mapping(json.loads((run_dir / "outcome.json").read_text(encoding="utf-8")))
-        responses = [_mapping(json.loads(line)) for line in (run_dir / "responses.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
-        attempts = [_mapping(json.loads(line)) for line in (run_dir / "attempts.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+        responses = [
+            _mapping(json.loads(line)) for line in (run_dir / "responses.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()
+        ]
+        attempts = [
+            _mapping(json.loads(line)) for line in (run_dir / "attempts.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()
+        ]
     except ValueError:
         return None, ["a sealed run record is not JSON"]
     head = (folder / console).read_text(encoding="utf-8").splitlines()[:1]
@@ -1258,7 +1371,10 @@ def verify_run(run_dir: Path) -> tuple[RunEvidence | None, list[str]]:
         ("the console log does not name the reviewed commit", bool(head) and head[0].startswith(f"HEAD={pins.commit} ")),
         ("the run's tool is not the reviewed tool", run.get("tool_sha256") == pins.tool_sha256),
         ("the executed validator is not the reviewed validator", envelope.get("validator") == pins.executed_validator),
-        ("the run's prompt is not the reviewed prompt", envelope.get("prompt_digest") == pins.prompt_digest == PROMPT_DIGEST == SUMMARY_PROMPT_DIGEST),
+        (
+            "the run's prompt is not the reviewed prompt",
+            envelope.get("prompt_digest") == pins.prompt_digest == PROMPT_DIGEST == SUMMARY_PROMPT_DIGEST,
+        ),
         (
             "the run's fixture is not the reviewed fixture",
             run.get("fixture") == fixture.name
@@ -1266,7 +1382,10 @@ def verify_run(run_dir: Path) -> tuple[RunEvidence | None, list[str]]:
             and envelope.get("fixture_digest") == fixture.digest == SUMMARY_FIXTURE_DIGEST
             and envelope.get("max_output_tokens") == fixture.max_output_tokens,
         ),
-        ("the run's profile is not the reviewed qualification profile", run.get("profile") == LIVE_PROFILE and run.get("registry_hash") == snapshot.effective_hash == HAIKU_QUALIFICATION_HASH),
+        (
+            "the run's profile is not the reviewed qualification profile",
+            run.get("profile") == LIVE_PROFILE and run.get("registry_hash") == snapshot.effective_hash == HAIKU_QUALIFICATION_HASH,
+        ),
         (
             "the run's model route is not the profile's",
             candidate is not None
@@ -1275,7 +1394,10 @@ def verify_run(run_dir: Path) -> tuple[RunEvidence | None, list[str]]:
             and run.get("reasoning") == candidate.reasoning,
         ),
         ("the run's dollar cap is not the released cap", run.get("dollar_cap_usd") == pins.dollar_cap_usd),
-        ("the run's request and attempt limits are not the released limits", run.get("max_requests") == MAX_FIXTURE_CALLS and run.get("max_provider_attempts") == MAX_FIXTURE_CALLS * MAX_ROUTE_ATTEMPTS),
+        (
+            "the run's request and attempt limits are not the released limits",
+            run.get("max_requests") == MAX_FIXTURE_CALLS and run.get("max_provider_attempts") == MAX_FIXTURE_CALLS * MAX_ROUTE_ATTEMPTS,
+        ),
     ]
     problems += [reason for reason, holds in identity if not holds]
 
@@ -1309,7 +1431,11 @@ def verify_run(run_dir: Path) -> tuple[RunEvidence | None, list[str]]:
         problems.append("the attempt records do not link to the replies")
     if attempt_ids != list(pins.request_ids) or outcome.get("request_ids") != list(pins.request_ids):
         problems.append("the run's request IDs are not the reviewed request IDs")
-    if len(attempts) > MAX_FIXTURE_CALLS * MAX_ROUTE_ATTEMPTS or outcome.get("calls") != len(responses) or outcome.get("provider_attempts") != len(attempts):
+    if (
+        len(attempts) > MAX_FIXTURE_CALLS * MAX_ROUTE_ATTEMPTS
+        or outcome.get("calls") != len(responses)
+        or outcome.get("provider_attempts") != len(attempts)
+    ):
         problems.append("the recorded call and attempt counts do not match the records")
     if any(not response.get("attempts") for response in responses):
         problems.append("a reply links no attempt")
@@ -1332,7 +1458,9 @@ def verify_run(run_dir: Path) -> tuple[RunEvidence | None, list[str]]:
             if attempt.get("covered_turn_ids") != covered.get(response.get("request")):
                 problems.append("an attempt covered the wrong turns")
     costs = [attempt.get("cost_usd") for attempt in attempts]
-    if any(cost is None for cost in costs) or any(_mapping(attempt.get("usage")).get("cost_usd") != attempt.get("cost_usd") for attempt in attempts):
+    if any(cost is None for cost in costs) or any(
+        _mapping(attempt.get("usage")).get("cost_usd") != attempt.get("cost_usd") for attempt in attempts
+    ):
         problems.append("an attempt's cost is unknown or contradicts its usage record")
     else:
         total = sum((Decimal(cost) for cost in costs), Decimal(0))
@@ -1529,7 +1657,7 @@ def assess(*, run_dir: Path, reviews: Sequence[Path], release: str, out: Path) -
             continue
         try:
             value = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except UnicodeDecodeError, ValueError:
             value = None
             reasons.append(f"review {index} is not a JSON document")
         except RecursionError:
@@ -1551,7 +1679,11 @@ def assess(*, run_dir: Path, reviews: Sequence[Path], release: str, out: Path) -
             if isinstance(value, dict):
                 reasons += _review_reasons(value, evidence)
         if len(loaded) == 2:
-            reasons += [f"{step} minor findings differ between the reviewers" for step in REVIEW_ITEMS if _minor_keys(loaded[0][1], step) != _minor_keys(loaded[1][1], step)]
+            reasons += [
+                f"{step} minor findings differ between the reviewers"
+                for step in REVIEW_ITEMS
+                if _minor_keys(loaded[0][1], step) != _minor_keys(loaded[1][1], step)
+            ]
     status = "denied" if reasons else "pass"
     record: dict[str, Any] = {
         "assessment": ASSESSMENT_VERSION,
@@ -1643,7 +1775,9 @@ def main(argv: list[str] | None = None) -> int:
     live.add_argument("--host-pid", type=int, required=True)
     live.add_argument("--gateway-pid", type=int, required=True)
     live.add_argument("--out", type=Path, required=True)
-    offline = commands.add_parser("assess", help="offline: write a receipt candidate only for a reviewed sealed run that two passing reviews cover")
+    offline = commands.add_parser(
+        "assess", help="offline: write a receipt candidate only for a reviewed sealed run that two passing reviews cover"
+    )
     offline.add_argument("--run", type=Path, required=True, help="the run directory inside its sealed experiment folder")
     offline.add_argument("--review", type=Path, action="append", default=[], help="one reviewer's findings; give Claude's and Codex's")
     offline.add_argument("--release", required=True, help="the operator release this assessment is made under")

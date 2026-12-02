@@ -26,22 +26,25 @@ def _report(**facts):
 # --- The command -----------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("text", "attachments", "parsed"), [
-    ("/savings", False, sr.SavingsCommand()),
-    ("  /savings  ", False, sr.SavingsCommand()),
-    ("/savings turn s:3", False, sr.SavingsCommand(turn_id="s:3")),
-    ("/savings next " + urc.seal_cursor(b"k" * 32, {"a": 1}), False, sr.SavingsCommand(cursor=urc.seal_cursor(b"k" * 32, {"a": 1}))),
-    ("/savings", True, sr.USAGE),  # the command takes no attachments
-    ("/savings next", False, sr.SavingsCommand(latest=True)),
-    ("/savings next", True, sr.USAGE),
-    ("/savings please", False, sr.USAGE),
-    ("/savings turn", False, sr.USAGE),
-    ("/savings next not-a-cursor", False, sr.USAGE),
-    ("/savings turn a b", False, sr.USAGE),
-    ("/save", False, None),  # another word: an ordinary prompt
-    ("what are /savings?", False, None),
-    ("", False, None),
-])
+@pytest.mark.parametrize(
+    ("text", "attachments", "parsed"),
+    [
+        ("/savings", False, sr.SavingsCommand()),
+        ("  /savings  ", False, sr.SavingsCommand()),
+        ("/savings turn s:3", False, sr.SavingsCommand(turn_id="s:3")),
+        ("/savings next " + urc.seal_cursor(b"k" * 32, {"a": 1}), False, sr.SavingsCommand(cursor=urc.seal_cursor(b"k" * 32, {"a": 1}))),
+        ("/savings", True, sr.USAGE),  # the command takes no attachments
+        ("/savings next", False, sr.SavingsCommand(latest=True)),
+        ("/savings next", True, sr.USAGE),
+        ("/savings please", False, sr.USAGE),
+        ("/savings turn", False, sr.USAGE),
+        ("/savings next not-a-cursor", False, sr.USAGE),
+        ("/savings turn a b", False, sr.USAGE),
+        ("/save", False, None),  # another word: an ordinary prompt
+        ("what are /savings?", False, None),
+        ("", False, None),
+    ],
+)
 def test_only_the_savings_command_is_recognized_and_malformed_ones_answer_usage(text, attachments, parsed):
     assert sr.parse_command(text, attachments=attachments) == parsed
 
@@ -52,8 +55,19 @@ def test_only_the_savings_command_is_recognized_and_malformed_ones_answer_usage(
 def test_a_definitive_report_shows_measured_cost_the_auto_columns_and_the_separate_b2_b3_b4_sections():
     markdown = sr.render_savings_report(_report())
 
-    for label in ("measured", "coverage_complete", "history", "auto", "b1", "auto_question", "b2", "b2_unavailable", "b3",
-                  "b3_unavailable", "cache_writes"):
+    for label in (
+        "measured",
+        "coverage_complete",
+        "history",
+        "auto",
+        "b1",
+        "auto_question",
+        "b2",
+        "b2_unavailable",
+        "b3",
+        "b3_unavailable",
+        "cache_writes",
+    ):
         assert urc.LABELS[label] in markdown, label
     assert "USD 0.5021 across 3 requests in 2 turns" in markdown  # the Gateway's own decimal text, never recomputed
     assert markdown.count("| ref-") == 2 and "USD -0.0002" in markdown  # negative savings stay signed
@@ -71,8 +85,13 @@ def test_an_incomplete_report_names_its_reasons_and_shows_no_savings():
 
 def test_untrusted_identifiers_are_escaped_bounded_and_cannot_break_the_table():
     hostile = "t|1*_[x](http://evil)\n<script>`" + "x" * 200
-    markdown = sr.render_savings_report(_page(_facts([(_payload("a1", hostile), False, False)], epochs={hostile: ("complete",)},
-                                                     selections={hostile: ("auto",)}), _request(expected_turns=1), _references()))
+    markdown = sr.render_savings_report(
+        _page(
+            _facts([(_payload("a1", hostile), False, False)], epochs={hostile: ("complete",)}, selections={hostile: ("auto",)}),
+            _request(expected_turns=1),
+            _references(),
+        )
+    )
 
     row = next(line for line in markdown.splitlines() if line.startswith("| t"))
     assert row.count(" | ") == 6, "the hostile identifier adds no table column"
@@ -82,7 +101,9 @@ def test_untrusted_identifiers_are_escaped_bounded_and_cannot_break_the_table():
 def test_a_continuation_is_offered_and_unallocated_overhead_is_shown_apart():
     markdown = sr.render_savings_report(_page(_facts(unallocated=("0.01",)), _request(), _references(5)))
 
-    assert "More of this report: send `/savings next`." in markdown and "`/savings next ey" in markdown and "References 1–3 of 5" in markdown
+    assert (
+        "More of this report: send `/savings next`." in markdown and "`/savings next ey" in markdown and "References 1–3 of 5" in markdown
+    )
     assert "Not part of any session" in markdown and "USD 0.01 across 1 request." in markdown
 
 
@@ -112,16 +133,19 @@ def test_the_request_carries_the_hosts_turn_count_and_frontier_and_a_turn_report
     assert post.sent[0]["page_size"] == sr.PAGE_SIZE and post.sent[0]["reference_ids"] is None
 
 
-@pytest.mark.parametrize(("post", "text"), [
-    (_Post(503, urc.error_body("LEDGER_UNAVAILABLE")[1]), "The usage ledger is unavailable"),
-    (_Post(503, urc.error_body("ACCOUNTING_NOT_CONFIGURED")[1]), "Usage accounting is not configured"),
-    (_Post(409, urc.error_body("REPORT_CHANGED")[1]), "the continuation no longer applies"),
-    (_Post(500, {"oops": True}), "could not prepare a usage report"),
-    (_Post(200, {"schema_version": 1, "status": "ok"}), "not in the expected form"),
-    (_Post(error=sr.ReportTransportError("unreachable")), "could not be reached"),
-    (_Post(error=sr.ReportTransportError("too_large")), "too large"),
-    (_Post(error=sr.ReportTransportError("timeout")), "took too long"),
-])
+@pytest.mark.parametrize(
+    ("post", "text"),
+    [
+        (_Post(503, urc.error_body("LEDGER_UNAVAILABLE")[1]), "The usage ledger is unavailable"),
+        (_Post(503, urc.error_body("ACCOUNTING_NOT_CONFIGURED")[1]), "Usage accounting is not configured"),
+        (_Post(409, urc.error_body("REPORT_CHANGED")[1]), "the continuation no longer applies"),
+        (_Post(500, {"oops": True}), "could not prepare a usage report"),
+        (_Post(200, {"schema_version": 1, "status": "ok"}), "not in the expected form"),
+        (_Post(error=sr.ReportTransportError("unreachable")), "could not be reached"),
+        (_Post(error=sr.ReportTransportError("too_large")), "too large"),
+        (_Post(error=sr.ReportTransportError("timeout")), "took too long"),
+    ],
+)
 def test_every_failure_is_stated_and_nothing_from_a_bad_reply_is_shown(post, text):
     assert text in sr.SavingsReports(post, lambda s: (0, ())).answer("s", sr.SavingsCommand()).text
 
@@ -164,7 +188,9 @@ def gateway():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    settings = OptimusGatewaySettings(gateway_url=f"http://127.0.0.1:{server.server_address[1]}", optimus_api_key="opt_live_k")  # pragma: allowlist secret
+    settings = OptimusGatewaySettings(
+        gateway_url=f"http://127.0.0.1:{server.server_address[1]}", optimus_api_key="opt_live_k"
+    )  # pragma: allowlist secret
     yield settings, behaviour
     server.shutdown()
     server.server_close()
@@ -202,7 +228,6 @@ def test_an_unreachable_gateway_is_a_transport_error():
 
     with pytest.raises(sr.ReportTransportError, match="unreachable"):
         sr.gateway_post(settings, timeout=10)(b"{}")  # a refused connection, well inside the deadline
-
 
 
 # --- Checkpoint B round 94 ------------------------------------------------------------------------------------------
@@ -247,7 +272,6 @@ def test_unknown_unallocated_charges_are_stated_not_hidden():
     assert "known USD 0 across 1 request, 1 of them with unknown cost." in markdown
 
 
-
 @pytest.mark.parametrize("protocol", ["HTTP/1.0", "HTTP/1.1"])
 def test_a_closing_response_with_late_headers_and_a_stalled_body_stops_at_the_total_deadline(protocol):
     """Checkpoint B pass 2 finding 1: a closing response (HTTP/1.0, or HTTP/1.1 with Connection: close) takes the socket
@@ -273,7 +297,9 @@ def test_a_closing_response_with_late_headers_and_a_stalled_body_stops_at_the_to
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Late)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    settings = OptimusGatewaySettings(gateway_url=f"http://127.0.0.1:{server.server_address[1]}", optimus_api_key="opt_live_k")  # pragma: allowlist secret
+    settings = OptimusGatewaySettings(
+        gateway_url=f"http://127.0.0.1:{server.server_address[1]}", optimus_api_key="opt_live_k"
+    )  # pragma: allowlist secret
     try:
         started = time.monotonic()
         with pytest.raises(sr.ReportTransportError, match="timeout"):
@@ -284,7 +310,6 @@ def test_a_closing_response_with_late_headers_and_a_stalled_body_stops_at_the_to
         server.server_close()
 
     assert elapsed < 1.35, f"the read ran {elapsed:.2f}s against a 1 s deadline"
-
 
 
 # --- Checkpoint B round 94 pass 3 -----------------------------------------------------------------------------------
@@ -336,20 +361,25 @@ def test_an_oversized_head_is_refused_even_when_its_end_arrives_in_a_later_recei
         sr.gateway_post(settings)(b"{}")
 
 
-@pytest.mark.parametrize("head", [
-    b"HTTP/1.1 2x0 OK",  # a status that is not three ASCII digits
-    b"HTTP/1.1 \xb2\xb2\xb2 OK",  # Latin-1 superscript digits: isdigit() accepts them, int() does not
-    b"HTTP/1.1 200 OK\r\nContent-Length: \xb2",
-    b"HTTP/1.1 200 OK\r\nContent-Length: " + b"9" * 40,  # too long to be a length
-])
+@pytest.mark.parametrize(
+    "head",
+    [
+        b"HTTP/1.1 2x0 OK",  # a status that is not three ASCII digits
+        b"HTTP/1.1 \xb2\xb2\xb2 OK",  # Latin-1 superscript digits: isdigit() accepts them, int() does not
+        b"HTTP/1.1 200 OK\r\nContent-Length: \xb2",
+        b"HTTP/1.1 200 OK\r\nContent-Length: " + b"9" * 40,  # too long to be a length
+    ],
+)
 def test_malformed_numeric_fields_stay_inside_the_transport_error_boundary(gateway, head):
     settings, behaviour = gateway
     behaviour["raw"] = [(head + b"\r\n\r\n{}", 0)]
 
     with pytest.raises(sr.ReportTransportError, match="malformed"):
         sr.gateway_post(settings)(b"{}")
-    assert "too large or not in the expected form" in sr.SavingsReports(sr.gateway_post(settings), lambda s: (0, ())).answer(
-        "s", sr.SavingsCommand()).text
+    assert (
+        "too large or not in the expected form"
+        in sr.SavingsReports(sr.gateway_post(settings), lambda s: (0, ())).answer("s", sr.SavingsCommand()).text
+    )
 
 
 # --- Checkpoint B round 94 pass 4 -----------------------------------------------------------------------------------
@@ -380,8 +410,10 @@ def test_a_socket_that_cannot_be_created_is_an_unreachable_gateway(monkeypatch, 
     with pytest.raises(sr.ReportTransportError, match="unreachable"):
         sr.gateway_post(settings, timeout=1)(b"{}")
     assert len(closed) == len(creatable), "only sockets that were created are closed"
-    assert "could not be reached" in sr.SavingsReports(sr.gateway_post(settings, timeout=1), lambda s: (0, ())).answer(
-        "s", sr.SavingsCommand()).text
+    assert (
+        "could not be reached"
+        in sr.SavingsReports(sr.gateway_post(settings, timeout=1), lambda s: (0, ())).answer("s", sr.SavingsCommand()).text
+    )
 
 
 # --- Plan 12.9 Task 5, the first real run ---------------------------------------------------------------------------
@@ -405,19 +437,23 @@ def test_the_comparison_has_a_column_per_model_and_a_row_per_fact():
     assert len(columns) >= 2
 
     lines = sr.render_savings_report(report).splitlines()
-    table = lines[next(i for i, line in enumerate(lines) if line.startswith("| Reference |")):]
-    table = table[:next(i for i, line in enumerate(table) if not line.startswith("|"))]
+    table = lines[next(i for i, line in enumerate(lines) if line.startswith("| Reference |")) :]
+    table = table[: next(i for i, line in enumerate(table) if not line.startswith("|"))]
     cells = {row.strip("|").split("|")[0].strip(): [c.strip() for c in row.strip("|").split("|")[1:]] for row in table}
 
     assert cells["Reference"] == [sr._text(c["display"]) for c in columns]
     assert list(cells)[2:] == ["Prices as of", "At reference prices", "Savings", "Savings %", "Status"]
-    assert cells["Savings"] == [sr._usd(c["savings_usd"]) if c["savings_usd"] is not None else sr.urc.LABELS["not_definitive"] for c in columns]
+    assert cells["Savings"] == [
+        sr._usd(c["savings_usd"]) if c["savings_usd"] is not None else sr.urc.LABELS["not_definitive"] for c in columns
+    ]
     assert cells["At reference prices"] == [sr._usd(c["baseline_known_usd"]) for c in columns]
     assert all(len(row) == len(columns) for row in cells.values() if row and set(row) != {"---"})
 
 
 def test_an_unpriced_count_names_requests_and_not_tokens():
     report = _page(_facts(), _request(), _references())
-    report["comparisons"]["columns"][0].update(complete=False, reasons=["unpriced_attempts"], unpriced=[{"reason": "tokens_unreported", "attempts": 1}])
+    report["comparisons"]["columns"][0].update(
+        complete=False, reasons=["unpriced_attempts"], unpriced=[{"reason": "tokens_unreported", "attempts": 1}]
+    )
 
     assert "1 request: tokens not reported" in sr.render_savings_report(report)

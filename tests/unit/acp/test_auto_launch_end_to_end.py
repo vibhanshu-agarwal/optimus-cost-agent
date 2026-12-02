@@ -83,7 +83,10 @@ class AutoGateway(InProcessGateway):
             return super().post_json(request)
         self.payloads.append(request.payload)
         status, body = handle_decision_request(
-            authorization_header=request.headers.get("Authorization"), request_body=request.payload, config=self.config, upstream_client=self.upstream
+            authorization_header=request.headers.get("Authorization"),
+            request_body=request.payload,
+            config=self.config,
+            upstream_client=self.upstream,
         )
         assert status == 200, body
         return body
@@ -123,10 +126,18 @@ def launch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr("optimus.acp.preflight.run_preflight", lambda environ, **kwargs: "redis://localhost:6379/0")
     monkeypatch.setattr("optimus.acp.bootstrap.RedisRuntime.from_url", lambda url: FakeRedisRuntime())
     monkeypatch.setattr("optimus.acp.bootstrap.build_client_mcp_runtime", lambda **kwargs: _fake_client_runtime())
-    monkeypatch.setattr(bootstrap_module, "_build_gateway_client", lambda *, settings, timeout_seconds, durable_capture=None: GatewayClient(settings=settings, transport=gateway))
+    monkeypatch.setattr(
+        bootstrap_module,
+        "_build_gateway_client",
+        lambda *, settings, timeout_seconds, durable_capture=None: GatewayClient(settings=settings, transport=gateway),
+    )
     monkeypatch.setattr(TelemetryFanout, "__call__", lambda self, event: events.append(event))
     monkeypatch.setattr(acp_server, "AcpDuplexAdapter", lambda **kwargs: adapters.append(AcpDuplexAdapter(**kwargs)) or adapters[-1])
-    environ = {"OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765", "OPTIMUS_API_KEY": SHARED_SECRET, "OPTIMUS_REDIS_URL": "redis://localhost:6379/0"}
+    environ = {
+        "OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765",
+        "OPTIMUS_API_KEY": SHARED_SECRET,
+        "OPTIMUS_REDIS_URL": "redis://localhost:6379/0",
+    }
     server = build_configured_server(environ=environ, workspace_root=tmp_path, auto_composition=AutoComposition(snapshot))
     return server, provider, gateway, events, adapters
 
@@ -151,7 +162,14 @@ async def test_auto_turns_route_plan_compact_and_settle_through_the_real_launch_
         assert (await call("t2", "session/prompt", prompt(session_id, synthetic_notes(2))))["result"]["stopReason"] == "end_turn"
         assert "result" in await call("agent", "session/set_mode", {"sessionId": session_id, "modeId": "agent"})
 
-        await reader.send({"jsonrpc": "2.0", "id": "t3", "method": "session/prompt", "params": prompt(session_id, "What is the release code name? Record it in a.py.")})
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": "t3",
+                "method": "session/prompt",
+                "params": prompt(session_id, "What is the release code name? Record it in a.py."),
+            }
+        )
         permission = await asyncio.wait_for(writer.wait_for_request("session/request_permission"), timeout=10)
         await reader.send({"jsonrpc": "2.0", "id": permission["id"], "result": {"outcome": {"outcome": "selected", "optionId": "approve"}}})
         assert (await asyncio.wait_for(writer.wait_for_response("t3"), timeout=10))["result"]["stopReason"] == "end_turn"

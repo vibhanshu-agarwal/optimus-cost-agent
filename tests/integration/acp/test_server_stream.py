@@ -1,4 +1,3 @@
-
 import asyncio
 import json
 from collections.abc import Mapping
@@ -340,9 +339,7 @@ async def test_ndjson_spec_session_prompt_and_permission_flow(tmp_path):
     assert initialize_response["result"]["protocolVersion"] == 1
     assert "agentCapabilities" in initialize_response["result"]
 
-    await reader.send(
-        {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(tmp_path.resolve()), "mcpServers": []}}
-    )
+    await reader.send({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(tmp_path.resolve()), "mcpServers": []}})
     session_response = await writer.wait_for_response(2)
     session_id = session_response["result"]["sessionId"]
 
@@ -479,7 +476,9 @@ async def test_ndjson_permission_rejection_drops_data_when_sanitizer_fails(tmp_p
         permission_request = await writer.wait_for_request("session/request_permission")
         payload = {
             "message": "OPTIMUS_API_KEY=top-secret-canary",
-            "nested": {"url": "redis://user:top-secret-canary@host/0"},  # pragma: allowlist secret - synthetic redaction canary, not a real credential
+            "nested": {
+                "url": "redis://user:top-secret-canary@host/0"
+            },  # pragma: allowlist secret - synthetic redaction canary, not a real credential
         }
         await reader.send(
             {"jsonrpc": "2.0", "id": permission_request["id"], "error": {"code": -32099, "message": payload["message"], "data": payload}}

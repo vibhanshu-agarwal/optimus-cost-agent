@@ -46,12 +46,8 @@ from tools.plan117_custody_relay import (  # noqa: E402
     verify_relay_capture,
 )
 
-PROMPT_FIXTURE_V2_SHA256 = (
-    "9195EFEEE3A2180CFB85EDE409FF7785F159F64E36426DCDB369251560E28A50"
-)
-PYPROJECT_TARGET_SHA256 = (
-    "AE28C0C3776F6B78DF23E86FC0E88B0088FEBB7241A04650C604D713E23EF697"
-)
+PROMPT_FIXTURE_V2_SHA256 = "9195EFEEE3A2180CFB85EDE409FF7785F159F64E36426DCDB369251560E28A50"
+PYPROJECT_TARGET_SHA256 = "AE28C0C3776F6B78DF23E86FC0E88B0088FEBB7241A04650C604D713E23EF697"
 ORIGIN_A_FIXTURE_V2_CLASSIFICATIONS_CHECKPOINT = "origin-a-fixture-v2-classifications"
 ORIGIN_A_FIXTURE_V2_PREFLIGHT_CHECKPOINT = "origin-a-fixture-v2-preflight"
 ORIGIN_A_3_CHECKPOINT = "origin-a-3"
@@ -64,9 +60,7 @@ _ORIGIN_A_FIXTURE_V2_CHECKPOINTS = frozenset(
         ORIGIN_A_FIXTURE_V2_FINAL_CHECKPOINT,
     }
 )
-SETTINGS_PREIMAGE_SHA256 = (
-    "DA99A0CDC4381092E4927A21CEC5217D0249D214969515F1022228DBA1D3A1F5"
-)
+SETTINGS_PREIMAGE_SHA256 = "DA99A0CDC4381092E4927A21CEC5217D0249D214969515F1022228DBA1D3A1F5"
 SCHEMA_ORIGIN_A3_SEAL_B = "plan117-origin-a-3-seal-b-v1"
 SCHEMA_ORIGIN_A3_EXCHANGE_FACTS = "plan117-origin-a-3-exchange-facts-v1"
 SCHEMA_ORIGIN_A3_RESTORE_EVIDENCE = "plan117-origin-a-3-settings-restore-evidence-v1"
@@ -94,35 +88,18 @@ _PROMOTED_DESCRIPTOR_SECRET_KEYS = frozenset(
     }
 )
 _RETRY_PROOF_ARTIFACT_ROLE = "origin_a_3_live_session_proof"
-_RETRY_PROOF_RELATIVE = (
-    "reports/plan-11-7-server-custody-artifacts/attempts/origin-a-3/live-session-proof.json"
-)
+_RETRY_PROOF_RELATIVE = "reports/plan-11-7-server-custody-artifacts/attempts/origin-a-3/live-session-proof.json"
 _ORIGIN_A3_ORIGINAL_SHA256: dict[str, str] = {
-    "attempts/origin-a-3/attempt-manifest.json": (
-        "888d704b11365aa7dfb6d8dca1529b8f40a68ede176f901cc85292acd0065184"
-    ),
-    "attempts/origin-a-3/phase-observation.json": (
-        "cce1fac316f5961b6e1b3a57463d3deb5119111ff9856b7a405761b459e47ff1"
-    ),
-    "origin-a-3/zed-to-agent.bin": (
-        "df20c2d70e4a39f533d2f0552a4411ab226da33458e491f1375a8f640a8bc1e4"
-    ),
-    "origin-a-3/agent-to-zed.bin": (
-        "ebcb40ed12f51bf9baa8868e0d05a606bc06d55b12c7ebcdcba094c149e6ecc0"
-    ),
-    "origin-a-3/relay-index.ndjson": (
-        "b3ba95effc86cefa810ab56353c9cf78d1e351f567b3b362affcc626f5aa8057"
-    ),
-    "reservations/origin-a-3.json": (
-        "0cff1592653e683b482375fdbb0855e794799e2f26e2aa6c8a1b487c822e0ae9"
-    ),
+    "attempts/origin-a-3/attempt-manifest.json": ("888d704b11365aa7dfb6d8dca1529b8f40a68ede176f901cc85292acd0065184"),
+    "attempts/origin-a-3/phase-observation.json": ("cce1fac316f5961b6e1b3a57463d3deb5119111ff9856b7a405761b459e47ff1"),
+    "origin-a-3/zed-to-agent.bin": ("df20c2d70e4a39f533d2f0552a4411ab226da33458e491f1375a8f640a8bc1e4"),
+    "origin-a-3/agent-to-zed.bin": ("ebcb40ed12f51bf9baa8868e0d05a606bc06d55b12c7ebcdcba094c149e6ecc0"),
+    "origin-a-3/relay-index.ndjson": ("b3ba95effc86cefa810ab56353c9cf78d1e351f567b3b362affcc626f5aa8057"),
+    "reservations/origin-a-3.json": ("0cff1592653e683b482375fdbb0855e794799e2f26e2aa6c8a1b487c822e0ae9"),
 }
 SCHEMA_EXECUTION_PREFLIGHT = "plan117-origin-a-fixture-v2-execution-preflight-v1"
 PRODUCTION_BASELINE_COMMIT = "2cf2f42aa7d1072f09d0678a3c75eb43516c8808"
-EXECUTION_PREFLIGHT_RELATIVE = (
-    "reports/plan-11-7-server-custody-artifacts/amendments/"
-    "origin-a-fixture-v2/execution-preflight.json"
-)
+EXECUTION_PREFLIGHT_RELATIVE = "reports/plan-11-7-server-custody-artifacts/amendments/origin-a-fixture-v2/execution-preflight.json"
 EXECUTION_IDENTITY_PATHS: tuple[str, ...] = (
     "tools/plan117_custody_contract.py",
     "tools/plan117_custody_relay.py",
@@ -138,43 +115,19 @@ EXECUTION_IDENTITY_PATHS: tuple[str, ...] = (
 )
 # Pinned private-custody originals for Task 3 (lowercase for evidence payloads).
 _ORIGIN_A_ORIGINAL_SHA256: dict[str, str] = {
-    "attempts/origin-a-1/attempt-manifest.json": (
-        "7d64d5943002b15dcd977b0bc7614fc4234f9dd6d823c1533da6a0677f9ff446"
-    ),
-    "attempts/origin-a-1/phase-observation.json": (
-        "ce358bd9e715c733766fa7080dd0cfdc26aeae3368f0ad8aedde1dd74432c725"
-    ),
-    "origin-a-1/zed-to-agent.bin": (
-        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    ),
-    "origin-a-1/agent-to-zed.bin": (
-        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    ),
-    "origin-a-1/relay-index.ndjson": (
-        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    ),
-    "attempts/origin-a-2/attempt-manifest.json": (
-        "083e0953c8d89781c8c3100545bfc2e4524e94cbbaae7b32574da4d88f597f63"
-    ),
-    "attempts/origin-a-2/phase-observation.json": (
-        "cce1fac316f5961b6e1b3a57463d3deb5119111ff9856b7a405761b459e47ff1"
-    ),
-    "origin-a-2/zed-to-agent.bin": (
-        "cd7b2463acd6dbff71f9887bdec5cbc31b3c7b28504b294859dafda14b9a53e0"
-    ),
-    "origin-a-2/agent-to-zed.bin": (
-        "dc1ae7db33d1af23d94ff3da315e4f4dd2400bb12e9e671f279565298f928ecf"
-    ),
-    "origin-a-2/relay-index.ndjson": (
-        "6d2e712d4f56c5225a2dbf5e9ce2787529d4f359aaa045b9802ff7cfcea5f610"
-    ),
+    "attempts/origin-a-1/attempt-manifest.json": ("7d64d5943002b15dcd977b0bc7614fc4234f9dd6d823c1533da6a0677f9ff446"),
+    "attempts/origin-a-1/phase-observation.json": ("ce358bd9e715c733766fa7080dd0cfdc26aeae3368f0ad8aedde1dd74432c725"),
+    "origin-a-1/zed-to-agent.bin": ("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    "origin-a-1/agent-to-zed.bin": ("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    "origin-a-1/relay-index.ndjson": ("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    "attempts/origin-a-2/attempt-manifest.json": ("083e0953c8d89781c8c3100545bfc2e4524e94cbbaae7b32574da4d88f597f63"),
+    "attempts/origin-a-2/phase-observation.json": ("cce1fac316f5961b6e1b3a57463d3deb5119111ff9856b7a405761b459e47ff1"),
+    "origin-a-2/zed-to-agent.bin": ("cd7b2463acd6dbff71f9887bdec5cbc31b3c7b28504b294859dafda14b9a53e0"),
+    "origin-a-2/agent-to-zed.bin": ("dc1ae7db33d1af23d94ff3da315e4f4dd2400bb12e9e671f279565298f928ecf"),
+    "origin-a-2/relay-index.ndjson": ("6d2e712d4f56c5225a2dbf5e9ce2787529d4f359aaa045b9802ff7cfcea5f610"),
 }
-_AMENDMENT_DIR = Path(
-    "reports/plan-11-7-server-custody-artifacts/amendments/origin-a-fixture-v2"
-)
-_DEFAULT_PRIVATE_CUSTODY_ROOT = Path(
-    r"D:\Projects\Development\Python\optimus-evidence-custody\plan117-task4-private"
-)
+_AMENDMENT_DIR = Path("reports/plan-11-7-server-custody-artifacts/amendments/origin-a-fixture-v2")
+_DEFAULT_PRIVATE_CUSTODY_ROOT = Path(r"D:\Projects\Development\Python\optimus-evidence-custody\plan117-task4-private")
 
 __all__ = (
     "EXECUTION_IDENTITY_PATHS",
@@ -272,17 +225,11 @@ def _stage_record_from_payload(payload: Mapping[str, Any]) -> StageAttemptRecord
         failure_class = FailureClass(str(payload["failure_class"]))
         ordinal = int(payload["ordinal"])
     except (KeyError, TypeError, ValueError) as exc:
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "stage_fields"
-        ) from exc
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "stage_fields") from exc
     if ordinal < 1:
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "ordinal"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "ordinal")
 
-    evidence_items = _require_evidence(
-        payload, reason="invalid_probe_attempt_supersession_chain"
-    )
+    evidence_items = _require_evidence(payload, reason="invalid_probe_attempt_supersession_chain")
     evidence = tuple(
         EvidenceReference(
             relative_path=item["relative_path"],
@@ -294,25 +241,15 @@ def _stage_record_from_payload(payload: Mapping[str, Any]) -> StageAttemptRecord
     supersedes_record_id = payload.get("supersedes_record_id")
     supersedes_sha256 = payload.get("supersedes_sha256")
     if not isinstance(supersedes_record_id, str) or not supersedes_record_id:
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "supersedes_record_id"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "supersedes_record_id")
     if not isinstance(supersedes_sha256, str) or not supersedes_sha256:
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "supersedes_sha256"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "supersedes_sha256")
     reason_code = payload.get("reason_code")
     if reason_code is not None and not isinstance(reason_code, str):
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "reason_code"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "reason_code")
     return StageAttemptRecord(
-        record_id=_require_str(
-            payload, "record_id", reason="invalid_probe_attempt_supersession_chain"
-        ),
-        run_attempt_id=_require_str(
-            payload, "run_attempt_id", reason="invalid_probe_attempt_supersession_chain"
-        ),
+        record_id=_require_str(payload, "record_id", reason="invalid_probe_attempt_supersession_chain"),
+        run_attempt_id=_require_str(payload, "run_attempt_id", reason="invalid_probe_attempt_supersession_chain"),
         stage=stage,
         ordinal=ordinal,
         status=status,
@@ -321,51 +258,33 @@ def _stage_record_from_payload(payload: Mapping[str, Any]) -> StageAttemptRecord
         evidence=evidence,
         supersedes_record_id=supersedes_record_id,
         supersedes_sha256=supersedes_sha256,
-        amendment_sha256=_require_str(
-            payload, "amendment_sha256", reason="invalid_probe_attempt_supersession_chain"
-        ),
-        created_by=_require_str(
-            payload, "created_by", reason="invalid_probe_attempt_supersession_chain"
-        ),
-        created_utc=_require_str(
-            payload, "created_utc", reason="invalid_probe_attempt_supersession_chain"
-        ),
+        amendment_sha256=_require_str(payload, "amendment_sha256", reason="invalid_probe_attempt_supersession_chain"),
+        created_by=_require_str(payload, "created_by", reason="invalid_probe_attempt_supersession_chain"),
+        created_utc=_require_str(payload, "created_utc", reason="invalid_probe_attempt_supersession_chain"),
     )
 
 
 def verify_supersession_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Offline-check one stage supersession / stage-attempt record payload."""
     if payload.get("schema") != SCHEMA_STAGE_ATTEMPT_RECORD:
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "schema"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "schema")
     record = _stage_record_from_payload(payload)
     if not sha256_hex_equal(record.amendment_sha256, ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256):
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "amendment_sha256"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "amendment_sha256")
     if record.supersedes_record_id is None or record.supersedes_sha256 is None:
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "supersedes"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "supersedes")
     if record.created_by == "tampered" or record.record_id == "tampered":
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "tampered_field"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "tampered_field")
     for key in ("run_attempt_id", "stage", "status", "failure_class", "created_utc"):
         if payload.get(key) == "tampered":
-            raise CustodyContractError(
-                "invalid_probe_attempt_supersession_chain", key
-            )
+            raise CustodyContractError("invalid_probe_attempt_supersession_chain", key)
     return dict(payload)
 
 
 def verify_supplemental_fact_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Offline-check a supplemental client/process fact record."""
     if payload.get("schema") != SCHEMA_SUPPLEMENTAL_FACT_RECORD:
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "schema"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "schema")
     for key in (
         "record_id",
         "run_attempt_id",
@@ -377,16 +296,10 @@ def verify_supplemental_fact_payload(payload: Mapping[str, Any]) -> dict[str, An
     ):
         value = payload.get(key)
         if not isinstance(value, str) or not value or value == "tampered":
-            raise CustodyContractError(
-                "invalid_probe_attempt_supersession_chain", key
-            )
+            raise CustodyContractError("invalid_probe_attempt_supersession_chain", key)
     _require_evidence(payload, reason="invalid_probe_attempt_supersession_chain")
-    if not sha256_hex_equal(
-        str(payload["amendment_sha256"]), ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256
-    ):
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "amendment_sha256"
-        )
+    if not sha256_hex_equal(str(payload["amendment_sha256"]), ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256):
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "amendment_sha256")
     return dict(payload)
 
 
@@ -394,9 +307,7 @@ def verify_stage_ledger_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Offline-check a normalized stage ledger payload and derived ordinals."""
     if payload.get("schema") != SCHEMA_STAGE_LEDGER:
         raise CustodyContractError("invalid_probe_stage_accounting", "schema")
-    if not sha256_hex_equal(
-        str(payload.get("amendment_sha256", "")), ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256
-    ):
+    if not sha256_hex_equal(str(payload.get("amendment_sha256", "")), ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256):
         raise CustodyContractError("invalid_probe_stage_accounting", "amendment_sha256")
     records_raw = payload.get("records")
     if not isinstance(records_raw, list) or not records_raw:
@@ -404,13 +315,9 @@ def verify_stage_ledger_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     records = tuple(_stage_record_from_payload(item) for item in records_raw)
     ledger = normalize_stage_ledger(records)
     if payload.get("next_correlation_ordinal") != ledger.next_correlation_ordinal:
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "next_correlation_ordinal"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "next_correlation_ordinal")
     if payload.get("next_prompt_ordinal") != ledger.next_prompt_ordinal:
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "next_prompt_ordinal"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "next_prompt_ordinal")
     return {
         "schema": SCHEMA_STAGE_LEDGER,
         "next_correlation_ordinal": ledger.next_correlation_ordinal,
@@ -428,12 +335,8 @@ def verify_run_reservation_payload(payload: Mapping[str, Any]) -> dict[str, Any]
         raise CustodyContractError("invalid_probe_stage_accounting", "run_attempt_id")
     ordinal = payload.get("correlation_ordinal")
     if ordinal != 3:
-        raise CustodyContractError(
-            "invalid_probe_retry_budget_exhausted", "correlation_ordinal"
-        )
-    if not sha256_hex_equal(
-        str(payload.get("amendment_sha256", "")), ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256
-    ):
+        raise CustodyContractError("invalid_probe_retry_budget_exhausted", "correlation_ordinal")
+    if not sha256_hex_equal(str(payload.get("amendment_sha256", "")), ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256):
         raise CustodyContractError("invalid_probe_stage_accounting", "amendment_sha256")
     return dict(payload)
 
@@ -441,22 +344,14 @@ def verify_run_reservation_payload(payload: Mapping[str, Any]) -> dict[str, Any]
 def verify_fixture_v2_identity(*, prompt_fixture: Path, workspace_root: Path) -> None:
     """Require pinned v2 prompt and root pyproject.toml digests."""
     if not prompt_fixture.is_file() or prompt_fixture.is_symlink():
-        raise CustodyContractError(
-            "invalid_probe_fixture_identity_mismatch", "prompt_fixture"
-        )
+        raise CustodyContractError("invalid_probe_fixture_identity_mismatch", "prompt_fixture")
     if not sha256_hex_equal(sha256_file(prompt_fixture), PROMPT_FIXTURE_V2_SHA256):
-        raise CustodyContractError(
-            "invalid_probe_fixture_identity_mismatch", "prompt_fixture"
-        )
+        raise CustodyContractError("invalid_probe_fixture_identity_mismatch", "prompt_fixture")
     target = workspace_root / "pyproject.toml"
     if not target.is_file() or target.is_symlink():
-        raise CustodyContractError(
-            "invalid_probe_fixture_identity_mismatch", "pyproject.toml"
-        )
+        raise CustodyContractError("invalid_probe_fixture_identity_mismatch", "pyproject.toml")
     if not sha256_hex_equal(sha256_file(target), PYPROJECT_TARGET_SHA256):
-        raise CustodyContractError(
-            "invalid_probe_fixture_identity_mismatch", "pyproject.toml"
-        )
+        raise CustodyContractError("invalid_probe_fixture_identity_mismatch", "pyproject.toml")
 
 
 def verify_origin_a_original_hashes(
@@ -468,13 +363,10 @@ def verify_origin_a_original_hashes(
     for relative, expected in expected_relative_sha256.items():
         target = originals_root / relative
         if not target.is_file() or target.is_symlink():
-            raise CustodyContractError(
-                "invalid_probe_origin_attempt_original_mismatch", relative
-            )
+            raise CustodyContractError("invalid_probe_origin_attempt_original_mismatch", relative)
         if not sha256_hex_equal(sha256_file(target), expected):
-            raise CustodyContractError(
-                "invalid_probe_origin_attempt_original_mismatch", relative
-            )
+            raise CustodyContractError("invalid_probe_origin_attempt_original_mismatch", relative)
+
 
 def verify_origin_a_fixture_v2_classifications_bundle(
     *,
@@ -488,9 +380,7 @@ def verify_origin_a_fixture_v2_classifications_bundle(
 ) -> dict[str, Any]:
     """Verify Task 3 supersessions + ledger without claiming feasibility disposition."""
     if origin_a_2_client is None:
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "origin_a_2_client"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "origin_a_2_client")
 
     verify_supersession_payload(origin_a_1_correlation)
     verify_supersession_payload(origin_a_2_correlation)
@@ -507,9 +397,7 @@ def verify_origin_a_fixture_v2_classifications_bundle(
         or a1.failure_class is not FailureClass.PERMANENT
         or a1.reason_code != "invalid_probe_relay_capture_tooling_failure"
     ):
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "origin-a-1-correlation"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "origin-a-1-correlation")
     notes_a1 = origin_a_1_correlation.get("classification_notes")
     if not isinstance(notes_a1, Mapping):
         raise CustodyContractError(
@@ -541,9 +429,7 @@ def verify_origin_a_fixture_v2_classifications_bundle(
         or a2c.status is not StageStatus.SUCCEEDED
         or a2c.failure_class is not FailureClass.NONE
     ):
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "origin-a-2-correlation"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "origin-a-2-correlation")
 
     a2p = _stage_record_from_payload(origin_a_2_prompt)
     if (
@@ -555,14 +441,10 @@ def verify_origin_a_fixture_v2_classifications_bundle(
         or a2p.failure_class is not FailureClass.PERMANENT
         or a2p.reason_code != "AMBIGUOUS_WORKSPACE_REFERENCE"
     ):
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "origin-a-2-prompt"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "origin-a-2-prompt")
 
     if origin_a_2_client.get("fact_kind") != "zed_client_crash":
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "origin_a_2_client.fact_kind"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "origin_a_2_client.fact_kind")
     if origin_a_2_client.get("reason_code") != "stop_probe_zed_client_crashed":
         raise CustodyContractError(
             "invalid_probe_attempt_supersession_chain",
@@ -583,13 +465,9 @@ def verify_origin_a_fixture_v2_classifications_bundle(
 
     ledger_info = verify_stage_ledger_payload(stage_ledger)
     if ledger_info["next_correlation_ordinal"] != 3:
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "next_correlation_ordinal"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "next_correlation_ordinal")
     if ledger_info["next_prompt_ordinal"] != 2:
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "next_prompt_ordinal"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "next_prompt_ordinal")
 
     records = stage_ledger.get("records")
     if not isinstance(records, list):
@@ -598,17 +476,11 @@ def verify_origin_a_fixture_v2_classifications_bundle(
         if not isinstance(item, Mapping):
             raise CustodyContractError("invalid_probe_stage_accounting", "records")
         if item.get("run_attempt_id") == "origin-a-4":
-            raise CustodyContractError(
-                "invalid_probe_retry_budget_exhausted", "run_attempt_id"
-            )
+            raise CustodyContractError("invalid_probe_retry_budget_exhausted", "run_attempt_id")
         if item.get("stage") == "correlation_capture" and item.get("ordinal") == 4:
-            raise CustodyContractError(
-                "invalid_probe_retry_budget_exhausted", "ordinal"
-            )
+            raise CustodyContractError("invalid_probe_retry_budget_exhausted", "ordinal")
         if item.get("record_id") == "origin-a-2-client":
-            raise CustodyContractError(
-                "invalid_probe_attempt_supersession_chain", "supplemental_in_ledger"
-            )
+            raise CustodyContractError("invalid_probe_attempt_supersession_chain", "supplemental_in_ledger")
 
     verify_origin_a_original_hashes(
         originals_root=originals_root,
@@ -658,12 +530,8 @@ def verify_origin_a_fixture_v2_classifications(
 
     amendment_root = project_root / _AMENDMENT_DIR
     paths = {
-        "origin_a_1_correlation": amendment_root
-        / "supersessions"
-        / "origin-a-1-correlation.json",
-        "origin_a_2_correlation": amendment_root
-        / "supersessions"
-        / "origin-a-2-correlation.json",
+        "origin_a_1_correlation": amendment_root / "supersessions" / "origin-a-1-correlation.json",
+        "origin_a_2_correlation": amendment_root / "supersessions" / "origin-a-2-correlation.json",
         "origin_a_2_prompt": amendment_root / "supersessions" / "origin-a-2-prompt.json",
         "origin_a_2_client": amendment_root / "supersessions" / "origin-a-2-client.json",
         "stage_ledger": amendment_root / "stage-ledger.json",
@@ -683,9 +551,7 @@ def verify_origin_a_fixture_v2_classifications(
     trigger = json.loads(trigger_path.read_text(encoding="utf-8"))
     custody_binding = trigger.get("custody_binding")
     if not isinstance(custody_binding, Mapping):
-        raise CustodyContractError(
-            "invalid_probe_origin_attempt_original_mismatch", "custody_binding"
-        )
+        raise CustodyContractError("invalid_probe_origin_attempt_original_mismatch", "custody_binding")
     private_root = originals_root
     if private_root is None:
         raw_root = custody_binding.get("private_custody_root")
@@ -704,9 +570,7 @@ def verify_origin_a_fixture_v2_classifications(
         "origin_a_fixture_v2_origin_a_2_client",
         "origin_a_fixture_v2_stage_ledger",
     }
-    found_roles = {
-        item.get("role") for item in artifacts if isinstance(item, Mapping)
-    }
+    found_roles = {item.get("role") for item in artifacts if isinstance(item, Mapping)}
     missing = required_roles - found_roles
     if missing:
         raise CustodyContractError(
@@ -750,9 +614,7 @@ def _git_rev_parse_head(project_root: Path) -> str:
     return _git_output(project_root, ["rev-parse", "HEAD"]).decode("ascii").strip()
 
 
-def _git_blob_content_sha256(
-    project_root: Path, relative_path: str, *, rev: str = "HEAD"
-) -> str:
+def _git_blob_content_sha256(project_root: Path, relative_path: str, *, rev: str = "HEAD") -> str:
     blob = _git_output(project_root, ["show", f"{rev}:{relative_path}"])
     return hashlib.sha256(blob).hexdigest()
 
@@ -783,12 +645,8 @@ def _load_origin_a_fixture_v2_classification_artifacts(
 ) -> tuple[dict[str, Any], Path]:
     amendment_root = project_root / _AMENDMENT_DIR
     paths = {
-        "origin_a_1_correlation": amendment_root
-        / "supersessions"
-        / "origin-a-1-correlation.json",
-        "origin_a_2_correlation": amendment_root
-        / "supersessions"
-        / "origin-a-2-correlation.json",
+        "origin_a_1_correlation": amendment_root / "supersessions" / "origin-a-1-correlation.json",
+        "origin_a_2_correlation": amendment_root / "supersessions" / "origin-a-2-correlation.json",
         "origin_a_2_prompt": amendment_root / "supersessions" / "origin-a-2-prompt.json",
         "origin_a_2_client": amendment_root / "supersessions" / "origin-a-2-client.json",
         "stage_ledger": amendment_root / "stage-ledger.json",
@@ -807,9 +665,7 @@ def _load_origin_a_fixture_v2_classification_artifacts(
     trigger = json.loads(trigger_path.read_text(encoding="utf-8"))
     custody_binding = trigger.get("custody_binding")
     if not isinstance(custody_binding, Mapping):
-        raise CustodyContractError(
-            "invalid_probe_origin_attempt_original_mismatch", "custody_binding"
-        )
+        raise CustodyContractError("invalid_probe_origin_attempt_original_mismatch", "custody_binding")
     private_root = originals_root
     if private_root is None:
         raw_root = custody_binding.get("private_custody_root")
@@ -830,33 +686,21 @@ def verify_execution_preflight_payload(
 ) -> None:
     """Validate execution-preflight.json against live digests (no live launch)."""
     if payload.get("schema") != SCHEMA_EXECUTION_PREFLIGHT:
-        raise CustodyContractError(
-            "invalid_probe_execution_identity_mismatch", "schema"
-        )
-    if not sha256_hex_equal(
-        str(payload.get("amendment_sha256", "")), ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256
-    ):
-        raise CustodyContractError(
-            "invalid_probe_execution_identity_mismatch", "amendment_sha256"
-        )
+        raise CustodyContractError("invalid_probe_execution_identity_mismatch", "schema")
+    if not sha256_hex_equal(str(payload.get("amendment_sha256", "")), ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256):
+        raise CustodyContractError("invalid_probe_execution_identity_mismatch", "amendment_sha256")
     head = str(payload.get("head", ""))
     if not head or head.upper() == "PENDING":
-        raise CustodyContractError(
-            "invalid_probe_execution_identity_mismatch", "head"
-        )
+        raise CustodyContractError("invalid_probe_execution_identity_mismatch", "head")
     allowed = {actual_head.lower()}
     if allowed_head_aliases:
         allowed.update(item.lower() for item in allowed_head_aliases)
     if head.lower() not in allowed:
-        raise CustodyContractError(
-            "invalid_probe_execution_identity_mismatch", "head"
-        )
+        raise CustodyContractError("invalid_probe_execution_identity_mismatch", "head")
 
     production = payload.get("production_baseline")
     if not isinstance(production, Mapping):
-        raise CustodyContractError(
-            "invalid_probe_execution_identity_mismatch", "production_baseline"
-        )
+        raise CustodyContractError("invalid_probe_execution_identity_mismatch", "production_baseline")
     if str(production.get("commit", "")) != PRODUCTION_BASELINE_COMMIT:
         raise CustodyContractError(
             "invalid_probe_execution_identity_mismatch",
@@ -870,24 +714,16 @@ def verify_execution_preflight_payload(
 
     files = payload.get("files")
     if not isinstance(files, list):
-        raise CustodyContractError(
-            "invalid_probe_execution_identity_mismatch", "files"
-        )
+        raise CustodyContractError("invalid_probe_execution_identity_mismatch", "files")
     by_path: dict[str, Mapping[str, Any]] = {}
     for index, item in enumerate(files):
         if not isinstance(item, Mapping):
-            raise CustodyContractError(
-                "invalid_probe_execution_identity_mismatch", f"files[{index}]"
-            )
+            raise CustodyContractError("invalid_probe_execution_identity_mismatch", f"files[{index}]")
         rel = str(item.get("path", ""))
         if not rel:
-            raise CustodyContractError(
-                "invalid_probe_execution_identity_mismatch", f"files[{index}].path"
-            )
+            raise CustodyContractError("invalid_probe_execution_identity_mismatch", f"files[{index}].path")
         if rel in by_path:
-            raise CustodyContractError(
-                "invalid_probe_execution_identity_mismatch", f"files[{index}].path"
-            )
+            raise CustodyContractError("invalid_probe_execution_identity_mismatch", f"files[{index}].path")
         by_path[rel] = item
 
     missing = [path for path in EXECUTION_IDENTITY_PATHS if path not in by_path]
@@ -907,9 +743,7 @@ def verify_execution_preflight_payload(
         recorded = by_path[rel]
         actual = actual_files.get(rel)
         if actual is None:
-            raise CustodyContractError(
-                "invalid_probe_execution_identity_mismatch", rel
-            )
+            raise CustodyContractError("invalid_probe_execution_identity_mismatch", rel)
         raw = str(recorded.get("raw_file_sha256", ""))
         git_blob = str(recorded.get("git_blob_sha256", ""))
         if not sha256_hex_equal(raw, actual["raw_file_sha256"]):
@@ -923,25 +757,17 @@ def verify_execution_preflight_payload(
                 f"{rel}.git_blob_sha256",
             )
         if not sha256_hex_equal(actual["raw_file_sha256"], actual["git_blob_sha256"]):
-            raise CustodyContractError(
-                "invalid_probe_execution_identity_mismatch", f"{rel}.dirty"
-            )
+            raise CustodyContractError("invalid_probe_execution_identity_mismatch", f"{rel}.dirty")
 
     fixture_pins = payload.get("fixture_pins")
     if not isinstance(fixture_pins, Mapping):
-        raise CustodyContractError(
-            "invalid_probe_execution_identity_mismatch", "fixture_pins"
-        )
-    if not sha256_hex_equal(
-        str(fixture_pins.get("prompt_fixture_v2_sha256", "")), PROMPT_FIXTURE_V2_SHA256
-    ):
+        raise CustodyContractError("invalid_probe_execution_identity_mismatch", "fixture_pins")
+    if not sha256_hex_equal(str(fixture_pins.get("prompt_fixture_v2_sha256", "")), PROMPT_FIXTURE_V2_SHA256):
         raise CustodyContractError(
             "invalid_probe_fixture_identity_mismatch",
             "fixture_pins.prompt_fixture_v2_sha256",
         )
-    if not sha256_hex_equal(
-        str(fixture_pins.get("pyproject_target_sha256", "")), PYPROJECT_TARGET_SHA256
-    ):
+    if not sha256_hex_equal(str(fixture_pins.get("pyproject_target_sha256", "")), PYPROJECT_TARGET_SHA256):
         raise CustodyContractError(
             "invalid_probe_fixture_identity_mismatch",
             "fixture_pins.pyproject_target_sha256",
@@ -949,17 +775,11 @@ def verify_execution_preflight_payload(
 
     classifications = payload.get("classifications")
     if not isinstance(classifications, Mapping):
-        raise CustodyContractError(
-            "invalid_probe_execution_identity_mismatch", "classifications"
-        )
+        raise CustodyContractError("invalid_probe_execution_identity_mismatch", "classifications")
     if classifications.get("next_correlation_ordinal") != 3:
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "next_correlation_ordinal"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "next_correlation_ordinal")
     if classifications.get("next_prompt_ordinal") != 2:
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "next_prompt_ordinal"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "next_prompt_ordinal")
 
     notes = payload.get("notes")
     if isinstance(notes, Mapping):
@@ -969,9 +789,7 @@ def verify_execution_preflight_payload(
                 "notes.feasibility_disposition_claimed",
             )
         if notes.get("live_launch") is True:
-            raise CustodyContractError(
-                "invalid_probe_execution_identity_mismatch", "notes.live_launch"
-            )
+            raise CustodyContractError("invalid_probe_execution_identity_mismatch", "notes.live_launch")
 
 
 def verify_origin_a_fixture_v2_preflight(
@@ -1005,9 +823,7 @@ def verify_origin_a_fixture_v2_preflight(
         "origin_a_fixture_v2_stage_ledger",
         "origin_a_fixture_v2_execution_preflight",
     }
-    found_roles = {
-        item.get("role") for item in artifacts if isinstance(item, Mapping)
-    }
+    found_roles = {item.get("role") for item in artifacts if isinstance(item, Mapping)}
     missing = required_roles - found_roles
     if missing:
         raise CustodyContractError(
@@ -1025,9 +841,7 @@ def verify_origin_a_fixture_v2_preflight(
         expected_original_sha256=_ORIGIN_A_ORIGINAL_SHA256,
     )
 
-    prompt_fixture = (
-        project_root / "tests/fixtures/evidence/plan117-server-custody-prompt-v2.txt"
-    )
+    prompt_fixture = project_root / "tests/fixtures/evidence/plan117-server-custody-prompt-v2.txt"
     verify_fixture_v2_identity(
         prompt_fixture=prompt_fixture,
         workspace_root=project_root,
@@ -1035,30 +849,20 @@ def verify_origin_a_fixture_v2_preflight(
 
     preflight_path = project_root / EXECUTION_PREFLIGHT_RELATIVE
     if not preflight_path.is_file() or preflight_path.is_symlink():
-        raise CustodyContractError(
-            "artifact_missing_or_symlink", str(preflight_path)
-        )
+        raise CustodyContractError("artifact_missing_or_symlink", str(preflight_path))
     preflight_text = preflight_path.read_text(encoding="utf-8")
     _reject_text_crlf(preflight_text, field_path=str(preflight_path))
     preflight = json.loads(preflight_text)
 
     head_fn = resolve_head or (lambda: _git_rev_parse_head(project_root))
-    blob_fn = resolve_git_blob_sha256 or (
-        lambda rel: _git_blob_content_sha256(project_root, rel)
-    )
-    clean_fn = resolve_production_clean or (
-        lambda: _production_src_clean_vs_baseline(
-            project_root, PRODUCTION_BASELINE_COMMIT
-        )
-    )
+    blob_fn = resolve_git_blob_sha256 or (lambda rel: _git_blob_content_sha256(project_root, rel))
+    clean_fn = resolve_production_clean or (lambda: _production_src_clean_vs_baseline(project_root, PRODUCTION_BASELINE_COMMIT))
 
     actual_files: dict[str, dict[str, str]] = {}
     for rel in EXECUTION_IDENTITY_PATHS:
         target = project_root / rel
         if not target.is_file() or target.is_symlink():
-            raise CustodyContractError(
-                "invalid_probe_execution_identity_mismatch", rel
-            )
+            raise CustodyContractError("invalid_probe_execution_identity_mismatch", rel)
         actual_files[rel] = {
             "raw_file_sha256": sha256_file(target),
             "git_blob_sha256": blob_fn(rel),
@@ -1091,10 +895,7 @@ def verify_origin_a_fixture_v2_preflight(
         "reason_codes": [
             "origin_a_fixture_v2_preflight_verified_no_disposition",
         ],
-        "verified_artifact_count": int(
-            classifications_summary["verified_artifact_count"]
-        )
-        + 1,
+        "verified_artifact_count": int(classifications_summary["verified_artifact_count"]) + 1,
     }
 
 
@@ -1126,11 +927,7 @@ def verify_origin_a3_seal_bundle(
         "next_correlation_ordinal": 3,
         "next_prompt_ordinal": 2,
     }
-    historical_expected = {
-        key: value
-        for key, value in expected_original_sha256.items()
-        if key in _ORIGIN_A_ORIGINAL_SHA256
-    }
+    historical_expected = {key: value for key, value in expected_original_sha256.items() if key in _ORIGIN_A_ORIGINAL_SHA256}
     verify_origin_a_fixture_v2_classifications_bundle(
         origin_a_1_correlation=origin_a_1_correlation,
         origin_a_2_correlation=origin_a_2_correlation,
@@ -1154,9 +951,7 @@ def verify_origin_a3_seal_bundle(
         or a3c.status is not StageStatus.SUCCEEDED
         or a3c.failure_class is not FailureClass.NONE
     ):
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "origin-a-3-correlation"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "origin-a-3-correlation")
 
     a3p = _stage_record_from_payload(origin_a_3_prompt_2)
     if (
@@ -1168,19 +963,14 @@ def verify_origin_a3_seal_bundle(
         or a3p.failure_class is not FailureClass.TRANSIENT
         or a3p.reason_code != "transient_capture"
     ):
-        raise CustodyContractError(
-            "invalid_probe_attempt_supersession_chain", "origin-a-3-prompt-2"
-        )
+        raise CustodyContractError("invalid_probe_attempt_supersession_chain", "origin-a-3-prompt-2")
 
     if origin_a_3_ungated_reprompt.get("fact_kind") != "out_of_band_same_session_reprompt":
         raise CustodyContractError(
             "invalid_probe_attempt_supersession_chain",
             "origin-a-3-ungated-reprompt.fact_kind",
         )
-    if (
-        origin_a_3_ungated_reprompt.get("reason_code")
-        != "invalid_probe_stage_accounting"
-    ):
+    if origin_a_3_ungated_reprompt.get("reason_code") != "invalid_probe_stage_accounting":
         raise CustodyContractError(
             "invalid_probe_attempt_supersession_chain",
             "origin-a-3-ungated-reprompt.reason_code",
@@ -1204,13 +994,9 @@ def verify_origin_a3_seal_bundle(
 
     ledger_info = verify_stage_ledger_payload(stage_ledger)
     if ledger_info["next_correlation_ordinal"] != 4:
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "next_correlation_ordinal"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "next_correlation_ordinal")
     if ledger_info["next_prompt_ordinal"] != 3:
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "next_prompt_ordinal"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "next_prompt_ordinal")
 
     records = stage_ledger.get("records")
     if not isinstance(records, list):
@@ -1219,35 +1005,23 @@ def verify_origin_a3_seal_bundle(
         if not isinstance(item, Mapping):
             raise CustodyContractError("invalid_probe_stage_accounting", "records")
         if item.get("run_attempt_id") == "origin-a-4":
-            raise CustodyContractError(
-                "invalid_probe_retry_budget_exhausted", "run_attempt_id"
-            )
+            raise CustodyContractError("invalid_probe_retry_budget_exhausted", "run_attempt_id")
         if item.get("stage") == "correlation_capture" and item.get("ordinal") == 4:
-            raise CustodyContractError(
-                "invalid_probe_retry_budget_exhausted", "ordinal"
-            )
+            raise CustodyContractError("invalid_probe_retry_budget_exhausted", "ordinal")
         if item.get("stage") == "post_new_prompt" and item.get("ordinal") == 3:
-            raise CustodyContractError(
-                "invalid_probe_stage_accounting", "prompt_ordinal_3_claimed"
-            )
+            raise CustodyContractError("invalid_probe_stage_accounting", "prompt_ordinal_3_claimed")
         if item.get("record_id") in {
             "origin-a-2-client",
             "origin-a-3-ungated-reprompt",
         }:
-            raise CustodyContractError(
-                "invalid_probe_attempt_supersession_chain", "supplemental_in_ledger"
-            )
+            raise CustodyContractError("invalid_probe_attempt_supersession_chain", "supplemental_in_ledger")
 
     if seal_b.get("schema") != SCHEMA_ORIGIN_A3_SEAL_B:
         raise CustodyContractError("invalid_probe_stage_accounting", "seal_b.schema")
     if seal_b.get("option") != "B":
         raise CustodyContractError("invalid_probe_stage_accounting", "seal_b.option")
-    if not sha256_hex_equal(
-        str(seal_b.get("amendment_sha256", "")), ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256
-    ):
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "seal_b.amendment_sha256"
-        )
+    if not sha256_hex_equal(str(seal_b.get("amendment_sha256", "")), ORIGIN_A_FIXTURE_V2_AMENDMENT_SHA256):
+        raise CustodyContractError("invalid_probe_stage_accounting", "seal_b.amendment_sha256")
     ending = seal_b.get("ending")
     if not isinstance(ending, Mapping):
         raise CustodyContractError("invalid_probe_stage_accounting", "seal_b.ending")
@@ -1268,9 +1042,7 @@ def verify_origin_a3_seal_bundle(
         )
     derived = seal_b.get("derived_ordinals")
     if not isinstance(derived, Mapping):
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "seal_b.derived_ordinals"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "seal_b.derived_ordinals")
     if derived.get("next_correlation_ordinal") != 4:
         raise CustodyContractError(
             "invalid_probe_stage_accounting",
@@ -1283,13 +1055,9 @@ def verify_origin_a3_seal_bundle(
         )
 
     if exchange_facts.get("schema") != SCHEMA_ORIGIN_A3_EXCHANGE_FACTS:
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "exchange_facts.schema"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "exchange_facts.schema")
     if exchange_facts.get("run_attempt_id") != "origin-a-3":
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "exchange_facts.run_attempt_id"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "exchange_facts.run_attempt_id")
     exchange_notes = exchange_facts.get("notes")
     if isinstance(exchange_notes, Mapping):
         if exchange_notes.get("origin_a_prompt_retry_gate_invoked") is not False:
@@ -1304,24 +1072,16 @@ def verify_origin_a3_seal_bundle(
             )
 
     if restore_evidence.get("schema") != SCHEMA_ORIGIN_A3_RESTORE_EVIDENCE:
-        raise CustodyContractError(
-            "settings_not_restored", "restore_evidence.schema"
-        )
+        raise CustodyContractError("settings_not_restored", "restore_evidence.schema")
     if restore_evidence.get("transaction_restored") is not True:
         raise CustodyContractError("settings_not_restored", "transaction_restored")
     completed = restore_evidence.get("completed_restore")
     if not isinstance(completed, Mapping):
         raise CustodyContractError("settings_not_restored", "completed_restore")
     if completed.get("matches_approved_preimage") is not True:
-        raise CustodyContractError(
-            "settings_not_restored", "completed_restore.matches_approved_preimage"
-        )
-    if not sha256_hex_equal(
-        str(completed.get("final_sha256", "")), SETTINGS_PREIMAGE_SHA256
-    ):
-        raise CustodyContractError(
-            "settings_not_restored", "completed_restore.final_sha256"
-        )
+        raise CustodyContractError("settings_not_restored", "completed_restore.matches_approved_preimage")
+    if not sha256_hex_equal(str(completed.get("final_sha256", "")), SETTINGS_PREIMAGE_SHA256):
+        raise CustodyContractError("settings_not_restored", "completed_restore.final_sha256")
 
     verify_origin_a_original_hashes(
         originals_root=originals_root,
@@ -1353,23 +1113,13 @@ def _load_origin_a3_seal_artifacts(
 ) -> tuple[dict[str, Any], Path]:
     amendment_root = project_root / _AMENDMENT_DIR
     paths = {
-        "origin_a_1_correlation": amendment_root
-        / "supersessions"
-        / "origin-a-1-correlation.json",
-        "origin_a_2_correlation": amendment_root
-        / "supersessions"
-        / "origin-a-2-correlation.json",
+        "origin_a_1_correlation": amendment_root / "supersessions" / "origin-a-1-correlation.json",
+        "origin_a_2_correlation": amendment_root / "supersessions" / "origin-a-2-correlation.json",
         "origin_a_2_prompt": amendment_root / "supersessions" / "origin-a-2-prompt.json",
         "origin_a_2_client": amendment_root / "supersessions" / "origin-a-2-client.json",
-        "origin_a_3_correlation": amendment_root
-        / "supersessions"
-        / "origin-a-3-correlation.json",
-        "origin_a_3_prompt_2": amendment_root
-        / "supersessions"
-        / "origin-a-3-prompt-2.json",
-        "origin_a_3_ungated_reprompt": amendment_root
-        / "supersessions"
-        / "origin-a-3-ungated-reprompt.json",
+        "origin_a_3_correlation": amendment_root / "supersessions" / "origin-a-3-correlation.json",
+        "origin_a_3_prompt_2": amendment_root / "supersessions" / "origin-a-3-prompt-2.json",
+        "origin_a_3_ungated_reprompt": amendment_root / "supersessions" / "origin-a-3-ungated-reprompt.json",
         "stage_ledger": amendment_root / "stage-ledger.json",
         "seal_b": amendment_root / "origin-a-3-seal-b.json",
         "exchange_facts": amendment_root / "origin-a-3-exchange-facts.json",
@@ -1389,9 +1139,7 @@ def _load_origin_a3_seal_artifacts(
     trigger = json.loads(trigger_path.read_text(encoding="utf-8"))
     custody_binding = trigger.get("custody_binding")
     if not isinstance(custody_binding, Mapping):
-        raise CustodyContractError(
-            "invalid_probe_origin_attempt_original_mismatch", "custody_binding"
-        )
+        raise CustodyContractError("invalid_probe_origin_attempt_original_mismatch", "custody_binding")
     private_root = originals_root
     if private_root is None:
         raw_root = custody_binding.get("private_custody_root")
@@ -1408,11 +1156,7 @@ def _verify_sealed_live_session_proof_artifact(
     artifacts: Sequence[Any],
 ) -> dict[str, Any]:
     """Verify the append-only promoted proof seal; reject secrets and live snapshot claims."""
-    proof_entries = [
-        item
-        for item in artifacts
-        if isinstance(item, Mapping) and item.get("role") == _RETRY_PROOF_ARTIFACT_ROLE
-    ]
+    proof_entries = [item for item in artifacts if isinstance(item, Mapping) and item.get("role") == _RETRY_PROOF_ARTIFACT_ROLE]
     if len(proof_entries) != 1:
         raise CustodyContractError(
             "invalid_probe_retry_proof_unavailable",
@@ -1435,9 +1179,7 @@ def _verify_sealed_live_session_proof_artifact(
                 "invalid_probe_retry_control_channel_failure",
                 "manifest.private_descriptor_promoted",
             )
-        if isinstance(loc, str) and any(
-            secret in loc for secret in ("authkey", "credential", "settings-bytes")
-        ):
+        if isinstance(loc, str) and any(secret in loc for secret in ("authkey", "credential", "settings-bytes")):
             raise CustodyContractError(
                 "invalid_probe_retry_control_channel_failure",
                 "manifest.secret_locator",
@@ -1481,9 +1223,7 @@ def _verify_sealed_live_session_proof_artifact(
             "invalid_probe_retry_proof_unavailable",
             "live_session_proof.run_attempt_id",
         )
-    secret_keys = sorted(
-        key for key in proof_payload if key in _PROMOTED_DESCRIPTOR_SECRET_KEYS
-    )
+    secret_keys = sorted(key for key in proof_payload if key in _PROMOTED_DESCRIPTOR_SECRET_KEYS)
     if secret_keys:
         raise CustodyContractError(
             "invalid_probe_retry_control_channel_failure",
@@ -1504,10 +1244,7 @@ def _verify_sealed_live_session_proof_artifact(
             "invalid_probe_retry_proof_unavailable",
             "live_session_proof.outcome",
         )
-    if (
-        proof_payload.get("reason_code")
-        != "blocked_probe_same_session_prompt_retry_unavailable"
-    ):
+    if proof_payload.get("reason_code") != "blocked_probe_same_session_prompt_retry_unavailable":
         raise CustodyContractError(
             "invalid_probe_retry_proof_unavailable",
             "live_session_proof.reason_code",
@@ -1574,9 +1311,7 @@ def verify_origin_a3(
         "origin_a_fixture_v2_origin_a_3_settings_restore",
         _RETRY_PROOF_ARTIFACT_ROLE,
     }
-    found_roles = {
-        item.get("role") for item in artifacts if isinstance(item, Mapping)
-    }
+    found_roles = {item.get("role") for item in artifacts if isinstance(item, Mapping)}
     missing = required_roles - found_roles
     if missing:
         raise CustodyContractError(
@@ -1607,9 +1342,7 @@ def verify_origin_a3(
     )
     summary["checkpoint"] = ORIGIN_A_3_CHECKPOINT
     summary["retry_preflight"] = retry_summary
-    summary["reason_codes"] = list(summary.get("reason_codes", [])) + list(
-        retry_summary["reason_codes"]
-    )
+    summary["reason_codes"] = list(summary.get("reason_codes", [])) + list(retry_summary["reason_codes"])
     summary["verified_artifact_count"] = int(summary["verified_artifact_count"]) + 1
     return summary
 
@@ -1651,9 +1384,7 @@ def verify_origin_a_fixture_v2_final(
         "origin_a_fixture_v2_feasibility_json",
         _RETRY_PROOF_ARTIFACT_ROLE,
     }
-    found_roles = {
-        item.get("role") for item in artifacts if isinstance(item, Mapping)
-    }
+    found_roles = {item.get("role") for item in artifacts if isinstance(item, Mapping)}
     missing = required_roles - found_roles
     if missing:
         raise CustodyContractError(
@@ -1684,27 +1415,19 @@ def verify_origin_a_fixture_v2_final(
     )
     summary["retry_preflight"] = retry_summary
 
-    report_path = (
-        project_root / "reports/plan-11-7-server-custody-artifacts/evidence-report.json"
-    )
+    report_path = project_root / "reports/plan-11-7-server-custody-artifacts/evidence-report.json"
     if not report_path.is_file() or report_path.is_symlink():
         raise CustodyContractError("artifact_missing_or_symlink", str(report_path))
     report = json.loads(report_path.read_text(encoding="utf-8"))
     if report.get("outcome") != "indeterminate":
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "evidence_report.outcome"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "evidence_report.outcome")
     reason_codes = report.get("reason_codes")
     if not isinstance(reason_codes, list) or "invalid_probe_stage_accounting" not in reason_codes:
-        raise CustodyContractError(
-            "invalid_probe_stage_accounting", "evidence_report.reason_codes"
-        )
+        raise CustodyContractError("invalid_probe_stage_accounting", "evidence_report.reason_codes")
 
     feasibility_json = project_root / "reports/plan-11-7-server-custody-feasibility.json"
     if not feasibility_json.is_file() or feasibility_json.is_symlink():
-        raise CustodyContractError(
-            "artifact_missing_or_symlink", str(feasibility_json)
-        )
+        raise CustodyContractError("artifact_missing_or_symlink", str(feasibility_json))
     feasibility = json.loads(feasibility_json.read_text(encoding="utf-8"))
     if feasibility.get("corrected_origin_a_dod_success") is not False:
         raise CustodyContractError(
@@ -1727,9 +1450,7 @@ def verify_origin_a_fixture_v2_final(
         raise CustodyContractError("artifact_missing_or_symlink", str(feasibility_md))
 
     if not _production_src_clean_vs_baseline(project_root, PRODUCTION_BASELINE_COMMIT):
-        raise CustodyContractError(
-            "invalid_probe_execution_identity_mismatch", "production_baseline.clean"
-        )
+        raise CustodyContractError("invalid_probe_execution_identity_mismatch", "production_baseline.clean")
 
     summary["checkpoint"] = ORIGIN_A_FIXTURE_V2_FINAL_CHECKPOINT
     summary["reason_codes"] = [
@@ -1768,17 +1489,11 @@ def verify_approval_equivalence(path: Path) -> dict[str, Any]:
     if payload.get("schema") != SCHEMA_APPROVAL_EQUIVALENCE:
         raise CustodyContractError("invalid_approval_equivalence_schema", "schema")
     if payload.get("equivalent") is not True:
-        raise CustodyContractError(
-            "invalid_probe_relay_environment_mismatch", "equivalent"
-        )
+        raise CustodyContractError("invalid_probe_relay_environment_mismatch", "equivalent")
     if payload.get("final_reason_code") != "AUTHORIZED":
-        raise CustodyContractError(
-            "invalid_probe_relay_environment_mismatch", "final_reason_code"
-        )
+        raise CustodyContractError("invalid_probe_relay_environment_mismatch", "final_reason_code")
     if payload.get("record_hmac_verified") is not True:
-        raise CustodyContractError(
-            "invalid_probe_relay_environment_mismatch", "record_hmac_verified"
-        )
+        raise CustodyContractError("invalid_probe_relay_environment_mismatch", "record_hmac_verified")
     return payload
 
 
@@ -1998,9 +1713,7 @@ def verify_retry_preflight_offline(
         )
     next_correlation_ordinal = stage_ledger.get("next_correlation_ordinal")
     next_prompt_ordinal = stage_ledger.get("next_prompt_ordinal")
-    if not isinstance(next_correlation_ordinal, int) or not isinstance(
-        next_prompt_ordinal, int
-    ):
+    if not isinstance(next_correlation_ordinal, int) or not isinstance(next_prompt_ordinal, int):
         raise CustodyContractError(
             "invalid_probe_retry_ledger_unavailable",
             "derived_ordinals",
@@ -2051,9 +1764,7 @@ def verify_retry_preflight_offline(
     wants_accepted = _claim_requests_accepted(claim)
     wants_second_failure = _claim_requests_second_prompt_failure(claim)
     hardcoded = isinstance(claim, Mapping) and claim.get("hardcoded") is True
-    live_supported = (
-        isinstance(claim, Mapping) and claim.get("supported_by_live_attestation") is True
-    )
+    live_supported = isinstance(claim, Mapping) and claim.get("supported_by_live_attestation") is True
 
     if claim is not None and isinstance(claim, Mapping):
         if claim.get("settings_mutated") is True:
@@ -2274,10 +1985,7 @@ def verify_retry_preflight_offline(
                 next_prompt_ordinal,
                 field_path="next_prompt_ordinal",
             )
-            reason = (
-                prompt_outcome.get("reason_code")
-                or "invalid_probe_retry_second_prompt_failure"
-            )
+            reason = prompt_outcome.get("reason_code") or "invalid_probe_retry_second_prompt_failure"
             if wants_accepted:
                 raise CustodyContractError(
                     "invalid_probe_retry_second_prompt_failure",

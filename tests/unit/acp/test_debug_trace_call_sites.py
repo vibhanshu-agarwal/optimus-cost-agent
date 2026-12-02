@@ -112,10 +112,7 @@ def _calls_for(tree, location):
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
         and node.func.id == "acp_debug_log"
-        and any(
-            kw.arg == "location" and isinstance(kw.value, ast.Constant) and kw.value.value == location
-            for kw in node.keywords
-        )
+        and any(kw.arg == "location" and isinstance(kw.value, ast.Constant) and kw.value.value == location for kw in node.keywords)
     ]
 
 
@@ -126,18 +123,21 @@ def test_call_inventory_is_exactly_the_classified_sites():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "acp_debug_log":
-                [location] = [
-                    kw.value.value for kw in node.keywords if kw.arg == "location" and isinstance(kw.value, ast.Constant)
-                ]
+                [location] = [kw.value.value for kw in node.keywords if kw.arg == "location" and isinstance(kw.value, ast.Constant)]
                 assert location not in found, f"duplicate location {location}"
                 found.add(location)
     assert found == set(HOT) | set(WARM) | set(COLD) | {MCP_REPORTER, REDIS_REPORTER}
 
 
 def test_supplier_failure_injection_covers_all_import_bound_sinks():
-    bound = {module for name, module in tuple(sys.modules.items())
-             if name.startswith('optimus.') and module is not None and module is not debug_trace
-             and vars(module).get('acp_debug_log') is debug_trace.acp_debug_log}
+    bound = {
+        module
+        for name, module in tuple(sys.modules.items())
+        if name.startswith("optimus.")
+        and module is not None
+        and module is not debug_trace
+        and vars(module).get("acp_debug_log") is debug_trace.acp_debug_log
+    }
     assert bound == set(BOUND_LOG_MODULES)
 
 
@@ -158,11 +158,7 @@ def _diagnostic_statement(location):
 
 def _mcp_reporter():
     path, tree = _source_tree(MCP_REPORTER)
-    [function] = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "report_mcp_cleanup_incomplete"
-    ]
+    [function] = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "report_mcp_cleanup_incomplete"]
     module = ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[]))
     return compile(module, str(path), "exec")
 
@@ -205,11 +201,38 @@ class _NoPayloadReads(dict):
 
 # Every diagnostic input any classified site names. Opaque here; real-shaped below.
 INPUT_NAMES = (
-    "method", "params", "request_id", "message", "wire", "pending_permission_id", "operation_id", "exc",
-    "notification", "session_id", "request", "run_id", "turn_seq", "planning_result", "permission_result",
-    "approved_result", "turn", "result", "update_payload", "tool_call", "tool_call_id", "payload",
-    "completed_plan", "message_payload", "self", "planning_turn", "wire_attempt", "response", "decision", "call",
-    "entry", "event",
+    "method",
+    "params",
+    "request_id",
+    "message",
+    "wire",
+    "pending_permission_id",
+    "operation_id",
+    "exc",
+    "notification",
+    "session_id",
+    "request",
+    "run_id",
+    "turn_seq",
+    "planning_result",
+    "permission_result",
+    "approved_result",
+    "turn",
+    "result",
+    "update_payload",
+    "tool_call",
+    "tool_call_id",
+    "payload",
+    "completed_plan",
+    "message_payload",
+    "self",
+    "planning_turn",
+    "wire_attempt",
+    "response",
+    "decision",
+    "call",
+    "entry",
+    "event",
 )
 
 
@@ -241,8 +264,14 @@ def _opaque_namespace(sink):
 
 
 def _run_result(**changes):
-    values = dict(run_id="run-1", session_id="session-1", execution_mode=ExecutionMode.AGENT,
-                  status=AgentRunStatus.COMPLETED, final_state="completed", output_text="done")
+    values = dict(
+        run_id="run-1",
+        session_id="session-1",
+        execution_mode=ExecutionMode.AGENT,
+        status=AgentRunStatus.COMPLETED,
+        final_state="completed",
+        output_text="done",
+    )
     values.update(changes)
     return AgentRunResult(**values)
 
@@ -253,22 +282,39 @@ def _real_namespace(sink):
         DiagnosticLevel=debug_trace.DiagnosticLevel,
         acp_debug_log=sink,
         debug_trace_enabled=debug_trace.debug_trace_enabled,
-        method="session/prompt", request_id=7, pending_permission_id=None, operation_id="op-1",
+        method="session/prompt",
+        request_id=7,
+        pending_permission_id=None,
+        operation_id="op-1",
         accepted_result={"approved": True},
-        session_id="session-1", run_id="run-1", turn_seq=2,
-        params={"z": 1, "a": 2}, message={"id": 7, "result": {"approved": True}},
-        wire={"result": {"stopReason": "end_turn"}}, notification={"params": {"sessionId": "session-1"}},
-        request={"id": 7}, exc=RuntimeError("harmless diagnostic"),
-        planning_result=_run_result(plan_hash="plan-1", tool_calls=(
-            AgentToolCall(tool_name="file_reader", summary="read"), AgentToolCall(tool_name="other", summary="other"))),
+        session_id="session-1",
+        run_id="run-1",
+        turn_seq=2,
+        params={"z": 1, "a": 2},
+        message={"id": 7, "result": {"approved": True}},
+        wire={"result": {"stopReason": "end_turn"}},
+        notification={"params": {"sessionId": "session-1"}},
+        request={"id": 7},
+        exc=RuntimeError("harmless diagnostic"),
+        planning_result=_run_result(
+            plan_hash="plan-1",
+            tool_calls=(AgentToolCall(tool_name="file_reader", summary="read"), AgentToolCall(tool_name="other", summary="other")),
+        ),
         permission_result={"outcome": "approved", "metadata": {"z": 1, "a": 2}},
         approved_result=_run_result(mutation_count=1, tool_calls=(AgentToolCall(tool_name="file_writer", summary="write"),)),
-        result=_run_result(), turn=AcpPromptTurn(session_id="session-1", turn_seq=2, turn_control=TurnControl(session_id="session-1", turn_seq=2)),
-        update_payload={"update": {"entries": []}}, payload={"update": {"sessionUpdate": "tool_call", "status": "completed"}},
-        tool_call=AgentToolCall(tool_name="file_writer", summary="write"), tool_call_id="tool-1",
-        completed_plan={"update": {"entries": [{}]}}, message_payload={"update": {"sessionUpdate": "agent_message_chunk"}},
-        self=SimpleNamespace(_run_id="run-1", _session_id="session-1"), planning_turn=1, wire_attempt=1,
-        response=SimpleNamespace(output_text="prosé"), decision=SimpleNamespace(mcp_operation="call"),
+        result=_run_result(),
+        turn=AcpPromptTurn(session_id="session-1", turn_seq=2, turn_control=TurnControl(session_id="session-1", turn_seq=2)),
+        update_payload={"update": {"entries": []}},
+        payload={"update": {"sessionUpdate": "tool_call", "status": "completed"}},
+        tool_call=AgentToolCall(tool_name="file_writer", summary="write"),
+        tool_call_id="tool-1",
+        completed_plan={"update": {"entries": [{}]}},
+        message_payload={"update": {"sessionUpdate": "agent_message_chunk"}},
+        self=SimpleNamespace(_run_id="run-1", _session_id="session-1"),
+        planning_turn=1,
+        wire_attempt=1,
+        response=SimpleNamespace(output_text="prosé"),
+        decision=SimpleNamespace(mcp_operation="call"),
         call=SimpleNamespace(authorization_outcome="HOLD"),
     )
 
@@ -276,39 +322,77 @@ def _real_namespace(sink):
 EXPECTED = {
     HOT[0]: {"method": "session/prompt", "param_keys": ["a", "z"]},
     HOT[1]: {"request_id": 7, "method": "session/prompt", "param_keys": ["a", "z"], "has_toolCall": False},
-    HOT[2]: {"request_id": 7, "has_result": True, "has_error": False, "mapped_to_cancelled": False,
-             "propagated_error": False},
+    HOT[2]: {"request_id": 7, "has_result": True, "has_error": False, "mapped_to_cancelled": False, "propagated_error": False},
     HOT[3]: {"request_id": 7, "method": "session/prompt", "pending_permission_id": None, "operation_id": "op-1"},
     HOT[4]: {"request_id": 7, "method": "session/prompt", "has_error": False, "stop_reason": "end_turn"},
     HOT[5]: {"id": 7, "has_result": True, "has_error": False},
-    HOT[6]: {"session_id": "session-1", "tool_call_id": "tool-1", "session_update": "tool_call",
-             "tool_name": "file_writer", "status": "completed"},
-    WARM[0]: {"request_id": 7, "method": "session/prompt", "pending_permission_id": None,
-              "exception_type": "RuntimeError", "exception_message": "harmless diagnostic"},
+    HOT[6]: {
+        "session_id": "session-1",
+        "tool_call_id": "tool-1",
+        "session_update": "tool_call",
+        "tool_name": "file_writer",
+        "status": "completed",
+    },
+    WARM[0]: {
+        "request_id": 7,
+        "method": "session/prompt",
+        "pending_permission_id": None,
+        "exception_type": "RuntimeError",
+        "exception_message": "harmless diagnostic",
+    },
     WARM[1]: {"session_id": "session-1"},
     WARM[2]: {"session_id": "session-1", "request_id": 7, "run_id": "run-1", "turn_seq": 2},
     WARM[3]: {"run_id": "run-1", "status": "completed", "plan_hash": "plan-1", "read_tool_calls": 1},
-    WARM[4]: {"run_id": "run-1", "outcome": "approved", "has_metadata": True,
-              "metadata_keys": ["a", "z"], "top_level_keys": ["metadata", "outcome"]},
-    WARM[5]: {"run_id": "run-1", "status": "completed", "mutation_count": 1, "tool_call_count": 1,
-              "tool_names": ["file_writer"]},
+    WARM[4]: {
+        "run_id": "run-1",
+        "outcome": "approved",
+        "has_metadata": True,
+        "metadata_keys": ["a", "z"],
+        "top_level_keys": ["metadata", "outcome"],
+    },
+    WARM[5]: {"run_id": "run-1", "status": "completed", "mutation_count": 1, "tool_call_count": 1, "tool_names": ["file_writer"]},
     WARM[6]: {"run_id": "run-1", "provenance": "peer", "reason": "CLIENT_REJECTED_OUTBOUND"},
     WARM[7]: {"session_id": "session-1", "run_id": "run-1", "param_keys": ["a", "z"], "has_toolCall": False},
     WARM[8]: {"session_id": "session-1", "update_keys": ["entries"], "has_entries": True},
-    WARM[9]: {"session_id": "session-1", "plan_entry_count": 1, "message_preview": "done",
-              "has_agent_message_chunk": True},
-    WARM[10]: {"run_id": "run-1", "session_id": "session-1", "planning_turn": 1, "wire_attempt": 1,
-               "error_type": "RuntimeError"},
-    WARM[11]: {"run_id": "run-1", "session_id": "session-1", "stop_reason": "PLANNING_READ_FILE_NOT_FOUND",
-               "rejected_path": "policy.txt", "start_byte": 0, "end_byte": 1024},
+    WARM[9]: {"session_id": "session-1", "plan_entry_count": 1, "message_preview": "done", "has_agent_message_chunk": True},
+    WARM[10]: {"run_id": "run-1", "session_id": "session-1", "planning_turn": 1, "wire_attempt": 1, "error_type": "RuntimeError"},
+    WARM[11]: {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "stop_reason": "PLANNING_READ_FILE_NOT_FOUND",
+        "rejected_path": "policy.txt",
+        "start_byte": 0,
+        "end_byte": 1024,
+    },
     # output_bytes counts UTF-8 bytes: "prosé" is 5 characters, 6 bytes.
-    WARM[12]: {"run_id": "run-1", "session_id": "session-1", "planning_turn": 1, "kind": "UNPARSEABLE",
-               "output_bytes": 6, "reason_code": "GRAMMAR_UNRECOGNIZED"},
-    WARM[13]: {"run_id": "run-1", "session_id": "session-1", "planning_turn": 1, "kind": "MCP_TOOL",
-               "output_bytes": 6, "mcp_operation": "call", "authorization_outcome": "HOLD"},
-    RETENTION_SITE: {"event": "retired", "session_id": "session-" + "a" * 32, "phase": "QUARANTINED",
-                     "uses": 0, "retained_count": 1, "reason": "EXPLICIT_REMOVE", "elapsed_seconds": 2.0,
-                     "failures": ("SESSION_CLOSE_FAILED",), "failure_fact": {"class": "OSError", "errno": 5}},
+    WARM[12]: {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "planning_turn": 1,
+        "kind": "UNPARSEABLE",
+        "output_bytes": 6,
+        "reason_code": "GRAMMAR_UNRECOGNIZED",
+    },
+    WARM[13]: {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "planning_turn": 1,
+        "kind": "MCP_TOOL",
+        "output_bytes": 6,
+        "mcp_operation": "call",
+        "authorization_outcome": "HOLD",
+    },
+    RETENTION_SITE: {
+        "event": "retired",
+        "session_id": "session-" + "a" * 32,
+        "phase": "QUARANTINED",
+        "uses": 0,
+        "retained_count": 1,
+        "reason": "EXPLICIT_REMOVE",
+        "elapsed_seconds": 2.0,
+        "failures": ("SESSION_CLOSE_FAILED",),
+        "failure_fact": {"class": "OSError", "errno": 5},
+    },
 }
 PERSISTED_EXPECTED = {RETENTION_SITE: {**EXPECTED[RETENTION_SITE], "failures": ["SESSION_CLOSE_FAILED"]}}
 MESSAGES = {WARM[0]: "client request failed"}
@@ -328,12 +412,20 @@ def _site_namespace(location, sink):
     elif location == RETENTION_SITE:
         owner = SimpleNamespace(retained_count=1, _diagnostic_time=lambda: 6.0)
         owner._elapsed_seconds = MethodType(retention_module.SessionRetentionOwner._elapsed_seconds, owner)
-        namespace.update(event='retired', level=debug_trace.DiagnosticLevel.ERROR,
+        namespace.update(
+            event="retired",
+            level=debug_trace.DiagnosticLevel.ERROR,
             self=owner,
-            entry=SimpleNamespace(session=SimpleNamespace(session_id='session-' + 'a' * 32), phase='QUARANTINED',
-                uses=0, reason=retention_module.RetirementReason.EXPLICIT_REMOVE, created=4.0,
-                result=SimpleNamespace(close=retention_module.SessionCloseResult(('SESSION_CLOSE_FAILED',), False)),
-                failure_fact={'class': 'OSError', 'errno': 5}))
+            entry=SimpleNamespace(
+                session=SimpleNamespace(session_id="session-" + "a" * 32),
+                phase="QUARANTINED",
+                uses=0,
+                reason=retention_module.RetirementReason.EXPLICIT_REMOVE,
+                created=4.0,
+                result=SimpleNamespace(close=retention_module.SessionCloseResult(("SESSION_CLOSE_FAILED",), False)),
+                failure_fact={"class": "OSError", "errno": 5},
+            ),
+        )
     return namespace
 
 
@@ -370,11 +462,7 @@ def test_disabled_hot_path_does_not_even_call_sink(location, tmp_path):
 
 def _redis_reporter():
     path, tree = _source_tree(REDIS_REPORTER)
-    [function] = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "report_redis_cleanup_incomplete"
-    ]
+    [function] = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "report_redis_cleanup_incomplete"]
     module = ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[]))
     return compile(module, str(path), "exec")
 
@@ -386,7 +474,11 @@ def test_disabled_redis_reporter_reads_no_runtime_fields(tmp_path):
     def payload_must_not_run(runtime):
         raise _DiagnosticInputRead("redis_cleanup_payload was evaluated with tracing disabled")
 
-    namespace = {"DiagnosticLevel": debug_trace.DiagnosticLevel, "acp_debug_log": debug_trace.acp_debug_log, "redis_cleanup_payload": payload_must_not_run}
+    namespace = {
+        "DiagnosticLevel": debug_trace.DiagnosticLevel,
+        "acp_debug_log": debug_trace.acp_debug_log,
+        "redis_cleanup_payload": payload_must_not_run,
+    }
     exec(_redis_reporter(), namespace)
     try:
         namespace["report_redis_cleanup_incomplete"](_Opaque(), "incomplete")
@@ -398,7 +490,11 @@ def test_disabled_redis_reporter_reads_no_runtime_fields(tmp_path):
 def test_disabled_mcp_reporter_builds_no_fields(tmp_path):
     """Classification stays with the caller; the reporter's field reads are diagnostic-only."""
     configure_debug_trace(enabled=False, log_path=tmp_path / "mcp.ndjson")
-    namespace = {"DiagnosticLevel": debug_trace.DiagnosticLevel, "acp_debug_log": debug_trace.acp_debug_log, "MCPSupervisorState": MCPSupervisorState}
+    namespace = {
+        "DiagnosticLevel": debug_trace.DiagnosticLevel,
+        "acp_debug_log": debug_trace.acp_debug_log,
+        "MCPSupervisorState": MCPSupervisorState,
+    }
     exec(_mcp_reporter(), namespace)
     try:
         namespace["report_mcp_cleanup_incomplete"](_Opaque(), "incomplete")
@@ -491,7 +587,11 @@ def test_exception_diagnostic_has_static_message_and_redacted_lazy_detail(tmp_pa
 def test_enabled_mcp_reporter_fields_and_sentinels(tmp_path):
     path = tmp_path / "mcp.ndjson"
     configure_debug_trace(enabled=True, log_path=path)
-    namespace = {"DiagnosticLevel": debug_trace.DiagnosticLevel, "acp_debug_log": debug_trace.acp_debug_log, "MCPSupervisorState": MCPSupervisorState}
+    namespace = {
+        "DiagnosticLevel": debug_trace.DiagnosticLevel,
+        "acp_debug_log": debug_trace.acp_debug_log,
+        "MCPSupervisorState": MCPSupervisorState,
+    }
     exec(_mcp_reporter(), namespace)
     reporter = namespace["report_mcp_cleanup_incomplete"]
     outcome = ClientMcpShutdownOutcome(
@@ -509,7 +609,11 @@ def test_enabled_mcp_reporter_fields_and_sentinels(tmp_path):
 def test_enabled_mcp_reporter_field_failure_is_contained(tmp_path):
     path = tmp_path / "mcp.ndjson"
     configure_debug_trace(enabled=True, log_path=path)
-    namespace = {"DiagnosticLevel": debug_trace.DiagnosticLevel, "acp_debug_log": debug_trace.acp_debug_log, "MCPSupervisorState": MCPSupervisorState}
+    namespace = {
+        "DiagnosticLevel": debug_trace.DiagnosticLevel,
+        "acp_debug_log": debug_trace.acp_debug_log,
+        "MCPSupervisorState": MCPSupervisorState,
+    }
     exec(_mcp_reporter(), namespace)
 
     class _Failing:
@@ -594,7 +698,9 @@ async def test_channel_diagnostic_failure_does_not_disturb_settlement(tmp_path, 
     def broken_redaction(value):
         raise RuntimeError("redaction blew up")
 
-    monkeypatch.setattr(debug_trace, "redact_for_telemetry", create_autospec(debug_trace.redact_for_telemetry, side_effect=broken_redaction))
+    monkeypatch.setattr(
+        debug_trace, "redact_for_telemetry", create_autospec(debug_trace.redact_for_telemetry, side_effect=broken_redaction)
+    )
     writer = _Writer()
     channel = NdjsonOutboundChannel(writer)
     await channel.notify("session/update", {"k": 1})
@@ -622,8 +728,10 @@ def _supplier_breaker():
     def breaker(**kwargs):
         data = kwargs.get("data")
         if callable(data):
+
             def exploding():
                 raise RuntimeError("supplier blew up")
+
             kwargs = {**kwargs, "data": exploding}
         return real(**kwargs)
 
@@ -638,7 +746,9 @@ def _apply_condition(condition, monkeypatch, tmp_path):
         configure_debug_trace(enabled=True, log_path=path)
     elif condition == "redaction-fails":
         configure_debug_trace(enabled=True, log_path=path)
-        monkeypatch.setattr(debug_trace, "redact_for_telemetry", create_autospec(debug_trace.redact_for_telemetry, side_effect=_broken_redaction))
+        monkeypatch.setattr(
+            debug_trace, "redact_for_telemetry", create_autospec(debug_trace.redact_for_telemetry, side_effect=_broken_redaction)
+        )
     elif condition == "supplier-fails":
         configure_debug_trace(enabled=True, log_path=path)
         breaker = _supplier_breaker()
@@ -680,22 +790,43 @@ async def _full_session(tmp_path):
     writer = MemoryLineWriter()
     serve_task = asyncio.create_task(configured.server.serve_ndjson(reader, writer))
     try:
-        await reader.send({
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": True, "writeTextFile": True}},
-                       "clientInfo": {"name": "zed", "version": "1.0.0"}},
-        })
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": 1,
+                    "clientCapabilities": {"fs": {"readTextFile": True, "writeTextFile": True}},
+                    "clientInfo": {"name": "zed", "version": "1.0.0"},
+                },
+            }
+        )
         await asyncio.wait_for(writer.wait_for_response(1), timeout=5)
-        await reader.send({"jsonrpc": "2.0", "id": 2, "method": "session/new",
-                           "params": {"cwd": str(tmp_path.resolve()), "mcpServers": []}})
+        await reader.send(
+            {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(tmp_path.resolve()), "mcpServers": []}}
+        )
         session_id = (await asyncio.wait_for(writer.wait_for_response(2), timeout=5))["result"]["sessionId"]
-        await reader.send({"jsonrpc": "2.0", "id": 3, "method": "session/prompt",
-                           "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Add a docstring"}]}})
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Add a docstring"}]},
+            }
+        )
         permission_request = await asyncio.wait_for(writer.wait_for_request("session/request_permission"), timeout=5)
         plan_hash = permission_request["params"]["options"][0]["metadata"]["planHash"]
-        await reader.send({"jsonrpc": "2.0", "id": permission_request["id"],
-                           "result": {"outcome": {"outcome": "selected", "optionId": "approve"},
-                                      "metadata": {"approvalId": "approval-1", "planHash": plan_hash}}})
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": permission_request["id"],
+                "result": {
+                    "outcome": {"outcome": "selected", "optionId": "approve"},
+                    "metadata": {"approvalId": "approval-1", "planHash": plan_hash},
+                },
+            }
+        )
         prompt_response = await asyncio.wait_for(writer.wait_for_response(3), timeout=5)
         assert prompt_response["result"]["stopReason"] == "end_turn"
         reader.close()
@@ -750,7 +881,11 @@ async def test_request_exception_path_still_delivers_internal_error(condition, t
     async def exploding(self, request, *, ownership_slot=None):
         raise RuntimeError("Authorization: Bearer " + "fixture-secret")
 
-    monkeypatch.setattr(server_module.AcpDuplexAdapter, "handle_client_request", create_autospec(server_module.AcpDuplexAdapter.handle_client_request, side_effect=exploding))
+    monkeypatch.setattr(
+        server_module.AcpDuplexAdapter,
+        "handle_client_request",
+        create_autospec(server_module.AcpDuplexAdapter.handle_client_request, side_effect=exploding),
+    )
     reader = StdioNdjsonLineReader(io.BytesIO(b'{"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{}}\n'))
     writer = _CapturingWriter()
     await asyncio.wait_for(configured.server.serve_ndjson(reader, writer), timeout=5)
@@ -827,9 +962,7 @@ def test_planning_nonprogress_outcome_is_unchanged_under_diagnostic_failure(cond
     from tests.unit.agent.test_planning_loop_runner import ScriptingGateway, _runner
 
     path = _apply_condition(condition, monkeypatch, tmp_path)
-    gateway = ScriptingGateway(
-        [("Here is prose only.", Decimal("0.001"), "gw-1"), ("Still just prose.", Decimal("0.001"), "gw-2")]
-    )
+    gateway = ScriptingGateway([("Here is prose only.", Decimal("0.001"), "gw-1"), ("Still just prose.", Decimal("0.001"), "gw-2")])
     result = _runner(tmp_path, gateway=gateway).run(
         run_id="run-nonprogress", session_id="session-nonprogress", task="Update target.py", initial_workspace_context=""
     )

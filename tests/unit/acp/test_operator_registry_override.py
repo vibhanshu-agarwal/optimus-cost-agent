@@ -194,6 +194,7 @@ def _run_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approval: obje
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
+
     def read_durable(self, digest):
         if isinstance(approval, BaseException):
             raise approval
@@ -223,9 +224,7 @@ def test_run_gateway_refuses_a_registry_no_durable_approval_binds(tmp_path: Path
     assert (code, spawned) == (2, []) and "MODEL_REGISTRY_NOT_APPROVED" in err
 
 
-@pytest.mark.parametrize(
-    "code", ["LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED", "HMAC_KEY_MISSING", "HMAC_KEY_INVALID"]
-)
+@pytest.mark.parametrize("code", ["LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED", "HMAC_KEY_MISSING", "HMAC_KEY_INVALID"])
 def test_run_gateway_reports_an_approval_store_failure_not_a_missing_approval(tmp_path: Path, monkeypatch, code: str) -> None:
     """#433: the store's own failures reach the CLI's typed handler instead of reading as "approve first"."""
     from optimus.acp.launch_approvals import ApprovalError
@@ -314,13 +313,17 @@ def test_the_launch_gate_refuses_a_budget_override_before_anything_is_approved(
     paths = resolve_authorized_operator_paths(workspace_root=tmp_path, snapshot_values=snapshot.values, platform_name=sys.platform)
     store = KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path / ".optimus-runtime")
     with pytest.raises(LaunchGateError) as caught:
-        resolve_launch_candidate(snapshot=snapshot, workspace_state=resolve_workspace_security_state(tmp_path), operator_paths=paths, hmac_key=store.hmac_key)
+        resolve_launch_candidate(
+            snapshot=snapshot, workspace_state=resolve_workspace_security_state(tmp_path), operator_paths=paths, hmac_key=store.hmac_key
+        )
     assert (caught.value.code, caught.value.detail) == ("MODEL_REGISTRY_INVALID", "OVERRIDE_BUDGET_REFUSED")
     assert keyring._store == before  # nothing approved or written
 
 
 @pytest.mark.parametrize("auto", [False, True])
-def test_run_gateway_refuses_a_budget_override_before_signing_or_spawning(tmp_path: Path, trusted_budget: Path, monkeypatch, auto: bool) -> None:
+def test_run_gateway_refuses_a_budget_override_before_signing_or_spawning(
+    tmp_path: Path, trusted_budget: Path, monkeypatch, auto: bool
+) -> None:
     _budget_override(tmp_path / "config", EQUAL)
     signed: list = []
     monkeypatch.setattr(launch_approval_cli, "build_gateway_child_manifest", lambda **kwargs: signed.append(kwargs))
@@ -331,7 +334,12 @@ def test_run_gateway_refuses_a_budget_override_before_signing_or_spawning(tmp_pa
 @pytest.mark.parametrize("value", _BUDGETS)
 @pytest.mark.parametrize("auto", [False, True])
 def test_the_gateway_refuses_to_start_with_a_budget_override(
-    tmp_path: Path, trusted_budget: Path, started: list, capsys, auto: bool, value: str  # noqa: F811
+    tmp_path: Path,
+    trusted_budget: Path,
+    started: list,  # noqa: F811
+    capsys,
+    auto: bool,
+    value: str,
 ) -> None:
     path = _budget_override(tmp_path / "config", value)
     argv = ["--bind-host", "127.0.0.1", "--port", "8765", "--registry-override", str(path), "--manifest", _manifest(None)]

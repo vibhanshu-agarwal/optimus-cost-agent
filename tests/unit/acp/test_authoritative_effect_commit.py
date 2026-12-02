@@ -169,9 +169,7 @@ class _FailingToolCallChannel(RecordingOutboundChannel):
 class _ApprovedTurn:
     """A real AgentRunner behind the ACP adapter, with an approved single prompt."""
 
-    def __init__(
-        self, tmp_path: Path, plan_text: str, *, outbound: RecordingOutboundChannel | None = None, ordinary: bool = False
-    ) -> None:
+    def __init__(self, tmp_path: Path, plan_text: str, *, outbound: RecordingOutboundChannel | None = None, ordinary: bool = False) -> None:
         self.shell_calls: list[list[str]] = []
         self.settlements: list[Any] = []
         self.gateway = _PlanGateway(plan_text)
@@ -294,9 +292,7 @@ async def test_session_cancel_between_approved_write_and_test_commits_partial_ef
     _assert_bound_when_ordinary(turn, ordinary)
 
 
-async def test_a_cancelled_turn_that_ends_without_a_commit_still_settles_partial(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_cancelled_turn_that_ends_without_a_commit_still_settles_partial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "example.py").write_text("old\n", encoding="utf-8")
     turn = _ApprovedTurn(tmp_path, "WRITE example.py\nnew\nTEST pytest -q", outbound=_FailingToolCallChannel())
     await turn.open()

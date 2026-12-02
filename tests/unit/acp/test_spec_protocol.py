@@ -68,8 +68,6 @@ async def _rpc(adapter, request, ownership_slot=None):
     return envelope.response
 
 
-
-
 class _FakeKeyring:
     def __init__(self) -> None:
         self._store: dict[tuple[str, str], str] = {}
@@ -261,18 +259,30 @@ async def test_a_new_prompt_requires_the_shared_gateway_to_prove_its_identity(tm
         outbound=outbound,
         borrowed_gateway_check=check,
     )
-    session_id = (await _rpc(adapter, {
-        "jsonrpc": "2.0", "id": 1, "method": "session/new",
-        "params": {"cwd": str(tmp_path), "mcpServers": []},
-    }))["result"]["sessionId"]
+    session_id = (
+        await _rpc(
+            adapter,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "session/new",
+                "params": {"cwd": str(tmp_path), "mcpServers": []},
+            },
+        )
+    )["result"]["sessionId"]
     conversation = sessions.get(session_id).conversation
     initial_history = tuple(conversation.records)
 
     async def prompt(request_id, text):
-        return await _rpc(adapter, {
-            "jsonrpc": "2.0", "id": request_id, "method": "session/prompt",
-            "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]},
-        })
+        return await _rpc(
+            adapter,
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]},
+            },
+        )
 
     assert (await prompt(2, "While the Gateway is gone"))["result"]["stopReason"] == "end_turn"
     assert (await prompt(3, "While the wrong Gateway is listening"))["result"]["stopReason"] == "end_turn"
@@ -305,19 +315,37 @@ async def test_prompt_cancel_during_gateway_identity_check_prevents_dispatch(tmp
         outbound=_recording_outbound(),
         borrowed_gateway_check=check,
     )
-    session_id = (await _rpc(adapter, {
-        "jsonrpc": "2.0", "id": 1, "method": "session/new",
-        "params": {"cwd": str(tmp_path), "mcpServers": []},
-    }))["result"]["sessionId"]
-    prompt = asyncio.create_task(_rpc(adapter, {
-        "jsonrpc": "2.0", "id": 2, "method": "session/prompt",
-        "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Do not dispatch"}]},
-    }))
+    session_id = (
+        await _rpc(
+            adapter,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "session/new",
+                "params": {"cwd": str(tmp_path), "mcpServers": []},
+            },
+        )
+    )["result"]["sessionId"]
+    prompt = asyncio.create_task(
+        _rpc(
+            adapter,
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Do not dispatch"}]},
+            },
+        )
+    )
     try:
         assert await asyncio.to_thread(entered.wait, 5)
-        await adapter.handle_client_notification({
-            "jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id},
-        })
+        await adapter.handle_client_notification(
+            {
+                "jsonrpc": "2.0",
+                "method": "session/cancel",
+                "params": {"sessionId": session_id},
+            }
+        )
     finally:
         release.set()
     assert (await asyncio.wait_for(prompt, 5))["result"]["stopReason"] == "cancelled"
@@ -335,18 +363,17 @@ async def test_session_prompt_applies_max_planning_turns_override(tmp_path):
         max_planning_turns=resolve_max_planning_turns({"OPTIMUS_MAX_PLANNING_TURNS": "1"}),
     )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
-    await _rpc(adapter,
+    await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 2,
             "method": "session/prompt",
             "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Add a docstring"}]},
-        }
+        },
     )
 
     assert runner.requests[0].max_planning_turns == 1
@@ -362,18 +389,17 @@ async def test_session_prompt_uses_default_max_planning_turns_when_unset(tmp_pat
         max_planning_turns=resolve_max_planning_turns({}),
     )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
-    await _rpc(adapter,
+    await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 2,
             "method": "session/prompt",
             "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Add a docstring"}]},
-        }
+        },
     )
 
     assert runner.requests[0].max_planning_turns == 3
@@ -408,9 +434,7 @@ async def test_session_prompt_never_lets_optimus_live_max_cost_usd_override_agen
         outbound=_recording_outbound(),
     )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
     # Set an aggressive OPTIMUS_LIVE_MAX_COST_USD in the real process
@@ -420,13 +444,14 @@ async def test_session_prompt_never_lets_optimus_live_max_cost_usd_override_agen
     previous = os.environ.get("OPTIMUS_LIVE_MAX_COST_USD")
     os.environ["OPTIMUS_LIVE_MAX_COST_USD"] = "999.00"
     try:
-        await _rpc(adapter,
+        await _rpc(
+            adapter,
             {
                 "jsonrpc": "2.0",
                 "id": 2,
                 "method": "session/prompt",
                 "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Add a docstring"}]},
-            }
+            },
         )
     finally:
         if previous is None:
@@ -446,7 +471,8 @@ async def test_initialize_returns_spec_capabilities(tmp_path):
         outbound=outbound,
     )
 
-    response = await _rpc(adapter,
+    response = await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 1,
@@ -456,7 +482,7 @@ async def test_initialize_returns_spec_capabilities(tmp_path):
                 "clientCapabilities": {"fs": {"readTextFile": True, "writeTextFile": True}, "terminal": True},
                 "clientInfo": {"name": "zed", "version": "1.0.0"},
             },
-        }
+        },
     )
 
     assert response["result"]["protocolVersion"] == ACP_PROTOCOL_VERSION
@@ -478,14 +504,17 @@ async def test_initialize_returns_spec_capabilities(tmp_path):
 async def test_session_prompt_sends_permission_request_and_keeps_prompt_pending(tmp_path):
     runner = FakeRunner()
     outbound = _recording_outbound()
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound)
-    new_response = await _rpc(adapter,
-        {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound
+    )
+    new_response = await _rpc(
+        adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
     )
     session_id = new_response["result"]["sessionId"]
 
     prompt_task = asyncio.create_task(
-        _rpc(adapter,
+        _rpc(
+            adapter,
             {
                 "jsonrpc": "2.0",
                 "id": 2,
@@ -494,7 +523,7 @@ async def test_session_prompt_sends_permission_request_and_keeps_prompt_pending(
                     "sessionId": session_id,
                     "prompt": [{"type": "text", "text": "Add a docstring"}],
                 },
-            }
+            },
         )
     )
     await outbound.wait_for_request("session/request_permission")
@@ -524,15 +553,16 @@ async def test_session_prompt_sends_permission_request_and_keeps_prompt_pending(
 async def test_permission_response_replays_approved_plan_before_prompt_response(tmp_path):
     runner = FakeRunner()
     outbound = _recording_outbound()
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound)
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound
+    )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
     prompt_task = asyncio.create_task(
-        _rpc(adapter,
+        _rpc(
+            adapter,
             {
                 "jsonrpc": "2.0",
                 "id": 2,
@@ -541,7 +571,7 @@ async def test_permission_response_replays_approved_plan_before_prompt_response(
                     "sessionId": session_id,
                     "prompt": [{"type": "text", "text": "Add a docstring"}],
                 },
-            }
+            },
         )
     )
     permission_request = await outbound.wait_for_request("session/request_permission")
@@ -565,10 +595,7 @@ async def test_permission_response_replays_approved_plan_before_prompt_response(
     assert tool_calls
     assert "toolCallId" in tool_calls[0]
     assert "toolCall" not in tool_calls[0]
-    assert all(
-        notification["params"]["update"]["sessionUpdate"] != "tool_call_update"
-        for notification in outbound.notifications
-    )
+    assert all(notification["params"]["update"]["sessionUpdate"] != "tool_call_update" for notification in outbound.notifications)
     message_chunks = [
         notification["params"]["update"]
         for notification in outbound.notifications
@@ -588,15 +615,16 @@ async def test_permission_response_replays_approved_plan_before_prompt_response(
 async def test_permission_cancel_option_does_not_execute_plan(tmp_path):
     runner = FakeRunner()
     outbound = _recording_outbound()
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound)
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound
+    )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
     prompt_task = asyncio.create_task(
-        _rpc(adapter,
+        _rpc(
+            adapter,
             {
                 "jsonrpc": "2.0",
                 "id": 2,
@@ -605,7 +633,7 @@ async def test_permission_cancel_option_does_not_execute_plan(tmp_path):
                     "sessionId": session_id,
                     "prompt": [{"type": "text", "text": "Add a docstring"}],
                 },
-            }
+            },
         )
     )
     permission_request = await outbound.wait_for_request("session/request_permission")
@@ -624,14 +652,15 @@ async def test_permission_cancel_option_does_not_execute_plan(tmp_path):
 
 async def test_session_cancel_resolves_prompt_and_pending_permission(tmp_path):
     outbound = _recording_outbound()
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(FakeRunner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound)
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(FakeRunner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound
+    )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
     prompt_task = asyncio.create_task(
-        _rpc(adapter,
+        _rpc(
+            adapter,
             {
                 "jsonrpc": "2.0",
                 "id": 2,
@@ -640,7 +669,7 @@ async def test_session_cancel_resolves_prompt_and_pending_permission(tmp_path):
                     "sessionId": session_id,
                     "prompt": [{"type": "text", "text": "Add a docstring"}],
                 },
-            }
+            },
         )
     )
     permission_request = await outbound.wait_for_request("session/request_permission")
@@ -666,16 +695,15 @@ async def test_client_calling_session_update_or_request_permission_is_method_not
         outbound=_recording_outbound(),
     )
 
-    update_response = await _rpc(adapter,
-        {"jsonrpc": "2.0", "id": 1, "method": "session/update", "params": {"sessionId": "session-1"}}
-    )
-    permission_response = await _rpc(adapter,
+    update_response = await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/update", "params": {"sessionId": "session-1"}})
+    permission_response = await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 2,
             "method": "session/request_permission",
             "params": {"sessionId": "session-1"},
-        }
+        },
     )
 
     assert update_response["error"]["code"] == METHOD_NOT_FOUND
@@ -713,12 +741,11 @@ async def test_workspace_context_failure_surfaces_corrective_refusal_message(tmp
         outbound=outbound,
     )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
-    response = await _rpc(adapter,
+    response = await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 2,
@@ -727,7 +754,7 @@ async def test_workspace_context_failure_surfaces_corrective_refusal_message(tmp
                 "sessionId": session_id,
                 "prompt": [{"type": "text", "text": "Add a docstring to example.py"}],
             },
-        }
+        },
     )
 
     # end_turn, not refusal: Zed rewinds a refused turn and shows only a generic banner (Plan 12.13 Task 4, live Zed)
@@ -743,9 +770,7 @@ async def test_workspace_context_failure_surfaces_corrective_refusal_message(tmp
 
 async def test_unparseable_plan_completion_does_not_echo_raw_model_output(tmp_path):
     raw_sentinel = "UNIQUE_RAW_MODEL_SENTINEL_XYZ"
-    corrective_text = (
-        "Planning stopped after repeated responses that did not match the required directive grammar."
-    )
+    corrective_text = "Planning stopped after repeated responses that did not match the required directive grammar."
 
     class UnparseablePlanRunner:
         def run(self, request, *, planning_progress_observer=None, **runtime_kwargs):
@@ -773,12 +798,11 @@ async def test_unparseable_plan_completion_does_not_echo_raw_model_output(tmp_pa
         outbound=outbound,
     )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
-    response = await _rpc(adapter,
+    response = await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 2,
@@ -787,7 +811,7 @@ async def test_unparseable_plan_completion_does_not_echo_raw_model_output(tmp_pa
                 "sessionId": session_id,
                 "prompt": [{"type": "text", "text": "Do work"}],
             },
-        }
+        },
     )
 
     messages = [
@@ -861,13 +885,12 @@ async def test_multi_turn_planning_emits_progress_before_final_permission(tmp_pa
         outbound=outbound,
     )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
     prompt_task = asyncio.create_task(
-        _rpc(adapter,
+        _rpc(
+            adapter,
             {
                 "jsonrpc": "2.0",
                 "id": 2,
@@ -876,7 +899,7 @@ async def test_multi_turn_planning_emits_progress_before_final_permission(tmp_pa
                     "sessionId": session_id,
                     "prompt": [{"type": "text", "text": "Edit large.py"}],
                 },
-            }
+            },
         )
     )
     permission_request = await outbound.wait_for_request("session/request_permission")
@@ -929,12 +952,11 @@ async def test_planning_failure_emits_end_turn_without_permission(tmp_path):
         outbound=outbound,
     )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
-    response = await _rpc(adapter,
+    response = await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 2,
@@ -943,7 +965,7 @@ async def test_planning_failure_emits_end_turn_without_permission(tmp_path):
                 "sessionId": session_id,
                 "prompt": [{"type": "text", "text": "Edit large.py"}],
             },
-        }
+        },
     )
 
     assert response["result"]["stopReason"] == "end_turn"
@@ -987,12 +1009,11 @@ async def test_planning_model_refused_emits_sanitized_text_without_permission(tm
         outbound=outbound,
     )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
-    response = await _rpc(adapter,
+    response = await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 2,
@@ -1001,7 +1022,7 @@ async def test_planning_model_refused_emits_sanitized_text_without_permission(tm
                 "sessionId": session_id,
                 "prompt": [{"type": "text", "text": "Edit large.py"}],
             },
-        }
+        },
     )
 
     assert response["result"]["stopReason"] == "end_turn"
@@ -1061,13 +1082,12 @@ async def test_superseded_approval_hash_does_not_execute_plan(tmp_path):
         outbound=outbound,
     )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
     prompt_task = asyncio.create_task(
-        _rpc(adapter,
+        _rpc(
+            adapter,
             {
                 "jsonrpc": "2.0",
                 "id": 2,
@@ -1076,7 +1096,7 @@ async def test_superseded_approval_hash_does_not_execute_plan(tmp_path):
                     "sessionId": session_id,
                     "prompt": [{"type": "text", "text": "Add a docstring"}],
                 },
-            }
+            },
         )
     )
     permission_request = await outbound.wait_for_request("session/request_permission")
@@ -1096,8 +1116,7 @@ async def test_superseded_approval_hash_does_not_execute_plan(tmp_path):
     write_calls = [
         item
         for item in outbound.notifications
-        if item["params"]["update"].get("sessionUpdate") == "tool_call"
-        and item["params"]["update"].get("kind") == "edit"
+        if item["params"]["update"].get("sessionUpdate") == "tool_call" and item["params"]["update"].get("kind") == "edit"
     ]
     assert write_calls == []
 
@@ -1168,34 +1187,32 @@ async def test_concurrent_sessions_route_planning_progress_to_own_session_only(t
         outbound=outbound,
     )
     session_a = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
     session_b = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
     prompt_a = asyncio.create_task(
-        _rpc(adapter,
+        _rpc(
+            adapter,
             {
                 "jsonrpc": "2.0",
                 "id": 3,
                 "method": "session/prompt",
                 "params": {"sessionId": session_a, "prompt": [{"type": "text", "text": "Edit large-a.py"}]},
-            }
+            },
         )
     )
     prompt_b = asyncio.create_task(
-        _rpc(adapter,
+        _rpc(
+            adapter,
             {
                 "jsonrpc": "2.0",
                 "id": 4,
                 "method": "session/prompt",
                 "params": {"sessionId": session_b, "prompt": [{"type": "text", "text": "Edit large-b.py"}]},
-            }
+            },
         )
     )
 
@@ -1252,12 +1269,11 @@ async def test_planning_observation_overflow_emits_end_turn_not_internal_error(t
         outbound=outbound,
     )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
-    response = await _rpc(adapter,
+    response = await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 2,
@@ -1266,7 +1282,7 @@ async def test_planning_observation_overflow_emits_end_turn_not_internal_error(t
                 "sessionId": session_id,
                 "prompt": [{"type": "text", "text": "Edit large.py"}],
             },
-        }
+        },
     )
 
     assert "error" not in response
@@ -1277,8 +1293,7 @@ async def test_planning_observation_overflow_emits_end_turn_not_internal_error(t
         if item["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
     ]
     assert messages[-1] == (
-        "Planning stopped because carried observation evidence exceeds the allowed budget."
-        + AGENT_MESSAGE_BLOCK_SEPARATOR
+        "Planning stopped because carried observation evidence exceeds the allowed budget." + AGENT_MESSAGE_BLOCK_SEPARATOR
     )
     assert outbound.requests == []
 
@@ -1292,10 +1307,7 @@ def test_cost_unknown_is_a_terminal_planning_stop() -> None:
 
 async def test_unknown_cost_emits_end_turn_without_permission_request(tmp_path):
     """PLANNING_GATEWAY_COST_UNKNOWN returns end_turn with corrective text and no permission."""
-    corrective_text = (
-        "Planning stopped because a gateway attempt cost could not be verified; "
-        "no further retry was dispatched."
-    )
+    corrective_text = "Planning stopped because a gateway attempt cost could not be verified; no further retry was dispatched."
 
     class UnknownCostRunner:
         def run(self, request, *, planning_progress_observer=None, **runtime_kwargs):
@@ -1325,12 +1337,11 @@ async def test_unknown_cost_emits_end_turn_without_permission_request(tmp_path):
         outbound=outbound,
     )
     session_id = (
-        await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-        )
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     )["result"]["sessionId"]
 
-    response = await _rpc(adapter,
+    response = await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 2,
@@ -1339,7 +1350,7 @@ async def test_unknown_cost_emits_end_turn_without_permission_request(tmp_path):
                 "sessionId": session_id,
                 "prompt": [{"type": "text", "text": "Do work"}],
             },
-        }
+        },
     )
 
     assert response["result"]["stopReason"] == "end_turn"
@@ -1434,7 +1445,9 @@ def _test_sdk_adapter(supervisor, *, operations=None, process_control=None, cata
             if operations is not None:
                 operations.append("open")
             return InitializeResult(
-                protocolVersion="2025-11-25", instructions="", capabilities=ServerCapabilities(),
+                protocolVersion="2025-11-25",
+                instructions="",
+                capabilities=ServerCapabilities(),
                 serverInfo=Implementation(name="tools", version="0", description=""),
             )
 
@@ -1493,9 +1506,7 @@ async def test_session_new_absent_or_empty_mcp_servers_is_exact_noop(tmp_path):
         {"cwd": str(tmp_path)},
         {"cwd": str(tmp_path), "mcpServers": []},
     ):
-        response = await _rpc(adapter,
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": params}
-        )
+        response = await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": params})
         assert "result" in response
         assert outbound.requests == []
         session = sessions.get(response["result"]["sessionId"])
@@ -1514,7 +1525,8 @@ async def test_session_new_malformed_mcp_servers_removes_provisional_session(tmp
         outbound=outbound,
         client_mcp_runtime=_client_mcp_runtime_for_tests(tmp_path),
     )
-    response = await _rpc(adapter,
+    response = await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 1,
@@ -1526,7 +1538,7 @@ async def test_session_new_malformed_mcp_servers_removes_provisional_session(tmp
                     {"type": "http", "name": "tools", "url": "https://mcp.example.com/v2"},
                 ],
             },
-        }
+        },
     )
     assert "error" in response
     assert response["error"]["code"] == -32600
@@ -1557,13 +1569,14 @@ async def test_session_new_endpoint_the_url_parser_rejects_is_an_invalid_request
         outbound=outbound,
         client_mcp_runtime=_client_mcp_runtime_for_tests(tmp_path),
     )
-    response = await _rpc(adapter,
+    response = await _rpc(
+        adapter,
         {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "session/new",
             "params": {"cwd": str(tmp_path), "mcpServers": [{"type": "http", "name": "tools", "url": url}]},
-        }
+        },
     )
     assert response["error"] == {"code": -32600, "message": "invalid request"}
     assert sessions._sessions == {}
@@ -1583,7 +1596,8 @@ async def test_session_new_awaits_transport_permission_with_opaque_safe_fields(t
 
     async def _drive():
         task = asyncio.create_task(
-            _rpc(adapter,
+            _rpc(
+                adapter,
                 {
                     "jsonrpc": "2.0",
                     "id": 1,
@@ -1599,7 +1613,7 @@ async def test_session_new_awaits_transport_permission_with_opaque_safe_fields(t
                             }
                         ],
                     },
-                }
+                },
             )
         )
         request = await outbound.wait_for_request("session/request_permission")
@@ -1642,18 +1656,17 @@ async def test_session_new_attaches_lazy_resolver_without_opening_transport(tmp_
 
     try:
         new_task = asyncio.create_task(
-            _rpc(duplex,
+            _rpc(
+                duplex,
                 {
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "session/new",
                     "params": {
                         "cwd": str(tmp_path),
-                        "mcpServers": [
-                            {"type": "http", "name": "tools", "url": "https://mcp.example.com/v1"}
-                        ],
+                        "mcpServers": [{"type": "http", "name": "tools", "url": "https://mcp.example.com/v1"}],
                     },
-                }
+                },
             )
         )
         permission = await outbound.wait_for_request("session/request_permission")
@@ -1667,10 +1680,13 @@ async def test_session_new_attaches_lazy_resolver_without_opening_transport(tmp_
         assert operations == []
         assert runtime.sdk_adapter._connections == {}
         assert session.client_mcp_state.tool_service._lookup("tools") is None
-        assert object.__getattribute__(
-            session.client_mcp_state.tool_service,
-            "_resolution_attempts",
-        ) == set()
+        assert (
+            object.__getattribute__(
+                session.client_mcp_state.tool_service,
+                "_resolution_attempts",
+            )
+            == set()
+        )
 
         request = PreToolRequest(
             run_id="run-1",
@@ -1733,18 +1749,17 @@ async def test_real_client_mcp_runtime_composes_lazily_through_guard_and_tears_d
 
     try:
         new_task = asyncio.create_task(
-            _rpc(duplex,
+            _rpc(
+                duplex,
                 {
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "session/new",
                     "params": {
                         "cwd": str(tmp_path),
-                        "mcpServers": [
-                            {"type": "http", "name": "tools", "url": "https://mcp.example.com/v1"}
-                        ],
+                        "mcpServers": [{"type": "http", "name": "tools", "url": "https://mcp.example.com/v1"}],
                     },
-                }
+                },
             )
         )
         transport_permission = await outbound.wait_for_request("session/request_permission")
@@ -1931,18 +1946,17 @@ async def test_session_new_timeout_and_reject_keep_usable_session_unavailable(tm
 
     async def _drive_timeout():
         task = asyncio.create_task(
-            _rpc(adapter,
+            _rpc(
+                adapter,
                 {
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "session/new",
                     "params": {
                         "cwd": str(tmp_path),
-                        "mcpServers": [
-                            {"type": "http", "name": "tools", "url": "https://mcp.example.com/v1"}
-                        ],
+                        "mcpServers": [{"type": "http", "name": "tools", "url": "https://mcp.example.com/v1"}],
                     },
-                }
+                },
             )
         )
         await outbound.wait_for_request("session/request_permission")
@@ -1968,18 +1982,17 @@ async def test_session_new_timeout_and_reject_keep_usable_session_unavailable(tm
 
     async def _drive_reject():
         task = asyncio.create_task(
-            _rpc(adapter2,
+            _rpc(
+                adapter2,
                 {
                     "jsonrpc": "2.0",
                     "id": 2,
                     "method": "session/new",
                     "params": {
                         "cwd": str(tmp_path),
-                        "mcpServers": [
-                            {"type": "http", "name": "tools", "url": "https://mcp.example.com/v1"}
-                        ],
+                        "mcpServers": [{"type": "http", "name": "tools", "url": "https://mcp.example.com/v1"}],
                     },
-                }
+                },
             )
         )
         request = await outbound2.wait_for_request("session/request_permission")
@@ -2002,9 +2015,7 @@ async def test_session_load_still_method_not_found(tmp_path):
         sessions=InMemoryAcpSpecSessionStore(),
         outbound=_recording_outbound(),
     )
-    response = await _rpc(adapter,
-        {"jsonrpc": "2.0", "id": 9, "method": "session/load", "params": {"sessionId": "x"}}
-    )
+    response = await _rpc(adapter, {"jsonrpc": "2.0", "id": 9, "method": "session/load", "params": {"sessionId": "x"}})
     assert response["error"]["code"] == METHOD_NOT_FOUND
 
 
@@ -2143,23 +2154,43 @@ async def test_session_new_failure_releases_closed_state_id(tmp_path, monkeypatc
         raise RuntimeError("controlled resolver attachment failure")
 
     if failure == "disposition":
-        monkeypatch.setattr(ClientMcpDisposition, "disposition_for_new_session", create_autospec(ClientMcpDisposition.disposition_for_new_session, side_effect=disposition_error))
+        monkeypatch.setattr(
+            ClientMcpDisposition,
+            "disposition_for_new_session",
+            create_autospec(ClientMcpDisposition.disposition_for_new_session, side_effect=disposition_error),
+        )
     elif failure == "resolver":
-        monkeypatch.setattr(ClientMcpDisposition, "disposition_for_new_session", create_autospec(ClientMcpDisposition.disposition_for_new_session, side_effect=return_provisional))
-        monkeypatch.setattr(ClientMcpDisposition, "attach_runtime_resolver", create_autospec(ClientMcpDisposition.attach_runtime_resolver, side_effect=resolver_error))
+        monkeypatch.setattr(
+            ClientMcpDisposition,
+            "disposition_for_new_session",
+            create_autospec(ClientMcpDisposition.disposition_for_new_session, side_effect=return_provisional),
+        )
+        monkeypatch.setattr(
+            ClientMcpDisposition,
+            "attach_runtime_resolver",
+            create_autospec(ClientMcpDisposition.attach_runtime_resolver, side_effect=resolver_error),
+        )
 
     adapter = AcpDuplexAdapter(
-        runner=checked_agent_runner(FakeRunner()), workspace_root=tmp_path, sessions=sessions,
-        outbound=outbound, client_mcp_runtime=runtime,
+        runner=checked_agent_runner(FakeRunner()),
+        workspace_root=tmp_path,
+        sessions=sessions,
+        outbound=outbound,
+        client_mcp_runtime=runtime,
     )
     servers = [{"type": "http", "name": "tools", "url": "https://mcp.example.com/v1", "headers": []}]
     if failure == "configuration":
         servers.append({**servers[0], "url": "https://mcp.example.com/v2"})
     try:
-        response = await _rpc(adapter, {
-            "jsonrpc": "2.0", "id": 1, "method": "session/new",
-            "params": {"cwd": str(tmp_path), "mcpServers": servers},
-        })
+        response = await _rpc(
+            adapter,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "session/new",
+                "params": {"cwd": str(tmp_path), "mcpServers": servers},
+            },
+        )
         assert response["error"]["code"] == -32600
         expected_message = "client MCP runtime not configured" if failure == "runtime-missing" else "invalid request"
         assert response["error"]["message"] == expected_message
@@ -2172,7 +2203,7 @@ async def test_session_new_failure_releases_closed_state_id(tmp_path, monkeypatc
             assert closed_states[0] is returned_states[0]
             assert closed_states[1] is not returned_states[0]
             assert closed_states[0].session_id == closed_states[1].session_id
-        elif failure == 'configuration':
+        elif failure == "configuration":
             assert len(closed_states) == 2
             assert closed_states[0] is not closed_states[1]
             assert closed_states[0].prepare_owned_close().result.result() == ()
@@ -2195,9 +2226,7 @@ async def test_close_all_closes_session_states_exactly_once(tmp_path):
         outbound=outbound,
         client_mcp_runtime=runtime,
     )
-    response = await _rpc(adapter,
-        {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-    )
+    response = await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
     session = sessions.get(response["result"]["sessionId"])
     closes = {"n": 0}
     session.client_mcp_state.register_close_hook(lambda: closes.__setitem__("n", closes["n"] + 1))
@@ -2208,16 +2237,20 @@ async def test_close_all_closes_session_states_exactly_once(tmp_path):
 
 async def test_bound_adapter_sync_close_prechecks_before_cancelling(tmp_path):
     sessions = InMemoryAcpSpecSessionStore()
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(FakeRunner()), workspace_root=tmp_path,
-                               sessions=sessions, outbound=_recording_outbound(),
-                               client_mcp_runtime=_client_mcp_runtime_for_tests(tmp_path))
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(FakeRunner()),
+        workspace_root=tmp_path,
+        sessions=sessions,
+        outbound=_recording_outbound(),
+        client_mcp_runtime=_client_mcp_runtime_for_tests(tmp_path),
+    )
     owner = adapter.retention
     session = sessions.create(cwd=tmp_path)
     state = session.client_mcp_state = ClientMcpSessionState(session.session_id)
     closed = []
-    state.register_close_hook(lambda: closed.append('closed'))
+    state.register_close_hook(lambda: closed.append("closed"))
     lease = owner.acquire(session.session_id)
-    with pytest.raises(RuntimeError, match='requires await aclose'):
+    with pytest.raises(RuntimeError, match="requires await aclose"):
         adapter.close_all()
     assert adapter._closed is False
     assert closed == [] and sessions.get(session.session_id) is session
@@ -2225,7 +2258,7 @@ async def test_bound_adapter_sync_close_prechecks_before_cancelling(tmp_path):
     adapter.close_all()
     adapter.close_all()
     await adapter.aclose()
-    assert closed == ['closed'] and owner.retained_count == 0
+    assert closed == ["closed"] and owner.retained_count == 0
 
 
 async def test_bound_store_sync_failure_survives_adapter_aclose(tmp_path):
@@ -2236,28 +2269,32 @@ async def test_bound_store_sync_failure_survives_adapter_aclose(tmp_path):
 
     sessions = InMemoryAcpSpecSessionStore()
 
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(FakeRunner()), workspace_root=tmp_path,
-                               sessions=sessions, outbound=_recording_outbound(),
-                               client_mcp_runtime=_client_mcp_runtime_for_tests(tmp_path),
-                               session_retention_policy=SessionRetentionPolicy(1))
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(FakeRunner()),
+        workspace_root=tmp_path,
+        sessions=sessions,
+        outbound=_recording_outbound(),
+        client_mcp_runtime=_client_mcp_runtime_for_tests(tmp_path),
+        session_retention_policy=SessionRetentionPolicy(1),
+    )
     owner = adapter.retention
     session = sessions.create(cwd=tmp_path)
     state = session.client_mcp_state = ClientMcpSessionState(session.session_id)
     closed = []
 
     def fail():
-        closed.append('failed')
-        raise RuntimeError('owned close failure')
+        closed.append("failed")
+        raise RuntimeError("owned close failure")
 
     state.register_close_hook(fail)
     adapter.close_all()
-    first, = await owner.drain()
+    (first,) = await owner.drain()
     assert first.status is RetirementStatus.QUARANTINED
-    with pytest.raises(RuntimeError, match='session cleanup incomplete'):
+    with pytest.raises(RuntimeError, match="session cleanup incomplete"):
         await adapter.aclose()
     assert await owner.drain() == (first,)
-    assert state.prepare_owned_close().result.result() == ('SESSION_CLOSE_FAILED',)
-    assert owner.retained_count == 1 and closed == ['failed']
+    assert state.prepare_owned_close().result.result() == ("SESSION_CLOSE_FAILED",)
+    assert owner.retained_count == 1 and closed == ["failed"]
 
 
 async def test_session_prompt_threads_client_mcp_service_without_serializing(tmp_path):
@@ -2289,18 +2326,17 @@ async def test_session_prompt_threads_client_mcp_service_without_serializing(tmp
 
     async def _drive():
         task = asyncio.create_task(
-            _rpc(adapter,
+            _rpc(
+                adapter,
                 {
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "session/new",
                     "params": {
                         "cwd": str(tmp_path),
-                        "mcpServers": [
-                            {"type": "http", "name": "tools", "url": "https://mcp.example.com/v1"}
-                        ],
+                        "mcpServers": [{"type": "http", "name": "tools", "url": "https://mcp.example.com/v1"}],
                     },
-                }
+                },
             )
         )
         request = await outbound.wait_for_request("session/request_permission")
@@ -2315,13 +2351,14 @@ async def test_session_prompt_threads_client_mcp_service_without_serializing(tmp
     before = len(outbound.requests)
 
     prompt_task = asyncio.create_task(
-        _rpc(adapter,
+        _rpc(
+            adapter,
             {
                 "jsonrpc": "2.0",
                 "id": 2,
                 "method": "session/prompt",
                 "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Add a docstring"}]},
-            }
+            },
         )
     )
     while len(outbound.requests) <= before:
@@ -2617,9 +2654,7 @@ async def test_cap_closed_refusal_is_explanatory_not_jsonrpc_error(tmp_path):
     assert response["result"]["stopReason"] == "end_turn"
     assert session.conversation.disposition is ConversationDisposition.CAP_CLOSED
     assert session.conversation.records == before
-    assert any(
-        n["params"]["update"]["sessionUpdate"] == "agent_message_chunk" for n in outbound.notifications
-    )
+    assert any(n["params"]["update"]["sessionUpdate"] == "agent_message_chunk" for n in outbound.notifications)
 
 
 @pytest.mark.asyncio
@@ -2785,7 +2820,15 @@ async def test_outbound_id_is_captured_once_with_original_non_none_rule(value, r
     adapter._outbound = channel
     turn = AcpPromptTurn(session_id="s", turn_seq=1, turn_control=TurnControl(session_id="s", turn_seq=1))
     adapter._active_turns = {"s": turn}
-    result = AgentRunResult(output_text="plan", plan_hash="hash", run_id="s:1", session_id="s", execution_mode=ExecutionMode.AGENT, status=AgentRunStatus.PLAN_READY, final_state="plan_ready")
+    result = AgentRunResult(
+        output_text="plan",
+        plan_hash="hash",
+        run_id="s:1",
+        session_id="s",
+        execution_mode=ExecutionMode.AGENT,
+        status=AgentRunStatus.PLAN_READY,
+        final_state="plan_ready",
+    )
     assert await adapter._request_permission(turn=turn, result=result) == {"outcome": "cancel"}
     expected = "recorded-id" if recorded else value
     assert turn.pending_permission_request_id is expected

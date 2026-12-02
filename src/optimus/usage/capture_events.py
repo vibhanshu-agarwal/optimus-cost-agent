@@ -115,7 +115,10 @@ def _canonical_value(value: Any) -> Any:
     if isinstance(value, datetime):
         return {"datetime": value.isoformat()}
     if isinstance(value, BaseModel):
-        return {"model": type(value).__name__, "fields": {name: _canonical_value(getattr(value, name)) for name in sorted(type(value).model_fields)}}
+        return {
+            "model": type(value).__name__,
+            "fields": {name: _canonical_value(getattr(value, name)) for name in sorted(type(value).model_fields)},
+        }
     if isinstance(value, tuple | list):
         return [_canonical_value(item) for item in value]
     if value is None or isinstance(value, bool | int | str):

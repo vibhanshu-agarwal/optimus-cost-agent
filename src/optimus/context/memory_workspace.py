@@ -46,8 +46,17 @@ def _git(root: Path, *args: str) -> str | None:
         return None
     try:
         # Never the host's stdin: on Windows a child inheriting a pipe with a read pending blocks until the next ACP message.
-        result = subprocess.run([git, "-c", "core.longpaths=true", "-C", str(root), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=_GIT_SECONDS)
-    except (OSError, subprocess.TimeoutExpired):
+        result = subprocess.run(
+            [git, "-c", "core.longpaths=true", "-C", str(root), *args],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=_GIT_SECONDS,
+        )
+    except OSError, subprocess.TimeoutExpired:
         return None
     return result.stdout if result.returncode == 0 else None
 
@@ -70,7 +79,7 @@ def _git_head(root: Path) -> tuple[Path, str] | None:
                 text = dot.read_text(encoding="utf-8", errors="replace").strip()
                 if not text.startswith("gitdir:"):
                     return None
-                gitdir = Path(text[len("gitdir:"):].strip())
+                gitdir = Path(text[len("gitdir:") :].strip())
                 gitdir = gitdir if gitdir.is_absolute() else folder / gitdir
             elif dot.is_dir():
                 gitdir = dot
@@ -89,7 +98,7 @@ def head_branch(root: Path) -> str:
     if found is None:
         return _NO_GIT
     head = found[1]
-    return head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else _DETACHED
+    return head[len("ref: refs/heads/") :] if head.startswith("ref: refs/heads/") else _DETACHED
 
 
 def head_commit(root: Path) -> str:
@@ -101,7 +110,7 @@ def head_commit(root: Path) -> str:
     gitdir, head = found
     if not head.startswith("ref: "):
         return head if _COMMIT.fullmatch(head) else ""
-    ref = head[len("ref: "):]
+    ref = head[len("ref: ") :]
     try:
         common = gitdir
         if (gitdir / "commondir").is_file():
@@ -128,8 +137,15 @@ def index_scope(registration: ProjectRegistration, *, branch: str, embedding: st
     """One index line. Clones have different registrations, worktrees and branches different inputs, so they stay apart; changing a
     version starts a new line rather than mixing meanings. Revision and dirty state are published inside the line, and a changed
     ignore file is reconciled inside it, so editing one does not rebuild the index."""
-    material = {"project": registration.project_id, "worktree": registration.worktree, "branch": branch, "embedding": embedding,
-                "file_policy": POLICY_VERSION, "parser": parser_version, "schema": SCHEMA_VERSION}
+    material = {
+        "project": registration.project_id,
+        "worktree": registration.worktree,
+        "branch": branch,
+        "embedding": embedding,
+        "file_policy": POLICY_VERSION,
+        "parser": parser_version,
+        "schema": SCHEMA_VERSION,
+    }
     return hashlib.sha256(json.dumps(material, sort_keys=True, ensure_ascii=True).encode("utf-8")).hexdigest()
 
 
@@ -177,7 +193,7 @@ class WorkspaceIndexSource(IndexSource):
             if field[0] in "RC":
                 next(fields, None)  # a rename's other name comes next, and only the new one is on disk
             if field[3:].startswith(lead):
-                paths.append(field[3 + len(lead):])
+                paths.append(field[3 + len(lead) :])
         return tuple(paths)
 
     def changed_facts(self) -> tuple[tuple[str, int, int], ...] | None:
@@ -227,12 +243,16 @@ class WorkspaceIndexSource(IndexSource):
 class GatewayIndexStorage:
     """The route, through the host's own Gateway URL and key, so the attach identity binds this traffic too."""
 
-    def __init__(self, settings: OptimusGatewaySettings, *, scope: str, post: Callable[..., Callable[[bytes], tuple[int, Any]]] = gateway_post) -> None:
+    def __init__(
+        self, settings: OptimusGatewaySettings, *, scope: str, post: Callable[..., Callable[[bytes], tuple[int, Any]]] = gateway_post
+    ) -> None:
         self._scope = scope
         self._post = post(settings, timeout=mic.DEADLINE_SECONDS + 2.0, path=mic.PATH)
 
     def call(self, op: str, **fields: Any) -> dict[str, Any]:
-        body = json.dumps({"op": op, "scope": fields.pop("scope", self._scope), **fields}, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+        body = json.dumps({"op": op, "scope": fields.pop("scope", self._scope), **fields}, ensure_ascii=True, separators=(",", ":")).encode(
+            "ascii"
+        )
         try:
             status, reply = self._post(body)
         except (ReportTransportError, OSError) as exc:
@@ -260,7 +280,13 @@ class FastembedEmbedder:
             raise EmbedderUnavailableError("MEMORY_PACKAGES_MISSING") from exc
         self.identity = f"{config.model}@{config.revision[:12]}"
         self.dimensions = config.dimensions
-        self._model = TextEmbedding(config.model, cache_dir=str(memory_root / ARTIFACTS_NAME), specific_model_path=str(artifact), threads=threads, local_files_only=True)
+        self._model = TextEmbedding(
+            config.model,
+            cache_dir=str(memory_root / ARTIFACTS_NAME),
+            specific_model_path=str(artifact),
+            threads=threads,
+            local_files_only=True,
+        )
 
     def embed(self, texts: Sequence[str]) -> list[bytes]:
         vectors = list(self._model.embed(list(texts), batch_size=len(texts) or 1))

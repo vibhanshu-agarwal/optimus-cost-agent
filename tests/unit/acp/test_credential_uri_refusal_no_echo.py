@@ -278,9 +278,7 @@ def test_a_gateway_url_with_userinfo_is_shown_masked_at_the_gate(tmp_path: Path)
     assert row.display_value == "http://**********@127.0.0.1:8765"
 
 
-@pytest.mark.parametrize(
-    "url", [MALFORMED["nfkc-netloc"].replace("gw.example", "127.0.0.1"), "http://user:" + _PW + "@127.0.0.1:8765"]
-)
+@pytest.mark.parametrize("url", [MALFORMED["nfkc-netloc"].replace("gw.example", "127.0.0.1"), "http://user:" + _PW + "@127.0.0.1:8765"])
 def test_the_agents_gateway_settings_never_echo_a_refused_url(url: str) -> None:
     from optimus.config.gateway import OptimusGatewaySettings
 

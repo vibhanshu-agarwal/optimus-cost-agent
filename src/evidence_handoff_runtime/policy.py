@@ -17,13 +17,9 @@ from evidence_handoff.redaction.ingress import IngressRejection, StructuredIngre
 from evidence_handoff_runtime.auth import AuthenticatedPrincipal, AuthError, CredentialValidator
 from evidence_handoff_runtime.sessions import SessionError, SessionRegistry
 
-_CLOSED_SCHEMA_FIELDS = frozenset(
-    {"authority", "caller_role", "agent_id", "principal_id", "attestation"}
-)
+_CLOSED_SCHEMA_FIELDS = frozenset({"authority", "caller_role", "agent_id", "principal_id", "attestation"})
 _REVIEWER_ROLE = "reviewer"
-_SAFE_READ_FIELDS = frozenset(
-    {"entry_id", "sequence", "ledger_instance_id", "content_sha256"}
-)
+_SAFE_READ_FIELDS = frozenset({"entry_id", "sequence", "ledger_instance_id", "content_sha256"})
 
 
 class PolicyError(Exception):
@@ -132,9 +128,7 @@ def _entry_draft_from_client_fields(client_fields: Mapping[str, Any]) -> EntryDr
     if "message" in client_fields and client_fields["message"] is not None:
         values["message"] = client_fields["message"]
     elif "message_text" in client_fields:
-        values["message"] = {
-            "parts": [{"kind": "text", "text": str(client_fields.get("message_text") or "")}]
-        }
+        values["message"] = {"parts": [{"kind": "text", "text": str(client_fields.get("message_text") or "")}]}
     else:
         raise PolicyError("message_required")
     try:

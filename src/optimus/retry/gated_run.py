@@ -63,6 +63,7 @@ class GatedRetryRunner:
         into a session for better tracking.
     :type session_id: str | None
     """
+
     def __init__(
         self,
         *,
@@ -94,6 +95,7 @@ class GatedRetryRunner:
         while True:
             candidate = plan_candidate(attempt, tuple(prior_failure_summaries))
             cost_usd = candidate_cost_usd(candidate)
+
             def bound_checks(shadow_root: Path, bound_candidate: T = candidate) -> tuple[FitnessCheck, ...]:
                 return checks_factory(bound_candidate, shadow_root)
 

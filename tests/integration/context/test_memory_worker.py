@@ -66,9 +66,14 @@ def client(provisioned: Provisioned) -> Iterator[redis.Redis]:
 
 def _serve(client: redis.Redis, *, port: int = 0) -> tuple[Any, threading.Thread]:
     store = memory_index.IndexStore(client, cursor_key=b"c" * 32)
-    config = GatewayServiceConfig(bind_host="127.0.0.1", bind_port=port, shared_secret=_SECRET, provider="openrouter",
-                                  provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
-                                  base_url="http://127.0.0.1:9/api/v1")
+    config = GatewayServiceConfig(
+        bind_host="127.0.0.1",
+        bind_port=port,
+        shared_secret=_SECRET,
+        provider="openrouter",
+        provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
+        base_url="http://127.0.0.1:9/api/v1",
+    )
     server = serve_gateway(config=replace(config, memory_index=memory_index.IndexService(store)), upstream_client=object())  # type: ignore[arg-type]
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
@@ -76,7 +81,9 @@ def _serve(client: redis.Redis, *, port: int = 0) -> tuple[Any, threading.Thread
 
 
 def _settings_for(server: Any) -> OptimusGatewaySettings:
-    return OptimusGatewaySettings.from_env({"OPTIMUS_GATEWAY_URL": f"http://127.0.0.1:{server.server_address[1]}", "OPTIMUS_API_KEY": _SECRET})
+    return OptimusGatewaySettings.from_env(
+        {"OPTIMUS_GATEWAY_URL": f"http://127.0.0.1:{server.server_address[1]}", "OPTIMUS_API_KEY": _SECRET}
+    )
 
 
 def _stop(server: Any, thread: threading.Thread) -> None:
@@ -93,7 +100,12 @@ def settings(client: redis.Redis) -> Iterator[OptimusGatewaySettings]:
 
 
 def _git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], capture_output=True, text=True, check=True).stdout
+    return subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
 
 
 def _repository(root: Path) -> Path:
@@ -120,8 +132,15 @@ class Index:
         self.priority: Sequence[str] = ()
 
     def worker(self, **kwargs: Any) -> IndexWorker:
-        return IndexWorker(WorkspaceIndexSource(FilePolicy(self.root)), self.storage, self.embedder, owner=self.owner, cold_admission=False,
-                           priority=lambda: self.priority, **kwargs)
+        return IndexWorker(
+            WorkspaceIndexSource(FilePolicy(self.root)),
+            self.storage,
+            self.embedder,
+            owner=self.owner,
+            cold_admission=False,
+            priority=lambda: self.priority,
+            **kwargs,
+        )
 
     def build(self, **kwargs: Any) -> Any:
         return self.worker(**kwargs).run(threading.Event())
@@ -204,7 +223,11 @@ def test_a_changed_open_file_is_published_before_the_tree_is_listed_or_the_catal
     def spy(op: str, **fields: Any) -> dict[str, Any]:
         result = real_call(op, **fields)
         if op == "generation" and fields.get("action") == "publish":
-            order.append("publish:" + ("found" if index.symbols("edited_early") else "missing") + f":{fields['coverage']['complete']}:{fields['coverage']['files_total']}")
+            order.append(
+                "publish:"
+                + ("found" if index.symbols("edited_early") else "missing")
+                + f":{fields['coverage']['complete']}:{fields['coverage']['files_total']}"
+            )
         elif op in {"catalogue", "batch"}:
             order.append(op)
         return result
@@ -413,13 +436,18 @@ IndexWorker(WorkspaceIndexSource(FilePolicy(Path(root))), GatewayIndexStorage(se
 """
 
 
-def test_a_killed_worker_leaves_nothing_visible_it_did_not_finish_and_a_restart_completes(tmp_path: Path, settings: OptimusGatewaySettings) -> None:
+def test_a_killed_worker_leaves_nothing_visible_it_did_not_finish_and_a_restart_completes(
+    tmp_path: Path, settings: OptimusGatewaySettings
+) -> None:
     root = _repository(tmp_path / "repo")
     for number in range(150):
         (root / f"k{number:03}.py").write_text(f"def killed_{number}():\n    return {number}\n", encoding="utf-8")
     index = Index(root, settings)
-    child = subprocess.Popen([sys.executable, "-c", _KILLED_WORKER, str(root), index.scope, index.owner, settings.gateway_url, _SECRET],
-                             stdout=subprocess.PIPE, text=True)
+    child = subprocess.Popen(
+        [sys.executable, "-c", _KILLED_WORKER, str(root), index.scope, index.owner, settings.gateway_url, _SECRET],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
     assert child.stdout is not None
     for line in child.stdout:
         if int(line) >= 64:
@@ -439,8 +467,17 @@ def test_a_part_of_a_file_left_by_a_crash_is_not_served_after_the_file_changes(i
     index.build()
     token = index.storage.call("lease", action="acquire", owner=index.owner, ttl_ms=30000, kind="scope")["token"]
     epoch = index.storage.call("generation", action="begin", token=token)["epoch"]
-    orphan = {"id": "e" * 64, "kind": "symbol", "path": "first.py", "path_id": path_id("first.py"), "file_hash": "f" * 64, "language": "python",
-              "symbol": "orphan_symbol", "terms": "orphan_symbol", "vector": base64.b64encode(b"\0" * 32).decode()}
+    orphan = {
+        "id": "e" * 64,
+        "kind": "symbol",
+        "path": "first.py",
+        "path_id": path_id("first.py"),
+        "file_hash": "f" * 64,
+        "language": "python",
+        "symbol": "orphan_symbol",
+        "terms": "orphan_symbol",
+        "vector": base64.b64encode(b"\0" * 32).decode(),
+    }
     index.storage.call("batch", token=token, epoch=epoch, records=[orphan])
     index.storage.call("lease", action="release", owner=index.owner, kind="scope", token=token)
     (index.root / "first.py").write_text("def edited_function():\n    return 3\n", encoding="utf-8")
@@ -611,8 +648,15 @@ def test_the_final_check_gives_way_to_a_persons_turn(index: Index) -> None:
         waited_during_check["n"] += 1
         busy["on"] = False
 
-    worker = IndexWorker(_CountingSource(index.root, on_read), index.storage, index.embedder, owner=index.owner, cold_admission=False,
-                         foreground_busy=lambda: busy["on"], pause=pause)
+    worker = IndexWorker(
+        _CountingSource(index.root, on_read),
+        index.storage,
+        index.embedder,
+        owner=index.owner,
+        cold_admission=False,
+        foreground_busy=lambda: busy["on"],
+        pause=pause,
+    )
     assert worker.run(threading.Event()).state == "complete"
     assert waited_during_check["n"] == 1
 
@@ -756,7 +800,9 @@ def test_a_worker_that_loses_its_lease_stops_and_its_writes_are_refused(tmp_path
     def embed(texts: Sequence[str]) -> list[bytes]:
         if not stolen["done"]:
             stolen["done"] = True
-            index.storage.call("lease", action="acquire", owner=index.owner, ttl_ms=30000, kind="scope")  # the same owner resuming elsewhere
+            index.storage.call(
+                "lease", action="acquire", owner=index.owner, ttl_ms=30000, kind="scope"
+            )  # the same owner resuming elsewhere
         return real_embed(texts)
 
     index.embedder.embed = embed  # type: ignore[method-assign]
@@ -783,7 +829,9 @@ def test_a_slow_embedder_does_not_lose_the_lease(tmp_path: Path, settings: Optim
     assert outcome.state == "complete", outcome
 
 
-def test_a_brief_outage_does_not_end_the_lease_heartbeat(tmp_path: Path, settings: OptimusGatewaySettings, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_brief_outage_does_not_end_the_lease_heartbeat(
+    tmp_path: Path, settings: OptimusGatewaySettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(index_worker, "LEASE_MS", _SHORT_LEASE_MS)
     monkeypatch.setattr(index_worker, "RENEW_SECONDS", 0.3)
     index = Index(_repository(tmp_path / "repo"), settings)
@@ -833,7 +881,9 @@ def test_resuming_a_partial_cold_build_still_needs_the_cold_slot(tmp_path: Path,
     assert outcome.state == "held" and outcome.detail == "LEASE_HELD"
 
 
-def test_a_worker_that_loses_the_cold_slot_stops(tmp_path: Path, settings: OptimusGatewaySettings, client: redis.Redis, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_worker_that_loses_the_cold_slot_stops(
+    tmp_path: Path, settings: OptimusGatewaySettings, client: redis.Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(index_worker, "RENEW_SECONDS", 0.1)
     root = _repository(tmp_path / "repo")
     for number in range(40):
@@ -860,10 +910,17 @@ def test_only_one_workspace_cold_builds_at_a_time(tmp_path: Path, settings: Opti
     outcome = worker.run(threading.Event())
     assert outcome.state == "held" and outcome.detail == "LEASE_HELD"
     first.storage.call("lease", action="release", owner=first.owner, kind="cold", token=token)
-    assert IndexWorker(WorkspaceIndexSource(FilePolicy(second.root)), second.storage, second.embedder, owner=second.owner).run(threading.Event()).state == "complete"
+    assert (
+        IndexWorker(WorkspaceIndexSource(FilePolicy(second.root)), second.storage, second.embedder, owner=second.owner)
+        .run(threading.Event())
+        .state
+        == "complete"
+    )
 
 
-def test_an_outage_pauses_the_worker_and_a_later_pass_completes(tmp_path: Path, settings: OptimusGatewaySettings, provisioned: Provisioned) -> None:
+def test_an_outage_pauses_the_worker_and_a_later_pass_completes(
+    tmp_path: Path, settings: OptimusGatewaySettings, provisioned: Provisioned
+) -> None:
     root = _repository(tmp_path / "repo")
     for number in range(50):
         (root / f"o{number:02}.py").write_text(f"def outage_{number}(): pass\n", encoding="utf-8")
@@ -908,4 +965,6 @@ def test_nothing_in_the_store_needs_a_source_body(index: Index, client: redis.Re
     index.build()
     current = json.dumps(index.storage.call("coverage"))
     assert "return 1" not in current
-    assert b"return 1" not in b"".join(client.hget(key, "signature") or b"" for key in client.scan_iter(match=f"oidx:rec:8:{index.scope}:*", count=1000))
+    assert b"return 1" not in b"".join(
+        client.hget(key, "signature") or b"" for key in client.scan_iter(match=f"oidx:rec:8:{index.scope}:*", count=1000)
+    )

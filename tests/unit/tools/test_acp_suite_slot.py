@@ -114,7 +114,12 @@ MY_REQUEST, THEIR_REQUEST = "gw-" + "a" * 32, "gw-" + "b" * 32
 
 def test_a_run_deletes_only_its_own_keys_and_claims(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Round-3 review: unrelated keys and claims in the slot's database survive the run's cleanup."""
-    mine = {f"run:{MINE}:1:metadata", f"telemetry:run:{MINE}:1:metrics:cost_usd", f"agent:plan:{MINE}:1:latest", f"optimus:usage:{MINE}:1:cost_usd"}
+    mine = {
+        f"run:{MINE}:1:metadata",
+        f"telemetry:run:{MINE}:1:metrics:cost_usd",
+        f"agent:plan:{MINE}:1:latest",
+        f"optimus:usage:{MINE}:1:cost_usd",
+    }
     theirs = {f"run:{THEIRS}:1:metadata", f"telemetry:run:{THEIRS}:1:metrics:cost_usd", "optimus:usage:claims", f"notes:{MINE}:x"}
     fake = _FakeRedis(mine | theirs, {MY_REQUEST, THEIR_REQUEST})
     slot = Slot(root=tmp_path, gateway_port=18861, stub_port=18869, seed_commit=SEED, redis_db=9)

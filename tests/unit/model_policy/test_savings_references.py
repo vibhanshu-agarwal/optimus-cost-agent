@@ -68,8 +68,8 @@ def test_a_missing_date_or_price_loads_and_is_left_for_the_report_to_call_unavai
         lambda e: e.replace('"1.00"', '"-1"'),
         lambda e: e.replace("id: ref-a", "id: Ref A"),
         lambda e: e.replace("usd_per_million_tokens", "usd_per_token"),
-        lambda e: e.replace('url: "https://example.test/prices"', "evidence: docs/x.md, url: \"https://example.test/p\""),
-        lambda e: e.replace("reasoning_billed_as_output: true", "reasoning_billed_as_output: \"yes\""),
+        lambda e: e.replace('url: "https://example.test/prices"', 'evidence: docs/x.md, url: "https://example.test/p"'),
+        lambda e: e.replace("reasoning_billed_as_output: true", 'reasoning_billed_as_output: "yes"'),
     ],
 )
 def test_malformed_references_are_refused(tmp_path, mutate):
@@ -81,18 +81,22 @@ def test_malformed_references_are_refused(tmp_path, mutate):
 def test_duplicate_ids_and_unordered_tiers_are_refused(tmp_path):
     with pytest.raises(RegistryError):
         load_references(_write(tmp_path, "version: 1\nreferences:\n" + _ENTRY + _ENTRY, "dup.yaml"))
-    tiers = _ENTRY.replace("    reasoning_billed", "    tiers:\n"
-                           "      - {min_input_tokens: 200, prices: {input: \"2\", output: \"8\", cached_input: \"0.2\"}}\n"
-                           "      - {min_input_tokens: 100, prices: {input: \"3\", output: \"9\", cached_input: \"0.3\"}}\n"
-                           "    reasoning_billed")
+    tiers = _ENTRY.replace(
+        "    reasoning_billed",
+        "    tiers:\n"
+        '      - {min_input_tokens: 200, prices: {input: "2", output: "8", cached_input: "0.2"}}\n'
+        '      - {min_input_tokens: 100, prices: {input: "3", output: "9", cached_input: "0.3"}}\n'
+        "    reasoning_billed",
+    )
     with pytest.raises(RegistryError):
         load_references(_write(tmp_path, "version: 1\nreferences:\n" + tiers, "tiers.yaml"))
 
 
 def test_a_long_context_tier_applies_from_its_threshold(tmp_path):
-    body = _ENTRY.replace("    reasoning_billed", "    tiers:\n"
-                          "      - {min_input_tokens: 1000, prices: {input: \"2\", output: \"8\", cached_input: \"0.2\"}}\n"
-                          "    reasoning_billed")
+    body = _ENTRY.replace(
+        "    reasoning_billed",
+        '    tiers:\n      - {min_input_tokens: 1000, prices: {input: "2", output: "8", cached_input: "0.2"}}\n    reasoning_billed',
+    )
     (reference,) = load_references(_write(tmp_path, "version: 1\nreferences:\n" + body)).references
 
     assert reference.prices_for(999).input == Decimal("1.00")
@@ -101,8 +105,12 @@ def test_a_long_context_tier_applies_from_its_threshold(tmp_path):
 
 def test_every_packaged_reference_is_a_valid_reference_snapshot_record():
     for reference in load_references(packaged_references()).references:
-        payload = {"kind": uc.REFERENCE_SNAPSHOT, "at": "2026-11-01T00:00:00+00:00", "snapshot_id": reference.snapshot_id,
-                   "reference": reference.model_dump(mode="json")}
+        payload = {
+            "kind": uc.REFERENCE_SNAPSHOT,
+            "at": "2026-11-01T00:00:00+00:00",
+            "snapshot_id": reference.snapshot_id,
+            "reference": reference.model_dump(mode="json"),
+        }
         assert uc.validate_payload(payload, writer="gateway") == uc.REFERENCE_SNAPSHOT
 
 
@@ -116,19 +124,24 @@ def test_display_text_refuses_control_characters(tmp_path):
 
 def test_a_billing_rule_needs_its_own_dated_source_or_stays_unknown(tmp_path):
     unsourced = _ENTRY.replace(
-        '    reasoning_source: {url: "https://example.test/billing", quote: "Reasoning is output.", fetched_on: "2026-11-01"}\n', "")
+        '    reasoning_source: {url: "https://example.test/billing", quote: "Reasoning is output.", fetched_on: "2026-11-01"}\n', ""
+    )
     unknown = unsourced.replace("reasoning_billed_as_output: true", "reasoning_billed_as_output: null")
 
     with pytest.raises(RegistryError):
         load_references(_write(tmp_path, "version: 1\nreferences:\n" + unsourced))
     assert load_references(_write(tmp_path, "version: 1\nreferences:\n" + unknown, "u.yaml")).references[0].reasoning_source is None
-    assert all(r.reasoning_source is not None for r in load_references(packaged_references()).references
-               if r.reasoning_billed_as_output is not None)
+    assert all(
+        r.reasoning_source is not None
+        for r in load_references(packaged_references()).references
+        if r.reasoning_billed_as_output is not None
+    )
 
 
 def test_a_reference_without_any_source_loads_beside_a_sourced_one(tmp_path):
-    bare = _ENTRY.replace("ref-a", "ref-b").replace('    source: {url: "https://example.test/prices", price_as_of: "2026-11-01"}',
-                                                    '    source: {price_as_of: "2026-11-01"}')
+    bare = _ENTRY.replace("ref-a", "ref-b").replace(
+        '    source: {url: "https://example.test/prices", price_as_of: "2026-11-01"}', '    source: {price_as_of: "2026-11-01"}'
+    )
 
     references = load_references(_write(tmp_path, "version: 1\nreferences:\n" + _ENTRY + bare))
 
@@ -144,8 +157,13 @@ def test_an_override_parses_from_the_exact_bytes_its_launch_verified(tmp_path):
 
 
 def test_long_text_fits_the_reports_string_bound(tmp_path):
-    body = ("version: 1\nreferences:\n" + _ENTRY + "benchmark:\n  text: " + "x" * 513 +
-            "\n  limitations: l\n  source: {evidence: e, price_as_of: null}\n")
+    body = (
+        "version: 1\nreferences:\n"
+        + _ENTRY
+        + "benchmark:\n  text: "
+        + "x" * 513
+        + "\n  limitations: l\n  source: {evidence: e, price_as_of: null}\n"
+    )
 
     with pytest.raises(RegistryError):
         load_references(_write(tmp_path, body))

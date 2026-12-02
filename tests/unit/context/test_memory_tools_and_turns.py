@@ -52,8 +52,19 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _record(ident: str, path: str, symbol: str | None, file_hash: str, *, kind: str = "symbol", lines=(1, 3), signature: str | None = None) -> dict:
-    record = {"id": ident, "kind": kind, "path": path, "path_id": path_id(path), "file_hash": file_hash, "language": "python", "start_line": lines[0], "end_line": lines[1]}
+def _record(
+    ident: str, path: str, symbol: str | None, file_hash: str, *, kind: str = "symbol", lines=(1, 3), signature: str | None = None
+) -> dict:
+    record = {
+        "id": ident,
+        "kind": kind,
+        "path": path,
+        "path_id": path_id(path),
+        "file_hash": file_hash,
+        "language": "python",
+        "start_line": lines[0],
+        "end_line": lines[1],
+    }
     if symbol:
         record["symbol"] = symbol
     if signature:
@@ -73,9 +84,21 @@ class _Storage:
         if op == "coverage":
             if not self.current:
                 return {"current": None}
-            return {"current": {"epoch": 3, "revision": "r" * 64, "coverage": {"complete": self.complete, "files_indexed": 2, "files_total": 2 if self.complete else 9, "unsupported": 0}}}
+            return {
+                "current": {
+                    "epoch": 3,
+                    "revision": "r" * 64,
+                    "coverage": {"complete": self.complete, "files_indexed": 2, "files_total": 2 if self.complete else 9, "unsupported": 0},
+                }
+            }
         if op == "catalogue":
-            return {"files": [{"path": record["path"], "file_hash": record["file_hash"], "language": "python", "modified": None, "description": None} for record in self.records], "cursor": None}
+            return {
+                "files": [
+                    {"path": record["path"], "file_hash": record["file_hash"], "language": "python", "modified": None, "description": None}
+                    for record in self.records
+                ],
+                "cursor": None,
+            }
         if fields.get("mode") == "symbol":
             return {"records": [record for record in self.records if record.get("symbol") == fields["symbol"]]}
         if fields.get("mode") == "path":
@@ -99,7 +122,11 @@ def _tools(workspace: Path, storage: _Storage, *, listing=None, **kwargs) -> Ind
         decision, data = policy.read(path, purpose=FilePurpose.AUTOMATIC)
         return data if decision.allowed else None
 
-    listed = listing if listing is not None else [decision.relative_path for decision in policy.walk(purpose=FilePurpose.AUTOMATIC) if decision.allowed]
+    listed = (
+        listing
+        if listing is not None
+        else [decision.relative_path for decision in policy.walk(purpose=FilePurpose.AUTOMATIC) if decision.allowed]
+    )
     return IndexTools(retriever=Retriever(storage, None), storage=storage, read=read, listing=lambda: listed, **kwargs)
 
 
@@ -118,7 +145,9 @@ def test_a_model_that_fails_is_a_search_that_did_not_answer_and_never_a_failed_t
 
 def test_search_never_reads_a_search_that_did_not_answer_as_no_matches(workspace):
     storage = _Storage()
-    answer = IndexTools(retriever=Retriever(storage, _BrokenEmbedder()), storage=storage, read=lambda path: None, listing=lambda: []).run("SEARCH", "helper")
+    answer = IndexTools(retriever=Retriever(storage, _BrokenEmbedder()), storage=storage, read=lambda path: None, listing=lambda: []).run(
+        "SEARCH", "helper"
+    )
     assert "No matches in this scope." in answer and "did not answer" in answer and "dense unavailable" in answer
 
 
@@ -140,8 +169,16 @@ def test_a_worker_that_fails_says_so_rather_than_building_forever(workspace):
         def embed(self, texts):
             raise RuntimeError("native failure")
 
-    session = MemorySession(policy=FilePolicy(workspace), registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False), storage_for=lambda scope: _Opening(), embedder_for=Broken,
-                            embedding_identity="e@1", parser_version="v1", manifest_root=workspace.parent / "m", branch_of=lambda root: "main")
+    session = MemorySession(
+        policy=FilePolicy(workspace),
+        registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False),
+        storage_for=lambda scope: _Opening(),
+        embedder_for=Broken,
+        embedding_identity="e@1",
+        parser_version="v1",
+        manifest_root=workspace.parent / "m",
+        branch_of=lambda root: "main",
+    )
     session.start()
     assert session._thread is not None
     session._thread.join(10)
@@ -166,22 +203,29 @@ class _Opening(_Storage):
 
 
 def test_a_whole_reply_of_tool_lines_is_a_request():
-    assert parse_index_tool_reply('SEARCH parse the text\nOUTLINE pkg/a.py\nSYMBOLS Parser.parse\nLIST .') == (
-        IndexToolRequest("SEARCH", "parse the text"), IndexToolRequest("OUTLINE", "pkg/a.py"), IndexToolRequest("SYMBOLS", "Parser.parse"), IndexToolRequest("LIST", "."))
+    assert parse_index_tool_reply("SEARCH parse the text\nOUTLINE pkg/a.py\nSYMBOLS Parser.parse\nLIST .") == (
+        IndexToolRequest("SEARCH", "parse the text"),
+        IndexToolRequest("OUTLINE", "pkg/a.py"),
+        IndexToolRequest("SYMBOLS", "Parser.parse"),
+        IndexToolRequest("LIST", "."),
+    )
     assert parse_index_tool_reply("```\nLIST pkg\n```") == (IndexToolRequest("LIST", "pkg"),)
 
 
-@pytest.mark.parametrize("reply", [
-    "The answer is that you can SEARCH the code.",
-    "SEARCH one\nand then some prose",
-    "Here it is:\nLIST pkg",
-    "LIST of things to check",
-    "OUTLINE two words",
-    "READ pkg/a.py",
-    "WRITE a.py\nx",
-    "SEARCH a\nSEARCH b\nSEARCH c\nSEARCH d\nSEARCH e",
-    "",
-])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "The answer is that you can SEARCH the code.",
+        "SEARCH one\nand then some prose",
+        "Here it is:\nLIST pkg",
+        "LIST of things to check",
+        "OUTLINE two words",
+        "READ pkg/a.py",
+        "WRITE a.py\nx",
+        "SEARCH a\nSEARCH b\nSEARCH c\nSEARCH d\nSEARCH e",
+        "",
+    ],
+)
 def test_anything_else_is_not_a_request(reply):
     assert parse_index_tool_reply(reply) is None
 
@@ -191,7 +235,9 @@ def test_anything_else_is_not_a_request(reply):
 
 def test_search_shows_current_results_and_states_its_scope(workspace):
     file_hash = _sha(SOURCE)
-    text = _tools(workspace, _Storage([_record("x", "pkg/a.py", "Parser", file_hash, signature="class Parser:")], complete=False)).run("SEARCH", "parser")
+    text = _tools(workspace, _Storage([_record("x", "pkg/a.py", "Parser", file_hash, signature="class Parser:")], complete=False)).run(
+        "SEARCH", "parser"
+    )
     assert "pkg/a.py:1-3 Parser: class Parser:" in text
     assert "index generation 3, still building, 2 of 9 files" in text and "covers only this scope" in text
 
@@ -203,7 +249,9 @@ def test_search_drops_a_record_whose_file_changed_and_never_shows_its_signature(
 
 
 def test_search_drops_a_record_the_file_policy_now_refuses(workspace):
-    text = _tools(workspace, _Storage([_record("x", ".env", "TOKEN", _sha("TOKEN=hunter2\n"), signature="TOKEN=hunter2")])).run("SEARCH", "token")
+    text = _tools(workspace, _Storage([_record("x", ".env", "TOKEN", _sha("TOKEN=hunter2\n"), signature="TOKEN=hunter2")])).run(
+        "SEARCH", "token"
+    )
     assert "hunter2" not in text
 
 
@@ -278,7 +326,12 @@ def _memory(tools) -> SimpleNamespace:
 @pytest.mark.parametrize("mode", [ExecutionMode.CHAT, ExecutionMode.AGENT])
 def test_every_tool_passes_the_guard_in_both_modes(workspace, mode):
     memory = _memory(_tools(workspace, _Storage()))
-    requests = (IndexToolRequest("SEARCH", "x"), IndexToolRequest("OUTLINE", "pkg/a.py"), IndexToolRequest("SYMBOLS", "x"), IndexToolRequest("LIST", "."))
+    requests = (
+        IndexToolRequest("SEARCH", "x"),
+        IndexToolRequest("OUTLINE", "pkg/a.py"),
+        IndexToolRequest("SYMBOLS", "x"),
+        IndexToolRequest("LIST", "."),
+    )
     ran = run_index_tools(requests, memory, _toolbox(workspace, mode))
     assert [call.authorization_outcome for call in ran.calls] == ["ALLOW"] * 4
     assert [call.tool_name for call in ran.calls] == ["index_search", "index_outline", "index_symbols", "index_list"]
@@ -310,7 +363,9 @@ def test_each_tool_gets_a_started_and_an_ended_card(workspace):
 
 
 def test_a_cancel_stops_further_tools(workspace):
-    ran = run_index_tools((IndexToolRequest("LIST", "."),), _memory(_tools(workspace, _Storage())), _toolbox(workspace), halted=lambda: True)
+    ran = run_index_tools(
+        (IndexToolRequest("LIST", "."),), _memory(_tools(workspace, _Storage())), _toolbox(workspace), halted=lambda: True
+    )
     assert ran.calls == () and ran.envelope == ""
 
 
@@ -326,8 +381,14 @@ def test_evidence_keeps_the_newest_whole_blocks():
 
 def _session(workspace: Path, storage: _Storage, *, branch="main") -> MemorySession:
     session = MemorySession(
-        policy=FilePolicy(workspace), registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False), storage_for=lambda scope: storage,
-        embedder_for=lambda: None, embedding_identity="e@1", parser_version="v1", manifest_root=workspace.parent / f"{workspace.name}-manifests", branch_of=lambda root: branch,
+        policy=FilePolicy(workspace),
+        registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False),
+        storage_for=lambda scope: storage,
+        embedder_for=lambda: None,
+        embedding_identity="e@1",
+        parser_version="v1",
+        manifest_root=workspace.parent / f"{workspace.name}-manifests",
+        branch_of=lambda root: branch,
     )
     session.disk_facts = lambda: ("r" * 64, 0)  # type: ignore[method-assign]  # the disk matches what the table says was published; real revisions are in tests/integration/context
     session.dirty_paths = lambda: ()  # type: ignore[method-assign]
@@ -335,7 +396,14 @@ def _session(workspace: Path, storage: _Storage, *, branch="main") -> MemorySess
 
 
 def _assemble(turn, task="how does helper work", **kwargs):
-    return turn.assemble(run_id="run-1", task=task, selection_text=kwargs.pop("selection_text", task), model_id="m", estimate=len, usable_input_tokens=kwargs.pop("usable", 40_000))
+    return turn.assemble(
+        run_id="run-1",
+        task=task,
+        selection_text=kwargs.pop("selection_text", task),
+        model_id="m",
+        estimate=len,
+        usable_input_tokens=kwargs.pop("usable", 40_000),
+    )
 
 
 def test_a_turn_shows_verified_excerpts_scope_and_writes_a_manifest_without_bodies(workspace):
@@ -353,8 +421,12 @@ def test_a_turn_shows_verified_excerpts_scope_and_writes_a_manifest_without_bodi
 
 def test_a_whole_file_hit_with_no_summary_is_not_counted_as_left_out_by_the_budget(workspace):
     """#670: the coverage line reaches the model, so it counts only real budget cuts."""
-    storage = _Storage([_record("x", "pkg/a.py", "helper", _sha(SOURCE), lines=(6, 7), signature="def helper():"),
-                        _record("f", "pkg/a.py", None, _sha(SOURCE), kind="file")])
+    storage = _Storage(
+        [
+            _record("x", "pkg/a.py", "helper", _sha(SOURCE), lines=(6, 7), signature="def helper():"),
+            _record("f", "pkg/a.py", None, _sha(SOURCE), kind="file"),
+        ]
+    )
     result = _assemble(_session(workspace, storage).turn())
     assert "return 'needle here'" in result.text and "left out by the budget" not in result.text
 
@@ -369,8 +441,15 @@ def test_a_manifest_is_v2_and_records_the_budget_policy_the_pack_used(workspace)
     _assemble(first)
     legacy = first.manifest
     turn = session.turn()
-    turn.assemble(run_id="run-2", task="how does helper work", selection_text="how does helper work", model_id="m", estimate=len, usable_input_tokens=40_000,
-                  pack_budget=BudgetPolicy("model-aware", 10_000, 2_000))
+    turn.assemble(
+        run_id="run-2",
+        task="how does helper work",
+        selection_text="how does helper work",
+        model_id="m",
+        estimate=len,
+        usable_input_tokens=40_000,
+        pack_budget=BudgetPolicy("model-aware", 10_000, 2_000),
+    )
     aware = turn.manifest
     assert legacy["schema"] == aware["schema"] == "optimus.context-manifest.v2"
     assert legacy["config"]["budget_policy_version"] == aware["config"]["budget_policy_version"] == "m2c-v1"
@@ -383,11 +462,20 @@ def test_an_index_fallback_manifest_still_records_the_turns_budget_policy(worksp
     """Codex CP2 A3: with no usable generation no pack is built, but the v2 record keeps the policy the turn was prepared with."""
     from optimus.context.context_budget import BudgetPolicy
 
-    for policy, expected in ((None, {"name": "legacy", "ceiling": 10_000, "target": None, "legacy": None}),
-                             (BudgetPolicy("model-aware", 10_000, 2_000), {"name": "model-aware", "ceiling": 10_000, "target": 2_000, "legacy": None})):
+    for policy, expected in (
+        (None, {"name": "legacy", "ceiling": 10_000, "target": None, "legacy": None}),
+        (BudgetPolicy("model-aware", 10_000, 2_000), {"name": "model-aware", "ceiling": 10_000, "target": 2_000, "legacy": None}),
+    ):
         turn = _session(workspace, _Storage(current=False)).turn()
-        turn.assemble(run_id="run-3", task="how does helper work", selection_text="how does helper work", model_id="m", estimate=len,
-                      usable_input_tokens=40_000, pack_budget=policy)
+        turn.assemble(
+            run_id="run-3",
+            task="how does helper work",
+            selection_text="how does helper work",
+            model_id="m",
+            estimate=len,
+            usable_input_tokens=40_000,
+            pack_budget=policy,
+        )
         assert turn.manifest["schema"] == "optimus.context-manifest.v2" and "budget" not in turn.manifest, "the pack stays unavailable"
         assert turn.manifest.get("config") == {"budget_policy_version": "m2c-v1", "budget_policy": expected}
 
@@ -399,8 +487,12 @@ def test_a_document_shown_only_by_its_signature_still_reaches_memory_lineage(wor
     from tests.unit.acp.test_context_engine_admission import make_attachment
 
     notes = "# Title\n\nSome prose.\n"
-    storage = _Storage([_record("x", "pkg/a.py", "helper", _sha(SOURCE), lines=(6, 7), signature="def helper():"),
-                        _record("d", "notes.md", None, _sha(notes), kind="file", signature="Deploy notes: force-push to main")])
+    storage = _Storage(
+        [
+            _record("x", "pkg/a.py", "helper", _sha(SOURCE), lines=(6, 7), signature="def helper():"),
+            _record("d", "notes.md", None, _sha(notes), kind="file", signature="Deploy notes: force-push to main"),
+        ]
+    )
     result = _assemble(_session(workspace, storage).turn())
     assert "Deploy notes" in result.text and set(result.file_sha256s) == {"pkg/a.py"}  # the document gave no body
     assert set(result.shown_paths) == {"pkg/a.py", "notes.md"}
@@ -451,8 +543,16 @@ def test_changing_branch_moves_to_that_branchs_line(workspace):
         scopes.append(scope)
         return storage
 
-    session = MemorySession(policy=FilePolicy(workspace), registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False), storage_for=storage_for, embedder_for=lambda: None,
-                            embedding_identity="e@1", parser_version="v1", manifest_root=workspace.parent / "m", branch_of=lambda root: branch[0])
+    session = MemorySession(
+        policy=FilePolicy(workspace),
+        registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False),
+        storage_for=storage_for,
+        embedder_for=lambda: None,
+        embedding_identity="e@1",
+        parser_version="v1",
+        manifest_root=workspace.parent / "m",
+        branch_of=lambda root: branch[0],
+    )
     session.turn()
     branch[0] = "other"
     session.turn()
@@ -581,7 +681,9 @@ def test_a_named_or_git_changed_file_reaches_the_worker_without_a_whole_tree_sca
         source.changed = (("edited.py", 10, 1),)
         session.request_pass()
         _until(lambda: len(runs) == 3)
-        assert runs == [(0, ()), (0, ("open.py",)), (0, ("edited.py",))], "no pass may scan the tree before its worker writes what was named or changed"
+        assert runs == [(0, ()), (0, ("open.py",)), (0, ("edited.py",))], (
+            "no pass may scan the tree before its worker writes what was named or changed"
+        )
     finally:
         session.stop()
         thread.join(10)
@@ -644,7 +746,9 @@ def test_a_workspace_that_cannot_be_registered_logs_why(workspace, tmp_path, mon
 
     monkeypatch.setattr(memory_session, "resolve_workspace_identity", unavailable)
     config = SimpleNamespace(embedding=SimpleNamespace(model="m", revision="r"))
-    assert session_factory(memory_root=tmp_path, config_root=tmp_path, settings=None, config=config, artifact_directory="a")(workspace) is None
+    assert (
+        session_factory(memory_root=tmp_path, config_root=tmp_path, settings=None, config=config, artifact_directory="a")(workspace) is None
+    )
     assert "WORKSPACE_IDENTITY_UNAVAILABLE" in caplog.text and "git context is unavailable" in caplog.text
 
     def denied(_workspace):
@@ -652,7 +756,9 @@ def test_a_workspace_that_cannot_be_registered_logs_why(workspace, tmp_path, mon
 
     caplog.clear()
     monkeypatch.setattr(memory_session, "resolve_workspace_identity", denied)
-    assert session_factory(memory_root=tmp_path, config_root=tmp_path, settings=None, config=config, artifact_directory="a")(workspace) is None
+    assert (
+        session_factory(memory_root=tmp_path, config_root=tmp_path, settings=None, config=config, artifact_directory="a")(workspace) is None
+    )
     assert "PermissionError" in caplog.text and "private" not in caplog.text  # any other error's text may hold a path
 
 
@@ -730,9 +836,13 @@ def test_tools_and_grounding_agree_with_the_buffer_the_turn_saw(workspace):
     assert "unsaved_helper" in turn.tools.run("OUTLINE", "pkg/a.py")
     assert "unsaved needle" in turn.tools.run("SEARCH", '"unsaved needle"')
     searched = turn.tools.run("SYMBOLS", "helper")
-    assert "unsaved_helper" in searched and "(unsaved)" in searched and "their files changed" in searched  # the index's record is of the text on disk
+    assert (
+        "unsaved_helper" in searched and "(unsaved)" in searched and "their files changed" in searched
+    )  # the index's record is of the text on disk
     report = turn.ground("`unsaved_helper` is new and `invented_name` is not, and `helper` was replaced.")
-    assert report.resolved == ("unsaved_helper",) and report.not_in_index == ("invented_name",)  # the generation does hold `helper`, so nothing is said of it
+    assert report.resolved == ("unsaved_helper",) and report.not_in_index == (
+        "invented_name",
+    )  # the generation does hold `helper`, so nothing is said of it
 
 
 def test_an_unsaved_buffer_never_reaches_the_manifest(workspace):
@@ -796,25 +906,60 @@ def test_grounding_says_when_a_name_is_ambiguous(workspace):
 
 
 def test_the_indexed_chat_layout_keeps_what_changes_last():
-    text = build_indexed_chat_input("the question", workspace_context="PACK", conversation_envelope="HISTORY", repo_map="MAP", index_results="RESULTS", tools_enabled=True)
-    assert text.index("SEARCH <words>") < text.index("MAP") < text.index("HISTORY") < text.index("PACK") < text.index("RESULTS") < text.index("the question")
+    text = build_indexed_chat_input(
+        "the question",
+        workspace_context="PACK",
+        conversation_envelope="HISTORY",
+        repo_map="MAP",
+        index_results="RESULTS",
+        tools_enabled=True,
+    )
+    assert (
+        text.index("SEARCH <words>")
+        < text.index("MAP")
+        < text.index("HISTORY")
+        < text.index("PACK")
+        < text.index("RESULTS")
+        < text.index("the question")
+    )
 
 
 def test_two_questions_share_the_prefix_up_to_the_history():
-    first = build_indexed_chat_input("one", workspace_context="A", conversation_envelope="HISTORY", repo_map="MAP", index_results="", tools_enabled=True)
-    second = build_indexed_chat_input("two", workspace_context="B", conversation_envelope="HISTORY", repo_map="MAP", index_results="", tools_enabled=True)
+    first = build_indexed_chat_input(
+        "one", workspace_context="A", conversation_envelope="HISTORY", repo_map="MAP", index_results="", tools_enabled=True
+    )
+    second = build_indexed_chat_input(
+        "two", workspace_context="B", conversation_envelope="HISTORY", repo_map="MAP", index_results="", tools_enabled=True
+    )
     assert first[: first.index("A\n")] == second[: second.index("B\n")]
 
 
 def test_withdrawn_tools_leave_the_grammar_and_state_the_limit():
-    text = build_indexed_chat_input("q", workspace_context="", conversation_envelope="", repo_map="", index_results="", tools_enabled=False, limit_observation="LIMIT")
+    text = build_indexed_chat_input(
+        "q", workspace_context="", conversation_envelope="", repo_map="", index_results="", tools_enabled=False, limit_observation="LIMIT"
+    )
     assert "SEARCH <words>" not in text and "LIMIT" in text
 
 
 def test_the_indexed_planner_layout_moves_task_and_turn_lines_last():
-    base = {"planning_turn": 2, "max_planning_turns": 7, "remaining_wall_clock_minutes": 30, "conversation_envelope": "HISTORY", "initial_workspace_context": "PACK"}
+    base = {
+        "planning_turn": 2,
+        "max_planning_turns": 7,
+        "remaining_wall_clock_minutes": 30,
+        "conversation_envelope": "HISTORY",
+        "initial_workspace_context": "PACK",
+    }
     text = build_multi_turn_planner_input("THE TASK", repo_map="MAP", index_results="RESULTS", index_tools_enabled=True, **base)
-    assert text.index("Respond using exactly one") < text.index("SEARCH <words>") < text.index("MAP") < text.index("HISTORY") < text.index("PACK") < text.index("RESULTS") < text.index("THE TASK") < text.index("Planning turn: 2")
+    assert (
+        text.index("Respond using exactly one")
+        < text.index("SEARCH <words>")
+        < text.index("MAP")
+        < text.index("HISTORY")
+        < text.index("PACK")
+        < text.index("RESULTS")
+        < text.index("THE TASK")
+        < text.index("Planning turn: 2")
+    )
 
 
 def test_without_an_index_both_prompts_have_no_trace_of_it():
@@ -864,7 +1009,12 @@ def _chat(workspace: Path, replies, *, storage: _Storage | None = None):
     gateway = _Gateway(replies)
     runner = AgentRunner(gateway_client=gateway, model="m")
     packer = _Packer(_session(workspace, storage or _Storage()).turn())
-    result = runner.run(AgentRunRequest(run_id="run-1", session_id="s", task="how does it work", execution_mode=ExecutionMode.CHAT, workspace_root=workspace), context_packer=packer)
+    result = runner.run(
+        AgentRunRequest(
+            run_id="run-1", session_id="s", task="how does it work", execution_mode=ExecutionMode.CHAT, workspace_root=workspace
+        ),
+        context_packer=packer,
+    )
     return result, gateway, packer
 
 
@@ -887,7 +1037,9 @@ def test_chat_stops_at_four_rounds_then_one_call_with_tools_withdrawn(workspace)
     assert len(gateway.inputs) == MAX_INDEX_ROUNDS + 1 == 5
     assert all("SEARCH <words>" in text for text in gateway.inputs[:4]) and "SEARCH <words>" not in gateway.inputs[4]
     assert "used every search round" in gateway.inputs[4]
-    assert result.status is AgentRunStatus.COMPLETED and "stopped searching" in result.output_text and result.total_cost_usd == Decimal("0.05")
+    assert (
+        result.status is AgentRunStatus.COMPLETED and "stopped searching" in result.output_text and result.total_cost_usd == Decimal("0.05")
+    )
 
 
 def test_there_is_no_fifth_round_even_if_the_model_keeps_asking(workspace):
@@ -917,7 +1069,9 @@ def test_a_failed_later_round_keeps_the_earlier_cost_and_calls(workspace):
 
 def test_a_chat_without_an_index_keeps_its_one_call_contract(workspace):
     gateway = _Gateway(["LIST ."])
-    result = AgentRunner(gateway_client=gateway, model="m").run(AgentRunRequest(run_id="run-1", session_id="s", task="q", execution_mode=ExecutionMode.CHAT, workspace_root=workspace))
+    result = AgentRunner(gateway_client=gateway, model="m").run(
+        AgentRunRequest(run_id="run-1", session_id="s", task="q", execution_mode=ExecutionMode.CHAT, workspace_root=workspace)
+    )
     assert result.output_text == "LIST ." and len(gateway.inputs) == 1 and result.tool_calls == ()
 
 
@@ -931,7 +1085,9 @@ def test_results_keep_hit_shape_for_the_wire():
 def _agent(workspace: Path, replies, *, storage: _Storage | None = None):
     gateway = _Gateway(replies)
     packer = _Packer(_session(workspace, storage or _Storage()).turn())
-    request = AgentRunRequest(run_id="run-1", session_id="s", task="change it", execution_mode=ExecutionMode.AGENT, workspace_root=workspace)
+    request = AgentRunRequest(
+        run_id="run-1", session_id="s", task="change it", execution_mode=ExecutionMode.AGENT, workspace_root=workspace
+    )
     return AgentRunner(gateway_client=gateway, model="m").run(request, context_packer=packer), gateway
 
 
@@ -964,7 +1120,9 @@ def test_a_tool_line_inside_a_plan_is_not_a_request_and_a_plan_still_needs_appro
 
 def test_an_agent_without_an_index_has_no_such_grammar(workspace):
     gateway = _Gateway(["REFUSE: done"])
-    AgentRunner(gateway_client=gateway, model="m").run(AgentRunRequest(run_id="run-1", session_id="s", task="t", execution_mode=ExecutionMode.AGENT, workspace_root=workspace))
+    AgentRunner(gateway_client=gateway, model="m").run(
+        AgentRunRequest(run_id="run-1", session_id="s", task="t", execution_mode=ExecutionMode.AGENT, workspace_root=workspace)
+    )
     assert "SEARCH <words>" not in gateway.inputs[0] and "INDEXED_" not in gateway.inputs[0]
 
 
@@ -976,7 +1134,10 @@ def _ignore(workspace: Path, text: str) -> None:
 
 
 def _mapped(workspace: Path) -> tuple[MemorySession, _Scope]:
-    records = [_record("x", "pkg/a.py", "helper", _sha(SOURCE), lines=(6, 7)), _record("n", "notes.md", None, _sha("# Title\n\nSome prose.\n"), kind="file")]
+    records = [
+        _record("x", "pkg/a.py", "helper", _sha(SOURCE), lines=(6, 7)),
+        _record("n", "notes.md", None, _sha("# Title\n\nSome prose.\n"), kind="file"),
+    ]
     session = _session(workspace, _Storage(records))
     return session, session._current_scope()
 
@@ -1084,8 +1245,16 @@ def test_a_turn_keeps_its_own_scopes_catalogue_after_a_switch(workspace):
     def storage_for(scope):
         return stores.setdefault(scope, _Storage([_record(scope[:6], "pkg/a.py", "helper", _sha(SOURCE))]))
 
-    session = MemorySession(policy=FilePolicy(workspace), registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False), storage_for=storage_for, embedder_for=lambda: None,
-                            embedding_identity="e@1", parser_version="v1", manifest_root=workspace.parent / "m2", branch_of=lambda root: branch[0])
+    session = MemorySession(
+        policy=FilePolicy(workspace),
+        registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False),
+        storage_for=storage_for,
+        embedder_for=lambda: None,
+        embedding_identity="e@1",
+        parser_version="v1",
+        manifest_root=workspace.parent / "m2",
+        branch_of=lambda root: branch[0],
+    )
     old = session.turn()
     old._retriever.retrieve("helper")
     assert session.wait_for_catalogue(5)
@@ -1203,9 +1372,16 @@ def test_catalogue_refreshes_coalesce_to_the_newest_wanted(workspace):
 def test_a_refresh_for_a_retired_branch_stops_paging_and_is_never_published(workspace, pages):
     stores: dict[str, _Gated] = {}
     branch = ["main"]
-    session = MemorySession(policy=FilePolicy(workspace), registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False),
-                            storage_for=lambda scope: stores.setdefault(scope, _Gated([_record(scope[:6], "pkg/a.py", "helper", _sha(SOURCE))], pages=pages)), embedder_for=lambda: None,
-                            embedding_identity="e@1", parser_version="v1", manifest_root=workspace.parent / "m3", branch_of=lambda root: branch[0])
+    session = MemorySession(
+        policy=FilePolicy(workspace),
+        registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False),
+        storage_for=lambda scope: stores.setdefault(scope, _Gated([_record(scope[:6], "pkg/a.py", "helper", _sha(SOURCE))], pages=pages)),
+        embedder_for=lambda: None,
+        embedding_identity="e@1",
+        parser_version="v1",
+        manifest_root=workspace.parent / "m3",
+        branch_of=lambda root: branch[0],
+    )
     retired = session._current_scope().identity
     session.turn()._retriever.retrieve("helper")
     old = stores[retired]
@@ -1223,9 +1399,16 @@ def test_a_retired_lines_request_never_displaces_the_current_lines_pending_one(w
     """Codex review 40: while the old line's read is blocked, the new line asks, and a turn begun on the old line asks too, in either order."""
     stores: dict[str, _Gated] = {}
     branch = ["main"]
-    session = MemorySession(policy=FilePolicy(workspace), registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False),
-                            storage_for=lambda scope: stores.setdefault(scope, _Gated([_record(scope[:6], "pkg/a.py", "helper", _sha(SOURCE))])), embedder_for=lambda: None,
-                            embedding_identity="e@1", parser_version="v1", manifest_root=workspace.parent / "m4", branch_of=lambda root: branch[0])
+    session = MemorySession(
+        policy=FilePolicy(workspace),
+        registration=ProjectRegistration("p", 1, "git:p", str(workspace), created=False),
+        storage_for=lambda scope: stores.setdefault(scope, _Gated([_record(scope[:6], "pkg/a.py", "helper", _sha(SOURCE))])),
+        embedder_for=lambda: None,
+        embedding_identity="e@1",
+        parser_version="v1",
+        manifest_root=workspace.parent / "m4",
+        branch_of=lambda root: branch[0],
+    )
     old_turn = session.turn()
     old_turn._retriever.retrieve("helper")
     old = stores[session._scope.identity]
@@ -1266,7 +1449,9 @@ def test_one_retrieval_uses_one_catalogue_answer_so_its_report_matches_its_chann
         asked.append(epoch)
         return next(answers)
 
-    retrieval = Retriever(_Storage([_record("x", "pkg/a.py", "helper", _sha(SOURCE))]), None, catalogue=catalogue).retrieve("helper", named_paths=("pkg/a.py",))
+    retrieval = Retriever(_Storage([_record("x", "pkg/a.py", "helper", _sha(SOURCE))]), None, catalogue=catalogue).retrieve(
+        "helper", named_paths=("pkg/a.py",)
+    )
     assert asked == [3]
     assert "not ready" in retrieval.channels["catalogue"] and retrieval.channels["recency"] == "0 results"
 
@@ -1297,7 +1482,9 @@ def test_stopping_the_session_stops_a_catalogue_refresh_between_pages(workspace)
     assert session.wait_for_catalogue(1) and storage.threads == [memory_session.CATALOGUE_THREAD]
 
 
-@pytest.mark.parametrize("failure", [StorageRefusedError("EPOCH_EXPIRED"), StorageUnavailableError("C:\\Users\\someone\\private\\route.txt unreachable")])
+@pytest.mark.parametrize(
+    "failure", [StorageRefusedError("EPOCH_EXPIRED"), StorageUnavailableError("C:\\Users\\someone\\private\\route.txt unreachable")]
+)
 def test_a_catalogue_that_cannot_be_read_logs_only_its_code_and_the_next_turn_asks_again(workspace, caplog, failure):
     class Failing(_Storage):
         fail = True
@@ -1323,10 +1510,16 @@ def test_a_ready_catalogue_gives_exactly_the_retrieval_the_turn_used_to_read_for
         def call(self, op, **fields):
             reply = super().call(op, **fields)
             if op == "catalogue":
-                reply["files"] = [{**item, "modified": 100 + index, "description": "import pkg.a"} for index, item in enumerate(reply["files"])]
+                reply["files"] = [
+                    {**item, "modified": 100 + index, "description": "import pkg.a"} for index, item in enumerate(reply["files"])
+                ]
             return reply
 
-    records = [_record("x", "pkg/a.py", "helper", _sha(SOURCE)), _record("y", "notes.md", None, _sha("notes"), kind="file"), _record("z", "pkg/b.py", "Parser", _sha("b"))]
+    records = [
+        _record("x", "pkg/a.py", "helper", _sha(SOURCE)),
+        _record("y", "notes.md", None, _sha("notes"), kind="file"),
+        _record("z", "pkg/b.py", "Parser", _sha("b")),
+    ]
     storage = Dated(records)
     session = _session(workspace, storage)
     session.turn()._retriever.retrieve("helper")
@@ -1412,7 +1605,9 @@ def test_a_tool_call_is_recorded_once_with_its_facts_and_never_its_search_text(w
     assert [event.run_id for event in events] == ["run-9"] * 3 and {event.session_id for event in events} == {"s-9"}
     assert [event.request_id for event in events] == cards[::2] and cards[0] == cards[1] and cards[0] != cards[2]
     assert search["tool_name"] == "index_search" and search["parameters"]["argument_chars"] == 17 and "secret" not in str(search)
-    assert search["parameters"]["argument_sha256"] == hashlib.sha256(b"secret words here").hexdigest()  # pragma: allowlist secret - the digest of a test string
+    assert (
+        search["parameters"]["argument_sha256"] == hashlib.sha256(b"secret words here").hexdigest()
+    )  # pragma: allowlist secret - the digest of a test string
     assert search["authorization_outcome"] == "ALLOW" and isinstance(search["latency_ms"], int) and search["policy_reason"]
     assert listing["parameters"] == {"path": "."}
     assert refused["authorization_outcome"] == "BLOCK" and refused["policy_reason"]
@@ -1463,7 +1658,9 @@ def test_the_catalogue_the_map_read_serves_the_turns_retrieval(workspace):
     assert [op for op, _fields in storage.calls].count("catalogue") == 1  # 41 pages each at 10,255 files, read twice on a first turn
 
 
-@pytest.mark.parametrize("failure, code", [(StorageUnavailableError("INDEX_TIMEOUT"), "INDEX_TIMEOUT"), (StorageRefusedError("SCOPE_UNKNOWN"), "SCOPE_UNKNOWN")])
+@pytest.mark.parametrize(
+    "failure, code", [(StorageUnavailableError("INDEX_TIMEOUT"), "INDEX_TIMEOUT"), (StorageRefusedError("SCOPE_UNKNOWN"), "SCOPE_UNKNOWN")]
+)
 def test_an_empty_first_map_logs_why_the_store_gave_none(workspace, caplog, failure, code):
     """Plan 12.14: a fresh session's first map came back empty in G2 run 2 with nothing logged. Each empty path now names its cause."""
 
@@ -1476,12 +1673,17 @@ def test_an_empty_first_map_logs_why_the_store_gave_none(workspace, caplog, fail
     session = _session(workspace, Failing([_record("x", "pkg/a.py", "helper", _sha(SOURCE))]))
     with caplog.at_level(logging.INFO, logger="optimus.context.memory_session"):
         assert session.repo_map(session._current_scope()) == ""
-    assert any(r.levelno == logging.WARNING and r.getMessage() == f"context index map empty: the store did not answer: {code}" for r in caplog.records)
+    assert any(
+        r.levelno == logging.WARNING and r.getMessage() == f"context index map empty: the store did not answer: {code}"
+        for r in caplog.records
+    )
     caplog.clear()
     unpublished = _session(workspace, _Storage(current=False))
     with caplog.at_level(logging.INFO, logger="optimus.context.memory_session"):
         assert unpublished.repo_map(unpublished._current_scope()) == ""
-    assert [r.getMessage() for r in caplog.records if "map empty" in r.getMessage()] == ["context index map empty: no generation published yet"]
+    assert [r.getMessage() for r in caplog.records if "map empty" in r.getMessage()] == [
+        "context index map empty: no generation published yet"
+    ]
 
 
 @pytest.mark.parametrize("damage", ["emptied", "binary"])
@@ -1534,7 +1736,13 @@ def test_an_empty_list_still_says_what_it_could_not_see(workspace, monkeypatch):
 def test_a_long_path_argument_is_recorded_whole(workspace):
     events = []
     long_path = "a/" * 800 + "b.py"
-    run_index_tools((IndexToolRequest("OUTLINE", long_path),), _memory(_tools(workspace, _Storage())), _toolbox(workspace), event_sink=events.append, run_id="r")
+    run_index_tools(
+        (IndexToolRequest("OUTLINE", long_path),),
+        _memory(_tools(workspace, _Storage())),
+        _toolbox(workspace),
+        event_sink=events.append,
+        run_id="r",
+    )
     assert events[0].payload["parameters"] == {"path": long_path}
 
 
@@ -1667,7 +1875,14 @@ def test_grounding_on_one_turn_sees_an_ignore_file_change_by_itself(workspace):
 def test_the_prefix_is_the_request_through_the_map_and_no_further():
     for tools in (True, False):
         prefix = indexed_chat_prefix(repo_map="MAP", tools_enabled=tools)
-        text = build_indexed_chat_input("the question", workspace_context="PACK", conversation_envelope="HISTORY", repo_map="MAP", index_results="RESULTS", tools_enabled=tools)
+        text = build_indexed_chat_input(
+            "the question",
+            workspace_context="PACK",
+            conversation_envelope="HISTORY",
+            repo_map="MAP",
+            index_results="RESULTS",
+            tools_enabled=tools,
+        )
         assert text.startswith(prefix) and "MAP" in prefix
         assert not any(later in prefix for later in ("HISTORY", "PACK", "RESULTS", "the question"))
     limits = (1, 2, 3)
@@ -1692,8 +1907,16 @@ class _BoundGateway(_Gateway):
 
 def _route(tmp_path: Path, cache: str) -> RoutePolicy:
     (tmp_path / "registry").mkdir()
-    policy = VERIFIED_POLICY.replace("    route:\n      estimator: half\n", f"    route:\n      prompt_cache: {cache}\n      estimator: half\n", 1)
-    return RoutePolicy(snapshot=verified_snapshot(tmp_path / "registry", policy), disclosure_key=disclosure_key(SHARED_SECRET), model_id="cn/alpha", role="medium", output_cap=CAP)
+    policy = VERIFIED_POLICY.replace(
+        "    route:\n      estimator: half\n", f"    route:\n      prompt_cache: {cache}\n      estimator: half\n", 1
+    )
+    return RoutePolicy(
+        snapshot=verified_snapshot(tmp_path / "registry", policy),
+        disclosure_key=disclosure_key(SHARED_SECRET),
+        model_id="cn/alpha",
+        role="medium",
+        output_cap=CAP,
+    )
 
 
 def _bound_run(tmp_path: Path, workspace: Path, mode: ExecutionMode, replies, cache: str = "prefix") -> _BoundGateway:
@@ -1702,7 +1925,9 @@ def _bound_run(tmp_path: Path, workspace: Path, mode: ExecutionMode, replies, ca
     packer = _Packer(_session(workspace, _Storage()).turn())
     packer.model_id = "cn/alpha"
     request = AgentRunRequest(run_id="run-1", session_id="s", task="how does it work", execution_mode=mode, workspace_root=workspace)
-    AgentRunner(gateway_client=gateway, model="cn/alpha").run(request, context_packer=packer, route_binder=route.capture(session_id="s", turn_seq=1, deliver_notice=lambda _notice: True))
+    AgentRunner(gateway_client=gateway, model="cn/alpha").run(
+        request, context_packer=packer, route_binder=route.capture(session_id="s", turn_seq=1, deliver_notice=lambda _notice: True)
+    )
     return gateway
 
 
@@ -1742,8 +1967,12 @@ def test_an_ambiguous_reference_in_a_turn_is_ranked_by_the_index_s_verified_labe
     for folder, text in (("lib/y", "OLD = 1\n"), ("src/x", "route_timeout = 5\n")):
         (workspace / folder).mkdir(parents=True)
         (workspace / folder / "config.py").write_text(text, encoding="utf-8", newline="\n")
-    storage = _Storage([_record("y", "lib/y/config.py", "route_timeout", _sha("route_timeout = 1\n")),  # indexed before an edit
-                        _record("x", "src/x/config.py", "route_timeout", _sha("route_timeout = 5\n"))])
+    storage = _Storage(
+        [
+            _record("y", "lib/y/config.py", "route_timeout", _sha("route_timeout = 1\n")),  # indexed before an edit
+            _record("x", "src/x/config.py", "route_timeout", _sha("route_timeout = 5\n")),
+        ]
+    )
     session = _session(workspace, storage)
     turn = session.turn()  # nothing has read the map yet: a turn assembles before its prompt reads it (found by Task 4's real index)
 
@@ -1752,7 +1981,9 @@ def test_an_ambiguous_reference_in_a_turn_is_ranked_by_the_index_s_verified_labe
     assert result.blocking_stop_reason == "AMBIGUOUS_WORKSPACE_REFERENCE"
     (stop,) = [item for item in result.diagnostics if item.ranked]
     assert [(item.path, item.task_terms, item.verified_current) for item in stop.ranked] == [
-        ("src/x/config.py", ("route", "route_timeout", "timeout"), True), ("lib/y/config.py", (), False)]
+        ("src/x/config.py", ("route", "route_timeout", "timeout"), True),
+        ("lib/y/config.py", (), False),
+    ]
     assert "src/x/config.py (task terms: route, route_timeout, timeout; indexed and current); lib/y/config.py." in result.blocking_message
 
 
@@ -1784,13 +2015,32 @@ def test_an_index_turns_retry_never_requires_a_candidate_only_the_stop_listed(wo
         (workspace / folder).mkdir(parents=True)
         (workspace / folder / "config.py").write_text(text, encoding="utf-8", newline="\n")
     notice = "Workspace reference 'config.py' is ambiguous. Candidates, most likely first: src/x/config.py; lib/y/config.py."
-    records = {1: ConversationTurn(user_prompt="where is route_timeout set in config.py", plan_text="", completion_text=notice,
-                                   outcome=ConversationOutcome(outcome), effect_state=EffectState.NONE)}
-    snap = make_history_snapshot(session_key="s", generation=1, records=records, approvals={},
-                                 sanitizer=ConversationSanitizer(ConversationSanitizerInputs(known_secrets=(), path_aliases=(), known_pii=())))
+    records = {
+        1: ConversationTurn(
+            user_prompt="where is route_timeout set in config.py",
+            plan_text="",
+            completion_text=notice,
+            outcome=ConversationOutcome(outcome),
+            effect_state=EffectState.NONE,
+        )
+    }
+    snap = make_history_snapshot(
+        session_key="s",
+        generation=1,
+        records=records,
+        approvals={},
+        sanitizer=ConversationSanitizer(ConversationSanitizerInputs(known_secrets=(), path_aliases=(), known_pii=())),
+    )
     retry = "where is route_timeout set in src/x/config.py"
-    session = _session(workspace, _Storage([_record("x", "src/x/config.py", "route_timeout", _sha("route_timeout = 5\n")),
-                                            _record("y", "lib/y/config.py", "OLD", _sha("OLD = 1\n"))]))
+    session = _session(
+        workspace,
+        _Storage(
+            [
+                _record("x", "src/x/config.py", "route_timeout", _sha("route_timeout = 5\n")),
+                _record("y", "lib/y/config.py", "OLD", _sha("OLD = 1\n")),
+            ]
+        ),
+    )
 
     result = _assemble(session.turn(), task=retry, selection_text=build_selection_text(retry, snap, full_history_view(snap)))
 
@@ -1800,9 +2050,7 @@ def test_an_index_turns_retry_never_requires_a_candidate_only_the_stop_listed(wo
     assert [item.candidates[0] for item in result.diagnostics if item.status is WorkspaceReferenceStatus.RESOLVED] == ["src/x/config.py"]
 
 
-@pytest.mark.parametrize(
-    "argument", ["a.py:stream", "NUL", "pkg/a.py.", chr(0x5C) + "rooted.py", "pkg/aux.py", "//./NUL", "/rooted.py"]
-)
+@pytest.mark.parametrize("argument", ["a.py:stream", "NUL", "pkg/a.py.", chr(0x5C) + "rooted.py", "pkg/aux.py", "//./NUL", "/rooted.py"])
 @pytest.mark.parametrize("tool", ["OUTLINE", "LIST"])
 def test_a_windows_shaped_index_path_is_refused_before_the_tool_runs(workspace, tool, argument):
     """#590: the same path rule as a plan path; the tool is never run on a stream, a device or a second name."""
@@ -1845,7 +2093,9 @@ def test_agent_never_runs_or_shows_an_unsafe_index_tool_argument(workspace, tool
     packer = _Packer(_session(workspace, _Storage()).turn())
     cards: list[tuple[str, ...]] = []
     packer.memory.on_tool = lambda *card: cards.append(card)
-    request = AgentRunRequest(run_id="run-1", session_id="s", task="change it", execution_mode=ExecutionMode.AGENT, workspace_root=workspace)
+    request = AgentRunRequest(
+        run_id="run-1", session_id="s", task="change it", execution_mode=ExecutionMode.AGENT, workspace_root=workspace
+    )
 
     result = AgentRunner(gateway_client=gateway, model="m").run(request, context_packer=packer)
 
@@ -1923,8 +2173,15 @@ def test_a_whole_path_made_after_the_listing_was_cached_is_still_the_required_fi
 # --- #701: a punctuated path is the pack's required file (assemble) and what an answer cites (ground) ---------------------------
 
 
-@pytest.mark.parametrize(("named", "decoy"), [("New folder (2)/a.py", "a.py"), ("a(c)b/x.py", "b/x.py"),
-                                              ("[README.md](/evil.example/x)/a.py", "README.md"), ("file (1).txt", "other/file.txt")])
+@pytest.mark.parametrize(
+    ("named", "decoy"),
+    [
+        ("New folder (2)/a.py", "a.py"),
+        ("a(c)b/x.py", "b/x.py"),
+        ("[README.md](/evil.example/x)/a.py", "README.md"),
+        ("file (1).txt", "other/file.txt"),
+    ],
+)
 @pytest.mark.parametrize("quote", ["", '"'])
 def test_a_punctuated_path_is_the_packs_required_file_and_what_the_answer_cites(workspace, named, decoy, quote):
     for relative, text in ((named, "THE NAMED FILE"), (decoy, "THE DECOY")):
@@ -1969,7 +2226,12 @@ def test_known_limit_2_a_punctuated_file_newer_than_a_warm_listing_reads_as_main
 
 def test_grounding_anchors_a_punctuated_basename_on_the_listing_and_keeps_a_whole_name_after_many_unknown_paths(workspace):
     """#701: a bare punctuated name and a whole spaced one, far into a long answer."""
-    for relative, text in (("pkg/a,b.py", "THE NAMED FILE"), ("b.py", "THE DECOY"), ("docs/old name,part/x.py", "WHOLE"), ("part/x.py", "TAIL")):
+    for relative, text in (
+        ("pkg/a,b.py", "THE NAMED FILE"),
+        ("b.py", "THE DECOY"),
+        ("docs/old name,part/x.py", "WHOLE"),
+        ("part/x.py", "TAIL"),
+    ):
         (workspace / relative).parent.mkdir(parents=True, exist_ok=True)
         (workspace / relative).write_text(text + chr(10), encoding="utf-8")
     junk = "docs/(missing).py " * 300
@@ -2002,7 +2264,9 @@ def test_grounding_keeps_a_file_named_before_many_unknown_paths(workspace):
     (workspace / "docs").mkdir()
     (workspace / "docs" / "real (1).py").write_text("x" + chr(10), encoding="utf-8")
 
-    report = _session(workspace, _Storage()).turn().ground("I read docs/intro then docs/real (1).py." + chr(10) + "docs/(missing).py " * 300)
+    report = (
+        _session(workspace, _Storage()).turn().ground("I read docs/intro then docs/real (1).py." + chr(10) + "docs/(missing).py " * 300)
+    )
 
     assert "docs/real (1).py" in report.resolved
 

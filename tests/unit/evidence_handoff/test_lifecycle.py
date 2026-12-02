@@ -138,12 +138,12 @@ def test_concurrent_start_is_serialized_by_lifecycle_lock(tmp_path: Path) -> Non
     assert runner._entered.wait(timeout=2.0)
     second.start()
     time.sleep(0.05)
-    assert_threads_alive([second], 'second is not alive')
+    assert_threads_alive([second], "second is not alive")
     runner._hold.set()
     first.join(timeout=2.0)
     second.join(timeout=2.0)
-    assert_threads_stopped([first], 'first is still alive')
-    assert_threads_stopped([second], 'second is still alive')
+    assert_threads_stopped([first], "first is still alive")
+    assert_threads_stopped([second], "second is still alive")
     assert len(results) == 2
 
 
@@ -262,7 +262,9 @@ def test_destroy_for_test_cleanup_skips_missing_resources(tmp_path: Path) -> Non
     )
     manager.destroy_for_test_cleanup()
     assert_some_row(runner.calls, lambda call: "inspect" in call, 'must hold for some: "inspect" in call')
-    assert_no_offending_rows(runner.calls, lambda call: "rm" in call or "remove" in call, 'must hold for none: "rm" in call or "remove" in call')
+    assert_no_offending_rows(
+        runner.calls, lambda call: "rm" in call or "remove" in call, 'must hold for none: "rm" in call or "remove" in call'
+    )
 
 
 def test_refusal_to_switch_backend_while_running(tmp_path: Path) -> None:
@@ -423,9 +425,7 @@ def test_runtime_source_has_neither_wslc_backend_nor_wslc_backend_id() -> None:
     runtime_root = Path(__file__).resolve().parents[3] / "src" / "evidence_handoff_runtime"
     hits: list[str] = []
     repo_root = Path(__file__).resolve().parents[3]
-    for path in tracked_repository_files(
-        repo_root, pathspecs=(runtime_root.relative_to(repo_root).as_posix(),)
-    ):
+    for path in tracked_repository_files(repo_root, pathspecs=(runtime_root.relative_to(repo_root).as_posix(),)):
         if path.suffix != ".py":
             continue
         text = path.read_text(encoding="utf-8")
@@ -443,7 +443,6 @@ def test_runtime_source_has_neither_wslc_backend_nor_wslc_backend_id() -> None:
                 if "wslc" in line.lower():
                     hits.append(f"{rel}:{line_no}: {line.strip()}")
     assert hits == []
-
 
 
 # --- #532: the lifecycle lock is optimus_file_lock's, bounded on every platform ------------------------------------------

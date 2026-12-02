@@ -114,15 +114,19 @@ def test_a_length_limited_chat_answer_is_shown_but_marked_incomplete(tmp_path: P
     assert result.total_cost_usd == Decimal("0.001")
 
 
-@pytest.mark.parametrize(("finish_reason", "shown"), [("length", "output limit"), ("content_filter", "content filter"), ("error", "provider error")])
+@pytest.mark.parametrize(
+    ("finish_reason", "shown"), [("length", "output limit"), ("content_filter", "content filter"), ("error", "provider error")]
+)
 async def test_acp_never_asks_permission_for_a_cut_off_plan(tmp_path: Path, finish_reason: str, shown: str) -> None:
     (tmp_path / "example.py").write_text("old\n", encoding="utf-8")
     runner, _ = _runner(_Gateway(WRITE_PLAN, finish_reason))
     outbound = RecordingOutboundChannel()
     adapter = AcpDuplexAdapter(runner=runner, workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound)
-    created = (await adapter.handle_client_request(
-        {"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
-    )).response
+    created = (
+        await adapter.handle_client_request(
+            {"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
+        )
+    ).response
     session_id = created["result"]["sessionId"]
 
     prompt = {

@@ -44,7 +44,7 @@ class Drift:
 def _per_million(per_token: Any) -> Decimal | None:
     try:
         return (Decimal(str(per_token)) * _PER_MILLION).normalize()
-    except (InvalidOperation, ValueError):
+    except InvalidOperation, ValueError:
         return None
 
 
@@ -77,7 +77,9 @@ def compare(snapshot: RegistrySnapshot, catalog: Mapping[str, Any], endpoints_by
                 # The slug would route to every one of these, so it cannot hold a request to one
                 # approved endpoint; the route needs an exact variant slug.
                 tags = sorted(str(e.get("tag")) for e in matches)
-                drifts.append(Drift(model_id, "SLUG_NOT_EXACT", f"{registry_endpoint.provider!r} routes to {len(matches)} listed endpoints: {tags}"))
+                drifts.append(
+                    Drift(model_id, "SLUG_NOT_EXACT", f"{registry_endpoint.provider!r} routes to {len(matches)} listed endpoints: {tags}")
+                )
             wanted = (registry_endpoint.quantization or "").casefold()
             same_quantization = [e for e in matches if wanted and str(e.get("quantization") or "").casefold() == wanted]
             if not same_quantization and len(matches) > 1:
@@ -90,28 +92,38 @@ def compare(snapshot: RegistrySnapshot, catalog: Mapping[str, Any], endpoints_by
             ):
                 listed_value = _per_million(pricing.get(field))
                 if listed_value is None or listed_value != registry_value.normalize():
-                    drifts.append(Drift(model_id, "PRICE", f"{registry_endpoint.provider} {field}: registry {registry_value}, listed {listed_value}"))
+                    drifts.append(
+                        Drift(model_id, "PRICE", f"{registry_endpoint.provider} {field}: registry {registry_value}, listed {listed_value}")
+                    )
             for field, registry_value in (
                 ("context_length", registry_endpoint.context_window_tokens),
                 ("max_completion_tokens", registry_endpoint.max_output_tokens),
             ):
                 listed_value = listed_endpoint.get(field)
                 if listed_value != registry_value:
-                    drifts.append(Drift(model_id, "CAPACITY", f"{registry_endpoint.provider} {field}: registry {registry_value}, listed {listed_value}"))
+                    drifts.append(
+                        Drift(
+                            model_id, "CAPACITY", f"{registry_endpoint.provider} {field}: registry {registry_value}, listed {listed_value}"
+                        )
+                    )
             listed_quant = listed_endpoint.get("quantization")
             recorded_quant = registry_endpoint.quantization
             if recorded_quant is not None:
                 # A recorded quantization becomes the request's filter: an endpoint listed with another
                 # value, or with none ("unknown"), would be filtered out and every request refused.
                 if str(listed_quant or "unknown").casefold() != recorded_quant.casefold():
-                    drifts.append(Drift(model_id, "QUANTIZATION", f"{registry_endpoint.provider}: registry {recorded_quant}, listed {listed_quant}"))
+                    drifts.append(
+                        Drift(model_id, "QUANTIZATION", f"{registry_endpoint.provider}: registry {recorded_quant}, listed {listed_quant}")
+                    )
             elif listed_quant not in (None, "unknown"):
                 drifts.append(Drift(model_id, "QUANTIZATION", f"{registry_endpoint.provider}: registry None, listed {listed_quant}"))
             if entry.default_reasoning is not None and "reasoning" not in (listed_endpoint.get("supported_parameters") or ()):
                 # The approved reasoning level travels as `reasoning.effort`; an endpoint that does not
                 # list the parameter cannot honour it. (Whether the level itself is supported is not in
                 # the catalog; it needs live verification.)
-                drifts.append(Drift(model_id, "REASONING_UNSUPPORTED", f"{registry_endpoint.provider} does not list the reasoning parameter"))
+                drifts.append(
+                    Drift(model_id, "REASONING_UNSUPPORTED", f"{registry_endpoint.provider} does not list the reasoning parameter")
+                )
     return drifts
 
 

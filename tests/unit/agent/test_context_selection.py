@@ -116,7 +116,9 @@ def exact_budget(snap, *newest: int) -> int:
 
 
 def snapshot(records=RECORDS, approvals=APPROVALS):
-    return make_history_snapshot(session_key="session-1", generation=len(records), records=records, approvals=approvals, sanitizer=SANITIZER)
+    return make_history_snapshot(
+        session_key="session-1", generation=len(records), records=records, approvals=approvals, sanitizer=SANITIZER
+    )
 
 
 def compaction_view(summarizer: FakeSummarizer, records=RECORDS) -> tuple[object, PreparedView]:
@@ -164,7 +166,19 @@ def test_the_rendered_view_wraps_the_summary_inert_and_keeps_plans_inert():
     assert "Correction: the rounding rule now lives in new_calc.py" in rendered
     # Every protected record is present, exact, for summarized turns too.
     for state in snap.protected:
-        assert json.dumps({"seq": state.seq, "outcome": state.outcome, "effect_state": state.effect_state, "approval_facts": list(state.approval_facts)}, ensure_ascii=False, separators=(",", ":")) in rendered
+        assert (
+            json.dumps(
+                {
+                    "seq": state.seq,
+                    "outcome": state.outcome,
+                    "effect_state": state.effect_state,
+                    "approval_facts": list(state.approval_facts),
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            in rendered
+        )
     # The manifest says which turns are exact, summarized or omitted.
     assert "summarized turns: 1, 2" in rendered and "exact turns: 3" in rendered
 
@@ -259,7 +273,11 @@ def test_a_late_correction_selects_only_the_exact_path(tmp_path, mode):
     snap, view = compaction_view(summarizer)
     prompt = "Apply the rounding rule now."
     request = _attached_request(
-        _workspace(tmp_path), mode, prompt=prompt, selection=build_selection_text(prompt, snap, view), envelope=render_context_view(snap, view)
+        _workspace(tmp_path),
+        mode,
+        prompt=prompt,
+        selection=build_selection_text(prompt, snap, view),
+        envelope=render_context_view(snap, view),
     )
 
     context, gateway, _ = _run_and_observe(tmp_path, request, "It uses HALF_EVEN." if mode is ExecutionMode.CHAT else "REFUSE: test")
@@ -281,7 +299,11 @@ def test_a_summary_invented_path_is_never_selected(tmp_path, mode):
     snap, view = compaction_view(summarizer)
     prompt = "Carry on."
     request = _attached_request(
-        _workspace(tmp_path), mode, prompt=prompt, selection=build_selection_text(prompt, snap, view), envelope=render_context_view(snap, view)
+        _workspace(tmp_path),
+        mode,
+        prompt=prompt,
+        selection=build_selection_text(prompt, snap, view),
+        envelope=render_context_view(snap, view),
     )
 
     context, _, _ = _run_and_observe(tmp_path, request, "Carrying on." if mode is ExecutionMode.CHAT else "REFUSE: test")
@@ -306,10 +328,16 @@ def test_an_omitted_only_path_is_not_selected_and_that_file_gets_no_hint(tmp_pat
     assert view.omitted_turn_ids == (1,), view
     prompt = "Now fix that file."
     request = _attached_request(
-        _workspace(tmp_path), mode, prompt=prompt, selection=build_selection_text(prompt, snap, view), envelope=render_context_view(snap, view)
+        _workspace(tmp_path),
+        mode,
+        prompt=prompt,
+        selection=build_selection_text(prompt, snap, view),
+        envelope=render_context_view(snap, view),
     )
 
-    context, gateway, result = _run_and_observe(tmp_path, request, "Which file do you mean?" if mode is ExecutionMode.CHAT else "REFUSE: which file?")
+    context, gateway, result = _run_and_observe(
+        tmp_path, request, "Which file do you mean?" if mode is ExecutionMode.CHAT else "REFUSE: which file?"
+    )
 
     assert context.prioritized_paths == ()
     assert context.diagnostics == ()
@@ -372,11 +400,15 @@ class _SummarizerCall:
         from optimus.context.maintenance import SummarizerAttempt, SummarizerResponse
 
         self.prompts.append(prompt)
-        attempt = SummarizerAttempt(attempt_id=f"s{len(self.prompts)}", gateway_request_id=None, outcome="completed", cost_usd=Decimal("0.0001"))
+        attempt = SummarizerAttempt(
+            attempt_id=f"s{len(self.prompts)}", gateway_request_id=None, outcome="completed", cost_usd=Decimal("0.0001")
+        )
         return SummarizerResponse(text=summary_text("Merged."), finish_status="stop", attempts=(attempt,))
 
 
-def _attached_turn(*, usable: int, calls: int = 3, tail: int = 400, summarizer=None, receipts=None, max_repacks: int = 2, estimate_request=estimate):
+def _attached_turn(
+    *, usable: int, calls: int = 3, tail: int = 400, summarizer=None, receipts=None, max_repacks: int = 2, estimate_request=estimate
+):
     from optimus.context.assembly import AttachedTurn, ContextAttachment, SummarizerRoute
 
     summarizer = summarizer if summarizer is not None else _SummarizerCall()
@@ -391,7 +423,9 @@ def _attached_turn(*, usable: int, calls: int = 3, tail: int = 400, summarizer=N
         registry_hash="e" * 64,
         model_id="test/planner",
         summarizer=lambda identity, deliver_notice: summarizer,
-        summarizer_route=SummarizerRoute(model_id="test/summarizer", role="summarizer", route=("p",), reasoning=None, quantizations=("fp8",)),
+        summarizer_route=SummarizerRoute(
+            model_id="test/summarizer", role="summarizer", route=("p",), reasoning=None, quantizations=("fp8",)
+        ),
         record_receipt=(receipts if receipts is not None else []).append,
         max_repacks=max_repacks,
     )
@@ -585,6 +619,7 @@ def test_the_agent_planner_gets_history_in_its_own_section_and_packs_every_round
 def test_a_round_whose_request_does_not_fit_is_recorded_as_prepared_and_never_sent(tmp_path):
     """Codex CP3 review 2, finding 1 (frozen case E09): round 2 prepares a request the route cannot take. The real planning loop
     records that preparation under its own round, though nothing is sent for it."""
+
     class SecondRoundTooBig(_FakePacker):
         def fit(self, build):
             text = build(self.envelope)
@@ -697,8 +732,10 @@ def test_an_exact_retry_after_an_ambiguity_stop_is_selected_through_the_real_run
     for folder in ("src/gateway", "src/agent"):
         (tmp_path / folder).mkdir(parents=True)
         (tmp_path / folder / "config.py").write_text("A = 1\n", encoding="utf-8")
-    earlier = ("fix the gateway timeout in config.py\nWorkspace reference 'config.py' is ambiguous. Candidates, most likely first: "
-               "src/gateway/config.py (task terms: gateway); src/agent/config.py. Retry with one exact workspace-relative path.")
+    earlier = (
+        "fix the gateway timeout in config.py\nWorkspace reference 'config.py' is ambiguous. Candidates, most likely first: "
+        "src/gateway/config.py (task terms: gateway); src/agent/config.py. Retry with one exact workspace-relative path."
+    )
     prompt = "fix the gateway timeout in src/gateway/config.py"
     request = _attached_request(tmp_path, mode, prompt=prompt, selection=f"{prompt}\n{earlier}", envelope="")
 
@@ -710,13 +747,22 @@ def test_an_exact_retry_after_an_ambiguity_stop_is_selected_through_the_real_run
 
 # --- Plan 12.13 Task 4 (Codex round 120, option A): a turn that did not complete selects without its host notice ---
 
-_STOP_NOTICE = ("Workspace reference 'config.py' is ambiguous. Candidates, most likely first: src/gateway/config.py (task terms: gateway); "
-                "src/agent/config.py. The order is a suggestion and chose nothing. Retry with one exact workspace-relative path.")
+_STOP_NOTICE = (
+    "Workspace reference 'config.py' is ambiguous. Candidates, most likely first: src/gateway/config.py (task terms: gateway); "
+    "src/agent/config.py. The order is a suggestion and chose nothing. Retry with one exact workspace-relative path."
+)
 
 
 def _one_turn(outcome: ConversationOutcome, completion: str = _STOP_NOTICE) -> dict[int, ConversationTurn]:
-    return {1: ConversationTurn(user_prompt="fix the gateway timeout in config.py, as notes.md says", plan_text="PLAN: compare plan.md",
-                                completion_text=completion, outcome=outcome, effect_state=EffectState.NONE)}
+    return {
+        1: ConversationTurn(
+            user_prompt="fix the gateway timeout in config.py, as notes.md says",
+            plan_text="PLAN: compare plan.md",
+            completion_text=completion,
+            outcome=outcome,
+            effect_state=EffectState.NONE,
+        )
+    }
 
 
 def _selection(prompt: str, outcome: ConversationOutcome) -> str:
@@ -766,8 +812,9 @@ def test_an_exact_path_only_in_history_never_settles_the_prompts_bare_name_throu
         (tmp_path / folder).mkdir(parents=True)
         (tmp_path / folder / "config.py").write_text("A = 1\n", encoding="utf-8")
     prompt = "and what does config.py hold now?"
-    request = _attached_request(tmp_path, mode, prompt=prompt, selection=f"{prompt}\nfix the gateway timeout in src/gateway/config.py",
-                                envelope="")
+    request = _attached_request(
+        tmp_path, mode, prompt=prompt, selection=f"{prompt}\nfix the gateway timeout in src/gateway/config.py", envelope=""
+    )
 
     context, _gateway, _result = _run_and_observe(tmp_path, request, "It holds A." if mode is ExecutionMode.CHAT else "REFUSE: test")
 
@@ -783,8 +830,15 @@ class _GrownMemory:
     def assemble(self, **_kwargs):
         from optimus.agent.workspace_context import WorkspaceContextResult
 
-        return WorkspaceContextResult(text="GROWN-PACK legacy-block extra-block", max_total_bytes=16_384, used_bytes=34, prioritized_paths=(),
-                                      omitted_paths=(), diagnostics=(), fallback_text="LEGACY-PACK legacy-block")
+        return WorkspaceContextResult(
+            text="GROWN-PACK legacy-block extra-block",
+            max_total_bytes=16_384,
+            used_bytes=34,
+            prioritized_paths=(),
+            omitted_paths=(),
+            diagnostics=(),
+            fallback_text="LEGACY-PACK legacy-block",
+        )
 
     def repo_map(self) -> str:
         return ""
@@ -829,11 +883,15 @@ def test_a_grown_pack_that_does_not_fit_is_retried_once_with_the_legacy_pack(tmp
 def test_without_a_fallback_a_request_that_does_not_fit_is_refused_as_before(tmp_path, mode):
     gateway = _Gateway("unused")
     memory = _GrownMemory()
-    memory.assemble = lambda **_k: __import__("optimus.agent.workspace_context", fromlist=["WorkspaceContextResult"]).WorkspaceContextResult(  # type: ignore[method-assign]
-        text="GROWN-PACK", max_total_bytes=16_384, used_bytes=10, prioritized_paths=(), omitted_paths=(), diagnostics=())
+    memory.assemble = lambda **_k: __import__(
+        "optimus.agent.workspace_context", fromlist=["WorkspaceContextResult"]
+    ).WorkspaceContextResult(  # type: ignore[method-assign]
+        text="GROWN-PACK", max_total_bytes=16_384, used_bytes=10, prioritized_paths=(), omitted_paths=(), diagnostics=()
+    )
     result = AgentRunner(gateway_client=gateway, model="m").run(
         _attached_request(tmp_path, mode, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"),
-        context_packer=_FitsOnlyTheLegacyPack("HISTORY-VIEW", memory))
+        context_packer=_FitsOnlyTheLegacyPack("HISTORY-VIEW", memory),
+    )
     assert gateway.calls == [] and memory.retries == 0
     assert result.stop_reason == ("CONTEXT_CAPACITY_EXCEEDED" if mode is ExecutionMode.AGENT else "CHAT_CONTEXT_CAPACITY_EXCEEDED")
 
@@ -852,7 +910,8 @@ def test_a_legacy_pack_that_does_not_fit_either_is_refused_and_not_recorded_as_s
     memory = _GrownMemory()
     packer = _FitsNeitherPack("HISTORY-VIEW", memory)
     result = AgentRunner(gateway_client=gateway, model="m").run(
-        _attached_request(tmp_path, mode, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"), context_packer=packer)
+        _attached_request(tmp_path, mode, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"), context_packer=packer
+    )
     assert ["GROWN-PACK" in text for text in packer.inputs[:2]] == [True, False], "the legacy pack was tried"
     assert gateway.calls == [] and memory.retries == 0
     assert result.stop_reason == ("CONTEXT_CAPACITY_EXCEEDED" if mode is ExecutionMode.AGENT else "CHAT_CONTEXT_CAPACITY_EXCEEDED")
@@ -889,8 +948,10 @@ def test_a_fit_retry_is_recorded_through_the_turn_in_both_modes_even_when_a_halt
 
     packer.fit = fit_then_halt  # type: ignore[method-assign]
     AgentRunner(gateway_client=gateway, model="m").run(
-        _attached_request(tmp_path, mode, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"), context_packer=packer,
-        halt_requested=lambda: bool(halted))
+        _attached_request(tmp_path, mode, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"),
+        context_packer=packer,
+        halt_requested=lambda: bool(halted),
+    )
     assert ["GROWN-PACK" in text for text in packer.inputs[:2]] == [True, False], "the grown pack first, then the legacy pack"
     assert (packer.turn_retries, memory.retries) == (1, 0), "the turn's hook, not only the index's"
     if halt_after_fit:
@@ -907,8 +968,15 @@ class _RetryReturnsTheLegacyContext(_TurnRecordsTheRetry):
         from optimus.agent.workspace_context import WorkspaceContextResult
 
         super().record_fit_retry()
-        return WorkspaceContextResult(text="LEGACY-PACK legacy-block", max_total_bytes=16_384, used_bytes=24, prioritized_paths=(),
-                                      omitted_paths=(), diagnostics=(), file_sha256s={"legacy.py": "1" * 64})
+        return WorkspaceContextResult(
+            text="LEGACY-PACK legacy-block",
+            max_total_bytes=16_384,
+            used_bytes=24,
+            prioritized_paths=(),
+            omitted_paths=(),
+            diagnostics=(),
+            file_sha256s={"legacy.py": "1" * 64},
+        )
 
 
 @pytest.mark.parametrize("returns_context", [True, False])
@@ -930,7 +998,9 @@ def test_after_a_fit_retry_agent_edit_evidence_is_only_what_the_legacy_pack_show
 
     monkeypatch.setattr(planning_loop._PlanningIterationRunner, "_invoke_planning_gateway", capture)  # noqa: SLF001
     AgentRunner(gateway_client=_Gateway("ANSWER: done\n"), model="m").run(
-        _attached_request(tmp_path, ExecutionMode.AGENT, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"), context_packer=packer)
+        _attached_request(tmp_path, ExecutionMode.AGENT, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"),
+        context_packer=packer,
+    )
     assert packer.turn_retries == 1
     assert seen[0] == ({"legacy.py": "1" * 64} if returns_context else {}), "the grown-only file is never edit evidence"
 
@@ -965,7 +1035,8 @@ def test_a_chat_retry_after_a_grown_send_keeps_the_grown_rows(tmp_path, monkeypa
     packer = _GrownFitsUntilEvidence("HISTORY-VIEW", memory)
     gateway = _ScriptedGateway("LIST .", "done")
     AgentRunner(gateway_client=gateway, model="m").run(
-        _attached_request(tmp_path, ExecutionMode.CHAT, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"), context_packer=packer)
+        _attached_request(tmp_path, ExecutionMode.CHAT, prompt="Go on.", selection="Go on.", envelope="HISTORY-VIEW"), context_packer=packer
+    )
     assert len(gateway.calls) == 2
     assert "GROWN-PACK" in gateway.calls[0]["input_text"] and "LEGACY-PACK" in gateway.calls[1]["input_text"]
     assert (packer.turn_retries, memory.retries) == (0, 0), "a retry after a grown send rewrites neither /why nor lineage"

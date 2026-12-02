@@ -1,4 +1,5 @@
 """Controls for the #334 exception-site disposition gate."""
+
 from __future__ import annotations
 
 import json
@@ -20,8 +21,13 @@ def _discover(text, **files):
 def _complete(inventory):
     report = deepcopy(inventory)
     for row in report["sites"]:
-        row.update(review_state="source_reviewed", disposition="contain", owning_issue=334,
-                   rationale="Isolate the optional operation.", evidence="fixture")
+        row.update(
+            review_state="source_reviewed",
+            disposition="contain",
+            owning_issue=334,
+            rationale="Isolate the optional operation.",
+            evidence="fixture",
+        )
     return report
 
 
@@ -135,7 +141,6 @@ def test_duplicate_ast_sites_have_distinct_occurrences():
     assert [site["occurrence"] for site in inventory["sites"]] == [1, 2]
     assert len({site["key"] for site in inventory["sites"]}) == 2
     assert not verify_report(inventory, _complete(inventory))
-
 
 
 def test_ambiguous_manager_with_unresolved_type_still_has_a_row():
@@ -255,15 +260,15 @@ def test_a_frozen_exception_class_is_a_known_class_and_its_catch_resolves():
     ids=["local-function", "other-module", "the-module-not-the-function"],
 )
 def test_a_decorator_merely_named_frozen_exception_is_not_trusted(decorator_import):
-    inventory = discover({"src/demo_errors.py": _FROZEN_ERROR.format(decorator_import=decorator_import),
-                          "src/demo.py": _CATCHES_IT})
+    inventory = discover({"src/demo_errors.py": _FROZEN_ERROR.format(decorator_import=decorator_import), "src/demo.py": _CATCHES_IT})
     assert [site["unresolved"] for site in inventory["sites"]] == [True]
 
 
 def test_a_called_frozen_exception_is_not_trusted():
     # Python applies what the call returns, not frozen_exception itself.
     errors = _FROZEN_ERROR.format(decorator_import="from optimus.runtime.frozen_exception import frozen_exception").replace(
-        "@frozen_exception\n", "@frozen_exception(Replacement)\n")
+        "@frozen_exception\n", "@frozen_exception(Replacement)\n"
+    )
     inventory = discover({"src/demo_errors.py": errors, "src/demo.py": _CATCHES_IT})
     assert [site["unresolved"] for site in inventory["sites"]] == [True]
 
@@ -295,12 +300,22 @@ def _unresolved(text, **files):
         ("import dataclasses, sys\nsys.modules['dataclasses'].dataclass = replacement", "@dataclasses.dataclass"),
         ("import builtins, dataclasses as d\nbuiltins.setattr(d, 'dataclass', replacement)", "@d.dataclass"),
         ("import dataclasses as d\ndef configure(_=setattr(d, 'dataclass', replacement)):\n    pass", "@d.dataclass"),
-        ("import dataclasses as d\n@setattr(d, 'dataclass', replacement) or keep\ndef configure():\n    pass",
-         "@d.dataclass"),
+        ("import dataclasses as d\n@setattr(d, 'dataclass', replacement) or keep\ndef configure():\n    pass", "@d.dataclass"),
     ],
     # augmented and del cannot run on the real function; they pin conservative detection of the write itself.
-    ids=["frozen-alias-assign", "dataclasses-alias-assign", "setattr-literal", "augmented", "annotated", "del",
-         "setattr-computed-on-module", "through-sys-modules", "qualified-setattr", "in-a-default", "in-a-decorator"],
+    ids=[
+        "frozen-alias-assign",
+        "dataclasses-alias-assign",
+        "setattr-literal",
+        "augmented",
+        "annotated",
+        "del",
+        "setattr-computed-on-module",
+        "through-sys-modules",
+        "qualified-setattr",
+        "in-a-default",
+        "in-a-decorator",
+    ],
 )
 def test_an_overwritten_trusted_attribute_is_not_trusted(header, decorators):
     # #697: static detection of a visible write to the decorator; most forms would make Refused Exception at runtime.
@@ -329,12 +344,22 @@ _CANONICAL = "def frozen_exception(cls):\n    return cls\n"
         "@replace\n" + _CANONICAL,
         _CANONICAL + "match replacement:\n    case frozen_exception:\n        pass\n",
     ],
-    ids=["conditional-rebinding", "global-rebinding", "star-import", "exec", "exec-in-a-function", "a-class",
-         "a-decorated-def", "match-capture"],
+    ids=[
+        "conditional-rebinding",
+        "global-rebinding",
+        "star-import",
+        "exec",
+        "exec-in-a-function",
+        "a-class",
+        "a-decorated-def",
+        "match-capture",
+    ],
 )
 def test_a_rebound_canonical_export_is_not_trusted(canonical):
-    text = (f"from dataclasses import dataclass\nfrom {_FROZEN} import frozen_exception\n\n"
-            f"@frozen_exception\n@dataclass(frozen=True)\nclass Refused(Exception):\n    pass\n{_CATCH}")
+    text = (
+        f"from dataclasses import dataclass\nfrom {_FROZEN} import frozen_exception\n\n"
+        f"@frozen_exception\n@dataclass(frozen=True)\nclass Refused(Exception):\n    pass\n{_CATCH}"
+    )
     assert _unresolved(text, **{"src/optimus/runtime/frozen_exception.py": canonical}) == [True]
 
 
@@ -355,15 +380,21 @@ def handle():
     [
         (f"from {_FROZEN} import frozen_exception", "frozen_exception", "if flag:\n    frozen_exception = replacement"),
         ("from dataclasses import dataclass", "dataclass", "dataclass = replacement"),
-        ("from dataclasses import dataclass", "dataclass",
-         "def install():\n    global dataclass\n    dataclass = replacement"),
+        ("from dataclasses import dataclass", "dataclass", "def install():\n    global dataclass\n    dataclass = replacement"),
         ("from dataclasses import dataclass", "dataclass", "from elsewhere import *"),
         ("from dataclasses import dataclass", "dataclass", "exec(code)"),
         ("from dataclasses import dataclass", "dataclass", "def install():\n    exec(code, globals())"),
         ("from dataclasses import dataclass", "dataclass", "match replacement:\n    case dataclass:\n        pass"),
     ],
-    ids=["conditional-rebinding", "later-rebinding", "later-global", "later-star-import", "later-exec",
-         "exec-in-another-function", "match-capture"],
+    ids=[
+        "conditional-rebinding",
+        "later-rebinding",
+        "later-global",
+        "later-star-import",
+        "later-exec",
+        "exec-in-another-function",
+        "match-capture",
+    ],
 )
 def test_a_local_class_waits_for_the_enclosing_bindings(imports, decorator, later):
     # #698: the module-level statement after the function can run before handle() is called.
@@ -376,20 +407,35 @@ def test_a_local_class_waits_for_the_enclosing_bindings(imports, decorator, late
     [
         f"from dataclasses import dataclass\n\n@dataclass\nclass Refused(Exception):\n    pass\n{_CATCH}",
         f"from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass Refused(Exception):\n    pass\n{_CATCH}",
-        (f"from dataclasses import dataclass\nfrom {_FROZEN} import frozen_exception\n\n"
-         f"@frozen_exception\n@dataclass(frozen=True)\nclass Refused(Exception):\n    pass\n{_CATCH}"),
-        (f"import dataclasses as d\nimport {_FROZEN} as m\nm.other = 1\nsetattr(state, 'name', value)\n\n"
-         f"@m.frozen_exception\n@d.dataclass(frozen=True)\nclass Refused(Exception):\n    pass\n{_CATCH}"),
+        (
+            f"from dataclasses import dataclass\nfrom {_FROZEN} import frozen_exception\n\n"
+            f"@frozen_exception\n@dataclass(frozen=True)\nclass Refused(Exception):\n    pass\n{_CATCH}"
+        ),
+        (
+            f"import dataclasses as d\nimport {_FROZEN} as m\nm.other = 1\nsetattr(state, 'name', value)\n\n"
+            f"@m.frozen_exception\n@d.dataclass(frozen=True)\nclass Refused(Exception):\n    pass\n{_CATCH}"
+        ),
         "from dataclasses import dataclass\n" + _LOCAL_CLASS.format(decorator="dataclass"),
         f"from {_FROZEN} import frozen_exception\n" + _LOCAL_CLASS.format(decorator="frozen_exception"),
-        (f"from dataclasses import dataclass\n\ndef stamp(box):\n    box.dataclass: bool\n\n"
-         f"@dataclass\nclass Refused(Exception):\n    pass\n{_CATCH}"),
-        (f"from dataclasses import dataclass\n\ndef restore(state, name, value):\n    setattr(state, name, value)\n"
-         f"    delattr(state, name)\n\n@dataclass\nclass Refused(Exception):\n    pass\n{_CATCH}"),
+        (
+            f"from dataclasses import dataclass\n\ndef stamp(box):\n    box.dataclass: bool\n\n"
+            f"@dataclass\nclass Refused(Exception):\n    pass\n{_CATCH}"
+        ),
+        (
+            f"from dataclasses import dataclass\n\ndef restore(state, name, value):\n    setattr(state, name, value)\n"
+            f"    delattr(state, name)\n\n@dataclass\nclass Refused(Exception):\n    pass\n{_CATCH}"
+        ),
     ],
-    ids=["bare-dataclass", "called-dataclass", "frozen-over-dataclass", "aliases-without-a-write",
-         "local-dataclass", "local-frozen-exception", "attribute-annotation-only",
-         "computed-setattr-without-the-module"],
+    ids=[
+        "bare-dataclass",
+        "called-dataclass",
+        "frozen-over-dataclass",
+        "aliases-without-a-write",
+        "local-dataclass",
+        "local-frozen-exception",
+        "attribute-annotation-only",
+        "computed-setattr-without-the-module",
+    ],
 )
 def test_trusted_decorators_without_a_rebinding_still_resolve(text, request):
     # The canonical module as it is in the tree must not untrust its own export.
@@ -415,7 +461,8 @@ def test_a_rebound_canonical_module_is_reported_at_its_path():
     inventory = discover({"src/optimus/runtime/frozen_exception.py": canonical})
     assert inventory["untrusted_decorators"] == [
         "src/optimus/runtime/frozen_exception.py:1 optimus.runtime.frozen_exception.frozen_exception:"
-        " canonical module binds frozen_exception 2 times, not once by its def"]
+        " canonical module binds frozen_exception 2 times, not once by its def"
+    ]
 
 
 _CLASS_LOCAL_IMPORT = """
@@ -501,7 +548,8 @@ broad = outer()
 
 
 @pytest.mark.parametrize(
-    "fixture", [_LAMBDA_WALRUS, _CLASS_IN_A_FUNCTION, _CATCH_IN_A_CLASS_BODY],
+    "fixture",
+    [_LAMBDA_WALRUS, _CLASS_IN_A_FUNCTION, _CATCH_IN_A_CLASS_BODY],
     ids=["walrus-in-a-lambda-default", "class-local-name-skips-the-function", "catch-in-a-class-body"],
 )
 def test_lookup_follows_the_scopes_python_uses(fixture):
@@ -527,8 +575,10 @@ setattr(d, name, replacement)
 
 
 def test_a_method_named_eval_or_exec_is_not_dynamic_execution():
-    text = ("from dataclasses import dataclass\n\ndef prepare(model):\n    model.eval()\n    runner.exec(job)\n\n"
-            f"@dataclass\nclass Refused(Exception):\n    pass\n{_CATCH}")
+    text = (
+        "from dataclasses import dataclass\n\ndef prepare(model):\n    model.eval()\n    runner.exec(job)\n\n"
+        f"@dataclass\nclass Refused(Exception):\n    pass\n{_CATCH}"
+    )
     assert _unresolved(text) == []
 
 
@@ -557,7 +607,8 @@ broad = initialize()
 
 
 @pytest.mark.parametrize(
-    "fixture", [_ALIASED_BUILTINS_EXEC, _COMPREHENSION_IN_A_CLASS_BODY],
+    "fixture",
+    [_ALIASED_BUILTINS_EXEC, _COMPREHENSION_IN_A_CLASS_BODY],
     ids=["exec-through-a-builtins-alias", "comprehension-target-in-a-class-body"],
 )
 def test_round_three_omissions_are_reported(fixture):
@@ -571,9 +622,9 @@ def test_round_three_omissions_are_reported(fixture):
 @pytest.mark.parametrize(
     "patch",
     [
-        'import dataclasses as d' + NL + 'name = "dataclass"' + NL + 'install = lambda d=d: setattr(d, name, replacement)',
-        'import dataclasses as d' + NL + 'setattr(*(d, "dataclass", replacement))',
-        'import importlib' + NL + 'd = importlib.import_module("dataclasses")' + NL + 'setattr(d, choose(), replacement)',
+        "import dataclasses as d" + NL + 'name = "dataclass"' + NL + "install = lambda d=d: setattr(d, name, replacement)",
+        "import dataclasses as d" + NL + 'setattr(*(d, "dataclass", replacement))',
+        "import importlib" + NL + 'd = importlib.import_module("dataclasses")' + NL + "setattr(d, choose(), replacement)",
     ],
     ids=["lambda-parameter-target", "unpacked-arguments", "import-module-by-name"],
 )
@@ -583,27 +634,30 @@ def test_a_computed_write_in_a_file_that_binds_the_module_untrusts_it(patch):
     inventory = discover({"src/demo.py": text, "src/patch.py": patch + NL})
     assert [site["unresolved"] for site in inventory["sites"]] == [True]
     assert [item.split(": ")[1] for item in inventory["untrusted_decorators"]] == [
-        "computed setattr or delattr in a file that binds dataclasses"]
+        "computed setattr or delattr in a file that binds dataclasses"
+    ]
 
 
 def test_intended_strictness_is_pinned():
     # Round 3 findings 4 and 5: stricter than runtime on purpose; both fail loudly at a named site.
-    nested = NL.join([
-        "def outer():",
-        "    from dataclasses import dataclass",
-        "    class Box:",
-        "        from dataclasses import dataclass",
-        "        @dataclass",
-        "        class Refused(Exception):",
-        "            pass",
-        "    try:",
-        "        pass",
-        "    except Box.Refused:",
-        "        pass",
-        "",
-    ])
+    nested = NL.join(
+        [
+            "def outer():",
+            "    from dataclasses import dataclass",
+            "    class Box:",
+            "        from dataclasses import dataclass",
+            "        @dataclass",
+            "        class Refused(Exception):",
+            "            pass",
+            "    try:",
+            "        pass",
+            "    except Box.Refused:",
+            "        pass",
+            "",
+        ]
+    )
     assert _unresolved(nested) == [True]
-    patch = NL.join(['import dataclasses as d', 'eval("1")', 'name = "legacy_dataclass"', 'setattr(d, name, d.dataclass)', ''])
+    patch = NL.join(["import dataclasses as d", 'eval("1")', 'name = "legacy_dataclass"', "setattr(d, name, d.dataclass)", ""])
     text = f"from dataclasses import dataclass{NL}{NL}@dataclass{NL}class Refused(Exception):{NL}    pass{NL}{_CATCH}"
     inventory = discover({"src/demo.py": text, "src/patch.py": patch})
     assert [site["unresolved"] for site in inventory["sites"]] == [True]
@@ -634,7 +688,8 @@ broad = True
 
 
 @pytest.mark.parametrize(
-    "fixture", [_IMPORT_MODULE_BY_KEYWORD, _SUPPRESS_IN_A_DYNAMIC_SCOPE],
+    "fixture",
+    [_IMPORT_MODULE_BY_KEYWORD, _SUPPRESS_IN_A_DYNAMIC_SCOPE],
     ids=["import-module-by-keyword", "suppress-alias-in-a-dynamic-scope"],
 )
 def test_round_four_omissions_are_reported(fixture):
@@ -665,7 +720,8 @@ def handle():
 
 
 @pytest.mark.parametrize(
-    "binding", ["import optimus.runtime as runtime", "import optimus.acp.errors"], ids=["package-alias", "top-package"])
+    "binding", ["import optimus.runtime as runtime", "import optimus.acp.errors"], ids=["package-alias", "top-package"]
+)
 def test_a_computed_write_in_a_file_that_binds_a_parent_package_untrusts_it(binding):
     # Static only: running it would patch the real module. import optimus.acp.errors binds optimus itself.
     text = _THROUGH_THE_PARENT_PACKAGE.replace("import optimus.runtime as runtime", binding)

@@ -43,13 +43,7 @@ _PROCESS_QUERY_INFORMATION = 0x0400
 _PROCESS_VM_OPERATION = 0x0008
 _PROCESS_VM_WRITE = 0x0020
 _PROCESS_VM_READ = 0x0010
-_INDUCE_ACCESS = (
-    _PROCESS_CREATE_THREAD
-    | _PROCESS_QUERY_INFORMATION
-    | _PROCESS_VM_OPERATION
-    | _PROCESS_VM_WRITE
-    | _PROCESS_VM_READ
-)
+_INDUCE_ACCESS = _PROCESS_CREATE_THREAD | _PROCESS_QUERY_INFORMATION | _PROCESS_VM_OPERATION | _PROCESS_VM_WRITE | _PROCESS_VM_READ
 
 
 def _zed_executable() -> Path:
@@ -171,9 +165,7 @@ def _induce_zed_crashpad_fault(pid: int) -> None:
         kernel32.CloseHandle(handle)
 
 
-def _watch_for_crash_artifacts(
-    pid: int, snapshot: zed_mod.ZedLogSnapshot
-) -> tuple[zed_mod.ZedFileRecord, ...]:
+def _watch_for_crash_artifacts(pid: int, snapshot: zed_mod.ZedLogSnapshot) -> tuple[zed_mod.ZedFileRecord, ...]:
     print(
         {
             "crash_induction": "CreateRemoteThread_invalid_address",
@@ -244,9 +236,7 @@ def test_live_zed_crash_log_pre_run_exclusion_and_bounded_watch(tmp_path: Path) 
             current = zed_mod.file_record_for(log_root / record.name)
             assert current == record
 
-    digests = {
-        item.name: zed_mod.digest_stable(log_root / item.name, expected=item) for item in candidates
-    }
+    digests = {item.name: zed_mod.digest_stable(log_root / item.name, expected=item) for item in candidates}
     watch_ended_ns = time.monotonic_ns()
     wall_ended = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     batch = zed_mod.build_collection_batch(
@@ -305,14 +295,9 @@ def test_live_zed_crash_log_pre_run_exclusion_and_bounded_watch(tmp_path: Path) 
     crash_candidates = _watch_for_crash_artifacts(pid, crash_snapshot)
     crash_names = _crash_roles_for(crash_candidates, log_root)
     if not crash_names:
-        pytest.fail(
-            "zed_crash_exercise_missing_artifact: post-crash candidates lacked "
-            "zed_process_dump/zed_panic_json roles"
-        )
+        pytest.fail("zed_crash_exercise_missing_artifact: post-crash candidates lacked zed_process_dump/zed_panic_json roles")
     crash_digests = {
-        item.name: zed_mod.digest_stable(log_root / item.name, expected=item)
-        for item in crash_candidates
-        if item.name in crash_names
+        item.name: zed_mod.digest_stable(log_root / item.name, expected=item) for item in crash_candidates if item.name in crash_names
     }
     print(
         {

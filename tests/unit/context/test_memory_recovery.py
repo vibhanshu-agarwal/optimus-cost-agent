@@ -27,10 +27,22 @@ CANARY = "Remember the canary phrase zebra-quartz-7731."
 
 
 def _git(cwd: Path, *args: str) -> str:
-    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@example.invalid"}
-    return subprocess.run(["git", "-c", "init.defaultBranch=main", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True,
-                          stdin=subprocess.DEVNULL).stdout
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    return subprocess.run(
+        ["git", "-c", "init.defaultBranch=main", *args],
+        cwd=cwd,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    ).stdout
 
 
 @pytest.fixture(scope="module")
@@ -55,15 +67,28 @@ def repo(tmp_path: Path, _repo_template: Path) -> Path:
 class _Host:
     """One host's view of a project: its store client, recovery copy and memory commands, on a given stand-in server."""
 
-    def __init__(self, tmp_path: Path, workspace: Path, server: Server | None = None, *, config: str = "config", project: str = "p-1",
-                 registry: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        workspace: Path,
+        server: Server | None = None,
+        *,
+        config: str = "config",
+        project: str = "p-1",
+        registry: dict[str, Any] | None = None,
+    ) -> None:
         self.service, self.server, _journal = purge_store(tmp_path, server)
         service = self.service
-        self.store: GatewayMemoryStore = GatewayMemoryStore(object(), project=project, owner="host-1",  # type: ignore[arg-type]
-                                                            post=lambda *_a, **_k: (lambda body: service.handle(body, deadline=_deadline())))
+        self.store: GatewayMemoryStore = GatewayMemoryStore(
+            object(),
+            project=project,
+            owner="host-1",  # type: ignore[arg-type]
+            post=lambda *_a, **_k: lambda body: service.handle(body, deadline=_deadline()),
+        )
         snapshot = registry if registry is not None else _snapshot({"git:x": project})
-        self.recovery = mr.Recovery(self.store, mr.StateFile(tmp_path / config, project),
-                                    registry=snapshot if callable(snapshot) else (lambda: snapshot))
+        self.recovery = mr.Recovery(
+            self.store, mr.StateFile(tmp_path / config, project), registry=snapshot if callable(snapshot) else (lambda: snapshot)
+        )
         self.store.guard, self.store.written = self.recovery.recovery_required, self.recovery.written
         self.commands = mc.MemoryCommands(self.store, trusted=True, sanitize=lambda v: v, recovery=self.recovery, workspace=workspace)
 
@@ -180,8 +205,7 @@ def test_only_the_newest_generations_are_kept(tmp_path: Path, repo: Path) -> Non
     assert len(mr.generations(mr.location(repo))) == mr.KEEP_GENERATIONS
 
 
-def test_a_location_or_copy_the_os_cannot_write_is_a_readable_answer(tmp_path: Path, repo: Path,
-                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_location_or_copy_the_os_cannot_write_is_a_readable_answer(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """CP3 platform probe P4: a recovery location the OS refuses to create, and a copy it refuses to write (a full or read-only
     drive), answer readably through `/memory export`, never a failed turn; the failure is recorded and nothing is published."""
     host = _Host(tmp_path, repo)
@@ -193,6 +217,7 @@ def test_a_location_or_copy_the_os_cannot_write_is_a_readable_answer(tmp_path: P
         if str(self).startswith(str(place)):
             raise PermissionError(errno.EACCES, "Access is denied")
         real_mkdir(self, *args, **kwargs)
+
     monkeypatch.setattr(Path, "mkdir", refusing)
     answer = host.run("/memory export")
     assert "could not be created (Access is denied). Nothing was changed." in answer.text, answer.text
@@ -203,6 +228,7 @@ def test_a_location_or_copy_the_os_cannot_write_is_a_readable_answer(tmp_path: P
 
     def full(_path: Path, _data: bytes) -> None:
         raise OSError(errno.ENOSPC, "No space left on device")
+
     monkeypatch.setattr(mr, "_write", full)
     answer = host.run("/memory export")
     assert f"could not be written to {place} (No space left on device). The last copy is kept." in answer.text, answer.text
@@ -280,8 +306,9 @@ def test_an_altered_or_incomplete_generation_is_refused(tmp_path: Path, repo: Pa
         import hashlib
 
         entries.write_bytes(body)
-        (entries.parent / "MEMORY.md").write_bytes(mr.memory_md([json.loads(line) for line in body.splitlines() if line.strip()],
-                                                                generation.name))  # a forger rewrites the entry point too
+        (entries.parent / "MEMORY.md").write_bytes(
+            mr.memory_md([json.loads(line) for line in body.splitlines() if line.strip()], generation.name)
+        )  # a forger rewrites the entry point too
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         manifest["entries_sha256"] = hashlib.sha256(body).hexdigest()
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -344,9 +371,21 @@ def test_a_write_landing_before_publication_aborts_the_restore(tmp_path: Path, r
     other = _Host(tmp_path, repo, lost.server, config="other-config")  # a host that never knew the project held memory
     other.remember("A concurrent rule.")
     with lost.store.lease(guarded=False) as token, pytest.raises(MemoryStoreRefused) as refused:
-        lost.store.call("restore", project="p-1", token=token, generation=manifest["seal"], batch=1, final=True, entries=entries[10:],
-                        head=manifest["head"], frontier=manifest["frontier"], withdrawn=[], bind=manifest["bind"],
-                        journal=manifest["journal"], purged=[])
+        lost.store.call(
+            "restore",
+            project="p-1",
+            token=token,
+            generation=manifest["seal"],
+            batch=1,
+            final=True,
+            entries=entries[10:],
+            head=manifest["head"],
+            frontier=manifest["frontier"],
+            withdrawn=[],
+            bind=manifest["bind"],
+            journal=manifest["journal"],
+            purged=[],
+        )
     assert refused.value.code == "RESTORE_TARGET_NOT_EMPTY" and list(lost.items()) == list(other.items())
 
 
@@ -389,11 +428,14 @@ def test_the_model_cannot_read_write_or_be_given_the_recovery_copy(tmp_path: Pat
         assert guard.validate_read(alias / generation.name / "entries.jsonl").verdict is ValidationVerdict.BLOCK
     finally:
         os.rmdir(alias) if sys.platform == "win32" else alias.unlink()
-    command = CommandSafetyValidator(workspace_root=repo, allowed_network_hosts=()).validate(("pytest", f".optimus/memory-recovery/{generation.name}/entries.jsonl"))
+    command = CommandSafetyValidator(workspace_root=repo, allowed_network_hosts=()).validate(
+        ("pytest", f".optimus/memory-recovery/{generation.name}/entries.jsonl")
+    )
     assert command.verdict is ValidationVerdict.BLOCK
 
 
 # --- Codex CP3 review 1 ------------------------------------------------------------------------------------------------------
+
 
 def test_a_lost_or_damaged_deletion_journal_publishes_nothing(tmp_path: Path, repo: Path) -> None:
     """Finding 1: the journal is the only record of a purge across a lost volume. Gone, or damaged, it cannot show the purge
@@ -536,13 +578,26 @@ def test_a_lost_registry_is_repaired_only_from_an_authenticated_copy_for_this_wo
     fresh = purge_store(tmp_path, Server())[0]
 
     def store_for(name: str) -> GatewayMemoryStore:
-        return GatewayMemoryStore(object(), project=name, owner="host-2",  # type: ignore[arg-type]
-                                  post=lambda *_a, **_k: (lambda body: fresh.handle(body, deadline=_deadline())))
+        return GatewayMemoryStore(
+            object(),
+            project=name,
+            owner="host-2",  # type: ignore[arg-type]
+            post=lambda *_a, **_k: lambda body: fresh.handle(body, deadline=_deadline()),
+        )
 
     def repair(key: str) -> mc.MemoryCommands:
-        return mc.MemoryCommands(None, trusted=True, sanitize=lambda v: v, registry_recovery=mr.RegistryRecovery(
-            repo, key=key, restore_registry=registry.restore, open_store=store_for,
-            state_for=lambda name: mr.StateFile(tmp_path / "config", name)))
+        return mc.MemoryCommands(
+            None,
+            trusted=True,
+            sanitize=lambda v: v,
+            registry_recovery=mr.RegistryRecovery(
+                repo,
+                key=key,
+                restore_registry=registry.restore,
+                open_store=store_for,
+                state_for=lambda name: mr.StateFile(tmp_path / "config", name),
+            ),
+        )
 
     assert "Recovery required" in repair(project_key(identity)).run(mc.MemoryCommand("list"), block="command:1").text
     wrong = repair("git:elsewhere")
@@ -580,8 +635,10 @@ def test_a_generation_is_an_agent_memory_repo_and_its_metadata_cannot_be_changed
     assert sorted(path.name for path in directory.iterdir()) == sorted(mr.LAYOUT)
     text = (directory / "MEMORY.md").read_text(encoding="utf-8")
     bullets = [line for line in text.split("## Index")[0].splitlines() if line.startswith("- ")]
-    assert bullets and all(re.fullmatch(r"- .+ \[id: m-[0-9a-f]{16}@\d+; origin: (user|agent); kind: \w+; added: \d{4}-\d{2}-\d{2}\]", line)
-                           for line in bullets)
+    assert bullets and all(
+        re.fullmatch(r"- .+ \[id: m-[0-9a-f]{16}@\d+; origin: (user|agent); kind: \w+; added: \d{4}-\d{2}-\d{2}\]", line)
+        for line in bullets
+    )
     assert "zebra-quartz" not in text and "1 withdrawn, deleted or off item(s)" in text
     links = re.findall(r"\[\[([^\]]+)\]\]", text)
     assert links and all((directory / link).is_file() for link in links)
@@ -603,6 +660,7 @@ def test_a_generation_is_an_agent_memory_repo_and_its_metadata_cannot_be_changed
 
 # --- Codex CP3 review 2 ------------------------------------------------------------------------------------------------------
 
+
 def test_a_purge_whose_outcome_was_lost_still_blocks_restore_after_the_journal_and_store_are_lost(tmp_path: Path, repo: Path) -> None:
     """Finding 1: the host records the purge's intent before dispatching it. The answer is lost, then the journal and the store
     are lost: nothing shows the purge did not happen, so nothing is published."""
@@ -614,6 +672,7 @@ def test_a_purge_whose_outcome_was_lost_still_blocks_restore_after_the_journal_a
     secret = host.remember(CANARY)
     host.run("/memory export")
     (generation,) = mr.generations(mr.location(repo))
+
     def lost_answer(token: int, item: str, key: str) -> Any:
         # the Gateway journals and tombstones it, but its reply never reaches the host
         host.store.call("purge", project=host.store.project, token=token, item=item, idempotency_key=key)
@@ -679,11 +738,23 @@ def test_a_repaired_registry_keeps_every_other_project_s_identity(tmp_path: Path
     (generation,) = mr.generations(mr.location(repo))
     registry.path.unlink()
     fresh = purge_store(tmp_path, Server())[0]
-    repair = mc.MemoryCommands(None, trusted=True, sanitize=lambda v: v, registry_recovery=mr.RegistryRecovery(
-        repo, key=project_key(identity), restore_registry=registry.restore,
-        open_store=lambda name: GatewayMemoryStore(object(), project=name, owner="host-2",  # type: ignore[arg-type]
-                                                   post=lambda *_a, **_k: (lambda body: fresh.handle(body, deadline=_deadline()))),
-        state_for=lambda name: mr.StateFile(tmp_path / "config", name)))
+    repair = mc.MemoryCommands(
+        None,
+        trusted=True,
+        sanitize=lambda v: v,
+        registry_recovery=mr.RegistryRecovery(
+            repo,
+            key=project_key(identity),
+            restore_registry=registry.restore,
+            open_store=lambda name: GatewayMemoryStore(
+                object(),
+                project=name,
+                owner="host-2",  # type: ignore[arg-type]
+                post=lambda *_a, **_k: lambda body: fresh.handle(body, deadline=_deadline()),
+            ),
+            state_for=lambda name: mr.StateFile(tmp_path / "config", name),
+        ),
+    )
     question = repair.run(mc.MemoryCommand("restore", generation=generation.name), block="command:1").confirm
     assert question is not None and "Restored the project registry" in repair.confirmed(question).text
     assert registry.resolve(resolve_workspace_identity(second), create=True).project_id == other_project
@@ -691,8 +762,17 @@ def test_a_repaired_registry_keeps_every_other_project_s_identity(tmp_path: Path
 
 def test_the_notice_backlog_keeps_every_undelivered_notice(tmp_path: Path) -> None:
     """Finding 4: nothing is dropped for room; every undelivered notice survives a restart until it is acknowledged."""
-    records = [{"event_id": f"e-{n}", "item": f"m-{n:016x}", "version": 1, "action": "admit", "durable_state": "confirmed",
-                "projection_state": "current"} for n in range(257)]
+    records = [
+        {
+            "event_id": f"e-{n}",
+            "item": f"m-{n:016x}",
+            "version": 1,
+            "action": "admit",
+            "durable_state": "confirmed",
+            "projection_state": "current",
+        }
+        for n in range(257)
+    ]
     mr.NoticeBacklog(tmp_path, "p-1").add(records)
     assert mr.NoticeBacklog(tmp_path, "p-1").pending() == records  # a new instance: only the file carries over
 
@@ -734,6 +814,7 @@ def test_a_held_lock_is_never_taken_over_by_its_age(tmp_path: Path, monkeypatch:
 
 # --- a mapped restore: an earlier registration's copy into this project (Plan 12.11 Task 5, M21) ---------------------------
 
+
 def _earlier(tmp_path: Path, repo: Path, project: str, key: str = "git:x") -> _Host:
     return _Host(tmp_path, repo, project=project, registry=_snapshot({key: project}))
 
@@ -766,7 +847,8 @@ def test_an_earlier_registration_s_copy_is_mapped_into_this_project_only_on_conf
 
 @pytest.mark.parametrize("change", ["edited", "ignored"])
 def test_a_restore_validates_each_pin_before_it_writes_and_reports_what_no_longer_holds(
-        tmp_path: Path, repo: Path, change: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    tmp_path: Path, repo: Path, change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (repo / ".editorconfig").write_text("indent_style = tab\n", encoding="utf-8")
     old = _earlier(tmp_path, repo, "u-alpha-old")
     indent = old.remember("Use tabs for indentation, as .editorconfig says.")
@@ -836,8 +918,16 @@ def test_a_mapped_restore_authenticates_the_copy_as_its_source_project_s(tmp_pat
     assert foreign.value.code == "RECOVERY_GENERATION_FOREIGN" and new.items() == {}
     manifest, entries = mr.read_generation(directory, "u-alpha-old")
     with new.store.lease(guarded=False) as token, pytest.raises(MemoryStoreRefused) as refused:
-        new.store.call("restore", project="proj-alpha", token=token, generation=manifest["seal"], batch=0, final=False,
-                       entries=entries, source="u-forged")
+        new.store.call(
+            "restore",
+            project="proj-alpha",
+            token=token,
+            generation=manifest["seal"],
+            batch=0,
+            final=False,
+            entries=entries,
+            source="u-forged",
+        )
     assert refused.value.code == "RESTORE_ENTRY_INVALID" and new.items() == {}
 
 
@@ -918,8 +1008,9 @@ def _pinned_first_page(host: _Host, repo: Path, extra: int = 10) -> tuple[str, d
 
 @pytest.mark.parametrize("purge", [False, True])
 @pytest.mark.parametrize("deleter", ["another host", "this host"])
-def test_an_item_deleted_after_the_pin_is_never_served_again_from_that_generation(tmp_path: Path, repo: Path, purge: bool,
-                                                                                  deleter: str) -> None:
+def test_an_item_deleted_after_the_pin_is_never_served_again_from_that_generation(
+    tmp_path: Path, repo: Path, purge: bool, deleter: str
+) -> None:
     """Fable CP3 review 1, finding 2: once an item on the first page is withdrawn or purged, through another host's Gateway or
     this one, no page of the generation pinned before it is served again, not even the first."""
     host = _Host(tmp_path, repo)
@@ -969,8 +1060,9 @@ def test_a_pin_serves_only_its_own_bind_and_only_while_it_is_kept(tmp_path: Path
 
 
 @pytest.mark.parametrize("damaged", ["entries.jsonl", "MEMORY.md"])
-def test_a_same_name_generation_is_reused_only_when_every_file_is_what_the_export_would_write(tmp_path: Path, repo: Path,
-                                                                                           damaged: str) -> None:
+def test_a_same_name_generation_is_reused_only_when_every_file_is_what_the_export_would_write(
+    tmp_path: Path, repo: Path, damaged: str
+) -> None:
     """Codex CP3 review 1, finding 1: an export repeated in the same millisecond finds its own name published. It is reused only
     when all three files are exactly what this export would write; a damaged payload beside an intact manifest is refused, and
     nothing is retired or recorded as exported."""
@@ -988,8 +1080,9 @@ def test_a_same_name_generation_is_reused_only_when_every_file_is_what_the_expor
     assert (mr.location(repo) / first["name"] / damaged).read_bytes() == b"damaged\n"  # left for the user, never rewritten
 
 
-def test_a_full_disk_that_also_refuses_the_failure_record_is_still_a_readable_answer(tmp_path: Path, repo: Path,
-                                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_full_disk_that_also_refuses_the_failure_record_is_still_a_readable_answer(
+    tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Codex CP3 review 1, finding 2: the copy and the recovery state share a full disk. Writing the copy fails, and so does
     recording that failure; `/memory export` still answers with the write failure and says the record is missing too."""
     host = _Host(tmp_path, repo)
@@ -1008,11 +1101,14 @@ def test_a_full_disk_that_also_refuses_the_failure_record_is_still_a_readable_an
     def no_space(_path: Path, _data: bytes) -> None:
         filled.append(1)
         raise OSError(errno.ENOSPC, "No space left on device")
+
     monkeypatch.setattr(mr, "_durable_json", full)
     monkeypatch.setattr(mr, "_write", no_space)
     answer = host.run("/memory export")
-    assert "could not be written to" in answer.text and "It could not be recorded either: The recovery state could not be saved " \
-        "(No space left on device)" in answer.text, answer.text
+    assert (
+        "could not be written to" in answer.text
+        and "It could not be recorded either: The recovery state could not be saved (No space left on device)" in answer.text
+    ), answer.text
     assert not list(state_path.parent.glob("*.tmp"))  # the refused state write left no partial file
 
 
@@ -1026,6 +1122,7 @@ def _deny_lock_open(monkeypatch: pytest.MonkeyPatch, denied: Any) -> None:
         if denied(Path(path)):
             raise PermissionError(errno.EACCES, "Access is denied", str(path))
         return builtins.open(path, *args, **kwargs)
+
     monkeypatch.setattr(optimus_file_lock, "open", opening, raising=False)
 
 
@@ -1046,11 +1143,14 @@ def test_a_lock_file_the_config_folder_refuses_is_a_readable_answer(tmp_path: Pa
     def no_space(_path: Path, _data: bytes) -> None:
         filled.append(1)
         raise OSError(errno.ENOSPC, "No space left on device")
+
     monkeypatch.setattr(mr, "_write", no_space)
     _deny_lock_open(monkeypatch, lambda path: bool(filled) and path.name == state.name + ".lock")
     answer = host.run("/memory export")
-    assert "could not be written to" in answer.text and "It could not be recorded either: The recovery state's lock file could " \
-        "not be opened (Access is denied)" in answer.text, answer.text
+    assert (
+        "could not be written to" in answer.text
+        and "It could not be recorded either: The recovery state's lock file could not be opened (Access is denied)" in answer.text
+    ), answer.text
 
 
 def test_the_gateway_refuses_a_pinned_head_it_no_longer_holds(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1076,6 +1176,7 @@ LOCK_FAULTS = [errno.ENOLCK] + ([] if sys.platform == "win32" else [errno.EACCES
 
 def fault_platform_lock(monkeypatch: pytest.MonkeyPatch, number: int) -> None:
     """Make the platform's own lock call fail with `number`, as the OS would, below every lock helper."""
+
     def refuse(*_args: Any) -> None:
         raise OSError(number, os.strerror(number))
 
@@ -1114,8 +1215,9 @@ def test_a_lock_fault_stops_an_export_with_its_errno(monkeypatch: pytest.MonkeyP
     assert not mr.generations(destination)
 
 
-def test_a_state_lock_fault_after_publication_claims_nothing_about_what_was_written(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-                                                                                     repo: Path) -> None:
+def test_a_state_lock_fault_after_publication_claims_nothing_about_what_was_written(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Path
+) -> None:
     """#529 review 3: an export takes the state lock only after it has published, so a fault there must not say nothing changed."""
     host = _Host(tmp_path, repo)
     host.remember(CANARY)
@@ -1159,8 +1261,22 @@ def test_a_duplicate_retired_after_the_copy_stays_retired_and_restore_starts_wit
 
     def seed(service: Any, item: str) -> None:
         token = lease(service, owner="seed")
-        assert append(service, token, event(item=item, trust="agent-derived", kind="lesson", scope="project", title="felt ring",
-                                            statement="A felt ring stops the rattle.", lineage=[f"{item[-4:]}:tool:0"]))[0] == 200
+        assert (
+            append(
+                service,
+                token,
+                event(
+                    item=item,
+                    trust="agent-derived",
+                    kind="lesson",
+                    scope="project",
+                    title="felt ring",
+                    statement="A felt ring stops the rattle.",
+                    lineage=[f"{item[-4:]}:tool:0"],
+                ),
+            )[0]
+            == 200
+        )
         call(service, {"op": "lease", "project": "p-1", "owner": "seed", "action": "release", "token": token})
 
     host = _Host(tmp_path, repo)
@@ -1168,8 +1284,9 @@ def test_a_duplicate_retired_after_the_copy_stays_retired_and_restore_starts_wit
     host.run("/memory export")
     seed(host.service, keeper)
     with host.store.lease() as token:
-        draft = memory_gate.supersede_duplicate(_state(host.store.read(duplicate)), _state(host.store.read(keeper)),
-                                                user_items_in_scope=False).draft
+        draft = memory_gate.supersede_duplicate(
+            _state(host.store.read(duplicate)), _state(host.store.read(keeper)), user_items_in_scope=False
+        ).draft
         assert draft is not None and host.store.supersede(token, draft).durable_state == "confirmed"
     host.run(f"/forget {keeper}@1")
     (generation,) = [g for g in mr.generations(mr.location(repo))]
@@ -1193,8 +1310,22 @@ def test_an_outcome_queued_before_a_restore_is_refused_after_it(tmp_path: Path, 
     item = "m-" + "7" * 16
     host = _Host(tmp_path, repo)
     token = lease(host.service, owner="seed")
-    assert seed_append(host.service, token, event(item=item, trust="agent-derived", kind="lesson", scope="project", title="felt ring",
-                                                  statement="A felt ring stops the rattle.", lineage=["s:1:tool:0"]))[0] == 200
+    assert (
+        seed_append(
+            host.service,
+            token,
+            event(
+                item=item,
+                trust="agent-derived",
+                kind="lesson",
+                scope="project",
+                title="felt ring",
+                statement="A felt ring stops the rattle.",
+                lineage=["s:1:tool:0"],
+            ),
+        )[0]
+        == 200
+    )
     call(host.service, {"op": "lease", "project": "p-1", "owner": "seed", "action": "release", "token": token})
     rows, _cursor, _mark, epoch = host.store.page_at("project", limit=100)
     (row,) = [r for r in rows if r.event.item == item]

@@ -105,8 +105,12 @@ class RetainedEvidenceReference:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> "RetainedEvidenceReference":
         expected = {
-            "kind", "location", "file_digest", "inventory_digest",
-            "observation_digest", "observation_count",
+            "kind",
+            "location",
+            "file_digest",
+            "inventory_digest",
+            "observation_digest",
+            "observation_count",
         }
         if not isinstance(payload, Mapping) or set(payload) != expected:
             raise ValueError("retained evidence reference fields do not match the canonical schema")
@@ -135,15 +139,12 @@ def _rows(inventory: Mapping[str, Any], field: str) -> list[Mapping[str, Any]]:
     rows = inventory.get(field)
     if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):
         raise RetainedEvidenceError(
-            f"retained inventory field {field!r} is missing or malformed, so its admissible "
-            "identifiers cannot be derived"
+            f"retained inventory field {field!r} is missing or malformed, so its admissible identifiers cannot be derived"
         )
     return rows
 
 
-def derive_inventory_identifiers(
-    inventory: object, binding: Mapping[str, Any] | None = None
-) -> tuple[str, ...]:
+def derive_inventory_identifiers(inventory: object, binding: Mapping[str, Any] | None = None) -> tuple[str, ...]:
     """Derive the admissible observation identifiers from the retained inventory itself.
 
     The point of derivation is that the answer comes from the inventory's PRIMITIVE
@@ -164,9 +165,7 @@ def derive_inventory_identifiers(
         if not isinstance(paths, list) or not all(isinstance(item, str) and item for item in paths):
             raise RetainedEvidenceError("retained bound-modules inventory has no usable path list")
         if binding is None:
-            raise RetainedEvidenceError(
-                "a bound-modules inventory cannot be derived without the binding it describes"
-            )
+            raise RetainedEvidenceError("a bound-modules inventory cannot be derived without the binding it describes")
         # Derived from the BINDING, not from the inventory. For this kind the inventory is
         # itself a list of the observation ids, so deriving from it would compare a list
         # with itself and admit whatever it happened to contain. The binding is verified
@@ -175,31 +174,25 @@ def derive_inventory_identifiers(
         if not bound:
             raise RetainedEvidenceError("the record binding names no executing module to derive from")
         if set(paths) != bound:
-            raise RetainedEvidenceError(
-                "the retained bound-modules inventory does not match the modules the binding names"
-            )
+            raise RetainedEvidenceError("the retained bound-modules inventory does not match the modules the binding names")
         return tuple(sorted(bound))
 
     if kind == "shutdown-close-paths":
-        identifiers = {
-            row.get("close_path_id")
-            for row in _rows(inventory, "resources")
-            if row.get("schedule_applicable")
-        }
+        identifiers = {row.get("close_path_id") for row in _rows(inventory, "resources") if row.get("schedule_applicable")}
         if not identifiers or not all(isinstance(item, str) and item for item in identifiers):
-            raise RetainedEvidenceError(
-                "retained shutdown inventory declares no applicable close path to measure"
-            )
+            raise RetainedEvidenceError("retained shutdown inventory declares no applicable close path to measure")
         return tuple(sorted(cast("set[str]", identifiers)))
 
     if kind == "queue-and-health-sites":
         from .queue_policy import HealthScenario
 
-        surface = "+".join(sorted(
-            f"{row.get('path')}:{row.get('line')}:{row.get('symbol')}"
-            for row in _rows(inventory, "sites")
-            if row.get("site_kind") == "HEALTH_PROBE" and row.get("path") == _H9_RUNTIME_PATH
-        ))
+        surface = "+".join(
+            sorted(
+                f"{row.get('path')}:{row.get('line')}:{row.get('symbol')}"
+                for row in _rows(inventory, "sites")
+                if row.get("site_kind") == "HEALTH_PROBE" and row.get("path") == _H9_RUNTIME_PATH
+            )
+        )
         if not surface:
             raise RetainedEvidenceError(
                 "the retained queue inventory discovers no health probe in "
@@ -217,10 +210,7 @@ def derive_inventory_identifiers(
             raise RetainedEvidenceError("retained serving-custody inventory is missing its sites or stage order")
         return tuple(sorted(scenario.value for scenario in CustodyScenario))
 
-    raise RetainedEvidenceError(
-        f"retained inventory kind {kind!r} has no derivation, so its observations cannot be "
-        "checked against it"
-    )
+    raise RetainedEvidenceError(f"retained inventory kind {kind!r} has no derivation, so its observations cannot be checked against it")
 
 
 def build_evidence_payload(
@@ -233,9 +223,7 @@ def build_evidence_payload(
     """
     observations = list(result["observations"])
     if not observations:
-        raise RetainedEvidenceError(
-            f"{entry}: the measurement returned no observations, so there is no evidence to retain"
-        )
+        raise RetainedEvidenceError(f"{entry}: the measurement returned no observations, so there is no evidence to retain")
     declared = list(result["inventory_identifiers"])
     derived = derive_inventory_identifiers(result["inventory"], binding)
     if tuple(sorted(set(declared))) != derived:
@@ -253,17 +241,21 @@ def build_evidence_payload(
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     file_digest = hashlib.sha256(encoded).hexdigest()
-    return payload, encoded, RetainedEvidenceReference(
-        kind="sidecar",
-        # CONTENT-ADDRESSED. A location derived from the record id alone is the same path on
-        # every run, so a second measurement replaced the first one's sealed bytes and the
-        # first record stopped verifying. Including the content digest means a different
-        # result is a different file and an identical result is the same file.
-        location=f"{record_id}.{file_digest[:32]}.evidence.json",
-        file_digest=file_digest,
-        inventory_digest=canonical_digest(_inventory_block(result)),
-        observation_digest=canonical_digest(observations),
-        observation_count=len(observations),
+    return (
+        payload,
+        encoded,
+        RetainedEvidenceReference(
+            kind="sidecar",
+            # CONTENT-ADDRESSED. A location derived from the record id alone is the same path on
+            # every run, so a second measurement replaced the first one's sealed bytes and the
+            # first record stopped verifying. Including the content digest means a different
+            # result is a different file and an identical result is the same file.
+            location=f"{record_id}.{file_digest[:32]}.evidence.json",
+            file_digest=file_digest,
+            inventory_digest=canonical_digest(_inventory_block(result)),
+            observation_digest=canonical_digest(observations),
+            observation_count=len(observations),
+        ),
     )
 
 
@@ -281,21 +273,15 @@ def write_evidence_sidecar(
     different bytes is refused, and the write is atomic so a crash cannot leave a truncated
     sidecar where a verified one used to be.
     """
-    _payload, encoded, reference = build_evidence_payload(
-        record_id=record_id, entry=entry, binding=binding, result=result
-    )
+    _payload, encoded, reference = build_evidence_payload(record_id=record_id, entry=entry, binding=binding, result=result)
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
     destination = target / reference.location
     if destination.exists():
         if destination.read_bytes() == encoded:
             return reference  # idempotent: the same measurement sealed to the same bytes
-        raise EvidenceCollisionError(
-            f"{destination} already holds different sealed evidence; refusing to replace it"
-        )
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=".evidence-", suffix=".tmp", dir=str(target)
-    )
+        raise EvidenceCollisionError(f"{destination} already holds different sealed evidence; refusing to replace it")
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".evidence-", suffix=".tmp", dir=str(target))
     temporary = Path(temporary_name)
     try:
         with os.fdopen(descriptor, "wb") as handle:
@@ -309,9 +295,7 @@ def write_evidence_sidecar(
     return reference
 
 
-def load_retained_evidence(
-    reference: RetainedEvidenceReference, base_directory: str | Path
-) -> dict[str, Any]:
+def load_retained_evidence(reference: RetainedEvidenceReference, base_directory: str | Path) -> dict[str, Any]:
     """Resolve a reference to its sidecar and prove the bytes are the ones referenced."""
     path = Path(base_directory) / reference.location
     if not path.is_file():
@@ -341,13 +325,9 @@ def verify_retained_evidence(
     if payload.get("schema_version") != CURRENT_EVIDENCE_SCHEMA_VERSION:
         raise RetainedEvidenceError("retained evidence declares an unknown schema version")
     if payload.get("record_id") != record_id:
-        raise RetainedEvidenceError(
-            "retained evidence belongs to a different measurement record than the one referencing it"
-        )
+        raise RetainedEvidenceError("retained evidence belongs to a different measurement record than the one referencing it")
     if payload.get("measurement_binding") != dict(measurement_binding):
-        raise RetainedEvidenceError(
-            "retained evidence was written under a different environment binding than the record claims"
-        )
+        raise RetainedEvidenceError("retained evidence was written under a different environment binding than the record claims")
     observations = payload.get("observations")
     if not isinstance(observations, list) or not observations:
         raise RetainedEvidenceError("retained evidence contains no observations")
@@ -390,8 +370,7 @@ def verify_retained_evidence(
     unmeasured = sorted(identifiers - observed)
     if unmeasured:
         raise RetainedEvidenceError(
-            f"the retained observations do not cover every identifier this inventory yields; "
-            f"missing: {unmeasured[:5]}"
+            f"the retained observations do not cover every identifier this inventory yields; missing: {unmeasured[:5]}"
         )
     return payload
 
@@ -407,19 +386,13 @@ def _verify_entry_identity(payload: Mapping[str, Any], record_id: str) -> None:
 
     entry = payload.get("entry")
     if entry not in measurement_entry_names():
-        raise RetainedEvidenceError(
-            f"retained evidence names {entry!r}, which is not an allowlisted measurement entry"
-        )
+        raise RetainedEvidenceError(f"retained evidence names {entry!r}, which is not an allowlisted measurement entry")
     expected = f"CM-{entry.replace('.', '-')}"
     if record_id != expected:
-        raise RetainedEvidenceError(
-            f"retained evidence for {entry!r} is filed under {record_id!r} rather than {expected!r}"
-        )
+        raise RetainedEvidenceError(f"retained evidence for {entry!r} is filed under {record_id!r} rather than {expected!r}")
 
 
-def _verify_inventory_identity(
-    payload: Mapping[str, Any], measurement_binding: Mapping[str, Any]
-) -> None:
+def _verify_inventory_identity(payload: Mapping[str, Any], measurement_binding: Mapping[str, Any]) -> None:
     """Tie the retained inventory to the source the record was measured against.
 
     Where the inventory carries the fingerprint of the tree it was discovered from, that

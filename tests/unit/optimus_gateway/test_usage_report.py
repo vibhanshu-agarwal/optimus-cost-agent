@@ -25,17 +25,34 @@ D = Decimal
 
 def _reference(ref_id="ref-a", *, input="1", output="4", cached="0.1", reasoning=True, as_of=date(2026, 11, 1), tiers=()):
     return Reference(
-        id=ref_id, display=ref_id, unit="usd_per_million_tokens",
-        prices=CategoryPrices(input=input, output=output, cached_input=cached), tiers=tiers,
-        reasoning_billed_as_output=reasoning, reasoning_source=None if reasoning is None else RuleSource(url="https://example.test/billing", quote="Reasoning is output.", fetched_on=date(2026, 11, 1)),
+        id=ref_id,
+        display=ref_id,
+        unit="usd_per_million_tokens",
+        prices=CategoryPrices(input=input, output=output, cached_input=cached),
+        tiers=tiers,
+        reasoning_billed_as_output=reasoning,
+        reasoning_source=None
+        if reasoning is None
+        else RuleSource(url="https://example.test/billing", quote="Reasoning is output.", fetched_on=date(2026, 11, 1)),
         source=Source(url="https://example.test/p", price_as_of=as_of),
     )
 
 
-def _attempt(attempt_id="a1", turn="t1", *, cost="0.002", stage="planning", outcome="completed", inp=1000, out=200,
-             cached=0, reasoning=0, late=False, conflict=False):
-    return AttemptFact(attempt_id, turn, stage, outcome, None if cost is None else D(cost), inp, out, cached, reasoning,
-                       late, conflict)
+def _attempt(
+    attempt_id="a1",
+    turn="t1",
+    *,
+    cost="0.002",
+    stage="planning",
+    outcome="completed",
+    inp=1000,
+    out=200,
+    cached=0,
+    reasoning=0,
+    late=False,
+    conflict=False,
+):
+    return AttemptFact(attempt_id, turn, stage, outcome, None if cost is None else D(cost), inp, out, cached, reasoning, late, conflict)
 
 
 _COMPLETE = [TurnFact("t1", "complete", "auto")]
@@ -43,8 +60,10 @@ _COMPLETE = [TurnFact("t1", "complete", "auto")]
 
 def test_one_subtraction_includes_overhead_once():
     # A planning call and Auto's own classification call: both are in the actual total and both are repriced.
-    attempts = [_attempt("a1", cost="0.0012", inp=1000, out=200, cached=400),
-                _attempt("c1", cost="0.0001", stage="classification", inp=100, out=0)]
+    attempts = [
+        _attempt("a1", cost="0.0012", inp=1000, out=200, cached=400),
+        _attempt("c1", cost="0.0001", stage="classification", inp=100, out=0),
+    ]
     actual = totals(attempts, _COMPLETE)
 
     column = compare(attempts, actual, _reference())
@@ -189,28 +208,60 @@ def _references(count=2):
 
 
 def _payload(attempt_id, turn, *, cost="0.002", inp=1000, out=200, cached=0, reasoning=0, stage="planning", outcome="completed"):
-    return {"attempt_id": attempt_id, "turn_id": turn, "epoch_id": "e" * 32, "stage": stage, "purpose": "turn.planning",
-            "outcome": outcome, "reported_cost_usd": cost, "input_tokens": inp, "output_tokens": out, "cached_tokens": cached,
-            "usage": {"reasoning_tokens": reasoning}, "requested_model": "m-1", "resolved_model": "m-1", "provider": "p-1"}
+    return {
+        "attempt_id": attempt_id,
+        "turn_id": turn,
+        "epoch_id": "e" * 32,
+        "stage": stage,
+        "purpose": "turn.planning",
+        "outcome": outcome,
+        "reported_cost_usd": cost,
+        "input_tokens": inp,
+        "output_tokens": out,
+        "cached_tokens": cached,
+        "usage": {"reasoning_tokens": reasoning},
+        "requested_model": "m-1",
+        "resolved_model": "m-1",
+        "provider": "p-1",
+    }
 
 
-def _facts(receipts=None, *, epochs=None, selections=None, ledger=_LEDGER, too_large=False, uncommitted=0, uncovered=0, gaps=0,
-           unallocated=()):
-    receipts = receipts if receipts is not None else [
-        (_payload("a1", "t1"), False, False),
-        (_payload("c1", "t1", cost="0.0001", stage="classification", inp=100, out=0), False, False),
-        (_payload("f1", "t2", cost="0.5"), False, False),
-    ]
-    return ReportFacts(ledger, datetime(2026, 11, 1, 12, tzinfo=UTC), tuple(receipts),
-                       epochs if epochs is not None else {"t1": ("complete",), "t2": ("complete",)},
-                       selections if selections is not None else {"t1": ("auto",), "t2": ("fixed",)}, too_large,
-                       uncommitted_streams=uncommitted, uncovered_streams=uncovered, stream_gaps=gaps,
-                       unallocated_costs=tuple(unallocated))
+def _facts(
+    receipts=None, *, epochs=None, selections=None, ledger=_LEDGER, too_large=False, uncommitted=0, uncovered=0, gaps=0, unallocated=()
+):
+    receipts = (
+        receipts
+        if receipts is not None
+        else [
+            (_payload("a1", "t1"), False, False),
+            (_payload("c1", "t1", cost="0.0001", stage="classification", inp=100, out=0), False, False),
+            (_payload("f1", "t2", cost="0.5"), False, False),
+        ]
+    )
+    return ReportFacts(
+        ledger,
+        datetime(2026, 11, 1, 12, tzinfo=UTC),
+        tuple(receipts),
+        epochs if epochs is not None else {"t1": ("complete",), "t2": ("complete",)},
+        selections if selections is not None else {"t1": ("auto",), "t2": ("fixed",)},
+        too_large,
+        uncommitted_streams=uncommitted,
+        uncovered_streams=uncovered,
+        stream_gaps=gaps,
+        unallocated_costs=tuple(unallocated),
+    )
 
 
 def _request(**changes):
-    fields = {"session_id": "s", "turn_id": None, "reference_ids": None, "page_size": 100, "cursor": None, "expected_turns": 2,
-              "frontier": (("f" * 32, 9),)}
+    fields = {
+        "session_id": "s",
+        "turn_id": None,
+        "reference_ids": None,
+        "page_size": 100,
+        "cursor": None,
+        "expected_turns": 2,
+        "frontier": (("f" * 32, 9),),
+    }
     return urc.ReportRequest(**{**fields, **changes})
 
 
@@ -222,8 +273,16 @@ def _page(facts, request, references, principal="p"):
 def test_a_page_counts_each_canonical_receipt_once_and_compares_the_auto_scope_only():
     body = _page(_facts(), _request(), _references())
 
-    assert body["session"] == {"known_usd": "0.5021", "attempts": 3, "unknown_attempts": 0, "conflicts": 0, "late": 0,
-                               "turns": 2, "definitive": True, "reasons": []}
+    assert body["session"] == {
+        "known_usd": "0.5021",
+        "attempts": 3,
+        "unknown_attempts": 0,
+        "conflicts": 0,
+        "late": 0,
+        "turns": 2,
+        "definitive": True,
+        "reasons": [],
+    }
     assert body["auto"]["known_usd"] == "0.0021" and body["auto"]["attempts"] == 2  # the fixed turn is not compared
     assert body["attribution"] == {"auto_turns": 1, "fixed_turns": 1, "unattributed_turns": 0}
     # a1: 1000 x 1/M + 200 x 4/M = 0.0018; c1: 100 x 1/M = 0.0001; savings 0.0019 - 0.0021
@@ -233,8 +292,9 @@ def test_a_page_counts_each_canonical_receipt_once_and_compares_the_auto_scope_o
 
 
 def test_every_stage_counts_once_in_the_exact_subtotal_and_the_comparison():
-    receipts = [(_payload(f"a{index}", "t1", cost=f"0.00{index + 1}", stage=stage), False, False)
-                for index, stage in enumerate(sorted(STAGES))]
+    receipts = [
+        (_payload(f"a{index}", "t1", cost=f"0.00{index + 1}", stage=stage), False, False) for index, stage in enumerate(sorted(STAGES))
+    ]
     facts = _facts(receipts, epochs={"t1": ("complete",)}, selections={"t1": ("auto",)})
 
     body = _page(facts, _request(expected_turns=1), _references(1))
@@ -258,19 +318,26 @@ def test_pages_walk_the_reference_groups_then_the_detail_rows_with_whole_scope_t
             break
 
     assert [[c["reference_id"] for c in p["comparisons"]["columns"]] for p in pages] == [
-        ["ref-0", "ref-1", "ref-2"], ["ref-3", "ref-4"], [], []]
+        ["ref-0", "ref-1", "ref-2"],
+        ["ref-3", "ref-4"],
+        [],
+        [],
+    ]
     assert [[r["attempt_id"] for r in p["detail"]] for p in pages] == [[], ["a0", "a1"], ["a2", "a3"], ["a4"]]
     assert len({p["revision"] for p in pages}) == 1 and all(p["session"] == pages[0]["session"] for p in pages)
 
 
-@pytest.mark.parametrize("change", [
-    lambda: (_facts([(_payload("late", "t1"), True, False), *_facts().receipts]), {}),  # a receipt arrived
-    lambda: (_facts(epochs={"t1": ("incomplete",), "t2": ("complete",)}), {}),  # coverage was downgraded
-    lambda: (_facts(ledger="b" * 32), {}),  # another ledger answers
-    lambda: (_facts(), {"session_id": "other"}),  # the cursor is not this request's
-    lambda: (_facts(), {"reference_ids": ("ref-0",)}),
-    lambda: (_facts(), {"page_size": 1}),
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda: (_facts([(_payload("late", "t1"), True, False), *_facts().receipts]), {}),  # a receipt arrived
+        lambda: (_facts(epochs={"t1": ("incomplete",), "t2": ("complete",)}), {}),  # coverage was downgraded
+        lambda: (_facts(ledger="b" * 32), {}),  # another ledger answers
+        lambda: (_facts(), {"session_id": "other"}),  # the cursor is not this request's
+        lambda: (_facts(), {"reference_ids": ("ref-0",)}),
+        lambda: (_facts(), {"page_size": 1}),
+    ],
+)
 def test_a_cursor_answers_changed_for_different_facts_ledger_or_request(change):
     references = _references(5)
     first = _page(_facts(), _request(), references)
@@ -280,10 +347,13 @@ def test_a_cursor_answers_changed_for_different_facts_ledger_or_request(change):
         _page(facts, _request(cursor=first["next_cursor"], **request_changes), references)
 
 
-@pytest.mark.parametrize("tamper", [
-    lambda cursor: cursor[:-1] + ("0" if cursor[-1] != "0" else "1"),
-    lambda cursor: urc.seal_cursor(b"x" * 32, {"scope": {}}),  # sealed under another key
-])
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda cursor: cursor[:-1] + ("0" if cursor[-1] != "0" else "1"),
+        lambda cursor: urc.seal_cursor(b"x" * 32, {"scope": {}}),  # sealed under another key
+    ],
+)
 def test_an_altered_cursor_answers_changed(tamper):
     references = _references(5)
     cursor = _page(_facts(), _request(), references)["next_cursor"]
@@ -359,20 +429,26 @@ def test_capabilities_are_answered_without_any_ledger():
     assert status == 200 and urc.FEATURE_REPORT_CONTEXT in urc.validate_capabilities(body)
 
 
-@pytest.mark.parametrize(("store", "code"), [
-    (None, "ACCOUNTING_NOT_CONFIGURED"),
-    (_Store(StoreError("unavailable")), "LEDGER_UNAVAILABLE"),
-    (_Store(StoreError("timeout")), "REPORT_TIMEOUT"),
-])
+@pytest.mark.parametrize(
+    ("store", "code"),
+    [
+        (None, "ACCOUNTING_NOT_CONFIGURED"),
+        (_Store(StoreError("unavailable")), "LEDGER_UNAVAILABLE"),
+        (_Store(StoreError("timeout")), "REPORT_TIMEOUT"),
+    ],
+)
 def test_ledger_states_answer_stable_codes(synthetic_references, store, code):
     assert _handle(store) == urc.error_body(code)
 
 
-@pytest.mark.parametrize(("body", "code"), [
-    (b"{", "REQUEST_INVALID"),
-    (b'{"schema_version": 1, "operation": "report", "session_id": "s", "sql": "SELECT 1"}', "REQUEST_INVALID"),
-    (b" " * (urc.MAX_REQUEST_BYTES + 1), "REQUEST_TOO_LARGE"),
-])
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        (b"{", "REQUEST_INVALID"),
+        (b'{"schema_version": 1, "operation": "report", "session_id": "s", "sql": "SELECT 1"}', "REQUEST_INVALID"),
+        (b" " * (urc.MAX_REQUEST_BYTES + 1), "REQUEST_TOO_LARGE"),
+    ],
+)
 def test_requests_outside_the_contract_never_reach_the_ledger(synthetic_references, body, code):
     store = _Store(_facts())
 
@@ -407,12 +483,15 @@ def test_an_expired_worker_keeps_its_slot_until_it_exits_and_further_requests_ar
 # --- Plan 12.9 Checkpoint A (round 93) ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("outcome", "expected"), [
-    ("completed", "tokens_unreported"),  # free, but its reference-token cost is unknown
-    ("unattributed", "tokens_unreported"),
-    ("not_sent", D(0)),  # never executed
-    ("rejected", D(0)),
-])
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        ("completed", "tokens_unreported"),  # free, but its reference-token cost is unknown
+        ("unattributed", "tokens_unreported"),
+        ("not_sent", D(0)),  # never executed
+        ("rejected", D(0)),
+    ],
+)
 def test_only_a_request_never_executed_reprices_to_zero_without_tokens(outcome, expected):
     attempt = _attempt(cost="0", outcome=outcome, inp=None, out=None, cached=None, reasoning=None)
 
@@ -420,9 +499,14 @@ def test_only_a_request_never_executed_reprices_to_zero_without_tokens(outcome, 
 
 
 def test_a_reference_without_a_source_is_unavailable_and_its_neighbour_is_not():
-    bare = Reference(id="ref-bare", display="bare", unit="usd_per_million_tokens",
-                     prices=CategoryPrices(input="1", output="4", cached_input="0.1"), reasoning_billed_as_output=None,
-                     source=Source(price_as_of=date(2026, 11, 1)))
+    bare = Reference(
+        id="ref-bare",
+        display="bare",
+        unit="usd_per_million_tokens",
+        prices=CategoryPrices(input="1", output="4", cached_input="0.1"),
+        reasoning_billed_as_output=None,
+        source=Source(price_as_of=date(2026, 11, 1)),
+    )
     attempts = [_attempt()]
     actual = totals(attempts, _COMPLETE)
 
@@ -432,12 +516,15 @@ def test_a_reference_without_a_source_is_unavailable_and_its_neighbour_is_not():
     assert [c["source"] for c in body["comparisons"]["columns"]] == ["https://example.test/p", None]
 
 
-@pytest.mark.parametrize(("facts", "request_changes", "reason"), [
-    (lambda: _facts(uncommitted=None), {"frontier": None}, "frontier_unknown"),
-    (lambda: _facts(uncommitted=1), {}, "delivery_pending"),  # a receipt of a recorded turn has not arrived
-    (lambda: _facts(gaps=1), {}, "stream_gap"),
-    (lambda: _facts(uncovered=1), {}, "frontier_unknown"),  # a host stream behind the facts has no frontier
-])
+@pytest.mark.parametrize(
+    ("facts", "request_changes", "reason"),
+    [
+        (lambda: _facts(uncommitted=None), {"frontier": None}, "frontier_unknown"),
+        (lambda: _facts(uncommitted=1), {}, "delivery_pending"),  # a receipt of a recorded turn has not arrived
+        (lambda: _facts(gaps=1), {}, "stream_gap"),
+        (lambda: _facts(uncovered=1), {}, "frontier_unknown"),  # a host stream behind the facts has no frontier
+    ],
+)
 def test_delivery_that_is_not_proven_withholds_every_definitive_total(facts, request_changes, reason):
     body = _page(facts(), _request(**request_changes), _references())
 
@@ -469,8 +556,10 @@ def test_detail_pages_by_serialized_bytes_and_every_page_fits_the_response_bound
     wide = "\u2603" * 512  # six bytes a character once escaped; five such fields per row, as the capture contract allows
     turn = "t" + wide[1:]
     ids = [f"a{n:03d}" + wide[4:] for n in range(100)]
-    receipts = [({**_payload(attempt_id, turn), "requested_model": wide, "resolved_model": wide, "provider": wide}, False, False)
-                for attempt_id in ids]
+    receipts = [
+        ({**_payload(attempt_id, turn), "requested_model": wide, "resolved_model": wide, "provider": wide}, False, False)
+        for attempt_id in ids
+    ]
     facts = _facts(receipts, epochs={turn: ("complete",)}, selections={turn: ("auto",)})
     pages, cursor = [], None
     while True:
@@ -492,8 +581,9 @@ def test_the_deadline_bounds_the_arithmetic_too(synthetic_references, monkeypatc
 
 
 def test_a_benchmark_without_provenance_is_omitted_and_the_report_stays_valid():
-    unsourced = ReferenceSet(version=1, references=(_reference(),),
-                             benchmark={"text": "t", "limitations": "l", "source": {"price_as_of": None}})
+    unsourced = ReferenceSet(
+        version=1, references=(_reference(),), benchmark={"text": "t", "limitations": "l", "source": {"price_as_of": None}}
+    )
 
     body = _page(_facts(), _request(), unsourced)  # _page validates the whole response
 

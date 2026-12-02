@@ -110,10 +110,26 @@ _USD = _matches(_DECIMAL)
 _USD_ = _optional(_USD)
 
 _USAGE_SCHEMA: dict[str, Check] = {
-    "gateway_request_id": _S, "provider": _S, "provider_request_id": _S_, "billing_units": _N, "cost_usd": _USD,
-    "service": _S_, "native_unit": _S_, "model": _S_, "model_version": _S_, "price_snapshot_id": _S_,
-    "resolved_provider": _S_, "resolved_model": _S_, "input_tokens": _N_, "output_tokens": _N_, "total_tokens": _N_,
-    "reasoning_tokens": _N_, "cached_tokens": _N_, "cache_age_seconds": _N_, "route_request_id": _S_, "attempt": _N_,
+    "gateway_request_id": _S,
+    "provider": _S,
+    "provider_request_id": _S_,
+    "billing_units": _N,
+    "cost_usd": _USD,
+    "service": _S_,
+    "native_unit": _S_,
+    "model": _S_,
+    "model_version": _S_,
+    "price_snapshot_id": _S_,
+    "resolved_provider": _S_,
+    "resolved_model": _S_,
+    "input_tokens": _N_,
+    "output_tokens": _N_,
+    "total_tokens": _N_,
+    "reasoning_tokens": _N_,
+    "cached_tokens": _N_,
+    "cache_age_seconds": _N_,
+    "route_request_id": _S_,
+    "attempt": _N_,
 }
 _USAGE_OPTIONAL: dict[str, Check] = {"cache_hit": _B}
 
@@ -138,15 +154,21 @@ _SNAPSHOT_ID = _matches(_DIGEST)
 _DATE_ = _optional(_matches(_DATE))
 # A registry snapshot: the actual side's tiers, roles and list prices, for provenance and tier attribution only.
 _REGISTRY_ENTRY: dict[str, Check] = {
-    "model": _S, "tier": _S_, "roles": _strings, "input_usd_per_million": _USD_, "output_usd_per_million": _USD_,
+    "model": _S,
+    "tier": _S_,
+    "roles": _strings,
+    "input_usd_per_million": _USD_,
+    "output_usd_per_million": _USD_,
     # The approved route: its endpoints' providers and quantizations, in order, and its routing switches.
-    "route": _object({"providers": _strings, "quantizations": _optional_strings, "allow_fallbacks": _B,
-                      "require_parameters": _B}),
+    "route": _object({"providers": _strings, "quantizations": _optional_strings, "allow_fallbacks": _B, "require_parameters": _B}),
 }
 # A reference snapshot: `optimus_model_policy.savings_references.Reference` as canonical JSON. The ledger recomputes its ID.
 _CATEGORY_PRICES: dict[str, Check] = {"input": _USD_, "output": _USD_, "cached_input": _USD_}
 _REFERENCE: dict[str, Check] = {
-    "id": _S, "display": _S, "provider": _S_, "unit": _one_of(frozenset({"usd_per_million_tokens"})),
+    "id": _S,
+    "display": _S,
+    "provider": _S_,
+    "unit": _one_of(frozenset({"usd_per_million_tokens"})),
     "prices": _object(_CATEGORY_PRICES),
     "tiers": _objects({"min_input_tokens": _N, "prices": _object(_CATEGORY_PRICES)}),
     "reasoning_billed_as_output": _optional(_B),
@@ -161,45 +183,114 @@ SCHEMAS: dict[str, dict[str, Check]] = {
     EPOCH_BEGIN: {"kind": _S, "at": _AT, "epoch_id": _ID, "turn_id": _S, "session_id": _S_},
     EPOCH_TERMINAL: {"kind": _S, "at": _AT, "epoch_id": _ID, "turn_id": _S, "pending_invocations": _N},
     EPOCH_IDENTITIES: {
-        "kind": _S, "at": _AT, "epoch_id": _ID, "part": _N, "parts": _N, "settled_attempt_ids": _strings,
+        "kind": _S,
+        "at": _AT,
+        "epoch_id": _ID,
+        "part": _N,
+        "parts": _N,
+        "settled_attempt_ids": _strings,
         "unknown_attempt_ids": _strings,
     },
     EPOCH_CLOSE: {
-        "kind": _S, "at": _AT, "epoch_id": _ID, "turn_id": _S, "identity_parts": _N, "settled_count": _N,
-        "unknown_count": _N, "identities_digest": _matches(_DIGEST), "pending_invocations": _N, "integrity_failures": _N,
-        "known_subtotal_usd": _USD, "intents": _N, "unconfirmed_intents": _N, "rejected_records": _N,
-        "begin_confirmed": _B, "host_complete": _B,
+        "kind": _S,
+        "at": _AT,
+        "epoch_id": _ID,
+        "turn_id": _S,
+        "identity_parts": _N,
+        "settled_count": _N,
+        "unknown_count": _N,
+        "identities_digest": _matches(_DIGEST),
+        "pending_invocations": _N,
+        "integrity_failures": _N,
+        "known_subtotal_usd": _USD,
+        "intents": _N,
+        "unconfirmed_intents": _N,
+        "rejected_records": _N,
+        "begin_confirmed": _B,
+        "host_complete": _B,
     },
     INVOCATION_OPEN: {"kind": _S, "at": _AT, "epoch_id": _ID, "invocation_id": _ID},
     INVOCATION_END: {"kind": _S, "at": _AT, "epoch_id": _ID_, "invocation_id": _ID, "state": _one_of(frozenset({"ended", "abandoned"}))},
     ATTEMPT_INTENT: {
-        "kind": _S, "at": _AT, "epoch_id": _ID, "host_request_id": _S, "stage": _one_of(STAGES),
-        "purpose": _matches(PURPOSE), "requested_model": _S_,
+        "kind": _S,
+        "at": _AT,
+        "epoch_id": _ID,
+        "host_request_id": _S,
+        "stage": _one_of(STAGES),
+        "purpose": _matches(PURPOSE),
+        "requested_model": _S_,
     },
     ATTEMPT_RECEIPT: {
-        "kind": _S, "at": _AT, "epoch_id": _ID, "late": _B, "session_id": _S_, "turn_id": _S, "stage": _one_of(STAGES),
-        "purpose": _matches(PURPOSE), "attempt_id": _S, "gateway_request_id": _S_, "outcome": _one_of(OUTCOMES),
-        "reported_cost_usd": _USD_, "recorded_at": _AT, "requested_model": _S_, "role": _S_, "route": _strings,
-        "reasoning": _S_, "quantizations": _optional_strings, "resolved_model": _S_, "provider": _S_,
-        "resolved_provider": _S_, "strategy": _S_, "revision_digest": _S_, "registry_hash": _S_, "input_tokens": _N_,
-        "output_tokens": _N_, "cached_tokens": _N_, "provider_request_id": _S_, "http_status": _N_, "post_teardown": _B,
-        "usage": _usage, "facts_digest": _matches(_DIGEST), "settled_digest": _matches(_DIGEST),
+        "kind": _S,
+        "at": _AT,
+        "epoch_id": _ID,
+        "late": _B,
+        "session_id": _S_,
+        "turn_id": _S,
+        "stage": _one_of(STAGES),
+        "purpose": _matches(PURPOSE),
+        "attempt_id": _S,
+        "gateway_request_id": _S_,
+        "outcome": _one_of(OUTCOMES),
+        "reported_cost_usd": _USD_,
+        "recorded_at": _AT,
+        "requested_model": _S_,
+        "role": _S_,
+        "route": _strings,
+        "reasoning": _S_,
+        "quantizations": _optional_strings,
+        "resolved_model": _S_,
+        "provider": _S_,
+        "resolved_provider": _S_,
+        "strategy": _S_,
+        "revision_digest": _S_,
+        "registry_hash": _S_,
+        "input_tokens": _N_,
+        "output_tokens": _N_,
+        "cached_tokens": _N_,
+        "provider_request_id": _S_,
+        "http_status": _N_,
+        "post_teardown": _B,
+        "usage": _usage,
+        "facts_digest": _matches(_DIGEST),
+        "settled_digest": _matches(_DIGEST),
     },
     INTEGRITY_FAILURE: {
-        "kind": _S, "at": _AT, "epoch_id": _ID_, "turn_id": _S, "late": _B,
+        "kind": _S,
+        "at": _AT,
+        "epoch_id": _ID_,
+        "turn_id": _S,
+        "late": _B,
         "reason": _one_of(frozenset({"receipt_conflict", "ledger_refused"})),
     },
     GATEWAY_ATTEMPT_INTENT: {"kind": _S, "at": _AT, "gateway_request_id": _S, "host_request_id": _S_, "attempt": _N, "route": _S_},
     GATEWAY_ATTEMPT_OUTCOME: {
-        "kind": _S, "at": _AT, "gateway_request_id": _S, "attempt": _N, "outcome": _one_of(OUTCOMES), "http_status": _N_,
-        "cost_usd": _USD_, "billing_units": _N_, "intent_confirmed": _B,
+        "kind": _S,
+        "at": _AT,
+        "gateway_request_id": _S,
+        "attempt": _N,
+        "outcome": _one_of(OUTCOMES),
+        "http_status": _N_,
+        "cost_usd": _USD_,
+        "billing_units": _N_,
+        "intent_confirmed": _B,
     },
     TURN_REPORT_CONTEXT: {
-        "kind": _S, "at": _AT, "epoch_id": _ID, "session_id": _S_, "turn_id": _S,
-        "selection": _one_of(frozenset({"auto", "fixed"})), "registry_hash": _S_, "strategy": _S_,
+        "kind": _S,
+        "at": _AT,
+        "epoch_id": _ID,
+        "session_id": _S_,
+        "turn_id": _S,
+        "selection": _one_of(frozenset({"auto", "fixed"})),
+        "registry_hash": _S_,
+        "strategy": _S_,
     },
     REGISTRY_SNAPSHOT: {
-        "kind": _S, "at": _AT, "snapshot_id": _SNAPSHOT_ID, "registry_hash": _S, "price_as_of": _DATE_,
+        "kind": _S,
+        "at": _AT,
+        "snapshot_id": _SNAPSHOT_ID,
+        "registry_hash": _S,
+        "price_as_of": _DATE_,
         "entries": _objects(_REGISTRY_ENTRY),
     },
     REFERENCE_SNAPSHOT: {"kind": _S, "at": _AT, "snapshot_id": _SNAPSHOT_ID, "reference": _object(_REFERENCE)},
@@ -207,8 +298,18 @@ SCHEMAS: dict[str, dict[str, Check]] = {
 _SHARED_KINDS = frozenset({STREAM_START, STREAM_END, GAP_KIND})
 KINDS_BY_WRITER: Mapping[str, frozenset[str]] = {
     "host": _SHARED_KINDS
-    | {EPOCH_BEGIN, EPOCH_TERMINAL, EPOCH_IDENTITIES, EPOCH_CLOSE, INVOCATION_OPEN, INVOCATION_END, ATTEMPT_INTENT,
-       ATTEMPT_RECEIPT, INTEGRITY_FAILURE, TURN_REPORT_CONTEXT},
+    | {
+        EPOCH_BEGIN,
+        EPOCH_TERMINAL,
+        EPOCH_IDENTITIES,
+        EPOCH_CLOSE,
+        INVOCATION_OPEN,
+        INVOCATION_END,
+        ATTEMPT_INTENT,
+        ATTEMPT_RECEIPT,
+        INTEGRITY_FAILURE,
+        TURN_REPORT_CONTEXT,
+    },
     "gateway": _SHARED_KINDS | {GATEWAY_ATTEMPT_INTENT, GATEWAY_ATTEMPT_OUTCOME, REGISTRY_SNAPSHOT, REFERENCE_SNAPSHOT},
 }
 _REQUEST_KEYS = frozenset({"schema_version", "writer", "stream_id", "ledger_instance", "after", "records"})
@@ -281,8 +382,9 @@ class CaptureAck:
     conflicts: int = 0
 
 
-def build_batch(writer: str, stream_id: str, ledger_instance: str | None, after_sequence: int, after_digest: str,
-                records: Sequence[Record]) -> bytes:
+def build_batch(
+    writer: str, stream_id: str, ledger_instance: str | None, after_sequence: int, after_digest: str, records: Sequence[Record]
+) -> bytes:
     document = {
         "schema_version": SCHEMA_VERSION,
         "writer": writer,
@@ -302,7 +404,7 @@ def parse_batch(body: bytes) -> CaptureBatch:
         raise ContractError("too_large")
     try:
         document = json.loads(body)
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         raise ContractError("malformed") from None
     if not isinstance(document, dict):
         raise ContractError("malformed")
@@ -330,7 +432,7 @@ def parse_batch(body: bytes) -> CaptureBatch:
             raise ContractError("record")
         try:
             record = parse_line(line.encode("ascii"))
-        except (ValueError, UnicodeEncodeError):
+        except ValueError, UnicodeEncodeError:
             raise ContractError("record") from None
         if record.stream_id != stream_id:
             raise ContractError("stream")
@@ -342,8 +444,14 @@ def parse_batch(body: bytes) -> CaptureBatch:
 
 
 def build_ack(ack: CaptureAck) -> dict[str, Any]:
-    return {"status": "committed", "ledger_instance": ack.ledger_instance, "stream_id": ack.stream_id,
-            "sequence": ack.sequence, "digest": ack.digest, "conflicts": ack.conflicts}
+    return {
+        "status": "committed",
+        "ledger_instance": ack.ledger_instance,
+        "stream_id": ack.stream_id,
+        "sequence": ack.sequence,
+        "digest": ack.digest,
+        "conflicts": ack.conflicts,
+    }
 
 
 def parse_ack(document: object, *, stream_id: str) -> CaptureAck:

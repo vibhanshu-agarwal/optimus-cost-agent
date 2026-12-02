@@ -60,6 +60,7 @@ class GoalLoopController:
     :ivar _event_sink: Optional telemetry event sink for emitting loop termination data.
     :type _event_sink: Callable[[TelemetryEvent], None] | None
     """
+
     def __init__(
         self,
         *,

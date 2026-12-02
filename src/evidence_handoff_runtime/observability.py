@@ -30,20 +30,14 @@ class DeliveryView:
             "principal_id": self.principal_id,
             "principal_status": self.principal_status,
             "confirmed_sequence": self.confirmed_sequence,
-            "last_confirmed_at": self.last_confirmed_at.isoformat()
-            if self.last_confirmed_at is not None
-            else None,
+            "last_confirmed_at": self.last_confirmed_at.isoformat() if self.last_confirmed_at is not None else None,
             "visible_unread_count": self.visible_unread_count,
             "last_authenticated_request_at": self.last_authenticated_request_at.isoformat()
             if self.last_authenticated_request_at is not None
             else None,
             "last_acknowledgement_sequence": self.last_acknowledgement_sequence,
-            "last_acknowledgement_at": self.last_acknowledgement_at.isoformat()
-            if self.last_acknowledgement_at is not None
-            else None,
-            "capability_reported_at": self.capability_reported_at.isoformat()
-            if self.capability_reported_at is not None
-            else None,
+            "last_acknowledgement_at": self.last_acknowledgement_at.isoformat() if self.last_acknowledgement_at is not None else None,
+            "capability_reported_at": self.capability_reported_at.isoformat() if self.capability_reported_at is not None else None,
             "capability_fresh": self.capability_fresh,
             "activation_blocked": self.activation_blocked,
             "warning_delivery": self.warning_delivery,

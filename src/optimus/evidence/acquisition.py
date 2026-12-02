@@ -148,10 +148,7 @@ class EvidenceAcquisitionService:
             self.domain_policy.assert_url_allowed(url, effective_allowed_domains)
         self.registry.record_search_results(run_id=request.run_id, urls=urls)
         response = EvidenceSearchResponse(
-            results=tuple(
-                EvidenceSearchResult(title=item.title, url=item.url, snippet=item.snippet)
-                for item in envelope.result.results
-            ),
+            results=tuple(EvidenceSearchResult(title=item.title, url=item.url, snippet=item.snippet) for item in envelope.result.results),
             gateway_usage=envelope.gateway_usage,
         )
         record_provider_usage(

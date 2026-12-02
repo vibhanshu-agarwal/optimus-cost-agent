@@ -86,11 +86,7 @@ def test_pyproject_requires_os_keyring_marker_is_descriptive() -> None:
     assert FEATURE_ID_RE.search(text) is None or "requires_os_keyring" in text
     # Marker name itself must not encode a feature id.
     assert "FEAT-" not in text.split("requires_os_keyring", 1)[0][-80:]
-    marker_line = next(
-        line
-        for line in text.splitlines()
-        if "requires_os_keyring:" in line and "requires_os_keyring_write" not in line
-    )
+    marker_line = next(line for line in text.splitlines() if "requires_os_keyring:" in line and "requires_os_keyring_write" not in line)
     assert FEATURE_ID_RE.search(marker_line) is None
     assert PLAN_NUMBER_RE.search(marker_line) is None
     # Read-only contract must remain explicit — do not silently overload for writes.
@@ -112,9 +108,7 @@ def test_pyproject_requires_os_keyring_write_marker_is_descriptive_and_deselecte
 
 def test_pyproject_requires_evidence_handoff_postgres_marker_names_docker_loopback() -> None:
     text = PYPROJECT.read_text(encoding="utf-8")
-    marker_line = next(
-        line for line in text.splitlines() if "requires_evidence_handoff_postgres:" in line
-    )
+    marker_line = next(line for line in text.splitlines() if "requires_evidence_handoff_postgres:" in line)
     assert FEATURE_ID_RE.search(marker_line) is None
     assert PLAN_NUMBER_RE.search(marker_line) is None
     assert "docker" in marker_line.lower()
@@ -125,9 +119,7 @@ def test_pyproject_requires_evidence_handoff_postgres_marker_names_docker_loopba
 
 def test_pyproject_requires_evidence_handoff_service_marker_names_docker_loopback() -> None:
     text = PYPROJECT.read_text(encoding="utf-8")
-    marker_line = next(
-        line for line in text.splitlines() if "requires_evidence_handoff_service:" in line
-    )
+    marker_line = next(line for line in text.splitlines() if "requires_evidence_handoff_service:" in line)
     assert FEATURE_ID_RE.search(marker_line) is None
     assert PLAN_NUMBER_RE.search(marker_line) is None
     assert "docker" in marker_line.lower()

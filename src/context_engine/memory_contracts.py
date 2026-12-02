@@ -179,8 +179,22 @@ class MemoryEvent:
     valid_from_ms: int  # valid time; the store's entry id is the transaction time
     valid_until_ms: int  # 0: still valid
 
-    RECORD_FIELDS = ("event_id", "item", "version", "action", "trust", "status", "kind", "scope", "title", "statement", "anchors",
-                     "lineage", "valid_from_ms", "valid_until_ms")
+    RECORD_FIELDS = (
+        "event_id",
+        "item",
+        "version",
+        "action",
+        "trust",
+        "status",
+        "kind",
+        "scope",
+        "title",
+        "statement",
+        "anchors",
+        "lineage",
+        "valid_from_ms",
+        "valid_until_ms",
+    )
 
     @classmethod
     def from_record(cls, project: str, record: Mapping[str, Any]) -> MemoryEvent:
@@ -213,8 +227,13 @@ class MemoryEvent:
             raise ContractError("a withdrawal or tombstone carries no payload; the history is in earlier events")
         if self.action == "supersede_duplicate" and (self.statement or self.title or self.anchors):
             raise ContractError("a supersession carries no payload; the history is in earlier events")
-        if self.action == "supersede_duplicate" and (self.status != "superseded" or self.trust != "agent-derived" or self.version < 2 or
-                                                     len(self.lineage) != 1 or not DUPLICATE_OF.fullmatch(self.lineage[0])):
+        if self.action == "supersede_duplicate" and (
+            self.status != "superseded"
+            or self.trust != "agent-derived"
+            or self.version < 2
+            or len(self.lineage) != 1
+            or not DUPLICATE_OF.fullmatch(self.lineage[0])
+        ):
             raise ContractError("a supersession retires an agent lesson to its keeper's exact version, and names nothing else")
         if (self.action == "withdraw") != (self.status == "withdrawn") or (self.action == "tombstone") != (self.status == "purged"):
             raise ContractError("a withdrawal marks the item withdrawn and a tombstone marks it purged")
@@ -346,8 +365,23 @@ class ContinuationCheckpoint:
     verification: tuple[str, ...] = ()  # references to verification results
     remaining: tuple[str, ...] = ()  # references to remaining work
 
-    RECORD_FIELDS = ("session", "sequence", "branch", "worktree", "baseline", "settled_at_ms", "outcome", "objective", "provenance",
-                     "plan_hash", "pending", "amendments", "completion", "verification", "remaining")
+    RECORD_FIELDS = (
+        "session",
+        "sequence",
+        "branch",
+        "worktree",
+        "baseline",
+        "settled_at_ms",
+        "outcome",
+        "objective",
+        "provenance",
+        "plan_hash",
+        "pending",
+        "amendments",
+        "completion",
+        "verification",
+        "remaining",
+    )
 
     @classmethod
     def from_record(cls, project: str, record: Mapping[str, Any]) -> ContinuationCheckpoint:

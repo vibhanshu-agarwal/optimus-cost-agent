@@ -19,13 +19,20 @@ from optimus_model_policy import stage_c
 from optimus_model_policy import test_profiles as profiles
 from optimus_model_policy.binding import BindingError
 
-QUALIFICATION_HASH = "048c1a2b3e7d3436d371e8964200064bb30f0a1a865c945f92a2fc09d3ba5cba"  # pragma: allowlist secret - registry identity, not a credential
-ATTACHED_HASH = "06e637845f5f7cea2b4a22d23407c59efc9741d7848b06ee5f4c3d2284f3f07d"  # pragma: allowlist secret - registry identity, not a credential
+QUALIFICATION_HASH = (
+    "048c1a2b3e7d3436d371e8964200064bb30f0a1a865c945f92a2fc09d3ba5cba"  # pragma: allowlist secret - registry identity, not a credential
+)
+ATTACHED_HASH = (
+    "06e637845f5f7cea2b4a22d23407c59efc9741d7848b06ee5f4c3d2284f3f07d"  # pragma: allowlist secret - registry identity, not a credential
+)
 
 
 def test_the_release_is_the_agreed_test_envelope() -> None:
     assert (stage_c.STAGE_C_RELEASE_ID, stage_c.STAGE_C_LIMIT_USD, stage_c.STAGE_C_MAX_ATTEMPTS, stage_c.STAGE_C_WINDOW_SECONDS) == (
-        "plan12-2-stage-c-r9", Decimal("8"), 138, 3600
+        "plan12-2-stage-c-r9",
+        Decimal("8"),
+        138,
+        3600,
     )
     assert stage_c.STAGE_C_PROFILES == ("qualification", "attached")
 
@@ -89,7 +96,9 @@ def test_the_migration_keeps_the_historical_envelope_identity(tmp_path: Path) ->
     envelope = stage_c.StageCEnvelope(**{**composed.__dict__, "ledger": r"C:\stage-c\ledger.jsonl"})
 
     assert dict(envelope.profiles) == {"qualification": QUALIFICATION_HASH, "attached": ATTACHED_HASH}
-    assert envelope.literal == "optimus-stage-c-envelope-v1:3675df47fbf159ea488a745d9302aafae5ca9ea90dc77a8481aa0930f399be75"  # pragma: allowlist secret - envelope identity, not a credential
+    assert (
+        envelope.literal == "optimus-stage-c-envelope-v1:3675df47fbf159ea488a745d9302aafae5ca9ea90dc77a8481aa0930f399be75"
+    )  # pragma: allowlist secret - envelope identity, not a credential
 
 
 def test_the_release_refuses_the_migrated_profiles_and_gains_no_authority(tmp_path: Path) -> None:
@@ -107,7 +116,9 @@ def test_the_release_refuses_the_migrated_profiles_and_gains_no_authority(tmp_pa
 
 
 def test_a_reservation_is_the_input_estimate_and_output_cap_at_registry_prices() -> None:
-    reserve = stage_c.reservation_usd(input_tokens=78_883, output_tokens=32_768, input_usd_per_million=Decimal("0.50"), output_usd_per_million=Decimal("2.50"))
+    reserve = stage_c.reservation_usd(
+        input_tokens=78_883, output_tokens=32_768, input_usd_per_million=Decimal("0.50"), output_usd_per_million=Decimal("2.50")
+    )
     assert reserve == Decimal("0.1213615")
 
 
@@ -132,10 +143,14 @@ def test_the_r9_release_never_opens_or_resets_an_earlier_ledger(tmp_path: Path, 
     r8_path = stage_c.stage_c_ledger_path(tmp_path)
     r8 = stage_c.compose_stage_c_envelope(ledger=r8_path)
     old_path = tmp_path / "plan12-stage-c" / f"{release_id}.jsonl"
-    old = stage_c.StageCEnvelope(**{**r8.__dict__, "release_id": release_id, "limit_usd": limit_usd, "max_attempts": max_attempts, "ledger": str(old_path)})
+    old = stage_c.StageCEnvelope(
+        **{**r8.__dict__, "release_id": release_id, "limit_usd": limit_usd, "max_attempts": max_attempts, "ledger": str(old_path)}
+    )
     stage_c.initialize_stage_c_ledger(old_path, old)
     used = stage_c.StageCGuard.open(old_path, old)
-    used.settle_charged(used.admit(attempt_id="gw-" + "1" * 32, request_id="earlier-1", reserve_usd=Decimal("0.0837")), Decimal("0.0002471"))
+    used.settle_charged(
+        used.admit(attempt_id="gw-" + "1" * 32, request_id="earlier-1", reserve_usd=Decimal("0.0837")), Decimal("0.0002471")
+    )
     used.close()
     before = old_path.read_bytes()
 

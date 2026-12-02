@@ -62,12 +62,18 @@ def _failure(monkeypatch: pytest.MonkeyPatch, wire: Wire) -> UpstreamAttemptFail
 
 def test_a_connect_failure_keeps_its_class_and_errno_never_its_text(monkeypatch) -> None:
     failure = _failure(monkeypatch, Wire(connect=ConnectionRefusedError(10061, CANARY)))
-    assert (failure.outcome, failure.failure) == ("not_sent", {"kind": "transport", "class": "URLError", "cause": "ConnectionRefusedError", "errno": 10061})
+    assert (failure.outcome, failure.failure) == (
+        "not_sent",
+        {"kind": "transport", "class": "URLError", "cause": "ConnectionRefusedError", "errno": 10061},
+    )
 
 
 def test_a_failure_while_sending_keeps_its_class_and_errno(monkeypatch) -> None:
     failure = _failure(monkeypatch, Wire(send=ConnectionResetError(10054, CANARY)))
-    assert (failure.outcome, failure.failure) == ("uncertain", {"kind": "transport", "class": "URLError", "cause": "ConnectionResetError", "errno": 10054})
+    assert (failure.outcome, failure.failure) == (
+        "uncertain",
+        {"kind": "transport", "class": "URLError", "cause": "ConnectionResetError", "errno": 10054},
+    )
 
 
 def test_a_lost_reply_names_its_class(monkeypatch) -> None:
@@ -97,14 +103,25 @@ def test_an_unreadable_reply_names_why(monkeypatch, body: bytes, expected: dict)
 
 
 def test_a_schema_failure_names_the_module_reason_and_never_the_reply(monkeypatch) -> None:
-    reply = {"id": "gen-1", "model": "cn/alpha", "choices": [{"message": {"content": CANARY}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1}}
+    reply = {
+        "id": "gen-1",
+        "model": "cn/alpha",
+        "choices": [{"message": {"content": CANARY}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1},
+    }
     failure = _failure(monkeypatch, Wire(reply=http_reply(200, json.dumps(reply).encode())))
     assert failure.failure["kind"] == "schema"
     assert failure.failure["reason"].startswith("upstream_response_has_") and failure.failure["reason"] != "unrecognized"
 
 
 # CP4 review 9 (A1): synthetic bodies shaped like OpenRouter's chat completion (the P7 reply was not retained).
-_BILLED = {"prompt_tokens": 100, "completion_tokens": 512, "total_tokens": 612, "cost": "0.0028", "completion_tokens_details": {"reasoning_tokens": 512}}
+_BILLED = {
+    "prompt_tokens": 100,
+    "completion_tokens": 512,
+    "total_tokens": 612,
+    "cost": "0.0028",
+    "completion_tokens_details": {"reasoning_tokens": 512},
+}
 
 
 @pytest.mark.parametrize(
@@ -124,7 +141,9 @@ def test_the_reply_shape_never_discards_the_billed_usage(choices: list, error: s
     result = parse_openai_chat_completion({"id": "gen-synthetic-1", "choices": choices, "usage": _BILLED}, {}, requested_model="cn/alpha")
     assert (result.output_text, result.content_error, result.message_id) == ("", error, "gen-synthetic-1")
     assert (result.cost_usd, result.output_tokens, result.reasoning_tokens) == (Decimal("0.0028"), 512, 512)
-    assert result.finish_reason == (None if error in {"upstream response missing choices", "upstream response missing choices[0]"} else "length")
+    assert result.finish_reason == (
+        None if error in {"upstream response missing choices", "upstream response missing choices[0]"} else "length"
+    )
 
 
 def test_the_legacy_path_still_fails_a_malformed_reply_without_its_text(monkeypatch) -> None:
@@ -153,7 +172,11 @@ def _haiku_post(upstream: RecordingUpstream) -> tuple[int, dict[str, Any]]:
     policy = model_policy(profiles.compose_test_profile_snapshot("qualification"))
     return handle_responses_request(
         authorization_header=AUTH,
-        request_body={"model": HAIKU, "input": "hi", "route_binding": binding(policy.snapshot, model=HAIKU, input_text="hi", output_cap=32_768)},
+        request_body={
+            "model": HAIKU,
+            "input": "hi",
+            "route_binding": binding(policy.snapshot, model=HAIKU, input_text="hi", output_cap=32_768),
+        },
         config=gateway_config(policy),
         upstream_client=upstream,
     )
@@ -172,7 +195,9 @@ def test_an_upstream_failure_cause_reaches_the_attempt_record_and_the_log_line()
 class _UnknownCost(RecordingUpstream):
     def _result(self, model: str) -> ProviderMessageResult:
         base = super()._result(model)
-        return ProviderMessageResult(**{**base.__dict__, "cost_usd": None, "resolved_provider": "Anthropic", "router_attempt": 1, "router_pipeline": ()})
+        return ProviderMessageResult(
+            **{**base.__dict__, "cost_usd": None, "resolved_provider": "Anthropic", "router_attempt": 1, "router_pipeline": ()}
+        )
 
 
 def test_an_unverifiable_usage_keeps_its_reason_and_the_reply_ids() -> None:
@@ -236,7 +261,10 @@ def test_a_reply_without_a_guardrail_stage_has_no_guardrail_facts() -> None:
         "model": HAIKU,
         "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2, "cost": "0.00001"},
-        "openrouter_metadata": {"attempt": 1, "endpoints": {"total": 1, "available": [{"provider": "Anthropic", "model": HAIKU, "selected": True}]}},
+        "openrouter_metadata": {
+            "attempt": 1,
+            "endpoints": {"total": 1, "available": [{"provider": "Anthropic", "model": HAIKU, "selected": True}]},
+        },
     }
     assert parse_openai_chat_completion(reply, {}, requested_model=HAIKU).router_guardrails == ()
 
@@ -248,7 +276,12 @@ class _GuardrailStage(RecordingUpstream):
 
     def _result(self, model: str) -> ProviderMessageResult:
         base = super()._result(model)
-        evidence = {"resolved_provider": "Anthropic", "router_attempt": 1, "router_pipeline": ("guardrail",), "router_guardrails": (self.facts,)}
+        evidence = {
+            "resolved_provider": "Anthropic",
+            "router_attempt": 1,
+            "router_pipeline": ("guardrail",),
+            "router_guardrails": (self.facts,),
+        }
         return ProviderMessageResult(**{**base.__dict__, "input_tokens": 1, **evidence})
 
 
@@ -293,7 +326,9 @@ def test_the_log_line_is_redacted_as_a_whole_before_it_is_written() -> None:
 # --- The server's log write (Codex 4 and 5, Fable F4 and F6) ------------------------------------------------------
 
 
-@pytest.mark.parametrize(("raw", "error"), [(b"{not json", "invalid JSON"), (b"[1]", "request body must be a JSON object")], ids=["invalid", "array"])
+@pytest.mark.parametrize(
+    ("raw", "error"), [(b"{not json", "invalid JSON"), (b"[1]", "request body must be a JSON object")], ids=["invalid", "array"]
+)
 def test_a_malformed_request_on_a_model_route_is_logged_too(capsys, raw: bytes, error: str) -> None:
     server, thread, host, port = _start_server(upstream_client=_SmokeUpstreamClient())
     try:

@@ -43,14 +43,34 @@ def _vector(*leading: float) -> str:
 
 
 def _file(path: str, content_hash: str, **extra: Any) -> dict[str, Any]:
-    return {"id": _h(f"file:{path}:{content_hash}"), "kind": "file", "path": path, "path_id": _h(path), "file_hash": content_hash,
-            "language": "python", "terms": path.replace("/", " ").replace(".", " ").lower(), "modified": 100, **extra}
+    return {
+        "id": _h(f"file:{path}:{content_hash}"),
+        "kind": "file",
+        "path": path,
+        "path_id": _h(path),
+        "file_hash": content_hash,
+        "language": "python",
+        "terms": path.replace("/", " ").replace(".", " ").lower(),
+        "modified": 100,
+        **extra,
+    }
 
 
 def _symbol(path: str, content_hash: str, symbol: str, terms: str, vector: str) -> dict[str, Any]:
-    return {"id": _h(f"sym:{path}:{content_hash}:{symbol}"), "kind": "symbol", "path": path, "path_id": _h(path), "file_hash": content_hash,
-            "language": "python", "symbol": symbol, "signature": f"def {symbol}()", "terms": terms, "start_line": 1, "end_line": 2,
-            "vector": vector}
+    return {
+        "id": _h(f"sym:{path}:{content_hash}:{symbol}"),
+        "kind": "symbol",
+        "path": path,
+        "path_id": _h(path),
+        "file_hash": content_hash,
+        "language": "python",
+        "symbol": symbol,
+        "signature": f"def {symbol}()",
+        "terms": terms,
+        "start_line": 1,
+        "end_line": 2,
+        "vector": vector,
+    }
 
 
 @pytest.fixture(scope="module")
@@ -63,9 +83,14 @@ def client(provisioned: Provisioned) -> Iterator[redis.Redis]:
 @pytest.fixture
 def gateway(client: redis.Redis) -> Iterator[int]:
     store = memory_index.IndexStore(client, cursor_key=b"c" * 32)
-    config = GatewayServiceConfig(bind_host="127.0.0.1", bind_port=0, shared_secret=_SECRET, provider="openrouter",
-                                  provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
-                                  base_url="http://127.0.0.1:9/api/v1")
+    config = GatewayServiceConfig(
+        bind_host="127.0.0.1",
+        bind_port=0,
+        shared_secret=_SECRET,
+        provider="openrouter",
+        provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
+        base_url="http://127.0.0.1:9/api/v1",
+    )
     server = serve_gateway(config=replace(config, memory_index=memory_index.IndexService(store)), upstream_client=object())  # type: ignore[arg-type]
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
@@ -105,8 +130,15 @@ class Rpc:
         return self.ok("lease", action="acquire", owner="ab" * 8, ttl_ms=30000, kind="scope")["token"]
 
     def publish(self, token: int, epoch: int, *, complete: bool = True, files: int = 1) -> dict[str, Any]:
-        return self.ok("generation", action="publish", token=token, epoch=epoch, revision=_REVISION, dirty=False,
-                       coverage={"complete": complete, "files_indexed": files, "files_total": files})
+        return self.ok(
+            "generation",
+            action="publish",
+            token=token,
+            epoch=epoch,
+            revision=_REVISION,
+            dirty=False,
+            coverage={"complete": complete, "files_indexed": files, "files_total": files},
+        )
 
 
 @pytest.fixture
@@ -121,7 +153,9 @@ def _paths(body: dict[str, Any]) -> list[str]:
 def test_nothing_is_visible_until_it_is_published(rpc: Rpc) -> None:
     token = rpc.open_line()
     epoch = rpc.ok("generation", action="begin", token=token)["epoch"]
-    rpc.ok("batch", token=token, epoch=epoch, records=[_file("a.py", "1" * 64), _symbol("a.py", "1" * 64, "alpha", "alpha one", _vector(1))])
+    rpc.ok(
+        "batch", token=token, epoch=epoch, records=[_file("a.py", "1" * 64), _symbol("a.py", "1" * 64, "alpha", "alpha one", _vector(1))]
+    )
     rpc.refused("NOT_PUBLISHED", "query", mode="lexical", terms=["alpha"], k=5)
     rpc.refused("NOT_PUBLISHED", "catalogue")
     rpc.publish(token, epoch)
@@ -140,7 +174,13 @@ def test_a_reader_pinned_to_an_epoch_keeps_seeing_it_while_the_next_one_is_publi
 
     second = rpc.ok("generation", action="begin", token=token)["epoch"]
     new = "2" * 64
-    rpc.ok("batch", token=token, epoch=second, removals=[{"path_id": _h("a.py")}], records=[_file("a.py", new), _symbol("a.py", new, "beta", "beta", _vector(0, 1))])
+    rpc.ok(
+        "batch",
+        token=token,
+        epoch=second,
+        removals=[{"path_id": _h("a.py")}],
+        records=[_file("a.py", new), _symbol("a.py", new, "beta", "beta", _vector(0, 1))],
+    )
     # Mid-update: the published view is untouched, in both directions.
     assert [r["symbol"] for r in rpc.ok("query", mode="lexical", terms=["alpha"], k=5)["records"]] == ["alpha"]
     assert rpc.ok("query", mode="lexical", terms=["beta"], k=5)["records"] == []
@@ -172,8 +212,16 @@ def test_only_the_building_epoch_can_be_written_or_published(rpc: Rpc) -> None:
     rpc.refused("EPOCH_NOT_BUILDING", "batch", token=token, epoch=epoch + 1, records=[_file("a.py", "1" * 64)])
     rpc.publish(token, epoch, files=0)
     rpc.refused("EPOCH_NOT_BUILDING", "batch", token=token, epoch=epoch, records=[_file("a.py", "1" * 64)])
-    rpc.refused("EPOCH_NOT_BUILDING", "generation", action="publish", token=token, epoch=epoch, revision=_REVISION, dirty=False,
-                coverage={"complete": True, "files_indexed": 1, "files_total": 1})
+    rpc.refused(
+        "EPOCH_NOT_BUILDING",
+        "generation",
+        action="publish",
+        token=token,
+        epoch=epoch,
+        revision=_REVISION,
+        dirty=False,
+        coverage={"complete": True, "files_indexed": 1, "files_total": 1},
+    )
     assert rpc.ok("catalogue")["files"] == []
 
 
@@ -183,10 +231,22 @@ def test_a_retirement_is_written_once_so_an_earlier_view_stays_as_it_was(rpc: Rp
     rpc.ok("batch", token=token, epoch=first, records=[_symbol("a.py", "1" * 64, "alpha", "alpha", _vector(1))])
     rpc.publish(token, first)
     second = rpc.ok("generation", action="begin", token=token)["epoch"]
-    rpc.ok("batch", token=token, epoch=second, removals=[{"path_id": _h("a.py")}], records=[_symbol("a.py", "2" * 64, "beta", "beta", _vector(1))])
+    rpc.ok(
+        "batch",
+        token=token,
+        epoch=second,
+        removals=[{"path_id": _h("a.py")}],
+        records=[_symbol("a.py", "2" * 64, "beta", "beta", _vector(1))],
+    )
     rpc.publish(token, second)
     third = rpc.ok("generation", action="begin", token=token)["epoch"]
-    rpc.ok("batch", token=token, epoch=third, removals=[{"path_id": _h("a.py")}], records=[_symbol("a.py", "3" * 64, "gamma", "gamma", _vector(1))])
+    rpc.ok(
+        "batch",
+        token=token,
+        epoch=third,
+        removals=[{"path_id": _h("a.py")}],
+        records=[_symbol("a.py", "3" * 64, "gamma", "gamma", _vector(1))],
+    )
     assert rpc.ok("query", mode="lexical", terms=["alpha"], k=5)["records"] == []  # the old record must not return to the published view
     assert [r["symbol"] for r in rpc.ok("query", mode="lexical", terms=["beta"], k=5)["records"]] == ["beta"]
 
@@ -194,13 +254,20 @@ def test_a_retirement_is_written_once_so_an_earlier_view_stays_as_it_was(rpc: Rp
 def test_after_a_prune_an_earlier_epoch_is_refused_and_never_answers_partly(rpc: Rpc) -> None:
     token = rpc.open_line()
     first = rpc.ok("generation", action="begin", token=token)["epoch"]
-    rpc.ok("batch", token=token, epoch=first, records=[_file(f"f{n}.py", "1" * 64) for n in range(3)] + [_symbol("f0.py", "1" * 64, "alpha", "alpha", _vector(1))])
+    rpc.ok(
+        "batch",
+        token=token,
+        epoch=first,
+        records=[_file(f"f{n}.py", "1" * 64) for n in range(3)] + [_symbol("f0.py", "1" * 64, "alpha", "alpha", _vector(1))],
+    )
     rpc.publish(token, first, files=3)
     old_page = rpc.ok("catalogue", limit=2)
     second = rpc.ok("generation", action="begin", token=token)["epoch"]
     rpc.ok("batch", token=token, epoch=second, removals=[{"path_id": _h("f0.py")}], records=[_file("f0.py", "2" * 64)])
     rpc.publish(token, second, files=3)
-    assert [r["symbol"] for r in rpc.ok("query", mode="lexical", terms=["alpha"], k=5, epoch=first)["records"]] == ["alpha"]  # still readable before a prune
+    assert [r["symbol"] for r in rpc.ok("query", mode="lexical", terms=["alpha"], k=5, epoch=first)["records"]] == [
+        "alpha"
+    ]  # still readable before a prune
     cursor = None
     while True:
         cursor = rpc.ok("cleanup", token=token, action="prune", **({"cursor": cursor} if cursor else {}))["cursor"]
@@ -215,7 +282,9 @@ def test_after_a_prune_an_earlier_epoch_is_refused_and_never_answers_partly(rpc:
 def test_the_catalogue_names_a_path_with_records_but_no_file_record(rpc: Rpc) -> None:
     token = rpc.open_line()
     epoch = rpc.ok("generation", action="begin", token=token)["epoch"]
-    rpc.ok("batch", token=token, epoch=epoch, records=[_file("whole.py", "1" * 64), _symbol("part.py", "2" * 64, "alpha", "alpha", _vector(1))])
+    rpc.ok(
+        "batch", token=token, epoch=epoch, records=[_file("whole.py", "1" * 64), _symbol("part.py", "2" * 64, "alpha", "alpha", _vector(1))]
+    )
     page = rpc.ok("catalogue", epoch=epoch)
     assert _paths(page) == ["whole.py"] and page["unfinished"] == [_h("part.py")]
 
@@ -310,7 +379,12 @@ def test_a_drop_takes_the_line_out_of_service_in_its_first_step(rpc: Rpc, monkey
     """Between a large drop's batches nothing may read a part of the line. An interrupted drop stays out of service until it is run again."""
     token = rpc.open_line()
     epoch = rpc.ok("generation", action="begin", token=token)["epoch"]
-    rpc.ok("batch", token=token, epoch=epoch, records=[_file(f"f{n}.py", "1" * 64) for n in range(3)] + [_symbol("f0.py", "1" * 64, "alpha", "alpha", _vector(1))])
+    rpc.ok(
+        "batch",
+        token=token,
+        epoch=epoch,
+        records=[_file(f"f{n}.py", "1" * 64) for n in range(3)] + [_symbol("f0.py", "1" * 64, "alpha", "alpha", _vector(1))],
+    )
     rpc.publish(token, epoch, files=3)
     monkeypatch.setattr(memory_index, "_CLEANUP_STEP", 1)
     first = rpc.ok("cleanup", token=token, action="drop")
@@ -345,14 +419,24 @@ def test_a_catalogue_cannot_name_or_seal_an_epoch_the_line_does_not_have(rpc: Rp
 
 
 @pytest.mark.parametrize("op", ["open", "acquire", "renew"])
-def test_a_request_that_expires_partway_changes_nothing_more(rpc: Rpc, client: redis.Redis, monkeypatch: pytest.MonkeyPatch, op: str) -> None:
+def test_a_request_that_expires_partway_changes_nothing_more(
+    rpc: Rpc, client: redis.Redis, monkeypatch: pytest.MonkeyPatch, op: str
+) -> None:
     token = rpc.open_line()
     store = memory_index.IndexStore(client, cursor_key=b"c" * 32)
     other = _h(uuid.uuid4().hex)
     bodies = {
         "open": {"op": "generation", "scope": other, "action": "open", "embedding": "e", "dimensions": _DIMENSIONS, "schema_version": 1},
         "acquire": {"op": "lease", "scope": rpc.scope, "action": "acquire", "owner": "ab" * 8, "ttl_ms": 30000, "kind": "scope"},
-        "renew": {"op": "lease", "scope": rpc.scope, "action": "renew", "owner": "ab" * 8, "ttl_ms": 30000, "kind": "scope", "token": token},
+        "renew": {
+            "op": "lease",
+            "scope": rpc.scope,
+            "action": "renew",
+            "owner": "ab" * 8,
+            "ttl_ms": 30000,
+            "kind": "scope",
+            "token": token,
+        },
     }
     calls = {"n": 0}
     real = time.monotonic
@@ -394,12 +478,21 @@ class _CountingClient:
 
 
 @pytest.mark.parametrize("after", [1, 3, 4, 5, 6, 7], ids=["field-1", "field-3", "counter", "floor", "lines", "line"])
-def test_opening_a_line_starts_no_further_command_after_its_deadline(client: redis.Redis, monkeypatch: pytest.MonkeyPatch, after: int) -> None:
+def test_opening_a_line_starts_no_further_command_after_its_deadline(
+    client: redis.Redis, monkeypatch: pytest.MonkeyPatch, after: int
+) -> None:
     real_time = time.monotonic
     counting = _CountingClient(client, after, lambda: monkeypatch.setattr(memory_index.time, "monotonic", lambda: real_time() + 1000))
     store = memory_index.IndexStore(counting, cursor_key=b"c" * 32)  # type: ignore[arg-type]
     store._created_indexes.add(_DIMENSIONS)
-    body = {"op": "generation", "scope": _h(uuid.uuid4().hex), "action": "open", "embedding": "e", "dimensions": _DIMENSIONS, "schema_version": 1}
+    body = {
+        "op": "generation",
+        "scope": _h(uuid.uuid4().hex),
+        "action": "open",
+        "embedding": "e",
+        "dimensions": _DIMENSIONS,
+        "schema_version": 1,
+    }
     with pytest.raises(mic.IndexRequestError) as refused:
         store.dispatch(body, deadline=real_time() + 5)
     monkeypatch.undo()
@@ -518,10 +611,15 @@ def test_a_deleted_file_leaves_the_published_view(rpc: Rpc) -> None:
 def test_dense_search_finds_the_nearest_vector_and_pins_its_epoch(rpc: Rpc) -> None:
     token = rpc.open_line()
     epoch = rpc.ok("generation", action="begin", token=token)["epoch"]
-    rpc.ok("batch", token=token, epoch=epoch, records=[
-        _symbol("a.py", "1" * 64, "near", "near", _vector(1, 0)),
-        _symbol("b.py", "2" * 64, "far", "far", _vector(0, 1)),
-    ])
+    rpc.ok(
+        "batch",
+        token=token,
+        epoch=epoch,
+        records=[
+            _symbol("a.py", "1" * 64, "near", "near", _vector(1, 0)),
+            _symbol("b.py", "2" * 64, "far", "far", _vector(0, 1)),
+        ],
+    )
     rpc.publish(token, epoch)
     records = rpc.ok("query", mode="dense", vector=_vector(1, 0.1), k=2)["records"]
     assert [record["symbol"] for record in records] == ["near", "far"]
@@ -532,8 +630,16 @@ def test_symbol_and_path_lookups_are_exact(rpc: Rpc) -> None:
     token = rpc.open_line()
     epoch = rpc.ok("generation", action="begin", token=token)["epoch"]
     content = "1" * 64
-    rpc.ok("batch", token=token, epoch=epoch, records=[_file("pkg/a.py", content), _symbol("pkg/a.py", content, "Foo.bar", "foo bar", _vector(1)),
-                                                       _symbol("pkg/a.py", content, "Foo.baz", "foo baz", _vector(1))])
+    rpc.ok(
+        "batch",
+        token=token,
+        epoch=epoch,
+        records=[
+            _file("pkg/a.py", content),
+            _symbol("pkg/a.py", content, "Foo.bar", "foo bar", _vector(1)),
+            _symbol("pkg/a.py", content, "Foo.baz", "foo baz", _vector(1)),
+        ],
+    )
     rpc.publish(token, epoch)
     assert [r["symbol"] for r in rpc.ok("query", mode="symbol", symbol="Foo.bar", k=5)["records"]] == ["Foo.bar"]
     assert len(rpc.ok("query", mode="path", path_id=_h("pkg/a.py"), k=5, kinds=["symbol"])["records"]) == 2
@@ -561,8 +667,16 @@ def test_a_fenced_out_writer_can_change_nothing(rpc: Rpc) -> None:
     resumed = rpc.ok("lease", action="acquire", owner="ab" * 8, ttl_ms=30000, kind="scope")["token"]
     assert resumed > token
     rpc.refused("LEASE_LOST", "batch", token=token, epoch=epoch, records=[_file("a.py", "1" * 64)])
-    rpc.refused("LEASE_LOST", "generation", action="publish", token=token, epoch=epoch, revision=_REVISION, dirty=False,
-                coverage={"complete": False, "files_indexed": 0, "files_total": 0})
+    rpc.refused(
+        "LEASE_LOST",
+        "generation",
+        action="publish",
+        token=token,
+        epoch=epoch,
+        revision=_REVISION,
+        dirty=False,
+        coverage={"complete": False, "files_indexed": 0, "files_total": 0},
+    )
     rpc.refused("LEASE_LOST", "cursor", action="set", token=token, value={"phase": "embedding"})
     rpc.ok("batch", token=resumed, epoch=epoch, records=[_file("a.py", "1" * 64)])
 
@@ -637,7 +751,13 @@ def test_prune_keeps_the_published_view_and_drop_removes_the_scope(rpc: Rpc) -> 
     rpc.ok("batch", token=token, epoch=first, records=[_file("a.py", "1" * 64), _symbol("a.py", "1" * 64, "alpha", "alpha", _vector(1))])
     rpc.publish(token, first)
     second = rpc.ok("generation", action="begin", token=token)["epoch"]
-    rpc.ok("batch", token=token, epoch=second, removals=[{"path_id": _h("a.py")}], records=[_file("a.py", "2" * 64), _symbol("a.py", "2" * 64, "beta", "beta", _vector(1))])
+    rpc.ok(
+        "batch",
+        token=token,
+        epoch=second,
+        removals=[{"path_id": _h("a.py")}],
+        records=[_file("a.py", "2" * 64), _symbol("a.py", "2" * 64, "beta", "beta", _vector(1))],
+    )
     rpc.publish(token, second)
 
     def run(action: str) -> int:
@@ -671,7 +791,10 @@ def test_malformed_requests_are_refused_with_a_stable_code(rpc: Rpc, body: bytes
 
 
 def test_the_key_is_checked_before_anything_else(rpc: Rpc) -> None:
-    assert rpc.raw(b"not json", secret="wrong") == (401, mic.error_body("UNAUTHORIZED"))  # pragma: allowlist secret - synthetic test fixture
+    assert rpc.raw(b"not json", secret="wrong") == (
+        401,
+        mic.error_body("UNAUTHORIZED"),
+    )  # pragma: allowlist secret - synthetic test fixture
 
 
 def test_a_source_body_field_is_refused(rpc: Rpc) -> None:

@@ -96,6 +96,7 @@ class TransitionValidator:
         state information.
     :type transition: StateTransition
     """
+
     def transition(
         self,
         context: RuntimeContext,

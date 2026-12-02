@@ -18,7 +18,11 @@ from typing import Any, Final, cast
 from optimus.acp.memory_notices import escape_text
 from optimus.agent.workspace_context import HistoryOmission, RankedCandidate, WorkspaceReferenceStatus
 
-_HISTORY_WORDS: Final = {"not_readable": "cannot be read safely", "too_large": "too large for the context", "not_attached": "left out so this message's own files could be prepared"}
+_HISTORY_WORDS: Final = {
+    "not_readable": "cannot be read safely",
+    "too_large": "too large for the context",
+    "not_attached": "left out so this message's own files could be prepared",
+}
 COMMAND: Final = "why"
 DESCRIPTION: Final = "Explain the context the last turn was prepared with"
 HINT: Final = "[page]"
@@ -28,11 +32,14 @@ MAX_PAGE: Final = 1000
 WAIT_SECONDS: Final = 5.0  # rendering asks the file policy about each path, which may read ignore files
 USAGE: Final = "`/why` explains the context of this session's last turn; `/why <n>` shows page n of the explanation."
 NO_SNAPSHOT: Final = "No context explanation is available for this session yet."
-NO_SNAPSHOT_ON_DISK: Final = ("Diagnostic manifests from earlier sessions may be on disk, but they cannot establish this session's last "
-                              "turn, so none of them is shown.")
+NO_SNAPSHOT_ON_DISK: Final = (
+    "Diagnostic manifests from earlier sessions may be on disk, but they cannot establish this session's last "
+    "turn, so none of them is shown."
+)
 UNPREPARED_TEXT: Final = "The explanation could not be prepared. Nothing was changed; `/why` asks again."
-HISTORICAL: Final = ("This is what the turn was prepared with when it ran. It does not show that those files, ranks or memory "
-                     "items are still current.")
+HISTORICAL: Final = (
+    "This is what the turn was prepared with when it ran. It does not show that those files, ranks or memory items are still current."
+)
 WITHHELD: Final = "(a file not disclosed now)"
 _REFERENCE_WORDS: Final = {
     WorkspaceReferenceStatus.NOT_FOUND: "not found",
@@ -111,24 +118,61 @@ class Snapshot:
 
 def _facts(result: Any) -> ContextFacts:
     references = tuple((item.reference, _REFERENCE_WORDS[item.status]) for item in result.diagnostics if item.status in _REFERENCE_WORDS)
-    ranked = tuple((item.reference, tuple(item.ranked) or tuple(RankedCandidate(path) for path in item.candidates))
-                   for item in result.diagnostics if item.status is WorkspaceReferenceStatus.AMBIGUOUS)
-    return ContextFacts(result.used_bytes, result.max_total_bytes, tuple(result.prioritized_paths), tuple(getattr(result, "shown_paths", ())),
-                        tuple(result.omitted_paths), result.blocking_stop_reason, references, ranked, tuple(getattr(result, "history_omissions", ())))
+    ranked = tuple(
+        (item.reference, tuple(item.ranked) or tuple(RankedCandidate(path) for path in item.candidates))
+        for item in result.diagnostics
+        if item.status is WorkspaceReferenceStatus.AMBIGUOUS
+    )
+    return ContextFacts(
+        result.used_bytes,
+        result.max_total_bytes,
+        tuple(result.prioritized_paths),
+        tuple(getattr(result, "shown_paths", ())),
+        tuple(result.omitted_paths),
+        result.blocking_stop_reason,
+        references,
+        ranked,
+        tuple(getattr(result, "history_omissions", ())),
+    )
 
 
-def capture(*, run_id: str, turn_seq: int, outcome: str, stop: str | None, index: str, contexts: Sequence[Any] | None,
-            dispatches: Sequence[tuple[int, int] | Dispatch] | None, rounds: int | None, reads: Sequence[int] | None, limits: tuple[int, int],
-            manifest: Mapping[str, Any] | None,
-            served: Any, memory_read: str | None, preparations: Sequence[tuple[int, bool]] | None = None) -> Snapshot:
+def capture(
+    *,
+    run_id: str,
+    turn_seq: int,
+    outcome: str,
+    stop: str | None,
+    index: str,
+    contexts: Sequence[Any] | None,
+    dispatches: Sequence[tuple[int, int] | Dispatch] | None,
+    rounds: int | None,
+    reads: Sequence[int] | None,
+    limits: tuple[int, int],
+    manifest: Mapping[str, Any] | None,
+    served: Any,
+    memory_read: str | None,
+    preparations: Sequence[tuple[int, bool]] | None = None,
+) -> Snapshot:
     """The turn's facts, copied now: nothing in the snapshot can change after the turn."""
     memory = None
     if memory_read is not None:
-        memory = MemoryFacts(memory_read, tuple(f"{item.item}@{item.version}" for item in served.items), served.complete, served.omitted_protected,
-                             served.omitted_optional, len(served.reverify), len(served.elsewhere), tuple(str(mark) for mark in served.watermarks),
-                             getattr(served, "selector", "baseline"))
+        memory = MemoryFacts(
+            memory_read,
+            tuple(f"{item.item}@{item.version}" for item in served.items),
+            served.complete,
+            served.omitted_protected,
+            served.omitted_optional,
+            len(served.reverify),
+            len(served.elsewhere),
+            tuple(str(mark) for mark in served.watermarks),
+            getattr(served, "selector", "baseline"),
+        )
     return Snapshot(
-        run_id=run_id, turn_seq=turn_seq, outcome=outcome, stop=stop, index=index,
+        run_id=run_id,
+        turn_seq=turn_seq,
+        outcome=outcome,
+        stop=stop,
+        index=index,
         contexts=None if contexts is None else tuple(_facts(result) for result in contexts),
         dispatches=None if dispatches is None else tuple(cast(Dispatch, (*item, None, None)[:4]) for item in dispatches),
         rounds=rounds,
@@ -174,8 +218,10 @@ def _budget_policy(config: Mapping[str, Any], show: Callable[[Any], str], allowa
         target += f", legacy floor {show(policy['legacy'])}"
         if isinstance(allowance, int):
             target += f", allowance {show(allowance)}"
-    return (f"- pack budget: {show(policy.get('name'))}, ceiling {show(policy.get('ceiling'))}{target} tokens (policy {show(config['budget_policy_version'])}); "
-            "computed once before preparation for the route bound then, so after an Auto escalation it is the pre-escalation route's")
+    return (
+        f"- pack budget: {show(policy.get('name'))}, ceiling {show(policy.get('ceiling'))}{target} tokens (policy {show(config['budget_policy_version'])}); "
+        "computed once before preparation for the route bound then, so after an Auto escalation it is the pre-escalation route's"
+    )
 
 
 def _outline(outline: Mapping[str, Any], show: Callable[[Any], str], path: Callable[[str], str]) -> str:
@@ -184,25 +230,36 @@ def _outline(outline: Mapping[str, Any], show: Callable[[Any], str], path: Calla
     where = path(str(outline.get("path", "")))
     if where == WITHHELD:  # a file refused now keeps its derived details too (Fable CP2 finding 3)
         return f"- outline only, full file not included: {where}"
-    return (f"- outline only, full file not included: {where}; {show(shown)} entries shown by line range and signature or heading, "
-            f"{show(omitted)} later entries and every body omitted; generator {show(outline.get('generator'))}; source sha256 {show(outline.get('source_sha256'))}, "
-            f"{show(outline.get('source_bytes'))} bytes; outline sha256 {show(outline.get('representation_sha256'))}; exact ranges must be read before relying on omitted details")
+    return (
+        f"- outline only, full file not included: {where}; {show(shown)} entries shown by line range and signature or heading, "
+        f"{show(omitted)} later entries and every body omitted; generator {show(outline.get('generator'))}; source sha256 {show(outline.get('source_sha256'))}, "
+        f"{show(outline.get('source_bytes'))} bytes; outline sha256 {show(outline.get('representation_sha256'))}; exact ranges must be read before relying on omitted details"
+    )
 
 
 def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str], str], name: Callable[[str], str]) -> list[str]:
     """Every line of the explanation, in order. Every recorded value goes through `show` (sanitized and escaped), `path` (that, after
     today's disclosure check of a file) or `name` (that, after today's check of a name a person typed); only the fixed words are the
     host's own."""
-    lines = ["**Identity and delivery**", f"- outcome: {show(snapshot.outcome)}" + (f"; stop: {show(snapshot.stop)}" if snapshot.stop else "")]
-    lines.append("- prepared context: unavailable (this launch does not record it)" if snapshot.contexts is None
-                 else f"- prepared context: {len(snapshot.contexts)} time(s)")
+    lines = [
+        "**Identity and delivery**",
+        f"- outcome: {show(snapshot.outcome)}" + (f"; stop: {show(snapshot.stop)}" if snapshot.stop else ""),
+    ]
+    lines.append(
+        "- prepared context: unavailable (this launch does not record it)"
+        if snapshot.contexts is None
+        else f"- prepared context: {len(snapshot.contexts)} time(s)"
+    )
     # "Main": an Auto classifier call is not one of these (Codex CP3 review 1, finding 4)
     if snapshot.dispatches is None:
         lines.append("- main model requests sent: unavailable")
     elif not snapshot.dispatches:
         lines.append("- main model requests sent: none, so this context was prepared and never sent as a main model request")
     else:
-        lines.append(f"- main model requests sent: {len(snapshot.dispatches)}" + ("" if snapshot.rounds is None else f"; planning rounds: {snapshot.rounds}"))
+        lines.append(
+            f"- main model requests sent: {len(snapshot.dispatches)}"
+            + ("" if snapshot.rounds is None else f"; planning rounds: {snapshot.rounds}")
+        )
     lines += _rounds(snapshot)
 
     lines.append("**Choices**")
@@ -212,8 +269,11 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
     for number, item in enumerate(selected, start=1):
         ranks = ", ".join(f"{show(channel)} {show(rank)}" for channel, rank in sorted((item.get("ranks") or {}).items()))
         symbol = f" {show(item['symbol'])}" if item.get("symbol") and path(item["path"]) != WITHHELD else ""
-        lines.append(f"- {number}. {path(item['path'])}{symbol}: {show(item.get('disclosure', 'unknown'))}"
-                     + (f"; ranks: {ranks}" if ranks else "") + (f"; {show(item['reason'])}" if item.get("reason") else ""))
+        lines.append(
+            f"- {number}. {path(item['path'])}{symbol}: {show(item.get('disclosure', 'unknown'))}"
+            + (f"; ranks: {ranks}" if ranks else "")
+            + (f"; {show(item['reason'])}" if item.get("reason") else "")
+        )
     outline = (manifest or {}).get("outline")
     if isinstance(outline, Mapping):
         lines.append(_outline(outline, show, path))
@@ -221,8 +281,10 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
         for reference, ranked in facts.ranked:
             lines.append(f"- {name(reference)} was ambiguous, so nothing was chosen; candidates, most likely first:")
             # a reason names the candidate's own folders, so it is withheld with the path
-            lines += [f"  - {path(item.path)}" + (f" ({show(item.reasons())})" if item.reasons() and path(item.path) != WITHHELD else "")
-                      for item in ranked]
+            lines += [
+                f"  - {path(item.path)}" + (f" ({show(item.reasons())})" if item.reasons() and path(item.path) != WITHHELD else "")
+                for item in ranked
+            ]
         lines += [f"- required: {path(item)}" for item in facts.required]
         for item in facts.history:  # #555: never a stop
             if item.reason == "ambiguous":
@@ -241,32 +303,46 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
     budget = (manifest or {}).get("budget")
     for facts in snapshot.contexts or ():
         # Plan 12.15 (Zed check, Z3): an index pack is budgeted in tokens; today's 16 KiB selection limit does not bound it
-        lines.append(f"- automatic context: {facts.used_bytes} bytes of prepared index context, budgeted in tokens (see the index pack line)" if budget
-                     else f"- automatic context: {facts.used_bytes} of {facts.max_bytes} bytes")
+        lines.append(
+            f"- automatic context: {facts.used_bytes} bytes of prepared index context, budgeted in tokens (see the index pack line)"
+            if budget
+            else f"- automatic context: {facts.used_bytes} of {facts.max_bytes} bytes"
+        )
         if facts.stop:
             lines.append(f"- required evidence: stopped with {show(facts.stop)}")
     retry = (manifest or {}).get("fit_retry")  # Plan 12.15; the wording says what fitted, and the requests line says whether it was sent
     if not budget:
         lines.append("- index pack: unavailable")
     elif retry == "legacy":  # the tokens are the legacy pack's; the allowance was the grown preparation's (Codex review of the CP3 fix)
-        lines.append(f"- index pack: {show(budget['tokens'])} tokens in the legacy pack; the grown preparation was allowed {show(budget['budget_tokens'])}")
+        lines.append(
+            f"- index pack: {show(budget['tokens'])} tokens in the legacy pack; the grown preparation was allowed {show(budget['budget_tokens'])}"
+        )
     else:
         lines.append(f"- index pack: {show(budget['tokens'])} of {show(budget['budget_tokens'])} tokens")
     if budget:
-        lines.append(_budget_policy(((manifest or {}).get("config") or {}), show, ((manifest or {}).get("budget") or {}).get("budget_tokens")))
+        lines.append(
+            _budget_policy(((manifest or {}).get("config") or {}), show, ((manifest or {}).get("budget") or {}).get("budget_tokens"))
+        )
         if retry == "legacy":
-            lines.append("- fit retry: the grown pack did not fit the route, so the request was rebuilt with the legacy pack from the same "
-                         "preparation, which fitted")
+            lines.append(
+                "- fit retry: the grown pack did not fit the route, so the request was rebuilt with the legacy pack from the same "
+                "preparation, which fitted"
+            )
         elif retry == "legacy-later":
-            lines.append("- fit retry: a later request in this turn did not fit with the grown pack, so it was rebuilt with the legacy pack "
-                         "from the same preparation, which fitted; the choices are what the earlier requests carried, which include the legacy pack's files")
+            lines.append(
+                "- fit retry: a later request in this turn did not fit with the grown pack, so it was rebuilt with the legacy pack "
+                "from the same preparation, which fitted; the choices are what the earlier requests carried, which include the legacy pack's files"
+            )
     if snapshot.dispatches:
         tokens, capacity = max((item[0], item[1]) for item in snapshot.dispatches)
         lines.append(f"- largest request: about {tokens} of {capacity} usable input tokens")
     observation, read = snapshot.limits
     lines.append(f"- planning limits: observations {observation} bytes, new reads {read} bytes (serialized)")
-    lines.append("- planning reads: unavailable" if snapshot.reads is None
-                 else f"- planning reads: {len(snapshot.reads)}, returning {sum(snapshot.reads)} bytes")
+    lines.append(
+        "- planning reads: unavailable"
+        if snapshot.reads is None
+        else f"- planning reads: {len(snapshot.reads)}, returning {sum(snapshot.reads)} bytes"
+    )
 
     lines.append("**Grounding and scope**")
     lines.append(f"- context index: {show(snapshot.index)}")
@@ -274,15 +350,21 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
     if retrieval:
         coverage = retrieval.get("coverage") or {}
         channels = ", ".join(f"{show(name)} {show(state)}" for name, state in sorted((retrieval.get("channels") or {}).items()))
-        lines.append(f"- retrieval: {show(retrieval.get('state'))}"
-                     + (f"; generation {show(retrieval['generation'])}" if "generation" in retrieval else "")
-                     + (f", {show(coverage.get('files_indexed', 0))} of {show(coverage.get('files_total', 0))} files" if coverage else "")
-                     + (f"; channels: {channels}" if channels else ""))
+        lines.append(
+            f"- retrieval: {show(retrieval.get('state'))}"
+            + (f"; generation {show(retrieval['generation'])}" if "generation" in retrieval else "")
+            + (f", {show(coverage.get('files_indexed', 0))} of {show(coverage.get('files_total', 0))} files" if coverage else "")
+            + (f"; channels: {channels}" if channels else "")
+        )
     for facts in snapshot.contexts or ():
         lines += [f"- {name(reference)}: {state}" for reference, state in facts.references]
     grounding = (manifest or {}).get("grounding")
     if grounding:
-        for key, words in (("unresolved", "cited but not found"), ("ambiguous", "cited and ambiguous"), ("not_in_index", "not in the index")):
+        for key, words in (
+            ("unresolved", "cited but not found"),
+            ("ambiguous", "cited and ambiguous"),
+            ("not_in_index", "not in the index"),
+        ):
             if grounding.get(key):
                 lines.append(f"- {words}: {len(grounding[key])} symbol(s), not named here (no single file is known to admit them)")
     elif manifest is not None and selected:
@@ -300,12 +382,20 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
         lines.append(f"- memory: the store's read ended with {show(memory.read)}, so whether memory exists is unknown")
     else:
         lines.append("- served: " + (", ".join(show(item) for item in memory.served) if memory.served else "nothing"))
-        lines.append(f"- read: {'complete' if memory.complete else 'partial'}; left out: {memory.omitted_protected} yours, "
-                     f"{memory.omitted_optional} agent lessons; needing re-verification: {memory.reverify}; for another branch: {memory.elsewhere}")
+        lines.append(
+            f"- read: {'complete' if memory.complete else 'partial'}; left out: {memory.omitted_protected} yours, "
+            f"{memory.omitted_optional} agent lessons; needing re-verification: {memory.reverify}; for another branch: {memory.elsewhere}"
+        )
         if memory.watermarks:
             lines.append("- read at: " + ", ".join(show(mark) for mark in memory.watermarks))
-        lines.append("- agent lessons chosen by: " + ("strength (verified outcomes, within each kind)" if memory.selector == "strength"
-                                                       else "the baseline order (kind, id, version)"))
+        lines.append(
+            "- agent lessons chosen by: "
+            + (
+                "strength (verified outcomes, within each kind)"
+                if memory.selector == "strength"
+                else "the baseline order (kind, id, version)"
+            )
+        )
     lines.append(HISTORICAL)
     return lines
 
@@ -323,10 +413,17 @@ def refusal_note(turn_seq: int) -> str:
     return f"A later prompt was refused before its context was prepared, so this still explains turn {turn_seq}."
 
 
-def pages(snapshot: Snapshot, *, sanitize: Callable[[str], str], admits: Callable[[str], bool], refused_after: bool = False,
-          admits_name: Callable[[str], bool] | None = None) -> list[str]:
+def pages(
+    snapshot: Snapshot,
+    *,
+    sanitize: Callable[[str], str],
+    admits: Callable[[str], bool],
+    refused_after: bool = False,
+    admits_name: Callable[[str], bool] | None = None,
+) -> list[str]:
     """The explanation as pages of at most `MAX_ENTRIES` lines and `MAX_PAGE_BYTES` bytes, header and navigation included. A later
     refusal's notice is page 1's first entry, so it is never left out for room."""
+
     def show(value: Any) -> str:
         return escape_text(sanitize(str(value)), MAX_PAGE_BYTES)
 
@@ -354,14 +451,25 @@ def pages(snapshot: Snapshot, *, sanitize: Callable[[str], str], admits: Callabl
     total = len(grouped)
     out = []
     for number, group in enumerate(grouped, start=1):
-        foot = f"\nPage {number} of {total}. `/why {number + 1}` shows the next page." if number < total else (
-            f"\nPage {number} of {total}." if total > 1 else "")
+        foot = (
+            f"\nPage {number} of {total}. `/why {number + 1}` shows the next page."
+            if number < total
+            else (f"\nPage {number} of {total}." if total > 1 else "")
+        )
         out.append(f"{head}, page {number} of {total}:\n" + "\n".join(group) + foot)
     return out
 
 
-def answer(snapshot: Snapshot | None, page: int, *, sanitize: Callable[[str], str], admits: Callable[[str], bool],
-           refused_after: bool, manifests_on_disk: bool, admits_name: Callable[[str], bool] | None = None) -> str:
+def answer(
+    snapshot: Snapshot | None,
+    page: int,
+    *,
+    sanitize: Callable[[str], str],
+    admits: Callable[[str], bool],
+    refused_after: bool,
+    manifests_on_disk: bool,
+    admits_name: Callable[[str], bool] | None = None,
+) -> str:
     """`/why [page]`'s whole text."""
     if snapshot is None:
         return NO_SNAPSHOT + (f" {NO_SNAPSHOT_ON_DISK}" if manifests_on_disk else "")

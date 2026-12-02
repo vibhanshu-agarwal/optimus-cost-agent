@@ -50,6 +50,7 @@ def _release_pinned_to_the_current_profiles(monkeypatch: pytest.MonkeyPatch) -> 
     current = {name: test_profiles.compose_test_profile_snapshot(name).effective_hash for name in stage_c.STAGE_C_PROFILES}
     monkeypatch.setattr(stage_c, "STAGE_C_PROFILE_HASHES", current)
 
+
 pytestmark = pytest.mark.usefixtures("isolated_windows_known_folders")
 
 launch = composition_tests.launch  # the shared host-launch fixture (Redis, Gateway and server faked)
@@ -128,7 +129,16 @@ def test_an_approval_with_or_without_the_envelope_authorizes_only_its_own_launch
         ("plan12-2-stage-c-r2", Decimal("8"), 138),
         ("plan12-2-stage-c-r1", Decimal("0.50"), 24),
     ],
-    ids=["r8-same-limits", "r7-same-limits", "r6-same-limits", "r5-same-limits", "r4-same-limits", "r3-same-limits", "r2-same-limits", "r1"],
+    ids=[
+        "r8-same-limits",
+        "r7-same-limits",
+        "r6-same-limits",
+        "r5-same-limits",
+        "r4-same-limits",
+        "r3-same-limits",
+        "r2-same-limits",
+        "r1",
+    ],
 )
 def test_an_approval_of_an_earlier_release_never_authorizes_an_r9_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, release_id: str, limit_usd: Decimal, max_attempts: int
@@ -289,7 +299,9 @@ class _FakeRedisRuntime(RedisRuntime):
         return super().close(timeout=timeout)
 
 
-def test_the_generated_l2_host_arguments_wire_the_attached_stage_c_launch_and_answer_initialize(launch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_the_generated_l2_host_arguments_wire_the_attached_stage_c_launch_and_answer_initialize(
+    launch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The schedule's generated attached (L2) host arguments run the real entrypoint in process, with a synthetic
     test-only approval and keyring, fake Redis and Gateway, in-memory stdio and an isolated ledger whose window is
     already open. The real attached Stage C composition is built, the debug trace lands in the workspace, ACP
@@ -322,10 +334,14 @@ def test_the_generated_l2_host_arguments_wire_the_attached_stage_c_launch_and_an
         monkeypatch.setattr(real_keyring, name, synthetic(name))
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    runbook = schedule_tool._runbook(schedule_tool.RunbookPaths(agent_exe=tmp_path / "optimus-agent.exe", workspace=workspace, evidence=tmp_path / "ev"))
+    runbook = schedule_tool._runbook(
+        schedule_tool.RunbookPaths(agent_exe=tmp_path / "optimus-agent.exe", workspace=workspace, evidence=tmp_path / "ev")
+    )
     [l2] = [step for step in runbook["steps"] if step["title"] == "L2 Zed launch (attached)"]
     argv = json.loads(l2["commands"][0].removeprefix("Zed settings agent_servers Optimus: "))["args"]
-    candidate = authorize_workspace_for_test(env=_ENV, workspace_root=workspace, fake_keyring=keyring, test_profile="attached", stage_c=True)
+    candidate = authorize_workspace_for_test(
+        env=_ENV, workspace_root=workspace, fake_keyring=keyring, test_profile="attached", stage_c=True
+    )
     ledger = _ledger(workspace)
     envelope = stage_c.compose_stage_c_envelope(ledger=ledger)
     stage_c.initialize_stage_c_ledger(ledger, envelope)
@@ -351,7 +367,9 @@ def test_the_generated_l2_host_arguments_wire_the_attached_stage_c_launch_and_an
 
     monkeypatch.setattr(host_stage_c, "stage_c_attachment", attachment)
     servers: list[tuple[dict, Any]] = []
-    monkeypatch.setattr(acp_main, "build_configured_server", lambda **k: servers.append((k, bootstrap.build_configured_server(**k))) or servers[-1][1])
+    monkeypatch.setattr(
+        acp_main, "build_configured_server", lambda **k: servers.append((k, bootstrap.build_configured_server(**k))) or servers[-1][1]
+    )
     request = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {}}}
     stdout = io.BytesIO()
 
@@ -384,7 +402,11 @@ def test_the_generated_l2_host_arguments_wire_the_attached_stage_c_launch_and_an
         reset_debug_trace_context()
 
     [gateway] = gateways
-    assert (gateway["test_profile"], gateway["stage_c_ledger"], gateway["stage_c_envelope"]) == ("attached", ledger, candidate.security_literals[STAGE_C_LITERAL_NAME])
+    assert (gateway["test_profile"], gateway["stage_c_ledger"], gateway["stage_c_envelope"]) == (
+        "attached",
+        ledger,
+        candidate.security_literals[STAGE_C_LITERAL_NAME],
+    )
     [(kwargs, server)] = servers
     assert kwargs["test_composition"].profile.name == "attached" and kwargs["stage_c"].ledger == ledger
     [(built, (context_attachment, seeder))] = attachments
@@ -406,7 +428,14 @@ def test_the_gateway_child_gets_the_ledger_path_and_a_version_three_manifest(mon
 
     ledger = _ledger(tmp_path)
     envelope = stage_c.compose_stage_c_envelope(ledger=ledger).literal
-    argv = _spawned_args(tmp_path, monkeypatch, model_registry="optimus-model-registry-v1:" + "c" * 64, test_profile="attached", stage_c_envelope=envelope, stage_c_ledger=ledger)
+    argv = _spawned_args(
+        tmp_path,
+        monkeypatch,
+        model_registry="optimus-model-registry-v1:" + "c" * 64,
+        test_profile="attached",
+        stage_c_envelope=envelope,
+        stage_c_ledger=ledger,
+    )
 
     assert argv[argv.index("--plan12-stage-c-ledger") + 1] == str(ledger)
     manifest = json.loads(argv[argv.index("--manifest") + 1])
@@ -453,7 +482,9 @@ def _ceremony(
     spawned: list[list[str]] = []
     monkeypatch.setattr(trust_cli, "_require_tty", lambda: None)
     monkeypatch.setattr(trust_cli, "_resolve_store", lambda _workspace: (store, tmp_path / "approval-runtime"))
-    monkeypatch.setattr(trust_cli, "subprocess", SimpleNamespace(run=lambda argv, **_: spawned.append(argv) or SimpleNamespace(returncode=0)))
+    monkeypatch.setattr(
+        trust_cli, "subprocess", SimpleNamespace(run=lambda argv, **_: spawned.append(argv) or SimpleNamespace(returncode=0))
+    )
     monkeypatch.setattr("builtins.input", lambda _prompt: answer)
     try:
         argv = ["--workspace-root", str(workspace), "approve", "--mode", mode, "--plan12-test-profile", "attached"]
@@ -539,7 +570,9 @@ def test_a_partly_written_ledger_is_refused_then_and_on_every_retry_and_never_re
     ],
     ids=["another-envelope", "halted", "in-doubt"],
 )
-def test_an_existing_ledger_that_cannot_be_bound_is_refused_without_persisting_an_approval(monkeypatch, tmp_path, capsys, records, code) -> None:
+def test_an_existing_ledger_that_cannot_be_bound_is_refused_without_persisting_an_approval(
+    monkeypatch, tmp_path, capsys, records, code
+) -> None:
     keyring = FakeKeyring()
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -682,7 +715,9 @@ def test_a_keyring_that_stores_then_fails_leaves_a_valid_ledger_unchanged_and_cl
 
 
 def test_a_failed_one_shot_approval_write_never_spawns(monkeypatch, tmp_path) -> None:
-    outcome, _, spawned = _ceremony(monkeypatch, tmp_path, _PersistFailingKeyring(store_first=False), mode="one-shot", target_argv=(sys.executable, "-c", "pass"))
+    outcome, _, spawned = _ceremony(
+        monkeypatch, tmp_path, _PersistFailingKeyring(store_first=False), mode="one-shot", target_argv=(sys.executable, "-c", "pass")
+    )
 
     assert outcome == 2 and spawned == []
 

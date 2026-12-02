@@ -119,15 +119,7 @@ def test_acpx_exported_session_capabilities_are_retained_as_live_evidence(tmp_pa
     """Catches losing the initialized capabilities that acpx itself persisted."""
     archive = tmp_path / "session.json"
     archive.write_text(
-        json.dumps(
-            {
-                "session": {
-                    "state": {
-                        "agent_capabilities": {"loadSession": False, "sessionCapabilities": {"resume": False}}
-                    }
-                }
-            }
-        ),
+        json.dumps({"session": {"state": {"agent_capabilities": {"loadSession": False, "sessionCapabilities": {"resume": False}}}}}),
         encoding="utf-8",
     )
 
@@ -164,6 +156,7 @@ def test_raw_acpx_agent_command_prefixes_python_for_py_launcher(tmp_path: Path) 
     assert "isolated_optimus_agent.py" in agent_argv
     assert "--workspace-root" in agent_argv
     assert not agent_argv.lstrip('"').startswith(str(launcher).replace("\\", "/"))
+
 
 def test_temporary_workspace_approval_uses_the_trust_cli_and_has_a_matching_revoke() -> None:
     """Catches a live probe that could create approval state without its paired cleanup command."""
@@ -206,9 +199,7 @@ def test_acpx_evidence_keeps_protocol_records_but_redacts_secret_aliases_and_fre
 
 def test_cleanup_remediation_is_workspace_scoped_and_contains_no_approval_identifier() -> None:
     """Catches a cleanup-failure path that cannot tell the operator exactly what to undo."""
-    remediation = build_cleanup_remediation(
-        Path(r"C:\Tools\optimus-trust.exe"), Path(r"C:\probe workspace")
-    )
+    remediation = build_cleanup_remediation(Path(r"C:\Tools\optimus-trust.exe"), Path(r"C:\probe workspace"))
 
     assert str(remediation[0]).endswith("optimus-trust.exe")
     assert remediation[1:4] == ["--workspace-root", r"C:\probe workspace", "revoke"]
@@ -217,11 +208,7 @@ def test_cleanup_remediation_is_workspace_scoped_and_contains_no_approval_identi
 
 def test_redis_startup_failure_is_a_precondition_with_the_runbook_remediation() -> None:
     """Catches treating a missing Redis dependency as an observation about Zed."""
-    context = classify_indeterminate_context(
-        {
-            "stderr": "optimus-agent: Redis is not reachable. Start Redis or fix OPTIMUS_REDIS_URL."
-        }
-    )
+    context = classify_indeterminate_context({"stderr": "optimus-agent: Redis is not reachable. Start Redis or fix OPTIMUS_REDIS_URL."})
 
     assert context["indeterminate_reason"] == "PRECONDITION_UNMET"
     assert context["precondition"] == {
@@ -272,6 +259,7 @@ def _cached_repository_git_reads():
     probe.git_cat_file_blob, probe._tracked_py_paths = blob, tree
     yield
     probe.git_cat_file_blob, probe._tracked_py_paths = real_blob, real_tree
+
 
 REAL_SPEC = REPO_ROOT / "src" / "optimus" / "acp" / "spec.py"
 
@@ -486,10 +474,7 @@ def test_classify_real_zed_result_requires_session_load_request_for_reachable() 
         is Finding.UNREACHABLE
     )
     assert classify_real_zed_result(None, isolation) is Finding.INDETERMINATE
-    assert (
-        classify_real_zed_result(_session_load_exchange(result={}, method="session/new"), isolation)
-        is Finding.INDETERMINATE
-    )
+    assert classify_real_zed_result(_session_load_exchange(result={}, method="session/new"), isolation) is Finding.INDETERMINATE
 
 
 HERMETIC_ROOT = Path(r"C:\scratch\zed-home")
@@ -630,11 +615,7 @@ def test_launch_argv_omits_cli_only_flags_absent_from_app_help() -> None:
         user_data_root=str(HERMETIC_ROOT),
         discovered_from="zed --help",
     )
-    app_help = (
-        "Usage: Zed.exe [OPTIONS] [PATHS_OR_URLS]...\n"
-        "      --user-data-dir <DIR>\n"
-        "  -h, --help\n"
-    )
+    app_help = "Usage: Zed.exe [OPTIONS] [PATHS_OR_URLS]...\n      --user-data-dir <DIR>\n  -h, --help\n"
     workspace = Path(r"C:\scratch\zed-workspace")
     argv = build_real_zed_launch_argv(invocation, workspace=workspace, launch_help=app_help)
     assert argv == (
@@ -698,14 +679,17 @@ def test_classification_consumes_sanitized_relay_extract_not_project_client() ->
     assert exchange is not None
     assert exchange.request["method"] == "session/load"
     isolation = _isolation_evidence()
-    assert classify_live_zed_observation(
-        exchange,
-        isolation,
-        _valid_invocation(),
-        already_running_zed=False,
-        relay_failed=False,
-        cleanup_roots_empty=True,
-    ) is Finding.REACHABLE
+    assert (
+        classify_live_zed_observation(
+            exchange,
+            isolation,
+            _valid_invocation(),
+            already_running_zed=False,
+            relay_failed=False,
+            cleanup_roots_empty=True,
+        )
+        is Finding.REACHABLE
+    )
 
 
 def test_classification_rejects_project_authored_client_call() -> None:
@@ -723,9 +707,7 @@ def test_absent_descriptor_already_running_relay_failure_and_nonempty_cleanup_pr
     exchange = _session_load_exchange()
     missing = ZedInvocation(argv=("Zed.exe",), user_data_root=None, discovered_from="")
     assert (
-        classify_live_zed_observation(
-            exchange, isolation, missing, already_running_zed=False, relay_failed=False, cleanup_roots_empty=True
-        )
+        classify_live_zed_observation(exchange, isolation, missing, already_running_zed=False, relay_failed=False, cleanup_roots_empty=True)
         is Finding.INDETERMINATE
     )
     assert (
@@ -1002,10 +984,7 @@ PLAN1124_EXPECTED_CONSEQUENCES = {
         "A captured Zed protocol/method error requires an operator disposition for the "
         "Zed-resume lane rather than presumed durable-store implementation."
     ),
-    "INDETERMINATE": (
-        "The named missing precondition/observation remains; no implementation or disposition "
-        "follows automatically."
-    ),
+    "INDETERMINATE": ("The named missing precondition/observation remains; no implementation or disposition follows automatically."),
 }
 
 
@@ -1101,9 +1080,7 @@ def _scan_tree_for_canary(root: Path) -> list[str]:
     return hits
 
 
-def test_nonempty_sanitized_relay_bundle_passes_existing_verifier(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_nonempty_sanitized_relay_bundle_passes_existing_verifier(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     report_dir = _guided_report_dir(tmp_path, monkeypatch)
     zed_to_agent, agent_to_zed = _paired_sanitized_relay_bytes()
     raw_zed = zed_to_agent + RAW_CAPTURE_CANARY
@@ -1139,9 +1116,7 @@ def test_nonempty_sanitized_relay_bundle_passes_existing_verifier(
     assert RAW_CAPTURE_CANARY not in json.dumps(payload).encode("utf-8")
 
 
-def test_materialize_rejects_existing_target_without_publishing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_materialize_rejects_existing_target_without_publishing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     report_dir = _guided_report_dir(tmp_path, monkeypatch)
     report_dir.mkdir()
     sentinel = report_dir / "preexisting.txt"
@@ -1161,9 +1136,7 @@ def test_materialize_rejects_existing_target_without_publishing(
     assert not (report_dir / "relay").exists()
 
 
-def test_materialize_rejects_target_outside_reports(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_materialize_rejects_target_outside_reports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _guided_report_dir(tmp_path, monkeypatch)
     outside = tmp_path / "not-reports" / PLAN_1124_REPORT_NAME
     zed_to_agent, agent_to_zed = _paired_sanitized_relay_bytes()
@@ -1179,9 +1152,7 @@ def test_materialize_rejects_target_outside_reports(
     assert not outside.exists()
 
 
-def test_materialize_cleanup_failed_result_leaves_no_bundle(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_materialize_cleanup_failed_result_leaves_no_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     report_dir = _guided_report_dir(tmp_path, monkeypatch)
     zed_to_agent, agent_to_zed = _paired_sanitized_relay_bytes()
     result = reachable_result()
@@ -1256,9 +1227,7 @@ def test_approved_real_zed_command_round_trips_through_same_parser() -> None:
         ("INDETERMINATE", "OBSERVATION_INCOMPLETE"),
     ],
 )
-def test_plan1124_report_text_emits_exact_outcome_consequence(
-    finding: str, reason: str | None
-) -> None:
+def test_plan1124_report_text_emits_exact_outcome_consequence(finding: str, reason: str | None) -> None:
     from tools.probe_p11_zed_session_load import _plan1124_report_text
 
     expected = PLAN1124_EXPECTED_CONSEQUENCES[finding]
@@ -1291,9 +1260,7 @@ def test_unknown_finding_outcome_consequence_fails_closed() -> None:
         )
 
 
-def test_agent_protocol_drive_delegates_all_protocol_traffic_to_acpx(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_agent_protocol_drive_delegates_all_protocol_traffic_to_acpx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tools.probe_p11_zed_session_load as probe
 
     report_root = tmp_path / "reports"
@@ -1361,9 +1328,7 @@ def test_agent_protocol_drive_delegates_all_protocol_traffic_to_acpx(
     assert "jsonrpc" not in " ".join(" ".join(call) for call in calls)
     assert "Content-Length" not in " ".join(" ".join(call) for call in calls)
     driver_source = Path(probe.__file__).read_text(encoding="utf-8")
-    driver_body = driver_source.split("def run_plan1124_agent_protocol_drive", 1)[1].split(
-        "def _classify_resume_lifecycle", 1
-    )[0]
+    driver_body = driver_source.split("def run_plan1124_agent_protocol_drive", 1)[1].split("def _classify_resume_lifecycle", 1)[0]
     for forbidden in ("NdjsonSubprocessSession", "Content-Length"):
         assert forbidden not in driver_body
 
@@ -1377,9 +1342,7 @@ def test_agent_protocol_drive_delegates_all_protocol_traffic_to_acpx(
     assert parsed["establishing_disposition"] == probe.PLAN1124_ESTABLISHING_OK
 
 
-def test_agent_protocol_drive_requires_erroring_prompt_and_matching_saved_load(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_agent_protocol_drive_requires_erroring_prompt_and_matching_saved_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """baseline-green preservation: successful prompt or mismatched load must reject."""
     import tools.probe_p11_zed_session_load as probe
 
@@ -1535,7 +1498,18 @@ def _agent_protocol_drive_common_stubs(
     return parent
 
 
-def _agent_protocol_prompt_stdout(*, session_id: str = "session-a", include_request: bool = True, include_error: bool = True, error_code: int = -32000, result_ok: bool = False, result_and_error: bool = False, wrong_message: bool = False, wrong_session: bool = False, second_prompt: bool = False) -> str:
+def _agent_protocol_prompt_stdout(
+    *,
+    session_id: str = "session-a",
+    include_request: bool = True,
+    include_error: bool = True,
+    error_code: int = -32000,
+    result_ok: bool = False,
+    result_and_error: bool = False,
+    wrong_message: bool = False,
+    wrong_session: bool = False,
+    second_prompt: bool = False,
+) -> str:
     import tools.probe_p11_zed_session_load as probe
 
     lines: list[str] = []
@@ -1579,7 +1553,14 @@ def _agent_protocol_new_stdout(*, session_id: str = "session-a", include_respons
     return "\n".join(lines)
 
 
-def _agent_protocol_load_stdout(*, session_id: str = "session-a", include_exchange: bool = True, wrong_session: bool = False, nonempty_result: bool = False, response_id_mismatch: bool = False) -> str:
+def _agent_protocol_load_stdout(
+    *,
+    session_id: str = "session-a",
+    include_exchange: bool = True,
+    wrong_session: bool = False,
+    nonempty_result: bool = False,
+    response_id_mismatch: bool = False,
+) -> str:
     sid = "session-b" if wrong_session else session_id
     if not include_exchange:
         return ""
@@ -1604,9 +1585,7 @@ def _assert_no_authorizing_establishing_report(report_root: Path) -> None:
     raise AssertionError(f"authorizing report must not be published: {parsed.get('establishing_disposition')}")
 
 
-def test_agent_protocol_drive_requires_real_erroring_prompt_on_new_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_agent_protocol_drive_requires_real_erroring_prompt_on_new_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """genuine RED: nonzero acpx exit alone must not establish the premise."""
     import tools.probe_p11_zed_session_load as probe
 
@@ -1639,9 +1618,7 @@ def test_agent_protocol_drive_requires_real_erroring_prompt_on_new_session(
     _assert_no_authorizing_establishing_report(report_root)
 
 
-def test_agent_protocol_drive_requires_same_session_new_prompt_and_load(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_agent_protocol_drive_requires_same_session_new_prompt_and_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """genuine RED: all three exchanges must share one session id."""
     import tools.probe_p11_zed_session_load as probe
 
@@ -1675,7 +1652,8 @@ def test_agent_protocol_drive_requires_same_session_new_prompt_and_load(
 
 
 def test_agent_protocol_report_v2_reconstructs_authority_sequence_traffic_custody_and_cleanup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Happy path publishes typed v2 record reconstructable without the sidecar."""
     import tools.probe_p11_zed_session_load as probe
@@ -1781,7 +1759,9 @@ def test_agent_protocol_report_v2_reconstructs_authority_sequence_traffic_custod
         ),
         pytest.param(
             "prompt_response_id_mismatch",
-            lambda: {"prompt": '{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"session-a","prompt":[{"type":"text","text":"Persist this probe thread only; do not use tools or modify files."}]}}\n{"jsonrpc":"2.0","id":9,"error":{"code":-32000}}'},
+            lambda: {
+                "prompt": '{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"session-a","prompt":[{"type":"text","text":"Persist this probe thread only; do not use tools or modify files."}]}}\n{"jsonrpc":"2.0","id":9,"error":{"code":-32000}}'
+            },
             id="prompt_response_id_mismatch",
         ),
         pytest.param(
@@ -1918,9 +1898,7 @@ def test_establishing_negative_custody_and_cleanup_cases(
     _assert_no_authorizing_establishing_report(report_root)
 
 
-def test_real_zed_resume_requires_established_agent_protocol_disposition(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_real_zed_resume_requires_established_agent_protocol_disposition(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tools.probe_p11_zed_session_load as probe
 
     parent = tmp_path / "parent"
@@ -2173,10 +2151,13 @@ def _lifecycle_a_relay_bytes(
 
 
 def _lifecycle_b_relay_bytes(*, session_id: str = "session-a") -> tuple[bytes, bytes]:
-    zed = json.dumps(
-        {"jsonrpc": "2.0", "id": 9, "method": "session/load", "params": {"sessionId": session_id}},
-        separators=(",", ":"),
-    ).encode("utf-8") + b"\n"
+    zed = (
+        json.dumps(
+            {"jsonrpc": "2.0", "id": 9, "method": "session/load", "params": {"sessionId": session_id}},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        + b"\n"
+    )
     agent = b'{"jsonrpc":"2.0","id":9,"result":{}}\n'
     return zed, agent
 
@@ -2259,7 +2240,9 @@ def _stub_two_lifecycle_harness(
         "_discover_live_zed_invocation",
         lambda _h: (
             tmp_path / "Zed.exe",
-            ZedInvocation(argv=("C:/Tools/Zed.exe", "--user-data-dir", str(zed_home)), user_data_root=str(zed_home), discovered_from="zed --help"),
+            ZedInvocation(
+                argv=("C:/Tools/Zed.exe", "--user-data-dir", str(zed_home)), user_data_root=str(zed_home), discovered_from="zed --help"
+            ),
             SHA_A,
         ),
     )
@@ -2295,9 +2278,7 @@ def _stub_two_lifecycle_harness(
     return parent, report_root
 
 
-def test_two_lifecycle_run_reuses_one_profile_and_separates_relay_captures(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_two_lifecycle_run_reuses_one_profile_and_separates_relay_captures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tools.probe_p11_zed_session_load as probe
 
     report_root = tmp_path / "reports"
@@ -2372,7 +2353,9 @@ def test_two_lifecycle_run_reuses_one_profile_and_separates_relay_captures(
         "_discover_live_zed_invocation",
         lambda _h: (
             tmp_path / "Zed.exe",
-            ZedInvocation(argv=("C:/Tools/Zed.exe", "--user-data-dir", str(zed_home)), user_data_root=str(zed_home), discovered_from="zed --help"),
+            ZedInvocation(
+                argv=("C:/Tools/Zed.exe", "--user-data-dir", str(zed_home)), user_data_root=str(zed_home), discovered_from="zed --help"
+            ),
             SHA_A,
         ),
     )
@@ -2512,7 +2495,11 @@ def test_two_lifecycle_run_requires_exactly_one_fixed_lifecycle_a_prompt(
     ("case_id", "factory_kwargs"),
     [
         pytest.param("wrong_text", {"prompt_text": "wrong message"}, id="wrong_text"),
-        pytest.param("multi_block", {"prompt_blocks": [{"type": "text", "text": PLAN1124_EXEC_MESSAGE}, {"type": "text", "text": "extra"}]}, id="multi_block"),
+        pytest.param(
+            "multi_block",
+            {"prompt_blocks": [{"type": "text", "text": PLAN1124_EXEC_MESSAGE}, {"type": "text", "text": "extra"}]},
+            id="multi_block",
+        ),
         pytest.param("wrong_session", {"prompt_session_id": "session-b"}, id="wrong_session"),
         pytest.param("missing_response", {"include_prompt_response": False}, id="missing_response"),
         pytest.param("mismatched_response_id", {"prompt_response_id": 99}, id="mismatched_response_id"),
@@ -2552,9 +2539,7 @@ def test_two_lifecycle_run_rejects_prompt_with_extra_content_or_wrong_session(
     assert sum(1 for entry in result["event_ledger"] if entry.get("kind") == "workspace_revoked") == 1
 
 
-def test_two_lifecycle_failure_cannot_materialize_v5_bundle(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_two_lifecycle_failure_cannot_materialize_v5_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tools.probe_p11_zed_session_load as probe
 
     materialize_calls: list[object] = []
@@ -2747,9 +2732,7 @@ def test_two_lifecycle_sidecar_canary_aliases_event_ledger_paths_and_redacts_cre
     assert "OPTIMUS_API_KEY=SECRET" not in sidecar_text
 
 
-def test_agent_protocol_drive_revoke_failure_removes_positive_marker_from_disk(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_agent_protocol_drive_revoke_failure_removes_positive_marker_from_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tools.probe_p11_zed_session_load as probe
 
     report_root = tmp_path / "reports"
@@ -2790,9 +2773,7 @@ def test_agent_protocol_drive_revoke_failure_removes_positive_marker_from_disk(
     assert not stale_report.exists()
 
 
-def test_two_lifecycle_launch_crash_still_records_spent_shot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_two_lifecycle_launch_crash_still_records_spent_shot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tools.probe_p11_zed_session_load as probe
 
     report_root = tmp_path / "reports"
@@ -2865,7 +2846,9 @@ def test_two_lifecycle_launch_crash_still_records_spent_shot(
         "_discover_live_zed_invocation",
         lambda _h: (
             tmp_path / "Zed.exe",
-            ZedInvocation(argv=("C:/Tools/Zed.exe", "--user-data-dir", str(zed_home)), user_data_root=str(zed_home), discovered_from="zed --help"),
+            ZedInvocation(
+                argv=("C:/Tools/Zed.exe", "--user-data-dir", str(zed_home)), user_data_root=str(zed_home), discovered_from="zed --help"
+            ),
             SHA_A,
         ),
     )
@@ -2905,9 +2888,7 @@ def test_two_lifecycle_launch_crash_still_records_spent_shot(
     assert result["zed_launches"] == 1
 
 
-def test_two_lifecycle_prelaunch_failure_does_not_advance_launch_accounting(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_two_lifecycle_prelaunch_failure_does_not_advance_launch_accounting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tools.probe_p11_zed_session_load as probe
 
     report_root = tmp_path / "reports"
@@ -2995,7 +2976,9 @@ def test_two_lifecycle_prelaunch_failure_does_not_advance_launch_accounting(
     monkeypatch.setattr(probe, "_revoke_temporary_approval", lambda *_a, **_k: None)
     monkeypatch.setattr(probe, "_cleanup_plan1119_roots", lambda **_k: (True, []))
 
-    monkeypatch.setattr(probe, "_observe_zed_help", lambda *_a, **_k: (_ for _ in ()).throw(probe.ProbeError("zed_discovery", "simulated help failure")))
+    monkeypatch.setattr(
+        probe, "_observe_zed_help", lambda *_a, **_k: (_ for _ in ()).throw(probe.ProbeError("zed_discovery", "simulated help failure"))
+    )
     monkeypatch.setattr(probe, "build_real_zed_launch_argv", lambda *_a, **_k: ["C:/Tools/Zed.exe"])
     monkeypatch.setattr(probe, "_zed_env_for_invocation", lambda *_a, **_k: {})
     monkeypatch.setattr(probe.time, "monotonic", lambda: 100.0)
@@ -3028,9 +3011,7 @@ def test_two_lifecycle_prelaunch_failure_does_not_advance_launch_accounting(
     assert result["indeterminate_reason"] == "HERMETIC_INVOCATION_UNAVAILABLE"
 
 
-def test_two_lifecycle_deadline_expiry_does_not_advance_launch_accounting(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_two_lifecycle_deadline_expiry_does_not_advance_launch_accounting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tools.probe_p11_zed_session_load as probe
 
     report_root = tmp_path / "reports"
@@ -3153,8 +3134,7 @@ def test_two_lifecycle_deadline_expiry_does_not_advance_launch_accounting(
     assert result["indeterminate_reason"] == "OBSERVATION_INCOMPLETE"
 
 
-def test_resume_classifier_rejects_non_session_load_error_as_unreachable(
-) -> None:
+def test_resume_classifier_rejects_non_session_load_error_as_unreachable() -> None:
     from tools.probe_p11_zed_session_load import Finding, _classify_resume_lifecycle
 
     finding, reason = _classify_resume_lifecycle(
@@ -3166,6 +3146,7 @@ def test_resume_classifier_rejects_non_session_load_error_as_unreachable(
     )
     assert finding == Finding.INDETERMINATE
     assert reason == "OBSERVATION_INCOMPLETE"
+
 
 def test_cli_default_timeout_is_unattended_180() -> None:
     from tools.probe_p11_zed_session_load import _parse_args
@@ -3411,9 +3392,7 @@ def _install_stubbed_real_zed(
             (cap / "agent-to-zed.bin").write_bytes(agent_bytes)
             # Plant private relay-child stderr scratch diagnostics.
             # The probe must extract a bounded sanitized excerpt and never persist the raw file.
-            prefix = (
-                f"child-stderr-prefix {RELAY_CHILD_STDERR_CANARY} scratch_path={RELAY_CHILD_STDERR_RAW_SCRATCH_PATH}\n\n\t"
-            )
+            prefix = f"child-stderr-prefix {RELAY_CHILD_STDERR_CANARY} scratch_path={RELAY_CHILD_STDERR_RAW_SCRATCH_PATH}\n\n\t"
             # Ensure the prefix/canary and scratch path fall outside the tail-cropped excerpt.
             filler = "X  \n\t" * 5000
             raw = prefix + filler
@@ -3456,9 +3435,7 @@ def _install_stubbed_real_zed(
     return parent, reports_root / PLAN_1124_REPORT_NAME, hermetic, observed
 
 
-def test_run_plan1119_real_zed_seeds_discovered_user_data_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_run_plan1119_real_zed_seeds_discovered_user_data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Caller must seed <user-data-dir>/config/settings.json before launch, not zed-appdata."""
     import tools.probe_p11_zed_session_load as probe
     from tools.probe_p11_zed_session_load import run_plan1119_real_zed
@@ -3480,9 +3457,7 @@ def test_run_plan1119_real_zed_seeds_discovered_user_data_root(
     run_plan1119_real_zed(parent, launch_timeout_seconds=180.0, report_dir=report_dir)
 
 
-def test_real_zed_relay_child_argv_contains_interpreter_exactly_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_real_zed_relay_child_argv_contains_interpreter_exactly_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from tools.probe_p11_zed_session_load import run_plan1119_real_zed
 
     parent, report_dir, _hermetic, observed = _install_stubbed_real_zed(tmp_path, monkeypatch)
@@ -3506,9 +3481,7 @@ def test_real_zed_relay_child_argv_contains_interpreter_exactly_once(
     assert "--no-auto-start" in resolved_child_argv
 
 
-def test_guided_timeout_is_threaded_to_launch_without_gui(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_guided_timeout_is_threaded_to_launch_without_gui(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from tools.probe_p11_zed_session_load import run_plan1119_real_zed
 
     parent, report_dir, _hermetic, observed = _install_stubbed_real_zed(tmp_path, monkeypatch)
@@ -3516,15 +3489,11 @@ def test_guided_timeout_is_threaded_to_launch_without_gui(
     assert observed["timeout_s"] == 900.0
 
 
-def test_materialization_failure_records_sanitized_reason_without_changing_finding(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_materialization_failure_records_sanitized_reason_without_changing_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tools.probe_p11_zed_session_load as probe
     from tools.probe_p11_zed_session_load import _safe_payload, run_plan1119_real_zed
 
-    parent, report_dir, hermetic, _observed = _install_stubbed_real_zed(
-        tmp_path, monkeypatch, write_capture=True
-    )
+    parent, report_dir, hermetic, _observed = _install_stubbed_real_zed(tmp_path, monkeypatch, write_capture=True)
     leaky_path = str((hermetic / "settings.json").resolve())
     secret = "OPTIMUS_API_KEY=sk-live-not-for-disk"  # pragma: allowlist secret
     thrown: list[OSError] = []
@@ -3552,14 +3521,10 @@ def test_materialization_failure_records_sanitized_reason_without_changing_findi
     assert "sk-live-not-for-disk" not in sidecar_text
 
 
-def test_real_zed_path_publishes_nonempty_sanitized_bundle(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_real_zed_path_publishes_nonempty_sanitized_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from tools.probe_p11_zed_session_load import run_plan1119_real_zed
 
-    parent, report_dir, _hermetic, _observed = _install_stubbed_real_zed(
-        tmp_path, monkeypatch, write_capture=True
-    )
+    parent, report_dir, _hermetic, _observed = _install_stubbed_real_zed(tmp_path, monkeypatch, write_capture=True)
     result = run_plan1119_real_zed(parent, launch_timeout_seconds=180.0, report_dir=report_dir)
     assert "evidence_materialization_error" not in result
     manifest = Path(str(result["evidence_manifest"]))
@@ -3573,9 +3538,7 @@ def test_real_zed_sidecar_and_bundle_include_bounded_sanitized_child_stderr_exce
 ) -> None:
     from tools.probe_p11_zed_session_load import run_plan1119_real_zed
 
-    parent, report_dir, _hermetic, _observed = _install_stubbed_real_zed(
-        tmp_path, monkeypatch, write_capture=True
-    )
+    parent, report_dir, _hermetic, _observed = _install_stubbed_real_zed(tmp_path, monkeypatch, write_capture=True)
     result = run_plan1119_real_zed(parent, launch_timeout_seconds=180.0, report_dir=report_dir)
 
     excerpt = result.get("relay_child_stderr_excerpt")
@@ -3634,15 +3597,11 @@ def test_relay_child_stderr_excerpt_sanitizes_before_truncating_to_prevent_secre
     assert leaked_fragment not in excerpt
 
 
-def test_real_zed_approves_actual_workspace_only_for_launch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_real_zed_approves_actual_workspace_only_for_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Option A: create zed-workspace early, approve that exact identity only for launch."""
     from tools.probe_p11_zed_session_load import run_plan1119_real_zed
 
-    parent, report_dir, _hermetic, observed = _install_stubbed_real_zed(
-        tmp_path, monkeypatch, write_capture=True
-    )
+    parent, report_dir, _hermetic, observed = _install_stubbed_real_zed(tmp_path, monkeypatch, write_capture=True)
     result = run_plan1119_real_zed(parent, launch_timeout_seconds=180.0, report_dir=report_dir)
     events = list(observed["events"])  # type: ignore[arg-type]
     kinds = _event_kinds(events)
@@ -3698,9 +3657,7 @@ def test_real_zed_approves_actual_workspace_only_for_launch(
 
 
 @pytest.mark.parametrize("failure", ["inspect", "approve"])
-def test_real_zed_approval_failure_prevents_launch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
-) -> None:
+def test_real_zed_approval_failure_prevents_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
     from tools.probe_p11_zed_session_load import run_plan1119_real_zed
 
     kwargs: dict[str, object] = {}
@@ -3708,9 +3665,7 @@ def test_real_zed_approval_failure_prevents_launch(
         kwargs["inspect_returncode"] = 0
     else:
         kwargs["approve_error"] = "exit=1"
-    parent, report_dir, _hermetic, observed = _install_stubbed_real_zed(
-        tmp_path, monkeypatch, **kwargs
-    )
+    parent, report_dir, _hermetic, observed = _install_stubbed_real_zed(tmp_path, monkeypatch, **kwargs)
     result = run_plan1119_real_zed(parent, launch_timeout_seconds=180.0, report_dir=report_dir)
     events = list(observed["events"])  # type: ignore[arg-type]
     assert _events_of(events, "launch_start") == []
@@ -3723,17 +3678,11 @@ def test_real_zed_approval_failure_prevents_launch(
 
 
 @pytest.mark.parametrize("failure", ["exception", "nonzero"])
-def test_real_zed_launch_failure_still_revokes_workspace(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
-) -> None:
+def test_real_zed_launch_failure_still_revokes_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
     from tools.probe_p11_zed_session_load import run_plan1119_real_zed
 
-    kwargs: dict[str, object] = (
-        {"launch_error": "Zed crashed"} if failure == "exception" else {"launch_returncode": 2}
-    )
-    parent, report_dir, _hermetic, observed = _install_stubbed_real_zed(
-        tmp_path, monkeypatch, **kwargs
-    )
+    kwargs: dict[str, object] = {"launch_error": "Zed crashed"} if failure == "exception" else {"launch_returncode": 2}
+    parent, report_dir, _hermetic, observed = _install_stubbed_real_zed(tmp_path, monkeypatch, **kwargs)
     result = run_plan1119_real_zed(parent, launch_timeout_seconds=180.0, report_dir=report_dir)
     events = list(observed["events"])  # type: ignore[arg-type]
     assert len(_events_of(events, "launch_start")) == 1
@@ -3745,9 +3694,7 @@ def test_real_zed_launch_failure_still_revokes_workspace(
     assert result["zed_workspace_approval"]["revoked"] is True
 
 
-def test_real_zed_revoke_failure_retains_workspace_and_blocks_publish(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_real_zed_revoke_failure_retains_workspace_and_blocks_publish(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from tools.probe_p11_zed_session_load import run_plan1119_real_zed
 
     parent, report_dir, _hermetic, observed = _install_stubbed_real_zed(
@@ -3822,7 +3769,9 @@ def test_real_zed_revoke_interrupt_retains_workspace_and_records_remediation(
     assert _workspace_from_command([str(part) for part in remediation]) == workspace.resolve()
     assert bool(observed["approval"]["live"]) is True  # type: ignore[index]
 
+
 # --- Task 15: Git-blob authority and freshness gate ---
+
 
 def _establishing_git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
@@ -3986,7 +3935,9 @@ def _assert_current_import_closure_and_unlisted_refusal(monkeypatch: pytest.Monk
     # Use checked-out candidate bytes through the same source-provider seam,
     # including new paths that the committed HEAD does not have yet.
     tracked = probe._tracked_py_paths(REPO_ROOT, "HEAD") | {
-        _RETENTION_IMPORT_PATH, _URL_POLICY_IMPORT_PATH, _REQUEST_CORRELATION_IMPORT_PATH,
+        _RETENTION_IMPORT_PATH,
+        _URL_POLICY_IMPORT_PATH,
+        _REQUEST_CORRELATION_IMPORT_PATH,
     }
     monkeypatch.setattr(probe, "_tracked_py_paths", lambda *_args: tracked)
     monkeypatch.setattr(probe, "git_cat_file_blob", lambda _root, _commit, path: (REPO_ROOT / path).read_bytes())
@@ -4003,7 +3954,6 @@ def test_current_retention_import_closure_and_unlisted_refusal(monkeypatch: pyte
 
 def test_current_url_policy_import_closure_and_unlisted_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
     _assert_current_import_closure_and_unlisted_refusal(monkeypatch, _URL_POLICY_IMPORT_PATH)
-
 
 
 def test_current_request_correlation_import_closure_and_unlisted_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -4046,8 +3996,8 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
     # adds the full-set config module and, through the summarizer factory, the Contributor disclosure
     # (two paths). Keyed on HEAD's spec, so each committed state pins its exact count.
     head_spec = probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/acp/spec.py")
-    retention_path = 'src/optimus/acp/session_retention.py'
-    retention_committed = b'from optimus.acp.session_retention import' in head_spec
+    retention_path = "src/optimus/acp/session_retention.py"
+    retention_committed = b"from optimus.acp.session_retention import" in head_spec
     if not retention_committed:
         expected -= {retention_path}
     task9_paths = frozenset(
@@ -4239,7 +4189,9 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
         "src/optimus/context/project_registry.py",
         "src/optimus_security/memory_index_contract.py",
     }
-    memory_session_committed = b"from optimus.context.memory_session import" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/acp/bootstrap.py")
+    memory_session_committed = b"from optimus.context.memory_session import" in probe.git_cat_file_blob(
+        REPO_ROOT, "HEAD", "src/optimus/acp/bootstrap.py"
+    )
     if not memory_session_committed:
         expected -= memory_session_paths
     # Plan 12.11 adds the memory store's configuration, which the launch gate reads (one path), keyed on HEAD.
@@ -4249,43 +4201,64 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
         expected -= {store_config_path}
     # Plan 12.11 Task 3: the ACP host hands delivered turns to memory extraction, which reaches the store adapter and the
     # store's request contract (three paths), keyed on HEAD's spec importing it.
-    extraction_paths = {"src/optimus/context/memory_extraction.py", "src/optimus/context/authored_memory.py",
-                        "src/optimus_security/memory_store_contract.py"}
-    extraction_committed = b"from optimus.context.memory_extraction import" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/acp/spec.py")
+    extraction_paths = {
+        "src/optimus/context/memory_extraction.py",
+        "src/optimus/context/authored_memory.py",
+        "src/optimus_security/memory_store_contract.py",
+    }
+    extraction_committed = b"from optimus.context.memory_extraction import" in probe.git_cat_file_blob(
+        REPO_ROOT, "HEAD", "src/optimus/acp/spec.py"
+    )
     if not extraction_committed:
         expected -= extraction_paths
     # Plan 12.11 Task 4: the ACP host's memory commands, their notices, serving, continuity and the recovery copy (five
     # paths), keyed on HEAD's spec importing the commands.
-    continuity_paths = {"src/optimus/acp/memory_commands.py", "src/optimus/acp/memory_notices.py",
-                        "src/optimus/context/memory_serving.py", "src/optimus/context/memory_continuity.py",
-                        "src/optimus/context/memory_recovery.py"}
-    continuity_committed = b"from optimus.acp.memory_commands import" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/acp/spec.py")
+    continuity_paths = {
+        "src/optimus/acp/memory_commands.py",
+        "src/optimus/acp/memory_notices.py",
+        "src/optimus/context/memory_serving.py",
+        "src/optimus/context/memory_continuity.py",
+        "src/optimus/context/memory_recovery.py",
+    }
+    continuity_committed = b"from optimus.acp.memory_commands import" in probe.git_cat_file_blob(
+        REPO_ROOT, "HEAD", "src/optimus/acp/spec.py"
+    )
     if not continuity_committed:
         expected -= continuity_paths
     # Plan 12.12 Task 1: the configured backups, keyed on HEAD's spec importing their scheduler.
     backups_path = "src/optimus/context/memory_backups.py"
-    backups_committed = b"from optimus.context.memory_backups import" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/acp/spec.py")
+    backups_committed = b"from optimus.context.memory_backups import" in probe.git_cat_file_blob(
+        REPO_ROOT, "HEAD", "src/optimus/acp/spec.py"
+    )
     if not backups_committed:
         expected -= {backups_path}
     # Plan 12.12 Task 2: the import, keyed on HEAD's extraction factory importing its progress log.
     import_path = "src/optimus/context/memory_import.py"
-    import_committed = b"from optimus.context.memory_import import" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/context/memory_extraction.py")
+    import_committed = b"from optimus.context.memory_import import" in probe.git_cat_file_blob(
+        REPO_ROOT, "HEAD", "src/optimus/context/memory_extraction.py"
+    )
     if not import_committed:
         expected -= {import_path}
     # Plan 12.16 Task 1: verified outcomes and the dormant strength order, keyed on HEAD's memory serving importing them.
     learning_path = "src/optimus/context/memory_learning.py"
-    learning_committed = b"from optimus.context.memory_learning import" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/context/memory_serving.py")
+    learning_committed = b"from optimus.context.memory_learning import" in probe.git_cat_file_blob(
+        REPO_ROOT, "HEAD", "src/optimus/context/memory_serving.py"
+    )
     if not learning_committed:
         expected -= {learning_path}
     # Plan 12.16 Task 3: checked episodes, keyed on HEAD's memory continuity importing them.
     episode_path = "src/optimus/context/memory_episode.py"
-    episode_committed = b"from optimus.context import memory_episode" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/context/memory_continuity.py")
+    episode_committed = b"from optimus.context import memory_episode" in probe.git_cat_file_blob(
+        REPO_ROOT, "HEAD", "src/optimus/context/memory_continuity.py"
+    )
     if not episode_committed:
         expected -= {episode_path}
     assert (episode_path in closure) is episode_committed
     # #532: the cross-process file lock, keyed on HEAD's memory recovery importing it.
     file_lock_path = "src/optimus_file_lock/__init__.py"
-    file_lock_committed = b"from optimus_file_lock import" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/context/memory_recovery.py")
+    file_lock_committed = b"from optimus_file_lock import" in probe.git_cat_file_blob(
+        REPO_ROOT, "HEAD", "src/optimus/context/memory_recovery.py"
+    )
     if not file_lock_committed:
         expected -= {file_lock_path}
     # #685 adds the shared frozen-exception decorator (one path) the frozen exceptions import, keyed on HEAD's bootstrap.
@@ -4318,7 +4291,9 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
         expected -= {why_path}
     assert (why_path in closure) is why_committed
     budget_path = "src/optimus/context/context_budget.py"  # Plan 12.14: the route's pack budget, imported by the shipped policy
-    budget_committed = b"from optimus.context.context_budget import" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/context/shipped_policy.py")
+    budget_committed = b"from optimus.context.context_budget import" in probe.git_cat_file_blob(
+        REPO_ROOT, "HEAD", "src/optimus/context/shipped_policy.py"
+    )
     if not budget_committed:
         expected -= {budget_path}
     assert (budget_path in closure) is budget_committed
@@ -4349,16 +4324,53 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
     assert (hybrid_path in closure) is hybrid_committed
     assert (lifecycle_path in closure) is lifecycle_committed
     base = 136 if seam2_committed else 134 if seam3_committed else 133
-    assert len(closure) == base + (4 if task9_committed else 0) + (2 if task10_committed else 0) + (2 if task11_committed else 0) + (
-        2 if correction_committed else 0
-    ) + tree_committed + composition_committed + stage_c_committed + (2 if ordinary_committed else 0) + runtime_tree_committed + failure_facts_committed + (
-        2 if loop_committed else 0
-    ) + tree_moved + line_endings_committed + edits_committed + auto_committed + contract_committed + hybrid_committed + lifecycle_committed + admission_committed + retention_committed + secret_paths_committed + file_policy_committed + (
-        8 if capture_committed else 0
-    ) + report_contract_committed + savings_committed + identity_committed + refusal_committed + memory_config_committed + memory_setup_committed + index_turn_committed + (
-        5 if memory_session_committed else 0
-    ) + store_config_committed + (3 if extraction_committed else 0) + (5 if continuity_committed else 0) + url_schemes_committed + backups_committed + import_committed + learning_committed + episode_committed + file_lock_committed + why_committed + budget_committed + correlation_committed + (
-        frozen_exception_committed
+    assert (
+        len(closure)
+        == base
+        + (4 if task9_committed else 0)
+        + (2 if task10_committed else 0)
+        + (2 if task11_committed else 0)
+        + (2 if correction_committed else 0)
+        + tree_committed
+        + composition_committed
+        + stage_c_committed
+        + (2 if ordinary_committed else 0)
+        + runtime_tree_committed
+        + failure_facts_committed
+        + (2 if loop_committed else 0)
+        + tree_moved
+        + line_endings_committed
+        + edits_committed
+        + auto_committed
+        + contract_committed
+        + hybrid_committed
+        + lifecycle_committed
+        + admission_committed
+        + retention_committed
+        + secret_paths_committed
+        + file_policy_committed
+        + (8 if capture_committed else 0)
+        + report_contract_committed
+        + savings_committed
+        + identity_committed
+        + refusal_committed
+        + memory_config_committed
+        + memory_setup_committed
+        + index_turn_committed
+        + (5 if memory_session_committed else 0)
+        + store_config_committed
+        + (3 if extraction_committed else 0)
+        + (5 if continuity_committed else 0)
+        + url_schemes_committed
+        + backups_committed
+        + import_committed
+        + learning_committed
+        + episode_committed
+        + file_lock_committed
+        + why_committed
+        + budget_committed
+        + correlation_committed
+        + (frozen_exception_committed)
     )
 
 
@@ -4450,9 +4462,15 @@ def test_establishing_import_closure_traverses_package_init_reexports(tmp_path: 
     with pytest.raises(probe.ProbeError, match="unlisted module path: tools/pkg/later"):
         probe.compute_establishing_import_closure(repo, candidate_tree, root_modules=("tools.entry",), allowed_py_paths=allowed)
     candidate_allowed = allowed | {"tools/pkg/later.py"}
-    assert probe.compute_establishing_import_closure(
-        repo, candidate_tree, root_modules=("tools.entry",), allowed_py_paths=candidate_allowed,
-    ) == candidate_allowed
+    assert (
+        probe.compute_establishing_import_closure(
+            repo,
+            candidate_tree,
+            root_modules=("tools.entry",),
+            allowed_py_paths=candidate_allowed,
+        )
+        == candidate_allowed
+    )
 
 
 def _commit_establishing_repo(repo: Path) -> None:
@@ -4570,19 +4588,13 @@ def test_establishing_import_closure_rejects_unlisted_new_project_module(
     _commit_establishing_repo(repo)
     if expect_reject:
         with pytest.raises(probe.ProbeError, match="unlisted module path"):
-            probe.compute_establishing_import_closure(
-                repo, root_modules=root_modules, allowed_py_paths=allowed_paths
-            )
+            probe.compute_establishing_import_closure(repo, root_modules=root_modules, allowed_py_paths=allowed_paths)
     else:
-        closure = probe.compute_establishing_import_closure(
-            repo, root_modules=root_modules, allowed_py_paths=allowed_paths
-        )
+        closure = probe.compute_establishing_import_closure(repo, root_modules=root_modules, allowed_py_paths=allowed_paths)
         assert "src/optimus/acp/spec.py" in closure
 
 
-def test_establishing_authority_allows_report_only_descendant_commit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_establishing_authority_allows_report_only_descendant_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """genuine RED baseline: descendant report-only commit remains authorized when manifest matches."""
     import tools.probe_p11_zed_session_load as probe
 
@@ -4643,9 +4655,7 @@ def test_establishing_authority_allows_report_only_descendant_commit(
     assert result["zed_launches"] == 0
 
 
-def test_establishing_authority_rejects_untracked_authorizing_report(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_establishing_authority_rejects_untracked_authorizing_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """genuine RED baseline: untracked worktree report is not authorizing."""
     import tools.probe_p11_zed_session_load as probe
 
@@ -4665,9 +4675,7 @@ def test_establishing_authority_rejects_untracked_authorizing_report(
     assert result["zed_launches"] == 0
 
 
-def test_establishing_authority_rejects_dirty_tracked_authorizing_report(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_establishing_authority_rejects_dirty_tracked_authorizing_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """genuine RED baseline: dirty tracked report rejects before launch."""
     import tools.probe_p11_zed_session_load as probe
 
@@ -4701,9 +4709,7 @@ def test_establishing_authority_reads_committed_report_blob_not_worktree_bytes(t
         assert committed != worktree_bytes
 
 
-def test_establishing_authority_rejects_nonancestor_or_surface_drift(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_establishing_authority_rejects_nonancestor_or_surface_drift(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """genuine RED baseline: non-ancestor source or manifest drift rejects."""
     import tools.probe_p11_zed_session_load as probe
 
@@ -4712,7 +4718,9 @@ def test_establishing_authority_rejects_nonancestor_or_surface_drift(
     manifest = probe.build_applicability_manifest(repo, source_commit, ("tracked.txt",))
     completed_at = probe.serialize_aware_utc_timestamp(probe.datetime.now(probe.UTC))
     record = _minimal_v2_record(source_commit="b" * 40, manifest=manifest, completed_at_utc=completed_at)
-    monkeypatch.setattr(probe, "read_committed_establishing_report_blob", lambda _r: _build_v2_establishing_report_text(record).encode("utf-8"))
+    monkeypatch.setattr(
+        probe, "read_committed_establishing_report_blob", lambda _r: _build_v2_establishing_report_text(record).encode("utf-8")
+    )
     monkeypatch.setattr(probe, "parse_establishing_report_v2", lambda _blob: record)
     monkeypatch.setattr(probe, "is_ancestor", lambda *_a, **_k: False)
     result = {"commit": source_commit, "zed_launches": 0}
@@ -4722,7 +4730,9 @@ def test_establishing_authority_rejects_nonancestor_or_surface_drift(
     drift_manifest = dict(manifest)
     drift_manifest["manifest_sha256"] = "d" * 64
     record_drift = _minimal_v2_record(source_commit=source_commit, manifest=drift_manifest, completed_at_utc=completed_at)
-    monkeypatch.setattr(probe, "read_committed_establishing_report_blob", lambda _r: _build_v2_establishing_report_text(record_drift).encode("utf-8"))
+    monkeypatch.setattr(
+        probe, "read_committed_establishing_report_blob", lambda _r: _build_v2_establishing_report_text(record_drift).encode("utf-8")
+    )
     monkeypatch.setattr(probe, "parse_establishing_report_v2", lambda _blob: record_drift)
     monkeypatch.setattr(probe, "is_ancestor", lambda *_a, **_k: True)
     monkeypatch.setattr(probe, "verify_establishing_execution_surface", lambda *_a, **_k: None)
@@ -4753,10 +4763,7 @@ def test_raw_launcher_sha_is_audit_only_not_cross_run_authority(tmp_path: Path) 
     canonical = probe.hash_git_blob_bytes(probe.render_isolated_launcher_bytes(probe.ISOLATED_SOURCE_ROOT))
     raw_digests = [probe.hash_git_blob_bytes(probe.render_isolated_launcher_bytes(root)) for root in roots]
     assert raw_digests[0] != raw_digests[1]
-    assert all(
-        probe.hash_git_blob_bytes(probe.render_isolated_launcher_bytes(probe.ISOLATED_SOURCE_ROOT)) == canonical
-        for _ in roots
-    )
+    assert all(probe.hash_git_blob_bytes(probe.render_isolated_launcher_bytes(probe.ISOLATED_SOURCE_ROOT)) == canonical for _ in roots)
 
 
 def test_isolated_probe_patch_writes_exact_git_blob_bytes_on_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -4833,9 +4840,7 @@ def test_establishing_report_freshness_accepts_z_and_plus_zero_and_serializes_z(
         ("2030-01-01T00:00:00Z", "future"),
     ],
 )
-def test_establishing_report_freshness_rejects_stale_future_naive_minus_zero_and_non_utc(
-    timestamp: str, matcher: str
-) -> None:
+def test_establishing_report_freshness_rejects_stale_future_naive_minus_zero_and_non_utc(timestamp: str, matcher: str) -> None:
     """genuine RED baseline: malformed/future timestamps reject."""
     import tools.probe_p11_zed_session_load as probe
 
@@ -4849,7 +4854,9 @@ def test_establishing_report_freshness_rejects_stale_future_naive_minus_zero_and
 
 @pytest.mark.parametrize("shape", ["parent-alive", "middle-exited"])
 def test_launch_timeout_kills_every_descendant_of_the_launched_process(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shape: str,
 ) -> None:
     """A Python stand-in, never Zed: the pytest launch guard is lifted only around this one call.
     In "middle-exited" no walk of parent pids from the launched process reaches the grandchild."""

@@ -22,11 +22,7 @@ PROMPT_INJECTION_RE = re.compile(r"prompt[_-]?inject", re.IGNORECASE)
 
 
 def _tracked_python_files(pathspec: str) -> tuple[Path, ...]:
-    return tuple(
-        path
-        for path in tracked_repository_files(REPO_ROOT, pathspecs=(pathspec,))
-        if path.suffix == ".py"
-    )
+    return tuple(path for path in tracked_repository_files(REPO_ROOT, pathspecs=(pathspec,)) if path.suffix == ".py")
 
 
 def _gather():
@@ -108,9 +104,7 @@ def test_only_entry_point_imports_support_from_outside() -> None:
     for path in _tracked_python_files("src"):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith(
-                "tools.evidence_gather_support"
-            ):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("tools.evidence_gather_support"):
                 offenders.append(path.relative_to(REPO_ROOT).as_posix())
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -123,16 +117,12 @@ def test_only_entry_point_imports_support_from_outside() -> None:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith(
-                "tools.evidence_gather_support"
-            ):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("tools.evidence_gather_support"):
                 offenders.append(path.relative_to(REPO_ROOT).as_posix())
     assert offenders == []
 
 
-def test_validate_without_model_binding_fails_before_side_effects(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_validate_without_model_binding_fails_before_side_effects(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     gather = _gather()
     code = gather.main(
         [
@@ -173,17 +163,11 @@ def test_prepare_and_check_are_digest_idempotent(tmp_path: Path) -> None:
     capture = (tmp_path / "capture").resolve()
     scenario = str(FIXTURE.resolve())
     bind = ["--bind", "model=operator-supplied"]
-    first = gather.main(
-        ["prepare", "--scenario", scenario, "--capture-root", str(capture), *bind]
-    )
-    second = gather.main(
-        ["prepare", "--scenario", scenario, "--capture-root", str(capture), *bind]
-    )
+    first = gather.main(["prepare", "--scenario", scenario, "--capture-root", str(capture), *bind])
+    second = gather.main(["prepare", "--scenario", scenario, "--capture-root", str(capture), *bind])
     assert first == 0
     assert second == 0
-    check = gather.main(
-        ["check", "--scenario", scenario, "--capture-root", str(capture), *bind]
-    )
+    check = gather.main(["check", "--scenario", scenario, "--capture-root", str(capture), *bind])
     assert check == 0
 
 
@@ -238,10 +222,7 @@ def test_truncated_fixture_marker_fails_check_without_claiming_ready(
     result = json.loads((run_dir / "precondition-result.json").read_text(encoding="utf-8"))
     assert result["complete"] is True
     assert "capture_root_ready" not in result["codes"]
-    assert any(
-        code in {"fixture_incomplete", "invalid_json", "partial_stage", "fixture_missing"}
-        for code in result["codes"]
-    )
+    assert any(code in {"fixture_incomplete", "invalid_json", "partial_stage", "fixture_missing"} for code in result["codes"])
 
 
 def test_fixture_stage_writes_use_atomic_json_helpers() -> None:
@@ -275,9 +256,7 @@ def test_unknown_adapter_fails_before_fixture_mutation(tmp_path: Path) -> None:
     assert not any(capture.rglob("*")) if capture.exists() else True
 
 
-def test_classify_handler_is_registered_not_stage_unavailable(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_classify_handler_is_registered_not_stage_unavailable(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     gather = _gather()
     capture = (tmp_path / "capture").resolve()
     capture.mkdir()
@@ -646,7 +625,7 @@ def test_ndjson_rejects_malformed_interior_record(tmp_path: Path) -> None:
     path = tmp_path / "debug-acp.ndjson"
     path.write_text("", encoding="utf-8")
     snap = ndjson_mod.snapshot_source(path)
-    path.write_text("{not-json}\n{\"location\":\"ok\"}\n", encoding="utf-8")
+    path.write_text('{not-json}\n{"location":"ok"}\n', encoding="utf-8")
     with pytest.raises(HostError) as exc_info:
         ndjson_mod.read_ordered_suffix(path, snap)
     assert exc_info.value.code == "malformed_ndjson_record"
@@ -801,6 +780,7 @@ def test_acp_process_timeout_is_content_free(monkeypatch: pytest.MonkeyPatch, ki
         stderr = None
 
     monkeypatch.setattr(acp_mod.process_tree, "popen", lambda *a, **k: Proc())
+
     def kill_tree(process):
         if kill_fails:
             raise OSError("unpublished process detail")
@@ -816,7 +796,6 @@ def test_acp_process_timeout_is_content_free(monkeypatch: pytest.MonkeyPatch, ki
         )
     expected = "acpx_timeout_cleanup_incomplete" if kill_fails else "acpx_timeout"
     assert str(exc_info.value) == expected
-
 
 
 @pytest.mark.parametrize("capture", [False, True], ids=["discard", "capture-files"])
@@ -871,9 +850,7 @@ def test_completion_matches_exact_location_and_correlation() -> None:
 def test_discover_unique_completion_reads_sole_pair() -> None:
     from tools.evidence_gather_support import ndjson as ndjson_mod
 
-    session, request, run, debug = ndjson_mod.discover_unique_completion(
-        (_prompt_entry(), _exit_event())
-    )
+    session, request, run, debug = ndjson_mod.discover_unique_completion((_prompt_entry(), _exit_event()))
     assert session == "session-aaa"
     assert request == "req-1"
     assert run == "session-aaa:req-1"
@@ -1032,36 +1009,39 @@ def test_spawn_acpx_drains_pipes_instead_of_deadlocking(tmp_path: Path) -> None:
 
     script = tmp_path / "big_stdout.py"
     script.write_text(
-        "import sys\n"
-        "sys.stdout.write('x' * 300_000)\n"
-        "sys.stdout.flush()\n"
-        "sys.stderr.write('y' * 10_000)\n"
-        "sys.stderr.flush()\n",
+        "import sys\nsys.stdout.write('x' * 300_000)\nsys.stdout.flush()\nsys.stderr.write('y' * 10_000)\nsys.stderr.flush()\n",
         encoding="utf-8",
     )
     # Inherit a minimal host env so the real interpreter can start; this case
     # is about pipe draining, not launch-env cleanliness.
-    env = {key: value for key, value in os.environ.items() if key in {
-        "PATH",
-        "SYSTEMROOT",
-        "WINDIR",
-        "PATHEXT",
-        "TEMP",
-        "TMP",
-        "USERPROFILE",
-        "HOME",
-        "PYTHONPATH",
-        "SYSTEMDRIVE",
-        "COMSPEC",
-    }}
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key
+        in {
+            "PATH",
+            "SYSTEMROOT",
+            "WINDIR",
+            "PATHEXT",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "HOME",
+            "PYTHONPATH",
+            "SYSTEMDRIVE",
+            "COMSPEC",
+        }
+    }
     codes: list[int] = []
     worker = threading.Thread(
-        target=lambda: codes.append(acp_mod.spawn_acpx(
-            command=[sys.executable, str(script.resolve())],
-            cwd=tmp_path.resolve(),
-            env=env,
-            timeout_seconds=60,
-        )),
+        target=lambda: codes.append(
+            acp_mod.spawn_acpx(
+                command=[sys.executable, str(script.resolve())],
+                cwd=tmp_path.resolve(),
+                env=env,
+                timeout_seconds=60,
+            )
+        ),
         name="spawn-acpx-chatty-child",
         daemon=True,
     )
@@ -1096,17 +1076,20 @@ def test_collect_handler_is_registered_not_stage_unavailable(
         ]
     )
     assert prepare == 0
-    assert gather.main(
-        [
-            "check",
-            "--scenario",
-            str(FIXTURE.resolve()),
-            "--capture-root",
-            str(capture),
-            "--bind",
-            "model=operator-supplied",
-        ]
-    ) == 0
+    assert (
+        gather.main(
+            [
+                "check",
+                "--scenario",
+                str(FIXTURE.resolve()),
+                "--capture-root",
+                str(capture),
+                "--bind",
+                "model=operator-supplied",
+            ]
+        )
+        == 0
+    )
 
     from tools.evidence_gather_support import acp as acp_mod
 
@@ -1161,9 +1144,7 @@ def test_collect_handler_is_registered_not_stage_unavailable(
     assert code == 0
 
 
-def test_collect_auto_correlation_discovers_unique_pair(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_collect_auto_correlation_discovers_unique_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     gather = _gather()
     capture = (tmp_path / "capture").resolve()
     workspace = (tmp_path / "workspace").resolve()
@@ -1173,17 +1154,20 @@ def test_collect_auto_correlation_discovers_unique_pair(
     ndjson_path = workspace / ".optimus" / "debug-acp.ndjson"
     ndjson_path.parent.mkdir(parents=True)
     ndjson_path.write_text("", encoding="utf-8")
-    assert gather.main(
-        [
-            "prepare",
-            "--scenario",
-            str(FIXTURE.resolve()),
-            "--capture-root",
-            str(capture),
-            "--bind",
-            "model=operator-supplied",
-        ]
-    ) == 0
+    assert (
+        gather.main(
+            [
+                "prepare",
+                "--scenario",
+                str(FIXTURE.resolve()),
+                "--capture-root",
+                str(capture),
+                "--bind",
+                "model=operator-supplied",
+            ]
+        )
+        == 0
+    )
 
     from tools.evidence_gather_support import acp as acp_mod
 
@@ -1376,9 +1360,7 @@ def _prepare_collect_workspace(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
     return capture, workspace, agent, ndjson_path
 
 
-def _stub_acp_for_collect(
-    monkeypatch: pytest.MonkeyPatch, ndjson_path: Path
-) -> None:
+def _stub_acp_for_collect(monkeypatch: pytest.MonkeyPatch, ndjson_path: Path) -> None:
     from tools.evidence_gather_support import acp as acp_mod
 
     monkeypatch.setattr(acp_mod, "resolve_acpx", lambda: (["node", "C:/x/cli.js"], "0.23.0"))
@@ -1489,10 +1471,7 @@ def test_zed_log_versus_dump_roles_are_distinct(tmp_path: Path) -> None:
 
     assert zed_mod.classify_artifact_role("Zed.log", b"hello") == "zed_log"
     assert zed_mod.classify_artifact_role("crash.dmp", _minidump_header()) == "zed_process_dump"
-    assert (
-        zed_mod.classify_artifact_role("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.json", b'{"panic":true}')
-        == "zed_panic_json"
-    )
+    assert zed_mod.classify_artifact_role("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.json", b'{"panic":true}') == "zed_panic_json"
 
 
 def test_zed_crash_timestamp_bounds_are_recorded(tmp_path: Path) -> None:
@@ -1815,9 +1794,7 @@ def test_zed_crash_collect_through_entry_point_excludes_pre_run(
     assert "post-run.dmp" in relative_names
     assert "pre-run.dmp" not in relative_names
     # Collector emits observations/artifacts only — never a crash claim.
-    assert all(
-        obs.get("observation_kind") != "client_crash_observed" for obs in zed_batches[0]["observations"]
-    )
+    assert all(obs.get("observation_kind") != "client_crash_observed" for obs in zed_batches[0]["observations"])
 
 
 # --- Task 7: DWM physical-bounds capture ---
@@ -1916,16 +1893,11 @@ def test_dwm_dpi_context_is_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
     assert ctx.awareness == "per_monitor_v2"
 
 
-def test_dwm_screenshot_capture_records_timestamp_and_digest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_dwm_screenshot_capture_records_timestamp_and_digest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from tools.evidence_gather_support import windows_capture as dwm_mod
 
     bounds = dwm_mod.PhysicalBounds(0, 0, 4, 2)
-    png = (
-        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x04\x00\x00\x00\x02"
-        b"\x08\x02\x00\x00\x00\x9d\x81\x8c\xf7"
-    )
+    png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x04\x00\x00\x00\x02\x08\x02\x00\x00\x00\x9d\x81\x8c\xf7"
 
     monkeypatch.setattr(dwm_mod, "query_dwm_extended_frame_bounds", lambda hwnd: bounds)
     monkeypatch.setattr(
@@ -2061,9 +2033,7 @@ def test_dwm_screenshot_collect_through_entry_point(
     monkeypatch.setattr(
         dwm_mod,
         "resolve_unique_visible_window",
-        lambda *, expected_pid: dwm_mod.WindowCandidate(
-            hwnd=0xABC, pid=expected_pid, title="Zed", visible=True
-        ),
+        lambda *, expected_pid: dwm_mod.WindowCandidate(hwnd=0xABC, pid=expected_pid, title="Zed", visible=True),
     )
     monkeypatch.setattr(
         dwm_mod,
@@ -2123,6 +2093,7 @@ def test_dwm_screenshot_collect_through_entry_point(
     assert dwm_batches[0]["artifacts"][0]["role"] == "screenshot"
     assert all(obs["observation_kind"] == "screenshot_capture" for obs in dwm_batches[0]["observations"])
     assert all(obs["observation_kind"] != "render_observed" for obs in dwm_batches[0]["observations"])
+
 
 # --- Task 8: redact / report / inspect / contract ---
 
@@ -2391,13 +2362,25 @@ def test_redaction_gate_contract_imports_are_public_models_exports() -> None:
                 imported.add(alias.name)
         if isinstance(node, ast.ImportFrom) and node.module == "evidence_handoff.redaction":
             pytest.fail("collector must import models from evidence_handoff.redaction.models")
-        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith(
-            "evidence_handoff.redaction."
-        ):
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("evidence_handoff.redaction."):
             if node.module not in {"evidence_handoff.redaction.models", "evidence_handoff.redaction.gate"}:
                 pytest.fail(f"non-public redaction import: {node.module}")
-    assert {"ArtifactKind", "Disposition", "RedactionGateResult", "RedactionRequest", "RedactionRuntimeInputs", "ScreenshotApproval"} <= imported
-    assert imported <= public | {"ArtifactKind", "Disposition", "RedactionGateResult", "RedactionRequest", "RedactionRuntimeInputs", "ScreenshotApproval"}
+    assert {
+        "ArtifactKind",
+        "Disposition",
+        "RedactionGateResult",
+        "RedactionRequest",
+        "RedactionRuntimeInputs",
+        "ScreenshotApproval",
+    } <= imported
+    assert imported <= public | {
+        "ArtifactKind",
+        "Disposition",
+        "RedactionGateResult",
+        "RedactionRequest",
+        "RedactionRuntimeInputs",
+        "ScreenshotApproval",
+    }
     text = path.read_text(encoding="utf-8")
     assert "EVIDENCE_REDACTION_POLICY" not in text
     assert "sanitizer_policy_version" not in text
@@ -2513,9 +2496,7 @@ def test_redact_profile_lookup_ignores_inherited_profile_env(monkeypatch: pytest
     assert resolved != fake
 
 
-def test_redact_launch_environment_captured_exactly_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_redact_launch_environment_captured_exactly_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _approvals_lock_root(monkeypatch, tmp_path)  # #714: the per-user lock root, injected
     from optimus.acp.launch_policy import LaunchEnvironmentSnapshot
     from tools.evidence_gather_support import redaction as redaction_mod
@@ -2543,7 +2524,9 @@ def test_redact_launch_environment_captured_exactly_once(
     assert authorized.approval_mode == "durable"
     # Ambient mutation after the explicit environ capture must not be reread.
     mutated = dict(env)
-    mutated["OPTIMUS_API_KEY"] = "mutated-after-capture-should-not-apply"  # pragma: allowlist secret - Synthetic mutation marker tests isolation from changes after environment capture
+    mutated["OPTIMUS_API_KEY"] = (
+        "mutated-after-capture-should-not-apply"  # pragma: allowlist secret - Synthetic mutation marker tests isolation from changes after environment capture
+    )
     with pytest.raises(HostError) as mismatch:
         redaction_mod.authorize_redaction_launch(
             workspace_root=workspace,
@@ -2629,7 +2612,9 @@ def test_redact_authorization_snapshot_mismatch_maps_stable_code(
     fake = FakeKeyring()
     _seed_durable_approval(workspace=workspace, env=env, fake=fake)
     drifted = dict(env)
-    drifted["OPTIMUS_API_KEY"] = "drifted-key-value-should-mismatch"  # pragma: allowlist secret - Synthetic drift marker tests detection of a changed captured environment
+    drifted["OPTIMUS_API_KEY"] = (
+        "drifted-key-value-should-mismatch"  # pragma: allowlist secret - Synthetic drift marker tests detection of a changed captured environment
+    )
     from tools.evidence_gather_support import redaction as redaction_mod
 
     real_authorize = redaction_mod.authorize_redaction_launch

@@ -61,13 +61,22 @@ def _artifact(**overrides: object) -> AuditArtifact:
 
 def _provenance(client_name: str, client_version: str = "0.12.0") -> dict[str, object]:
     return {
-        "binding_commit": _COMMIT, "executable_path": "C:/installed/agent.exe", "executable_sha256": "1" * 64,
-        "package_name": "optimus-cost-agent", "package_version": "0.1.0", "package_metadata_sha256": "2" * 64,
-        "build_manifest_sha256": "3" * 64, "embedded_commit": _COMMIT, "embedded_commit_sha256": "4" * 64,
+        "binding_commit": _COMMIT,
+        "executable_path": "C:/installed/agent.exe",
+        "executable_sha256": "1" * 64,
+        "package_name": "optimus-cost-agent",
+        "package_version": "0.1.0",
+        "package_metadata_sha256": "2" * 64,
+        "build_manifest_sha256": "3" * 64,
+        "embedded_commit": _COMMIT,
+        "embedded_commit_sha256": "4" * 64,
         "launcher_sha256": "5" * 64,
         "client_provenance": {
-            "name": client_name, "version": client_version, "path": "C:/installed/client.exe",
-            "sha256": "6" * 64, "metadata_sha256": "7" * 64,
+            "name": client_name,
+            "version": client_version,
+            "path": "C:/installed/client.exe",
+            "sha256": "6" * 64,
+            "metadata_sha256": "7" * 64,
         },
         "environment_fingerprint": "8" * 64,
     }
@@ -135,35 +144,74 @@ def test_live_cli_commands_fail_closed_before_any_dependency_execution(tmp_path:
     artifact.write_text(json.dumps(_artifact().to_dict()), encoding="utf-8")
     authority.write_text(json.dumps({"authority_decisions": {"zed_live": "UNAUTHORIZED"}}), encoding="utf-8")
     monkeypatch.setattr("builtins.input", lambda _: (_ for _ in ()).throw(AssertionError("must not prompt")))
-    assert main([
-        "zed", "record", "--scenario", "normal-close", "--artifact", str(artifact),
-        "--authority-report", str(authority), "--observations", str(observations),
-    ]) == 1
+    assert (
+        main(
+            [
+                "zed",
+                "record",
+                "--scenario",
+                "normal-close",
+                "--artifact",
+                str(artifact),
+                "--authority-report",
+                str(authority),
+                "--observations",
+                str(observations),
+            ]
+        )
+        == 1
+    )
     result = json.loads(capsys.readouterr().out)
     assert result == {"reasons": ["authority_report_unaccepted"], "status": "INVALID"}
     assert not observations.exists()
 
 
 def test_production_cli_rejects_unreviewed_authority_before_other_inputs(
-    tmp_path: Path, capsys, monkeypatch,
+    tmp_path: Path,
+    capsys,
+    monkeypatch,
 ) -> None:
     authority = tmp_path / "fabricated-authority.json"
     authority.write_text(json.dumps(_authority_document()), encoding="utf-8")
     missing = tmp_path / "does-not-exist.json"
     observations = tmp_path / "observations.json"
-    assert main([
-        "live-redis", "--authority-report", str(authority), "--provenance-manifest", str(missing),
-    ]) == 1
+    assert (
+        main(
+            [
+                "live-redis",
+                "--authority-report",
+                str(authority),
+                "--provenance-manifest",
+                str(missing),
+            ]
+        )
+        == 1
+    )
     assert json.loads(capsys.readouterr().out) == {
-        "reasons": ["authority_report_unaccepted"], "status": "INVALID",
+        "reasons": ["authority_report_unaccepted"],
+        "status": "INVALID",
     }
     monkeypatch.setattr("builtins.input", lambda _: (_ for _ in ()).throw(AssertionError("must not prompt")))
-    assert main([
-        "zed", "record", "--scenario", "normal-close", "--artifact", str(missing),
-        "--authority-report", str(authority), "--observations", str(observations),
-    ]) == 1
+    assert (
+        main(
+            [
+                "zed",
+                "record",
+                "--scenario",
+                "normal-close",
+                "--artifact",
+                str(missing),
+                "--authority-report",
+                str(authority),
+                "--observations",
+                str(observations),
+            ]
+        )
+        == 1
+    )
     assert json.loads(capsys.readouterr().out) == {
-        "reasons": ["authority_report_unaccepted"], "status": "INVALID",
+        "reasons": ["authority_report_unaccepted"],
+        "status": "INVALID",
     }
     assert not observations.exists()
 
@@ -173,13 +221,21 @@ def test_committed_task_1_authority_is_accepted_identity_but_remains_unrun(tmp_p
     accepted = json.loads((root / "reports" / "plan-11-26-prerequisite-intake.json").read_text(encoding="utf-8"))
     copied_report = tmp_path / "copied-task-1-authority.json"
     copied_report.write_text(json.dumps(dict(reversed(list(accepted.items()))), indent=1), encoding="utf-8")
-    assert main([
-        "live-redis",
-        "--authority-report", str(copied_report),
-        "--provenance-manifest", str(tmp_path / "missing-provenance.json"),
-    ]) == 0
+    assert (
+        main(
+            [
+                "live-redis",
+                "--authority-report",
+                str(copied_report),
+                "--provenance-manifest",
+                str(tmp_path / "missing-provenance.json"),
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out) == {
-        "reasons": ["authority_not_granted"], "status": "UNRUN",
+        "reasons": ["authority_not_granted"],
+        "status": "UNRUN",
     }
 
 
@@ -207,7 +263,9 @@ def test_live_cli_returns_invalid_for_bad_external_provenance(tmp_path: Path, ca
     provenance.write_text(json.dumps({"git_sha": _COMMIT}), encoding="utf-8")
     status, reasons, _ = _live_gate(
         SimpleNamespace(
-            authority_report=str(authority), provenance_manifest=str(provenance), binding_commit=_COMMIT,
+            authority_report=str(authority),
+            provenance_manifest=str(provenance),
+            binding_commit=_COMMIT,
         ),
         "live-redis",
         accepted_authority_digests=frozenset({_canonical_digest(authority_payload)}),
@@ -220,22 +278,32 @@ def test_zed_record_rejects_non_zed_artifact_identity_without_prompt(tmp_path: P
     artifact_path = tmp_path / "artifact.json"
     authority = tmp_path / "authority.json"
     observations = tmp_path / "observations.json"
-    artifact_path.write_text(json.dumps(_artifact(
-        binding_commit=_COMMIT,
-        running_artifact_provenance=_provenance("acpx"),
-    ).to_dict()), encoding="utf-8")
+    artifact_path.write_text(
+        json.dumps(
+            _artifact(
+                binding_commit=_COMMIT,
+                running_artifact_provenance=_provenance("acpx"),
+            ).to_dict()
+        ),
+        encoding="utf-8",
+    )
     artifact_digest = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
     authority_payload = _authority_document()
     authority_payload["expected_execution_anchors"]["zed record"]["expected_artifact_sha256"] = artifact_digest
     authority.write_text(json.dumps(authority_payload), encoding="utf-8")
     monkeypatch.setattr("builtins.input", lambda _: (_ for _ in ()).throw(AssertionError("must not prompt")))
-    assert _record_zed(
-        SimpleNamespace(
-            scenario="normal-close", artifact=str(artifact_path),
-            authority_report=str(authority), observations=str(observations),
-        ),
-        accepted_authority_digests=frozenset({_canonical_digest(authority_payload)}),
-    ) == 1
+    assert (
+        _record_zed(
+            SimpleNamespace(
+                scenario="normal-close",
+                artifact=str(artifact_path),
+                authority_report=str(authority),
+                observations=str(observations),
+            ),
+            accepted_authority_digests=frozenset({_canonical_digest(authority_payload)}),
+        )
+        == 1
+    )
     assert json.loads(capsys.readouterr().out) == {"reasons": ["client_identity_mismatch"], "status": "INVALID"}
 
 
@@ -248,7 +316,9 @@ def test_granted_live_authority_requires_independent_complete_anchor(tmp_path: P
     authority.write_text(json.dumps(authority_payload), encoding="utf-8")
     status, reasons, provenance_result = _live_gate(
         SimpleNamespace(
-            authority_report=str(authority), provenance_manifest=str(provenance), binding_commit=None,
+            authority_report=str(authority),
+            provenance_manifest=str(provenance),
+            binding_commit=None,
         ),
         "live-redis",
         accepted_authority_digests=frozenset({_canonical_digest(authority_payload)}),
@@ -265,7 +335,9 @@ def test_manifest_and_optional_binding_cannot_replace_authority_anchor(tmp_path:
     provenance.write_text(json.dumps({"binding_commit": _COMMIT}), encoding="utf-8")
     status, reasons, provenance_result = _live_gate(
         SimpleNamespace(
-            authority_report=str(authority), provenance_manifest=str(provenance), binding_commit=_COMMIT,
+            authority_report=str(authority),
+            provenance_manifest=str(provenance),
+            binding_commit=_COMMIT,
         ),
         "live-redis",
         accepted_authority_digests=frozenset({_canonical_digest(authority_payload)}),
@@ -278,36 +350,62 @@ def test_zed_uses_authority_before_artifact_and_rejects_self_anchoring(tmp_path:
     missing_artifact = tmp_path / "missing.json"
     observations = tmp_path / "observations.json"
     monkeypatch.setattr("builtins.input", lambda _: (_ for _ in ()).throw(AssertionError("must not prompt")))
-    assert main([
-        "zed", "record", "--scenario", "normal-close", "--artifact", str(missing_artifact),
-        "--authority-report", str(root / "reports" / "plan-11-26-prerequisite-intake.json"),
-        "--observations", str(observations),
-    ]) == 0
+    assert (
+        main(
+            [
+                "zed",
+                "record",
+                "--scenario",
+                "normal-close",
+                "--artifact",
+                str(missing_artifact),
+                "--authority-report",
+                str(root / "reports" / "plan-11-26-prerequisite-intake.json"),
+                "--observations",
+                str(observations),
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out) == {
-        "reasons": ["authority_not_granted"], "status": "UNRUN",
+        "reasons": ["authority_not_granted"],
+        "status": "UNRUN",
     }
 
     artifact = tmp_path / "fabricated-artifact.json"
-    artifact.write_text(json.dumps(_artifact(
-        binding_commit=_COMMIT,
-        running_artifact_provenance=_provenance("zed", "1.17.2"),
-    ).to_dict()), encoding="utf-8")
+    artifact.write_text(
+        json.dumps(
+            _artifact(
+                binding_commit=_COMMIT,
+                running_artifact_provenance=_provenance("zed", "1.17.2"),
+            ).to_dict()
+        ),
+        encoding="utf-8",
+    )
     authority = tmp_path / "authority.json"
     authority_payload = _authority_document()
-    authority_payload["expected_execution_anchors"]["zed record"].update({
-        "expected_binding_commit": _OVERLAY,
-        "expected_artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
-    })
+    authority_payload["expected_execution_anchors"]["zed record"].update(
+        {
+            "expected_binding_commit": _OVERLAY,
+            "expected_artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+        }
+    )
     authority.write_text(json.dumps(authority_payload), encoding="utf-8")
-    assert _record_zed(
-        SimpleNamespace(
-            scenario="normal-close", artifact=str(artifact),
-            authority_report=str(authority), observations=str(observations),
-        ),
-        accepted_authority_digests=frozenset({_canonical_digest(authority_payload)}),
-    ) == 1
+    assert (
+        _record_zed(
+            SimpleNamespace(
+                scenario="normal-close",
+                artifact=str(artifact),
+                authority_report=str(authority),
+                observations=str(observations),
+            ),
+            accepted_authority_digests=frozenset({_canonical_digest(authority_payload)}),
+        )
+        == 1
+    )
     assert json.loads(capsys.readouterr().out) == {
-        "reasons": ["artifact_binding_authority_mismatch"], "status": "INVALID",
+        "reasons": ["artifact_binding_authority_mismatch"],
+        "status": "INVALID",
     }
     assert not observations.exists()
 
@@ -322,9 +420,20 @@ def test_inventory_and_offline_subcommands_are_non_live(tmp_path: Path, capsys) 
 def test_inventory_and_offline_subcommands_perform_offline_work(tmp_path: Path, capsys) -> None:
     root = Path(__file__).parents[4]
     inventory_output = tmp_path / "inventory.json"
-    assert main([
-        "inventory", "--repository", str(root), "--commit", _COMMIT, "--output", str(inventory_output),
-    ]) == 0
+    assert (
+        main(
+            [
+                "inventory",
+                "--repository",
+                str(root),
+                "--commit",
+                _COMMIT,
+                "--output",
+                str(inventory_output),
+            ]
+        )
+        == 0
+    )
     inventory_status = json.loads(capsys.readouterr().out)
     inventory = json.loads(inventory_output.read_text(encoding="utf-8"))
     assert inventory_status["status"] == "PARTIAL"
@@ -332,12 +441,20 @@ def test_inventory_and_offline_subcommands_perform_offline_work(tmp_path: Path, 
     assert inventory["unclassified_site_count"] == inventory["site_count"]
 
     offline_output = tmp_path / "offline.json"
-    assert main([
-        "offline",
-        "--baseline-report", str(root / "reports" / "plan-11-26-baseline-intake.json"),
-        "--prerequisite-report", str(root / "reports" / "plan-11-26-prerequisite-intake.json"),
-        "--output", str(offline_output),
-    ]) == 0
+    assert (
+        main(
+            [
+                "offline",
+                "--baseline-report",
+                str(root / "reports" / "plan-11-26-baseline-intake.json"),
+                "--prerequisite-report",
+                str(root / "reports" / "plan-11-26-prerequisite-intake.json"),
+                "--output",
+                str(offline_output),
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out)["status"] == "COMPLETE"
     offline = json.loads(offline_output.read_text(encoding="utf-8"))
     assert offline["prerequisite_count"] == 18
@@ -345,7 +462,10 @@ def test_inventory_and_offline_subcommands_perform_offline_work(tmp_path: Path, 
 
 
 def _offline_spec(
-    scenario_id: str, code: str, *, harness_paths: tuple[str, ...] = (),
+    scenario_id: str,
+    code: str,
+    *,
+    harness_paths: tuple[str, ...] = (),
 ) -> dict[str, object]:
     return {
         "scenario_id": scenario_id,
@@ -355,40 +475,60 @@ def _offline_spec(
 
 
 def _write_offline_artifact(path: Path) -> None:
-    path.write_text(json.dumps(_artifact(
-        static_audit_status=LiveStatus.UNRUN,
-        runtime_characterization_status=LiveStatus.UNRUN,
-        discovered_multipliers={"cancellation_points": 8, "queues": 3, "sinks": 5, "close_paths": 15},
-        computed_run_cost={
-            "cancellation_concurrency_levels": [2, 4, 8],
-            "cancellation_schedules": 6_144,
-            "cancellation_control_schedules": 2_048,
-            "queue_admissions": 30_000,
-            "sink_failure_runs": 500,
-            "idempotent_close_invocations": 225,
-            "scenario_p50_ms": {},
-            "scenario_p95_ms": {},
-        },
-        gate_status=GateStatus.INCOMPLETE,
-    ).to_dict()), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            _artifact(
+                static_audit_status=LiveStatus.UNRUN,
+                runtime_characterization_status=LiveStatus.UNRUN,
+                discovered_multipliers={"cancellation_points": 8, "queues": 3, "sinks": 5, "close_paths": 15},
+                computed_run_cost={
+                    "cancellation_concurrency_levels": [2, 4, 8],
+                    "cancellation_schedules": 6_144,
+                    "cancellation_control_schedules": 2_048,
+                    "queue_admissions": 30_000,
+                    "sink_failure_runs": 500,
+                    "idempotent_close_invocations": 225,
+                    "scenario_p50_ms": {},
+                    "scenario_p95_ms": {},
+                },
+                gate_status=GateStatus.INCOMPLETE,
+            ).to_dict()
+        ),
+        encoding="utf-8",
+    )
 
 
 def test_offline_tier_runner_checkpoints_real_repeats_and_resumes(
-    tmp_path: Path, capsys, monkeypatch,
+    tmp_path: Path,
+    capsys,
+    monkeypatch,
 ) -> None:
     artifact = tmp_path / "artifact.json"
     checkpoint = tmp_path / "checkpoint.json"
     output = tmp_path / "narrow.json"
     _write_offline_artifact(artifact)
-    monkeypatch.setattr(cli, "_OFFLINE_TIER_COMMANDS", {
-        "narrow": (_offline_spec("sample", "print('1 passed in 0.01s')"),),
-        "group": (),
-    })
+    monkeypatch.setattr(
+        cli,
+        "_OFFLINE_TIER_COMMANDS",
+        {
+            "narrow": (_offline_spec("sample", "print('1 passed in 0.01s')"),),
+            "group": (),
+        },
+    )
     monkeypatch.setattr(cli, "_OFFLINE_REPEAT_COUNTS", {"narrow": 2, "group": 2, "terminal": 1})
 
     command = [
-        "offline", "--artifact", str(artifact), "--checkpoint", str(checkpoint),
-        "--tier", "narrow", "--repeats", "2", "--output", str(output),
+        "offline",
+        "--artifact",
+        str(artifact),
+        "--checkpoint",
+        str(checkpoint),
+        "--tier",
+        "narrow",
+        "--repeats",
+        "2",
+        "--output",
+        str(output),
     ]
     assert main(command) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "COMPLETE"
@@ -413,7 +553,9 @@ def test_offline_tier_runner_checkpoints_real_repeats_and_resumes(
 
 
 def test_offline_tier_distinguishes_flaky_from_harness_invalid(
-    tmp_path: Path, capsys, monkeypatch,
+    tmp_path: Path,
+    capsys,
+    monkeypatch,
 ) -> None:
     artifact = tmp_path / "artifact.json"
     _write_offline_artifact(artifact)
@@ -424,38 +566,80 @@ def test_offline_tier_distinguishes_flaky_from_harness_invalid(
         f"p=Path({str(counter)!r}); n=int(p.read_text())+1 if p.exists() else 1; p.write_text(str(n)); "
         "print('1 passed in 0.01s' if n == 1 else '1 failed in 0.01s'); raise SystemExit(0 if n == 1 else 1)"
     )
-    monkeypatch.setattr(cli, "_OFFLINE_TIER_COMMANDS", {
-        "narrow": (_offline_spec("flaky", flaky_code),), "group": (),
-    })
+    monkeypatch.setattr(
+        cli,
+        "_OFFLINE_TIER_COMMANDS",
+        {
+            "narrow": (_offline_spec("flaky", flaky_code),),
+            "group": (),
+        },
+    )
     flaky_output = tmp_path / "flaky.json"
-    assert main([
-        "offline", "--artifact", str(artifact), "--checkpoint", str(tmp_path / "flaky-checkpoint.json"),
-        "--tier", "narrow", "--repeats", "2", "--output", str(flaky_output),
-    ]) == 0
+    assert (
+        main(
+            [
+                "offline",
+                "--artifact",
+                str(artifact),
+                "--checkpoint",
+                str(tmp_path / "flaky-checkpoint.json"),
+                "--tier",
+                "narrow",
+                "--repeats",
+                "2",
+                "--output",
+                str(flaky_output),
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out) == {
-        "reasons": ["flaky_scenarios=flaky"], "status": "COMPLETE",
+        "reasons": ["flaky_scenarios=flaky"],
+        "status": "COMPLETE",
     }
     assert json.loads(flaky_output.read_text(encoding="utf-8"))["scenarios"][0]["repeatability"] == "FLAKY"
 
     harness = tmp_path / "harness.txt"
     harness.write_text("stable", encoding="utf-8")
     invalid_code = f"from pathlib import Path; p=Path({str(harness)!r}); p.write_text(p.read_text()+'x'); print('1 passed')"
-    monkeypatch.setattr(cli, "_OFFLINE_TIER_COMMANDS", {
-        "narrow": (_offline_spec("invalid", invalid_code, harness_paths=(str(harness),)),), "group": (),
-    })
+    monkeypatch.setattr(
+        cli,
+        "_OFFLINE_TIER_COMMANDS",
+        {
+            "narrow": (_offline_spec("invalid", invalid_code, harness_paths=(str(harness),)),),
+            "group": (),
+        },
+    )
     invalid_output = tmp_path / "invalid.json"
-    assert main([
-        "offline", "--artifact", str(artifact), "--checkpoint", str(tmp_path / "invalid-checkpoint.json"),
-        "--tier", "narrow", "--repeats", "2", "--output", str(invalid_output),
-    ]) == 1
+    assert (
+        main(
+            [
+                "offline",
+                "--artifact",
+                str(artifact),
+                "--checkpoint",
+                str(tmp_path / "invalid-checkpoint.json"),
+                "--tier",
+                "narrow",
+                "--repeats",
+                "2",
+                "--output",
+                str(invalid_output),
+            ]
+        )
+        == 1
+    )
     assert json.loads(capsys.readouterr().out) == {
-        "reasons": ["harness_invalid_scenarios=invalid"], "status": "INVALID",
+        "reasons": ["harness_invalid_scenarios=invalid"],
+        "status": "INVALID",
     }
     assert json.loads(invalid_output.read_text(encoding="utf-8"))["scenarios"][0]["repeatability"] == "HARNESS_INVALID"
 
 
 def test_offline_tier_captures_timeout_diagnostics_and_attributes_harness_instability(
-    tmp_path: Path, capsys, monkeypatch,
+    tmp_path: Path,
+    capsys,
+    monkeypatch,
 ) -> None:
     artifact = tmp_path / "artifact.json"
     checkpoint = tmp_path / "checkpoint.json"
@@ -467,12 +651,27 @@ def test_offline_tier_captures_timeout_diagnostics_and_attributes_harness_instab
     spec["harness_nodeids"] = (nodeid,)
     monkeypatch.setattr(cli, "_OFFLINE_TIER_COMMANDS", {"narrow": (spec,), "group": ()})
 
-    assert main([
-        "offline", "--artifact", str(artifact), "--checkpoint", str(checkpoint),
-        "--tier", "narrow", "--repeats", "1", "--output", str(output),
-    ]) == 0
+    assert (
+        main(
+            [
+                "offline",
+                "--artifact",
+                str(artifact),
+                "--checkpoint",
+                str(checkpoint),
+                "--tier",
+                "narrow",
+                "--repeats",
+                "1",
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out) == {
-        "reasons": ["harness_unstable_scenarios=bounded"], "status": "COMPLETE",
+        "reasons": ["harness_unstable_scenarios=bounded"],
+        "status": "COMPLETE",
     }
     scenario = json.loads(output.read_text(encoding="utf-8"))["scenarios"][0]
     assert scenario["status"] == "TIMEOUT"
@@ -489,7 +688,10 @@ def test_offline_tier_captures_timeout_diagnostics_and_attributes_harness_instab
 
 @pytest.mark.parametrize("shape", TREE_SHAPES)
 def test_offline_timeout_terminates_descendants_that_inherit_capture_pipes(
-    tmp_path: Path, capsys, monkeypatch, shape: str,
+    tmp_path: Path,
+    capsys,
+    monkeypatch,
+    shape: str,
 ) -> None:
     """Every descendant holding the capture pipes is killed at the timeout, not waited for.
 
@@ -514,17 +716,31 @@ def test_offline_timeout_terminates_descendants_that_inherit_capture_pipes(
 
     with DescendantRecorder(pids, roles) as recorder:
         started = time.monotonic()
-        assert main([
-            "offline", "--artifact", str(artifact), "--checkpoint", str(checkpoint),
-            "--tier", "narrow", "--repeats", "1",
-        ]) == 0
+        assert (
+            main(
+                [
+                    "offline",
+                    "--artifact",
+                    str(artifact),
+                    "--checkpoint",
+                    str(checkpoint),
+                    "--tier",
+                    "narrow",
+                    "--repeats",
+                    "1",
+                ]
+            )
+            == 0
+        )
         capsys.readouterr()
         # Killed means gone well before the 30 s sleeps could end on their own.
         assert_descendants_killed(recorder, roles, deadline=started + timeout + 10.0, what=f"offline timeout ({shape})")
 
 
 def test_offline_scenario_rerun_uses_new_generation_without_overwriting_history(
-    tmp_path: Path, capsys, monkeypatch,
+    tmp_path: Path,
+    capsys,
+    monkeypatch,
 ) -> None:
     artifact = tmp_path / "artifact.json"
     checkpoint = tmp_path / "checkpoint.json"
@@ -533,8 +749,17 @@ def test_offline_scenario_rerun_uses_new_generation_without_overwriting_history(
     monkeypatch.setattr(cli, "_OFFLINE_TIER_COMMANDS", {"narrow": (spec,), "group": ()})
 
     base = [
-        "offline", "--artifact", str(artifact), "--checkpoint", str(checkpoint),
-        "--tier", "narrow", "--repeats", "1", "--scenario", "sample",
+        "offline",
+        "--artifact",
+        str(artifact),
+        "--checkpoint",
+        str(checkpoint),
+        "--tier",
+        "narrow",
+        "--repeats",
+        "1",
+        "--scenario",
+        "sample",
     ]
     assert main(base) == 0
     capsys.readouterr()
@@ -545,13 +770,13 @@ def test_offline_scenario_rerun_uses_new_generation_without_overwriting_history(
     assert payload["revision"] == 2
     assert "task11-narrow-sample-repeat-01" in payload["entries"]
     assert "task11-narrow-sample-c18-bounded-git-v1-repeat-01" in payload["entries"]
-    assert payload["entries"]["task11-narrow-sample-c18-bounded-git-v1-repeat-01"][
-        "measurement_generation"
-    ] == "c18-bounded-git-v1"
+    assert payload["entries"]["task11-narrow-sample-c18-bounded-git-v1-repeat-01"]["measurement_generation"] == "c18-bounded-git-v1"
 
 
 def test_cost_proposal_selects_latest_complete_measurement_generation(
-    tmp_path: Path, capsys, monkeypatch,
+    tmp_path: Path,
+    capsys,
+    monkeypatch,
 ) -> None:
     root = Path(__file__).parents[4]
     artifact = tmp_path / "artifact.json"
@@ -563,8 +788,17 @@ def test_cost_proposal_selects_latest_complete_measurement_generation(
     monkeypatch.setattr(cli, "_OFFLINE_REPEAT_COUNTS", {"narrow": 2, "group": 2, "terminal": 1})
 
     base = [
-        "offline", "--artifact", str(artifact), "--checkpoint", str(checkpoint),
-        "--tier", "group", "--repeats", "2", "--scenario", "measured_group",
+        "offline",
+        "--artifact",
+        str(artifact),
+        "--checkpoint",
+        str(checkpoint),
+        "--tier",
+        "group",
+        "--repeats",
+        "2",
+        "--scenario",
+        "measured_group",
     ]
     assert main(base) == 0
     capsys.readouterr()
@@ -572,33 +806,36 @@ def test_cost_proposal_selects_latest_complete_measurement_generation(
     capsys.readouterr()
     document = json.loads(checkpoint.read_text(encoding="utf-8"))
     for repeat in (1, 2):
-        document["entries"][f"task11-group-measured_group-repeat-{repeat:02d}"][
-            "duration_ms"
-        ] = 999.0
-        complete_key = (
-            f"task11-group-measured_group-c18-bounded-git-v1-repeat-{repeat:02d}"
-        )
+        document["entries"][f"task11-group-measured_group-repeat-{repeat:02d}"]["duration_ms"] = 999.0
+        complete_key = f"task11-group-measured_group-c18-bounded-git-v1-repeat-{repeat:02d}"
         document["entries"][complete_key]["duration_ms"] = 5.0
-    partial = dict(
-        document["entries"][
-            "task11-group-measured_group-c18-bounded-git-v1-repeat-01"
-        ]
-    )
+    partial = dict(document["entries"]["task11-group-measured_group-c18-bounded-git-v1-repeat-01"])
     partial["duration_ms"] = 1.0
     partial["measurement_generation"] = "newer-incomplete-v1"
     partial["checkpoint_revision"] = int(document["revision"]) + 1
     document["revision"] = int(document["revision"]) + 1
-    document["entries"][
-        "task11-group-measured_group-newer-incomplete-v1-repeat-01"
-    ] = partial
+    document["entries"]["task11-group-measured_group-newer-incomplete-v1-repeat-01"] = partial
     checkpoint.write_text(json.dumps(document), encoding="utf-8")
 
-    assert main([
-        "offline", "--artifact", str(artifact), "--checkpoint", str(checkpoint),
-        "--baseline-report", str(root / "reports" / "plan-11-26-baseline-intake.json"),
-        "--prerequisite-report", str(root / "reports" / "plan-11-26-prerequisite-intake.json"),
-        "--cost-proposal", "--terminal-report", str(terminal_report),
-    ]) == 0
+    assert (
+        main(
+            [
+                "offline",
+                "--artifact",
+                str(artifact),
+                "--checkpoint",
+                str(checkpoint),
+                "--baseline-report",
+                str(root / "reports" / "plan-11-26-baseline-intake.json"),
+                "--prerequisite-report",
+                str(root / "reports" / "plan-11-26-prerequisite-intake.json"),
+                "--cost-proposal",
+                "--terminal-report",
+                str(terminal_report),
+            ]
+        )
+        == 0
+    )
     capsys.readouterr()
 
     cost = json.loads(artifact.read_text(encoding="utf-8"))["computed_run_cost"]
@@ -607,7 +844,9 @@ def test_cost_proposal_selects_latest_complete_measurement_generation(
 
 
 def test_offline_cost_proposal_updates_measurements_and_keeps_live_rows_unrun(
-    tmp_path: Path, capsys, monkeypatch,
+    tmp_path: Path,
+    capsys,
+    monkeypatch,
 ) -> None:
     root = Path(__file__).parents[4]
     artifact = tmp_path / "artifact.json"
@@ -618,20 +857,46 @@ def test_offline_cost_proposal_updates_measurements_and_keeps_live_rows_unrun(
     monkeypatch.setattr(cli, "_OFFLINE_TIER_COMMANDS", {"narrow": (spec,), "group": (spec,)})
     monkeypatch.setattr(cli, "_OFFLINE_REPEAT_COUNTS", {"narrow": 2, "group": 2, "terminal": 1})
     for tier in ("narrow", "group"):
-        assert main([
-            "offline", "--artifact", str(artifact), "--checkpoint", str(checkpoint),
-            "--tier", tier, "--repeats", "2",
-        ]) == 0
+        assert (
+            main(
+                [
+                    "offline",
+                    "--artifact",
+                    str(artifact),
+                    "--checkpoint",
+                    str(checkpoint),
+                    "--tier",
+                    tier,
+                    "--repeats",
+                    "2",
+                ]
+            )
+            == 0
+        )
         capsys.readouterr()
 
-    assert main([
-        "offline", "--artifact", str(artifact), "--checkpoint", str(checkpoint),
-        "--baseline-report", str(root / "reports" / "plan-11-26-baseline-intake.json"),
-        "--prerequisite-report", str(root / "reports" / "plan-11-26-prerequisite-intake.json"),
-        "--cost-proposal", "--terminal-report", str(terminal_report),
-    ]) == 0
+    assert (
+        main(
+            [
+                "offline",
+                "--artifact",
+                str(artifact),
+                "--checkpoint",
+                str(checkpoint),
+                "--baseline-report",
+                str(root / "reports" / "plan-11-26-baseline-intake.json"),
+                "--prerequisite-report",
+                str(root / "reports" / "plan-11-26-prerequisite-intake.json"),
+                "--cost-proposal",
+                "--terminal-report",
+                str(terminal_report),
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out) == {
-        "reasons": ["operator_cost_approval_required"], "status": "UNRUN",
+        "reasons": ["operator_cost_approval_required"],
+        "status": "UNRUN",
     }
     payload = json.loads(artifact.read_text(encoding="utf-8"))
     assert set(payload["computed_run_cost"]["scenario_p50_ms"]) == {"measured_group"}
@@ -651,7 +916,9 @@ def test_offline_cost_proposal_updates_measurements_and_keeps_live_rows_unrun(
 
 
 def test_offline_terminal_command_runs_once_only_after_tier_evidence_exists(
-    tmp_path: Path, capsys, monkeypatch,
+    tmp_path: Path,
+    capsys,
+    monkeypatch,
 ) -> None:
     artifact = tmp_path / "artifact.json"
     checkpoint = tmp_path / "checkpoint.json"
@@ -660,10 +927,22 @@ def test_offline_terminal_command_runs_once_only_after_tier_evidence_exists(
     monkeypatch.setattr(cli, "_OFFLINE_TIER_COMMANDS", {"narrow": (spec,), "group": (spec,)})
     monkeypatch.setattr(cli, "_OFFLINE_REPEAT_COUNTS", {"narrow": 1, "group": 1, "terminal": 1})
     for tier in ("narrow", "group"):
-        assert main([
-            "offline", "--artifact", str(artifact), "--checkpoint", str(checkpoint),
-            "--tier", tier, "--repeats", "1",
-        ]) == 0
+        assert (
+            main(
+                [
+                    "offline",
+                    "--artifact",
+                    str(artifact),
+                    "--checkpoint",
+                    str(checkpoint),
+                    "--tier",
+                    tier,
+                    "--repeats",
+                    "1",
+                ]
+            )
+            == 0
+        )
         capsys.readouterr()
     assert main(["offline", "--artifact", str(artifact), "--checkpoint", str(checkpoint)]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "COMPLETE"
@@ -690,7 +969,9 @@ def test_offline_terminal_command_runs_once_only_after_tier_evidence_exists(
     ],
 )
 def test_offline_rejects_semantically_invalid_task_0_and_task_1_intakes(
-    mutation: str, tmp_path: Path, capsys,
+    mutation: str,
+    tmp_path: Path,
+    capsys,
 ) -> None:
     root = Path(__file__).parents[4]
     baseline = json.loads((root / "reports" / "plan-11-26-baseline-intake.json").read_text(encoding="utf-8"))
@@ -725,25 +1006,42 @@ def test_offline_rejects_semantically_invalid_task_0_and_task_1_intakes(
     prerequisite_path = tmp_path / f"prerequisite-{mutation}.json"
     baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
     prerequisite_path.write_text(json.dumps(prerequisites), encoding="utf-8")
-    assert main([
-        "offline", "--baseline-report", str(baseline_path),
-        "--prerequisite-report", str(prerequisite_path),
-    ]) == 1
+    assert (
+        main(
+            [
+                "offline",
+                "--baseline-report",
+                str(baseline_path),
+                "--prerequisite-report",
+                str(prerequisite_path),
+            ]
+        )
+        == 1
+    )
     assert json.loads(capsys.readouterr().out) == {
-        "reasons": ["intake_reports_invalid"], "status": "INVALID",
+        "reasons": ["intake_reports_invalid"],
+        "status": "INVALID",
     }
 
 
 def test_offline_requires_the_frozen_literal_seed_fixture(tmp_path: Path, capsys, monkeypatch) -> None:
     root = Path(__file__).parents[4]
     monkeypatch.setattr("tools.run_plan1126_runtime_audit.literal_seeds", lambda: (99,))
-    assert main([
-        "offline",
-        "--baseline-report", str(root / "reports" / "plan-11-26-baseline-intake.json"),
-        "--prerequisite-report", str(root / "reports" / "plan-11-26-prerequisite-intake.json"),
-    ]) == 1
+    assert (
+        main(
+            [
+                "offline",
+                "--baseline-report",
+                str(root / "reports" / "plan-11-26-baseline-intake.json"),
+                "--prerequisite-report",
+                str(root / "reports" / "plan-11-26-prerequisite-intake.json"),
+            ]
+        )
+        == 1
+    )
     assert json.loads(capsys.readouterr().out) == {
-        "reasons": ["intake_reports_invalid"], "status": "INVALID",
+        "reasons": ["intake_reports_invalid"],
+        "status": "INVALID",
     }
 
 

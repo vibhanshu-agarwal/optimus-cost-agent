@@ -20,7 +20,9 @@ def parse_args() -> argparse.Namespace:
         help="Path to actual GoldenTaskResult JSON captured from a real Optimus-only run.",
     )
     parser.add_argument("--python-executable", default=sys.executable, help="Python executable used for command gates.")
-    parser.add_argument("--credential-scan-root", type=Path, default=Path("."), help="Root used for default release credential artifact scans.")
+    parser.add_argument(
+        "--credential-scan-root", type=Path, default=Path("."), help="Root used for default release credential artifact scans."
+    )
     parser.add_argument("--command-timeout-seconds", type=float, default=600.0, help="Timeout for each subprocess-backed release gate.")
     parser.add_argument("--skip-command-gates-for-test", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args()

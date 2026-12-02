@@ -46,9 +46,7 @@ def _eligible_implementers(registry: RegistrySnapshot) -> set[str]:
     return {model_id for role in IMPLEMENTER_ROLES for model_id in select_eligible_models(registry, role)}
 
 
-def resolve_model_for_registry(
-    environ: Mapping[str, str], *, cli_model: str | None = None, registry: RegistrySnapshot | None
-) -> str:
+def resolve_model_for_registry(environ: Mapping[str, str], *, cli_model: str | None = None, registry: RegistrySnapshot | None) -> str:
     """Resolve the agent model against ``registry`` (None: enforcement inactive, today's rules).
 
     Under an enforced registry a configured model must be an exact ID eligible for an implementer

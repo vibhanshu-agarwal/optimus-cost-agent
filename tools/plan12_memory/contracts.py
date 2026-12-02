@@ -47,7 +47,9 @@ class Provenance(_Record):
     verified_by: Id | Reviewer | None
     source: str = Field(min_length=1)
     holdout: str | None = None  # how a held-out set was held out; the sealed fresh2 gold says "historical, not forward-time"
-    basis: str | None = Field(default=None, min_length=1, max_length=200)  # how the set chose its cases; the sealed m2c fresh gold says "kind:bug issue"
+    basis: str | None = Field(
+        default=None, min_length=1, max_length=200
+    )  # how the set chose its cases; the sealed m2c fresh gold says "kind:bug issue"
 
 
 class ExpectedSavings(_Record):
@@ -175,8 +177,15 @@ class GoldenCase(_Record):
             raise ValueError("an id is both required and prohibited")
         if self.expected_action == "abstain" and self.required_facts:
             raise ValueError("an abstention cannot require facts")
-        asserts = (self.required_facts, self.required_evidence, self.prohibited_claims, self.required_events,
-                   self.prohibited_events, self.expected_memory, self.expected_rank)
+        asserts = (
+            self.required_facts,
+            self.required_evidence,
+            self.prohibited_claims,
+            self.required_events,
+            self.prohibited_events,
+            self.expected_memory,
+            self.expected_rank,
+        )
         if not any(asserts) and self.expected_cost is None and self.expected_action == "answer":
             raise ValueError("the case asserts nothing beyond answering")
         return self
@@ -342,7 +351,9 @@ class SplitManifest(_Record):
     families: dict[Literal["train", "development", "held_out"], tuple[Id, ...]]
     expected_family_counts: dict[Literal["lifecycle", "localization", "accounting"], int]
     chronological_kinds: tuple[Literal["lifecycle", "localization", "accounting"], ...]
-    deduplicated_prs: dict[str, str] = Field(default_factory=dict)  # PR number -> why it was left out; the sealed fresh2 manifest records #30
+    deduplicated_prs: dict[str, str] = Field(
+        default_factory=dict
+    )  # PR number -> why it was left out; the sealed fresh2 manifest records #30
 
 
 class ValidationReport(_Record):

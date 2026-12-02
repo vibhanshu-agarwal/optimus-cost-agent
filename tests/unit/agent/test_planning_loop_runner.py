@@ -189,7 +189,8 @@ def test_repeated_gateway_failures_map_to_gateway_failure_stop(tmp_path):
             *,
             model: str,
             input_text: str,
-            metadata: dict[str, object] | None = None, route_binding=None,
+            metadata: dict[str, object] | None = None,
+            route_binding=None,
         ) -> GatewayResponse:
             self.attempts += 1
             raise RuntimeError("gateway unavailable")
@@ -786,7 +787,8 @@ class FailThenSucceedGateway:
         *,
         model: str,
         input_text: str,
-        metadata: dict[str, object] | None = None, route_binding=None,
+        metadata: dict[str, object] | None = None,
+        route_binding=None,
     ) -> GatewayResponse:
         self.attempts += 1
         if self.attempts == 1:
@@ -826,7 +828,8 @@ class PermanentFailWithUsageGateway:
         *,
         model: str,
         input_text: str,
-        metadata: dict[str, object] | None = None, route_binding=None,
+        metadata: dict[str, object] | None = None,
+        route_binding=None,
     ) -> GatewayResponse:
         self.attempts += 1
         raise GatewayHttpError(
@@ -854,7 +857,8 @@ class UnknownCostGateway:
         *,
         model: str,
         input_text: str,
-        metadata: dict[str, object] | None = None, route_binding=None,
+        metadata: dict[str, object] | None = None,
+        route_binding=None,
     ) -> GatewayResponse:
         self.attempts += 1
         raise GatewayHttpError(503, "temporary outage")
@@ -873,7 +877,8 @@ class ReportedThenUnknownGateway:
         *,
         model: str,
         input_text: str,
-        metadata: dict[str, object] | None = None, route_binding=None,
+        metadata: dict[str, object] | None = None,
+        route_binding=None,
     ) -> GatewayResponse:
         self.attempts += 1
         if self.attempts == 1:
@@ -903,7 +908,8 @@ class BudgetCapGateway:
         *,
         model: str,
         input_text: str,
-        metadata: dict[str, object] | None = None, route_binding=None,
+        metadata: dict[str, object] | None = None,
+        route_binding=None,
     ) -> GatewayResponse:
         self.attempts += 1
         raise GatewayHttpError(
@@ -1080,8 +1086,8 @@ def test_non_alphabetical_multi_file_read_telemetry_preserves_association(tmp_pa
     """Read execution order zeta.py then alpha.py must not misattribute hashes or byte counts."""
     import hashlib as _hashlib
 
-    _write_file(tmp_path, "zeta.py", "ZZZ")              # read bytes=0:3 → 3 bytes
-    _write_file(tmp_path, "alpha.py", "xxAAAAAxx")       # read bytes=2:9 → 7 bytes
+    _write_file(tmp_path, "zeta.py", "ZZZ")  # read bytes=0:3 → 3 bytes
+    _write_file(tmp_path, "alpha.py", "xxAAAAAxx")  # read bytes=2:9 → 7 bytes
 
     zeta_content = "ZZZ"
     alpha_content = "xxAAAAAxx"
@@ -1345,7 +1351,11 @@ class NoticeFollowingGateway(ScriptingGateway):
     def create_response(self, *, model, input_text, metadata=None, route_binding=None):
         if len(self.calls) == 1:
             size = (self.workspace / "target.py").stat().st_size
-            reply = f"OBSERVE: re-read target.py\nREAD: target.py#bytes=0:{size}\n" if _notice("INTERMEDIATE_REQUIRES_OBSERVE") in input_text else MISSING_OBSERVE
+            reply = (
+                f"OBSERVE: re-read target.py\nREAD: target.py#bytes=0:{size}\n"
+                if _notice("INTERMEDIATE_REQUIRES_OBSERVE") in input_text
+                else MISSING_OBSERVE
+            )
             self._scripts[0] = (reply, *self._scripts[0][1:])
         return super().create_response(model=model, input_text=input_text, metadata=metadata, route_binding=route_binding)
 
@@ -1434,7 +1444,11 @@ class _FailsOnceAfterTurnOne(ScriptingGateway):
         if len(self.calls) == 1 and not getattr(self, "failed", False):
             self.failed = True
             self.failed_input = input_text
-            raise GatewayHttpError(503, "temporary overload", gateway_usage=GatewayUsage(gateway_request_id="gw-503", provider="glm", billing_units=1, cost_usd=Decimal("0.001")))
+            raise GatewayHttpError(
+                503,
+                "temporary overload",
+                gateway_usage=GatewayUsage(gateway_request_id="gw-503", provider="glm", billing_units=1, cost_usd=Decimal("0.001")),
+            )
         return super().create_response(model=model, input_text=input_text, metadata=metadata, route_binding=route_binding)
 
 

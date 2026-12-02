@@ -19,15 +19,29 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _hit(ident: str, path: str = "a.py", *, kind: str = "symbol", symbol: str | None = None, file_hash: str = "0" * 64, lines: tuple[int, int] | None = (1, 2), signature: str | None = None) -> Hit:
+def _hit(
+    ident: str,
+    path: str = "a.py",
+    *,
+    kind: str = "symbol",
+    symbol: str | None = None,
+    file_hash: str = "0" * 64,
+    lines: tuple[int, int] | None = (1, 2),
+    signature: str | None = None,
+) -> Hit:
     start, end = lines or (None, None)
     return Hit(id=ident, kind=kind, path=path, file_hash=file_hash, symbol=symbol, signature=signature, start_line=start, end_line=end)
 
 
 def _wire(hit: Hit) -> dict:
     return {
-        "id": hit.id, "kind": hit.kind, "path": hit.path, "file_hash": hit.file_hash, "language": hit.language,
-        **({"symbol": hit.symbol} if hit.symbol else {}), **({"start_line": hit.start_line, "end_line": hit.end_line} if hit.start_line else {}),
+        "id": hit.id,
+        "kind": hit.kind,
+        "path": hit.path,
+        "file_hash": hit.file_hash,
+        "language": hit.language,
+        **({"symbol": hit.symbol} if hit.symbol else {}),
+        **({"start_line": hit.start_line, "end_line": hit.end_line} if hit.start_line else {}),
     }
 
 
@@ -84,16 +98,24 @@ def test_the_quota_places_each_channels_top_two_first_without_backfill_then_the_
     rest = [item.hit.id for item in base if item.hit.id in {"d", "e"}]
     assert [item.hit.id for item in order][3:] == rest, "after the quota, the RRF order"
     scores = {item.hit.id: (item.score, dict(item.ranks)) for item in order}
-    assert scores == {item.hit.id: (item.score, dict(item.ranks)) for item in base if item.hit.id != "s"}, "every hit keeps its score and channel ranks"
+    assert scores == {item.hit.id: (item.score, dict(item.ranks)) for item in base if item.hit.id != "s"}, (
+        "every hit keeps its score and channel ranks"
+    )
 
 
 def test_a_named_path_or_a_structural_hit_keeps_the_rrf_order_exactly():
     a, b, c = _hit("a", "a.py"), _hit("b", "b.py"), _hit("c", "c.py")
     channels = {"dense": [c, a], "lexical": [b, a]}  # review 37: base order a, b, c; quota order c, b, a
-    assert [item.hit.id for item in fuse(channels, named=["zz.py"])] == ["a", "b", "c"], "a named path that matches nothing still turns the quota off"
-    assert [item.hit.id for item in fuse({**channels, "structure": []})] == ["c", "b", "a"], "an empty structure channel does not turn the quota off"
+    assert [item.hit.id for item in fuse(channels, named=["zz.py"])] == ["a", "b", "c"], (
+        "a named path that matches nothing still turns the quota off"
+    )
+    assert [item.hit.id for item in fuse({**channels, "structure": []})] == ["c", "b", "a"], (
+        "an empty structure channel does not turn the quota off"
+    )
     structural = {**channels, "structure": [a]}
-    assert [item.hit.id for item in fuse(structural)] == [item.hit.id for item in sorted(fuse(structural, named=["a.py"]), key=lambda item: -item.score)]
+    assert [item.hit.id for item in fuse(structural)] == [
+        item.hit.id for item in sorted(fuse(structural, named=["a.py"]), key=lambda item: -item.score)
+    ]
 
 
 def test_missing_or_short_channels_take_no_quota_places():
@@ -112,7 +134,11 @@ def test_fusion_ties_prefer_a_named_file_then_symbols_then_path():
     section = _hit("d", "a.md", kind="section")
     plain = _hit("f", "a.py", kind="file")
     # Each is first in its own equally weighted channel, so all four scores tie.
-    order = fuse({"lexical": [plain], "dense": [section], "memory": [symbol], "structure": [named]}, named=["z.py"], weights={"lexical": 1, "dense": 1, "memory": 1, "structure": 1})
+    order = fuse(
+        {"lexical": [plain], "dense": [section], "memory": [symbol], "structure": [named]},
+        named=["z.py"],
+        weights={"lexical": 1, "dense": 1, "memory": 1, "structure": 1},
+    )
     assert [item.hit.id for item in order] == ["n", "s", "d", "f"]
 
 
@@ -184,7 +210,16 @@ def test_dense_sends_the_embedders_vector():
 def test_structure_follows_only_observed_imports():
     files = [MapFile("pkg/a.py", ("pkg.b",)), MapFile("pkg/b.py"), MapFile("pkg/c.py", ("pkg.a",)), MapFile("pkg/d.py")]
     assert neighbours(files, ["pkg/a.py"]) == ["pkg/b.py", "pkg/c.py"]
-    catalogue = [{"path": item.path, "file_hash": "0" * 64, "language": "python", "modified": None, "description": ("imports: " + " ".join(item.imports)) if item.imports else None} for item in files]
+    catalogue = [
+        {
+            "path": item.path,
+            "file_hash": "0" * 64,
+            "language": "python",
+            "modified": None,
+            "description": ("imports: " + " ".join(item.imports)) if item.imports else None,
+        }
+        for item in files
+    ]
     storage = _Storage(catalogue=catalogue)
     Retriever(storage, None).retrieve("x", named_paths=["pkg/a.py"])
     asked = {fields["path_id"] for op, fields in storage.calls if fields.get("mode") == "path"}
@@ -258,7 +293,9 @@ def test_a_file_policy_now_refuses_is_left_out():
 
 def test_required_evidence_comes_first_and_whole():
     other = _hit("f", "b.py", symbol="b", file_hash=_sha(SOURCE), lines=(4, 5), signature="def b()")
-    pack = assemble_pack(required=("a.py",), ranked=[_ranked(other)], read=_read({"a.py": SOURCE, "b.py": SOURCE}), estimate=_estimate, budget_tokens=10_000)
+    pack = assemble_pack(
+        required=("a.py",), ranked=[_ranked(other)], read=_read({"a.py": SOURCE, "b.py": SOURCE}), estimate=_estimate, budget_tokens=10_000
+    )
     assert pack.text.index("--- a.py ---") < pack.text.index("b.py:4-5")
     assert SOURCE.decode() in pack.text
     assert pack.complete
@@ -284,9 +321,13 @@ def test_a_required_file_is_not_repeated_as_optional():
 
 def test_disclosure_narrows_with_the_budget_and_the_rest_is_reported():
     hits = [_hit(f"h{i}", "a.py", symbol=f"s{i}", file_hash=_sha(SOURCE), lines=(1, 5), signature=f"def s{i}()") for i in range(8)]
-    wide = assemble_pack(required=(), ranked=[_ranked(h) for h in hits], read=_read({"a.py": SOURCE}), estimate=_estimate, budget_tokens=10_000)
+    wide = assemble_pack(
+        required=(), ranked=[_ranked(h) for h in hits], read=_read({"a.py": SOURCE}), estimate=_estimate, budget_tokens=10_000
+    )
     assert {item.disclosure for item in wide.selected} == {"body"}
-    narrow = assemble_pack(required=(), ranked=[_ranked(h) for h in hits], read=_read({"a.py": SOURCE}), estimate=_estimate, budget_tokens=160)
+    narrow = assemble_pack(
+        required=(), ranked=[_ranked(h) for h in hits], read=_read({"a.py": SOURCE}), estimate=_estimate, budget_tokens=160
+    )
     assert narrow.tokens <= 160
     kinds = {item.disclosure for item in narrow.selected}
     assert "omitted" in kinds and kinds & {"signature", "body"}
@@ -304,15 +345,21 @@ def test_a_whole_file_hit_with_no_summary_is_not_called_a_budget_cut():
 def test_a_large_item_does_not_stop_smaller_ones_after_it():
     big = b"x\n" * 5000
     files = {"big.py": big, "a.py": SOURCE}
-    hits = [_hit("big", "big.py", symbol="big", file_hash=_sha(big), lines=(1, 5000)), _hit("small", "a.py", symbol="a", file_hash=_sha(SOURCE), lines=(1, 2))]
+    hits = [
+        _hit("big", "big.py", symbol="big", file_hash=_sha(big), lines=(1, 5000)),
+        _hit("small", "a.py", symbol="a", file_hash=_sha(SOURCE), lines=(1, 2)),
+    ]
     pack = assemble_pack(required=(), ranked=[_ranked(h) for h in hits], read=_read(files), estimate=_estimate, budget_tokens=400)
     assert "    return 1" in pack.text
 
 
 def test_the_same_inputs_give_the_same_pack():
     hits = [_hit(f"h{i}", "a.py", symbol=f"s{i}", file_hash=_sha(SOURCE), lines=(1, 2), signature=f"def s{i}()") for i in range(4)]
+
     def make():
-        return assemble_pack(required=(), ranked=[_ranked(h) for h in hits], read=_read({"a.py": SOURCE}), estimate=_estimate, budget_tokens=300)
+        return assemble_pack(
+            required=(), ranked=[_ranked(h) for h in hits], read=_read({"a.py": SOURCE}), estimate=_estimate, budget_tokens=300
+        )
 
     assert make() == make()
 
@@ -330,7 +377,6 @@ def test_the_lexical_channel_leaves_out_words_that_match_everything_and_keeps_wh
     assert lexical_terms("is it") == ["is", "it"]  # nothing else to search for
     assert "is_ready" in lexical_terms("where is is_ready") and "ready" in lexical_terms("where is is_ready")
     assert "where" in query_terms("where is it")  # the tools' own name matching still sees every word
-
 
 
 def test_each_channel_asks_for_as_many_results_as_the_route_allows():

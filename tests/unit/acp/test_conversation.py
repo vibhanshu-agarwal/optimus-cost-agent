@@ -85,10 +85,7 @@ def test_sanitization_identical_across_consumers(tmp_path: Path) -> None:
 
     sanitizer = ConversationSanitizer(inputs)
     abs_path = str(workspace.resolve() / "secret.txt")
-    raw = (
-        f"key={secret_key} Use {decoded} to connect path={abs_path} "
-        f"username=default email=person@example.com"
-    )
+    raw = f"key={secret_key} Use {decoded} to connect path={abs_path} username=default email=person@example.com"
     sanitized = sanitizer.sanitize(raw)
     assert secret_key not in sanitized
     assert decoded not in sanitized
@@ -311,7 +308,12 @@ def test_admission_keeps_workspace_file_names_found_off_the_loop(tmp_path: Path,
     assert admitted.sanitized_user_prompt == prompt
     assert ConversationState(sanitizer).prepare_admission(prompt).sanitized_user_prompt != prompt  # names not found: as before
     secretive = ConversationSanitizer(ConversationSanitizerInputs(known_secrets=(known,), path_aliases=()), workspace=workspace)
-    assert known not in ConversationState(secretive).prepare_admission(prompt, entropy_exempt=secretive.workspace_names(prompt)).sanitized_user_prompt
+    assert (
+        known
+        not in ConversationState(secretive)
+        .prepare_admission(prompt, entropy_exempt=secretive.workspace_names(prompt))
+        .sanitized_user_prompt
+    )
 
     def opened(*args, **kwargs):
         raise AssertionError("sanitize looked at the workspace")
@@ -329,8 +331,15 @@ def test_the_history_snapshot_keeps_the_names_a_record_holds(tmp_path: Path) -> 
     state = ConversationState(sanitizer)
     prompt = f"Run {RUNNER_ID} before committing."
     seq = state.allocate_turn_seq()
-    state.commit_after_final_flush(state.prepare_commit(seq, sanitized_user_prompt=prompt, sanitized_plan_text="",
-                                                        sanitized_completion_text="done", outcome=ConversationOutcome.COMPLETED,
-                                                        effect_state=EffectState.NONE))
+    state.commit_after_final_flush(
+        state.prepare_commit(
+            seq,
+            sanitized_user_prompt=prompt,
+            sanitized_plan_text="",
+            sanitized_completion_text="done",
+            outcome=ConversationOutcome.COMPLETED,
+            effect_state=EffectState.NONE,
+        )
+    )
     snapshot = make_history_snapshot(session_key="s", generation=1, records=state.records, approvals={}, sanitizer=sanitizer)
     assert snapshot.turns[0].user_prompt == prompt

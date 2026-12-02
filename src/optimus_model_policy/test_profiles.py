@@ -33,9 +33,18 @@ from optimus_model_policy.binding import BindingError, packaged_defaults, truste
 from optimus_model_policy.experimental import HAIKU_ATTACHED_HASH, HAIKU_QUALIFICATION_HASH
 from optimus_model_policy.registry import RegistryError, RegistrySnapshot, load_registry
 
-__all__ = ["TEST_PROFILE_LITERAL_NAME", "TEST_PROFILE_NAMES", "TEST_PROFILES", "TestProfile", "compose_test_profile_snapshot", "registry_for_launch"]
+__all__ = [
+    "TEST_PROFILE_LITERAL_NAME",
+    "TEST_PROFILE_NAMES",
+    "TEST_PROFILES",
+    "TestProfile",
+    "compose_test_profile_snapshot",
+    "registry_for_launch",
+]
 
-EVALUATION_HASH: Final = "74f391be759de06af5d94b22a14b82cf46c0d3ad7be19bb7b4557e877f752f8f"  # pragma: allowlist secret - registry identity, not a credential
+EVALUATION_HASH: Final = (
+    "74f391be759de06af5d94b22a14b82cf46c0d3ad7be19bb7b4557e877f752f8f"  # pragma: allowlist secret - registry identity, not a credential
+)
 """The Plan 12.4 evaluation profile's reviewed effective hash (test_profile_evaluation.yaml)."""
 
 TEST_PROFILE_LITERAL_NAME: Final = "_test_profile"

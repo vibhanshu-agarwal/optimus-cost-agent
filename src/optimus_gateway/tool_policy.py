@@ -13,6 +13,7 @@ behavior. They are reimplemented here (not imported) so that
 ``optimus_gateway`` keeps its zero-``optimus.*``-import, independently
 deployable boundary.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -66,9 +67,7 @@ class GatewayToolPolicy:
     """
 
     def __init__(self, *, allowed_domains: tuple[str, ...]) -> None:
-        normalized = tuple(
-            sorted({domain for domain in (_normalize_domain(value) for value in allowed_domains) if domain})
-        )
+        normalized = tuple(sorted({domain for domain in (_normalize_domain(value) for value in allowed_domains) if domain}))
         if not normalized:
             raise ValueError("allowed_domains must not be empty")
         self._allowed_domains = normalized
@@ -95,9 +94,7 @@ class GatewayToolPolicy:
 
         execution_mode = metadata.get("execution_mode")
         if not isinstance(execution_mode, str) or execution_mode.strip().lower() not in _SUPPORTED_EXECUTION_MODES:
-            raise GatewayToolPolicyError(
-                "UNSUPPORTED_EXECUTION_MODE", f"unsupported execution_mode: {execution_mode!r}"
-            )
+            raise GatewayToolPolicyError("UNSUPPORTED_EXECUTION_MODE", f"unsupported execution_mode: {execution_mode!r}")
 
         session_id = _optional_string(metadata, "session_id")
         org_id = _optional_string(metadata, "org_id")

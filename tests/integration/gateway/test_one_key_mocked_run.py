@@ -56,9 +56,7 @@ def test_mocked_full_gateway_run_uses_only_optimus_credentials(monkeypatch):
     assert settings.validate_no_local_provider_keys() == ()
 
     transport = CapturingGatewayTransport()
-    dispatcher = JsonRpcDispatcher(
-        gateway_client=GatewayClient(settings=settings, transport=transport)
-    )
+    dispatcher = JsonRpcDispatcher(gateway_client=GatewayClient(settings=settings, transport=transport))
 
     response = dispatcher.dispatch(
         {

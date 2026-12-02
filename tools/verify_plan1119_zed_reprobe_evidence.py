@@ -171,7 +171,9 @@ def _verify_resume_lifecycle(manifest: Mapping[str, Any], report_dir: Path) -> N
     request = exchange.get("request")
     response = exchange.get("response")
     require(isinstance(request, Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange.request", "session/load request is missing")
-    require(isinstance(response, Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange.response", "session/load response is missing")
+    require(
+        isinstance(response, Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange.response", "session/load response is missing"
+    )
     require(
         response.get("result") == {} or isinstance(response.get("error"), Mapping),
         "resume_lifecycle.lifecycle_b.session_load_exchange.response",
@@ -183,7 +185,9 @@ def _verify_resume_lifecycle(manifest: Mapping[str, Any], report_dir: Path) -> N
         "Lifecycle B exchange must be session/load",
     )
     params = request.get("params")
-    require(isinstance(params, Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange.request.params", "session/load params are missing")
+    require(
+        isinstance(params, Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange.request.params", "session/load params are missing"
+    )
     require(
         params.get("sessionId") == create_id,
         "resume_lifecycle.lifecycle_b.session_load_exchange.request.params.sessionId",
@@ -268,14 +272,22 @@ def _verify_finding_rule(manifest: Mapping[str, Any]) -> None:
         require(isinstance(lifecycle_b, Mapping), "resume_lifecycle.lifecycle_b", "lifecycle_b record is missing")
 
         create_id = lifecycle_a.get("session_new_id")
-        require(isinstance(create_id, str) and create_id.strip(), "resume_lifecycle.lifecycle_a.session_new_id", "session/new id is missing")
+        require(
+            isinstance(create_id, str) and create_id.strip(), "resume_lifecycle.lifecycle_a.session_new_id", "session/new id is missing"
+        )
 
         b_exchange = lifecycle_b.get("session_load_exchange")
         require(isinstance(b_exchange, Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange", "session/load exchange is missing")
         b_request = b_exchange.get("request")
         b_response = b_exchange.get("response")
-        require(isinstance(b_request, Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange.request", "session/load request is missing")
-        require(isinstance(b_response, Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange.response", "session/load response is missing")
+        require(
+            isinstance(b_request, Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange.request", "session/load request is missing"
+        )
+        require(
+            isinstance(b_response, Mapping),
+            "resume_lifecycle.lifecycle_b.session_load_exchange.response",
+            "session/load response is missing",
+        )
 
         require(
             b_request.get("method") == "session/load",
@@ -283,7 +295,11 @@ def _verify_finding_rule(manifest: Mapping[str, Any]) -> None:
             "Lifecycle B exchange must be session/load",
         )
         params = b_request.get("params")
-        require(isinstance(params, Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange.request.params", "session/load params are missing")
+        require(
+            isinstance(params, Mapping),
+            "resume_lifecycle.lifecycle_b.session_load_exchange.request.params",
+            "session/load params are missing",
+        )
         require(
             params.get("sessionId") == create_id,
             "resume_lifecycle.lifecycle_b.session_load_exchange.request.params.sessionId",
@@ -292,22 +308,48 @@ def _verify_finding_rule(manifest: Mapping[str, Any]) -> None:
 
         if finding == "REACHABLE":
             # REACHABLE must be certified only when the nested Lifecycle B exchange has an empty `{}` result.
-            require(b_response.get("result") == {}, "resume_lifecycle.lifecycle_b.session_load_exchange.response", "REACHABLE requires empty result")
-            require(not isinstance(b_response.get("error"), Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange.response", "REACHABLE must not include an error object")
+            require(
+                b_response.get("result") == {},
+                "resume_lifecycle.lifecycle_b.session_load_exchange.response",
+                "REACHABLE requires empty result",
+            )
+            require(
+                not isinstance(b_response.get("error"), Mapping),
+                "resume_lifecycle.lifecycle_b.session_load_exchange.response",
+                "REACHABLE must not include an error object",
+            )
         elif finding == "UNREACHABLE":
-            require(isinstance(b_response.get("error"), Mapping), "resume_lifecycle.lifecycle_b.session_load_exchange.response", "UNREACHABLE requires an error object")
+            require(
+                isinstance(b_response.get("error"), Mapping),
+                "resume_lifecycle.lifecycle_b.session_load_exchange.response",
+                "UNREACHABLE requires an error object",
+            )
             # A malformed both-present response must not be certified as UNREACHABLE success either.
-            require(b_response.get("result") != {}, "resume_lifecycle.lifecycle_b.session_load_exchange.response", "UNREACHABLE must not carry an empty `{}` result")
+            require(
+                b_response.get("result") != {},
+                "resume_lifecycle.lifecycle_b.session_load_exchange.response",
+                "UNREACHABLE must not carry an empty `{}` result",
+            )
         else:
-            require(manifest["indeterminate_reason"] in ALLOWED_INDETERMINATE_REASONS, "indeterminate_reason", "INDETERMINATE without a named reason")
+            require(
+                manifest["indeterminate_reason"] in ALLOWED_INDETERMINATE_REASONS,
+                "indeterminate_reason",
+                "INDETERMINATE without a named reason",
+            )
         return
     if finding == "REACHABLE":
         require(exchange and exchange["request"]["method"] == "session/load", "captured_exchange", "REACHABLE requires session/load")
         require(exchange["response"].get("result") == {}, "captured_exchange", "REACHABLE requires empty result")
     elif finding == "UNREACHABLE":
-        require(exchange and isinstance(exchange["response"].get("error"), dict), "captured_exchange", "UNREACHABLE requires an error object")
+        require(
+            exchange and isinstance(exchange["response"].get("error"), dict), "captured_exchange", "UNREACHABLE requires an error object"
+        )
     else:
-        require(manifest["indeterminate_reason"] in ALLOWED_INDETERMINATE_REASONS, "indeterminate_reason", "INDETERMINATE without a named reason")
+        require(
+            manifest["indeterminate_reason"] in ALLOWED_INDETERMINATE_REASONS,
+            "indeterminate_reason",
+            "INDETERMINATE without a named reason",
+        )
 
 
 def _verify_isolation(manifest: Mapping[str, Any]) -> None:
@@ -368,9 +410,17 @@ def verify_manifest(manifest_path: Path) -> None:
     require(manifest.get("schema") == SCHEMA, "schema", "unexpected evidence schema")
     require(manifest.get("origin_a_launches") == 0, "origin_a_launches", "origin-A launches are forbidden")
     require(isinstance(manifest.get("zed"), Mapping) and isinstance(manifest.get("acpx"), Mapping), "zed", "identities are missing")
-    require(isinstance(manifest.get("invocation"), Mapping) and manifest["invocation"].get("discovered_from"), "invocation", "current-version invocation provenance is missing")
+    require(
+        isinstance(manifest.get("invocation"), Mapping) and manifest["invocation"].get("discovered_from"),
+        "invocation",
+        "current-version invocation provenance is missing",
+    )
     require(isinstance(manifest.get("relay"), Mapping), "relay", "relay digests are missing")
-    require(manifest["relay"].get("source") == RELAY_EXTRACT_SOURCE, "relay.source", "classification requires a sanitized post-run relay extract")
+    require(
+        manifest["relay"].get("source") == RELAY_EXTRACT_SOURCE,
+        "relay.source",
+        "classification requires a sanitized post-run relay extract",
+    )
 
     excerpt = manifest.get("relay_child_stderr_excerpt")
     if "relay_child_stderr_excerpt" in manifest:
@@ -396,7 +446,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except VerifyError as exc:
         print(f"{exc.field}: {exc.message}", file=sys.stderr)
         return 1
-    except (TypeError, KeyError):
+    except TypeError, KeyError:
         print("captured_exchange: missing request or response", file=sys.stderr)
         return 1
     return 0

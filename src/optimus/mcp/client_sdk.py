@@ -78,15 +78,28 @@ def _warning_snapshot() -> tuple[object, ...]:
         channel: list[object] = []
         cursor: logging.Logger | None = logger
         while cursor is not None:
-            channel.append((id(cursor), cursor.disabled, cursor.level, cursor.propagate,
-                            tuple(map(id, cursor.filters)),
-                            tuple((id(h), h.level, tuple(map(id, h.filters))) for h in cursor.handlers)))
+            channel.append(
+                (
+                    id(cursor),
+                    cursor.disabled,
+                    cursor.level,
+                    cursor.propagate,
+                    tuple(map(id, cursor.filters)),
+                    tuple((id(h), h.level, tuple(map(id, h.filters))) for h in cursor.handlers),
+                )
+            )
             cursor = cursor.parent if cursor.propagate else None
-        observable = (observer is not None and observer in logger.handlers and observer in logger.filters
-                      and not logger.disabled and logger.getEffectiveLevel() <= logging.WARNING
-                      and logging.root.manager.disable < logging.WARNING
-                      and logger.filters == [observer] and not observer.filters
-                      and observer.level <= logging.WARNING)
+        observable = (
+            observer is not None
+            and observer in logger.handlers
+            and observer in logger.filters
+            and not logger.disabled
+            and logger.getEffectiveLevel() <= logging.WARNING
+            and logging.root.manager.disable < logging.WARNING
+            and logger.filters == [observer]
+            and not observer.filters
+            and observer.level <= logging.WARNING
+        )
         return observable, logging.root.manager.disable, tuple(channel)
 
 
@@ -218,15 +231,19 @@ class ClientMcpSdkAdapter:
     def pending_connections(self) -> tuple[str, ...]:
         if not self._connections:
             return ()
+
         async def inspect() -> tuple[str, ...]:
             return tuple(connection.pending_token for connection in self._connections.values())
+
         return self._submit_operation(inspect())
 
     def has_pending_connections_for_session(self, session_id: str) -> bool:
         if not self._connections:
             return False
+
         async def inspect() -> bool:
             return any(connection.session_id == session_id for connection in self._connections.values())
+
         return self._submit_operation(inspect())
 
     def __getstate__(self) -> None:
@@ -266,9 +283,7 @@ class ClientMcpSdkAdapter:
         return self._submit_operation(self._discover_async(connection))
 
     @observe_operation
-    def call(
-        self, connection: ClientMcpConnection, tool: str, arguments: dict[str, Any]
-    ) -> CallToolResult | InputRequiredResult | Result:
+    def call(self, connection: ClientMcpConnection, tool: str, arguments: dict[str, Any]) -> CallToolResult | InputRequiredResult | Result:
         return self._submit_operation(self._call_async(connection, tool, arguments))
 
     @observe_operation
@@ -294,9 +309,7 @@ class ClientMcpSdkAdapter:
         budget_bytes: int,
         url: str = "https://example.invalid/stream",
     ) -> bytes:
-        return self._submit_operation(
-            self._read_streamed_bytes(client, budget_bytes=budget_bytes, url=url)
-        )
+        return self._submit_operation(self._read_streamed_bytes(client, budget_bytes=budget_bytes, url=url))
 
     async def _open_async(
         self,
@@ -382,8 +395,11 @@ class ClientMcpSdkAdapter:
         ready.add_done_callback(lambda done: None if done.cancelled() else done.exception())
         queue: asyncio.Queue[tuple[str, tuple[Any, ...], asyncio.Future[Any]]] = asyncio.Queue(maxsize=2)
         connection = ClientMcpConnection(
-            session_id=session_id, identity_key=identity_key, session=None,
-            negotiated_protocol_version="", transport=capability.safe_identity.transport,
+            session_id=session_id,
+            identity_key=identity_key,
+            session=None,
+            negotiated_protocol_version="",
+            transport=capability.safe_identity.transport,
         )
         active_response: asyncio.Future[Any] | None = None
         active_operation: asyncio.Task[Any] | None = None
@@ -436,8 +452,11 @@ class ClientMcpSdkAdapter:
                             continue
                         active_response = response
                         try:
-                            operation = (self._discover_async(connection, direct=True) if kind == "discover"
-                                         else self._call_async(connection, *args, direct=True))
+                            operation = (
+                                self._discover_async(connection, direct=True)
+                                if kind == "discover"
+                                else self._call_async(connection, *args, direct=True)
+                            )
                             active_operation = asyncio.create_task(operation)
                             result = await active_operation
                         except asyncio.CancelledError:
@@ -490,14 +509,15 @@ class ClientMcpSdkAdapter:
 
         connection.owner_request = request
         connection.owner_task = asyncio.create_task(
-            owner(), name="optimus-mcp-lifetime-owner", context=detached_request_context(),
+            owner(),
+            name="optimus-mcp-lifetime-owner",
+            context=detached_request_context(),
         )
         self._connections[identity_key] = connection
         try:
             await asyncio.shield(ready)
         except BaseException as primary:
-            if not ready.done() or (isinstance(primary, asyncio.CancelledError)
-                                    and not ready.cancelled() and ready.exception() is None):
+            if not ready.done() or (isinstance(primary, asyncio.CancelledError) and not ready.cancelled() and ready.exception() is None):
                 connection.owner_task.cancel()
             # Keep a timed-out owner in the pending map, including failed opens.
             with suppress(Exception, asyncio.CancelledError):
@@ -570,11 +590,19 @@ class ClientMcpSdkAdapter:
 
     @staticmethod
     def _release_established(connection: ClientMcpConnection) -> bool:
-        return (connection.owner_terminal and connection.owner_error is None
-                and not connection.survivor_warning
-                and (connection.transport != "stdio" or (
-                    connection.warning_start is not None and bool(connection.warning_start[0])
-                    and connection.warning_start == connection.warning_end)))
+        return (
+            connection.owner_terminal
+            and connection.owner_error is None
+            and not connection.survivor_warning
+            and (
+                connection.transport != "stdio"
+                or (
+                    connection.warning_start is not None
+                    and bool(connection.warning_start[0])
+                    and connection.warning_start == connection.warning_end
+                )
+            )
+        )
 
     async def _discover_async(self, connection: ClientMcpConnection, *, direct: bool = False) -> list[dict[str, Any]]:
         if connection.owner_request is not None and not direct:
@@ -591,9 +619,7 @@ class ClientMcpSdkAdapter:
             while len(pages) < MAX_CATALOG_PAGES:
                 try:
                     result = await asyncio.wait_for(
-                        connection.session.list_tools(
-                            params=PaginatedRequestParams(cursor=cursor) if cursor else None
-                        ),
+                        connection.session.list_tools(params=PaginatedRequestParams(cursor=cursor) if cursor else None),
                         timeout=self._operation_timeout_seconds,
                     )
                 except TimeoutError as exc:
@@ -734,6 +760,7 @@ async def _sse_transport_context(
 
     client = http_client_factory()
     try:
+
         def pinned_client(
             headers: dict[str, str] | None = None,
             timeout: httpx2.Timeout | None = None,

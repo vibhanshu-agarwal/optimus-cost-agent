@@ -17,8 +17,7 @@ from tools.verify_plan996_logging_surfaces import (
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MANIFEST_PATH = PROJECT_ROOT / "docs" / "superpowers" / "reviews" / "2026-07-15-plan-9-96-logging-surface-audit.json"
 KNOWN_TEST_NODE = (
-    "tests/unit/tools/test_verify_plan996_logging_surfaces.py::"
-    "test_discovers_representative_live_persistence_and_protocol_sinks"
+    "tests/unit/tools/test_verify_plan996_logging_surfaces.py::test_discovers_representative_live_persistence_and_protocol_sinks"
 )
 
 

@@ -144,10 +144,7 @@ def _process_command_lines(*, uri: str | None = None) -> list[dict[str, str]]:
             "powershell",
             "-NoProfile",
             "-Command",
-            (
-                "Get-CimInstance Win32_Process -Filter \"Name='Zed.exe'\" "
-                "| ForEach-Object { \"{0}`t{1}\" -f $_.ProcessId, $_.CommandLine }"
-            ),
+            ('Get-CimInstance Win32_Process -Filter "Name=\'Zed.exe\'" | ForEach-Object { "{0}`t{1}" -f $_.ProcessId, $_.CommandLine }'),
         ],
         capture_output=True,
         text=True,
@@ -166,9 +163,7 @@ def _process_command_lines(*, uri: str | None = None) -> list[dict[str, str]]:
                 "pid": parts[0].strip(),
                 "command_line_sha256": _sha256_text(cmdline),
                 "command_line_len": str(len(cmdline)),
-                "contains_zed_scheme": str(
-                    "zed://" in cmdline.lower() or cmdline.lower().startswith("zed:")
-                ).lower(),
+                "contains_zed_scheme": str("zed://" in cmdline.lower() or cmdline.lower().startswith("zed:")).lower(),
                 "contains_exact_uri": str(uri is not None and uri in cmdline).lower(),
             }
         )
@@ -272,9 +267,7 @@ def _observe_after_invoke(
         for window in windows:
             title = str(window.pop("title", ""))
             window["title_has_probe_name"] = probe_name in title
-        new_logs = sorted(
-            name for name in ({path.name for path in log_root.iterdir() if path.is_file()} - pre_log_names)
-        )
+        new_logs = sorted(name for name in ({path.name for path in log_root.iterdir() if path.is_file()} - pre_log_names))
         title_hit = any(window.get("title_has_probe_name") for window in windows)
         uri_hit = any(row.get("contains_exact_uri") == "true" for row in cmd_rows)
         new_process = any(int(pid) not in set(pre_pids) for pid in pids)
@@ -304,9 +297,7 @@ def _classify_attempt(observation: dict[str, Any], invoke: dict[str, Any]) -> tu
         return "indeterminate", "shell_execute_failed"
     if observation.get("title_matched_probe"):
         return "supported", "window_title_shows_probe_file"
-    if observation.get("cmdline_matched_uri") and (
-        observation.get("new_process_seen") or observation.get("new_cmdline_seen")
-    ):
+    if observation.get("cmdline_matched_uri") and (observation.get("new_process_seen") or observation.get("new_cmdline_seen")):
         return "indeterminate", "uri_reached_process_without_title_confirmation"
     return "unsupported", "scheme_invoked_without_observable_editor_effect"
 
@@ -361,7 +352,9 @@ def test_zed_scheme_live_investigation(tmp_path: Path) -> None:
             json.dumps(evidence, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
-        print(json.dumps({"result": "indeterminate", "reason_code": "scheme_handler_missing_percent_one", "digest": digest}, sort_keys=True))
+        print(
+            json.dumps({"result": "indeterminate", "reason_code": "scheme_handler_missing_percent_one", "digest": digest}, sort_keys=True)
+        )
         assert evidence["result"] == "indeterminate"
         return
 

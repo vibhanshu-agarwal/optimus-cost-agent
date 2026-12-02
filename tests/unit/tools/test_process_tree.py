@@ -138,9 +138,7 @@ def test_pipe_cleanup_reuses_one_budget_and_reports_all_unconfirmed_stages(monke
 
     with pytest.raises(process_tree.PipeCleanupError) as failure:
         process_tree.stop_piped_process(process, (stdout_reader, stderr_reader), deadline=5)
-    assert str(failure.value) == (
-        "process tree termination failed, root process reap unconfirmed, capture readers still running"
-    )
+    assert str(failure.value) == ("process tree termination failed, root process reap unconfirmed, capture readers still running")
     kill.assert_called_once_with(process)
     process.wait.assert_called_once_with(timeout=5)
     stdout_reader.join.assert_called_once_with(timeout=1)
@@ -151,7 +149,10 @@ def test_a_tree_child_runs_normally_and_keeps_the_callers_arguments(tmp_path):
     flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {}
     process = process_tree.popen(
         [sys.executable, "-c", "import os, sys; print(os.getcwd()); sys.exit(7)"],
-        cwd=tmp_path, stdout=subprocess.PIPE, text=True, **flags,
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        text=True,
+        **flags,
     )
     out, _ = process.communicate(timeout=30)
     assert process.returncode == 7

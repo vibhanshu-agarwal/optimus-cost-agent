@@ -18,6 +18,7 @@ these optional wire fields; ``price_snapshot_id`` remains optional
 diagnostic metadata at both layers. The legacy per-request debit field has
 been removed from the wire envelope entirely (Plan 11.5 Task 2).
 """
+
 from decimal import Decimal
 
 import pytest

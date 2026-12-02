@@ -75,18 +75,35 @@ CONTRACT: Final = "reports/plan12-memory-m2b/evaluation-contract.json"
 CASES: Final = "reports/plan12-memory-m2b/cases.json"
 SCORER: Final = "tools/plan12_memory/m2b_score.py"  # G3 gives the scorer its own successor pin; every other file is the one G2 ran
 # The files whose bytes the gate must pin; a gate that leaves one out is refused (Codex round 124 B1).
-PINNED_FILES: Final = ("tools/plan12_memory/m2b_paid.py", "tools/plan12_memory/m2b_launch.py", "tools/plan12_memory/m2b_score.py",
-                       "tools/plan12_memory/m2b_evaluate.py", CASES)
+PINNED_FILES: Final = (
+    "tools/plan12_memory/m2b_paid.py",
+    "tools/plan12_memory/m2b_launch.py",
+    "tools/plan12_memory/m2b_score.py",
+    "tools/plan12_memory/m2b_evaluate.py",
+    CASES,
+)
 # The frozen schedule's worst case fits the frozen release: every send at MAX_ROUTE_ATTEMPTS attempts, each at the per-attempt bound.
 assert FROZEN_COUNTS[1] * MAX_ROUTE_ATTEMPTS <= ATTEMPTS_MAX and FROZEN_COUNTS[1] * MAX_ROUTE_ATTEMPTS * PER_ATTEMPT_USD <= USD_MAX
 SCOPE_LINE: Final = re.compile(r"^(--- scope: index generation )(\d+)")  # matched on the emitted scope line only, never the pack's text
 EXPECTED_CHANNELS: Final = frozenset({"dense", "lexical", "memory", "recency", "structure"})
 # What a row must keep from the rehearsal to the paid run. Never the exact input (its scope line names the generation), the epoch or the
 # index revision: those are each run's own evidence.
-SEALED: Final = ("sent", "terminal", "input_masked_sha256", "pack_sha256", "prefix_sha256", "cache_prefix_chars", "binding", "limit_line", "retrieval_evidence",
-                  "tree")
+SEALED: Final = (
+    "sent",
+    "terminal",
+    "input_masked_sha256",
+    "pack_sha256",
+    "prefix_sha256",
+    "cache_prefix_chars",
+    "binding",
+    "limit_line",
+    "retrieval_evidence",
+    "tree",
+)
 EVIDENCE_FIELDS: Final = ("pack_sha256", "epoch", "tree", "retrieval_evidence", "degraded", "evidence_refusal")
-RETRIEVED: Final = frozenset({"manifest", "retrieval, then a refusal before the manifest"})  # rows whose retrieval ran, so whose epoch must be the published one
+RETRIEVED: Final = frozenset(
+    {"manifest", "retrieval, then a refusal before the manifest"}
+)  # rows whose retrieval ran, so whose epoch must be the published one
 REVIEW_COMMENT: Final = re.compile(r"https://github\.com/vibhanshu-agarwal/optimus-cost-agent/issues/548#issuecomment-\d+")
 REHEARSAL_REPLY: Final = "Rehearsal answer from the stub provider; no provider was called."
 INDEX_SECONDS: Final = 3_600
@@ -147,7 +164,9 @@ def schedule_counts(cases: Sequence[Mapping[str, Any]], *, u_equals_b: bool, out
 def check_schedule(cases: Sequence[Mapping[str, Any]], *, u_equals_b: bool, outline_available: bool) -> None:
     counts = schedule_counts(cases, u_equals_b=u_equals_b, outline_available=outline_available)
     if counts != FROZEN_COUNTS:
-        raise LaunchRefused(f"the schedule has {counts[0]} rows, {counts[1]} sends and {counts[2]} forced refusals, not the frozen {FROZEN_COUNTS}")
+        raise LaunchRefused(
+            f"the schedule has {counts[0]} rows, {counts[1]} sends and {counts[2]} forced refusals, not the frozen {FROZEN_COUNTS}"
+        )
 
 
 def checkout_tree(workspace: Path) -> str:
@@ -182,14 +201,18 @@ class Composition:
     model_id: str = D3_MODEL
     epochs: dict[str, int] = field(default_factory=dict)  # case snapshot -> the generation its session published and its catalogue holds
     trees: dict[str, str] = field(default_factory=dict)  # case snapshot -> its frozen source tree (the revision's own), sealed per row
-    heads: dict[str, str] = field(default_factory=dict)  # case snapshot -> its materialized checkout's commit, taken right after materializing
+    heads: dict[str, str] = field(
+        default_factory=dict
+    )  # case snapshot -> its materialized checkout's commit, taken right after materializing
     verify_checkout: Callable[[Path, str], str | None] = checkout_drift
     summaries: paid.NoSummaries = field(default_factory=paid.NoSummaries)
     packers: dict[tuple[str, str], AttachedTurn] = field(default_factory=dict)  # each row's, read after it for its manifest
     legacy_arm: str = "B"  # the arm that packs at the legacy budget: B under M2b (U = B, so U is never run); U under m2c-v1 (B aliases U)
 
     def attachment(self, arm: str) -> ContextAttachment:
-        attachment = ordinary_attachment(snapshot=self.snapshot, model_id=self.model_id, gateway_client=self.summaries, shared_secret=self.shared_secret)
+        attachment = ordinary_attachment(
+            snapshot=self.snapshot, model_id=self.model_id, gateway_client=self.summaries, shared_secret=self.shared_secret
+        )
         if attachment is None:
             raise LaunchRefused("the registry has no eligible summarizer, so a launch would attach nothing")
         if arm in {"B", "U"} and arm != self.legacy_arm:
@@ -199,10 +222,23 @@ class Composition:
     def packer(self, case: Mapping[str, Any], arm: str) -> AttachedTurn:
         attachment = self.attachment(arm)
         workspace = self.workspaces[case["snapshot"]]
-        sanitizer = ConversationSanitizer(build_conversation_sanitizer_inputs({"OPTIMUS_API_KEY": self.shared_secret}, workspace_root=workspace), workspace=workspace)
-        attached = AttachedTurn.capture(attachment=attachment, session_key=f"m2b-q-{case['case_id']}-{arm}", records={}, approvals={}, generation=0, sanitizer=sanitizer,
-                                        strategy=attachment.initial_strategy, mode=ExecutionMode.CHAT, checkpoint=None, current_prompt=case["task"], turn_seq=1,
-                                        cancelled=lambda: False)
+        sanitizer = ConversationSanitizer(
+            build_conversation_sanitizer_inputs({"OPTIMUS_API_KEY": self.shared_secret}, workspace_root=workspace), workspace=workspace
+        )
+        attached = AttachedTurn.capture(
+            attachment=attachment,
+            session_key=f"m2b-q-{case['case_id']}-{arm}",
+            records={},
+            approvals={},
+            generation=0,
+            sanitizer=sanitizer,
+            strategy=attachment.initial_strategy,
+            mode=ExecutionMode.CHAT,
+            checkpoint=None,
+            current_prompt=case["task"],
+            turn_seq=1,
+            cancelled=lambda: False,
+        )
         if arm != "N":
             attached.memory = self.memory_turn(case["snapshot"])
         outcome = attached.prepare()
@@ -229,17 +265,28 @@ class Composition:
 
     def binder(self, case: Mapping[str, Any], arm: str) -> Any:
         role = implementer_role(self.snapshot, self.model_id)
-        policy = RoutePolicy(snapshot=self.snapshot, disclosure_key=disclosure_key(self.shared_secret), model_id=self.model_id, role=role.value, output_cap=paid.OUTPUT_CAP)
+        policy = RoutePolicy(
+            snapshot=self.snapshot,
+            disclosure_key=disclosure_key(self.shared_secret),
+            model_id=self.model_id,
+            role=role.value,
+            output_cap=paid.OUTPUT_CAP,
+        )
         return policy.capture(session_id=f"m2b-q-{case['case_id']}-{arm}", turn_seq=1, deliver_notice=lambda text: True)
 
     def approved(self) -> paid.Approved:
-        return paid.Approved(self.snapshot.effective_hash, estimate_request=attachment_limits(self.snapshot, self.model_id).estimate_request, model_id=self.model_id)
+        return paid.Approved(
+            self.snapshot.effective_hash,
+            estimate_request=attachment_limits(self.snapshot, self.model_id).estimate_request,
+            model_id=self.model_id,
+        )
 
     def workspace_for(self, case: Mapping[str, Any]) -> Path:
         return self.workspaces[case["snapshot"]]
 
 
 # --- the loopback provider and the production HTTP Gateway in front of it (Codex round 124 A1) -------------------------------------
+
 
 class StubProvider:
     """A loopback HTTP server in the provider's place: it answers OpenRouter's chat-completions shape as the empirical route's first-attempt
@@ -275,13 +322,27 @@ class StubProvider:
         blocks = content if isinstance(content, list) else [{"type": "text", "text": content}]
         text = "".join(block["text"] for block in blocks)
         marked = [index for index, block in enumerate(blocks) if "cache_control" in block]
-        self.calls.append({"input_sha256": _sha(text), "cache_prefix_chars": len(blocks[0]["text"]) if marked == [0] and len(blocks) == 2 else None,
-                           "marked_blocks": marked, "model": body["model"]})
+        self.calls.append(
+            {
+                "input_sha256": _sha(text),
+                "cache_prefix_chars": len(blocks[0]["text"]) if marked == [0] and len(blocks) == 2 else None,
+                "marked_blocks": marked,
+                "model": body["model"],
+            }
+        )
         route = experimental_route(self.snapshot, body["model"])
         router = route.provider_name if route is not None and route.provider_name is not None else body["provider"]["only"][0]
-        return {"id": f"gen-rehearsal-{len(self.calls)}", "model": body["model"], "choices": [{"message": {"content": REHEARSAL_REPLY}, "finish_reason": "stop"}],
-                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2, "cost": 0},
-                "openrouter_metadata": {"attempt": 1, "pipeline": [], "endpoints": {"available": [{"provider": router, "model": body["model"], "selected": True}]}}}
+        return {
+            "id": f"gen-rehearsal-{len(self.calls)}",
+            "model": body["model"],
+            "choices": [{"message": {"content": REHEARSAL_REPLY}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2, "cost": 0},
+            "openrouter_metadata": {
+                "attempt": 1,
+                "pipeline": [],
+                "endpoints": {"available": [{"provider": router, "model": body["model"], "selected": True}]},
+            },
+        }
 
     def close(self) -> None:
         self._server.shutdown()
@@ -295,12 +356,26 @@ def loopback_gateway(snapshot: RegistrySnapshot, shared_secret: str) -> Iterator
     provider = StubProvider(snapshot)
     try:
         policy = GatewayModelPolicy.for_launch(snapshot=snapshot, approved_hash=snapshot.effective_hash, shared_secret=shared_secret)
-        config = GatewayServiceConfig(bind_host="127.0.0.1", bind_port=0, shared_secret=shared_secret, provider="openrouter", provider_api_key=PLACEHOLDER_PROVIDER_KEY,
-                                      base_url=provider.base_url, model_policy=policy)
+        config = GatewayServiceConfig(
+            bind_host="127.0.0.1",
+            bind_port=0,
+            shared_secret=shared_secret,
+            provider="openrouter",
+            provider_api_key=PLACEHOLDER_PROVIDER_KEY,
+            base_url=provider.base_url,
+            model_policy=policy,
+        )
         server = serve_gateway(config=config)
         threading.Thread(target=server.serve_forever, name="m2b-loopback-gateway", daemon=True).start()
         try:
-            yield GatewayClient(settings=OptimusGatewaySettings(gateway_url=f"http://127.0.0.1:{server.server_address[1]}", optimus_api_key=shared_secret)), provider
+            yield (
+                GatewayClient(
+                    settings=OptimusGatewaySettings(
+                        gateway_url=f"http://127.0.0.1:{server.server_address[1]}", optimus_api_key=shared_secret
+                    )
+                ),
+                provider,
+            )
         finally:
             server.shutdown()
             server.server_close()
@@ -309,6 +384,7 @@ def loopback_gateway(snapshot: RegistrySnapshot, shared_secret: str) -> Iterator
 
 
 # --- per-row evidence and the rehearsal ------------------------------------------------------------------------------------------
+
 
 def degraded(manifest: Mapping[str, Any]) -> list[str]:
     """Why a row's retrieval is not the full one (Fable gate consult; Codex round 124 A2): a state other than ok, incomplete coverage, a
@@ -332,8 +408,10 @@ def degraded(manifest: Mapping[str, Any]) -> list[str]:
 
 def _view(retrieval: Any, pack: Any) -> dict[str, Any]:
     """What production retrieved and packed, in the manifest's own shape, for `degraded`."""
-    return {"retrieval": {"state": retrieval.state, "coverage": dict(retrieval.coverage), "channels": dict(retrieval.channels)},
-            "stale_paths": [] if pack is None else list(pack.stale_paths)}
+    return {
+        "retrieval": {"state": retrieval.state, "coverage": dict(retrieval.coverage), "channels": dict(retrieval.channels)},
+        "stale_paths": [] if pack is None else list(pack.stale_paths),
+    }
 
 
 class Evidence:
@@ -344,7 +422,9 @@ class Evidence:
     With `expected` (the dry pass's rows, at paid time), the workspace-context observer, which runs before the request is built, refuses a
     row whose pack, scope-line generation or source tree is not the dry pass's (Codex round 124 attempt 2, B2)."""
 
-    def __init__(self, composition: Composition, cases: Sequence[Mapping[str, Any]], expected: Sequence[Mapping[str, Any]] | None = None) -> None:
+    def __init__(
+        self, composition: Composition, cases: Sequence[Mapping[str, Any]], expected: Sequence[Mapping[str, Any]] | None = None
+    ) -> None:
         self.composition = composition
         self.snapshot_of = {case["case_id"]: case["snapshot"] for case in cases}
         self.run_snapshot = {f"m2b-q-{case['case_id']}-{arm}": case["snapshot"] for case in cases for arm in "NBUF"}
@@ -364,7 +444,9 @@ class Evidence:
         want = None if self.expected is None else self.expected.get(request.run_id)
         snapshot = self.run_snapshot.get(request.run_id)
         reason = None if snapshot is None else self.composition.checkout_drift(snapshot)
-        if reason is None and self.expected is not None:  # paid time: a refusal row too, before its terminal is accepted (Codex round 125 A1)
+        if (
+            reason is None and self.expected is not None
+        ):  # paid time: a refusal row too, before its terminal is accepted (Codex round 125 A1)
             reason = self._retrieval_problem(request.run_id)
         if reason is None and want is not None and want["sent"]:
             reason = self._differs(want, result.text)
@@ -415,9 +497,16 @@ class Evidence:
             retrieval, pack = seen
             evidence = "manifest" if manifest else "retrieval, then a refusal before the manifest"
             epoch, found = retrieval.epoch, degraded(_view(retrieval, pack))
-        return {"pack_sha256": _sha(context.rpartition("\n")[0]) if row["sent"] and memory is not None and context is not None else None,  # minus its scope line
-                "epoch": epoch, "tree": self.composition.trees.get(case["snapshot"]), "retrieval_evidence": evidence, "degraded": found,
-                "evidence_refusal": self.refusals.get(row["logical_request_id"])}
+        return {
+            "pack_sha256": _sha(context.rpartition("\n")[0])
+            if row["sent"] and memory is not None and context is not None
+            else None,  # minus its scope line
+            "epoch": epoch,
+            "tree": self.composition.trees.get(case["snapshot"]),
+            "retrieval_evidence": evidence,
+            "degraded": found,
+            "evidence_refusal": self.refusals.get(row["logical_request_id"]),
+        }
 
 
 def _budget_problems(rows: Mapping[tuple[str, str], Mapping[str, Any]], budget_report: Mapping[str, Any]) -> list[str]:
@@ -437,19 +526,45 @@ def _budget_problems(rows: Mapping[tuple[str, str], Mapping[str, Any]], budget_r
     return problems
 
 
-def rehearse(cases: Sequence[Mapping[str, Any]], composition: Composition, *, gateway: Any, provider: StubProvider, u_equals_b: bool, outline_available: bool,
-             budget_report: Mapping[str, Any] | None, release: str = "rehearsal", order: Sequence[tuple[str, str, int]] | None = None,
-             allowances: Mapping[tuple[str, str], int] | None = None, ceiling: paid.Ceiling | None = None) -> dict[str, Any]:
+def rehearse(
+    cases: Sequence[Mapping[str, Any]],
+    composition: Composition,
+    *,
+    gateway: Any,
+    provider: StubProvider,
+    u_equals_b: bool,
+    outline_available: bool,
+    budget_report: Mapping[str, Any] | None,
+    release: str = "rehearsal",
+    order: Sequence[tuple[str, str, int]] | None = None,
+    allowances: Mapping[tuple[str, str], int] | None = None,
+    ceiling: paid.Ceiling | None = None,
+) -> dict[str, Any]:
     """The whole schedule through the paid runner against the stub provider, and per row what the paid run must reproduce. `order`,
     `allowances` and `ceiling` (Plan 12.15, m2c-v1) are another contract's schedule and bounds; without them M2b's run."""
     evidence = Evidence(composition, cases)
     approved = composition.approved()
     before = len(provider.calls)
-    report = paid.run(cases, u_equals_b=u_equals_b, outline_available=outline_available, gateway=gateway, approved=approved, model=composition.model_id,
-                      packer_for=composition.packer, binder_for=composition.binder, workspace_for=composition.workspace_for,
-                      ceiling=ceiling or paid.Ceiling(attempts_max=ATTEMPTS_MAX, usd_max=USD_MAX, per_attempt_usd=PER_ATTEMPT_USD), write=lambda _r: None,
-                      write_answers=lambda _a: None, release=release, write_input=evidence.keep, observe_context=evidence.observe, row_evidence=evidence,
-                      order=order, allowances=allowances)
+    report = paid.run(
+        cases,
+        u_equals_b=u_equals_b,
+        outline_available=outline_available,
+        gateway=gateway,
+        approved=approved,
+        model=composition.model_id,
+        packer_for=composition.packer,
+        binder_for=composition.binder,
+        workspace_for=composition.workspace_for,
+        ceiling=ceiling or paid.Ceiling(attempts_max=ATTEMPTS_MAX, usd_max=USD_MAX, per_attempt_usd=PER_ATTEMPT_USD),
+        write=lambda _r: None,
+        write_answers=lambda _a: None,
+        release=release,
+        write_input=evidence.keep,
+        observe_context=evidence.observe,
+        row_evidence=evidence,
+        order=order,
+        allowances=allowances,
+    )
     received = {call["input_sha256"]: call for call in provider.calls[before:]}
     snapshot_of = {case["case_id"]: case["snapshot"] for case in cases}
     rows: list[dict[str, Any]] = []
@@ -462,14 +577,29 @@ def rehearse(cases: Sequence[Mapping[str, Any]], composition: Composition, *, ga
             continue
         entry = row["sent"][0] if row["sent"] else None
         text = None if entry is None else evidence.inputs.get(entry["input_sha256"])
-        record = {"case_id": row["case_id"], "arm": row["arm"], "position": row["position"], "terminal": row["terminal"], "sent": entry is not None,
-                  "input_sha256": None if entry is None else entry["input_sha256"], "input_masked_sha256": None if text is None else masked_sha(text, None if row["arm"] == "N" else evidence.contexts.get(row["logical_request_id"])),
-                  "pack_sha256": row["pack_sha256"], "prefix_sha256": None if entry is None else entry["prefix_sha256"],
-                  "cache_prefix_chars": None if entry is None else entry["cache_prefix_chars"],
-                  # what the Guard checked before forwarding: it refuses any other model, hash or cap
-                  "binding": None if entry is None else {"registry_hash": "hex:" + approved.registry_hash, "model": approved.model_id, "output_cap": approved.output_cap},
-                  "limit_line": None if text is None else LIMIT_OBSERVATION in text,
-                  "epoch": row["epoch"], "tree": row["tree"], "retrieval_evidence": row["retrieval_evidence"], "degraded": row["degraded"]}
+        record = {
+            "case_id": row["case_id"],
+            "arm": row["arm"],
+            "position": row["position"],
+            "terminal": row["terminal"],
+            "sent": entry is not None,
+            "input_sha256": None if entry is None else entry["input_sha256"],
+            "input_masked_sha256": None
+            if text is None
+            else masked_sha(text, None if row["arm"] == "N" else evidence.contexts.get(row["logical_request_id"])),
+            "pack_sha256": row["pack_sha256"],
+            "prefix_sha256": None if entry is None else entry["prefix_sha256"],
+            "cache_prefix_chars": None if entry is None else entry["cache_prefix_chars"],
+            # what the Guard checked before forwarding: it refuses any other model, hash or cap
+            "binding": None
+            if entry is None
+            else {"registry_hash": "hex:" + approved.registry_hash, "model": approved.model_id, "output_cap": approved.output_cap},
+            "limit_line": None if text is None else LIMIT_OBSERVATION in text,
+            "epoch": row["epoch"],
+            "tree": row["tree"],
+            "retrieval_evidence": row["retrieval_evidence"],
+            "degraded": row["degraded"],
+        }
         rows.append(record)
         if text is not None and record["input_masked_sha256"] is None:
             problems.append(f"{name}: the row's workspace context is not in its request exactly once")
@@ -486,13 +616,18 @@ def rehearse(cases: Sequence[Mapping[str, Any]], composition: Composition, *, ga
             if upstream is None:
                 problems.append(f"{name}: the provider never received this request")
             elif upstream["cache_prefix_chars"] != entry["cache_prefix_chars"]:
-                problems.append(f"{name}: the provider's cached block ends at {upstream['cache_prefix_chars']}, the binding at {entry['cache_prefix_chars']}")
+                problems.append(
+                    f"{name}: the provider's cached block ends at {upstream['cache_prefix_chars']}, the binding at {entry['cache_prefix_chars']}"
+                )
     prefixes: dict[str, set[tuple[Any, Any]]] = {}
     for r in rows:
         if r["sent"] and r["arm"] != "N":
             prefixes.setdefault(snapshot_of[r["case_id"]], set()).add((r["prefix_sha256"], r["cache_prefix_chars"]))
-    problems.extend(f"{snapshot.removeprefix('git:')[:12]}: its memory rows were sent with {len(seen)} different cached prefixes"
-                    for snapshot, seen in sorted(prefixes.items()) if len(seen) > 1)  # the map is the snapshot's own stable prefix
+    problems.extend(
+        f"{snapshot.removeprefix('git:')[:12]}: its memory rows were sent with {len(seen)} different cached prefixes"
+        for snapshot, seen in sorted(prefixes.items())
+        if len(seen) > 1
+    )  # the map is the snapshot's own stable prefix
     sends = sum(1 for r in rows if r["sent"])  # a row sending other than its expected count is already incomplete above
     if len(provider.calls) - before != sends:
         problems.append(f"{len(provider.calls) - before} provider calls for {sends} sends")
@@ -500,8 +635,18 @@ def rehearse(cases: Sequence[Mapping[str, Any]], composition: Composition, *, ga
         problems.append(f"{composition.summaries.calls} summary calls; a Q row never summarizes")
     if budget_report is not None:
         problems.extend(_budget_problems({(r["case_id"], r["arm"]): r for r in rows}, budget_report))
-    return {"schema": "plan12-memory-m2b.rehearsal.v2", "release": release, "u_equals_b": u_equals_b, "outline_available": outline_available, "rows": rows, "sends": sends,
-            "provider_calls": len(provider.calls) - before, "summary_calls": composition.summaries.calls, "problems": problems, "passes": not problems}
+    return {
+        "schema": "plan12-memory-m2b.rehearsal.v2",
+        "release": release,
+        "u_equals_b": u_equals_b,
+        "outline_available": outline_available,
+        "rows": rows,
+        "sends": sends,
+        "provider_calls": len(provider.calls) - before,
+        "summary_calls": composition.summaries.calls,
+        "problems": problems,
+        "passes": not problems,
+    }
 
 
 def compare(sealed: Mapping[str, Any], dry: Mapping[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
@@ -518,10 +663,15 @@ def compare(sealed: Mapping[str, Any], dry: Mapping[str, Any]) -> dict[tuple[str
     differences = [f"{key[0]}/{key[1]} {name}" for key, row in want.items() for name in SEALED if got[key].get(name) != row.get(name)]
     if differences:
         raise LaunchRefused("the dry pass differs from the sealed rehearsal: " + "; ".join(differences))
-    return {key: {"input_sha256": row["input_sha256"], "cache_prefix_chars": row["cache_prefix_chars"]} for key, row in got.items() if row["sent"]}
+    return {
+        key: {"input_sha256": row["input_sha256"], "cache_prefix_chars": row["cache_prefix_chars"]}
+        for key, row in got.items()
+        if row["sent"]
+    }
 
 
 # --- the release, the gate and the preflight (Codex round 124 B1) --------------------------------------------------------------
+
 
 def _git(repository: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repository), *args], capture_output=True, text=True, check=True).stdout.strip()
@@ -558,7 +708,11 @@ def load_artifact(repository: Path, spec: Mapping[str, Any]) -> Any:
 
 def tariff_record() -> dict[str, str]:
     tariff = paid.D3_TARIFF
-    return {"id": tariff.id, "input_usd_per_million": str(tariff.input_usd_per_million), "output_usd_per_million": str(tariff.output_usd_per_million)}
+    return {
+        "id": tariff.id,
+        "input_usd_per_million": str(tariff.input_usd_per_million),
+        "output_usd_per_million": str(tariff.output_usd_per_million),
+    }
 
 
 def verify_g2(g2: Mapping[str, Any], gate: Mapping[str, Any]) -> None:
@@ -567,7 +721,11 @@ def verify_g2(g2: Mapping[str, Any], gate: Mapping[str, Any]) -> None:
     problems = [] if g2.get("passes") is True else ["the G2 report did not pass"]
     pinned, digests = g2.get("pinned") or {}, gate.get("digests") or {}
     problems.extend(f"the G2 report ran another {rel}" for rel in PINNED_FILES if rel != SCORER and pinned.get(rel) != digests.get(rel))
-    if (g2.get("registry_hash"), g2.get("tariff_id"), g2.get("cases_sha256")) != (gate.get("registry_hash"), (gate.get("tariff") or {}).get("id"), sc.SEALED_CASES_SHA256):
+    if (g2.get("registry_hash"), g2.get("tariff_id"), g2.get("cases_sha256")) != (
+        gate.get("registry_hash"),
+        (gate.get("tariff") or {}).get("id"),
+        sc.SEALED_CASES_SHA256,
+    ):
         problems.append("the G2 report ran another composition or cases")
     if problems:
         raise LaunchRefused("G2: " + "; ".join(problems))
@@ -584,8 +742,16 @@ def verify_qualification(repository: Path, gate: Mapping[str, Any]) -> None:
         raise LaunchRefused("the qualification report did not pass its gates")
 
 
-def preflight(cases: Sequence[Mapping[str, Any]], *, u_equals_b: bool, outline_available: bool, budget_report: Mapping[str, Any], gate: Mapping[str, Any],
-              snapshot: RegistrySnapshot, repository: Path) -> paid.Ceiling:
+def preflight(
+    cases: Sequence[Mapping[str, Any]],
+    *,
+    u_equals_b: bool,
+    outline_available: bool,
+    budget_report: Mapping[str, Any],
+    gate: Mapping[str, Any],
+    snapshot: RegistrySnapshot,
+    repository: Path,
+) -> paid.Ceiling:
     """Items 3 and 12: the frozen schedule, the frozen release bounds (never the caller's), every pinned file and the composition the
     gate's, and the outline available exactly when the budget report, re-gated here, says so. Returns the release's ceiling."""
     problems: list[str] = []
@@ -596,11 +762,19 @@ def preflight(cases: Sequence[Mapping[str, Any]], *, u_equals_b: bool, outline_a
     rows, sends, refusals = schedule_counts(cases, u_equals_b=u_equals_b, outline_available=outline_available)
     if (gate.get("rows"), gate.get("sends"), gate.get("forced_refusals")) != (rows, sends, refusals):
         problems.append("the gate's schedule counts are not the cases'")
-    if (gate.get("attempts_max"), str(gate.get("usd_max")), str(gate.get("per_attempt_usd"))) != (ATTEMPTS_MAX, str(USD_MAX), str(PER_ATTEMPT_USD)):
+    if (gate.get("attempts_max"), str(gate.get("usd_max")), str(gate.get("per_attempt_usd"))) != (
+        ATTEMPTS_MAX,
+        str(USD_MAX),
+        str(PER_ATTEMPT_USD),
+    ):
         problems.append("the gate's release bounds are not the frozen 96 attempts, USD 6.00 and USD 0.04608 an attempt")
     digests = gate.get("digests") or {}
     problems.extend(f"the gate does not pin {rel}" for rel in PINNED_FILES if rel not in digests)
-    problems.extend(f"{rel} is not the gate's" for rel, digest in sorted(digests.items()) if not (repository / rel).is_file() or _file_sha(repository / rel) != digest)
+    problems.extend(
+        f"{rel} is not the gate's"
+        for rel, digest in sorted(digests.items())
+        if not (repository / rel).is_file() or _file_sha(repository / rel) != digest
+    )
     if _registry(snapshot) != gate.get("registry_hash"):
         problems.append("the registry is not the gate's")
     if gate.get("tariff") != tariff_record():
@@ -614,25 +788,68 @@ def preflight(cases: Sequence[Mapping[str, Any]], *, u_equals_b: bool, outline_a
     return paid.Ceiling(attempts_max=ATTEMPTS_MAX, usd_max=USD_MAX, per_attempt_usd=PER_ATTEMPT_USD)
 
 
-def paid_launch(cases: Sequence[Mapping[str, Any]], composition: Composition, *, gateway: Any, sealed: Mapping[str, Any], budget_report: Mapping[str, Any],
-                gate: Mapping[str, Any], u_equals_b: bool, outline_available: bool, repository: Path, write: Callable[[Mapping[str, Any]], None],
-                write_answers: Callable[[Mapping[str, Any]], None], write_input: Callable[[str, str], None]) -> dict[str, Any]:
+def paid_launch(
+    cases: Sequence[Mapping[str, Any]],
+    composition: Composition,
+    *,
+    gateway: Any,
+    sealed: Mapping[str, Any],
+    budget_report: Mapping[str, Any],
+    gate: Mapping[str, Any],
+    u_equals_b: bool,
+    outline_available: bool,
+    repository: Path,
+    write: Callable[[Mapping[str, Any]], None],
+    write_answers: Callable[[Mapping[str, Any]], None],
+    write_input: Callable[[str, str], None],
+) -> dict[str, Any]:
     """Task 4: the preflight, the dry pass on the loopback Gateway, the comparison, then the paid rows, each Guard holding its row's exact
     dry-pass input and prefix boundary, each row keeping its own evidence. Any refusal happens before the first paid send."""
-    ceiling = preflight(cases, u_equals_b=u_equals_b, outline_available=outline_available, budget_report=budget_report, gate=gate, snapshot=composition.snapshot,
-                        repository=repository)
+    ceiling = preflight(
+        cases,
+        u_equals_b=u_equals_b,
+        outline_available=outline_available,
+        budget_report=budget_report,
+        gate=gate,
+        snapshot=composition.snapshot,
+        repository=repository,
+    )
     with loopback_gateway(composition.snapshot, composition.shared_secret) as (client, provider):
-        dry = rehearse(cases, composition, gateway=client, provider=provider, u_equals_b=u_equals_b, outline_available=outline_available, budget_report=budget_report,
-                       release="dry")
+        dry = rehearse(
+            cases,
+            composition,
+            gateway=client,
+            provider=provider,
+            u_equals_b=u_equals_b,
+            outline_available=outline_available,
+            budget_report=budget_report,
+            release="dry",
+        )
     expected = compare(sealed, dry)
     composition.packers.clear()
     evidence = Evidence(composition, cases, expected=[row for row in dry["rows"] if row["sent"]])
-    return paid.run(cases, u_equals_b=u_equals_b, outline_available=outline_available, gateway=gateway, approved=composition.approved(), model=composition.model_id,
-                    packer_for=composition.packer, binder_for=composition.binder, workspace_for=composition.workspace_for, ceiling=ceiling, write=write,
-                    write_answers=write_answers, write_input=write_input, expected_inputs=expected, observe_context=evidence.observe, row_evidence=evidence)
+    return paid.run(
+        cases,
+        u_equals_b=u_equals_b,
+        outline_available=outline_available,
+        gateway=gateway,
+        approved=composition.approved(),
+        model=composition.model_id,
+        packer_for=composition.packer,
+        binder_for=composition.binder,
+        workspace_for=composition.workspace_for,
+        ceiling=ceiling,
+        write=write,
+        write_answers=write_answers,
+        write_input=write_input,
+        expected_inputs=expected,
+        observe_context=evidence.observe,
+        row_evidence=evidence,
+    )
 
 
 # --- the drivers: G2 (zero paid) and Task 4 (paid, under its own release) ------------------------------------------------------
+
 
 def wait_indexed(session: Any, seconds: float = INDEX_SECONDS) -> int:
     """A complete pass on the session's own worker, then its catalogue held for the generation the index publishes now, so no row sees
@@ -670,20 +887,40 @@ def prime_map(session: Any, attempts: int = MAP_ATTEMPTS) -> int:
     raise LaunchRefused(f"the repo map stayed empty after {attempts} builds: {session.status()}")
 
 
-def open_sessions(revisions: Sequence[str], *, repository: Path, work: Path, root: Path, memory: Any, settings: Any, settings_file: Mapping[str, Any], embedder: Any,
-                  composition: Composition, trees: list[dict[str, Any]]) -> None:
+def open_sessions(
+    revisions: Sequence[str],
+    *,
+    repository: Path,
+    work: Path,
+    root: Path,
+    memory: Any,
+    settings: Any,
+    settings_file: Mapping[str, Any],
+    embedder: Any,
+    composition: Composition,
+    trees: list[dict[str, Any]],
+) -> None:
     """Production's session for each snapshot, in the given order, each indexed to completion before the next starts. Each is registered
     in the composition as soon as it opens, so a later failure still closes it."""
     from optimus.context.memory_session import session_factory
 
-    factory = session_factory(memory_root=root, config_root=work / "config", settings=settings, config=memory, artifact_directory=settings_file["embedding"]["artifact_directory"])
+    factory = session_factory(
+        memory_root=root,
+        config_root=work / "config",
+        settings=settings,
+        config=memory,
+        artifact_directory=settings_file["embedding"]["artifact_directory"],
+    )
     for snapshot in revisions:
         revision = snapshot.removeprefix("git:")
         tree = work / "trees" / revision[:12]
         m1_evaluate.materialize(repository, revision, tree, branch=f"q-{revision[:12]}")
         # The frozen source tree is the row's sealed identity (gate design); the archive-made checkout's own tree can differ (an export-ignored
         # file), so it is bound to by its commit, taken before anything else touches it (Codex round 124 attempt 4).
-        composition.trees[snapshot], composition.heads[snapshot] = "git:" + _git(repository, "rev-parse", f"{revision}^{{tree}}"), checkout_head(tree)
+        composition.trees[snapshot], composition.heads[snapshot] = (
+            "git:" + _git(repository, "rev-parse", f"{revision}^{{tree}}"),
+            checkout_head(tree),
+        )
         session = factory(tree)
         if session is None:
             raise LaunchRefused(f"{revision[:12]}: the workspace could not be registered")
@@ -694,22 +931,50 @@ def open_sessions(revisions: Sequence[str], *, repository: Path, work: Path, roo
         composition.epochs[snapshot] = wait_indexed(session)
         map_chars = prime_map(session)
         coverage = session._current_scope().storage.call("coverage")["current"]["coverage"]  # noqa: SLF001
-        trees.append({"revision": snapshot, "tree": composition.trees[snapshot], "checkout_head": composition.heads[snapshot],
-                      "checkout_tree": "git:" + _git(tree, "rev-parse", f"{composition.heads[snapshot].removeprefix('git:')}^{{tree}}"),  # the captured commit's own
-                      "epoch": composition.epochs[snapshot], "map_chars": map_chars, "seconds": round(time.perf_counter() - started, 1), "coverage": coverage})
+        trees.append(
+            {
+                "revision": snapshot,
+                "tree": composition.trees[snapshot],
+                "checkout_head": composition.heads[snapshot],
+                "checkout_tree": "git:"
+                + _git(tree, "rev-parse", f"{composition.heads[snapshot].removeprefix('git:')}^{{tree}}"),  # the captured commit's own
+                "epoch": composition.epochs[snapshot],
+                "map_chars": map_chars,
+                "seconds": round(time.perf_counter() - started, 1),
+                "coverage": coverage,
+            }
+        )
 
 
-def smoke(cases: Sequence[Mapping[str, Any]], composition: Composition, snapshot: str, *, gateway: Any, provider: StubProvider) -> dict[str, Any]:
+def smoke(
+    cases: Sequence[Mapping[str, Any]], composition: Composition, snapshot: str, *, gateway: Any, provider: StubProvider
+) -> dict[str, Any]:
     """One F row on the first indexed snapshot, through the whole path, before the other snapshots are indexed (Codex round 124 A3)."""
     case = next(c for c in sorted(cases, key=lambda c: c["case_id"]) if c["snapshot"] == snapshot and not c["forced_refusal"]["F"])
     evidence = Evidence(composition, cases)
     before = len(provider.calls)
-    row = paid.run_one(case, "F", position=0, gateway=gateway, approved=composition.approved(), model=composition.model_id, packer=composition.packer(case, "F"),
-                       binder=composition.binder(case, "F"), workspace=composition.workspace_for(case),
-                       ceiling=paid.Ceiling(attempts_max=ATTEMPTS_MAX, usd_max=USD_MAX, per_attempt_usd=PER_ATTEMPT_USD), allowance=1, release="smoke",
-                       write_input=evidence.keep, observe_context=evidence.observe)
+    row = paid.run_one(
+        case,
+        "F",
+        position=0,
+        gateway=gateway,
+        approved=composition.approved(),
+        model=composition.model_id,
+        packer=composition.packer(case, "F"),
+        binder=composition.binder(case, "F"),
+        workspace=composition.workspace_for(case),
+        ceiling=paid.Ceiling(attempts_max=ATTEMPTS_MAX, usd_max=USD_MAX, per_attempt_usd=PER_ATTEMPT_USD),
+        allowance=1,
+        release="smoke",
+        write_input=evidence.keep,
+        observe_context=evidence.observe,
+    )
     seen = evidence(case, "F", row)
-    problems = [f"{name}: {value}" for name, value in (("guard refusal", row["guard_refusal"]), ("error", row["error"]), ("stop", row["stop_reason"])) if value]
+    problems = [
+        f"{name}: {value}"
+        for name, value in (("guard refusal", row["guard_refusal"]), ("error", row["error"]), ("stop", row["stop_reason"]))
+        if value
+    ]
     problems += row["reconciliation"]["problems"] + seen["degraded"]
     if row["logical_requests"] != 1 or len(provider.calls) - before != 1:
         problems.append(f"{row['logical_requests']} sends and {len(provider.calls) - before} provider calls, not one each")
@@ -718,8 +983,12 @@ def smoke(cases: Sequence[Mapping[str, Any]], composition: Composition, snapshot
 
 
 def _embedder(config: Mapping[str, Any], repository: Path, root: Path, memory: Any, settings_file: Mapping[str, Any]) -> Any:
-    return m1_evaluate.CachedEmbedder(ev.FastembedEmbedder(root, memory.embedding, directory=settings_file["embedding"]["artifact_directory"], threads=config["embedding_threads"]),
-                                      ev.embedding_cache(config, repository))
+    return m1_evaluate.CachedEmbedder(
+        ev.FastembedEmbedder(
+            root, memory.embedding, directory=settings_file["embedding"]["artifact_directory"], threads=config["embedding_threads"]
+        ),
+        ev.embedding_cache(config, repository),
+    )
 
 
 def _released_names(config: Mapping[str, Any]) -> None:
@@ -734,7 +1003,10 @@ def _remove_container(config: Mapping[str, Any]) -> None:
     container, volume = config["container"], config["volume"]
     subprocess.run(["docker", "rm", "-f", container], capture_output=True, check=False)
     subprocess.run(["docker", "volume", "rm", "-f", volume], capture_output=True, check=False)
-    for kind, command in (("container", ["docker", "ps", "-a", "-q", "--filter", f"name=^{container}$"]), ("volume", ["docker", "volume", "ls", "-q", "--filter", f"name=^{volume}$"])):
+    for kind, command in (
+        ("container", ["docker", "ps", "-a", "-q", "--filter", f"name=^{container}$"]),
+        ("volume", ["docker", "volume", "ls", "-q", "--filter", f"name=^{volume}$"]),
+    ):
         listed = subprocess.run(command, capture_output=True, text=True, check=False)
         if listed.returncode != 0:
             raise LaunchRefused(f"teardown could not confirm the released {kind} is gone")
@@ -756,14 +1028,18 @@ def _close_sessions(composition: Composition) -> None:
 
 
 @contextmanager
-def provisioned(config: Mapping[str, Any], repository: Path, work: Path, composition: Composition) -> Iterator[tuple[Path, Any, Any, Mapping[str, Any], Any]]:
+def provisioned(
+    config: Mapping[str, Any], repository: Path, work: Path, composition: Composition
+) -> Iterator[tuple[Path, Any, Any, Mapping[str, Any], Any]]:
     """The released Redis and index Gateway. Each resource's cleanup is registered where it is acquired and every one runs however this
     ends, a failed start or a failed cleanup included (Codex round 124 attempts 2 and 3, A3): the sessions close, then the index Gateway
     and its client stop (registered by _provision the moment each exists), then the container and volume are removed and confirmed gone."""
     _released_names(config)
     with ExitStack() as stack:
         stack.callback(_remove_container, config)  # first in, last out: _provision may create the container and then fail
-        root, memory, _password, _client, _gateway, settings, settings_file = m1_scale._provision(dict(config), repository, work, cleanup=stack)  # noqa: SLF001
+        root, memory, _password, _client, _gateway, settings, settings_file = m1_scale._provision(
+            dict(config), repository, work, cleanup=stack
+        )  # noqa: SLF001
         stack.callback(_close_sessions, composition)
         yield root, memory, settings, settings_file, _embedder(config, repository, root, memory, settings_file)
 
@@ -793,32 +1069,73 @@ def run_gate(config: Mapping[str, Any], repository: Path, out: Path) -> dict[str
     head = _git(repository, "rev-parse", "HEAD")
     work = repository / config["work_dir"] / "gate"
     legacy, model_aware, _estimate = ev.production_routes(work)
-    report: dict[str, Any] = {"schema": "plan12-memory-m2b.gate-g2.v2", "head": f"git:{head}", "label": config["label"], "cases_sha256": sc.SEALED_CASES_SHA256,
-                              "pinned": {rel: _file_sha(repository / rel) for rel in PINNED_FILES}, "registry_hash": _registry(trusted_snapshot()),
-                              "tariff_id": paid.D3_TARIFF.id, "counts": dict(zip(("rows", "sends", "forced_refusals"), FROZEN_COUNTS, strict=True)),
-                              "rehearsal_gateway": "the production HTTP Gateway server and client; its real upstream client posts to a loopback stub provider",
-                              "trees": [], "passes": False}
+    report: dict[str, Any] = {
+        "schema": "plan12-memory-m2b.gate-g2.v2",
+        "head": f"git:{head}",
+        "label": config["label"],
+        "cases_sha256": sc.SEALED_CASES_SHA256,
+        "pinned": {rel: _file_sha(repository / rel) for rel in PINNED_FILES},
+        "registry_hash": _registry(trusted_snapshot()),
+        "tariff_id": paid.D3_TARIFF.id,
+        "counts": dict(zip(("rows", "sends", "forced_refusals"), FROZEN_COUNTS, strict=True)),
+        "rehearsal_gateway": "the production HTTP Gateway server and client; its real upstream client posts to a loopback stub provider",
+        "trees": [],
+        "passes": False,
+    }
     composition = Composition(trusted_snapshot(), secrets.token_hex(32), legacy, {}, {})
     revisions = sorted({case["snapshot"] for case in cases})  # the fixed order; the paid run repeats it
     try:
-        with provisioned(config, repository, work, composition) as (root, memory, settings, settings_file, embedder), \
-                loopback_gateway(composition.snapshot, composition.shared_secret) as (client, provider):
-            index = {"repository": repository, "work": work, "root": root, "memory": memory, "settings": settings, "settings_file": settings_file, "embedder": embedder,
-                     "composition": composition, "trees": report["trees"]}
+        with (
+            provisioned(config, repository, work, composition) as (root, memory, settings, settings_file, embedder),
+            loopback_gateway(composition.snapshot, composition.shared_secret) as (client, provider),
+        ):
+            index = {
+                "repository": repository,
+                "work": work,
+                "root": root,
+                "memory": memory,
+                "settings": settings,
+                "settings_file": settings_file,
+                "embedder": embedder,
+                "composition": composition,
+                "trees": report["trees"],
+            }
             open_sessions(revisions[:1], **index)
             report["smoke"] = smoke(cases, composition, revisions[0], gateway=client, provider=provider)
             if not report["smoke"]["passes"]:
                 return report
             open_sessions(revisions[1:], **index)
             main = next(case["snapshot"] for case in cases if case["category"] == "budget")
-            rows = ev._budget_cases(config, repository, work, settings, embedder, {"paid_q": {"cases": cases}}, report["trees"], legacy=legacy.ceiling,  # noqa: SLF001
-                                    model_aware=model_aware, outline=True, turn=composition.sessions[main].turn())
-            report["budget"] = {"outline_available": True, "budget": {"legacy": legacy.ceiling, "C": model_aware.ceiling, "T": model_aware.target}, "rows": rows,
-                                "budget_gates": ev.budget_gates(rows, outline_available=True)}
+            rows = ev._budget_cases(
+                config,
+                repository,
+                work,
+                settings,
+                embedder,
+                {"paid_q": {"cases": cases}},
+                report["trees"],
+                legacy=legacy.ceiling,  # noqa: SLF001
+                model_aware=model_aware,
+                outline=True,
+                turn=composition.sessions[main].turn(),
+            )
+            report["budget"] = {
+                "outline_available": True,
+                "budget": {"legacy": legacy.ceiling, "C": model_aware.ceiling, "T": model_aware.target},
+                "rows": rows,
+                "budget_gates": ev.budget_gates(rows, outline_available=True),
+            }
             if not report["budget"]["budget_gates"]["passes"]:
                 return report
-            report["rehearsal"] = rehearse(cases, composition, gateway=client, provider=provider, u_equals_b=u_equals_b, outline_available=True,
-                                           budget_report=report["budget"])
+            report["rehearsal"] = rehearse(
+                cases,
+                composition,
+                gateway=client,
+                provider=provider,
+                u_equals_b=u_equals_b,
+                outline_available=True,
+                budget_report=report["budget"],
+            )
             report["embedding"] = {"embedded": embedder.embedded, "reused": embedder.reused}
             passed = report["rehearsal"]["passes"]
         report["passes"] = passed  # only once every resource is torn down and confirmed gone
@@ -879,14 +1196,23 @@ def run_paid(config: Mapping[str, Any], repository: Path, release: Mapping[str, 
     settings = OptimusGatewaySettings.from_env(os.environ)  # the operator-started Gateway
     if (gate.get("digests") or {}).get(CASES) != sc.SEALED_CASES_SHA256:
         raise LaunchRefused("the gate does not pin the sealed cases")
-    cases = load_artifact(repository, {"path": CASES, "sha256": sc.SEALED_CASES_SHA256})["paid_q"]["cases"]  # the one file the preflight checks
+    cases = load_artifact(repository, {"path": CASES, "sha256": sc.SEALED_CASES_SHA256})["paid_q"][
+        "cases"
+    ]  # the one file the preflight checks
     g2 = load_artifact(repository, gate["g2_report"])
     verify_g2(g2, gate)
     verify_qualification(repository, gate)
     u_equals_b = contract["task1_freezes"]["selected_candidate"]["u_equals_b"]
     budget_report = g2["budget"]
-    preflight(cases, u_equals_b=u_equals_b, outline_available=budget_report["outline_available"], budget_report=budget_report, gate=gate, snapshot=trusted_snapshot(),
-              repository=repository)  # before anything is provisioned or indexed (Codex round 124 attempt 3, B1); paid_launch repeats it
+    preflight(
+        cases,
+        u_equals_b=u_equals_b,
+        outline_available=budget_report["outline_available"],
+        budget_report=budget_report,
+        gate=gate,
+        snapshot=trusted_snapshot(),
+        repository=repository,
+    )  # before anything is provisioned or indexed (Codex round 124 attempt 3, B1); paid_launch repeats it
     sink = _sink(Path(config["sink_dir"]), repository)
     out.parent.mkdir(parents=True, exist_ok=True)
     for destination in (sink, out.parent):
@@ -897,11 +1223,32 @@ def run_paid(config: Mapping[str, Any], repository: Path, release: Mapping[str, 
     revisions = sorted({case["snapshot"] for case in cases})
 
     with provisioned(config, repository, work, composition) as (root, memory, index_settings, settings_file, embedder):
-        open_sessions(revisions, repository=repository, work=work, root=root, memory=memory, settings=index_settings, settings_file=settings_file, embedder=embedder,
-                      composition=composition, trees=[])
-        return paid_launch(cases, composition, gateway=GatewayClient(settings=settings), sealed=g2["rehearsal"], budget_report=budget_report, gate=gate,
-                           u_equals_b=u_equals_b, outline_available=budget_report["outline_available"], repository=repository, write=paid.write_json(out),
-                           write_answers=paid.write_json(sink / "answers.json"), write_input=input_sink(sink))
+        open_sessions(
+            revisions,
+            repository=repository,
+            work=work,
+            root=root,
+            memory=memory,
+            settings=index_settings,
+            settings_file=settings_file,
+            embedder=embedder,
+            composition=composition,
+            trees=[],
+        )
+        return paid_launch(
+            cases,
+            composition,
+            gateway=GatewayClient(settings=settings),
+            sealed=g2["rehearsal"],
+            budget_report=budget_report,
+            gate=gate,
+            u_equals_b=u_equals_b,
+            outline_available=budget_report["outline_available"],
+            repository=repository,
+            write=paid.write_json(out),
+            write_answers=paid.write_json(sink / "answers.json"),
+            write_input=input_sink(sink),
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -914,7 +1261,9 @@ def main(argv: list[str] | None = None) -> int:
     repository = Path.cwd()
     config = json.loads((repository / args.config).read_text(encoding="utf-8"))
     gate, paid_run = run_gate, run_paid
-    if config.get("contract") == ev.M2C_CONTRACT:  # Plan 12.15: the config names its contract; m2c-v1 has its own schedule, bounds and checks
+    if (
+        config.get("contract") == ev.M2C_CONTRACT
+    ):  # Plan 12.15: the config names its contract; m2c-v1 has its own schedule, bounds and checks
         from tools.plan12_memory import m2c_launch
 
         gate, paid_run = m2c_launch.run_gate, m2c_launch.run_paid
@@ -925,8 +1274,16 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"stopped": report["stopped"], "rows": len(report["rows"])}))
         return 0 if report["stopped"] is None else 1
     report = gate(config, repository, repository / args.output)
-    print(json.dumps({"passes": report["passes"], "smoke": (report.get("smoke") or {}).get("passes"), "budget": ((report.get("budget") or {}).get("budget_gates") or {}).get("passes"),
-                      "rehearsal": (report.get("rehearsal") or {}).get("passes")}))
+    print(
+        json.dumps(
+            {
+                "passes": report["passes"],
+                "smoke": (report.get("smoke") or {}).get("passes"),
+                "budget": ((report.get("budget") or {}).get("budget_gates") or {}).get("passes"),
+                "rehearsal": (report.get("rehearsal") or {}).get("passes"),
+            }
+        )
+    )
     return 0 if report["passes"] else 1
 
 

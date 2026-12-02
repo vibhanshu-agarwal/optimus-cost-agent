@@ -109,7 +109,5 @@ def inspect_report(*, report_path: Path) -> dict[str, object]:
         "outcome": payload["outcome"],
         "report_sha256": digest,
         "promoted_count": len(payload.get("promoted_artifacts", [])),
-        "artifact_locators": [
-            item.get("artifact_locator") for item in payload.get("promoted_artifacts", [])
-        ],
+        "artifact_locators": [item.get("artifact_locator") for item in payload.get("promoted_artifacts", [])],
     }

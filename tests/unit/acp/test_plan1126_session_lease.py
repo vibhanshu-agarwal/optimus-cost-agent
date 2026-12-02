@@ -54,9 +54,7 @@ def _sealed_replay():
     from tools.plan1126_runtime_audit.replay import SealedObservations
 
     root = Path(__file__).resolve().parents[3]
-    payload = _json.loads(
-        (root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8")
-    )
+    payload = _json.loads((root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8"))
     return SealedObservations.from_sealed(payload)
 
 
@@ -78,15 +76,17 @@ def _source(commit: str, paths: tuple[str, ...]) -> SourceTree:
 
 def _cumulative_source(commit: str, h10_paths: tuple[str, ...]) -> SourceTree:
     source = GitCommitSource(commit)
-    paths = tuple(sorted(
-        set(H3_SOURCE_PATHS)
-        | set(H4_SOURCE_PATHS)
-        | set(H5_SOURCE_PATHS)
-        | set(H7_SOURCE_PATHS)
-        | set(H8_SOURCE_PATHS)
-        | set(H9_SOURCE_PATHS)
-        | set(h10_paths)
-    ))
+    paths = tuple(
+        sorted(
+            set(H3_SOURCE_PATHS)
+            | set(H4_SOURCE_PATHS)
+            | set(H5_SOURCE_PATHS)
+            | set(H7_SOURCE_PATHS)
+            | set(H8_SOURCE_PATHS)
+            | set(H9_SOURCE_PATHS)
+            | set(h10_paths)
+        )
+    )
     return SourceTree({path: source.read_text(path) for path in paths})
 
 
@@ -101,11 +101,7 @@ def _lexical_symbol_oracle(source: SourceTree) -> set[tuple[str, int, str]]:
 
 
 def _sealed_payload():
-    return json.loads(
-        (Path(__file__).resolve().parents[3] / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    return json.loads((Path(__file__).resolve().parents[3] / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8"))
 
 
 def _sealed_observations():
@@ -133,7 +129,9 @@ def test_binding_presence_gate_derives_provisional_overlay_and_stops() -> None:
     overlay = _source(_OVERLAY, module.H10_SOURCE_PATHS)
 
     decision = module.evaluate_binding_presence_gate(
-        intake=_intake(), merged=merged, overlay=overlay,
+        intake=_intake(),
+        merged=merged,
+        overlay=overlay,
     )
 
     assert decision.outcome.value == "PROVISIONAL_OVERLAY"
@@ -141,12 +139,14 @@ def test_binding_presence_gate_derives_provisional_overlay_and_stops() -> None:
     assert decision.owner == "P11-FEAT-ZED-RESUME"
     assert decision.stop_before_runtime is True
     assert decision.observed_plan_11_7_heads == _EXPECTED_HEADS
-    assert {
-        (item.path, item.line, item.symbol) for item in decision.overlay_symbols
-    } == _lexical_symbol_oracle(overlay) == {
-        ("src/optimus/acp/launch_policy.py", 89, "DEFAULT_ACP_SESSION_TTL_SECONDS"),
-        ("src/optimus/acp/spec.py", 84, "SESSION_LOAD_LEASE_SECONDS"),
-    }
+    assert (
+        {(item.path, item.line, item.symbol) for item in decision.overlay_symbols}
+        == _lexical_symbol_oracle(overlay)
+        == {
+            ("src/optimus/acp/launch_policy.py", 89, "DEFAULT_ACP_SESSION_TTL_SECONDS"),
+            ("src/optimus/acp/spec.py", 84, "SESSION_LOAD_LEASE_SECONDS"),
+        }
+    )
     assert _lexical_symbol_oracle(merged) == set()
     assert decision.executed_predicate_count == 0
     assert decision.runtime_predicates_executed is False
@@ -158,7 +158,9 @@ def test_binding_presence_gate_can_report_not_present_without_seeded_overlay_exp
     empty = SourceTree({"src/example.py": "VALUE = 1\n"})
 
     decision = module.evaluate_binding_presence_gate(
-        intake=_intake(), merged=empty, overlay=empty,
+        intake=_intake(),
+        merged=empty,
+        overlay=empty,
     )
 
     assert decision.outcome.value == "NOT_PRESENT"
@@ -203,7 +205,8 @@ def test_binding_gate_rejects_intake_with_mismatched_baseline_identity() -> None
 
 def test_h10_artifact_is_scoped_out_without_runtime_or_live_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = _session_module()
-    artifact = module.build_h10_audit_artifact(replay=_sealed_replay(),
+    artifact = module.build_h10_audit_artifact(
+        replay=_sealed_replay(),
         merged=_cumulative_source(_MERGED, module.H10_SOURCE_PATHS),
         overlay=_cumulative_source(_OVERLAY, module.H10_SOURCE_PATHS),
         intake=_intake(),

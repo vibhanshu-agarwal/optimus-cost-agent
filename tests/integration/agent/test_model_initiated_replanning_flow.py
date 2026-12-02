@@ -97,10 +97,7 @@ def test_fitting_context_model_initiated_replanning_refreshes_guarded_reads(tmp_
     target = tmp_path / "target.py"
     target.write_bytes(_ORIGINAL_TARGET_BYTES)
     target_size = len(target.read_bytes())
-    read_more = (
-        "OBSERVE: Need the current complete target before replacement.\n"
-        f"READ: target.py#bytes=0:{target_size}\n"
-    )
+    read_more = f"OBSERVE: Need the current complete target before replacement.\nREAD: target.py#bytes=0:{target_size}\n"
     final_plan = "READ target.py\nWRITE target.py\nupdated header\n"
 
     def refresh_target_before_guarded_read() -> None:

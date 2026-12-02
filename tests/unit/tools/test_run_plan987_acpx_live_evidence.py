@@ -53,12 +53,15 @@ def test_replan_fixture_exact_sizes() -> None:
 
 
 def test_infer_model_decision_preserves_terminal_repeated_read_stop() -> None:
-    assert _infer_model_decision(
-        {
-            "read_identities": [],
-            "loop_stop": "PLANNING_REPEATED_READ_REQUEST",
-        }
-    ) == "PLANNING_REPEATED_READ_REQUEST"
+    assert (
+        _infer_model_decision(
+            {
+                "read_identities": [],
+                "loop_stop": "PLANNING_REPEATED_READ_REQUEST",
+            }
+        )
+        == "PLANNING_REPEATED_READ_REQUEST"
+    )
 
 
 def test_fixture_manifests_are_identical_across_preparations() -> None:
@@ -314,10 +317,7 @@ def _report_with_summaries(*summaries: EvidenceSummary) -> str:
         blocks.append("```json\n")
         blocks.append(json.dumps(summary, indent=2))
         blocks.append("\n```\n")
-        blocks.append(
-            f"Locator debug: {summary['debug_trace_locator']}\n"
-            f"Locator transcript: {summary['transcript_locator']}\n"
-        )
+        blocks.append(f"Locator debug: {summary['debug_trace_locator']}\nLocator transcript: {summary['transcript_locator']}\n")
     return "".join(blocks)
 
 
@@ -336,9 +336,7 @@ def test_verify_report_fu4a_predicate(tmp_path: Path, monkeypatch: pytest.Monkey
     verify_report(report, require=("fu4a",), implementation_sha="abc123")
 
 
-def test_verify_report_rejects_missing_fu5_qualifying_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_verify_report_rejects_missing_fu5_qualifying_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     report = tmp_path / "report.md"
     report.write_text(_report_with_summaries(_fu4a_summary(), _fu4b_summary()), encoding="utf-8")
 
@@ -453,9 +451,7 @@ def test_resolve_live_model_refuses_a_model_the_shipped_registry_does_not_admit(
         resolve_live_model()
 
 
-def test_agent_wrapper_uses_resolved_model_not_hardcoded_literal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_agent_wrapper_uses_resolved_model_not_hardcoded_literal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPTIMUS_AGENT_MODEL", "anthropic/claude-haiku-5.5")
     workspace = tmp_path / "ws"
     prepare_single_pass(workspace, agent_exe="C:/fake/optimus-agent.exe", model=resolve_live_model())

@@ -70,8 +70,21 @@ BATCH: Final = 10
 STATE_LOCK_SECONDS: Final = 10.0
 EXPORT_LOCK_SECONDS: Final = 120.0  # another host's export of the same project finishes first
 EXPORT_TRIES: Final = 3
-_SYNC_MARKERS: Final = ("onedrive", "dropbox", "google drive", "googledrive", "my drive", "icloud drive", "iclouddrive", "box sync",
-                        "pcloud", "nextcloud", "owncloud", "sync.com", "mega")
+_SYNC_MARKERS: Final = (
+    "onedrive",
+    "dropbox",
+    "google drive",
+    "googledrive",
+    "my drive",
+    "icloud drive",
+    "iclouddrive",
+    "box sync",
+    "pcloud",
+    "nextcloud",
+    "owncloud",
+    "sync.com",
+    "mega",
+)
 
 
 def os_reason(failure: OSError, path: Path) -> str:
@@ -93,9 +106,14 @@ class RecoveryError(Exception):
 
 
 @contextlib.contextmanager
-def _file_lock(path: Path, *, wait: float = STATE_LOCK_SECONDS, code: str = "RECOVERY_STATE_BUSY",
-               message: str = "The recovery state is held by another process; try again shortly.",
-               fault_code: str = "RECOVERY_LOCK_FAILED") -> Iterator[None]:
+def _file_lock(
+    path: Path,
+    *,
+    wait: float = STATE_LOCK_SECONDS,
+    code: str = "RECOVERY_STATE_BUSY",
+    message: str = "The recovery state is held by another process; try again shortly.",
+    fault_code: str = "RECOVERY_LOCK_FAILED",
+) -> Iterator[None]:
     """An OS-held lock on a file shared by every process on this machine (Codex CP3 review 1, finding 2), through
     optimus_file_lock (#532): it ends only when its owner releases it, closes the file or dies, never by age, and the file
     is left in place. Another holder past `wait` is `code`; a lock call the OS refuses for any other reason is `fault_code`
@@ -138,8 +156,10 @@ def _opened_lock(path: Path, unopened: Callable[[OSError], Exception], **kwargs:
 
 
 def _state_unopened(path: Path) -> Callable[[OSError], Exception]:
-    return lambda failure: RecoveryError("RECOVERY_STATE_UNWRITABLE", f"The recovery state's lock file could not be opened "
-                                         f"({os_reason(failure, path)}); the earlier state is kept.")
+    return lambda failure: RecoveryError(
+        "RECOVERY_STATE_UNWRITABLE",
+        f"The recovery state's lock file could not be opened ({os_reason(failure, path)}); the earlier state is kept.",
+    )
 
 
 def _durable_json(path: Path, value: Any) -> None:
@@ -157,7 +177,9 @@ def _durable_json(path: Path, value: Any) -> None:
         raise
 
 
-def _pending_retired(retiring: Sequence[Any], entries: Sequence[Mapping[str, Any]], removed: set[str] | frozenset[str] = frozenset()) -> set[str]:
+def _pending_retired(
+    retiring: Sequence[Any], entries: Sequence[Mapping[str, Any]], removed: set[str] | frozenset[str] = frozenset()
+) -> set[str]:
     """Plan 12.16: the duplicates whose supersession was sent but never decided, to withdraw at restore. `removed` is what the
     restore withdraws or purges anyway. An attempt is withdrawn only when, in the restored state, the copy holds the duplicate at
     the attempt's version and its keeper at the named version survives (nothing the copy says is lost). When the copy holds the
@@ -173,8 +195,11 @@ def _pending_retired(retiring: Sequence[Any], entries: Sequence[Mapping[str, Any
         if (item, version) in live and keeper_version.isdigit() and (keeper_id, int(keeper_version)) in live:
             found.add(item)
         elif any(live_item == item for live_item, _v in live):
-            raise RecoveryError("RECOVERY_RETIREMENT_UNRESOLVED", "Not restored: a duplicate lesson in that copy was being merged "
-                                "into one the copy does not hold, and whether that merge happened is unknown. Nothing was changed.")
+            raise RecoveryError(
+                "RECOVERY_RETIREMENT_UNRESOLVED",
+                "Not restored: a duplicate lesson in that copy was being merged "
+                "into one the copy does not hold, and whether that merge happened is unknown. Nothing was changed.",
+            )
     return found
 
 
@@ -230,7 +255,7 @@ class StateFile:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return RecoveryState(self._project)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             raise RecoveryError("RECOVERY_STATE_CORRUPT", "The recovery state cannot be read; nothing was changed.") from None
         state = RecoveryState.from_json(data)
         if state.project != self._project:
@@ -245,8 +270,10 @@ class StateFile:
             try:
                 _durable_json(self.path, state.to_json())
             except OSError as failure:  # a full or read-only disk: an answer, never a raw error (Codex CP3 review 1, finding 2)
-                raise RecoveryError("RECOVERY_STATE_UNWRITABLE", f"The recovery state could not be saved "
-                                    f"({os_reason(failure, self.path)}); the earlier state is kept.") from None
+                raise RecoveryError(
+                    "RECOVERY_STATE_UNWRITABLE",
+                    f"The recovery state could not be saved ({os_reason(failure, self.path)}); the earlier state is kept.",
+                ) from None
             return state
 
 
@@ -357,8 +384,10 @@ class NoticeBacklog:
                 if target != current:
                     _durable_json(self.path, target)  # kept until acknowledged, however many (Codex CP3 review 2, finding 4)
                     if self._failing:  # only a real write shows the disk takes writes again; logged before the lock is released
-                        _LOG.warning("Memory notice backlog written again; %d held notice(s) or removal(s) were dropped at the "
-                                     "cap meanwhile", self._dropped)
+                        _LOG.warning(
+                            "Memory notice backlog written again; %d held notice(s) or removal(s) were dropped at the cap meanwhile",
+                            self._dropped,
+                        )
                     self._failing, self._dropped = False, 0
                 self._held.clear()
                 self._gone.clear()
@@ -369,8 +398,12 @@ class NoticeBacklog:
                     self._dropped += 1
             if (self._held or self._gone) and not self._failing:
                 self._failing = True
-                _LOG.warning("Memory notice backlog write failed (%s); holding %d notice(s) and %d removal(s) in this process",
-                             _failure_class(failure), len(self._held), len(self._gone))
+                _LOG.warning(
+                    "Memory notice backlog write failed (%s); holding %d notice(s) and %d removal(s) in this process",
+                    _failure_class(failure),
+                    len(self._held),
+                    len(self._gone),
+                )
             raise
 
 
@@ -419,19 +452,26 @@ def check_git_exclusion(destination: Path, git: Callable[..., str | None] = _git
             handle.write(b"*\n")
     probe = destination / "gen-probe" / "entries.jsonl"
     if git(destination, "check-ignore", "-q", "--", str(probe)) is None:
-        raise RecoveryError("RECOVERY_NOT_IGNORED", f"Git does not ignore {destination}, so recovery copies could be committed. "
-                            "Make sure no ignore rule re-includes it (a `!` pattern) and keep its `.gitignore` holding `*`. "
-                            "Nothing was written.")
+        raise RecoveryError(
+            "RECOVERY_NOT_IGNORED",
+            f"Git does not ignore {destination}, so recovery copies could be committed. "
+            "Make sure no ignore rule re-includes it (a `!` pattern) and keep its `.gitignore` holding `*`. "
+            "Nothing was written.",
+        )
     tracked = git(destination, "ls-files", "--", ".")
     if tracked is None or tracked.strip():
-        raise RecoveryError("RECOVERY_TRACKED", f"Git tracks files under {destination} (for example a forced add). Remove them from "
-                            "the index (`git rm --cached`) before recovery copies are written there. Nothing was written.")
+        raise RecoveryError(
+            "RECOVERY_TRACKED",
+            f"Git tracks files under {destination} (for example a forced add). Remove them from "
+            "the index (`git rm --cached`) before recovery copies are written there. Nothing was written.",
+        )
 
 
 def writer_lock(destination: Path) -> Any:
     """One writer per location, across every host sharing it: the same OS-held lock, never taken over by age."""
-    return _file_lock(destination / ".lock", wait=2.0, code="RECOVERY_BUSY",
-                      message="Another session is writing the recovery copy; try again shortly.")
+    return _file_lock(
+        destination / ".lock", wait=2.0, code="RECOVERY_BUSY", message="Another session is writing the recovery copy; try again shortly."
+    )
 
 
 def _fsync_dir(directory: Path) -> None:
@@ -463,8 +503,13 @@ def memory_md(entries: list[dict[str, Any]], name: str, *, imported: str = "impo
     wrote `agent` for it (`imported="agent"`), which `entry_points` still accepts."""
     active = [shaped["entry"] for shaped in entries if shaped["entry"]["status"] == "active" and shaped["entry"]["trust"] != "off"]
     other = len(entries) - len(active)
-    lines = ["# Project memory", "", f"Optimus recovery copy `{name}`: this project's active memory items. Same-drive plaintext, not "
-             "a backup. Restore it into an empty store with `/memory restore " + name + "`.", ""]
+    lines = [
+        "# Project memory",
+        "",
+        f"Optimus recovery copy `{name}`: this project's active memory items. Same-drive plaintext, not "
+        "a backup. Restore it into an empty store with `/memory restore " + name + "`.",
+        "",
+    ]
     for entry in sorted(active, key=lambda e: e["item"]):
         added = time.strftime("%Y-%m-%d", time.gmtime(int(entry["stream_id"].split("-")[0]) / 1000))
         origin = {"user-authored": "user", "legacy-import": imported}.get(entry["trust"], "agent")
@@ -472,9 +517,13 @@ def memory_md(entries: list[dict[str, Any]], name: str, *, imported: str = "impo
         lines.append(f"- {statement} [id: {entry['item']}@{entry['version']}; origin: {origin}; kind: {entry['kind']}; added: {added}]")
     if not active:
         lines.append("- (no active items)")
-    lines += ["", "## Index", "", "- [[manifest.json]]: the generation, its seal and deletion frontier",
-              f"- [[entries.jsonl]]: every item's latest event as the store signed it; {other} withdrawn, deleted or off item(s) "
-              "carry no text"]
+    lines += [
+        "",
+        "## Index",
+        "",
+        "- [[manifest.json]]: the generation, its seal and deletion frontier",
+        f"- [[entries.jsonl]]: every item's latest event as the store signed it; {other} withdrawn, deleted or off item(s) carry no text",
+    ]
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
@@ -485,33 +534,44 @@ def entry_points(entries: list[dict[str, Any]], name: str) -> tuple[bytes, bytes
     return memory_md(entries, name), memory_md(entries, name, imported="agent")
 
 
-def checked_generation(manifest_bytes: bytes, body: bytes, entry_point: bytes, name: str,
-                       project: str | None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def checked_generation(
+    manifest_bytes: bytes, body: bytes, entry_point: bytes, name: str, project: str | None
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """A generation's manifest and entries from its three files' bytes, checked by the host: its format and layout, its project
     (when given), its entries' digest and metadata binding, and an entry point that is exactly one its entries give. The seal
     over the entries and the metadata is the Gateway's check."""
     try:
         manifest = json.loads(manifest_bytes.decode("utf-8"))
         entries = [json.loads(line) for line in body.splitlines() if line.strip()]
-    except (UnicodeDecodeError, ValueError):
+    except UnicodeDecodeError, ValueError:
         raise RecoveryError("RECOVERY_GENERATION_DAMAGED", "That generation's files cannot be read; it is not used.") from None
     metadata = manifest.get("metadata") if isinstance(manifest, dict) else None
-    if (not isinstance(manifest, dict) or manifest.get("format") != FORMAT or not isinstance(metadata, dict)
-            or metadata.get("format") != FORMAT or (project is not None and metadata.get("project") != project)
-            or not isinstance(metadata.get("layout"), list) or tuple(metadata["layout"]) != LAYOUT):  # shapes checked first
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("format") != FORMAT
+        or not isinstance(metadata, dict)
+        or metadata.get("format") != FORMAT
+        or (project is not None and metadata.get("project") != project)
+        or not isinstance(metadata.get("layout"), list)
+        or tuple(metadata["layout"]) != LAYOUT
+    ):  # shapes checked first
         raise RecoveryError("RECOVERY_GENERATION_FOREIGN", "That generation is not this project's, or not a format this host reads.")
     try:
         bound = bind_digest(metadata)
-    except (TypeError, ValueError):
-        raise RecoveryError("RECOVERY_GENERATION_DAMAGED", "That generation's manifest is not in the copy's form; it is not used.") from None
+    except TypeError, ValueError:
+        raise RecoveryError(
+            "RECOVERY_GENERATION_DAMAGED", "That generation's manifest is not in the copy's form; it is not used."
+        ) from None
     if hashlib.sha256(body).hexdigest() != manifest.get("entries_sha256") or bound != manifest.get("bind"):
         raise RecoveryError("RECOVERY_GENERATION_DAMAGED", "That generation's files do not match its manifest; it is not used.")
     if not all(isinstance(shaped, dict) and isinstance(shaped.get("entry"), dict) for shaped in entries):
         raise RecoveryError("RECOVERY_GENERATION_DAMAGED", "That generation's entries are not in the copy's form; it is not used.")
     try:
         points = entry_points(entries, name)
-    except (KeyError, TypeError, ValueError, AttributeError):
-        raise RecoveryError("RECOVERY_GENERATION_DAMAGED", "That generation's entries are not in the copy's form; it is not used.") from None
+    except KeyError, TypeError, ValueError, AttributeError:
+        raise RecoveryError(
+            "RECOVERY_GENERATION_DAMAGED", "That generation's entries are not in the copy's form; it is not used."
+        ) from None
     if entry_point not in points:
         raise RecoveryError("RECOVERY_GENERATION_DAMAGED", "That generation's MEMORY.md does not match its entries; it is not used.")
     return manifest, entries
@@ -539,9 +599,19 @@ def generations(destination: Path) -> list[Generation]:
                 continue
             project = manifest["metadata"]["project"]
             entry = registry_entry(manifest["metadata"].get("registry"), project) or {}
-            found.append(Generation(directory.name, manifest["head"], manifest["count"], manifest["frontier"]["deletions"],
-                                    manifest["metadata"]["created_ms"], manifest["seal"], project, str(entry.get("key", ""))))
-        except (OSError, ValueError, KeyError, TypeError):
+            found.append(
+                Generation(
+                    directory.name,
+                    manifest["head"],
+                    manifest["count"],
+                    manifest["frontier"]["deletions"],
+                    manifest["metadata"]["created_ms"],
+                    manifest["seal"],
+                    project,
+                    str(entry.get("key", "")),
+                )
+            )
+        except OSError, ValueError, KeyError, TypeError:
             continue
     return sorted(found, key=lambda g: (g.created_ms, g.name), reverse=True)
 
@@ -568,8 +638,15 @@ def read_generation(directory: Path, project: str | None) -> tuple[dict[str, Any
 class Recovery:
     """One project's recovery copy, shared by every session of that project in this host."""
 
-    def __init__(self, store: Any, state: StateFile, *, registry: Callable[[], dict[str, Any]] | None = None,
-                 clock: Callable[[], int] = lambda: int(time.time() * 1000), git: Callable[..., str | None] = _git) -> None:
+    def __init__(
+        self,
+        store: Any,
+        state: StateFile,
+        *,
+        registry: Callable[[], dict[str, Any]] | None = None,
+        clock: Callable[[], int] = lambda: int(time.time() * 1000),
+        git: Callable[..., str | None] = _git,
+    ) -> None:
         self._store, self._state, self._registry, self._clock, self._git = store, state, registry, clock, git
         self._lock = threading.Lock()
         self._required: tuple[float, bool] | None = None
@@ -582,6 +659,7 @@ class Recovery:
     def written(self, action: str, item: str) -> None:
         """A confirmed change: the project holds memory, the copy is dirty and its revision moves; a withdrawal or purge also
         marks every older generation for cleanup."""
+
         def change(state: RecoveryState) -> None:
             state.held_memory = True
             state.dirty = True
@@ -599,6 +677,7 @@ class Recovery:
                     state.withdrawn.append(item)
                     del state.withdrawn[:-10_000]
                 state.retiring[:] = [entry for entry in state.retiring if entry[0] != item]  # decided: it is retired
+
         self._state.update(change)
 
     def retiring(self, item: str, version: int, keeper: str) -> None:
@@ -611,6 +690,7 @@ class Recovery:
             if attempt not in state.retiring:
                 state.retiring.append(attempt)
                 del state.retiring[:-10_000]
+
         self._state.update(change)
 
     def retire_refused(self, item: str, version: int, keeper: str) -> None:
@@ -621,16 +701,19 @@ class Recovery:
         def change(state: RecoveryState) -> None:
             if attempt in state.retiring:
                 state.retiring.remove(attempt)
+
         self._state.update(change)
 
     def purging(self, item: str) -> None:
         """Before a purge is dispatched (Codex CP3 review 2, finding 1): the host durably records that it may happen, so a journal
         lost after the Gateway's intent record still cannot let a restore bring the item's text back."""
+
         def change(state: RecoveryState) -> None:
             if item not in state.purged:
                 state.purged.append(item)
             state.dirty = True
             state.revision += 1
+
         self._state.update(change)
 
     def purge_refused(self, item: str) -> None:
@@ -658,8 +741,10 @@ class Recovery:
         try:
             destination.mkdir(parents=True, exist_ok=True)
         except OSError as failure:
-            raise RecoveryError("RECOVERY_LOCATION_UNWRITABLE", f"{destination} could not be created ({os_reason(failure, destination)})."
-                                " Nothing was changed.") from None
+            raise RecoveryError(
+                "RECOVERY_LOCATION_UNWRITABLE",
+                f"{destination} could not be created ({os_reason(failure, destination)}). Nothing was changed.",
+            ) from None
         canonical = str(destination.resolve())
 
         def change(state: RecoveryState) -> None:
@@ -668,6 +753,7 @@ class Recovery:
             state.destination = canonical
             state.sync_consent = canonical if sync_consent else None
             state.dirty = True
+
         self._state.update(change)
 
     # --- export --------------------------------------------------------------------------------------------------------
@@ -681,18 +767,29 @@ class Recovery:
                 raise RecoveryError("RECOVERY_NOT_SET_UP", "No recovery location is set up for this project: `/memory export` sets one up.")
             destination = Path(state.destination)
             if not destination.is_dir():
-                raise RecoveryError("RECOVERY_LOCATION_MISSING", f"The recovery location {destination} is gone; it is not replaced "
-                                    "automatically. `/memory export` from a trusted worktree offers to move it there.")
+                raise RecoveryError(
+                    "RECOVERY_LOCATION_MISSING",
+                    f"The recovery location {destination} is gone; it is not replaced "
+                    "automatically. `/memory export` from a trusted worktree offers to move it there.",
+                )
             if sync_root(destination) and state.sync_consent != state.destination:
-                raise RecoveryError("RECOVERY_SYNC_CONSENT", f"{destination} is in a synced folder; its copies may be kept by the sync "
-                                    "service. Confirm with `/memory export` first. Nothing was written.")
+                raise RecoveryError(
+                    "RECOVERY_SYNC_CONSENT",
+                    f"{destination} is in a synced folder; its copies may be kept by the sync "
+                    "service. Confirm with `/memory export` first. Nothing was written.",
+                )
             try:
                 generation = self._export(state, destination)
             except RecoveryError as failure:
                 raise self._recorded(failure) from None
             except OSError as failure:  # not recorded as exported; one renamed into place first is retired like any older copy
-                raise self._recorded(RecoveryError("RECOVERY_WRITE_FAILED", f"The recovery copy could not be written to {destination} "
-                                                   f"({os_reason(failure, destination)}). The last copy is kept.")) from None
+                raise self._recorded(
+                    RecoveryError(
+                        "RECOVERY_WRITE_FAILED",
+                        f"The recovery copy could not be written to {destination} "
+                        f"({os_reason(failure, destination)}). The last copy is kept.",
+                    )
+                ) from None
             self._clean_prior()
             return generation
 
@@ -711,30 +808,52 @@ class Recovery:
         check_git_exclusion(destination, self._git)
         destination.mkdir(parents=True, exist_ok=True)
         created = self._clock()
-        metadata = {"format": FORMAT, "project": self._store.project, "created_ms": created, "layout": list(LAYOUT),
-                    "excluded": sorted(set(state.withdrawn)), "registry": self._registry() if self._registry is not None else None}
+        metadata = {
+            "format": FORMAT,
+            "project": self._store.project,
+            "created_ms": created,
+            "layout": list(LAYOUT),
+            "excluded": sorted(set(state.withdrawn)),
+            "registry": self._registry() if self._registry is not None else None,
+        }
         # `registry` is the whole registry snapshot: a lost registry is repaired from it, every project's mapping intact
         bind = bind_digest(metadata)
         entries, final = self._read_generation(bind)
         if not entries and state.held_memory:
-            raise RecoveryError("RECOVERY_REQUIRED", "The memory store holds nothing for this project although it held memory before. "
-                                "The recovery copy is kept; restore it with `/memory restore`.")
+            raise RecoveryError(
+                "RECOVERY_REQUIRED",
+                "The memory store holds nothing for this project although it held memory before. "
+                "The recovery copy is kept; restore it with `/memory restore`.",
+            )
         name = f"gen-{created}-{final['seal'][:12]}"
         with writer_lock(destination):
-            body = b"".join(json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii") + b"\n"
-                            for entry in entries)
-            manifest = {"format": FORMAT, "metadata": metadata, "bind": bind, "bind_mac": final["bind_mac"], "head": final["head"],
-                        "frontier": final["frontier"], "journal": final["journal"], "seal": final["seal"], "count": len(entries),
-                        "entries_sha256": hashlib.sha256(body).hexdigest()}
+            body = b"".join(
+                json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii") + b"\n" for entry in entries
+            )
+            manifest = {
+                "format": FORMAT,
+                "metadata": metadata,
+                "bind": bind,
+                "bind_mac": final["bind_mac"],
+                "head": final["head"],
+                "frontier": final["frontier"],
+                "journal": final["journal"],
+                "seal": final["seal"],
+                "count": len(entries),
+                "entries_sha256": hashlib.sha256(body).hexdigest(),
+            }
             manifest_bytes = json.dumps(manifest, sort_keys=True, indent=1, ensure_ascii=True).encode("ascii")
             entry_point = memory_md(entries, name)
             published = destination / name
             if published.is_dir():  # the same name: an export repeated in the same millisecond, or a rename whose record was lost
                 held = [_read_or_none(published / file) for file in ("entries.jsonl", "MEMORY.md", "manifest.json")]
                 if held != [body, entry_point, manifest_bytes]:  # every file, not the manifest alone (Codex CP3 review 1, finding 1)
-                    raise RecoveryError("RECOVERY_GENERATION_DAMAGED", f"A recovery copy named {name} is already in {destination} "
-                                        "but differs from what was read; it was not replaced or counted, and no older copy was "
-                                        "removed.")
+                    raise RecoveryError(
+                        "RECOVERY_GENERATION_DAMAGED",
+                        f"A recovery copy named {name} is already in {destination} "
+                        "but differs from what was read; it was not replaced or counted, and no older copy was "
+                        "removed.",
+                    )
             else:
                 staging = destination / f".staging-{secrets.token_hex(8)}"
                 staging.mkdir()
@@ -759,6 +878,7 @@ class Recovery:
             current.dirty = current.revision != state.revision  # a change during the export is not in this generation
             current.failure = None
             current.cleanup_pending = [item for item in current.cleanup_pending if item not in pending]
+
         self._state.update(change)
         return Generation(name, final["head"], len(entries), final["frontier"]["deletions"], created, final["seal"])
 
@@ -776,8 +896,14 @@ class Recovery:
             at = pin
             try:
                 while True:
-                    reply = self._store.call("export", project=self._store.project, limit=PAGE, bind=bind,
-                                             **({"pin": at} if at else {}), **({"cursor": cursor} if cursor else {}))
+                    reply = self._store.call(
+                        "export",
+                        project=self._store.project,
+                        limit=PAGE,
+                        bind=bind,
+                        **({"pin": at} if at else {}),
+                        **({"cursor": cursor} if cursor else {}),
+                    )
                     entries += reply["entries"]
                     heads.add(reply["head"])
                     at = reply["head"]
@@ -800,12 +926,14 @@ class Recovery:
         published = [path.name for path in destination.glob("gen-*") if path.is_dir()]
         ordered = sorted((g.name for g in generations(destination) if g.name != keep), reverse=True)
         unreadable = [name for name in published if name not in ordered and name != keep]
-        doomed = ordered + unreadable if all_older else ordered[KEEP_GENERATIONS - 1:] + unreadable
+        doomed = ordered + unreadable if all_older else ordered[KEEP_GENERATIONS - 1 :] + unreadable
         for name in doomed:
             shutil.rmtree(destination / name, ignore_errors=True)
             if (destination / name).exists():
-                raise RecoveryError("RECOVERY_CLEANUP_FAILED", f"An older recovery copy ({name}) could not be removed; "
-                                    "withdrawn text may remain in it. Cleanup stays pending.")
+                raise RecoveryError(
+                    "RECOVERY_CLEANUP_FAILED",
+                    f"An older recovery copy ({name}) could not be removed; withdrawn text may remain in it. Cleanup stays pending.",
+                )
 
     def _clean_prior(self) -> None:
         """Remove the managed copies left in earlier locations; a location leaves the inventory once none is left in it."""
@@ -858,20 +986,28 @@ class Recovery:
             raise RecoveryError("RECOVERY_GENERATION_UNKNOWN", f"There is no recovery generation `{name}` here.")
         project = self._store.project
         if chosen.project == project:
-            raise RecoveryError("RECOVERY_MAPPING_NOT_NEEDED", f"`{name}` is this project's own copy: `/memory restore {name}` restores it.")
+            raise RecoveryError(
+                "RECOVERY_MAPPING_NOT_NEEDED", f"`{name}` is this project's own copy: `/memory restore {name}` restores it."
+            )
         current = registry_entry(self._registry(), project) if self._registry is not None else None
         if not current or not chosen.registry_key or chosen.registry_key != current.get("key"):
-            raise RecoveryError("RECOVERY_MAPPING_MISMATCH", "That copy was written for another workspace's registration; nothing was "
-                                "restored.")
+            raise RecoveryError(
+                "RECOVERY_MAPPING_MISMATCH", "That copy was written for another workspace's registration; nothing was restored."
+            )
         claims = {g.project for g in found if g.registry_key == chosen.registry_key and g.project != project}
         if len(claims) > 1 or (state.mapped_from is not None and state.mapped_from != chosen.project):
-            raise RecoveryError("RECOVERY_MAPPING_REJECTED", "Not restored: more than one earlier project claims this one ("
-                                + ", ".join(sorted(claims | ({state.mapped_from} if state.mapped_from else set()))) + "), so no "
-                                "mapping is chosen for you. Nothing was changed.")
+            raise RecoveryError(
+                "RECOVERY_MAPPING_REJECTED",
+                "Not restored: more than one earlier project claims this one ("
+                + ", ".join(sorted(claims | ({state.mapped_from} if state.mapped_from else set())))
+                + "), so no "
+                "mapping is chosen for you. Nothing was changed.",
+            )
         return chosen.project
 
-    def restore(self, name: str, *, seal: str, directory: Path | None = None, source: str | None = None,
-                workspace: Path | None = None) -> dict[str, Any]:
+    def restore(
+        self, name: str, *, seal: str, directory: Path | None = None, source: str | None = None, workspace: Path | None = None
+    ) -> dict[str, Any]:
         """Restore exactly the generation the user confirmed (its seal must match: Codex CP3 review 1, finding 3) into the empty
         store, after checking its registry mapping is this project's current one. Then, before anything is written, each restored
         live item's pinned files are validated in `workspace` (plan v5 Recovery: "validate anchors"; Codex CP4 review 2, F8);
@@ -880,34 +1016,62 @@ class Recovery:
         metadata, refuses a project holding anything, applies the deletion journal and this host's later deletions, and publishes
         only on the last batch."""
         if source is not None and (directory is None or self.mapping_source(name, directory.parent) != source):  # rechecked now
-            raise RecoveryError("RECOVERY_MAPPING_REJECTED", "Not restored: the mapping you confirmed no longer holds. Nothing was changed.")
-        manifest, entries = (read_generation(directory, source or self._store.project) if directory is not None
-                             else self.read_generation(name, source=source))
+            raise RecoveryError(
+                "RECOVERY_MAPPING_REJECTED", "Not restored: the mapping you confirmed no longer holds. Nothing was changed."
+            )
+        manifest, entries = (
+            read_generation(directory, source or self._store.project)
+            if directory is not None
+            else self.read_generation(name, source=source)
+        )
         if manifest["seal"] != seal:
-            raise RecoveryError("RECOVERY_GENERATION_CHANGED", f"`{name}` is not the copy you confirmed (it changed meanwhile). "
-                                "Nothing was restored.")
+            raise RecoveryError(
+                "RECOVERY_GENERATION_CHANGED", f"`{name}` is not the copy you confirmed (it changed meanwhile). Nothing was restored."
+            )
         project = self._store.project
         snapshot = manifest["metadata"].get("registry")
         mapped = registry_entry(snapshot, source or project) if isinstance(snapshot, dict) else None
         current = registry_entry(self._registry(), project) if self._registry is not None else None
         if current and mapped and mapped.get("key") != current.get("key"):
-            raise RecoveryError("RECOVERY_MAPPING_MISMATCH", "That copy was written for another workspace's registration; nothing was restored.")
+            raise RecoveryError(
+                "RECOVERY_MAPPING_MISMATCH", "That copy was written for another workspace's registration; nothing was restored."
+            )
         known = self._state.load()
         removed = set(known.withdrawn) | set(known.purged)
         withdrawn, purged = sorted(set(known.withdrawn) | _pending_retired(known.retiring, entries, removed)), sorted(set(known.purged))
         held, changed = check_anchors(entries, workspace, excluded=set(withdrawn) | set(purged))
-        batches = [entries[n:n + BATCH] for n in range(0, len(entries), BATCH)] or [[]]
+        batches = [entries[n : n + BATCH] for n in range(0, len(entries), BATCH)] or [[]]
         if len(batches[-1]) == BATCH:
             batches.append([])
         mapping = {"source": source} if source is not None else {}
         with self._store.lease(guarded=False) as token:
             for number, batch in enumerate(batches[:-1]):
-                self._store.call("restore", project=self._store.project, token=token, generation=seal, batch=number, final=False,
-                                 entries=batch, **mapping)
+                self._store.call(
+                    "restore",
+                    project=self._store.project,
+                    token=token,
+                    generation=seal,
+                    batch=number,
+                    final=False,
+                    entries=batch,
+                    **mapping,
+                )
             reply: dict[str, Any] = self._store.call(
-                "restore", project=self._store.project, token=token, generation=seal, batch=len(batches) - 1, final=True,
-                entries=batches[-1], head=manifest["head"], frontier=manifest["frontier"], withdrawn=withdrawn, bind=manifest["bind"],
-                journal=manifest["journal"], purged=purged, **mapping)
+                "restore",
+                project=self._store.project,
+                token=token,
+                generation=seal,
+                batch=len(batches) - 1,
+                final=True,
+                entries=batches[-1],
+                head=manifest["head"],
+                frontier=manifest["frontier"],
+                withdrawn=withdrawn,
+                bind=manifest["bind"],
+                journal=manifest["journal"],
+                purged=purged,
+                **mapping,
+            )
         self._required = None
 
         def change(state: RecoveryState) -> None:
@@ -915,6 +1079,7 @@ class Recovery:
             state.dirty = True
             if source is not None:
                 state.mapped_from = source
+
         self._state.update(change)
         return {**reply, "anchors": {"held": held, "changed": changed}}
 
@@ -926,8 +1091,10 @@ class Recovery:
         except RecoveryError as failure:
             return failure.message
         if state.destination is None:
-            return ("Recovery copy: not set up. `/memory export` sets up one same-drive plaintext copy in this worktree's "
-                    "`.optimus/memory-recovery/` (not a backup).")
+            return (
+                "Recovery copy: not set up. `/memory export` sets up one same-drive plaintext copy in this worktree's "
+                "`.optimus/memory-recovery/` (not a backup)."
+            )
         lines = [f"Recovery copy: {state.destination}"]
         if not Path(state.destination).is_dir():
             lines.append("the location is gone; `/memory export` offers to move it")
@@ -944,8 +1111,10 @@ class Recovery:
             lines.append("earlier locations still holding copies: " + ", ".join(state.prior))
         if state.failure:
             lines.append(f"last attempt failed: {state.failure}")
-        lines.append("same-drive plaintext, not a backup; authorized TEST or shell commands can read it; synced or copied files "
-                     "cannot be erased by Optimus")
+        lines.append(
+            "same-drive plaintext, not a backup; authorized TEST or shell commands can read it; synced or copied files "
+            "cannot be erased by Optimus"
+        )
         return "; ".join(lines) + "."
 
 
@@ -954,9 +1123,22 @@ class RegistryRecovery:
     generation in this workspace's recovery location whose metadata the Gateway authenticates (`verify_bind`), and only for this
     workspace's own registry key; then the store is restored from it if it is empty. Nothing else is available meanwhile."""
 
-    def __init__(self, workspace: Path, *, key: str, restore_registry: Callable[[dict[str, Any]], None],
-                 open_store: Callable[[str], Any], state_for: Callable[[str], StateFile]) -> None:
-        self.workspace, self._key, self._restore_registry, self._open_store, self._state_for = workspace, key, restore_registry, open_store, state_for
+    def __init__(
+        self,
+        workspace: Path,
+        *,
+        key: str,
+        restore_registry: Callable[[dict[str, Any]], None],
+        open_store: Callable[[str], Any],
+        state_for: Callable[[str], StateFile],
+    ) -> None:
+        self.workspace, self._key, self._restore_registry, self._open_store, self._state_for = (
+            workspace,
+            key,
+            restore_registry,
+            open_store,
+            state_for,
+        )
 
     def generations(self) -> list[Generation]:
         return generations(location(self.workspace))
@@ -975,10 +1157,14 @@ class RegistryRecovery:
         if manifest["seal"] != seal:
             raise RecoveryError("RECOVERY_GENERATION_CHANGED", f"`{name}` is not the copy you confirmed; nothing was restored.")
         if mapped.get("key") != self._key or mapped.get("project_id") != project:
-            raise RecoveryError("RECOVERY_MAPPING_MISMATCH", "That copy was written for another workspace's registration; nothing was restored.")
+            raise RecoveryError(
+                "RECOVERY_MAPPING_MISMATCH", "That copy was written for another workspace's registration; nothing was restored."
+            )
         store = self._open_store(project)
         if not store.call("verify_bind", project=project, bind=manifest["bind"], mac=manifest["bind_mac"])["valid"]:
-            raise RecoveryError("RECOVERY_GENERATION_UNAUTHENTIC", "The memory store did not write that copy's manifest; nothing was restored.")
+            raise RecoveryError(
+                "RECOVERY_GENERATION_UNAUTHENTIC", "The memory store did not write that copy's manifest; nothing was restored."
+            )
         # the whole authenticated snapshot, so every other project keeps its identity too (Codex CP3 review 2, finding 3)
         self._restore_registry(snapshot)
         rows, _cursor = store.items("project", limit=1)
@@ -991,8 +1177,7 @@ class RegistryRecovery:
         return f"Restored the project registry and {reply.get('restored', 0)} items from `{name}`."
 
 
-def check_anchors(entries: list[dict[str, Any]], workspace: Path | None, *,
-                  excluded: set[str]) -> tuple[list[list[Any]], list[list[Any]]]:
+def check_anchors(entries: list[dict[str, Any]], workspace: Path | None, *, excluded: set[str]) -> tuple[list[list[Any]], list[list[Any]]]:
     """Each live item's newest restored version that rests on workspace files (`file:` lineage), checked now in `workspace`
     through the anchor file policy: ([item, version] whose files hold, [item, version, path] whose file changed, is gone or is no
     longer readable as an anchor). Items this host already withdrew or purged are not checked: they will not be served."""
@@ -1008,8 +1193,11 @@ def check_anchors(entries: list[dict[str, Any]], workspace: Path | None, *,
     changed: list[list[Any]] = []
     for item, entry in sorted(newest.items()):
         lineage = entry.get("lineage") or ()
-        if item in excluded or entry.get("status") not in ("active", "reverify") or not any(
-                ref.startswith(memory_serving.FILE_PREFIX) for ref in lineage):
+        if (
+            item in excluded
+            or entry.get("status") not in ("active", "reverify")
+            or not any(ref.startswith(memory_serving.FILE_PREFIX) for ref in lineage)
+        ):
             continue
         path = memory_serving.changed_file(lineage, workspace, policy)
         if path is None:

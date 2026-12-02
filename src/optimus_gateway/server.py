@@ -150,8 +150,7 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
         tool_dependencies = self.tool_dependencies
         serves_index = path == _INDEX_PATH and self.config.memory_index is not None
         serves_memory = path == _MEMORY_PATH and self.config.memory_store is not None
-        if (path not in _CORE_ROUTES and not serves_index and not serves_memory
-                and not _serves_tool_path(path, tool_dependencies)):
+        if path not in _CORE_ROUTES and not serves_index and not serves_memory and not _serves_tool_path(path, tool_dependencies):
             self._reject_unhandled_post()
             return
         if path == _IDENTITY_PATH:
@@ -196,7 +195,7 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
         raw_body = self.rfile.read(content_length) if content_length else b"{}"
         try:
             request_body = json.loads(raw_body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except UnicodeDecodeError, json.JSONDecodeError:
             self._finish(path, HTTPStatus.BAD_REQUEST, {"error": "invalid JSON"})
             return
         if not isinstance(request_body, dict):
@@ -289,8 +288,11 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
             kept: list[bytes] = []
             _discard_rejected_post_body(self.rfile, self.connection, length, deadline, kept)
         except _RejectedPostError as rejection:
-            code = {HTTPStatus.UNAUTHORIZED: "UNAUTHORIZED", HTTPStatus.REQUEST_ENTITY_TOO_LARGE: "REQUEST_TOO_LARGE",
-                    HTTPStatus.REQUEST_TIMEOUT: "REPORT_TIMEOUT"}.get(rejection.status, "REQUEST_INVALID")
+            code = {
+                HTTPStatus.UNAUTHORIZED: "UNAUTHORIZED",
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE: "REQUEST_TOO_LARGE",
+                HTTPStatus.REQUEST_TIMEOUT: "REPORT_TIMEOUT",
+            }.get(rejection.status, "REQUEST_INVALID")
             status, body = usage_report_contract.error_body(code)
         else:
             status, body = handle_usage_report_request(raw_body=b"".join(kept), config=self.config)
@@ -315,8 +317,11 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
             kept: list[bytes] = []
             _discard_rejected_post_body(self.rfile, self.connection, length, deadline, kept)
         except _RejectedPostError as rejection:
-            code = {HTTPStatus.UNAUTHORIZED: "UNAUTHORIZED", HTTPStatus.REQUEST_ENTITY_TOO_LARGE: "REQUEST_TOO_LARGE",
-                    HTTPStatus.REQUEST_TIMEOUT: "INDEX_TIMEOUT"}.get(rejection.status, "REQUEST_INVALID")
+            code = {
+                HTTPStatus.UNAUTHORIZED: "UNAUTHORIZED",
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE: "REQUEST_TOO_LARGE",
+                HTTPStatus.REQUEST_TIMEOUT: "INDEX_TIMEOUT",
+            }.get(rejection.status, "REQUEST_INVALID")
             status, body = int(rejection.status), memory_index_contract.error_body(code)
         else:
             status, body = service.handle(b"".join(kept), deadline=_monotonic() + memory_index_contract.DEADLINE_SECONDS)
@@ -341,8 +346,11 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
             kept: list[bytes] = []
             _discard_rejected_post_body(self.rfile, self.connection, length, deadline, kept)
         except _RejectedPostError as rejection:
-            code = {HTTPStatus.UNAUTHORIZED: "UNAUTHORIZED", HTTPStatus.REQUEST_ENTITY_TOO_LARGE: "REQUEST_TOO_LARGE",
-                    HTTPStatus.REQUEST_TIMEOUT: "MEMORY_TIMEOUT"}.get(rejection.status, "REQUEST_INVALID")
+            code = {
+                HTTPStatus.UNAUTHORIZED: "UNAUTHORIZED",
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE: "REQUEST_TOO_LARGE",
+                HTTPStatus.REQUEST_TIMEOUT: "MEMORY_TIMEOUT",
+            }.get(rejection.status, "REQUEST_INVALID")
             reply: Any = contextlib.nullcontext((int(rejection.status), memory_store_contract.error_body(code)))
         else:
             # Plan 12.16: an `episodes` page keeps its SQL row locks until this reply is written or fails to be; a failed send
@@ -383,8 +391,10 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
         names none has no expectation to protect; it is the bearer key's to authorize."""
         served = self.config.local_identity
         expected = self.headers.get(gateway_identity.HEADER)
-        return served is not None and expected is not None and not secrets.compare_digest(
-            expected.encode("utf-8", "replace"), served.identity.digest.encode("ascii")
+        return (
+            served is not None
+            and expected is not None
+            and not secrets.compare_digest(expected.encode("utf-8", "replace"), served.identity.digest.encode("ascii"))
         )
 
     def _refuse_other_identity(self, path: str) -> None:
@@ -401,8 +411,9 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
         route = path if path in _CORE_ROUTES or path in TOOL_ROUTE_PATHS else "unrecognized"
         with contextlib.suppress(Exception):  # noqa: BLE001 - a diagnostic never stops the refusal it describes
             request_diagnostics.write_log_line(json.dumps({"event": "gateway_identity_mismatch", "path": route}))
-        self._send_json(HTTPStatus.CONFLICT, {"error": "gateway_identity_mismatch"},
-                        write_deadline=_monotonic() + _REJECTED_POST_WRITE_SECONDS)
+        self._send_json(
+            HTTPStatus.CONFLICT, {"error": "gateway_identity_mismatch"}, write_deadline=_monotonic() + _REJECTED_POST_WRITE_SECONDS
+        )
         if oversized:
             # Stage the close so an outstanding body cannot cut off the queued response: closing with unread bytes
             # resets the connection. Nothing read here is kept, so the deadline is the only bound; it ends at the
@@ -444,7 +455,7 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
             if write_deadline is not None:
                 self._arm_write_deadline(write_deadline)
             self.wfile.write(payload)
-        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+        except BrokenPipeError, ConnectionAbortedError, ConnectionResetError:
             # The host stopped waiting before the reply. `_finish` already logged the outcome, so one line records the
             # lost reply instead of an unhandled traceback (#397 live Z2).
             self.close_connection = True

@@ -49,9 +49,7 @@ def _tool_payload(result: object) -> str:
         text = getattr(item, "text", None)
         if text:
             chunks.append(str(text))
-    structured = getattr(result, "structuredContent", None) or getattr(
-        result, "structured_content", None
-    )
+    structured = getattr(result, "structuredContent", None) or getattr(result, "structured_content", None)
     if structured is not None:
         chunks.append(json.dumps(structured, default=str))
     chunks.append(repr(result))
@@ -109,10 +107,7 @@ def redaction_ledger(tmp_path: Path):
                 store_admin_password=password,
             )
             manager = LifecycleManager(config, bootstrap)
-            conninfo = (
-                f"host=127.0.0.1 port={pg_port} user=handoff password={password} "
-                "dbname=postgres connect_timeout=5"
-            )
+            conninfo = f"host=127.0.0.1 port={pg_port} user=handoff password={password} dbname=postgres connect_timeout=5"
             try:
                 started = manager.start()
                 if not started.running:
@@ -285,10 +280,7 @@ def _scan_control_and_db(harness: dict, *canaries: str) -> None:
         for canary in canaries:
             assert canary not in text, f"canary leaked in {path.name}"
     with psycopg.connect(harness["conninfo"]) as conn:
-        rows = conn.execute(
-            "SELECT message_json::text, artifacts_json::text, content_sha256 "
-            "FROM evidence_handoff_entries"
-        ).fetchall()
+        rows = conn.execute("SELECT message_json::text, artifacts_json::text, content_sha256 FROM evidence_handoff_entries").fetchall()
     for row in rows:
         blob = "|".join("" if item is None else str(item) for item in row)
         for canary in canaries:
@@ -319,10 +311,7 @@ async def test_reviewer_success_sanitizes_canaries_and_supports_read(redaction_l
                 "parts": [
                     {
                         "kind": "text",
-                        "text": (
-                            f"ruling mentions {SECRET_CANARY} and {PII_CANARY} "
-                            f"path {leak_path}"
-                        ),
+                        "text": (f"ruling mentions {SECRET_CANARY} and {PII_CANARY} path {leak_path}"),
                     }
                 ]
             },
@@ -369,10 +358,7 @@ async def test_reviewer_success_sanitizes_canaries_and_supports_read(redaction_l
         if not _is_tool_error(read_result):
             break
         payload = _tool_payload(read_result).lower()
-        if not any(
-            needle in payload
-            for needle in ("connection failed", "connection abort", "connection timeout", "timeout expired")
-        ):
+        if not any(needle in payload for needle in ("connection failed", "connection abort", "connection timeout", "timeout expired")):
             break
         time.sleep(1.0)
     assert read_result is not None

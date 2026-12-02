@@ -217,7 +217,9 @@ def test_an_exact_variant_slug_matches_only_itself_and_what_lies_beneath_it(tmp_
     catalog, endpoints = _matching_catalog()
     endpoints["us/beta"]["data"]["endpoints"].insert(0, _endpoint("beta/bf16", "0.0000005", "0.000002", context=1, max_out=1, quant="bf16"))
     assert compare(snapshot, catalog, endpoints) == [], "beta/bf16 is a sibling, not beneath beta/fp8"
-    endpoints["us/beta"]["data"]["endpoints"].append(_endpoint("beta/fp8/eu", "0.000001", "0.000005", context=200000, max_out=64000, quant="fp8"))
+    endpoints["us/beta"]["data"]["endpoints"].append(
+        _endpoint("beta/fp8/eu", "0.000001", "0.000005", context=200000, max_out=64000, quant="fp8")
+    )
     assert [d.code for d in compare(snapshot, catalog, endpoints)] == ["SLUG_NOT_EXACT"]
 
 

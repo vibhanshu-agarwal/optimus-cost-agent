@@ -23,6 +23,7 @@ This is E2E regression testing with deterministic scoring — not LLM-judged eva
 remains a Gateway-routed extension). ``GoldenTask`` is the spec; the harness executes
 the agent and produces ``GoldenTaskResult``.
 """
+
 from __future__ import annotations
 
 import json

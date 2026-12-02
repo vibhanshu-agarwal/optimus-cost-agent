@@ -210,8 +210,7 @@ class TestSendAndCloseStdinSurviveAnAlreadyExitedChild:
         session._transcript = SimpleNamespace(record_outbound=lambda _payload: None)
         session._stderr_reader = SimpleNamespace(join=lambda timeout=None: None)
         session._stderr_lines = [
-            "optimus-agent: no launch approval found for this workspace. Review the effective "
-            "configuration and author one with:\n",
+            "optimus-agent: no launch approval found for this workspace. Review the effective configuration and author one with:\n",
             "  optimus-trust --workspace-root /tmp/ws approve --mode durable\n",
         ]
 
@@ -279,9 +278,7 @@ class TestFailSubprocessExitedWaitsForTheStderrReaderToDrain:
     read_next(), and send() all share this one call, not duplicated at each
     caller."""
 
-    def _make_session(
-        self, *, poll_result: int | None, stderr_after_join: list[str]
-    ) -> NdjsonSubprocessSession:
+    def _make_session(self, *, poll_result: int | None, stderr_after_join: list[str]) -> NdjsonSubprocessSession:
         session = _bare_session()
         session._stderr_lines = []
 
@@ -302,8 +299,7 @@ class TestFailSubprocessExitedWaitsForTheStderrReaderToDrain:
         session = self._make_session(
             poll_result=2,
             stderr_after_join=[
-                "optimus-agent: no launch approval found for this workspace. Review the effective "
-                "configuration and author one with:\n",
+                "optimus-agent: no launch approval found for this workspace. Review the effective configuration and author one with:\n",
                 "  optimus-trust --workspace-root /tmp/ws approve --mode durable\n",
             ],
         )

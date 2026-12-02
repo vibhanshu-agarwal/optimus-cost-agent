@@ -71,10 +71,7 @@ def test_mixed_artifact_dispositions(tmp_path: Path) -> None:
 
     # ACP crash-tail — promoted with truncated tail
     acp_path = runtime.temporary_capture_root / "c.ndjson"
-    acp_path.write_bytes(
-        b'{"sessionUpdate":"agent_message_chunk","n":1}\n'
-        b'{"sessionUpdate":"agent_message_chunk","content":"partial'
-    )
+    acp_path.write_bytes(b'{"sessionUpdate":"agent_message_chunk","n":1}\n{"sessionUpdate":"agent_message_chunk","content":"partial')
     r_acp = run_redaction_gate(
         source_path=acp_path,
         destination_root=dest,

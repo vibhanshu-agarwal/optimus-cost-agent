@@ -94,7 +94,11 @@ def load_groups(path: Path) -> GroupsConfig:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise CoverageGateError(f"cannot read groups file {path.name}: {type(exc).__name__}") from exc
-    if not isinstance(raw, dict) or raw.get("schema_version") != GROUPS_SCHEMA_VERSION or set(raw) - {"schema_version", "groups", "package_floors", "aggregate"}:
+    if (
+        not isinstance(raw, dict)
+        or raw.get("schema_version") != GROUPS_SCHEMA_VERSION
+        or set(raw) - {"schema_version", "groups", "package_floors", "aggregate"}
+    ):
         raise CoverageGateError("groups file: unsupported schema")
     groups = tuple(_floor(entry, where="group") for entry in raw.get("groups", []))
     package_floors = tuple(_floor(entry, where="package floor") for entry in raw.get("package_floors", []))
@@ -250,7 +254,7 @@ def candidate_identity(repo: Path) -> dict[str, object]:
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
         tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
         status = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
+    except OSError, subprocess.CalledProcessError:
         return {"git_head": None, "git_tree": None, "worktree_dirty": None}
     return {"git_head": head, "git_tree": tree, "worktree_dirty": bool(status.strip())}
 
@@ -322,7 +326,9 @@ def verdict(run: dict[str, object], measured: dict[str, object] | None, error: s
     if error is not None:
         failures.append(error)
     if measured is not None:
-        failures += [f"{row['name']} {row['percent']}% < {row['floor']}%" for row in measured["floors"] if row["enforced"] and not row["passed"]]
+        failures += [
+            f"{row['name']} {row['percent']}% < {row['floor']}%" for row in measured["floors"] if row["enforced"] and not row["passed"]
+        ]
     return {"passed": not failures, "failures": failures}
 
 
@@ -352,13 +358,17 @@ def main(argv: Sequence[str] | None = None, *, runner: Runner = _run_pytest, rep
         config, error = None, str(exc)
 
     if args.run_full_suite:
-        run = run_full_suite(repo, groups=args.groups, runner=runner) if config is not None else {"schema": RUN_RECORD_SCHEMA, "pytest_exit": None}
+        run = (
+            run_full_suite(repo, groups=args.groups, runner=runner)
+            if config is not None
+            else {"schema": RUN_RECORD_SCHEMA, "pytest_exit": None}
+        )
         data_file = repo / ".coverage"
     else:
         data_file = args.data_file
         try:
             run = json.loads(args.run_record.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             run, error = {"pytest_exit": None}, error or "run record missing or unreadable"
         else:
             if run.get("schema") != RUN_RECORD_SCHEMA or not data_file.is_file() or run.get("data_file_sha256") != _sha256(data_file):
@@ -383,7 +393,9 @@ def main(argv: Sequence[str] | None = None, *, runner: Runner = _run_pytest, rep
     for row in (measured or {}).get("floors", []):
         label = "required" if row["enforced"] else "informational"
         verdict_text = "PASS" if row["passed"] else "BELOW"
-        print(f"coverage {row['name']}: {row['compared']}% compared, {row['percent']:.4f}% measured (floor {row['floor']}%, {label}) {verdict_text}")
+        print(
+            f"coverage {row['name']}: {row['compared']}% compared, {row['percent']:.4f}% measured (floor {row['floor']}%, {label}) {verdict_text}"
+        )
     for failure in result["verdict"]["failures"]:
         print(f"coverage gate failure: {failure}", file=sys.stderr)
     return 0 if result["verdict"]["passed"] else 1

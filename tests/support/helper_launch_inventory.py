@@ -19,12 +19,34 @@ from pathlib import Path
 from tools.tracked_repository_files import tracked_repository_files
 
 LAUNCH_NAMES = {
-    "subprocess.Popen", "subprocess.run", "subprocess.check_output", "subprocess.check_call", "subprocess.call",
-    "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell",
-    "os.system", "os.popen", "os.startfile", "os.execv", "os.execve", "os.execvp", "os.execl", "os.execlp",
-    "os.spawnl", "os.spawnv", "os.spawnlp", "os.spawnvp",
-    "process_tree.popen", "process_tree.run_bounded", "run_bounded", "popen",
-    "multiprocessing.Process", "multiprocessing.Pool", "ProcessPoolExecutor", "stdio_client", "StdioServerParameters",
+    "subprocess.Popen",
+    "subprocess.run",
+    "subprocess.check_output",
+    "subprocess.check_call",
+    "subprocess.call",
+    "asyncio.create_subprocess_exec",
+    "asyncio.create_subprocess_shell",
+    "os.system",
+    "os.popen",
+    "os.startfile",
+    "os.execv",
+    "os.execve",
+    "os.execvp",
+    "os.execl",
+    "os.execlp",
+    "os.spawnl",
+    "os.spawnv",
+    "os.spawnlp",
+    "os.spawnvp",
+    "process_tree.popen",
+    "process_tree.run_bounded",
+    "run_bounded",
+    "popen",
+    "multiprocessing.Process",
+    "multiprocessing.Pool",
+    "ProcessPoolExecutor",
+    "stdio_client",
+    "StdioServerParameters",
 }
 DIRECTORIES = ("src", "tools")
 
@@ -43,8 +65,12 @@ _TAIL_NAMES = {"open_process", "subprocess_exec", "subprocess_shell", "posix_spa
 
 
 def _is_launch(name: str) -> bool:
-    return (name in LAUNCH_NAMES or name.endswith(".process_tree.popen") or name.endswith(".process_tree.run_bounded")
-            or name.rpartition(".")[2] in _TAIL_NAMES)
+    return (
+        name in LAUNCH_NAMES
+        or name.endswith(".process_tree.popen")
+        or name.endswith(".process_tree.run_bounded")
+        or name.rpartition(".")[2] in _TAIL_NAMES
+    )
 
 
 def _not_a_launch(tree: ast.AST) -> set[int]:

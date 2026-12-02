@@ -14,9 +14,32 @@ SOUND = {
     "name": "x",
     "stub": {"A": {"chat": [{"content": "hi"}]}, "B": {"chat": [{"delay": 5, "content": "late"}]}},
     "steps": [
-        {"id": "a", "prompt": "[s:A]", "answers": ["approve"], "expect": {"calls": ["chat A", "answer"], "stop": ["end_turn", "completed"], "usage": "reported", "files": {"d/": "<dir>", "d/f.py": "f\n"},
-                                                                                    "chat_models": ["m"], "text": ["a", "b"], "trace": [{"message": "planning turn settled", "data": {"read_byte_counts": [6]}}]}},
-        {"id": "b", "prompt": "[s:B]", "cancel": "in_model_call", "expect": {"calls": ["chat B"], "stop": ["cancelled", "cancelled"], "usage": "reported", "max_seconds": 5, "gaps": {"usage": "#750", "max_seconds": "#441"}}},
+        {
+            "id": "a",
+            "prompt": "[s:A]",
+            "answers": ["approve"],
+            "expect": {
+                "calls": ["chat A", "answer"],
+                "stop": ["end_turn", "completed"],
+                "usage": "reported",
+                "files": {"d/": "<dir>", "d/f.py": "f\n"},
+                "chat_models": ["m"],
+                "text": ["a", "b"],
+                "trace": [{"message": "planning turn settled", "data": {"read_byte_counts": [6]}}],
+            },
+        },
+        {
+            "id": "b",
+            "prompt": "[s:B]",
+            "cancel": "in_model_call",
+            "expect": {
+                "calls": ["chat B"],
+                "stop": ["cancelled", "cancelled"],
+                "usage": "reported",
+                "max_seconds": 5,
+                "gaps": {"usage": "#750", "max_seconds": "#441"},
+            },
+        },
     ],
 }
 
@@ -24,7 +47,9 @@ SOUND = {
 def test_every_tracked_scenario_file_is_listed_and_sound() -> None:
     root = FIXTURE.parents[2]
     tracked = tracked_repository_files(root, pathspecs=[SCENARIO_DIR.relative_to(root).as_posix()])
-    assert sorted(path.stem for path in tracked if path.suffix == ".json") == sorted(SCENARIOS), "SCENARIOS must list every tracked scenario file"
+    assert sorted(path.stem for path in tracked if path.suffix == ".json") == sorted(SCENARIOS), (
+        "SCENARIOS must list every tracked scenario file"
+    )
     for name in SCENARIOS:
         assert scenario_problems(name, load(name)) == [], name
 
@@ -46,45 +71,92 @@ def _broken(change) -> dict:
 @pytest.mark.parametrize(
     ("change", "why"),
     [
-        pytest.param(lambda s: s["stub"]["A"]["chat"].append({"content": "unused"}), "every scripted reply exactly once", id="scripted-reply-never-expected"),
+        pytest.param(
+            lambda s: s["stub"]["A"]["chat"].append({"content": "unused"}),
+            "every scripted reply exactly once",
+            id="scripted-reply-never-expected",
+        ),
         pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(colour="red"), "unknown key", id="unknown-reply-key"),
         pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(status=500), "an error reply none", id="error-reply-with-content"),
         pytest.param(lambda s: s["stub"].update(A={"systemone": [{"tier": "hard"}]}), "tier must be one of", id="unknown-tier"),
-        pytest.param(lambda s: s["steps"][0]["expect"].update(stopp=s["steps"][0]["expect"].pop("stop")), "expect needs calls", id="unknown-expect-key"),
+        pytest.param(
+            lambda s: s["steps"][0]["expect"].update(stopp=s["steps"][0]["expect"].pop("stop")),
+            "expect needs calls",
+            id="unknown-expect-key",
+        ),
         pytest.param(lambda s: s["steps"][0]["expect"].update(files=None), "files maps", id="files-null"),
         pytest.param(lambda s: s["steps"][0]["expect"]["files"].update({"d/": None, "e/": "text"}), "files maps", id="directory-with-text"),
         pytest.param(lambda s: s["steps"][0]["expect"]["files"].update({"f.py": "<dir>"}), "files maps", id="file-as-directory"),
-        pytest.param(lambda s: s["steps"][0].update(cancel="on_permission"), "a cancelled turn scripts no answers", id="cancel-with-answers"),
+        pytest.param(
+            lambda s: s["steps"][0].update(cancel="on_permission"), "a cancelled turn scripts no answers", id="cancel-with-answers"
+        ),
         pytest.param(lambda s: s["steps"][0]["expect"].update(gaps={"calls": "#1"}), "gaps maps one of", id="gap-on-an-ungappable-check"),
-        pytest.param(lambda s: s["steps"][0]["expect"].update(gaps={"max_seconds": "#1"}), "a max_seconds gap needs max_seconds", id="gap-on-an-absent-check"),
-        pytest.param(lambda s: s["steps"][0]["expect"].update(usage="none", gaps={"usage": "#1"}), "a usage gap needs usage 'reported'", id="usage-gap-on-no-usage"),
+        pytest.param(
+            lambda s: s["steps"][0]["expect"].update(gaps={"max_seconds": "#1"}),
+            "a max_seconds gap needs max_seconds",
+            id="gap-on-an-absent-check",
+        ),
+        pytest.param(
+            lambda s: s["steps"][0]["expect"].update(usage="none", gaps={"usage": "#1"}),
+            "a usage gap needs usage 'reported'",
+            id="usage-gap-on-no-usage",
+        ),
         pytest.param(lambda s: s["steps"][1]["expect"].update(gaps={"usage": "750"}), "gaps maps one of", id="gap-without-issue"),
-        pytest.param(lambda s: s["stub"]["B"]["chat"][0].pop("delay"), "exactly one delayed reply", id="in-model-call-without-a-held-reply"),
+        pytest.param(
+            lambda s: s["stub"]["B"]["chat"][0].pop("delay"), "exactly one delayed reply", id="in-model-call-without-a-held-reply"
+        ),
         pytest.param(lambda s: s["steps"].append({"id": "a", "set_mode": "chat"}), "unique id", id="duplicate-id"),
-        pytest.param(lambda s: s["steps"].append({"id": "m", "set_mode": "chat", "expect": {}}), "takes only id and set_mode", id="mode-step-with-expect"),
+        pytest.param(
+            lambda s: s["steps"].append({"id": "m", "set_mode": "chat", "expect": {}}),
+            "takes only id and set_mode",
+            id="mode-step-with-expect",
+        ),
         pytest.param(lambda s: s.update(name="y"), "equal to the file name", id="name-not-the-file-name"),
         pytest.param(lambda s: s["stub"].update(C={"systemone": [{"tier": []}]}), "tier must be one of", id="tier-not-text"),
-        pytest.param(lambda s: s["steps"][0]["expect"].update(stop=["end_turn", 3]), "stop is [stopReason, outcome]", id="stop-outcome-not-text"),
-        pytest.param(lambda s: s["steps"][0]["expect"]["calls"].remove("answer"), "one 'answer' per permission answer", id="answer-marker-missing"),
-        pytest.param(lambda s: s["steps"][1]["expect"]["calls"].append("answer"), "one 'answer' per permission answer", id="answer-marker-without-a-question"),
+        pytest.param(
+            lambda s: s["steps"][0]["expect"].update(stop=["end_turn", 3]), "stop is [stopReason, outcome]", id="stop-outcome-not-text"
+        ),
+        pytest.param(
+            lambda s: s["steps"][0]["expect"]["calls"].remove("answer"), "one 'answer' per permission answer", id="answer-marker-missing"
+        ),
+        pytest.param(
+            lambda s: s["steps"][1]["expect"]["calls"].append("answer"),
+            "one 'answer' per permission answer",
+            id="answer-marker-without-a-question",
+        ),
         pytest.param(lambda s: s["steps"][0]["expect"].update(chat_models=["m", "n"]), "one label per chat call", id="chat-models-count"),
         pytest.param(lambda s: s["steps"][0]["expect"].update(chat_models=None), "one label per chat call", id="chat-models-null"),
         pytest.param(lambda s: s["steps"][0]["expect"].update(text=[]), "text is a string or a non-empty list", id="text-empty-list"),
         pytest.param(lambda s: s["steps"][0]["expect"].update(trace=[{"message": "x"}]), "trace is a list of", id="trace-without-data"),
-        pytest.param(lambda s: s["steps"][0]["expect"].update(stop=[None, "completed"]), "stop is [stopReason, outcome]", id="stop-reason-null"),
+        pytest.param(
+            lambda s: s["steps"][0]["expect"].update(stop=[None, "completed"]), "stop is [stopReason, outcome]", id="stop-reason-null"
+        ),
         pytest.param(lambda s: s["steps"].append({"id": "m", "set_mode": None}), "set_mode is a mode id", id="set-mode-null"),
         pytest.param(lambda s: s["steps"].append({"id": "c", "set_config": None}), "set_config is", id="set-config-null"),
-        pytest.param(lambda s: s["steps"].append({"id": "c", "set_config": {"key": "mode"}}), "set_config is", id="set-config-without-value"),
+        pytest.param(
+            lambda s: s["steps"].append({"id": "c", "set_config": {"key": "mode"}}), "set_config is", id="set-config-without-value"
+        ),
         # Plan 12.16 Task 5: needs, capture with {{name}} placeholders, and answers by option kind
         pytest.param(lambda s: s.update(needs=["redis"]), "needs is a non-empty list", id="needs-unknown-feature"),
         pytest.param(lambda s: s.update(needs=[]), "needs is a non-empty list", id="needs-empty"),
         pytest.param(lambda s: s.update(needs=[["memory_store"]]), "needs is a non-empty list", id="needs-unhashable"),
-        pytest.param(lambda s: s["steps"][1].update(prompt="/memory episodes purge {{ep}}"), "an earlier step captured", id="placeholder-never-captured"),
-        pytest.param(lambda s: (s["steps"][0].update(capture={"ep": "ep-[0-9a-f]+"})), "exactly one group", id="capture-without-a-group"),
-        pytest.param(lambda s: (s["steps"][0].update(capture={"Ep": "(x)"})), "capture maps a lower-case name", id="capture-name-not-lower-case"),
-        pytest.param(lambda s: s["steps"][0].update(answers=["kind:sometimes"]), "answers is a list of optionIds or 'kind:", id="answer-unknown-kind"),
-        pytest.param(lambda s: (s["steps"][0].update(capture={"ep": "(x)"}), s["steps"][1].update(capture={"ep": "(y)"})),
-                     "captured only once", id="capture-rebound"),
+        pytest.param(
+            lambda s: s["steps"][1].update(prompt="/memory episodes purge {{ep}}"),
+            "an earlier step captured",
+            id="placeholder-never-captured",
+        ),
+        pytest.param(lambda s: s["steps"][0].update(capture={"ep": "ep-[0-9a-f]+"}), "exactly one group", id="capture-without-a-group"),
+        pytest.param(
+            lambda s: s["steps"][0].update(capture={"Ep": "(x)"}), "capture maps a lower-case name", id="capture-name-not-lower-case"
+        ),
+        pytest.param(
+            lambda s: s["steps"][0].update(answers=["kind:sometimes"]), "answers is a list of optionIds or 'kind:", id="answer-unknown-kind"
+        ),
+        pytest.param(
+            lambda s: (s["steps"][0].update(capture={"ep": "(x)"}), s["steps"][1].update(capture={"ep": "(y)"})),
+            "captured only once",
+            id="capture-rebound",
+        ),
     ],
 )
 def test_a_malformed_scenario_is_refused_never_raised(change, why) -> None:
@@ -118,8 +190,13 @@ def test_captures_feed_later_steps_and_kind_answers_are_valid() -> None:
     local = copy.deepcopy(SOUND)
     local["needs"] = ["memory_store", "usage_ledger"]
     local["steps"][1]["capture"] = {"ep": "`(ep-[0-9a-f]{16})`"}
-    local["steps"].append({"id": "use", "prompt": "/memory episodes purge {{ep}}", "answers": ["kind:allow_once"],
-                           "expect": {"calls": ["answer"], "stop": ["end_turn", None], "text": "Deleted `{{ep}}`", "usage": "none"}})
+    local["steps"].append(
+        {
+            "id": "use",
+            "prompt": "/memory episodes purge {{ep}}",
+            "answers": ["kind:allow_once"],
+            "expect": {"calls": ["answer"], "stop": ["end_turn", None], "text": "Deleted `{{ep}}`", "usage": "none"},
+        }
+    )
     assert scenario_problems("x", local) == []
     assert fill("purge {{ep}} and {{other}}", {"ep": "ep-0123456789abcdef"}) == "purge ep-0123456789abcdef and {{other}}"
-

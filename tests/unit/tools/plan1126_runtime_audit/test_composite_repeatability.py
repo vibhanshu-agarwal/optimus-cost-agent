@@ -61,9 +61,9 @@ def _row(index: int, status: str, *, cohort: str = "narrow", claim: str = "produ
         "omitted_fields": [],
         "limitations": [],
         "attribution": {"subject": subject, "evidence_kind": kind, "evidence_ref": ref, "rationale": "synthetic case"},
-        "product_evidence": [
-            {"assertion_id": "shutdown", "comparison_key": "shutdown-v1", "result": status, "evidence_ref": "assertions"}
-        ] if claim == "product" else [],
+        "product_evidence": [{"assertion_id": "shutdown", "comparison_key": "shutdown-v1", "result": status, "evidence_ref": "assertions"}]
+        if claim == "product"
+        else [],
     }
 
 
@@ -72,35 +72,40 @@ def documents(rows: list[dict], expected: list[dict] | None = None) -> tuple[byt
     cohorts: dict[str, dict] = {}
     for row in declared:
         name = row["cohort"]
-        cohort = cohorts.setdefault(name, {
-            "cohort": name,
-            "expected_count": 0,
-            "expected_observations": {},
-            "identity": {key: row[key] for key in IDENTITY},
-            "assertions": {"shutdown": "shutdown-v1"},
-        })
+        cohort = cohorts.setdefault(
+            name,
+            {
+                "cohort": name,
+                "expected_count": 0,
+                "expected_observations": {},
+                "identity": {key: row[key] for key in IDENTITY},
+                "assertions": {"shutdown": "shutdown-v1"},
+            },
+        )
         cohort["expected_count"] += 1
         cohort["expected_observations"][row["observation_id"]] = {
             "repeat_index": row["repeat_index"],
             "checkpoint_revision": row["checkpoint_revision"],
         }
     payload = _encode({"schema": "optimus-repeatability-input-v1", "observations": rows})
-    manifest = _encode({
-        "schema": "optimus-repeatability-manifest-v1",
-        "input_sha256": hashlib.sha256(payload).hexdigest(),
-        "checkpoint_sha256": HASH,
-        "selection": "fixture",
-        "transformation": "synthetic",
-        "witness": "synthetic",
-        "cohorts": list(cohorts.values()),
-        "harness_node_allowlist": [HARNESS_NODE],
-        "evidence_refs": {
-            "harness": {"kind": "DECLARED_HARNESS_NODE_MATCH", "path": "fixtures/harness.md", "sha256": HASH},
-            "assertions": {"kind": "PRODUCT_ASSERTION", "path": "fixtures/assertions.md", "sha256": HASH},
-            "checkpoint": {"kind": "PROVENANCE", "path": "fixtures/checkpoint.json", "sha256": HASH},
-        },
-        "residual_dispositions": [],
-    })
+    manifest = _encode(
+        {
+            "schema": "optimus-repeatability-manifest-v1",
+            "input_sha256": hashlib.sha256(payload).hexdigest(),
+            "checkpoint_sha256": HASH,
+            "selection": "fixture",
+            "transformation": "synthetic",
+            "witness": "synthetic",
+            "cohorts": list(cohorts.values()),
+            "harness_node_allowlist": [HARNESS_NODE],
+            "evidence_refs": {
+                "harness": {"kind": "DECLARED_HARNESS_NODE_MATCH", "path": "fixtures/harness.md", "sha256": HASH},
+                "assertions": {"kind": "PRODUCT_ASSERTION", "path": "fixtures/assertions.md", "sha256": HASH},
+                "checkpoint": {"kind": "PROVENANCE", "path": "fixtures/checkpoint.json", "sha256": HASH},
+            },
+            "residual_dispositions": [],
+        }
+    )
     return payload, manifest
 
 
@@ -119,9 +124,7 @@ def test_mixed_product_flake_and_harness_timeout_are_both_visible() -> None:
     assert outcome.product_variability_observed
     assert outcome.harness_instability_observed
     assert outcome.product_repeatability == "FLAKY"
-    assert [(row.observed_outcome, row.subject) for row in outcome.rows] == [
-        ("PASS", "NONE"), ("FAIL", "PRODUCT"), ("TIMEOUT", "HARNESS")
-    ]
+    assert [(row.observed_outcome, row.subject) for row in outcome.rows] == [("PASS", "NONE"), ("FAIL", "PRODUCT"), ("TIMEOUT", "HARNESS")]
 
 
 def test_unresolved_timeout_does_not_become_product_failure_or_stability() -> None:
@@ -173,25 +176,31 @@ def test_invalid_cohort_retains_rows_and_diagnostics(damage: str) -> None:
     assert result.diagnostics
 
 
-@pytest.mark.parametrize("document", [
-    b'{"schema": "a", "schema": "b"}',
-    b'{"duration": NaN}',
-    b'{"duration": 1e900}',
-    b'{"x":"\xff"}',
-])
+@pytest.mark.parametrize(
+    "document",
+    [
+        b'{"schema": "a", "schema": "b"}',
+        b'{"duration": NaN}',
+        b'{"duration": 1e900}',
+        b'{"x":"\xff"}',
+    ],
+)
 def test_strict_input_rejects_duplicate_keys_bad_types_and_nonfinite_numbers(document: bytes) -> None:
     _, manifest = documents([_row(1, "PASS")])
     with pytest.raises(_api().InputParseError):
         _api().parse_input(document, manifest)
 
 
-@pytest.mark.parametrize(("field", "value"), [
-    ("checkpoint_revision", True),
-    ("repeat_index", 0),
-    ("duration_ms", -1),
-    ("artifact_digest", "not-a-digest"),
-    ("outcome", {"status": "PASS", "returncode": 1, "counts": {"passed": -1}}),
-])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("checkpoint_revision", True),
+        ("repeat_index", 0),
+        ("duration_ms", -1),
+        ("artifact_digest", "not-a-digest"),
+        ("outcome", {"status": "PASS", "returncode": 1, "counts": {"passed": -1}}),
+    ],
+)
 def test_invalid_fields_withhold_acceptance(field: str, value: object) -> None:
     expected = _row(1, "PASS")
     result = _classify([{**expected, field: value}], [expected])
@@ -220,16 +229,21 @@ def test_distinct_cohort_harnesses_are_valid_and_legacy_api_is_unchanged() -> No
     assert not result.product_variability_observed
     assert result.product_repeatability == "INDETERMINATE"
     legacy = classify_repeatability(
-        outcomes=("PASS", "FAIL"), harness_fingerprints=("h", "h"),
-        provenance_fingerprints=("p", "p"), harness_behavior_unstable=(False, True),
+        outcomes=("PASS", "FAIL"),
+        harness_fingerprints=("h", "h"),
+        provenance_fingerprints=("p", "p"),
+        harness_behavior_unstable=(False, True),
     )
     assert legacy.status is RepeatabilityStatus.HARNESS_UNSTABLE
 
 
-@pytest.mark.parametrize("outcome", [
-    {"status": "NOT_A_STATUS", "returncode": 1, "counts": {}},
-    {"status": "FAIL", "returncode": 1, "counts": {"failed": 0}},
-])
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        {"status": "NOT_A_STATUS", "returncode": 1, "counts": {}},
+        {"status": "FAIL", "returncode": 1, "counts": {"failed": 0}},
+    ],
+)
 def test_invalid_outcome_enum_or_contradictory_failure_count_withholds_acceptance(outcome: dict) -> None:
     row = _row(1, "FAIL")
     row["outcome"] = outcome

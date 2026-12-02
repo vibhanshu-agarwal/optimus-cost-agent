@@ -44,8 +44,15 @@ def _with_cache(mode: str, *, count: int = 1) -> str:
 def _send(route: str, config, client, *, model: str = "cn/alpha", text: str = "hi", route_binding=None):
     body = {"model": model, "route_binding": route_binding}
     if route == "responses":
-        return handle_responses_request(authorization_header=AUTH, request_body={**body, "input": text}, config=config, upstream_client=client)
-    return handle_chat_completions_request(authorization_header=AUTH, request_body={**body, "messages": [{"role": "user", "content": text}]}, config=config, upstream_client=client)
+        return handle_responses_request(
+            authorization_header=AUTH, request_body={**body, "input": text}, config=config, upstream_client=client
+        )
+    return handle_chat_completions_request(
+        authorization_header=AUTH,
+        request_body={**body, "messages": [{"role": "user", "content": text}]},
+        config=config,
+        upstream_client=client,
+    )
 
 
 def _wire_body(monkeypatch, tmp_path: Path, policy_text: str, route: str) -> dict:
@@ -62,7 +69,12 @@ BASELINE_WIRE = {
     "messages": [{"role": "user", "content": "hi"}],
     "max_tokens": CAP,
     "reasoning": {"effort": "high"},
-    "provider": {"only": ["alpha-cloud/fp8", "alpha-backup/bf16"], "quantizations": ["bf16", "fp8"], "allow_fallbacks": False, "require_parameters": True},
+    "provider": {
+        "only": ["alpha-cloud/fp8", "alpha-backup/bf16"],
+        "quantizations": ["bf16", "fp8"],
+        "allow_fallbacks": False,
+        "require_parameters": True,
+    },
 }
 
 
@@ -167,7 +179,9 @@ def test_a_contributor_disclosure_covers_the_cached_payload_it_was_issued_for(mo
     status, reply = _send("responses", config, client, model="us/contrib", route_binding=_contributor_binding(snapshot, prompt_cache=None))
     assert (status, reply["code"]) == (400, "DISCLOSURE_INVALID")
     assert wire.sent == []
-    status, _ = _send("responses", config, client, model="us/contrib", route_binding=_contributor_binding(snapshot, prompt_cache="top_level"))
+    status, _ = _send(
+        "responses", config, client, model="us/contrib", route_binding=_contributor_binding(snapshot, prompt_cache="top_level")
+    )
     assert status == 200
     assert wire.request_body(0)["cache_control"] == {"type": "ephemeral"}
 
@@ -207,7 +221,9 @@ def _real_client() -> UrllibOpenAICompatibleClient:
 
 
 def _binder(snapshot):
-    policy = RoutePolicy(snapshot=snapshot, disclosure_key=disclosure_key(SHARED_SECRET), model_id="cn/alpha", role="medium", output_cap=CAP)
+    policy = RoutePolicy(
+        snapshot=snapshot, disclosure_key=disclosure_key(SHARED_SECRET), model_id="cn/alpha", role="medium", output_cap=CAP
+    )
     return policy.capture(session_id="s", turn_seq=1, deliver_notice=lambda _notice: True)
 
 
@@ -238,7 +254,9 @@ def test_a_named_prefix_is_two_blocks_with_only_the_first_marked(monkeypatch, tm
     snapshot = verified_snapshot(tmp_path, _with_cache("prefix"))
     wire = Wire(reply=http_reply(200, ok_completion_body())).install(monkeypatch)
     tail = QUESTION.rstrip()  # the chat route strips, so this text survives flattening unchanged
-    status, _ = _send(route, gateway_config(model_policy(snapshot)), _real_client(), text=PREFIX_TEXT + tail, route_binding=_prefix_binding(snapshot))
+    status, _ = _send(
+        route, gateway_config(model_policy(snapshot)), _real_client(), text=PREFIX_TEXT + tail, route_binding=_prefix_binding(snapshot)
+    )
     assert status == 200
     sent = wire.request_body(0)
     assert "cache_control" not in sent  # no root control: that would write the whole prompt again
@@ -266,7 +284,11 @@ def test_on_the_chat_route_the_offset_counts_the_flattened_text(monkeypatch, tmp
     assert flattened != messages[0]["content"]
     status, _ = handle_chat_completions_request(
         authorization_header=AUTH,
-        request_body={"model": "cn/alpha", "messages": messages, "route_binding": _prefix_binding(snapshot, chars=flattened.index("\n") + 1)},
+        request_body={
+            "model": "cn/alpha",
+            "messages": messages,
+            "route_binding": _prefix_binding(snapshot, chars=flattened.index("\n") + 1),
+        },
         config=gateway_config(model_policy(snapshot)),
         upstream_client=_real_client(),
     )
@@ -324,7 +346,9 @@ def test_a_malformed_offset_is_refused_when_the_binding_is_parsed(tmp_path, monk
 def test_an_offset_that_cannot_split_the_input_reaches_no_provider(monkeypatch, tmp_path, text, chars):
     snapshot = verified_snapshot(tmp_path, _with_cache("prefix"))
     wire = Wire(reply=http_reply(200, ok_completion_body())).install(monkeypatch)
-    status, reply = _send("responses", gateway_config(model_policy(snapshot)), _real_client(), text=text, route_binding=_prefix_binding(snapshot, chars=chars))
+    status, reply = _send(
+        "responses", gateway_config(model_policy(snapshot)), _real_client(), text=text, route_binding=_prefix_binding(snapshot, chars=chars)
+    )
     assert (status, reply["code"]) == (400, "CACHE_PREFIX_INVALID") and wire.sent == []
 
 
@@ -332,7 +356,13 @@ def test_an_offset_that_cannot_split_the_input_reaches_no_provider(monkeypatch, 
 def test_a_route_not_approved_for_a_prefix_refuses_one(monkeypatch, tmp_path, mode):
     snapshot = verified_snapshot(tmp_path, VERIFIED_POLICY if mode is None else _with_cache(mode))
     wire = Wire(reply=http_reply(200, ok_completion_body())).install(monkeypatch)
-    status, reply = _send("responses", gateway_config(model_policy(snapshot)), _real_client(), text=PREFIX_TEXT + QUESTION, route_binding=_prefix_binding(snapshot))
+    status, reply = _send(
+        "responses",
+        gateway_config(model_policy(snapshot)),
+        _real_client(),
+        text=PREFIX_TEXT + QUESTION,
+        route_binding=_prefix_binding(snapshot),
+    )
     assert (status, reply["code"]) == (400, "CACHE_PREFIX_INVALID") and wire.sent == []
 
 
@@ -342,7 +372,9 @@ def test_a_contributor_disclosure_covers_the_prefix_it_was_issued_for(monkeypatc
     wire = Wire(reply=http_reply(200, ok_completion_body())).install(monkeypatch)
     disclosure = ContributorDisclosure(snapshot=snapshot, key=disclosure_key(SHARED_SECRET), deliver_notice=lambda _notice: True)
     text = PREFIX_TEXT + QUESTION
-    made = disclosure.binding(model_id="us/contrib", request_id="req-1", input_text=text, output_cap=CAP, cache_prefix_chars=len(PREFIX_TEXT))
+    made = disclosure.binding(
+        model_id="us/contrib", request_id="req-1", input_text=text, output_cap=CAP, cache_prefix_chars=len(PREFIX_TEXT)
+    )
     assert made is not None
     config = gateway_config(model_policy(snapshot))
     moved = {**made.to_wire(), "cache_prefix_chars": len(PREFIX_TEXT) - 1}
@@ -359,7 +391,13 @@ def test_a_recovery_attempt_resends_the_identical_two_blocks(monkeypatch, tmp_pa
     monkeypatch.setattr(responses_module, "_sleep", lambda _seconds: None)
     snapshot = verified_snapshot(tmp_path, _with_cache("prefix"))
     wire = Wire(replies=[http_reply(429), http_reply(200, ok_completion_body())]).install(monkeypatch)
-    status, _ = _send("responses", gateway_config(model_policy(snapshot)), _real_client(), text=PREFIX_TEXT + QUESTION, route_binding=_prefix_binding(snapshot))
+    status, _ = _send(
+        "responses",
+        gateway_config(model_policy(snapshot)),
+        _real_client(),
+        text=PREFIX_TEXT + QUESTION,
+        route_binding=_prefix_binding(snapshot),
+    )
     assert status == 200 and len(wire.sent) == 2
     assert wire.request_body(0) == wire.request_body(1)
     assert wire.request_body(0)["messages"][0]["content"][0]["text"] == PREFIX_TEXT

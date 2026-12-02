@@ -72,19 +72,27 @@ def test_unconfigured_capture_is_a_no_op(tmp_path):
     assert not (tmp_path / "accounting").exists()
 
 
-@pytest.mark.parametrize(("configured", "refusal", "reason"), [
-    (False, None, "not_configured"),
-    (False, "digest_mismatch", "refused"),
-    (True, None, "credential_absent"),
-])
+@pytest.mark.parametrize(
+    ("configured", "refusal", "reason"),
+    [
+        (False, None, "not_configured"),
+        (False, "digest_mismatch", "refused"),
+        (True, None, "credential_absent"),
+    ],
+)
 def test_without_a_ledger_the_gateway_drain_still_measures_and_warns(tmp_path, configured, refusal, reason):
     """Codex Checkpoint C finding 2: with no approved configuration, a refused one, or no credential in the Gateway's
     keyring namespace, the production composition still runs the drain; it refuses every batch, so nothing is
     acknowledged or compacted, and the backlog is measured and warned about at the production thresholds."""
     config = ac.AccountingConfig("127.0.0.1", 5432, "optimus", "capture", "p128-absent", 5) if configured else None
     logs: list[str] = []
-    accounting = usage_capture.start_accounting(tmp_path / "accounting", config, refusal=refusal,
-                                                keyring_backend=SimpleNamespace(get_password=lambda _service, _name: None), log=logs.append)
+    accounting = usage_capture.start_accounting(
+        tmp_path / "accounting",
+        config,
+        refusal=refusal,
+        keyring_backend=SimpleNamespace(get_password=lambda _service, _name: None),
+        log=logs.append,
+    )
     try:
         assert accounting.store is None and accounting.drain is not None
         accounting.drain.stop()  # the passes below are this test's own
@@ -111,7 +119,9 @@ def test_legacy_internal_retries_are_each_recorded_under_the_one_request(capture
         return _Reply(_OK)
 
     monkeypatch.setattr("optimus_gateway.upstream_client.watched_urlopen", fake_urlopen)
-    client = UrllibOpenAICompatibleClient(api_key="or-test", base_url="https://openrouter.ai/api/v1", sleep=lambda _s: None)  # pragma: allowlist secret
+    client = UrllibOpenAICompatibleClient(
+        api_key="or-test", base_url="https://openrouter.ai/api/v1", sleep=lambda _s: None
+    )  # pragma: allowlist secret
     usage_capture.begin("s:1:planning:1:1")
     usage_capture.set_request("gw-legacy")
 
@@ -119,9 +129,12 @@ def test_legacy_internal_retries_are_each_recorded_under_the_one_request(capture
     records = _records(capture)
 
     assert [(r["kind"], r["attempt"]) for r in records] == [
-        (uc.GATEWAY_ATTEMPT_INTENT, 1), (uc.GATEWAY_ATTEMPT_OUTCOME, 1),
-        (uc.GATEWAY_ATTEMPT_INTENT, 2), (uc.GATEWAY_ATTEMPT_OUTCOME, 2),
-        (uc.GATEWAY_ATTEMPT_INTENT, 3), (uc.GATEWAY_ATTEMPT_OUTCOME, 3),
+        (uc.GATEWAY_ATTEMPT_INTENT, 1),
+        (uc.GATEWAY_ATTEMPT_OUTCOME, 1),
+        (uc.GATEWAY_ATTEMPT_INTENT, 2),
+        (uc.GATEWAY_ATTEMPT_OUTCOME, 2),
+        (uc.GATEWAY_ATTEMPT_INTENT, 3),
+        (uc.GATEWAY_ATTEMPT_OUTCOME, 3),
     ]
     assert {r["gateway_request_id"] for r in records} == {"gw-legacy"}
     assert all(r["host_request_id"] == "s:1:planning:1:1" for r in records if r["kind"] == uc.GATEWAY_ATTEMPT_INTENT)
@@ -182,8 +195,14 @@ def test_the_server_reads_the_host_request_header_for_the_routes_physical_attemp
 
     server, thread, host, port = _start_server(upstream_client=_OneAttempt())
     try:
-        headers = {"Authorization": "Bearer http-test-secret", "Content-Type": "application/json", uc.CAPTURE_REQUEST_HEADER: "s:1:planning:1:1"}
-        status, body = _post_json(host, port, "/v1/responses", body=json.dumps({"model": "anthropic/claude-haiku-4.5", "input": "hi"}), headers=headers)
+        headers = {
+            "Authorization": "Bearer http-test-secret",
+            "Content-Type": "application/json",
+            uc.CAPTURE_REQUEST_HEADER: "s:1:planning:1:1",
+        }
+        status, body = _post_json(
+            host, port, "/v1/responses", body=json.dumps({"model": "anthropic/claude-haiku-4.5", "input": "hi"}), headers=headers
+        )
     finally:
         server.shutdown()
         thread.join(5)
@@ -206,11 +225,14 @@ def test_an_enforced_decision_attempt_is_recorded_through_the_real_client(captur
     usage_capture.begin("s:1:classification:1:1")
     usage_capture.set_request("gw-decision")
 
-    client.create_decision_once(model=JEV, state=STATE, questions=QUESTIONS, provider_controls={"only": ["typesafe"], "allow_fallbacks": False})
+    client.create_decision_once(
+        model=JEV, state=STATE, questions=QUESTIONS, provider_controls={"only": ["typesafe"], "allow_fallbacks": False}
+    )
 
     records = _records(capture)
     assert [(r["kind"], r["gateway_request_id"], r["attempt"]) for r in records] == [
-        (uc.GATEWAY_ATTEMPT_INTENT, "gw-decision", 1), (uc.GATEWAY_ATTEMPT_OUTCOME, "gw-decision", 1),
+        (uc.GATEWAY_ATTEMPT_INTENT, "gw-decision", 1),
+        (uc.GATEWAY_ATTEMPT_OUTCOME, "gw-decision", 1),
     ]
     assert records[1]["outcome"] == "completed"
 
@@ -223,11 +245,14 @@ def test_an_enforced_model_attempt_is_recorded_through_the_real_client(capture, 
     usage_capture.begin("s:1:planning:1:1")
     usage_capture.set_request("gw-attempt-1")
 
-    client.create_message_once(model="anthropic/claude-haiku-4.5", input_text="hi", max_tokens=16, provider_controls={"only": ["anthropic"]}, reasoning=None)
+    client.create_message_once(
+        model="anthropic/claude-haiku-4.5", input_text="hi", max_tokens=16, provider_controls={"only": ["anthropic"]}, reasoning=None
+    )
 
     records = _records(capture)
     assert [(r["kind"], r["gateway_request_id"]) for r in records] == [
-        (uc.GATEWAY_ATTEMPT_INTENT, "gw-attempt-1"), (uc.GATEWAY_ATTEMPT_OUTCOME, "gw-attempt-1"),
+        (uc.GATEWAY_ATTEMPT_INTENT, "gw-attempt-1"),
+        (uc.GATEWAY_ATTEMPT_OUTCOME, "gw-attempt-1"),
     ]
     assert records[1]["outcome"] == "completed"
 
@@ -271,7 +296,9 @@ def test_the_intent_precedes_the_dispatch_budget_check_and_a_refused_dispatch_is
         return False
 
     monkeypatch.setattr(upstream_module, "request_budget_admits", budget)
-    client = UrllibOpenAICompatibleClient(api_key="or-test", base_url="https://openrouter.ai/api/v1", sleep=lambda _s: None)  # pragma: allowlist secret
+    client = UrllibOpenAICompatibleClient(
+        api_key="or-test", base_url="https://openrouter.ai/api/v1", sleep=lambda _s: None
+    )  # pragma: allowlist secret
     usage_capture.begin("s:1:planning:1:1")
     usage_capture.set_request("gw-refused")
 
@@ -300,12 +327,15 @@ def _raw_capture(host: str, port: int, head: bytes, body: bytes = b"", *, timeou
     return int(reply.split(b" ", 2)[1]), _time.monotonic() - started
 
 
-@pytest.mark.parametrize(("headers", "status"), [
-    (b"Authorization: Bearer http-test-secret\r\nTransfer-Encoding: chunked\r\n", 501),
-    (b"Authorization: Bearer http-test-secret\r\nContent-Length: 2\r\nContent-Length: 2\r\n", 400),
-    (b"Authorization: Bearer http-test-secret\r\nContent-Length: %d\r\n" % (uc.MAX_BODY_BYTES + 1), 413),
-    (b"Authorization: Bearer wrong\r\nContent-Length: 100\r\n", 401),
-])
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        (b"Authorization: Bearer http-test-secret\r\nTransfer-Encoding: chunked\r\n", 501),
+        (b"Authorization: Bearer http-test-secret\r\nContent-Length: 2\r\nContent-Length: 2\r\n", 400),
+        (b"Authorization: Bearer http-test-secret\r\nContent-Length: %d\r\n" % (uc.MAX_BODY_BYTES + 1), 413),
+        (b"Authorization: Bearer wrong\r\nContent-Length: 100\r\n", 401),
+    ],
+)
 def test_the_capture_route_refuses_bad_framing_and_strangers_before_reading_a_body(headers, status):
     from tests.unit.optimus_gateway.test_server import _start_server
 
@@ -326,7 +356,9 @@ def test_a_withheld_capture_body_times_out_instead_of_holding_the_handler(monkey
     monkeypatch.setattr(server_module, "_CAPTURE_BODY_SECONDS", 0.5)
     server, thread, host, port = _start_server()
     try:
-        head = b"POST " + uc.PATH.encode() + b" HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer http-test-secret\r\nContent-Length: 100\r\n\r\n"
+        head = (
+            b"POST " + uc.PATH.encode() + b" HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer http-test-secret\r\nContent-Length: 100\r\n\r\n"
+        )
         code, elapsed = _raw_capture(host, port, head, b'{"partial":')  # 11 of the 100 declared bytes, then silence
     finally:
         server.shutdown()

@@ -28,11 +28,7 @@ def test_planner_prompt_mandates_directive_grammar():
 
 
 def test_build_agent_planner_input_includes_untrusted_workspace_section():
-    inner = (
-        "--- example.py ---\n"
-        "def greet():\n"
-        "    return 'hello'\n"
-    )
+    inner = "--- example.py ---\ndef greet():\n    return 'hello'\n"
     prompt = build_agent_planner_input("Add a docstring", workspace_context=inner)
 
     assert WORKSPACE_FILES_HEADER in prompt
@@ -114,9 +110,7 @@ def test_fu4c_multi_turn_prompt_requires_listed_byte_count_for_turn1_visible_fil
         planning_turn=2,
         max_planning_turns=3,
         remaining_wall_clock_minutes=12,
-        carried_observations_envelope=(
-            "OBS_RECORD path=target.py bytes=0:6143 sha256=abc\nseen in turn 1\nEND_OBS_RECORD\n"
-        ),
+        carried_observations_envelope=("OBS_RECORD path=target.py bytes=0:6143 sha256=abc\nseen in turn 1\nEND_OBS_RECORD\n"),
         current_read_evidence_envelope="",
         initial_workspace_context="",
     )

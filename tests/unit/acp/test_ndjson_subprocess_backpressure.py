@@ -26,16 +26,19 @@ def test_stdout_overflow_is_fatal_even_with_queued_data_and_eof():
     value = session('{"id":1}\n{"id":2}\n{"id":3}\n', subprocess_items=2)
     assert value._inbound.maxsize == 2
     assert value._inbound.qsize() <= 2
-    for observe in (lambda: value.read_next(deadline=time.monotonic() + 1),
-                    lambda: value.wait_for(deadline=time.monotonic() + 1, predicate=lambda _: True, error_message="wait")):
+    for observe in (
+        lambda: value.read_next(deadline=time.monotonic() + 1),
+        lambda: value.wait_for(deadline=time.monotonic() + 1, predicate=lambda _: True, error_message="wait"),
+    ):
         with pytest.raises(LiveSessionError, match="inbound capacity exceeded"):
             observe()
     value._process.kill.assert_not_called()
 
 
 def test_stderr_huge_secret_line_is_wholly_discarded_and_gate_is_retained():
-    value = session(stderr="optimus-agent: NO_APPROVAL\n" + "token=" + "secret" * 5000 + "\n" + "safe\n" * 100,
-                    stderr_bytes=128, stderr_line_bytes=64)
+    value = session(
+        stderr="optimus-agent: NO_APPROVAL\n" + "token=" + "secret" * 5000 + "\n" + "safe\n" * 100, stderr_bytes=128, stderr_line_bytes=64
+    )
     text = value.stderr_text()
     assert "secret" not in text and "token=" not in text
     assert "NO_APPROVAL" in text
@@ -45,8 +48,10 @@ def test_stderr_huge_secret_line_is_wholly_discarded_and_gate_is_retained():
 
 def test_stderr_redactor_failure_uses_fixed_fallback(monkeypatch):
     import optimus.acp.ndjson_subprocess_session as module
+
     def fail(_line):
         raise ValueError("sensitive")
+
     monkeypatch.setattr(module, "sanitize_for_persistence", fail)
     value = session(stderr="token=sensitive\n")
     assert "sensitive" not in value.stderr_text()
@@ -56,8 +61,7 @@ def test_stderr_redactor_failure_uses_fixed_fallback(monkeypatch):
 def test_cached_gate_survives_inline_copy_in_later_stderr_tail():
     from optimus.acp.ndjson_subprocess_session import _extract_gate_rejection_message
 
-    value = session(stderr="optimus-agent: NO_APPROVAL\nnoise optimus-agent: NO_APPROVAL\n",
-                    stderr_bytes=35, stderr_line_bytes=64)
+    value = session(stderr="optimus-agent: NO_APPROVAL\nnoise optimus-agent: NO_APPROVAL\n", stderr_bytes=35, stderr_line_bytes=64)
     assert len(value._stderr_lines) == 1
     assert value._stderr_lines[0].startswith("noise ")
     extracted = _extract_gate_rejection_message(value.stderr_text())
@@ -104,6 +108,7 @@ def test_stderr_read_failure_is_fixed_fatal_without_raw_thread_exception():
     class Broken:
         def readline(self, size):
             raise OSError("sensitive-stream-value")
+
     value = session()
     value._process.stderr = Broken()
     value._read_stderr()
@@ -114,6 +119,7 @@ def test_stderr_read_failure_is_fixed_fatal_without_raw_thread_exception():
 
 def test_empty_sanitized_stderr_cannot_accumulate_zero_byte_entries(monkeypatch):
     import optimus.acp.ndjson_subprocess_session as module
+
     monkeypatch.setattr(module, "sanitize_for_persistence", lambda _line: SimpleNamespace(value=""))
     value = session(stderr="line\n" * 100)
     assert not value._stderr_lines
@@ -131,17 +137,20 @@ def test_stderr_encoding_failure_is_fixed_fatal():
 @pytest.mark.parametrize("method", ["read_next", "wait_for"])
 def test_eof_after_empty_observation_still_delivers_final_frame(method, monkeypatch):
     import queue
+
     value = session('{"id":1}\n')
     pending = value._inbound.get_nowait()
     value._stdout_done.clear()
     value._process.wait = lambda **kwargs: None
     original = value._inbound.get
+
     def racing_get(*args, **kwargs):
         if kwargs.get("block") is False:
             return original(*args, **kwargs)
         value._inbound.put_nowait(pending)
         value._stdout_done.set()
         raise queue.Empty
+
     monkeypatch.setattr(value._inbound, "get", racing_get)
     args = {"deadline": time.monotonic() + 1}
     if method == "wait_for":
@@ -168,20 +177,22 @@ def test_real_pipe_slow_consumer_overflow_drains_without_killing_child():
     import threading
 
     from optimus.acp.admission import AdmissionLimits
+
     read_fd, write_fd = os.pipe()
     ready, resume = threading.Event(), threading.Event()
     with os.fdopen(read_fd, "r", encoding="utf-8") as stdout, os.fdopen(write_fd, "w", encoding="utf-8") as producer:
         process = SimpleNamespace(stdout=stdout, stderr=io.StringIO(), poll=lambda: None, kill=Mock())
         transcript = Mock()
         transcript.record_inbound.side_effect = lambda _: ready.set()
-        value = NdjsonSubprocessSession(process=process, transcript=transcript,
-                                       limits=replace(AdmissionLimits(), subprocess_items=2))
+        value = NdjsonSubprocessSession(process=process, transcript=transcript, limits=replace(AdmissionLimits(), subprocess_items=2))
+
         def write():
             producer.write('{"id":1}\n')
             producer.flush()
             if resume.wait(2):
                 producer.write('{"id":2}\n{"id":3}\n{"id":4}\n{"id":5}\n')
                 producer.flush()
+
         thread = threading.Thread(target=write)
         thread.start()
         try:

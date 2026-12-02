@@ -1,4 +1,5 @@
 """Contract-bound scenario doubles and their narrowly scoped unexpected-call logs."""
+
 from __future__ import annotations
 
 from contextlib import contextmanager

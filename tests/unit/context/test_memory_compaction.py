@@ -12,10 +12,32 @@ from tests.unit.context.test_memory_extractor import _completed, _harness, _unti
 SCOPE = "project"
 RULE = "From now on, new tests should use plain pytest asserts."
 COVERED = mx.UserBlock("turn:abc:1:user", RULE)
-PROPOSAL = json.dumps({"candidates": [{"speech_act": "preference", "kind": "preference", "title": "test style",
-                                       "statement": RULE, "spans": [{"block": COVERED.block, "start": 0, "end": len(RULE)}]}]})
-LESSON = json.dumps({"candidates": [{"speech_act": "assertion", "kind": "lesson", "title": "fake clock",
-                                     "statement": "The scheduler test needs a fake clock.", "evidence": ["ev-1"]}]})
+PROPOSAL = json.dumps(
+    {
+        "candidates": [
+            {
+                "speech_act": "preference",
+                "kind": "preference",
+                "title": "test style",
+                "statement": RULE,
+                "spans": [{"block": COVERED.block, "start": 0, "end": len(RULE)}],
+            }
+        ]
+    }
+)
+LESSON = json.dumps(
+    {
+        "candidates": [
+            {
+                "speech_act": "assertion",
+                "kind": "lesson",
+                "title": "fake clock",
+                "statement": "The scheduler test needs a fake clock.",
+                "evidence": ["ev-1"],
+            }
+        ]
+    }
+)
 
 
 def _turn(n: int, text: str, work: mx.CompletedWork | None = None) -> mx.TurnInput:
@@ -39,8 +61,15 @@ def test_covered_raw_text_is_extracted_in_the_user_slot_and_d9_keeps_it_off() ->
     assert {r.purpose for r in receipts} == {mx.COMPACTION_PURPOSE, mx.AGENT_PURPOSE}  # receipts carry the purpose
     # the covered source is held, so the user can switch it on explicitly (D10)
     (off,) = compaction.notices
-    commands = mc.MemoryCommands(extractor.store, trusted=True, sanitize=lambda v: v, scope=SCOPE, keyed=extractor.keyed,
-                                 source=extractor.source, source_digest=extractor.source_digest)
+    commands = mc.MemoryCommands(
+        extractor.store,
+        trusted=True,
+        sanitize=lambda v: v,
+        scope=SCOPE,
+        keyed=extractor.keyed,
+        source=extractor.source,
+        source_digest=extractor.source_digest,
+    )
     answer = commands.run(mc.MemoryCommand("switch_on", item=off.item, version=1), block="command:1")
     assert answer.notices and answer.notices[0][0].saved
 

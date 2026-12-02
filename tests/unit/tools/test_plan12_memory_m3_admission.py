@@ -22,7 +22,9 @@ def test_the_controlled_upstream_answers_from_the_prompt_alone() -> None:
     prompt, _kept = mx.user_prompt([mx.UserBlock("t1:user", "We always run ruff.")], [])
     (candidate,) = json.loads(upstream(prompt=prompt, max_output_tokens=512, purpose=mx.USER_PURPOSE).text)["candidates"]
     assert (candidate["speech_act"], candidate["spans"]) == ("preference", [{"block": "t1:user", "start": 0, "end": 19}])
-    correction, _kept = mx.user_prompt([mx.UserBlock("t2:user", "Correction: ruff is optional.")], [mx.ExistingItem("m-" + "a" * 16, "ruff")])
+    correction, _kept = mx.user_prompt(
+        [mx.UserBlock("t2:user", "Correction: ruff is optional.")], [mx.ExistingItem("m-" + "a" * 16, "ruff")]
+    )
     (retraction,) = json.loads(upstream(prompt=correction, max_output_tokens=512, purpose=mx.USER_PURPOSE).text)["candidates"]
     assert (retraction["speech_act"], retraction["target"]) == ("retraction", "m-" + "a" * 16)
     work = mx.CompletedWork("done", (mx.Evidence("t3:tool:0", "verification"),))
@@ -37,7 +39,9 @@ def test_compaction_calls_send_nothing_and_are_not_counted() -> None:
 
 
 def test_workload_turns_carry_evidence_only_for_task_requests() -> None:
-    check = m3_admission._workload_turn({"turn": 7, "kind": "task_request", "text": "Run the tests.", "expected_agent_extraction_call": True})
+    check = m3_admission._workload_turn(
+        {"turn": 7, "kind": "task_request", "text": "Run the tests.", "expected_agent_extraction_call": True}
+    )
     edit = m3_admission._workload_turn({"turn": 8, "kind": "task_request", "text": "Rename x.", "expected_agent_extraction_call": False})
     chat = m3_admission._workload_turn({"turn": 9, "kind": "question", "text": "Why?", "expected_agent_extraction_call": False})
     assert check.work is not None and check.work.evidence[0].kind == "verification"

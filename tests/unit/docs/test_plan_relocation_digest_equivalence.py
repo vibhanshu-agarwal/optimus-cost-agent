@@ -201,8 +201,7 @@ def _apply_replacements(original: bytes, replacements: tuple[Replacement, ...]) 
     for replacement in replacements:
         actual_count = text.count(replacement.search)
         assert actual_count == replacement.expected_count, (
-            f"expected {replacement.expected_count} occurrence(s) of "
-            f"{replacement.search!r}, found {actual_count}"
+            f"expected {replacement.expected_count} occurrence(s) of {replacement.search!r}, found {actual_count}"
         )
         text = text.replace(replacement.search, replacement.replace)
     return text.encode("utf-8")
@@ -211,8 +210,7 @@ def _apply_replacements(original: bytes, replacements: tuple[Replacement, ...]) 
 def _assert_relocation_equivalence(entry: RelocationEquivalence, *, repo_root: Path = REPO_ROOT) -> None:
     original = _git_blob(entry.source_commit, entry.original_path, repo_root=repo_root)
     assert _sha256(original) == entry.approved_original_sha256, (
-        f"{entry.original_path} at {entry.source_commit} no longer matches its "
-        "approved digest; the source-of-truth blob moved"
+        f"{entry.original_path} at {entry.source_commit} no longer matches its approved digest; the source-of-truth blob moved"
     )
 
     repaired = _apply_replacements(original, entry.replacements)
@@ -223,8 +221,7 @@ def _assert_relocation_equivalence(entry: RelocationEquivalence, *, repo_root: P
 
     destination = _git_blob("", entry.destination_path, repo_root=repo_root)
     assert destination == repaired, (
-        f"{entry.destination_path} differs from its approved original by more than "
-        "the registered path replacements"
+        f"{entry.destination_path} differs from its approved original by more than the registered path replacements"
     )
 
 
@@ -240,9 +237,7 @@ def _commit_file(repo_root: Path, relative_path: str, content: bytes, message: s
     path.write_bytes(content)
     subprocess.run(["git", "add", relative_path], cwd=repo_root, check=True)
     subprocess.run(["git", "commit", "-q", "-m", message], cwd=repo_root, check=True)
-    return subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=repo_root, check=True, capture_output=True, text=True
-    ).stdout.strip()
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo_root, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def test_relocation_equivalence_accepts_a_pure_path_repair(tmp_path: Path) -> None:

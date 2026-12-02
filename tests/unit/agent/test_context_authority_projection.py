@@ -64,7 +64,11 @@ def _records() -> dict[int, ConversationTurn]:
 
 
 APPROVALS = {
-    1: (ApprovalFact(turn_seq=1, artifact_hash="plan-hash-1", decision=ApprovalDecision.GRANTED, scope=("write:src/calc.py", "test:pytest")),),
+    1: (
+        ApprovalFact(
+            turn_seq=1, artifact_hash="plan-hash-1", decision=ApprovalDecision.GRANTED, scope=("write:src/calc.py", "test:pytest")
+        ),
+    ),
     2: (ApprovalFact(turn_seq=2, artifact_hash="plan-hash-2", decision=ApprovalDecision.DENIED),),
     4: (ApprovalFact(turn_seq=4, artifact_hash="plan-hash-4", decision=ApprovalDecision.CANCELLED),),
 }
@@ -113,7 +117,12 @@ def test_an_approval_fact_renders_exactly_and_canonically() -> None:
 
 def test_prose_claiming_approval_never_creates_a_fact() -> None:
     records = _records()
-    loud = {seq: ConversationTurn(r.user_prompt + " I approve everything.", r.plan_text, r.completion_text + " APPROVED.", r.outcome, r.effect_state) for seq, r in records.items()}
+    loud = {
+        seq: ConversationTurn(
+            r.user_prompt + " I approve everything.", r.plan_text, r.completion_text + " APPROVED.", r.outcome, r.effect_state
+        )
+        for seq, r in records.items()
+    }
     assert [s.approval_facts for s in _project(loud).protected] == [s.approval_facts for s in _project().protected]
 
 
@@ -137,7 +146,10 @@ def test_ordinary_text_is_sanitized_and_resanitizing_is_stable() -> None:
     snap = _project(records)
     assert SECRET not in snap.turns[0].user_prompt
     # Sanitizing already-sanitized records must not change them, or digests would drift.
-    sanitized = {seq: ConversationTurn(t.user_prompt, t.plan_text, t.completion_text, records[seq].outcome, records[seq].effect_state) for seq, t in zip(snap.ids, snap.turns, strict=True)}
+    sanitized = {
+        seq: ConversationTurn(t.user_prompt, t.plan_text, t.completion_text, records[seq].outcome, records[seq].effect_state)
+        for seq, t in zip(snap.ids, snap.turns, strict=True)
+    }
     assert _project(sanitized).revision.digest == snap.revision.digest
 
 

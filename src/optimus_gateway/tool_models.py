@@ -12,6 +12,7 @@ Every field validator here only performs structural/typed validation (shape,
 bounds, HTTPS). Authoritative domain, tool-class, and policy-signal decisions
 are made by :mod:`optimus_gateway.tool_policy`, not here.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -272,9 +273,7 @@ def validate_web_extract_body(body: Mapping[str, Any]) -> WebExtractFields:
 
     max_chars_per_source = body.get("max_chars_per_source", 4000)
     if not _is_plain_int(max_chars_per_source) or not (1 <= max_chars_per_source <= 20000):
-        raise GatewayToolValidationError(
-            "INVALID_MAX_CHARS", "max_chars_per_source must be an integer from 1 through 20000"
-        )
+        raise GatewayToolValidationError("INVALID_MAX_CHARS", "max_chars_per_source must be an integer from 1 through 20000")
 
     return WebExtractFields(urls=tuple(urls_raw), max_chars_per_source=max_chars_per_source)
 
@@ -304,9 +303,7 @@ def validate_security_advisory_body(body: Mapping[str, Any]) -> SecurityAdvisory
 
     identifier = body.get("identifier")
     if not isinstance(identifier, str) or not identifier.strip():
-        raise GatewayToolValidationError(
-            "INVALID_IDENTIFIER", "identifier is required and must be a non-empty string"
-        )
+        raise GatewayToolValidationError("INVALID_IDENTIFIER", "identifier is required and must be a non-empty string")
 
     ecosystem = body.get("ecosystem")
     if ecosystem is not None and ecosystem not in _PACKAGE_ECOSYSTEMS:
@@ -323,9 +320,7 @@ def validate_security_advisory_body(body: Mapping[str, Any]) -> SecurityAdvisory
 
 
 def web_search_result_payload(result: WebSearchProviderResult) -> dict[str, Any]:
-    return {
-        "results": [{"title": item.title, "url": item.url, "snippet": item.snippet} for item in result.results]
-    }
+    return {"results": [{"title": item.title, "url": item.url, "snippet": item.snippet} for item in result.results]}
 
 
 def web_extract_result_payload(result: WebExtractProviderResult) -> dict[str, Any]:
@@ -368,13 +363,9 @@ def security_advisory_result_payload(result: AdvisoryProviderResult) -> dict[str
 
 def _validate_non_empty_string_list(value: Any, *, field_name: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not value:
-        raise GatewayToolValidationError(
-            f"INVALID_{field_name.upper()}", f"{field_name} is required and must be a non-empty list"
-        )
+        raise GatewayToolValidationError(f"INVALID_{field_name.upper()}", f"{field_name} is required and must be a non-empty list")
     if not all(isinstance(item, str) and item.strip() for item in value):
-        raise GatewayToolValidationError(
-            f"INVALID_{field_name.upper()}", f"{field_name} must contain only non-empty strings"
-        )
+        raise GatewayToolValidationError(f"INVALID_{field_name.upper()}", f"{field_name} must contain only non-empty strings")
     return tuple(value)
 
 

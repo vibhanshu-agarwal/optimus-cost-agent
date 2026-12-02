@@ -33,8 +33,17 @@ def run(commands: mc.MemoryCommands, text: str) -> mc.MemoryAnswer:
     return commands.run(command, block="command:1")
 
 
-@pytest.mark.parametrize("text", ["/memory episodes all", "/memory episodes purge", "/memory episodes purge m-0123456789abcdef",
-                                  "/memory episodes purge ep-0123 p-2", "/memory episodes next 2", "/memory episodes --project p-2"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/memory episodes all",
+        "/memory episodes purge",
+        "/memory episodes purge m-0123456789abcdef",
+        "/memory episodes purge ep-0123 p-2",
+        "/memory episodes next 2",
+        "/memory episodes --project p-2",
+    ],
+)
 def test_no_command_names_a_project_or_a_malformed_episode(text: str) -> None:
     assert mc.parse_command(text, attachments=False) == mc.USAGE
 
@@ -46,8 +55,9 @@ def test_browse_shows_host_facts_newest_first_and_pages_on(rig: Any) -> None:
     ledger.add("p-2", 50)
     text = run(commands, "/memory episodes").text
     assert "plaintext, not encrypted" in text and "`/memory episodes next`" in text
-    assert ("- `ep-000000000000000c` · main at aaaaaaa · completed · touched src/a.py · 1 of 1 approved tests passed · "
-            "commit: Change 12") in text
+    assert (
+        "- `ep-000000000000000c` · main at aaaaaaa · completed · touched src/a.py · 1 of 1 approved tests passed · commit: Change 12"
+    ) in text
     assert "Change 2" not in text and "ep-0000000000000032" not in text  # another registration's rows never appear
     older = run(commands, "/memory episodes next").text
     assert "Change 2" in older and "Change 1" in older and "`/memory episodes next`" not in older
@@ -76,11 +86,13 @@ def test_a_confirmation_from_another_project_or_a_changed_row_deletes_nothing(ri
     ident = ledger.add("p-1", 1)
     confirmation = run(commands, f"/memory episodes purge {ident}").confirm
     assert confirmation is not None
-    moved = mc.Confirmation(confirmation.kind, confirmation.title, confirmation.text, {**confirmation.meta, "project": "p-2"},
-                            confirmation.nonce)
+    moved = mc.Confirmation(
+        confirmation.kind, confirmation.title, confirmation.text, {**confirmation.meta, "project": "p-2"}, confirmation.nonce
+    )
     assert "another project" in commands.confirmed(moved).text
-    stale = mc.Confirmation(confirmation.kind, confirmation.title, confirmation.text, {**confirmation.meta, "digest": "0" * 64},
-                            confirmation.nonce)
+    stale = mc.Confirmation(
+        confirmation.kind, confirmation.title, confirmation.text, {**confirmation.meta, "digest": "0" * 64}, confirmation.nonce
+    )
     assert "changed since you were asked" in commands.confirmed(stale).text
     ledger.ledger = "2" * 32
     assert "different usage ledger" in commands.confirmed(confirmation).text
@@ -183,10 +195,12 @@ def test_through_acp_only_its_own_confirmation_purges(tmp_path: Path, answer: st
         assert params["toolCall"]["toolCallId"].startswith("memory/episodes-")
         assert params["_meta"]["memoryEpisodes"]["project"] == "p-1" and params["_meta"]["memoryEpisodes"]["episode_id"] == ident
         assert [o["kind"] for o in params["options"]] == ["allow_once", "reject_once"]
-        reply = {"go": {"outcome": {"outcome": "selected", "optionId": params["options"][0]["optionId"]}},
-                 "cancel": {"outcome": {"outcome": "selected", "optionId": params["options"][1]["optionId"]}},
-                 "other": {"outcome": {"outcome": "selected", "optionId": "approve"}},
-                 "expired": {"error": {"code": -32000, "message": "request expired"}}}[answer]
+        reply = {
+            "go": {"outcome": {"outcome": "selected", "optionId": params["options"][0]["optionId"]}},
+            "cancel": {"outcome": {"outcome": "selected", "optionId": params["options"][1]["optionId"]}},
+            "other": {"outcome": {"outcome": "selected", "optionId": "approve"}},
+            "expired": {"error": {"code": -32000, "message": "request expired"}},
+        }[answer]
         outbound.respond(asked["id"], reply)
         response = await asyncio.wait_for(task, timeout=5)
         assert response["result"]["stopReason"] == "end_turn"
@@ -229,8 +243,7 @@ def test_archive_refusals_are_refusals_never_unknown_outcomes(rig: Any) -> None:
     assert all(d is not None for d in ledger.deadlines)  # every archive call ran under the request's deadline
 
 
-def test_a_full_page_slot_is_a_refusal_and_other_commands_keep_memory_busy_unknown(rig: Any,
-                                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_full_page_slot_is_a_refusal_and_other_commands_keep_memory_busy_unknown(rig: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     from optimus.context.authored_memory import MemoryStoreUnavailable
 
     commands, ledger = rig
@@ -246,8 +259,7 @@ def test_a_full_page_slot_is_a_refusal_and_other_commands_keep_memory_busy_unkno
 
 
 @pytest.mark.parametrize("code", ["ARCHIVE_BUSY", "ARCHIVE_UNAVAILABLE", "MEMORY_BUSY"])
-def test_a_refused_retry_of_a_pending_purge_says_the_earlier_request_is_open(rig: Any, monkeypatch: pytest.MonkeyPatch,
-                                                                             code: str) -> None:
+def test_a_refused_retry_of_a_pending_purge_says_the_earlier_request_is_open(rig: Any, monkeypatch: pytest.MonkeyPatch, code: str) -> None:
     """Codex CP2 resume #3, minor 3: a retry the Gateway refuses before any SQL still says the earlier request is unconfirmed."""
     from optimus.context.authored_memory import MemoryStoreUnavailable
 
@@ -259,6 +271,7 @@ def test_a_refused_retry_of_a_pending_purge_says_the_earlier_request_is_open(rig
     def answer(text: str) -> Any:
         def raise_it(*_args: Any) -> Any:
             raise MemoryStoreUnavailable(text)
+
         return raise_it
 
     monkeypatch.setattr(commands._store, "purge_episode", answer("the memory route cannot be reached"))

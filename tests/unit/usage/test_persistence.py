@@ -79,7 +79,6 @@ def _submit(operation):
     return asyncio.run(operation())
 
 
-
 def _sink() -> tuple[FakeRedis, UsageAccountingService]:
     redis = FakeRedis()
     adapter = RedisTelemetryAdapter(client=redis)

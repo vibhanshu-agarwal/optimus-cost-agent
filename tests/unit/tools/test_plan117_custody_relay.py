@@ -31,12 +31,7 @@ EOF_AGENT_TO_ZED = "agent_to_zed_eof"
 
 def _echo_child_args() -> list[str]:
     # Binary cat: read all stdin, write to stdout.
-    code = (
-        "import sys;"
-        "data=sys.stdin.buffer.read();"
-        "sys.stdout.buffer.write(data);"
-        "sys.stdout.buffer.flush()"
-    )
+    code = "import sys;data=sys.stdin.buffer.read();sys.stdout.buffer.write(data);sys.stdout.buffer.flush()"
     return [sys.executable, "-c", code]
 
 
@@ -200,7 +195,7 @@ def test_multi_megabyte_chunks(tmp_path: Path) -> None:
 
 
 def test_partial_lines_preserved_without_parsing(tmp_path: Path) -> None:
-    payload = b'{"partial":' + b"x" * 17 + b"\n{\"id\":1}\ntra"
+    payload = b'{"partial":' + b"x" * 17 + b'\n{"id":1}\ntra'
     exit_code, forwarded, _err, run_dir = _run_relay_inprocess(
         capture_root=tmp_path,
         run_id="partial",
@@ -456,9 +451,7 @@ def test_child_stderr_is_captured_privately_without_touching_protocol_streams(tm
 def test_cli_relay_only_args_never_reach_child(tmp_path: Path) -> None:
     child_script = tmp_path / "child_echo_argv.py"
     child_script.write_text(
-        "import sys\n"
-        "sys.stdout.buffer.write(('|'.join(sys.argv[1:])).encode())\n"
-        "sys.stdout.buffer.flush()\n",
+        "import sys\nsys.stdout.buffer.write(('|'.join(sys.argv[1:])).encode())\nsys.stdout.buffer.flush()\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -564,12 +557,7 @@ def test_recorder_failure_terminates_owned_child_no_fallback(tmp_path: Path) -> 
 
 
 def test_broken_pipe_is_nonzero_no_fallback(tmp_path: Path) -> None:
-    code = (
-        "import sys;"
-        "sys.stdout.buffer.write(b'partial');"
-        "sys.stdout.buffer.flush();"
-        "sys.exit(0)"
-    )
+    code = "import sys;sys.stdout.buffer.write(b'partial');sys.stdout.buffer.flush();sys.exit(0)"
     # Parent keeps a closed-like path by using a child that exits after writing;
     # additional write from parent after child closed stdin should surface cleanly.
     exit_code, forwarded, _err, run_dir = _run_relay_inprocess(

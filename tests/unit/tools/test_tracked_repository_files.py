@@ -68,9 +68,7 @@ def test_force_adding_an_ignored_file_makes_it_visible(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("pathspec", ("../outside", "/absolute", "C:/absolute"))
-def test_inventory_rejects_escaping_or_absolute_pathspecs(
-    tmp_path: Path, pathspec: str
-) -> None:
+def test_inventory_rejects_escaping_or_absolute_pathspecs(tmp_path: Path, pathspec: str) -> None:
     root = _repository(tmp_path)
 
     with pytest.raises(TrackedFileInventoryError, match="invalid_pathspec"):
@@ -93,8 +91,9 @@ def test_inventory_fails_when_a_tracked_file_is_missing(tmp_path: Path) -> None:
 def _commit_index(root: Path) -> Path:
     """A partial commit's index (what git names GIT_INDEX_FILE for `git commit -- <path>`): HEAD, nothing removed."""
     index = root / ".git" / "next-index-test.lock"
-    subprocess.run(["git", "read-tree", "HEAD"], cwd=root, check=True, capture_output=True,
-                   env={**os.environ, "GIT_INDEX_FILE": str(index)})
+    subprocess.run(
+        ["git", "read-tree", "HEAD"], cwd=root, check=True, capture_output=True, env={**os.environ, "GIT_INDEX_FILE": str(index)}
+    )
     return index
 
 

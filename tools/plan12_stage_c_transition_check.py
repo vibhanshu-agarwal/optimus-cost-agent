@@ -61,7 +61,11 @@ def host_processes() -> list[tuple[int, str]] | None:
     if sys.platform != "win32":
         return None
     result = subprocess.run(  # noqa: S603 - a fixed query, no caller input
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", PROCESS_QUERY], capture_output=True, text=True, timeout=120, check=False
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", PROCESS_QUERY],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
     return parse_processes(result.stdout) if result.returncode == 0 else None
 
@@ -148,7 +152,9 @@ def main(argv: list[str] | None = None) -> int:
     args.out.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8", newline="\n")
     print("custody clear" if receipt["clear"] else "NOT CLEAR: " + "; ".join(receipt["problems"]))
     state = receipt["ledger_state"]
-    print(f"ledger: {state['attempts']} attempts, ${state['charged_usd']} charged, halted: {state['halted']}, deadline: {state['deadline']}")
+    print(
+        f"ledger: {state['attempts']} attempts, ${state['charged_usd']} charged, halted: {state['halted']}, deadline: {state['deadline']}"
+    )
     return 0 if receipt["clear"] else 1
 
 

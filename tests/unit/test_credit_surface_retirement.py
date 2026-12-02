@@ -12,6 +12,7 @@ The retired-name substring is assembled at runtime from smaller literals
 (rather than spelled out as a single token) so this file does not trip its
 own gate the way a literal occurrence would.
 """
+
 from __future__ import annotations
 
 import re
@@ -43,18 +44,25 @@ _LESSON_OUTCOME: dict[str, frozenset[str]] = {
     "tests/unit/agent/test_tools.py": frozenset({_C}),
     "tests/unit/context/test_memory_extraction.py": frozenset({_C + "able"}),
     "tests/unit/context/test_memory_extractor.py": frozenset({_C}),
-    "tests/unit/context/test_memory_learning.py": frozenset({
-        _C, _C.upper() + "ED",
-        "test_a_passing_matched_check_on_a_cited_served_version_earns_" + _C + "_once",
-        "test_an_ineligible_terminal_gives_neither_" + _C + "_nor_prune_evidence",
-        "test_" + _C + "_needs_every_selected_check_and_the_own_check_decides_the_verdict",
-        "test_no_" + _C + "_without_the_exact_join",
-    }),
+    "tests/unit/context/test_memory_learning.py": frozenset(
+        {
+            _C,
+            _C.upper() + "ED",
+            "test_a_passing_matched_check_on_a_cited_served_version_earns_" + _C + "_once",
+            "test_an_ineligible_terminal_gives_neither_" + _C + "_nor_prune_evidence",
+            "test_" + _C + "_needs_every_selected_check_and_the_own_check_decides_the_verdict",
+            "test_no_" + _C + "_without_the_exact_join",
+        }
+    ),
     "tests/unit/context_engine/test_memory_supersession.py": frozenset({_C}),
     "tests/unit/optimus_gateway/test_memory_store_contract.py": frozenset({_C}),
-    "tests/unit/optimus_gateway/test_memory_store_outcomes.py": frozenset({
-        _C, "test_only_agent_lessons_are_" + _C + "ed", "test_a_pass_without_" + _C + "_moves_the_verdict_but_adds_no_strength",
-    }),
+    "tests/unit/optimus_gateway/test_memory_store_outcomes.py": frozenset(
+        {
+            _C,
+            "test_only_agent_lessons_are_" + _C + "ed",
+            "test_a_pass_without_" + _C + "_moves_the_verdict_but_adds_no_strength",
+        }
+    ),
     "tests/unit/optimus_gateway/test_memory_store_supersession.py": frozenset({_C}),
 }
 
@@ -69,7 +77,7 @@ def _scan() -> "tuple[dict[str, int], set[tuple[str, str]]]":
     for path in _iter_scanned_files():
         try:
             text = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
+        except UnicodeDecodeError, OSError:
             continue
         relative = path.relative_to(_REPO_ROOT).as_posix()
         for token in _TOKEN_PATTERN.findall(text):

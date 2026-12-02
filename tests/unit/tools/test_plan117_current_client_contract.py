@@ -118,7 +118,10 @@ def test_recursive_unknown_or_missing_fields_are_schema_invalid(mutation):
         pytest.param(lambda d: d["run_window"].update(wall_started_at="2026-11-20 10:00:00"), id="timestamp-grammar"),
         pytest.param(lambda d: ev.launch(d, "a_prime", "first")["wire"][1].update(direction="sideways"), id="enum-direction"),
         pytest.param(lambda d: ev.launch(d, "a_prime", "first")["wire"][1].update(index=7), id="wire-index-gap"),
-        pytest.param(lambda d: ev.launch(d, "a_prime", "first")["module_closure"]["entries"][0].update(source_relative_path="..\\x.py"), id="unsafe-locator"),
+        pytest.param(
+            lambda d: ev.launch(d, "a_prime", "first")["module_closure"]["entries"][0].update(source_relative_path="..\\x.py"),
+            id="unsafe-locator",
+        ),
     ],
 )
 def test_type_coercion_and_grammar_violations_are_schema_invalid(mutation):
@@ -132,9 +135,16 @@ def test_type_coercion_and_grammar_violations_are_schema_invalid(mutation):
     [
         pytest.param(lambda d: d["arms"].append(copy.deepcopy(d["arms"][0])), id="duplicate-arm"),
         pytest.param(lambda d: d["path_identities"].append(copy.deepcopy(d["path_identities"][0])), id="duplicate-path-role"),
-        pytest.param(lambda d: ev.arm(d, "a_prime")["launches"].append(copy.deepcopy(ev.launch(d, "a_prime", "first"))), id="duplicate-launch"),
+        pytest.param(
+            lambda d: ev.arm(d, "a_prime")["launches"].append(copy.deepcopy(ev.launch(d, "a_prime", "first"))), id="duplicate-launch"
+        ),
         pytest.param(lambda d: d["isolated_sources"].append(copy.deepcopy(d["isolated_sources"][0])), id="duplicate-source-kind"),
-        pytest.param(lambda d: ev.launch(d, "a_prime", "first")["module_closure"]["entries"].append(copy.deepcopy(ev.launch(d, "a_prime", "first")["module_closure"]["entries"][0])), id="duplicate-module"),
+        pytest.param(
+            lambda d: ev.launch(d, "a_prime", "first")["module_closure"]["entries"].append(
+                copy.deepcopy(ev.launch(d, "a_prime", "first")["module_closure"]["entries"][0])
+            ),
+            id="duplicate-module",
+        ),
         pytest.param(lambda d: ev.arm(d, "a_prime").update(profile_role="profile:missing"), id="dangling-role"),
         pytest.param(lambda d: ev.arm(d, "a_prime").update(arm_id="r_unregistered"), id="unregistered-arm"),
     ],
@@ -152,7 +162,6 @@ def test_missing_registered_case_invalidates_coverage():
 
 
 # --------------------------------------------------------------------------- custody / identity closure
-
 
 
 @pytest.mark.parametrize("fault", ["omitted", "duplicate", "reordered", "wrong-body"])
@@ -241,10 +250,23 @@ def test_launch_from_the_wrong_isolated_source_is_invalid():
     "mutation",
     [
         pytest.param(lambda d: ev.launch(d, "a_prime", "first").update(monotonic_started_ns=1), id="launch-before-window"),
-        pytest.param(lambda d: ev.launch(d, "a_prime", "reopen").update(monotonic_started_ns=ev.launch(d, "a_prime", "first")["monotonic_started_ns"]), id="overlapping-launches"),
-        pytest.param(lambda d: ev.checkpoint(d, "a_prime", "after_first").update(copied_monotonic_ns=ev.launch(d, "a_prime", "first")["monotonic_started_ns"]), id="copy-before-stop"),
+        pytest.param(
+            lambda d: ev.launch(d, "a_prime", "reopen").update(
+                monotonic_started_ns=ev.launch(d, "a_prime", "first")["monotonic_started_ns"]
+            ),
+            id="overlapping-launches",
+        ),
+        pytest.param(
+            lambda d: ev.checkpoint(d, "a_prime", "after_first").update(
+                copied_monotonic_ns=ev.launch(d, "a_prime", "first")["monotonic_started_ns"]
+            ),
+            id="copy-before-stop",
+        ),
         pytest.param(lambda d: d["run_window"].update(wall_ended_at="2026-11-20T09:00:00Z"), id="wall-regression"),
-        pytest.param(lambda d: d["custody"].update(path_custody_monotonic_ns=ev.launch(d, "prompted", "lifecycle_b")["monotonic_started_ns"]), id="custody-before-last-copy"),
+        pytest.param(
+            lambda d: d["custody"].update(path_custody_monotonic_ns=ev.launch(d, "prompted", "lifecycle_b")["monotonic_started_ns"]),
+            id="custody-before-last-copy",
+        ),
     ],
 )
 def test_impossible_chronology_is_invalid(mutation):
@@ -503,8 +525,12 @@ def test_r_case_with_wrong_error_payload_is_invalid(arm_id):
 def test_r_case_that_answers_with_an_error_class_instead_of_a_stop_reason_is_invalid():
     def mutation(d):
         response = ev.launch(d, "r_refusal", "first")["wire"][-1]
-        response.update(stop_reason=None, result_bytes_sha256=None, error_code=-32600,
-                        response_sha256=ev.sha(c.canonical_json_bytes({"code": -32600, "message": "empty prompt"})))
+        response.update(
+            stop_reason=None,
+            result_bytes_sha256=None,
+            error_code=-32600,
+            response_sha256=ev.sha(c.canonical_json_bytes({"code": -32600, "message": "empty prompt"})),
+        )
 
     result = _reduce(ev.mutated(mutation))
     assert R.R_PROMPT_RESPONSE_MISMATCH in _codes(result)
@@ -544,7 +570,13 @@ def test_stored_class_update_outside_any_prompt_is_invalid():
 
 
 def test_forced_kill_is_invalid_and_unknown_shutdown_is_indeterminate():
-    forced = _reduce(ev.mutated(lambda d: ev.launch(d, "a_prime", "first")["shutdown"].update(mechanism="forced_kill", agent_stdin_eof=False, child_exit_code=None)))
+    forced = _reduce(
+        ev.mutated(
+            lambda d: ev.launch(d, "a_prime", "first")["shutdown"].update(
+                mechanism="forced_kill", agent_stdin_eof=False, child_exit_code=None
+            )
+        )
+    )
     assert forced.disposition is D.INVALID_CURRENT_CLIENT_GATE
     assert R.SHUTDOWN_FORCED_KILL in _codes(forced)
     unknown = _reduce(ev.mutated(lambda d: ev.launch(d, "a_prime", "first")["shutdown"].update(mechanism="unknown")))
@@ -584,7 +616,9 @@ def test_prompted_load_response_must_be_exact_empty_object():
 def test_prompted_replay_during_load_is_spurious_activity():
     def mutation(d):
         record = ev.launch(d, "prompted", "lifecycle_b")
-        record["wire"].append(dict(ev.launch(d, "prompted", "lifecycle_a")["wire"][4], index=len(record["wire"]), session_id=ev.PROMPTED_SESSION))
+        record["wire"].append(
+            dict(ev.launch(d, "prompted", "lifecycle_a")["wire"][4], index=len(record["wire"]), session_id=ev.PROMPTED_SESSION)
+        )
         ev.recount(record)
 
     result = _reduce(ev.mutated(mutation))
@@ -747,7 +781,10 @@ def test_sanitized_identities_are_opaque_aliases_with_keyed_commitments():
 
 
 def test_sanitized_reduction_matches_raw_for_stop_and_invalid_runs():
-    for mutation in (lambda d: ev.add_reopen_load(d, "r_internal_error"), lambda d: ev.arm(d, "r_end_turn").update(profile_role="profile:a_prime")):
+    for mutation in (
+        lambda d: ev.add_reopen_load(d, "r_internal_error"),
+        lambda d: ev.arm(d, "r_end_turn").update(profile_role="profile:a_prime"),
+    ):
         raw_document = ev.mutated(mutation)
         sanitized, _ = _sanitize(raw_document)
         assert c.reduce_document(sanitized, layer="sanitized") == c.reduce_document(raw_document, layer="raw")
@@ -821,7 +858,11 @@ def _receipt(**overrides):
 
 
 def _expectation(**overrides):
-    expected = {key: value for key, value in _receipt().items() if key not in {"schema", "verdict", "reviewer_identity", "reviewer_session", "reviewer_model", "reviewed_at"}}
+    expected = {
+        key: value
+        for key, value in _receipt().items()
+        if key not in {"schema", "verdict", "reviewer_identity", "reviewer_session", "reviewer_model", "reviewed_at"}
+    }
     expected["not_before"] = "2026-11-20T11:00:00Z"
     expected.update(overrides)
     return c.ReceiptExpectation(**expected)
@@ -898,7 +939,11 @@ def _run_spec(**overrides):
         "source_commit": ev.SOURCE_COMMIT,
         "source_tree": ev.SOURCE_TREE,
         "required_modules": sorted(c.REQUIRED_MODULE_PATHS),
-        "client": {"executable_sha256": ev.sha(b"zed-binary"), "app_version": "1.27.0", "source_revision": "c84af5b99cbc366d675064e52b23664a015b6e35"},
+        "client": {
+            "executable_sha256": ev.sha(b"zed-binary"),
+            "app_version": "1.27.0",
+            "source_revision": "c84af5b99cbc366d675064e52b23664a015b6e35",
+        },
         "launch_config_sha256": ev.sha(b"launch-config"),
         "arm_ids": list(c.ARM_IDS),
         "approval_id": ev.APPROVAL_ID,
@@ -916,7 +961,6 @@ def _registry(*specs):
         "schema": c.RUN_REGISTRY_SCHEMA,
         "runs": [{"run_spec": spec, "run_spec_sha256": ev.sha(c.canonical_json_bytes(spec))} for spec in specs],
     }
-
 
 
 @pytest.mark.parametrize("fault", ["omitted", "duplicate", "reordered"])
@@ -940,7 +984,6 @@ def test_empty_registry_parses_and_has_no_approved_run():
     with pytest.raises(c.ContractError) as excinfo:
         registry.lookup(ev.RUN_ID)
     assert excinfo.value.code == "run_not_registered"
-
 
 
 def test_current_run_registry_rejects_a_historical_gate_scenario():
@@ -989,7 +1032,16 @@ def test_manifest_matching_its_run_spec_has_no_mismatch():
         ({"launch_config_sha256": "0" * 64}, "launch_config_sha256"),
         ({"budget_policy_sha256": "0" * 64}, "budget_policy_sha256"),
         ({"approval_not_after": "2026-11-20T10:30:00Z"}, "approval_window"),
-        ({"client": {"executable_sha256": "0" * 64, "app_version": "1.27.0", "source_revision": "c84af5b99cbc366d675064e52b23664a015b6e35"}}, "client"),  # pragma: allowlist secret - fake Zed source-revision fixture, not authentication material
+        (
+            {
+                "client": {
+                    "executable_sha256": "0" * 64,
+                    "app_version": "1.27.0",
+                    "source_revision": "c84af5b99cbc366d675064e52b23664a015b6e35",
+                }
+            },
+            "client",
+        ),  # pragma: allowlist secret - fake Zed source-revision fixture, not authentication material
         ({"private_root_commitments": {"capture_root": "0" * 64}}, "private_root_commitments"),
         ({"required_modules": sorted([*c.REQUIRED_MODULE_PATHS, "optimus.acp.extra"])}, "required_modules"),
     ],
@@ -1027,14 +1079,11 @@ def test_descriptor_fixture_registers_the_current_classes():
     assert covered == set(c.R_DESCRIPTOR_IDS)
 
 
-
 def test_v6_fixture_pins_exact_busy_and_cancellation_bodies():
     fixture = c.parse_descriptor_fixture(ev.descriptor_fixture())
     by_id = {descriptor.descriptor_id: descriptor for descriptor in fixture.descriptors}
     assert len(by_id) == 7
-    assert c.expected_response_sha256(by_id["r_turn_busy"]) == ev.sha(
-        b'{"code":-32913,"message":"a turn is already in progress"}'
-    )
+    assert c.expected_response_sha256(by_id["r_turn_busy"]) == ev.sha(b'{"code":-32913,"message":"a turn is already in progress"}')
     assert c.expected_response_sha256(by_id["r_request_cancelled"]) == ev.sha(
         b'{"code":-32800,"data":{"reason":"mcp_cleanup_uncertain"},"message":"session unavailable"}'
     )
@@ -1080,7 +1129,9 @@ def test_descriptor_codes_and_notices_are_the_current_source_values():
         lambda f: f["census"][1].update(descriptor_id="r_unknown"),
         lambda f: f["census"][1].update(disposition="covered"),
         lambda f: f.update(extra=1),
-        lambda f: [e.update(disposition="negative_control", descriptor_id=None) for e in f["census"] if e["descriptor_id"] == "r_internal_error"],
+        lambda f: [
+            e.update(disposition="negative_control", descriptor_id=None) for e in f["census"] if e["descriptor_id"] == "r_internal_error"
+        ],
     ],
 )
 def test_descriptor_fixture_is_strict_and_complete(mutation):
@@ -1349,7 +1400,7 @@ def test_valid_prompt_validity_facts_reduce_to_accepted_and_survive_sanitization
     assert c.reduce_document(sanitized, layer="sanitized").disposition is D.ACCEPTED_CURRENT_CLIENT_GATE
 
 
-@pytest.mark.parametrize("payload", [b'{"a":1e400}', b'{"a":-1e400}', b'[1e999]'])
+@pytest.mark.parametrize("payload", [b'{"a":1e400}', b'{"a":-1e400}', b"[1e999]"])
 def test_strict_json_rejects_numeric_overflow_to_infinity(payload):
     with pytest.raises(c.ContractError) as excinfo:
         c.strict_json_loads(payload)
@@ -1399,4 +1450,6 @@ def test_descriptor_exclusions_are_recursively_typed(field, value):
 
 def test_the_source_proven_prior_idle_exclusion_is_retained():
     excluded = c.parse_descriptor_fixture(ev.descriptor_fixture()).excluded_classes
-    assert [(e["error_code_name"], e["error_code"], e["requires"]) for e in excluded] == [("MCP_REOPEN_REFUSED", -32912, "prior_idle_suspension")]
+    assert [(e["error_code_name"], e["error_code"], e["requires"]) for e in excluded] == [
+        ("MCP_REOPEN_REFUSED", -32912, "prior_idle_suspension")
+    ]

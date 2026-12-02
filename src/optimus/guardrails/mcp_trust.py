@@ -127,6 +127,7 @@ class MCPTrustRegistry:
         MCPServerTrustRecord objects representing the trust records for registered servers.
     :type records: dict[str, MCPServerTrustRecord]
     """
+
     def __init__(self, *, scanner: ConfigTrustScanner) -> None:
         self._scanner = scanner
         self._records: dict[str, MCPServerTrustRecord] = {}
@@ -228,7 +229,9 @@ class MCPAutoloadGuard:
             candidate.relative_to(self._workspace_root)
         except ValueError:
             return MCPTrustDecision(False, "mcp.autoload.outside_workspace", "external MCP manifests require explicit approval", True)
-        return MCPTrustDecision(False, "mcp.autoload.cloned_repo_denied", "MCP servers bundled in cloned repositories never auto-load", True)
+        return MCPTrustDecision(
+            False, "mcp.autoload.cloned_repo_denied", "MCP servers bundled in cloned repositories never auto-load", True
+        )
 
     def is_workspace_bundled_path(self, manifest_path: str | Path) -> bool:
         candidate = Path(manifest_path).resolve(strict=False)

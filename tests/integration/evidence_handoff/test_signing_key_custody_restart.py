@@ -137,10 +137,7 @@ def test_r1_pre_crash_token_validates_after_taskkill_restart(tmp_path: Path) -> 
         assert started.backend_id == "docker"
         instance_id = started.ledger_instance_id
         assert instance_id
-        conninfo = (
-            f"host=127.0.0.1 port={pg_port} user=handoff password={password} "
-            "dbname=postgres connect_timeout=5"
-        )
+        conninfo = f"host=127.0.0.1 port={pg_port} user=handoff password={password} dbname=postgres connect_timeout=5"
         apply_migrations(conninfo)
         store = PostgresLedgerStore(
             conninfo=conninfo,
@@ -334,10 +331,7 @@ def test_r3_deleted_keyring_entry_with_instance_refuses_start_no_remint(tmp_path
         assert started.backend_id == "docker"
         instance_id = started.ledger_instance_id
         assert instance_id
-        conninfo = (
-            f"host=127.0.0.1 port={pg_port} user=handoff password={password} "
-            "dbname=postgres connect_timeout=5"
-        )
+        conninfo = f"host=127.0.0.1 port={pg_port} user=handoff password={password} dbname=postgres connect_timeout=5"
         apply_migrations(conninfo)
         store = PostgresLedgerStore(
             conninfo=conninfo,
