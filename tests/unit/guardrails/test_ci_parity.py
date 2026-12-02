@@ -62,6 +62,27 @@ def test_ci_requires_workflow_security_checks() -> None:
     assert "tools/check_workflow_security.sh" in step["run"]
 
 
+def _concurrency_for(ref: str, run_id: int) -> tuple[str, bool]:
+    """Evaluate the workflow's concurrency block for a ref the way GitHub does (only the two expression shapes used)."""
+    block = yaml.safe_load((ROOT / ".github/workflows/guardrails.yml").read_text(encoding="utf-8"))["concurrency"]
+    assert block["group"] == (
+        "guardrails-${{ github.ref == 'refs/heads/main' && format('main-{0}', github.run_id) || github.ref }}"
+    )
+    assert block["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}"
+    on_main = ref == "refs/heads/main"
+    return "guardrails-" + (f"main-{run_id}" if on_main else ref), not on_main
+
+
+def test_a_main_run_never_cancels_or_shares_a_group_but_a_pull_request_run_still_does() -> None:
+    """ADR-052 Decision 2: 14 of 60 main pushes lost their coverage evidence to cancel-in-progress by ref."""
+    (group_1, cancel_1), (group_2, cancel_2) = (_concurrency_for("refs/heads/main", run) for run in (101, 102))
+    assert group_1 != group_2 and not cancel_1 and not cancel_2
+    pr_1, pr_cancel = _concurrency_for("refs/pull/7/merge", 103)
+    pr_2, _ = _concurrency_for("refs/pull/7/merge", 104)
+    assert pr_1 == pr_2 and pr_cancel  # a newer push to the same PR cancels the older run
+    assert _concurrency_for("refs/pull/8/merge", 105)[0] != pr_1  # other PRs do not share it
+
+
 def test_ci_dependency_sync_is_locked() -> None:
     workflow = yaml.safe_load(
         (ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8")
