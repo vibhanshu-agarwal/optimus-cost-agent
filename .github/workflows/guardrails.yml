@@ -312,6 +312,10 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --all-extras
 
+      # tests/unit/tools/test_debug_trace_message_rule.py needs the hook environment this installs (about 6 s).
+      - name: Provision the ast-grep hook
+        run: uv run pre-commit run optimus-ast-grep --all-files
+
       - name: Tool tests
         run: uv run python -m pytest --no-cov -q --ci-job="tools-${SHARD}" --durations=0 --junitxml="${RUNNER_TEMP}/tool-tests/durations.xml"
 
