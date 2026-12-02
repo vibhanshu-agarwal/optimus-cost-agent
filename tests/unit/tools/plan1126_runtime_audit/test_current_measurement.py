@@ -29,6 +29,11 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from tests.support import child_keyring
+from tests.unit.tools.plan1126_runtime_audit.audit_support import (
+    SchemaVerdicts,
+    cli_schema_verdicts,
+    loaded_host_git_timeout,
+)
 from tools.plan1126_runtime_audit import evidence_store, queue_policy, shutdown
 from tools.plan1126_runtime_audit.current_envelope import (
     MeasurementPlan,
@@ -83,6 +88,11 @@ _GATE = "tools/plan1126_runtime_audit/measurement.py"
 @pytest.fixture(autouse=True)
 def _measurement_children_off_the_host_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
     child_keyring.control_measurement_children(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _loaded_host_git_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded_host_git_timeout(monkeypatch)
 
 
 def _tree(paths) -> SourceTree:
@@ -208,6 +218,12 @@ def _review_binding(*paths: str) -> dict:
 _REVIEW_BINDING = _review_binding("a.py")
 
 
+def _assert_validated(verdicts: SchemaVerdicts, artifact: Path, schema: Path) -> None:
+    verdicts.assert_requested(
+        json.loads(schema.read_text(encoding="utf-8")), json.loads(artifact.read_text(encoding="utf-8"))
+    )
+
+
 # --- Historical replay ------------------------------------------------------------
 
 
@@ -230,7 +246,7 @@ def test_historical_replay_runs_zero_current_probes(monkeypatch) -> None:
     assert artifact.evidence_records
     assert not artifact.current_measurement_records
     schema = json.loads(V1_SCHEMA.read_text(encoding="utf-8"))
-    assert list(Draft202012Validator(schema).iter_errors(artifact.to_dict())) == []
+    assert list(SchemaVerdicts()(schema).iter_errors(artifact.to_dict())) == []
 
 
 # --- R5a: the claimed identity is enforced, not accepted --------------------------
@@ -387,7 +403,7 @@ def test_a_probe_internal_source_mismatch_is_raised_not_recorded() -> None:
     assert "control marker" in outcome["refusal"]
 
 
-def test_historical_replay_executes_no_h9_admission_probe() -> None:
+def test_historical_replay_executes_no_h9_admission_probe(monkeypatch) -> None:
     """MUTATION: `_record` calling itself replay-only while re-running 30,000 admissions.
 
     Rebuilding the historical H9 record re-executed the live admission probe on every
@@ -397,6 +413,7 @@ def test_historical_replay_executes_no_h9_admission_probe() -> None:
     from tools.plan1126_runtime_audit import queue_policy as module
     from tools.run_plan1126_runtime_audit import main
 
+    verdicts = cli_schema_verdicts(monkeypatch)
     original = module.queue_admission_observations
 
     def forbidden(*args, **kwargs):  # pragma: no cover - must never be reached
@@ -405,6 +422,7 @@ def test_historical_replay_executes_no_h9_admission_probe() -> None:
     module.queue_admission_observations = forbidden
     try:
         assert main(["verify", "--artifact", str(SEALED)]) == 0
+        _assert_validated(verdicts, SEALED, V1_SCHEMA)
     finally:
         module.queue_admission_observations = original
 
@@ -676,7 +694,7 @@ def test_fresh_measurement_retains_resolvable_evidence(tmp_path) -> None:
     document = artifact.to_dict()
     assert document["schema_version"] == AUDIT_ARTIFACT_SCHEMA_V2
     schema = json.loads(V2_SCHEMA.read_text(encoding="utf-8"))
-    assert list(Draft202012Validator(schema).iter_errors(document)) == []
+    assert list(SchemaVerdicts()(schema).iter_errors(document)) == []
     assert AuditArtifact.from_dict(document).to_dict() == document
 
 
@@ -1450,10 +1468,14 @@ def test_historical_verification_and_rendering_execute_no_probe(monkeypatch, tmp
 
     executed: list = []
     _disable_every_probe(monkeypatch, executed)
+    verdicts = cli_schema_verdicts(monkeypatch)
 
     assert main(["verify", "--artifact", str(SEALED)]) == 0
+    _assert_validated(verdicts, SEALED, V1_SCHEMA)
     report = tmp_path / "historical.md"
+    verdicts.requests.clear()
     assert main(["render", "--artifact", str(SEALED), "--report", str(report)]) == 0
+    _assert_validated(verdicts, SEALED, V1_SCHEMA)
     assert report.stat().st_size > 0
     assert executed == [], executed
 
@@ -1464,13 +1486,14 @@ def test_the_cumulative_artifact_commands_execute_no_probe(monkeypatch, tmp_path
 
     executed: list = []
     _disable_every_probe(monkeypatch, executed)
+    verdicts = cli_schema_verdicts(monkeypatch)
 
     for command in ("semantic", "telemetry", "queue-policy", "session-lease"):
         artifact = tmp_path / f"{command}.json"
         assert main([
             command, "--artifact", str(artifact), "--report", str(tmp_path / f"{command}.md"),
         ]) == 0, command
-        assert artifact.exists(), command
+        _assert_validated(verdicts, artifact, V1_SCHEMA)
     assert executed == [], executed
 
 
@@ -1493,6 +1516,7 @@ def test_successor_verification_resolves_sidecars_without_remeasuring(monkeypatc
 
     executed: list = []
     _disable_every_probe(monkeypatch, executed)
+    verdicts = cli_schema_verdicts(monkeypatch)
     for module, name in (
         (current_envelope, "measure_current"),
         (measurement, "run_fresh_measurement"),
@@ -1507,10 +1531,13 @@ def test_successor_verification_resolves_sidecars_without_remeasuring(monkeypatc
     assert main([
         "current-measurement", "verify", "--artifact", str(artifact), "--evidence-dir", str(tmp_path),
     ]) == 0
+    _assert_validated(verdicts, artifact, V2_SCHEMA)
+    verdicts.requests.clear()
     assert main([
         "current-measurement", "render", "--artifact", str(artifact),
         "--evidence-dir", str(tmp_path), "--report", str(tmp_path / "successor.md"),
     ]) == 0
+    _assert_validated(verdicts, artifact, V2_SCHEMA)
     assert executed == [], executed
 
 

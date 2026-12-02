@@ -9,6 +9,7 @@ audit schemas accept.
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import re
@@ -28,6 +29,16 @@ _CONTENT_FREE = re.compile(
     r"^(?!.*(?:api[_-]?key|password|passwd|access[_-]?token|refresh[_-]?token|authorization|cookie|secret"
     r"|response body|prompt body|request body|payload body)\s*[:=])[^\u0000-\u001f\u007f]+$"
 )
+
+
+@pytest.fixture(autouse=True)
+def _frozen_heap():
+    """The task scan skips frozen objects, so it visits only what a test creates, however large the session's heap is."""
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
 
 
 def test_a_persistent_thread_entry_names_the_thread_its_target_and_where_it_is():
@@ -89,6 +100,31 @@ def test_a_task_left_pending_on_a_closed_loop_is_reported_with_its_coroutine_and
     assert "_awaiting_forever" in entry.split(" | ")[1], entry  # the coroutine, not just a frame
     assert "in _awaiting_forever" in entry, entry
     assert _CONTENT_FREE.match(entry), entry
+
+
+def test_the_task_scan_skips_frozen_objects_and_still_sees_a_task_leaked_after_the_freeze():
+    """What the H5 freeze relies on, checked on the running interpreter."""
+    loop = asyncio.new_event_loop()
+
+    async def _wait_forever() -> None:
+        await loop.create_future()
+
+    tasks = []
+    try:
+        tasks.append(loop.create_task(_wait_forever(), name="fu33-before-freeze"))
+        loop.run_until_complete(asyncio.sleep(0))
+        assert tasks[0] in shutdown.pending_tasks()
+        gc.freeze()
+        assert tasks[0] not in shutdown.pending_tasks()
+        tasks.append(loop.create_task(_wait_forever(), name="fu33-after-freeze"))
+        loop.run_until_complete(asyncio.sleep(0))
+        loop.close()
+        gc.collect()
+        assert [task for task in shutdown.pending_tasks() if task in tasks] == [tasks[1]]
+    finally:
+        loop.close()
+        for task in tasks:
+            task._log_destroy_pending = False  # noqa: SLF001 - the leak is this test's fixture
 
 
 def test_no_pending_task_outside_the_baseline_reports_nothing():

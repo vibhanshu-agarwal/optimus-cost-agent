@@ -8,10 +8,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from jsonschema import Draft202012Validator
 
 from tests.support import child_keyring
 from tests.support.concurrency import assert_no_offending_rows, assert_threads_alive
+from tests.unit.tools.plan1126_runtime_audit.audit_support import (
+    cli_schema_verdicts,
+    freeze_heap_in_measurement_child,
+    loaded_host_git_timeout,
+)
 from tools.plan1126_runtime_audit.cancellation import H3_SOURCE_PATHS
 from tools.plan1126_runtime_audit.delivery_characterization import H4_SOURCE_PATHS
 from tools.plan1126_runtime_audit.model import AuditArtifact
@@ -37,6 +41,11 @@ _CAUSES = {
 @pytest.fixture(autouse=True)
 def _measurement_children_off_the_host_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
     child_keyring.control_measurement_children(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _loaded_host_git_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded_host_git_timeout(monkeypatch)
 
 
 def _sealed_replay():
@@ -282,7 +291,7 @@ def run(owner, metrics, values):
     assert_no_offending_rows(references, lambda reference: "join" in reference, 'must hold for none: "join" in reference')
 
 
-def test_shutdown_causes_repeat_100_with_control_allowlist(audit_budget) -> None:
+def test_shutdown_causes_repeat_100_with_control_allowlist(audit_budget, monkeypatch) -> None:
     # Through the REAL public path: a fresh child issues a context scoped to this entry,
     # and the entry discovers its inventory from the same tree the binding names. There is
     # no in-process route to these observations any more, which is the correction.
@@ -290,6 +299,9 @@ def test_shutdown_causes_repeat_100_with_control_allowlist(audit_budget) -> None
     # family once with every other check unchanged; the run's terminal record labels that reduced
     # depth, and it never stands for the repeat-100 obligation (Plan 11.30 Task 4).
     repeats = audit_budget("h5.shutdown_schedule")["repeats"]
+    if repeats > 1:
+        # Full depth only: a repeats=1 measurement is reused by tests that ask for an unfrozen child.
+        freeze_heap_in_measurement_child(monkeypatch)
     inventory, observations = _measure_entry("h5.shutdown_schedule", repeats=repeats)
     applicable = {
         record["close_path_id"] for record in inventory["resources"] if record["schedule_applicable"]
@@ -328,7 +340,7 @@ def test_close_is_idempotent_across_discovered_paths() -> None:
         assert item["close_outcome"] in {"CLOSED_ONCE", "IDEMPOTENT_NOOP", "DOUBLE_CLOSE_OBSERVED", "ERROR"}
 
 
-def test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register(tmp_path: Path) -> None:
+def test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = _shutdown_module()
     paths = module.H5_SOURCE_PATHS
     artifact = module.build_h5_audit_artifact(replay=_sealed_replay(),
@@ -340,7 +352,9 @@ def test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register(tmp_path: P
     payload = artifact.to_dict()
     assert AuditArtifact.from_dict(payload).to_dict() == payload
     schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
-    assert list(Draft202012Validator(schema).iter_errors(payload)) == []
+    verdicts = cli_schema_verdicts(monkeypatch)
+    assert list(verdicts(schema).iter_errors(payload)) == []
+    verdicts.requests.clear()
 
     records = {record["hypothesis_id"]: record for record in payload["evidence_records"]}
     assert set(records) == {"H3", "H4", "H5"}
@@ -402,6 +416,7 @@ def test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register(tmp_path: P
     artifact_path.write_text(json.dumps(payload), encoding="utf-8")
     cli = importlib.import_module("tools.run_plan1126_runtime_audit")
     assert cli._verify_artifact(str(artifact_path)).to_dict() == payload
+    verdicts.assert_requested(schema, payload)
 
     changed = copy.deepcopy(payload)
     changed["computed_run_cost"]["idempotent_close_invocations"] -= 1
