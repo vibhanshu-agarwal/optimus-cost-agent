@@ -229,7 +229,7 @@ def _start_server(observer: _Observer) -> tuple[Any, threading.Thread, str, int]
 
     def serve() -> None:
         try:
-            server.serve_forever()
+            server.serve_forever(poll_interval=0.01)
         except BaseException as exc:  # pragma: no cover - surfaced by teardown
             observer.record_error("serve thread", exc)
             raise

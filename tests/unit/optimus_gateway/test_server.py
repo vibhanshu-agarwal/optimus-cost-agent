@@ -76,7 +76,7 @@ def _start_server(
         tool_dependencies=tool_dependencies,
         trace_exporter=trace_exporter,
     )
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     host, port = server.server_address
     return server, thread, host, port
@@ -350,7 +350,7 @@ def test_config_built_metadata_routes_work_without_search_and_preserve_controls(
     monkeypatch.setattr("optimus_gateway.providers.RedisGatewayToolStateStore.from_url", lambda _url: store)
     upstream = ThreadingHTTPServer(("127.0.0.1", 0), RegistryStub)
     upstream.socket = provider_server_tls.wrap_socket(upstream.socket, server_side=True)
-    upstream_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+    upstream_thread = threading.Thread(target=upstream.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     upstream_thread.start()
     base_url = f"https://127.0.0.1:{upstream.server_port}"
     config = dataclasses.replace(_config(), tavily_api_key=None, tool_redis_url="redis://unused-unit-boundary/0",
