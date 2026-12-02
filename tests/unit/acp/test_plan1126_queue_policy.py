@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from jsonschema import Draft202012Validator
 
 from tests.support import child_keyring
 from tests.support.concurrency import assert_no_offending_rows, assert_some_row
+from tests.unit.tools.plan1126_runtime_audit.audit_support import cli_schema_verdicts, loaded_host_git_timeout
 from tools.plan1126_runtime_audit.cancellation import H3_SOURCE_PATHS
 from tools.plan1126_runtime_audit.delivery_characterization import H4_SOURCE_PATHS
 from tools.plan1126_runtime_audit.historical_source import historical_source
@@ -30,6 +30,11 @@ _SCHEMA_PATH = Path("tests/fixtures/plan1126_runtime_audit/audit-artifact.schema
 @pytest.fixture(autouse=True)
 def _measurement_children_off_the_host_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
     child_keyring.control_measurement_children(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _loaded_host_git_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded_host_git_timeout(monkeypatch)
 
 
 def _sealed_replay():
@@ -397,7 +402,9 @@ def test_h9_artifact_recomputes_cost_coverage_and_findings(tmp_path: Path, monke
     payload = artifact.to_dict()
     assert AuditArtifact.from_dict(payload).to_dict() == payload
     schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
-    assert list(Draft202012Validator(schema).iter_errors(payload)) == []
+    verdicts = cli_schema_verdicts(monkeypatch)
+    assert list(verdicts(schema).iter_errors(payload)) == []
+    verdicts.requests.clear()
 
     records = {record["hypothesis_id"]: record for record in payload["evidence_records"]}
     assert set(records) == {"H3", "H4", "H5", "H6", "H7", "H8", "H9"}
@@ -430,12 +437,14 @@ def test_h9_artifact_recomputes_cost_coverage_and_findings(tmp_path: Path, monke
     artifact_path = tmp_path / "task9-artifact.json"
     artifact_path.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")), encoding="utf-8")
     assert main(["verify", "--artifact", str(artifact_path)]) == 0
+    verdicts.assert_requested(schema, payload)
 
     changed = json.loads(artifact_path.read_text(encoding="utf-8"))
     changed_h9 = next(record for record in changed["evidence_records"] if record["hypothesis_id"] == "H9")
     changed_h9["inventory"]["expected_queue_count"] = 1
     artifact_path.write_text(json.dumps(changed, sort_keys=True, separators=(",", ":")), encoding="utf-8")
     assert main(["verify", "--artifact", str(artifact_path)]) == 1
+    verdicts.assert_requested(schema, changed)
 
 
 # --- Review round 1: R5 audit-binding controls -----------------------------------

@@ -7,8 +7,8 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
-from jsonschema import Draft202012Validator
 
+from tests.unit.tools.plan1126_runtime_audit.audit_support import cli_schema_verdicts, loaded_host_git_timeout
 from tools.plan1126_runtime_audit.cancellation import H3_SOURCE_PATHS
 from tools.plan1126_runtime_audit.delivery_characterization import H4_SOURCE_PATHS
 from tools.plan1126_runtime_audit.model import AuditArtifact
@@ -40,6 +40,11 @@ _EXPECTED_DEFERRED = {
     "owner_revision_races": 100,
     "wall_clock_recovery": 1,
 }
+
+
+@pytest.fixture(autouse=True)
+def _loaded_host_git_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded_host_git_timeout(monkeypatch)
 
 
 def _sealed_replay():
@@ -196,7 +201,7 @@ def test_binding_gate_rejects_intake_with_mismatched_baseline_identity() -> None
         )
 
 
-def test_h10_artifact_is_scoped_out_without_runtime_or_live_evidence(tmp_path: Path) -> None:
+def test_h10_artifact_is_scoped_out_without_runtime_or_live_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = _session_module()
     artifact = module.build_h10_audit_artifact(replay=_sealed_replay(),
         merged=_cumulative_source(_MERGED, module.H10_SOURCE_PATHS),
@@ -209,7 +214,9 @@ def test_h10_artifact_is_scoped_out_without_runtime_or_live_evidence(tmp_path: P
 
     assert AuditArtifact.from_dict(payload).to_dict() == payload
     schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
-    assert list(Draft202012Validator(schema).iter_errors(payload)) == []
+    verdicts = cli_schema_verdicts(monkeypatch)
+    assert list(verdicts(schema).iter_errors(payload)) == []
+    verdicts.requests.clear()
     records = {record["hypothesis_id"]: record for record in payload["evidence_records"]}
     assert set(records) == {"H3", "H4", "H5", "H6", "H7", "H8", "H9", "H10"}
     h10 = records["H10"]
@@ -230,9 +237,11 @@ def test_h10_artifact_is_scoped_out_without_runtime_or_live_evidence(tmp_path: P
     artifact_path = tmp_path / "task10-artifact.json"
     artifact_path.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")), encoding="utf-8")
     assert main(["verify", "--artifact", str(artifact_path)]) == 0
+    verdicts.assert_requested(schema, payload)
 
     changed = json.loads(artifact_path.read_text(encoding="utf-8"))
     changed_h10 = next(record for record in changed["evidence_records"] if record["hypothesis_id"] == "H10")
     changed_h10["executed_predicate_count"] = 1
     artifact_path.write_text(json.dumps(changed, sort_keys=True, separators=(",", ":")), encoding="utf-8")
     assert main(["verify", "--artifact", str(artifact_path)]) == 1
+    verdicts.assert_requested(schema, changed)
