@@ -431,7 +431,7 @@ def _check(ci: bool) -> int:
     event = f" event_base={view.event_base}" if view.event_base else ""
     exit_code = int(bool(unformatted))
     print(
-        f"ruff-format: {result} mode={view.mode} base={view.base} head={view.head} checkout_head={view.checkout_head} postimage_tree={view.tree}"
+        f"ruff-format: {result} mode={view.mode} base={view.base} head={view.head} checkout_head={view.checkout_head} head_tree={view.tree}"
         f"{event} index_sha256={view.index_digest} selected={len(view.paths)} would_reformat={unformatted}"
         f" manifest_sha256={manifest.hexdigest()} config_blobs={config_ids} version={RUFF_VERSION.split()[1]} exit={exit_code}"
     )
