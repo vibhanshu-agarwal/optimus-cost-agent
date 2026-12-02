@@ -241,6 +241,38 @@ def test_missing_load_exchange_is_an_incomplete_observation_not_a_precondition()
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _cached_repository_git_reads():
+    """The import closure re-reads about 130 committed blobs (one `git cat-file` each) for every closure computed over this
+    repository; HEAD and full SHAs do not change during a run, so each blob and tree listing is read once. Other
+    repositories (the tests' own temporary ones) and failures are never cached, and a test's own monkeypatch still wins."""
+    import tools.probe_p11_zed_session_load as probe
+
+    blobs: dict[tuple[str, str], bytes] = {}
+    trees: dict[str, frozenset[str]] = {}
+    real_blob, real_tree = probe.git_cat_file_blob, probe._tracked_py_paths
+
+    def blob(repo_root, commit, path):
+        if Path(repo_root) != REPO_ROOT:
+            return real_blob(repo_root, commit, path)
+        key = (commit, path)
+        if key not in blobs:
+            blobs[key] = real_blob(repo_root, commit, path)
+        return blobs[key]
+
+    def tree(repo_root, commit):
+        if Path(repo_root) != REPO_ROOT:
+            return real_tree(repo_root, commit)
+        if commit not in trees:
+            trees[commit] = real_tree(repo_root, commit)
+        return trees[commit]
+
+    probe.git_cat_file_blob, probe._tracked_py_paths = blob, tree
+    yield
+    probe.git_cat_file_blob, probe._tracked_py_paths = real_blob, real_tree
+
 REAL_SPEC = REPO_ROOT / "src" / "optimus" / "acp" / "spec.py"
 
 

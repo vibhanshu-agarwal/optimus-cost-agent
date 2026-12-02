@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from jsonschema import Draft202012Validator
 
+from tests.unit.tools.plan1126_runtime_audit.audit_support import cli_schema_verdicts, loaded_host_git_timeout
 from tools.plan1126_runtime_audit.cancellation import H3_SOURCE_PATHS
 from tools.plan1126_runtime_audit.delivery_characterization import H4_SOURCE_PATHS
 from tools.plan1126_runtime_audit.model import AuditArtifact
@@ -24,6 +24,11 @@ from tools.run_plan1126_runtime_audit import main
 _MERGED = "5ea8f8f71548eb05a8562a10e98667e3d2061c4d"  # pragma: allowlist secret - Historical commit-identity pin in _MERGED;
 _OVERLAY = "fac32284888850bacde93815265cbabe3afd4663"  # pragma: allowlist secret - Historical commit-identity pin in _OVERLAY;
 _SCHEMA_PATH = Path("tests/fixtures/plan1126_runtime_audit/audit-artifact.schema.json")
+
+
+@pytest.fixture(autouse=True)
+def _loaded_host_git_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded_host_git_timeout(monkeypatch)
 
 
 def _sealed_replay():
@@ -325,7 +330,7 @@ def test_sink_control_error_retains_original_exception(tmp_path: Path, monkeypat
     assert str(error) not in str(caught.value)
 
 
-def test_h8_artifact_recomputes_s2_cost_coverage_and_findings(tmp_path: Path) -> None:
+def test_h8_artifact_recomputes_s2_cost_coverage_and_findings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = _telemetry_module()
     artifact = module.build_h8_audit_artifact(replay=_sealed_replay(),
         merged=_cumulative_source(_MERGED, module.H8_SOURCE_PATHS),
@@ -336,7 +341,9 @@ def test_h8_artifact_recomputes_s2_cost_coverage_and_findings(tmp_path: Path) ->
     payload = artifact.to_dict()
     assert AuditArtifact.from_dict(payload).to_dict() == payload
     schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
-    assert list(Draft202012Validator(schema).iter_errors(payload)) == []
+    verdicts = cli_schema_verdicts(monkeypatch)
+    assert list(verdicts(schema).iter_errors(payload)) == []
+    verdicts.requests.clear()
 
     records = {record["hypothesis_id"]: record for record in payload["evidence_records"]}
     assert set(records) == {"H3", "H4", "H5", "H6", "H7", "H8"}
@@ -380,9 +387,11 @@ def test_h8_artifact_recomputes_s2_cost_coverage_and_findings(tmp_path: Path) ->
     artifact_path = tmp_path / "task8-artifact.json"
     artifact_path.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")), encoding="utf-8")
     assert main(["verify", "--artifact", str(artifact_path)]) == 0
+    verdicts.assert_requested(schema, payload)
 
     changed = json.loads(artifact_path.read_text(encoding="utf-8"))
     changed_h8 = next(record for record in changed["evidence_records"] if record["hypothesis_id"] == "H8")
     changed_h8["inventory"]["expected_site_count"] = 1
     artifact_path.write_text(json.dumps(changed, sort_keys=True, separators=(",", ":")), encoding="utf-8")
     assert main(["verify", "--artifact", str(artifact_path)]) == 1
+    verdicts.assert_requested(schema, changed)

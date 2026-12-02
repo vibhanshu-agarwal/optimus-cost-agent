@@ -17,6 +17,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from tests.support.concurrency import assert_no_offending_rows, assert_some_row
+from tests.unit.tools.plan1126_runtime_audit.audit_support import loaded_host_git_timeout
 from tools.plan1126_runtime_audit import inventory as inventory_module
 from tools.plan1126_runtime_audit.corpus import derived_seed, literal_seeds
 from tools.plan1126_runtime_audit.historical_source import historical_source
@@ -179,6 +180,11 @@ class _Candidate:
     line: int
     reference: str
     fingerprint: str
+
+
+@pytest.fixture(autouse=True)
+def _loaded_host_git_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded_host_git_timeout(monkeypatch)
 
 
 def _sealed_replay():

@@ -8,9 +8,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
 from jsonschema import Draft202012Validator
 
 from tests.support.concurrency import assert_no_offending_rows
+from tests.unit.tools.plan1126_runtime_audit.audit_support import loaded_host_git_timeout
 from tools.plan1126_runtime_audit.cancellation import (
     H3_CURRENT_SOURCE_PATHS,
     H3_SOURCE_PATHS,
@@ -39,6 +41,11 @@ def test_current_task_inventory_includes_process_roots_and_physical_executor():
     assert any(site.reference == "threading.Thread" and site.path.endswith("/local_infra.py") for site in created)
     assert any(site.path.endswith("/process_lifecycle.py") and site.kind is InventoryKind.CANCELLATION_POINT
         for site in inventory.discovered_sites)
+
+
+@pytest.fixture(autouse=True)
+def _loaded_host_git_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded_host_git_timeout(monkeypatch)
 
 
 def _sealed_replay():

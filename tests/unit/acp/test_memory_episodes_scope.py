@@ -17,7 +17,7 @@ from optimus.acp.trusted_paths import resolve_workspace_identity
 from optimus.context import authored_memory as am
 from optimus.context.project_registry import ProjectRegistry
 from optimus_gateway.memory_episode_archive import EpisodeArchive
-from tests.unit.context.test_project_registry import repos  # noqa: F401 - the shared Git fixture
+from tests.unit.context.test_project_registry import _repos_template, repos  # noqa: F401 - the shared Git fixture and its template
 from tests.unit.optimus_gateway.test_memory_episode_browse import PagedLedger
 from tests.unit.optimus_gateway.test_memory_store_commit import store
 

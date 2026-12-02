@@ -553,7 +553,7 @@ def _drip_server(tls_context: ssl.SSLContext | None = None):
     server = _DripServer()
     if tls_context is not None:
         server.socket = tls_context.wrap_socket(server.socket, server_side=True)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         yield server
@@ -720,7 +720,7 @@ def test_a_proxy_that_drips_its_connect_reply_cannot_outlast_the_deadline_or_kee
     sent."""
     _PROXY_ENDINGS.clear()
     proxy = ThreadingHTTPServer(("127.0.0.1", 0), _DripConnectProxy)
-    thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+    thread = threading.Thread(target=proxy.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     proxy_url = f"http://127.0.0.1:{proxy.server_address[1]}"
     try:
