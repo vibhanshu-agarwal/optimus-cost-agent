@@ -7903,6 +7903,30 @@
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/tools/test_verify_plan99_noneditable_install.py::test_live_mode_offers_no_acpx_override_and_drives_only_the_pinned_acpx",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.ci_route:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serialises the CI route record (route, reason, changed repository paths, base, head and merge commit ids) for the workflow; repository metadata of a pull request only; no user data, prompt or secret.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/guardrails/test_ci_route.py::test_the_command_records_the_route_and_an_unreadable_event_is_the_full_route",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.ci_route:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the documentary test list or one line with the route and its reason to the CI log; repository paths only; no user data, prompt or secret.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/guardrails/test_ci_route.py::test_the_command_records_the_route_and_an_unreadable_event_is_the_full_route",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.ci_route:main:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the same CI route record to the path the workflow names; repository metadata of a pull request only; no user data, prompt or secret; nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/guardrails/test_ci_route.py::test_the_command_records_the_route_and_an_unreadable_event_is_the_full_route",
+      "evidence_tier": "unit"
     }
   ]
 }

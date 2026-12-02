@@ -113,6 +113,16 @@ def test_a_base_that_moved_on_does_not_hide_or_add_changes(repo: tuple[Path, str
     assert (record["route"], record["changes"]) == ("documentary", [("M", "docs/guide.md")])
 
 
+def test_the_command_records_the_route_and_an_unreadable_event_is_the_full_route(
+    repo: tuple[Path, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, _base = repo
+    record = path / "route.json"
+    assert ci_route.main(["classify", "--repo", str(path), "--event", str(path / "absent.json"), "--record", str(record)]) == 0
+    assert json.loads(record.read_text(encoding="utf-8"))["route"] == "full"
+    assert capsys.readouterr().out.startswith('ci-route: "full" ')
+
+
 def test_the_route_s_declarations_still_name_tracked_files() -> None:
     for name in (*ci_route.DOCUMENTARY_TESTS, *ci_route.REVIEWED, ci_route.CLOSURE):
         assert (ROOT / name).exists(), name
