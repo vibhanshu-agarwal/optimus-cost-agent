@@ -7497,6 +7497,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.verify_exception_site_disposition:_replace_report:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Atomically refreshes only the production source digest in an explicitly selected report, preserving the existing inventory and review bytes.",
+      "sanitizer": "existing local disposition report and schema-limited SHA-256 value",
+      "test_node": "tests/unit/tools/test_exception_site_disposition.py::test_refresh_source_digest_changes_only_the_top_level_digest",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.verify_exception_site_disposition:main:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Serializes the AST inventory with source hashes, relative locations, and lint metadata.",
@@ -7515,7 +7523,7 @@
     {
       "key": "tools.verify_exception_site_disposition:main:stdout_export",
       "policy": "safe-by-construction",
-      "rationale": "Prints the structural inventory or an accepted site count.",
+      "rationale": "Prints the structural inventory, an accepted site count, or source digest refresh status.",
       "sanitizer": "schema-limited structural metadata",
       "test_node": "tests/unit/tools/test_exception_site_disposition.py::test_pending_review_cannot_pass_with_a_proposed_terminal_disposition",
       "evidence_tier": "unit"
