@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -61,8 +62,12 @@ from optimus_security.sanitization import StreamingTextSanitizer
 
 try:
     from tools import process_tree
+    from tools.acpx_runner_cli import AcpxClientError, agent_config, pinned_acpx_command
 except ModuleNotFoundError:  # run as a script: tools/ itself is sys.path[0]
     import process_tree  # type: ignore[no-redef]
+    from acpx_runner_cli import AcpxClientError, agent_config, pinned_acpx_command  # type: ignore[no-redef]
+
+AGENT_NAME = "optimus-plan996"
 
 
 @dataclass(frozen=True)
@@ -180,17 +185,15 @@ _ALLOWED_CORRELATION_TAG_FIELDS = frozenset(
 )
 
 
-def _build_agent_invocation(
+def _build_agent_argv(
     *,
     optimus_agent: str,
     workspace: Path,
     launch_session_id: str,
     diagnostic_grant_id: str | None,
-) -> str:
-    """Build only the inner Optimus-agent invocation for an acpx session."""
+) -> list[str]:
+    """The inner Optimus-agent argv acpx launches, written to the run's .acpxrc.json (agent_config)."""
     arguments = [
-        # ACPX parses --agent as raw command text and treats backslashes as
-        # escapes, so Windows paths embedded here must use forward slashes.
         optimus_agent.replace("\\", "/"),
         "--workspace-root",
         workspace.as_posix(),
@@ -200,33 +203,22 @@ def _build_agent_invocation(
     ]
     if diagnostic_grant_id is not None:
         arguments.extend(("--diagnostic-grant-id", diagnostic_grant_id))
-    return " ".join(arguments)
+    return arguments
 
 
 def _build_capture_command(
     *,
-    acpx: str,
+    acpx: Sequence[str],
     workspace: Path,
-    agent_invocation: str | None,
+    agent: Sequence[str] | None,
     drive_session: bool,
 ) -> list[str]:
-    """Build the unchanged smoke command or the independently driven session."""
+    """Build the unchanged smoke command, or the independently driven session for the agent `agent` names."""
     if not drive_session:
-        return [acpx, "--version"]
-    if agent_invocation is None:
-        raise ValueError("agent invocation is required for --drive-session")
-    return [
-        acpx,
-        "--format",
-        "json",
-        "--approve-all",
-        "--cwd",
-        str(workspace),
-        "--agent",
-        agent_invocation,
-        "exec",
-        SESSION_TASK,
-    ]
+        return [*acpx, "--version"]
+    if agent is None:
+        raise ValueError("agent is required for --drive-session")
+    return [*acpx, "--format", "json", "--approve-all", "--cwd", str(workspace), *agent, "exec", SESSION_TASK]
 
 
 
@@ -1177,9 +1169,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if result != -1:
         return result
 
-    acpx = shutil.which("acpx")
-    if acpx is None:
-        print("acpx is required for controlled Plan 9.96 capture", file=sys.stderr)
+    # Files only: no client process starts before authorization. The authorized capture runs `--version` itself.
+    try:
+        acpx = pinned_acpx_command()
+    except AcpxClientError as exc:
+        print(f"acpx is required for controlled Plan 9.96 capture: {exc}", file=sys.stderr)
         return 2
     # Enforce mode⇔grant coupling BEFORE authorization: an evidence artifact
     # that claims elevated but captured ordinary (or vice versa) is wrong-mode
@@ -1189,6 +1183,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(
             "optimus-agent: --mode elevated requires --diagnostic-grant-id "
             "(author one with optimus-trust run --elevated-debug)",
+            file=sys.stderr,
+        )
+        return 2
+    if args.drive_session and args.diagnostic_grant_id is not None:
+        print(
+            "optimus-agent: --drive-session cannot carry --diagnostic-grant-id: the grant would go into the "
+            "workspace acpx config (tools.acpx_runner_cli.LAUNCH_HANDLE_FLAGS)",
             file=sys.stderr,
         )
         return 2
@@ -1202,7 +1203,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("optimus-agent: --evidence-run-nonce must match run_ followed by 24 lowercase hex characters", file=sys.stderr)
         return 2
     launch_session_id = args.launch_session_id or f"sess_{secrets.token_hex(12)}"
-    agent_invocation: str | None = None
+    agent_argv: list[str] | None = None
     if args.drive_session:
         optimus_agent = shutil.which("optimus-agent")
         if optimus_agent is None:
@@ -1211,7 +1212,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.evidence_run_nonce is None:
             print("optimus-agent: --drive-session requires --evidence-run-nonce", file=sys.stderr)
             return 2
-        agent_invocation = _build_agent_invocation(
+        agent_argv = _build_agent_argv(
             optimus_agent=optimus_agent,
             workspace=args.workspace,
             launch_session_id=launch_session_id,
@@ -1232,25 +1233,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             runtime_root = args.workspace / ".optimus"
             audit_offset = _current_log_size(runtime_root / "launch-audit.ndjson")
             debug_offset = _current_log_size(runtime_root / "debug-acp.ndjson")
-        audited = append_authorized_audit(capture)
-        # The gated smoke command is ``acpx --version``: it exits cleanly, ignores
-        # stdin, and produces capturable output. Bare ``acpx`` reads a prompt from
-        # stdin and would hang (reviewer-proven empirically). The provenance
-        # version string is recorded from the gated child's sanitized transcript.
-        # _capture_to_disk is INSIDE the try because spawn_authorized_capture
-        # calls revalidate_workspace_identity at spawn time — the one TOCTOU
-        # vector (workspace relocated between authorize and spawn). Without this,
-        # a workspace relocation would propagate as an uncaught traceback with
-        # exit 1, same defect class as the NO_APPROVAL gap fixed in FIX 5.
-        command = _build_capture_command(
-            acpx=acpx,
-            workspace=args.workspace,
-            agent_invocation=agent_invocation,
-            drive_session=args.drive_session,
-        )
-        result = _capture_to_disk(
-            audited, command=command, output_dir=args.output_dir, drive_session=args.drive_session
-        )
+        # The run's agent config is created before the authorized launch is audited, so a refused config (an
+        # existing .acpxrc.json) leaves no audit record of a launch that never happened.
+        with agent_config(args.workspace, AGENT_NAME, agent_argv) if agent_argv else nullcontext(None) as agent:
+            audited = append_authorized_audit(capture)
+            # The gated smoke command is ``acpx --version``: it exits cleanly, ignores
+            # stdin, and produces capturable output. Bare ``acpx`` reads a prompt from
+            # stdin and would hang (reviewer-proven empirically). The provenance
+            # version string is recorded from the gated child's sanitized transcript.
+            # _capture_to_disk is INSIDE the try because spawn_authorized_capture
+            # calls revalidate_workspace_identity at spawn time — the one TOCTOU
+            # vector (workspace relocated between authorize and spawn). Without this,
+            # a workspace relocation would propagate as an uncaught traceback with
+            # exit 1, same defect class as the NO_APPROVAL gap fixed in FIX 5.
+            command = _build_capture_command(
+                acpx=acpx,
+                workspace=args.workspace,
+                agent=agent,
+                drive_session=args.drive_session,
+            )
+            result = _capture_to_disk(
+                audited, command=command, output_dir=args.output_dir, drive_session=args.drive_session
+            )
         if result.exit_code != 0:
             _quarantine_artifacts(args.output_dir)
             return result.exit_code
@@ -1351,6 +1355,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"optimus-agent: {exc.code}: audit could not be recorded; capture stopped.", file=sys.stderr)
         return 2
     except TrustedPathError as exc:
+        print(f"optimus-agent: {exc}", file=sys.stderr)
+        return 2
+    except AcpxClientError as exc:
         print(f"optimus-agent: {exc}", file=sys.stderr)
         return 2
     transcript = args.output_dir / "transcript.stdout"

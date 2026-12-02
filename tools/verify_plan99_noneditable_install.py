@@ -6,14 +6,17 @@ import argparse
 import hashlib
 import json
 import os
-import re
-import shutil
 import socket
 import subprocess
 import sys
 from pathlib import Path
 from typing import Sequence
 from urllib.parse import urlparse
+
+try:
+    from tools.acpx_runner_cli import AcpxClientError, agent_config, pinned_acpx_version, resolve_pinned_acpx
+except ModuleNotFoundError:  # run as a script: tools/ itself is sys.path[0]
+    from acpx_runner_cli import AcpxClientError, agent_config, pinned_acpx_version, resolve_pinned_acpx  # type: ignore[no-redef]
 
 
 class VerificationError(RuntimeError):
@@ -73,39 +76,28 @@ def build_offline_commands(
     ]
 
 
-def _resolve_executable(executable: str) -> str:
-    """Resolve shell shims (e.g. npm's acpx.CMD) to an absolute path for shell=False."""
-    resolved = shutil.which(executable)
-    if resolved:
-        return resolved
-    candidate = Path(executable)
-    if candidate.exists():
-        return str(candidate.resolve())
-    raise VerificationError(f"executable not found: {executable}")
-
-
 def validate_live_prerequisites(
     *,
-    acpx_executable: str | None,
+    acpx_command: Sequence[str],
     report_path: Path | None,
     config_root: Path | None = None,
     environ: dict[str, str] | None = None,
 ) -> None:
     if report_path is None:
         raise VerificationError("live mode requires --report")
-    if not acpx_executable:
+    if not acpx_command:
         raise VerificationError("live mode requires an acpx executable")
-    resolved_acpx = _resolve_executable(acpx_executable)
     environment = dict(os.environ if environ is None else environ)
     version = subprocess.run(
-        [resolved_acpx, "--version"],
+        [*acpx_command, "--version"],
         check=False,
         capture_output=True,
         text=True,
         shell=False,
     )
-    if version.returncode != 0 or re.search(r"\b0\.12\.\d+\b", version.stdout + version.stderr) is None:
-        raise VerificationError("acpx must report version 0.12.x")
+    pin = pinned_acpx_version()
+    if version.returncode != 0 or version.stdout.strip() != pin:
+        raise VerificationError(f"acpx must report the pinned version {pin}")
     redis_url = environment.get("OPTIMUS_REDIS_URL", "redis://127.0.0.1:6379")
     parsed = urlparse(redis_url)
     host = parsed.hostname or "127.0.0.1"
@@ -386,29 +378,48 @@ def parse_live_output(output: str) -> list[dict[str, object]]:
             record = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(record, dict):
+        if isinstance(record, dict) and record.get("jsonrpc") == "2.0":
             records.append(record)
     if not records:
-        raise VerificationError("acpx returned no usable JSON evidence")
-    rendered = json.dumps(records, sort_keys=True).casefold()
-    if "end_turn" not in rendered and "end-turn" not in rendered:
+        raise VerificationError("acpx returned no usable JSON-RPC evidence")
+    if not any(isinstance(record.get("result"), dict) and record["result"].get("stopReason") == "end_turn" for record in records):
         raise VerificationError("acpx evidence has no end-turn reason")
-    if "permission" not in rendered and "approval" not in rendered and "approved" not in rendered:
+    if not _permission_approved(records):
         raise VerificationError("acpx evidence has no permission approval evidence")
     return records
+
+
+def _permission_approved(records: Sequence[dict[str, object]]) -> bool:
+    """A session/request_permission answered, by its id, with the selection of one of its own allow_once / allow_always options."""
+    requests = {record["id"]: record for record in records if record.get("method") == "session/request_permission" and "id" in record}
+    for record in records:
+        result = record.get("result")
+        request = requests.get(record.get("id"))
+        if "method" in record or request is None or not isinstance(result, dict) or not isinstance(result.get("outcome"), dict):
+            continue
+        params = request.get("params")
+        offered = params.get("options") if isinstance(params, dict) else None
+        kinds = {option.get("optionId"): option.get("kind") for option in offered or [] if isinstance(option, dict)}
+        outcome = result["outcome"]
+        if outcome.get("outcome") == "selected" and kinds.get(outcome.get("optionId")) in {"allow_once", "allow_always"}:
+            return True
+    return False
 
 
 def _live(args: argparse.Namespace) -> dict[str, object]:
     offline_evidence = _offline(args)
     config_root = args.scratch_root.resolve() / "operator-config"
+    try:
+        acpx = resolve_pinned_acpx()[0]
+    except AcpxClientError as exc:
+        raise VerificationError(str(exc)) from None
     validate_live_prerequisites(
-        acpx_executable=args.acpx,
+        acpx_command=acpx,
         report_path=args.report,
         config_root=config_root,
     )
-    acpx = _resolve_executable(args.acpx)
     version_result = subprocess.run(
-        [acpx, "--version"],
+        [*acpx, "--version"],
         cwd=Path.cwd(),
         env=_safe_env(config_root=config_root),
         check=False,
@@ -431,19 +442,19 @@ def _live(args: argparse.Namespace) -> dict[str, object]:
     env = _safe_env(config_root=config_root)
     if args.model:
         env["OPTIMUS_AGENT_MODEL"] = args.model
-    command = [
-        acpx,
-        "--format",
-        "json",
-        "--approve-all",
-        "--cwd",
-        workspace.as_posix(),
-        "--agent",
-        wrapper.as_posix(),
-        "exec",
-        "Add a module docstring to example.py. Modify only example.py.",
-    ]
-    result = _run(command, cwd=workspace, env=env)
+    with agent_config(workspace, "optimus-plan99", [str(wrapper)]) as agent:
+        command = [
+            *acpx,
+            "--format",
+            "json",
+            "--approve-all",
+            "--cwd",
+            workspace.as_posix(),
+            *agent,
+            "exec",
+            "Add a module docstring to example.py. Modify only example.py.",
+        ]
+        result = _run(command, cwd=workspace, env=env)
     _assert_output_clean(result.stdout + result.stderr, env)
     parse_live_output(result.stdout)
     if fixture.read_bytes() == before:
@@ -480,7 +491,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--model")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--uv", default="uv")
-    parser.add_argument("--acpx", default="acpx")
     args = parser.parse_args(argv)
     try:
         evidence = _live(args) if args.live else _offline(args)

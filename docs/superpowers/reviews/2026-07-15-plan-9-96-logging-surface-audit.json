@@ -3005,7 +3005,7 @@
       "policy": "safe-by-construction",
       "rationale": "Inspection: tools.run_plan115_acpx_cost_obs_evidence:main:exception_export uses exception text only to construct or return a typed in-memory failure result; it does not persist raw diagnostics.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/tools/test_run_plan115_acpx_cost_obs_evidence.py::test_resolve_acpx_fails_closed_when_acpx_is_not_on_path",
+      "test_node": "tests/unit/tools/test_run_plan115_acpx_cost_obs_evidence.py::test_resolve_acpx_fails_closed_when_the_pinned_acpx_is_unavailable",
       "evidence_tier": "unit"
     },
     {
@@ -3013,7 +3013,7 @@
       "policy": "safe-by-construction",
       "rationale": "Inspection: tools.run_plan115_acpx_cost_obs_evidence:main:stderr_export prints only controlled operational or typed failure text to stderr (acpx-not-found, env-config rejection, timeout) and does not retain it.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/tools/test_run_plan115_acpx_cost_obs_evidence.py::test_resolve_acpx_fails_closed_when_acpx_is_not_on_path",
+      "test_node": "tests/unit/tools/test_run_plan115_acpx_cost_obs_evidence.py::test_resolve_acpx_fails_closed_when_the_pinned_acpx_is_unavailable",
       "evidence_tier": "unit"
     },
     {
@@ -4414,14 +4414,6 @@
       "rationale": "Inspection: tools.verify_plan99_noneditable_install:main:text_file_write writes only a fixed fixture, wrapper, report, or transcript functional artifact.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/tools/test_verify_plan99_noneditable_install.py::test_sanitized_evidence_rejects_secret_values",
-      "evidence_tier": "unit"
-    },
-    {
-      "key": "tools.verify_plan99_noneditable_install:parse_live_output:json_serialization",
-      "policy": "safe-by-construction",
-      "rationale": "Inspection: parse_live_output parses ACPX JSON only to verify required end_turn and approval evidence in memory; it does not persist a diagnostic artifact.",
-      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/tools/test_verify_plan99_noneditable_install.py::test_parse_live_output_requires_end_turn_and_permission_evidence",
       "evidence_tier": "unit"
     },
     {
@@ -7878,6 +7870,38 @@
       "rationale": "Inspection: the one Task 6 qualification report on the operator-named output path, written only after the opening record spends the gold: digests, controls, the driver's own read-backs, per-case differences against the gold of the synthetic sealed set, and the gates. Synthetic evaluation data only; no user data, prompt or secret; nothing is logged.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/tools/test_plan12_memory_m6.py::test_qualification_writes_the_opening_before_reading_the_gold",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.acpx_runner_cli:agent_config:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: creates <cwd>/.acpxrc.json exclusively with only the run's agent name and argv; an argv carrying a one-shot launch handle (--launch-approval-id, --diagnostic-grant-id, any argparse spelling) is refused before the open, and the file is removed after the run. No diagnostic body is written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_acpx_runner_cli.py::test_a_one_shot_launch_handle_never_reaches_a_workspace_file",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.acpx_runner_cli:agent_config:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only {agents: {name: {argv}}} for the run's acpx config; launch handles are refused before serialization. No exception text or diagnostic body is serialized.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_acpx_runner_cli.py::test_a_one_shot_launch_handle_never_reaches_a_workspace_file",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.acpx_runner_cli:agent_config:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the serialized {agents: {name: {argv}}} bytes to the exclusively created run config and nothing else; launch handles are refused before the write, and the file is removed after the run.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_acpx_runner_cli.py::test_a_one_shot_launch_handle_never_reaches_a_workspace_file",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.verify_plan99_noneditable_install:_live:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: re-raises the pinned-acpx resolver's AcpxClientError text as a typed VerificationError. That text names only the pinned version, the install folder and the npm ci hint; it carries no credential or diagnostic body, and nothing is persisted by this path.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_verify_plan99_noneditable_install.py::test_live_mode_offers_no_acpx_override_and_drives_only_the_pinned_acpx",
       "evidence_tier": "unit"
     }
   ]
