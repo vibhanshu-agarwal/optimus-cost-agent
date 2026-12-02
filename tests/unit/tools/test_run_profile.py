@@ -319,14 +319,28 @@ def test_an_interrupted_lane_stops_only_its_own_processes(tmp_path: Path) -> Non
         foreign.wait(timeout=30)
 
 
-def test_a_dry_run_commit_writes_a_conforming_selection_record_and_runs_nothing(tmp_path: Path) -> None:
+@pytest.fixture
+def tiny_profile_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A three-file repository under the real manifest, made the runner's ROOT: the CLI's record format needs no 18,000-test collection."""
+    root = tmp_path / "tiny"
+    _write(root, "tests/profiles.toml", (run_profile.ROOT / "tests" / "profiles.toml").read_text(encoding="utf-8"))
+    _write(root, "src/tiny.py", "VALUE = 1\n")
+    _write(root, "tests/unit/tools/test_tiny.py", "def test_one():\n    assert True\n\n\ndef test_two():\n    assert True\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    monkeypatch.setattr(run_profile, "ROOT", root)
+    return root
+
+
+def test_a_dry_run_commit_writes_a_conforming_selection_record_and_runs_nothing(
+    tiny_profile_repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
     out = tmp_path / "evidence"
-    completed = subprocess.run(  # noqa: S603
-        [sys.executable, "-m", "tools.testing.run_profile", "--profile", "commit", "--dry-run", f"--output={out}"],
-        cwd=run_profile.ROOT, env=_env(tmp_path), capture_output=True, text=True, timeout=600, check=False,
-    )
-    assert completed.returncode == 0, completed.stdout + completed.stderr
-    written = Path(re.search(r"record=(\S+selection\.json)", completed.stdout)[1])  # type: ignore[index]
+    code = run_profile.main(["--profile", "commit", "--dry-run", f"--output={out}"])
+    stdout = capsys.readouterr().out
+    assert code == 0, stdout
+    written = Path(re.search(r"record=(\S+selection\.json)", stdout)[1])  # type: ignore[index]
     assert written.parent.parent == out
     record = json.loads(written.read_text(encoding="utf-8"))
     assert record["schema"] == run_profile.SELECTION_SCHEMA and record["profile"] == "commit"
@@ -334,7 +348,7 @@ def test_a_dry_run_commit_writes_a_conforming_selection_record_and_runs_nothing(
     assert {"manifest_sha256", "classification_sha256", "head", "index_sha256", "nodes", "reasons", "fallback", "domains"} <= set(record)
     assert all(set(entry) == {"node", "label"} and len(entry["node"]) == 64 for entry in record["nodes"])  # digests, never raw IDs
     assert not (written.parent / "subruns").exists()
-    assert "test-profile: profile=commit" in completed.stdout
+    assert "test-profile: profile=commit" in stdout
 
 
 def test_an_input_failure_line_passes_the_shared_sanitizer() -> None:
