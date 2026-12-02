@@ -72,7 +72,25 @@ def _configured_local_hook() -> dict:
     return hooks[0]
 
 
+_TEMPLATE: dict[str, Path] = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _hook_repo_template(tmp_path_factory: pytest.TempPathFactory):
+    """Build the fixture repository once per module; `_make_hook_repo` copies it, so no node runs `git init`."""
+    _TEMPLATE["repo"] = _build_hook_repo(tmp_path_factory.mktemp("hook-template"), "template")
+    yield
+    _TEMPLATE.clear()
+
+
 def _make_hook_repo(tmp_path: Path, name: str) -> Path:
+    """A private copy of the template repository (see `_build_hook_repo`) under ``tmp_path / name``."""
+    repo = tmp_path / name
+    shutil.copytree(_TEMPLATE["repo"], repo)
+    return repo
+
+
+def _build_hook_repo(tmp_path: Path, name: str) -> Path:
     """Disposable Git repo holding the configured local hook, the approved baseline and the real adapter.
 
     Only the local ``optimus-secret-scan`` entry is written so pre-commit never needs to clone the
