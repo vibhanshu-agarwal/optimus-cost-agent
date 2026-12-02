@@ -454,10 +454,10 @@ def _probe_redis_timeseries(runtime: RedisRuntime) -> None:
     """
 
     async def _probe() -> None:
-        client = runtime.required_client
-        await client.execute_command("TS.ADD", _REDIS_TS_PROBE_KEY, "*", 1)
+        client, key = runtime.required_client, f"{_REDIS_TS_PROBE_KEY}:{os.urandom(16).hex()}"
+        await client.execute_command("TS.ADD", key, "*", 1)
         try:
-            await client.delete(_REDIS_TS_PROBE_KEY)
+            await client.delete(key)
         except Exception as exc:
             raise PreflightFailure(
                 exit_code=2, user_message="Redis TimeSeries probe cleanup failed after TS.ADD succeeded."

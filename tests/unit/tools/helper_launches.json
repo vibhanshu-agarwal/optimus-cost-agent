@@ -261,6 +261,20 @@
     "git"
    ]
   },
+  "tools/ci_route.py::_git": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
+  },
+  "tools/ci_route.py::_named_elsewhere": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
+  },
   "tools/doc_paths.py::_docs_by_name": {
    "launches": 1,
    "verdict": "non_python",

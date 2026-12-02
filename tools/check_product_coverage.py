@@ -6,7 +6,8 @@ Evidence Handoff is reported against its 80% threshold for information only, and
 aggregate. Every top-level `src/` package, namespace packages included, belongs to exactly one group.
 
 Run mode (final CP4 verification and CI): ``--run-full-suite`` starts exactly one approved full pytest
-selection with the configured coverage sources, keeps its true exit, then reports that dataset. It
+selection with the configured coverage sources, keeps its true exit, then reports that dataset;
+``--run-product-suite`` starts the CI product job's fixed selection instead (ADR-052). It
 takes no pytest arguments, so it cannot narrow the selection; the root conftest and test-run context
 apply unchanged. Report mode: ``--data-file`` with the ``--run-record`` that run mode wrote reports an
 already identified full-suite dataset without rerunning tests; a dataset whose hash no longer matches
@@ -51,6 +52,9 @@ RUN_RECORD_SCHEMA = "plan12-product-coverage-run-v1"
 # sources (so files never imported are measured as unexecuted), and no fail-under of pytest-cov's own:
 # the aggregate is informational and the floors are checked below.
 FULL_SUITE_ARGS = ("-m", "pytest", "--cov", "--cov-branch", "--cov-fail-under=0", "--cov-report=term-missing", "-q")
+# The CI product job (ADR-052 Decision 1): the same run without the files of tests/ci-tool-job.txt. The durations are its
+# condition 6 record (H5 and every file on Linux).
+PRODUCT_SUITE_ARGS = (*FULL_SUITE_ARGS, "--ci-job=product", "--durations=0")
 
 
 class CoverageGateError(Exception):
@@ -285,14 +289,14 @@ def run_receipts(repo: Path, groups: Path) -> dict[str, object]:
     }
 
 
-def run_full_suite(repo: Path, *, groups: Path, runner: Runner = _run_pytest, python: str = sys.executable) -> dict[str, object]:
+def run_full_suite(repo: Path, *, groups: Path, runner: Runner = _run_pytest, python: str = sys.executable, args: Sequence[str] = FULL_SUITE_ARGS) -> dict[str, object]:
     data_file = repo / ".coverage"
     # Only coverage data files (`.coverage`, `.coverage.<suffix>`), never `.coveragerc`: a stale dataset
     # must never be reported as this run's.
     for stale in repo.glob(".coverage*"):
         if stale.is_file() and (stale.name == ".coverage" or stale.name.startswith(".coverage.")):
             stale.unlink()
-    command = [python, *FULL_SUITE_ARGS]
+    command = [python, *args]
     identity = {**candidate_identity(repo), **run_receipts(repo, groups)}
     started = time.time()
     exit_code = runner(command, repo)
@@ -330,13 +334,15 @@ def main(argv: Sequence[str] | None = None, *, runner: Runner = _run_pytest, rep
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--run-full-suite", action="store_true", help="run the one approved full selection, then report it")
+    mode.add_argument("--run-product-suite", action="store_true", help="run the CI product job's fixed selection, then report it (ADR-052)")
     mode.add_argument("--data-file", type=Path, help="report an identified full-suite dataset (needs --run-record)")
     parser.add_argument("--run-record", type=Path, help="the run record --run-full-suite wrote for --data-file")
     parser.add_argument("--groups", type=Path, required=True)
     parser.add_argument("--report-json", type=Path, required=True)
     parser.add_argument("--coverage-json", type=Path, help="also export coverage's JSON report of the same dataset")
     args = parser.parse_args(argv)
-    if args.run_full_suite and args.run_record is not None:
+    running = args.run_full_suite or args.run_product_suite
+    if running and args.run_record is not None:
         parser.error("--run-record belongs to --data-file")
     if args.data_file is not None and args.run_record is None:
         parser.error("--data-file needs the --run-record that identifies it as a full-suite dataset")
@@ -351,8 +357,9 @@ def main(argv: Sequence[str] | None = None, *, runner: Runner = _run_pytest, rep
     except CoverageGateError as exc:
         config, error = None, str(exc)
 
-    if args.run_full_suite:
-        run = run_full_suite(repo, groups=args.groups, runner=runner) if config is not None else {"schema": RUN_RECORD_SCHEMA, "pytest_exit": None}
+    if running:
+        suite = PRODUCT_SUITE_ARGS if args.run_product_suite else FULL_SUITE_ARGS
+        run = run_full_suite(repo, groups=args.groups, runner=runner, args=suite) if config is not None else {"schema": RUN_RECORD_SCHEMA, "pytest_exit": None}
         data_file = repo / ".coverage"
     else:
         data_file = args.data_file
@@ -372,7 +379,7 @@ def main(argv: Sequence[str] | None = None, *, runner: Runner = _run_pytest, rep
     result = {"run": run, "coverage": measured, "verdict": verdict(run, measured, error)}
     args.report_json.parent.mkdir(parents=True, exist_ok=True)
     args.report_json.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    if args.run_full_suite and "data_file_sha256" in run:
+    if running and "data_file_sha256" in run:
         (args.report_json.with_suffix(".run.json")).write_text(json.dumps(run, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if "git_head" in run:
         print(f"coverage dataset: git_head {run['git_head']} worktree_dirty {run['worktree_dirty']}")

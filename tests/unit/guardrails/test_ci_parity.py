@@ -131,7 +131,76 @@ def test_ci_runs_the_full_default_suite_with_every_product_measured_and_gated() 
     ]
     validity = steps[steps.index(step) + 1]
     assert validity["name"] == "Validate the product coverage run" and "coverage_products validate" in validity["run"]
-    assert "run_profile" not in text and "--profile" not in text
+    assert "run_profile" not in text and not any("--profile" in str(step.get("run", "")) for step in steps)
+
+
+_SHADOW_JOBS = ("shadow-product", "shadow-tools", "shadow-documentary")
+
+
+def _workflow_jobs() -> dict:
+    return yaml.safe_load((ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8"))["jobs"]
+
+
+def test_the_shadow_split_never_changes_the_required_full_job() -> None:
+    """ADR-052 condition 2: the split and the routes run beside the full job, which needs nothing and is skipped by nothing."""
+    jobs = _workflow_jobs()
+    assert set(jobs) == {"clean-environment-recheck", "route", *_SHADOW_JOBS, "shadow-aggregate", "shadow-equality"}
+    assert jobs["shadow-equality"]["needs"] == ["clean-environment-recheck", "shadow-product"] and "if" not in jobs["shadow-equality"]
+    assert not {"needs", "if", "continue-on-error"} & jobs["clean-environment-recheck"].keys()
+    assert {name: jobs[name]["if"] for name in _SHADOW_JOBS} == {
+        "shadow-product": "needs.route.outputs.route == 'full'", "shadow-tools": "needs.route.outputs.route == 'full'",
+        "shadow-documentary": "needs.route.outputs.route == 'documentary'",
+    }
+    assert all(jobs[name]["needs"] == "route" for name in _SHADOW_JOBS)
+    assert jobs["shadow-aggregate"]["needs"] == ["route", *_SHADOW_JOBS] and jobs["shadow-aggregate"]["if"] == "always()"
+    for name in ("route", *_SHADOW_JOBS, "shadow-aggregate", "shadow-equality"):
+        assert "continue-on-error" not in jobs[name] and not any("continue-on-error" in step for step in jobs[name]["steps"]), name
+    runs = {name: "\n".join(str(step.get("run", "")) for step in jobs[name]["steps"]) for name in _SHADOW_JOBS}
+    assert "--run-product-suite --groups tools/product-coverage-groups.json" in runs["shadow-product"]
+    assert "coverage_products validate" in runs["shadow-product"] and "partition --job product" in runs["shadow-product"]
+    assert 'pytest --no-cov -q --ci-job="tools-${SHARD}" --durations=0' in runs["shadow-tools"] and 'partition --job "tools-${SHARD}"' in runs["shadow-tools"]
+    assert jobs["shadow-tools"]["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2, 3]}}
+    assert jobs["shadow-tools"]["env"] == {"SHARD": "${{ matrix.shard }}"}
+    assert "tools/ci_route.py tests" in runs["shadow-documentary"] and "--profile gates" in runs["shadow-documentary"]
+
+
+def test_the_route_is_judged_by_the_base_commit_s_rules() -> None:
+    (step,) = [step for step in _workflow_jobs()["route"]["steps"] if step.get("id") == "classify"]
+    assert 'git show "$BASE_SHA:tools/ci_route.py"' in step["run"]
+    assert "tools/ci_route.py classify" not in step["run"]  # never the pull request's own copy
+    assert step["env"] == {"BASE_SHA": "${{ github.event.pull_request.base.sha }}"}
+
+
+_FULL = {"ROUTE_RESULT": "success", "ROUTE": "full", "PRODUCT": "success", "TOOLS": "success", "DOCUMENTARY": "skipped",
+         "PRODUCT_UNIVERSE": "10", "PRODUCT_SHA": "a", "TOOLS_SHAS": "a a a", "PRODUCT_SELECTED": "4", "TOOLS_1": "3", "TOOLS_2": "2", "TOOLS_3": "1"}
+_DOCUMENTARY = {**dict.fromkeys(_FULL, ""), "ROUTE_RESULT": "success", "ROUTE": "documentary", "PRODUCT": "skipped", "TOOLS": "skipped",
+                "DOCUMENTARY": "success"}
+
+
+@pytest.mark.parametrize(("env", "passes"), [
+    (_FULL, True),
+    (_DOCUMENTARY, True),
+    *(({**_FULL, job: result}, False) for job in ("ROUTE_RESULT", "PRODUCT", "TOOLS") for result in ("failure", "cancelled", "skipped")),
+    ({**_FULL, "DOCUMENTARY": "success"}, False),  # a job the route omits must be skipped
+    ({**_FULL, "ROUTE": ""}, False),
+    ({**_FULL, "TOOLS_2": "1"}, False),  # a node missing from every job
+    ({**_FULL, "TOOLS_2": ""}, False),
+    ({**_FULL, "TOOLS_2": "0", "TOOLS_1": "5"}, False),
+    ({**_FULL, "PRODUCT_SELECTED": "0", "TOOLS_1": "7"}, False),
+    ({**_FULL, "TOOLS_SHAS": "a b a"}, False),
+    ({**_FULL, "TOOLS_SHAS": "a  a"}, False),
+    ({**_FULL, "PRODUCT_SHA": "", "TOOLS_SHAS": "  "}, False),
+    *(({**_DOCUMENTARY, "DOCUMENTARY": result}, False) for result in ("failure", "cancelled", "skipped")),
+    ({**_DOCUMENTARY, "PRODUCT": "success"}, False),
+    ({**_DOCUMENTARY, "ROUTE": "full"}, False),
+])
+def test_the_aggregate_passes_only_the_recorded_route_s_complete_result(tmp_path: Path, env: dict[str, str], passes: bool) -> None:
+    (step,) = _workflow_jobs()["shadow-aggregate"]["steps"]
+    assert set(step["env"]) == set(env)
+    script = tmp_path / "aggregate.sh"
+    script.write_bytes(("".join(f"export {key}='{value}'\n" for key, value in env.items()) + step["run"]).encode("utf-8"))
+    result = _run([_bash(), "--noprofile", "--norc", "-eo", "pipefail", str(script)], tmp_path)
+    assert (result.returncode == 0) is passes, result.stdout + result.stderr
 
 
 def test_ci_runs_the_requires_redis_tier_last_against_a_real_redis_service() -> None:
