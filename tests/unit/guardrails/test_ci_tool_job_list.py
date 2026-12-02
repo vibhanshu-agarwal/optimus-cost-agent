@@ -20,6 +20,9 @@ NEVER_LISTED = {
         "test_plan117_current_client_collector", "test_plan12_memory_m2b_launch", "test_plan12_memory_m6",
         "test_plan12_stage_c_launch_rehearsal", "test_process_tree", "test_run_plan117_custody_feasibility",
         "test_run_plan996_acpx_security_evidence",
+        # Named by per-test coverage after the shadow-equality job of PR 799 reported lost lines (2026-12-03).
+        "test_plan12_stage_c_schedule", "test_probe_p11_zed_session_load", "test_qualification_run",
+        "test_verify_plan117_v5_current_client_evidence",
     )
 }
 

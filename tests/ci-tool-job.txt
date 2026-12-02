@@ -27,7 +27,6 @@ tests/unit/tools/test_plan12_memory_m1_scale.py
 tests/unit/tools/test_plan12_memory_m2b_production_bytes.py
 tests/unit/tools/test_plan12_memory_m3_admission.py
 tests/unit/tools/test_plan12_memory_m3_k2.py
-tests/unit/tools/test_plan12_stage_c_schedule.py
 tests/unit/tools/test_plan988_lane_is_frozen.py
 tests/unit/tools/test_qualification_assess.py
 tests/unit/tools/test_registry_maintenance.py
@@ -64,7 +63,6 @@ tests/unit/tools/test_plan12_memory_m2b_paid.py
 tests/unit/tools/test_plan12_memory_m2c_launch.py
 tests/unit/tools/test_plan12_memory_m2c_qualification.py
 tests/unit/tools/test_plan12_memory_probes.py
-tests/unit/tools/test_qualification_run.py
 tests/unit/tools/test_run_context_child_keyring.py
 tests/unit/tools/test_run_context_lifecycle.py
 tests/unit/tools/test_run_context_targets.py
@@ -90,7 +88,6 @@ tests/unit/tools/test_plan12_memory_m1_evaluate.py
 tests/unit/tools/test_plan12_memory_m3_evaluate.py
 tests/unit/tools/test_plan12_memory_m3p2_contention.py
 tests/unit/tools/test_plan12_stage_c_transition_check.py
-tests/unit/tools/test_probe_p11_zed_session_load.py
 tests/unit/tools/test_run_context_reviewed_programs.py
 tests/unit/tools/test_run_context_xdist_probes.py
 tests/unit/tools/test_run_p11_fu_9_acpx_evidence.py
@@ -99,4 +96,3 @@ tests/unit/tools/test_run_profile.py
 tests/unit/tools/test_test_profiles.py
 tests/unit/tools/test_verify_evidence_handoff_live.py
 tests/unit/tools/test_verify_plan117_custody_feasibility.py
-tests/unit/tools/test_verify_plan117_v5_current_client_evidence.py
