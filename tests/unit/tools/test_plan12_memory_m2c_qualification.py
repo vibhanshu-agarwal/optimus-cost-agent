@@ -661,3 +661,13 @@ def test_the_whole_run_reaches_every_set_on_the_sealed_cases_without_an_index(tm
     assert failed == ["fresh: both arms admit every same-view control (a tie at zero fails)"], failed
     assert handle.calls == ["close", "kill", "wait"]
     assert teardown == [["docker", "rm", "-f", config["container"]], ["docker", "volume", "rm", "-f", config["volume"]]]
+
+
+def test_an_unstubbed_qualification_child_is_refused_before_launch(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unexpected_child(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the qualification test reached the OS child launcher")
+
+    monkeypatch.undo()
+    monkeypatch.setattr(subprocess.Popen, "_execute_child", unexpected_child)
+    with pytest.raises(pytest.fail.Exception, match="Docker cannot run"):
+        subprocess.run(["docker", "version"], check=False)
