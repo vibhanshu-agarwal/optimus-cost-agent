@@ -1,0 +1,60 @@
+{
+ "schema": "plan12-memory-m6.closure.v1",
+ "plan": "Plan 12.16 (memory M6, learning), docs/superpowers/plans/archive/2026-11-30-plan-12-16-memory-learning-implementation.md",
+ "plan_sha256": "hex:523e1ac24a3342f5c349c85755378a8694468c34931aee190cca9c2022809d0c",
+ "issue": 738,
+ "state": "Merged by PR #784 (git:b2116e303b376e1d24b0bdd9524dbbfd6384ec1c, 2026-12-02); actual-merge CI green; this closure archives the plan unchanged. The strength ranker is dormant.",
+ "source": {
+  "merge_commit": "git:b2116e303b376e1d24b0bdd9524dbbfd6384ec1c",
+  "pr_head": "git:2021a1ade4a86dc2d5ff37f70c7a316c57f9b747",
+  "windows_suite_head": "git:6d0aae6532453fb57dab572e171ba7e072b8bf05",
+  "qualification_head": "git:5f5a57169f7e0fffde6472327b50091f62cdf1a8"
+ },
+ "actual_merge_ci": {
+  "guardrails_run": 46821257417,
+  "work_status_run": 46821257602,
+  "conclusion": "success",
+  "record": "reports/plan12-memory-m6/final-gates.json"
+ },
+ "checkpoints": {
+  "CP1": "accepted by the operator 2026-11-30",
+  "CP2": "accepted by the operator 2026-12-01, with live Redis progress left unverified",
+  "CP3": "Codex ACCEPT at git:5558637; F5 in-place revert checks ruled acceptable and CP3 accepted by the operator 2026-12-01"
+ },
+ "dormancy": {
+  "state": "dormant: baseline keeps serving; activation needs a separate operator approval",
+  "reason": "baseline-required-retention failed (ranking only); 25 of 25 sealed cases matched the gold, every measured hard gate and the competition aggregate passed",
+  "gold": "spent: read once by the Task 6 qualification; a later ranking needs a new sealed set",
+  "owner": "#779"
+ },
+ "limitations": [
+  "the archive is plaintext until M3 part 3 (#491)",
+  "the production ledger role's grants for migration 003 are unverified (#775)",
+  "live Redis progress during SQL refusal is unverified; it is shown only with the in-process stand-in",
+  "the two-Gateway race ran the archive code in two OS processes, not two HTTP servers",
+  "live model evidence is UNRUN by rule: zero paid cases, attempts and USD",
+  "the prune suggestion has not been driven through the acpx memory slot (#774)",
+  "revert checks ran in place, per the operator's F5 ruling",
+  "replayed control C04 failed once in a slow run and did not recur; its exact cause is likely, not proven (episode-purge-and-scope.json)",
+  "dead row versions, the write-ahead log and older dumps can keep purged plaintext (docs/runbooks/memory-episode-archive.md)"
+ ],
+ "handover": {
+  "issue": 491,
+  "permalink": "https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/491#issuecomment-7339305025",
+  "scope": "archive and operational copies added to encryption and rotation; recovery and K5 extended for keys, old plaintext, interrupted cutover and direct purge; item-level purge evidence kept separate"
+ },
+ "follow_ups": {
+  "#771": "host confirmation titles show Markdown escapes in Zed",
+  "#773": "recovery restore treats confirmed and pending duplicate supersessions differently",
+  "#774": "drive the prune suggestion through the acpx memory slot",
+  "#775": "pre-flight the production ledger role's grants",
+  "#779": "strength ranker drops a baseline-required optional version",
+  "#780": "driver writes tested-source object ids without the git: prefix",
+  "#783": "Plan 11.26 audit's 10 s git timeout under full-suite load",
+  "#736": "lesson admission rule (decision 4)",
+  "#737": "memory Gateway trust boundary",
+  "#733": "HLD/LLD refresh; Plan 12.16 added to the gap"
+ },
+ "still_owed": "ADR-050 open items: the operator's verbatim reason for scheduling M6 first, and the session export",
+ "paid_calls": "none"
+}
