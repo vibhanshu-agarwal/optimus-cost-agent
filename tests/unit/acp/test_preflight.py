@@ -258,6 +258,52 @@ _ENV = {
 }
 
 
+def test_overlapping_timeseries_probes_use_owned_keys():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Lock
+
+    from optimus.acp.preflight import _probe_redis_timeseries
+
+    barrier = Barrier(2, timeout=5)
+    lock = Lock()
+    keys = set()
+    additions = []
+    deletions = []
+
+    class ProbeClient(FakeAsyncRedisClient):
+        async def execute_command(self, command, key, timestamp, value):
+            assert (command, timestamp, value) == ("TS.ADD", "*", 1)
+            with lock:
+                self.added = key
+                additions.append(key)
+                duplicate = key in keys
+                keys.add(key)
+            barrier.wait()
+            if duplicate:
+                raise RuntimeError("duplicate sample timestamp")
+            return 1
+
+        async def delete(self, key):
+            with lock:
+                self.removed = key
+                deletions.append(key)
+                existed = key in keys
+                keys.discard(key)
+            return int(existed)
+
+    runtimes = [FakeRedisRuntime(ProbeClient()) for _ in range(2)]
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(_probe_redis_timeseries, runtime.checked) for runtime in runtimes]
+        for future in futures:
+            future.result(timeout=10)
+
+    assert len(set(additions)) == 2
+    assert sorted(deletions) == sorted(additions)
+    assert all(runtime.client.added == runtime.client.removed for runtime in runtimes)
+    assert not keys
+    assert all(runtime.submissions == 1 for runtime in runtimes)
+
+
 def test_the_timeseries_probe_runs_through_the_runtime_owner_not_the_shared_loop(monkeypatch):
     """MUTATION: the probe runs a raw client operation on a second owner."""
     from optimus.redis import async_bridge
@@ -267,7 +313,8 @@ def test_the_timeseries_probe_runs_through_the_runtime_owner_not_the_shared_loop
 
     assert run_preflight(_ENV, require_timeseries=True) == _ENV["OPTIMUS_REDIS_URL"]
     assert runtime.submissions == 1
-    assert client.deleted == ["optimus:preflight:timeseries-probe"]
+    assert len(client.deleted) == 1
+    assert client.deleted[0].startswith("optimus:preflight:timeseries-probe:")
     assert runtime.closed == 1
     assert async_bridge._shared_tool_owner is None
 
