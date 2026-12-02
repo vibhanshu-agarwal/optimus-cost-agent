@@ -1,10 +1,10 @@
 # ADR-052: Linux CI runs product and tool tests in parallel jobs, with a documentary PR route
 
-**Status:** Proposed. Nothing here is in force until the operator accepts it. An unpublished draft until its first merge.
+**Status:** Accepted on 2026-12-02 by the operator: "Accept all eight", in the orchestrator chat, answering "Accept ADR-052's recommendation on all eight open decisions?" (relayed verbatim by the orchestrator session). Decision 8 was put as "Stay full" (option A), with the finding that quick depth saves at most about a minute on Linux as the reason. An unpublished draft until its first merge. The CI changes take effect only once the acceptance conditions are met.
 
-**Date:** 2026-12-02. **Decider:** the operator, through the open decisions below. Mechanisms and numbers are agent proposals unless marked otherwise.
+**Date:** 2026-12-02. **Decider:** the operator, for the eight accepted outcomes below. The mechanisms and numbers were agent proposals; acceptance does not make them operator-originated requirements.
 
-**Drafted by:** Claude for pieces 3 and 4 of [#785](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/785). Operator's words, as relayed in #785 (2026-12-02): "I would like to go ahead with the first 4 rows". That releases the work; it does not accept these mechanisms.
+**Drafted by:** Claude for pieces 3 and 4 of [#785](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/785). Operator's words, as relayed in #785 (2026-12-02): "I would like to go ahead with the first 4 rows". That commissioned the work; the acceptance above settles the policy.
 
 **Relation to [ADR-020](ADR-020-test-cadence-product-coverage-and-staged-delivery.md):** changes only how Linux CI executes the full default selection. ADR-020's serial full **Windows** run per delivered candidate (line 59), its floors (line 60) and its other holds stand. It also replaces, for CI, the "one full serial coverage run" text of [#735](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/735)'s "Done when" and the "`full` remains one serial invocation" rule of archived Plan 11.30 v5 (line 182).
 
@@ -33,8 +33,8 @@ Line numbers are from `main` at `b2116e3`. Run figures are Actions runs 46697681
 |---|---|---|
 | A. Keep serial | One job runs all tests under coverage, as today | Rejected as the end state: tool tests take about 70% of the step. It is the fallback if an acceptance condition fails |
 | B. Split by directory | Job 1 runs everything outside `tests/unit/tools/**` under coverage; job 2 runs the directory without | Rejected: drops five product test files from the dataset, with three safety modules in their reach |
-| C. Split by a reviewed list | Job 1 (product, coverage) runs every collected test except the listed files. Job 2 (tools, no coverage) runs exactly the listed files, all under `tests/unit/tools/`. An unlisted or new file runs in job 1. The five files above are never listed; nor is any file whose removal changes a product total | **Proposed** |
-| D. C plus moving the five files to another directory | As C, with a path rule instead of a list | Not proposed: renames touch `tests/profiles.toml` rules and several inventories for no time gain |
+| C. Split by a reviewed list | Job 1 (product, coverage) runs every collected test except the listed files. Job 2 (tools, no coverage) runs exactly the listed files, all under `tests/unit/tools/`. An unlisted or new file runs in job 1. The five files above are never listed; nor is any file whose removal changes a product total | **Accepted** |
+| D. C plus moving the five files to another directory | As C, with a path rule instead of a list | Not chosen: renames touch `tests/profiles.toml` rules and several inventories for no time gain |
 | E. C plus xdist | Job 1 also runs `core-parallel` on workers and merges data with `coverage combine` | Deferred. ADR-020 records 26.2%, 23.5% and 26.2% at two workers, coverage-free, part of it under load (lines 65, 197, 201, 205). The audit's 3 to 4x is unproven. The plugin refuses xdist with coverage or any count but two (`profiles_plugin.py:87-112`) |
 
 Required of C:
@@ -51,7 +51,7 @@ Required of C:
 |---|---|---|
 | A. Keep | A later main push cancels the earlier run | Rejected: 14 of 60 runs lost |
 | B. `cancel-in-progress: false` on main, same group | The running run finishes, but GitHub keeps one pending run per group by default, so a third push cancels the second's pending run | Rejected: closes only half the gap |
-| C. Own group per main run | The group includes the run id on `main`, so nothing is cancelled or queued behind another. PR runs keep today's supersession | **Proposed**; this is #735's rule ("cannot cancel or displace"). Cost: concurrent runners |
+| C. Own group per main run | The group includes the run id on `main`, so nothing is cancelled or queued behind another. PR runs keep today's supersession | **Accepted**; this is #735's rule ("cannot cancel or displace"). Cost: concurrent runners |
 
 ## Decision 3: cheaper PR routes
 
@@ -72,32 +72,32 @@ Classification runs inside the workflow, before the jobs, on the whole PR diff (
 | A. As in #785 | `tools/**`, `tests/unit/tools/**` and `tests/fixtures/**` run the tool job only | Rejected: 56 test files outside `tests/unit/tools/` import `tools`, 34 refer to fixtures, and the five product test files are inside the paths |
 | B. Corrected paths | `tools/**` and Decision 1's listed files only; runs the whole tool job, the `gates` tier and every outside consumer, without coverage | Possible, but the jobs run in parallel: skipping job 1 saves runner time and little waiting |
 | C. Selected tool tests | Only changed files and direct dependents run | Needs the selector in CI, which is out of scope |
-| D. Not yet | Tools-only PRs take the full route | **Proposed.** 3 of 40 merges; revisit once the split is measured |
+| D. Not yet | Tools-only PRs take the full route | **Accepted.** 3 of 40 merges; revisit once the split is measured |
 
 ## Decision 4: audits
 
 `tests/profiles.toml:48-54` says `audit-current` files "measure the current tree". They sit in `tests/unit/acp`, `tests/unit/context_engine` and `tests/unit/tools`.
 
-- **`audit-current` membership (proposed, no alternative offered):** runs on every full route, whichever job holds the file. No route may skip it when `src/optimus/acp/**`, `tools/plan1126_runtime_audit/**` or any other declared or imported input changes. The documentary route qualifies because it admits none of them.
-- **`audit-current` depth on PRs:** a trade of quality for time, left open (open decision 8).
+- **`audit-current` membership (accepted with the split, no alternative offered):** runs on every full route, whichever job holds the file. No route may skip it when `src/optimus/acp/**`, `tools/plan1126_runtime_audit/**` or any other declared or imported input changes. The documentary route qualifies because it admits none of them.
+- **`audit-current` depth on PRs:** a trade of quality for time, settled as A (outcome 8).
 
 | Option | What the code would do | Cost |
 |---|---|---|
-| A. Today | Every PR and every main push runs at full depth: H5 repeats 100 | Time only |
-| B. Quick on PRs | PR runs pass `--audit-depth=quick`; every main push runs full depth | A PR no longer catches a failure that shows only across repeats of H5's close paths and terminal causes: an intermittent leaked thread or task, an incomplete close, a wrong close count. It still runs each family once, with the other checks unchanged. The main push runs the 100 repeats and catches a failure they reproduce, after merge |
+| A. Today | Every PR and every main push runs at full depth: H5 repeats 100 | **Accepted.** Time only |
+| B. Quick on PRs | PR runs pass `--audit-depth=quick`; every main push runs full depth | Rejected: at most about a minute saved on Linux. A PR no longer catches a failure that shows only across repeats of H5's close paths and terminal causes: an intermittent leaked thread or task, an incomplete close, a wrong close count. It still runs each family once, with the other checks unchanged. The main push runs the 100 repeats and catches a failure they reproduce, after merge |
 
   - **Seam.** The pytest option `--audit-depth`, default full (`profiles_plugin.py:71-78`), read through the `audit_budget` fixture (`:291-304`). Only one probe has a reduced budget, `h5.shutdown_schedule` 100 to 1 (`:40-42`), used by one test (`test_plan1126_shutdown.py:285-292`). Every other audit, `test_current_measurement.py` included, stays full, so quick depth does not shorten it. Budget: ADR-020 line 167.
   - **Label.** The terminal record carries `audit_depth` and each budget used (`tests/conftest.py:219-228`), and the console prints `REDUCED-DEPTH`. B must keep both.
   - **The gate cannot pass it today.** Its arguments are fixed (`check_product_coverage.py:53`), and validity requires full depth (`coverage_products.py:237`, `run_profile.py:198-202`). ADR-020 line 182 also says quick depth does not permit "quick final/checkpoint/coverage acceptance". H5's file is in `tests/unit/acp`, so under Decision 1 it runs in job 1, the coverage job: B needs that sentence superseded, or H5 run outside the coverage session and the equality condition still met.
   - **Size on Linux.** Not measured per test. In both runs, before piece 2, no 72-test progress line outside `tests/unit/tools/` took more than 51 s and 59 s, so H5 cost at most about a minute there (634 s on Windows after piece 2, as reported). B would save at most that, in job 1.
 
-- **`audit-sealed`:** (A, **proposed**) keep it in every full run; piece 2 cuts its cost. (B) Run it on path triggers plus nightly. Then a break caused by anything outside the trigger list (an imported `src/` or `tools/` helper, a schema library or Python upgrade, a fixture) is found only at night, after merge. Nightly CI is also "not commissioned" (ADR-020 line 61).
+- **`audit-sealed`:** (A, **accepted**) keep it in every full run; piece 2 cuts its cost. (B, rejected) Run it on path triggers plus nightly. Then a break caused by anything outside the trigger list (an imported `src/` or `tools/` helper, a schema library or Python upgrade, a fixture) is found only at night, after merge. Nightly CI is also "not commissioned" (ADR-020 line 61).
 
 ## Decision 5: required checks on every route
 
 | Option | What the code would do | Disposition |
 |---|---|---|
-| A. Aggregate job keeps the name | `clean-environment-recheck` becomes a final job with `if: always()` and `needs` on every other job. It passes only if each job the route requires succeeded, and the jobs the route omits were skipped by the recorded route | **Proposed**: no settings change |
+| A. Aggregate job keeps the name | `clean-environment-recheck` becomes a final job with `if: always()` and `needs` on every other job. It passes only if each job the route requires succeeded, and the jobs the route omits were skipped by the recorded route | **Accepted**: no settings change |
 | B. Change branch protection | Each new job becomes a required check | Rejected: GitHub treats a skipped job as passing, so a broken classifier could pass; needs an operator settings change per job |
 | C. Workflow-level path filters | The workflow does not start on documentary PRs | Rejected: the required check never reports and the PR stays blocked |
 
@@ -113,16 +113,18 @@ Classification runs inside the workflow, before the jobs, on the whole PR diff (
 6. **Durations.** The first split run records per-test durations for the tool job, and for H5 in the product job.
 7. **Reversal.** Return to the serial run if totals or evidence diverge, and to the full route for every PR if an exemption misses a relevant failure.
 
-## Open decisions for the operator
+## Decisions
 
-1. **Split by a reviewed list (Decision 1 C)?** Recommended: yes, without xdist, after pieces 1 and 2.
-2. **Own concurrency group per main run (Decision 2 C)?** Recommended: yes. It can land first, alone, with its parity test.
-3. **Documentary route with #735's narrower paths?** Recommended: yes, narrow. The wider set would admit files that tests pin.
-4. **Tools-only route now?** Recommended: no; decide after the split is measured.
-5. **`audit-sealed`: keep in every full run, or path triggers plus nightly?** Recommended: keep.
-6. **Aggregate job, or new required checks?** Recommended: aggregate job.
-7. **Base freshness.** With `strict: false` a PR can merge on checks from an older base; the main push is the backstop, and #735 left this with the operator. Recommended: keep `strict: false`.
-8. **`audit-current` depth on PRs: full (A) or quick (B)?** Recommended: decide after the first split run reports per-test durations. Until then A.
+Accepted by the operator on 2026-12-02, each as recommended.
+
+1. **Split:** by a reviewed list (Decision 1 C), without xdist, after pieces 1 and 2.
+2. **Main pushes:** each has its own concurrency group (Decision 2 C). This may land first, alone, with its parity test.
+3. **Documentary route:** adopted, with #735's narrower paths (Decision 3).
+4. **Tools-only route:** not now (Decision 3, tools-only D). Decided after the split is measured.
+5. **`audit-sealed`:** stays in every full run (Decision 4).
+6. **Required checks:** an aggregate job keeps the name `clean-environment-recheck` (Decision 5 A).
+7. **Base freshness:** `strict: false` stays. A PR can merge on checks from an older base; the main push is the backstop.
+8. **`audit-current` depth on PRs:** full (Decision 4, depth A). It may be reopened only with per-test Linux durations from a split run.
 
 ## Out of scope
 
@@ -130,4 +132,4 @@ A `product-focused` route with touched-package coverage, and unifying the local 
 
 ## Authority and limits
 
-Acceptance settles policy. It does not commission implementation, publication or a merge, and it does not close #785 or #735. Not verified by this draft: per-test Linux times, product totals of any split run, GitHub's queueing beyond its documented default.
+Acceptance settles policy. Implementation was commissioned separately, by the operator's "go ahead with the first 4 rows" (tracked in #785). Publication and merge still need the operator, and this record does not close #785 or #735. Not verified by this record: per-test Linux times, product totals of any split run, GitHub's queueing beyond its documented default.
