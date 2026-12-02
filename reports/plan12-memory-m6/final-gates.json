@@ -1,0 +1,62 @@
+{
+ "schema": "plan12-memory-m6.final-gates.v1",
+ "pr": 784,
+ "pr_head": "git:2021a1ade4a86dc2d5ff37f70c7a316c57f9b747",
+ "base_at_freshness_audit": "git:534e58b8759de47ce03ddc5f9bbdbcb560b0a143",
+ "pr_ci": {
+  "guardrails_run": 46807526736,
+  "masterplan_run": 46807526848,
+  "work_status_run": 46807526730,
+  "conclusion": "success",
+  "merge_ref": "git:13d846f0b5b817cc07e1633293674896fa07a547",
+  "candidate_full_session": "20261202T040829-3922-e6a4bd",
+  "validity": "full-run validity established"
+ },
+ "coverage_compare": {
+  "result": "safety rows comparable, no regression",
+  "base_run": 46697681953,
+  "base_sha": "git:c67074a38e9adb3aef0f68004d738244ac0d1ae5",
+  "base_full_session": "20261201T170032-4194-0d5947",
+  "base_note": "the PR base 534e58b's own push run 46716112851 failed on an infrastructure curl error (618) with no coverage artifact; c67074a is the nearest main run with one and differs only by #782 (one test kept off Docker)",
+  "producer_utc_offset": "+00:00"
+ },
+ "windows_receipt": {
+  "head": "git:6d0aae6532453fb57dab572e171ba7e072b8bf05",
+  "run": 3,
+  "passed": 18316,
+  "failed": 0,
+  "validate_exit": 0,
+  "retained_failures": [
+   "run 1 on git:9a5ffa5: provider-balance census (fixed in git:6d0aae6)",
+   "run 2 on git:6d0aae6: load-sensitive git timeout (#783); Codex round 140 ruled REQUIRE RERUN; run 3 is the receipt"
+  ],
+  "note": "2021a1a merges main after run 3; it changes no src, migration, driver or lock file; Linux PR CI covers the merged code",
+  "coverage": {
+   "optimus": "90.29%",
+   "context_engine": "91.87%",
+   "optimus_model_policy": "95.74%",
+   "aggregate (informational)": "88.23%"
+  }
+ },
+ "qualification": {
+  "head": "git:5f5a57169f7e0fffde6472327b50091f62cdf1a8",
+  "decision": "awaiting-external-gates",
+  "measured_decision": "selector-dormant",
+  "binding_reproduces_on": [
+   "git:6d0aae6532453fb57dab572e171ba7e072b8bf05",
+   "git:2021a1ade4a86dc2d5ff37f70c7a316c57f9b747"
+  ]
+ },
+ "actual_merge_ci": {
+  "merge_commit": "git:b2116e303b376e1d24b0bdd9524dbbfd6384ec1c",
+  "merged_at": "2026-12-02T06:00:08Z",
+  "guardrails_run": 46821257417,
+  "guardrails": "success",
+  "work_status_run": 46821257602,
+  "work_status": "success",
+  "coverage_artifact": "product-coverage-b2116e303b376e1d24b0bdd9524dbbfd6384ec1c-1"
+ },
+ "plan": "12.16",
+ "issue": 738,
+ "external_hard_gates": "UNRUN in the driver, as its decision says (awaiting-external-gates); Task 6's evidence for them is the Windows receipt, PR CI, coverage comparison and actual-merge CI above"
+}
