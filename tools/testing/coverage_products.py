@@ -28,6 +28,7 @@ universe from its artifact or check the run-context record's platform against th
     python -m tools.testing.coverage_products compare --base PATH --base-report PATH --base-run-record PATH
         --base-producer-utc-offset +HH:MM --candidate PATH --candidate-report PATH --candidate-run-record PATH
         --candidate-producer-utc-offset +HH:MM [--base-audit-depth-proven-absent]
+    python -m tools.testing.coverage_products equality --full DIR --product DIR
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ from pathlib import Path
 from tools import check_product_coverage as gate
 from tools.testing import run_context
 from tools.testing import run_context_records as records
+from tools.testing.test_profiles import CI_JOBS
 from tools.tracked_repository_files import TrackedFileInventoryError, tracked_repository_files
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -243,7 +245,12 @@ def receipt_problems(run: Mapping[str, object], label: str) -> list[str]:
     if run.get("groups_path") != CANONICAL_GROUPS:
         problems.append(f"{label}: floors came from groups_path {run.get('groups_path')!r}, not {CANONICAL_GROUPS}")
     command = run.get("command")
-    if not (isinstance(command, list) and command and command[1:] == list(gate.FULL_SUITE_ARGS) and str(command[0]).startswith("python")):
+    if not (
+        isinstance(command, list)
+        and command
+        and tuple(command[1:]) in (gate.FULL_SUITE_ARGS, gate.PRODUCT_SUITE_ARGS)
+        and str(command[0]).startswith("python")
+    ):
         problems.append(f"{label}: command is not the canonical full selection")
     problems += [
         f"{label}: {key} unrecorded"
@@ -403,6 +410,52 @@ def source_identity(root: Path, universe: tuple[str, ...]) -> SourceIdentity:
     )
 
 
+def is_product_run(run: Mapping[str, object]) -> bool:
+    """Whether a gate run record is the CI product job's (ADR-052 Decision 1), not the full suite's."""
+    command = run.get("command")
+    return isinstance(command, list) and tuple(command[1:]) == gate.PRODUCT_SUITE_ARGS
+
+
+def ci_job_universe(root: Path, universe: tuple[str, ...], job: str) -> tuple[str, ...]:
+    """The part of the default universe one CI job must select, from this checkout's tests/ci-tool-job.txt."""
+    from tools.testing import test_profiles  # noqa: PLC0415
+
+    shards = test_profiles.ci_tool_shards((root / "tests" / "ci-tool-job.txt").read_text(encoding="utf-8"))
+    return test_profiles.ci_job_nodes(universe, shards, job)
+
+
+def _run_universe(root: Path, gate_run: Mapping[str, object]) -> tuple[str, ...]:
+    universe = _default_universe(root)
+    return ci_job_universe(root, universe, "product") if is_product_run(gate_run) else universe
+
+
+def partition_facts(root: Path, job: str, universe: tuple[str, ...], record_paths: Iterable[Path]) -> dict[str, object]:
+    """What one CI job ran, from its one run-context record: the aggregate check compares every job's facts, so that
+    together they ran the whole universe once (ADR-052 Decision 1). Raises `gate.CoverageGateError` otherwise."""
+    from tools.testing import run_profile  # noqa: PLC0415
+
+    nodes = ci_job_universe(root, universe, job)
+    digest, head = universe_digest(nodes), _git(root, "rev-parse", "HEAD")
+    found = [
+        record
+        for path in record_paths
+        if (record := records.read_record(path)) is not None
+        and record.get("selection_sha256") == digest
+        and record.get("selected") == len(nodes)
+        and record.get("checkpoint") == "terminal"
+        and record.get("mode") == "active"
+        and record.get("reason") == "default_selection"
+        and not record.get("collection_errors")
+        and record.get("head") == head
+    ]
+    if len(found) != 1:
+        raise gate.CoverageGateError(f"{job} job: {len(found)} sessions ran exactly its {len(nodes)} tests")
+    problem, _ = run_profile.record_validity(dict(found[0]), 0)
+    if problem is not None:
+        raise gate.CoverageGateError(f"{job} job: its run record cannot support a result: {problem}")
+    return {"universe": len(universe), "universe_sha256": universe_digest(universe), "selected": len(nodes), "selection_sha256": digest}
+
+
 def _default_universe(root: Path) -> tuple[str, ...]:
     from tools.testing import run_profile  # noqa: PLC0415
 
@@ -430,9 +483,11 @@ def validate_run(
     run = records.read_record(full_run_manifest)
     if run is None:
         return CoverageVerdict((*verdict.problems, f"{full_run_manifest}: not a readable run-context record"))
-    identity = source_identity(root, universe if universe is not None else _default_universe(root))
+    reported = json.loads(gate_report.read_bytes())
+    gate_run = reported.get("run") if isinstance(reported.get("run"), dict) else {}
+    identity = source_identity(root, universe if universe is not None else _run_universe(root, gate_run))
     meta = report.get("meta") if isinstance(report.get("meta"), dict) else {}
-    binding = gate_binding_problems(json.loads(gate_report.read_bytes()), hashlib.sha256(data).hexdigest(), run, identity)
+    binding = gate_binding_problems(reported, hashlib.sha256(data).hexdigest(), run, identity)
     return CoverageVerdict((*verdict.problems, *full_run_problems(run, meta, identity), *binding))
 
 
@@ -504,6 +559,8 @@ def comparable_runs(base: Side, candidate: Side) -> tuple[list[str], list[str]]:
     for key in ("coverage_version", "coverage_config", "groups_sha256", "platform", "python_implementation"):
         if runs[0].get(key) != runs[1].get(key):  # type: ignore[union-attr]
             problems.append(f"the runs differ in {key} ({runs[0].get(key)!r}, {runs[1].get(key)!r})")  # type: ignore[union-attr]
+    if is_product_run(runs[0]) != is_product_run(runs[1]):  # type: ignore[arg-type]
+        problems.append("one run is the full suite and the other the CI product job's selection (ADR-052)")
     versions = [str(run.get("python_version") or "") for run in runs]  # type: ignore[union-attr]
     if [version.split(".")[:2] for version in versions] != [versions[0].split(".")[:2]] * 2:
         problems.append(f"the runs differ in Python major.minor ({versions[0]}, {versions[1]})")
@@ -548,6 +605,52 @@ def compare_safety_rows(base: Mapping[str, object], candidate: Mapping[str, obje
     return problems
 
 
+def equality_problems(
+    full: Mapping[str, object], product: Mapping[str, object], files: Mapping[str, tuple[str, ...]], root: Path
+) -> list[str]:
+    """Everything the full run covered and the product job's run did not, with the source lines (ADR-052 condition 1)."""
+    rows = [{str(name).replace("\\", "/"): row for name, row in (report.get("files") or {}).items()} for report in (full, product)]  # type: ignore[union-attr]
+    problems = []
+    for package, paths in files.items():
+        for path in paths:
+            if path not in rows[0] or path not in rows[1]:
+                problems.append(f"{package}: {path}: no row in both reports")
+                continue
+            old, new = rows[0][path], rows[1][path]
+            for key in ("num_statements", "num_branches"):
+                if old["summary"][key] != new["summary"][key]:
+                    problems.append(f"{package}: {path}: {key} differs ({old['summary'][key]}, {new['summary'][key]})")
+            text = (root / path).read_text(encoding="utf-8").splitlines()
+            lost_lines = sorted(set(old["executed_lines"]) - set(new["executed_lines"]))
+            problems += [f"{package}: {path}:{line}: lost line: {text[line - 1].strip()}" for line in lost_lines]
+            lost_branches = sorted({tuple(arc) for arc in old["executed_branches"]} - {tuple(arc) for arc in new["executed_branches"]})
+            problems += [
+                f"{package}: {path}:{start}: lost branch to {'exit' if end < 0 else end}: {text[abs(start) - 1].strip()}"
+                for start, end in lost_branches
+            ]
+    return problems
+
+
+def check_equality(full: Path, product: Path, *, root: Path) -> list[str]:
+    """The product job's dataset against the full job's, each bound to its own report and to this commit."""
+    data, problems = [], []
+    for folder, split in ((full, False), (product, True)):
+        raw = (folder / "coverage.json").read_bytes()
+        report = json.loads((folder / "product-coverage-report.json").read_bytes())
+        run = report.get("run") or {}
+        problems += receipt_problems(run, folder.name)
+        if (report.get("coverage") or {}).get("coverage_json_sha256") != hashlib.sha256(raw).hexdigest():
+            problems.append(f"{folder.name}: the coverage JSON is not the export its report names")
+        if run.get("git_head") != _git(root, "rev-parse", "HEAD"):
+            problems.append(f"{folder.name}: measured commit {run.get('git_head')}, not this one")
+        if run.get("pytest_exit") != 0:
+            problems.append(f"{folder.name}: its tests did not pass")
+        if is_product_run(run) is not split:
+            problems.append(f"{folder.name}: not the {'product' if split else 'full'} run")
+        data.append(json.loads(raw))
+    return problems or equality_problems(data[0], data[1], package_files(root), root)
+
+
 def _print_verdict(verdict: CoverageVerdict) -> None:
     for problem in verdict.problems:
         print(f"coverage-products: problem: {records.sanitized_text(problem)[:300]}")
@@ -557,7 +660,7 @@ def _print_verdict(verdict: CoverageVerdict) -> None:
 def _bound_record(gate_report: Path) -> tuple[Path | None, tuple[str, ...], str]:
     """CI binding: exactly one eligible full session of the gate's run, found under this checkout's run records."""
     gate_run = json.loads(gate_report.read_bytes()).get("run") or {}
-    universe = _default_universe(ROOT)
+    universe = _run_universe(ROOT, gate_run)
     found, considered = eligible_full_runs(sorted((ROOT / "tmp" / "test-runs").glob("*/run.json")), gate_run, universe)
     if len(found) != 1:
         return None, universe, f"{len(found)} eligible full sessions in the gate's window; none is bound ({considered} records considered)"
@@ -587,8 +690,27 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="the base SHA was inspected and has no audit-depth option (v5 Q-C1 receipt)",
     )
+    partition = commands.add_parser(
+        "partition", help="one CI job's selection facts, from its run record, for the aggregate check (ADR-052)"
+    )
+    partition.add_argument("--job", choices=CI_JOBS, required=True)
+    equal = commands.add_parser("equality", help="report every line and branch the product job lost against the full job (ADR-052)")
+    for side in ("full", "product"):
+        equal.add_argument(f"--{side}", type=Path, required=True, help=f"the {side} job's evidence folder")
     arguments = parser.parse_args(argv)
     try:
+        if arguments.command == "equality":
+            lost = check_equality(arguments.full, arguments.product, root=ROOT)
+            for problem in lost:
+                print(f"coverage-products: equality: {records.sanitized_text(problem)[:300]}")
+            print(
+                f"coverage-products: {len(lost)} losses or problems; the product job {'does NOT keep' if lost else 'keeps'} the full job's coverage"
+            )
+            return EXIT_REGRESSED if lost else EXIT_PASS
+        if arguments.command == "partition":
+            facts = partition_facts(ROOT, arguments.job, _default_universe(ROOT), sorted((ROOT / "tmp" / "test-runs").glob("*/run.json")))
+            print("\n".join(f"{key}={value}" for key, value in facts.items()))
+            return EXIT_PASS
         if arguments.command == "compare":
             sides, unread = [], []
             for name in ("base", "candidate"):

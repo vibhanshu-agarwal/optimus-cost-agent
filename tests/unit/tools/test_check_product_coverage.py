@@ -284,6 +284,23 @@ def test_run_mode_launches_the_one_fixed_selection_and_keeps_its_true_exit(tmp_p
     assert all(row["passed"] for row in result["coverage"]["floors"])  # floors met, the failed suite still fails
 
 
+def test_the_product_job_run_is_one_other_fixed_selection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-052 Decision 1: the same command plus the CI job's selection, with the same floors."""
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    repo = make_repo(tmp_path)
+    runner, calls = _stand_in(repo, 0, FULL)
+    report_path = tmp_path / "out" / "report.json"
+    assert (
+        gate.main(
+            ["--run-product-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path)], runner=runner, repo=repo
+        )
+        == 0
+    )
+    assert [tuple(command[1:]) for command in calls] == [(*gate.FULL_SUITE_ARGS, "--ci-job=product", "--durations=0")]
+    assert report_path.with_suffix(".run.json").is_file()
+    assert json.loads(report_path.read_text(encoding="utf-8"))["coverage"]["floors"]
+
+
 def test_report_mode_needs_the_identified_dataset(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
     runner, _ = _stand_in(repo, 0, FULL)
@@ -319,10 +336,12 @@ def test_report_mode_needs_the_identified_dataset(tmp_path: Path) -> None:
     [
         ["--run-full-suite", "--data-file", "x"],
         ["--run-full-suite", "--run-record", "x"],
+        ["--run-full-suite", "--run-product-suite"],
+        ["--run-product-suite", "--run-record", "x"],
         ["--data-file", "x"],
         [],
     ],
-    ids=["both-modes", "record-with-run", "data-without-record", "no-mode"],
+    ids=["both-modes", "record-with-run", "both-runs", "record-with-product-run", "data-without-record", "no-mode"],
 )
 def test_contradictory_or_incomplete_modes_are_rejected(tmp_path: Path, argv: list[str]) -> None:
     with pytest.raises(SystemExit) as exit_info:

@@ -32,6 +32,7 @@ STATIC_PROFILES = {
     "core": ("tier", frozenset({"core"})),
     "core-parallel": ("parallel", True),
     "core-serial": ("parallel", False),
+    "gates": ("tier", frozenset({"gates"})),
     "proc": ("tier", frozenset({"proc"})),
     "audit": ("tier", frozenset({"audit-current", "audit-sealed"})),
     "platform": ("tag", "platform"),
@@ -309,6 +310,40 @@ def profile_members(classification: Classification, profile: str) -> frozenset[s
         core = frozenset(node for node, tier in classification.tiers.items() if tier == "core")
         return core & classification.parallel if wanted else core - classification.parallel
     return frozenset(node for node, tags in classification.tags.items() if wanted in tags)
+
+
+CI_JOBS = ("product", "tools-1", "tools-2", "tools-3")
+
+
+def ci_tool_shards(text: str) -> dict[str, tuple[str, ...]]:
+    """The test files each CI tool shard runs (tests/ci-tool-job.txt, ADR-052 Decision 1 and ADR-054)."""
+    shards: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            name = f"tools-{line.strip('[]')}"
+            if name in shards:
+                raise ClassificationError(f"CI tool list: shard {name} appears twice")
+            current = shards.setdefault(name, [])
+        elif current is None:
+            raise ClassificationError(f"CI tool list: {line} is outside every shard")
+        else:
+            current.append(line)
+    if tuple(shards) != CI_JOBS[1:] or not all(shards.values()):
+        raise ClassificationError(f"CI tool list: expected the non-empty shards {CI_JOBS[1:]}, found {tuple(shards)}")
+    return {name: tuple(files) for name, files in shards.items()}
+
+
+def ci_job_nodes(nodeids: tuple[str, ...], shards: dict[str, tuple[str, ...]], job: str) -> tuple[str, ...]:
+    """The nodes one CI job runs: a tool shard exactly its listed files' nodes, `product` every unlisted node."""
+    if job not in CI_JOBS:
+        raise ClassificationError(f"CI job {job!r} is unknown")
+    if job == "product":
+        listed = {name for files in shards.values() for name in files}
+        return tuple(node for node in nodeids if node.split("::", 1)[0] not in listed)
+    return tuple(node for node in nodeids if node.split("::", 1)[0] in shards[job])
 
 
 def unexplained_slow_nodes(classification: Classification, manifest: ProfileManifest) -> tuple[str, ...]:

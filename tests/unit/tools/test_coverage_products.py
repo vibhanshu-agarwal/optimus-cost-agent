@@ -465,6 +465,103 @@ def test_validate_without_a_record_binds_only_exactly_one_eligible_session(
     assert "coverage-products: problem: 2 eligible full sessions in the gate's window; none is bound" in capsys.readouterr().out
 
 
+# --- The CI split (ADR-052 Decision 1) ------------------------------------------------------------------------
+
+
+def _split(tmp_path: Path) -> tuple[str, ...]:
+    """A checkout whose tool list names the second universe file; returns the whole universe."""
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "ci-tool-job.txt").write_text(
+        f"# why\n[1]\n{_UNIVERSE[1].split('::')[0]}\n[2]\ntests/b.py\n[3]\ntests/c.py\n", encoding="utf-8"
+    )
+    return _UNIVERSE
+
+
+def test_a_product_run_is_bound_to_the_product_part_of_the_universe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    universe = _split(tmp_path)
+    monkeypatch.setattr(cp, "_default_universe", lambda root: universe)
+    product = _gate_run(command=["python", *gate.PRODUCT_SUITE_ARGS])
+    assert cp.receipt_problems(product, "the gate run") == []
+    assert cp._run_universe(tmp_path, _gate_run()) == universe
+    bound = cp._run_universe(tmp_path, product)
+    assert bound == universe[:1]
+    assert cp.full_run_problems(_full_run(selected=1, selection_sha256=_digest(bound)), _meta(_DURING), _identity(universe=bound)) == []
+    assert cp.full_run_problems(_full_run(), _meta(_DURING), _identity(universe=bound))  # a full run is not the product job's
+
+
+def test_the_partition_facts_come_from_exactly_one_matching_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    universe = _split(tmp_path)
+    monkeypatch.setattr(cp, "_git", lambda root, *arguments: _HEAD)
+    tools = universe[1:]
+    good = _plant(tmp_path, "tools", selected=1, selection_sha256=_digest(tools))
+    nested = _plant(tmp_path, "nested", selected=1, selection_sha256=_digest(universe[:1]), exit_status=1)
+    facts = cp.partition_facts(tmp_path, "tools-1", universe, [good, nested])
+    assert facts == {"universe": 2, "universe_sha256": _digest(universe), "selected": 1, "selection_sha256": _digest(tools)}
+    twin = _plant(tmp_path, "twin", selected=1, selection_sha256=_digest(tools))
+    short = _plant(tmp_path, "short", selected=0, selection_sha256=_digest(()))  # a node missing from its job
+    for paths in ([], [short], [good, twin]):
+        with pytest.raises(gate.CoverageGateError, match="sessions ran exactly"):
+            cp.partition_facts(tmp_path, "tools-1", universe, paths)
+    with pytest.raises(gate.CoverageGateError, match="cannot support a result"):  # a failing product test
+        cp.partition_facts(tmp_path, "product", universe, [nested])
+
+
+def test_a_full_base_and_a_split_candidate_are_not_comparable() -> None:
+    split = _candidate(command=["python", *gate.PRODUCT_SUITE_ARGS])
+    assert any("ADR-052" in problem for problem in cp.comparable_runs(_base(), split)[0])
+
+
+def test_equality_names_every_lost_line_and_branch_and_allows_only_gains(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("if x:\n    y = 1\nz = 2\n", encoding="utf-8")
+
+    def report(lines: list[int], arcs: list[list[int]], statements: int = 3) -> dict[str, object]:
+        return {
+            "files": {
+                "a.py": {"executed_lines": lines, "executed_branches": arcs, "summary": {"num_statements": statements, "num_branches": 2}}
+            }
+        }
+
+    files = {"pkg": ("a.py",)}
+    full = report([1, 2, 3], [[1, 2], [1, 3]])
+    assert cp.equality_problems(full, full, files, tmp_path) == []
+    assert cp.equality_problems(report([1], []), full, files, tmp_path) == []  # a gain is not a loss
+    assert cp.equality_problems(full, report([1, 3], [[1, 3]]), files, tmp_path) == [
+        "pkg: a.py:2: lost line: y = 1",
+        "pkg: a.py:1: lost branch to 2: if x:",
+    ]
+    assert cp.equality_problems(full, {"files": {}}, files, tmp_path) == ["pkg: a.py: no row in both reports"]
+    assert cp.equality_problems(full, report([1, 2, 3], [[1, 2], [1, 3]], 4), files, tmp_path) == [
+        "pkg: a.py: num_statements differs (3, 4)"
+    ]
+
+
+def test_equality_accepts_only_bound_passing_runs_of_this_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cp, "_git", lambda root, *arguments: _HEAD)
+    monkeypatch.setattr(cp, "package_files", lambda root: {})
+
+    def plant(name: str, command: tuple[str, ...], **changes: object) -> Path:
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "coverage.json").write_text("{}", encoding="utf-8")
+        run = _gate_run(command=["python", *command], pytest_exit=0, **changes)
+        bound = {"coverage_json_sha256": hashlib.sha256(b"{}").hexdigest()}
+        (folder / "product-coverage-report.json").write_text(json.dumps({"run": run, "coverage": bound}), encoding="utf-8")
+        return folder
+
+    full, product = plant("full", gate.FULL_SUITE_ARGS), plant("product", gate.PRODUCT_SUITE_ARGS)
+    assert cp.check_equality(full, product, root=tmp_path) == []
+    assert cp.check_equality(product, full, root=tmp_path)  # swapped sides
+    assert cp.check_equality(full, plant("moved", gate.PRODUCT_SUITE_ARGS, git_head="f" * 40, git_head_after="f" * 40), root=tmp_path)
+    (product / "coverage.json").write_text("{ }", encoding="utf-8")
+    assert cp.check_equality(full, product, root=tmp_path) == ["product: the coverage JSON is not the export its report names"]
+    failed = plant("failed", gate.PRODUCT_SUITE_ARGS)
+    (failed / "product-coverage-report.json").write_text(
+        (failed / "product-coverage-report.json").read_text(encoding="utf-8").replace('"pytest_exit": 0', '"pytest_exit": 1'),
+        encoding="utf-8",
+    )
+    assert cp.check_equality(full, failed, root=tmp_path) == ["failed: its tests did not pass"]
+
+
 # --- Full validation over a real repository ------------------------------------------------------------------
 
 

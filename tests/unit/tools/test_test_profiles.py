@@ -162,6 +162,7 @@ def test_static_profiles_select_by_tier_or_tag_and_full_selects_everything() -> 
         "core",
         "core-parallel",
         "core-serial",
+        "gates",
         "proc",
         "audit",
         "platform",
