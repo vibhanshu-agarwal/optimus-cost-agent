@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:1af6127b8f1037106a4bc0d2c526e063388667134896eaab3e49059b1a66b7d8",
+  "source_sha256": "sha256:e754eced95bb9290158454602b4e256101cc22952a829d5ecac7a7fb8e01326c",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -2194,7 +2194,7 @@
       "path": "src/optimus/acp/local_infra.py",
       "symbol": "optimus.acp.local_infra._redis_run_id",
       "kind": "except",
-      "line": 270,
+      "line": 269,
       "column": 5,
       "fingerprint": "sha256:71b4da7c411cb0a13390bfbaf025f5f8ca3fa4ac534f191a324776bee5839e33",
       "occurrence": 1,
@@ -2220,7 +2220,7 @@
       "path": "src/optimus/acp/local_infra.py",
       "symbol": "optimus.acp.local_infra.LocalGatewayProcess.stop",
       "kind": "except",
-      "line": 576,
+      "line": 575,
       "column": 17,
       "fingerprint": "sha256:f110531f65972a2171105c5587712600e0cee0a385851b8b43bf4f61aab71937",
       "occurrence": 1,
@@ -2241,7 +2241,7 @@
       "path": "src/optimus/acp/local_infra.py",
       "symbol": "optimus.acp.local_infra.LocalGatewayProcess._stop_owned_process",
       "kind": "except",
-      "line": 594,
+      "line": 593,
       "column": 9,
       "fingerprint": "sha256:0fb8d97e6c38748cf28f378e1590c2751045ccdfd456061c2e6bfdb624cc7cd5",
       "occurrence": 1,
@@ -2267,7 +2267,7 @@
       "path": "src/optimus/acp/local_infra.py",
       "symbol": "optimus.acp.local_infra.ensure_local_gateway",
       "kind": "except",
-      "line": 1234,
+      "line": 1233,
       "column": 5,
       "fingerprint": "sha256:1fe6452d3fe1f8ecb506b5204a6ceda807ec89eb4c6a7f9d19173722f66fb56e",
       "occurrence": 1,
@@ -2288,7 +2288,7 @@
       "path": "src/optimus/acp/local_infra.py",
       "symbol": "optimus.acp.local_infra.ensure_local_gateway",
       "kind": "except",
-      "line": 1242,
+      "line": 1241,
       "column": 13,
       "fingerprint": "sha256:9b5f2df96476d01f64605a6639957be1b2e09592bf65c650af477753cb4b16a4",
       "occurrence": 1,
@@ -10273,6 +10273,16 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the watchdog's cut takes the descriptor before its shutdown, on top of the source pin. 11 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    },
+    {
+      "checkpoint": "CP4 #340",
+      "previous_report_sha256": "sha256:74fbb929aaa005b50ea7d3d326b06a6efa66ce724fbdf11ad4f89bf3688103ed",
+      "preserved_rows": 387,
+      "relocated_rows": 5,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "CP4 #340 shared the existing loopback default. Matching inventory keys retain their prior reviews."
     }
   ]
 }

@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 import pytest
 
+from optimus_gateway import tool_models, tool_policy, tool_providers
 from optimus_gateway.models import GatewayToolContext, ToolClass, ToolPolicySignal
 from optimus_gateway.tool_policy import GatewayToolPolicy, GatewayToolPolicyError
+from tools.tracked_repository_files import tracked_repository_files
 
 
 def _policy(*, allowed_domains: tuple[str, ...] = ("python.org", "pypi.org")) -> GatewayToolPolicy:
@@ -317,3 +322,52 @@ def test_authorize_refuses_a_requested_domain_the_parser_rejects(domain):
 
     assert decision.allowed is False
     assert decision.rule_id == "EMPTY_DOMAIN_INTERSECTION"
+
+
+@pytest.mark.parametrize(
+    ("url", "hostname"),
+    [
+        pytest.param("https://./", "", id="dot-host"),
+        pytest.param("https://EXAMPLE.test.:443/", "example.test", id="normalized"),
+        pytest.param("https://[2001:DB8::1]:443/", "2001:db8::1", id="ipv6"),
+        pytest.param("https://[", None, id="malformed-host"),
+        pytest.param("https://example.test:65536/", None, id="port-range"),
+        pytest.param("https://example.test:abc/", None, id="invalid-port"),
+        pytest.param("https://example.test/\ud800", None, id="unencodable"),
+    ],
+)
+def test_gateway_https_wrappers_preserve_their_return_contracts(url: str, hostname: str | None) -> None:
+    assert tool_models._is_https_url(url) is (hostname is not None)
+    assert tool_providers._is_https_url(url) is (hostname is not None)
+    assert tool_policy._https_hostname(url) == hostname
+
+
+@pytest.mark.parametrize("character", ["a", "é"], ids=["ascii", "multibyte"])
+@pytest.mark.parametrize("byte_length", [2083, 2084])
+def test_gateway_https_wrappers_enforce_the_same_utf8_limit(character: str, byte_length: int) -> None:
+    prefix = "https://example.test/"
+    url = prefix + character + "a" * (byte_length - len(prefix) - len(character.encode("utf-8")))
+    assert len(url.encode("utf-8")) == byte_length
+    allowed = byte_length == 2083
+    assert tool_models._is_https_url(url) is allowed
+    assert tool_providers._is_https_url(url) is allowed
+    assert tool_policy._https_hostname(url) == ("example.test" if allowed else None)
+
+
+def test_gateway_has_no_agent_package_imports() -> None:
+    root = Path(__file__).resolve().parents[3]
+    paths = tracked_repository_files(root, pathspecs=("src/optimus_gateway",))
+    python_files = [path for path in paths if path.suffix == ".py"]
+    assert python_files
+    offenders: list[str] = []
+    for path in python_files:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                names = [node.module or ""]
+            else:
+                continue
+            offenders.extend(f"{path.relative_to(root)}:{node.lineno}: {name}" for name in names if name.split(".", 1)[0] == "optimus")
+    assert not offenders
