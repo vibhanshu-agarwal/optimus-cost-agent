@@ -1,8 +1,29 @@
+import sys
+import unicodedata
+
+from optimus.guardrails import command_safety, prompt_injection
 from optimus.guardrails.command_safety import CommandSafetyValidator
 from optimus.guardrails.path_safety import ValidationVerdict
 from optimus.guardrails.permissions import ToolSurface
 from optimus.guardrails.pre_tool import PreToolGuard, PreToolRequest, PreToolVerdict
 from optimus.runtime.modes import ExecutionMode, GenerationScope
+
+
+def test_ascii_control_predicates_match_the_existing_rule_for_every_code_point() -> None:
+    controls = (set(range(32)) - {9, 10, 13}) | {127}
+    for code_point in range(sys.maxunicode + 1):
+        character = chr(code_point)
+        expected = code_point in controls
+        assert command_safety._contains_control_sequence(character) == expected
+        assert prompt_injection._contains_control_character(character) == expected
+
+
+def test_format_control_predicates_match_the_existing_rule_for_every_code_point() -> None:
+    for code_point in range(sys.maxunicode + 1):
+        character = chr(code_point)
+        expected = unicodedata.category(character) == "Cf"
+        assert command_safety._contains_bidi_or_format_control(character) == expected
+        assert prompt_injection._contains_format_control(character) == expected
 
 
 def validator(tmp_path):

@@ -29,7 +29,14 @@ from typing import Any, Literal
 
 from optimus.acp.trusted_paths import WorkspaceIdentity
 from optimus_file_lock import FileLock, LockBusy, LockFault
-from optimus_security.launch_manifest import APPROVAL_KEY_REPAIR, decode_approval_key
+from optimus_security.launch_manifest import APPROVAL_HMAC_KEY_ENTRY as _HMAC_KEY_ENTRY
+from optimus_security.launch_manifest import (
+    APPROVAL_KEY_REPAIR,
+    client_mcp_credential_fingerprint,
+    credential_field_fingerprint,
+    decode_approval_key,
+)
+from optimus_security.launch_manifest import APPROVAL_KEYRING_SERVICE as _KEYRING_SERVICE
 
 ApprovalMode = Literal["one-shot", "durable"]
 
@@ -46,8 +53,6 @@ MAX_KEYRING_VALUE_UTF16_BYTES = 2560
 ONE_SHOT_TTL_SECONDS = 300
 DIAGNOSTIC_TTL_SECONDS = 900
 
-_KEYRING_SERVICE = "optimus-cost-agent-approvals"
-_HMAC_KEY_ENTRY = "hmac_integrity_key"
 _HANDLE_DOMAIN = b"p996-one-shot-handle-v1"
 _FINGERPRINT_DOMAIN = b"p996-secret-fingerprint-v1"
 _RECORD_HMAC_DOMAIN = b"p996-record-hmac-v1"
@@ -252,8 +257,7 @@ def compute_secret_fingerprint(
     The fingerprint is bound to the field name (domain separation) so the same
     raw value under different fields produces different fingerprints.
     """
-    msg = _FINGERPRINT_DOMAIN + b"\x00" + field_name.encode("utf-8") + b"\x00" + value.encode("utf-8")
-    return hmac.new(hmac_key, msg, hashlib.sha256).hexdigest()
+    return credential_field_fingerprint(value, domain=_FINGERPRINT_DOMAIN, field_name=field_name, hmac_key=hmac_key)
 
 
 def derive_one_shot_handle(nonce: bytes) -> str:
@@ -1421,10 +1425,6 @@ class KeyringApprovalStore:
 
 # --- P11-FU-9 client-MCP ceremony helpers (CLI display + keyed fingerprints) ---
 
-# Must match optimus.mcp.client_config credential fingerprint domain so manual
-# ceremony fingerprints bind to the same identity surface as normalization.
-_CLIENT_MCP_CREDENTIAL_FP_DOMAIN = b"p11-fu-9-client-mcp-credential-fingerprint-v1"
-
 
 @dataclass(frozen=True)
 class ClientMcpReviewDisplay:
@@ -1452,8 +1452,7 @@ def compute_client_mcp_credential_fingerprint(
     hmac_key: bytes,
 ) -> str:
     """Domain-separated HMAC fingerprint keyed by kind, canonical name, and index."""
-    msg = _CLIENT_MCP_CREDENTIAL_FP_DOMAIN + b"\0" + f"{kind}\0{name}\0{index}\0{value}".encode("utf-8")
-    return hmac.new(hmac_key, msg, hashlib.sha256).hexdigest()
+    return client_mcp_credential_fingerprint(value, kind=kind, name=name, index=index, hmac_key=hmac_key)
 
 
 def format_client_mcp_review_lines(display: ClientMcpReviewDisplay) -> tuple[str, ...]:

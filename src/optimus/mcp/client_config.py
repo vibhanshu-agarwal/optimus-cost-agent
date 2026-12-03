@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import ipaddress
 import os
 import re
@@ -14,6 +12,7 @@ from typing import Mapping, NoReturn, Sequence, SupportsIndex
 from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
 
 from optimus.guardrails.prompt_injection import ConfigTrustScanner, TrustScanSubject, TrustScanVerdict
+from optimus_security.launch_manifest import client_mcp_credential_fingerprint
 
 MCP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _INJECTION_ENV_NAMES = frozenset(
@@ -26,7 +25,6 @@ _INJECTION_ENV_NAMES = frozenset(
         "PATH",
     }
 )
-_CREDENTIAL_FP_DOMAIN = b"p11-fu-9-client-mcp-credential-fingerprint-v1"
 _UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
 
@@ -374,8 +372,7 @@ def _encodes_as_utf8(text: str) -> bool:
 
 
 def _fingerprint(hmac_key: bytes, *, kind: str, name: str, index: int, value: str) -> str:
-    msg = _CREDENTIAL_FP_DOMAIN + b"\0" + f"{kind}\0{name}\0{index}\0{value}".encode("utf-8")
-    return hmac.new(hmac_key, msg, hashlib.sha256).hexdigest()
+    return client_mcp_credential_fingerprint(value, kind=kind, name=name, index=index, hmac_key=hmac_key)
 
 
 def _resolve_stdio_command(command: str, *, controlled_path: str, pathext: str) -> str:
