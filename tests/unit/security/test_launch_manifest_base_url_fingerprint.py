@@ -3,6 +3,7 @@ Synthetic values only."""
 
 from __future__ import annotations
 
+import hmac
 import json
 
 import pytest
@@ -46,6 +47,15 @@ def test_the_serialized_manifest_names_no_part_of_the_url_and_still_verifies() -
     serialized = _serialized(_URL)
     assert "gw-synthetic" not in serialized and _PW not in serialized and 'base_url"' not in serialized
     _verify(serialized, _URL)
+
+
+def test_credential_fingerprints_keep_the_existing_manifest_bytes() -> None:
+    manifest = json.loads(_serialized(_URL))
+    domain = b"p996-manifest-credential-fingerprint-v1"
+    for field, value in {**_CREDS, "base_url": _URL}.items():
+        frame = b"\0" + field.encode("utf-8") + b"\0" + value.encode("utf-8")
+        expected = hmac.new(_KEY, domain + frame, "sha256").hexdigest()
+        assert manifest[f"{field}_fingerprint"] == expected
 
 
 def test_the_fingerprint_is_keyed() -> None:

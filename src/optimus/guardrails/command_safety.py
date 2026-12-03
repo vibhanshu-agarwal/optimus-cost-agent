@@ -8,7 +8,9 @@ from pathlib import Path
 
 from optimus.guardrails.network_safety import NetworkSafetyValidator
 from optimus.guardrails.path_safety import PathSafetyValidator
+from optimus.guardrails.unicode_confusables import contains_ascii_control as _contains_control_sequence
 from optimus.guardrails.unicode_confusables import contains_dangerous_confusable
+from optimus.guardrails.unicode_confusables import contains_format_control as _contains_bidi_or_format_control
 from optimus.guardrails.validation import ValidationResult, ValidationVerdict
 
 _PIPE_TO_SHELL = re.compile(
@@ -135,14 +137,6 @@ class CommandSafetyValidator:
             if result.verdict is not ValidationVerdict.ALLOW:
                 return result
         return None
-
-
-def _contains_control_sequence(text: str) -> bool:
-    return any((ord(char) < 32 and char not in "\t\r\n") or ord(char) == 127 for char in text)
-
-
-def _contains_bidi_or_format_control(text: str) -> bool:
-    return any(unicodedata.category(char) == "Cf" for char in text)
 
 
 def _is_recursive_force_delete(command: tuple[str, ...], lowered: str) -> bool:
