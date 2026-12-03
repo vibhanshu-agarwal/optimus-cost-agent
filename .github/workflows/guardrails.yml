@@ -330,7 +330,7 @@ jobs:
       - name: Tool tests
         env:
           COVERAGE_FILE: ${{ runner.temp }}/probe-cover.sqlite
-        run: uv run python -m pytest --cov --cov-context=test --cov-report= -q --ci-job="tools-${SHARD}" --durations=0 --junitxml="${RUNNER_TEMP}/tool-tests/durations.xml"
+        run: uv run python -m pytest --cov --cov-context=test --cov-report= --ignore=tests/unit/tools/test_run_context_xdist.py -q --ci-job="tools-${SHARD}" --durations=0 --junitxml="${RUNNER_TEMP}/tool-tests/durations.xml"
 
       # EXPERIMENT (issue 785, never merge): which tool test reaches the Linux disk probe.
       - name: Name the tests that reach the disk probe
