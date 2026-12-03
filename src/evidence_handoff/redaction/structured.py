@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,7 +25,7 @@ from .bounds import (
 from .models import Disposition
 from .private_files import (
     PrivateFileError,
-    cleanup_private_path,
+    abort_private_staging,
     create_private_staging_file,
 )
 
@@ -193,17 +192,6 @@ def _serialized_scan_hit(
     return False, dict(result.rule_counts)
 
 
-def _abort(handle: object | None, staging_path: Path | None) -> None:
-    if handle is not None:
-        close = getattr(handle, "close", None)
-        if close is not None:
-            with suppress(Exception):
-                close()
-    if staging_path is not None:
-        with suppress(Exception):
-            cleanup_private_path(staging_path)
-
-
 def _write_staging(staging_root: Path, artifact_role: str, payload: bytes) -> tuple[Path, int]:
     handle = create_private_staging_file(staging_root=staging_root, artifact_role=artifact_role)
     try:
@@ -213,7 +201,7 @@ def _write_staging(staging_root: Path, artifact_role: str, payload: bytes) -> tu
         handle.close()
         return path, len(payload)
     except Exception:
-        _abort(handle, handle.path)
+        abort_private_staging(handle, handle.path)
         raise
 
 

@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .bounds import STREAM_READ_BYTES
-from .models import Disposition
+from .models import Disposition, _is_under
 from .private_files import (
     PrivateFileError,
     _filesystem_device_id,
@@ -82,14 +82,6 @@ def _stream_sha256(path: Path) -> tuple[str, int]:
             digest.update(chunk)
             total += len(chunk)
     return digest.hexdigest(), total
-
-
-def _is_under(child: Path, parent: Path) -> bool:
-    try:
-        child.resolve().relative_to(parent.resolve())
-        return True
-    except ValueError:
-        return False
 
 
 def quarantine_process_dump(

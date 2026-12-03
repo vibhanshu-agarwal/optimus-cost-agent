@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 import sys
@@ -251,3 +252,24 @@ def test_typing_private_dacl_pointer_refusal_precedes_sid_conversion(monkeypatch
     else:
         assert pf._enumerate_windows_allow_sids(tmp_path / "offline-file") == ("S-1-5-18",)
         assert calls == ["GetAce", "ConvertSid", "LocalFree"]
+
+
+def test_cleanup_unlinks_stage_symlink_without_removing_target(tmp_path: Path) -> None:
+    target = tmp_path / "outside"
+    target.write_bytes(b"retain")
+    link = tmp_path / "staged.partial"
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"file symlink unavailable: {exc}")
+    _pf().cleanup_private_path(link)
+    assert not link.is_symlink()
+    assert target.read_bytes() == b"retain"
+
+
+@pytest.mark.parametrize("size", [0, 2 * 1024 * 1024 + 1], ids=["empty", "multiple-chunks"])
+def test_sha256_file_hashes_exact_binary_contents(tmp_path: Path, size: int) -> None:
+    path = tmp_path / "owned.partial"
+    payload = b"\x80" * size
+    path.write_bytes(payload)
+    assert _pf().sha256_file(path) == hashlib.sha256(payload).hexdigest()
