@@ -19,7 +19,7 @@ import pytest
 from tests.support import child_keyring
 from tools import check_product_coverage as gate
 from tools.testing import coverage_products as cp
-from tools.testing import run_context
+from tools.testing import run_context, test_profiles
 from tools.testing import run_context_records as records
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -163,6 +163,7 @@ _GONE = object()
 _HEAD, _TREE = "a" * 40, "7" * 40
 _CONFIG, _LOCK, _GROUPS_SHA, _DATASET = "c" * 64, "d" * 64, "9" * 64, "1" * 64
 _UNIVERSE = ("tests/unit/test_a.py::test_one", "tests/unit/test_b.py::test_two[1]")
+_OWN = test_profiles.product_shard(_UNIVERSE[0].split("::")[0])
 _UTC = timezone.utc
 _GATE_START, _GATE_END = datetime(2026, 10, 5, 0, 49, tzinfo=_UTC), datetime(2026, 10, 5, 1, 10, 30, tzinfo=_UTC)
 _DURING = datetime(2026, 10, 5, 1, 9, tzinfo=_UTC)
@@ -480,7 +481,7 @@ def _split(tmp_path: Path) -> tuple[str, ...]:
 def test_a_product_run_is_bound_to_the_product_part_of_the_universe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     universe = _split(tmp_path)
     monkeypatch.setattr(cp, "_default_universe", lambda root: universe)
-    product = _gate_run(command=["python", *gate.PRODUCT_SUITE_ARGS])
+    product = _gate_run(command=["python", *gate.product_suite_args(_OWN)])
     assert cp.receipt_problems(product, "the gate run") == []
     assert cp._run_universe(tmp_path, _gate_run()) == universe
     bound = cp._run_universe(tmp_path, product)
@@ -503,12 +504,15 @@ def test_the_partition_facts_come_from_exactly_one_matching_session(tmp_path: Pa
         with pytest.raises(gate.CoverageGateError, match="sessions ran exactly"):
             cp.partition_facts(tmp_path, "tools-1", universe, paths)
     with pytest.raises(gate.CoverageGateError, match="cannot support a result"):  # a failing product test
-        cp.partition_facts(tmp_path, "product", universe, [nested])
+        cp.partition_facts(tmp_path, _OWN, universe, [nested])
 
 
 def test_a_full_base_and_a_split_candidate_are_not_comparable() -> None:
-    split = _candidate(command=["python", *gate.PRODUCT_SUITE_ARGS])
-    assert any("ADR-052" in problem for problem in cp.comparable_runs(_base(), split)[0])
+    assert any("ADR-052" in problem for problem in cp.comparable_runs(_base(), _combined_side("candidate"))[0])
+    shard = {"command": ["python", *gate.product_suite_args("product-1")]}
+    problems, _ = cp.comparable_runs(_base(**shard), _candidate(**shard))
+    half = [problem for problem in problems if "half a suite" in problem]
+    assert half == [f"{label}: product-1 alone is half a suite (ADR-055)" for label in ("base", "candidate")]
 
 
 def test_equality_names_every_lost_line_and_branch_and_allows_only_gains(tmp_path: Path) -> None:
@@ -539,26 +543,22 @@ def test_equality_accepts_only_bound_passing_runs_of_this_commit(tmp_path: Path,
     monkeypatch.setattr(cp, "_git", lambda root, *arguments: _HEAD)
     monkeypatch.setattr(cp, "package_files", lambda root: {})
 
-    def plant(name: str, command: tuple[str, ...], **changes: object) -> Path:
+    def plant(name: str, command: tuple[str, ...] | None, **changes: object) -> Path:
         folder = tmp_path / name
         folder.mkdir()
         (folder / "coverage.json").write_text("{}", encoding="utf-8")
-        run = _gate_run(command=["python", *command], pytest_exit=0, **changes)
+        run = _combined_run(**changes) if command is None else _gate_run(command=["python", *command], **changes)
         bound = {"coverage_json_sha256": hashlib.sha256(b"{}").hexdigest()}
         (folder / "product-coverage-report.json").write_text(json.dumps({"run": run, "coverage": bound}), encoding="utf-8")
         return folder
 
-    full, product = plant("full", gate.FULL_SUITE_ARGS), plant("product", gate.PRODUCT_SUITE_ARGS)
+    full, product = plant("full", gate.FULL_SUITE_ARGS), plant("product", None)
     assert cp.check_equality(full, product, root=tmp_path) == []
     assert cp.check_equality(product, full, root=tmp_path)  # swapped sides
-    assert cp.check_equality(full, plant("moved", gate.PRODUCT_SUITE_ARGS, git_head="f" * 40, git_head_after="f" * 40), root=tmp_path)
+    assert cp.check_equality(full, plant("moved", None, git_head="f" * 40, git_head_after="f" * 40), root=tmp_path)
     (product / "coverage.json").write_text("{ }", encoding="utf-8")
     assert cp.check_equality(full, product, root=tmp_path) == ["product: the coverage JSON is not the export its report names"]
-    failed = plant("failed", gate.PRODUCT_SUITE_ARGS)
-    (failed / "product-coverage-report.json").write_text(
-        (failed / "product-coverage-report.json").read_text(encoding="utf-8").replace('"pytest_exit": 0', '"pytest_exit": 1'),
-        encoding="utf-8",
-    )
+    failed = plant("failed", None, pytest_exit=1)
     assert cp.check_equality(full, failed, root=tmp_path) == ["failed: its tests did not pass"]
 
 
@@ -782,7 +782,7 @@ def _side(
     identity = {"git_head": _BASE_HEAD, "git_head_after": _BASE_HEAD, "git_tree": _BASE_TREE, "git_tree_after": _BASE_TREE} if base else {}
     gate_report = report or _gate_report(hashlib.sha256(body).hexdigest(), **{**identity, **run})
     session = record or _full_run(**({"head": _BASE_HEAD, "audit_depth": _GONE} if base else {}))
-    return cp.Side(label=label, report=gate_report, data=body, record=session, producer_offset=offset, depth_proof=depth_proof)
+    return cp.Side(label=label, report=gate_report, data=body, records=(session,), producer_offset=offset, depth_proof=depth_proof)
 
 
 def _base(**changes: object) -> cp.Side:
@@ -940,7 +940,11 @@ def test_an_unparseable_producer_offset_is_unsupported() -> None:
 def _write_sides(tmp_path: Path, base: cp.Side, candidate: cp.Side) -> list[str]:
     argv = ["compare"]
     for side in (base, candidate):
-        paths = {"": side.data, "-report": json.dumps(side.report).encode("utf-8"), "-run-record": json.dumps(side.record).encode("utf-8")}
+        paths = {
+            "": side.data,
+            "-report": json.dumps(side.report).encode("utf-8"),
+            "-run-record": json.dumps(side.records[0]).encode("utf-8"),
+        }
         for suffix, body in paths.items():
             path = tmp_path / f"{side.label}{suffix}.json"
             path.write_bytes(body)
@@ -963,7 +967,7 @@ def test_compare_reads_both_conforming_records_through_the_run_record_reader(tmp
     returns them unchanged, and the base's proven absent audit depth stays a qualification."""
     argv = _write_sides(tmp_path, _base(), _candidate())
     for side in (_base(), _candidate()):
-        assert records.read_record(tmp_path / f"{side.label}-run-record.json") == side.record
+        assert records.read_record(tmp_path / f"{side.label}-run-record.json") == side.records[0]
     assert cp.main(argv) == cp.EXIT_PASS
     printed = capsys.readouterr().out
     assert "coverage-products: qualification: base: audit_depth_unrecorded:no-option-at-base" in printed
@@ -1003,7 +1007,7 @@ def test_compare_refuses_a_record_the_run_record_reader_refuses(
     base, candidate = _base(), _candidate()
     argv = _write_sides(tmp_path, base, candidate)
     side = base if label == "base" else candidate
-    (tmp_path / f"{label}-run-record.json").write_bytes(damage(side.record))  # type: ignore[operator]
+    (tmp_path / f"{label}-run-record.json").write_bytes(damage(side.records[0]))  # type: ignore[operator]
     assert records.read_record(tmp_path / f"{label}-run-record.json") is None
     assert cp.main(argv) == cp.EXIT_REGRESSED
     printed = capsys.readouterr().out
@@ -1038,3 +1042,73 @@ def test_the_safety_modules_are_the_seven_named_optimus_files() -> None:
         "src/optimus/tools/policy.py",
     )
     assert all((_ROOT / path).is_file() for path in cp.SAFETY_MODULES)
+
+
+# --- The combined product shards (ADR-055); below the rows the secret baseline pins by line ------------------
+
+
+def _combined_run(**changes: object) -> dict[str, object]:
+    """The gate's record of the two combined shards: each shard's own run, one after the other."""
+    moment = _GATE_END + timedelta(minutes=5)
+    shards = {
+        name: _gate_run(command=["python", *gate.product_suite_args(name)], data_file_sha256=str(index) * 64)
+        for index, name in enumerate(test_profiles.PRODUCT_SHARDS, 2)
+    }
+    run = _gate_run(
+        schema=gate.COMBINED_RECORD_SCHEMA, command=_GONE, shards=shards, started=moment.timestamp(), finished=moment.timestamp()
+    )
+    return _changed(run, changes)
+
+
+def _combined_side(label: str, *, written: datetime = _GATE_END + timedelta(minutes=5), **side: object) -> cp.Side:
+    data = {**_safety(), "meta": {**_safety()["meta"], "timestamp": written.replace(tzinfo=None).isoformat()}}  # type: ignore[dict-item]
+    plain = _side(label, data=data, record=_full_run())
+    values = {**vars(plain), "report": {**plain.report, "run": _combined_run()}, "records": (_full_run(), _full_run()), **side}
+    return cp.Side(**values)  # type: ignore[arg-type]
+
+
+def test_two_combined_datasets_are_comparable_only_with_both_shards_sessions() -> None:
+    """ADR-052 keeps the seven-module comparison possible on the split's dataset."""
+    base = _combined_side("base")
+    assert cp.comparable_runs(base, _combined_side("candidate")) == ([], [])
+    for records_ in ((), (_full_run(),), (_full_run(),) * 3):
+        problems, _ = cp.comparable_runs(base, _combined_side("candidate", records=records_))
+        assert f"candidate: {len(records_)} run-context records for 2 sessions" in problems
+    foreign = (_full_run(), _full_run(head="f" * 40))
+    assert any("not the gate's" in problem for problem in cp.comparable_runs(base, _combined_side("candidate", records=foreign))[0])
+    early = _combined_side("candidate", written=_DURING)  # before the sessions ended
+    assert any("outside the run" in problem for problem in cp.comparable_runs(base, early)[0])
+
+
+def test_a_combined_record_needs_every_shard_s_own_receipts() -> None:
+    assert cp.receipt_problems(_combined_run(), "combined") == []
+    shards = dict(_combined_run()["shards"])  # type: ignore[call-overload]
+    assert cp.receipt_problems(_combined_run(shards=_GONE), "combined")
+    assert cp.receipt_problems(_combined_run(shards={**shards, "product-2": None}), "combined")
+    assert cp.receipt_problems(_combined_run(shards={"product-1": shards["product-1"]}), "combined")
+    no_window = {**shards, "product-2": _changed(dict(shards["product-2"]), {"finished": _GONE})}
+    assert any("product-2: run window" in problem for problem in cp.receipt_problems(_combined_run(shards=no_window), "combined"))
+    assert cp.receipt_problems(_combined_run(git_tree="f" * 40, git_tree_after="f" * 40), "combined")
+
+
+def test_a_shard_is_bound_to_its_own_files_and_a_combined_dataset_to_no_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    universe = _split(tmp_path)
+    monkeypatch.setattr(cp, "_default_universe", lambda root: universe)
+    for shard in test_profiles.PRODUCT_SHARDS:
+        bound = cp._run_universe(tmp_path, _gate_run(command=["python", *gate.product_suite_args(shard)]))
+        assert bound == (universe[:1] if shard == _OWN else ())
+    with pytest.raises(gate.CoverageGateError, match="no session of its own"):
+        cp._run_universe(tmp_path, _combined_run())
+
+
+def test_equality_never_takes_one_shard_for_the_product(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cp, "_git", lambda root, *arguments: _HEAD)
+    folders = []
+    for name, run in (("full", _gate_run()), ("shard", _gate_run(command=["python", *gate.product_suite_args("product-1")]))):
+        folder = tmp_path / name
+        folder.mkdir()
+        folders.append(folder)
+        (folder / "coverage.json").write_text("{}", encoding="utf-8")
+        report = {"run": run, "coverage": {"coverage_json_sha256": hashlib.sha256(b"{}").hexdigest()}}
+        (folder / "product-coverage-report.json").write_text(json.dumps(report), encoding="utf-8")
+    assert cp.check_equality(*folders, root=tmp_path) == ["shard: not the product run"]

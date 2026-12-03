@@ -1,7 +1,8 @@
-"""ADR-052 Decision 1: tests/ci-tool-job.txt partitions the test files between the product job and the tool job."""
+"""ADR-052 Decision 1, ADR-055: tests/ci-tool-job.txt and the product shard rule partition the test files among the CI jobs."""
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -70,17 +71,40 @@ def test_every_test_file_is_in_exactly_one_job() -> None:
     assert NESTED_COVERAGE in listed
 
 
-def test_the_four_jobs_select_every_node_exactly_once() -> None:
-    nodes = ("a.py::test_x", "a.py::test_y[1]", "b.py::test_z", "c.py::test_z", "tests/unit/acp/test_b.py::test_z")
+def test_every_test_file_belongs_to_exactly_one_ci_job_and_no_job_is_empty() -> None:
+    files = tuple(sorted(_test_files()))
+    jobs = {job: test_profiles.ci_job_nodes(files, _shards(), job) for job in test_profiles.CI_JOBS}
+    assert all(jobs.values()) and sorted(name for names in jobs.values() for name in names) == list(files)
+
+
+def test_a_product_file_s_shard_is_the_hash_of_its_posix_path() -> None:
+    """ADR-055: fixed across runs, machines and Python's hash seed, so every job of one commit agrees."""
+    for path in ("tests/unit/acp/test_f.py", "tests/unit/acp/test_a.py", "tests/unit/docs/test_a.py"):
+        assert test_profiles.product_shard(path) == f"product-{int(hashlib.sha256(path.encode()).hexdigest(), 16) % 2 + 1}"
+    assert test_profiles.product_shard("tests/unit/acp/test_f.py") == "product-1"
+    assert test_profiles.product_shard("tests/unit/acp/test_a.py") == "product-2"
+
+
+def test_the_jobs_select_every_node_exactly_once() -> None:
+    nodes = (
+        "a.py::test_x",
+        "a.py::test_y[1]",
+        "b.py::test_z",
+        "c.py::test_z",
+        "tests/unit/acp/test_f.py::test_z",
+        "tests/unit/acp/test_a.py::test_z",
+    )
     shards = test_profiles.ci_tool_shards("# why\n[1]\na.py\n[2]\nb.py\n[3]\nc.py\n")
     assert [test_profiles.ci_job_nodes(nodes, shards, job) for job in test_profiles.CI_JOBS] == [
-        nodes[4:],
+        nodes[4:5],
+        nodes[5:],
         nodes[:2],
         nodes[2:3],
         nodes[3:4],
     ]
-    with pytest.raises(test_profiles.ClassificationError):
-        test_profiles.ci_job_nodes(nodes, shards, "tools")
+    for job in ("tools", "product"):
+        with pytest.raises(test_profiles.ClassificationError):
+            test_profiles.ci_job_nodes(nodes, shards, job)
     # An empty list, an empty, missing, unknown or repeated shard, or a file outside every shard is never read as a list.
     for text in ("", "[1]\na\n[2]\n[3]\nc\n", "[1]\na\n[2]\nb\n", "[1]\na\n[2]\nb\n[3]\nc\n[4]\nd\n", "[1]\na\n[1]\nb\n", "a\n[1]\nb\n"):
         with pytest.raises(test_profiles.ClassificationError):

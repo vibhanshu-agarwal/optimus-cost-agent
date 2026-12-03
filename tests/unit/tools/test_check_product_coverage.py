@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import platform
 import shlex
+import shutil
 import subprocess
 import textwrap
 from pathlib import Path
@@ -284,21 +285,167 @@ def test_run_mode_launches_the_one_fixed_selection_and_keeps_its_true_exit(tmp_p
     assert all(row["passed"] for row in result["coverage"]["floors"])  # floors met, the failed suite still fails
 
 
-def test_the_product_job_run_is_one_other_fixed_selection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-052 Decision 1: the same command plus the CI job's selection, with the same floors."""
+@pytest.mark.parametrize("pytest_exit", [0, 1])
+def test_a_product_shard_run_is_one_other_fixed_selection_that_only_its_tests_can_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pytest_exit: int
+) -> None:
+    """ADR-055: the same command plus the shard's selection. Half a suite is below the floors by construction."""
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     repo = make_repo(tmp_path)
-    runner, calls = _stand_in(repo, 0, FULL)
+    runner, calls = _stand_in(repo, pytest_exit, HALVES["product-2"])
     report_path = tmp_path / "out" / "report.json"
-    assert (
-        gate.main(
-            ["--run-product-suite", "--groups", str(repo / "groups.json"), "--report-json", str(report_path)], runner=runner, repo=repo
-        )
-        == 0
-    )
-    assert [tuple(command[1:]) for command in calls] == [(*gate.FULL_SUITE_ARGS, "--ci-job=product", "--durations=0")]
-    assert report_path.with_suffix(".run.json").is_file()
-    assert json.loads(report_path.read_text(encoding="utf-8"))["coverage"]["floors"]
+    argv = ["--run-product-suite", "product-2", "--groups", str(repo / "groups.json"), "--report-json", str(report_path)]
+    assert gate.main(argv, runner=runner, repo=repo) == pytest_exit
+    assert [tuple(command[1:]) for command in calls] == [(*gate.FULL_SUITE_ARGS, "--ci-job=product-2", "--durations=0")]
+    result = json.loads(report_path.read_text(encoding="utf-8"))
+    assert result["verdict"]["failures"] == (["product-2 suite exit 1"] if pytest_exit else [])
+    below = [row["name"] for row in result["coverage"]["floors"] if not row["passed"]]
+    assert "product" in below and not any(row["enforced"] for row in result["coverage"]["floors"])
+    # A shard's passing dataset is never reported as the full suite's, whatever its percentages.
+    again = tmp_path / "again.json"
+    argv = ["--data-file", str(repo / ".coverage"), "--run-record", str(report_path.with_suffix(".run.json"))]
+    assert gate.main([*argv, "--groups", str(repo / "groups.json"), "--report-json", str(again)], repo=repo) == 1
+    assert "one product shard's" in json.loads(again.read_text(encoding="utf-8"))["verdict"]["failures"][-1]
+
+
+# Each half is below a floor alone; together they meet every one.
+HALVES = {
+    "product-1": {"alpha/big.py": 60, "beta/ns_module.py": 10},
+    "product-2": {"alpha_extra/small.py": 10, "gamma/handoff.py": 10},
+}
+
+
+def _shard_evidence(base: Path, halves: dict[str, dict[str, int]]) -> tuple[Path, Path]:
+    """Two real shard runs of one committed repository, each uploaded as its job does; returns (repository, folder)."""
+    repo = committed_repo(base)
+    (repo / "uv.lock").write_text("locked", encoding="utf-8")
+    track(repo)
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "lock")
+    folder = base / "shards"
+    for name, executed in halves.items():
+        report = folder / name / "product-coverage-report.json"
+        runner, _ = _stand_in(repo, 0, executed)
+        argv = ["--run-product-suite", name, "--groups", str(repo / "groups.json"), "--report-json", str(report)]
+        assert gate.main(argv, runner=runner, repo=repo) == 0
+        (folder / name / gate.SHARD_DATA).write_bytes((repo / ".coverage").read_bytes())
+    return repo, folder
+
+
+@pytest.fixture(scope="module")
+def below_evidence(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    return _shard_evidence(tmp_path_factory.mktemp("below"), HALVES)
+
+
+def _combine(repo: Path, folder: Path) -> tuple[int, dict]:
+    out = folder.parent / "out"
+    argv = ["--combine-product", str(folder), "--groups", str(repo / "groups.json"), "--report-json", str(out / "r.json")]
+    code = gate.main([*argv, "--coverage-json", str(out / "coverage.json")], repo=repo)
+    return code, json.loads((out / "r.json").read_text(encoding="utf-8"))
+
+
+def test_the_two_shards_datasets_are_combined_and_gated_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-055, over real coverage data files: the union of both halves is measured, exported and held to the floors."""
+    halves = {"product-1": {"alpha/big.py": 90, "beta/ns_module.py": 10}, "product-2": {"alpha_extra/small.py": 10}}
+    repo, folder = _shard_evidence(tmp_path, halves)
+    monkeypatch.chdir(repo)
+    code, result = _combine(repo, folder)
+    assert code == 0, result["verdict"]
+    assert {row["name"]: row["percent"] for row in result["coverage"]["floors"]} == {
+        "product": 100.0,
+        "engine": 100.0,
+        "evidence": 0.0,
+        "alpha_extra": 100.0,
+        "aggregate": pytest.approx(100 * 110 / 120),
+    }
+    run = result["run"]
+    assert run["schema"] == gate.COMBINED_RECORD_SCHEMA and gate.run_kind(run) == "product" and sorted(run["shards"]) == sorted(halves)
+    out = tmp_path / "out"
+    assert run["data_file_sha256"] == gate._sha256(out / "coverage-combined.data") == result["coverage"]["data_file_sha256"]
+    files = json.loads((out / "coverage.json").read_text(encoding="utf-8"))["files"]
+    assert len(files) == len(ALL_FILES)  # every tracked source file, the never-imported ones included
+    argv = ["--data-file", str(out / "coverage-combined.data"), "--run-record", str(out / "r.run.json"), "--groups", "groups.json"]
+    assert gate.main([*argv, "--report-json", str(tmp_path / "again.json")], repo=repo) == 1  # no full-suite dataset
+    assert (folder / "product-1" / gate.SHARD_DATA).is_file()  # the shards' own evidence is kept
+
+
+def test_combined_data_below_a_floor_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, below_evidence: tuple[Path, Path]) -> None:
+    repo, folder = below_evidence[0], tmp_path / "shards"
+    shutil.copytree(below_evidence[1], folder)
+    monkeypatch.chdir(repo)
+    code, result = _combine(repo, folder)
+    assert code == 1 and result["verdict"]["failures"] == ["product 70.0% < 80.0%"]
+
+
+def _edit(folder: Path, name: str, **changes: object) -> None:
+    path = folder / name / gate.SHARD_RECORD
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **changes}), encoding="utf-8")
+
+
+def _second_is_a_copy_of_the_first(folder: Path) -> None:
+    for name in (gate.SHARD_DATA, gate.SHARD_RECORD):
+        (folder / "product-2" / name).write_bytes((folder / "product-1" / name).read_bytes())
+
+
+def _same_data_twice(folder: Path) -> None:
+    data = (folder / "product-1" / gate.SHARD_DATA).read_bytes()
+    (folder / "product-2" / gate.SHARD_DATA).write_bytes(data)
+    _edit(folder, "product-2", data_file_sha256=gate._sha256(folder / "product-2" / gate.SHARD_DATA))
+
+
+def _unreadable_dataset(folder: Path) -> None:
+    (folder / "product-2" / gate.SHARD_DATA).write_bytes(b"no database, but the one its record names")
+    _edit(folder, "product-2", data_file_sha256=gate._sha256(folder / "product-2" / gate.SHARD_DATA))
+
+
+@pytest.mark.parametrize(
+    ("damage", "problem"),
+    [
+        (lambda f: shutil.rmtree(f / "product-2"), "evidence ['product-1']"),
+        (lambda f: shutil.rmtree(f), "evidence []"),
+        (lambda f: shutil.copytree(f / "product-1", f / "product-3"), "'product-3'"),
+        (lambda f: (f / "product-2" / gate.SHARD_DATA).unlink(), "missing, stale or foreign"),
+        (lambda f: (f / "product-2" / gate.SHARD_RECORD).unlink(), "run record missing"),
+        (lambda f: (f / "product-2" / gate.SHARD_RECORD).write_text("[]", encoding="utf-8"), "missing, stale or foreign"),
+        (lambda f: (f / "product-2" / gate.SHARD_DATA).write_bytes((f / "product-1" / gate.SHARD_DATA).read_bytes()), "stale or foreign"),
+        (_second_is_a_copy_of_the_first, "product-2: its run record is not that shard's"),
+        (_same_data_twice, "one and the same dataset"),
+        (_unreadable_dataset, "cannot combine the shard datasets"),
+        (lambda f: _edit(f, "product-1", git_head="f" * 40, git_head_after="f" * 40), "product-1: git_head is not"),
+        (lambda f: _edit(f, "product-1", git_tree="f" * 40, git_tree_after="f" * 40), "product-1: git_tree is not"),
+        (lambda f: _edit(f, "product-1", git_head_after="f" * 40), "moved during the run"),
+        (lambda f: _edit(f, "product-1", worktree_dirty=True), "not proven clean"),
+        (lambda f: _edit(f, "product-1", worktree_dirty_after=None), "not proven clean"),
+        (lambda f: _edit(f, "product-2", pytest_exit=1), "product-2: pytest exit 1"),
+        (lambda f: _edit(f, "product-2", pytest_exit=None), "product-2: pytest exit None"),
+        (lambda f: _edit(f, "product-2", pytest_exit=False), "product-2: pytest exit False"),
+        (lambda f: _edit(f, "product-2", coverage_version="1.0"), "product-2: coverage_version is not"),
+        (lambda f: _edit(f, "product-2", groups_sha256=None), "product-2: groups_sha256 is not"),
+        (lambda f: _edit(f, "product-2", command=["python", *gate.FULL_SUITE_ARGS]), "not that shard's"),
+        (lambda f: _edit(f, "product-2", schema=gate.COMBINED_RECORD_SCHEMA), "not that shard's"),
+    ],
+)
+def test_a_missing_stale_foreign_duplicate_or_failed_shard_never_reports_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, below_evidence: tuple[Path, Path], damage, problem: str
+) -> None:
+    repo, folder = below_evidence[0], tmp_path / "shards"
+    shutil.copytree(below_evidence[1], folder)
+    monkeypatch.chdir(repo)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "coverage-combined.data").write_text("an earlier dataset", encoding="utf-8")
+    (out / "coverage.json").write_text("{}", encoding="utf-8")
+    damage(folder)
+    code, result = _combine(repo, folder)
+    assert code == 1 and result["coverage"] is None and result["verdict"]["passed"] is False
+    assert problem in " ".join(result["verdict"]["failures"])
+    assert not (out / "coverage.json").exists() and not (out / "r.run.json").exists()
+
+
+def test_a_dirty_combining_checkout_is_refused(tmp_path: Path) -> None:
+    repo, folder = _shard_evidence(tmp_path, HALVES)
+    (repo / "notes.txt").write_text("edited\n", encoding="utf-8")
+    code, result = _combine(repo, folder)
+    assert code == 1 and "the combining checkout was not proven clean" in result["verdict"]["failures"][-1]
 
 
 def test_report_mode_needs_the_identified_dataset(tmp_path: Path) -> None:
@@ -336,12 +483,27 @@ def test_report_mode_needs_the_identified_dataset(tmp_path: Path) -> None:
     [
         ["--run-full-suite", "--data-file", "x"],
         ["--run-full-suite", "--run-record", "x"],
-        ["--run-full-suite", "--run-product-suite"],
-        ["--run-product-suite", "--run-record", "x"],
+        ["--run-full-suite", "--run-product-suite", "product-1"],
+        ["--run-product-suite", "product-1", "--run-record", "x"],
+        ["--run-product-suite"],
+        ["--run-product-suite", "product"],
+        ["--combine-product", "x", "--run-record", "x"],
+        ["--combine-product", "x", "--run-product-suite", "product-1"],
         ["--data-file", "x"],
         [],
     ],
-    ids=["both-modes", "record-with-run", "both-runs", "record-with-product-run", "data-without-record", "no-mode"],
+    ids=[
+        "both-modes",
+        "record-with-run",
+        "both-runs",
+        "record-with-product-run",
+        "no-shard",
+        "unknown-shard",
+        "record-with-combine",
+        "combine-with-run",
+        "data-without-record",
+        "no-mode",
+    ],
 )
 def test_contradictory_or_incomplete_modes_are_rejected(tmp_path: Path, argv: list[str]) -> None:
     with pytest.raises(SystemExit) as exit_info:
