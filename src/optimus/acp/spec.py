@@ -20,7 +20,7 @@ from time import monotonic, time_ns
 from typing import TYPE_CHECKING, Any, Final, Literal, NotRequired, Protocol, TypedDict
 
 from context_engine import SummaryCheckpoint
-from optimus.acp import memory_notices
+from optimus.acp import memory_commands, memory_notices
 from optimus.acp.admission import AdmissionClass
 from optimus.acp.conversation import (
     AttachedConversationState,
@@ -1005,7 +1005,7 @@ class AcpDuplexAdapter:
         self._session_seeder = session_seeder if context_attachment is not None else None
         # Plan 12.10: only an attached launch can use it, because the pack is sized by the attachment's route.
         self._memory_factory = memory_factory if context_attachment is not None else None
-        # Plan 12.11: extraction uses the attachment's summarizer route, so it too needs an attached launch.
+        self._memory_store_configured = memory_extractor_factory is not None
         self._memory_extractor_factory = memory_extractor_factory if context_attachment is not None else None
         self._memory_notice = memory_notice
         self._client_reads_files = False
@@ -2237,13 +2237,13 @@ class AcpDuplexAdapter:
             )
             if command is not None:
                 return await self._handle_savings(request, session_id, command, ownership_slot, cancelled=cancelled)
-        if self._memory_extractor_factory is not None:
-            # Plan 12.11 Task 4: the user's own memory commands, before admission, classification or any model call.
-            memory_command = parse_memory_command(
-                task, attachments=any(not (isinstance(block, dict) and block.get("type") == "text") for block in prompt)
-            )
-            if memory_command is not None:
-                return await self._handle_memory_command(request, session_id, memory_command, ownership_slot, cancelled=cancelled)
+        memory_command = parse_memory_command(
+            task, attachments=any(not (isinstance(block, dict) and block.get("type") == "text") for block in prompt)
+        )
+        if memory_command is not None:
+            if self._memory_extractor_factory is None:
+                memory_command = "Memory is unavailable in this session." if self._memory_store_configured else memory_commands.NOT_SET_UP
+            return await self._handle_memory_command(request, session_id, memory_command, ownership_slot, cancelled=cancelled)
 
         idle = self._idle_mcp.get(session_id)
         if self._closed or (idle is not None and idle.phase == "MCP_CLOSING"):
