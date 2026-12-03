@@ -753,3 +753,24 @@ def test_response_abandonment_keeps_terminal_outcome_and_is_idempotent(flushed: 
         ticket.writer_token.release()
     assert notices.lookup_response(handle.response_id) == "unknown_or_retired"
     assert notices.live_response_count() == 0
+
+
+def test_retiring_a_retired_response_again_leaves_the_registry_alone() -> None:
+    """A second retirement, as when abandonment and the writer's release both finish one handle: it removes nothing else.
+    Covered on purpose: only a race reached this, in one CI run of twenty-five (issue 785)."""
+    notices = NoticeControl()
+    handle = notices.allocate_response_handle(ResponseKind.ORDINARY)
+    other = notices.allocate_response_handle(ResponseKind.ORDINARY)
+    ticket = handle.start_non_turn_response_send()
+    assert ticket.writer_token is not None and ticket.source_future is not None
+    assert handle.mark_write_started(ticket.send_key)  # type: ignore[arg-type]
+    handle.publish_authoritative(ticket.send_key, SendOutcome.FLUSHED)  # type: ignore[arg-type]
+    ticket.source_future.set_result(SendCompletion(send_key=ticket.send_key, outcome=SendOutcome.FLUSHED))
+    ticket.writer_token.release()
+    handle.finalize_once({"ok": True})
+    assert notices.lookup_response(handle.response_id) == "unknown_or_retired"
+
+    notices._maybe_retire_response(handle)
+
+    assert notices.lookup_response(handle.response_id) == "unknown_or_retired"
+    assert notices.lookup_response(other.response_id) is other and notices.live_response_count() == 1
