@@ -102,6 +102,7 @@ EPISODE_UNCONFIRMED: Final = (
     "`/memory episodes purge {episode}` again; it reconciles this same request."
 )
 NEEDS_VERSION: Final = "Name the version you mean, as `/memory` shows it: for example `{verb} {item}@2`. Nothing was changed."
+NOT_SET_UP: Final = "Memory is not set up or unavailable for this launch. Run `optimus-trust memory-setup --store` to set it up; if already configured, check the store and launch approval."
 READ_ONLY: Final = "Memory is read-only here: this workspace is not registered and trusted, so nothing can be saved or changed."
 UNAVAILABLE: Final = (
     "The memory store did not answer, so this is not confirmed: it may or may not have been changed. `/memory` "

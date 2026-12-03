@@ -1,10 +1,14 @@
 {
   "name": "slash_commands",
-  "about": "/why and /savings answer locally, without a model call or a permission. /why says there is nothing to explain before any turn and explains the turn after one. /savings says this Gateway keeps no usage ledger (the slot configures no usage accounting), before and after a turn; '/savings next' has nothing to continue, and a malformed /savings gets its usage text.",
+  "about": "Memory commands without a store, /why and /savings answer locally, without a model call or a permission. /why says there is nothing to explain before any turn and explains the turn after one. /savings says this Gateway keeps no usage ledger (the slot configures no usage accounting), before and after a turn; '/savings next' has nothing to continue, and a malformed /savings gets its usage text.",
   "stub": {
     "W1-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "WRITE why.py\nw = 1\n"}]}
   },
   "steps": [
+    {"id": "remember-without-store", "prompt": "/remember Use tabs.",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "Memory is not set up or unavailable for this launch. Run `optimus-trust memory-setup --store`", "usage": "none"}},
+    {"id": "memory-without-store", "prompt": "/memory",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "Memory is not set up or unavailable for this launch. Run `optimus-trust memory-setup --store`", "usage": "none"}},
     {"id": "why-before-any-turn", "prompt": "/why",
      "expect": {"calls": [], "stop": ["end_turn", null], "text": "No context explanation is available for this session yet.", "usage": "none"}},
     {"id": "savings-before-any-turn", "prompt": "/savings",
