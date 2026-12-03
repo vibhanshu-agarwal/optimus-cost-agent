@@ -646,6 +646,32 @@ def test_real_disk_query_names_a_disk_for_an_existing_local_folder(tmp_path: Pat
     assert mb.failure_domain(tmp_path, {"same folder": tmp_path})[0] in ("same", "unknown")
 
 
+@pytest.mark.parametrize(
+    ("made", "node", "expected"),
+    [
+        ((), "sda/sda1", None),  # no block device entry: network, 9p, overlay
+        (("sda/device", "sda/sda1/partition"), "sda/sda1", frozenset({"sda"})),  # a partition names its whole disk
+        (("sdb/device",), "sdb", frozenset({"sdb"})),  # a file system on the whole disk
+        (("dm-0/device", "dm-0/slaves/sda1"), "dm-0", None),  # device mapper, RAID, LVM: stands on other devices
+        (("loop0/slaves",), "loop0", None),  # a loop or other virtual device: no hardware behind it
+    ],
+)
+def test_the_linux_disk_query_reads_every_device_shape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, made: tuple[str, ...], node: str, expected: frozenset[str] | None
+) -> None:
+    """Each branch on purpose, on a stand-in for the kernel's device tree: the real query above takes whichever branch the
+    machine's own disk gives, so its coverage differed between CI runners (issue 785)."""
+    if sys.platform == "win32":
+        pytest.skip("the Linux disk query")
+    for entry in made:
+        (tmp_path / entry).mkdir(parents=True)
+    asked: list[str] = []
+    monkeypatch.setattr(mb, "Path", lambda text: asked.append(text) or tmp_path / node)
+    assert mb._disks_linux(tmp_path) == expected
+    device = os.stat(tmp_path).st_dev
+    assert asked == [f"/sys/dev/block/{os.major(device)}:{os.minor(device)}"]
+
+
 # --- Fable CP1 review findings ------------------------------------------------------------------------------------------
 
 
