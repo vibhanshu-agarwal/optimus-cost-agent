@@ -75,6 +75,7 @@ class FakeRedis:
         self.logs: dict[int, list[bytes]] = {}
         self.dropped = False
         self.on_stalled_get: Callable[[], None] | None = None
+        self.on_stalled_waitaof: Callable[[], None] | None = None
         self.server = socket.create_server(("127.0.0.1", 0))
         self.port = self.server.getsockname()[1]
         self.stop = threading.Event()
@@ -133,6 +134,8 @@ class FakeRedis:
                     conn.sendall(reply)
                     return  # the socket dies between two checkouts
                 if mode == "stall-waitaof" and name == b"WAITAOF":
+                    if self.on_stalled_waitaof is not None:
+                        self.on_stalled_waitaof()
                     self.stop.wait(10)
                     return
                 if mode in ("drop-after-client-id", "stall-waitaof"):
@@ -637,12 +640,9 @@ def test_a_fsync_recheck_that_stalls_is_a_timeout(fake: Callable[[str], FakeRedi
     assert service.handle(_admission(), deadline=time.monotonic() + 0.4) == (503, msc.error_body("MEMORY_TIMEOUT"))
 
 
-def test_a_fsync_recheck_its_own_watchdog_cut_early_is_a_timeout(
-    fake: Callable[[str], FakeRedis],
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_fsync_recheck_cut_during_waitaof_is_a_timeout_before_the_deadline(
+    fake: Callable[[str], FakeRedis], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A timed wait that follows the wall clock ends early when that clock steps forward: the watchdog then cuts the stalled
-    WAITAOF while the request clock still has time, and `_late` cannot correct the answer (#614)."""
     server = fake("fast")
     store, endpoint = _store(server)
     store.verify(endpoint.resource, deadline=time.monotonic() + 5)
@@ -651,18 +651,72 @@ def test_a_fsync_recheck_its_own_watchdog_cut_early_is_a_timeout(
     link = store._writer.optimus_link
     connects = link.connects
     probes = sum(log.count(b"WAITAOF") for log in server.logs.values())
+    reading_waitaof = threading.Event()
+    cut_started = threading.Event()
+    parser = link.connection._parser
+    read_response = parser.read_response
+    replies = 0
+
+    def observe_read(*args: object, **kwargs: object) -> object:
+        nonlocal replies
+        replies += 1
+        if replies == 2:  # The probe reads the INCR reply before WAITAOF.
+            reading_waitaof.set()
+        return read_response(*args, **kwargs)
+
+    def cut_on_stall() -> None:
+        if reading_waitaof.wait(2):
+            cut_started.set()
+            link.cut()
+
+    server.on_stalled_waitaof = cut_on_stall
+    monkeypatch.setattr(parser, "read_response", observe_read)
+    deadline = time.monotonic() + 5
+    result = memory_store.MemoryStoreService(store).handle(_admission(), deadline=deadline)
+
+    assert cut_started.is_set() and time.monotonic() < deadline
+    assert result == (503, msc.error_body("MEMORY_TIMEOUT"))
+    assert store.suspect is True and link.connects == connects
+    assert sum(log.count(b"WAITAOF") for log in server.logs.values()) == probes + 1
+
+
+def test_a_watchdog_that_wakes_early_waits_until_the_request_deadline(
+    fake: Callable[[str], FakeRedis],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A timed wait can return early when the wall clock steps forward (#790)."""
+    store, _ = _store(fake("fast"))
+    now, deadline = 10.0, 16.0
+    cut = threading.Event()
+    cut_times: list[float] = []
+    real_cut = memory_store.Link.cut
+
+    def record_cut(link: memory_store.Link) -> None:
+        cut_times.append(now)
+        real_cut(link)
+        cut.set()
+
+    class EarlyWake(threading.Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            nonlocal now
+            assert timeout is not None
+            now += min(3.0, timeout) if now == 10.0 else timeout
+            return self.is_set()
 
     class EarlyTimer(threading.Timer):
         def __init__(self, interval: float, function: Callable[[], None]) -> None:
-            super().__init__(interval / 10, function)
+            super().__init__(interval, function)
+            self.finished = EarlyWake()
 
-    monkeypatch.setattr(memory_store.threading, "Timer", EarlyTimer)
-    deadline = time.monotonic() + 5
-    result = memory_store.MemoryStoreService(store).handle(_admission(), deadline=deadline)
-    assert time.monotonic() < deadline
-    assert result == (503, msc.error_body("MEMORY_TIMEOUT"))
-    assert store.suspect is True and link.connects == connects
-    assert sum(log.count(b"WAITAOF") for log in server.logs.values()) == probes + 1  # the cut ended a read, not a send
+    monkeypatch.setattr(memory_store, "threading", SimpleNamespace(Event=EarlyWake, Timer=EarlyTimer))
+    monkeypatch.setattr(memory_store, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(memory_store.Link, "cut", record_cut)
+    store._local.deadline = deadline
+
+    with store._holding(store._writer):
+        assert cut.wait(5)
+
+    assert cut_times == [deadline]
 
 
 @contextmanager
