@@ -83,14 +83,14 @@ def resolve_effective_base_url(*, provider: str, base_url: str | None) -> str | 
     return _DEFAULT_GATEWAY_BASE_URL
 
 
-# Same keyring namespace/entry as optimus.acp.launch_approvals.KeyringApprovalStore's
-# integrity key — one root key, domain-separated per use. Duplicated here (rather than
-# imported) because optimus_gateway must not import optimus.acp.
-_KEYRING_SERVICE = "optimus-cost-agent-approvals"
-_HMAC_KEY_ENTRY = "hmac_integrity_key"
+# Shared with the ACP approval store: one root key, domain-separated per use.
+# The neutral owner keeps the Gateway independent of ACP.
+APPROVAL_KEYRING_SERVICE = "optimus-cost-agent-approvals"
+APPROVAL_HMAC_KEY_ENTRY = "hmac_integrity_key"
 
 _MANIFEST_SIGNATURE_DOMAIN = b"p996-gateway-child-manifest-v1"
 _MANIFEST_FINGERPRINT_DOMAIN = b"p996-manifest-credential-fingerprint-v1"
+_CLIENT_MCP_DOMAIN = b"p11-fu-9-client-mcp-credential-fingerprint-v1"
 
 
 class LaunchManifestError(ValueError):
@@ -167,7 +167,7 @@ def read_manifest_hmac_key(keyring_backend: Any) -> bytes:
     namespace through this neutral module. Raises LaunchManifestError if the
     key is missing or malformed — there is no fallback key."""
     try:
-        raw = keyring_backend.get_password(_KEYRING_SERVICE, _HMAC_KEY_ENTRY)
+        raw = keyring_backend.get_password(APPROVAL_KEYRING_SERVICE, APPROVAL_HMAC_KEY_ENTRY)
     except Exception:  # noqa: BLE001 - every backend failure is unavailable; its message may hold stored text
         raise LaunchManifestError(code="MANIFEST_KEY_UNAVAILABLE", detail="keyring read failed") from None
     if raw is None or (isinstance(raw, str) and not raw):
@@ -178,9 +178,20 @@ def read_manifest_hmac_key(keyring_backend: Any) -> bytes:
     return key
 
 
-def _fingerprint_credential(value: str, *, field_name: str, hmac_key: bytes) -> str:
-    msg = _MANIFEST_FINGERPRINT_DOMAIN + b"\x00" + field_name.encode("utf-8") + b"\x00" + value.encode("utf-8")
+def credential_field_fingerprint(value: str, *, domain: bytes, field_name: str, hmac_key: bytes) -> str:
+    """Fingerprint a UTF-8 credential field under its caller's domain."""
+    msg = domain + b"\0" + field_name.encode("utf-8") + b"\0" + value.encode("utf-8")
     return hmac.new(hmac_key, msg, hashlib.sha256).hexdigest()
+
+
+def client_mcp_credential_fingerprint(value: str, *, kind: str, name: str, index: int, hmac_key: bytes) -> str:
+    """Fingerprint an MCP credential's kind, canonical name, index and value."""
+    msg = _CLIENT_MCP_DOMAIN + b"\0" + f"{kind}\0{name}\0{index}\0{value}".encode("utf-8")
+    return hmac.new(hmac_key, msg, hashlib.sha256).hexdigest()
+
+
+def _fingerprint_credential(value: str, *, field_name: str, hmac_key: bytes) -> str:
+    return credential_field_fingerprint(value, domain=_MANIFEST_FINGERPRINT_DOMAIN, field_name=field_name, hmac_key=hmac_key)
 
 
 def _fingerprint_base_url(base_url: str | None, *, hmac_key: bytes) -> str | None:

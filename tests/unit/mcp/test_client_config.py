@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hmac
 import os
 import pickle
 import re
@@ -332,8 +333,15 @@ def test_canonical_url_normalization_and_query_fingerprint_display(tmp_path: Pat
     assert "header-secret" not in repr(identity)
     assert "sekrit" not in repr(view)
     assert "Token" in identity.canonical_target or "Token" in repr(view)
-    assert identity.credential_name_fingerprints
-    assert all(isinstance(item, str) and item for item in identity.credential_name_fingerprints)
+    domain = b"p11-fu-9-client-mcp-credential-fingerprint-v1"
+    assert identity.credential_name_fingerprints == tuple(
+        hmac.new(HMAC_KEY, domain + frame, "sha256").hexdigest()
+        for frame in (
+            b"\0header\0x-api-key\x000\0header-secret",
+            b"\0query\0Token\x000\0sekrit",
+            b"\0query\0Token\x001\0other",
+        )
+    )
 
 
 def test_url_userinfo_and_fragment_are_rejected(tmp_path: Path) -> None:
@@ -541,7 +549,10 @@ def test_safe_identity_key_tuple_is_complete(tmp_path: Path) -> None:
     assert identity.server_name == "keyed"
     assert identity.canonical_target
     assert identity.arguments == ("--flag",)
-    assert identity.credential_name_fingerprints
+    domain = b"p11-fu-9-client-mcp-credential-fingerprint-v1"
+    frame = domain + b"\0env\0API_TOKEN\x000\0secret"
+    expected = hmac.new(HMAC_KEY, frame, "sha256")
+    assert identity.credential_name_fingerprints == (expected.hexdigest(),)
     assert "secret" not in repr(identity.credential_name_fingerprints)
 
 
