@@ -6,6 +6,7 @@ Errors expose stable snake_case codes only (never raw paths or secret material).
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import stat
@@ -66,10 +67,8 @@ class PrivateFileHandle:
 
     def close(self) -> None:
         if self._fd >= 0:
-            try:
+            with contextlib.suppress(OSError):
                 os.fsync(self._fd)
-            except OSError:
-                pass
             os.close(self._fd)
             self._fd = -1
 
@@ -215,10 +214,8 @@ def create_private_staging_file(*, staging_root: Path, artifact_role: str) -> Pr
                 _apply_windows_restrictive_dacl(path, is_directory=False)
             except Exception:
                 os.close(fd)
-                try:
+                with contextlib.suppress(OSError):
                     path.unlink(missing_ok=True)
-                except OSError:
-                    pass
                 raise
         else:
             old_umask = os.umask(0o077)
@@ -230,10 +227,8 @@ def create_private_staging_file(*, staging_root: Path, artifact_role: str) -> Pr
                 os.fchmod(fd, 0o600)
             except OSError:
                 os.close(fd)
-                try:
+                with contextlib.suppress(OSError):
                     path.unlink(missing_ok=True)
-                except OSError:
-                    pass
                 _raise("private_file_permission_failed")
     except PrivateFileError:
         raise

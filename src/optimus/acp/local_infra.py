@@ -1146,7 +1146,7 @@ def ensure_local_gateway(
     log_path = runtime_root / "local-gateway.log"
     try:
         runtime_root.mkdir(parents=True, exist_ok=True)
-        log_file = open(log_path, "ab")
+        log_file = open(log_path, "ab")  # noqa: SIM115 - a failed open has its own answer; the finally below closes it
     except OSError as exc:
         log(f"optimus-agent: could not prepare local gateway log file ({exc}); leaving Gateway pre-flight to fail closed.")
         return None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import uuid
@@ -165,15 +166,11 @@ class IntegrityLatch:
         tmp_path = self._path.with_suffix(".tmp")
         try:
             tmp_path.write_text(json.dumps(durable, sort_keys=True) + "\n", encoding="utf-8")
-            try:
+            with contextlib.suppress(OSError):
                 os.chmod(tmp_path, 0o600)
-            except OSError:
-                pass
             os.replace(tmp_path, self._path)
-            try:
+            with contextlib.suppress(OSError):
                 os.chmod(self._path, 0o600)
-            except OSError:
-                pass
         except OSError as exc:
             tmp_path.unlink(missing_ok=True)
             raise IntegrityLatchError("integrity_latch_persist_failed") from exc

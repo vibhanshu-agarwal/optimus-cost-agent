@@ -362,10 +362,9 @@ def _validate_relative_locator(locator: str) -> None:
 
 def _require_absolute_path(path: Path) -> Path:
     text = str(path)
-    if not _is_portable_absolute_path(text):
-        # Also accept OS-resolved absolute paths from real tmp dirs.
-        if not path.is_absolute():
-            raise ValueError("relative_path_rejected")
+    # Also accept OS-resolved absolute paths from real tmp dirs.
+    if not _is_portable_absolute_path(text) and not path.is_absolute():
+        raise ValueError("relative_path_rejected")
     return path
 
 

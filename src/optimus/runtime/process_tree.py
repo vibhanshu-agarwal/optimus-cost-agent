@@ -27,6 +27,7 @@ tools and the test harness.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -163,10 +164,8 @@ def kill_tree(process: subprocess.Popen[Any]) -> None:
         _terminate_job(job)
         return
     if sys.platform != "win32":  # only a POSIX process has no job
-        try:
+        with contextlib.suppress(ProcessLookupError):  # every member of the group has already exited
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass  # every member of the group has already exited
 
 
 class PipeCleanupError(RuntimeError):

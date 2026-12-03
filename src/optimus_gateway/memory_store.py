@@ -123,10 +123,8 @@ class Link:
             descriptor = sock.detach()  # first: on Linux the shutdown wakes the read, which could see end-of-file before the close
             if descriptor != -1:  # -1: already closed
                 raw = socket.socket(sock.family, sock.type, sock.proto, fileno=descriptor)
-                try:
+                with contextlib.suppress(OSError):
                     raw.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
                 raw.close()  # on Windows only closing ends a recv blocked in another thread; shutdown alone waits out its timeout
 
 
@@ -1302,10 +1300,9 @@ class MemoryStore:
                     if _text(self._redis.get(self._key(project, "epoch")) or b"") != before:
                         raise msc.MemoryRequestError("MEMORY_UNAVAILABLE", 503)  # restored while the page was read
                     return {**reply, "epoch": before}
-            try:
+            # when the writer is busy or out of time, serve what the watermark already proves
+            with contextlib.suppress(msc.MemoryRequestError):
                 self._reconcile(project, head)  # outside the read lock: writers take it while they hold the write lock
-            except msc.MemoryRequestError:
-                pass  # the writer is busy or out of time: serve what the watermark already proves
         raise AssertionError("unreachable")
 
     def _reconcile(self, project: str, head: str) -> None:

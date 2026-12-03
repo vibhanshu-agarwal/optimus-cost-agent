@@ -270,9 +270,7 @@ def is_retryable_upstream_fault(exc: BaseException) -> bool:
         return True
     if isinstance(exc, HTTPError):
         return exc.code in _TRANSIENT_HTTP_STATUS_CODES
-    if isinstance(exc, URLError):
-        return True
-    return False
+    return isinstance(exc, URLError)
 
 
 def call_with_upstream_retry(

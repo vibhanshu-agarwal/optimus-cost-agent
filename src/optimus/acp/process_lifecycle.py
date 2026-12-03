@@ -144,10 +144,8 @@ class ProcessLifecycle:
         if self._loop is None or self._cancel_posted:
             return
         self._cancel_posted = True
-        try:
+        with suppress(RuntimeError):  # loop loss retains the record; atexit never creates a replacement
             self._loop.call_soon_threadsafe(self._apply_stop)
-        except RuntimeError:
-            pass  # loop loss retains the record; atexit never creates a replacement
 
     def _apply_stop(self) -> None:
         self._stop.set()

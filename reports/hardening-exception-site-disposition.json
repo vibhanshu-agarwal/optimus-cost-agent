@@ -1,39 +1,13 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:391efdd21276d4eaa1701c11e7c43c6e55bcb859d67ec99f85a5dee89101ec65",
+  "source_sha256": "sha256:a813d8512cc53cb0f78d2218b34a0e73f6548c1165cd765e7115d5e65547eade",
   "sites": [
-    {
-      "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
-      "path": "src/context_engine/index_worker.py",
-      "symbol": "context_engine.index_worker.IndexWorker._release",
-      "kind": "except",
-      "line": 204,
-      "column": 17,
-      "fingerprint": "sha256:5d213ebd0b592283d41119ecd6340dde1bce52f93e76327c56ba4162eda75ab9",
-      "occurrence": 1,
-      "caught": "(StorageUnavailableError, StorageRefusedError)",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:c6de328db1778111040d9d8e699bc49378a522aeaa84296e768cd5d7d0729c83",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 334,
-      "behavior_owner": "Index lease release",
-      "rationale": "On worker exit `run` invokes `_release` in its cleanup. A refused or unavailable release does not prevent attempting the other lease or clearing local tokens. The storage lease has a 60 s TTL and the heartbeat is stopped.",
-      "evidence": "index_worker.py:163,179\u2013199",
-      "disposition": "contain"
-    },
     {
       "key": "sha256:5042791b09cc6cbbf639bb245d94da1f9d934ef6bb020ba96eca0cd39e601d90",
       "path": "src/context_engine/retrieval.py",
       "symbol": "context_engine.retrieval.Retriever._dense",
       "kind": "except",
-      "line": 281,
+      "line": 286,
       "column": 9,
       "fingerprint": "sha256:c8b6d43c5986135b558c70fb679fe030afc764c4deb16b7de6b2a8e1393a7ed3",
       "occurrence": 1,
@@ -54,7 +28,7 @@
       "path": "src/evidence_handoff/redaction/gate.py",
       "symbol": "evidence_handoff.redaction.gate._cleanup_tree",
       "kind": "suppress",
-      "line": 105,
+      "line": 104,
       "column": 10,
       "fingerprint": "sha256:16d9285c8fac22ccfe473419b60887561c8e9dbb2039a183ed52492ad76b250b",
       "occurrence": 1,
@@ -75,7 +49,7 @@
       "path": "src/evidence_handoff/redaction/gate.py",
       "symbol": "evidence_handoff.redaction.gate._write_promoted_bundle",
       "kind": "except",
-      "line": 168,
+      "line": 167,
       "column": 5,
       "fingerprint": "sha256:988ed01b46235abe11b0c3bb3758979269d617c6bff4b6d235622d0078443e75",
       "occurrence": 1,
@@ -134,39 +108,13 @@
       "disposition": "contain"
     },
     {
-      "key": "sha256:e74b79ae06120c86e60c5b732d5c936f60ec7b050973b9ae9c7d3916c2c0c28e",
-      "path": "src/evidence_handoff/redaction/private_files.py",
-      "symbol": "evidence_handoff.redaction.private_files.PrivateFileHandle.close",
-      "kind": "except",
-      "line": 71,
-      "column": 13,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 1,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:354c009b6ec8b8e8f20b441ee435b71197e8fcb3655b19e7dbdc4350edaaad87",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 334,
-      "behavior_owner": "Redaction file handle",
-      "rationale": "The generic close helper proceeds to close the OS descriptor after a best-effort fsync; successful producers call the separate `flush()` first, which raises on fsync failure.",
-      "evidence": "private_files.py:61\u201374; images.py:183; structured.py:210; text.py:107",
-      "disposition": "contain"
-    },
-    {
-      "key": "sha256:1b7bc030702ac2d721a8237188284e635788ffed7a87ae2efa56b073c6b6fac9",
+      "key": "sha256:75df82c2f8346accb16f4181d1fe25366d84d2e2417fa02de6d99376dd9ef655",
       "path": "src/evidence_handoff/redaction/private_files.py",
       "symbol": "evidence_handoff.redaction.private_files.create_private_staging_file",
       "kind": "except",
-      "line": 216,
+      "line": 215,
       "column": 13,
-      "fingerprint": "sha256:8c6375ca0ee31d0e3dd18aca36479169ba15dbeccf9a407f09d1e7876cf20f94",
+      "fingerprint": "sha256:9f7066098954c1d8aee3bb2163b025a80b479ea5ed51115a66916aba77c70e71",
       "occurrence": 1,
       "caught": "Exception",
       "unresolved": false,
@@ -179,58 +127,6 @@
       "rationale": "If applying the restrictive DACL fails, this arm closes the newly opened, still-empty file, attempts unlink, and re-raises. The caller gets no handle that can receive artifact bytes.",
       "evidence": "private_files.py:201\u2013225,238\u2013249",
       "disposition": "re-raise"
-    },
-    {
-      "key": "sha256:afbfd17965ecaeb418c0482c5d282fcb157a011df235bbbef40e38383e7f787e",
-      "path": "src/evidence_handoff/redaction/private_files.py",
-      "symbol": "evidence_handoff.redaction.private_files.create_private_staging_file",
-      "kind": "except",
-      "line": 220,
-      "column": 17,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 1,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:eefb57669997dc86325cac27ab27f053104ac0de4b32f8489123e4e908c79948",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 334,
-      "behavior_owner": "Windows redaction staging",
-      "rationale": "The unlink after a DACL failure is on a just-opened empty file. An unlink error must not turn the permission failure into successful staging or replace its original reason.",
-      "evidence": "private_files.py:211\u2013222",
-      "disposition": "contain"
-    },
-    {
-      "key": "sha256:50a51cd119e3a48486d23dc3545e53cfcdf5a47970a2b7c3d85e3bcd12dabb60",
-      "path": "src/evidence_handoff/redaction/private_files.py",
-      "symbol": "evidence_handoff.redaction.private_files.create_private_staging_file",
-      "kind": "except",
-      "line": 235,
-      "column": 17,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 2,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:8f0b1e9d26dd731b9cc3b22dcd061b645e2d650fd8b2f4187b36e8ba16d6acef",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 334,
-      "behavior_owner": "POSIX redaction staging",
-      "rationale": "After fchmod fails, this unlink is best-effort cleanup of the empty 0600-created file. `private_file_permission_failed` is still raised before any content writer receives a handle.",
-      "evidence": "private_files.py:224\u2013237",
-      "disposition": "contain"
     },
     {
       "key": "sha256:65501b3e63892a6cff67967f4b491633627a62f981188a608bc62cdf1c556643",
@@ -409,60 +305,6 @@
       "follow_up_delivery": "merged_upstream"
     },
     {
-      "key": "sha256:2b159242d0bedc89b71b54672a6f39aca1c7a0d59ef3843a0276be042e5ca7d5",
-      "path": "src/evidence_handoff_runtime/integrity.py",
-      "symbol": "evidence_handoff_runtime.integrity.IntegrityLatch.persist",
-      "kind": "except",
-      "line": 170,
-      "column": 13,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 1,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:e5d3b9deb03e6cb0074be1bf1bacdc552f57a624fa116edabb3724ab8f05a0c6",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 334,
-      "behavior_owner": "Ledger integrity latch permissions",
-      "rationale": "The temp chmod is best-effort before atomic replace. The file's fields are content-free incident metadata, and actual write/replace failure still raises. This does not establish control-root ownership or a security-grade durability guarantee; the existing integrity-boundary remediation governs those promises.",
-      "evidence": "integrity.py:147\u2013179; docs/superpowers/plans/2026-07-23-consolidated-deferred-followups-backlog.md:789",
-      "disposition": "retain",
-      "behavior_custody": "EVIDENCE-HANDOFF-FEAT-LEDGER-INTEGRITY-BOUNDARY"
-    },
-    {
-      "key": "sha256:52e888a7cebf59e153a53a65622984796b43e4e43a86fd0b3d8db20e32c6009b",
-      "path": "src/evidence_handoff_runtime/integrity.py",
-      "symbol": "evidence_handoff_runtime.integrity.IntegrityLatch.persist",
-      "kind": "except",
-      "line": 175,
-      "column": 13,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 2,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:9c484534bb4c8e90bae174498f2c20c8fec74bd944fc159e156f44e6aa6b25a9",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 334,
-      "behavior_owner": "Ledger integrity latch permissions",
-      "rationale": "The final chmod is best-effort after the content-free latch has been installed. Failure to adjust its mode does not convert a failed write into success; the stored incident is still read by `load`. Actual filesystem custody remains a separate integrity-boundary gate.",
-      "evidence": "integrity.py:157\u2013194; docs/superpowers/plans/2026-07-23-consolidated-deferred-followups-backlog.md:789",
-      "disposition": "retain",
-      "behavior_custody": "EVIDENCE-HANDOFF-FEAT-LEDGER-INTEGRITY-BOUNDARY"
-    },
-    {
       "key": "sha256:524872d093f9f57f651a1b5c16ccbb3a784205620571935e1718ed562eb59206",
       "path": "src/evidence_handoff_runtime/lifecycle.py",
       "symbol": "evidence_handoff_runtime.lifecycle.LifecycleManager.resolve_installation_signing_key",
@@ -531,71 +373,11 @@
       "disposition": "re-raise"
     },
     {
-      "key": "sha256:80b119408273b29bb4df98a2124f490746bc9923d5f32efa7747c98d8207a86c",
-      "path": "src/evidence_handoff_runtime/service.py",
-      "symbol": "evidence_handoff_runtime.service._write_json_private",
-      "kind": "except",
-      "line": 160,
-      "column": 5,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 1,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:a3e8d9c7e01cd04b0793b85031463440e932b75caf652f46ac8cf7648f48c9e3",
-      "review_state": "source_reviewed",
-      "source_review_status": "reviewed_custody",
-      "owning_issue": null,
-      "behavior_owner": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY",
-      "rationale": "The existing ledger record retains its approved audit finding M14 and related parent/stop cleanup coverage.",
-      "evidence": "Open ledger record at docs/superpowers/plans/2026-07-23-consolidated-deferred-followups-backlog.md:791 on e9c8e39789f64a56a932a141722a90d1a28b65df. Source observation at src/evidence_handoff_runtime/service.py:158 in e9c8e39789f64a56a932a141722a90d1a28b65df.",
-      "proposed_disposition": "report",
-      "disposition": "report",
-      "behavior_custody": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY (M14)",
-      "implementation_state": "existing_owner",
-      "owning_backlog_record": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY"
-    },
-    {
-      "key": "sha256:2d9cbf5e24670702f3f201972d549bcdac71dcc63527e654bda93cf9ad6d6cb4",
-      "path": "src/evidence_handoff_runtime/service.py",
-      "symbol": "evidence_handoff_runtime.service._write_json_private",
-      "kind": "except",
-      "line": 165,
-      "column": 5,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 2,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:d87b3122b8e9d51ed2343c800d50026a139e09151775e50b4be54c78d938b2bf",
-      "review_state": "source_reviewed",
-      "source_review_status": "reviewed_custody",
-      "owning_issue": null,
-      "behavior_owner": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY",
-      "rationale": "The existing ledger record retains its approved audit finding M14 and related parent/stop cleanup coverage.",
-      "evidence": "Open ledger record at docs/superpowers/plans/2026-07-23-consolidated-deferred-followups-backlog.md:791 on e9c8e39789f64a56a932a141722a90d1a28b65df. Source observation at src/evidence_handoff_runtime/service.py:163 in e9c8e39789f64a56a932a141722a90d1a28b65df.",
-      "proposed_disposition": "report",
-      "disposition": "report",
-      "behavior_custody": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY (M14)",
-      "implementation_state": "existing_owner",
-      "owning_backlog_record": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY"
-    },
-    {
       "key": "sha256:04e7e872eaea79ae3c8c1009353f07045588eb52b2254303f43377f36673ba9a",
       "path": "src/evidence_handoff_runtime/service.py",
       "symbol": "evidence_handoff_runtime.service.LedgerService.health_from_control_root",
       "kind": "except",
-      "line": 194,
+      "line": 190,
       "column": 9,
       "fingerprint": "sha256:689c7257438d147f65452debf8258c8fe9e5b0bda6d8942a09661446c34d8325",
       "occurrence": 1,
@@ -625,7 +407,7 @@
       "path": "src/evidence_handoff_runtime/service.py",
       "symbol": "evidence_handoff_runtime.service.LedgerService.start",
       "kind": "except",
-      "line": 290,
+      "line": 286,
       "column": 9,
       "fingerprint": "sha256:8b44a719fbe2a00808fa65d860fadf349894a77dd9bae95a94fbb1c5b20d22ab",
       "occurrence": 1,
@@ -653,7 +435,7 @@
       "path": "src/evidence_handoff_runtime/service.py",
       "symbol": "evidence_handoff_runtime.service.LedgerService.start",
       "kind": "suppress",
-      "line": 291,
+      "line": 287,
       "column": 18,
       "fingerprint": "sha256:6ab19de5b4d3a94db9c3d097cb0972e0ffe5f8869b0644e657d0cc5e657a0995",
       "occurrence": 1,
@@ -674,7 +456,7 @@
       "path": "src/evidence_handoff_runtime/service.py",
       "symbol": "evidence_handoff_runtime.service.LedgerService.start",
       "kind": "except",
-      "line": 298,
+      "line": 294,
       "column": 13,
       "fingerprint": "sha256:e880ac3c8b978929f8d6a9ca4812d1eb08e09ac574b0a1ecf0ddd8c38488033f",
       "occurrence": 1,
@@ -702,7 +484,7 @@
       "path": "src/evidence_handoff_runtime/service.py",
       "symbol": "evidence_handoff_runtime.service.LedgerService.start",
       "kind": "suppress",
-      "line": 301,
+      "line": 297,
       "column": 14,
       "fingerprint": "sha256:6ab19de5b4d3a94db9c3d097cb0972e0ffe5f8869b0644e657d0cc5e657a0995",
       "occurrence": 2,
@@ -719,41 +501,11 @@
       "disposition": "contain"
     },
     {
-      "key": "sha256:d180781a0cd0e146dffab8de681f4f0d126340704c2bcc3e6af8646c8cd73ed5",
-      "path": "src/evidence_handoff_runtime/service.py",
-      "symbol": "evidence_handoff_runtime.service.LedgerService.start",
-      "kind": "except",
-      "line": 307,
-      "column": 13,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 1,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:e9a527e61a48cd2c26645702af0d6b8a1dffeeba9ea04c21649e39ca64e6756b",
-      "review_state": "source_reviewed",
-      "source_review_status": "reviewed_custody",
-      "owning_issue": null,
-      "behavior_owner": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY",
-      "rationale": "The existing ledger record retains its approved audit finding M14 and related parent/stop cleanup coverage.",
-      "evidence": "Open ledger record at docs/superpowers/plans/2026-07-23-consolidated-deferred-followups-backlog.md:791 on e9c8e39789f64a56a932a141722a90d1a28b65df. Source observation at src/evidence_handoff_runtime/service.py:311 in e9c8e39789f64a56a932a141722a90d1a28b65df.",
-      "proposed_disposition": "report",
-      "disposition": "report",
-      "behavior_custody": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY (M14)",
-      "implementation_state": "existing_owner",
-      "owning_backlog_record": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY"
-    },
-    {
       "key": "sha256:33b6fbb792039428045c51c0ed5593a4e828c87b780162aa5736438028d9bbff",
       "path": "src/evidence_handoff_runtime/service.py",
       "symbol": "evidence_handoff_runtime.service.build_asgi_app.delivery_read",
       "kind": "except",
-      "line": 625,
+      "line": 619,
       "column": 13,
       "fingerprint": "sha256:60696d55b8e79326e25679227708003dd3db69ed2dd58cd1edae219d1ae212a2",
       "occurrence": 1,
@@ -768,36 +520,6 @@
       "rationale": "Only a `LedgerIntegrityError` becomes the value-free `delivery_rejected:ledger_integrity_failed` response. Other unknown exceptions are re-raised after the type check, and typed auth/delivery/session denials use the preceding arm.",
       "evidence": "service.py:608\u2013639",
       "disposition": "translate"
-    },
-    {
-      "key": "sha256:c4dc56b9cc8f02a918ec0ca8faf44b575add87b1ea73da8d2625d8757d9793dc",
-      "path": "src/evidence_handoff_runtime/service_cli.py",
-      "symbol": "evidence_handoff_runtime.service_cli._serve",
-      "kind": "except",
-      "line": 51,
-      "column": 9,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 1,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:bbbf925d6961e6f5db5b143904333adc3d9c1025afd97cd61d060ce47afca3bf",
-      "review_state": "source_reviewed",
-      "source_review_status": "reviewed_custody",
-      "owning_issue": null,
-      "behavior_owner": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY",
-      "rationale": "The existing ledger record retains its approved audit finding M14 and related parent/stop cleanup coverage.",
-      "evidence": "Open ledger record at docs/superpowers/plans/2026-07-23-consolidated-deferred-followups-backlog.md:791 on e9c8e39789f64a56a932a141722a90d1a28b65df. Source observation at src/evidence_handoff_runtime/service_cli.py:56 in e9c8e39789f64a56a932a141722a90d1a28b65df.",
-      "proposed_disposition": "report",
-      "disposition": "report",
-      "behavior_custody": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY (M14)",
-      "implementation_state": "existing_owner",
-      "owning_backlog_record": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY"
     },
     {
       "key": "sha256:095cbb6f5b0dcbcaff7929fffbbfe1fa79002be592a0a46f73283750feea0408",
@@ -884,13 +606,13 @@
       "disposition": "re-raise"
     },
     {
-      "key": "sha256:9b61ad12ea9acf766964a6c633a5f1860020b51b245362944beb5c21cdf7a695",
+      "key": "sha256:a8566ef03737c9fceb3b2a61a29a521ba9d494d77cd70915c5138519655b4635",
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__._stop_startup_gateway",
       "kind": "except",
-      "line": 140,
+      "line": 141,
       "column": 5,
-      "fingerprint": "sha256:ab5be633602b763510f0a4694393435c4f1781dd94b09fb370166039056c8ee9",
+      "fingerprint": "sha256:f220f8516888b1e550122e7e425500a11e0c3b8bdbf32bc5beda7df483f64b37",
       "occurrence": 1,
       "caught": "BaseException",
       "unresolved": false,
@@ -910,26 +632,17 @@
       "disposition": "re-raise"
     },
     {
-      "key": "sha256:3b85b11c09aca0553b809e52c2dd0d3b19b59a43ddf23ee3bab3a059834edf8f",
+      "key": "sha256:f5428961500f81b8e8f57c62c87c2f98393edba0f60cfce01eb1ca27d2b07ed7",
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__._stop_startup_gateway",
-      "kind": "except",
-      "line": 151,
-      "column": 9,
-      "fingerprint": "sha256:891054c9115d72a8931a01614accd870f248ff364bd5d425eee42bc18826b221",
+      "kind": "suppress",
+      "line": 150,
+      "column": 14,
+      "fingerprint": "sha256:eac6dbf7c6f308cfe5aaa0fea0edf4e51de698f5c6f8252b76c9d4f1d531826c",
       "occurrence": 1,
       "caught": "BaseException",
       "unresolved": false,
-      "lint": [
-        {
-          "code": "BLE001",
-          "effective": true
-        },
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
+      "lint": [],
       "prior_inventory_key": "sha256:e63a11a3255bbae9f83cb3e1fe68d33afd19614a20eb2193511f3bdac4f2ca36",
       "review_state": "source_reviewed",
       "source_review_status": "earlier_first_tranche",
@@ -950,7 +663,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__._run_serving_process.finish",
       "kind": "except",
-      "line": 209,
+      "line": 208,
       "column": 9,
       "fingerprint": "sha256:ee58f5fca9fe2e8c2dc44a13db79510082e87ba6e87d76caeeb1886c1b4d23e4",
       "occurrence": 1,
@@ -976,7 +689,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__._run_serving_process.finish",
       "kind": "except",
-      "line": 217,
+      "line": 216,
       "column": 17,
       "fingerprint": "sha256:d52f69665c30fac1e811e18679cb61b825a34bff6ef1008e407a12c0e16ca05d",
       "occurrence": 1,
@@ -1002,7 +715,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__._run_serving_process.finish",
       "kind": "except",
-      "line": 235,
+      "line": 234,
       "column": 13,
       "fingerprint": "sha256:561284bbe86b6cdc2fa97a0f9c040e321e60e39778d13dcdf983a485a0ae17ec",
       "occurrence": 1,
@@ -1028,7 +741,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__._run_serving_process.finish",
       "kind": "except",
-      "line": 243,
+      "line": 242,
       "column": 17,
       "fingerprint": "sha256:39d212d164e461f215760013d03adc7694ce2b8632edc2d8df880d140a4e5ef7",
       "occurrence": 1,
@@ -1054,7 +767,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__._run_serving_process.finish",
       "kind": "except",
-      "line": 255,
+      "line": 254,
       "column": 17,
       "fingerprint": "sha256:feef9cfc16699dfba54b9de7e95c068c7ba29262b7a2386fd6b6d70bcf9fb6c7",
       "occurrence": 1,
@@ -1080,7 +793,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__._run_serving_process.finish",
       "kind": "except",
-      "line": 274,
+      "line": 273,
       "column": 13,
       "fingerprint": "sha256:b82204302409d8e59fb27483caa940ae2d617bff9ea7d3c409016b9a3759673e",
       "occurrence": 1,
@@ -1106,7 +819,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__._run_serving_process.owned",
       "kind": "except",
-      "line": 313,
+      "line": 312,
       "column": 9,
       "fingerprint": "sha256:8574905fb403bb771584ea71f4b710c2c27cfa0db2cd3d5e405f274e7f53c382",
       "occurrence": 1,
@@ -1132,7 +845,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__._run_serving_process.owned",
       "kind": "except",
-      "line": 333,
+      "line": 332,
       "column": 13,
       "fingerprint": "sha256:0e04560b2aa95433814f12d6e35a202c7533701b698e7096d72fe34bf29087a0",
       "occurrence": 1,
@@ -1158,7 +871,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__.main._capture_delivery",
       "kind": "except",
-      "line": 1080,
+      "line": 1079,
       "column": 9,
       "fingerprint": "sha256:71b4da7c411cb0a13390bfbaf025f5f8ca3fa4ac534f191a324776bee5839e33",
       "occurrence": 1,
@@ -1184,7 +897,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__.main._run_authorized",
       "kind": "except",
-      "line": 1132,
+      "line": 1131,
       "column": 13,
       "fingerprint": "sha256:5780b797cccdb7c1291aed6feda6fe4ef2f879bd0af388779f7ddb14d21f60df",
       "occurrence": 1,
@@ -1205,7 +918,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__.main._run_authorized",
       "kind": "except",
-      "line": 1245,
+      "line": 1244,
       "column": 9,
       "fingerprint": "sha256:5780b797cccdb7c1291aed6feda6fe4ef2f879bd0af388779f7ddb14d21f60df",
       "occurrence": 2,
@@ -1226,7 +939,7 @@
       "path": "src/optimus/acp/__main__.py",
       "symbol": "optimus.acp.__main__.main",
       "kind": "except",
-      "line": 1264,
+      "line": 1263,
       "column": 9,
       "fingerprint": "sha256:bf0843d050bad7a48d649f8fe75de18134adef7b9d1ebfab80fa4cc9616c20b1",
       "occurrence": 1,
@@ -2009,58 +1722,6 @@
       "disposition": "retain"
     },
     {
-      "key": "sha256:09047f7e3ae5d124f2b0a4625759bdc59c33e5cf36fdd67c7bd1b8ae4dd82634",
-      "path": "src/optimus/acp/launch_approvals.py",
-      "symbol": "optimus.acp.launch_approvals.KeyringApprovalStore._delete_parts",
-      "kind": "except",
-      "line": 1068,
-      "column": 13,
-      "fingerprint": "sha256:cecc7cc9f421b58091b53b2db1a8e08406fb28a6a65ab2fb740f4ede22bbd50d",
-      "occurrence": 1,
-      "caught": "ApprovalError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:be5ae5a2006e05fb756872b8be4f2d9504f4a02f90d0059349560048a61c328d",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_reviewed",
-      "owning_issue": 334,
-      "behavior_owner": "ACP multipart approval cleanup",
-      "rationale": "Secondary part deletion failures are tolerated once their publication reference is gone. The lock holds across publication and old-part cleanup, so stale isolated parts cannot authorize launches.",
-      "evidence": "launch_approvals.py:908-930,970-988",
-      "disposition": "contain"
-    },
-    {
-      "key": "sha256:55c49189e7b89ed71c8fc9d4595ba709d6a2207275ee8cb351b00a194d53112f",
-      "path": "src/optimus/acp/launch_approvals.py",
-      "symbol": "optimus.acp.launch_approvals.KeyringApprovalStore._rollback",
-      "kind": "except",
-      "line": 1179,
-      "column": 13,
-      "fingerprint": "sha256:cecc7cc9f421b58091b53b2db1a8e08406fb28a6a65ab2fb740f4ede22bbd50d",
-      "occurrence": 1,
-      "caught": "ApprovalError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:ec8a0fea81820735600af336e9c001a1c924616ea0780984278de300e4bf95c0",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_reviewed",
-      "owning_issue": 334,
-      "behavior_owner": "ACP multipart approval rollback",
-      "rationale": "Deleting a new part is best effort after the confirmed or unknown publication disposition has already been selected. A failed part cleanup leaves an unknown verdict unknown and callers receive typed remediation.",
-      "evidence": "launch_approvals.py:990-1041; tests/unit/acp/test_launch_approvals_multipart.py:861",
-      "disposition": "contain"
-    },
-    {
       "key": "sha256:dc5f742ecc5335c9881150d641d828b047d312b81575a869d9a31b960b6bc5b1",
       "path": "src/optimus/acp/launch_audit.py",
       "symbol": "optimus.acp.launch_audit.append_launch_audit_event",
@@ -2336,37 +1997,11 @@
       "disposition": "translate"
     },
     {
-      "key": "sha256:492bc515ad7c1c0f828896244ab3b95910fbda9b6649bf145b243f425df4daf6",
-      "path": "src/optimus/acp/ndjson_subprocess_session.py",
-      "symbol": "optimus.acp.ndjson_subprocess_session.NdjsonSubprocessSession.close_stdin",
-      "kind": "except",
-      "line": 113,
-      "column": 13,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 1,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:42ec7d3f04f23a168a5389131f571809bd0b084e433ee62d9b768141674a2fe3",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_reviewed",
-      "owning_issue": 334,
-      "behavior_owner": "ACP subprocess driver shutdown",
-      "rationale": "A child already closing its stdin pipe can raise OSError while the parent closes the buffered stream. Closing is best effort; process/reader lifetime remains with the driver's teardown.",
-      "evidence": "ndjson_subprocess_session.py:86-113,300-315",
-      "disposition": "contain"
-    },
-    {
       "key": "sha256:f89bcf8afd391dc61fb45f9efdcab2ef4ca8d49d01845ece4359cdda3dea7c16",
       "path": "src/optimus/acp/ndjson_subprocess_session.py",
       "symbol": "optimus.acp.ndjson_subprocess_session.NdjsonSubprocessSession._read_stdout",
       "kind": "except",
-      "line": 243,
+      "line": 242,
       "column": 17,
       "fingerprint": "sha256:fb2269d015f4564c25743272b65eaa999ba74b17efa5de85f92b413b2eafe4ab",
       "occurrence": 1,
@@ -2387,7 +2022,7 @@
       "path": "src/optimus/acp/ndjson_subprocess_session.py",
       "symbol": "optimus.acp.ndjson_subprocess_session.NdjsonSubprocessSession._read_stdout",
       "kind": "except",
-      "line": 246,
+      "line": 245,
       "column": 9,
       "fingerprint": "sha256:a7d23d0dc9f7f3a242ea740acb8f1e74877dc7303ec358af4a04c68d50ec4316",
       "occurrence": 1,
@@ -2413,7 +2048,7 @@
       "path": "src/optimus/acp/ndjson_subprocess_session.py",
       "symbol": "optimus.acp.ndjson_subprocess_session.NdjsonSubprocessSession._read_stderr",
       "kind": "except",
-      "line": 261,
+      "line": 260,
       "column": 13,
       "fingerprint": "sha256:2273cc3686292eb430db5d2657755883070d84cb3d707eceab3c727ab6de5f60",
       "occurrence": 1,
@@ -2439,7 +2074,7 @@
       "path": "src/optimus/acp/ndjson_subprocess_session.py",
       "symbol": "optimus.acp.ndjson_subprocess_session.NdjsonSubprocessSession._retain_stderr",
       "kind": "except",
-      "line": 288,
+      "line": 287,
       "column": 13,
       "fingerprint": "sha256:c353c403e238ba6106b990e7fe0f0f207ec5c767a6a6d080248367af8af64698",
       "occurrence": 1,
@@ -2458,32 +2093,6 @@
       "behavior_owner": "ACP subprocess driver stderr redaction",
       "rationale": "A failed sanitizer discards that stderr line and increments only the bounded omitted count. No unsanitized exception/line text is persisted into the rolling diagnostic.",
       "evidence": "ndjson_subprocess_session.py:278-298",
-      "disposition": "contain"
-    },
-    {
-      "key": "sha256:636089af3bbc27ee8252768dc4c02612fe3a1e8b5f4f89f0f3c7c1d09462dd87",
-      "path": "src/optimus/acp/ndjson_subprocess_session.py",
-      "symbol": "optimus.acp.ndjson_subprocess_session.NdjsonSubprocessSession._fail_subprocess_exited",
-      "kind": "except",
-      "line": 314,
-      "column": 9,
-      "fingerprint": "sha256:e3aa470befb1f4b62f6e737a5117cc6747bb6075a91797f9b1f5490062b13085",
-      "occurrence": 1,
-      "caught": "subprocess.TimeoutExpired",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:1c373ea0fe86b8e729338c54d1de43f818e49b869105600864f6b01f41752b99",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_reviewed",
-      "owning_issue": 334,
-      "behavior_owner": "ACP subprocess driver exit observation",
-      "rationale": "A process wait timeout keeps the exit status unestablished and still attempts a bounded stderr join. The formatted disposition reports closing if poll cannot establish an exit code.",
-      "evidence": "ndjson_subprocess_session.py:300-325",
       "disposition": "contain"
     },
     {
@@ -2876,37 +2485,11 @@
       "disposition": "contain"
     },
     {
-      "key": "sha256:1787dd9ca8d5323f7be342cc772f20a129f38b3c29a91f0f207baacdfc550d73",
-      "path": "src/optimus/acp/process_lifecycle.py",
-      "symbol": "optimus.acp.process_lifecycle.ProcessLifecycle._post_stop",
-      "kind": "except",
-      "line": 149,
-      "column": 9,
-      "fingerprint": "sha256:4e25fd188626c6acc340b64514c7ac45ecc7a809490282336fb8b2753d6f3057",
-      "occurrence": 1,
-      "caught": "RuntimeError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:cffa5de53413d912d9fd158b0f36cc330f6ac64aecda8d75770a3aa7089c2c65",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 334,
-      "behavior_owner": "ACP stop signal and closed event loop",
-      "rationale": "A loop shutdown race while posting a stop callback leaves the first stop reason and pending state recorded. It neither invents a cleanup observation nor tries to create replacement work during process exit.",
-      "evidence": "process_lifecycle.py:127\u2013161,195\u2013206,227\u2013236",
-      "disposition": "contain"
-    },
-    {
       "key": "sha256:e4dbaf6f19b9188a20275cf107f1d4072037fff13e4ec4ff6b24259e174e48a9",
       "path": "src/optimus/acp/process_lifecycle.py",
       "symbol": "optimus.acp.process_lifecycle.ProcessLifecycle._consume_result",
       "kind": "except",
-      "line": 196,
+      "line": 194,
       "column": 9,
       "fingerprint": "sha256:e862b953e5cffea53d4732b3d507e5cc0ebdba8c5cd44bec6349edec5d441e29",
       "occurrence": 1,
@@ -2932,7 +2515,7 @@
       "path": "src/optimus/acp/process_lifecycle.py",
       "symbol": "optimus.acp.process_lifecycle.ProcessLifecycle.report_incomplete",
       "kind": "suppress",
-      "line": 215,
+      "line": 213,
       "column": 18,
       "fingerprint": "sha256:e5b7f18960d8d0a733ffb7f01de27c5f2aa772c876866c043d33026b43fb276c",
       "occurrence": 1,
@@ -6531,7 +6114,7 @@
       "path": "src/optimus/context/memory_continuity.py",
       "symbol": "optimus.context.memory_continuity.Continuity._episode",
       "kind": "except",
-      "line": 226,
+      "line": 225,
       "column": 9,
       "fingerprint": "sha256:19d90f1995c2ed1f874fe4071df921a6ca3961dadfc0cbddb71abe1da5de2ca4",
       "occurrence": 1,
@@ -7108,7 +6691,7 @@
       "path": "src/optimus/mcp/client_catalog.py",
       "symbol": "optimus.mcp.client_catalog.ClientMcpSessionService.ensure_server",
       "kind": "except",
-      "line": 798,
+      "line": 797,
       "column": 9,
       "fingerprint": "sha256:71b4da7c411cb0a13390bfbaf025f5f8ca3fa4ac534f191a324776bee5839e33",
       "occurrence": 1,
@@ -7811,7 +7394,7 @@
       "path": "src/optimus/mcp/client_supervisor.py",
       "symbol": "optimus.mcp.client_supervisor.MCPAsyncSupervisor.start",
       "kind": "except",
-      "line": 89,
+      "line": 90,
       "column": 13,
       "fingerprint": "sha256:ea29e175cb0d62bd9d228283c97f16ffe807d6981b51c517dbda8802c36ace2d",
       "occurrence": 1,
@@ -7833,7 +7416,7 @@
       "path": "src/optimus/mcp/client_supervisor.py",
       "symbol": "optimus.mcp.client_supervisor.MCPAsyncSupervisor.submit",
       "kind": "except",
-      "line": 116,
+      "line": 117,
       "column": 9,
       "fingerprint": "sha256:7d556e2b278bbeb8b4bf083c1bac6a571f3d7bfc30c5d31b8afd66dd1acd1593",
       "occurrence": 1,
@@ -7848,33 +7431,6 @@
       "rationale": "For a worker failure racing shutdown, normalize to SUPERVISOR_SHUTDOWN when the supervisor reports STOPPING or DEAD. The running case re-raises the operation's error, and the future is discarded from in-flight tracking in finally.",
       "evidence": "mcp/client_supervisor.py:104\u2013126",
       "disposition": "translate",
-      "test_scope": "Read-only source assessment. No branch coverage inferred."
-    },
-    {
-      "key": "sha256:c7eacfaaee5b692ba5de4cc8db8fa16b0b4393a1c647dfaf18bf3afba055d245",
-      "path": "src/optimus/mcp/client_supervisor.py",
-      "symbol": "optimus.mcp.client_supervisor.MCPAsyncSupervisor.close",
-      "kind": "except",
-      "line": 142,
-      "column": 17,
-      "fingerprint": "sha256:4e25fd188626c6acc340b64514c7ac45ecc7a809490282336fb8b2753d6f3057",
-      "occurrence": 1,
-      "caught": "RuntimeError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:5218f83e753b796fbd88529d54a87775719cb7410972f111c92548b43d6cf1e3",
-      "review_state": "source_reviewed",
-      "source_review_status": "source-reviewed",
-      "owning_issue": 334,
-      "behavior_owner": "Client MCP supervisor stop-signal race",
-      "rationale": "The loop can close between is_closed and call_soon_threadsafe. A RuntimeError from that stop signal is contained, while joining and finalization still require the captured generation's physical thread end and closed loop.",
-      "evidence": "mcp/client_supervisor.py:128\u2013152,172\u2013195",
-      "disposition": "contain",
       "test_scope": "Read-only source assessment. No branch coverage inferred."
     },
     {
@@ -8235,7 +7791,7 @@
       "path": "src/optimus/runtime/process_tree.py",
       "symbol": "optimus.runtime.process_tree.popen",
       "kind": "except",
-      "line": 142,
+      "line": 143,
       "column": 5,
       "fingerprint": "sha256:e49d2b1a48d8743e1f5277d0df57787f4550d384c322769aad2fd7b6812f82cd",
       "occurrence": 1,
@@ -8257,7 +7813,7 @@
       "path": "src/optimus/runtime/process_tree.py",
       "symbol": "optimus.runtime.process_tree.popen",
       "kind": "except",
-      "line": 147,
+      "line": 148,
       "column": 5,
       "fingerprint": "sha256:c7e8caca53c618f8a481ee7048228ded415d5416c2ce4988b2806f0c0dc2578c",
       "occurrence": 1,
@@ -8275,38 +7831,11 @@
       "test_scope": "Read-only source assessment. No branch coverage inferred."
     },
     {
-      "key": "sha256:311a29ff951b0da13fe35ed81c1178d12e7b0661d7ca9e5e911dfe89053fec64",
-      "path": "src/optimus/runtime/process_tree.py",
-      "symbol": "optimus.runtime.process_tree.kill_tree",
-      "kind": "except",
-      "line": 168,
-      "column": 9,
-      "fingerprint": "sha256:df040f306d23f0c5b7af710fcd6a44d28e65f1b638ef9e746f73b3708948ceac",
-      "occurrence": 1,
-      "caught": "ProcessLookupError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:27028d021966f0103fc2faff81321a5761780a8957ebaf2ff0828debed43e34b",
-      "review_state": "source_reviewed",
-      "source_review_status": "source-reviewed",
-      "owning_issue": 334,
-      "behavior_owner": "POSIX process-group termination",
-      "rationale": "ProcessLookupError during SIGKILL of the registered process group means it already exited. Other failures can reach the cleanup caller, and non-managed processes are rejected before signaling.",
-      "evidence": "runtime/process_tree.py:152\u2013165",
-      "disposition": "contain",
-      "test_scope": "Read-only source assessment. No branch coverage inferred."
-    },
-    {
       "key": "sha256:7b7fb3dd4d7ce6e9532258f0425994b299d3e4ce1f2cfeb00ecab0c1c255248a",
       "path": "src/optimus/runtime/process_tree.py",
       "symbol": "optimus.runtime.process_tree._abandon",
       "kind": "except",
-      "line": 255,
+      "line": 254,
       "column": 9,
       "fingerprint": "sha256:3ce13a2244c135af262b140649a11190d7f1d7730fd003602adaf48c2d1ac3d7",
       "occurrence": 1,
@@ -8333,7 +7862,7 @@
       "path": "src/optimus/runtime/process_tree.py",
       "symbol": "optimus.runtime.process_tree._abandon",
       "kind": "except",
-      "line": 259,
+      "line": 258,
       "column": 9,
       "fingerprint": "sha256:13deaf9bfedfd047fd125085e564a8dc50b5dd19be13beac46c6567acc7bf217",
       "occurrence": 1,
@@ -8600,7 +8129,7 @@
       "path": "src/optimus_file_lock/__init__.py",
       "symbol": "optimus_file_lock.FileLock.acquire",
       "kind": "except",
-      "line": 117,
+      "line": 118,
       "column": 9,
       "fingerprint": "sha256:bc6d2a79deaaf93652247bed621d5ccc4f20ec3b6a47ff6940117f2c9ec9d97b",
       "occurrence": 1,
@@ -8689,37 +8218,11 @@
       "disposition": "contain"
     },
     {
-      "key": "sha256:d1a8244b29c672dc5ce96ed8937057eafb2c1b01ed4a3058cb2bcac830305a9a",
-      "path": "src/optimus_gateway/memory_store.py",
-      "symbol": "optimus_gateway.memory_store.Link.cut",
-      "kind": "except",
-      "line": 128,
-      "column": 17,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 1,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:29e5699a94a0bb3b53f6c4fdaa07289354a2d0800d449ea73569ba1066325641",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 334,
-      "behavior_owner": "Redis memory deadline",
-      "rationale": "The deadline revokes the current link budget first. An OS shutdown failure still proceeds to socket close, the operation used to unblock a Windows read; later use needs a new verified generation.",
-      "evidence": "memory_store.py:113\u2013124,183\u2013198",
-      "disposition": "contain"
-    },
-    {
       "key": "sha256:a178b5a9655c659b2401d5299a5ab0655fc18a9bfb167514a084cccf472b0d33",
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store._pipeline",
       "kind": "except",
-      "line": 280,
+      "line": 278,
       "column": 9,
       "fingerprint": "sha256:a71f64a5e37ad64c950a50f042158f5b8a088c4fdbd01b686fcf57a8e2ff4788",
       "occurrence": 1,
@@ -8741,32 +8244,6 @@
       "disposition": "contain"
     },
     {
-      "key": "sha256:ddb0ee24a71ada58c287a8b3dcf0ce304adfeb0d89431244722375cb857a1e3a",
-      "path": "src/optimus_gateway/memory_store.py",
-      "symbol": "optimus_gateway.memory_store.MemoryStore._served",
-      "kind": "except",
-      "line": 1307,
-      "column": 13,
-      "fingerprint": "sha256:69c40317814bf4cfafb094e090ef4c3999c9272687cb2acdc11dfac15a0b087c",
-      "occurrence": 1,
-      "caught": "msc.MemoryRequestError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:2213851a89b85f0ad74406b8b7b071c3dc2765441e224d25e07c39c99ec36a5e",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 334,
-      "behavior_owner": "Redis confirmed memory reads",
-      "rationale": "Reconciliation is an opportunistic write. A typed refusal keeps the read bounded to the confirmed watermark; the subsequent read still takes its lock and checks link identity and deadlines before serving.",
-      "evidence": "memory_store.py:970\u20131002,729\u2013759",
-      "disposition": "contain"
-    },
-    {
       "review_state": "source_reviewed",
       "source_review_status": "source_reviewed",
       "owning_issue": 334,
@@ -8775,7 +8252,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore.episode_compare",
       "kind": "except",
-      "line": 1424,
+      "line": 1421,
       "column": 9,
       "fingerprint": "sha256:11c855d15ec12488712b46e1456049b24c0b857b82a63a76a99807fd9d488b9c",
       "occurrence": 1,
@@ -8800,7 +8277,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore.episodes",
       "kind": "except",
-      "line": 1467,
+      "line": 1464,
       "column": 13,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -8825,7 +8302,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore.episode_held",
       "kind": "except",
-      "line": 1501,
+      "line": 1498,
       "column": 13,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -8850,7 +8327,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStore._op_episode_purge",
       "kind": "except",
-      "line": 1531,
+      "line": 1528,
       "column": 9,
       "fingerprint": "sha256:6299a8767c76f659ef08003c25477efd76fb3dbc8f6a9792c9a592c29402d911",
       "occurrence": 1,
@@ -8875,7 +8352,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService.held",
       "kind": "except",
-      "line": 2045,
+      "line": 2042,
       "column": 17,
       "fingerprint": "sha256:46b9d31c2372c205f2d8ee5b83f518d7eefe610556d22fa2286df524e7d8df8d",
       "occurrence": 1,
@@ -8900,7 +8377,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService._archive_only",
       "kind": "except",
-      "line": 2075,
+      "line": 2072,
       "column": 9,
       "fingerprint": "sha256:57456e8e01bafdba58a9f8963cdbf7a0098251a89c1910ca96f986692ffd6ae7",
       "occurrence": 1,
@@ -8921,7 +8398,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.MemoryStoreService._serve",
       "kind": "except",
-      "line": 2126,
+      "line": 2123,
       "column": 9,
       "fingerprint": "sha256:5cdcb570481c02d3d26f1c797cffa6579ed549bfef3e46f153681d10ac7c4a45",
       "occurrence": 1,
@@ -8947,7 +8424,7 @@
       "path": "src/optimus_gateway/memory_store.py",
       "symbol": "optimus_gateway.memory_store.build_memory_store_service",
       "kind": "except",
-      "line": 2149,
+      "line": 2146,
       "column": 5,
       "fingerprint": "sha256:c961be26ca877e6f87fcd51c7de4680499efb2b93a97c40e2418dd7c3cd41310",
       "occurrence": 1,
@@ -9390,7 +8867,7 @@
       "path": "src/optimus_gateway/upstream_client.py",
       "symbol": "optimus_gateway.upstream_client.call_with_upstream_retry",
       "kind": "except",
-      "line": 319,
+      "line": 317,
       "column": 9,
       "fingerprint": "sha256:b53d2d2ef4b438ce1d031724e23708941479d5b4e968767dac686c85f6a75244",
       "occurrence": 1,
@@ -9411,7 +8888,7 @@
       "path": "src/optimus_gateway/upstream_client.py",
       "symbol": "optimus_gateway.upstream_client._WatchesConnect.__init__.create_watched",
       "kind": "except",
-      "line": 653,
+      "line": 651,
       "column": 13,
       "fingerprint": "sha256:a0ba1d069773e1b5842de0d86569217dc0613c008a825a76e0418e5afed2b8b6",
       "occurrence": 1,
@@ -9518,32 +8995,6 @@
       "disposition": "re-raise",
       "implementation_state": "follow_up",
       "follow_up_delivery": "merged_upstream"
-    },
-    {
-      "key": "sha256:96e87dc4883f31534fc6eb250e1c677c55e0419d01cf5e2ca0cf18ceee3734b9",
-      "path": "src/optimus_security/durable_outbox.py",
-      "symbol": "optimus_security.durable_outbox.StreamWriter._abandon_segment",
-      "kind": "except",
-      "line": 469,
-      "column": 13,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 1,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "prior_inventory_key": "sha256:000a941447e14ab067181b2fd9a3663d6977f7f762d664e68b6d3b3abae3f657",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 334,
-      "behavior_owner": "Outbox segment abandonment",
-      "rationale": "A failed handle close is secondary once an outbox segment is abandoned. The writer drops the segment reference and leaves its bytes for verified scanning; this catch does not claim durability or advance the confirmed sequence.",
-      "evidence": "durable_outbox.py:437\u2013459",
-      "disposition": "contain"
     },
     {
       "key": "sha256:a6e7b63d936aead5f1bf804b6bf855056ea043a523296d1b63038171c7c6c193",
@@ -9752,15 +9203,237 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:df4cb478218165759be03022eb622f21802ca8c9",
-    "previous_source_pin": "git-sha1:c23650196f7e0a3f0f7a02af927d7db9e88ccd22",
-    "previous_report_sha256": "sha256:229d34c19a77cd1957f03503d9758ff1b66c5f69ff536839ec3d2f8586ff30c7",
-    "preserved_rows": 381,
-    "relocated_rows": 11,
-    "reviewed_successor_rows": 0,
+    "source_pin": "git-sha1:8a302bdd096bdf4022a32d1c5c48ef1538dbd90a",
+    "previous_source_pin": "git-sha1:df4cb478218165759be03022eb622f21802ca8c9",
+    "previous_report_sha256": "sha256:53670bdd79427393fd50af389a2202159ae641a39118c8aa7fe10a093c55c033",
+    "preserved_rows": 322,
+    "relocated_rows": 47,
+    "reviewed_successor_rows": 3,
     "added_rows": 0,
-    "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the watchdog's cut takes the descriptor before its shutdown, on top of the source pin. 11 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    "retired_with_no_successor": 20,
+    "branch_scope": "Rows describe #324's SIM tranche (agent/claude/issue324-sim-tranche) on top of the source pin: 21 of the 23 SIM105 sites became contextlib.suppress with the same exception classes. The one broad site (the startup shutdown diagnostic) and the two broad catches that enclose a converted site keep their reviews and dispositions. The other 20 catch only narrow classes; the inventory holds a narrow except only while SIM105 flags it and never a narrow suppress, so their rows retire with the behavior unchanged. Each keeps its owner and disposition below. The two outbound_writer.py sites are byte-pinned and stay. The config digest is unchanged.",
+    "branch_rebindings": [
+      {
+        "prior_key": "sha256:1b7bc030702ac2d721a8237188284e635788ffed7a87ae2efa56b073c6b6fac9",
+        "current_key": "sha256:75df82c2f8346accb16f4181d1fe25366d84d2e2417fa02de6d99376dd9ef655",
+        "owning_issue": 334,
+        "change_issue": 324
+      },
+      {
+        "prior_key": "sha256:9b61ad12ea9acf766964a6c633a5f1860020b51b245362944beb5c21cdf7a695",
+        "current_key": "sha256:a8566ef03737c9fceb3b2a61a29a521ba9d494d77cd70915c5138519655b4635",
+        "owning_issue": 334,
+        "change_issue": 324
+      },
+      {
+        "prior_key": "sha256:3b85b11c09aca0553b809e52c2dd0d3b19b59a43ddf23ee3bab3a059834edf8f",
+        "current_key": "sha256:f5428961500f81b8e8f57c62c87c2f98393edba0f60cfce01eb1ca27d2b07ed7",
+        "owning_issue": 334,
+        "change_issue": 324
+      }
+    ],
+    "branch_retirements": [
+      {
+        "prior_key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
+        "path": "src/context_engine/index_worker.py",
+        "symbol": "context_engine.index_worker.IndexWorker._release",
+        "prior_line": 204,
+        "caught": "(StorageUnavailableError, StorageRefusedError)",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:e74b79ae06120c86e60c5b732d5c936f60ec7b050973b9ae9c7d3916c2c0c28e",
+        "path": "src/evidence_handoff/redaction/private_files.py",
+        "symbol": "evidence_handoff.redaction.private_files.PrivateFileHandle.close",
+        "prior_line": 71,
+        "caught": "OSError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:afbfd17965ecaeb418c0482c5d282fcb157a011df235bbbef40e38383e7f787e",
+        "path": "src/evidence_handoff/redaction/private_files.py",
+        "symbol": "evidence_handoff.redaction.private_files.create_private_staging_file",
+        "prior_line": 220,
+        "caught": "OSError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:50a51cd119e3a48486d23dc3545e53cfcdf5a47970a2b7c3d85e3bcd12dabb60",
+        "path": "src/evidence_handoff/redaction/private_files.py",
+        "symbol": "evidence_handoff.redaction.private_files.create_private_staging_file",
+        "prior_line": 235,
+        "caught": "OSError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:2b159242d0bedc89b71b54672a6f39aca1c7a0d59ef3843a0276be042e5ca7d5",
+        "path": "src/evidence_handoff_runtime/integrity.py",
+        "symbol": "evidence_handoff_runtime.integrity.IntegrityLatch.persist",
+        "prior_line": 170,
+        "caught": "OSError",
+        "disposition": "retain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:52e888a7cebf59e153a53a65622984796b43e4e43a86fd0b3d8db20e32c6009b",
+        "path": "src/evidence_handoff_runtime/integrity.py",
+        "symbol": "evidence_handoff_runtime.integrity.IntegrityLatch.persist",
+        "prior_line": 175,
+        "caught": "OSError",
+        "disposition": "retain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:80b119408273b29bb4df98a2124f490746bc9923d5f32efa7747c98d8207a86c",
+        "path": "src/evidence_handoff_runtime/service.py",
+        "symbol": "evidence_handoff_runtime.service._write_json_private",
+        "prior_line": 160,
+        "caught": "OSError",
+        "disposition": "report",
+        "owning_backlog_record": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY",
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:2d9cbf5e24670702f3f201972d549bcdac71dcc63527e654bda93cf9ad6d6cb4",
+        "path": "src/evidence_handoff_runtime/service.py",
+        "symbol": "evidence_handoff_runtime.service._write_json_private",
+        "prior_line": 165,
+        "caught": "OSError",
+        "disposition": "report",
+        "owning_backlog_record": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY",
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:d180781a0cd0e146dffab8de681f4f0d126340704c2bcc3e6af8646c8cd73ed5",
+        "path": "src/evidence_handoff_runtime/service.py",
+        "symbol": "evidence_handoff_runtime.service.LedgerService.start",
+        "prior_line": 307,
+        "caught": "OSError",
+        "disposition": "report",
+        "owning_backlog_record": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY",
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:c4dc56b9cc8f02a918ec0ca8faf44b575add87b1ea73da8d2625d8757d9793dc",
+        "path": "src/evidence_handoff_runtime/service_cli.py",
+        "symbol": "evidence_handoff_runtime.service_cli._serve",
+        "prior_line": 51,
+        "caught": "OSError",
+        "disposition": "report",
+        "owning_backlog_record": "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY",
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:09047f7e3ae5d124f2b0a4625759bdc59c33e5cf36fdd67c7bd1b8ae4dd82634",
+        "path": "src/optimus/acp/launch_approvals.py",
+        "symbol": "optimus.acp.launch_approvals.KeyringApprovalStore._delete_parts",
+        "prior_line": 1068,
+        "caught": "ApprovalError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:55c49189e7b89ed71c8fc9d4595ba709d6a2207275ee8cb351b00a194d53112f",
+        "path": "src/optimus/acp/launch_approvals.py",
+        "symbol": "optimus.acp.launch_approvals.KeyringApprovalStore._rollback",
+        "prior_line": 1179,
+        "caught": "ApprovalError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:492bc515ad7c1c0f828896244ab3b95910fbda9b6649bf145b243f425df4daf6",
+        "path": "src/optimus/acp/ndjson_subprocess_session.py",
+        "symbol": "optimus.acp.ndjson_subprocess_session.NdjsonSubprocessSession.close_stdin",
+        "prior_line": 113,
+        "caught": "OSError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:636089af3bbc27ee8252768dc4c02612fe3a1e8b5f4f89f0f3c7c1d09462dd87",
+        "path": "src/optimus/acp/ndjson_subprocess_session.py",
+        "symbol": "optimus.acp.ndjson_subprocess_session.NdjsonSubprocessSession._fail_subprocess_exited",
+        "prior_line": 314,
+        "caught": "subprocess.TimeoutExpired",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:1787dd9ca8d5323f7be342cc772f20a129f38b3c29a91f0f207baacdfc550d73",
+        "path": "src/optimus/acp/process_lifecycle.py",
+        "symbol": "optimus.acp.process_lifecycle.ProcessLifecycle._post_stop",
+        "prior_line": 149,
+        "caught": "RuntimeError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:c7eacfaaee5b692ba5de4cc8db8fa16b0b4393a1c647dfaf18bf3afba055d245",
+        "path": "src/optimus/mcp/client_supervisor.py",
+        "symbol": "optimus.mcp.client_supervisor.MCPAsyncSupervisor.close",
+        "prior_line": 142,
+        "caught": "RuntimeError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:311a29ff951b0da13fe35ed81c1178d12e7b0661d7ca9e5e911dfe89053fec64",
+        "path": "src/optimus/runtime/process_tree.py",
+        "symbol": "optimus.runtime.process_tree.kill_tree",
+        "prior_line": 168,
+        "caught": "ProcessLookupError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:d1a8244b29c672dc5ce96ed8937057eafb2c1b01ed4a3058cb2bcac830305a9a",
+        "path": "src/optimus_gateway/memory_store.py",
+        "symbol": "optimus_gateway.memory_store.Link.cut",
+        "prior_line": 128,
+        "caught": "OSError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:ddb0ee24a71ada58c287a8b3dcf0ce304adfeb0d89431244722375cb857a1e3a",
+        "path": "src/optimus_gateway/memory_store.py",
+        "symbol": "optimus_gateway.memory_store.MemoryStore._served",
+        "prior_line": 1307,
+        "caught": "msc.MemoryRequestError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      },
+      {
+        "prior_key": "sha256:96e87dc4883f31534fc6eb250e1c677c55e0419d01cf5e2ca0cf18ceee3734b9",
+        "path": "src/optimus_security/durable_outbox.py",
+        "symbol": "optimus_security.durable_outbox.StreamWriter._abandon_segment",
+        "prior_line": 469,
+        "caught": "OSError",
+        "disposition": "contain",
+        "owning_issue": 334,
+        "reason": "narrow_suppress"
+      }
+    ]
   },
   "inventory_refresh_history": [
     {
@@ -10262,6 +9935,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the fsync recheck's watchdog-cut classification on top of the source pin. 0 sites moved; no site was added or retired; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:df4cb478218165759be03022eb622f21802ca8c9",
+      "previous_source_pin": "git-sha1:c23650196f7e0a3f0f7a02af927d7db9e88ccd22",
+      "previous_report_sha256": "sha256:229d34c19a77cd1957f03503d9758ff1b66c5f69ff536839ec3d2f8586ff30c7",
+      "preserved_rows": 381,
+      "relocated_rows": 11,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the watchdog's cut takes the descriptor before its shutdown, on top of the source pin. 11 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
     }
   ]
 }

@@ -541,3 +541,43 @@ def test_hidden_entries_not_disclosed_in_page_or_unread() -> None:
     assert not hasattr(page, "hidden_count")
     assert getattr(page, "global_entry_count", None) in {None, 0}
     assert [e.sequence for e in page.entries] == [2]
+
+
+@pytest.mark.parametrize(("cursor", "refused"), [(6, True), (4, False)])
+def test_read_refuses_only_a_cursor_past_both_confirmed_and_head(cursor: int, refused: bool) -> None:
+    from evidence_handoff_runtime.delivery import DeliveryError, DeliveryService
+
+    store = MagicMock()
+    store.current_status.return_value = MagicMock(ledger_instance_id="ledger-inst-1", last_committed=5)
+    store.get_cursor.return_value = MagicMock(confirmed_sequence=3, chain_head_sha256=None)
+    store.verify_unfiltered_range.side_effect = DeliveryError("got_past_the_cursor_check")
+    with pytest.raises(DeliveryError, match="cursor_ahead_of_head" if refused else "got_past_the_cursor_check"):
+        DeliveryService(store=store).read_entries(
+            principal_id="principal-impl",
+            agent_id="implementer-1",
+            ledger_instance_id="ledger-inst-1",
+            cursor=cursor,
+            supported_schemas=frozenset({"review-ruling.v1"}),
+        )
+
+
+@pytest.mark.parametrize("expires_at", ["2026-08-09T12:00:00", datetime(2026, 8, 9, 12, 0, 0, tzinfo=UTC)])
+def test_stored_token_expiry_reads_back_as_utc_from_text_or_datetime(expires_at: object) -> None:
+    from evidence_handoff_runtime.store import PostgresLedgerStore
+
+    witness = {"ledger_instance_id": "ledger-inst-1", "last_committed": 3}
+    token = PostgresLedgerStore(conninfo="host=unused", ledger_instance_id="ledger-inst-1")._token_from_payload(
+        {
+            "token_id": "tok-1",
+            "principal_id": "principal-reader",
+            "agent_id": "implementer-1",
+            "ledger_instance_id": "ledger-inst-1",
+            "previous_cursor": 0,
+            "previous_witness": witness,
+            "watermark": 3,
+            "resulting_witness": witness,
+            "page_digest": "page",
+            "expires_at": expires_at,
+        }
+    )
+    assert token.expires_at == datetime(2026, 8, 9, 12, 0, 0, tzinfo=UTC)

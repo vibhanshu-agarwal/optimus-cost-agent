@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import os
 import re
 import secrets
@@ -146,10 +147,8 @@ def _stop_startup_gateway(gateway: LocalGatewayProcess, lifecycle: ProcessLifecy
             failure.__dict__["_optimus_pending_gateway"] = gateway
         failure.__dict__["_optimus_cleanup_stages"] = ("gateway",)
         failure.__dict__["_optimus_cleanup_only"] = primary is None and isinstance(exc, Exception)
-        try:
+        with contextlib.suppress(BaseException):
             _print_log("optimus-agent: SHUTDOWN_FAILED stage=gateway")
-        except BaseException:
-            pass
         raise_preserving_failure(failure)
     lifecycle.record(ShutdownObservation(True, "done", 0, lifecycle.observation.failure_stages))
 

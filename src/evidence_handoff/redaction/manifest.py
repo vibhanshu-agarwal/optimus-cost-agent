@@ -118,7 +118,4 @@ def manifest_canary_scan(
         path_aliases=(),
         policy=EVIDENCE_REDACTION_POLICY,
     )
-    for secret in known_secrets:
-        if secret and secret in str(result.value):
-            return False
-    return True
+    return not any(secret and secret in str(result.value) for secret in known_secrets)

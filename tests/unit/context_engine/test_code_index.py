@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import MagicMock
 
 import pytest
 
 pytest.importorskip("tree_sitter")
 
 from context_engine.code_index import MAX_PROSE_CHARS, language_for, parse_file, path_id, split_terms  # noqa: E402
+from context_engine.index_worker import BATCH_BYTES, BATCH_RECORDS, IndexWorker, _Batch  # noqa: E402
 
 _PY = b'''"""DOCCANARY"""
 from pkg.mod import thing
@@ -267,3 +269,23 @@ def test_ordinary_prose_survives_and_a_code_blocks_names_are_terms() -> None:
 def test_prose_after_a_closed_html_block_stays() -> None:
     text = "<pre>\nhidden\n</pre>\nThis sentence stays.\n"
     assert "This sentence stays." in _prose_of("a.md", text) and "hidden" not in _prose_of("a.md", text)
+
+
+@pytest.mark.parametrize(
+    ("records", "removals", "size", "force", "sent"),
+    [
+        (0, 0, 0, True, False),
+        (0, 1, 0, False, False),
+        (0, 1, 0, True, True),
+        (1, 0, 0, False, False),
+        (BATCH_RECORDS, 0, 0, False, True),
+        (1, 0, BATCH_BYTES, False, True),
+    ],
+)
+def test_a_batch_is_sent_when_it_holds_something_and_is_full_or_forced(
+    records: int, removals: int, size: int, force: bool, sent: bool
+) -> None:
+    worker = MagicMock()
+    batch = _Batch(records=[{}] * records, removals=[{}] * removals, size=size)
+    IndexWorker._flush(worker, [], batch, force=force)
+    assert worker._send.called is sent
