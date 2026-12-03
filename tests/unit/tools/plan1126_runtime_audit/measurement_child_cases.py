@@ -38,6 +38,7 @@ H5 = shutdown.H5_MEASUREMENT_ENTRY
 H9 = queue_policy.H9_MEASUREMENT_ENTRY
 MERGED = "5ea8f8f71548eb05a8562a10e98667e3d2061c4d"  # pragma: allowlist secret - historical baseline pin
 
+
 def tree(paths) -> SourceTree:
     return SourceTree({path: (CHECKOUT / path).read_text(encoding="utf-8") for path in paths})
 
@@ -72,9 +73,7 @@ def issue(entry: str, measured: SourceTree, *, paths=("tools/plan1126_runtime_au
 
 
 def counting_h5(execution, measured, inventory=None):
-    inventory = inventory if inventory is not None else shutdown.discover_shutdown_inventory(
-        measured, overlay=measured
-    )
+    inventory = inventory if inventory is not None else shutdown.discover_shutdown_inventory(measured, overlay=measured)
     calls: list[int] = []
     original = shutdown._probe_resource  # noqa: SLF001
 
@@ -84,9 +83,7 @@ def counting_h5(execution, measured, inventory=None):
 
     shutdown._probe_resource = controlled  # noqa: SLF001
     try:
-        shutdown.shutdown_schedule_observations(
-            inventory=inventory, repeats=1, source=measured, execution=execution
-        )
+        shutdown.shutdown_schedule_observations(inventory=inventory, repeats=1, source=measured, execution=execution)
         return len(calls), None
     except ExecutingSourceMismatch as exc:
         return len(calls), str(exc)
@@ -105,9 +102,7 @@ def counting_h9(execution, source, inventory=None):
 
     queue_policy.RedisRuntime = controlled
     try:
-        queue_policy.connection_health_observations(
-            inventory=inventory, source=source, execution=execution
-        )
+        queue_policy.connection_health_observations(inventory=inventory, source=source, execution=execution)
         return len(calls), None
     except ExecutingSourceMismatch as exc:
         return len(calls), str(exc)
@@ -125,13 +120,15 @@ if CASE == "underscoped_specification":
     measured = tree(entry_source_paths(H5))
     execution = issue(H5, measured, paths=("tools/plan1126_runtime_audit/source.py",))
     calls, refusal = counting_h5(execution, measured)
-    emit({
-        "requested_paths": ["tools/plan1126_runtime_audit/source.py"],
-        "bound_modules": sorted(path for path, _, _ in execution.binding.module_origins),
-        "dependencies": [name for name, _ in execution.binding.dependency_files],
-        "probe_calls": calls,
-        "refusal": refusal,
-    })
+    emit(
+        {
+            "requested_paths": ["tools/plan1126_runtime_audit/source.py"],
+            "bound_modules": sorted(path for path, _, _ in execution.binding.module_origins),
+            "dependencies": [name for name, _ in execution.binding.dependency_files],
+            "probe_calls": calls,
+            "refusal": refusal,
+        }
+    )
 
 elif CASE == "context_for_another_entry":
     h9_measured = tree(entry_source_paths(H9))
@@ -172,11 +169,11 @@ elif CASE == "probe_internal_mismatch":
     try:
         rows = shutdown.shutdown_schedule_observations(
             inventory=shutdown.discover_shutdown_inventory(measured, overlay=measured),
-            repeats=1, source=measured, execution=execution,
+            repeats=1,
+            source=measured,
+            execution=execution,
         )
-        emit({"raised": False, "probe_error_rows": sum(
-            1 for row in rows if "probe_error" in row.cause_effect
-        )})
+        emit({"raised": False, "probe_error_rows": sum(1 for row in rows if "probe_error" in row.cause_effect)})
     except ExecutingSourceMismatch as exc:
         emit({"raised": True, "refusal": str(exc), "probe_error_rows": 0})
 
@@ -191,9 +188,7 @@ elif CASE == "h5_historical_inventory":
     measured = tree(entry_source_paths(H5))
     execution = issue(H5, measured)
     historical_source = GitCommitSource(MERGED, repository=CHECKOUT)
-    historical = shutdown.discover_shutdown_inventory(
-        SourceTree({p: historical_source.read_text(p) for p in shutdown.H5_SOURCE_PATHS})
-    )
+    historical = shutdown.discover_shutdown_inventory(SourceTree({p: historical_source.read_text(p) for p in shutdown.H5_SOURCE_PATHS}))
     calls, refusal = counting_h5(execution, measured, inventory=historical)
     emit({"probe_calls": calls, "refusal": refusal})
 
@@ -210,9 +205,7 @@ elif CASE == "h9_foreign_inventory":
     measured = tree(entry_source_paths(H9))
     execution = issue(H9, measured)
     historical_source = GitCommitSource(MERGED, repository=CHECKOUT)
-    foreign = queue_policy.discover_queue_inventory(
-        SourceTree({p: historical_source.read_text(p) for p in queue_policy.H9_SOURCE_PATHS})
-    )
+    foreign = queue_policy.discover_queue_inventory(SourceTree({p: historical_source.read_text(p) for p in queue_policy.H9_SOURCE_PATHS}))
     calls, refusal = counting_h9(execution, measured, inventory=foreign)
     emit({"probe_calls": calls, "refusal": refusal})
 
@@ -256,9 +249,16 @@ elif CASE in {"s1_lowered_floor_module", "s1_lowered_floor_distribution", "h5_lo
         rows_returned = len(rows)
     except ExecutingSourceMismatch as exc:
         refusal = str(exc)
-    emit({"entry": entry, "dropped": dropped, "dropped_is_bound": dropped in bound,
-          "dropped_distribution_bound": dropped in [n for n, _ in execution.binding.dependency_files],
-          "rows_returned": rows_returned, "refusal": refusal})
+    emit(
+        {
+            "entry": entry,
+            "dropped": dropped,
+            "dropped_is_bound": dropped in bound,
+            "dropped_distribution_bound": dropped in [n for n, _ in execution.binding.dependency_files],
+            "rows_returned": rows_returned,
+            "refusal": refusal,
+        }
+    )
 
 else:  # pragma: no cover - the tests only ask for known cases
     raise SystemExit(f"unknown case {CASE!r}")

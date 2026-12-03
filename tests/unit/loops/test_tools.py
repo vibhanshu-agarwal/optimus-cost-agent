@@ -131,7 +131,7 @@ def test_read_file_range_blocks_symlink_escape(tmp_path):
     link = tmp_path / "link.txt"
     try:
         link.symlink_to(outside)
-    except (OSError, NotImplementedError):
+    except OSError, NotImplementedError:
         pytest.skip("symlink creation unsupported on this platform")
     tools = executor(tmp_path)
 

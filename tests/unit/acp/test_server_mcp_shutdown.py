@@ -117,8 +117,8 @@ async def test_primary_existing_cause_and_context_survive_three_cleanup_failures
 async def test_raising_mcp_stage_still_joins_physical_writer(tmp_path, monkeypatch, mcp_trace, faults):
     observed = _Observed(monkeypatch)
     writers = []
-    adapter_failure = _TeardownControl() if faults == "control" else (
-        asyncio.CancelledError() if faults == "cancel" else ValueError("adapter failure")
+    adapter_failure = (
+        _TeardownControl() if faults == "control" else (asyncio.CancelledError() if faults == "cancel" else ValueError("adapter failure"))
     )
     runtime_failure = RuntimeError("runtime failure")
     writer_failure = RuntimeError("writer failure")
@@ -165,10 +165,16 @@ async def test_raising_mcp_stage_still_joins_physical_writer(tmp_path, monkeypat
         assert not writers[0]._thread.is_alive(), "owned non-daemon writer was left running"
         assert observed.sequence == ["close_all", "mcp_close", "mcp_incomplete", "writer"]
         [attempt] = observed.mcp_attempts
-        assert attempt.payload == (SENTINEL_PAYLOAD if faults in {"runtime", "both"} else {
-            "sdk_closed": True, "endpoint_closed": True,
-            "supervisor_closed": True, "supervisor_state": "DEAD",
-        })
+        assert attempt.payload == (
+            SENTINEL_PAYLOAD
+            if faults in {"runtime", "both"}
+            else {
+                "sdk_closed": True,
+                "endpoint_closed": True,
+                "supervisor_closed": True,
+                "supervisor_state": "DEAD",
+            }
+        )
         if faults in {"both", "writer"}:
             assert expected.__cause__ is None
             note = next(note for note in expected.__notes__ if note.startswith("optimus cleanup stages: "))
@@ -190,10 +196,12 @@ async def test_mcp_failure_and_repeated_cancel_still_make_reader_decision(tmp_pa
     entered, release = threading.Event(), threading.Event()
     workers = []
     failure = ValueError("mcp failure")
+
     class Writer(DedicatedOutboundWriter):
         def start(self):
             super().start()
             workers.append(self)
+
         def close_and_join(self):
             super().close_and_join()
             if writer_fault:
@@ -585,7 +593,7 @@ class _AcknowledgingStream:
 
         try:
             await asyncio.wait_for(_poll(), timeout=timeout)
-        except (TimeoutError, asyncio.TimeoutError):
+        except TimeoutError, asyncio.TimeoutError:
             return False
         return True
 
@@ -664,9 +672,7 @@ async def test_eof_with_absent_runtime_is_clean_and_reports_nothing(tmp_path, mo
     assert _reader_records(mcp_trace) == []
 
 
-async def test_eof_with_clean_runtime_consumes_a_complete_outcome_and_reports_nothing(
-    tmp_path, monkeypatch, mcp_trace
-):
+async def test_eof_with_clean_runtime_consumes_a_complete_outcome_and_reports_nothing(tmp_path, monkeypatch, mcp_trace):
     observed = _Observed(monkeypatch)
     runtime = _clean_runtime()
     srv = _server(tmp_path, observed.wrap_runtime(runtime))
@@ -684,9 +690,7 @@ async def test_eof_with_clean_runtime_consumes_a_complete_outcome_and_reports_no
     assert _mcp_records(mcp_trace) == []
 
 
-async def test_eof_with_pending_runtime_reports_incomplete_once_with_stage_payload(
-    tmp_path, monkeypatch, mcp_trace
-):
+async def test_eof_with_pending_runtime_reports_incomplete_once_with_stage_payload(tmp_path, monkeypatch, mcp_trace):
     """A supervisor still draining at the decision is non-clean: one diagnostic, real state."""
     observed = _Observed(monkeypatch)
     held = _start_held_supervisor()
@@ -764,9 +768,7 @@ async def test_reader_incomplete_with_clean_runtime_reports_only_the_reader(tmp_
     assert len(_reader_records(mcp_trace)) == 1
 
 
-async def test_reader_incomplete_with_pending_runtime_reports_both_and_preserves_cancellation(
-    tmp_path, monkeypatch, mcp_trace
-):
+async def test_reader_incomplete_with_pending_runtime_reports_both_and_preserves_cancellation(tmp_path, monkeypatch, mcp_trace):
     observed = _Observed(monkeypatch)
     held = _start_held_supervisor()
     runtime = ClientMcpRuntime(disposition=object(), supervisor=held.supervisor, sdk_adapter=_SdkAdapter())
@@ -775,9 +777,7 @@ async def test_reader_incomplete_with_pending_runtime_reports_both_and_preserves
         outcome = await _drive_reader_incomplete(srv)
         assert outcome == "cancelled", f"the initiating cancellation must be preserved, got {outcome!r}"
         assert held.supervisor.state is MCPSupervisorState.STOPPING
-        assert observed.sequence == ["close_all", "mcp_close", "mcp_incomplete", "reader_incomplete"], (
-            observed.sequence
-        )
+        assert observed.sequence == ["close_all", "mcp_close", "mcp_incomplete", "reader_incomplete"], observed.sequence
         assert len(observed.mcp_attempts) == 1
         assert observed.mcp_attempts[0].payload["supervisor_state"] == "STOPPING"
         assert len(_mcp_records(mcp_trace)) == 1
@@ -796,9 +796,7 @@ async def test_teardown_order_mcp_then_owned_writer_then_reader_decision(tmp_pat
     try:
         outcome = await _drive_reader_incomplete(srv, writer=_PhysicalWriter())
         assert outcome == "cancelled", outcome
-        assert observed.sequence == ["close_all", "mcp_close", "mcp_incomplete", "writer", "reader_incomplete"], (
-            observed.sequence
-        )
+        assert observed.sequence == ["close_all", "mcp_close", "mcp_incomplete", "writer", "reader_incomplete"], observed.sequence
     finally:
         held.finish()
 
@@ -808,9 +806,7 @@ async def test_teardown_order_mcp_then_owned_writer_then_reader_decision(tmp_pat
 # --------------------------------------------------------------------------------------
 
 
-async def test_present_runtime_returning_none_is_not_clean_and_teardown_continues(
-    tmp_path, monkeypatch, mcp_trace
-):
+async def test_present_runtime_returning_none_is_not_clean_and_teardown_continues(tmp_path, monkeypatch, mcp_trace):
     observed = _Observed(monkeypatch)
     observed.observe_owned_writer(monkeypatch)
     srv = _server(tmp_path, observed.wrap_runtime(_NoneRuntime()))
@@ -823,9 +819,7 @@ async def test_present_runtime_returning_none_is_not_clean_and_teardown_continue
     assert len(records) == 1 and records[0]["data"] == SENTINEL_PAYLOAD
 
 
-async def test_foreign_outcome_is_not_clean_and_cannot_inject_state_into_the_diagnostic(
-    tmp_path, monkeypatch, mcp_trace
-):
+async def test_foreign_outcome_is_not_clean_and_cannot_inject_state_into_the_diagnostic(tmp_path, monkeypatch, mcp_trace):
     """A foreign object is never trusted: not its `complete`, not its stage flags, not its state."""
     observed = _Observed(monkeypatch)
     srv = _server(tmp_path, observed.wrap_runtime(_ForeignRuntime()))
@@ -906,6 +900,7 @@ async def test_observer_is_transparent_stateful_supplier_evaluated_by_the_sink_a
     """Mirror of the reviewer's probe: through the real spy and the real sink, a stateful
     supplier is evaluated zero times with tracing off and exactly once with tracing on, and
     the recorded payload IS the evaluation the sink wrote."""
+
     def probe(enabled: bool) -> None:
         path = tmp_path / ("stateful-on.ndjson" if enabled else "stateful-off.ndjson")
         configure_debug_trace(enabled=enabled, log_path=path)
@@ -1106,9 +1101,7 @@ class _FailingFieldRuntime:
         )
 
 
-async def test_completion_read_failure_is_contained_and_reported_under_cancellation(
-    tmp_path, monkeypatch, mcp_trace
-):
+async def test_completion_read_failure_is_contained_and_reported_under_cancellation(tmp_path, monkeypatch, mcp_trace):
     """RED on the reviewed candidate: reading `complete` escaped and replaced the cancellation."""
     boom = _CompletionReadFailure("completion read boom")
     observed = _Observed(monkeypatch)
@@ -1118,9 +1111,7 @@ async def test_completion_read_failure_is_contained_and_reported_under_cancellat
     assert outcome == "cancelled", f"a completion-read failure replaced the cancellation: {outcome!r}"
     # Classification failure is an INVALID result: one sentinel diagnostic, then teardown continues
     # through the owned writer and the reader decision.
-    assert observed.sequence == ["close_all", "mcp_close", "mcp_incomplete", "writer", "reader_incomplete"], (
-        observed.sequence
-    )
+    assert observed.sequence == ["close_all", "mcp_close", "mcp_incomplete", "writer", "reader_incomplete"], observed.sequence
     assert len(observed.mcp_attempts) == 1
     assert observed.mcp_attempts[0].payload == SENTINEL_PAYLOAD
     records = _mcp_records(mcp_trace)
@@ -1128,9 +1119,7 @@ async def test_completion_read_failure_is_contained_and_reported_under_cancellat
     assert "completion read boom" not in mcp_trace.read_text(encoding="utf-8")
 
 
-async def test_completion_read_failure_preserves_an_ordinary_serving_exception_identity(
-    tmp_path, monkeypatch, mcp_trace
-):
+async def test_completion_read_failure_preserves_an_ordinary_serving_exception_identity(tmp_path, monkeypatch, mcp_trace):
     """RED on the reviewed candidate: the completion-read error replaced the initiating instance."""
 
     class _InitiatingError(RuntimeError):

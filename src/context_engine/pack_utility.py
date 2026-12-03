@@ -41,8 +41,17 @@ def marginal_terms(candidate: Candidate, covered: Iterable[str], task: frozenset
     return len((terms_of(candidate.text) & task) - set(covered))
 
 
-def select(header: str, candidates: Sequence[Candidate], *, room: int, estimate: Callable[[str], int], policy: str,
-           task_terms: Sequence[str], protected: frozenset[str], seed: Sequence[Candidate] = ()) -> list[Candidate]:
+def select(
+    header: str,
+    candidates: Sequence[Candidate],
+    *,
+    room: int,
+    estimate: Callable[[str], int],
+    policy: str,
+    task_terms: Sequence[str],
+    protected: frozenset[str],
+    seed: Sequence[Candidate] = (),
+) -> list[Candidate]:
     """The candidates this phase admits, in the order chosen. Fit is the whole phase as rendered: header, then the chosen in fused order.
     `seed` (Plan 12.15) is admitted first and kept: the pass continues over the other candidates, so a larger room only adds."""
     if policy not in POLICIES:

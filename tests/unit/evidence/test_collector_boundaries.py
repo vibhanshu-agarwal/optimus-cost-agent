@@ -16,9 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 COLLECTOR_ROOT = REPO_ROOT / "src" / "evidence_handoff" / "collector"
 SCENARIO_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "evidence" / "scenarios"
 
-FORBIDDEN_COLLECTOR_ROOTS = frozenset(
-    {"optimus", "optimus_gateway", "optimus_security", "tools", "PIL"}
-)
+FORBIDDEN_COLLECTOR_ROOTS = frozenset({"optimus", "optimus_gateway", "optimus_security", "tools", "PIL"})
 PROMPT_INJECTION_RE = re.compile(r"prompt[_-]?inject", re.IGNORECASE)
 MODEL_LITERAL_RE = re.compile(
     r"""(?ix)
@@ -32,11 +30,7 @@ MODEL_LITERAL_RE = re.compile(
 
 def _python_files(root: Path) -> list[Path]:
     pathspec = root.relative_to(REPO_ROOT).as_posix()
-    return [
-        path
-        for path in tracked_repository_files(REPO_ROOT, pathspecs=(pathspec,))
-        if path.suffix == ".py"
-    ]
+    return [path for path in tracked_repository_files(REPO_ROOT, pathspecs=(pathspec,)) if path.suffix == ".py"]
 
 
 def _scenario_fixture_files() -> list[Path]:
@@ -124,15 +118,9 @@ class _BlockNonStdlibFinder:
 
 def test_isolated_collector_import_blocks_security_and_deployables() -> None:
     portable = {
-        name: sys.modules.pop(name)
-        for name in list(sys.modules)
-        if name == "evidence_handoff" or name.startswith("evidence_handoff.")
+        name: sys.modules.pop(name) for name in list(sys.modules) if name == "evidence_handoff" or name.startswith("evidence_handoff.")
     }
-    blocked = {
-        name: sys.modules.pop(name)
-        for name in list(sys.modules)
-        if name.split(".", 1)[0] in FORBIDDEN_COLLECTOR_ROOTS
-    }
+    blocked = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split(".", 1)[0] in FORBIDDEN_COLLECTOR_ROOTS}
     finder = _BlockNonStdlibFinder()
     sys.meta_path.insert(0, finder)
     try:

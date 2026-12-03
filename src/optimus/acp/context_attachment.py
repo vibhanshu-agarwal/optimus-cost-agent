@@ -54,7 +54,9 @@ def ordinary_route_policy(*, snapshot: RegistrySnapshot, model_id: str, shared_s
     output_cap = snapshot.policy.output_reserve_tokens.get("implementer")
     if output_cap is None:
         raise RouteIdentityError("the trusted registry states no implementer output reserve")
-    return RoutePolicy(snapshot=snapshot, disclosure_key=disclosure_key(shared_secret), model_id=model_id, role=role.value, output_cap=output_cap)
+    return RoutePolicy(
+        snapshot=snapshot, disclosure_key=disclosure_key(shared_secret), model_id=model_id, role=role.value, output_cap=output_cap
+    )
 
 
 def ordinary_attachment(
@@ -74,7 +76,11 @@ def ordinary_attachment(
         return None
     identity = registry_route_identity(snapshot, model_id=summarizers[0], role=Role.SUMMARIZER.value)
     route = SummarizerRoute(
-        model_id=identity.model_id, role=identity.role, route=identity.route, reasoning=identity.reasoning, quantizations=identity.quantizations
+        model_id=identity.model_id,
+        role=identity.role,
+        route=identity.route,
+        reasoning=identity.reasoning,
+        quantizations=identity.quantizations,
     )
     limits = attachment_limits(snapshot, model_id)
     factory = gateway_summarizer_factory(

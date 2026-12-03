@@ -34,14 +34,10 @@ PROCESS_TREE_TESTS = "tests/unit/tools/test_process_tree.py"
 
 PROVEN_SITES = {
     f"{DIAGNOSTICS}::_announcing_child#1": "test_the_announcing_child_runs_only_the_reviewed_announce_and_sleep",
-    f"{PROCESS_TREE_TESTS}::test_kill_tree_kills_every_descendant_including_ones_no_parent_walk_reaches#1":
-        "test_descendant_trees_announce_sleep_and_spawn_only_reviewed_programs",
-    f"{PROCESS_TREE_TESTS}::test_a_failure_after_the_child_ran_kills_its_whole_tree_and_keeps_the_error#1":
-        "test_descendant_trees_announce_sleep_and_spawn_only_reviewed_programs",
-    f"{PROCESS_TREE_TESTS}::test_a_contained_tree_stays_in_the_runs_job_and_dies_without_ending_the_run#1":
-        "test_descendant_trees_announce_sleep_and_spawn_only_reviewed_programs",
-    f"{PROCESS_TREE_TESTS}::test_a_child_that_cannot_be_contained_never_runs_and_the_error_is_raised#1":
-        "test_the_marker_program_only_creates_its_marker_under_the_synthetic_directory",
+    f"{PROCESS_TREE_TESTS}::test_kill_tree_kills_every_descendant_including_ones_no_parent_walk_reaches#1": "test_descendant_trees_announce_sleep_and_spawn_only_reviewed_programs",
+    f"{PROCESS_TREE_TESTS}::test_a_failure_after_the_child_ran_kills_its_whole_tree_and_keeps_the_error#1": "test_descendant_trees_announce_sleep_and_spawn_only_reviewed_programs",
+    f"{PROCESS_TREE_TESTS}::test_a_contained_tree_stays_in_the_runs_job_and_dies_without_ending_the_run#1": "test_descendant_trees_announce_sleep_and_spawn_only_reviewed_programs",
+    f"{PROCESS_TREE_TESTS}::test_a_child_that_cannot_be_contained_never_runs_and_the_error_is_raised#1": "test_the_marker_program_only_creates_its_marker_under_the_synthetic_directory",
 }
 
 _ROLE = re.compile(r"^[a-z]+$")
@@ -66,9 +62,7 @@ def _same(got: ast.AST, want: ast.AST) -> bool:
 
 def announce_shape(target: str) -> list[ast.stmt]:
     """The four reviewed statements that publish the running process's pid at `target`."""
-    return ast.parse(
-        f"import os as _o; _t = {target!r}; open(_t + '.tmp', 'w').write(str(_o.getpid())); _o.replace(_t + '.tmp', _t)"
-    ).body
+    return ast.parse(f"import os as _o; _t = {target!r}; open(_t + '.tmp', 'w').write(str(_o.getpid())); _o.replace(_t + '.tmp', _t)").body
 
 
 def check_announce(statements: list[ast.stmt], directory: Path) -> tuple[str, list[ast.stmt]]:
@@ -80,11 +74,13 @@ def check_announce(statements: list[ast.stmt], directory: Path) -> tuple[str, li
     """
     assert len(statements) >= 4, "program shorter than the announce prefix"
     assignment = statements[1]
-    assert isinstance(assignment, ast.Assign) and isinstance(assignment.value, ast.Constant) and isinstance(assignment.value.value, str), \
+    assert isinstance(assignment, ast.Assign) and isinstance(assignment.value, ast.Constant) and isinstance(assignment.value.value, str), (
         f"second statement is not the target assignment: {ast.unparse(assignment)}"
+    )
     target = Path(assignment.value.value)
-    assert target.parent == Path(directory) and target.suffix == ".pid" and ".." not in target.parts, \
+    assert target.parent == Path(directory) and target.suffix == ".pid" and ".." not in target.parts, (
         f"announce target escapes the synthetic directory: {target}"
+    )
     role = target.stem
     assert _ROLE.match(role), f"role is not a plain name: {role!r}"
     for got, want in zip(statements[:4], announce_shape(str(target)), strict=True):
@@ -93,15 +89,22 @@ def check_announce(statements: list[ast.stmt], directory: Path) -> tuple[str, li
 
 
 def _is_import_of(statement: ast.stmt, *modules: str) -> bool:
-    return isinstance(statement, ast.Import) and [alias.name for alias in statement.names] == list(modules) \
+    return (
+        isinstance(statement, ast.Import)
+        and [alias.name for alias in statement.names] == list(modules)
         and all(alias.asname is None for alias in statement.names)
+    )
 
 
 def _sleep_call(statement: ast.stmt) -> bool:
     return (
-        isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
-        and ast.unparse(statement.value.func) == "time.sleep" and len(statement.value.args) == 1 and not statement.value.keywords
-        and isinstance(statement.value.args[0], ast.Constant) and isinstance(statement.value.args[0].value, (int, float))
+        isinstance(statement, ast.Expr)
+        and isinstance(statement.value, ast.Call)
+        and ast.unparse(statement.value.func) == "time.sleep"
+        and len(statement.value.args) == 1
+        and not statement.value.keywords
+        and isinstance(statement.value.args[0], ast.Constant)
+        and isinstance(statement.value.args[0].value, (int, float))
         and not isinstance(statement.value.args[0].value, bool)
     )
 
@@ -115,10 +118,13 @@ def _spawn_program(statement: ast.stmt) -> str:
     """The literal program of `subprocess.Popen([sys.executable, '-c', <literal>])`, else AssertionError."""
     assert isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call), f"not a spawn: {ast.unparse(statement)}"
     call = statement.value
-    assert ast.unparse(call.func) == "subprocess.Popen" and not call.keywords and len(call.args) == 1, \
+    assert ast.unparse(call.func) == "subprocess.Popen" and not call.keywords and len(call.args) == 1, (
         f"spawn is not a bare subprocess.Popen(command): {ast.unparse(statement)}"
+    )
     command = call.args[0]
-    assert isinstance(command, ast.List) and len(command.elts) == 3, f"spawn command is not [interpreter, '-c', program]: {ast.unparse(command)}"
+    assert isinstance(command, ast.List) and len(command.elts) == 3, (
+        f"spawn command is not [interpreter, '-c', program]: {ast.unparse(command)}"
+    )
     interpreter, flag, program = command.elts
     assert ast.unparse(interpreter) == "sys.executable", f"spawn interpreter is not sys.executable: {ast.unparse(interpreter)}"
     assert isinstance(flag, ast.Constant) and flag.value == "-c", f"spawn flag is not '-c': {ast.unparse(flag)}"
@@ -183,8 +189,14 @@ def _functions(module: ast.Module) -> list[ast.FunctionDef | ast.AsyncFunctionDe
 
 def _imports_name(module: ast.Module, source: str, name: str) -> None:
     """The module imports `name` from `source` once, at the top level, unaliased, and never rebinds it."""
-    imports = [node for node in module.body if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == source
-               and any(alias.name == name and alias.asname is None for alias in node.names)]
+    imports = [
+        node
+        for node in module.body
+        if isinstance(node, ast.ImportFrom)
+        and node.level == 0
+        and node.module == source
+        and any(alias.name == name and alias.asname is None for alias in node.names)
+    ]
     assert len(imports) == 1, f"{name} is not imported once from {source}"
     others = [statement for statement in module.body if statement not in imports and binds(statement, name)]
     assert not others, f"{name} is rebound at module level: {ast.unparse(others[0])[:80]}"
@@ -197,10 +209,17 @@ def _fixture_parameter(function: ast.FunctionDef | ast.AsyncFunctionDef, name: s
 
 def _single_assignment(function: ast.FunctionDef | ast.AsyncFunctionDef, name: str) -> ast.Assign:
     """The one statement in the function that binds `name`; it must be a plain assignment."""
-    bindings = [statement for statement in ast.walk(function) if isinstance(statement, ast.stmt) and binds(statement, name)
-                and not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+    bindings = [
+        statement
+        for statement in ast.walk(function)
+        if isinstance(statement, ast.stmt)
+        and binds(statement, name)
+        and not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    ]
     # ast.walk yields a compound statement and its nested statements; keep the innermost binding ones.
-    innermost = [statement for statement in bindings if not any(other is not statement and other in ast.walk(statement) for other in bindings)]
+    innermost = [
+        statement for statement in bindings if not any(other is not statement and other in ast.walk(statement) for other in bindings)
+    ]
     assert len(innermost) == 1, f"{function.name} binds {name} {len(innermost)} times, expected exactly once"
     assignment = innermost[0]
     assert isinstance(assignment, ast.Assign), f"{function.name} binds {name} by {type(assignment).__name__}, not a plain assignment"
@@ -234,8 +253,9 @@ def announcing_child_tails(module: ast.Module) -> list[str]:
     assert [argument.arg for argument in helper.args.args] == ["directory", "role", "then"] and not (
         helper.args.vararg or helper.args.kwarg or helper.args.kwonlyargs or helper.args.defaults
     ), "helper signature changed"
-    assert len(helper.body) == 2 and all(_same(got, want) for got, want in zip(helper.body, _ANNOUNCING_CHILD_BODY, strict=True)), \
+    assert len(helper.body) == 2 and all(_same(got, want) for got, want in zip(helper.body, _ANNOUNCING_CHILD_BODY, strict=True)), (
         "the helper body is not the reviewed construction"
+    )
     tails: list[str] = []
     for function in _functions(module):
         if function is helper:
@@ -243,13 +263,20 @@ def announcing_child_tails(module: ast.Module) -> list[str]:
         for node in ast.walk(function):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_announcing_child"):
                 continue
-            assert len(node.args) == 3 and not node.keywords, f"call does not pass (directory, role, then) positionally: {ast.unparse(node)}"
+            assert len(node.args) == 3 and not node.keywords, (
+                f"call does not pass (directory, role, then) positionally: {ast.unparse(node)}"
+            )
             directory, role, tail = node.args
-            assert isinstance(directory, ast.Name) and directory.id == "tmp_path", f"directory is not the test's tmp_path: {ast.unparse(node)}"
+            assert isinstance(directory, ast.Name) and directory.id == "tmp_path", (
+                f"directory is not the test's tmp_path: {ast.unparse(node)}"
+            )
             _fixture_parameter(function)
-            assert isinstance(role, ast.Constant) and isinstance(role.value, str) and _ROLE.match(role.value), f"role is not a literal name: {ast.unparse(role)}"
-            assert isinstance(tail, ast.Constant) and isinstance(tail.value, str) and _is_sleep_tail(tail.value), \
+            assert isinstance(role, ast.Constant) and isinstance(role.value, str) and _ROLE.match(role.value), (
+                f"role is not a literal name: {ast.unparse(role)}"
+            )
+            assert isinstance(tail, ast.Constant) and isinstance(tail.value, str) and _is_sleep_tail(tail.value), (
                 f"tail is not a literal `import time; time.sleep(<number>)`: {ast.unparse(tail)}"
+            )
             tails.append(tail.value)
     assert tails, "no call reaches the helper"
     return tails
@@ -279,7 +306,12 @@ def check_marker_program(program: str, directory: Path) -> Path:
     statements = _statements(program)
     assert len(statements) == 1, f"{len(statements)} statements, expected one"
     expression = statements[0]
-    assert isinstance(expression, ast.Expr) and isinstance(expression.value, ast.Call) and not expression.value.args and not expression.value.keywords
+    assert (
+        isinstance(expression, ast.Expr)
+        and isinstance(expression.value, ast.Call)
+        and not expression.value.args
+        and not expression.value.keywords
+    )
     close = expression.value.func
     assert isinstance(close, ast.Attribute) and close.attr == "close" and isinstance(close.value, ast.Call), ast.unparse(expression)
     opened = close.value
@@ -294,9 +326,16 @@ def check_marker_program(program: str, directory: Path) -> Path:
 def _parametrized_over_tree_shapes(function: ast.FunctionDef | ast.AsyncFunctionDef, name: str) -> bool:
     """`@pytest.mark.parametrize("<name>", TREE_SHAPES)` on the function, and `name` is its parameter."""
     for decorator in function.decorator_list:
-        if (isinstance(decorator, ast.Call) and ast.unparse(decorator.func) == "pytest.mark.parametrize" and len(decorator.args) == 2
-                and not decorator.keywords and isinstance(decorator.args[0], ast.Constant) and decorator.args[0].value == name
-                and isinstance(decorator.args[1], ast.Name) and decorator.args[1].id == "TREE_SHAPES"):
+        if (
+            isinstance(decorator, ast.Call)
+            and ast.unparse(decorator.func) == "pytest.mark.parametrize"
+            and len(decorator.args) == 2
+            and not decorator.keywords
+            and isinstance(decorator.args[0], ast.Constant)
+            and decorator.args[0].value == name
+            and isinstance(decorator.args[1], ast.Name)
+            and decorator.args[1].id == "TREE_SHAPES"
+        ):
             return any(parameter.arg == name for parameter in function.args.args) and not any(binds(s, name) for s in function.body)
     return False
 
@@ -314,14 +353,23 @@ def descendant_tree_launches(module: ast.Module) -> dict[str, set[str]]:
     _imports_name(module, "tools", "process_tree")
     shapes_by_test: dict[str, set[str]] = {}
     for function in _functions(module):
-        calls = [node for node in ast.walk(function) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "descendant_tree"]
+        calls = [
+            node
+            for node in ast.walk(function)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "descendant_tree"
+        ]
         if not calls:
             continue
-        assert not function_binds(function, "descendant_tree") and not function_binds(function, "process_tree"), f"{function.name} rebinds a helper"
+        assert not function_binds(function, "descendant_tree") and not function_binds(function, "process_tree"), (
+            f"{function.name} rebinds a helper"
+        )
         _fixture_parameter(function)
         assignment = _single_assignment(function, "code")
-        assert len(assignment.targets) == 1 and isinstance(assignment.targets[0], ast.Tuple) and [ast.unparse(e) for e in assignment.targets[0].elts] == ["code", "roles"], \
-            f"{function.name}: code is not bound by `code, roles = descendant_tree(...)`"
+        assert (
+            len(assignment.targets) == 1
+            and isinstance(assignment.targets[0], ast.Tuple)
+            and [ast.unparse(e) for e in assignment.targets[0].elts] == ["code", "roles"]
+        ), f"{function.name}: code is not bound by `code, roles = descendant_tree(...)`"
         assert len(calls) == 1 and assignment.value is calls[0], f"{function.name}: descendant_tree is called other than in that binding"
         call = calls[0]
         assert len(call.args) == 2 and not call.keywords, f"{function.name}: descendant_tree is not called as (directory, shape)"
@@ -333,7 +381,9 @@ def descendant_tree_launches(module: ast.Module) -> dict[str, set[str]]:
         elif isinstance(shape, ast.Name) and _parametrized_over_tree_shapes(function, shape.id):
             shapes = set(fault_injection.TREE_SHAPES)
         else:
-            raise AssertionError(f"{function.name}: shape is neither a literal nor a parameter parametrized over TREE_SHAPES: {ast.unparse(shape)}")
+            raise AssertionError(
+                f"{function.name}: shape is neither a literal nor a parameter parametrized over TREE_SHAPES: {ast.unparse(shape)}"
+            )
         launches = [node for node in ast.walk(function) if isinstance(node, ast.Call) and ast.unparse(node.func) == "process_tree.popen"]
         assert launches, f"{function.name} never launches"
         for launch in launches:
@@ -409,10 +459,23 @@ def _announce(directory: Path, role: str = "grandchild") -> str:
         ("spawn-non-literal", lambda d: _announce(d) + "; import subprocess, sys; subprocess.Popen([sys.executable, '-c', code])"),
         ("spawn-other-interpreter", lambda d: _announce(d) + "; import subprocess, sys; subprocess.Popen(['python', '-c', 'pass'])"),
         ("spawn-script", lambda d: _announce(d) + "; import subprocess, sys; subprocess.Popen([sys.executable, 'x.py'])"),
-        ("spawn-with-keywords", lambda d: _announce(d) + "; import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'pass'], shell=True)"),
-        ("spawned-member-unreviewed", lambda d: _announce(d) + "; import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import optimus'])"),
-        ("spawned-member-announces-elsewhere", lambda d: _announce(d) + "; import subprocess, sys; subprocess.Popen([sys.executable, '-c', "
-            + repr(concurrency.announce_pid_code(d.parent, "grandchild")) + "])"),
+        (
+            "spawn-with-keywords",
+            lambda d: _announce(d) + "; import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'pass'], shell=True)",
+        ),
+        (
+            "spawned-member-unreviewed",
+            lambda d: _announce(d) + "; import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import optimus'])",
+        ),
+        (
+            "spawned-member-announces-elsewhere",
+            lambda d: (
+                _announce(d)
+                + "; import subprocess, sys; subprocess.Popen([sys.executable, '-c', "
+                + repr(concurrency.announce_pid_code(d.parent, "grandchild"))
+                + "])"
+            ),
+        ),
         ("dynamic-import", lambda d: _announce(d) + "; __import__('os').system('x')"),
         ("eval", lambda d: _announce(d) + "; eval('1')"),
         ("not-a-program", lambda d: _announce(d) + "; import ("),
@@ -444,20 +507,37 @@ _DIAGNOSTICS_CONTROL = (
 @pytest.mark.parametrize(
     ("name", "source"),
     [
-        ("caller-directory-outside-tmp-path", _DIAGNOSTICS_CONTROL.replace("_announcing_child(tmp_path,", "_announcing_child(tmp_path.parent,")),
+        (
+            "caller-directory-outside-tmp-path",
+            _DIAGNOSTICS_CONTROL.replace("_announcing_child(tmp_path,", "_announcing_child(tmp_path.parent,"),
+        ),
         ("caller-directory-other-name", _DIAGNOSTICS_CONTROL.replace("_announcing_child(tmp_path,", "_announcing_child(directory,")),
-        ("caller-rebinds-tmp-path", _DIAGNOSTICS_CONTROL.replace("def test_x(tmp_path):\n", "def test_x(tmp_path):\n    tmp_path = tmp_path.parent\n")),
+        (
+            "caller-rebinds-tmp-path",
+            _DIAGNOSTICS_CONTROL.replace("def test_x(tmp_path):\n", "def test_x(tmp_path):\n    tmp_path = tmp_path.parent\n"),
+        ),
         ("caller-without-fixture", _DIAGNOSTICS_CONTROL.replace("def test_x(tmp_path):\n", "def test_x():\n    tmp_path = None\n")),
-        ("helper-extra-statement", _DIAGNOSTICS_CONTROL.replace("    return subprocess.Popen", "    print(code)\n    return subprocess.Popen")),
+        (
+            "helper-extra-statement",
+            _DIAGNOSTICS_CONTROL.replace("    return subprocess.Popen", "    print(code)\n    return subprocess.Popen"),
+        ),
         ("helper-different-command", _DIAGNOSTICS_CONTROL.replace("[sys.executable, '-c', code]", "[sys.executable, code]")),
         ("helper-signature", _DIAGNOSTICS_CONTROL.replace("then: str):", "then: str, extra=None):")),
         ("helper-rebound", _DIAGNOSTICS_CONTROL + "_announcing_child = print\n"),
         ("announce-rebound", _DIAGNOSTICS_CONTROL + "announce_pid_code = str\n"),
-        ("announce-imported-elsewhere", _DIAGNOSTICS_CONTROL.replace("from tests.support.concurrency import announce_pid_code", "from somewhere import announce_pid_code")),
+        (
+            "announce-imported-elsewhere",
+            _DIAGNOSTICS_CONTROL.replace(
+                "from tests.support.concurrency import announce_pid_code", "from somewhere import announce_pid_code"
+            ),
+        ),
         ("tail-not-literal", _DIAGNOSTICS_CONTROL.replace("'import time; time.sleep(1)')", "then)")),
         ("tail-not-a-sleep", _DIAGNOSTICS_CONTROL.replace("'import time; time.sleep(1)'", "'import os; os.system(\"x\")'")),
         ("role-not-a-literal", _DIAGNOSTICS_CONTROL.replace("'grandchild'", "role")),
-        ("no-call", _DIAGNOSTICS_CONTROL.replace("    _announcing_child(tmp_path, 'grandchild', 'import time; time.sleep(1)')\n", "    pass\n")),
+        (
+            "no-call",
+            _DIAGNOSTICS_CONTROL.replace("    _announcing_child(tmp_path, 'grandchild', 'import time; time.sleep(1)')\n", "    pass\n"),
+        ),
     ],
 )
 def test_a_changed_announcing_helper_or_caller_is_rejected(name: str, source: str) -> None:
@@ -482,9 +562,24 @@ _MARKER_CONTROL = (
     ("name", "source"),
     [
         ("marker-elsewhere", _MARKER_CONTROL.replace("tmp_path / 'ran'", "tmp_path.parent / 'ran'")),
-        ("marker-reassigned-before-launch", _MARKER_CONTROL.replace("    marker = tmp_path / 'ran'\n", "    marker = tmp_path / 'ran'\n    marker = tmp_path.parent / 'ran'\n")),
-        ("marker-rebound-by-for", _MARKER_CONTROL.replace("    marker = tmp_path / 'ran'\n", "    marker = tmp_path / 'ran'\n    for marker in [tmp_path.parent]:\n        pass\n")),
-        ("marker-assigned-after-launch", _MARKER_CONTROL.replace("    marker = tmp_path / 'ran'\n", "").replace(".close()\"])\n", ".close()\"])\n    marker = tmp_path / 'ran'\n")),
+        (
+            "marker-reassigned-before-launch",
+            _MARKER_CONTROL.replace(
+                "    marker = tmp_path / 'ran'\n", "    marker = tmp_path / 'ran'\n    marker = tmp_path.parent / 'ran'\n"
+            ),
+        ),
+        (
+            "marker-rebound-by-for",
+            _MARKER_CONTROL.replace(
+                "    marker = tmp_path / 'ran'\n", "    marker = tmp_path / 'ran'\n    for marker in [tmp_path.parent]:\n        pass\n"
+            ),
+        ),
+        (
+            "marker-assigned-after-launch",
+            _MARKER_CONTROL.replace("    marker = tmp_path / 'ran'\n", "").replace(
+                '.close()"])\n', ".close()\"])\n    marker = tmp_path / 'ran'\n"
+            ),
+        ),
         ("tmp-path-rebound", _MARKER_CONTROL.replace("    marker =", "    tmp_path = tmp_path.parent\n    marker =")),
         ("program-changed", _MARKER_CONTROL.replace(".close()", ".write('x')")),
         ("conversion-dropped", _MARKER_CONTROL.replace("!r", "")),
@@ -521,24 +616,99 @@ _TREE_CONTROL = (
 @pytest.mark.parametrize(
     ("name", "source"),
     [
-        ("code-appended-before-launch", _TREE_CONTROL.replace("    code, roles = descendant_tree(tmp_path, shape)\n", "    code, roles = descendant_tree(tmp_path, shape)\n    code += '; import optimus'\n")),
-        ("code-reassigned", _TREE_CONTROL.replace("    code, roles = descendant_tree(tmp_path, 'middle-exited')\n", "    code, roles = descendant_tree(tmp_path, 'middle-exited')\n    code = 'import optimus'\n")),
-        ("launched-expression-differs", _TREE_CONTROL.replace("[sys.executable, '-c', code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)\ndef test_one", "[sys.executable, '-c', code + 'x'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)\ndef test_one")),
-        ("directory-outside-tmp-path", _TREE_CONTROL.replace("descendant_tree(tmp_path, shape)", "descendant_tree(tmp_path.parent, shape)")),
-        ("directory-other-name", _TREE_CONTROL.replace("descendant_tree(tmp_path, 'middle-exited')", "descendant_tree(directory, 'middle-exited')")),
-        ("tmp-path-rebound", _TREE_CONTROL.replace("def test_one(tmp_path, monkeypatch):\n", "def test_one(tmp_path, monkeypatch):\n    tmp_path = tmp_path.parent\n")),
+        (
+            "code-appended-before-launch",
+            _TREE_CONTROL.replace(
+                "    code, roles = descendant_tree(tmp_path, shape)\n",
+                "    code, roles = descendant_tree(tmp_path, shape)\n    code += '; import optimus'\n",
+            ),
+        ),
+        (
+            "code-reassigned",
+            _TREE_CONTROL.replace(
+                "    code, roles = descendant_tree(tmp_path, 'middle-exited')\n",
+                "    code, roles = descendant_tree(tmp_path, 'middle-exited')\n    code = 'import optimus'\n",
+            ),
+        ),
+        (
+            "launched-expression-differs",
+            _TREE_CONTROL.replace(
+                "[sys.executable, '-c', code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)\ndef test_one",
+                "[sys.executable, '-c', code + 'x'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)\ndef test_one",
+            ),
+        ),
+        (
+            "directory-outside-tmp-path",
+            _TREE_CONTROL.replace("descendant_tree(tmp_path, shape)", "descendant_tree(tmp_path.parent, shape)"),
+        ),
+        (
+            "directory-other-name",
+            _TREE_CONTROL.replace("descendant_tree(tmp_path, 'middle-exited')", "descendant_tree(directory, 'middle-exited')"),
+        ),
+        (
+            "tmp-path-rebound",
+            _TREE_CONTROL.replace(
+                "def test_one(tmp_path, monkeypatch):\n", "def test_one(tmp_path, monkeypatch):\n    tmp_path = tmp_path.parent\n"
+            ),
+        ),
         ("unknown-shape", _TREE_CONTROL.replace("'middle-exited'", "'all-exited'")),
-        ("shape-parametrized-over-other-list", _TREE_CONTROL.replace("@pytest.mark.parametrize('shape', TREE_SHAPES)", "@pytest.mark.parametrize('shape', OTHER)")),
-        ("shape-not-a-parameter", _TREE_CONTROL.replace("@pytest.mark.parametrize('shape', TREE_SHAPES)\ndef test_every(tmp_path, shape):\n", "def test_every(tmp_path):\n    shape = 'parent-alive'\n")),
-        ("launch-with-env", _TREE_CONTROL.replace("stderr=subprocess.PIPE)\ndef test_one", "stderr=subprocess.PIPE, env={})\ndef test_one")),
+        (
+            "shape-parametrized-over-other-list",
+            _TREE_CONTROL.replace("@pytest.mark.parametrize('shape', TREE_SHAPES)", "@pytest.mark.parametrize('shape', OTHER)"),
+        ),
+        (
+            "shape-not-a-parameter",
+            _TREE_CONTROL.replace(
+                "@pytest.mark.parametrize('shape', TREE_SHAPES)\ndef test_every(tmp_path, shape):\n",
+                "def test_every(tmp_path):\n    shape = 'parent-alive'\n",
+            ),
+        ),
+        (
+            "launch-with-env",
+            _TREE_CONTROL.replace("stderr=subprocess.PIPE)\ndef test_one", "stderr=subprocess.PIPE, env={})\ndef test_one"),
+        ),
         ("launch-with-shell", _TREE_CONTROL.replace("stderr=subprocess.PIPE)\n", "stderr=subprocess.PIPE, shell=True)\n")),
-        ("launch-before-binding", _TREE_CONTROL.replace("    code, roles = descendant_tree(tmp_path, 'middle-exited')\n    with pytest.raises(OSError):\n        process_tree.popen([sys.executable, '-c', code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n", "    process_tree.popen([sys.executable, '-c', code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n    code, roles = descendant_tree(tmp_path, 'middle-exited')\n")),
-        ("helper-called-twice", _TREE_CONTROL.replace("    with pytest.raises(OSError):\n", "    other = descendant_tree(tmp_path, 'parent-alive')\n    with pytest.raises(OSError):\n")),
-        ("helper-rebound-in-test", _TREE_CONTROL.replace("def test_one(tmp_path, monkeypatch):\n", "def test_one(tmp_path, monkeypatch):\n    descendant_tree = print\n")),
+        (
+            "launch-before-binding",
+            _TREE_CONTROL.replace(
+                "    code, roles = descendant_tree(tmp_path, 'middle-exited')\n    with pytest.raises(OSError):\n        process_tree.popen([sys.executable, '-c', code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n",
+                "    process_tree.popen([sys.executable, '-c', code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n    code, roles = descendant_tree(tmp_path, 'middle-exited')\n",
+            ),
+        ),
+        (
+            "helper-called-twice",
+            _TREE_CONTROL.replace(
+                "    with pytest.raises(OSError):\n",
+                "    other = descendant_tree(tmp_path, 'parent-alive')\n    with pytest.raises(OSError):\n",
+            ),
+        ),
+        (
+            "helper-rebound-in-test",
+            _TREE_CONTROL.replace(
+                "def test_one(tmp_path, monkeypatch):\n", "def test_one(tmp_path, monkeypatch):\n    descendant_tree = print\n"
+            ),
+        ),
         ("helper-rebound-at-module", _TREE_CONTROL + "descendant_tree = print\n"),
-        ("helper-imported-elsewhere", _TREE_CONTROL.replace("from tests.support.fault_injection import TREE_SHAPES, descendant_tree", "from somewhere import TREE_SHAPES, descendant_tree")),
-        ("wrapper-rebound", _TREE_CONTROL.replace("def test_one(tmp_path, monkeypatch):\n", "def test_one(tmp_path, monkeypatch):\n    process_tree = None\n")),
-        ("no-launch", _TREE_CONTROL.replace("    with pytest.raises(OSError):\n        process_tree.popen([sys.executable, '-c', code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n", "    pass\n")),
+        (
+            "helper-imported-elsewhere",
+            _TREE_CONTROL.replace(
+                "from tests.support.fault_injection import TREE_SHAPES, descendant_tree",
+                "from somewhere import TREE_SHAPES, descendant_tree",
+            ),
+        ),
+        (
+            "wrapper-rebound",
+            _TREE_CONTROL.replace(
+                "def test_one(tmp_path, monkeypatch):\n", "def test_one(tmp_path, monkeypatch):\n    process_tree = None\n"
+            ),
+        ),
+        (
+            "no-launch",
+            _TREE_CONTROL.replace(
+                "    with pytest.raises(OSError):\n        process_tree.popen([sys.executable, '-c', code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n",
+                "    pass\n",
+            ),
+        ),
     ],
 )
 def test_a_changed_descendant_tree_test_is_rejected(name: str, source: str) -> None:
@@ -548,7 +718,10 @@ def test_a_changed_descendant_tree_test_is_rejected(name: str, source: str) -> N
 
 
 def test_the_reviewed_descendant_tree_tests_are_accepted_as_a_control() -> None:
-    assert descendant_tree_launches(ast.parse(_TREE_CONTROL)) == {"test_every": set(fault_injection.TREE_SHAPES), "test_one": {"middle-exited"}}
+    assert descendant_tree_launches(ast.parse(_TREE_CONTROL)) == {
+        "test_every": set(fault_injection.TREE_SHAPES),
+        "test_one": {"middle-exited"},
+    }
 
 
 @pytest.mark.parametrize(

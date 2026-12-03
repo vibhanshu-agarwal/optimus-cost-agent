@@ -16,17 +16,20 @@ def _code(text: str) -> str:
     return caught.value.code
 
 
-@pytest.mark.parametrize("text", [
-    "ANSWER: Yes.",
-    "ANSWER: Yes." + NL + TAB + "Run the tests first." + NL + NL + "That is all.",
-    "ANSWER: Yes." + CR + NL + "Line two.",
-    "ANSWER:" + NL + "The answer starts on the next line.",
-    "ANSWER: It reads " + chr(0x200D) + " fine.",  # ZWJ is allowed, as in #583
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ANSWER: Yes.",
+        "ANSWER: Yes." + NL + TAB + "Run the tests first." + NL + NL + "That is all.",
+        "ANSWER: Yes." + CR + NL + "Line two.",
+        "ANSWER:" + NL + "The answer starts on the next line.",
+        "ANSWER: It reads " + chr(0x200D) + " fine.",  # ZWJ is allowed, as in #583
+    ],
+)
 def test_an_answer_is_accepted_whole(text: str) -> None:
     decision = parse_planning_turn(text)
     assert decision.kind is PlanningTurnKind.ANSWER
-    assert decision.reason == text[len("ANSWER:"):].strip().replace(CR + NL, NL)
+    assert decision.reason == text[len("ANSWER:") :].strip().replace(CR + NL, NL)
 
 
 def test_an_answer_at_its_bound_is_accepted_and_one_byte_over_is_refused() -> None:
@@ -40,11 +43,29 @@ def test_an_empty_answer_is_refused(text: str) -> None:
     assert _code(text) == "ANSWER_EMPTY"
 
 
-@pytest.mark.parametrize("line", [
-    "READ README.md", "READ: README.md#bytes=0:10", "WRITE a.py", "EDIT a.py", "TEST pytest -q", "OBSERVE: x",
-    "MCP_LIST server", "MCP_CALL server tool {}", "MCP_LIST", "REFUSE: no", "ANSWER: again", "PLAN: x", "- WRITE a.py",
-    "EDIT" + TAB + "a.py", "SEARCH needle", "OUTLINE README.md", "SYMBOLS main", "LIST .",  # Codex review 1, finding 2
-])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "READ README.md",
+        "READ: README.md#bytes=0:10",
+        "WRITE a.py",
+        "EDIT a.py",
+        "TEST pytest -q",
+        "OBSERVE: x",
+        "MCP_LIST server",
+        "MCP_CALL server tool {}",
+        "MCP_LIST",
+        "REFUSE: no",
+        "ANSWER: again",
+        "PLAN: x",
+        "- WRITE a.py",
+        "EDIT" + TAB + "a.py",
+        "SEARCH needle",
+        "OUTLINE README.md",
+        "SYMBOLS main",
+        "LIST .",  # Codex review 1, finding 2
+    ],
+)
 def test_an_answer_never_holds_a_directive_line(line: str) -> None:
     assert _code("ANSWER: Yes." + NL + line) == "ANSWER_HAS_DIRECTIVE"
 

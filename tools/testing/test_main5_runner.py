@@ -16,14 +16,18 @@ import pytest
 from coverage import CoverageData
 
 _REPO = Path(__file__).resolve().parents[2]
-_KIT_V3_MANIFEST_SHA256 = "A8C4244DF233C42446C498AE4C2AA5C859304D33CB1B740FD3275FAED6D2B75B"  # pragma: allowlist secret - kit v3 manifest identity pin
+_KIT_V3_MANIFEST_SHA256 = (
+    "A8C4244DF233C42446C498AE4C2AA5C859304D33CB1B740FD3275FAED6D2B75B"  # pragma: allowlist secret - kit v3 manifest identity pin
+)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="PowerShell scored environment")
 @pytest.mark.parametrize("powershell", ["powershell.exe", "pwsh.exe"])
 @pytest.mark.parametrize("previous", ["present", "absent"])
 def test_runner_scored_environment_selects_guarded_venv_and_preserves_cache_controls(
-    tmp_path: Path, previous: str, powershell: str,
+    tmp_path: Path,
+    previous: str,
+    powershell: str,
 ) -> None:
     # A leaked prefix changes the measurement controls; a missing override launches
     # shared-venv Python. The native child observes both, not a source-text pattern.
@@ -67,15 +71,23 @@ Assert-Restored
 'SCORED_ENVIRONMENT_PASS'
 """
     result = _runner_function_probe(
-        script, powershell=powershell, MAIN5_PREVIOUS_ENV=previous, MAIN5_TEST_PYTHON=sys.executable,
-        MAIN5_OWN_VENV=str(tmp_path / "attempt-venv"), MAIN5_ENV_CODE=code,
-        MAIN5_ENV_OBSERVED=str(observed), MAIN5_ENV_STDOUT=str(tmp_path / "native.txt"),
+        script,
+        powershell=powershell,
+        MAIN5_PREVIOUS_ENV=previous,
+        MAIN5_TEST_PYTHON=sys.executable,
+        MAIN5_OWN_VENV=str(tmp_path / "attempt-venv"),
+        MAIN5_ENV_CODE=code,
+        MAIN5_ENV_OBSERVED=str(observed),
+        MAIN5_ENV_STDOUT=str(tmp_path / "native.txt"),
     )
     assert result.returncode == 0, result.stderr + result.stdout
     payload = json.loads(observed.read_text())
     assert payload == {
-        "venv": "prior-fixture-venv" if previous == "present" else None, "prefix": None,
-        "prefix_present": False, "runtime_prefix": None, "no_bytecode": True,
+        "venv": "prior-fixture-venv" if previous == "present" else None,
+        "prefix": None,
+        "prefix_present": False,
+        "runtime_prefix": None,
+        "no_bytecode": True,
     }
     assert "SCORED_ENVIRONMENT_PASS" in result.stdout
 
@@ -84,7 +96,9 @@ Assert-Restored
 @pytest.mark.parametrize("channel", ["ledger", "census"])
 @pytest.mark.parametrize("case", ["foreign", "case_foreign", "own", "normalized_own", "self_own", "case_self_own", "nonvenv", "empty"])
 def test_runner_rejects_foreign_venv_launchers_from_each_evidence_source(
-    tmp_path: Path, channel: str, case: str,
+    tmp_path: Path,
+    channel: str,
+    case: str,
 ) -> None:
     # Missing either join used to let pre-commit.exe launch shared-venv Python.
     own = tmp_path / "own"
@@ -135,8 +149,12 @@ if($treeStatus -cne $env:MAIN5_EXPECTED_GATE){throw 'FOREIGN_LAUNCHER_GATE_NOT_E
 'NON_PYTHON_GATE_PASS'
 """
     result = _runner_function_probe(
-        script, MAIN5_OWN_VENV=str(own), MAIN5_SELF_VENV=str(self_own), MAIN5_IMAGE=image,
-        MAIN5_EVIDENCE_CHANNEL=channel, MAIN5_EXPECTED_CLASS=expected,
+        script,
+        MAIN5_OWN_VENV=str(own),
+        MAIN5_SELF_VENV=str(self_own),
+        MAIN5_IMAGE=image,
+        MAIN5_EVIDENCE_CHANNEL=channel,
+        MAIN5_EXPECTED_CLASS=expected,
         MAIN5_EXPECTED_GATE="FAIL" if expected == "outside_attempt_venv" else "PASS",
     )
     assert result.returncode == 0, result.stderr + result.stdout
@@ -254,7 +272,10 @@ def test_port_guard_startup_log_redacts_arguments_and_redis_password(tmp_path: P
     }
     result = subprocess.run(
         [sys.executable, "-c", "pass", "--token=x"],
-        env=env, capture_output=True, text=True, check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     raw = log.read_text(encoding="utf-8")
@@ -273,9 +294,16 @@ def _runner(tmp_path: Path, mode: str, target: str = "") -> Path:
     assert kit, "Set MAIN5_KIT_DIR to the separately sealed sandbox review kit"
     attempt = tmp_path / "attempt"
     command = [
-        "powershell.exe", "-NoProfile", "-File",
+        "powershell.exe",
+        "-NoProfile",
+        "-File",
         str(_REPO / "tools" / "testing" / "run_main5_guarded_suite.ps1"),
-        "-Mode", mode, "-AttemptDirectory", str(attempt), "-KitDirectory", kit,
+        "-Mode",
+        mode,
+        "-AttemptDirectory",
+        str(attempt),
+        "-KitDirectory",
+        kit,
     ]
     if target:
         command += ["-PytestTarget", target]
@@ -292,7 +320,9 @@ def _runner_function_probe(script: str, *, powershell: str = "powershell.exe", *
             "MAIN5_RUNNER_SOURCE": str(_REPO / "tools/testing/run_main5_guarded_suite.ps1"),
             **extra_env,
         },
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
@@ -321,7 +351,9 @@ if($pinned.manifest_sha256 -cne '__KIT_V3_SHA__' -or $pinned.entry_count -ne 17)
 'KIT_PIN_PASS'
 """.replace("__KIT_V3_SHA__", _KIT_V3_MANIFEST_SHA256)
     result = _runner_function_probe(
-        script, MAIN5_KIT_DIR=str(v3), MAIN5_V1_KIT=str(v3.parents[1]),
+        script,
+        MAIN5_KIT_DIR=str(v3),
+        MAIN5_V1_KIT=str(v3.parents[1]),
         MAIN5_ALTERED_KIT=str(altered),
     )
     assert result.returncode == 0, result.stderr
@@ -334,13 +366,15 @@ def test_runner_records_empty_and_interrupted_collection(tmp_path: Path) -> None
     empty.mkdir()
     (empty / "missing").mkdir()
     (empty / "pyproject.toml").write_text(
-        '[tool.pytest.ini_options]\ntestpaths = ["missing"]\n', encoding="utf-8",
+        '[tool.pytest.ini_options]\ntestpaths = ["missing"]\n',
+        encoding="utf-8",
     )
     interrupted = tmp_path / "interrupted"
     interrupted.mkdir()
     (interrupted / "test_one.py").write_text("def test_one(): pass\n", encoding="utf-8")
     (interrupted / "conftest.py").write_text(
-        "def pytest_collection(session):\n    raise KeyboardInterrupt()\n", encoding="utf-8",
+        "def pytest_collection(session):\n    raise KeyboardInterrupt()\n",
+        encoding="utf-8",
     )
     script = r"""
 $tokens=$null; $errors=$null
@@ -363,7 +397,9 @@ foreach($case in @(@{Name='empty';Exit=5},@{Name='interrupted';Exit=2})){
 'COLLECTION_DIAGNOSTICS_PASS'
 """
     result = _runner_function_probe(
-        script, MAIN5_COLLECTION_FIXTURE=str(tmp_path), MAIN5_TEST_PYTHON=sys.executable,
+        script,
+        MAIN5_COLLECTION_FIXTURE=str(tmp_path),
+        MAIN5_TEST_PYTHON=sys.executable,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "COLLECTION_DIAGNOSTICS_PASS"
@@ -400,25 +436,19 @@ def test_runner_uses_attempt_venv_not_shared_venv(tmp_path: Path) -> None:
     assert not any(str(_REPO / ".venv").casefold() in path.casefold() for path in metadata["sys_path"])
     git_status = subprocess.run(
         ["git", "-C", str(_REPO), "status", "--porcelain=v1", "--untracked-files=all"],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     assert metadata["worktree_clean"] is (not git_status.stdout.strip())
     assert metadata["worktree_entry_count"] == len(git_status.stdout.splitlines())
-    assert metadata["control_guard_config_sha256"] == hashlib.sha256(
-        (attempt / "control-config.json").read_bytes()
-    ).hexdigest().upper()
-    assert metadata["attempt_guard_config_sha256"] == hashlib.sha256(
-        (attempt / "attempt-config.json").read_bytes()
-    ).hexdigest().upper()
+    assert metadata["control_guard_config_sha256"] == hashlib.sha256((attempt / "control-config.json").read_bytes()).hexdigest().upper()
+    assert metadata["attempt_guard_config_sha256"] == hashlib.sha256((attempt / "attempt-config.json").read_bytes()).hexdigest().upper()
     control_rows = [
-        json.loads(line)
-        for path in (attempt / "control-logs").glob("*.jsonl")
-        for line in path.read_text(encoding="utf-8").splitlines()
+        json.loads(line) for path in (attempt / "control-logs").glob("*.jsonl") for line in path.read_text(encoding="utf-8").splitlines()
     ]
     assert sorted((row["test"], row["code"]) for row in control_rows) == sorted(
-        (test, code)
-        for test in ("MAIN5_CONTROL_PARENT", "MAIN5_CONTROL_CHILD")
-        for code in ("MAIN5_REAL_ADAPTER", "MAIN5_WRITE")
+        (test, code) for test in ("MAIN5_CONTROL_PARENT", "MAIN5_CONTROL_CHILD") for code in ("MAIN5_REAL_ADAPTER", "MAIN5_WRITE")
     )
     assert not any(
         json.loads(line).get("test", "").startswith("MAIN5_CONTROL")
@@ -446,14 +476,27 @@ def test_runner_records_foreign_optimus_pytest_without_failing(tmp_path: Path) -
     attempt = tmp_path / "attempt"
     foreign = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(90)  # optimus pytest SECRET_CENSUS_CANARY"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     try:
         time.sleep(0.2)
         result = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-File", str(_REPO / "tools" / "testing" / "run_main5_guarded_suite.ps1"),
-             "-Mode", "Control", "-AttemptDirectory", str(attempt), "-KitDirectory", kit],
-            capture_output=True, text=True, check=False,
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-File",
+                str(_REPO / "tools" / "testing" / "run_main5_guarded_suite.ps1"),
+                "-Mode",
+                "Control",
+                "-AttemptDirectory",
+                str(attempt),
+                "-KitDirectory",
+                kit,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
         )
         assert result.returncode == 0, result.stdout + result.stderr
         verdict = json.loads((attempt / "result.json").read_text(encoding="utf-8-sig"))
@@ -463,10 +506,12 @@ def test_runner_records_foreign_optimus_pytest_without_failing(tmp_path: Path) -
         assert "SECRET_CENSUS_CANARY" not in raw_census
         census = [json.loads(line) for line in raw_census.splitlines()]
         assert any(
-            row.get("foreign") is True and row.get("pid") == foreign.pid
+            row.get("foreign") is True
+            and row.get("pid") == foreign.pid
             and row.get("match_reason") == "optimus_pytest"
             and all(key in row for key in ("ppid", "image", "executable", "created_at", "worktree_root"))
-            for snapshot in census for row in snapshot["processes"]
+            for snapshot in census
+            for row in snapshot["processes"]
         )
         assert all("command_line" not in row and "argv" not in row for snapshot in census for row in snapshot["processes"])
     finally:
@@ -481,10 +526,23 @@ def test_runner_fails_short_no_site_python_child(tmp_path: Path, monkeypatch: py
     attempt = tmp_path / "attempt"
     monkeypatch.setenv("MAIN5_RUNNER_PROBE", "no_site")
     result = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-File", str(_REPO / "tools/testing/run_main5_guarded_suite.ps1"),
-         "-Mode", "Suite", "-AttemptDirectory", str(attempt), "-KitDirectory", kit,
-         "-PytestTarget", "tests/unit/acp/test_stdio_ndjson.py::test_main5_runner_no_site_probe"],
-        capture_output=True, text=True, check=False,
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-File",
+            str(_REPO / "tools/testing/run_main5_guarded_suite.ps1"),
+            "-Mode",
+            "Suite",
+            "-AttemptDirectory",
+            str(attempt),
+            "-KitDirectory",
+            kit,
+            "-PytestTarget",
+            "tests/unit/acp/test_stdio_ndjson.py::test_main5_runner_no_site_probe",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode != 0, result.stdout + result.stderr
     verdict = json.loads((attempt / "result.json").read_text(encoding="utf-8-sig"))
@@ -505,16 +563,29 @@ def test_runner_fails_short_no_site_python_child(tmp_path: Path, monkeypatch: py
     ],
 )
 def test_runner_classifies_no_code_and_failed_python_children(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    probe: str, expected_status: str, expected_class: str, expected_failure: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    probe: str,
+    expected_status: str,
+    expected_class: str,
+    expected_failure: str | None,
 ) -> None:
     kit = os.environ["MAIN5_KIT_DIR"]
     attempt = tmp_path / "attempt"
     monkeypatch.setenv("MAIN5_RUNNER_PROBE", probe)
     command = [
-        "powershell.exe", "-NoProfile", "-File", str(_REPO / "tools/testing/run_main5_guarded_suite.ps1"),
-        "-Mode", "Suite", "-AttemptDirectory", str(attempt), "-KitDirectory", kit,
-        "-PytestTarget", f"tests/unit/acp/test_stdio_ndjson.py::test_main5_runner_{probe}_probe",
+        "powershell.exe",
+        "-NoProfile",
+        "-File",
+        str(_REPO / "tools/testing/run_main5_guarded_suite.ps1"),
+        "-Mode",
+        "Suite",
+        "-AttemptDirectory",
+        str(attempt),
+        "-KitDirectory",
+        kit,
+        "-PytestTarget",
+        f"tests/unit/acp/test_stdio_ndjson.py::test_main5_runner_{probe}_probe",
     ]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     verdict = json.loads((attempt / "result.json").read_text(encoding="utf-8-sig"))
@@ -552,10 +623,23 @@ def test_runner_fails_suppressed_real_root_write(tmp_path: Path, monkeypatch: py
     attempt = tmp_path / "attempt"
     monkeypatch.setenv("MAIN5_RUNNER_PROBE", "real_root_write")
     result = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-File", str(_REPO / "tools/testing/run_main5_guarded_suite.ps1"),
-         "-Mode", "Suite", "-AttemptDirectory", str(attempt), "-KitDirectory", kit,
-         "-PytestTarget", "tests/unit/acp/test_stdio_ndjson.py::test_main5_runner_real_root_write_probe"],
-        capture_output=True, text=True, check=False,
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-File",
+            str(_REPO / "tools/testing/run_main5_guarded_suite.ps1"),
+            "-Mode",
+            "Suite",
+            "-AttemptDirectory",
+            str(attempt),
+            "-KitDirectory",
+            kit,
+            "-PytestTarget",
+            "tests/unit/acp/test_stdio_ndjson.py::test_main5_runner_real_root_write_probe",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode != 0, result.stdout + result.stderr
     verdict = json.loads((attempt / "result.json").read_text(encoding="utf-8-sig"))
@@ -584,7 +668,9 @@ Invoke-Expression $function.Extent.Text
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-Command", script],
         env={**os.environ, "MAIN5_RUNNER_SOURCE": str(runner)},
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "CONFOUNDED,FAIL,CLEAN,CLEAN"
@@ -609,7 +695,9 @@ catch { if($_.Exception.Message -eq 'MISSING_TIME_ACCEPTED'){throw} }
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-Command", script],
         env={**os.environ, "MAIN5_RUNNER_SOURCE": str(_REPO / "tools/testing/run_main5_guarded_suite.ps1")},
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "IDENTITY_PASS"
@@ -635,12 +723,13 @@ Invoke-Expression $function.Extent.Text
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-Command", script],
         env={**os.environ, "MAIN5_RUNNER_SOURCE": str(_REPO / "tools/testing/run_main5_guarded_suite.ps1")},
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == (
-        "no_code_probe,no_code_probe,nonzero_exit,exit_unobserved,unlogged_python"
-    )
+    assert result.stdout.strip() == ("no_code_probe,no_code_probe,nonzero_exit,exit_unobserved,unlogged_python")
+
 
 @pytest.mark.skipif(sys.platform != "win32", reason="PowerShell lane partition")
 def test_runner_partitions_the_collected_suite_exactly_once() -> None:
@@ -662,7 +751,9 @@ $partition | ConvertTo-Json -Compress -Depth 4
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-Command", script],
         env={**os.environ, "MAIN5_RUNNER_SOURCE": str(_REPO / "tools/testing/run_main5_guarded_suite.ps1")},
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     partition = json.loads(result.stdout.strip())
@@ -697,7 +788,9 @@ foreach($case in @(
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-Command", script],
         env={**os.environ, "MAIN5_RUNNER_SOURCE": str(_REPO / "tools/testing/run_main5_guarded_suite.ps1")},
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "PARTITION_REJECTIONS_PASS"
@@ -723,7 +816,9 @@ if($partition.scored_nodeids[0] -cne 'tests/unit/acp/TEST_MAIN5_GUARD.py::answer
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-Command", script],
         env={**os.environ, "MAIN5_RUNNER_SOURCE": str(_REPO / "tools/testing/run_main5_guarded_suite.ps1")},
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "CASE_DISTINCT_PARTITION_PASS"
@@ -747,7 +842,9 @@ if(-not (Test-Main5LaneOverlap -Scored $self -SelfTest $self)){throw 'EXACT_OVER
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-Command", script],
         env={**os.environ, "MAIN5_RUNNER_SOURCE": str(_REPO / "tools/testing/run_main5_guarded_suite.ps1")},
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ORDINAL_OVERLAP_PASS"
@@ -1005,6 +1102,7 @@ if($counts.Count -ne 2 -or @($counts | Where-Object { $_.classification -eq 'lau
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "CLASS_COUNTS_PASS"
 
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows activation and config ownership")
 def test_attempt_activation_is_unshadowable_idempotent_and_config_owned(tmp_path: Path) -> None:
     attempt = _runner(tmp_path, "Control")
@@ -1050,7 +1148,10 @@ def test_attempt_activation_is_unshadowable_idempotent_and_config_owned(tmp_path
     )
     child = subprocess.run(
         [str(site.parent.parent / "Scripts" / "python.exe"), "-c", probe],
-        env=env, capture_output=True, text=True, check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert child.returncode == 0, child.stderr
     assert marker.read_text(encoding="utf-8") == "loaded"
@@ -1073,8 +1174,15 @@ def test_attempt_activation_is_unshadowable_idempotent_and_config_owned(tmp_path
     failed_marker = tmp_path / "activation-user-code-ran.txt"
     failed_env = {**env, "MAIN5_ACTIVATION_MARKER": str(failed_marker)}
     failed = subprocess.run(
-        [str(site.parent.parent / "Scripts" / "python.exe"), "-c", "from pathlib import Path; Path(r'" + str(failed_marker) + "').write_text('ran')"],
-        env=failed_env, capture_output=True, text=True, check=False,
+        [
+            str(site.parent.parent / "Scripts" / "python.exe"),
+            "-c",
+            "from pathlib import Path; Path(r'" + str(failed_marker) + "').write_text('ran')",
+        ],
+        env=failed_env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     helper.write_text(helper_source, encoding="utf-8")
     assert failed.returncode in {86, 87}
@@ -1172,7 +1280,9 @@ foreach($name in @('collectArgs','scoredArgs','selfArgs')){
 'FOREIGN_COLLECTION_EXCLUDED'
 """
     result = _runner_function_probe(
-        script, MAIN5_FIXTURE_REPO=str(repo), MAIN5_FOREIGN_DIRECTORY=str(foreign),
+        script,
+        MAIN5_FIXTURE_REPO=str(repo),
+        MAIN5_FOREIGN_DIRECTORY=str(foreign),
         MAIN5_TEST_PYTHON=sys.executable,
     )
     assert result.returncode == 0, result.stderr + result.stdout
@@ -1188,7 +1298,8 @@ def test_runner_distinguishes_collection_error_from_interrupt(tmp_path: Path, ki
     else:
         (tmp_path / "test_one.py").write_text("def test_one(): pass\n", encoding="utf-8")
         (tmp_path / "conftest.py").write_text(
-            "def pytest_collection(session):\n    raise KeyboardInterrupt()\n", encoding="utf-8",
+            "def pytest_collection(session):\n    raise KeyboardInterrupt()\n",
+            encoding="utf-8",
         )
     script = r"""
 $ErrorActionPreference='Stop'
@@ -1211,13 +1322,14 @@ if($record.status -ceq 'COLLECTION_ERROR' -and (Get-Content -LiteralPath $record
 'COLLECTION_CLASS_PASS'
 """
     result = _runner_function_probe(
-        script, MAIN5_COLLECTION_FIXTURE=str(tmp_path), MAIN5_TEST_PYTHON=sys.executable,
+        script,
+        MAIN5_COLLECTION_FIXTURE=str(tmp_path),
+        MAIN5_TEST_PYTHON=sys.executable,
         MAIN5_EXPECTED_CLASS="COLLECTION_ERROR" if kind == "syntax" else "INTERRUPTED",
         MAIN5_EXPECTED_STATE="FAILED" if kind == "syntax" else "INTERRUPTED",
     )
     assert result.returncode == 0, result.stderr + result.stdout
     assert result.stdout.strip() == "COLLECTION_CLASS_PASS"
-
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="PowerShell absent basetemp")
@@ -1246,7 +1358,6 @@ catch{if($_.Exception.Message -cne 'MAIN5_SHORT_WORK_ROOT_MISSING'){throw}}
     result = _runner_function_probe(script, MAIN5_ARCHIVE_TEST_ROOT=str(tmp_path))
     assert result.returncode == 0, result.stderr + result.stdout
     assert result.stdout.strip() == "ABSENT_BASETEMP_RED_GREEN_PASS"
-
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="PowerShell non-venv classification")
@@ -1311,7 +1422,9 @@ Invoke-Expression $function.Extent.Text
 Initialize-Main5ScoredPlugin -Site $env:MAIN5_PLUGIN_SITE -Venv $env:MAIN5_PLUGIN_VENV -Attempt $env:MAIN5_PLUGIN_ATTEMPT
 """
     result = _runner_function_probe(
-        script, MAIN5_PLUGIN_SITE=str(site), MAIN5_PLUGIN_VENV=sys.prefix,
+        script,
+        MAIN5_PLUGIN_SITE=str(site),
+        MAIN5_PLUGIN_VENV=sys.prefix,
         MAIN5_PLUGIN_ATTEMPT=str(attempt),
     )
     assert result.returncode == 0, result.stderr + result.stdout
@@ -1327,9 +1440,24 @@ def _scoped_session(root: Path, site: Path, *, preset: bool = False) -> subproce
     if preset:
         env["OPTIMUS_TEST_VENV"] = "pre-set-fixture"
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "main5_scored_scope", "-c", str(config),
-         f"--rootdir={root}", "-q", "-p", "no:cacheprovider"],
-        cwd=root, env=env, capture_output=True, text=True, timeout=60,
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "main5_scored_scope",
+            "-c",
+            str(config),
+            f"--rootdir={root}",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
 
 
@@ -1417,7 +1545,8 @@ def test_scoped_plugin_records_only_shutdown_probe_tokens(tmp_path: Path, case: 
     diagnostic = attempt / "shutdown-probe-errors.json"
     if case == "failed_exact":
         assert json.loads(diagnostic.read_text()) == {
-            "cancel:probe_error:TimeoutError": 2, "shutdown:probe_error:RuntimeError": 1,
+            "cancel:probe_error:TimeoutError": 2,
+            "shutdown:probe_error:RuntimeError": 1,
         }
         assert "DO_NOT_RECORD" not in diagnostic.read_text()
     else:
@@ -1447,10 +1576,11 @@ if($actual -ne ($env:MAIN5_EXPECT_MEMBER -ceq 'true')){throw 'PID_REUSED_PARENT_
 'CENSUS_IDENTITY_PASS'
 """
     result = _runner_function_probe(
-        script, MAIN5_CENSUS_CASE=case, MAIN5_EXPECT_MEMBER="true" if case in {"normal", "equal_time"} else "false",
+        script,
+        MAIN5_CENSUS_CASE=case,
+        MAIN5_EXPECT_MEMBER="true" if case in {"normal", "equal_time"} else "false",
     )
     assert result.returncode == 0, result.stderr + result.stdout
-
 
 
 def test_runner_has_no_present_empty_environment_clear_idioms() -> None:
@@ -1458,7 +1588,6 @@ def test_runner_has_no_present_empty_environment_clear_idioms() -> None:
     source = (_REPO / "tools/testing/run_main5_guarded_suite.ps1").read_text()
     assert not re.search(r"SetEnvironmentVariable\([^)]*,\s*\$null", source)
     assert not re.search(r"\$env:[A-Za-z_]\w*\s*=\s*(['\"])\1", source)
-
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="PowerShell native argument contract")
@@ -1485,7 +1614,9 @@ $code=Invoke-Main5ScoredLane -Python $env:MAIN5_TEST_PYTHON -Venv 'fixture' -Arg
 if($code -ne 0){throw 'ARGV_PROBE_FAILED'}
 Get-Content -LiteralPath $env:MAIN5_ARG_OUTPUT
 """
-    result = _runner_function_probe(script, powershell=powershell, MAIN5_TEST_PYTHON=sys.executable, MAIN5_ARG_OUTPUT=str(tmp_path / "argv.json"))
+    result = _runner_function_probe(
+        script, powershell=powershell, MAIN5_TEST_PYTHON=sys.executable, MAIN5_ARG_OUTPUT=str(tmp_path / "argv.json")
+    )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.strip()) == ["FIXED"]
 
@@ -1506,8 +1637,11 @@ try{
 }
 """
     result = _runner_function_probe(
-        script, powershell=powershell, MAIN5_BAD_TARGET="spaces" if target else "empty",
-        MAIN5_UNUSED_ATTEMPT=str(tmp_path / "never-created"), MAIN5_KIT_DIR="",
+        script,
+        powershell=powershell,
+        MAIN5_BAD_TARGET="spaces" if target else "empty",
+        MAIN5_UNUSED_ATTEMPT=str(tmp_path / "never-created"),
+        MAIN5_KIT_DIR="",
     )
     assert result.returncode == 0, result.stderr + result.stdout
     assert "INVALID_TARGET_PASS" in result.stdout
@@ -1537,8 +1671,12 @@ foreach($bad in @('', '  ')){
 """
     launched = tmp_path / "launched"
     result = _runner_function_probe(
-        script, powershell=powershell, MAIN5_LANE=lane, MAIN5_TEST_PYTHON=sys.executable,
-        MAIN5_NEVER_LAUNCHED=str(launched), MAIN5_NATIVE_OUT=str(tmp_path / "stdout.txt"),
+        script,
+        powershell=powershell,
+        MAIN5_LANE=lane,
+        MAIN5_TEST_PYTHON=sys.executable,
+        MAIN5_NEVER_LAUNCHED=str(launched),
+        MAIN5_NATIVE_OUT=str(tmp_path / "stdout.txt"),
     )
     assert result.returncode == 0, result.stderr + result.stdout
     assert not launched.exists()
@@ -1644,11 +1782,13 @@ def _shutdown_diagnostic_child(tmp_path, observations, *, preexisting=None, publ
         (attempt / "unrelated.txt").write_bytes(b"PRESERVE_UNRELATED")
         injected = _OWNED_PUBLICATION_FAULT_FIXTURE.replace("FAULT_LITERAL", repr(publication_fault))
     path.write_text(
-        injected + "def test_shutdown_causes_repeat_100_with_control_allowlist():\n"
+        injected
+        + "def test_shutdown_causes_repeat_100_with_control_allowlist():\n"
         + ("" if no_local else f"    observations = {observations!r}\n")
         + f"    separately_truncated_text = {str(observations)[:300]!r}\n"
         + "    assert False, 'ORIGINAL_H5_FAILURE'\n"
-        + "def test_later_sentinel():\n    pass\n", encoding="utf-8",
+        + "def test_later_sentinel():\n    pass\n",
+        encoding="utf-8",
     )
     (root / "conftest.py").write_text(
         "import pytest\n"
@@ -1683,24 +1823,49 @@ def test_scoped_plugin_counts_exact_extended_and_digit_class_tokens(tmp_path, to
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Runner-written shutdown diagnostic")
-@pytest.mark.parametrize("invalid", [
-    {"cause_effect": _EXTENDED_PROBE.replace("errno=-9223372036854775808", "errno=9223372036854775808")},
-    {"cause_effect": _EXTENDED_PROBE.replace("errno=-9223372036854775808", "errno=01")},
-    {"cause_effect": _EXTENDED_PROBE.replace("chain=none", "chain=private")},
-    {"cause_effect": _EXTENDED_PROBE.replace("group=none", "group=0")},
-    {"cause_effect": _EXTENDED_PROBE.replace("group=none", "group=9223372036854775808")},
-    {"cause_effect": _EXTENDED_PROBE.replace("errno=", "winerror=", 1)},
-    {"cause_effect": _EXTENDED_PROBE + " | chain=none"},
-    {"cause_effect": _EXTENDED_PROBE + "TRAILING"},
-    {"cause_effect": "cancel:probe_error:Érror"},
-    {"cause_effect": "cancel:probe_error:DO_NOT_RECORD-123"},
-    {"cause_effect": "cancel:prepared", "close_outcome": "ERROR"},
-    {"close_outcome": "ERROR"}, {"cause_effect": {"private": "DO_NOT_RECORD"}}, None,
-], ids=["range", "leading-zero", "chain", "group-zero", "group-range", "labels", "duplicate", "trailing", "unicode-class", "bad-class", "error-without-token", "missing", "non-string", "non-dict"])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"cause_effect": _EXTENDED_PROBE.replace("errno=-9223372036854775808", "errno=9223372036854775808")},
+        {"cause_effect": _EXTENDED_PROBE.replace("errno=-9223372036854775808", "errno=01")},
+        {"cause_effect": _EXTENDED_PROBE.replace("chain=none", "chain=private")},
+        {"cause_effect": _EXTENDED_PROBE.replace("group=none", "group=0")},
+        {"cause_effect": _EXTENDED_PROBE.replace("group=none", "group=9223372036854775808")},
+        {"cause_effect": _EXTENDED_PROBE.replace("errno=", "winerror=", 1)},
+        {"cause_effect": _EXTENDED_PROBE + " | chain=none"},
+        {"cause_effect": _EXTENDED_PROBE + "TRAILING"},
+        {"cause_effect": "cancel:probe_error:Érror"},
+        {"cause_effect": "cancel:probe_error:DO_NOT_RECORD-123"},
+        {"cause_effect": "cancel:prepared", "close_outcome": "ERROR"},
+        {"close_outcome": "ERROR"},
+        {"cause_effect": {"private": "DO_NOT_RECORD"}},
+        None,
+    ],
+    ids=[
+        "range",
+        "leading-zero",
+        "chain",
+        "group-zero",
+        "group-range",
+        "labels",
+        "duplicate",
+        "trailing",
+        "unicode-class",
+        "bad-class",
+        "error-without-token",
+        "missing",
+        "non-string",
+        "non-dict",
+    ],
+)
 def test_scoped_plugin_refuses_malformed_rows_without_masking_failure(tmp_path, invalid):
-    target, output = _shutdown_diagnostic_child(tmp_path, [
-        {"cause_effect": "cancel:probe_error:TimeoutError"}, invalid,
-    ])
+    target, output = _shutdown_diagnostic_child(
+        tmp_path,
+        [
+            {"cause_effect": "cancel:probe_error:TimeoutError"},
+            invalid,
+        ],
+    )
     assert _DIAGNOSTIC_MARKER in output
     assert not target.exists()
     assert list(target.parent.iterdir()) == []  # all rows are validated before staging
@@ -1801,7 +1966,8 @@ def test_scoped_plugin_second_eligible_call_refuses_existing_publication(tmp_pat
     path.write_text(
         "def test_shutdown_causes_repeat_100_with_control_allowlist():\n"
         "    observations = [{'cause_effect': 'cancel:probe_error:RuntimeError'}]\n"
-        "    assert False, 'ORIGINAL_H5_FAILURE'\n", encoding="utf-8",
+        "    assert False, 'ORIGINAL_H5_FAILURE'\n",
+        encoding="utf-8",
     )
     # Two invocations of this exact node share one exclusively owned attempt directory.
     first = _scoped_session(root, site)
@@ -1863,13 +2029,24 @@ def test_scoped_plugin_review_composes_schedule_diagnostics(tmp_path, monkeypatc
     rows = []
     with monkeypatch.context() as context:
         context.setattr(shutdown, "_probe_resource", _probe)
-        shutdown._run_schedule(rows, [SimpleNamespace(close_path_id="h5-0000000000000001")],
-            1, None, ("MainThread",), Counter(t.name for t in threading.enumerate()))
+        shutdown._run_schedule(
+            rows,
+            [SimpleNamespace(close_path_id="h5-0000000000000001")],
+            1,
+            None,
+            ("MainThread",),
+            Counter(t.name for t in threading.enumerate()),
+        )
     assert len(rows) == 5
     if case == "package":
         assert all(" | probe=tools/plan1126_runtime_audit/shutdown.py:" in row.cause_effect for row in rows)
     elif case == "final_fallback":
-        assert all(row.cause_effect.endswith(" | errno=unknown | winerror=unknown | origin=unknown | probe=unknown | chain=unknown | group=unknown") for row in rows)
+        assert all(
+            row.cause_effect.endswith(
+                " | errno=unknown | winerror=unknown | origin=unknown | probe=unknown | chain=unknown | group=unknown"
+            )
+            for row in rows
+        )
     assert all("LOCAL_VALUE_CANARY" not in row.cause_effect and "PRIVATE_MESSAGE" not in row.cause_effect for row in rows)
     target, output = _shutdown_diagnostic_child(tmp_path, [row.to_dict() for row in rows])
     if case == "unsupported_class":
@@ -1877,17 +2054,23 @@ def test_scoped_plugin_review_composes_schedule_diagnostics(tmp_path, monkeypatc
     else:
         assert _DIAGNOSTIC_MARKER not in output
         assert json.loads(target.read_text()) == {
-            "orderly_eof:probe_error:Error2": 1, "transport_failure:probe_error:Error2": 1,
-            "request_cancellation:probe_error:Error2": 1, "server_cancellation:probe_error:Error2": 1,
+            "orderly_eof:probe_error:Error2": 1,
+            "transport_failure:probe_error:Error2": 1,
+            "request_cancellation:probe_error:Error2": 1,
+            "server_cancellation:probe_error:Error2": 1,
             "partial_startup_failure:probe_error:Error2": 1,
         }
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Mixed raw legacy and extended canonical aggregation")
 def test_scoped_plugin_review_mixed_legacy_and_extended_aggregate_one_call(tmp_path):
-    target, output = _shutdown_diagnostic_child(tmp_path, [
-        {"cause_effect": "cancel:probe_error:Error2"}, {"cause_effect": _EXTENDED_PROBE},
-        {"cause_effect": "shutdown:probe_error:RuntimeError"},
-    ])
+    target, output = _shutdown_diagnostic_child(
+        tmp_path,
+        [
+            {"cause_effect": "cancel:probe_error:Error2"},
+            {"cause_effect": _EXTENDED_PROBE},
+            {"cause_effect": "shutdown:probe_error:RuntimeError"},
+        ],
+    )
     assert _DIAGNOSTIC_MARKER not in output
     assert json.loads(target.read_text()) == {"cancel:probe_error:Error2": 2, "shutdown:probe_error:RuntimeError": 1}

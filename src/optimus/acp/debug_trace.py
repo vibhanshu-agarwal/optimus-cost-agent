@@ -215,7 +215,7 @@ def _git_sha() -> str:
             text=True,
         )
         return completed.stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
+    except OSError, subprocess.CalledProcessError:
         return "unknown"
 
 
@@ -247,7 +247,6 @@ def log_provenance_once() -> None:
         hypothesis_id="PROVENANCE",
         level=DiagnosticLevel.INFO,
     )
-
 
 
 def _json_default_handler(value: Any) -> str:
@@ -347,9 +346,7 @@ def acp_debug_log(
 
 
 @contextmanager
-def observe_request(
-    correlation: RequestCorrelation, *, trusted_session_id: str | None = None
-) -> Iterator[RequestObservation]:
+def observe_request(correlation: RequestCorrelation, *, trusted_session_id: str | None = None) -> Iterator[RequestObservation]:
     token = request_correlation.set(correlation)
     state = RequestObservation(delivery="outside_dispatch" if correlation.transport == "framed" else "not_attempted")
     context = _ACTIVE_CONTEXT
@@ -374,6 +371,7 @@ def observe_request(
     finally:
         try:
             if enabled:
+
                 def terminal_data() -> dict[str, object]:
                     data: dict[str, object] = {
                         "durationNs": time.monotonic_ns() - started,
@@ -387,9 +385,7 @@ def observe_request(
                         data["recoveryDelivery"] = state.recovery_delivery
                     return data
 
-                acp_debug_log(
-                    location="request_correlation:terminal", message="request finished", data=terminal_data
-                )
+                acp_debug_log(location="request_correlation:terminal", message="request finished", data=terminal_data)
         finally:
             request_correlation.reset(token)
 
@@ -535,7 +531,11 @@ def _attempt_fields(attempt: ProviderAttempt) -> dict[str, Any]:
     return fields
 
 
-_CORRELATION_IDS: dict[str, Callable[[object], str | None]] = {"run_id": host_route_id, "session_id": host_session_id, "request_id": host_route_id}
+_CORRELATION_IDS: dict[str, Callable[[object], str | None]] = {
+    "run_id": host_route_id,
+    "session_id": host_session_id,
+    "request_id": host_route_id,
+}
 
 
 def _correlation(values: dict[str, Any]) -> dict[str, Any]:
@@ -547,7 +547,13 @@ def _correlation(values: dict[str, Any]) -> dict[str, Any]:
 
 
 def _emit_failure(
-    telemetry: JsonlTelemetryWriter, *, error_type: str, record: dict[str, Any], run_id: str | None, session_id: str | None, request_id: object
+    telemetry: JsonlTelemetryWriter,
+    *,
+    error_type: str,
+    record: dict[str, Any],
+    run_id: str | None,
+    session_id: str | None,
+    request_id: object,
 ) -> None:
     """One always-on bounded ``error`` event (correction plan v4, C4), written with tracing on or off by the writer of
     the harness that started the work. The envelope: the record's run, else ``<session or no-session>:pre-run``; its
@@ -601,7 +607,11 @@ def log_provider_attempts(
 
     @functools.cache
     def data() -> dict[str, Any]:
-        record: dict[str, Any] = {"stage": stage, **_correlation(correlation()), "attempts": [_attempt_fields(attempt) for attempt in attempts]}
+        record: dict[str, Any] = {
+            "stage": stage,
+            **_correlation(correlation()),
+            "attempts": [_attempt_fields(attempt) for attempt in attempts],
+        }
         if failure is not None:
             facts = gateway_failure_facts(failure)
             if facts is not None:
@@ -647,8 +657,19 @@ def log_provider_attempts(
 # Fixed admission refusal reasons (optimus.acp.conversation and spec's fallback).
 PROMPT_REFUSAL_REASONS = frozenset({"cap", "cap_closed", "reservation", "delivery_indeterminate", "refused"})
 # Fixed refusals of a prompt request before any turn starts (spec `_handle_session_prompt`, correction plan v4 C5).
-PRE_RUN_REFUSAL_REASONS = frozenset({"invalid_params", "invalid_prompt_shape", "unknown_session", "empty_prompt", "turn_in_progress",
-                                   "mcp_reopen_refused", "mcp_cleanup_uncertain", "mcp_reopen_in_progress", "mcp_closing"})
+PRE_RUN_REFUSAL_REASONS = frozenset(
+    {
+        "invalid_params",
+        "invalid_prompt_shape",
+        "unknown_session",
+        "empty_prompt",
+        "turn_in_progress",
+        "mcp_reopen_refused",
+        "mcp_cleanup_uncertain",
+        "mcp_reopen_in_progress",
+        "mcp_closing",
+    }
+)
 
 
 def _refusal_record(session_id: object, request_id: object, reason: str, allowed: frozenset[str]) -> dict[str, Any]:
@@ -660,7 +681,9 @@ def _emit_refusal(telemetry: JsonlTelemetryWriter | None, error_type: str, data:
         return
     try:
         record = data()
-        _emit_failure(telemetry, error_type=error_type, record=record, run_id=None, session_id=record["session_id"], request_id=record["request_id"])
+        _emit_failure(
+            telemetry, error_type=error_type, record=record, run_id=None, session_id=record["session_id"], request_id=record["request_id"]
+        )
     except Exception:  # noqa: BLE001 - a diagnostic never fails the refusal it describes
         return
 
@@ -700,7 +723,9 @@ def log_pre_run_refusal(*, session_id: object, request_id: object, reason: str, 
     _emit_refusal(telemetry, "pre_run_refused", data)
 
 
-def log_context_fault(*, run_id: str, phase: str, category: str, detail: str | None, outcome: str, telemetry: JsonlTelemetryWriter | None = None) -> None:
+def log_context_fault(
+    *, run_id: str, phase: str, category: str, detail: str | None, outcome: str, telemetry: JsonlTelemetryWriter | None = None
+) -> None:
     """One attached-view fault with its bounded subtype (Codex round 13 finding 2): the same content-free facts as
     the operator line, kept in the trace and (C4) the always-on ``context_fault`` event."""
 
@@ -782,15 +807,25 @@ def log_memory_served(*, run_id: str, source: str, outcome: str, served: Any = N
     stream position each page came from. Never a statement, title, path or branch."""
 
     def data() -> dict[str, Any]:
-        record: dict[str, Any] = {"run_id": host_route_id(run_id), "source": bounded(source, MEMORY_READ_SOURCES),
-                                  "outcome": bounded(outcome, MEMORY_READ_OUTCOMES)}
+        record: dict[str, Any] = {
+            "run_id": host_route_id(run_id),
+            "source": bounded(source, MEMORY_READ_SOURCES),
+            "outcome": bounded(outcome, MEMORY_READ_OUTCOMES),
+        }
         if served is not None:
-            record.update({"served": [f"{item.item}@{item.version}" for item in served.items],
-                           "omitted_protected": served.omitted_protected, "omitted_optional": served.omitted_optional,
-                           "complete": served.complete, "reverify": [f"{item}@{version}" for item, version, _path in served.reverify],
-                           "elsewhere": [f"{item}@{version}" for item, version, _branch in served.elsewhere],
-                           "watermarks": [mark if isinstance(mark, str) and _STREAM_POSITION.fullmatch(mark) else UNRECOGNIZED
-                                          for mark in served.watermarks]})
+            record.update(
+                {
+                    "served": [f"{item.item}@{item.version}" for item in served.items],
+                    "omitted_protected": served.omitted_protected,
+                    "omitted_optional": served.omitted_optional,
+                    "complete": served.complete,
+                    "reverify": [f"{item}@{version}" for item, version, _path in served.reverify],
+                    "elsewhere": [f"{item}@{version}" for item, version, _branch in served.elsewhere],
+                    "watermarks": [
+                        mark if isinstance(mark, str) and _STREAM_POSITION.fullmatch(mark) else UNRECOGNIZED for mark in served.watermarks
+                    ],
+                }
+            )
         return record
 
     level = DiagnosticLevel.DEBUG

@@ -85,7 +85,7 @@ def _stored_cost_text(stored: str) -> str | None:
     """The ``cost_usd`` string of a stored claim object, or ``None`` if it has none."""
     try:
         cost = json.loads(stored)["cost_usd"]
-    except (ValueError, TypeError, KeyError, RecursionError):
+    except ValueError, TypeError, KeyError, RecursionError:
         return None
     return cost if isinstance(cost, str) else None
 

@@ -93,8 +93,7 @@ def _default_config_root(
         appdata = environ.get("APPDATA", "").strip()
         if not appdata:
             raise OperatorPathConfigurationError(
-                "APPDATA is not set. Set APPDATA or set OPTIMUS_CONFIG_ROOT to an "
-                "absolute directory outside the workspace."
+                "APPDATA is not set. Set APPDATA or set OPTIMUS_CONFIG_ROOT to an absolute directory outside the workspace."
             )
         return Path(appdata) / _CONFIG_DIR_NAME
 
@@ -145,8 +144,7 @@ def validate_config_root_override(
     candidate = Path(override)
     if not candidate.is_absolute():
         raise OperatorPathConfigurationError(
-            "OPTIMUS_CONFIG_ROOT must be an absolute path. Set OPTIMUS_CONFIG_ROOT to an "
-            "absolute directory outside the workspace."
+            "OPTIMUS_CONFIG_ROOT must be an absolute path. Set OPTIMUS_CONFIG_ROOT to an absolute directory outside the workspace."
         )
 
     resolved_candidate = candidate.resolve()
@@ -181,8 +179,7 @@ def resolve_config_root(
     candidate = Path(override)
     if not candidate.is_absolute():
         raise OperatorPathConfigurationError(
-            "OPTIMUS_CONFIG_ROOT must be an absolute path. Set OPTIMUS_CONFIG_ROOT to an "
-            "absolute directory outside the workspace."
+            "OPTIMUS_CONFIG_ROOT must be an absolute path. Set OPTIMUS_CONFIG_ROOT to an absolute directory outside the workspace."
         )
 
     resolved_candidate = candidate.resolve()
@@ -251,9 +248,7 @@ def resolve_authorized_operator_paths(
         trusted_roots = resolve_trusted_operator_roots(platform_name=platform_name or sys.platform)
     override = snapshot_values.get("OPTIMUS_CONFIG_ROOT", "").strip()
     validated_config_root = (
-        validate_config_root_override(override, workspace_root=Path(workspace_root), platform_name=platform_name)
-        if override
-        else None
+        validate_config_root_override(override, workspace_root=Path(workspace_root), platform_name=platform_name) if override else None
     )
     return resolve_operator_paths_from_trusted(
         workspace_root=workspace_root,

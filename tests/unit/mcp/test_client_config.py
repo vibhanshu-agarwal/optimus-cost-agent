@@ -429,8 +429,16 @@ def test_named_value_that_cannot_be_encoded_is_a_config_error(tmp_path: Path, en
         (_stdio_entry(command="/opt/mcp" + LONE_SURROGATE), "client_mcp.invalid_stdio_command"),
     ],
     ids=[
-        "null", "array", "string", "number", "boolean", "type-array", "type-object",
-        "absolute-command-nul", "bare-command-nul", "command-surrogate",
+        "null",
+        "array",
+        "string",
+        "number",
+        "boolean",
+        "type-array",
+        "type-object",
+        "absolute-command-nul",
+        "bare-command-nul",
+        "command-surrogate",
     ],
 )
 def test_entry_of_the_wrong_shape_is_a_config_error(tmp_path: Path, entry: object, rule_id: str) -> None:
@@ -643,9 +651,7 @@ def test_mcp_pathext_comes_from_copied_system_view(tmp_path: Path, monkeypatch) 
 
 
 @pytest.mark.skipif(os.name != "nt", reason="PATHEXT command resolution is Windows-specific")
-def test_mcp_missing_pathext_defaults_deterministically_but_explicit_empty_means_no_extensions(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_mcp_missing_pathext_defaults_deterministically_but_explicit_empty_means_no_extensions(tmp_path: Path, monkeypatch) -> None:
     """Missing and explicitly empty are different inputs: the first keeps the
     deterministic default order, the second searches the bare name only."""
     bin_dir = _make_bin(tmp_path, "captured-tool.exe")
@@ -716,9 +722,7 @@ def test_mcp_never_inherits_operator_optimus_api_key(
     # Defense in depth: a misrouted agent projection must not become the MCP
     # child's baseline. This does not replace testing bootstrap's actual handoff.
     normalizer = (
-        ClientMcpConfigNormalizer(system_environ={"OPTIMUS_API_KEY": operator_value})
-        if use_injected_view
-        else ClientMcpConfigNormalizer()
+        ClientMcpConfigNormalizer(system_environ={"OPTIMUS_API_KEY": operator_value}) if use_injected_view else ClientMcpConfigNormalizer()
     )
     capability = normalizer.normalize(
         [_stdio_entry(env=client_env)],

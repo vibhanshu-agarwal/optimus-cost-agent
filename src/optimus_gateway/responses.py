@@ -185,7 +185,9 @@ def _run_enforced_completion(
         usage_capture.set_request(attempt_id)
         if guard is not None:
             try:
-                admission = guard.admit(attempt_id=attempt_id, request_id=admitted.request_id, reserve_usd=_attempt_reservation(policy, admitted))
+                admission = guard.admit(
+                    attempt_id=attempt_id, request_id=admitted.request_id, reserve_usd=_attempt_reservation(policy, admitted)
+                )
             except StageCRefusal as exc:
                 status, body = policy_refusal(ModelPolicyRefusal(exc.code, exc.detail, status=503))
                 return status, {**body, **correlation}
@@ -197,7 +199,11 @@ def _run_enforced_completion(
             if admission is not None and guard is not None:
                 guard.settle_unbilled(admission, ATTEMPT_NOT_SENT)
             attempts.append(_attempt_record(number, attempt_id, ATTEMPT_NOT_SENT, failure=dict(_REQUEST_BUDGET_FAILURE)))
-            return 502, {"error": sanitize_error_message("upstream attempt failed (UPSTREAM_ATTEMPT_NOT_SENT)"), "code": "UPSTREAM_ATTEMPT_NOT_SENT", **correlation}
+            return 502, {
+                "error": sanitize_error_message("upstream attempt failed (UPSTREAM_ATTEMPT_NOT_SENT)"),
+                "code": "UPSTREAM_ATTEMPT_NOT_SENT",
+                **correlation,
+            }
         try:
             provider_result = upstream_client.create_message_once(
                 model=admitted.model_id,
@@ -338,7 +344,15 @@ def _attempt_record(
     return record
 
 
-_LOGGED_USAGE_FIELDS = ("gateway_request_id", "provider_request_id", "resolved_provider", "resolved_model", "input_tokens", "output_tokens", "cost_usd")
+_LOGGED_USAGE_FIELDS = (
+    "gateway_request_id",
+    "provider_request_id",
+    "resolved_provider",
+    "resolved_model",
+    "input_tokens",
+    "output_tokens",
+    "cost_usd",
+)
 
 
 def model_request_log_line(path: str, status: int, body: dict[str, Any], *, policy: GatewayModelPolicy | None = None) -> str:
@@ -358,7 +372,9 @@ def model_request_log_line(path: str, status: int, body: dict[str, Any], *, poli
         "code": body.get("code"),
         "error": facts.get("error", body.get("error")),
         "gateway_request_id": gateway_request_id(facts.get("gateway_request_id")),
-        "route_request_id": host_route_id(body.get("route_request_id") or (usage.get("route_request_id") if isinstance(usage, dict) else None)),
+        "route_request_id": host_route_id(
+            body.get("route_request_id") or (usage.get("route_request_id") if isinstance(usage, dict) else None)
+        ),
         "route_attempts": [_logged_attempt(item) for item in attempts or () if isinstance(item, dict)],
         "usage": _logged_usage(usage, policy) if isinstance(usage, dict) else None,
     }
@@ -395,24 +411,27 @@ def _logged_usage(usage: dict[str, Any], policy: GatewayModelPolicy | None) -> d
 def _gateway_usage(
     *, config: GatewayServiceConfig, model: str, provider_result: ProviderMessageResult, gateway_request_id: str
 ) -> dict[str, Any]:
-    return usage_price_snapshots.stamp({
-        "gateway_request_id": gateway_request_id,
-        "provider": config.provider,
-        "provider_request_id": provider_result.message_id,
-        "billing_units": provider_result.billing_units,
-        "cost_usd": provider_result.cost_usd,
-        "cache_hit": provider_result.cache_hit,
-        "model": model,
-        "resolved_provider": provider_result.resolved_provider,
-        "resolved_model": provider_result.resolved_model,
-        "model_version": provider_result.model_version,
-        "input_tokens": provider_result.input_tokens,
-        "output_tokens": provider_result.output_tokens,
-        "total_tokens": provider_result.total_tokens,
-        "reasoning_tokens": provider_result.reasoning_tokens,
-        "cached_tokens": provider_result.cached_tokens,
-        "cache_age_seconds": provider_result.cache_age_seconds,
-    }, config.model_policy)
+    return usage_price_snapshots.stamp(
+        {
+            "gateway_request_id": gateway_request_id,
+            "provider": config.provider,
+            "provider_request_id": provider_result.message_id,
+            "billing_units": provider_result.billing_units,
+            "cost_usd": provider_result.cost_usd,
+            "cache_hit": provider_result.cache_hit,
+            "model": model,
+            "resolved_provider": provider_result.resolved_provider,
+            "resolved_model": provider_result.resolved_model,
+            "model_version": provider_result.model_version,
+            "input_tokens": provider_result.input_tokens,
+            "output_tokens": provider_result.output_tokens,
+            "total_tokens": provider_result.total_tokens,
+            "reasoning_tokens": provider_result.reasoning_tokens,
+            "cached_tokens": provider_result.cached_tokens,
+            "cache_age_seconds": provider_result.cache_age_seconds,
+        },
+        config.model_policy,
+    )
 
 
 def policy_refusal(exc: ModelPolicyRefusal) -> tuple[int, dict[str, Any]]:

@@ -7657,6 +7657,54 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.check_ruff_format:_check:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Emits only comparison mode, validated Git IDs, the index and manifest digests, counts, pinned version and outcome.",
+      "sanitizer": "Fixed fields, verified object IDs and numeric counts.",
+      "test_node": "tests/unit/tools/test_check_ruff_format.py::test_ci_uses_head_blob_and_config_when_merge_checkout_differs",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.check_ruff_format:_format:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Ruff output is matched to unique selected paths with consistent batch totals; each displayed name is rendered from the selected path.",
+      "sanitizer": "Verified projected member, escaped for display. Unaccounted child text is rejected.",
+      "test_node": "tests/unit/tools/test_check_ruff_format.py::test_unexpected_ruff_output_fails_closed",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.check_ruff_format:_index_digest:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Opens the effective Git index for a read-only digest; only the digest reaches the output.",
+      "sanitizer": "Git resolves the effective index and its input bytes are hashed in memory.",
+      "test_node": "tests/unit/tools/test_check_ruff_format.py::test_alternate_index_uses_its_own_postimage",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.check_ruff_format:_project:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Exclusively creates the validated path inside the formatter's private temporary view, which is cleaned after checking.",
+      "sanitizer": "Verified Git path projected to the private view with exclusive file creation.",
+      "test_node": "tests/unit/tools/test_check_ruff_format.py::test_ci_uses_head_blob_and_config_when_merge_checkout_differs",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.check_ruff_format:_project:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Writes verified Git object bytes to the private temporary formatter view for tool input only.",
+      "sanitizer": "Verified mode, object ID, size and content; the temporary view is cleaned and never uploaded.",
+      "test_node": "tests/unit/tools/test_check_ruff_format.py::test_ci_uses_head_blob_and_config_when_merge_checkout_differs",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.check_ruff_format:main:stderr_export",
+      "policy": "safe-by-construction",
+      "rationale": "Emits authored failure categories and structured statuses; raw child text and arbitrary exception details stay out of diagnostics.",
+      "sanitizer": "Structured formatter failure diagnostics and fixed generic exception categories.",
+      "test_node": "tests/unit/tools/test_check_ruff_format.py::test_child_failures_use_fixed_diagnostics",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.p711_directive_reading:main:stdout_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection: the corpus tool's main prints one line, the SHA-256 of main's whole corpus reading, which the differential test pins; no input text.",

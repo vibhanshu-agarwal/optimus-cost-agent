@@ -24,9 +24,7 @@ from tests.support.child_launch_inventory import default_python_sites, launch_si
 _ROOT = Path(__file__).resolve().parents[3]
 _MAP = Path(__file__).with_name("run_context_child_sites.json")
 _HOOK = _ROOT / "tests" / "support" / "child_census"
-_ordinary = pytest.mark.skipif(
-    getattr(sys, "_main5_guard_activated", False), reason="the MAIN-5 guard owns every child's adapter there"
-)
+_ordinary = pytest.mark.skipif(getattr(sys, "_main5_guard_activated", False), reason="the MAIN-5 guard owns every child's adapter there")
 
 
 def _defined_functions(relative: str) -> set[str]:
@@ -66,7 +64,7 @@ _REGISTERED_PROGRAMS: dict[str, dict[str, object]] = {
         "arguments": ["str(path)", "mode"],
         "launcher_parameters": ["path", "mode"],
         "basis": "Writes NDJSON fragments to the file named by its first argument and sleeps; the launcher's path "
-                 "parameter is rooted in the calling test's tmp_path; the mode selects which fragment, not code.",
+        "parameter is rooted in the calling test's tmp_path; the mode selects which fragment, not code.",
     },
 }
 
@@ -93,11 +91,16 @@ def _check_program_call(call: ast.Call) -> None:
     assert not call.keywords, f"keyword arguments are outside the reviewed shapes: {ast.unparse(call)}"
     name = ast.unparse(call.func)
     if name == "time.sleep":
-        assert len(call.args) == 1 and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, (int, float)) \
-            and not isinstance(call.args[0].value, bool), f"time.sleep without a numeric literal: {ast.unparse(call)}"
+        assert (
+            len(call.args) == 1
+            and isinstance(call.args[0], ast.Constant)
+            and isinstance(call.args[0].value, (int, float))
+            and not isinstance(call.args[0].value, bool)
+        ), f"time.sleep without a numeric literal: {ast.unparse(call)}"
     elif name in {"os._exit", "sys.exit"}:
-        assert len(call.args) <= 1 and all(isinstance(arg, ast.Constant) and isinstance(arg.value, int) and not isinstance(arg.value, bool)
-                                           for arg in call.args), f"exit without an integer literal: {ast.unparse(call)}"
+        assert len(call.args) <= 1 and all(
+            isinstance(arg, ast.Constant) and isinstance(arg.value, int) and not isinstance(arg.value, bool) for arg in call.args
+        ), f"exit without an integer literal: {ast.unparse(call)}"
     elif name == "print":
         for arg in call.args:
             _check_program_value(arg)
@@ -116,8 +119,9 @@ def check_program_text(program: str) -> None:
         if isinstance(statement, ast.Pass):
             continue
         if isinstance(statement, ast.Import):
-            assert all(alias.asname is None and alias.name in _PROGRAM_MODULES for alias in statement.names), \
+            assert all(alias.asname is None and alias.name in _PROGRAM_MODULES for alias in statement.names), (
                 f"import outside os/sys/time, or aliased: {ast.unparse(statement)}"
+            )
             continue
         if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
             _check_program_call(statement.value)
@@ -133,8 +137,10 @@ def _node_binds(node: ast.AST, name: str) -> bool:
         targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else [node.target]
         return any(isinstance(leaf, ast.Name) and leaf.id == name for target in targets for leaf in ast.walk(target))
     if isinstance(node, (ast.With, ast.AsyncWith)):
-        return any(item.optional_vars is not None and any(isinstance(leaf, ast.Name) and leaf.id == name for leaf in ast.walk(item.optional_vars))
-                   for item in node.items)
+        return any(
+            item.optional_vars is not None and any(isinstance(leaf, ast.Name) and leaf.id == name for leaf in ast.walk(item.optional_vars))
+            for item in node.items
+        )
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         return any((alias.asname or alias.name).split(".")[0] == name for alias in node.names)
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -193,15 +199,26 @@ def module_constant(relative: str, name: str) -> str:
         f"line {statement.lineno}: {ast.unparse(statement)[:60]}" for statement in bindings
     )
     statement = bindings[0]
-    assert isinstance(statement, ast.Assign) and len(statement.targets) == 1 and isinstance(statement.targets[0], ast.Name) \
-        and isinstance(statement.value, ast.Constant) and isinstance(statement.value.value, str), \
+    assert (
+        isinstance(statement, ast.Assign)
+        and len(statement.targets) == 1
+        and isinstance(statement.targets[0], ast.Name)
+        and isinstance(statement.value, ast.Constant)
+        and isinstance(statement.value.value, str)
+    ), (
         f"{name} is not bound by one plain top-level assignment of a string constant in {relative}: line {statement.lineno}: {ast.unparse(statement)[:60]}"
+    )
     return statement.value.value
 
 
 def function_binds(function: ast.FunctionDef | ast.AsyncFunctionDef, name: str) -> bool:
     """Whether the function's parameters or body bind `name`."""
-    parameters = function.args.args + function.args.posonlyargs + function.args.kwonlyargs + [a for a in (function.args.vararg, function.args.kwarg) if a]
+    parameters = (
+        function.args.args
+        + function.args.posonlyargs
+        + function.args.kwonlyargs
+        + [a for a in (function.args.vararg, function.args.kwarg) if a]
+    )
     return any(parameter.arg == name for parameter in parameters) or any(binds(statement, name) for statement in function.body)
 
 
@@ -242,7 +259,9 @@ def rooted_in_tmp_path(function: ast.FunctionDef | ast.AsyncFunctionDef, name: s
             return False
         value = value.left
     if isinstance(value, ast.Name) and value.id == "tmp_path":
-        return any(parameter.arg == "tmp_path" for parameter in function.args.args) and not any(binds(statement, "tmp_path") for statement in function.body)
+        return any(parameter.arg == "tmp_path" for parameter in function.args.args) and not any(
+            binds(statement, "tmp_path") for statement in function.body
+        )
     return isinstance(value, ast.Name) and rooted_in_tmp_path(function, value.id, depth + 1)
 
 
@@ -252,19 +271,34 @@ def _check_registered_program(relative: str, key: str, name: str, program: str, 
     assert name == entry["constant"], f"{key}: launches {name}, registered program is {entry['constant']}"
     import hashlib
 
-    assert hashlib.sha256(program.encode("utf-8")).hexdigest() == entry["sha256"], f"{key}: the registered program's text changed; re-review it"
+    assert hashlib.sha256(program.encode("utf-8")).hexdigest() == entry["sha256"], (
+        f"{key}: the registered program's text changed; re-review it"
+    )
     assert [ast.unparse(argument) for argument in arguments] == entry["arguments"], f"{key}: argv differs from the registered binding"
     launcher = _enclosing_function(relative, key.split("::")[1].split("#")[0])
-    assert launcher is not None and [parameter.arg for parameter in launcher.args.args] == entry["launcher_parameters"], f"{key}: launcher signature changed"
-    assert not any(binds(statement, str(parameter)) for parameter in entry["launcher_parameters"] for statement in launcher.body), f"{key}: the launcher rebinds an argument"
+    assert launcher is not None and [parameter.arg for parameter in launcher.args.args] == entry["launcher_parameters"], (
+        f"{key}: launcher signature changed"
+    )
+    assert not any(binds(statement, str(parameter)) for parameter in entry["launcher_parameters"] for statement in launcher.body), (
+        f"{key}: the launcher rebinds an argument"
+    )
     module = ast.parse((_ROOT / relative).read_text(encoding="utf-8"))
-    callers = [(function, call) for function in ast.walk(module) if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
-               for call in ast.walk(function) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == launcher.name]
+    callers = [
+        (function, call)
+        for function in ast.walk(module)
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == launcher.name
+    ]
     assert callers, f"{key}: no caller"
     for function, call in callers:
-        assert len(call.args) == len(entry["launcher_parameters"]) and not call.keywords, f"{key}: caller does not pass the arguments positionally"
+        assert len(call.args) == len(entry["launcher_parameters"]) and not call.keywords, (
+            f"{key}: caller does not pass the arguments positionally"
+        )
         path = call.args[0]
-        assert isinstance(path, ast.Name) and rooted_in_tmp_path(function, path.id), f"{key}: {function.name} passes a path not rooted in its tmp_path"
+        assert isinstance(path, ast.Name) and rooted_in_tmp_path(function, path.id), (
+            f"{key}: {function.name} passes a path not rooted in its tmp_path"
+        )
 
 
 def inline_program(command: str, relative: str, *, key: str | None = None, function: str | None = None) -> str:
@@ -291,8 +325,9 @@ def inline_program(command: str, relative: str, *, key: str | None = None, funct
             continue
         if text == "-X" and index + 1 < len(elements):
             value = elements[index + 1]
-            assert isinstance(value, ast.Constant) and isinstance(value.value, str) and _CODELESS_X.match(value.value), \
+            assert isinstance(value, ast.Constant) and isinstance(value.value, str) and _CODELESS_X.match(value.value), (
                 f"-X option that is not a code-free setting: {command!r}"
+            )
             index += 2
             continue
         raise AssertionError(f"option before -c that could select code: {ast.unparse(element)!r} in {command!r}")
@@ -300,7 +335,7 @@ def inline_program(command: str, relative: str, *, key: str | None = None, funct
         raise AssertionError(f"no bare '-c' in {command!r}")
     assert index + 1 < len(elements), f"nothing follows -c in {command!r}"
     program_node = elements[index + 1]
-    arguments = elements[index + 2:]  # the program's argv: data, whatever expressions produce them
+    arguments = elements[index + 2 :]  # the program's argv: data, whatever expressions produce them
     if isinstance(program_node, ast.Constant) and isinstance(program_node.value, str):
         program = program_node.value
         check_program_text(program)
@@ -308,8 +343,9 @@ def inline_program(command: str, relative: str, *, key: str | None = None, funct
         program = module_constant(relative, program_node.id)
         enclosing = _enclosing_function(relative, function) if function else None
         assert function is None or enclosing is not None, f"no function {function} in {relative}"
-        assert enclosing is None or not function_binds(enclosing, program_node.id), \
+        assert enclosing is None or not function_binds(enclosing, program_node.id), (
             f"{function} rebinds {program_node.id}; the module constant is not what the launch uses"
+        )
         if key in _REGISTERED_PROGRAMS:
             _check_registered_program(relative, key, program_node.id, program, arguments)
         else:
@@ -322,7 +358,7 @@ def inline_program(command: str, relative: str, *, key: str | None = None, funct
 def _skips_on_windows(relative: str, function: str) -> bool:
     source = (_ROOT / relative).read_text(encoding="utf-8")
     helper = source.index(f"def {function}(")
-    window = source[max(0, helper - 1200):helper]
+    window = source[max(0, helper - 1200) : helper]
     return 'os.name == "nt"' in window or 'sys.platform == "win32"' in window
 
 
@@ -348,8 +384,9 @@ def test_every_default_launch_site_is_mapped_to_a_proof() -> None:
             assert reviewed.PROVEN_SITES.get(key) == proof_test, f"{key}: no executable proof registered for this site"
             assert proof_file == reviewed.__name__.replace(".", "/") + ".py", key
         if entry["disposition"] == "posix_only_caller":
-            assert _skips_on_windows(str(found[key]["file"]), str(found[key]["function"])), \
+            assert _skips_on_windows(str(found[key]["file"]), str(found[key]["function"])), (
                 f"{key}: the enclosing test does not skip on Windows"
+            )
         if entry["disposition"] == "runner_only_plant":
             # The plant really is skipped in an ordinary run, and its program is a literal.
             source = (_ROOT / str(found[key]["file"])).read_text(encoding="utf-8")
@@ -471,13 +508,15 @@ def _writer_module(mutation: str = "") -> str:
     if mutation == "text":
         return source.replace("time.sleep(60)", "time.sleep(61)", 1)
     if mutation == "argv":
-        return source.replace("[sys.executable, \"-c\", _WRITER, str(path), mode]", "[sys.executable, \"-c\", _WRITER, str(other), mode]", 1)
+        return source.replace('[sys.executable, "-c", _WRITER, str(path), mode]', '[sys.executable, "-c", _WRITER, str(other), mode]', 1)
     if mutation == "caller-path":
         return source.replace("    _spawn_and_kill(source, mode)\n", "    _spawn_and_kill(Path('C:/elsewhere/live.ndjson'), mode)\n", 1)
     if mutation == "caller-rooted-outside":
         return source.replace('    capture = tmp_path / "cap"\n', '    capture = tmp_path.parent / "cap"\n', 1)
     if mutation == "launcher-signature":
-        return source.replace("def _spawn_and_kill(path: Path, mode: str) -> None:", "def _spawn_and_kill(path: Path, mode: str, extra=None) -> None:", 1)
+        return source.replace(
+            "def _spawn_and_kill(path: Path, mode: str) -> None:", "def _spawn_and_kill(path: Path, mode: str, extra=None) -> None:", 1
+        )
     if mutation == "launcher-rebinds-path":
         return source.replace("    env = os.environ.copy()\n", "    env = os.environ.copy()\n    path = Path('C:/elsewhere')\n", 1)
     if mutation in _WRITER_MODULE_REBINDINGS:  # the reviewed assignment keeps its hash; something else binds the name
@@ -486,7 +525,7 @@ def _writer_module(mutation: str = "") -> str:
         return source.replace('_WRITER = r"""', '_WRITER = _ALSO = r"""', 1)
     if mutation.startswith("caller-component-"):
         assert '    capture = tmp_path / "cap"\n' in source
-        return source.replace('    capture = tmp_path / "cap"\n', f'    capture = tmp_path / {_WRITER_CALLER_COMPONENTS[mutation]!r}\n', 1)
+        return source.replace('    capture = tmp_path / "cap"\n', f"    capture = tmp_path / {_WRITER_CALLER_COMPONENTS[mutation]!r}\n", 1)
     return source
 
 
@@ -525,8 +564,18 @@ _WRITER_CALLER_COMPONENTS = {
 
 @pytest.mark.parametrize(
     "mutation",
-    ["", "text", "argv", "caller-path", "caller-rooted-outside", "launcher-signature", "launcher-rebinds-path", "module-multi-target",
-     *_WRITER_MODULE_REBINDINGS, *_WRITER_CALLER_COMPONENTS],
+    [
+        "",
+        "text",
+        "argv",
+        "caller-path",
+        "caller-rooted-outside",
+        "launcher-signature",
+        "launcher-rebinds-path",
+        "module-multi-target",
+        *_WRITER_MODULE_REBINDINGS,
+        *_WRITER_CALLER_COMPONENTS,
+    ],
 )
 def test_the_registered_writer_is_bound_to_its_text_argv_launcher_and_callers(tmp_path: Path, monkeypatch, mutation: str) -> None:
     relative = _WRITER_SITE.split("::")[0]
@@ -536,7 +585,9 @@ def test_the_registered_writer_is_bound_to_its_text_argv_launcher_and_callers(tm
     target.parent.mkdir(parents=True)
     target.write_text(source, encoding="utf-8")
     monkeypatch.setattr(sys.modules[__name__], "_ROOT", tmp_path)
-    command = "[sys.executable, '-c', _WRITER, str(path), mode]" if mutation != "argv" else "[sys.executable, '-c', _WRITER, str(other), mode]"
+    command = (
+        "[sys.executable, '-c', _WRITER, str(path), mode]" if mutation != "argv" else "[sys.executable, '-c', _WRITER, str(other), mode]"
+    )
     if mutation == "":
         inline_program(command, relative, key=_WRITER_SITE, function="_spawn_and_kill")
     else:
@@ -547,12 +598,37 @@ def test_the_registered_writer_is_bound_to_its_text_argv_launcher_and_callers(tm
 @pytest.mark.parametrize(
     ("text", "plain"),
     [
-        ("cap", True), ("live.ndjson", True), ("review-root", True), ("a_b.c-d", True), ("x", True), ("7", True),
-        ("", False), (".", False), ("..", False), (".hidden", False), ("name.", False), ("a b", False), ("~", False), ("é", False),
-        ("D:review-root", False), ("D:/review-root", False), ("D:\\review-root", False), ("cap:stream", False),
-        ("/review-root", False), ("\\review-root", False), ("//server/share", False), ("\\\\server\\share", False),
-        ("a/b", False), ("a\\b", False), ("../cap", False), ("..\\cap", False),
-        ("NUL", False), ("nul", False), ("con.txt", False), ("COM1", False), ("LPT9.log", False),
+        ("cap", True),
+        ("live.ndjson", True),
+        ("review-root", True),
+        ("a_b.c-d", True),
+        ("x", True),
+        ("7", True),
+        ("", False),
+        (".", False),
+        ("..", False),
+        (".hidden", False),
+        ("name.", False),
+        ("a b", False),
+        ("~", False),
+        ("é", False),
+        ("D:review-root", False),
+        ("D:/review-root", False),
+        ("D:\\review-root", False),
+        ("cap:stream", False),
+        ("/review-root", False),
+        ("\\review-root", False),
+        ("//server/share", False),
+        ("\\\\server\\share", False),
+        ("a/b", False),
+        ("a\\b", False),
+        ("../cap", False),
+        ("..\\cap", False),
+        ("NUL", False),
+        ("nul", False),
+        ("con.txt", False),
+        ("COM1", False),
+        ("LPT9.log", False),
     ],
 )
 def test_a_plain_component_keeps_the_root_under_both_path_semantics(text: str, plain: bool) -> None:
@@ -574,18 +650,43 @@ def test_the_windows_drive_relative_control_escapes_a_root_by_join() -> None:
 @pytest.mark.parametrize(
     ("statement", "bound"),
     [
-        ('_X = "a"', True), ('_X: str = "a"', True), ('_X += "a"', True), ("_X = _Y = 1", True), ("_Y = _X = 1", True),
-        ("for _X in []:\n    pass", True), ("with open(__file__) as _X:\n    pass", True), ('(_X := "a")', True), ("del _X", True),
-        ("import os as _X", True), ("from os import path as _X", True), ("import _X", True), ("def _X():\n    pass", True),
-        ("class _X:\n    pass", True), ("try:\n    pass\nexcept Exception as _X:\n    pass", True),
-        ("match 1:\n    case _X:\n        pass", True), ("match 1:\n    case [*_X]:\n        pass", True),
-        ("match {}:\n    case {**_X}:\n        pass", True), ("type _X = str", True),
-        ("if True:\n    _X = 1", True), ("while False:\n    _X = 1", True), ("try:\n    _X = 1\nexcept Exception:\n    pass", True),
-        ("def f():\n    global _X\n    _X = 1", True), ("def f(a=(_X := 1)):\n    pass", True), ("@(_X := staticmethod)\ndef f():\n    pass", True),
-        ("class C(metaclass=(_X := type)):\n    pass", True), ("[(_X := i) for i in range(1)]", True), ("f = lambda a=(_X := 1): a", True),
-        ("def f():\n    _X = 1", False), ("def f(_X):\n    return _X", False), ("class C:\n    _X = 1", False),
-        ("f = lambda _X: _X", False), ("def f():\n    def _X():\n        pass", False), ("[_X for _X in range(1)]", False),
-        ("print(_X)", False), ("_X.attr", False), ("_Y = 1", False),
+        ('_X = "a"', True),
+        ('_X: str = "a"', True),
+        ('_X += "a"', True),
+        ("_X = _Y = 1", True),
+        ("_Y = _X = 1", True),
+        ("for _X in []:\n    pass", True),
+        ("with open(__file__) as _X:\n    pass", True),
+        ('(_X := "a")', True),
+        ("del _X", True),
+        ("import os as _X", True),
+        ("from os import path as _X", True),
+        ("import _X", True),
+        ("def _X():\n    pass", True),
+        ("class _X:\n    pass", True),
+        ("try:\n    pass\nexcept Exception as _X:\n    pass", True),
+        ("match 1:\n    case _X:\n        pass", True),
+        ("match 1:\n    case [*_X]:\n        pass", True),
+        ("match {}:\n    case {**_X}:\n        pass", True),
+        ("type _X = str", True),
+        ("if True:\n    _X = 1", True),
+        ("while False:\n    _X = 1", True),
+        ("try:\n    _X = 1\nexcept Exception:\n    pass", True),
+        ("def f():\n    global _X\n    _X = 1", True),
+        ("def f(a=(_X := 1)):\n    pass", True),
+        ("@(_X := staticmethod)\ndef f():\n    pass", True),
+        ("class C(metaclass=(_X := type)):\n    pass", True),
+        ("[(_X := i) for i in range(1)]", True),
+        ("f = lambda a=(_X := 1): a", True),
+        ("def f():\n    _X = 1", False),
+        ("def f(_X):\n    return _X", False),
+        ("class C:\n    _X = 1", False),
+        ("f = lambda _X: _X", False),
+        ("def f():\n    def _X():\n        pass", False),
+        ("[_X for _X in range(1)]", False),
+        ("print(_X)", False),
+        ("_X.attr", False),
+        ("_Y = 1", False),
     ],
 )
 def test_module_binding_forms_are_classified_without_entering_nested_scopes(statement: str, bound: bool) -> None:
@@ -647,7 +748,8 @@ def test_wrapper_and_direct_launches_share_one_position_sequence(tmp_path: Path)
     project = _tracked_project(tmp_path, {"tests/unit/test_site.py": source})
     sites = launch_sites(project)
     assert [(site["key"], site["wrapper"]) for site in sites] == [
-        ("tests/unit/test_site.py::test_a#1", None), ("tests/unit/test_site.py::test_a#2", "tools.process_tree.popen"),
+        ("tests/unit/test_site.py::test_a#1", None),
+        ("tests/unit/test_site.py::test_a#2", "tools.process_tree.popen"),
         ("tests/unit/test_site.py::test_a#3", None),
     ]
 
@@ -683,7 +785,12 @@ def _census_child(tmp_path: Path, program: str, *, hooked: bool = True) -> tuple
         environment["OPTIMUS_TEST_CHILD_CENSUS_DIR"] = str(rows)
     completed = subprocess.run(
         [sys.executable, "-c", "import os; print('PID=' + str(os.getpid()))\n" + program],
-        cwd=_ROOT, env=child_keyring.environment(environment), capture_output=True, text=True, timeout=120, check=False,
+        cwd=_ROOT,
+        env=child_keyring.environment(environment),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
     events = [json.loads(line) for file in sorted(rows.glob("*.jsonl")) for line in file.read_text(encoding="utf-8").splitlines()]
     return completed, events
@@ -723,7 +830,8 @@ def test_the_census_hook_records_a_clean_child_and_is_inert_when_not_asked(tmp_p
     # either, because it only checks that the adapter is still the product's own.
     unhooked, none = _census_child(
         tmp_path / "unhooked" if (tmp_path / "unhooked").mkdir() is None else tmp_path,
-        "from optimus.acp import trusted_paths\nprint(trusted_paths._real_windows_known_folders.__module__)", hooked=False,
+        "from optimus.acp import trusted_paths\nprint(trusted_paths._real_windows_known_folders.__module__)",
+        hooked=False,
     )
     assert none == [] and unhooked.stdout.split()[-1] == "optimus.acp.trusted_paths", unhooked.stdout + unhooked.stderr
 
@@ -761,7 +869,10 @@ def test_the_census_hook_binds_each_launch_to_the_child_it_started(tmp_path: Pat
     launcher = completed_pid(completed)
     launches = [event for event in events if event["event"] == "launch" and event["pid"] == launcher]
     assert [(launch["site_file"], launch["site_function"], launch["hook_env"], launch["launch"]) for launch in launches] == [
-        ("tests/unit/tools/fake_site_module.py", "<module>", True, 1), (None, None, False, 2), (None, None, True, 3)]
+        ("tests/unit/tools/fake_site_module.py", "<module>", True, 1),
+        (None, None, False, 2),
+        (None, None, True, 3),
+    ]
     assert all("test_the_census_hook_binds_each_launch" in str(launch["launching_test"]) for launch in launches)
     # The first launch names the process it created; the hooked child wrote its own start row with its
     # identity and its parent's. Through the venv launcher the hooked interpreter is one hop below the
@@ -769,8 +880,10 @@ def test_the_census_hook_binds_each_launch_to_the_child_it_started(tmp_path: Pat
     hooked, unhooked, failed = launches
     assert failed["child"] is None and unhooked["child"]["pid"] and hooked["child"]["pid"]
     assert isinstance(hooked["child"]["creation_time"], int)
-    children = [attribution.child_record([event for event in events if event["pid"] == pid])
-                for pid in {event["pid"] for event in events} - {launcher}]
+    children = [
+        attribution.child_record([event for event in events if event["pid"] == pid])
+        for pid in {event["pid"] for event in events} - {launcher}
+    ]
     assert len(children) == 2 and all(child["ended"] and child["armed"] for child in children)
     # The site's launch binds the hooked child it created and the hooked grandchild below it: the
     # grandchild's recorded chain of identities reaches the launched process (two or four hops with
@@ -791,9 +904,11 @@ def test_the_census_hook_binds_each_launch_to_the_child_it_started(tmp_path: Pat
     assert attribution.launch_verdict({**unhooked, "launcher_pid": launcher}, []) == "launched_without_hook"
     assert attribution.launch_verdict({**failed, "hook_env": True}, []) == "launch_failed"
     # The frame line maps to the nearest site at or before it in the same file and function.
-    sites = [{"key": "a.py::f#1", "file": "a.py", "function": "f", "line": 10},
-             {"key": "a.py::f#2", "file": "a.py", "function": "f", "line": 20},
-             {"key": "a.py::g#1", "file": "a.py", "function": "g", "line": 15}]
+    sites = [
+        {"key": "a.py::f#1", "file": "a.py", "function": "f", "line": 10},
+        {"key": "a.py::f#2", "file": "a.py", "function": "f", "line": 20},
+        {"key": "a.py::g#1", "file": "a.py", "function": "g", "line": 15},
+    ]
     assert attribution.site_for("a.py", "f", 12, sites) == "a.py::f#1"
     assert attribution.site_for("a.py", "f", 20, sites) == "a.py::f#2"
     assert attribution.site_for("a.py", "g", 14, sites) is None
@@ -821,17 +936,42 @@ def test_the_census_hook_stops_its_ancestor_chain_at_a_reused_pid(tmp_path: Path
 
 
 def _launch(site: str, test: str, pid: int, created: int | None = 1000, *, hook_env: bool = True, launcher: int = 10) -> dict[str, object]:
-    return {"site": site, "test": f"{test} (call)", "hook_env": hook_env, "launcher_pid": launcher,
-            "child": {"pid": pid, "creation_time": created}}
+    return {
+        "site": site,
+        "test": f"{test} (call)",
+        "hook_env": hook_env,
+        "launcher_pid": launcher,
+        "child": {"pid": pid, "creation_time": created},
+    }
 
 
-def _child(pid: int, created: int | None = 1000, *, ppid: int = 10, parent_created: int | None = 1, armed: bool = True,
-           ended: bool = True, calls: int = 0, is_pytest: bool = False, imported_unarmed: bool = False,
-           ancestors: list[dict[str, object]] | None = None) -> dict[str, object]:
+def _child(
+    pid: int,
+    created: int | None = 1000,
+    *,
+    ppid: int = 10,
+    parent_created: int | None = 1,
+    armed: bool = True,
+    ended: bool = True,
+    calls: int = 0,
+    is_pytest: bool = False,
+    imported_unarmed: bool = False,
+    ancestors: list[dict[str, object]] | None = None,
+) -> dict[str, object]:
     chain = [{"pid": ppid, "creation_time": parent_created}] if ancestors is None else ancestors
-    return {"pid": pid, "creation_time": created, "ppid": ppid, "parent_creation_time": parent_created, "ancestors": chain,
-            "armed": armed, "ended": ended, "calls": calls, "is_pytest": is_pytest, "imported_unarmed": imported_unarmed,
-            "test": "unused (call)"}
+    return {
+        "pid": pid,
+        "creation_time": created,
+        "ppid": ppid,
+        "parent_creation_time": parent_created,
+        "ancestors": chain,
+        "armed": armed,
+        "ended": ended,
+        "calls": calls,
+        "is_pytest": is_pytest,
+        "imported_unarmed": imported_unarmed,
+        "test": "unused (call)",
+    }
 
 
 def test_a_launch_is_attributed_only_to_the_child_it_started() -> None:
@@ -852,25 +992,36 @@ def test_a_launch_is_attributed_only_to_the_child_it_started() -> None:
     table = attribution.per_site_table(site_map, sites, launches, [_child(101, ended=False)], collected)
     assert (table[one]["status"], table[two]["status"]) == ("child_incomplete", "child_unobserved")
     # A child whose hook never armed; a child that imported the adapter without arming; a nested session.
-    for record, status in ((_child(101, armed=False), "child_unarmed"), (_child(101, imported_unarmed=True), "pytest_session"),
-                           (_child(101, is_pytest=True), "launched_and_clean"), (_child(101, calls=2), "REAL_ADAPTER_REQUESTED")):
+    for record, status in (
+        (_child(101, armed=False), "child_unarmed"),
+        (_child(101, imported_unarmed=True), "pytest_session"),
+        (_child(101, is_pytest=True), "launched_and_clean"),
+        (_child(101, calls=2), "REAL_ADAPTER_REQUESTED"),
+    ):
         assert attribution.per_site_table(site_map, sites, launches[:1], [record], collected)[one]["status"] == status
     # The same PID with another creation time is a different process: never bound.
     assert attribution.bound_children(launches[0], [_child(101, created=2000)]) == ([], "none")
-    assert attribution.per_site_table(site_map, sites, launches[:1], [_child(101, created=2000)], collected)[one]["status"] == "child_unobserved"
+    assert (
+        attribution.per_site_table(site_map, sites, launches[:1], [_child(101, created=2000)], collected)[one]["status"]
+        == "child_unobserved"
+    )
     # The launched process may be the hooked child's parent (the venv launcher): bound on that full identity only.
     below = _child(555, 9, ppid=101, parent_created=1000)
     assert attribution.bound_children(launches[0], [below]) == ([below], "via_parent")
     assert attribution.bound_children(launches[0], [_child(555, 9, ppid=101, parent_created=1001)]) == ([], "none")
     # Every hooked child one hop below the launched process is that launch's: one unclean one spoils it.
-    assert attribution.launch_verdict(launches[0], [below, _child(556, 9, ppid=101, parent_created=1000, ended=False)]) == "child_incomplete"
+    assert (
+        attribution.launch_verdict(launches[0], [below, _child(556, 9, ppid=101, parent_created=1000, ended=False)]) == "child_incomplete"
+    )
     # Further down the recorded chain (a shim or launcher between): bound on the exact identity at that hop only.
     deep = _child(777, 12, ancestors=[{"pid": 600, "creation_time": 11}, {"pid": 101, "creation_time": 1000}])
     assert attribution.bound_children(launches[0], [deep]) == ([deep], "via_ancestor")
     assert attribution.bound_children(launches[0], [below, deep]) == ([below, deep], "via_ancestor")
-    for broken in ([{"pid": 600, "creation_time": 11}, {"pid": 101, "creation_time": 1001}],
-                   [{"pid": 600, "creation_time": 11}, {"pid": 101, "creation_time": None}],
-                   [{"pid": 600, "creation_time": 11}]):
+    for broken in (
+        [{"pid": 600, "creation_time": 11}, {"pid": 101, "creation_time": 1001}],
+        [{"pid": 600, "creation_time": 11}, {"pid": 101, "creation_time": None}],
+        [{"pid": 600, "creation_time": 11}],
+    ):
         assert attribution.bound_children(launches[0], [_child(777, 12, ancestors=broken)]) == ([], "none")
     # A launch whose created process's creation time could not be read names no exact process: it binds
     # to nothing, however well the PID, parent PID and uniqueness of the rows seem to agree.
@@ -895,8 +1046,12 @@ def test_a_launch_is_attributed_only_to_the_child_it_started() -> None:
 def test_a_launch_in_the_same_file_never_attributes_another_site() -> None:
     from tests.support.child_census import attribution
 
-    site_map = {"a.py::test_one#1": {"disposition": "census", "proof": "p"}, "a.py::_helper#1": {"disposition": "census", "proof": "p"},
-                "a.py::test_two#1": {"disposition": "census", "proof": "p"}, "b.py::test_three#1": {"disposition": "tripwire_at_site", "proof": "p"}}
+    site_map = {
+        "a.py::test_one#1": {"disposition": "census", "proof": "p"},
+        "a.py::_helper#1": {"disposition": "census", "proof": "p"},
+        "a.py::test_two#1": {"disposition": "census", "proof": "p"},
+        "b.py::test_three#1": {"disposition": "tripwire_at_site", "proof": "p"},
+    }
     sites = [{"key": key, "file": key.split("::")[0], "function": key.split("::")[1].split("#")[0], "line": 1} for key in site_map]
     launches = [_launch("a.py::test_one#1", "a.py::test_one", 301), _launch("a.py::_helper#1", "a.py::test_four", 302, hook_env=False)]
     children = [_child(301), _child(302)]

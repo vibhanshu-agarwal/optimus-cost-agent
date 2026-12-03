@@ -22,14 +22,53 @@ ACL_NAME = "users.acl"
 ARTIFACTS_NAME = "artifacts"
 SECURITY_LITERAL_NAME = "_memory_index_config"  # not an environment variable, like the accounting literal
 KEYRING_SERVICE = "optimus-gateway-memory-index"  # the Gateway's own namespace, apart from approvals and credentials
-ACL_COMMANDS = ("ping", "info", "module|list", "get", "set", "del", "incrby", "pexpire", "scan",
-                "hset", "hsetnx", "hget", "hmget", "hgetall", "hdel", "sadd", "srem", "smembers",
-                "zadd", "zrangebylex", "multi", "exec", "discard", "watch", "unwatch",
-                "ft.create", "ft.search")
+ACL_COMMANDS = (
+    "ping",
+    "info",
+    "module|list",
+    "get",
+    "set",
+    "del",
+    "incrby",
+    "pexpire",
+    "scan",
+    "hset",
+    "hsetnx",
+    "hget",
+    "hmget",
+    "hgetall",
+    "hdel",
+    "sadd",
+    "srem",
+    "smembers",
+    "zadd",
+    "zrangebylex",
+    "multi",
+    "exec",
+    "discard",
+    "watch",
+    "unwatch",
+    "ft.create",
+    "ft.search",
+)
 KEY_PATTERN = "oidx:*"
 _MAX_BYTES = 16 * 1024
-_KEYS = frozenset({"schema_version", "resource", "image", "container", "volume", "host", "port", "user", "credential_name",
-                   "maxmemory_mb", "acl_sha256", "embedding"})
+_KEYS = frozenset(
+    {
+        "schema_version",
+        "resource",
+        "image",
+        "container",
+        "volume",
+        "host",
+        "port",
+        "user",
+        "credential_name",
+        "maxmemory_mb",
+        "acl_sha256",
+        "embedding",
+    }
+)
 _EMBEDDING_KEYS = frozenset({"model", "source", "revision", "licence", "dimensions", "max_input_tokens", "artifact_sha256"})
 _NAME = re.compile(r"[A-Za-z0-9_.@:/-]{1,128}")
 _RESOURCE = re.compile(r"[a-z0-9-]{8,64}")
@@ -118,11 +157,14 @@ def memory_index_literal(root: Path, config: str | None) -> str:
 def _parse(data: bytes) -> MemoryIndexConfig:
     try:
         document = json.loads(data)
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         raise MemoryIndexConfigError("malformed") from None
     if not isinstance(document, dict) or set(document) != _KEYS or document["schema_version"] != 1:
         raise MemoryIndexConfigError("schema")
-    if not all(isinstance(document[key], str) for key in ("resource", "image", "container", "volume", "host", "user", "credential_name", "acl_sha256")):
+    if not all(
+        isinstance(document[key], str)
+        for key in ("resource", "image", "container", "volume", "host", "user", "credential_name", "acl_sha256")
+    ):
         raise MemoryIndexConfigError("schema")
     if not _RESOURCE.fullmatch(document["resource"]) or not _IMAGE.fullmatch(document["image"]):
         raise MemoryIndexConfigError("resource")
@@ -138,8 +180,17 @@ def _parse(data: bytes) -> MemoryIndexConfig:
     if not _DIGEST.fullmatch(document["acl_sha256"]):
         raise MemoryIndexConfigError("digest")
     return MemoryIndexConfig(
-        document["resource"], document["image"], document["container"], document["volume"], document["host"], port, document["user"],
-        document["credential_name"], document["maxmemory_mb"], document["acl_sha256"], _embedding(document["embedding"]),
+        document["resource"],
+        document["image"],
+        document["container"],
+        document["volume"],
+        document["host"],
+        port,
+        document["user"],
+        document["credential_name"],
+        document["maxmemory_mb"],
+        document["acl_sha256"],
+        _embedding(document["embedding"]),
     )
 
 
@@ -154,8 +205,15 @@ def _embedding(value: Any) -> EmbeddingConfig:
         raise MemoryIndexConfigError("embedding")
     if not isinstance(value["artifact_sha256"], str) or not _DIGEST.fullmatch(value["artifact_sha256"]):
         raise MemoryIndexConfigError("embedding")
-    return EmbeddingConfig(value["model"], value["source"], value["revision"], value["licence"], value["dimensions"],
-                           value["max_input_tokens"], value["artifact_sha256"])
+    return EmbeddingConfig(
+        value["model"],
+        value["source"],
+        value["revision"],
+        value["licence"],
+        value["dimensions"],
+        value["max_input_tokens"],
+        value["artifact_sha256"],
+    )
 
 
 def acl_text(user: str, password_sha256: str) -> str:

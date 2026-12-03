@@ -57,16 +57,35 @@ ERROR_CODES: Mapping[str, int] = {
 }
 
 # Coverage reason codes: why a scope's totals are not definitive.
-COVERAGE_REASONS = frozenset({
-    "epoch_missing", "epoch_open", "epoch_incomplete", "turn_not_captured", "unknown_cost", "receipt_conflict",
-    "late_receipt", "delivery_pending", "scope_too_large", "attribution_unavailable", "expected_turns_unknown",
-    "frontier_unknown", "stream_gap",
-})
+COVERAGE_REASONS = frozenset(
+    {
+        "epoch_missing",
+        "epoch_open",
+        "epoch_incomplete",
+        "turn_not_captured",
+        "unknown_cost",
+        "receipt_conflict",
+        "late_receipt",
+        "delivery_pending",
+        "scope_too_large",
+        "attribution_unavailable",
+        "expected_turns_unknown",
+        "frontier_unknown",
+        "stream_gap",
+    }
+)
 # Why an attempt could not be repriced for a reference.
-UNPRICED_REASONS = frozenset({
-    "tokens_unreported", "cached_split_unreported", "reasoning_split_unreported", "categories_inconsistent",
-    "price_missing_input", "price_missing_cached_input", "price_missing_output",
-})
+UNPRICED_REASONS = frozenset(
+    {
+        "tokens_unreported",
+        "cached_split_unreported",
+        "reasoning_split_unreported",
+        "categories_inconsistent",
+        "price_missing_input",
+        "price_missing_cached_input",
+        "price_missing_output",
+    }
+)
 # Why a comparison column is not complete, besides its unpriced attempts.
 COLUMN_REASONS = frozenset({"source_missing", "source_date_missing", "unpriced_attempts", "actual_incomplete", "no_attempts"})
 
@@ -79,7 +98,7 @@ LABELS: Mapping[str, str] = {
     "b1": "Estimated B1 — same reported tokens at reference prices; not realized savings",
     "auto": "Auto comparison — configured reference models; not measured Auto-off results",
     "auto_question": "What would these same reported tokens cost at each reference's dated list prices? Not a "
-                     "prediction of calls, context, retries, output or quality under another model or with Auto off.",
+    "prediction of calls, context, retries, output or quality under another model or with Auto off.",
     "b2": "Estimated B2 — no-optimization counterfactual",
     "b2_unavailable": "Unavailable — no qualifying no-optimization workload evidence",
     "b3": "B3 — matched measured comparisons",
@@ -166,9 +185,13 @@ class ReportRequest:
 
 _CAPABILITIES_KEYS = frozenset({"schema_version", "operation"})
 _REPORT_SCHEMA: dict[str, Check] = {
-    "schema_version": lambda v: v == SCHEMA_VERSION, "operation": lambda v: v == "report", "session_id": _S,
-    "turn_id": _S_, "reference_ids": _optional(_list_of(_matches(_REFERENCE_ID), MAX_REFERENCE_IDS)),
-    "page_size": lambda v: type(v) is int and 1 <= v <= MAX_PAGE, "cursor": _optional(_matches(_CURSOR)),
+    "schema_version": lambda v: v == SCHEMA_VERSION,
+    "operation": lambda v: v == "report",
+    "session_id": _S,
+    "turn_id": _S_,
+    "reference_ids": _optional(_list_of(_matches(_REFERENCE_ID), MAX_REFERENCE_IDS)),
+    "page_size": lambda v: type(v) is int and 1 <= v <= MAX_PAGE,
+    "cursor": _optional(_matches(_CURSOR)),
     "expected_turns": _N_,
     "frontier": _optional(_list_of(_object({"stream_id": _matches(_ID32), "sequence": _N}), MAX_FRONTIER)),
 }
@@ -180,12 +203,17 @@ def build_request(request: ReportRequest | None) -> bytes:
         document: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "operation": "capabilities"}
     else:
         document = {
-            "schema_version": SCHEMA_VERSION, "operation": "report", "session_id": request.session_id,
+            "schema_version": SCHEMA_VERSION,
+            "operation": "report",
+            "session_id": request.session_id,
             "turn_id": request.turn_id,
             "reference_ids": None if request.reference_ids is None else list(request.reference_ids),
-            "page_size": request.page_size, "cursor": request.cursor, "expected_turns": request.expected_turns,
-            "frontier": None if request.frontier is None else [
-                {"stream_id": stream, "sequence": sequence} for stream, sequence in request.frontier],
+            "page_size": request.page_size,
+            "cursor": request.cursor,
+            "expected_turns": request.expected_turns,
+            "frontier": None
+            if request.frontier is None
+            else [{"stream_id": stream, "sequence": sequence} for stream, sequence in request.frontier],
         }
     return json.dumps(document, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
@@ -196,7 +224,7 @@ def parse_request(body: bytes) -> ReportRequest | None:
         raise ContractError("too_large")
     try:
         document = json.loads(body)
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         raise ContractError("malformed") from None
     if not isinstance(document, dict):
         raise ContractError("malformed")
@@ -211,9 +239,15 @@ def parse_request(body: bytes) -> ReportRequest | None:
         raise ContractError("schema")
     if frontier is not None and len({entry["stream_id"] for entry in frontier}) != len(frontier):
         raise ContractError("schema")
-    return ReportRequest(document["session_id"], document["turn_id"], None if ids is None else tuple(ids),
-                         document["page_size"], document["cursor"], document["expected_turns"],
-                         None if frontier is None else tuple((e["stream_id"], e["sequence"]) for e in frontier))
+    return ReportRequest(
+        document["session_id"],
+        document["turn_id"],
+        None if ids is None else tuple(ids),
+        document["page_size"],
+        document["cursor"],
+        document["expected_turns"],
+        None if frontier is None else tuple((e["stream_id"], e["sequence"]) for e in frontier),
+    )
 
 
 def error_body(code: str) -> tuple[int, dict[str, Any]]:
@@ -221,8 +255,13 @@ def error_body(code: str) -> tuple[int, dict[str, Any]]:
 
 
 def capabilities_body() -> dict[str, Any]:
-    return {"schema_version": SCHEMA_VERSION, "status": "ok", "features": [FEATURE_REPORT, FEATURE_REPORT_CONTEXT],
-            "max_page": MAX_PAGE, "reference_group": REFERENCE_GROUP}
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "status": "ok",
+        "features": [FEATURE_REPORT, FEATURE_REPORT_CONTEXT],
+        "max_page": MAX_PAGE,
+        "reference_group": REFERENCE_GROUP,
+    }
 
 
 # --- Cursors ---------------------------------------------------------------------------------------
@@ -236,8 +275,11 @@ def is_cursor(value: str) -> bool:
 
 
 def seal_cursor(key: bytes, fields: Mapping[str, Any]) -> str:
-    body = base64.urlsafe_b64encode(json.dumps(dict(fields), sort_keys=True, separators=(",", ":"),
-                                               ensure_ascii=True).encode("ascii")).rstrip(b"=").decode("ascii")
+    body = (
+        base64.urlsafe_b64encode(json.dumps(dict(fields), sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii"))
+        .rstrip(b"=")
+        .decode("ascii")
+    )
     return body + "." + hmac.new(key, body.encode("ascii"), hashlib.sha256).hexdigest()
 
 
@@ -250,7 +292,7 @@ def open_cursor(key: bytes, cursor: str) -> dict[str, Any]:
         raise ContractError("cursor")
     try:
         fields = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-    except (ValueError, binascii.Error):
+    except ValueError, binascii.Error:
         raise ContractError("cursor") from None
     if not isinstance(fields, dict):
         raise ContractError("cursor")
@@ -261,35 +303,66 @@ def open_cursor(key: bytes, cursor: str) -> dict[str, Any]:
 
 _TOTALS: dict[str, Check] = {
     "known_usd": _USD_,  # null only for a scope over the bounds (`scope_too_large`): unavailable, never truncated
-    "attempts": _N, "unknown_attempts": _N, "conflicts": _N, "late": _N, "turns": _N,
-    "definitive": _B, "reasons": _list_of(_one_of(COVERAGE_REASONS), len(COVERAGE_REASONS)),
+    "attempts": _N,
+    "unknown_attempts": _N,
+    "conflicts": _N,
+    "late": _N,
+    "turns": _N,
+    "definitive": _B,
+    "reasons": _list_of(_one_of(COVERAGE_REASONS), len(COVERAGE_REASONS)),
 }
 _UNPRICED: dict[str, Check] = {"reason": _one_of(UNPRICED_REASONS), "attempts": _N, "tokens": _N_}
 _COLUMN: dict[str, Check] = {
-    "reference_id": _matches(_REFERENCE_ID), "display": _S, "snapshot_id": _matches(_DIGEST), "source": _S_,
-    "price_as_of": _optional(_matches(_DATE)), "baseline_known_usd": _USD, "priced_attempts": _N,
-    "unpriced": _list_of(_object(_UNPRICED), len(UNPRICED_REASONS)), "complete": _B,
-    "reasons": _list_of(_one_of(COLUMN_REASONS), len(COLUMN_REASONS)), "savings_usd": _SIGNED_,
+    "reference_id": _matches(_REFERENCE_ID),
+    "display": _S,
+    "snapshot_id": _matches(_DIGEST),
+    "source": _S_,
+    "price_as_of": _optional(_matches(_DATE)),
+    "baseline_known_usd": _USD,
+    "priced_attempts": _N,
+    "unpriced": _list_of(_object(_UNPRICED), len(UNPRICED_REASONS)),
+    "complete": _B,
+    "reasons": _list_of(_one_of(COLUMN_REASONS), len(COLUMN_REASONS)),
+    "savings_usd": _SIGNED_,
     "savings_percent": _SIGNED_,
 }
 _ROW: dict[str, Check] = {
-    "turn_id": _S, "attempt_id": _S, "stage": _S, "purpose": _S, "outcome": _S, "cost_usd": _USD_, "selection": _SELECTION_,
-    "requested_model": _S_, "resolved_model": _S_, "provider": _S_, "input_tokens": _N_, "output_tokens": _N_,
-    "cached_tokens": _N_, "reasoning_tokens": _N_, "late": _B, "conflict": _B,
+    "turn_id": _S,
+    "attempt_id": _S,
+    "stage": _S,
+    "purpose": _S,
+    "outcome": _S,
+    "cost_usd": _USD_,
+    "selection": _SELECTION_,
+    "requested_model": _S_,
+    "resolved_model": _S_,
+    "provider": _S_,
+    "input_tokens": _N_,
+    "output_tokens": _N_,
+    "cached_tokens": _N_,
+    "reasoning_tokens": _N_,
+    "late": _B,
+    "conflict": _B,
 }
 _BENCHMARK: dict[str, Check] = {"text": _S, "limitations": _S, "source": _S, "as_of": _optional(_matches(_DATE))}
 _REPORT_RESPONSE: dict[str, Check] = {
-    "schema_version": lambda v: v == SCHEMA_VERSION, "status": lambda v: v == "ok",
-    "ledger_instance": _matches(_ID32), "as_of": _matches(_TIMESTAMP), "revision": _matches(_DIGEST),
+    "schema_version": lambda v: v == SCHEMA_VERSION,
+    "status": lambda v: v == "ok",
+    "ledger_instance": _matches(_ID32),
+    "as_of": _matches(_TIMESTAMP),
+    "revision": _matches(_DIGEST),
     "scope": _object({"session_id": _S, "turn_id": _S_}),
-    "session": _object(_TOTALS), "auto": _object(_TOTALS),
+    "session": _object(_TOTALS),
+    "auto": _object(_TOTALS),
     "attribution": _object({"auto_turns": _N, "fixed_turns": _N, "unattributed_turns": _N}),
     # Receipts with no session on the scope's own host streams (startup checks, probes): this process's overhead, shown
     # apart and never added to the session's totals.
     "unallocated": _object({"known_usd": _USD, "attempts": _N, "unknown_attempts": _N}),
     "comparisons": _object({"offset": _N, "total": _N, "columns": _list_of(_object(_COLUMN), REFERENCE_GROUP)}),
-    "detail": _list_of(_object(_ROW), MAX_PAGE), "next_cursor": _optional(_matches(_CURSOR)),
-    "b2": _object({"state": lambda v: v == "unavailable"}), "b3": _object({"state": lambda v: v == "unavailable"}),
+    "detail": _list_of(_object(_ROW), MAX_PAGE),
+    "next_cursor": _optional(_matches(_CURSOR)),
+    "b2": _object({"state": lambda v: v == "unavailable"}),
+    "b3": _object({"state": lambda v: v == "unavailable"}),
     "benchmark": _optional(_object(_BENCHMARK)),
 }
 
@@ -304,8 +377,11 @@ def validate_report(document: object) -> dict[str, Any]:
 def validate_capabilities(document: object) -> frozenset[str]:
     """The features a capabilities response lists, or `ContractError("response")`."""
     schema: dict[str, Check] = {
-        "schema_version": lambda v: v == SCHEMA_VERSION, "status": lambda v: v == "ok",
-        "features": _list_of(_S, 32), "max_page": _N, "reference_group": _N,
+        "schema_version": lambda v: v == SCHEMA_VERSION,
+        "status": lambda v: v == "ok",
+        "features": _list_of(_S, 32),
+        "max_page": _N,
+        "reference_group": _N,
     }
     if not _conforms(document, schema):
         raise ContractError("response")

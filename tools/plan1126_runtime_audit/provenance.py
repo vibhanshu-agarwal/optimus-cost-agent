@@ -11,10 +11,21 @@ from typing import Any, Mapping
 from .model import _is_hex
 
 _MANIFEST_FIELDS = {
-    "binding_commit", "executable_path", "executable_sha256", "package_metadata_path", "package_metadata_sha256",
-    "build_manifest_path", "build_manifest_sha256", "embedded_commit_path", "embedded_commit_sha256",
-    "launcher_path", "launcher_sha256", "client_metadata_path", "client_metadata_sha256",
-    "environment_manifest_path", "environment_fingerprint",
+    "binding_commit",
+    "executable_path",
+    "executable_sha256",
+    "package_metadata_path",
+    "package_metadata_sha256",
+    "build_manifest_path",
+    "build_manifest_sha256",
+    "embedded_commit_path",
+    "embedded_commit_sha256",
+    "launcher_path",
+    "launcher_sha256",
+    "client_metadata_path",
+    "client_metadata_sha256",
+    "environment_manifest_path",
+    "environment_fingerprint",
 }
 
 
@@ -51,7 +62,7 @@ def _read_json(path_value: object) -> Mapping[str, Any] | None:
         return None
     try:
         payload = json.loads(Path(path_value).read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+    except OSError, UnicodeError, json.JSONDecodeError:
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -86,13 +97,21 @@ def verify_running_artifact(
             reasons.append(f"{label}_digest_mismatch")
 
     package = _read_json(manifest["package_metadata_path"])
-    if package is None or set(package) != {"schema_version", "name", "version"} or package.get("schema_version") != "plan-11-26-package-metadata-v1":
+    if (
+        package is None
+        or set(package) != {"schema_version", "name", "version"}
+        or package.get("schema_version") != "plan-11-26-package-metadata-v1"
+    ):
         reasons.append("package_metadata_invalid")
     elif (package.get("name"), package.get("version")) != (expected_identity.package_name, expected_identity.package_version):
         reasons.append("package_identity_mismatch")
 
     build = _read_json(manifest["build_manifest_path"])
-    if build is None or set(build) != {"schema_version", "source_commit", "executable_sha256", "package_metadata_sha256"} or build.get("schema_version") != "plan-11-26-build-manifest-v1":
+    if (
+        build is None
+        or set(build) != {"schema_version", "source_commit", "executable_sha256", "package_metadata_sha256"}
+        or build.get("schema_version") != "plan-11-26-build-manifest-v1"
+    ):
         reasons.append("build_manifest_invalid")
     else:
         if build.get("source_commit") != binding_commit:
@@ -105,14 +124,18 @@ def verify_running_artifact(
     embedded_commit: str | None = None
     try:
         embedded_commit = Path(str(manifest["embedded_commit_path"])).read_text(encoding="ascii").strip()
-    except (OSError, UnicodeError):
+    except OSError, UnicodeError:
         pass
     if embedded_commit != binding_commit:
         reasons.append("embedded_commit_mismatch")
 
     client = _read_json(manifest["client_metadata_path"])
     client_artifact_digest: str | None = None
-    if client is None or set(client) != {"schema_version", "name", "version", "artifact_path", "artifact_sha256"} or client.get("schema_version") != "plan-11-26-client-metadata-v1":
+    if (
+        client is None
+        or set(client) != {"schema_version", "name", "version", "artifact_path", "artifact_sha256"}
+        or client.get("schema_version") != "plan-11-26-client-metadata-v1"
+    ):
         reasons.append("client_metadata_invalid")
     else:
         if (client.get("name"), client.get("version")) != (expected_identity.client_name, expected_identity.client_version):
@@ -123,7 +146,14 @@ def verify_running_artifact(
 
     environment = _read_json(manifest["environment_manifest_path"])
     environment_fields = {"schema_version", "platform", "architecture", "python_version", "runtime_id"}
-    if environment is None or set(environment) != environment_fields or environment.get("schema_version") != "plan-11-26-environment-v1" or any(not isinstance(environment.get(field), str) or not environment.get(field) for field in environment_fields - {"schema_version"}):
+    if (
+        environment is None
+        or set(environment) != environment_fields
+        or environment.get("schema_version") != "plan-11-26-environment-v1"
+        or any(
+            not isinstance(environment.get(field), str) or not environment.get(field) for field in environment_fields - {"schema_version"}
+        )
+    ):
         reasons.append("environment_manifest_invalid")
     if reasons:
         return ProvenanceResult(False, tuple(sorted(set(reasons))), None)
@@ -140,8 +170,11 @@ def verify_running_artifact(
         "embedded_commit_sha256": actual_digests["embedded_commit"],
         "launcher_sha256": actual_digests["launcher"],
         "client_provenance": {
-            "name": client["name"], "version": client["version"], "path": client["artifact_path"],
-            "sha256": client_artifact_digest, "metadata_sha256": actual_digests["client_metadata"],
+            "name": client["name"],
+            "version": client["version"],
+            "path": client["artifact_path"],
+            "sha256": client_artifact_digest,
+            "metadata_sha256": actual_digests["client_metadata"],
         },
         "environment_fingerprint": actual_digests["environment_manifest"],
     }

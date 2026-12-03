@@ -34,12 +34,19 @@ _IMAGE = "sha256:" + "a" * 64
 
 def _config(**overrides: Any) -> dict[str, Any]:
     data: dict[str, Any] = {
-        "schema_version": 1, "run_label": "p127-test", "authorization": "unit test",
+        "schema_version": 1,
+        "run_label": "p127-test",
+        "authorization": "unit test",
         "limits": {"timeout_seconds": 5, "max_download_bytes": 1000},
         "allowed_hosts": ["pypi.org", "huggingface.co"],
         "allowed_licenses": ["MIT", "Apache-2.0"],
-        "redis": {"endpoint": "redis://127.0.0.1:6390/0", "container": "p127-probe-redis", "image": "redis:8",
-                  "image_id": _IMAGE, "volume": "p127-probe-redis-data"},
+        "redis": {
+            "endpoint": "redis://127.0.0.1:6390/0",
+            "container": "p127-probe-redis",
+            "image": "redis:8",
+            "image_id": _IMAGE,
+            "volume": "p127-probe-redis-data",
+        },
         "targets": {"redis": dict.fromkeys(probes.REDIS_TARGETS, 1)},
     }
     data.update(overrides)
@@ -52,7 +59,10 @@ def _parsed(**overrides: Any) -> probes.ProbeConfig:
 
 def _container(**overrides: Any) -> dict[str, Any]:
     info: dict[str, Any] = {
-        "Id": "c" * 64, "Name": "/p127-probe-redis", "Image": _IMAGE, "State": {"Running": True},
+        "Id": "c" * 64,
+        "Name": "/p127-probe-redis",
+        "Image": _IMAGE,
+        "State": {"Running": True},
         "HostConfig": {"PortBindings": {"6379/tcp": [{"HostIp": "127.0.0.1", "HostPort": "6390"}]}},
         "Mounts": [{"Type": "volume", "Name": "p127-probe-redis-data", "Destination": "/data"}],
     }
@@ -61,6 +71,7 @@ def _container(**overrides: Any) -> dict[str, Any]:
 
 
 # --- config ---
+
 
 def test_a_valid_config_parses_and_is_bound_to_its_bytes() -> None:
     raw = json.dumps(_config()).encode()
@@ -80,8 +91,7 @@ def test_a_valid_config_parses_and_is_bound_to_its_bytes() -> None:
         lambda c: c["redis"].pop("volume"),
         lambda c: c["redis"].update(password="literal"),
         lambda c: c.update(targets={"redis": {"items": "many"}}),
-        lambda c: c.update(postgres={"host": "127.0.0.1", "container": "x", "image_id": "i", "volume": "v",
-                                     "user": "u", "database": "d"}),
+        lambda c: c.update(postgres={"host": "127.0.0.1", "container": "x", "image_id": "i", "volume": "v", "user": "u", "database": "d"}),
     ],
 )
 def test_malformed_configs_are_refused(mutate: Any) -> None:
@@ -119,9 +129,11 @@ def test_downloads_are_limited_to_allowed_https_hosts() -> None:
 
 # --- dedicated Redis admission (R-2) ---
 
+
 def _resource(endpoint: str) -> probes.RedisResource:
-    return probes.RedisResource(endpoint=endpoint, container="p127-probe-redis", image="redis:8", image_id=_IMAGE,
-                                volume="p127-probe-redis-data")
+    return probes.RedisResource(
+        endpoint=endpoint, container="p127-probe-redis", image="redis:8", image_id=_IMAGE, volume="p127-probe-redis-data"
+    )
 
 
 def test_the_released_dedicated_endpoint_is_admitted() -> None:
@@ -171,13 +183,23 @@ def test_the_released_container_binding_is_admitted() -> None:
         {"State": {"Running": False}},
         {"HostConfig": {"PortBindings": {"6379/tcp": [{"HostIp": "0.0.0.0", "HostPort": "6390"}]}}},
         {"HostConfig": {"PortBindings": {"6379/tcp": [{"HostIp": "127.0.0.1", "HostPort": "6379"}]}}},
-        {"HostConfig": {"PortBindings": {"6379/tcp": [{"HostIp": "127.0.0.1", "HostPort": "6390"}],
-                                         "6380/tcp": [{"HostIp": "127.0.0.1", "HostPort": "6391"}]}}},
+        {
+            "HostConfig": {
+                "PortBindings": {
+                    "6379/tcp": [{"HostIp": "127.0.0.1", "HostPort": "6390"}],
+                    "6380/tcp": [{"HostIp": "127.0.0.1", "HostPort": "6391"}],
+                }
+            }
+        },
         {"Mounts": []},
         {"Mounts": [{"Type": "bind", "Name": "", "Destination": "/data"}]},
         {"Mounts": [{"Type": "volume", "Name": "shared-data", "Destination": "/data"}]},
-        {"Mounts": [{"Type": "volume", "Name": "p127-probe-redis-data", "Destination": "/data"},
-                    {"Type": "volume", "Name": "other", "Destination": "/other"}]},
+        {
+            "Mounts": [
+                {"Type": "volume", "Name": "p127-probe-redis-data", "Destination": "/data"},
+                {"Type": "volume", "Name": "other", "Destination": "/other"},
+            ]
+        },
     ],
 )
 def test_unsafe_resource_mappings_are_refused(overrides: dict[str, Any]) -> None:
@@ -205,8 +227,11 @@ def test_a_refused_resource_never_constructs_a_client(monkeypatch: pytest.Monkey
     monkeypatch.delenv("OPTIMUS_REDIS_URL", raising=False)
     monkeypatch.delenv("REDIS_URL", raising=False)
     runner = _inspect_runner(_container(Name="/optimus-redis"))
-    result, _ = probes.run_probe("redis", _parsed(), bodies={
-        "redis": lambda ctx, res: redis_probe.run_redis(ctx, res, runner=runner, client_factory=_forbidden_client)})
+    result, _ = probes.run_probe(
+        "redis",
+        _parsed(),
+        bodies={"redis": lambda ctx, res: redis_probe.run_redis(ctx, res, runner=runner, client_factory=_forbidden_client)},
+    )
     assert result.outcome == "ERROR" and "AdmissionError" in result.limitations[0]
     assert runner.calls == [["docker", "inspect", "--type", "container", "p127-probe-redis"]]
 
@@ -214,37 +239,47 @@ def test_a_refused_resource_never_constructs_a_client(monkeypatch: pytest.Monkey
 def test_a_shared_endpoint_is_refused_before_inspection_or_client() -> None:
     runner = _inspect_runner(_container())
     config = _parsed(redis={**_config()["redis"], "endpoint": "redis://localhost:6379/9"})
-    result, _ = probes.run_probe("redis", config, bodies={
-        "redis": lambda ctx, res: redis_probe.run_redis(ctx, res, runner=runner, client_factory=_forbidden_client)})
+    result, _ = probes.run_probe(
+        "redis", config, bodies={"redis": lambda ctx, res: redis_probe.run_redis(ctx, res, runner=runner, client_factory=_forbidden_client)}
+    )
     assert result.outcome == "ERROR" and runner.calls == []
 
 
 def test_incomplete_targets_leave_redis_unrun_without_any_call() -> None:
     runner = _inspect_runner(_container())
-    result, _ = probes.run_probe("redis", _parsed(targets={}), bodies={
-        "redis": lambda ctx, res: redis_probe.run_redis(ctx, res, runner=runner, client_factory=_forbidden_client)})
+    result, _ = probes.run_probe(
+        "redis",
+        _parsed(targets={}),
+        bodies={"redis": lambda ctx, res: redis_probe.run_redis(ctx, res, runner=runner, client_factory=_forbidden_client)},
+    )
     assert (result.outcome, result.disposition) == ("UNRUN", "open") and runner.calls == []
 
 
 def test_missing_redis_section_is_unrun() -> None:
     data = _config()
     data.pop("redis")
-    result, _ = probes.run_probe("redis", probes.parse_config(json.dumps(data).encode()), bodies={
-        "redis": lambda ctx, res: redis_probe.run_redis(ctx, res, runner=_inspect_runner({}), client_factory=_forbidden_client)})
+    result, _ = probes.run_probe(
+        "redis",
+        probes.parse_config(json.dumps(data).encode()),
+        bodies={"redis": lambda ctx, res: redis_probe.run_redis(ctx, res, runner=_inspect_runner({}), client_factory=_forbidden_client)},
+    )
     assert result.outcome == "UNRUN"
 
 
 def test_postgres_admission_refuses_the_default_port_and_admits_the_released_one() -> None:
     section = {"host": "127.0.0.1", "port": 5440, "container": "p127-probe-pg", "image_id": _IMAGE, "volume": "pgv"}
-    info = _container(Name="/p127-probe-pg",
-                      HostConfig={"PortBindings": {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "5440"}]}},
-                      Mounts=[{"Type": "volume", "Name": "pgv", "Destination": "/var/lib/postgresql/data"}])
+    info = _container(
+        Name="/p127-probe-pg",
+        HostConfig={"PortBindings": {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "5440"}]}},
+        Mounts=[{"Type": "volume", "Name": "pgv", "Destination": "/var/lib/postgresql/data"}],
+    )
     assert probes.admit_postgres_resource(section, lambda name: info)["host_port"] == 5440
     with pytest.raises(probes.AdmissionError):
         probes.admit_postgres_resource({**section, "port": 5432}, lambda name: info)
 
 
 # --- sanitized, write-once records ---
+
 
 @pytest.mark.parametrize(
     "secret",
@@ -265,8 +300,9 @@ def test_secrets_in_any_field_are_redacted(secret: str, tmp_path: Path) -> None:
 
 
 def test_clean_observations_are_kept_verbatim(tmp_path: Path) -> None:
-    result = probes.ProbeResult(kind="packages", run_label="r", config_sha256="c", outcome="PASS", disposition="concluded",
-                                started_utc="2026-10-30T00:00:00")
+    result = probes.ProbeResult(
+        kind="packages", run_label="r", config_sha256="c", outcome="PASS", disposition="concluded", started_utc="2026-10-30T00:00:00"
+    )
     result.observations = {"pins": ["pathspec==1.1.1"], "big": "y" * 5000, "set": {"b", "a"}}
     data = json.loads(probes.write_attempt(result, tmp_path).read_text(encoding="ascii"))
     assert data["observations"]["pins"] == ["pathspec==1.1.1"] and data["redactions"] == 0
@@ -275,8 +311,9 @@ def test_clean_observations_are_kept_verbatim(tmp_path: Path) -> None:
 
 def test_a_record_holding_a_ram_only_body_is_refused_and_replaced_by_an_error_record(tmp_path: Path) -> None:
     body = "synthetic-source-body-" + "z" * 40
-    result = probes.ProbeResult(kind="embedding", run_label="r", config_sha256="c", outcome="PASS", disposition="concluded",
-                                started_utc="2026-10-30T00:00:00")
+    result = probes.ProbeResult(
+        kind="embedding", run_label="r", config_sha256="c", outcome="PASS", disposition="concluded", started_utc="2026-10-30T00:00:00"
+    )
     result.observations = {"leaked": f"prefix {body} suffix"}
     text = probes.write_attempt(result, tmp_path, {body}).read_text(encoding="ascii")
     data = json.loads(text)
@@ -285,8 +322,9 @@ def test_a_record_holding_a_ram_only_body_is_refused_and_replaced_by_an_error_re
 
 
 def test_an_attempt_is_never_overwritten_and_leaves_no_partial(tmp_path: Path) -> None:
-    result = probes.ProbeResult(kind="redis", run_label="r", config_sha256="c", outcome="FAIL", disposition="concluded",
-                                started_utc="2026-10-30T00:00:00")
+    result = probes.ProbeResult(
+        kind="redis", run_label="r", config_sha256="c", outcome="FAIL", disposition="concluded", started_utc="2026-10-30T00:00:00"
+    )
     first = probes.write_attempt(result, tmp_path)
     original = first.read_bytes()
     result.outcome = "PASS"
@@ -297,6 +335,7 @@ def test_an_attempt_is_never_overwritten_and_leaves_no_partial(tmp_path: Path) -
 
 
 # --- bounded dispatch ---
+
 
 def _run(body: Any, **config: Any) -> probes.ProbeResult:
     return probes.run_probe("packages", _parsed(**config), bodies={"packages": body}, grace_seconds=2)[0]
@@ -370,11 +409,13 @@ def test_importing_the_probe_modules_does_no_work(monkeypatch: pytest.MonkeyPatc
 
 # --- P1 package body with a scripted runner ---
 
+
 def test_packages_needs_an_allowed_index_and_runs_nothing_otherwise() -> None:
     calls: list[Any] = []
     config = _parsed(packages={"index_url": "https://evil.example/simple", "candidates": ["rustworkx"]})
-    result, _ = probes.run_probe("packages", config, bodies={
-        "packages": lambda ctx, res: probes.run_packages(ctx, res, runner=lambda *a, **k: calls.append(a))})
+    result, _ = probes.run_probe(
+        "packages", config, bodies={"packages": lambda ctx, res: probes.run_packages(ctx, res, runner=lambda *a, **k: calls.append(a))}
+    )
     assert result.outcome == "UNRUN" and calls == []
 
 
@@ -385,12 +426,12 @@ def test_an_unresolvable_candidate_is_kept_in_a_partial_matrix() -> None:
         return subprocess.CompletedProcess(argv, 1, "", "stop after resolution")
 
     config = _parsed(packages={"index_url": "https://pypi.org/simple", "candidates": ["graspologic-native"]})
-    result, _ = probes.run_probe("packages", config, bodies={
-        "packages": lambda ctx, res: probes.run_packages(ctx, res, runner=runner)})
+    result, _ = probes.run_probe("packages", config, bodies={"packages": lambda ctx, res: probes.run_packages(ctx, res, runner=runner)})
     assert result.outcome == "FAIL" and result.observations["discovery"]["graspologic-native"]["resolved"] is False
 
 
 # --- P1/P2 child helpers ---
+
 
 def test_child_smoke_reports_each_distribution_without_crashing() -> None:
     rows = probe_child.smoke(["pathspec", "p127-no-such-distribution"])["packages"]
@@ -422,12 +463,19 @@ def test_main_refuses_a_bad_config_and_writes_nothing(tmp_path: Path, capsys: py
 
 # --- P5 stub agent and sink scan ---
 
+
 def test_the_stub_agent_reads_the_buffer_only_when_advertised(tmp_path: Path) -> None:
     buffer = tmp_path / "buffer.txt"
     buffer.write_text("disk text", encoding="utf-8")
     agent = client_probe.StubAgent("seed", str(buffer))
-    out, rows = agent.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                              "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": True}}}})
+    out, rows = agent.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": True}}},
+        }
+    )
     assert out[0]["result"]["protocolVersion"] == 1 and rows[0]["clientCapabilities"]["fs"]["readTextFile"]
     out, _ = agent.handle({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(tmp_path)}})
     session = out[0]["result"]["sessionId"]
@@ -477,8 +525,13 @@ def test_the_sink_scan_finds_canaries_in_plain_utf16_sqlite_and_zstd_cells(tmp_p
 def test_run_zed_keeps_canaries_out_of_the_record_and_hands_off_unrun_rows(tmp_path: Path) -> None:
     needles = client_probe.canaries("seed")
     log = tmp_path / "stub.jsonl"
-    log.write_text(json.dumps({"event": "initialize", "clientCapabilities": {"fs": {"readTextFile": False}}}) + "\n"
-                   + json.dumps({"event": "session_new"}) + "\n", encoding="utf-8")
+    log.write_text(
+        json.dumps({"event": "initialize", "clientCapabilities": {"fs": {"readTextFile": False}}})
+        + "\n"
+        + json.dumps({"event": "session_new"})
+        + "\n",
+        encoding="utf-8",
+    )
     sinks = tmp_path / "zed-state"
     sinks.mkdir()
     (sinks / "Zed.log").write_text(f"rendered {needles['message']}", encoding="utf-8")
@@ -497,6 +550,7 @@ def test_run_zed_keeps_canaries_out_of_the_record_and_hands_off_unrun_rows(tmp_p
 
 
 # --- dedicated marker: registered, excluded by default, never the shared tier ---
+
 
 def test_the_probe_marker_is_excluded_by_the_approved_default_selection() -> None:
     assert "requires_plan12_probe_redis" in run_context.EXCLUDED_BY_DEFAULT
@@ -518,14 +572,16 @@ def test_the_live_file_carries_only_the_dedicated_marker() -> None:
 
 # --- Checkpoint 1 findings (Codex round 84): each control fails on the defect it names ---
 
+
 def test_an_uncooperative_body_is_abandoned_and_its_late_writes_never_reach_the_record() -> None:
     def body(ctx: probes.ProbeContext, res: probes.ProbeResult) -> None:
         time.sleep(1.5)  # ignores the cancel signal
         res.outcome, res.disposition = "PASS", "concluded"
         res.observations["late"] = True
 
-    result = probes.run_probe("packages", _parsed(limits={"timeout_seconds": 0.1, "max_download_bytes": 0}),
-                              bodies={"packages": body}, grace_seconds=0.2)[0]
+    result = probes.run_probe(
+        "packages", _parsed(limits={"timeout_seconds": 0.1, "max_download_bytes": 0}), bodies={"packages": body}, grace_seconds=0.2
+    )[0]
     time.sleep(1.6)
     assert result.outcome == "INCONCLUSIVE" and result.observations == {}
     assert "did not stop" in result.limitations[0]
@@ -538,8 +594,9 @@ def test_a_cleanup_unblocks_a_body_waiting_on_a_native_call() -> None:
         ctx.on_cleanup("close the blocking client", released.set)
         released.wait(10)
 
-    result = probes.run_probe("packages", _parsed(limits={"timeout_seconds": 0.1, "max_download_bytes": 0}),
-                              bodies={"packages": body}, grace_seconds=0.2)[0]
+    result = probes.run_probe(
+        "packages", _parsed(limits={"timeout_seconds": 0.1, "max_download_bytes": 0}), bodies={"packages": body}, grace_seconds=0.2
+    )[0]
     assert result.outcome == "INCONCLUSIVE" and "stopped after cancel" in result.limitations[0]
     assert [row["action"] for row in result.cleanup] == ["close the blocking client"]
 
@@ -590,12 +647,18 @@ def test_a_link_inside_the_released_root_is_refused(released_root: Path) -> None
 
 
 _RELEASES = {
-    ("redisvl", "1.0"): {"info": {"license_expression": "MIT"}, "urls": [
-        {"filename": "redisvl-1.0-py3-none-any.whl", "digests": {"sha256": "a" * 64}, "size": 100}]},
-    ("gplthing", "2.0"): {"info": {"classifiers": ["License :: OSI Approved :: GNU General Public License v3 (GPLv3)"]},
-                          "urls": [{"filename": "gplthing-2.0-py3-none-any.whl", "digests": {"sha256": "b" * 64}, "size": 10}]},
-    ("big", "1.0"): {"info": {"license": "MIT"}, "urls": [
-        {"filename": "big-1.0-py3-none-any.whl", "digests": {"sha256": "b" * 64}, "size": 10**9}]},
+    ("redisvl", "1.0"): {
+        "info": {"license_expression": "MIT"},
+        "urls": [{"filename": "redisvl-1.0-py3-none-any.whl", "digests": {"sha256": "a" * 64}, "size": 100}],
+    },
+    ("gplthing", "2.0"): {
+        "info": {"classifiers": ["License :: OSI Approved :: GNU General Public License v3 (GPLv3)"]},
+        "urls": [{"filename": "gplthing-2.0-py3-none-any.whl", "digests": {"sha256": "b" * 64}, "size": 10}],
+    },
+    ("big", "1.0"): {
+        "info": {"license": "MIT"},
+        "urls": [{"filename": "big-1.0-py3-none-any.whl", "digests": {"sha256": "b" * 64}, "size": 10**9}],
+    },
 }
 
 
@@ -619,8 +682,10 @@ def _uv(pins: dict[str, list[str]]) -> Any:
 
 
 def _packages(candidates: list[str], budget: int = 10**6) -> probes.ProbeConfig:
-    return _parsed(packages={"index_url": "https://pypi.org/simple", "candidates": candidates, "venv": "tmp/plan12-probe-venv"},
-                   limits={"timeout_seconds": 30, "max_download_bytes": budget})
+    return _parsed(
+        packages={"index_url": "https://pypi.org/simple", "candidates": candidates, "venv": "tmp/plan12-probe-venv"},
+        limits={"timeout_seconds": 30, "max_download_bytes": budget},
+    )
 
 
 def _fetch(url: str, timeout: float) -> Any:
@@ -630,8 +695,9 @@ def _fetch(url: str, timeout: float) -> Any:
 
 def test_a_candidate_with_an_unapproved_dependency_license_is_never_installed(released_root: Path) -> None:
     runner = _uv({"redisvl": ["redisvl", "gplthing"]})
-    result, _ = probes.run_probe("packages", _packages(["redisvl"]), bodies={
-        "packages": lambda ctx, res: probes.run_packages(ctx, res, runner=runner, fetch=_fetch)})
+    result, _ = probes.run_probe(
+        "packages", _packages(["redisvl"]), bodies={"packages": lambda ctx, res: probes.run_packages(ctx, res, runner=runner, fetch=_fetch)}
+    )
     assert result.outcome == "FAIL" and result.observations["discovery"]["redisvl"]["unapproved"] == ["gplthing"]
     assert "approved licenses" in result.limitations[0]
     assert not any("--generate-hashes" in call or call[:2] == ["uv", "venv"] for call in runner.calls)
@@ -639,16 +705,20 @@ def test_a_candidate_with_an_unapproved_dependency_license_is_never_installed(re
 
 def test_an_artifact_set_over_the_download_budget_is_refused_before_install(released_root: Path) -> None:
     runner = _uv({"big": ["big"]})
-    result, _ = probes.run_probe("packages", _packages(["big"], budget=1000), bodies={
-        "packages": lambda ctx, res: probes.run_packages(ctx, res, runner=runner, fetch=_fetch)})
+    result, _ = probes.run_probe(
+        "packages",
+        _packages(["big"], budget=1000),
+        bodies={"packages": lambda ctx, res: probes.run_packages(ctx, res, runner=runner, fetch=_fetch)},
+    )
     assert result.outcome == "FAIL" and result.observations["admission"]["download_bytes"] == 10**9
     assert not any(call[:2] == ["uv", "venv"] for call in runner.calls)
 
 
 def test_an_admitted_set_installs_by_bound_hash_and_a_malformed_smoke_is_inconclusive(released_root: Path) -> None:
     runner = _uv({"redisvl": ["redisvl"]})
-    result, _ = probes.run_probe("packages", _packages(["redisvl"]), bodies={
-        "packages": lambda ctx, res: probes.run_packages(ctx, res, runner=runner, fetch=_fetch)})
+    result, _ = probes.run_probe(
+        "packages", _packages(["redisvl"]), bodies={"packages": lambda ctx, res: probes.run_packages(ctx, res, runner=runner, fetch=_fetch)}
+    )
     assert result.outcome == "INCONCLUSIVE" and "MalformedEvidence" in result.limitations[0]
     requirements = (released_root / "tmp/plan12-probe-venv-requirements.txt").read_text(encoding="utf-8")
     assert requirements == f"redisvl==1.0 --hash=sha256:{'a' * 64}\n"
@@ -684,18 +754,35 @@ def _embedding(released_root: Path, licenses: list[str]) -> probes.ProbeConfig:
     python = probes._venv_python(released_root / "tmp/plan12-probe-venv")
     python.parent.mkdir(parents=True)
     python.write_text("", encoding="utf-8")
-    return _parsed(embedding={"venv": "tmp/plan12-probe-venv", "model": "BAAI/bge-small-en-v1.5", "items": 50,
-                              "batch": 10, "max_model_bytes": 1000, "cache_dir": "tmp/plan12-probe-models",
-                              "work_dir": "tmp/plan12-probe-embedding"},
-                   allowed_licenses=licenses)
+    return _parsed(
+        embedding={
+            "venv": "tmp/plan12-probe-venv",
+            "model": "BAAI/bge-small-en-v1.5",
+            "items": 50,
+            "batch": 10,
+            "max_model_bytes": 1000,
+            "cache_dir": "tmp/plan12-probe-models",
+            "work_dir": "tmp/plan12-probe-embedding",
+        },
+        allowed_licenses=licenses,
+    )
 
 
 def _model_runner(embed_output: dict[str, Any]) -> Any:
     calls: list[str] = []
-    info = {"ok": True, "repo": "qdrant/bge", "revision": "r" * 40, "license": "mit",
-            "files": [{"name": "model.onnx", "size": 500, "sha256": "sha256:" + "d" * 64}]}
-    fetched = {"ok": True, "files": {"model.onnx": ["sha256:" + "d" * 64, "gitsha1:" + "e" * 40]}, "bytes": 500,
-               "snapshot_path": "tmp/plan12-probe-models/snapshot"}
+    info = {
+        "ok": True,
+        "repo": "qdrant/bge",
+        "revision": "r" * 40,
+        "license": "mit",
+        "files": [{"name": "model.onnx", "size": 500, "sha256": "sha256:" + "d" * 64}],
+    }
+    fetched = {
+        "ok": True,
+        "files": {"model.onnx": ["sha256:" + "d" * 64, "gitsha1:" + "e" * 40]},
+        "bytes": 500,
+        "snapshot_path": "tmp/plan12-probe-models/snapshot",
+    }
 
     def runner(argv: list[str], timeout: float, env: Any = None, stdin: Any = None) -> subprocess.CompletedProcess[str]:
         mode = argv[2]
@@ -709,8 +796,11 @@ def _model_runner(embed_output: dict[str, Any]) -> Any:
 
 def test_a_model_with_an_unapproved_license_is_refused_before_download(released_root: Path) -> None:
     runner = _model_runner({})
-    result, _ = probes.run_probe("embedding", _embedding(released_root, ["Apache-2.0"]), bodies={
-        "embedding": lambda ctx, res: probes.run_embedding(ctx, res, runner=runner)})
+    result, _ = probes.run_probe(
+        "embedding",
+        _embedding(released_root, ["Apache-2.0"]),
+        bodies={"embedding": lambda ctx, res: probes.run_embedding(ctx, res, runner=runner)},
+    )
     assert result.outcome == "FAIL" and result.observations["model_gate"]["license_approved"] is False
     assert runner.calls == ["model-info"]
 
@@ -718,8 +808,11 @@ def test_a_model_with_an_unapproved_license_is_refused_before_download(released_
 def test_corpus_text_in_a_child_error_never_reaches_the_record(released_root: Path, tmp_path: Path) -> None:
     leaked = probe_child.corpus(50)[7]
     runner = _model_runner({"ok": False, "error": f"ValueError: bad input {leaked}"})
-    result, context = probes.run_probe("embedding", _embedding(released_root, ["MIT"]), bodies={
-        "embedding": lambda ctx, res: probes.run_embedding(ctx, res, runner=runner)})
+    result, context = probes.run_probe(
+        "embedding",
+        _embedding(released_root, ["MIT"]),
+        bodies={"embedding": lambda ctx, res: probes.run_embedding(ctx, res, runner=runner)},
+    )
     assert runner.calls == ["model-info", "model-fetch", "embed"]
     text = probes.write_attempt(result, tmp_path / "out", context.ram_only).read_text(encoding="ascii")
     assert leaked[:40] not in text and json.loads(text)["outcome"] == "INCONCLUSIVE"
@@ -763,15 +856,21 @@ def test_a_failed_restart_command_never_qualifies() -> None:
         return subprocess.CompletedProcess(argv, 1, "", "no such container")
 
     observations, client = redis_probe.restart_and_reconcile(
-        runner, context, _resource("redis://127.0.0.1:6390/0"), {"container_id": "c", "volume": "v"}, "old",
-        _forbidden_client, lambda conn: True, 1)
+        runner,
+        context,
+        _resource("redis://127.0.0.1:6390/0"),
+        {"container_id": "c", "volume": "v"},
+        "old",
+        _forbidden_client,
+        lambda conn: True,
+        1,
+    )
     assert client is None and observations == {"command_succeeded": False, "usable_seconds": None}
 
 
 @pytest.mark.parametrize(
     ("checks", "expected"),
-    [({"a": True, "b": True}, "PASS"), ({"a": True, "b": None}, "INCONCLUSIVE"), ({"a": False, "b": None}, "FAIL"),
-     ({}, "INCONCLUSIVE")],
+    [({"a": True, "b": True}, "PASS"), ({"a": True, "b": None}, "INCONCLUSIVE"), ({"a": False, "b": None}, "FAIL"), ({}, "INCONCLUSIVE")],
 )
 def test_the_verdict_never_passes_an_unknown(checks: dict[str, bool | None], expected: str) -> None:
     assert probes.verdict(checks) == expected
@@ -780,14 +879,20 @@ def test_the_verdict_never_passes_an_unknown(checks: dict[str, bool | None], exp
 def _zed(root: Path, gui: dict[str, Any], sink_text: str = "nothing") -> probes.ProbeResult:
     root.mkdir()
     log = root / "stub.jsonl"
-    log.write_text(json.dumps({"event": "initialize", "clientCapabilities": {"fs": {"readTextFile": False}}}) + "\n"
-                   + json.dumps({"event": "session_new"}) + "\n", encoding="utf-8")
+    log.write_text(
+        json.dumps({"event": "initialize", "clientCapabilities": {"fs": {"readTextFile": False}}})
+        + "\n"
+        + json.dumps({"event": "session_new"})
+        + "\n",
+        encoding="utf-8",
+    )
     sinks = root / "zed-state"
     sinks.mkdir()
     (sinks / "Zed.log").write_text(sink_text, encoding="utf-8")
     (root / "gui.json").write_text(json.dumps(gui), encoding="utf-8")
-    config = _parsed(zed={"canary_seed": "seed", "stub_log": str(log), "sink_roots": [str(sinks)],
-                          "gui_observations": str(root / "gui.json")})
+    config = _parsed(
+        zed={"canary_seed": "seed", "stub_log": str(log), "sink_roots": [str(sinks)], "gui_observations": str(root / "gui.json")}
+    )
 
     def runner(argv: list[str], timeout: float, env: Any = None, stdin: Any = None) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(argv, 0, "Zed 1.26.2 deadbeef", "")
@@ -796,8 +901,10 @@ def _zed(root: Path, gui: dict[str, Any], sink_text: str = "nothing") -> probes.
 
 
 def test_gui_claims_without_a_screenshot_hash_stay_unrun(tmp_path: Path) -> None:
-    result = _zed(tmp_path / "z", {"P5-b": {"pre_prompt_text_visible": True, "status": "PASS"},
-                                   "P5-c": {"reference_card_rendered": True, "status": "PASS"}})
+    result = _zed(
+        tmp_path / "z",
+        {"P5-b": {"pre_prompt_text_visible": True, "status": "PASS"}, "P5-c": {"reference_card_rendered": True, "status": "PASS"}},
+    )
     p5 = result.observations["P5"]
     assert p5["P5-b"]["status"] == "UNRUN" and p5["P5-c"]["reference_peer"]["status"] == "UNRUN"
     assert p5["P5-c"]["status"] == "UNRUN" and "not established" in p5["P5-c"]["provider_calls"]
@@ -807,8 +914,7 @@ def test_nonpersistence_needs_every_phase_and_a_complete_scan(tmp_path: Path) ->
     shot = {"screenshot_sha256": "f" * 64}
     partial = _zed(tmp_path / "partial", {"P5-d": {"phases": {"visible_history": {"canary_visible": True, **shot}}}})
     assert partial.observations["P5"]["P5-d"]["status"] == "INCONCLUSIVE"
-    phases = {phase: {"canary_visible": phase == "visible_history", **shot}
-              for phase in ("visible_history", "close_reopen", "restart")}
+    phases = {phase: {"canary_visible": phase == "visible_history", **shot} for phase in ("visible_history", "close_reopen", "restart")}
     clean = _zed(tmp_path / "clean", {"P5-b": {"pre_prompt_text_visible": False, **shot}, "P5-d": {"phases": phases}})
     p5 = clean.observations["P5"]
     assert p5["P5-d"]["status"] == "PASS" and p5["P5-b"]["status"] == "UNSUPPORTED"
@@ -832,14 +938,19 @@ def test_source_identity_binds_head_and_diff_and_a_change_is_inconclusive() -> N
 
 # --- Checkpoint 1 follow-up (Codex round 84, follow-up 1): B1-B5 ---
 
+
 def test_a_contained_probe_stops_its_body_and_an_orphaned_grandchild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     child_keyring.control_inherited_children(monkeypatch)  # run_contained's child inherits this environment (#661)
     run = probes.RELEASED_ROOT / f"plan12-probe-selftest-{uuid.uuid4().hex[:8]}"
     run.mkdir(parents=True)
     tick = run / "tick.txt"
     config = tmp_path / "probe-config.json"
-    config.write_text(json.dumps(_config(limits={"timeout_seconds": 1, "grace_seconds": 0.2, "max_download_bytes": 0},
-                                         selftest={"tick_file": str(tick)})), encoding="utf-8")
+    config.write_text(
+        json.dumps(
+            _config(limits={"timeout_seconds": 1, "grace_seconds": 0.2, "max_download_bytes": 0}, selftest={"tick_file": str(tick)})
+        ),
+        encoding="utf-8",
+    )
     try:
         outcome = probes.run_contained(probes.SELFTEST, config, tmp_path / "out")
         written = tick.read_text(encoding="ascii")
@@ -861,8 +972,9 @@ def test_a_joint_resolution_that_adds_an_unapproved_pin_is_refused(released_root
             return subprocess.CompletedProcess(argv, 0, "redisvl==1.0\n", "")
         raise AssertionError(f"nothing may be installed: {argv}")
 
-    result, _ = probes.run_probe("packages", _packages(["redisvl"]), bodies={
-        "packages": lambda ctx, res: probes.run_packages(ctx, res, runner=runner, fetch=_fetch)})
+    result, _ = probes.run_probe(
+        "packages", _packages(["redisvl"]), bodies={"packages": lambda ctx, res: probes.run_packages(ctx, res, runner=runner, fetch=_fetch)}
+    )
     assert result.outcome == "FAIL" and result.observations["admission"]["unapproved"] == ["gplthing==2.0"]
 
 
@@ -875,15 +987,23 @@ def test_real_smoke_output_validates_and_keeps_failed_rows() -> None:
 
 def test_incomplete_model_size_metadata_is_refused_before_download(released_root: Path) -> None:
     calls: list[str] = []
-    info = {"ok": True, "repo": "qdrant/bge", "revision": "r" * 40, "license": "mit",
-            "files": [{"name": "model.onnx", "size": None, "sha256": "sha256:" + "d" * 64}]}
+    info = {
+        "ok": True,
+        "repo": "qdrant/bge",
+        "revision": "r" * 40,
+        "license": "mit",
+        "files": [{"name": "model.onnx", "size": None, "sha256": "sha256:" + "d" * 64}],
+    }
 
     def runner(argv: list[str], timeout: float, env: Any = None, stdin: Any = None) -> subprocess.CompletedProcess[str]:
         calls.append(argv[2])
         return subprocess.CompletedProcess(argv, 0, json.dumps(info), "")
 
-    result, _ = probes.run_probe("embedding", _embedding(released_root, ["MIT"]), bodies={
-        "embedding": lambda ctx, res: probes.run_embedding(ctx, res, runner=runner)})
+    result, _ = probes.run_probe(
+        "embedding",
+        _embedding(released_root, ["MIT"]),
+        bodies={"embedding": lambda ctx, res: probes.run_embedding(ctx, res, runner=runner)},
+    )
     assert result.outcome == "FAIL" and calls == ["model-info"]
 
 
@@ -891,15 +1011,23 @@ def test_a_failed_model_acquisition_removes_the_released_cache(released_root: Pa
     cache = released_root / "tmp/plan12-probe-models"
     cache.mkdir(parents=True)
     (cache / "partial.onnx").write_bytes(b"x")
-    info = {"ok": True, "repo": "qdrant/bge", "revision": "r" * 40, "license": "mit",
-            "files": [{"name": "model.onnx", "size": 500, "sha256": "sha256:" + "d" * 64}]}
+    info = {
+        "ok": True,
+        "repo": "qdrant/bge",
+        "revision": "r" * 40,
+        "license": "mit",
+        "files": [{"name": "model.onnx", "size": 500, "sha256": "sha256:" + "d" * 64}],
+    }
 
     def runner(argv: list[str], timeout: float, env: Any = None, stdin: Any = None) -> subprocess.CompletedProcess[str]:
         output = info if argv[2] == "model-info" else {"ok": False, "error": "HfHubHTTPError"}
         return subprocess.CompletedProcess(argv, 0, json.dumps(output), "")
 
-    result, _ = probes.run_probe("embedding", _embedding(released_root, ["MIT"]), bodies={
-        "embedding": lambda ctx, res: probes.run_embedding(ctx, res, runner=runner)})
+    result, _ = probes.run_probe(
+        "embedding",
+        _embedding(released_root, ["MIT"]),
+        bodies={"embedding": lambda ctx, res: probes.run_embedding(ctx, res, runner=runner)},
+    )
     assert result.outcome == "INCONCLUSIVE" and not cache.exists()
 
 
@@ -917,14 +1045,19 @@ def test_a_non_hex_screenshot_hash_is_not_evidence(tmp_path: Path) -> None:
 
 # --- Checkpoint 1 follow-up 2: interruption and native acquisition timeouts ---
 
+
 def test_an_interrupted_contained_run_still_stops_its_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     child_keyring.control_inherited_children(monkeypatch)  # run_contained's child inherits this environment (#661)
     run = probes.RELEASED_ROOT / f"plan12-probe-selftest-{uuid.uuid4().hex[:8]}"
     run.mkdir(parents=True)
     tick = run / "tick.txt"
     config = tmp_path / "probe-config.json"
-    config.write_text(json.dumps(_config(limits={"timeout_seconds": 60, "grace_seconds": 0.2, "max_download_bytes": 0},
-                                         selftest={"tick_file": str(tick)})), encoding="utf-8")
+    config.write_text(
+        json.dumps(
+            _config(limits={"timeout_seconds": 60, "grace_seconds": 0.2, "max_download_bytes": 0}, selftest={"tick_file": str(tick)})
+        ),
+        encoding="utf-8",
+    )
     original = subprocess.Popen.communicate
 
     def interrupted(self: subprocess.Popen[str], *args: Any, **kwargs: Any) -> Any:
@@ -948,8 +1081,13 @@ def test_an_interrupted_contained_run_still_stops_its_tree(tmp_path: Path, monke
 
 def test_a_native_timeout_during_model_acquisition_removes_the_cache(released_root: Path) -> None:
     cache = released_root / "tmp/plan12-probe-models"
-    info = {"ok": True, "repo": "qdrant/bge", "revision": "r" * 40, "license": "mit",
-            "files": [{"name": "model.onnx", "size": 500, "sha256": "sha256:" + "d" * 64}]}
+    info = {
+        "ok": True,
+        "repo": "qdrant/bge",
+        "revision": "r" * 40,
+        "license": "mit",
+        "files": [{"name": "model.onnx", "size": 500, "sha256": "sha256:" + "d" * 64}],
+    }
 
     def runner(argv: list[str], timeout: float, env: Any = None, stdin: Any = None) -> subprocess.CompletedProcess[str]:
         if argv[2] == "model-info":
@@ -958,13 +1096,17 @@ def test_a_native_timeout_during_model_acquisition_removes_the_cache(released_ro
         (cache / "partial.onnx").write_bytes(b"x")  # a stalled download leaves a partial file
         raise subprocess.TimeoutExpired(argv, timeout)
 
-    result, _ = probes.run_probe("embedding", _embedding(released_root, ["MIT"]), bodies={
-        "embedding": lambda ctx, res: probes.run_embedding(ctx, res, runner=runner)})
+    result, _ = probes.run_probe(
+        "embedding",
+        _embedding(released_root, ["MIT"]),
+        bodies={"embedding": lambda ctx, res: probes.run_embedding(ctx, res, runner=runner)},
+    )
     assert result.outcome == "INCONCLUSIVE" and "timed out" in result.limitations[0]
     assert not cache.exists()
 
 
 # --- P3 live attempt 1 (ERROR, KeyError): reply shapes and error propagation ---
+
 
 def test_search_and_info_replies_parse_under_resp3_and_resp2() -> None:
     resp3 = {"attributes": [], "format": "STRING", "results": [{"id": "p127:item:5", "values": []}], "total_results": 1}
@@ -1000,6 +1142,7 @@ def test_records_render_bare_digests_tagged(tmp_path: Path) -> None:
 
 # --- P1 live attempt 1 (refused before install): license metadata shapes and the wheel's own license file ---
 
+
 @pytest.mark.parametrize(
     ("info", "expected"),
     [
@@ -1016,15 +1159,24 @@ def test_license_metadata_shapes_are_read_exactly(info: dict[str, Any], expected
 
 
 def _stem_release(digest: str) -> dict[str, Any]:
-    return {"info": {"license": ""}, "urls": [{"filename": "stem-1.0-py3-none-any.whl", "url": "https://pypi.org/stem.whl",
-                                              "digests": {"sha256": digest}, "size": 10}]}
+    return {
+        "info": {"license": ""},
+        "urls": [{"filename": "stem-1.0-py3-none-any.whl", "url": "https://pypi.org/stem.whl", "digests": {"sha256": digest}, "size": 10}],
+    }
 
 
 def _qualified(digest: str) -> probes.ProbeConfig:
-    return _parsed(packages={"index_url": "https://pypi.org/simple", "candidates": ["stem"], "venv": "tmp/plan12-probe-venv",
-                             "license_qualifications": {"stem==1.0": {"license": "MIT", "wheel": "stem-1.0-py3-none-any.whl",
-                                                                      "wheel_sha256": f"sha256:{digest}"}}},
-                   limits={"timeout_seconds": 30, "max_download_bytes": 10**6})
+    return _parsed(
+        packages={
+            "index_url": "https://pypi.org/simple",
+            "candidates": ["stem"],
+            "venv": "tmp/plan12-probe-venv",
+            "license_qualifications": {
+                "stem==1.0": {"license": "MIT", "wheel": "stem-1.0-py3-none-any.whl", "wheel_sha256": f"sha256:{digest}"}
+            },
+        },
+        limits={"timeout_seconds": 30, "max_download_bytes": 10**6},
+    )
 
 
 def _stem_runner(joint_digest: str) -> Any:
@@ -1040,40 +1192,70 @@ def _stem_runner(joint_digest: str) -> Any:
 
 def test_a_pin_without_license_metadata_needs_a_recorded_qualification(released_root: Path) -> None:
     release = _stem_release("a" * 64)
-    unqualified = _parsed(packages={"index_url": "https://pypi.org/simple", "candidates": ["stem"]},
-                          limits={"timeout_seconds": 30, "max_download_bytes": 10**6})
-    result, _ = probes.run_probe("packages", unqualified, bodies={"packages": lambda ctx, res: probes.run_packages(
-        ctx, res, runner=_stem_runner("a" * 64), fetch=lambda url, timeout: release)})
+    unqualified = _parsed(
+        packages={"index_url": "https://pypi.org/simple", "candidates": ["stem"]},
+        limits={"timeout_seconds": 30, "max_download_bytes": 10**6},
+    )
+    result, _ = probes.run_probe(
+        "packages",
+        unqualified,
+        bodies={
+            "packages": lambda ctx, res: probes.run_packages(ctx, res, runner=_stem_runner("a" * 64), fetch=lambda url, timeout: release)
+        },
+    )
     assert result.outcome == "FAIL" and result.observations["discovery"]["stem"]["unapproved"] == ["stem"]
 
 
 def test_a_qualification_admits_only_its_own_published_wheel(released_root: Path) -> None:
     release = _stem_release("a" * 64)
-    admitted, _ = probes.run_probe("packages", _qualified("a" * 64), bodies={"packages": lambda ctx, res: probes.run_packages(
-        ctx, res, runner=_stem_runner("a" * 64), fetch=lambda url, timeout: release)})
+    admitted, _ = probes.run_probe(
+        "packages",
+        _qualified("a" * 64),
+        bodies={
+            "packages": lambda ctx, res: probes.run_packages(ctx, res, runner=_stem_runner("a" * 64), fetch=lambda url, timeout: release)
+        },
+    )
     assert admitted.observations["discovery"]["stem"]["unapproved"] == []
     assert admitted.observations["discovery"]["stem"]["license_sources"]["stem"].startswith("recorded qualification")
-    other, _ = probes.run_probe("packages", _qualified("b" * 64), bodies={"packages": lambda ctx, res: probes.run_packages(
-        ctx, res, runner=_stem_runner("a" * 64), fetch=lambda url, timeout: release)})
+    other, _ = probes.run_probe(
+        "packages",
+        _qualified("b" * 64),
+        bodies={
+            "packages": lambda ctx, res: probes.run_packages(ctx, res, runner=_stem_runner("a" * 64), fetch=lambda url, timeout: release)
+        },
+    )
     assert other.outcome == "FAIL" and other.observations["discovery"]["stem"]["unapproved"] == ["stem"]
 
 
 def test_a_qualified_pin_resolved_to_another_wheel_is_refused_before_install(released_root: Path) -> None:
-    release = {"info": {"license": ""}, "urls": [
-        {"filename": "stem-1.0-py3-none-any.whl", "digests": {"sha256": "a" * 64}, "size": 10},
-        {"filename": "stem-1.0-py2.py3-none-any.whl", "digests": {"sha256": "c" * 64}, "size": 10}]}
-    result, _ = probes.run_probe("packages", _qualified("a" * 64), bodies={"packages": lambda ctx, res: probes.run_packages(
-        ctx, res, runner=_stem_runner("c" * 64), fetch=lambda url, timeout: release)})
+    release = {
+        "info": {"license": ""},
+        "urls": [
+            {"filename": "stem-1.0-py3-none-any.whl", "digests": {"sha256": "a" * 64}, "size": 10},
+            {"filename": "stem-1.0-py2.py3-none-any.whl", "digests": {"sha256": "c" * 64}, "size": 10},
+        ],
+    }
+    result, _ = probes.run_probe(
+        "packages",
+        _qualified("a" * 64),
+        bodies={
+            "packages": lambda ctx, res: probes.run_packages(ctx, res, runner=_stem_runner("c" * 64), fetch=lambda url, timeout: release)
+        },
+    )
     assert result.outcome == "FAIL" and result.observations["admission"]["unapproved"] == ["stem==1.0"]
 
 
 def test_a_qualified_pin_whose_selected_wheel_is_another_one_is_refused(released_root: Path) -> None:
     # The joint output lists both wheels; the platform-preferred unqualified one would be installed.
-    release = {"info": {"license": ""}, "urls": [
-        {"filename": "stem-1.0-py3-none-any.whl", "digests": {"sha256": "a" * 64}, "size": 10},
-        {"filename": "stem-1.0-cp314-cp314-win_amd64.whl", "digests": {"sha256": "c" * 64}, "size": 10},
-        {"filename": "stem-1.0-cp314-cp314-manylinux_2_17_x86_64.whl", "digests": {"sha256": "d" * 64}, "size": 10},
-        {"filename": "stem-1.0-cp314-cp314-macosx_11_0_arm64.whl", "digests": {"sha256": "e" * 64}, "size": 10}]}
+    release = {
+        "info": {"license": ""},
+        "urls": [
+            {"filename": "stem-1.0-py3-none-any.whl", "digests": {"sha256": "a" * 64}, "size": 10},
+            {"filename": "stem-1.0-cp314-cp314-win_amd64.whl", "digests": {"sha256": "c" * 64}, "size": 10},
+            {"filename": "stem-1.0-cp314-cp314-manylinux_2_17_x86_64.whl", "digests": {"sha256": "d" * 64}, "size": 10},
+            {"filename": "stem-1.0-cp314-cp314-macosx_11_0_arm64.whl", "digests": {"sha256": "e" * 64}, "size": 10},
+        ],
+    }
 
     def runner(argv: list[str], timeout: float, env: Any = None, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         if "--generate-hashes" in argv:
@@ -1083,8 +1265,11 @@ def test_a_qualified_pin_whose_selected_wheel_is_another_one_is_refused(released
             return subprocess.CompletedProcess(argv, 0, "stem==1.0\n", "")
         raise AssertionError(f"nothing may be installed: {argv}")
 
-    result, _ = probes.run_probe("packages", _qualified("a" * 64), bodies={"packages": lambda ctx, res: probes.run_packages(
-        ctx, res, runner=runner, fetch=lambda url, timeout: release)})
+    result, _ = probes.run_probe(
+        "packages",
+        _qualified("a" * 64),
+        bodies={"packages": lambda ctx, res: probes.run_packages(ctx, res, runner=runner, fetch=lambda url, timeout: release)},
+    )
     selected = result.observations["admission"]["artifacts"]["stem"]["sha256"]
     assert selected != "a" * 64, "the control needs an unqualified wheel to be the selected one"
     assert result.outcome == "FAIL" and result.observations["admission"]["unapproved"] == ["stem==1.0"]

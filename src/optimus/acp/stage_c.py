@@ -183,7 +183,9 @@ def seed_identity(records: Mapping[int, ConversationTurn], approvals: Mapping[in
     """The seed's SHA-256 and rendered byte count: the storage rendering of its records plus each synthetic
     fact's canonical rendering."""
     rendered = render_conversation_envelope(records)
-    facts = json.dumps({str(seq): [fact.render() for fact in approvals[seq]] for seq in sorted(approvals)}, separators=(",", ":"), sort_keys=True)
+    facts = json.dumps(
+        {str(seq): [fact.render() for fact in approvals[seq]] for seq in sorted(approvals)}, separators=(",", ":"), sort_keys=True
+    )
     return hashlib.sha256((rendered + "\n" + facts).encode("utf-8")).hexdigest(), len(rendered.encode("utf-8"))
 
 
@@ -402,7 +404,11 @@ def stage_c_attachment(
     if launch is None or composition is None or composition.profile.name != "attached":
         return None, None
     attachment, scenario = compose_stage_c_attachment(
-        composition=composition, gateway_client=gateway_client, shared_secret=shared_secret, launch=launch, attempt_observer=attempt_observer
+        composition=composition,
+        gateway_client=gateway_client,
+        shared_secret=shared_secret,
+        launch=launch,
+        attempt_observer=attempt_observer,
     )
     return attachment, scenario.seed
 
@@ -430,10 +436,18 @@ def compose_stage_c_attachment(
     limits = stage_c_limits(snapshot, model_id)
     identity = registry_route_identity(snapshot, model_id=model_id, role="summarizer")
     route = SummarizerRoute(
-        model_id=identity.model_id, role=identity.role, route=identity.route, reasoning=identity.reasoning, quantizations=identity.quantizations
+        model_id=identity.model_id,
+        role=identity.role,
+        route=identity.route,
+        reasoning=identity.reasoning,
+        quantizations=identity.quantizations,
     )
     factory = gateway_summarizer_factory(
-        gateway_client=gateway_client, route=route, snapshot=snapshot, disclosure_key=disclosure_key(shared_secret), attempt_observer=attempt_observer
+        gateway_client=gateway_client,
+        route=route,
+        snapshot=snapshot,
+        disclosure_key=disclosure_key(shared_secret),
+        attempt_observer=attempt_observer,
     )
     scenario = StageCScenario(ledger=launch.ledger, clock=clock, sleep=sleep, monotonic=monotonic)
     attachment = ContextAttachment(

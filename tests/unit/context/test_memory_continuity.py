@@ -26,10 +26,22 @@ T0 = 1_800_000_000_000
 
 
 def _run(cwd: Path, *args: str) -> str:
-    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@example.invalid"}
-    return subprocess.run(["git", "-c", "core.longpaths=true", "-c", "init.defaultBranch=main", *args], cwd=cwd, env=env,
-                          check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    return subprocess.run(
+        ["git", "-c", "core.longpaths=true", "-c", "init.defaultBranch=main", *args],
+        cwd=cwd,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    ).stdout.strip()
 
 
 def _commit(repo: Path, message: str) -> str:
@@ -72,10 +84,13 @@ def _turn(n: int, prompt: str, outcome: str = "completed", **kwargs: Any) -> Set
     return Settled(sequence=n, run_id=f"run-{n}", outcome=outcome, prompt=prompt, **kwargs)
 
 
-@pytest.mark.parametrize(("responded", "line"), [
-    (True, "- A reply was delivered, but planning did not complete a task (the reply may have been an answer or a refusal)."),
-    (False, "- It ended unfinished."),
-])
+@pytest.mark.parametrize(
+    ("responded", "line"),
+    [
+        (True, "- A reply was delivered, but planning did not complete a task (the reply may have been an answer or a refusal)."),
+        (False, "- It ended unfinished."),
+    ],
+)
 def test_a_delivered_reply_is_never_called_unfinished_or_completed_and_the_outcome_stays(repo: Path, responded: bool, line: str) -> None:
     """Codex CP4 review 18, ruling 2 (Zed RETURN R2): an Agent-mode question answered on the planner's refusal stop settled as
     failed; the brief then said it ended unfinished. The raw outcome stays; a delivered reply is said to be one, not completion."""
@@ -101,7 +116,10 @@ def test_an_answered_turn_settles_completed_but_claims_no_completed_task(repo: P
     clock.now += BRIEF_AFTER_MS
     brief = _session(adapter, repo, "s-2", clock).brief()
     assert "outcome completed." in brief
-    assert "- A reply was delivered, but planning did not complete a task (the reply may have been an answer or a refusal)." in brief.splitlines()
+    assert (
+        "- A reply was delivered, but planning did not complete a task (the reply may have been an answer or a refusal)."
+        in brief.splitlines()
+    )
 
 
 def test_each_settled_turn_is_checkpointed_from_host_state_and_a_status_question_never_replaces_the_objective(repo: Path) -> None:
@@ -284,18 +302,47 @@ def test_the_brief_lists_memory_changes_but_never_an_off_record(repo: Path) -> N
     after = str(clock.now + 1000)
 
     def row(item: str, trust: str, status: str, statement: str = "") -> Any:
-        event = SimpleNamespace(project=adapter.project, item=item, version=2, trust=trust, status=status, statement=statement,
-                                kind="preference", scope="project", title=statement[:40], anchors=())
+        event = SimpleNamespace(
+            project=adapter.project,
+            item=item,
+            version=2,
+            trust=trust,
+            status=status,
+            statement=statement,
+            kind="preference",
+            scope="project",
+            title=statement[:40],
+            anchors=(),
+        )
         return SimpleNamespace(event=event, stream_id=f"{after}-0")
 
-    rows = [row("m-000000000000000a", "user-authored", "withdrawn"), row("m-000000000000000b", "off", "withdrawn"),
-            row("m-000000000000000c", "user-authored", "active", "From now on we use uv for every command.")]
+    rows = [
+        row("m-000000000000000a", "user-authored", "withdrawn"),
+        row("m-000000000000000b", "off", "withdrawn"),
+        row("m-000000000000000c", "user-authored", "active", "From now on we use uv for every command."),
+    ]
     clock.now += 2000
     later = _session(adapter, repo, "s-2", clock)
-    later._store = SimpleNamespace(project=adapter.project, checkpoints=adapter.checkpoints,  # type: ignore[assignment]
-                                   items=lambda *_a, **_k: (rows, None))
-    served = memory_serving.select([ServedMemory(adapter.project, "m-000000000000000c", 2, "user-authored", "preference", "project",
-                                                 "uv", "From now on we use uv for every command.", ())])
+    later._store = SimpleNamespace(
+        project=adapter.project,
+        checkpoints=adapter.checkpoints,  # type: ignore[assignment]
+        items=lambda *_a, **_k: (rows, None),
+    )
+    served = memory_serving.select(
+        [
+            ServedMemory(
+                adapter.project,
+                "m-000000000000000c",
+                2,
+                "user-authored",
+                "preference",
+                "project",
+                "uv",
+                "From now on we use uv for every command.",
+                (),
+            )
+        ]
+    )
     brief = later.welcome(served)
     # Codex CP4 review 16: the brief lists only what checked serving serves (an item of another branch, or one whose file
     # changed, is not in the served set), never an active item the store merely holds

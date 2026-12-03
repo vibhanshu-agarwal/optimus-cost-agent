@@ -30,10 +30,15 @@ def _frozen_exception_classes_in_src() -> set[str]:
     found: set[str] = set()
     for path in (p for p in tracked_repository_files(_REPO_ROOT, pathspecs=("src",)) if p.suffix == ".py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.ClassDef) and node.bases and any(
-                isinstance(d, ast.Call) and getattr(d.func, "id", getattr(d.func, "attr", "")) == "dataclass"
-                and any(k.arg == "frozen" and getattr(k.value, "value", False) for k in d.keywords)
-                for d in node.decorator_list
+            if (
+                isinstance(node, ast.ClassDef)
+                and node.bases
+                and any(
+                    isinstance(d, ast.Call)
+                    and getattr(d.func, "id", getattr(d.func, "attr", "")) == "dataclass"
+                    and any(k.arg == "frozen" and getattr(k.value, "value", False) for k in d.keywords)
+                    for d in node.decorator_list
+                )
             ):
                 module = ".".join(path.relative_to(_SRC).with_suffix("").parts).removesuffix(".__init__")
                 cls = getattr(importlib.import_module(module), node.name, None)

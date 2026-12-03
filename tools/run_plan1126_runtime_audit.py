@@ -47,8 +47,15 @@ if TYPE_CHECKING:
 
     class _CapturedProcessTree(Protocol):
         def popen(
-            self, args: Sequence[str], *, cwd: Path, stdout: int, stderr: int,
-            text: Literal[True], encoding: str, creationflags: int = ...,
+            self,
+            args: Sequence[str],
+            *,
+            cwd: Path,
+            stdout: int,
+            stderr: int,
+            text: Literal[True],
+            encoding: str,
+            creationflags: int = ...,
         ) -> subprocess.Popen[str]: ...
 
         def kill_tree(self, process: subprocess.Popen[str]) -> None: ...
@@ -79,12 +86,8 @@ _SCHEMA_PATHS_BY_ENVELOPE: Mapping[object, Path] = {
     "plan-11-26-runtime-audit-v1": _SCHEMA_PATH,
     "plan-11-26-runtime-audit-v2": _SCHEMA_V2_PATH,
 }
-_DUPLICATION_CANDIDATES_SCHEMA_PATH = (
-    ROOT / "tests" / "fixtures" / "plan1126_runtime_audit" / "duplication-candidates.schema.json"
-)
-_DUPLICATION_AUDIT_SCHEMA_PATH = (
-    ROOT / "tests" / "fixtures" / "plan1126_runtime_audit" / "duplication-audit.schema.json"
-)
+_DUPLICATION_CANDIDATES_SCHEMA_PATH = ROOT / "tests" / "fixtures" / "plan1126_runtime_audit" / "duplication-candidates.schema.json"
+_DUPLICATION_AUDIT_SCHEMA_PATH = ROOT / "tests" / "fixtures" / "plan1126_runtime_audit" / "duplication-audit.schema.json"
 _AUTHORITY_KEYS = {
     "live-redis": "redis_mutation",
     "acpx": "acpx_live",
@@ -92,11 +95,17 @@ _AUTHORITY_KEYS = {
     "zed": "zed_live",
 }
 _ZED_OUTCOMES = frozenset({"OBSERVED", "NOT_OBSERVED", "NOT_APPLICABLE", "INVALID"})
-_ACCEPTED_MERGED_COMMIT = "5ea8f8f71548eb05a8562a10e98667e3d2061c4d"  # pragma: allowlist secret - Historical commit-identity pin in _ACCEPTED_MERGED_COMMIT;
+_ACCEPTED_MERGED_COMMIT = (
+    "5ea8f8f71548eb05a8562a10e98667e3d2061c4d"  # pragma: allowlist secret - Historical commit-identity pin in _ACCEPTED_MERGED_COMMIT;
+)
 #: Round 16-B: this commit is not on any published branch; its declared source paths are
 #: served from the authenticated snapshot in tools/plan1126_runtime_audit/historical_source.py.
-_ACCEPTED_OVERLAY_COMMIT = "fac32284888850bacde93815265cbabe3afd4663"  # pragma: allowlist secret - Historical commit-identity pin in _ACCEPTED_OVERLAY_COMMIT;
-_TASK_0_INTAKE_COMMIT = "55fcd1fe4fd2d10c17776946d8f19d8d5f420a67"  # pragma: allowlist secret - Historical commit-identity pin in _TASK_0_INTAKE_COMMIT;
+_ACCEPTED_OVERLAY_COMMIT = (
+    "fac32284888850bacde93815265cbabe3afd4663"  # pragma: allowlist secret - Historical commit-identity pin in _ACCEPTED_OVERLAY_COMMIT;
+)
+_TASK_0_INTAKE_COMMIT = (
+    "55fcd1fe4fd2d10c17776946d8f19d8d5f420a67"  # pragma: allowlist secret - Historical commit-identity pin in _TASK_0_INTAKE_COMMIT;
+)
 _TASK_1_REPORT = "reports/plan-11-26-prerequisite-intake.json"
 _FROZEN_LITERAL_SEEDS = (0, 1, 42, 18446744073709551615)
 # Trust roots are code-owned: accepting a successor requires separately reviewing
@@ -117,11 +126,12 @@ def _read_json(path: str | Path) -> Mapping[str, Any]:
 
 
 def _read_accepted_authority(
-    path: str | Path, accepted_digests: frozenset[str],
+    path: str | Path,
+    accepted_digests: frozenset[str],
 ) -> tuple[Mapping[str, Any] | None, str | None]:
     try:
         authority = _read_json(path)
-    except (OSError, ValueError, json.JSONDecodeError):
+    except OSError, ValueError, json.JSONDecodeError:
         return None, "authority_report_invalid"
     canonical = json.dumps(authority, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     if hashlib.sha256(canonical).hexdigest() not in accepted_digests:
@@ -140,12 +150,17 @@ def _read_accepted_authority(
 
 
 def _authority_anchor(
-    authority: Mapping[str, Any], command: str, *, artifact_required: bool = False,
+    authority: Mapping[str, Any],
+    command: str,
+    *,
+    artifact_required: bool = False,
 ) -> Mapping[str, Any] | None:
     anchors = authority.get("expected_execution_anchors")
     anchor = anchors.get(command) if isinstance(anchors, Mapping) else None
     expected_fields = {
-        "expected_binding_commit", "expected_command", "expected_client_identity",
+        "expected_binding_commit",
+        "expected_command",
+        "expected_client_identity",
         *({"expected_artifact_sha256"} if artifact_required else set()),
     }
     if not isinstance(anchor, Mapping) or set(anchor) != expected_fields:
@@ -224,7 +239,7 @@ def _live_gate(
         return "UNRUN", ("provenance_manifest_required",), None
     try:
         manifest = _read_json(args.provenance_manifest)
-    except (OSError, ValueError, json.JSONDecodeError):
+    except OSError, ValueError, json.JSONDecodeError:
         return "INVALID", ("provenance_manifest_invalid",), None
     expected_client = anchor["expected_client_identity"]
     result = verify_running_artifact(
@@ -335,11 +350,7 @@ def _h4_mechanical_record(record: Mapping[str, Any]) -> dict[str, Any]:
     missing_review_fields = _H4_RECORD_HUMAN_REVIEW_FIELDS - set(record)
     if missing_review_fields:
         raise ValueError("H4 evidence record is missing human-review fields")
-    return {
-        field: value
-        for field, value in record.items()
-        if field not in _H4_RECORD_HUMAN_REVIEW_FIELDS
-    }
+    return {field: value for field, value in record.items() if field not in _H4_RECORD_HUMAN_REVIEW_FIELDS}
 
 
 def _h4_mechanical_findings(
@@ -352,11 +363,7 @@ def _h4_mechanical_findings(
     preserved; duplicate H4 identities are rejected by name rather than surfacing as a
     generic mismatch.
     """
-    selected = tuple(
-        finding.to_dict()
-        for finding in findings
-        if finding.finding_id.startswith("H4-")
-    )
+    selected = tuple(finding.to_dict() for finding in findings if finding.finding_id.startswith("H4-"))
     finding_ids = tuple(finding["finding_id"] for finding in selected)
     if len(finding_ids) != len(set(finding_ids)):
         raise ValueError("H4 findings contain duplicate finding_id")
@@ -432,9 +439,7 @@ def _verify_artifact(path: str, evidence_directory: str | Path | None = None) ->
         actual_record = h3_records[0].to_dict()
         expected_record = expected_h3.to_dict()
         mechanical_record_fields = set(expected_record) - {"ruling", "reviewer_status"}
-        if {
-            field: actual_record[field] for field in mechanical_record_fields
-        } != {
+        if {field: actual_record[field] for field in mechanical_record_fields} != {
             field: expected_record[field] for field in mechanical_record_fields
         }:
             raise ValueError("H3 evidence record does not match immutable-source rebuild")
@@ -492,30 +497,33 @@ def _verify_artifact(path: str, evidence_directory: str | Path | None = None) ->
             or actual_record["shutdown_order"] != expected_order
         ):
             raise ValueError("H5 evidence record does not match immutable-source rebuild")
-        s1_digest = _canonical_digest({
-            "ruling": actual_record["s1_redis_runtime_ruling"],
-            "shutdown_order": actual_record["shutdown_order"],
-        })
-        h5_findings = {
-            finding.finding_id: finding for finding in artifact.findings if finding.finding_id.startswith("H5-")
-        }
+        s1_digest = _canonical_digest(
+            {
+                "ruling": actual_record["s1_redis_runtime_ruling"],
+                "shutdown_order": actual_record["shutdown_order"],
+            }
+        )
+        h5_findings = {finding.finding_id: finding for finding in artifact.findings if finding.finding_id.startswith("H5-")}
         required_h5 = {"H5-S1-REDIS-RUNTIME-merged", "H5-S1-REDIS-RUNTIME-overlay"}
         observations = actual_record["schedule_observations"]["observations"]
         expected_dynamic: dict[str, tuple[str, str]] = {}
         double_close = [item for item in observations if item["close_outcome"] == "DOUBLE_CLOSE_OBSERVED"]
         if double_close:
             expected_dynamic["H5-REPEATED-CLOSE-UNDERLYING-merged"] = (
-                "H5-DOUBLE-CLOSE-OBSERVATIONS", _canonical_digest(double_close),
+                "H5-DOUBLE-CLOSE-OBSERVATIONS",
+                _canonical_digest(double_close),
             )
         slow_close = [item for item in observations if item["repeat_latency_class"] == "ABOVE_100MS"]
         if slow_close:
             expected_dynamic["H5-REPEAT-LATENCY-ABOVE-100MS-merged"] = (
-                "H5-SLOW-CLOSE-OBSERVATIONS", _canonical_digest(slow_close),
+                "H5-SLOW-CLOSE-OBSERVATIONS",
+                _canonical_digest(slow_close),
             )
         error_close = [item for item in observations if item["close_outcome"] == "ERROR"]
         if error_close:
             expected_dynamic["H5-CLOSE-ERROR-merged"] = (
-                "H5-CLOSE-ERROR-OBSERVATIONS", _canonical_digest(error_close),
+                "H5-CLOSE-ERROR-OBSERVATIONS",
+                _canonical_digest(error_close),
             )
         if set(h5_findings) != required_h5 | set(expected_dynamic):
             raise ValueError("H5 S1 findings are incomplete")
@@ -540,9 +548,7 @@ def _verify_artifact(path: str, evidence_directory: str | Path | None = None) ->
         merged_source = GitCommitSource(artifact.merged_commit, repository=ROOT)
         semantic_source = SourceTree({path: merged_source.read_text(path) for path in H7_SOURCE_PATHS})
         expected_h6 = _authority_record(semantic_source, artifact.merged_commit, artifact.overlay_commit)
-        expected_h7 = _semantic_record(
-            semantic_source, artifact.merged_commit, artifact.overlay_commit, _sealed_replay().semantic
-        )
+        expected_h7 = _semantic_record(semantic_source, artifact.merged_commit, artifact.overlay_commit, _sealed_replay().semantic)
         for actual, expected, label in (
             (h6_records[0].to_dict(), expected_h6.to_dict(), "H6"),
             (h7_records[0].to_dict(), expected_h7.to_dict(), "H7"),
@@ -572,9 +578,7 @@ def _verify_artifact(path: str, evidence_directory: str | Path | None = None) ->
             raise ValueError("H8 must be present exactly once")
         merged_source = GitCommitSource(artifact.merged_commit, repository=ROOT)
         telemetry_source = SourceTree({path: merged_source.read_text(path) for path in H8_SOURCE_PATHS})
-        expected_h8 = _telemetry_record(
-            telemetry_source, artifact.merged_commit, artifact.overlay_commit, _sealed_replay()
-        )
+        expected_h8 = _telemetry_record(telemetry_source, artifact.merged_commit, artifact.overlay_commit, _sealed_replay())
         actual = h8_records[0].to_dict()
         expected = expected_h8.to_dict()
         fields = set(expected) - {"ruling", "reviewer_status"}
@@ -587,9 +591,7 @@ def _verify_artifact(path: str, evidence_directory: str | Path | None = None) ->
                 key=lambda item: item.finding_id,
             )
         )
-        expected_findings = tuple(
-            item.to_dict() for item in sorted(_h8_findings(expected_h8), key=lambda item: item.finding_id)
-        )
+        expected_findings = tuple(item.to_dict() for item in sorted(_h8_findings(expected_h8), key=lambda item: item.finding_id))
         if actual_findings != expected_findings:
             raise ValueError("H8 findings do not match immutable-source rebuild")
     h9_records = tuple(record for record in artifact.evidence_records if record.hypothesis_id == "H9")
@@ -609,8 +611,11 @@ def _verify_artifact(path: str, evidence_directory: str | Path | None = None) ->
         merged_source = GitCommitSource(artifact.merged_commit, repository=ROOT)
         queue_source = SourceTree({path: merged_source.read_text(path) for path in H9_SOURCE_PATHS})
         expected_h9 = _queue_record(
-            queue_source, artifact.merged_commit, artifact.overlay_commit,
-            _sealed_health_observations(), _sealed_admission_observations(),
+            queue_source,
+            artifact.merged_commit,
+            artifact.overlay_commit,
+            _sealed_health_observations(),
+            _sealed_admission_observations(),
         )
         actual = h9_records[0].to_dict()
         expected = expected_h9.to_dict()
@@ -655,11 +660,7 @@ def _verify_artifact(path: str, evidence_directory: str | Path | None = None) ->
         fields = set(expected) - {"ruling", "reviewer_status"}
         if {field: actual[field] for field in fields} != {field: expected[field] for field in fields}:
             raise ValueError("H10 evidence record does not match binding-gate rebuild")
-        actual_findings = tuple(
-            finding.to_dict()
-            for finding in artifact.findings
-            if finding.finding_id.startswith("H10-")
-        )
+        actual_findings = tuple(finding.to_dict() for finding in artifact.findings if finding.finding_id.startswith("H10-"))
         if actual_findings != (_h10_finding(expected_h10).to_dict(),):
             raise ValueError("H10 finding does not match binding-gate rebuild")
     return artifact
@@ -688,10 +689,7 @@ def _run_duplication(args: argparse.Namespace) -> int:
         audit = _read_json(args.artifact)
         _validate_json_schema(inventory, _DUPLICATION_CANDIDATES_SCHEMA_PATH)
         _validate_json_schema(audit, _DUPLICATION_AUDIT_SCHEMA_PATH)
-        frozen_artifact_bytes = {
-            item["path"]: Path(item["path"]).read_bytes()
-            for item in audit["frozen_task12_artifacts"]
-        }
+        frozen_artifact_bytes = {item["path"]: Path(item["path"]).read_bytes() for item in audit["frozen_task12_artifacts"]}
         verify_duplication_audit(
             inventory,
             audit,
@@ -719,8 +717,10 @@ def _run_semantic(args: argparse.Namespace) -> int:
     overlay = SourceTree({path: overlay_source.read_text(path) for path in paths})
     artifact = build_h7_audit_artifact(
         replay=_sealed_replay(),
-        merged=merged, overlay=overlay,
-        merged_commit=merged_source.commit, overlay_commit=overlay_source.commit,
+        merged=merged,
+        overlay=overlay,
+        merged_commit=merged_source.commit,
+        overlay_commit=overlay_source.commit,
     )
     payload = artifact.to_dict()
     schema = _read_json(_SCHEMA_PATH)
@@ -742,16 +742,15 @@ def _run_telemetry(args: argparse.Namespace) -> int:
 
     merged_source = GitCommitSource(_ACCEPTED_MERGED_COMMIT, repository=ROOT)
     overlay_source = historical_source(_ACCEPTED_OVERLAY_COMMIT, repository=ROOT)
-    paths = tuple(sorted(
-        set(H3_SOURCE_PATHS) | set(H4_SOURCE_PATHS) | set(H5_SOURCE_PATHS)
-        | set(H7_SOURCE_PATHS) | set(H8_SOURCE_PATHS)
-    ))
+    paths = tuple(sorted(set(H3_SOURCE_PATHS) | set(H4_SOURCE_PATHS) | set(H5_SOURCE_PATHS) | set(H7_SOURCE_PATHS) | set(H8_SOURCE_PATHS)))
     merged = SourceTree({path: merged_source.read_text(path) for path in paths})
     overlay = SourceTree({path: overlay_source.read_text(path) for path in paths})
     artifact = build_h8_audit_artifact(
         replay=_sealed_replay(),
-        merged=merged, overlay=overlay,
-        merged_commit=merged_source.commit, overlay_commit=overlay_source.commit,
+        merged=merged,
+        overlay=overlay,
+        merged_commit=merged_source.commit,
+        overlay_commit=overlay_source.commit,
     )
     payload = artifact.to_dict()
     schema = _read_json(_SCHEMA_PATH)
@@ -774,16 +773,24 @@ def _run_queue_policy(args: argparse.Namespace) -> int:
 
     merged_source = GitCommitSource(_ACCEPTED_MERGED_COMMIT, repository=ROOT)
     overlay_source = historical_source(_ACCEPTED_OVERLAY_COMMIT, repository=ROOT)
-    paths = tuple(sorted(
-        set(H3_SOURCE_PATHS) | set(H4_SOURCE_PATHS) | set(H5_SOURCE_PATHS)
-        | set(H7_SOURCE_PATHS) | set(H8_SOURCE_PATHS) | set(H9_SOURCE_PATHS)
-    ))
+    paths = tuple(
+        sorted(
+            set(H3_SOURCE_PATHS)
+            | set(H4_SOURCE_PATHS)
+            | set(H5_SOURCE_PATHS)
+            | set(H7_SOURCE_PATHS)
+            | set(H8_SOURCE_PATHS)
+            | set(H9_SOURCE_PATHS)
+        )
+    )
     merged = SourceTree({path: merged_source.read_text(path) for path in paths})
     overlay = SourceTree({path: overlay_source.read_text(path) for path in paths})
     artifact = build_h9_audit_artifact(
         replay=_sealed_replay(),
-        merged=merged, overlay=overlay,
-        merged_commit=merged_source.commit, overlay_commit=overlay_source.commit,
+        merged=merged,
+        overlay=overlay,
+        merged_commit=merged_source.commit,
+        overlay_commit=overlay_source.commit,
     )
     payload = artifact.to_dict()
     schema = _read_json(_SCHEMA_PATH)
@@ -807,11 +814,17 @@ def _run_session_lease(args: argparse.Namespace) -> int:
 
     merged_source = GitCommitSource(_ACCEPTED_MERGED_COMMIT, repository=ROOT)
     overlay_source = historical_source(_ACCEPTED_OVERLAY_COMMIT, repository=ROOT)
-    paths = tuple(sorted(
-        set(H3_SOURCE_PATHS) | set(H4_SOURCE_PATHS) | set(H5_SOURCE_PATHS)
-        | set(H7_SOURCE_PATHS) | set(H8_SOURCE_PATHS) | set(H9_SOURCE_PATHS)
-        | set(H10_SOURCE_PATHS)
-    ))
+    paths = tuple(
+        sorted(
+            set(H3_SOURCE_PATHS)
+            | set(H4_SOURCE_PATHS)
+            | set(H5_SOURCE_PATHS)
+            | set(H7_SOURCE_PATHS)
+            | set(H8_SOURCE_PATHS)
+            | set(H9_SOURCE_PATHS)
+            | set(H10_SOURCE_PATHS)
+        )
+    )
     merged = SourceTree({path: merged_source.read_text(path) for path in paths})
     overlay = SourceTree({path: overlay_source.read_text(path) for path in paths})
     artifact = build_h10_audit_artifact(
@@ -834,7 +847,9 @@ def _run_session_lease(args: argparse.Namespace) -> int:
 
 
 def _record_zed(
-    args: argparse.Namespace, *, accepted_authority_digests: frozenset[str] = _ACCEPTED_AUTHORITY_DIGESTS,
+    args: argparse.Namespace,
+    *,
+    accepted_authority_digests: frozenset[str] = _ACCEPTED_AUTHORITY_DIGESTS,
 ) -> int:
     authority, authority_error = _read_accepted_authority(args.authority_report, accepted_authority_digests)
     if authority_error is not None:
@@ -859,7 +874,7 @@ def _record_zed(
         return 1
     try:
         artifact = _verify_artifact(args.artifact)
-    except (OSError, ValueError, json.JSONDecodeError):
+    except OSError, ValueError, json.JSONDecodeError:
         _emit("INVALID", ("artifact_invalid",))
         return 1
     provenance = artifact.running_artifact_provenance
@@ -875,7 +890,8 @@ def _record_zed(
     client = provenance.get("client_provenance")
     expected_client = anchor["expected_client_identity"]
     if not isinstance(client, Mapping) or (client.get("name"), client.get("version")) != (
-        expected_client["name"], expected_client["version"],
+        expected_client["name"],
+        expected_client["version"],
     ):
         _emit("INVALID", ("client_identity_mismatch",))
         return 1
@@ -892,12 +908,14 @@ def _record_zed(
     if any(record.get("scenario") == args.scenario for record in records if isinstance(record, Mapping)):
         _emit("INVALID", ("duplicate_scenario",))
         return 1
-    records.append({
-        "scenario": args.scenario,
-        "outcome": outcome,
-        "attestation": "ATTESTED",
-        "provenance_fingerprint": provenance["environment_fingerprint"],
-    })
+    records.append(
+        {
+            "scenario": args.scenario,
+            "outcome": outcome,
+            "attestation": "ATTESTED",
+            "provenance_fingerprint": provenance["environment_fingerprint"],
+        }
+    )
     _atomic_json(path, {"schema_version": "plan-11-26-zed-observations-v1", "records": records})
     _emit("COMPLETE")
     return 0
@@ -910,13 +928,11 @@ def _run_inventory(args: argparse.Namespace) -> int:
     try:
         git_source = GitCommitSource(args.commit, repository=args.repository)
         prefixes = tuple(args.path_prefix)
-        source = SourceTree({
-            path: git_source.read_text(path)
-            for path in git_source.paths()
-            if path.endswith(".py") and path.startswith(prefixes)
-        })
+        source = SourceTree(
+            {path: git_source.read_text(path) for path in git_source.paths() if path.endswith(".py") and path.startswith(prefixes)}
+        )
         sites = discover_sites(source)
-    except (OSError, ValueError, KeyError):
+    except OSError, ValueError, KeyError:
         _emit("INVALID", ("inventory_source_invalid",))
         return 1
     payload = {
@@ -933,7 +949,8 @@ def _run_inventory(args: argparse.Namespace) -> int:
 
 
 def _validate_offline_intakes(
-    baseline: Mapping[str, Any], prerequisites: Mapping[str, Any],
+    baseline: Mapping[str, Any],
+    prerequisites: Mapping[str, Any],
 ) -> tuple[list[Mapping[str, Any]], list[PrerequisiteStatus], tuple[int, ...]]:
     if (
         baseline.get("schema_version") != "plan-11-26-baseline-intake-v1"
@@ -968,16 +985,20 @@ def _validate_offline_intakes(
         raise ValueError("exactly 18 prerequisite rows are required")
     expected_prefixes = [f"P{number:02d}_" for number in range(1, 19)]
     ids = [row.get("id") if isinstance(row, Mapping) else None for row in rows]
-    if (
-        len(set(ids)) != 18
-        or any(
-            not isinstance(identifier, str) or not identifier.startswith(prefix)
-            for identifier, prefix in zip(ids, expected_prefixes, strict=True)
-        )
+    if len(set(ids)) != 18 or any(
+        not isinstance(identifier, str) or not identifier.startswith(prefix)
+        for identifier, prefix in zip(ids, expected_prefixes, strict=True)
     ):
         raise ValueError("prerequisite IDs must be unique P01-P18 records")
     required_fields = {
-        "id", "prerequisite", "observed_status", "method", "owner", "authorized", "dependent_rows", "scope_out",
+        "id",
+        "prerequisite",
+        "observed_status",
+        "method",
+        "owner",
+        "authorized",
+        "dependent_rows",
+        "scope_out",
     }
     statuses: list[PrerequisiteStatus] = []
     typed_rows: list[Mapping[str, Any]] = []
@@ -1008,7 +1029,10 @@ def _validate_offline_intakes(
 
 
 _TASK5_GROUP_COMMAND = (
-    "uv", "run", "--frozen", "pytest",
+    "uv",
+    "run",
+    "--frozen",
+    "pytest",
     "tests/unit/acp/test_plan1126_cancellation.py",
     "tests/unit/acp/test_lifecycle.py",
     "tests/unit/acp/test_stdio_ndjson.py",
@@ -1043,69 +1067,125 @@ def _pytest_verbose_command(*paths: str) -> tuple[str, ...]:
 
 _OFFLINE_TIER_COMMANDS: Mapping[str, tuple[_OfflineScenario, ...]] = {
     "narrow": (
-        {"scenario_id": "task2_audit_tooling", "command": _pytest_command(
-            "tests/unit/tools/plan1126_runtime_audit",
-        )},
-        {"scenario_id": "task3_clients", "command": _pytest_command(
-            "tests/unit/tools/plan1126_runtime_audit/test_clients.py",
-        )},
-        {"scenario_id": "task4_delivery", "command": _pytest_command(
-            "tests/unit/acp/test_plan1126_delivery_contract.py",
-        )},
-        {"scenario_id": "task5_cancellation", "command": _pytest_command(
-            "tests/unit/acp/test_plan1126_cancellation.py",
-        )},
-        {"scenario_id": "task6_shutdown", "command": _pytest_verbose_command(
-            "tests/unit/acp/test_plan1126_shutdown.py",
-        ), "timeout_seconds": 120.0, "harness_nodeids": (
-            "tests/unit/acp/test_plan1126_shutdown.py::test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register",
-        )},
-        {"scenario_id": "task7_semantic_errors", "command": _pytest_command(
-            "tests/unit/acp/test_plan1126_semantic_errors.py",
-        )},
-        {"scenario_id": "task8_telemetry", "command": _pytest_command(
-            "tests/unit/telemetry/test_plan1126_runtime_contract.py",
-        )},
-        {"scenario_id": "task9_queue_policy", "command": _pytest_command(
-            "tests/unit/acp/test_plan1126_queue_policy.py",
-        )},
-        {"scenario_id": "task10_session_lease_gate", "command": _pytest_command(
-            "tests/unit/acp/test_plan1126_session_lease.py",
-        )},
+        {
+            "scenario_id": "task2_audit_tooling",
+            "command": _pytest_command(
+                "tests/unit/tools/plan1126_runtime_audit",
+            ),
+        },
+        {
+            "scenario_id": "task3_clients",
+            "command": _pytest_command(
+                "tests/unit/tools/plan1126_runtime_audit/test_clients.py",
+            ),
+        },
+        {
+            "scenario_id": "task4_delivery",
+            "command": _pytest_command(
+                "tests/unit/acp/test_plan1126_delivery_contract.py",
+            ),
+        },
+        {
+            "scenario_id": "task5_cancellation",
+            "command": _pytest_command(
+                "tests/unit/acp/test_plan1126_cancellation.py",
+            ),
+        },
+        {
+            "scenario_id": "task6_shutdown",
+            "command": _pytest_verbose_command(
+                "tests/unit/acp/test_plan1126_shutdown.py",
+            ),
+            "timeout_seconds": 120.0,
+            "harness_nodeids": (
+                "tests/unit/acp/test_plan1126_shutdown.py::test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register",
+            ),
+        },
+        {
+            "scenario_id": "task7_semantic_errors",
+            "command": _pytest_command(
+                "tests/unit/acp/test_plan1126_semantic_errors.py",
+            ),
+        },
+        {
+            "scenario_id": "task8_telemetry",
+            "command": _pytest_command(
+                "tests/unit/telemetry/test_plan1126_runtime_contract.py",
+            ),
+        },
+        {
+            "scenario_id": "task9_queue_policy",
+            "command": _pytest_command(
+                "tests/unit/acp/test_plan1126_queue_policy.py",
+            ),
+        },
+        {
+            "scenario_id": "task10_session_lease_gate",
+            "command": _pytest_command(
+                "tests/unit/acp/test_plan1126_session_lease.py",
+            ),
+        },
     ),
     "group": (
-        {"scenario_id": "task4_delivery_group", "command": _pytest_command(
-            "tests/unit/acp/test_plan1126_delivery_contract.py", "tests/unit/acp/test_outbound_writer.py",
-            "tests/unit/acp/test_lifecycle.py", "tests/unit/acp/test_settlement.py",
-            "tests/unit/acp/test_conversation.py", "tests/unit/acp/test_spec_protocol.py",
-            "tests/unit/acp/test_outbound_errors.py",
-        )},
-        {"scenario_id": "task5_cancellation_group", "command": _pytest_command(
-            "tests/unit/acp/test_plan1126_cancellation.py",
-            "tests/unit/acp/test_lifecycle.py",
-            "tests/unit/acp/test_stdio_ndjson.py",
-        )},
-        {"scenario_id": "task6_shutdown_group", "command": _pytest_verbose_command(
-            "tests/unit/acp/test_plan1126_shutdown.py",
-            "tests/unit/acp/test_bootstrap.py", "tests/unit/acp/test_preflight.py",
-            "tests/unit/redis/test_runtime.py", "tests/unit/telemetry/test_redis_adapter.py",
-            "tests/unit/telemetry/test_redis_sink.py",
-        ), "timeout_seconds": 120.0, "harness_nodeids": (
-            "tests/unit/acp/test_plan1126_shutdown.py::test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register",
-        )},
-        {"scenario_id": "task7_semantic_errors_group", "command": _pytest_command(
-            "tests/unit/acp/test_plan1126_semantic_errors.py",
-            "tests/unit/acp/test_error_code_registry.py", "tests/unit/acp/test_dispatcher.py",
-            "tests/unit/acp/test_errors.py",
-        )},
-        {"scenario_id": "task8_telemetry_group", "command": _pytest_command(
-            "tests/unit/telemetry",
-        )},
-        {"scenario_id": "task9_queue_policy_group", "command": _pytest_command(
-            "tests/unit/acp/test_plan1126_queue_policy.py",
-            "tests/unit/acp/test_outbound_writer.py", "tests/unit/acp/test_ndjson_subprocess_session.py",
-            "tests/unit/redis/test_runtime.py",
-        )},
+        {
+            "scenario_id": "task4_delivery_group",
+            "command": _pytest_command(
+                "tests/unit/acp/test_plan1126_delivery_contract.py",
+                "tests/unit/acp/test_outbound_writer.py",
+                "tests/unit/acp/test_lifecycle.py",
+                "tests/unit/acp/test_settlement.py",
+                "tests/unit/acp/test_conversation.py",
+                "tests/unit/acp/test_spec_protocol.py",
+                "tests/unit/acp/test_outbound_errors.py",
+            ),
+        },
+        {
+            "scenario_id": "task5_cancellation_group",
+            "command": _pytest_command(
+                "tests/unit/acp/test_plan1126_cancellation.py",
+                "tests/unit/acp/test_lifecycle.py",
+                "tests/unit/acp/test_stdio_ndjson.py",
+            ),
+        },
+        {
+            "scenario_id": "task6_shutdown_group",
+            "command": _pytest_verbose_command(
+                "tests/unit/acp/test_plan1126_shutdown.py",
+                "tests/unit/acp/test_bootstrap.py",
+                "tests/unit/acp/test_preflight.py",
+                "tests/unit/redis/test_runtime.py",
+                "tests/unit/telemetry/test_redis_adapter.py",
+                "tests/unit/telemetry/test_redis_sink.py",
+            ),
+            "timeout_seconds": 120.0,
+            "harness_nodeids": (
+                "tests/unit/acp/test_plan1126_shutdown.py::test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register",
+            ),
+        },
+        {
+            "scenario_id": "task7_semantic_errors_group",
+            "command": _pytest_command(
+                "tests/unit/acp/test_plan1126_semantic_errors.py",
+                "tests/unit/acp/test_error_code_registry.py",
+                "tests/unit/acp/test_dispatcher.py",
+                "tests/unit/acp/test_errors.py",
+            ),
+        },
+        {
+            "scenario_id": "task8_telemetry_group",
+            "command": _pytest_command(
+                "tests/unit/telemetry",
+            ),
+        },
+        {
+            "scenario_id": "task9_queue_policy_group",
+            "command": _pytest_command(
+                "tests/unit/acp/test_plan1126_queue_policy.py",
+                "tests/unit/acp/test_outbound_writer.py",
+                "tests/unit/acp/test_ndjson_subprocess_session.py",
+                "tests/unit/redis/test_runtime.py",
+            ),
+        },
     ),
 }
 _OFFLINE_REPEAT_COUNTS = {"narrow": 10, "group": 25, "terminal": 1}
@@ -1128,9 +1208,7 @@ def _task5_provenance_fingerprint() -> str:
         "platform": platform.platform(),
         "python": platform.python_version(),
     }
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")).hexdigest()
 
 
 def _offline_artifact_digest(artifact: AuditArtifact) -> str:
@@ -1156,9 +1234,7 @@ def _path_fingerprint(paths: Sequence[str]) -> str:
                 pathspec = resolved.relative_to(ROOT).as_posix()
                 expanded.extend(tracked_repository_files(ROOT, pathspecs=(pathspec,)))
             else:
-                expanded.extend(
-                    sorted(candidate for candidate in resolved.rglob("*") if candidate.is_file())
-                )
+                expanded.extend(sorted(candidate for candidate in resolved.rglob("*") if candidate.is_file()))
         else:
             expanded.append(path)
     for path in expanded:
@@ -1205,16 +1281,16 @@ def _timeout_text(value: str | bytes | None) -> str:
 
 
 def _normalized_timeout_outcome(
-    expired: subprocess.TimeoutExpired, *, harness_nodeids: Sequence[str],
+    expired: subprocess.TimeoutExpired,
+    *,
+    harness_nodeids: Sequence[str],
 ) -> Mapping[str, object]:
     stdout = _timeout_text(expired.stdout)
     stderr = _timeout_text(expired.stderr)
     nodeids = _PYTEST_NODEID.findall("\n".join((stdout, stderr)))
     last_nodeid = nodeids[-1].rstrip(".:") if nodeids else None
     timeout_subject = (
-        "HARNESS"
-        if last_nodeid is not None and any(last_nodeid.startswith(prefix) for prefix in harness_nodeids)
-        else "UNRESOLVED"
+        "HARNESS" if last_nodeid is not None and any(last_nodeid.startswith(prefix) for prefix in harness_nodeids) else "UNRESOLVED"
     )
     return {
         "counts": {},
@@ -1225,20 +1301,17 @@ def _normalized_timeout_outcome(
         "stderr_tail": stderr[-_TIMEOUT_OUTPUT_LIMIT:],
         "stdout_sha256": hashlib.sha256(stdout.encode("utf-8")).hexdigest(),
         "stdout_tail": stdout[-_TIMEOUT_OUTPUT_LIMIT:],
-        "timeout_output_truncated": (
-            len(stdout) > _TIMEOUT_OUTPUT_LIMIT or len(stderr) > _TIMEOUT_OUTPUT_LIMIT
-        ),
+        "timeout_output_truncated": (len(stdout) > _TIMEOUT_OUTPUT_LIMIT or len(stderr) > _TIMEOUT_OUTPUT_LIMIT),
         "timeout_subject": timeout_subject,
     }
 
 
 def _run_captured_command(
-    command: Sequence[str], *, timeout_seconds: float,
+    command: Sequence[str],
+    *,
+    timeout_seconds: float,
 ) -> subprocess.CompletedProcess[str]:
-    group: _CaptureGroup = (
-        {"creationflags": cast("_WindowsSubprocess", subprocess).CREATE_NEW_PROCESS_GROUP}
-        if os.name == "nt" else {}
-    )
+    group: _CaptureGroup = {"creationflags": cast("_WindowsSubprocess", subprocess).CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     process = process_tree.popen(
         list(command),
         cwd=ROOT,
@@ -1268,10 +1341,15 @@ def _run_captured_command(
 
 
 def _scenario_entries(
-    checkpoint: Mapping[str, Any], *, prefix: str, artifact_digest: str, command: str,
+    checkpoint: Mapping[str, Any],
+    *,
+    prefix: str,
+    artifact_digest: str,
+    command: str,
 ) -> list[Mapping[str, Any]]:
     return [
-        value for key, value in sorted(checkpoint.items())
+        value
+        for key, value in sorted(checkpoint.items())
         if key.startswith(prefix)
         and isinstance(value, Mapping)
         and value.get("artifact_digest") == artifact_digest
@@ -1280,7 +1358,11 @@ def _scenario_entries(
 
 
 def _latest_scenario_entries(
-    checkpoint: Mapping[str, Any], *, base_prefix: str, artifact_digest: str, command: str,
+    checkpoint: Mapping[str, Any],
+    *,
+    base_prefix: str,
+    artifact_digest: str,
+    command: str,
     expected_count: int,
 ) -> tuple[list[Mapping[str, Any]], str]:
     generations: dict[str, list[tuple[str, Mapping[str, Any]]]] = {}
@@ -1298,19 +1380,14 @@ def _latest_scenario_entries(
         generation: keyed_entries
         for generation, keyed_entries in generations.items()
         if len(keyed_entries) == expected_count
-        and {
-            int(match.group(1))
-            for key, _entry in keyed_entries
-            if (match := re.search(r"-repeat-(\d+)$", key)) is not None
-        } == expected_repeats
+        and {int(match.group(1)) for key, _entry in keyed_entries if (match := re.search(r"-repeat-(\d+)$", key)) is not None}
+        == expected_repeats
     }
     if not complete_generations:
         return [], "missing"
     generation, keyed_entries = max(
         complete_generations.items(),
-        key=lambda item: max(
-            int(entry.get("checkpoint_revision", 0)) for _key, entry in item[1]
-        ),
+        key=lambda item: max(int(entry.get("checkpoint_revision", 0)) for _key, entry in item[1]),
     )
     return [entry for _key, entry in keyed_entries], generation
 
@@ -1324,7 +1401,7 @@ def _run_offline_tier(args: argparse.Namespace, *, tier: str, repeat_count: int)
         return 0
     try:
         artifact = _verify_artifact(args.artifact)
-    except (OSError, ValueError, json.JSONDecodeError):
+    except OSError, ValueError, json.JSONDecodeError:
         _emit("INVALID", ("artifact_invalid",))
         return 1
     artifact_digest = _offline_artifact_digest(artifact)
@@ -1344,8 +1421,7 @@ def _run_offline_tier(args: argparse.Namespace, *, tier: str, repeat_count: int)
         _emit("INVALID", ("measurement_generation_invalid",))
         return 1
     specs = tuple(
-        spec for spec in _OFFLINE_TIER_COMMANDS[command_tier]
-        if not requested_scenarios or str(spec["scenario_id"]) in requested_scenarios
+        spec for spec in _OFFLINE_TIER_COMMANDS[command_tier] if not requested_scenarios or str(spec["scenario_id"]) in requested_scenarios
     )
     for spec in specs:
         scenario_id = str(spec["scenario_id"])
@@ -1376,7 +1452,8 @@ def _run_offline_tier(args: argparse.Namespace, *, tier: str, repeat_count: int)
                 outcome = _normalized_test_outcome(completed)
             except subprocess.TimeoutExpired as exc:
                 outcome = _normalized_timeout_outcome(
-                    exc, harness_nodeids=tuple(str(item) for item in spec.get("harness_nodeids", ())),
+                    exc,
+                    harness_nodeids=tuple(str(item) for item in spec.get("harness_nodeids", ())),
                 )
             duration_ms = round((time.perf_counter() - started) * 1000.0, 3)
             result = {
@@ -1394,37 +1471,38 @@ def _run_offline_tier(args: argparse.Namespace, *, tier: str, repeat_count: int)
             }
             checkpoint = store.append(record_id, result, expected_revision=checkpoint.revision)
         entries = _scenario_entries(
-            checkpoint.entries, prefix=prefix, artifact_digest=artifact_digest, command=command_text,
+            checkpoint.entries,
+            prefix=prefix,
+            artifact_digest=artifact_digest,
+            command=command_text,
         )
         if len(entries) != repeat_count:
             _emit("INVALID", (f"checkpoint_incomplete={scenario_id}",))
             return 1
         repeatability = classify_repeatability(
             outcomes=[item["outcome"] for item in entries],
-            harness_fingerprints=[
-                f"{item['harness_fingerprint_before']}:{item['harness_fingerprint_after']}" for item in entries
-            ],
+            harness_fingerprints=[f"{item['harness_fingerprint_before']}:{item['harness_fingerprint_after']}" for item in entries],
             provenance_fingerprints=[str(item["provenance_fingerprint"]) for item in entries],
             harness_behavior_unstable=[
-                isinstance(item["outcome"], Mapping)
-                and item["outcome"].get("timeout_subject") == "HARNESS"
-                for item in entries
+                isinstance(item["outcome"], Mapping) and item["outcome"].get("timeout_subject") == "HARNESS" for item in entries
             ],
         )
         durations = sorted(float(item["duration_ms"]) for item in entries)
         outcomes = [item["outcome"] for item in entries]
         statuses = {str(item["status"]) for item in outcomes}
         scenario_status = next(iter(statuses)) if len(statuses) == 1 else "FAIL"
-        summaries.append({
-            "command": command_text,
-            "outcome_fingerprints": list(repeatability.outcome_fingerprints),
-            "p50_ms": round(float(statistics.median(durations)), 3),
-            "p95_ms": round(durations[max(0, math.ceil(len(durations) * 0.95) - 1)], 3),
-            "repeat_count": repeat_count,
-            "repeatability": repeatability.status.value,
-            "scenario_id": scenario_id,
-            "status": scenario_status,
-        })
+        summaries.append(
+            {
+                "command": command_text,
+                "outcome_fingerprints": list(repeatability.outcome_fingerprints),
+                "p50_ms": round(float(statistics.median(durations)), 3),
+                "p95_ms": round(durations[max(0, math.ceil(len(durations) * 0.95) - 1)], 3),
+                "repeat_count": repeat_count,
+                "repeatability": repeatability.status.value,
+                "scenario_id": scenario_id,
+                "status": scenario_status,
+            }
+        )
     payload = {"schema_version": "plan-11-26-offline-tier-v1", "tier": tier, "scenarios": summaries}
     if args.output:
         _atomic_json(Path(args.output), payload)
@@ -1435,11 +1513,16 @@ def _run_offline_tier(args: argparse.Namespace, *, tier: str, repeat_count: int)
     if invalid:
         _emit("INVALID", (f"harness_invalid_scenarios={','.join(invalid)}",))
         return 1
-    reasons = tuple(filter(None, (
-        f"harness_unstable_scenarios={','.join(unstable)}" if unstable else "",
-        f"flaky_scenarios={','.join(flaky)}" if flaky else "",
-        f"failed_scenarios={','.join(failed)}" if failed and not flaky and not unstable else "",
-    )))
+    reasons = tuple(
+        filter(
+            None,
+            (
+                f"harness_unstable_scenarios={','.join(unstable)}" if unstable else "",
+                f"flaky_scenarios={','.join(flaky)}" if flaky else "",
+                f"failed_scenarios={','.join(failed)}" if failed and not flaky and not unstable else "",
+            ),
+        )
+    )
     _emit("COMPLETE", reasons)
     return 0
 
@@ -1454,7 +1537,7 @@ def _run_cost_proposal(args: argparse.Namespace) -> int:
         prerequisites = _read_json(args.prerequisite_report)
         rows, _, _ = _validate_offline_intakes(baseline, prerequisites)
         checkpoint = CheckpointStore(args.checkpoint).read()
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+    except OSError, ValueError, KeyError, TypeError, json.JSONDecodeError:
         _emit("INVALID", ("cost_inputs_invalid",))
         return 1
     artifact_digest = _offline_artifact_digest(artifact)
@@ -1476,27 +1559,24 @@ def _run_cost_proposal(args: argparse.Namespace) -> int:
                 return 1
             result = classify_repeatability(
                 outcomes=[item["outcome"] for item in entries],
-                harness_fingerprints=[
-                    f"{item['harness_fingerprint_before']}:{item['harness_fingerprint_after']}"
-                    for item in entries
-                ],
+                harness_fingerprints=[f"{item['harness_fingerprint_before']}:{item['harness_fingerprint_after']}" for item in entries],
                 provenance_fingerprints=[str(item["provenance_fingerprint"]) for item in entries],
                 harness_behavior_unstable=[
-                    isinstance(item["outcome"], Mapping)
-                    and item["outcome"].get("timeout_subject") == "HARNESS"
-                    for item in entries
+                    isinstance(item["outcome"], Mapping) and item["outcome"].get("timeout_subject") == "HARNESS" for item in entries
                 ],
             )
             statuses = [str(item["outcome"]["status"]) for item in entries]
-            repeatability_rows.append({
-                "fail": statuses.count("FAIL"),
-                "generation": generation,
-                "pass": statuses.count("PASS"),
-                "repeatability": result.status.value,
-                "scenario_id": scenario_id,
-                "tier": tier_name,
-                "timeout": statuses.count("TIMEOUT"),
-            })
+            repeatability_rows.append(
+                {
+                    "fail": statuses.count("FAIL"),
+                    "generation": generation,
+                    "pass": statuses.count("PASS"),
+                    "repeatability": result.status.value,
+                    "scenario_id": scenario_id,
+                    "tier": tier_name,
+                    "timeout": statuses.count("TIMEOUT"),
+                }
+            )
     durations: dict[str, list[float]] = {}
     non_timeout_durations: dict[str, list[float]] = {}
     measurement_generations: dict[str, str] = {}
@@ -1528,16 +1608,22 @@ def _run_cost_proposal(args: argparse.Namespace) -> int:
     multipliers = artifact.discovered_multipliers
     cost = compute_cost(
         cancellation_points=int(multipliers["cancellation_points"]),
-        queues=int(multipliers["queues"]), sinks=int(multipliers["sinks"]),
-        close_paths=int(multipliers["close_paths"]), seed_count=256,
-        admission_probe_count=10_000, sink_failure_count=100,
+        queues=int(multipliers["queues"]),
+        sinks=int(multipliers["sinks"]),
+        close_paths=int(multipliers["close_paths"]),
+        seed_count=256,
+        admission_probe_count=10_000,
+        sink_failure_count=100,
         scenario_durations_ms=durations,
     )
     non_timeout_cost = compute_cost(
         cancellation_points=int(multipliers["cancellation_points"]),
-        queues=int(multipliers["queues"]), sinks=int(multipliers["sinks"]),
-        close_paths=int(multipliers["close_paths"]), seed_count=256,
-        admission_probe_count=10_000, sink_failure_count=100,
+        queues=int(multipliers["queues"]),
+        sinks=int(multipliers["sinks"]),
+        close_paths=int(multipliers["close_paths"]),
+        seed_count=256,
+        admission_probe_count=10_000,
+        sink_failure_count=100,
         scenario_durations_ms=non_timeout_durations,
     )
     payload = artifact.to_dict()
@@ -1589,13 +1675,15 @@ def _run_cost_proposal(args: argparse.Namespace) -> int:
             f"| {row['tier']} | {row['scenario_id']} | {row['generation']} | "
             f"{row['pass']} | {row['fail']} | {row['timeout']} | {row['repeatability']} |"
         )
-    report_lines.extend([
-        "",
-        "## Measured Windows task-group durations",
-        "",
-        "| Scenario | Generation | Repeats | Timeouts | p50 ms | p95 ms including timeouts | p95 excluding timeouts |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
-    ])
+    report_lines.extend(
+        [
+            "",
+            "## Measured Windows task-group durations",
+            "",
+            "| Scenario | Generation | Repeats | Timeouts | p50 ms | p95 ms including timeouts | p95 excluding timeouts |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        ]
+    )
     for scenario_id in sorted(cost.scenario_p50_ms):
         report_lines.append(
             f"| {scenario_id} | {measurement_generations[scenario_id]} | {_OFFLINE_REPEAT_COUNTS['group']} | "
@@ -1603,20 +1691,22 @@ def _run_cost_proposal(args: argparse.Namespace) -> int:
             f"{cost.scenario_p95_ms[scenario_id]:.3f} | "
             f"{non_timeout_cost.scenario_p95_ms[scenario_id]:.3f} |"
         )
-    report_lines.extend((
-        "",
-        f"One terminal pass across measured groups: p50 sum {total_p50_ms:.3f} ms; "
-        f"p95 including timeouts {total_p95_ms:.3f} ms; p95 excluding timeouts "
-        f"{total_p95_without_timeouts_ms:.3f} ms.",
-        f"Harness-timeout p95 contribution: {timeout_p95_contribution_ms:.3f} ms "
-        f"({timeout_p95_share:.1f}% of the including-timeouts p95 sum).",
-        "",
-        "The Linux half remains scoped out because distro-native Redis/TimeSeries is not installed; "
-        "installation is an operator authorization decision. No host-forwarded Windows Redis is treated as Linux evidence.",
-        "",
-        "Terminal execution is not authorized by this report. Operator cost approval is required before Step 4.",
-        "",
-    ))
+    report_lines.extend(
+        (
+            "",
+            f"One terminal pass across measured groups: p50 sum {total_p50_ms:.3f} ms; "
+            f"p95 including timeouts {total_p95_ms:.3f} ms; p95 excluding timeouts "
+            f"{total_p95_without_timeouts_ms:.3f} ms.",
+            f"Harness-timeout p95 contribution: {timeout_p95_contribution_ms:.3f} ms "
+            f"({timeout_p95_share:.1f}% of the including-timeouts p95 sum).",
+            "",
+            "The Linux half remains scoped out because distro-native Redis/TimeSeries is not installed; "
+            "installation is an operator authorization decision. No host-forwarded Windows Redis is treated as Linux evidence.",
+            "",
+            "Terminal execution is not authorized by this report. Operator cost approval is required before Step 4.",
+            "",
+        )
+    )
     _atomic_json(Path(args.artifact), payload)
     _write_text(Path(args.terminal_report), "\n".join(report_lines))
     _emit("UNRUN", ("operator_cost_approval_required",))
@@ -1632,7 +1722,7 @@ def _run_task5_group_repeats(args: argparse.Namespace) -> int:
         return 0
     try:
         artifact = _verify_artifact(args.artifact)
-    except (OSError, ValueError, json.JSONDecodeError):
+    except OSError, ValueError, json.JSONDecodeError:
         _emit("INVALID", ("artifact_invalid",))
         return 1
     if not any(record.hypothesis_id == "H3" for record in artifact.evidence_records):
@@ -1737,7 +1827,9 @@ def _run_offline(args: argparse.Namespace) -> int:
         return _run_offline_tier(args, tier=args.tier, repeat_count=repeat_count)
     if args.artifact or args.checkpoint:
         return _run_offline_tier(
-            args, tier="terminal", repeat_count=_OFFLINE_REPEAT_COUNTS["terminal"],
+            args,
+            tier="terminal",
+            repeat_count=_OFFLINE_REPEAT_COUNTS["terminal"],
         )
     if not args.baseline_report or not args.prerequisite_report:
         _emit("UNRUN", ("intake_reports_required",))
@@ -1746,7 +1838,7 @@ def _run_offline(args: argparse.Namespace) -> int:
         baseline = _read_json(args.baseline_report)
         prerequisites = _read_json(args.prerequisite_report)
         rows, statuses, seeds = _validate_offline_intakes(baseline, prerequisites)
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+    except OSError, ValueError, KeyError, TypeError, json.JSONDecodeError:
         _emit("INVALID", ("intake_reports_invalid",))
         return 1
     payload = {
@@ -1755,9 +1847,7 @@ def _run_offline(args: argparse.Namespace) -> int:
         "overlay_commit": baseline["runtime_overlay"]["accepted_runtime_commit"],
         "binding_commit": baseline["binding_commit"],
         "prerequisite_count": len(rows),
-        "prerequisite_status_counts": {
-            status.value: sum(item is status for item in statuses) for status in PrerequisiteStatus
-        },
+        "prerequisite_status_counts": {status.value: sum(item is status for item in statuses) for status in PrerequisiteStatus},
         "literal_seeds": list(seeds),
     }
     if args.output:
@@ -1837,16 +1927,11 @@ def _run_current_measurement(args) -> int:
         verify_current_records,
     )
 
-
     try:
         if args.current_command == "measure":
             entries = tuple(args.entry or ("h5.shutdown_schedule", "h9.connection_health", "s1.serving_custody"))
-            plans = default_measurement_plan(
-                repository_root=ROOT, entries=entries, options={"repeats": args.repeats}
-            )
-            records = measure_current(
-                plans=plans, repository_root=ROOT, evidence_directory=args.evidence_dir
-            )
+            plans = default_measurement_plan(repository_root=ROOT, entries=entries, options={"repeats": args.repeats})
+            records = measure_current(plans=plans, repository_root=ROOT, evidence_directory=args.evidence_dir)
             successor = build_successor_artifact(replay_sealed_artifact(args.sealed), records)
             payload = successor.to_dict()
             _validate_json_schema(payload, _SCHEMA_V2_PATH)

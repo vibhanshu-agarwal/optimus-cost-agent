@@ -39,8 +39,9 @@ def test_current_task_inventory_includes_process_roots_and_physical_executor():
     assert any(site.reference == "loop.run_in_executor" and "observe_worker" in site.symbol for site in created)
     assert any(site.path.endswith("/__main__.py") and "_run_serving_process" in site.symbol for site in created)
     assert any(site.reference == "threading.Thread" and site.path.endswith("/local_infra.py") for site in created)
-    assert any(site.path.endswith("/process_lifecycle.py") and site.kind is InventoryKind.CANCELLATION_POINT
-        for site in inventory.discovered_sites)
+    assert any(
+        site.path.endswith("/process_lifecycle.py") and site.kind is InventoryKind.CANCELLATION_POINT for site in inventory.discovered_sites
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -55,9 +56,7 @@ def _sealed_replay():
     from tools.plan1126_runtime_audit.replay import SealedObservations
 
     root = Path(__file__).resolve().parents[3]
-    payload = _json.loads(
-        (root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8")
-    )
+    payload = _json.loads((root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8"))
     return SealedObservations.from_sealed(payload)
 
 
@@ -136,26 +135,32 @@ def test_task_supervision_inventory_is_independent_complete_and_receiver_safe() 
     inventory = discover_task_supervision(merged, overlay=overlay)
 
     merged_actual = {
-        (site.path, site.line, site.kind, site.reference)
-        for site in inventory.discovered_sites
-        if site.source_baseline == "merged"
+        (site.path, site.line, site.kind, site.reference) for site in inventory.discovered_sites if site.source_baseline == "merged"
     }
     overlay_actual = {
-        (site.path, site.line, site.kind, site.reference)
-        for site in inventory.discovered_sites
-        if site.source_baseline == "overlay"
+        (site.path, site.line, site.kind, site.reference) for site in inventory.discovered_sites if site.source_baseline == "overlay"
     }
     assert merged_actual == _oracle_sites(merged)
     assert overlay_actual == _oracle_sites(overlay)
-    assert inventory.cancellation_point_count == len(
-        {site.conceptual_id for site in inventory.cancellation_points}
-    )
+    assert inventory.cancellation_point_count == len({site.conceptual_id for site in inventory.cancellation_points})
     assert inventory.cancellation_point_count > 0
-    assert_no_offending_rows(inventory.task_units, lambda record: not (record.creator and record.owner and record.registration_point), 'must hold for all: record.creator and record.owner and record.registration_point')
-    assert_no_offending_rows(inventory.task_units, lambda record: not (record.cancellation_source and record.join_or_settlement and record.escape_path), 'must hold for all: record.cancellation_source and record.join_or_settlement and record.escape_path')
+    assert_no_offending_rows(
+        inventory.task_units,
+        lambda record: not (record.creator and record.owner and record.registration_point),
+        "must hold for all: record.creator and record.owner and record.registration_point",
+    )
+    assert_no_offending_rows(
+        inventory.task_units,
+        lambda record: not (record.cancellation_source and record.join_or_settlement and record.escape_path),
+        "must hold for all: record.cancellation_source and record.join_or_settlement and record.escape_path",
+    )
     assert inventory.ownership_role_counts["TASK_GROUP"] == 0
     assert inventory.ownership_role_counts["TIMEOUT"] == 0
-    assert_no_offending_rows(("REGISTRATION", "CALLBACK", "CANCELLATION_CATCH", "JOIN", "TASK_SET_MUTATION"), lambda role: not (inventory.ownership_role_counts[role] > 0), 'must hold for all: inventory.ownership_role_counts[role] > 0')
+    assert_no_offending_rows(
+        ("REGISTRATION", "CALLBACK", "CANCELLATION_CATCH", "JOIN", "TASK_SET_MUTATION"),
+        lambda role: not (inventory.ownership_role_counts[role] > 0),
+        "must hold for all: inventory.ownership_role_counts[role] > 0",
+    )
     escaped = [record for record in inventory.task_units if record.classification == "ESCAPED_CHILD"]
     assert len(escaped) == 1
     assert "run_coroutine_threadsafe" in escaped[0].creator
@@ -193,9 +198,7 @@ async def run(metrics, queue):
 
 
 def test_turn_cancellation_races_256_seed_matrix() -> None:
-    inventory = discover_task_supervision(
-        _immutable_source(_MERGED), overlay=_immutable_source(_OVERLAY)
-    )
+    inventory = discover_task_supervision(_immutable_source(_MERGED), overlay=_immutable_source(_OVERLAY))
 
     observations = cancellation_schedule_observations(
         anchor_commit=_MERGED,
@@ -211,9 +214,7 @@ def test_turn_cancellation_races_256_seed_matrix() -> None:
 
     by_family: dict[tuple[str, int], list[object]] = {}
     for observation in observations:
-        by_family.setdefault(
-            (observation.cancellation_point_id, observation.concurrency_level), []
-        ).append(observation)
+        by_family.setdefault((observation.cancellation_point_id, observation.concurrency_level), []).append(observation)
         assert observation.complete
         assert observation.cancellation_invocation_count == observation.concurrency_level
         assert len(observation.invocation_outcomes) == observation.concurrency_level
@@ -223,15 +224,17 @@ def test_turn_cancellation_races_256_seed_matrix() -> None:
         assert observation.final_delivery
         assert observation.conversation_commit
         assert observation.effect_state
-        assert observation.cancelled_error_preserved == (
-            observation.request_task_state == "cancelled"
-        )
+        assert observation.cancelled_error_preserved == (observation.request_task_state == "cancelled")
 
     assert set(by_family) == {(point_id, level) for point_id in point_ids for level in levels}
     for point_id, level in sorted(by_family):
         family = by_family[(point_id, level)]
         assert [item.seed for item in family[: len(literal_seeds())]] == list(literal_seeds())
-        assert_no_offending_rows(family[: len(literal_seeds())], lambda item: not (item.seed_source == "frozen-literal"), 'must hold for all: item.seed_source == "frozen-literal"')
+        assert_no_offending_rows(
+            family[: len(literal_seeds())],
+            lambda item: not (item.seed_source == "frozen-literal"),
+            'must hold for all: item.seed_source == "frozen-literal"',
+        )
         assert [item.seed for item in family[len(literal_seeds()) :]] == [
             derived_seed(
                 _MERGED,
@@ -240,16 +243,20 @@ def test_turn_cancellation_races_256_seed_matrix() -> None:
             )
             for index in range(256)
         ]
-        assert_no_offending_rows(family[len(literal_seeds()) :], lambda item: not (item.seed_source == "commit-derived"), 'must hold for all: item.seed_source == "commit-derived"')
+        assert_no_offending_rows(
+            family[len(literal_seeds()) :],
+            lambda item: not (item.seed_source == "commit-derived"),
+            'must hold for all: item.seed_source == "commit-derived"',
+        )
 
-    assert sum(
-        item.seed_source == "commit-derived" and item.concurrency_level == 1
-        for item in observations
-    ) == inventory.cancellation_point_count * 256
-    assert sum(
-        item.seed_source == "commit-derived" and item.concurrency_level in {2, 4, 8}
-        for item in observations
-    ) == inventory.cancellation_point_count * 3 * 256
+    assert (
+        sum(item.seed_source == "commit-derived" and item.concurrency_level == 1 for item in observations)
+        == inventory.cancellation_point_count * 256
+    )
+    assert (
+        sum(item.seed_source == "commit-derived" and item.concurrency_level in {2, 4, 8} for item in observations)
+        == inventory.cancellation_point_count * 3 * 256
+    )
     assert {item.phase for item in observations} == {
         "pre-start",
         "running",
@@ -313,20 +320,14 @@ def test_h3_artifact_derives_cost_and_coverage_from_raw_observations(tmp_path: P
         observed = {
             value
             for observation in summary["observations"]
-            for value in (
-                observation[field]
-                if isinstance(observation[field], list)
-                else [observation[field]]
-            )
+            for value in (observation[field] if isinstance(observation[field], list) else [observation[field]])
         }
         vocabulary = set(summary["vocabulary"][type_name].values())
         assessment = assessments[field]
         assert assessment["vocabulary_values"] == sorted(vocabulary)
         assert assessment["observed_values"] == sorted(observed)
         assert assessment["missing_values"] == sorted(vocabulary - observed)
-        assert assessment["status"] == (
-            "SCOPED_OUT" if vocabulary - observed else "FULLY_OBSERVED"
-        )
+        assert assessment["status"] == ("SCOPED_OUT" if vocabulary - observed else "FULLY_OBSERVED")
         if vocabulary - observed:
             assert assessment["reason"]
             assert assessment["owner"] == "P11-FEAT-ACP-RUNTIME-HARDENING"
@@ -372,24 +373,16 @@ def test_h3_artifact_derives_cost_and_coverage_from_raw_observations(tmp_path: P
     h3 = next(item for item in changed["evidence_records"] if item["hypothesis_id"] == "H3")
     summary = h3["schedule_observations"]
     summary["observations"][0]["seed"] += 1
-    observation_bytes = json.dumps(
-        summary["observations"], sort_keys=True, separators=(",", ":"), ensure_ascii=True
-    ).encode("utf-8")
+    observation_bytes = json.dumps(summary["observations"], sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     summary["digest"] = hashlib.sha256(observation_bytes).hexdigest()
-    next(
-        item
-        for item in h3["content_free_evidence"]
-        if item["evidence_id"] == "H3-CANCELLATION-OBSERVATIONS"
-    )["digest"] = summary["digest"]
+    next(item for item in h3["content_free_evidence"] if item["evidence_id"] == "H3-CANCELLATION-OBSERVATIONS")["digest"] = summary[
+        "digest"
+    ]
     with __import__("pytest").raises(ValueError, match="seed family"):
         AuditArtifact.from_dict(changed)
 
     changed = copy.deepcopy(payload)
     h3 = next(item for item in changed["evidence_records"] if item["hypothesis_id"] == "H3")
-    scoped = next(
-        item
-        for item in h3["schedule_observations"]["coverage_assessments"]
-        if item["status"] == "SCOPED_OUT"
-    )
+    scoped = next(item for item in h3["schedule_observations"]["coverage_assessments"] if item["status"] == "SCOPED_OUT")
     del scoped["owner"]
     assert list(Draft202012Validator(schema).iter_errors(changed))

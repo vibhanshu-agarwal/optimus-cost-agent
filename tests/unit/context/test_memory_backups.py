@@ -68,6 +68,7 @@ def _disks(places: dict[str, Path], repo_path: Path) -> Any:
         if text.startswith(str(repo_path)):
             return frozenset({"disk1"})
         return None
+
     return disk_of
 
 
@@ -78,19 +79,27 @@ class _Backed(_Host):
         super().__init__(tmp_path, workspace, **kwargs)
         self.clock = clock
         self.recovery._clock = clock
-        self.backups = mb.Backups(self.recovery, mb.BackupStateFile(tmp_path / kwargs.get("config", "config"), self.store.project),
-                                  workspace=workspace, config_root=tmp_path / kwargs.get("config", "config"),
-                                  store_data=lambda: places["store-data"], disk_of=_disks(places, workspace), clock=clock,
-                                  sleep=lambda _s: None)
+        self.backups = mb.Backups(
+            self.recovery,
+            mb.BackupStateFile(tmp_path / kwargs.get("config", "config"), self.store.project),
+            workspace=workspace,
+            config_root=tmp_path / kwargs.get("config", "config"),
+            store_data=lambda: places["store-data"],
+            disk_of=_disks(places, workspace),
+            clock=clock,
+            sleep=lambda _s: None,
+        )
         recovery_written = self.recovery.written
 
         def written(action: str, item: str) -> None:
             recovery_written(action, item)
             if action in ("withdraw", "tombstone"):
                 self.backups.withdrawn(item)
+
         self.store.written = written
-        self.commands = mc.MemoryCommands(self.store, trusted=True, sanitize=lambda v: v, recovery=self.recovery, workspace=workspace,
-                                          backups=self.backups)
+        self.commands = mc.MemoryCommands(
+            self.store, trusted=True, sanitize=lambda v: v, recovery=self.recovery, workspace=workspace, backups=self.backups
+        )
 
     def set_up(self, target: Path, *, cloud: bool = False) -> mc.MemoryAnswer:
         if self.recovery.state().destination is None:
@@ -154,6 +163,7 @@ def test_b04_one_publisher_per_project(tmp_path: Path, repo: Path, places: dict[
         with mr._file_lock(lock):
             held.set()
             release.wait()  # held until the test releases it: the two 2 s lock waits never outlast it
+
     thread = threading.Thread(target=other_host)
     thread.start()
     try:
@@ -179,8 +189,9 @@ def test_b05_b06_same_disk_warns_and_unknown_stays_unknown(tmp_path: Path, repo:
     assert host.backups.state().domain == "same" and "no protection against losing that drive" in host.backups.status_line()
 
 
-def test_b07_b08_a_synced_target_needs_consent_and_only_the_users_command_writes_it(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+def test_b07_b08_a_synced_target_needs_consent_and_only_the_users_command_writes_it(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     monkeypatch.setenv("OneDrive", str(places["separate"]))
     host = _Backed(tmp_path, repo, places, clock)
@@ -216,8 +227,7 @@ def test_changed_target_identity_refuses_write_and_prune(tmp_path: Path, repo: P
     assert host.backups.state().last_success["name"] == old  # type: ignore[index]
 
 
-def test_sync_target_without_consent_refused(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                            monkeypatch: pytest.MonkeyPatch) -> None:
+def test_sync_target_without_consent_refused(tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     """B07: a synced folder is never configured without consent bound to it."""
     monkeypatch.setenv("OneDrive", str(places["separate"]))
     host = _Backed(tmp_path, repo, places, _Clock())
@@ -241,12 +251,16 @@ def test_b09_a_link_in_the_target_path_is_refused(tmp_path: Path, repo: Path, pl
     assert linked.value.code == "BACKUP_TARGET_LINKED"
 
 
-def test_b10_targets_overlapping_the_workspace_config_recovery_or_a_repository_are_refused(tmp_path: Path, repo: Path,
-                                                                                           places: dict[str, Path]) -> None:
+def test_b10_targets_overlapping_the_workspace_config_recovery_or_a_repository_are_refused(
+    tmp_path: Path, repo: Path, places: dict[str, Path]
+) -> None:
     host = _Backed(tmp_path, repo, places, _Clock())
     host.run("/memory export")
-    for target, code in ((repo / "backups", "BACKUP_TARGET_OVERLAP"), (tmp_path / "config" / "b", "BACKUP_TARGET_OVERLAP"),
-                         (Path(host.recovery.state().destination or "") / "b", "BACKUP_TARGET_OVERLAP")):
+    for target, code in (
+        (repo / "backups", "BACKUP_TARGET_OVERLAP"),
+        (tmp_path / "config" / "b", "BACKUP_TARGET_OVERLAP"),
+        (Path(host.recovery.state().destination or "") / "b", "BACKUP_TARGET_OVERLAP"),
+    ):
         with pytest.raises(mb.BackupError) as refused:
             host.backups.assess(target)
         assert refused.value.code == code, target
@@ -262,9 +276,9 @@ def test_b10_targets_overlapping_the_workspace_config_recovery_or_a_repository_a
 
 
 @pytest.mark.parametrize(("error", "attempts"), [(errno.EBUSY, 3), (errno.EACCES, 1)])
-def test_b11_a_failed_write_keeps_the_last_good_backup_and_retries_only_transients(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                                    monkeypatch: pytest.MonkeyPatch, error: int,
-                                                                                    attempts: int) -> None:
+def test_b11_a_failed_write_keeps_the_last_good_backup_and_retries_only_transients(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch, error: int, attempts: int
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -279,6 +293,7 @@ def test_b11_a_failed_write_keeps_the_last_good_backup_and_retries_only_transien
             calls.append(path)
             raise OSError(error, os.strerror(error))
         original(path, data)
+
     original = mr._write
     monkeypatch.setattr(mr, "_write", failing)
     with pytest.raises(mb.BackupError) as failed:
@@ -290,8 +305,9 @@ def test_b11_a_failed_write_keeps_the_last_good_backup_and_retries_only_transien
     assert not list((places["separate"] / "b").glob(".staging-*"))
 
 
-def test_b11_b30_a_target_the_os_cannot_create_is_a_readable_answer(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+def test_b11_b30_a_target_the_os_cannot_create_is_a_readable_answer(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """CP3 platform probe P4: a target the OS refuses to create (on Windows a path past 260 characters without long-path support;
     also a denied parent or a read-only drive) answers readably through the confirmed set-up, never a failed turn; nothing is set up."""
     host = _Backed(tmp_path, repo, places, _Clock())
@@ -304,14 +320,16 @@ def test_b11_b30_a_target_the_os_cannot_create_is_a_readable_answer(tmp_path: Pa
         if str(self).startswith(str(target)):
             raise FileNotFoundError(errno.ENOENT, "The system cannot find the path specified")
         real_mkdir(self, *args, **kwargs)
+
     monkeypatch.setattr(Path, "mkdir", refusing)
     answer = host.run(f"/memory backup configure {target}")
     assert "could not be created (The system cannot find the path specified" in answer.text, answer.text
     assert "Nothing was changed." in answer.text and host.backups.state().target is None and not target.exists()
 
 
-def test_b11_a_target_reported_missing_while_written_is_a_recorded_write_failure(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+def test_b11_a_target_reported_missing_while_written_is_a_recorded_write_failure(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Fable CP3 review 1, finding 1: a FileNotFoundError while the target is written (a Windows path the folder fit but its files
     do not, or the folder removed mid-write) is the target's failure, never "the source moved": it is answered and recorded."""
     clock = _Clock()
@@ -325,6 +343,7 @@ def test_b11_a_target_reported_missing_while_written_is_a_recorded_write_failure
 
     def missing(_captured: dict[str, bytes], final: Path, _prefix: str) -> None:
         raise FileNotFoundError(errno.ENOENT, "The system cannot find the path specified", str(final / "entries.jsonl"))
+
     monkeypatch.setattr(mb.Backups, "_publish", staticmethod(missing))
     answer = host.run("/memory backup now")
     assert f"could not be written to {target} (The system cannot find the path specified" in answer.text, answer.text
@@ -333,9 +352,9 @@ def test_b11_a_target_reported_missing_while_written_is_a_recorded_write_failure
     assert "last attempt failed" in host.backups.status_line() and len(_published(target)) == 1
 
 
-def test_memory_moving_on_from_a_clean_copy_is_read_again_never_a_recorded_failure(tmp_path: Path, repo: Path,
-                                                                                    places: dict[str, Path],
-                                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+def test_memory_moving_on_from_a_clean_copy_is_read_again_never_a_recorded_failure(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Fable CP3 review 1, finding 3: this host's copy is clean, but memory moved on through another config root and the kept
     generation lapsed. The backup exports the copy again and succeeds; nothing is recorded as a failed attempt."""
     from optimus_gateway import memory_store
@@ -352,9 +371,9 @@ def test_memory_moving_on_from_a_clean_copy_is_read_again_never_a_recorded_failu
     assert generation.count == 2 and state.failure is None and state.last_success["name"] == generation.name  # type: ignore[index]
 
 
-def test_b11_a_full_disk_that_also_refuses_the_failure_record_is_still_a_readable_answer(tmp_path: Path, repo: Path,
-                                                                                         places: dict[str, Path],
-                                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+def test_b11_a_full_disk_that_also_refuses_the_failure_record_is_still_a_readable_answer(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Codex CP3 review 1, finding 2, the backup's side: the write fails and recording the failure fails too (the backup
     settings share the full disk); `/memory backup now` still answers with the write failure, and says the record is missing."""
     clock = _Clock()
@@ -375,15 +394,19 @@ def test_b11_a_full_disk_that_also_refuses_the_failure_record_is_still_a_readabl
     def no_space(_captured: dict[str, bytes], _final: Path, _prefix: str) -> None:
         filled.append(1)
         raise OSError(errno.ENOSPC, "No space left on device")
+
     monkeypatch.setattr(mr, "_durable_json", full)
     monkeypatch.setattr(mb.Backups, "_publish", staticmethod(no_space))
     answer = host.run("/memory backup now")
-    assert "could not be written to" in answer.text and "It could not be recorded either: The backup settings could not be " \
-        "saved (No space left on device)" in answer.text, answer.text
+    assert (
+        "could not be written to" in answer.text
+        and "It could not be recorded either: The backup settings could not be saved (No space left on device)" in answer.text
+    ), answer.text
 
 
-def test_b11_a_publisher_lock_the_config_folder_refuses_is_a_readable_answer(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+def test_b11_a_publisher_lock_the_config_folder_refuses_is_a_readable_answer(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Codex CP3 review 2, finding 1: the backup's publisher lock file cannot be opened (the config folder is read-only):
     `/memory backup now` answers readably and nothing is written."""
     import builtins
@@ -402,15 +425,16 @@ def test_b11_a_publisher_lock_the_config_folder_refuses_is_a_readable_answer(tmp
         if Path(path).name == publisher:
             raise PermissionError(errno.EACCES, "Access is denied", str(path))
         return builtins.open(path, *args, **kwargs)
+
     monkeypatch.setattr(optimus_file_lock, "open", opening, raising=False)
     answer = host.run("/memory backup now")
     assert "The backup's lock file could not be opened (Access is denied); nothing was written." in answer.text, answer.text
     assert len(_published(places["separate"] / "b")) == 1
 
 
-def test_b12_b13_retention_removes_only_old_managed_generations_after_a_verified_new_one(tmp_path: Path, repo: Path,
-                                                                                          places: dict[str, Path],
-                                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+def test_b12_b13_retention_removes_only_old_managed_generations_after_a_verified_new_one(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -423,6 +447,7 @@ def test_b12_b13_retention_removes_only_old_managed_generations_after_a_verified
 
     def broken(_source: Path, _final: Path, _prefix: str) -> None:
         raise mb.BackupError("BACKUP_VERIFY_FAILED", "does not match")
+
     monkeypatch.setattr(mb.Backups, "_publish", staticmethod(broken))
     with pytest.raises(mb.BackupError):
         host.backups.backup()
@@ -433,8 +458,9 @@ def test_b12_b13_retention_removes_only_old_managed_generations_after_a_verified
     assert second != first and (target / "my-notes").is_dir()
 
 
-def test_b14_withdrawal_publishes_clean_then_retires_older_copies_here_and_in_earlier_targets(tmp_path: Path, repo: Path,
-                                                                                              places: dict[str, Path]) -> None:
+def test_b14_withdrawal_publishes_clean_then_retires_older_copies_here_and_in_earlier_targets(
+    tmp_path: Path, repo: Path, places: dict[str, Path]
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -515,8 +541,9 @@ def test_b21_a_corrupted_backup_is_not_restored(tmp_path: Path, repo: Path, plac
     assert damaged.value.code == "RECOVERY_GENERATION_DAMAGED"
 
 
-def test_interrupted_publication_never_counts_staging(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+def test_interrupted_publication_never_counts_staging(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -530,6 +557,7 @@ def test_interrupted_publication_never_counts_staging(tmp_path: Path, repo: Path
         if str(target) in str(destination):
             raise KeyboardInterrupt  # the process stops at the atomic rename
         real_replace(source, destination)
+
     monkeypatch.setattr(os, "replace", crash)
     monkeypatch.setattr(mb.shutil, "rmtree", lambda *_a, **_k: None)  # killed: no cleanup runs after the crash
     with pytest.raises(KeyboardInterrupt):
@@ -553,8 +581,9 @@ def test_b28_disabling_or_moving_keeps_every_copy_listed(tmp_path: Path, repo: P
     assert str((places["separate"] / "a").resolve()) in host.backups.status_line()
 
 
-def test_b29_a_relocated_synced_target_loses_its_consent(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+def test_b29_a_relocated_synced_target_loses_its_consent(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("OneDrive", str(places["separate"]))
     host = _Backed(tmp_path, repo, places, _Clock())
     host.remember("Never push to main.")
@@ -569,9 +598,11 @@ def test_b30_backup_commands_send_no_folder_to_the_gateway_and_call_no_model(tmp
     host = _Backed(tmp_path, repo, places, _Clock())
     sent: list[str] = []
     service = host.service
+
     def post(body: Any) -> Any:
         sent.append(repr(body))
         return service.handle(body, deadline=_deadline())
+
     host.store._post = post  # type: ignore[assignment]
     host.remember("Never push to main.")
     host.set_up(places["separate"] / "b")
@@ -586,8 +617,9 @@ def _deadline() -> float:
     return time.monotonic() + 5
 
 
-def test_b31_status_separates_boundaries_and_never_claims_external_erasure(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+def test_b31_status_separates_boundaries_and_never_claims_external_erasure(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("OneDrive", str(places["separate"]))
     host = _Backed(tmp_path, repo, places, _Clock())
     host.remember("Never push to main.")
@@ -684,8 +716,9 @@ def test_f5_an_earlier_folder_that_changed_is_never_cleaned_through(tmp_path: Pa
     assert _published(a) == [old] and host.backups.state().prior[0]["unreachable"]
 
 
-def test_f6_f7_placement_and_sync_are_checked_again_before_every_write(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+def test_f6_f7_placement_and_sync_are_checked_again_before_every_write(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -712,8 +745,9 @@ def test_f8_a_git_entry_refuses_even_when_git_itself_fails(tmp_path: Path, repo:
     assert refused.value.code == "BACKUP_TARGET_IN_GIT"
 
 
-def test_f9_the_store_location_is_used_only_when_found_and_the_domain_is_refreshed(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+def test_f9_the_store_location_is_used_only_when_found_and_the_domain_is_refreshed(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     if sys.platform == "win32":
         roaming = tmp_path / "roaming"
         monkeypatch.setenv("APPDATA", str(roaming))
@@ -757,7 +791,8 @@ def test_f10_an_unreadable_generation_folder_keeps_cleanup_pending(tmp_path: Pat
 
 
 def test_f11_damaged_backup_settings_never_break_restore_and_a_damaged_recovery_generation_offers_its_backup(
-        tmp_path: Path, repo: Path, places: dict[str, Path]) -> None:
+    tmp_path: Path, repo: Path, places: dict[str, Path]
+) -> None:
     host = _Backed(tmp_path, repo, places, _Clock())
     host.remember("Never push to main.")
     host.set_up(places["separate"] / "b")
@@ -788,9 +823,16 @@ def test_f14_a_second_host_waits_and_both_show_the_same_status(tmp_path: Path, r
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
     host.set_up(places["separate"] / "b")
-    other = mb.Backups(host.recovery, mb.BackupStateFile(tmp_path / "config", host.store.project), workspace=repo,
-                       config_root=tmp_path / "config", store_data=lambda: places["store-data"], disk_of=_disks(places, repo),
-                       clock=clock, sleep=lambda _s: None)  # a second host process: its own objects, the same files
+    other = mb.Backups(
+        host.recovery,
+        mb.BackupStateFile(tmp_path / "config", host.store.project),
+        workspace=repo,
+        config_root=tmp_path / "config",
+        store_data=lambda: places["store-data"],
+        disk_of=_disks(places, repo),
+        clock=clock,
+        sleep=lambda _s: None,
+    )  # a second host process: its own objects, the same files
     assert other.status_line() == host.backups.status_line()
     host.remember("Tests run with pytest -q.")
     clock.now += 2 * DAY
@@ -798,8 +840,9 @@ def test_f14_a_second_host_waits_and_both_show_the_same_status(tmp_path: Path, r
     assert other.status_line() == host.backups.status_line() and len(_published(places["separate"] / "b")) == 2
 
 
-def test_f14_verification_catches_bytes_that_did_not_reach_the_disk(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+def test_f14_verification_catches_bytes_that_did_not_reach_the_disk(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -811,14 +854,16 @@ def test_f14_verification_catches_bytes_that_did_not_reach_the_disk(tmp_path: Pa
 
     def short(path: Path, data: bytes) -> None:
         original(path, data[:-1] if path.name == "entries.jsonl" and str(target) in str(path) else data)
+
     monkeypatch.setattr(mr, "_write", short)
     with pytest.raises(mb.BackupError) as failed:
         host.backups.backup()
     assert failed.value.code == "BACKUP_VERIFY_FAILED" and len(_published(target)) == 1  # the old one survives retention
 
 
-def test_f14_a_crash_while_writing_a_file_leaves_no_generation(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+def test_f14_a_crash_while_writing_a_file_leaves_no_generation(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -832,6 +877,7 @@ def test_f14_a_crash_while_writing_a_file_leaves_no_generation(tmp_path: Path, r
         if path.name == "MEMORY.md" and str(target) in str(path):
             raise KeyboardInterrupt
         original(path, data)
+
     monkeypatch.setattr(mr, "_write", crash)
     monkeypatch.setattr(mb.shutil, "rmtree", lambda *_a, **_k: None)
     with pytest.raises(KeyboardInterrupt):
@@ -853,8 +899,9 @@ def test_b17_with_backups_off_a_lost_store_has_only_the_recovery_copy(tmp_path: 
     assert "backup in" not in listed  # expected loss: no other drive holds a copy
 
 
-def test_b24_an_earlier_registrations_backup_restores_only_through_a_confirmed_mapping(tmp_path: Path, repo: Path,
-                                                                                      places: dict[str, Path]) -> None:
+def test_b24_an_earlier_registrations_backup_restores_only_through_a_confirmed_mapping(
+    tmp_path: Path, repo: Path, places: dict[str, Path]
+) -> None:
     from tests.unit.context.test_memory_recovery import _snapshot
     from tests.unit.optimus_gateway.test_memory_store_commit import Server
 
@@ -868,8 +915,7 @@ def test_b24_an_earlier_registrations_backup_restores_only_through_a_confirmed_m
     stranger.remember("Use poetry.")
     stranger.set_up(folder)  # another workspace's project shares the folder: never offered for mapping
     shutil.rmtree(old.recovery.state().destination or "")
-    new = _Backed(tmp_path / "new", repo, places, clock, project="proj-alpha", registry=_snapshot({"git:x": "proj-alpha"}),
-                  server=Server())
+    new = _Backed(tmp_path / "new", repo, places, clock, project="proj-alpha", registry=_snapshot({"git:x": "proj-alpha"}), server=Server())
     new.run("/memory export")
     new.run(f"/memory backup configure {folder}")
     listed = new.run("/memory restore").text
@@ -893,8 +939,9 @@ def test_f17_withdrawals_before_any_backup_target_record_nothing(tmp_path: Path,
     assert host.backups.state().cleanup_pending == []
 
 
-def test_f21_a_folder_without_a_stable_identity_is_refused(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+def test_f21_a_folder_without_a_stable_identity_is_refused(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     host = _Backed(tmp_path, repo, places, _Clock())
     host.run("/memory export")
     assessed = host.backups.assess(places["separate"] / "b")
@@ -918,8 +965,9 @@ def test_status_says_scheduling_pauses_while_no_session_is_open(tmp_path: Path, 
 # --- Codex CP1 review 1 findings ----------------------------------------------------------------------------------------
 
 
-def test_c1_a_withdrawal_during_the_backup_stays_pending_for_the_next(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+def test_c1_a_withdrawal_during_the_backup_stays_pending_for_the_next(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     gone = host.remember(CANARY)
@@ -935,6 +983,7 @@ def test_c1_a_withdrawal_during_the_backup_stays_pending_for_the_next(tmp_path: 
             raced.append(True)
             host.run(f"/forget {gone[0]}@1")  # the withdrawal lands now
         return found
+
     monkeypatch.setattr(mb.Backups, "_source", racing)
     host.backups.backup()
     monkeypatch.undo()
@@ -958,8 +1007,9 @@ def test_c2_unknown_staging_folders_are_never_removed(tmp_path: Path, repo: Path
     assert (target / ".staging-family-photos" / "a.jpg").is_file()
 
 
-def test_c3_a_copy_whose_seal_the_store_does_not_confirm_is_not_counted_and_retires_nothing(tmp_path: Path, repo: Path,
-                                                                                            places: dict[str, Path]) -> None:
+def test_c3_a_copy_whose_seal_the_store_does_not_confirm_is_not_counted_and_retires_nothing(
+    tmp_path: Path, repo: Path, places: dict[str, Path]
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -980,8 +1030,9 @@ def test_c3_a_copy_whose_seal_the_store_does_not_confirm_is_not_counted_and_reti
     assert _published(target) == [old] and host.backups.state().last_success["name"] == old  # type: ignore[index]
 
 
-def test_c4_an_earlier_synced_folder_is_cleaned_only_by_the_users_own_backup(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+def test_c4_an_earlier_synced_folder_is_cleaned_only_by_the_users_own_backup(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     monkeypatch.setenv("OneDrive", str(places["same"]))
     host = _Backed(tmp_path, repo, places, clock)
@@ -1022,8 +1073,9 @@ def test_c6_an_unreadable_folder_in_an_earlier_target_keeps_its_obligation(tmp_p
     assert prior["owes_cleanup"] and not prior["unreachable"] and "cleanup pending" in host.backups.status_line()
 
 
-def test_c8_a_sync_root_chosen_exactly_needs_consent(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+def test_c8_a_sync_root_chosen_exactly_needs_consent(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = places["separate"] / "CompanyData"
     root.mkdir()
     monkeypatch.setenv("OneDriveCommercial", str(root))
@@ -1050,11 +1102,17 @@ def test_c10_malformed_backup_settings_are_corrupt_and_never_break_restore(tmp_p
     host.remember("Never push to main.")
     host.set_up(places["separate"] / "b")
     project = host.store.project
-    for bad in ({"project": project, "prior": None}, {"project": project, "enabled": "yes"},
-                {"project": project, "last_success": {"at_ms": "soon"}}, {"project": project, "domain": []},
-                {"project": project, "last_success": []}, {"project": project, "failure": []},
-                {"project": project, "last_success": {"at_ms": 1}}, {"project": project, "prior": [{"path": "x"}]},
-                {"project": project, "identity": {"path": "x"}}):
+    for bad in (
+        {"project": project, "prior": None},
+        {"project": project, "enabled": "yes"},
+        {"project": project, "last_success": {"at_ms": "soon"}},
+        {"project": project, "domain": []},
+        {"project": project, "last_success": []},
+        {"project": project, "failure": []},
+        {"project": project, "last_success": {"at_ms": 1}},
+        {"project": project, "prior": [{"path": "x"}]},
+        {"project": project, "identity": {"path": "x"}},
+    ):
         host.backups._state.path.write_text(json.dumps(bad), encoding="utf-8")
         with pytest.raises(mb.BackupError) as corrupt:
             host.backups.state()
@@ -1062,8 +1120,9 @@ def test_c10_malformed_backup_settings_are_corrupt_and_never_break_restore(tmp_p
         assert "Backups unavailable" in host.run("/memory restore").text
 
 
-def test_c11_a_permanent_failure_is_held_until_the_user_acts(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+def test_c11_a_permanent_failure_is_held_until_the_user_acts(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -1076,6 +1135,7 @@ def test_c11_a_permanent_failure_is_held_until_the_user_acts(tmp_path: Path, rep
         if str(places["separate"]) in str(path):
             raise OSError(errno.EACCES, "denied")
         original(path, data)
+
     monkeypatch.setattr(mr, "_write", denied)
     assert host.backups.run_if_due() is None
     first = host.backups.state().last_attempt_ms
@@ -1147,8 +1207,9 @@ def test_r1_a_changed_deletion_frontier_or_count_is_never_counted(tmp_path: Path
     assert _published(target) == [old] and host.backups.state().last_success["name"] == old  # type: ignore[index]
 
 
-def test_r2_a_withdrawal_during_an_earlier_targets_scan_keeps_its_obligation(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+def test_r2_a_withdrawal_during_an_earlier_targets_scan_keeps_its_obligation(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     gone = host.remember(CANARY)
@@ -1163,6 +1224,7 @@ def test_r2_a_withdrawal_during_an_earlier_targets_scan_keeps_its_obligation(tmp
         usable = original(self, prior, folder)
         self.withdrawn(gone[0])  # the withdrawal lands between the scan and its state update
         return usable
+
     monkeypatch.setattr(mb.Backups, "_prior_usable", scanning)
     host.backups.backup()
     monkeypatch.undo()
@@ -1170,8 +1232,9 @@ def test_r2_a_withdrawal_during_an_earlier_targets_scan_keeps_its_obligation(tmp
     assert prior["owes_cleanup"] and _published(places["separate"] / "a")
 
 
-def test_r4_a_journal_moving_on_is_source_movement_not_a_failure(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+def test_r4_a_journal_moving_on_is_source_movement_not_a_failure(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -1187,6 +1250,7 @@ def test_r4_a_journal_moving_on_is_source_movement_not_a_failure(tmp_path: Path,
         if "pin" not in kwargs:
             return entries, final  # an export: each retry exports again (Fable CP3 review 1, finding 3)
         return entries, {**final, "journal": final["journal"] + 1, "seal": "f" * 64}  # a purge's intent journalled, head unchanged
+
     monkeypatch.setattr(host.recovery, "_read_generation", purge_in_flight)
     with pytest.raises(mb.BackupError) as moved:
         host.backups.backup()
@@ -1196,7 +1260,8 @@ def test_r4_a_journal_moving_on_is_source_movement_not_a_failure(tmp_path: Path,
 
 
 def test_r5_only_authenticated_bytes_are_published_and_a_crash_after_publication_is_reconciled(
-        tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -1206,14 +1271,14 @@ def test_r5_only_authenticated_bytes_are_published_and_a_crash_after_publication
     clock.now += 2 * DAY
     order: list[str] = []
     authenticate, replace = mb.Backups._authenticate, os.replace
-    monkeypatch.setattr(mb.Backups, "_authenticate",
-                        lambda self, c, n, p: order.append("authenticated") or authenticate(self, c, n, p))
+    monkeypatch.setattr(mb.Backups, "_authenticate", lambda self, c, n, p: order.append("authenticated") or authenticate(self, c, n, p))
 
     def renamed(source: Any, destination: Any) -> None:
         replace(source, destination)
         if str(target) in str(destination):
             order.append("published")
             raise KeyboardInterrupt  # killed right after the rename, before anything is recorded
+
     monkeypatch.setattr(os, "replace", renamed)
     with pytest.raises(KeyboardInterrupt):
         host.backups.backup()
@@ -1272,7 +1337,8 @@ def test_b18_a_lost_verification_key_refuses_restore_from_the_backup_readably(tm
 
 
 def test_b26_an_interrupted_restore_from_a_backup_publishes_nothing_and_a_restart_reconciles(
-        tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Unit fault injection: an interruption is raised inside the restore, and each restart is a new host object set over the
     same config folder. A real process kill and a kill inside the store's fenced publication transaction are not exercised."""
     host = _Backed(tmp_path, repo, places, _Clock())
@@ -1290,6 +1356,7 @@ def test_b26_an_interrupted_restore_from_a_backup_publishes_nothing_and_a_restar
         if op == "restore" and body.get("batch") == 1:
             raise KeyboardInterrupt  # interrupted between batches: staged, never published
         return call(op, **body)
+
     monkeypatch.setattr(first.store, "call", killed)
     question = first.commands.run(mc.MemoryCommand("restore", generation=name), block="c").confirm
     assert question is not None and question.meta.get("backup")
@@ -1301,6 +1368,7 @@ def test_b26_an_interrupted_restore_from_a_backup_publishes_nothing_and_a_restar
 
     def crash_after_publication(change: Any) -> Any:
         raise KeyboardInterrupt  # the store published; the host stopped before recording it
+
     monkeypatch.setattr(second.recovery._state, "update", crash_after_publication)
     question = second.commands.run(mc.MemoryCommand("restore", generation=name), block="c").confirm
     assert question is not None and question.meta.get("backup")
@@ -1313,8 +1381,9 @@ def test_b26_an_interrupted_restore_from_a_backup_publishes_nothing_and_a_restar
     assert "Restored" not in again and third.items() == expected  # the restart's retry finds it done and changes nothing
 
 
-def test_r7_only_the_captured_authenticated_bytes_are_published(tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+def test_r7_only_the_captured_authenticated_bytes_are_published(
+    tmp_path: Path, repo: Path, places: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
     host.remember("Never push to main.")
@@ -1331,6 +1400,7 @@ def test_r7_only_the_captured_authenticated_bytes_are_published(tmp_path: Path, 
         sealed.append(json.loads(captured["manifest.json"])["seal"])
         _tamper_source(host, lambda m: m.__setitem__("seal", "0" * 64))  # the source changes right after authentication
         return entries
+
     monkeypatch.setattr(mb.Backups, "_authenticate", then_tamper)
     generation = host.backups.backup()
     monkeypatch.undo()
@@ -1342,8 +1412,13 @@ def test_r7_only_the_captured_authenticated_bytes_are_published(tmp_path: Path, 
 def test_product_default_reports_drive_independence_unknown(tmp_path: Path, repo: Path, places: dict[str, Path]) -> None:
     host = _Backed(tmp_path, repo, places, _Clock())
     host.run("/memory export")
-    product = mb.Backups(host.recovery, mb.BackupStateFile(tmp_path / "config", host.store.project), workspace=repo,
-                         config_root=tmp_path / "config", disk_of=_disks(places, repo))  # the launch's store reference
+    product = mb.Backups(
+        host.recovery,
+        mb.BackupStateFile(tmp_path / "config", host.store.project),
+        workspace=repo,
+        config_root=tmp_path / "config",
+        disk_of=_disks(places, repo),
+    )  # the launch's store reference
     assessed = product.assess(places["separate"] / "b")  # a different disk from the recovery copy's
     assert assessed["domain"] == "unknown" and "memory store" in assessed["reason"]  # never "separate" without the store bound
 
@@ -1376,7 +1451,9 @@ def test_a_backup_is_taken_and_authenticated_while_writes_keep_landing(tmp_path:
     assert host.backups.state().failure is None and host.backups.state().last_success["name"] == generation.name
 
 
-def test_a_backup_due_for_cleanup_says_so_and_never_names_a_future_overdue_date(tmp_path: Path, repo: Path, places: dict[str, Path]) -> None:
+def test_a_backup_due_for_cleanup_says_so_and_never_names_a_future_overdue_date(
+    tmp_path: Path, repo: Path, places: dict[str, Path]
+) -> None:
     """Plan 12.12 CP3, seen in real Zed: right after a withdrawal the backup is due to finish cleanup, not overdue since tomorrow."""
     host = _Backed(tmp_path, repo, places, _Clock())
     item, _version = host.remember("Never push to main.")
@@ -1388,8 +1465,9 @@ def test_a_backup_due_for_cleanup_says_so_and_never_names_a_future_overdue_date(
 
 
 @pytest.mark.parametrize("number", LOCK_FAULTS)
-def test_a_lock_fault_stops_a_backup_with_its_own_code(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Path, places: dict[str, Path],
-                                                         number: int) -> None:
+def test_a_lock_fault_stops_a_backup_with_its_own_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Path, places: dict[str, Path], number: int
+) -> None:
     """#529 review 2: the publisher lock refused for a reason other than another publisher is not "busy", and says its errno."""
     clock = _Clock()
     host = _Backed(tmp_path, repo, places, clock)
@@ -1407,9 +1485,7 @@ def test_a_lock_fault_stops_a_backup_with_its_own_code(monkeypatch: pytest.Monke
     assert state_refused.value.code == "BACKUP_LOCK_FAILED"
 
 
-
-def test_a_backup_target_whose_writer_lock_cannot_be_opened_is_a_write_failure(tmp_path: Path, repo: Path,
-                                                                                places: dict[str, Path]) -> None:
+def test_a_backup_target_whose_writer_lock_cannot_be_opened_is_a_write_failure(tmp_path: Path, repo: Path, places: dict[str, Path]) -> None:
     """#532: the target's writer lock failing to open is still the backup's own write failure, read from its errno, as
     before the lock moved to optimus_file_lock; it is not a lock fault code."""
     clock = _Clock()

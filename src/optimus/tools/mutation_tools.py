@@ -47,8 +47,8 @@ class PreToolGuardLike(Protocol):
         Expected to be of type ``PreToolResult``.
     :type result: PreToolResult
     """
-    def check(self, request: PreToolRequest) -> PreToolResult:
-        ...
+
+    def check(self, request: PreToolRequest) -> PreToolResult: ...
 
 
 def _assert_pre_tool_allowed(result: PreToolResult) -> None:
@@ -91,7 +91,9 @@ def write_file(
     concurrent external writer."""
     if newline not in (None, "", "\n", "\r", "\r\n"):  # what `write_text` accepted
         raise ValueError(f"illegal newline value: {newline!r}")
-    _authorize_file_mutation(path, context=context, guard=guard, requested_relative_path=requested_relative_path, target_unresolved=target_unresolved)
+    _authorize_file_mutation(
+        path, context=context, guard=guard, requested_relative_path=requested_relative_path, target_unresolved=target_unresolved
+    )
     real = _resolved_now(Path(path))
 
     def base_unchanged() -> None:
@@ -128,7 +130,9 @@ def write_file_keeping_line_endings(
     With ``workspace_root`` (#689), the target's missing folders are created first, inside that root. If a folder or the
     write fails, the folders this call created are removed again (only while empty and still resolving to itself) and the
     failure is re-raised. The file itself is published atomically (#691): a failed write leaves its original bytes."""
-    _authorize_file_mutation(path, context=context, guard=guard, requested_relative_path=requested_relative_path, target_unresolved=target_unresolved)
+    _authorize_file_mutation(
+        path, context=context, guard=guard, requested_relative_path=requested_relative_path, target_unresolved=target_unresolved
+    )
     real = _resolved_now(Path(path))
     target = Path(path)
     try:
@@ -151,7 +155,7 @@ def write_file_keeping_line_endings(
                     folder.rmdir()
                     removed += 1
         # gone only as far as it is proven: each folder made was removed, and a mkdir that failed left nothing there
-        folders_gone = removed == len(created) and all(_absent(folder) for folder in attempted[len(created):])
+        folders_gone = removed == len(created) and all(_absent(folder) for folder in attempted[len(created) :])
         if isinstance(failed, WriteFailed):  # nothing remains only if every folder this write made is gone too
             failed.no_effect = failed.no_effect and folders_gone
         elif isinstance(failed, OSError):  # a folder could not be made (#689): no effect once the rollback removed them all
@@ -282,7 +286,14 @@ if sys.platform == "win32":
     from ctypes import wintypes
 
     _KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    _KERNEL32.ReplaceFileW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID]
+    _KERNEL32.ReplaceFileW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.LPVOID,
+    ]
     _KERNEL32.ReplaceFileW.restype = wintypes.BOOL
     # 1176: the original left the target name and the staging file kept its own; 1177: the staging file kept its name and
     # took on the original's streams while the original moved. Every other failure leaves both files under their names.

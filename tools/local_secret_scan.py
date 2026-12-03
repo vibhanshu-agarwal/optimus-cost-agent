@@ -109,9 +109,7 @@ class _NamedText(io.StringIO):
         self.name = name
 
 
-def _strict_scan_file(
-    pinned_scan_file: Callable[[str], Iterator[object]], read_by_reader: list[str]
-) -> Callable[[str], Iterator[object]]:
+def _strict_scan_file(pinned_scan_file: Callable[[str], Iterator[object]], read_by_reader: list[str]) -> Callable[[str], Iterator[object]]:
     """Make sure a selected file is either read by the strict reader or fails the hook.
 
     ``scan_file`` first runs filename filters before any reader is involved. One of them,
@@ -280,9 +278,7 @@ def _is_archive_move(old: str, new: str) -> bool:
     if old_parts[0] != ARCHIVE_ROOT or ARCHIVE_DIRNAME in old_parts or len(new_parts) != len(old_parts) + 1:
         return False
     return any(
-        new_parts[index] == ARCHIVE_DIRNAME
-        and new_parts[:index] == old_parts[:index]
-        and new_parts[index + 1 :] == old_parts[index:]
+        new_parts[index] == ARCHIVE_DIRNAME and new_parts[:index] == old_parts[:index] and new_parts[index + 1 :] == old_parts[index:]
         for index in range(1, len(old_parts))
     )
 
@@ -311,13 +307,7 @@ def _identical_regular_file_rename(meta: bytes, object_id_length: int) -> bool:
             raise _UnparseableGitOutput
     if not (status.startswith("R") and status[1:].isdigit()):
         raise _UnparseableGitOutput
-    return (
-        status == "R100"
-        and old_mode == new_mode
-        and new_mode in _REGULAR_FILE_MODES
-        and old_blob == new_blob
-        and set(new_blob) != {"0"}
-    )
+    return status == "R100" and old_mode == new_mode and new_mode in _REGULAR_FILE_MODES and old_blob == new_blob and set(new_blob) != {"0"}
 
 
 def _git(*args: str) -> bytes:
@@ -329,7 +319,7 @@ def _byte_identical_archive_moves() -> frozenset[str]:
     try:
         object_format = _git("rev-parse", "--show-object-format").decode("ascii").strip()
         output = _git("diff", "--cached", "--raw", "-z", "--no-abbrev", "-M100%", "--diff-filter=R")
-    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+    except OSError, subprocess.SubprocessError, UnicodeDecodeError:
         return frozenset()
     object_id_length = _OBJECT_ID_LENGTH.get(object_format)
     if object_id_length is None or (output and not output.endswith(b"\0")):
@@ -355,11 +345,7 @@ def _byte_identical_archive_moves() -> frozenset[str]:
 
 def _without_identical_moves(argv: Sequence[str], candidates: Sequence[str]) -> list[str]:
     moves = _byte_identical_archive_moves()
-    dropped = {
-        candidate
-        for candidate in candidates
-        if candidate != DIRECTORY_MARKER and PurePath(candidate).as_posix() in moves
-    }
+    dropped = {candidate for candidate in candidates if candidate != DIRECTORY_MARKER and PurePath(candidate).as_posix() in moves}
     return [token for token in argv if token not in dropped]
 
 

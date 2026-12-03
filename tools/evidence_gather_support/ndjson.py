@@ -117,9 +117,7 @@ def discover_unique_completion(
     (session_id, request_id, run_id) combination — never pick the latest
     foreign pair by timestamp (self-referential correlation).
     """
-    prompt_entries = [
-        record for record in records if record.get("location") == _PROMPT_ENTRY_LOCATION
-    ]
+    prompt_entries = [record for record in records if record.get("location") == _PROMPT_ENTRY_LOCATION]
     exits = [record for record in records if record.get("location") == _COMPLETION_LOCATION]
     if not prompt_entries or not exits:
         raise HostError("completion_missing")
@@ -152,9 +150,7 @@ def discover_unique_completion(
     debug_session_id = prompt.get("sessionId")
     if not isinstance(debug_session_id, str) or not debug_session_id:
         raise HostError("completion_correlation_missing")
-    matched_exits = [
-        record for record in exits if str(_data(record).get("request_id")) == request_id
-    ]
+    matched_exits = [record for record in exits if str(_data(record).get("request_id")) == request_id]
     if not matched_exits:
         raise HostError("completion_missing")
     if len(matched_exits) != 1:
@@ -178,16 +174,8 @@ def normalize_completion(
         if session is not None and session != expected_debug_session_id:
             raise HostError("foreign_ndjson_suffix")
 
-    prompt_entries = [
-        record
-        for record in records
-        if record.get("location") == _PROMPT_ENTRY_LOCATION
-    ]
-    exits = [
-        record
-        for record in records
-        if record.get("location") == _COMPLETION_LOCATION
-    ]
+    prompt_entries = [record for record in records if record.get("location") == _PROMPT_ENTRY_LOCATION]
+    exits = [record for record in records if record.get("location") == _COMPLETION_LOCATION]
     matched_prompts = [
         record
         for record in prompt_entries
@@ -195,11 +183,7 @@ def normalize_completion(
         and str(_data(record).get("request_id")) == correlate_request_id
         and _data(record).get("run_id") == correlate_run_id
     ]
-    matched_exits = [
-        record
-        for record in exits
-        if str(_data(record).get("request_id")) == correlate_request_id
-    ]
+    matched_exits = [record for record in exits if str(_data(record).get("request_id")) == correlate_request_id]
     if not matched_prompts:
         raise HostError("completion_correlation_missing")
     if len(matched_prompts) != 1:

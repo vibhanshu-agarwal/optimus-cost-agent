@@ -55,8 +55,13 @@ ROOT = Path(__file__).resolve().parents[2]
 CANONICAL_GROUPS = "tools/product-coverage-groups.json"
 GROUPS = ROOT / CANONICAL_GROUPS
 SAFETY_MODULES = (
-    "src/optimus/tools/registry.py", "src/optimus/runtime/mutation.py", "src/optimus/gateway/models.py",
-    "src/optimus/evidence/ledger.py", "src/optimus/acp/framing.py", "src/optimus/retry/policy.py", "src/optimus/tools/policy.py",
+    "src/optimus/tools/registry.py",
+    "src/optimus/runtime/mutation.py",
+    "src/optimus/gateway/models.py",
+    "src/optimus/evidence/ledger.py",
+    "src/optimus/acp/framing.py",
+    "src/optimus/retry/policy.py",
+    "src/optimus/tools/policy.py",
 )
 EXIT_PASS, EXIT_REGRESSED, EXIT_INPUT, EXIT_INVALID = 0, 1, 2, 3
 # The gate exports the JSON as the session ends, just after the run-context terminal record. The margin applies to
@@ -64,9 +69,27 @@ EXIT_PASS, EXIT_REGRESSED, EXIT_INPUT, EXIT_INVALID = 0, 1, 2, 3
 _LATE_REPORT = timedelta(minutes=5)
 # Every receipt a new exact-source or comparison claim needs from the gate's run record (additive v1 keys).
 REQUIRED_RECEIPT_KEYS = (
-    "schema", "git_head", "git_tree", "git_head_after", "git_tree_after", "worktree_dirty", "worktree_dirty_after",
-    "command", "groups_path", "groups_sha256", "pyproject_sha256", "uv_lock_sha256", "coverage_version", "coverage_config",
-    "python_implementation", "python_version", "platform", "pytest_exit", "started", "finished", "data_file_sha256",
+    "schema",
+    "git_head",
+    "git_tree",
+    "git_head_after",
+    "git_tree_after",
+    "worktree_dirty",
+    "worktree_dirty_after",
+    "command",
+    "groups_path",
+    "groups_sha256",
+    "pyproject_sha256",
+    "uv_lock_sha256",
+    "coverage_version",
+    "coverage_config",
+    "python_implementation",
+    "python_version",
+    "platform",
+    "pytest_exit",
+    "started",
+    "finished",
+    "data_file_sha256",
 )
 _HEX = re.compile(r"[0-9a-f]+")
 _OFFSET = re.compile(r"([+-])(\d{2}):(\d{2})")
@@ -152,8 +175,10 @@ def evaluate(report: Mapping[str, object], counts: Mapping[str, tuple[int, int]]
         summary = rows[path].get("summary", {})
         found = (summary.get("num_statements"), summary.get("num_branches"))
         if found != counts[path]:
-            problems.append(f"{path}: report counts {found[0]} statements and {found[1]} branches; "
-                            f"the current source has {counts[path][0]} and {counts[path][1]}")
+            problems.append(
+                f"{path}: report counts {found[0]} statements and {found[1]} branches; "
+                f"the current source has {counts[path][0]} and {counts[path][1]}"
+            )
     return CoverageVerdict(tuple(problems))
 
 
@@ -200,8 +225,16 @@ def receipt_problems(run: Mapping[str, object], label: str) -> list[str]:
     problems: list[str] = []
     if run.get("schema") != gate.RUN_RECORD_SCHEMA:
         problems.append(f"{label}: run record schema {run.get('schema')!r} is not {gate.RUN_RECORD_SCHEMA}")
-    for key, width in (("git_head", 40), ("git_tree", 40), ("git_head_after", 40), ("git_tree_after", 40), ("groups_sha256", 64),
-                       ("pyproject_sha256", 64), ("uv_lock_sha256", 64), ("data_file_sha256", 64)):
+    for key, width in (
+        ("git_head", 40),
+        ("git_tree", 40),
+        ("git_head_after", 40),
+        ("git_tree_after", 40),
+        ("groups_sha256", 64),
+        ("pyproject_sha256", 64),
+        ("uv_lock_sha256", 64),
+        ("data_file_sha256", 64),
+    ):
         if not _hex(run.get(key), width):
             problems.append(f"{label}: {key} unrecorded or malformed: identity unknown, unsupported for this claim")
     for key in ("worktree_dirty", "worktree_dirty_after"):
@@ -212,10 +245,18 @@ def receipt_problems(run: Mapping[str, object], label: str) -> list[str]:
     if run.get("groups_path") != CANONICAL_GROUPS:
         problems.append(f"{label}: floors came from groups_path {run.get('groups_path')!r}, not {CANONICAL_GROUPS}")
     command = run.get("command")
-    if not (isinstance(command, list) and command and tuple(command[1:]) in (gate.FULL_SUITE_ARGS, gate.PRODUCT_SUITE_ARGS) and str(command[0]).startswith("python")):
+    if not (
+        isinstance(command, list)
+        and command
+        and tuple(command[1:]) in (gate.FULL_SUITE_ARGS, gate.PRODUCT_SUITE_ARGS)
+        and str(command[0]).startswith("python")
+    ):
         problems.append(f"{label}: command is not the canonical full selection")
-    problems += [f"{label}: {key} unrecorded" for key in ("coverage_version", "python_implementation", "python_version", "platform")
-                 if not (isinstance(run.get(key), str) and run.get(key))]
+    problems += [
+        f"{label}: {key} unrecorded"
+        for key in ("coverage_version", "python_implementation", "python_version", "platform")
+        if not (isinstance(run.get(key), str) and run.get(key))
+    ]
     config = run.get("coverage_config")
     measured = config.get("run") if isinstance(config, dict) else None
     if not (isinstance(measured, dict) and measured.get("branch") is True):
@@ -272,7 +313,9 @@ def _inside(gate_run: Mapping[str, object], record: Mapping[str, object]) -> boo
     return None not in (began, ended, started, finished) and began <= started <= finished <= ended  # type: ignore[operator]
 
 
-def gate_binding_problems(gate_report: Mapping[str, object], json_sha256: str, run: Mapping[str, object], identity: SourceIdentity) -> list[str]:
+def gate_binding_problems(
+    gate_report: Mapping[str, object], json_sha256: str, run: Mapping[str, object], identity: SourceIdentity
+) -> list[str]:
     """Why this coverage JSON is not the dataset the canonical gate reported, from one clean canonical run of this
     exact checkout and from this full session."""
     gate_run = gate_report.get("run") if isinstance(gate_report.get("run"), dict) else {}
@@ -291,7 +334,9 @@ def gate_binding_problems(gate_report: Mapping[str, object], json_sha256: str, r
     if gate_run.get("groups_sha256") != identity.groups_sha256:  # type: ignore[union-attr]
         problems.append(f"the gate's groups policy is not the current {CANONICAL_GROUPS}")
     if gate_run.get("coverage_version") != identity.coverage_version:  # type: ignore[union-attr]
-        problems.append(f"the gate ran coverage {gate_run.get('coverage_version')}; the current source is analysed with {identity.coverage_version}")  # type: ignore[union-attr]
+        problems.append(
+            f"the gate ran coverage {gate_run.get('coverage_version')}; the current source is analysed with {identity.coverage_version}"
+        )  # type: ignore[union-attr]
     if gate_run.get("pyproject_sha256") != identity.config_sha256 or gate_run.get("uv_lock_sha256") != identity.lock_sha256:  # type: ignore[union-attr]
         problems.append("the gate ran with a different pyproject.toml or uv.lock")
     if not _inside(gate_run, run):  # type: ignore[arg-type]
@@ -307,11 +352,19 @@ def eligible_full_runs(paths: Iterable[Path], gate_run: Mapping[str, object], un
     for path in paths:
         considered += 1
         record = records.read_record(path)
-        if (record is not None and record.get("checkpoint") == "terminal" and record.get("mode") == "active"
-                and record.get("reason") == "default_selection" and not record.get("collection_errors")
-                and record.get("head") == gate_run.get("git_head") and record.get("config_sha256") == gate_run.get("pyproject_sha256")
-                and record.get("lock_sha256") == gate_run.get("uv_lock_sha256")
-                and record.get("selected") == len(universe) and record.get("selection_sha256") == digest and _inside(gate_run, record)):
+        if (
+            record is not None
+            and record.get("checkpoint") == "terminal"
+            and record.get("mode") == "active"
+            and record.get("reason") == "default_selection"
+            and not record.get("collection_errors")
+            and record.get("head") == gate_run.get("git_head")
+            and record.get("config_sha256") == gate_run.get("pyproject_sha256")
+            and record.get("lock_sha256") == gate_run.get("uv_lock_sha256")
+            and record.get("selected") == len(universe)
+            and record.get("selection_sha256") == digest
+            and _inside(gate_run, record)
+        ):
             found.append(path)
     return found, considered
 
@@ -339,11 +392,22 @@ def source_identity(root: Path, universe: tuple[str, ...]) -> SourceIdentity:
     except TrackedFileInventoryError:  # e.g. a tracked file deleted from the checkout: the status above is already dirty
         tracked = ()
     newest = max(((path.stat().st_mtime, path) for path in tracked), default=None)
-    latest = None if newest is None else (
-        newest[1].relative_to(resolved).as_posix(), datetime.fromtimestamp(newest[0], timezone.utc).isoformat())
-    return SourceIdentity(_git(root, "rev-parse", "HEAD"), _git(root, "rev-parse", "HEAD^{tree}"), _digest_file(root / "pyproject.toml"),
-                          _digest_file(root / "uv.lock"), _digest_file(root / CANONICAL_GROUPS), coverage.__version__, universe,
-                          clean=not changed, latest_change=latest)
+    latest = (
+        None
+        if newest is None
+        else (newest[1].relative_to(resolved).as_posix(), datetime.fromtimestamp(newest[0], timezone.utc).isoformat())
+    )
+    return SourceIdentity(
+        _git(root, "rev-parse", "HEAD"),
+        _git(root, "rev-parse", "HEAD^{tree}"),
+        _digest_file(root / "pyproject.toml"),
+        _digest_file(root / "uv.lock"),
+        _digest_file(root / CANONICAL_GROUPS),
+        coverage.__version__,
+        universe,
+        clean=not changed,
+        latest_change=latest,
+    )
 
 
 def is_product_run(run: Mapping[str, object]) -> bool:
@@ -372,10 +436,18 @@ def partition_facts(root: Path, job: str, universe: tuple[str, ...], record_path
 
     nodes = ci_job_universe(root, universe, job)
     digest, head = universe_digest(nodes), _git(root, "rev-parse", "HEAD")
-    found = [record for path in record_paths if (record := records.read_record(path)) is not None
-             and record.get("selection_sha256") == digest and record.get("selected") == len(nodes)
-             and record.get("checkpoint") == "terminal" and record.get("mode") == "active" and record.get("reason") == "default_selection"
-             and not record.get("collection_errors") and record.get("head") == head]
+    found = [
+        record
+        for path in record_paths
+        if (record := records.read_record(path)) is not None
+        and record.get("selection_sha256") == digest
+        and record.get("selected") == len(nodes)
+        and record.get("checkpoint") == "terminal"
+        and record.get("mode") == "active"
+        and record.get("reason") == "default_selection"
+        and not record.get("collection_errors")
+        and record.get("head") == head
+    ]
     if len(found) != 1:
         raise gate.CoverageGateError(f"{job} job: {len(found)} sessions ran exactly its {len(nodes)} tests")
     problem, _ = run_profile.record_validity(dict(found[0]), 0)
@@ -390,8 +462,15 @@ def _default_universe(root: Path) -> tuple[str, ...]:
     return run_profile.collect_universe(root)
 
 
-def validate_run(coverage_json: Path, gate_report: Path, full_run_manifest: Path, *, root: Path | None = None, groups: Path | None = None,
-                 universe: tuple[str, ...] | None = None) -> CoverageVerdict:
+def validate_run(
+    coverage_json: Path,
+    gate_report: Path,
+    full_run_manifest: Path,
+    *,
+    root: Path | None = None,
+    groups: Path | None = None,
+    universe: tuple[str, ...] | None = None,
+) -> CoverageVerdict:
     """The validity verdict for one gate run's coverage JSON, bound to the gate's report, to that run's full session
     and to this exact checkout. `universe` defaults to the default selection collected from this source now."""
     root = root or ROOT
@@ -456,7 +535,11 @@ def _side_problems(side: Side, qualifications: list[str]) -> list[str]:
         problems.append(f"{label}: the run-context record is not inside the gate's own run")
     if producer is not None:
         meta = json.loads(side.data).get("meta") or {}
-        written, started, finished = _utc(meta.get("timestamp"), producer), _utc(record.get("started_utc")), _utc(record.get("finished_utc"))
+        written, started, finished = (
+            _utc(meta.get("timestamp"), producer),
+            _utc(record.get("started_utc")),
+            _utc(record.get("finished_utc")),
+        )
         if written is None or started is None or finished is None or not started <= written <= finished + _LATE_REPORT:
             problems.append(f"{label}: the coverage data was written at {written}, outside the run ({started} to {finished})")
     if verdict.get("passed") is not True or gate_run.get("pytest_exit") != 0:  # type: ignore[union-attr]
@@ -508,20 +591,23 @@ def compare_safety_rows(base: Mapping[str, object], candidate: Mapping[str, obje
         old, new = (row["summary"] for row in rows)  # type: ignore[index]
 
         def shown(summary: Mapping[str, int]) -> str:
-            return (f"{summary['covered_lines']}/{summary['num_statements']} statements and "
-                    f"{summary['covered_branches']}/{summary['num_branches']} branches")
+            return (
+                f"{summary['covered_lines']}/{summary['num_statements']} statements and "
+                f"{summary['covered_branches']}/{summary['num_branches']} branches"
+            )
 
         def percent(summary: Mapping[str, int]) -> float:
             total = summary["num_statements"] + summary["num_branches"]
             return 100.0 if total == 0 else 100.0 * (summary["covered_lines"] + summary["covered_branches"]) / total
 
-        if (new["missing_lines"] > old["missing_lines"] or new["missing_branches"] > old["missing_branches"]
-                or percent(new) < percent(old)):
+        if new["missing_lines"] > old["missing_lines"] or new["missing_branches"] > old["missing_branches"] or percent(new) < percent(old):
             problems.append(f"{path}: regressed from {shown(old)} to {shown(new)}")
     return problems
 
 
-def equality_problems(full: Mapping[str, object], product: Mapping[str, object], files: Mapping[str, tuple[str, ...]], root: Path) -> list[str]:
+def equality_problems(
+    full: Mapping[str, object], product: Mapping[str, object], files: Mapping[str, tuple[str, ...]], root: Path
+) -> list[str]:
     """Everything the full run covered and the product job's run did not, with the source lines (ADR-052 condition 1)."""
     rows = [{str(name).replace("\\", "/"): row for name, row in (report.get("files") or {}).items()} for report in (full, product)]  # type: ignore[union-attr]
     problems = []
@@ -538,7 +624,10 @@ def equality_problems(full: Mapping[str, object], product: Mapping[str, object],
             lost_lines = sorted(set(old["executed_lines"]) - set(new["executed_lines"]))
             problems += [f"{package}: {path}:{line}: lost line: {text[line - 1].strip()}" for line in lost_lines]
             lost_branches = sorted({tuple(arc) for arc in old["executed_branches"]} - {tuple(arc) for arc in new["executed_branches"]})
-            problems += [f"{package}: {path}:{start}: lost branch to {'exit' if end < 0 else end}: {text[abs(start) - 1].strip()}" for start, end in lost_branches]
+            problems += [
+                f"{package}: {path}:{start}: lost branch to {'exit' if end < 0 else end}: {text[abs(start) - 1].strip()}"
+                for start, end in lost_branches
+            ]
     return problems
 
 
@@ -584,16 +673,26 @@ def main(argv: list[str] | None = None) -> int:
     validated = commands.add_parser("validate", help="bind the gate's coverage JSON to its full default session of this source")
     validated.add_argument("--coverage-json", type=Path, required=True)
     validated.add_argument("--gate-report", type=Path, required=True, help="tools/check_product_coverage.py --report-json output")
-    validated.add_argument("--run-record", type=Path, default=None, help="its verified run-context run.json (default: exactly one eligible); run on the producing host (its local zone)")
+    validated.add_argument(
+        "--run-record",
+        type=Path,
+        default=None,
+        help="its verified run-context run.json (default: exactly one eligible); run on the producing host (its local zone)",
+    )
     compared = commands.add_parser("compare", help="compare the safety-critical module rows of two proven gate exports")
     for side in ("base", "candidate"):
         compared.add_argument(f"--{side}", type=Path, required=True)
         compared.add_argument(f"--{side}-report", type=Path, required=True)
         compared.add_argument(f"--{side}-run-record", type=Path, required=True)
         compared.add_argument(f"--{side}-producer-utc-offset", required=True, help="the producer's UTC offset, e.g. +00:00")
-    compared.add_argument("--base-audit-depth-proven-absent", action="store_true",
-                          help="the base SHA was inspected and has no audit-depth option (v5 Q-C1 receipt)")
-    partition = commands.add_parser("partition", help="one CI job's selection facts, from its run record, for the aggregate check (ADR-052)")
+    compared.add_argument(
+        "--base-audit-depth-proven-absent",
+        action="store_true",
+        help="the base SHA was inspected and has no audit-depth option (v5 Q-C1 receipt)",
+    )
+    partition = commands.add_parser(
+        "partition", help="one CI job's selection facts, from its run record, for the aggregate check (ADR-052)"
+    )
     partition.add_argument("--job", choices=CI_JOBS, required=True)
     equal = commands.add_parser("equality", help="report every line and branch the product job lost against the full job (ADR-052)")
     for side in ("full", "product"):
@@ -604,7 +703,9 @@ def main(argv: list[str] | None = None) -> int:
             lost = check_equality(arguments.full, arguments.product, root=ROOT)
             for problem in lost:
                 print(f"coverage-products: equality: {records.sanitized_text(problem)[:300]}")
-            print(f"coverage-products: {len(lost)} losses or problems; the product job {'does NOT keep' if lost else 'keeps'} the full job's coverage")
+            print(
+                f"coverage-products: {len(lost)} losses or problems; the product job {'does NOT keep' if lost else 'keeps'} the full job's coverage"
+            )
             return EXIT_REGRESSED if lost else EXIT_PASS
         if arguments.command == "partition":
             facts = partition_facts(ROOT, arguments.job, _default_universe(ROOT), sorted((ROOT / "tmp" / "test-runs").glob("*/run.json")))
@@ -619,12 +720,21 @@ def main(argv: list[str] | None = None) -> int:
                 # The run-context reader, as `validate` uses: a record it refuses identifies no run (Fable I4 S1).
                 record = records.read_record(getattr(arguments, f"{name}_run_record"))
                 if record is None:
-                    unread.append(f"{name}: the run-context record is missing, unreadable, oversized, malformed or outside the "
-                                  "run-record field table, so the run cannot be identified")
+                    unread.append(
+                        f"{name}: the run-context record is missing, unreadable, oversized, malformed or outside the "
+                        "run-record field table, so the run cannot be identified"
+                    )
                     continue
-                sides.append(Side(label=name, report=json.loads(getattr(arguments, f"{name}_report").read_bytes()), data=data,
-                                  record=record, producer_offset=getattr(arguments, f"{name}_producer_utc_offset"),
-                                  depth_proof=name == "base" and arguments.base_audit_depth_proven_absent))
+                sides.append(
+                    Side(
+                        label=name,
+                        report=json.loads(getattr(arguments, f"{name}_report").read_bytes()),
+                        data=data,
+                        record=record,
+                        producer_offset=getattr(arguments, f"{name}_producer_utc_offset"),
+                        depth_proof=name == "base" and arguments.base_audit_depth_proven_absent,
+                    )
+                )
             problems, qualifications = (unread, []) if unread else comparable_runs(*sides)
             problems = problems or compare_safety_rows(json.loads(sides[0].data), json.loads(sides[1].data))
             for qualification in qualifications:

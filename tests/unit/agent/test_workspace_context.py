@@ -782,9 +782,7 @@ def test_a_named_secret_file_reports_why_it_is_refused(tmp_path):
 
     result = assemble_workspace_context_for_prompt(tmp_path, task="Fix app.py using config/.env.local")
 
-    assert result.blocking_message == (
-        "Workspace reference 'config/.env.local' cannot be read safely: a secret or credential file."
-    )
+    assert result.blocking_message == ("Workspace reference 'config/.env.local' cannot be read safely: a secret or credential file.")
 
 
 # --- Codex round 82: a file that becomes unavailable after listing is never silently dropped ---
@@ -860,7 +858,10 @@ def test_an_ambiguous_reference_stays_a_stop_with_every_candidate_ranked_by_task
     (stop,) = [item for item in result.diagnostics if item.status is WorkspaceReferenceStatus.AMBIGUOUS]
     assert stop.candidates == ("src/gateway/config.py", "src/agent/config.py", "tests/fixtures/config.py")
     assert [(item.path, item.task_terms) for item in stop.ranked] == [
-        ("src/gateway/config.py", ("gateway", "src")), ("src/agent/config.py", ("src",)), ("tests/fixtures/config.py", ())]
+        ("src/gateway/config.py", ("gateway", "src")),
+        ("src/agent/config.py", ("src",)),
+        ("tests/fixtures/config.py", ()),
+    ]
     # the reference's own name never counts; terms keep lexical_terms' order: "config" and "py" are in every candidate
     assert result.blocking_message == (
         "Workspace reference 'config.py' is ambiguous. Candidates, most likely first: src/gateway/config.py (task terms: gateway, "
@@ -880,7 +881,9 @@ def test_ranking_follows_the_frozen_feature_order_and_unverified_hints_count_for
     assert ranked[0].task_terms == ("timeout",) and ranked[1].near_task_path and ranked[2].verified_current
     # a label of a file not verified current contributes nothing, and no candidate is ever removed
     stale = workspace_context.RankingHints(verified={}, near=frozenset())
-    assert [item.path for item in workspace_context.rank_candidates(candidates, task="raise the timeout in x.py", reference="x.py", hints=stale)] == list(candidates)
+    assert [
+        item.path for item in workspace_context.rank_candidates(candidates, task="raise the timeout in x.py", reference="x.py", hints=stale)
+    ] == list(candidates)
 
 
 def test_candidates_nothing_tells_apart_keep_todays_path_order_and_message(tmp_path):
@@ -891,8 +894,10 @@ def test_candidates_nothing_tells_apart_keep_todays_path_order_and_message(tmp_p
 
     result = assemble_workspace_context_for_prompt(tmp_path, task="Update example.py")
 
-    assert result.blocking_message == ("Workspace reference 'example.py' is ambiguous. Candidates: a/example.py, b/example.py. "
-                                       "Retry with one exact workspace-relative path.")
+    assert result.blocking_message == (
+        "Workspace reference 'example.py' is ambiguous. Candidates: a/example.py, b/example.py. "
+        "Retry with one exact workspace-relative path."
+    )
 
 
 def test_the_exact_path_retry_is_revalidated_and_never_falls_back_to_another_candidate(tmp_path):
@@ -911,19 +916,42 @@ def test_the_exact_path_retry_is_revalidated_and_never_falls_back_to_another_can
 def test_verified_hints_need_the_current_bytes_and_link_only_through_verified_records():
     from context_engine.repo_map import MapFile
 
-    files = [MapFile("src/gateway/server.py", ("src.gateway.config",)), MapFile("src/gateway/config.py", (), ("route_timeout",)),
-             MapFile("src/agent/config.py", ("src.gateway.server",), ("Agent",)), MapFile("tests/fixtures/config.py")]
-    current = {"src/gateway/server.py": b"s", "src/gateway/config.py": b"g", "src/agent/config.py": b"changed", "tests/fixtures/config.py": b"t"}
-    indexed = {path: hashlib.sha256(data).hexdigest() for path, data in current.items()} | {"src/agent/config.py": hashlib.sha256(b"a").hexdigest()}
+    files = [
+        MapFile("src/gateway/server.py", ("src.gateway.config",)),
+        MapFile("src/gateway/config.py", (), ("route_timeout",)),
+        MapFile("src/agent/config.py", ("src.gateway.server",), ("Agent",)),
+        MapFile("tests/fixtures/config.py"),
+    ]
+    current = {
+        "src/gateway/server.py": b"s",
+        "src/gateway/config.py": b"g",
+        "src/agent/config.py": b"changed",
+        "tests/fixtures/config.py": b"t",
+    }
+    indexed = {path: hashlib.sha256(data).hexdigest() for path, data in current.items()} | {
+        "src/agent/config.py": hashlib.sha256(b"a").hexdigest()
+    }
 
-    hints = workspace_context.verified_hints(("src/agent/config.py", "src/gateway/config.py", "tests/fixtures/config.py"), ("src/gateway/server.py",),
-                                             files=files, hashes=indexed, read=current.get)
+    hints = workspace_context.verified_hints(
+        ("src/agent/config.py", "src/gateway/config.py", "tests/fixtures/config.py"),
+        ("src/gateway/server.py",),
+        files=files,
+        hashes=indexed,
+        read=current.get,
+    )
 
     assert hints.verified == {"src/gateway/config.py": ("route_timeout",), "tests/fixtures/config.py": ()}  # agent/config.py changed since
-    assert hints.near == frozenset({"src/gateway/config.py"}), "agent/config.py imports the task file, but from a record that is not current"
+    assert hints.near == frozenset({"src/gateway/config.py"}), (
+        "agent/config.py imports the task file, but from a record that is not current"
+    )
     # a task file whose bytes changed links nothing
     moved = dict(current, **{"src/gateway/server.py": b"edited"})
-    assert workspace_context.verified_hints(("src/gateway/config.py",), ("src/gateway/server.py",), files=files, hashes=indexed, read=moved.get).near == frozenset()
+    assert (
+        workspace_context.verified_hints(
+            ("src/gateway/config.py",), ("src/gateway/server.py",), files=files, hashes=indexed, read=moved.get
+        ).near
+        == frozenset()
+    )
 
 
 def test_a_path_named_only_in_history_is_no_dependency_anchor_for_the_index_ranking():
@@ -941,16 +969,28 @@ def test_a_path_named_only_in_history_is_no_dependency_anchor_for_the_index_rank
         return workspace_context.verified_hints(candidates, resolved, files=files, hashes=hashes, read=data.get)
 
     server = WorkspaceReferenceDiagnostic("src/gateway/server.py", WorkspaceReferenceStatus.RESOLVED, ("src/gateway/server.py",))
-    ambiguous = WorkspaceReferenceDiagnostic("config.py", WorkspaceReferenceStatus.AMBIGUOUS, ("src/agent/config.py", "src/gateway/config.py"))
+    ambiguous = WorkspaceReferenceDiagnostic(
+        "config.py", WorkspaceReferenceStatus.AMBIGUOUS, ("src/agent/config.py", "src/gateway/config.py")
+    )
 
-    (from_history,) = [item for item in workspace_context.rank_ambiguity((server, ambiguous), "explain config.py", hints_for)
-                       if item.status is WorkspaceReferenceStatus.AMBIGUOUS]
+    (from_history,) = [
+        item
+        for item in workspace_context.rank_ambiguity((server, ambiguous), "explain config.py", hints_for)
+        if item.status is WorkspaceReferenceStatus.AMBIGUOUS
+    ]
     assert seen[-1] == () and not any(entry.near_task_path for entry in from_history.ranked)
     assert [entry.path for entry in from_history.ranked] == ["src/agent/config.py", "src/gateway/config.py"]  # path order alone
 
-    (from_prompt,) = [item for item in workspace_context.rank_ambiguity((server, ambiguous), "explain config.py for src/gateway/server.py", hints_for)
-                      if item.status is WorkspaceReferenceStatus.AMBIGUOUS]
-    assert seen[-1] == ("src/gateway/server.py",) and from_prompt.ranked[0].path == "src/gateway/config.py" and from_prompt.ranked[0].near_task_path
+    (from_prompt,) = [
+        item
+        for item in workspace_context.rank_ambiguity((server, ambiguous), "explain config.py for src/gateway/server.py", hints_for)
+        if item.status is WorkspaceReferenceStatus.AMBIGUOUS
+    ]
+    assert (
+        seen[-1] == ("src/gateway/server.py",)
+        and from_prompt.ranked[0].path == "src/gateway/config.py"
+        and from_prompt.ranked[0].near_task_path
+    )
 
 
 # --- Plan 12.13 Task 4 (found by the acpx run): the exact-path retry in a session whose history holds the stop ---
@@ -980,7 +1020,10 @@ def test_only_the_prompts_own_path_settles_it_never_one_from_history(tmp_path):
     assert result.blocking_stop_reason == "AMBIGUOUS_WORKSPACE_REFERENCE"
     (stop,) = [item for item in result.diagnostics if item.status is WorkspaceReferenceStatus.AMBIGUOUS]
     assert [(item.path, item.task_terms) for item in stop.ranked] == [
-        ("src/agent/config.py", ("agent",)), ("src/gateway/config.py", ()), ("tests/fixtures/config.py", ())]
+        ("src/agent/config.py", ("agent",)),
+        ("src/gateway/config.py", ()),
+        ("tests/fixtures/config.py", ()),
+    ]
 
 
 def test_a_prompt_naming_an_exact_path_and_the_bare_name_together_is_settled(tmp_path):
@@ -1044,13 +1087,19 @@ def _write(root: Path, relative: str, text: str) -> None:
 def test_a_spaced_or_non_ascii_path_resolves_whole_and_its_basename_never_binds_elsewhere(tmp_path, named, form):
     _write(tmp_path, named, "THE NAMED FILE" + chr(10))
     _write(tmp_path, "other/guide.md", "THE COMPETITOR" + chr(10))
-    text = {"exact": named, "double": f'"{named}"', "single": f"'{named}'", "backtick": f"`{named}`",
-            "backslash": named.replace("/", chr(92))}[form]
+    text = {
+        "exact": named,
+        "double": f'"{named}"',
+        "single": f"'{named}'",
+        "backtick": f"`{named}`",
+        "backslash": named.replace("/", chr(92)),
+    }[form]
 
     result = assemble_workspace_context_for_prompt(tmp_path, task=f"Summarize {text} for me")
 
     assert [(item.reference, item.status, item.candidates) for item in result.diagnostics] == [
-        (named, WorkspaceReferenceStatus.RESOLVED, (named,))]
+        (named, WorkspaceReferenceStatus.RESOLVED, (named,))
+    ]
     assert result.prioritized_paths == (named,)
     assert "THE NAMED FILE" in result.text
     assert "THE COMPETITOR" not in result.text or result.text.index("THE NAMED FILE") < result.text.index("THE COMPETITOR")
@@ -1087,9 +1136,19 @@ def test_a_whole_path_the_policy_refuses_is_refused_and_no_competitor_takes_its_
     assert result.blocking_stop_reason == "WORKSPACE_REFERENCE_NOT_READABLE" and result.text == ""
 
 
-@pytest.mark.parametrize("task", ["Fix the bug in guide.md", "Compare src/app.py with guide.md", "Look in docs and guide.md",
-                                  "see notes guide.md", "Review (guide.md) now", 'He said "Look at guide.md"',
-                                  '{"1":{"user_prompt":"Look at guide.md","outcome":"completed"}}', "'Compare src/app.py guide.md'"])
+@pytest.mark.parametrize(
+    "task",
+    [
+        "Fix the bug in guide.md",
+        "Compare src/app.py with guide.md",
+        "Look in docs and guide.md",
+        "see notes guide.md",
+        "Review (guide.md) now",
+        'He said "Look at guide.md"',
+        '{"1":{"user_prompt":"Look at guide.md","outcome":"completed"}}',
+        "'Compare src/app.py guide.md'",
+    ],
+)
 def test_ordinary_prose_naming_a_basename_resolves_as_before(tmp_path, task):
     _write(tmp_path, "src/app.py", "x = 1" + chr(10))
     _write(tmp_path, "other/guide.md", "THE COMPETITOR" + chr(10))
@@ -1134,9 +1193,16 @@ def test_a_reference_inside_a_whole_path_is_a_piece_of_it_and_not_a_file_of_its_
     assert result.prioritized_paths == (named,) and [item.reference for item in result.diagnostics] == [named]
 
 
-@pytest.mark.parametrize("task", ['{"1":{"user_prompt":"Compare src/ other/guide.md","outcome":"completed"}}', 'He said "Look in src/ guide.md"', 'He said "Look in lib/ guide.md"',
-                                  '{"1":{"user_prompt":"Compare src/app other/guide.md","outcome":"completed"}}',
-                                  '{"1":{"user_prompt":"Compare ' + chr(39) + "src/nowhere" + chr(39) + ' guide.md","outcome":"completed"}}'])
+@pytest.mark.parametrize(
+    "task",
+    [
+        '{"1":{"user_prompt":"Compare src/ other/guide.md","outcome":"completed"}}',
+        'He said "Look in src/ guide.md"',
+        'He said "Look in lib/ guide.md"',
+        '{"1":{"user_prompt":"Compare src/app other/guide.md","outcome":"completed"}}',
+        '{"1":{"user_prompt":"Compare ' + chr(39) + "src/nowhere" + chr(39) + ' guide.md","outcome":"completed"}}',
+    ],
+)
 def test_a_quoted_folder_written_alone_beside_a_name_reads_as_before(tmp_path, task):
     _write(tmp_path, "src/app/main.py", "x = 1" + chr(10))
     _write(tmp_path, "other/guide.md", "THE COMPETITOR" + chr(10))
@@ -1146,13 +1212,19 @@ def test_a_quoted_folder_written_alone_beside_a_name_reads_as_before(tmp_path, t
     assert result.prioritized_paths == ("other/guide.md",)
 
 
-@pytest.mark.parametrize("relative", ["/outside folder/guide.md", chr(92) + "outside folder" + chr(92) + "guide.md", "../x y/guide.md", "c:/x y/guide.md"])
+@pytest.mark.parametrize(
+    "relative", ["/outside folder/guide.md", chr(92) + "outside folder" + chr(92) + "guide.md", "../x y/guide.md", "c:/x y/guide.md"]
+)
 def test_the_disk_lookup_never_leaves_the_workspace(tmp_path, relative, monkeypatch):
     looked: list[Path] = []
     real = Path.exists
     monkeypatch.setattr(Path, "exists", lambda self, **kwargs: looked.append(self) or real(self, **kwargs))
     assert workspace_context.on_disk(tmp_path)(relative) is False and looked == []
-    assert workspace_context.extract_file_references(f"see {relative}", workspace_context.on_disk(tmp_path))[0][:1] not in ("/", chr(92), ".")
+    assert workspace_context.extract_file_references(f"see {relative}", workspace_context.on_disk(tmp_path))[0][:1] not in (
+        "/",
+        chr(92),
+        ".",
+    )
 
 
 def test_prose_costs_one_listing_of_the_root_and_no_lookups(tmp_path, monkeypatch):
@@ -1185,7 +1257,9 @@ def test_a_quoted_missing_path_never_binds_a_real_file_at_its_suffix(tmp_path):
 
     result = assemble_workspace_context_for_prompt(tmp_path, task='Summarize "docs/my folder/guide.md"')
 
-    assert [(item.reference, item.status) for item in result.diagnostics] == [("docs/my folder/guide.md", WorkspaceReferenceStatus.NOT_FOUND)]
+    assert [(item.reference, item.status) for item in result.diagnostics] == [
+        ("docs/my folder/guide.md", WorkspaceReferenceStatus.NOT_FOUND)
+    ]
     assert result.prioritized_paths == ()
 
 

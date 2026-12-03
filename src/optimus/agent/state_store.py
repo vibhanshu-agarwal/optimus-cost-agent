@@ -47,7 +47,9 @@ class OwnedRuntime(Protocol):
 
 
 def _sync_hset(
-    client: SyncStateClient, name: str, mapping: Mapping[FieldT, EncodableT],
+    client: SyncStateClient,
+    name: str,
+    mapping: Mapping[FieldT, EncodableT],
     operation: Callable[[SyncStateClient, str, Mapping[FieldT, EncodableT]], int],
 ) -> None:
     try:
@@ -60,7 +62,9 @@ def _sync_hset(
 
 
 async def _async_hset(
-    client: AsyncStateClient, name: str, mapping: Mapping[FieldT, EncodableT],
+    client: AsyncStateClient,
+    name: str,
+    mapping: Mapping[FieldT, EncodableT],
     operation: Callable[[AsyncStateClient, str, Mapping[FieldT, EncodableT]], Awaitable[int]],
 ) -> None:
     try:
@@ -153,17 +157,13 @@ class AgentRunRecord(BaseModel):
 class AgentStateStore(Protocol):
     def persist_plan(self, record: AgentPlanRecord) -> PlanPersistenceResult: ...
 
-    def save_plan(self, record: AgentPlanRecord) -> None:
-        ...
+    def save_plan(self, record: AgentPlanRecord) -> None: ...
 
-    def load_plan(self, *, run_id: str, plan_hash: str) -> AgentPlanRecord:
-        ...
+    def load_plan(self, *, run_id: str, plan_hash: str) -> AgentPlanRecord: ...
 
-    def latest_plan_for_run(self, *, run_id: str) -> AgentPlanRecord | None:
-        ...
+    def latest_plan_for_run(self, *, run_id: str) -> AgentPlanRecord | None: ...
 
-    def ping(self) -> None:
-        ...
+    def ping(self) -> None: ...
 
 
 class InMemoryAgentStateStore:
@@ -256,6 +256,7 @@ class RedisAgentStateStore:
     :ivar ttl_seconds: The time-to-live (TTL) in seconds for the stored plans.
     :type ttl_seconds: int
     """
+
     def __init__(
         self,
         *,
@@ -452,6 +453,7 @@ class AsyncRedisAgentStateStore:
     :ivar ttl_seconds: Time-to-Live (TTL) duration in seconds for stored plans.
     :type ttl_seconds: int
     """
+
     def __init__(self, *, client: AsyncStateClient, ttl_seconds: int = DEFAULT_PLAN_TTL_SECONDS) -> None:
         self._client = client
         self._ttl_seconds = ttl_seconds
@@ -467,7 +469,9 @@ class AsyncRedisAgentStateStore:
             raise _ExpiryNotApplied(key)
         done.append("expiry")
         latest_key = _latest_plan_key(run_id=record.run_id)
-        await _async_hset(self._client, latest_key, {"plan_hash": record.plan_hash}, lambda native, name, values: native.hset(name, mapping=values))
+        await _async_hset(
+            self._client, latest_key, {"plan_hash": record.plan_hash}, lambda native, name, values: native.hset(name, mapping=values)
+        )
         done.append("pointer")
         if not await self._client.expire(latest_key, self._ttl_seconds):
             raise _ExpiryNotApplied(latest_key)

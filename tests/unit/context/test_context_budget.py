@@ -25,7 +25,10 @@ def test_the_plans_forecast_for_d3s_entry():
     assert D3_USABLE == 229_376
     policy = plan_budget(D3_USABLE, input_target_usd=Decimal("0.008192"), input_usd_per_million=Decimal("0.50"), cache_write=True)
     assert (policy.name, policy.ceiling, policy.target) == ("model-aware", 32_768, 13_107)
-    assert plan_budget(D3_USABLE, input_target_usd=Decimal("0.008192"), input_usd_per_million=Decimal("0.50"), cache_write=False).target == 16_384
+    assert (
+        plan_budget(D3_USABLE, input_target_usd=Decimal("0.008192"), input_usd_per_million=Decimal("0.50"), cache_write=False).target
+        == 16_384
+    )
     assert legacy_budget(D3_USABLE) == 16_384
 
 
@@ -59,13 +62,13 @@ def test_a_target_must_be_a_positive_decimal(bad):
 @pytest.mark.parametrize(
     "ceiling, target, required, expected",
     [
-        (32_768, 13_107, 0, 13_107),           # nothing required: the soft target
-        (32_768, 13_107, 2_000, 13_107),       # ordinary fit: the target, the floor not binding
-        (32_768, 13_107, 12_500, 13_524),      # the floor gives 1,024 of room above the required text
-        (32_768, 13_107, 20_000, 21_024),      # required over the target: required wins, floor only
-        (32_768, 13_107, 32_000, 32_768),      # the floor uses only the room there is
-        (32_768, 13_107, 32_768, 32_768),      # equality: whole, no optional room
-        (32_768, 40_000, 0, 32_768),           # a target above the ceiling is clipped
+        (32_768, 13_107, 0, 13_107),  # nothing required: the soft target
+        (32_768, 13_107, 2_000, 13_107),  # ordinary fit: the target, the floor not binding
+        (32_768, 13_107, 12_500, 13_524),  # the floor gives 1,024 of room above the required text
+        (32_768, 13_107, 20_000, 21_024),  # required over the target: required wins, floor only
+        (32_768, 13_107, 32_000, 32_768),  # the floor uses only the room there is
+        (32_768, 13_107, 32_768, 32_768),  # equality: whole, no optional room
+        (32_768, 40_000, 0, 32_768),  # a target above the ceiling is clipped
     ],
 )
 def test_chosen_budget(ceiling, target, required, expected):
@@ -85,7 +88,9 @@ def test_the_staged_route_gives_the_plans_forecast_and_the_d3_target_its_own(tmp
     assert attachment_limits(trusted_snapshot(), haiku).pack_budget == BudgetPolicy("model-aware", 32_768, 19_660, 16_384)
     override = tmp_path / "override.yaml"
     override.write_text(f'models:\n  {haiku}:\n    context_budget: {{input_target_usd: "0.008192"}}\n', encoding="utf-8")
-    staged = attachment_limits(load_registry(packaged_defaults(), override), haiku).pack_budget  # a trusted layer, as the evaluator composes
+    staged = attachment_limits(
+        load_registry(packaged_defaults(), override), haiku
+    ).pack_budget  # a trusted layer, as the evaluator composes
     assert staged == BudgetPolicy("model-aware", 32_768, 13_107, 16_384)
 
 
@@ -98,7 +103,9 @@ def test_escalation_keeps_the_budget_the_pack_was_prepared_with():
     assert attached.pack_budget == BudgetPolicy("legacy", 275, None)  # no budget on the attachment: legacy on its usable input
     prepared = BudgetPolicy("model-aware", 275, 200)
     attached._attachment = replace(attached._attachment, pack_budget=prepared)  # noqa: SLF001 - as bound before preparation
-    attached.escalate_attachment(replace(attached._attachment, model_id="test/strong", usable_input_tokens=5_000, pack_budget=BudgetPolicy("legacy", 1_250, None)))  # noqa: SLF001
+    attached.escalate_attachment(
+        replace(attached._attachment, model_id="test/strong", usable_input_tokens=5_000, pack_budget=BudgetPolicy("legacy", 1_250, None))
+    )  # noqa: SLF001
     assert attached.model_id == "test/strong" and attached.pack_budget == prepared
 
 
@@ -111,8 +118,26 @@ def _pack(required_bytes: int, *, budget: int, target: int | None):
     import hashlib
 
     digest = hashlib.sha256(body).hexdigest()
-    ranked = [Ranked(Hit(id=str(i), kind="symbol", path="opt.py", file_hash=digest, symbol=f"f{i}", signature=f"def f{i}()", start_line=2 * i + 1, end_line=2 * i + 2), 1 / (60 + i), {"lexical": i + 1}) for i in range(2000)]
-    return assemble_pack(required=("req.py",), ranked=ranked, read=files.get, estimate=lambda t: len(t.encode()), budget_tokens=budget, target_tokens=target)
+    ranked = [
+        Ranked(
+            Hit(
+                id=str(i),
+                kind="symbol",
+                path="opt.py",
+                file_hash=digest,
+                symbol=f"f{i}",
+                signature=f"def f{i}()",
+                start_line=2 * i + 1,
+                end_line=2 * i + 2,
+            ),
+            1 / (60 + i),
+            {"lexical": i + 1},
+        )
+        for i in range(2000)
+    ]
+    return assemble_pack(
+        required=("req.py",), ranked=ranked, read=files.get, estimate=lambda t: len(t.encode()), budget_tokens=budget, target_tokens=target
+    )
 
 
 def test_without_a_target_the_pack_is_unchanged_and_with_one_it_uses_the_chosen_budget():
@@ -177,9 +202,15 @@ def test_the_runner_hands_the_packers_budget_to_the_memory_turn(tmp_path):
     class Memory:
         def assemble(self, **kwargs):
             seen.update(kwargs)
-            return WorkspaceContextResult(text="", max_total_bytes=16_384, used_bytes=0, prioritized_paths=(), omitted_paths=(), diagnostics=())
+            return WorkspaceContextResult(
+                text="", max_total_bytes=16_384, used_bytes=0, prioritized_paths=(), omitted_paths=(), diagnostics=()
+            )
 
-    packer = type("Packer", (), {"memory": Memory(), "model_id": "m", "estimate_request": staticmethod(len), "usable_input_tokens": 229_376, "pack_budget": budget})()
+    packer = type(
+        "Packer",
+        (),
+        {"memory": Memory(), "model_id": "m", "estimate_request": staticmethod(len), "usable_input_tokens": 229_376, "pack_budget": budget},
+    )()
     runner = AgentRunner(gateway_client=object(), model="m")
     request = AgentRunRequest(run_id="r", task="t", execution_mode=ExecutionMode.CHAT, workspace_root=tmp_path, max_cost_usd=Decimal("0"))
     runner._turn_context(request, "t", packer)  # noqa: SLF001
@@ -198,9 +229,19 @@ def test_the_memory_turns_assemble_passes_the_target_to_retrieval(monkeypatch, t
     monkeypatch.setattr(memory_session, "blocking_from_diagnostics", lambda _d: (None, None))
     seen: dict = {}
     turn = object.__new__(memory_session.MemoryTurn)
-    policy = type("P", (), {"forget_ignore_files": staticmethod(lambda: None), "root": tmp_path})()  # assemble reads whole paths from the root (main's #634)
-    turn._session = type("S", (), {"policy": policy, "foreground": staticmethod(contextlib.nullcontext), "listing_for": staticmethod(lambda _r: ()),  # noqa: SLF001
-                                   "hints_for": staticmethod(lambda _s: ())})()
+    policy = type(
+        "P", (), {"forget_ignore_files": staticmethod(lambda: None), "root": tmp_path}
+    )()  # assemble reads whole paths from the root (main's #634)
+    turn._session = type(
+        "S",
+        (),
+        {
+            "policy": policy,
+            "foreground": staticmethod(contextlib.nullcontext),
+            "listing_for": staticmethod(lambda _r: ()),  # noqa: SLF001
+            "hints_for": staticmethod(lambda _s: ()),
+        },
+    )()
     turn._scope = None  # noqa: SLF001
     turn._capture_buffers = lambda _r: None  # noqa: SLF001
 
@@ -210,13 +251,26 @@ def test_the_memory_turns_assemble_passes_the_target_to_retrieval(monkeypatch, t
 
     turn._retrieve = retrieve  # noqa: SLF001
     turn._today = lambda **_k: "today"  # noqa: SLF001
-    assert turn.assemble(run_id="r", task="t", selection_text="t", model_id="m", estimate=len, usable_input_tokens=229_376,
-                         pack_budget=BudgetPolicy("model-aware", 32_768, 13_107, 16_384), overview_path="big.py") == "today"
+    assert (
+        turn.assemble(
+            run_id="r",
+            task="t",
+            selection_text="t",
+            model_id="m",
+            estimate=len,
+            usable_input_tokens=229_376,
+            pack_budget=BudgetPolicy("model-aware", 32_768, 13_107, 16_384),
+            overview_path="big.py",
+        )
+        == "today"
+    )
     # Plan 12.14 Task 3: a summary target still reaches the pack when a caller names one; Plan 12.15: the legacy floor does too.
     assert seen == {"budget": 32_768, "target": 13_107, "overview": "big.py", "legacy": 16_384}
 
 
 def test_the_model_aware_ceiling_holds_for_the_whole_pack_including_its_joiners():
     """Sizes chosen so that some pack fills its optional room exactly: without the joiner charge one of them goes over (QB3's 19,552 of 19,551)."""
-    over = [n for n in range(1_000, 1_060) if (pack := _pack(n, budget=32_768, target=13_107)).tokens > pack.budget_tokens or not pack.complete]
+    over = [
+        n for n in range(1_000, 1_060) if (pack := _pack(n, budget=32_768, target=13_107)).tokens > pack.budget_tokens or not pack.complete
+    ]
     assert over == []

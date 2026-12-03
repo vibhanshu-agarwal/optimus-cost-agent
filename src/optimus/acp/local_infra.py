@@ -71,10 +71,14 @@ RETIRED_AGENT_ENVIRON_KEYS = frozenset(
         "OPTIMUS_EXTRA_GATEWAY_ORIGINS",
     }
 )
-_AGENT_ENVIRON_EXCLUDED_KEYS = LOCAL_PROVIDER_KEY_NAMES | {
-    "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY",
-    "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET",
-} | RETIRED_AGENT_ENVIRON_KEYS
+_AGENT_ENVIRON_EXCLUDED_KEYS = (
+    LOCAL_PROVIDER_KEY_NAMES
+    | {
+        "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY",
+        "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET",
+    }
+    | RETIRED_AGENT_ENVIRON_KEYS
+)
 
 _REDIS_CONTAINER_NAME = "optimus-redis"
 _REDIS_IMAGE = "redis:8"
@@ -181,7 +185,7 @@ def _tcp_reachable(host: str, port: int, *, timeout: float = 1.0) -> bool:
 def _docker_daemon_reachable(docker: str) -> bool:
     try:
         result = subprocess.run([docker, "ps"], capture_output=True, text=True, check=False, timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return False
     return result.returncode == 0
 
@@ -200,7 +204,7 @@ def _container_exists(docker: str, name: str, *, host: str | None = None) -> boo
             check=False,
             timeout=5,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return False
     return name in result.stdout.split()
 
@@ -215,7 +219,7 @@ def _docker_published_port_owners(docker: str, port: int, *, host: str | None = 
             check=False,
             timeout=5,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return []
     if result.returncode != 0:
         return []
@@ -238,7 +242,7 @@ def _container_redis_run_id(docker: str) -> str | None:
             check=False,
             timeout=10,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return None
     if result.returncode != 0:
         return None
@@ -252,8 +256,15 @@ def _container_redis_run_id(docker: str) -> str | None:
 def _redis_run_id(host: str, port: int, *, tls: bool) -> str | None:
     """The run_id the server at ``host:port`` reports, from one attempt within the probe's bound; None for anything that
     is not a Redis answering INFO. Built from the address only, so no URL option can lengthen or retry it."""
-    client = redis.Redis(host=host, port=port, ssl=tls, socket_timeout=_REDIS_PROBE_SECONDS,
-                         socket_connect_timeout=_REDIS_PROBE_SECONDS, retry=Retry(NoBackoff(), 0), decode_responses=True)
+    client = redis.Redis(
+        host=host,
+        port=port,
+        ssl=tls,
+        socket_timeout=_REDIS_PROBE_SECONDS,
+        socket_connect_timeout=_REDIS_PROBE_SECONDS,
+        retry=Retry(NoBackoff(), 0),
+        decode_responses=True,
+    )
     try:
         run_id = client.info("server").get("run_id")
     except Exception:  # noqa: BLE001 - a refused, stalled or malformed reply proves nothing; the caller refuses
@@ -289,7 +300,7 @@ def _redis_endpoint(redis_url: str) -> tuple[str, int, bool] | None:
     try:
         options = parse_redis_url(redis_url)
         return str(options.get("host", "localhost")), int(options.get("port", 6379)), options.get("connection_class") is RedisSSLConnection
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return None
 
 
@@ -303,7 +314,7 @@ def _redis_host_is_local(host: str, port: int) -> bool:
     try:
         addresses = {str(info[4][0]).split("%")[0] for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
         return any(ipaddress.ip_address(address).is_loopback for address in addresses)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return False
 
 
@@ -357,7 +368,7 @@ def _phoenix_health_ready(url: str) -> bool:
     try:
         with open_http_url(url, timeout=1.0) as response:
             return 200 <= int(getattr(response, "status", 200)) < 300
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+    except urllib.error.URLError, TimeoutError, OSError, ValueError:
         return False
 
 
@@ -370,7 +381,7 @@ def _docker_container_image(docker: str, name: str, *, host: str | None = None) 
             check=False,
             timeout=5,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return None
     if result.returncode != 0:
         return None
@@ -409,9 +420,10 @@ def _local_docker_endpoint(docker: str) -> str | None:
     socket, or a named pipe on this machine (`//./pipe/...`, not `//server/pipe/...`). None otherwise. A remote engine's
     port bindings say nothing about this machine's ports."""
     try:
-        result = subprocess.run([docker, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
-                                capture_output=True, text=True, check=False, timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
+        result = subprocess.run(
+            [docker, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], capture_output=True, text=True, check=False, timeout=5
+        )
+    except OSError, subprocess.TimeoutExpired:
         return None
     endpoint = result.stdout.strip()
     parsed = urlparse(endpoint)
@@ -424,10 +436,15 @@ def _phoenix_binding_conflict(docker: str, host: str) -> str | None:
     expected image, and the local engine ``host`` holds exactly 127.0.0.1:6006 for it now. Docker binds that address
     exclusively, so while it does, nothing else can answer there."""
     try:
-        result = subprocess.run([*_pinned(docker, host), "inspect", "--type", "container", _PHOENIX_CONTAINER_NAME],
-                                capture_output=True, text=True, check=False, timeout=10)
+        result = subprocess.run(
+            [*_pinned(docker, host), "inspect", "--type", "container", _PHOENIX_CONTAINER_NAME],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
         view: dict[str, Any] | None = json.loads(result.stdout)[0] if result.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError, TypeError):
+    except OSError, subprocess.TimeoutExpired, ValueError, IndexError, TypeError:
         view = None
     if not isinstance(view, dict):
         return f"{_PHOENIX_CONTAINER_NAME} does not exist"
@@ -523,9 +540,7 @@ def ensure_local_phoenix(*, log: Callable[[str], None] = _noop_log) -> str:
         time.sleep(_POLL_INTERVAL_SECONDS)
     raise LocalInfrastructureError(
         code="PHOENIX_NOT_READY",
-        user_message=(
-            f"{_PHOENIX_CONTAINER_NAME} did not become healthy at {_PHOENIX_HEALTHZ_URL} in time."
-        ),
+        user_message=(f"{_PHOENIX_CONTAINER_NAME} did not become healthy at {_PHOENIX_HEALTHZ_URL} in time."),
     )
 
 
@@ -551,7 +566,10 @@ class LocalGatewayProcess:
                 if self.process is None or self.process.poll() is not None:
                     return
                 self._stop_thread = threading.Thread(
-                    target=copy_context().run, args=(self._stop_owned_process,), name="optimus-gateway-stop", daemon=False,
+                    target=copy_context().run,
+                    args=(self._stop_owned_process,),
+                    name="optimus-gateway-stop",
+                    daemon=False,
                 )
                 try:
                     self._stop_thread.start()
@@ -606,7 +624,9 @@ def gateway_accounting(
     return accounting_dir, accounting_literal(accounting_dir, current)
 
 
-def gateway_memory_index(config_root: Path, approved: str | None, *, log: Callable[[str], None] = _noop_log) -> tuple[Path | None, str | None]:
+def gateway_memory_index(
+    config_root: Path, approved: str | None, *, log: Callable[[str], None] = _noop_log
+) -> tuple[Path | None, str | None]:
     """Plan 12.10 (ADR-037): the context index's root and the literal the Gateway's manifest binds, when the configuration
     found there is the approved one. Otherwise the Gateway serves no index, and the launch keeps today's context."""
     root = memory_index_root(config_root)
@@ -622,7 +642,9 @@ def gateway_memory_index(config_root: Path, approved: str | None, *, log: Callab
     return root, memory_index_literal(root, current)
 
 
-def gateway_memory_store(config_root: Path, approved: str | None, *, log: Callable[[str], None] = _noop_log) -> tuple[Path | None, str | None]:
+def gateway_memory_store(
+    config_root: Path, approved: str | None, *, log: Callable[[str], None] = _noop_log
+) -> tuple[Path | None, str | None]:
     """Plan 12.11 (ADR-042): the memory store's root and the literal the Gateway's manifest binds, when the configuration found
     there is the approved one. Otherwise the Gateway serves no memory store, and the launch runs without memory."""
     root = memory_store_root(config_root)
@@ -653,31 +675,61 @@ class MemoryRedisStatus:
 def _memory_container_view(docker: str, name: str) -> dict[str, Any] | None:
     try:
         result = subprocess.run([docker, "inspect", "--type", "container", name], capture_output=True, text=True, check=False, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return None
     if result.returncode != 0:
         return None
     try:
         view: dict[str, Any] = json.loads(result.stdout)[0]
-    except (ValueError, IndexError, TypeError):
+    except ValueError, IndexError, TypeError:
         return None
     return view
 
 
 def _memory_server_args(config: MemoryIndexConfig) -> list[str]:
     # At the ceiling writes are refused and searches keep answering. Redis's default returns zero results there, which reads as "nothing found".
-    return ["redis-server", "--aclfile", "/etc/redis/users.acl", "--appendonly", "yes", "--appendfsync", "everysec",
-            "--save", "300 1", "--maxmemory", f"{config.maxmemory_mb}mb", "--maxmemory-policy", "noeviction", "--search-on-oom", "IGNORE"]
+    return [
+        "redis-server",
+        "--aclfile",
+        "/etc/redis/users.acl",
+        "--appendonly",
+        "yes",
+        "--appendfsync",
+        "everysec",
+        "--save",
+        "300 1",
+        "--maxmemory",
+        f"{config.maxmemory_mb}mb",
+        "--maxmemory-policy",
+        "noeviction",
+        "--search-on-oom",
+        "IGNORE",
+    ]
 
 
 def _memory_store_server_args(config: MemoryStoreConfig) -> list[str]:
     # Accepted memory is never evicted: at maxmemory writes are refused, and the Gateway stops new saves before that. Every write
     # is fsynced (ADR-042): under everysec a confirmed save waited about a second, and one writer confirmed one save a second.
-    return ["redis-server", "--aclfile", "/etc/redis/users.acl", "--appendonly", "yes", "--appendfsync", "always",
-            "--save", "300 1", "--maxmemory", f"{config.maxmemory_mb}mb", "--maxmemory-policy", "noeviction"]
+    return [
+        "redis-server",
+        "--aclfile",
+        "/etc/redis/users.acl",
+        "--appendonly",
+        "yes",
+        "--appendfsync",
+        "always",
+        "--save",
+        "300 1",
+        "--maxmemory",
+        f"{config.maxmemory_mb}mb",
+        "--maxmemory-policy",
+        "noeviction",
+    ]
 
 
-def _memory_container_conflict(view: Mapping[str, Any], config: _DedicatedRedisConfig, acl_path: Path, server_args: list[str]) -> str | None:
+def _memory_container_conflict(
+    view: Mapping[str, Any], config: _DedicatedRedisConfig, acl_path: Path, server_args: list[str]
+) -> str | None:
     """Why an existing container is not the one setup described, or None. Optimus never adopts or replaces another's."""
     settings = view.get("Config") or {}
     host = view.get("HostConfig") or {}
@@ -695,7 +747,11 @@ def _memory_container_conflict(view: Mapping[str, Any], config: _DedicatedRedisC
         return "it has another memory limit"
     if settings.get("Cmd") != server_args:
         return "it runs Redis with other settings"
-    acl = [(mount.get("Type"), mount.get("Source"), mount.get("ReadOnly")) for mount in host.get("Mounts") or [] if mount.get("Target") == "/etc/redis/users.acl"]
+    acl = [
+        (mount.get("Type"), mount.get("Source"), mount.get("ReadOnly"))
+        for mount in host.get("Mounts") or []
+        if mount.get("Target") == "/etc/redis/users.acl"
+    ]
     if acl != [("bind", str(acl_path.resolve()), True)]:
         return "it does not use the configured ACL file"
     return None
@@ -704,11 +760,16 @@ def _memory_container_conflict(view: Mapping[str, Any], config: _DedicatedRedisC
 def _memory_volume_conflict(docker: str, config: _DedicatedRedisConfig) -> str | None:
     """Create the labelled volume, or confirm the one here is ours. Create is idempotent, so concurrent launches agree."""
     try:
-        subprocess.run([docker, "volume", "create", "--label", f"{_MEMORY_RESOURCE_LABEL}={config.resource}", config.volume],
-                       capture_output=True, text=True, check=False, timeout=15)
+        subprocess.run(
+            [docker, "volume", "create", "--label", f"{_MEMORY_RESOURCE_LABEL}={config.resource}", config.volume],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
         result = subprocess.run([docker, "volume", "inspect", config.volume], capture_output=True, text=True, check=False, timeout=10)
         labels = json.loads(result.stdout)[0].get("Labels") or {}
-    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError, TypeError):
+    except OSError, subprocess.TimeoutExpired, ValueError, IndexError, TypeError:
         return "its volume could not be read"
     return None if labels.get(_MEMORY_RESOURCE_LABEL) == config.resource else "its volume belongs to something else"
 
@@ -723,7 +784,9 @@ def ensure_memory_redis(root: Path, *, start: bool = True, log: Callable[[str], 
         return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc.code})")
     if config is None:
         return MemoryRedisStatus("off" if refusal is None else "conflict", refusal or "")
-    return _ensure_dedicated_redis(config, root / MEMORY_INDEX_ACL_NAME, _memory_server_args(config), "the context index", start=start, log=log)
+    return _ensure_dedicated_redis(
+        config, root / MEMORY_INDEX_ACL_NAME, _memory_server_args(config), "the context index", start=start, log=log
+    )
 
 
 def ensure_memory_store_redis(root: Path, *, start: bool = True, log: Callable[[str], None] = _noop_log) -> MemoryRedisStatus:
@@ -734,7 +797,9 @@ def ensure_memory_store_redis(root: Path, *, start: bool = True, log: Callable[[
         return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc.code})")
     if config is None:
         return MemoryRedisStatus("off" if refusal is None else "conflict", refusal or "")
-    return _ensure_dedicated_redis(config, root / MEMORY_STORE_ACL_NAME, _memory_store_server_args(config), "the memory store", start=start, log=log)
+    return _ensure_dedicated_redis(
+        config, root / MEMORY_STORE_ACL_NAME, _memory_store_server_args(config), "the memory store", start=start, log=log
+    )
 
 
 def _ensure_dedicated_redis(
@@ -758,13 +823,30 @@ def _ensure_dedicated_redis(
         if volume_conflict is not None:
             return MemoryRedisStatus("conflict", volume_conflict)
         log(f"optimus-agent: creating {config.container} for {feature}...")
-        run = [docker, "run", "-d", "--name", config.container, "--label", f"{_MEMORY_RESOURCE_LABEL}={config.resource}",
-               "--restart", "no", "-p", f"{config.host}:{config.port}:6379", "--memory", f"{config.maxmemory_mb + _MEMORY_HEADROOM_MB}m",
-               "-v", f"{config.volume}:/data", "--mount", f"type=bind,src={acl_path.resolve()},dst=/etc/redis/users.acl,readonly",
-               config.image, *server_args]
+        run = [
+            docker,
+            "run",
+            "-d",
+            "--name",
+            config.container,
+            "--label",
+            f"{_MEMORY_RESOURCE_LABEL}={config.resource}",
+            "--restart",
+            "no",
+            "-p",
+            f"{config.host}:{config.port}:6379",
+            "--memory",
+            f"{config.maxmemory_mb + _MEMORY_HEADROOM_MB}m",
+            "-v",
+            f"{config.volume}:/data",
+            "--mount",
+            f"type=bind,src={acl_path.resolve()},dst=/etc/redis/users.acl,readonly",
+            config.image,
+            *server_args,
+        ]
         try:
             subprocess.run(run, capture_output=True, text=True, check=False, timeout=120)
-        except (OSError, subprocess.TimeoutExpired):
+        except OSError, subprocess.TimeoutExpired:
             return MemoryRedisStatus("unavailable", "the container could not be created in time")
         view = _memory_container_view(docker, config.container)  # a concurrent launch may have won the name; either way it is checked
     if view is None:
@@ -777,7 +859,7 @@ def _ensure_dedicated_redis(
             return MemoryRedisStatus("unavailable", "the container is stopped")
         try:
             subprocess.run([docker, "start", config.container], capture_output=True, text=True, check=False, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
+        except OSError, subprocess.TimeoutExpired:
             return MemoryRedisStatus("unavailable", "the container could not be started in time")
     deadline = time.monotonic() + _REDIS_READY_TIMEOUT_SECONDS
     while True:
@@ -922,6 +1004,7 @@ def confirm_running_gateway(
     none at all, is left to pre-flight as before."""
     host, port = _gateway_destination(gateway_url)
     if _is_loopback(host) and _tcp_reachable(host, port):
+
         def confirm() -> bool:
             verify_local_gateway(gateway_url, api_key=api_key, hmac_key=hmac_key, expected=expected, log=log)
             return True
@@ -984,9 +1067,14 @@ def ensure_local_gateway(
         return None
 
     gateway_key = api_key or shared_secret
+
     def confirm_listener() -> bool:
         verify_local_gateway(
-            gateway_url, api_key=gateway_key, hmac_key=manifest_hmac_key, expected=expected_identity, log=log,
+            gateway_url,
+            api_key=gateway_key,
+            hmac_key=manifest_hmac_key,
+            expected=expected_identity,
+            log=log,
         )
         return True
 

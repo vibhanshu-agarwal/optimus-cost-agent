@@ -69,11 +69,7 @@ _REQUIRED_SESSION_ARTIFACTS = {
     "audit-snapshot.ndjson",
     "debug-snapshot.ndjson",
 }
-_ALLOWED_CORRELATION_TAG_FIELDS = {
-    name
-    for name, policy in LAUNCH_VARIABLE_POLICIES.items()
-    if policy.tier is LaunchVariableTier.SECRET
-}
+_ALLOWED_CORRELATION_TAG_FIELDS = {name for name, policy in LAUNCH_VARIABLE_POLICIES.items() if policy.tier is LaunchVariableTier.SECRET}
 _NONCE_RE = re.compile(r"^run_[0-9a-f]{24}$")
 _TAG_RE = re.compile(r"^[0-9a-f]{32}$")
 _CAPTURE_TIMEOUT_SECONDS = 900
@@ -87,16 +83,10 @@ def _sha256(path: Path) -> str:
 
 def _clean_capture_environment() -> dict[str, str]:
     """Keep process transport settings while excluding classified launch input."""
-    return {
-        name: value
-        for name, value in os.environ.items()
-        if not name.startswith("OPTIMUS_")
-    }
+    return {name: value for name, value in os.environ.items() if not name.startswith("OPTIMUS_")}
 
 
-def _run_capture(
-    *, workspace: Path, output_dir: Path, mode: str, nonce: str
-) -> subprocess.CompletedProcess[str]:
+def _run_capture(*, workspace: Path, output_dir: Path, mode: str, nonce: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             sys.executable,
@@ -139,9 +129,7 @@ def _verify_artifacts(output_dir: Path) -> None:
         timeout=_VERIFY_TIMEOUT_SECONDS,
         check=False,
     )
-    assert result.returncode == 0, (
-        f"evidence verification failed with exit code {result.returncode}"
-    )
+    assert result.returncode == 0, f"evidence verification failed with exit code {result.returncode}"
     assert "evidence manifest verified" in result.stderr
 
 
@@ -283,9 +271,7 @@ def test_unapproved_capture_leaves_fixture_unmutated(tmp_path: Path) -> None:
 
 
 def test_ordinary_session_evidence() -> None:
-    assert _EVIDENCE_WORKSPACE.is_dir(), (
-        "create C:/tmp/optimus-plan998-evidence and author its durable approval first"
-    )
+    assert _EVIDENCE_WORKSPACE.is_dir(), "create C:/tmp/optimus-plan998-evidence and author its durable approval first"
     roots = resolve_trusted_operator_roots(platform_name=sys.platform)
     identity = resolve_workspace_identity(_EVIDENCE_WORKSPACE)
     store = KeyringApprovalStore(
@@ -293,8 +279,7 @@ def test_ordinary_session_evidence() -> None:
         runtime_root=roots.approval_runtime_root,
     )
     assert store.read_durable(identity.digest) is not None, (
-        "run: uv run optimus-trust --workspace-root "
-        "C:/tmp/optimus-plan998-evidence approve --mode durable"
+        "run: uv run optimus-trust --workspace-root C:/tmp/optimus-plan998-evidence approve --mode durable"
     )
 
     fixture = _EVIDENCE_WORKSPACE / _SESSION_FIXTURE_FILENAME
@@ -306,20 +291,14 @@ def test_ordinary_session_evidence() -> None:
         mode="ordinary",
         nonce=nonce,
     )
-    assert result.returncode == 0, (
-        f"ordinary capture failed with exit code {result.returncode}"
-    )
+    assert result.returncode == 0, f"ordinary capture failed with exit code {result.returncode}"
 
     manifest, debug_records = _assert_common_session_evidence(
         output_dir=_ORDINARY_ARTIFACTS,
         expected_mode="ordinary",
         expected_nonce=nonce,
     )
-    comparison_records = [
-        record
-        for record in debug_records
-        if record.get("location") == "launch_authorization_comparison"
-    ]
+    comparison_records = [record for record in debug_records if record.get("location") == "launch_authorization_comparison"]
     assert manifest["elevated_comparison_record_present"] is False
     assert comparison_records == []
 
@@ -333,11 +312,7 @@ def test_elevated_session_evidence_verification() -> None:
         expected_mode="elevated",
         expected_nonce=nonce,
     )
-    comparison_records = [
-        record
-        for record in debug_records
-        if record.get("location") == "launch_authorization_comparison"
-    ]
+    comparison_records = [record for record in debug_records if record.get("location") == "launch_authorization_comparison"]
     assert manifest["elevated_comparison_record_present"] is True
     assert len(comparison_records) == 1
 
@@ -352,9 +327,7 @@ def test_elevated_session_evidence_verification() -> None:
 
 def test_plan996_ordinary_session_evidence_verification() -> None:
     """Verify Plan 9.96 Task 9 ordinary artifacts; does not drive a new session."""
-    assert _P996_ORDINARY_ARTIFACTS.is_dir(), (
-        "create C:/tmp/optimus-plan996-artifacts/ordinary via Task 9 ordinary capture first"
-    )
+    assert _P996_ORDINARY_ARTIFACTS.is_dir(), "create C:/tmp/optimus-plan996-artifacts/ordinary via Task 9 ordinary capture first"
     nonce = _P996_ORDINARY_NONCE_MARKER.read_text(encoding="utf-8").strip()
     assert _NONCE_RE.fullmatch(nonce), "ordinary nonce marker is absent or malformed"
 
@@ -363,20 +336,14 @@ def test_plan996_ordinary_session_evidence_verification() -> None:
         expected_mode="ordinary",
         expected_nonce=nonce,
     )
-    comparison_records = [
-        record
-        for record in debug_records
-        if record.get("location") == "launch_authorization_comparison"
-    ]
+    comparison_records = [record for record in debug_records if record.get("location") == "launch_authorization_comparison"]
     assert manifest["elevated_comparison_record_present"] is False
     assert comparison_records == []
 
 
 def test_plan996_elevated_session_evidence_verification() -> None:
     """Verify Plan 9.96 Task 9 elevated artifacts; does not author or consume a grant."""
-    assert _P996_ELEVATED_ARTIFACTS.is_dir(), (
-        "create C:/tmp/optimus-plan996-artifacts/elevated via Task 9 elevated capture first"
-    )
+    assert _P996_ELEVATED_ARTIFACTS.is_dir(), "create C:/tmp/optimus-plan996-artifacts/elevated via Task 9 elevated capture first"
     nonce = _P996_ELEVATED_NONCE_MARKER.read_text(encoding="utf-8").strip()
     assert _NONCE_RE.fullmatch(nonce), "elevated nonce marker is absent or malformed"
 
@@ -385,11 +352,7 @@ def test_plan996_elevated_session_evidence_verification() -> None:
         expected_mode="elevated",
         expected_nonce=nonce,
     )
-    comparison_records = [
-        record
-        for record in debug_records
-        if record.get("location") == "launch_authorization_comparison"
-    ]
+    comparison_records = [record for record in debug_records if record.get("location") == "launch_authorization_comparison"]
     assert manifest["elevated_comparison_record_present"] is True
     assert len(comparison_records) == 1
 

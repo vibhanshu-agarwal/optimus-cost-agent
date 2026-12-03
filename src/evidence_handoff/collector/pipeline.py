@@ -41,9 +41,7 @@ def _validate_batch(context: RunContext, batch: CollectionBatch) -> CollectionBa
     if len(artifacts_by_role) != len(batch.artifacts):
         raise ValueError("artifact_role_collision")
 
-    ordered = tuple(
-        sorted(batch.observations, key=lambda item: (item.sequence, item.monotonic_offset_ns))
-    )
+    ordered = tuple(sorted(batch.observations, key=lambda item: (item.sequence, item.monotonic_offset_ns)))
     previous_offset: int | None = None
     normalized: list[Observation] = []
     for observation in ordered:

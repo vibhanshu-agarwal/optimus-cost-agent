@@ -46,8 +46,16 @@ def remove_released_resources() -> None:
 
 def settings() -> dict[str, Any]:
     # 512 MiB with the container's 512 MiB headroom: the released 1 GiB cap
-    return {"image": IMAGE, "container": CONTAINER, "volume": VOLUME, "host": "127.0.0.1", "port": PORT, "user": "optimus-memory",
-            "maxmemory_mb": 512, "admission_ceiling_mb": 384}
+    return {
+        "image": IMAGE,
+        "container": CONTAINER,
+        "volume": VOLUME,
+        "host": "127.0.0.1",
+        "port": PORT,
+        "user": "optimus-memory",
+        "maxmemory_mb": 512,
+        "admission_ceiling_mb": 384,
+    }
 
 
 @dataclass

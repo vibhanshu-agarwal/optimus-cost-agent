@@ -12,25 +12,29 @@ RequestTransport = Literal["framed", "ndjson"]
 HandlerOutcome = Literal["pending", "returned_result", "returned_error", "raised", "cancelled"]
 DeliveryOutcome = Literal["not_attempted", "outside_dispatch", "pending", "flushed", "not_flushed", "failed", "cancelled"]
 
-APPROVED_METHOD_CATEGORIES = frozenset({
-    "initialize",
-    "session/new",
-    "session/load",
-    "session/prompt",
-    "session/set_mode",
-    "session/set_config_option",
-})
+APPROVED_METHOD_CATEGORIES = frozenset(
+    {
+        "initialize",
+        "session/new",
+        "session/load",
+        "session/prompt",
+        "session/set_mode",
+        "session/set_config_option",
+    }
+)
 
-_FRAMED_METHODS = frozenset({
-    "optimus.ping",
-    "optimus.gateway.responses",
-    "optimus.evidence.search",
-    "optimus.evidence.extract",
-    "optimus.evidence.package_lookup",
-    "optimus.evidence.security_advisory",
-    "optimus.agent.run",
-    "optimus.mutation.writeFile",
-})
+_FRAMED_METHODS = frozenset(
+    {
+        "optimus.ping",
+        "optimus.gateway.responses",
+        "optimus.evidence.search",
+        "optimus.evidence.extract",
+        "optimus.evidence.package_lookup",
+        "optimus.evidence.security_advisory",
+        "optimus.agent.run",
+        "optimus.mutation.writeFile",
+    }
+)
 
 
 def diagnostic_method(method: object, transport: RequestTransport) -> str:

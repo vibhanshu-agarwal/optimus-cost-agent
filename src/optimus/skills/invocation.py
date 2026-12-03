@@ -74,6 +74,7 @@ class SkillInvocationPolicy:
         of custom time sources for testing and other purposes.
     :type now: Callable[[], datetime] | None
     """
+
     def __init__(
         self,
         *,

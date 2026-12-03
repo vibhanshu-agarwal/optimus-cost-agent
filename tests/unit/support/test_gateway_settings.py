@@ -35,6 +35,4 @@ def test_gateway_env_includes_loopback_contract():
         "OPTIMUS_GATEWAY_URL": LOOPBACK_GATEWAY_URL,
         "OPTIMUS_API_KEY": "opt-test",
     }
-    assert gateway_env(extra={"OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379/0"})[
-        "OPTIMUS_REDIS_URL"
-    ] == "redis://127.0.0.1:6379/0"
+    assert gateway_env(extra={"OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379/0"})["OPTIMUS_REDIS_URL"] == "redis://127.0.0.1:6379/0"

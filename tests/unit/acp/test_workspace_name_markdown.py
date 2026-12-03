@@ -69,7 +69,12 @@ class _Recording(_RealRunner):
 @pytest.mark.parametrize(
     ("code", "name", "body", "raw"),
     [
-        ("WORKSPACE_REFERENCE_NOT_READABLE", "data.py", bytes([0xE9, 0xFF, 0x00]), "Workspace reference '{t}/data.py' cannot be read safely: not UTF-8 text."),
+        (
+            "WORKSPACE_REFERENCE_NOT_READABLE",
+            "data.py",
+            bytes([0xE9, 0xFF, 0x00]),
+            "Workspace reference '{t}/data.py' cannot be read safely: not UTF-8 text.",
+        ),
         (
             "REQUIRED_WORKSPACE_FILE_TOO_LARGE",
             "big.py",

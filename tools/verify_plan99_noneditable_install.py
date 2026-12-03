@@ -116,9 +116,7 @@ def validate_live_prerequisites(
         except Exception:
             shared_secret = None
         if not shared_secret:
-            raise VerificationError(
-                "live mode requires a keyring shared secret or config_root/.env.gateway"
-            )
+            raise VerificationError("live mode requires a keyring shared secret or config_root/.env.gateway")
 
 
 def assert_no_secret_values(text: str, *, secret_values: Sequence[str]) -> None:
@@ -277,11 +275,7 @@ def _extraction_probe(*, python: Path, workspace: Path, env: dict[str, str], ven
 
 
 def _ambient_secret_values(env: dict[str, str]) -> tuple[str, ...]:
-    return tuple(
-        value
-        for key, value in env.items()
-        if ("KEY" in key or "SECRET" in key) and value
-    )
+    return tuple(value for key, value in env.items() if ("KEY" in key or "SECRET" in key) and value)
 
 
 def _assert_output_clean(
@@ -332,7 +326,9 @@ def _offline(args: argparse.Namespace) -> dict[str, object]:
         config_root=config_root,
         secret_values=HOSTILE_FIXTURE_SECRETS,
     )
-    extraction = _extraction_probe(python=python, workspace=workspace, env=env, venv_root=venv, repo_root=Path(__file__).resolve().parents[1])
+    extraction = _extraction_probe(
+        python=python, workspace=workspace, env=env, venv_root=venv, repo_root=Path(__file__).resolve().parents[1]
+    )
     return {
         "wheel": wheel.name,
         "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
@@ -353,18 +349,14 @@ def _write_agent_wrapper(agent: Path, workspace: Path, *, windows: bool) -> Path
         wrapper = workspace / "run-isolated-optimus-agent.cmd"
         provider_clears = "\n".join(f"set {name}=" for name in _PROVIDER_KEY_NAMES)
         wrapper.write_text(
-            "@echo off\n"
-            f"{provider_clears}\n"
-            f"call \"{agent}\" %*\n",
+            f'@echo off\n{provider_clears}\ncall "{agent}" %*\n',
             encoding="utf-8",
         )
     else:
         wrapper = workspace / "run-isolated-optimus-agent.sh"
         unset_names = " ".join(_PROVIDER_KEY_NAMES)
         wrapper.write_text(
-            "#!/bin/sh\n"
-            f"unset {unset_names}\n"
-            f"exec \"{agent}\" \"$@\"\n",
+            f'#!/bin/sh\nunset {unset_names}\nexec "{agent}" "$@"\n',
             encoding="utf-8",
         )
         wrapper.chmod(0o700)
@@ -430,9 +422,7 @@ def _live(args: argparse.Namespace) -> dict[str, object]:
     version = version_result.stdout + version_result.stderr
     workspace = args.scratch_root.resolve() / "live-workspace"
     workspace.mkdir(parents=True, exist_ok=True)
-    agent = installed_script_path(
-        args.scratch_root.resolve() / "venv", "optimus-agent", windows=sys.platform == "win32"
-    )
+    agent = installed_script_path(args.scratch_root.resolve() / "venv", "optimus-agent", windows=sys.platform == "win32")
     if not agent.is_file():
         raise VerificationError("offline install did not produce the isolated optimus-agent")
     wrapper = _write_agent_wrapper(agent, workspace, windows=sys.platform == "win32")
@@ -464,11 +454,7 @@ def _live(args: argparse.Namespace) -> dict[str, object]:
         raise VerificationError("live config root is not the external operator-config root")
     # Use the live acpx workspace, not the offline probe workspace — R5 log ownership.
     gateway_log = workspace / ".optimus" / "local-gateway.log"
-    gateway_status = (
-        f"gateway started; logging to {gateway_log}"
-        if gateway_log.exists()
-        else "gateway reused; no new log"
-    )
+    gateway_status = f"gateway started; logging to {gateway_log}" if gateway_log.exists() else "gateway reused; no new log"
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(
         "# Plan 9.9 operator packaging evidence\n\n"
@@ -498,9 +484,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             rendered = json.dumps(evidence, sort_keys=True)
             assert_no_secret_values(
                 rendered,
-                secret_values=(*HOSTILE_FIXTURE_SECRETS, *_ambient_secret_values(_safe_env(
-                    config_root=args.scratch_root.resolve() / "operator-config"
-                ))),
+                secret_values=(
+                    *HOSTILE_FIXTURE_SECRETS,
+                    *_ambient_secret_values(_safe_env(config_root=args.scratch_root.resolve() / "operator-config")),
+                ),
             )
             if args.report:
                 args.report.parent.mkdir(parents=True, exist_ok=True)

@@ -56,7 +56,9 @@ def _snapshot(tmp_path: Path, *, ceiling: int):
 def _wire_tokens(snapshot, prompt: str) -> int:
     """The Gateway's own complete-input estimate: one framed user message, no tools."""
     profile = snapshot.policy.estimators[snapshot.policy.models[MODEL].route.estimator]
-    request = PackedModelRequest(model_id=MODEL, messages=(Message(role="user", content=prompt),), tools_json="", output_cap=ACCEPTED_SUMMARY_OUTPUT_TOKENS)
+    request = PackedModelRequest(
+        model_id=MODEL, messages=(Message(role="user", content=prompt),), tools_json="", output_cap=ACCEPTED_SUMMARY_OUTPUT_TOKENS
+    )
     return estimate_complete_input(request, profile).tokens
 
 
@@ -106,7 +108,9 @@ def test_the_wrapped_maintenance_input_at_the_accepted_envelope_fits_the_enabled
 def test_equality_is_admitted_and_one_over_is_refused_with_zero_upstream_attempts(tmp_path: Path, slack: int, admitted: bool) -> None:
     engine_text = _engine_text_at_the_envelope()
     probe = _snapshot(tmp_path, ceiling=262_144)
-    exact = _wire_tokens(probe, build_summary_prompt(engine_text)) + ACCEPTED_SUMMARY_OUTPUT_TOKENS  # usable input == the wrapped input exactly
+    exact = (
+        _wire_tokens(probe, build_summary_prompt(engine_text)) + ACCEPTED_SUMMARY_OUTPUT_TOKENS
+    )  # usable input == the wrapped input exactly
     snapshot = _snapshot(tmp_path, ceiling=exact + slack)
 
     result, receipts, gateway, upstream = _summarize(snapshot, engine_text)

@@ -41,7 +41,11 @@ IDENTITY = MaintenanceIdentity(
     quantizations=("fp8",), strategy="compaction", revision_digest="a" * 64, registry_hash="b" * 64,
 )  # fmt: skip
 REQUEST = MaintenanceRequest(
-    input_text="synthetic ordinary history", covered_turn_ids=(1,), max_output_tokens=300, prompt_version=PROMPT_VERSION, format_version=SUMMARY_FORMAT
+    input_text="synthetic ordinary history",
+    covered_turn_ids=(1,),
+    max_output_tokens=300,
+    prompt_version=PROMPT_VERSION,
+    format_version=SUMMARY_FORMAT,
 )
 
 
@@ -95,7 +99,11 @@ def test_the_summary_receipt_keeps_the_original_usage_and_the_bound_identity() -
     assert (stage.input_tokens, stage.output_tokens, stage.cached_tokens) == (23, 11, 7)
     assert (stage.provider, stage.resolved_provider, stage.resolved_model, stage.provider_request_id) == ("fake", "Fake", "model-a", "pr-1")
     assert (stage.requested_model, stage.role, stage.route, stage.reasoning, stage.quantizations) == (
-        "model-a", "summarizer", ("endpoint-a",), "low", ("fp8",)
+        "model-a",
+        "summarizer",
+        ("endpoint-a",),
+        "low",
+        ("fp8",),
     )
     assert (stage.strategy, stage.revision_digest, stage.registry_hash) == ("compaction", "a" * 64, "b" * 64)
 
@@ -147,7 +155,11 @@ def test_a_known_summary_attempt_reaches_the_shared_ledger_exactly_once(request,
 
     [entry] = service.provider_ledger.entries
     assert (entry.run_id, entry.service, entry.gateway_request_id, entry.billing_units, entry.cost_usd) == (
-        "s:1", "context.summary", "summary-gw", 34, Decimal("0.004")
+        "s:1",
+        "context.summary",
+        "summary-gw",
+        34,
+        Decimal("0.004"),
     )
     assert (entry.input_tokens, entry.output_tokens, entry.cached_tokens, entry.reasoning_tokens) == (23, 11, 7, 2)
     assert service.provider_ledger.total_cost_usd(run_id="s:1") == settlement.settle_turn("s:1").known_subtotal_usd
@@ -234,11 +246,20 @@ def test_a_route_that_is_not_the_trusted_registrys_is_refused_at_configuration(t
 def test_a_registry_identity_other_than_the_trusted_snapshot_is_refused(tmp_path) -> None:
     snapshot = _snapshot(tmp_path)
     route = SummarizerRoute(
-        model_id="cn/alpha", role="summarizer", route=("alpha-cloud/fp8", "alpha-backup/bf16"), reasoning="high", quantizations=("fp8", "bf16")
+        model_id="cn/alpha",
+        role="summarizer",
+        route=("alpha-cloud/fp8", "alpha-backup/bf16"),
+        reasoning="high",
+        quantizations=("fp8", "bf16"),
     )
     factory = gateway_summarizer_factory(gateway_client=_ok(), route=route, snapshot=snapshot, disclosure_key=b"k")
     identity = dataclasses.replace(
-        IDENTITY, model_id="cn/alpha", route=route.route, reasoning="high", quantizations=route.quantizations, registry_hash=snapshot.effective_hash
+        IDENTITY,
+        model_id="cn/alpha",
+        route=route.route,
+        reasoning="high",
+        quantizations=route.quantizations,
+        registry_hash=snapshot.effective_hash,
     )
     assert factory(identity, lambda text: True) is not None
 

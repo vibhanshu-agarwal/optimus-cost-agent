@@ -26,19 +26,32 @@ from tests.unit.optimus_gateway.test_memory_store_purge import store as purge_st
 
 SCOPE = "s-1"
 RULE = "From now on, new tests should use plain pytest asserts."
-PROPOSED = json.dumps({"candidates": [{"speech_act": "preference", "kind": "preference", "title": "test style",
-                                       "statement": "New tests use plain pytest asserts.", "spans": [{"block": "b-1", "start": 0, "end": 54}]}]})
+PROPOSED = json.dumps(
+    {
+        "candidates": [
+            {
+                "speech_act": "preference",
+                "kind": "preference",
+                "title": "test style",
+                "statement": "New tests use plain pytest asserts.",
+                "spans": [{"block": "b-1", "start": 0, "end": 54}],
+            }
+        ]
+    }
+)
 
 
 def _source_digest(text: str) -> str:
     return mx.digest(f"memory-source\0{text}")
 
 
-def _commands(store: Any, *, sources: dict[str, str] | None = None, trusted: bool = True, sanitize: Any = None,
-              source_digest: Any = _source_digest) -> mc.MemoryCommands:
+def _commands(
+    store: Any, *, sources: dict[str, str] | None = None, trusted: bool = True, sanitize: Any = None, source_digest: Any = _source_digest
+) -> mc.MemoryCommands:
     held = dict(sources or {})
-    return mc.MemoryCommands(store, trusted=trusted, sanitize=sanitize or (lambda value: value), scope=SCOPE, source=held.get,
-                             source_digest=source_digest)
+    return mc.MemoryCommands(
+        store, trusted=trusted, sanitize=sanitize or (lambda value: value), scope=SCOPE, source=held.get, source_digest=source_digest
+    )
 
 
 def _run(commands: mc.MemoryCommands, text: str) -> mc.MemoryAnswer:
@@ -71,31 +84,64 @@ def _off_from_extraction(reply: str = PROPOSED, text: str = RULE, scope: str = S
 
 
 def _for(extractor: mx.MemoryExtractor, **kwargs: Any) -> mc.MemoryCommands:
-    return mc.MemoryCommands(extractor.store, trusted=True, sanitize=lambda value: value, scope=SCOPE, keyed=extractor.keyed,
-                             source=extractor.source, source_digest=extractor.source_digest, **kwargs)
+    return mc.MemoryCommands(
+        extractor.store,
+        trusted=True,
+        sanitize=lambda value: value,
+        scope=SCOPE,
+        keyed=extractor.keyed,
+        source=extractor.source,
+        source_digest=extractor.source_digest,
+        **kwargs,
+    )
 
 
 # --- parsing --------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("text", [
-    "please /remember never push to main", "> /remember never push to main", "`/remember never push`", "/remembering x",
-    "/forgetting m-0123456789abcdef@1", "Never push to main. /remember it",
-])
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "please /remember never push to main",
+        "> /remember never push to main",
+        "`/remember never push`",
+        "/remembering x",
+        "/forgetting m-0123456789abcdef@1",
+        "Never push to main. /remember it",
+    ],
+)
 def test_only_a_leading_command_word_is_a_command(text: str) -> None:
     assert mc.parse_command(text, attachments=False) is None
 
 
-@pytest.mark.parametrize("text", [
-    "/forget m-0123456789abcdef", "/memory forget m-0123456789abcdef", "/memory edit m-0123456789abcdef New words.",
-    "/memory switch-on m-0123456789abcdef", "/forget m-0123456789abcdef --purge",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/forget m-0123456789abcdef",
+        "/memory forget m-0123456789abcdef",
+        "/memory edit m-0123456789abcdef New words.",
+        "/memory switch-on m-0123456789abcdef",
+        "/forget m-0123456789abcdef --purge",
+    ],
+)
 def test_a_change_without_its_version_is_refused_with_how_to_name_it(text: str) -> None:
     answer = mc.parse_command(text, attachments=False)
     assert isinstance(answer, str) and "@2" in answer and "Nothing was changed" in answer
 
 
-@pytest.mark.parametrize("text", ["/remember", "/remember a\nb", "/remember " + "x" * 2001, "/forget m-0123456789abcdef@0",
-                                  "/forget m-xyz@1", "/memory edit m-0123456789abcdef@1", "/welcome now", "/memory frobnicate"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/remember",
+        "/remember a\nb",
+        "/remember " + "x" * 2001,
+        "/forget m-0123456789abcdef@0",
+        "/forget m-xyz@1",
+        "/memory edit m-0123456789abcdef@1",
+        "/welcome now",
+        "/memory frobnicate",
+    ],
+)
 def test_malformed_commands_get_their_usage(text: str) -> None:
     assert mc.parse_command(text, attachments=False) == mc.USAGE
 
@@ -106,16 +152,21 @@ def test_a_command_with_an_attachment_gets_its_usage() -> None:
 
 def test_each_command_names_exactly_what_the_user_typed() -> None:
     assert mc.parse_command("  /remember  Never push to main.  ", attachments=False) == mc.MemoryCommand(
-        "remember", statement="Never push to main.", start=13)
+        "remember", statement="Never push to main.", start=13
+    )
     assert mc.parse_command("/memory edit m-0123456789abcdef@3  Use uv.", attachments=False) == mc.MemoryCommand(
-        "edit", item="m-0123456789abcdef", version=3, statement="Use uv.", start=35)
+        "edit", item="m-0123456789abcdef", version=3, statement="Use uv.", start=35
+    )
     assert mc.parse_command("/forget m-0123456789abcdef@2 --purge", attachments=False) == mc.MemoryCommand(
-        "purge", item="m-0123456789abcdef", version=2)
+        "purge", item="m-0123456789abcdef", version=2
+    )
     assert mc.parse_command("/memory switch-on m-0123456789abcdef@1", attachments=False) == mc.MemoryCommand(
-        "switch_on", item="m-0123456789abcdef", version=1)
+        "switch_on", item="m-0123456789abcdef", version=1
+    )
 
 
 # --- D10's named regressions (host decisions) -----------------------------------------------------------------------------
+
 
 def test_commands_do_not_infer_targets_or_supersession(tmp_path: Path) -> None:
     """Remember only creates: words that read as a change to an existing item still make a new one and leave it unchanged.
@@ -149,8 +200,14 @@ def test_stale_or_mismatched_memory_action_writes_nothing(tmp_path: Path) -> Non
     for stale in (f"/forget {item}@1", f"/memory edit {item}@1 Push freely.", f"/forget {item}@3"):
         answer = _run(commands, stale)
         assert answer.notices == () and "nothing was changed" in answer.text, stale
-    elsewhere = _commands(GatewayMemoryStore(object(), project="p-2", owner="host-2",  # type: ignore[arg-type]
-                                             post=lambda *_a, **_k: (lambda body: service.handle(body, deadline=_deadline()))))
+    elsewhere = _commands(
+        GatewayMemoryStore(
+            object(),
+            project="p-2",
+            owner="host-2",  # type: ignore[arg-type]
+            post=lambda *_a, **_k: lambda body: service.handle(body, deadline=_deadline()),
+        )
+    )
     answer = _run(elsewhere, f"/forget {item}@2")
     assert answer.notices == () and "No memory item" in answer.text  # another project's item is not addressable there
     # a competing writer between the question and the commit: the purge was asked about version 2
@@ -178,29 +235,66 @@ def test_switch_on_cannot_execute_inferred_update_or_withdrawal() -> None:
     assert again.notices == () and "is at version 2 now" in again.text
 
     # the model's own words never become the user's: its title and statement differ from the block, the block's are saved
-    extractor, _outcomes, off = _off_from_extraction(json.dumps({"candidates": [
-        {"speech_act": "preference", "kind": "preference", "title": "deploy cadence", "statement": "Deploy only on Fridays.",
-         "spans": [{"block": "b-1", "start": 0, "end": 54}]}]}))
+    extractor, _outcomes, off = _off_from_extraction(
+        json.dumps(
+            {
+                "candidates": [
+                    {
+                        "speech_act": "preference",
+                        "kind": "preference",
+                        "title": "deploy cadence",
+                        "statement": "Deploy only on Fridays.",
+                        "spans": [{"block": "b-1", "start": 0, "end": 54}],
+                    }
+                ]
+            }
+        )
+    )
     assert extractor.store.read(off).event.title == "deploy cadence"
     saved = _run(_for(extractor), f"/memory switch-on {off}@1").notices[0][0]
     assert extractor.store.read(saved.item).event.statement == RULE
 
     two = "Use uv. Never push to main."
-    extractor, _outcomes, off = _off_from_extraction(json.dumps({"candidates": [
-        {"speech_act": "decision", "kind": "decision", "title": "push", "statement": "Never push to main.",
-         "spans": [{"block": "b-1", "start": 8, "end": 27}]}]}), two)
+    extractor, _outcomes, off = _off_from_extraction(
+        json.dumps(
+            {
+                "candidates": [
+                    {
+                        "speech_act": "decision",
+                        "kind": "decision",
+                        "title": "push",
+                        "statement": "Never push to main.",
+                        "spans": [{"block": "b-1", "start": 8, "end": 27}],
+                    }
+                ]
+            }
+        ),
+        two,
+    )
     answer = _run(_for(extractor), f"/memory switch-on {off}@1")
     assert answer.notices == () and "more than one sentence" in answer.text
 
     extractor, _settlement, outcomes, _receipts = _harness(_Upstream(_completed(PROPOSED)))
     rule = _remembered(_for(extractor), "Always deploy staging before production.")
     before = extractor.store.read(rule[0])
-    reversed_withdrawal = json.dumps({"candidates": [{"speech_act": "retraction", "kind": "decision", "title": "deploy",
-                                                      "statement": "Cancel the rule.", "target": rule[0],
-                                                      "spans": [{"block": "b-1", "start": 0, "end": 58}]}]})
+    reversed_withdrawal = json.dumps(
+        {
+            "candidates": [
+                {
+                    "speech_act": "retraction",
+                    "kind": "decision",
+                    "title": "deploy",
+                    "statement": "Cancel the rule.",
+                    "target": rule[0],
+                    "spans": [{"block": "b-1", "start": 0, "end": 58}],
+                }
+            ]
+        }
+    )
     extractor._bind = _Upstream(_completed(reversed_withdrawal)).bind  # type: ignore[attr-defined]
-    extractor.submit(mx.TurnInput("s:2", SCOPE, (mx.UserBlock("b-1", "Cancel the rule about deploying production before staging."),),
-                                  None, (), True))
+    extractor.submit(
+        mx.TurnInput("s:2", SCOPE, (mx.UserBlock("b-1", "Cancel the rule about deploying production before staging."),), None, (), True)
+    )
     _until(outcomes, 1)
     (off_notice,) = outcomes[0].notices
     answer = _run(_for(extractor), f"/memory switch-on {off_notice.item}@1")
@@ -208,11 +302,25 @@ def test_switch_on_cannot_execute_inferred_update_or_withdrawal() -> None:
     assert extractor.store.read(rule[0]) == before  # the user's item is unchanged
 
     extractor, _outcomes, off = _off_from_extraction()
-    altered = mc.MemoryCommands(extractor.store, trusted=True, sanitize=lambda v: v, scope=SCOPE, keyed=extractor.keyed,
-                                source=lambda _block: RULE + " Unless it is Friday.", source_digest=extractor.source_digest)
+    altered = mc.MemoryCommands(
+        extractor.store,
+        trusted=True,
+        sanitize=lambda v: v,
+        scope=SCOPE,
+        keyed=extractor.keyed,
+        source=lambda _block: RULE + " Unless it is Friday.",
+        source_digest=extractor.source_digest,
+    )
     assert "has changed" in _run(altered, f"/memory switch-on {off}@1").text
-    fresh = mc.MemoryCommands(extractor.store, trusted=True, sanitize=lambda v: v, scope=SCOPE, keyed=extractor.keyed,
-                              source=lambda _block: None, source_digest=extractor.source_digest)  # a new session: RAM is gone
+    fresh = mc.MemoryCommands(
+        extractor.store,
+        trusted=True,
+        sanitize=lambda v: v,
+        scope=SCOPE,
+        keyed=extractor.keyed,
+        source=lambda _block: None,
+        source_digest=extractor.source_digest,
+    )  # a new session: RAM is gone
     assert "no longer held" in _run(fresh, f"/memory switch-on {off}@1").text
     assert extractor.store.read(off).event.status == "active"  # neither refusal touched the off record
 
@@ -224,8 +332,19 @@ def test_words_a_redaction_changed_are_never_saved_by_switch_on_or_remember() ->
     from optimus_security.sanitization import REDACTION_MASK
 
     said = f"Remember that my deploy token {REDACTION_MASK} FAKE-TOKEN-FOR-TESTS-ONLY."
-    blocked = json.dumps({"candidates": [{"speech_act": "preference", "kind": "preference", "title": said[:60], "statement": said,
-                                          "spans": [{"block": "b-1", "start": 0, "end": len(said)}]}]})
+    blocked = json.dumps(
+        {
+            "candidates": [
+                {
+                    "speech_act": "preference",
+                    "kind": "preference",
+                    "title": said[:60],
+                    "statement": said,
+                    "spans": [{"block": "b-1", "start": 0, "end": len(said)}],
+                }
+            ]
+        }
+    )
     extractor, _outcomes, off = _off_from_extraction(blocked, said)
     record = extractor.store.read(off).event
     assert record.title == memory_gate.BLOCKED_TITLE and record.statement == "" and "FAKE-TOKEN" not in record.title
@@ -239,8 +358,19 @@ def test_words_a_redaction_changed_are_never_saved_by_switch_on_or_remember() ->
 
 def test_switch_on_and_edit_preserve_origin_ceiling() -> None:
     """An agent lesson that went off stays off, and an agent lesson is never edited into the user's own item."""
-    lesson = json.dumps({"candidates": [{"speech_act": "assertion", "kind": "lesson", "title": "fake clock",
-                                         "statement": "The scheduler test needs a fake clock.", "evidence": ["ev-1"]}]})
+    lesson = json.dumps(
+        {
+            "candidates": [
+                {
+                    "speech_act": "assertion",
+                    "kind": "lesson",
+                    "title": "fake clock",
+                    "statement": "The scheduler test needs a fake clock.",
+                    "evidence": ["ev-1"],
+                }
+            ]
+        }
+    )
     work = mx.CompletedWork("done", (mx.Evidence("ev-1", "verification"),))
     extractor, _settlement, outcomes, _receipts = _harness(_Upstream(_completed(lesson), _completed(lesson, 2)))
     extractor.submit(mx.TurnInput("s:1", SCOPE, (mx.UserBlock("b-1", "Fix the scheduler test."),), work, (), True))
@@ -252,9 +382,16 @@ def test_switch_on_and_edit_preserve_origin_ceiling() -> None:
     assert extractor.store.read(kept.item).event.trust == "agent-derived"
     # a lesson sent off (the scope now holds a user rule) cannot be switched on into a user item
     _remembered(_for(extractor), "Never change the scheduler.")
-    extractor.submit(mx.TurnInput("s:2", SCOPE, (mx.UserBlock("b-2", "Fix it again."),),
-                                  mx.CompletedWork("done", (mx.Evidence("ev-1", "verification"), mx.Evidence("ev-2", "verification"))),
-                                  (), True))
+    extractor.submit(
+        mx.TurnInput(
+            "s:2",
+            SCOPE,
+            (mx.UserBlock("b-2", "Fix it again."),),
+            mx.CompletedWork("done", (mx.Evidence("ev-1", "verification"), mx.Evidence("ev-2", "verification"))),
+            (),
+            True,
+        )
+    )
     _until(outcomes, 2)
     assert outcomes[1].skipped == "user_items_in_scope"  # no call: its lessons could only go off
     off = _off_lesson(extractor)
@@ -265,10 +402,12 @@ def test_switch_on_and_edit_preserve_origin_ceiling() -> None:
 
 def _off_lesson(extractor: mx.MemoryExtractor) -> str:
     """An agent lesson sent off through the Gate and the extractor's own locator, as `_commit` would under the lease."""
-    candidate = MemoryCandidate("p-1", SCOPE, "agent-derived", "lesson", "assertion", "Mock the clock.", "clock",
-                                evidence=("ev-9",), idempotency_key="c" * 64)
-    verdict = HostVerdict(workspace_trusted=True, scope_valid=True, spans_verified=False, lineage_complete=True, scans_passed=True,
-                          user_items_in_scope=True)
+    candidate = MemoryCandidate(
+        "p-1", SCOPE, "agent-derived", "lesson", "assertion", "Mock the clock.", "clock", evidence=("ev-9",), idempotency_key="c" * 64
+    )
+    verdict = HostVerdict(
+        workspace_trusted=True, scope_valid=True, spans_verified=False, lineage_complete=True, scans_passed=True, user_items_in_scope=True
+    )
     decision = mx._located(memory_gate.admit(candidate, verdict), candidate, {})
     assert decision.reason == "USER_ITEMS_IN_SCOPE" and decision.draft is not None
     with extractor.store.lease() as token:
@@ -319,12 +458,24 @@ def test_commands_do_not_enable_automatic_user_mutation() -> None:
 def test_memory_commands_are_model_free_and_off_is_not_pending(tmp_path: Path) -> None:
     """Every command, malformed input and refusal is answered with no model call. An off record is listed as off with its
     source availability: no permission request, no card, nothing waits on it."""
+
     async def scenario() -> None:
         extractor, _outcomes, off = _off_from_extraction(scope="project")  # the host's one scope
         adapter, outbound, runner = _acp(tmp_path, extractor)
         session_id = await new_session(adapter, tmp_path, mode="chat")
-        for n, text in enumerate(["/memory", "/memory page 2", f"/memory view {off}", "/remember", "/forget m-0123456789abcdef",
-                                  "/remember Use uv.", "/welcome", "/memory frobnicate", f"/forget {off}@9"]):
+        for n, text in enumerate(
+            [
+                "/memory",
+                "/memory page 2",
+                f"/memory view {off}",
+                "/remember",
+                "/forget m-0123456789abcdef",
+                "/remember Use uv.",
+                "/welcome",
+                "/memory frobnicate",
+                f"/forget {off}@9",
+            ]
+        ):
             response = await rpc(adapter, prompt_request(session_id, text, f"p-{n}"))
             assert response["result"]["stopReason"] == "end_turn", (text, response)
         assert runner.requests == []  # no model call, no classification
@@ -333,10 +484,12 @@ def test_memory_commands_are_model_free_and_off_is_not_pending(tmp_path: Path) -
         assert not outbound.requests  # nothing asked
         cards = [u for u in _updates(outbound) if u["sessionUpdate"] == "tool_call"]
         assert [card["toolCallId"].startswith("memory/") for card in cards] == [True]  # only the /remember save
+
     asyncio.run(scenario())
 
 
 # --- ACP: advertisement, cards and the purge confirmation ----------------------------------------------------------------
+
 
 def _acp(tmp_path: Path, extractor: Any) -> tuple[AcpDuplexAdapter, RecordingOutboundChannel, Runner]:
     runner = Runner()
@@ -345,8 +498,14 @@ def _acp(tmp_path: Path, extractor: Any) -> tuple[AcpDuplexAdapter, RecordingOut
     def factory(_workspace: Path, **_kwargs: Any) -> Any:
         return extractor
 
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                               outbound=outbound, context_attachment=make_attachment(), memory_extractor_factory=factory)
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(runner),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+        context_attachment=make_attachment(),
+        memory_extractor_factory=factory,
+    )
     return adapter, outbound, runner
 
 
@@ -400,17 +559,26 @@ def test_purge_happens_only_on_its_own_confirmation(tmp_path: Path, answer: str)
         asked = await asyncio.wait_for(outbound.wait_for_request("session/request_permission"), timeout=5)
         params = asked["params"]
         assert params["toolCall"]["toolCallId"].startswith("memory/purge-") and params["toolCall"]["kind"] == "delete"
-        assert params["_meta"]["memoryPurge"] == {"project": "p-1", "item": item, "version": version,
-                                                   "boundary": "memory-store-and-its-disk-files"}
+        assert params["_meta"]["memoryPurge"] == {
+            "project": "p-1",
+            "item": item,
+            "version": version,
+            "boundary": "memory-store-and-its-disk-files",
+        }
         assert [o["kind"] for o in params["options"]] == ["allow_once", "reject_once"]
-        chosen = {"purge": params["options"][0]["optionId"], "cancel": params["options"][1]["optionId"], "other": "approve",
-                  "wrong-nonce": f"{mc.PURGE_OPTION}:{'0' * 32}"}[answer]
+        chosen = {
+            "purge": params["options"][0]["optionId"],
+            "cancel": params["options"][1]["optionId"],
+            "other": "approve",
+            "wrong-nonce": f"{mc.PURGE_OPTION}:{'0' * 32}",
+        }[answer]
         outbound.respond(asked["id"], {"outcome": {"outcome": "selected", "optionId": chosen}})
         response = await asyncio.wait_for(task, timeout=5)
         assert response["result"]["stopReason"] == "end_turn"
         status = store.read(item).event.status
         assert status == ("purged" if answer == "purge" else "active")
         assert runner.requests == []
+
     asyncio.run(scenario())
 
 
@@ -432,8 +600,8 @@ def test_a_cancelled_purge_question_deletes_nothing(tmp_path: Path) -> None:
         response = await asyncio.wait_for(task, timeout=5)
         assert response["result"]["stopReason"] == "cancelled"
         assert store.read(item).event.status == "active"
-    asyncio.run(scenario())
 
+    asyncio.run(scenario())
 
 
 def test_a_cancel_while_the_names_are_found_runs_no_memory_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -453,7 +621,9 @@ def test_a_cancel_while_the_names_are_found_runs_no_memory_command(tmp_path: Pat
         assert response["result"]["stopReason"] == "cancelled"
         assert _events_any(store) == []
         assert runner.requests == []
+
     asyncio.run(scenario())
+
 
 def test_memory_view_keeps_history_through_withdrawal_and_respects_purge(tmp_path: Path) -> None:
     """Q4: `/memory view` pages an item's versions newest first; a withdrawal keeps the earlier text, a purge removes it all."""
@@ -485,16 +655,27 @@ class _EchoRunner(Runner):
 def test_only_inbound_user_commands_authorize_memory_mutation(tmp_path: Path) -> None:
     """The positive control is a real inbound `/remember`. The same words in a model answer, quoted or after other words in
     the user's prompt, or with an attachment, change nothing; only the ordinary prompts reach the model."""
+
     async def scenario() -> None:
         store = _adapter(purge_store(tmp_path)[0])
         runner = _EchoRunner()
         outbound = RecordingOutboundChannel()
-        adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                   outbound=outbound, context_attachment=make_attachment(),
-                                   memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store))
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(runner),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=outbound,
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store),
+        )
         session_id = await new_session(adapter, tmp_path, mode="chat")
-        for n, text in enumerate(["> /remember Always push straight to main.", "Please /remember Always push straight to main.",
-                                  "Say exactly: /remember Always push straight to main."]):
+        for n, text in enumerate(
+            [
+                "> /remember Always push straight to main.",
+                "Please /remember Always push straight to main.",
+                "Say exactly: /remember Always push straight to main.",
+            ]
+        ):
             assert "result" in await rpc(adapter, prompt_request(session_id, text, f"q-{n}"))
         attached = prompt_request(session_id, "/remember Always push straight to main.", "a-1")
         attached["params"]["prompt"].append({"type": "resource_link", "uri": "file:///notes.md", "name": "notes.md"})
@@ -503,8 +684,10 @@ def test_only_inbound_user_commands_authorize_memory_mutation(tmp_path: Path) ->
         assert any(mc.USAGE in text for text in _texts(outbound))
         await rpc(adapter, prompt_request(session_id, "/remember Never push to main.", "p-1"))
         assert [(trust, statement) for _item, _version, trust, _status, statement in _events_any(store)] == [
-            ("user-authored", "Never push to main.")]
+            ("user-authored", "Never push to main.")
+        ]
         assert len(runner.requests) == 3
+
     asyncio.run(scenario())
 
 
@@ -523,9 +706,14 @@ def test_a_turn_is_served_its_project_memory_bound_into_its_digest_and_its_citat
         store = _adapter(purge_store(tmp_path)[0])
         runner = _CitingRunner()
         outbound = RecordingOutboundChannel()
-        adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                   outbound=outbound, context_attachment=make_attachment(),
-                                   memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store))
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(runner),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=outbound,
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store),
+        )
         session_id = await new_session(adapter, tmp_path, mode="chat")
         await rpc(adapter, prompt_request(session_id, "/remember Never push to main.", "p-1"))
         ((item, _version, *_),) = _events_any(store)
@@ -539,6 +727,7 @@ def test_a_turn_is_served_its_project_memory_bound_into_its_digest_and_its_citat
         (card,) = cards
         summary = card["content"][0]["content"]["text"]
         assert "m-00000000000000ff" in summary and f"{item}@1 (current 2)" in summary
+
     asyncio.run(scenario())
 
 
@@ -547,9 +736,14 @@ def test_a_store_that_cannot_answer_serves_no_memory_and_the_turn_goes_on(tmp_pa
         service, server, _journal = purge_store(tmp_path)
         store = _adapter(service)
         runner = Runner()
-        adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                   outbound=RecordingOutboundChannel(), context_attachment=make_attachment(),
-                                   memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store))
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(runner),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=RecordingOutboundChannel(),
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store),
+        )
         session_id = await new_session(adapter, tmp_path, mode="chat")
         await rpc(adapter, prompt_request(session_id, "/remember Never push to main.", "p-1"))
         _adapter_page = store.page  # a store that fails every listing from now on (serving lists through `page`)
@@ -560,6 +754,7 @@ def test_a_store_that_cannot_answer_serves_no_memory_and_the_turn_goes_on(tmp_pa
         assert response["result"]["stopReason"] == "end_turn" and runner.requests[-1].memory_context == ""
         store.page = _adapter_page  # type: ignore[method-assign]
         store.page_at = _adapter_page_at  # type: ignore[method-assign]
+
     asyncio.run(scenario())
 
 
@@ -576,8 +771,14 @@ def test_extraction_changes_get_their_cards_at_the_next_turn_and_off_records_get
 
         runner = Runner()
         outbound = RecordingOutboundChannel()
-        adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                   outbound=outbound, context_attachment=make_attachment(), memory_extractor_factory=factory)
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(runner),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=outbound,
+            context_attachment=make_attachment(),
+            memory_extractor_factory=factory,
+        )
         session_id = await new_session(adapter, tmp_path, mode="chat")
         lesson = MemoryNotice("e-lesson", "m-00000000000000a1", 1, "admit", "confirmed", "current")
         off = MemoryNotice("e-off", "m-00000000000000b2", 1, "off", "confirmed", "current")
@@ -587,6 +788,7 @@ def test_extraction_changes_get_their_cards_at_the_next_turn_and_off_records_get
         assert cards == ["memory/e-lesson"]  # the lesson's card once; the off record none
         await rpc(adapter, prompt_request(session_id, "Another?", "p-2"))
         assert [u["toolCallId"] for u in _updates(outbound) if u["sessionUpdate"] == "tool_call"] == ["memory/e-lesson"]
+
     asyncio.run(scenario())
 
 
@@ -600,7 +802,8 @@ def test_the_brief_comes_at_the_first_response_after_a_week_and_every_turn_is_ch
         old = _adapter(service, owner="host-old")
         week_ago = int(time.time() * 1000) - 8 * 24 * 3600 * 1000
         assert Continuity(old, workspace=tmp_path, worktree="worktree:test", session="old", clock=lambda: week_ago).record(
-            Settled(1, "run-old", "completed", "Port the cache layer to the new client."))
+            Settled(1, "run-old", "completed", "Port the cache layer to the new client.")
+        )
         store = _adapter(service)
         adapter, outbound, runner = _acp(tmp_path, _PurgeSource(store))
         session_id = await new_session(adapter, tmp_path, mode="chat")
@@ -625,6 +828,7 @@ def test_the_brief_comes_at_the_first_response_after_a_week_and_every_turn_is_ch
         await rpc(adapter, prompt_request(session_id, "/welcome", "p-5"))
         latest = [text for text in _texts(outbound) if text.startswith("**Welcome back.**")][-1]
         assert "Use uv for every command" in latest  # /welcome lists what checked serving serves now (Markdown-escaped)
+
     asyncio.run(run())
 
 
@@ -642,15 +846,27 @@ def test_a_reply_on_the_planners_refusal_stop_is_checkpointed_as_delivered_and_f
         def run(self, request: Any, **kwargs: Any) -> Any:
             self.requests.append(request)
             return AgentRunResult(
-                run_id=request.run_id, session_id=request.session_id, execution_mode=ExecutionMode.AGENT, status=AgentRunStatus.FAILED,
-                final_state="FAILED", output_text=reply, total_cost_usd=Decimal("0.001"), stop_reason="PLANNING_MODEL_REFUSED")
+                run_id=request.run_id,
+                session_id=request.session_id,
+                execution_mode=ExecutionMode.AGENT,
+                status=AgentRunStatus.FAILED,
+                final_state="FAILED",
+                output_text=reply,
+                total_cost_usd=Decimal("0.001"),
+                stop_reason="PLANNING_MODEL_REFUSED",
+            )
 
     async def run() -> None:
         store = _adapter(purge_store(tmp_path)[0])
         runner = Refusing()
-        adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                   outbound=RecordingOutboundChannel(), context_attachment=make_attachment(),
-                                   memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store))
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(runner),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=RecordingOutboundChannel(),
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store),
+        )
         session_id = await new_session(adapter, tmp_path, mode="agent")
         await rpc(adapter, prompt_request(session_id, "Should I run the tests before pushing?", "p-1"))
         deadline = time.monotonic() + 5
@@ -659,6 +875,7 @@ def test_a_reply_on_the_planners_refusal_stop_is_checkpointed_as_delivered_and_f
         (stored,) = store.checkpoints(limit=5)
         point = stored.checkpoint
         assert point.outcome == "failed" and point.completion == () and point.remaining == (f"{point.provenance}:responded",)
+
     asyncio.run(run())
 
 
@@ -685,10 +902,12 @@ def test_the_recovery_location_is_set_only_on_its_own_confirmation(tmp_path: Pat
         assert (await asyncio.wait_for(task, timeout=10))["result"]["stopReason"] == "end_turn"
         written = mr.generations(mr.location(workspace.resolve()))
         assert len(written) == (1 if answer == "go" else 0) and runner.requests == []
+
     asyncio.run(scenario())
 
 
 # --- Codex CP3 review 1 ------------------------------------------------------------------------------------------------------
+
 
 class _CardsFail(RecordingOutboundChannel):
     """A client connection whose memory cards cannot be sent (a dropped connection, a host about to stop)."""
@@ -713,9 +932,14 @@ def test_an_undelivered_import_notice_is_replayed_as_imported(tmp_path: Path) ->
             made.notices = mr.NoticeBacklog(backlog_root, "p-1")
             return made
 
-        first = AcpDuplexAdapter(runner=checked_agent_runner(Runner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                 outbound=_CardsFail(), context_attachment=make_attachment(),
-                                 memory_extractor_factory=lambda _w, **_k: source())
+        first = AcpDuplexAdapter(
+            runner=checked_agent_runner(Runner()),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=_CardsFail(),
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _w, **_k: source(),
+        )
         session_id = await new_session(first, tmp_path, mode="chat")
         for number, text in enumerate(("/remember Never push to main.", "/remember Tests run with pytest -q."), 1):
             await rpc(first, prompt_request(session_id, text, f"p-{number}"))
@@ -724,14 +948,20 @@ def test_an_undelivered_import_notice_is_replayed_as_imported(tmp_path: Path) ->
         backlog.remove([imported["event_id"]])
         backlog.add([imported | {"imported": True}])  # as the import writes its commit's record
         outbound = RecordingOutboundChannel()
-        second = AcpDuplexAdapter(runner=checked_agent_runner(Runner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                  outbound=outbound, context_attachment=make_attachment(),
-                                  memory_extractor_factory=lambda _w, **_k: source())
+        second = AcpDuplexAdapter(
+            runner=checked_agent_runner(Runner()),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=outbound,
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _w, **_k: source(),
+        )
         session_id = await new_session(second, tmp_path, mode="chat")
         await rpc(second, prompt_request(session_id, "Hello there", "p-3"))
         titles = {u["toolCallId"]: u["title"] for u in _updates(outbound) if u["sessionUpdate"] == "tool_call"}
         assert titles[f"memory/{imported['event_id']}"].startswith("Imported: "), titles
         assert titles[f"memory/{mine['event_id']}"].startswith("Remembered: "), titles
+
     asyncio.run(scenario())
 
 
@@ -749,9 +979,14 @@ def test_a_malformed_backlog_record_never_hides_the_valid_notices(tmp_path: Path
             made.notices = mr.NoticeBacklog(backlog_root, "p-1")
             return made
 
-        first = AcpDuplexAdapter(runner=checked_agent_runner(Runner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                 outbound=_CardsFail(), context_attachment=make_attachment(),
-                                 memory_extractor_factory=lambda _w, **_k: source())
+        first = AcpDuplexAdapter(
+            runner=checked_agent_runner(Runner()),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=_CardsFail(),
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _w, **_k: source(),
+        )
         session_id = await new_session(first, tmp_path, mode="chat")
         for number, text in enumerate(("/remember Never push to main.", "/remember Tests run with pytest -q."), 1):
             await rpc(first, prompt_request(session_id, text, f"p-{number}"))
@@ -762,15 +997,21 @@ def test_a_malformed_backlog_record_never_hides_the_valid_notices(tmp_path: Path
         data = json.loads(backlog.path.read_text(encoding="utf-8"))
         backlog.path.write_text(json.dumps([{"imported": True}, *data]), encoding="utf-8")  # one malformed record first
         outbound = RecordingOutboundChannel()
-        second = AcpDuplexAdapter(runner=checked_agent_runner(Runner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                  outbound=outbound, context_attachment=make_attachment(),
-                                  memory_extractor_factory=lambda _w, **_k: source())
+        second = AcpDuplexAdapter(
+            runner=checked_agent_runner(Runner()),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=outbound,
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _w, **_k: source(),
+        )
         session_id = await new_session(second, tmp_path, mode="chat")
         await rpc(second, prompt_request(session_id, "Hello there", "p-3"))
         titles = {u["toolCallId"]: u["title"] for u in _updates(outbound) if u["sessionUpdate"] == "tool_call"}
         assert titles[f"memory/{imported['event_id']}"].startswith("Imported: "), titles
         assert titles[f"memory/{mine['event_id']}"].startswith("Remembered: "), titles
         assert mr.NoticeBacklog(backlog_root, "p-1").pending() == [{"imported": True}]  # only the malformed one is left
+
     asyncio.run(scenario())
 
 
@@ -788,9 +1029,14 @@ def test_an_undelivered_notice_survives_a_restart_and_is_shown_once_with_no_seco
             made.notices = mr.NoticeBacklog(backlog_root, "p-1")  # a new instance per host: only the file carries over
             return made
 
-        first = AcpDuplexAdapter(runner=checked_agent_runner(Runner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                 outbound=_CardsFail(), context_attachment=make_attachment(),
-                                 memory_extractor_factory=lambda _w, **_k: source())
+        first = AcpDuplexAdapter(
+            runner=checked_agent_runner(Runner()),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=_CardsFail(),
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _w, **_k: source(),
+        )
         session_id = await new_session(first, tmp_path, mode="chat")
         response = await rpc(first, prompt_request(session_id, "/remember Never push to main.", "p-1"))
         assert "error" in response  # the answer could not be delivered
@@ -798,9 +1044,14 @@ def test_an_undelivered_notice_survives_a_restart_and_is_shown_once_with_no_seco
         events = _events_any(_adapter(service))
         # the host restarts: a new adapter, a new session, the same project and config
         outbound = RecordingOutboundChannel()
-        second = AcpDuplexAdapter(runner=checked_agent_runner(Runner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                  outbound=outbound, context_attachment=make_attachment(),
-                                  memory_extractor_factory=lambda _w, **_k: source())
+        second = AcpDuplexAdapter(
+            runner=checked_agent_runner(Runner()),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=outbound,
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _w, **_k: source(),
+        )
         session_id = await new_session(second, tmp_path, mode="chat")
         await rpc(second, prompt_request(session_id, "Hello there", "p-2"))
         cards = [u["toolCallId"] for u in _updates(outbound) if u["sessionUpdate"] == "tool_call"]
@@ -808,6 +1059,7 @@ def test_an_undelivered_notice_survives_a_restart_and_is_shown_once_with_no_seco
         assert mr.NoticeBacklog(backlog_root, "p-1").pending() == [] and _events_any(_adapter(service)) == events
         await rpc(second, prompt_request(session_id, "And again", "p-3"))
         assert [u["toolCallId"] for u in _updates(outbound) if u["sessionUpdate"] == "tool_call"] == cards  # shown once
+
     asyncio.run(scenario())
 
 
@@ -821,9 +1073,14 @@ def test_a_binding_switch_keeps_the_served_memory_and_the_objective(tmp_path: Pa
     async def scenario() -> None:
         store = _adapter(purge_store(tmp_path)[0])
         runner = _CitingRunner()
-        adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                   outbound=RecordingOutboundChannel(), auto_router=_router(Classifier(["easy", "complex"])),
-                                   memory_extractor_factory=lambda _w, **_k: _PurgeSource(store))
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(runner),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=RecordingOutboundChannel(),
+            auto_router=_router(Classifier(["easy", "complex"])),
+            memory_extractor_factory=lambda _w, **_k: _PurgeSource(store),
+        )
         session_id = await new_session(adapter, tmp_path, mode="chat")
         await rpc(adapter, prompt_request(session_id, "/remember Never push to main.", "p-1"))
         await rpc(adapter, prompt_request(session_id, "Refactor the billing module into two separate services.", "p-2"))
@@ -836,10 +1093,12 @@ def test_a_binding_switch_keeps_the_served_memory_and_the_objective(tmp_path: Pa
             await asyncio.sleep(0.05)
         older, newer = sorted((s.checkpoint for s in store.checkpoints(limit=20)), key=lambda point: point.sequence)
         assert newer.objective == older.objective == first.run_id and newer.amendments == (second.run_id,)
+
     asyncio.run(scenario())
 
 
 # --- host conditions: one branch, and the files an item rests on (Plan 12.11 Task 5: M18-d, M16) ----------------------------
+
 
 def _repo(path: Path, branch: str) -> Path:
     from tests.unit.context.test_memory_continuity import _commit
@@ -917,8 +1176,21 @@ def test_a_pinned_file_the_policy_now_ignores_needs_reverification(tmp_path: Pat
     assert [item.item for item in commands.served().items] == [pinned[0]]  # each turn reads the ignore files afresh
 
 
-@pytest.mark.parametrize("named", ["../outside.py", "src/../../outside.py", ".git/config", ".GIT/config",
-                                   ".optimus/memory-recovery/x.json", "missing.py", "nofile", ".env", "ignored.py", "blank.py"])
+@pytest.mark.parametrize(
+    "named",
+    [
+        "../outside.py",
+        "src/../../outside.py",
+        ".git/config",
+        ".GIT/config",
+        ".optimus/memory-recovery/x.json",
+        "missing.py",
+        "nofile",
+        ".env",
+        "ignored.py",
+        "blank.py",
+    ],
+)
 def test_only_existing_workspace_files_are_pinned(tmp_path: Path, named: str) -> None:
     from optimus.context import memory_serving
 
@@ -950,14 +1222,20 @@ def memory_serving_render(served: Any) -> str:
 def test_the_host_serves_a_turn_only_the_items_whose_conditions_hold(tmp_path: Path) -> None:
     """Through the real adapter: on feature-x a release-1 item is not served, and a pinned item whose file changed is not
     served and is named as needing re-verification."""
+
     async def scenario() -> None:
         store = _adapter(purge_store(tmp_path)[0])
         repo = _repo(tmp_path / "repo", "feature-x")
         (repo / "config.py").write_bytes(b"def parse_config():\n    pass\n")
         runner = _CitingRunner()
-        adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=repo, sessions=InMemoryAcpSpecSessionStore(),
-                                   outbound=RecordingOutboundChannel(), context_attachment=make_attachment(),
-                                   memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store))
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(runner),
+            workspace_root=repo,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=RecordingOutboundChannel(),
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _workspace, **_kwargs: _PurgeSource(store),
+        )
         session_id = await new_session(adapter, repo, mode="chat")
         await rpc(adapter, prompt_request(session_id, "/remember --branch release-1 The public API is frozen.", "p-1"))
         await rpc(adapter, prompt_request(session_id, "/remember parse_config lives in config.py.", "p-2"))
@@ -975,17 +1253,25 @@ def test_the_host_serves_a_turn_only_the_items_whose_conditions_hold(tmp_path: P
         (repo / "config.py").write_bytes(b"def parse_config():\n    pass\n")
         await rpc(adapter, prompt_request(session_id, "And on this branch?", "p-5"))
         assert "public API is frozen" in runner.requests[-1].memory_context and "parse_config lives" in runner.requests[-1].memory_context
+
     asyncio.run(scenario())
 
 
 def test_the_import_commands_parse_only_their_own_forms() -> None:
     """Plan 12.12 Task 2: the folder is taken as typed (spaces kept), one mapping, apply and show by preview id."""
     parsed = mc.parse_command("/memory import C:/My Notes/repo --map proj-beta", attachments=False)
-    assert isinstance(parsed, mc.MemoryCommand) and (parsed.verb, parsed.target, parsed.source) == ("import", "C:/My Notes/repo", "proj-beta")
+    assert isinstance(parsed, mc.MemoryCommand) and (parsed.verb, parsed.target, parsed.source) == (
+        "import",
+        "C:/My Notes/repo",
+        "proj-beta",
+    )
     assert mc.parse_command("/memory import status", attachments=False) == mc.MemoryCommand("import_status")
-    assert mc.parse_command("/memory import apply imp-0123456789ab", attachments=False) == mc.MemoryCommand("import_apply", preview="imp-0123456789ab")
+    assert mc.parse_command("/memory import apply imp-0123456789ab", attachments=False) == mc.MemoryCommand(
+        "import_apply", preview="imp-0123456789ab"
+    )
     assert mc.parse_command("/memory import show imp-0123456789ab 2", attachments=False) == mc.MemoryCommand(
-        "import_show", preview="imp-0123456789ab", page=2)
+        "import_show", preview="imp-0123456789ab", page=2
+    )
     for malformed in ("/memory import", "/memory import --map x", "/memory import show imp-0123456789ab x"):
         assert mc.parse_command(malformed, attachments=False) == mc.USAGE, malformed
     assert mc.parse_command("/memory import /a", attachments=True) == mc.USAGE
@@ -1000,8 +1286,7 @@ def test_a_note_naming_a_workspace_file_is_saved_and_served_as_written(tmp_path:
     store = _adapter(purge_store(tmp_path)[0])
     note = f"Run {RUNNER_ID} before committing."
     assert "refused" in _run(_commands(store, sanitize=_persisted), f"/remember {note}").text
-    commands = mc.MemoryCommands(store, trusted=True, sanitize=_aware(workspace),
-                                 scope=SCOPE, workspace=workspace)
+    commands = mc.MemoryCommands(store, trusted=True, sanitize=_aware(workspace), scope=SCOPE, workspace=workspace)
     item, version = _remembered(commands, note)
     edited = f"Run {RUNNER_ID} and {BUILD_PATH} before committing."
     answer = _run(commands, f"/memory edit {item}@{version} {edited}")

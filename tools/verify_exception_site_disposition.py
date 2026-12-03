@@ -26,10 +26,12 @@ _SCHEMA = "optimus-exception-site-disposition-v1"
 _JSON_MEMBER = re.compile(r'\s*[{,]\s*("(?:[^"\\]|\\.)*")\s*:\s*')
 _SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 # These still-open A2A records retain custody under ADR-022.
-_LEDGER_BACKLOG_OWNERS = frozenset({
-    "EVIDENCE-HANDOFF-FEAT-LEDGER-INTEGRITY-BOUNDARY",
-    "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY",
-})
+_LEDGER_BACKLOG_OWNERS = frozenset(
+    {
+        "EVIDENCE-HANDOFF-FEAT-LEDGER-INTEGRITY-BOUNDARY",
+        "EVIDENCE-HANDOFF-FEAT-LEDGER-RUNTIME-BOUNDARY",
+    }
+)
 _BROAD = frozenset({"builtins.Exception", "builtins.BaseException", "builtins.ExceptionGroup", "builtins.BaseExceptionGroup"})
 _SUPPRESS = "contextlib.suppress"
 _AMBIGUOUS = "<unresolved binding>"
@@ -39,7 +41,8 @@ _FROZEN_EXCEPTION = "optimus.runtime.frozen_exception.frozen_exception"
 _TRUSTED = frozenset({_DATACLASS, _FROZEN_EXCEPTION})
 _OUTCOMES = frozenset({"retain", "contain", "translate", "report", "re-raise"})
 # These external names are narrow exception types at the pinned dependency boundary.
-_EXTERNAL_EXCEPTIONS = frozenset("""
+_EXTERNAL_EXCEPTIONS = frozenset(
+    """
 asyncio.CancelledError asyncio.TimeoutError binascii.Error concurrent.futures.CancelledError
 concurrent.futures.InvalidStateError decimal.InvalidOperation defusedxml.ElementTree.ParseError
 defusedxml.common.DefusedXmlException http.client.HTTPException importlib.metadata.PackageNotFoundError
@@ -50,10 +53,10 @@ redis.exceptions.OutOfMemoryError redis.exceptions.RedisError redis.exceptions.R
 redis.exceptions.TimeoutError redis.exceptions.WatchError subprocess.CalledProcessError
 subprocess.TimeoutExpired tomllib.TOMLDecodeError urllib.error.HTTPError urllib.error.URLError
 yaml.YAMLError zoneinfo.ZoneInfoNotFoundError
-""".split())
+""".split()
+)
 _BUILTIN_EXCEPTIONS = frozenset(
-    f"builtins.{name}" for name, value in vars(builtins).items()
-    if isinstance(value, type) and issubclass(value, BaseException)
+    f"builtins.{name}" for name, value in vars(builtins).items() if isinstance(value, type) and issubclass(value, BaseException)
 )
 Lint = tuple[str, int, int, str, bool]
 
@@ -118,7 +121,7 @@ class Collect(ast.NodeVisitor):
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         package = self.scope.package.split(".") if self.scope.package else []
         if node.level:
-            parent = package[:len(package) - node.level + 1] if len(package) >= node.level else []
+            parent = package[: len(package) - node.level + 1] if len(package) >= node.level else []
             prefix = ".".join([*parent, *([node.module] if node.module else [])])
         else:
             prefix = node.module or ""
@@ -232,16 +235,15 @@ class Collect(ast.NodeVisitor):
             # A call of frozen_exception returns whatever it returns. Other decorators can return arbitrary objects.
             if all(
                 resolve(item.func, outer) == {_DATACLASS} and _DATACLASS not in untrusted
-                if isinstance(item, ast.Call) else resolve(item, outer) in trusted
+                if isinstance(item, ast.Call)
+                else resolve(item, outer) in trusted
                 for item in node.decorator_list
             ):
                 qualified = f"{outer.name}.{node.name}"
                 slot[index] = qualified
                 self.classes.add(qualified)
 
-    def _visit_body(
-        self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef, *, is_class: bool
-    ) -> None:
+    def _visit_body(self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef, *, is_class: bool) -> None:
         outer = self.scope
         qualified = f"{outer.name}.{node.name}"
         # Decorators, bases, keywords, defaults and annotations run in the enclosing scope at definition time.
@@ -334,7 +336,10 @@ class Resolve:
         return self.name(name, module, seen)
 
     def name(
-        self, name: str, scope: Scope, seen: frozenset[tuple[Scope, str]] = frozenset(),
+        self,
+        name: str,
+        scope: Scope,
+        seen: frozenset[tuple[Scope, str]] = frozenset(),
     ) -> frozenset[str]:
         token = scope, name
         if scope.dynamic or token in seen:
@@ -346,8 +351,7 @@ class Resolve:
             value = f"builtins.{name}"
             return frozenset({value}) if value in _BUILTIN_EXCEPTIONS else frozenset()
         result = {
-            self._qualified(item, seen | {token}) if isinstance(item, str)
-            else self.expression(item, scope, seen | {token})
+            self._qualified(item, seen | {token}) if isinstance(item, str) else self.expression(item, scope, seen | {token})
             for item in choices
         }
         if scope.is_class and scope.parent is not None:
@@ -366,7 +370,10 @@ class Resolve:
         return resolved
 
     def expression(
-        self, node: ast.expr | None, scope: Scope, seen: frozenset[tuple[Scope, str]] = frozenset(),
+        self,
+        node: ast.expr | None,
+        scope: Scope,
+        seen: frozenset[tuple[Scope, str]] = frozenset(),
     ) -> frozenset[str]:
         if isinstance(node, ast.Name):
             return self.name(node.id, scope, seen)
@@ -408,7 +415,10 @@ class Resolve:
 
 
 def _as_site(
-    path: str, candidate: Candidate, occurrences: Counter[tuple[str, str]], unresolved: bool,
+    path: str,
+    candidate: Candidate,
+    occurrences: Counter[tuple[str, str]],
+    unresolved: bool,
 ) -> dict[str, Any]:
     node = candidate.node
     syntax = [ast.dump(node, include_attributes=False)]
@@ -434,7 +444,11 @@ def _as_site(
 
 
 def _lint_owner(
-    path: str, candidates: Sequence[Candidate], line: int, column: int, code: str,
+    path: str,
+    candidates: Sequence[Candidate],
+    line: int,
+    column: int,
+    code: str,
 ) -> int:
     matches = []
     for index, candidate in enumerate(candidates):
@@ -472,10 +486,7 @@ def discover(source: Mapping[str, str], lint: Iterable[Lint] = ()) -> dict[str, 
         collectors[path] = Collect(scope, classes)
         trees[path] = ast.parse(value, filename=path)
         collectors[path].visit(trees[path])
-    triggers = [
-        (path, line, trusted, rule) for path, collector in collectors.items()
-        for trusted, line, rule in collector.overwritten()
-    ]
+    triggers = [(path, line, trusted, rule) for path, collector in collectors.items() for trusted, line, rule in collector.overwritten()]
     for trusted in sorted(_TRUSTED):
         module_name, _, name = trusted.rpartition(".")
         export = modules.get(module_name)
@@ -487,8 +498,7 @@ def discover(source: Mapping[str, str], lint: Iterable[Lint] = ()) -> dict[str, 
             count = len(export.bindings.get(name, []))
             triggers.append((paths[module_name], 1, trusted, f"canonical module binds {name} {count} times, not once by its def"))
         elif export is not None and not any(
-            isinstance(node, ast.FunctionDef) and node.name == name and not node.decorator_list
-            for node in trees[paths[module_name]].body
+            isinstance(node, ast.FunctionDef) and node.name == name and not node.decorator_list for node in trees[paths[module_name]].body
         ):
             triggers.append((paths[module_name], 1, trusted, f"canonical module binds {name} other than by an undecorated def"))
     untrusted = {trusted for _, _, trusted, _ in triggers}
@@ -514,9 +524,7 @@ def discover(source: Mapping[str, str], lint: Iterable[Lint] = ()) -> dict[str, 
                 sites.append(row)
     inventory: dict[str, Any] = {"schema": _SCHEMA, "source_sha256": _sha256_id(_digest(source)), "sites": sites}
     if triggers:
-        inventory["untrusted_decorators"] = [
-            f"{path}:{line} {trusted}: {rule}" for path, line, trusted, rule in sorted(triggers)
-        ]
+        inventory["untrusted_decorators"] = [f"{path}:{line} {trusted}: {rule}" for path, line, trusted, rule in sorted(triggers)]
     return inventory
 
 
@@ -526,10 +534,7 @@ def _has_owner(row: Mapping[str, Any], path: str) -> bool:
     if record is None:
         return type(issue) is int and issue > 0
     return (
-        issue is None
-        and isinstance(record, str)
-        and record in _LEDGER_BACKLOG_OWNERS
-        and path.startswith("src/evidence_handoff_runtime/")
+        issue is None and isinstance(record, str) and record in _LEDGER_BACKLOG_OWNERS and path.startswith("src/evidence_handoff_runtime/")
     )
 
 
@@ -569,7 +574,8 @@ def verify_report(inventory: Mapping[str, Any], report: object) -> list[str]:
             continue
         if (
             row.get("review_state") != "source_reviewed"
-            or not isinstance(row.get("disposition"), str) or row["disposition"] not in _OUTCOMES
+            or not isinstance(row.get("disposition"), str)
+            or row["disposition"] not in _OUTCOMES
             or not _has_owner(row, src["path"])
             or not all(isinstance(row.get(name), str) and row[name].strip() for name in ("rationale", "evidence"))
         ):
@@ -580,15 +586,31 @@ def verify_report(inventory: Mapping[str, Any], report: object) -> list[str]:
 def _ruff(root: Path, paths: Sequence[str], *, ignore_noqa: bool) -> set[tuple[str, int, int, str]]:
     flags = ["--ignore-noqa"] if ignore_noqa else []
     result = subprocess.run(
-        [sys.executable, "-I", "-m", "ruff", "check", "--config", "pyproject.toml", "--select", "BLE001,SIM105",
-         "--output-format", "json", *flags, "--", *paths],
-        cwd=root, capture_output=True, timeout=60, check=False,
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "ruff",
+            "check",
+            "--config",
+            "pyproject.toml",
+            "--select",
+            "BLE001,SIM105",
+            "--output-format",
+            "json",
+            *flags,
+            "--",
+            *paths,
+        ],
+        cwd=root,
+        capture_output=True,
+        timeout=60,
+        check=False,
     )
     if result.returncode not in (0, 1):
         raise ValueError(f"Ruff returned {result.returncode}: {result.stderr.decode('utf-8', errors='replace').strip()}")
     return {
-        (Path(item["filename"]).resolve().relative_to(root).as_posix(),
-         item["location"]["row"], item["location"]["column"], item["code"])
+        (Path(item["filename"]).resolve().relative_to(root).as_posix(), item["location"]["row"], item["location"]["column"], item["code"])
         for item in json.loads(result.stdout)
     }
 
@@ -658,7 +680,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     action.add_argument("--report", type=Path, help="Verify a disposition report against fresh discovery.")
     action.add_argument("--inventory", action="store_true", help="Print a fresh source inventory as JSON.")
     action.add_argument(
-        "--refresh-source-digest", type=Path, metavar="REPORT",
+        "--refresh-source-digest",
+        type=Path,
+        metavar="REPORT",
         help="Update only source_sha256 in a UTF-8 report when all other verifier checks pass. "
         "Review the source diff before running this command.",
     )
@@ -698,7 +722,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"--refresh-source-digest {shlex.quote(path.as_posix())}"
                 )
         elif refresh and errors:
-            errors.append("Source digest refresh requires matching site rows, reviewed dispositions, configuration digest, and Ruff version.")
+            errors.append(
+                "Source digest refresh requires matching site rows, reviewed dispositions, configuration digest, and Ruff version."
+            )
     except (OSError, RuntimeError, SyntaxError, ValueError, subprocess.SubprocessError) as exc:
         print(f"exception-site disposition: {exc}", file=sys.stderr)
         return 2

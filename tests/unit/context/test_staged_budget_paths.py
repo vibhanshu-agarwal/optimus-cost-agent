@@ -36,20 +36,53 @@ SMALL = BudgetPolicy("model-aware", 1_500, 1_200, 150)  # the same shape, scaled
 FITS_ONLY_LEGACY = 1_950  # measured: the legacy request is 1,879 characters and the grown one 2,053 under the estimator len
 
 
-def _turn(root: Path, policy: BudgetPolicy | None, *, usable: int = 50_000, mode: ExecutionMode = ExecutionMode.CHAT, history: int = 0,
-          cancelled=lambda: False, storage: _Storage | None = None, memory: bool = True, prompt: str = TASK) -> AttachedTurn:
+def _turn(
+    root: Path,
+    policy: BudgetPolicy | None,
+    *,
+    usable: int = 50_000,
+    mode: ExecutionMode = ExecutionMode.CHAT,
+    history: int = 0,
+    cancelled=lambda: False,
+    storage: _Storage | None = None,
+    memory: bool = True,
+    prompt: str = TASK,
+) -> AttachedTurn:
     """A launch's attached turn with its memory turn joined, captured as the adapter captures it (prepared by the caller)."""
     (root / "pkg" / "b.py").write_text(LOADER, encoding="utf-8", newline="\n")
     attachment = ContextAttachment(
-        engine=ContextEngine(), parameters=parameters(), limits=limits(), source_max_bytes=1_000_000, record_reservation_bytes=0,
-        usable_input_tokens=usable, estimate_request=len, pack_budget=policy, registry_hash="e" * 64, model_id=STANDARD,
+        engine=ContextEngine(),
+        parameters=parameters(),
+        limits=limits(),
+        source_max_bytes=1_000_000,
+        record_reservation_bytes=0,
+        usable_input_tokens=usable,
+        estimate_request=len,
+        pack_budget=policy,
+        registry_hash="e" * 64,
+        model_id=STANDARD,
         summarizer=lambda identity, deliver_notice: _SummarizerCall(),
-        summarizer_route=SummarizerRoute(model_id="test/summarizer", role="summarizer", route=("p",), reasoning=None, quantizations=("fp8",)),
-        record_receipt=[].append, max_repacks=2,
+        summarizer_route=SummarizerRoute(
+            model_id="test/summarizer", role="summarizer", route=("p",), reasoning=None, quantizations=("fp8",)
+        ),
+        record_receipt=[].append,
+        max_repacks=2,
     )
     records = {seq: turn(f"Turn {seq} about pkg/a.py") for seq in range(1, history + 1)}
-    attached = AttachedTurn.capture(attachment=attachment, session_key="q", records=records, approvals={}, generation=history, sanitizer=SANITIZER,
-                                    strategy="compaction", mode=mode, checkpoint=None, current_prompt=prompt, turn_seq=history + 1, cancelled=cancelled)
+    attached = AttachedTurn.capture(
+        attachment=attachment,
+        session_key="q",
+        records=records,
+        approvals={},
+        generation=history,
+        sanitizer=SANITIZER,
+        strategy="compaction",
+        mode=mode,
+        checkpoint=None,
+        current_prompt=prompt,
+        turn_seq=history + 1,
+        cancelled=cancelled,
+    )
     if memory:
         attached.memory = _session(root, storage or _SymbolsOnly(_records())).turn()
     return attached
@@ -63,8 +96,19 @@ def _prepared(root: Path, policy: BudgetPolicy | None, **kwargs: Any) -> Attache
 
 def _send(root: Path, packer: AttachedTurn, snapshot, *, arm: str = "F") -> tuple[dict[str, Any], InProcessGateway]:  # noqa: F811
     gateway = InProcessGateway(snapshot, ScriptedUpstream(replies=["An answer."]))
-    row = paid.run_one({"case_id": "QX", "task": TASK}, arm, position=1, gateway=_client(gateway), approved=_approved(snapshot), model=STANDARD,
-                       packer=packer, binder=_binder(snapshot), workspace=root, ceiling=_ceiling(), allowance=1)
+    row = paid.run_one(
+        {"case_id": "QX", "task": TASK},
+        arm,
+        position=1,
+        gateway=_client(gateway),
+        approved=_approved(snapshot),
+        model=STANDARD,
+        packer=packer,
+        binder=_binder(snapshot),
+        workspace=root,
+        ceiling=_ceiling(),
+        allowance=1,
+    )
     return row, gateway
 
 
@@ -75,6 +119,7 @@ def _bodies(text: str) -> list[str]:
 
 # --- preparation binds the route's policy ----------------------------------------------------------------------------------------
 
+
 def test_ordinary_and_auto_preparation_bind_the_staged_policy_and_other_routes_stay_legacy():
     use_operator_override(None)
     shipped = trusted_snapshot()
@@ -82,7 +127,9 @@ def test_ordinary_and_auto_preparation_bind_the_staged_policy_and_other_routes_s
     ordinary = ordinary_attachment(snapshot=shipped, model_id=HAIKU, gateway_client=object(), shared_secret="s" * 64, attempt_observer=None)
     assert ordinary is not None and ordinary.pack_budget == STAGED and ordinary.registry_hash == shipped.effective_hash
 
-    router = auto_router(AutoComposition(auto_snapshot()), gateway_client=object(), shared_secret="s" * 64, attempt_observer=None, classifier=object())
+    router = auto_router(
+        AutoComposition(auto_snapshot()), gateway_client=object(), shared_secret="s" * 64, attempt_observer=None, classifier=object()
+    )
     budgets = {model_id: attachment.pack_budget for model_id, attachment in router.attachments.items()}
     assert budgets, "Auto prepares an attachment per selectable model"
     for model_id, budget in budgets.items():
@@ -92,6 +139,7 @@ def test_ordinary_and_auto_preparation_bind_the_staged_policy_and_other_routes_s
 
 
 # --- the fit retry on the real path ----------------------------------------------------------------------------------------------
+
 
 def test_a_grown_pack_over_the_destinations_fit_limit_sends_the_legacy_pack_once(tmp_path, workspace, snapshot, packs):  # noqa: F811
     """An escalation keeps its preparation and applies the destination's fit limit; here that limit admits the legacy request and not
@@ -118,8 +166,11 @@ def test_a_fit_retry_records_the_legacy_pack_it_sent_in_why_and_lineage(tmp_path
     [payload] = gateway.payloads
     [pack] = packs
     assert pack.legacy_text is not None and pack.legacy_text in payload["input"] and "class Loader" not in payload["input"]
-    grown_only = {item.path for item in pack.selected if item.disclosure in {"body", "signature"}} - set(pack.legacy_file_sha256s or {}) - {
-        item.path for item in pack.legacy_selected or () if item.disclosure in {"body", "signature"}}
+    grown_only = (
+        {item.path for item in pack.selected if item.disclosure in {"body", "signature"}}
+        - set(pack.legacy_file_sha256s or {})
+        - {item.path for item in pack.legacy_selected or () if item.disclosure in {"body", "signature"}}
+    )
     assert grown_only, "the grown pack carried evidence the legacy pack did not"
     manifest = packer.memory.manifest
     assert manifest["fit_retry"] == "legacy" and manifest["budget"]["tokens"] == len(pack.legacy_text)
@@ -136,7 +187,9 @@ def test_a_grown_pack_that_fits_is_sent_whole_with_every_legacy_block(tmp_path, 
     assert row["logical_requests"] == 1
     [payload] = gateway.payloads
     [pack] = packs
-    assert pack.text in payload["input"] and "class Loader" in payload["input"] and "Turn 4 about pkg/a.py" in payload["input"], "pack and history"
+    assert pack.text in payload["input"] and "class Loader" in payload["input"] and "Turn 4 about pkg/a.py" in payload["input"], (
+        "pack and history"
+    )
     assert all(block in pack.text for block in _bodies(pack.legacy_text or "")), "every legacy body block stays"
     assert "fit_retry" not in packer.memory.manifest
     assert packer.memory.manifest["config"]["budget_policy"] == {"name": "model-aware", "ceiling": 1_500, "target": 1_200, "legacy": 150}
@@ -150,6 +203,7 @@ def test_a_grown_pack_that_fits_is_sent_whole_with_every_legacy_block(tmp_path, 
 
 
 # --- the turn's other outcomes are legacy's ----------------------------------------------------------------------------------------
+
 
 def test_a_turn_cancelled_before_preparation_builds_no_pack(workspace, packs):  # noqa: F811
     attached = _turn(workspace, STAGED, cancelled=lambda: True)
@@ -177,10 +231,16 @@ def test_without_a_summarizer_the_staged_registry_attaches_no_engine(monkeypatch
 
     use_operator_override(None)
     monkeypatch.setattr(context_attachment, "select_eligible_models", lambda *_args: [])
-    assert ordinary_attachment(snapshot=trusted_snapshot(), model_id=HAIKU, gateway_client=object(), shared_secret="s" * 64, attempt_observer=None) is None
+    assert (
+        ordinary_attachment(
+            snapshot=trusted_snapshot(), model_id=HAIKU, gateway_client=object(), shared_secret="s" * 64, attempt_observer=None
+        )
+        is None
+    )
 
 
 # --- a budget-only change keeps the stable prefix ----------------------------------------------------------------------------------
+
 
 def test_a_budget_only_change_keeps_the_requests_prefix_and_cache_breakpoint(tmp_path, workspace, snapshot):  # noqa: F811
     """The binder's cache breakpoint is the length of the builder's stable prefix when the request begins with it
@@ -225,19 +285,30 @@ class _Gateway:
 def test_an_approved_stored_plan_applies_without_a_new_pack_or_request(workspace, packs):  # noqa: F811
     store, gateway = InMemoryAgentStateStore(), _Gateway(PLAN)
     runner = AgentRunner(gateway_client=gateway, model="m", state_store=store)
-    fields = dict(run_id="s:1", session_id="s", task=TASK, execution_mode=ExecutionMode.AGENT, workspace_root=workspace, selection_text=TASK,
-                  conversation_envelope="HISTORY-VIEW", context_digest="a" * 64)
+    fields = dict(
+        run_id="s:1",
+        session_id="s",
+        task=TASK,
+        execution_mode=ExecutionMode.AGENT,
+        workspace_root=workspace,
+        selection_text=TASK,
+        conversation_envelope="HISTORY-VIEW",
+        context_digest="a" * 64,
+    )
     planned = runner.run(AgentRunRequest(**fields), context_packer=_prepared(workspace, SMALL, mode=ExecutionMode.AGENT, prompt=TASK))
     assert planned.status is AgentRunStatus.AWAITING_APPROVAL and len(gateway.calls) == 1 and len(packs) == 1
 
     approval = AgentApproval(approved=True, approval_id="approval-1", plan_hash=planned.plan_hash)
-    applied = runner.run(AgentRunRequest(**fields, approval=approval), context_packer=_prepared(workspace, SMALL, mode=ExecutionMode.AGENT, prompt=TASK))
+    applied = runner.run(
+        AgentRunRequest(**fields, approval=approval), context_packer=_prepared(workspace, SMALL, mode=ExecutionMode.AGENT, prompt=TASK)
+    )
     assert applied.status is not AgentRunStatus.AWAITING_APPROVAL
     assert len(gateway.calls) == 1 and len(packs) == 1, "application sends nothing and packs nothing"
     assert (workspace / "pkg" / "c.py").is_file()
 
 
 # --- the evaluator packs F as production does -------------------------------------------------------------------------------------
+
 
 def test_the_budget_pass_packs_f_exactly_as_productions_memory_turn_with_the_legacy_floor(workspace, packs):  # noqa: F811
     """Plan 12.15 Task 2's growth check measures with m2b_evaluate.budget_case; under m2c-v1 its F arm must be production's own pack:
@@ -250,9 +321,19 @@ def test_the_budget_pass_packs_f_exactly_as_productions_memory_turn_with_the_leg
     (workspace / "pkg" / "b.py").write_text(LOADER, encoding="utf-8", newline="\n")
     case = {"case_id": "QX", "kind": "ordinary-fit", "task": TASK, "required_files": [{"path": "pkg/a.py"}]}
     retrieval = ev.production_retrieve(Retriever(_SymbolsOnly(_records()), None), TASK, named=["pkg/a.py"])
-    row = ev.budget_case(case, retrieval, ev.policy_reader(workspace), policy="baseline", model_aware=SMALL, legacy=SMALL.legacy, full_input=len, pack_estimate=len)
-    _session(workspace, _SymbolsOnly(_records())).turn().assemble(run_id="r", task=TASK, selection_text=TASK, model_id="m", estimate=len,
-                                                                  usable_input_tokens=600, pack_budget=SMALL)
+    row = ev.budget_case(
+        case,
+        retrieval,
+        ev.policy_reader(workspace),
+        policy="baseline",
+        model_aware=SMALL,
+        legacy=SMALL.legacy,
+        full_input=len,
+        pack_estimate=len,
+    )
+    _session(workspace, _SymbolsOnly(_records())).turn().assemble(
+        run_id="r", task=TASK, selection_text=TASK, model_id="m", estimate=len, usable_input_tokens=600, pack_budget=SMALL
+    )
     [pack] = packs
     assert pack.legacy_text is not None, "the pack grew past the legacy one"
     assert row["arms"]["F"]["pack_sha256"] == "hex:" + hashlib.sha256(pack.text.encode("utf-8")).hexdigest()
@@ -268,9 +349,17 @@ def test_the_budget_pass_keeps_a_legacy_block_an_unanchored_f_would_evict(tmp_pa
     from tools.plan12_memory import m2b_evaluate as ev
 
     (tmp_path / "a.py").write_bytes(SOURCE)
-    big = Ranked(Hit(id="big", kind="symbol", path="a.py", file_hash=DIGEST, symbol=None, signature=None, start_line=1, end_line=60), 1.0, {"lexical": 1})
-    small = Ranked(Hit(id="small", kind="symbol", path="a.py", file_hash=DIGEST, symbol=None, signature=None, start_line=100, end_line=104), 0.5, {"lexical": 2})
-    size = lambda h: len(f"--- a.py:{h.hit.start_line}-{h.hit.end_line} ---\n" + "\n".join(LINES[h.hit.start_line - 1:h.hit.end_line]))  # noqa: E731
+    big = Ranked(
+        Hit(id="big", kind="symbol", path="a.py", file_hash=DIGEST, symbol=None, signature=None, start_line=1, end_line=60),
+        1.0,
+        {"lexical": 1},
+    )
+    small = Ranked(
+        Hit(id="small", kind="symbol", path="a.py", file_hash=DIGEST, symbol=None, signature=None, start_line=100, end_line=104),
+        0.5,
+        {"lexical": 2},
+    )
+    size = lambda h: len(f"--- a.py:{h.hit.start_line}-{h.hit.end_line} ---\n" + "\n".join(LINES[h.hit.start_line - 1 : h.hit.end_line]))  # noqa: E731
     header = len(SECTION_BODIES) + 1
     floor, ceiling = header + size(small) + 10, header + size(big) + 10
     policy = BudgetPolicy("model-aware", ceiling, ceiling, floor)
@@ -278,7 +367,17 @@ def test_the_budget_pass_keeps_a_legacy_block_an_unanchored_f_would_evict(tmp_pa
     retrieval = Retrieval(state="ok", ranked=(big, small))
     read = ev.policy_reader(tmp_path)
     row = ev.budget_case(case, retrieval, read, policy="baseline", model_aware=policy, legacy=floor, full_input=len, pack_estimate=len)
-    production = assemble_pack(required=(), ranked=retrieval.ranked, read=read, estimate=len, budget_tokens=ceiling, policy="baseline", task="t",
-                               protected=(), target_tokens=ceiling, legacy_tokens=floor)
+    production = assemble_pack(
+        required=(),
+        ranked=retrieval.ranked,
+        read=read,
+        estimate=len,
+        budget_tokens=ceiling,
+        policy="baseline",
+        task="t",
+        protected=(),
+        target_tokens=ceiling,
+        legacy_tokens=floor,
+    )
     assert "a.py:100-104" in production.text
     assert row["arms"]["F"]["pack_sha256"] == "hex:" + __import__("hashlib").sha256(production.text.encode("utf-8")).hexdigest()

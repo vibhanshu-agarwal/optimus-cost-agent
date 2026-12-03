@@ -32,7 +32,9 @@ def _unexpected_child(*_args: object, **_kwargs: object) -> None:
     ],
 )
 def test_the_guard_refuses_docker_before_launch_through_an_imported_popen(
-    monkeypatch: pytest.MonkeyPatch, args: str | list[str], options: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    args: str | list[str],
+    options: dict[str, Any],
 ) -> None:
     monkeypatch.setattr(start_child, "_execute_child", _unexpected_child)
     with pytest.raises(pytest.fail.Exception, match="qualification unit tests"):

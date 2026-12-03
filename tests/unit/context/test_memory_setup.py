@@ -35,16 +35,33 @@ def _settings(tmp_path: Path) -> dict[str, Any]:
     probe.mkdir(exist_ok=True)
     (probe / "model.onnx").write_bytes(b"test/repository@abc")
     return {
-        "image": "redis@sha256:" + "a" * 64, "container": "test-redis", "volume": "test-data", "host": "127.0.0.1", "port": 6399, "user": "optimus-index",
-        "maxmemory_mb": 128, "artifact_megabytes": 1,
-        "embedding": {"model": "test/model", "source": "test", "repository": "test/repository", "revision": "abc", "licence": "MIT", "dimensions": 8,
-                      "max_input_tokens": 16, "artifact_directory": "model", "artifact_sha256": mc.artifact_digest(probe)},
+        "image": "redis@sha256:" + "a" * 64,
+        "container": "test-redis",
+        "volume": "test-data",
+        "host": "127.0.0.1",
+        "port": 6399,
+        "user": "optimus-index",
+        "maxmemory_mb": 128,
+        "artifact_megabytes": 1,
+        "embedding": {
+            "model": "test/model",
+            "source": "test",
+            "repository": "test/repository",
+            "revision": "abc",
+            "licence": "MIT",
+            "dimensions": 8,
+            "max_input_tokens": 16,
+            "artifact_directory": "model",
+            "artifact_sha256": mc.artifact_digest(probe),
+        },
     }
 
 
 def _run(tmp_path: Path, keyring: Any = None, confirm: Any = lambda _d: True, **overrides: Any) -> Path:
     settings = {**_settings(tmp_path), **overrides}
-    return memory_setup.run_setup(tmp_path, lock_root=tmp_path, keyring_backend=keyring or FakeKeyring(), confirm=confirm, download=_download, defaults=settings)
+    return memory_setup.run_setup(
+        tmp_path, lock_root=tmp_path, keyring_backend=keyring or FakeKeyring(), confirm=confirm, download=_download, defaults=settings
+    )
 
 
 def _stored_password(keyring: Any, path: Path) -> str | None:
@@ -106,13 +123,24 @@ def test_a_rejected_download_leaves_nothing_and_the_next_attempt_is_not_hashed_w
         raise KeyboardInterrupt
 
     with pytest.raises(memory_setup.MemorySetupError, match="digest"):
-        memory_setup.run_setup(tmp_path, lock_root=tmp_path, keyring_backend=FakeKeyring(), confirm=lambda _d: True, download=with_an_extra_file, defaults=settings)
+        memory_setup.run_setup(
+            tmp_path,
+            lock_root=tmp_path,
+            keyring_backend=FakeKeyring(),
+            confirm=lambda _d: True,
+            download=with_an_extra_file,
+            defaults=settings,
+        )
     assert not artifact.exists()
     with pytest.raises(KeyboardInterrupt):
-        memory_setup.run_setup(tmp_path, lock_root=tmp_path, keyring_backend=FakeKeyring(), confirm=lambda _d: True, download=interrupted, defaults=settings)
+        memory_setup.run_setup(
+            tmp_path, lock_root=tmp_path, keyring_backend=FakeKeyring(), confirm=lambda _d: True, download=interrupted, defaults=settings
+        )
     assert (artifact / "partial.bin").exists()  # what a killed process leaves, which only the next attempt can clear
 
-    path = memory_setup.run_setup(tmp_path, lock_root=tmp_path, keyring_backend=FakeKeyring(), confirm=lambda _d: True, download=_download, defaults=settings)
+    path = memory_setup.run_setup(
+        tmp_path, lock_root=tmp_path, keyring_backend=FakeKeyring(), confirm=lambda _d: True, download=_download, defaults=settings
+    )
     assert path.exists() and [file.name for file in artifact.iterdir()] == ["model.onnx"]
 
 
@@ -131,7 +159,9 @@ def test_setup_writes_where_a_launch_with_the_same_environment_reads(tmp_path: P
 
     monkeypatch.setattr(memory_setup, "run_setup", run_setup)
     assert launch_approval_cli.main(["--workspace-root", str(workspace), "memory-setup"]) == 0
-    launch_reads = resolve_authorized_operator_paths(workspace_root=workspace, snapshot_values=LaunchEnvironmentSnapshot.capture(os.environ).values)
+    launch_reads = resolve_authorized_operator_paths(
+        workspace_root=workspace, snapshot_values=LaunchEnvironmentSnapshot.capture(os.environ).values
+    )
     assert written_to == [launch_reads.config_root] and launch_reads.config_root == override.resolve()
 
     monkeypatch.setenv("OPTIMUS_CONFIG_ROOT", str(workspace / "inside"))  # a launch refuses this folder, so setup says so too
@@ -144,7 +174,9 @@ def test_a_wrong_artifact_configures_nothing_and_stores_no_password(tmp_path: Pa
     settings["embedding"]["artifact_sha256"] = "0" * 64
     keyring = FakeKeyring()
     with pytest.raises(memory_setup.MemorySetupError, match="digest"):
-        memory_setup.run_setup(tmp_path, lock_root=tmp_path, keyring_backend=keyring, confirm=lambda _d: True, download=_download, defaults=settings)
+        memory_setup.run_setup(
+            tmp_path, lock_root=tmp_path, keyring_backend=keyring, confirm=lambda _d: True, download=_download, defaults=settings
+        )
     assert not (mc.memory_index_root(tmp_path) / mc.CONFIG_NAME).exists()
     assert not keyring._store
 
@@ -168,7 +200,14 @@ def test_a_rerun_never_replaces_a_working_password_or_downloads_again(tmp_path: 
     def no_download(**_kwargs: Any) -> None:
         raise AssertionError("a rerun must not download")
 
-    again = memory_setup.run_setup(tmp_path, lock_root=tmp_path, keyring_backend=keyring, confirm=lambda _d: pytest.fail("no prompt"), download=no_download, defaults=_settings(tmp_path))
+    again = memory_setup.run_setup(
+        tmp_path,
+        lock_root=tmp_path,
+        keyring_backend=keyring,
+        confirm=lambda _d: pytest.fail("no prompt"),
+        download=no_download,
+        defaults=_settings(tmp_path),
+    )
     assert again == path
     assert (path.read_bytes(), _stored_password(keyring, path)) == before
 
@@ -181,10 +220,23 @@ def test_setup_needs_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_shipped_defaults_are_a_valid_configuration() -> None:
     settings = memory_setup.shipped_defaults()
     assert settings["image"].startswith("redis@sha256:")
-    document = {"schema_version": 1, "resource": "optimus-memory-test", "credential_name": "n", "acl_sha256": "0" * 64,
-                "image": settings["image"], "container": settings["container"], "volume": settings["volume"], "host": settings["host"],
-                "port": settings["port"], "user": settings["user"], "maxmemory_mb": settings["maxmemory_mb"],
-                "embedding": {k: settings["embedding"][k] for k in ("model", "source", "revision", "licence", "dimensions", "max_input_tokens", "artifact_sha256")}}
+    document = {
+        "schema_version": 1,
+        "resource": "optimus-memory-test",
+        "credential_name": "n",
+        "acl_sha256": "0" * 64,
+        "image": settings["image"],
+        "container": settings["container"],
+        "volume": settings["volume"],
+        "host": settings["host"],
+        "port": settings["port"],
+        "user": settings["user"],
+        "maxmemory_mb": settings["maxmemory_mb"],
+        "embedding": {
+            k: settings["embedding"][k]
+            for k in ("model", "source", "revision", "licence", "dimensions", "max_input_tokens", "artifact_sha256")
+        },
+    }
     assert mc._parse(json.dumps(document).encode()).embedding.dimensions == settings["embedding"]["dimensions"]
 
 
@@ -193,9 +245,17 @@ def test_the_shipped_defaults_are_a_valid_configuration() -> None:
 
 @pytest.mark.parametrize(
     "change",
-    [{"password": "secret"},  # pragma: allowlist secret - synthetic test fixture
-     {"host": "10.0.0.1"}, {"image": "redis:8"}, {"resource": "BAD resource"}, {"port": 0}, {"schema_version": 2},
-     {"maxmemory_mb": 1}, {"acl_sha256": "short"}, {"embedding": {"model": "x"}}],
+    [
+        {"password": "secret"},  # pragma: allowlist secret - synthetic test fixture
+        {"host": "10.0.0.1"},
+        {"image": "redis:8"},
+        {"resource": "BAD resource"},
+        {"port": 0},
+        {"schema_version": 2},
+        {"maxmemory_mb": 1},
+        {"acl_sha256": "short"},
+        {"embedding": {"model": "x"}},
+    ],
     ids=["a-password", "remote-host", "mutable-tag", "bad-resource", "bad-port", "schema", "memory", "acl-digest", "embedding"],
 )
 def test_anything_but_the_documented_shape_is_refused(tmp_path: Path, change: dict[str, Any]) -> None:
@@ -231,14 +291,35 @@ def test_changing_the_configuration_changes_the_literal_a_launch_approves(tmp_pa
 
 
 def _manifest(memory: str | None) -> str:
-    return lm.serialize_gateway_child_manifest(lm.build_gateway_child_manifest(
-        workspace_digest="a" * 64, security_snapshot_digest="b" * 64, provider="openrouter", base_url="http://127.0.0.1:9/v1", bind_host="127.0.0.1",
-        bind_port=8765, provider_api_key="k", shared_secret="s", hmac_key=b"h" * 32, policy_version="P", memory_index=memory))
+    return lm.serialize_gateway_child_manifest(
+        lm.build_gateway_child_manifest(
+            workspace_digest="a" * 64,
+            security_snapshot_digest="b" * 64,
+            provider="openrouter",
+            base_url="http://127.0.0.1:9/v1",
+            bind_host="127.0.0.1",
+            bind_port=8765,
+            provider_api_key="k",
+            shared_secret="s",
+            hmac_key=b"h" * 32,
+            policy_version="P",
+            memory_index=memory,
+        )
+    )
 
 
 def _verify(serialized: str, memory: str | None) -> lm.GatewayChildManifest:
-    return lm.verify_gateway_child_manifest(serialized, hmac_key=b"h" * 32, provider="openrouter", base_url="http://127.0.0.1:9/v1", provider_api_key="k",
-                                            shared_secret="s", bind_host="127.0.0.1", bind_port=8765, memory_index=memory)
+    return lm.verify_gateway_child_manifest(
+        serialized,
+        hmac_key=b"h" * 32,
+        provider="openrouter",
+        base_url="http://127.0.0.1:9/v1",
+        provider_api_key="k",
+        shared_secret="s",
+        bind_host="127.0.0.1",
+        bind_port=8765,
+        memory_index=memory,
+    )
 
 
 def test_the_manifest_binds_the_index_literal_both_ways() -> None:
@@ -256,8 +337,19 @@ def test_a_manifest_without_an_index_keeps_its_version_and_field_set() -> None:
 
 
 def _identity(memory: str | None) -> gi.GatewayIdentity:
-    return gi.compose_identity(provider="openrouter", base_url="http://x", provider_api_key="k", shared_secret="s", composition=gi.COMPOSITION_STANDARD,
-                               model_registry=None, stage_c_envelope=None, accounting=None, tool_environ={}, hmac_key=b"h" * 32, memory_index=memory)
+    return gi.compose_identity(
+        provider="openrouter",
+        base_url="http://x",
+        provider_api_key="k",
+        shared_secret="s",
+        composition=gi.COMPOSITION_STANDARD,
+        model_registry=None,
+        stage_c_envelope=None,
+        accounting=None,
+        tool_environ={},
+        hmac_key=b"h" * 32,
+        memory_index=memory,
+    )
 
 
 def test_a_gateway_serving_another_index_is_not_compatible() -> None:
@@ -273,12 +365,28 @@ def test_a_launch_expects_what_the_gateway_it_starts_serves_with_an_index(monkey
     password = _stored_password(keyring, path)
     assert password
     key = b"test-memory-setup-hmac-key-32-by"
-    secret, api_key, base_url = "shared-secret-value", "sk-or-test-key", "http://127.0.0.1:9/stub/v1"  # pragma: allowlist secret - synthetic test fixture
+    secret, api_key, base_url = (
+        "shared-secret-value",
+        "sk-or-test-key",
+        "http://127.0.0.1:9/stub/v1",
+    )  # pragma: allowlist secret - synthetic test fixture
     provenance = CredentialProvenance(CredentialLayer.ENVIRONMENT, "test")
-    credentials = ProviderCredentialResolution(secrets=ProviderSecrets(provider="openrouter", model_provider_api_key=api_key, base_url=base_url),
-                                               provider_provenance=provenance, api_key_provenance=provenance, base_url_provenance=provenance)
-    inputs: dict[str, Any] = {"gateway_url": "http://127.0.0.1:8765", "provider_credentials": credentials, "shared_secret": secret, "manifest_hmac_key": key,
-                              "system_env": {}, "config_root": tmp_path, "approved_memory_index": literal, "model_registry": trusted_approval_literal()}
+    credentials = ProviderCredentialResolution(
+        secrets=ProviderSecrets(provider="openrouter", model_provider_api_key=api_key, base_url=base_url),
+        provider_provenance=provenance,
+        api_key_provenance=provenance,
+        base_url_provenance=provenance,
+    )
+    inputs: dict[str, Any] = {
+        "gateway_url": "http://127.0.0.1:8765",
+        "provider_credentials": credentials,
+        "shared_secret": secret,
+        "manifest_hmac_key": key,
+        "system_env": {},
+        "config_root": tmp_path,
+        "approved_memory_index": literal,
+        "model_registry": trusted_approval_literal(),
+    }
     expected = local_infra.expected_gateway_identity(**inputs)
     assert expected is not None
     spawned: dict[str, Any] = {}
@@ -303,8 +411,14 @@ def test_a_launch_expects_what_the_gateway_it_starts_serves_with_an_index(monkey
     monkeypatch.setattr(local_infra.subprocess, "Popen", popen)
     monkeypatch.setattr(local_infra, "_tcp_reachable", reachable)
     monkeypatch.setattr(local_infra, "verify_local_gateway", lambda *_a, **_k: None)
-    local_infra.ensure_local_gateway(**inputs, workspace_digest="a" * 64, security_snapshot_digest="b" * 64, policy_version="P9.99-v1",
-                                     runtime_root=tmp_path / "runtime", expected_identity=expected)
+    local_infra.ensure_local_gateway(
+        **inputs,
+        workspace_digest="a" * 64,
+        security_snapshot_digest="b" * 64,
+        policy_version="P9.99-v1",
+        runtime_root=tmp_path / "runtime",
+        expected_identity=expected,
+    )
     assert "--memory-index-root" in spawned["argv"]
     assert password not in " ".join(spawned["argv"]) and password not in " ".join(spawned["env"].values())
 
@@ -338,10 +452,28 @@ def test_a_launch_expects_what_the_gateway_it_starts_serves_with_an_index(monkey
 
 def test_the_real_download_asks_for_exactly_the_files_the_digest_covers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Found by the first real download: every other test copies a snapshot, so none went through this filter."""
-    repository_files = {name: name.encode("utf-8") for name in (
-        ".gitattributes", "README.md", "config.json", "model_optimized.onnx", "ort_config.json", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json", "vocab.txt")}
+    repository_files = {
+        name: name.encode("utf-8")
+        for name in (
+            ".gitattributes",
+            "README.md",
+            "config.json",
+            "model_optimized.onnx",
+            "ort_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.txt",
+        )
+    }
     only_the_digests_files = {name: data for name, data in repository_files.items() if name in memory_setup._ALLOWED_ARTIFACT_FILES}
-    assert set(only_the_digests_files) == {"config.json", "model_optimized.onnx", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json"}
+    assert set(only_the_digests_files) == {
+        "config.json",
+        "model_optimized.onnx",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+    }
 
     def snapshot_download(*, repo_id: str, revision: str, local_dir: Path, allow_patterns: list[str]) -> None:
         for name, data in repository_files.items():
@@ -366,7 +498,6 @@ def test_a_full_index_refuses_writes_and_keeps_answering_searches() -> None:
     args = _memory_server_args(SimpleNamespace(maxmemory_mb=4096))
     assert args[args.index("--maxmemory-policy") + 1] == "noeviction"
     assert args[args.index("--search-on-oom") + 1] == "IGNORE"
-
 
 
 def test_each_config_root_names_its_own_index_password(tmp_path: Path) -> None:

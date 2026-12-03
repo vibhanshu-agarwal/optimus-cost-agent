@@ -35,9 +35,7 @@ def validate_claims(
             codes.append("foreign_run_id")
         if claim.ends_at_ns < claim.starts_at_ns:
             codes.append("clock_regression")
-        if not claim.evidence_sha256 or any(
-            not _SHA256_RE.fullmatch(item) for item in claim.evidence_sha256
-        ):
+        if not claim.evidence_sha256 or any(not _SHA256_RE.fullmatch(item) for item in claim.evidence_sha256):
             codes.append("bad_digest")
         key = (claim.claim_kind.value, claim.detector_id, claim.starts_at_ns, claim.ends_at_ns)
         if key in seen:
@@ -49,9 +47,7 @@ def validate_claims(
     for collector_id in required_collectors:
         expected = f"integrity-{collector_id}"
         if not any(
-            claim.claim_kind is ClaimKind.INTEGRITY_VALID
-            and claim.detector_id == expected
-            and claim.reason_code == _POSITIVE
+            claim.claim_kind is ClaimKind.INTEGRITY_VALID and claim.detector_id == expected and claim.reason_code == _POSITIVE
             for claim in claims
         ):
             codes.append("missing_collector")
@@ -153,11 +149,7 @@ def classify(
             if span < stability_interval_ns:
                 reason_codes.append("incomplete_interval")
                 continue
-            if not any(
-                render.starts_at_ns <= window.starts_at_ns
-                and render.ends_at_ns <= window.ends_at_ns
-                for render in renders
-            ):
+            if not any(render.starts_at_ns <= window.starts_at_ns and render.ends_at_ns <= window.ends_at_ns for render in renders):
                 continue
             if not any(alive.starts_at_ns >= window.ends_at_ns for alive in alives):
                 continue
@@ -189,11 +181,7 @@ def classify(
 
 
 def _positive(claims: Sequence[EvidenceClaim], kind: ClaimKind) -> tuple[EvidenceClaim, ...]:
-    return tuple(
-        claim
-        for claim in claims
-        if claim.claim_kind is kind and claim.reason_code == _POSITIVE
-    )
+    return tuple(claim for claim in claims if claim.claim_kind is kind and claim.reason_code == _POSITIVE)
 
 
 def _result(

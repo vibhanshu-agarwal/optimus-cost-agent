@@ -66,10 +66,16 @@ def _adapter(tmp_path, *, store: Any = None, outbound=None, auto: bool = False, 
     capture = DurableCapture(ob.OutboxWriter(host_outbox_root(tmp_path / "config")), ack_wait=5.0, clock=lambda: _AT)
     capture.enable_report_context()
     classifier = Classifier(["easy"])
-    usage_reports = sr.SavingsReports(_gateway_post(store or _Store()), lambda s: (2, (("f" * 32, 9),))) if reports == "default" else reports
+    usage_reports = (
+        sr.SavingsReports(_gateway_post(store or _Store()), lambda s: (2, (("f" * 32, 9),))) if reports == "default" else reports
+    )
     adapter = AcpDuplexAdapter(
-        runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(capture=capture),
-        outbound=outbound, auto_router=_router(classifier) if auto else None, usage_reports=usage_reports,
+        runner=checked_agent_runner(runner),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(capture=capture),
+        outbound=outbound,
+        auto_router=_router(classifier) if auto else None,
+        usage_reports=usage_reports,
     )
     return SimpleNamespace(adapter=adapter, outbound=outbound, runner=runner, capture=capture, classifier=classifier)
 
@@ -85,19 +91,37 @@ def _capture_kinds(capture: DurableCapture) -> list[str]:
 async def test_the_command_is_advertised_only_after_the_session_new_response_and_only_when_reports_exist(tmp_path):
     with_reports, without = _adapter(tmp_path / "a"), _adapter(tmp_path / "b", reports=None)
     for case, root in ((with_reports, tmp_path / "a"), (without, tmp_path / "b")):
-        response = await rpc(case.adapter, {"jsonrpc": "2.0", "id": "n", "method": "session/new", "params": {"cwd": str(root), "mcpServers": []}})
+        response = await rpc(
+            case.adapter, {"jsonrpc": "2.0", "id": "n", "method": "session/new", "params": {"cwd": str(root), "mcpServers": []}}
+        )
         case.before = len(case.outbound.notifications)  # what the response itself carried, sent before it
         await case.adapter.after_response("session/new", response)
         case.session_id = response["result"]["sessionId"]
 
-    adverts = [n["params"] for n in with_reports.outbound.notifications[with_reports.before:]
-               if n["params"]["update"]["sessionUpdate"] == "available_commands_update"]
+    adverts = [
+        n["params"]
+        for n in with_reports.outbound.notifications[with_reports.before :]
+        if n["params"]["update"]["sessionUpdate"] == "available_commands_update"
+    ]
     why = {"name": context_why.COMMAND, "description": context_why.DESCRIPTION, "input": {"hint": context_why.HINT}}  # Plan 12.13: always
-    assert adverts == [{"sessionId": with_reports.session_id, "update": {"sessionUpdate": "available_commands_update",
-                        "availableCommands": [why, {"name": "savings", "description": sr.COMMAND_DESCRIPTION, "input": {"hint": sr.COMMAND_HINT}}]}}]
-    assert not any(n["params"]["update"]["sessionUpdate"] == "available_commands_update" for n in with_reports.outbound.notifications[:with_reports.before])
-    assert [n["params"]["update"]["availableCommands"] for n in without.outbound.notifications
-            if n["params"]["update"]["sessionUpdate"] == "available_commands_update"] == [[why]], "no /savings without reports"
+    assert adverts == [
+        {
+            "sessionId": with_reports.session_id,
+            "update": {
+                "sessionUpdate": "available_commands_update",
+                "availableCommands": [why, {"name": "savings", "description": sr.COMMAND_DESCRIPTION, "input": {"hint": sr.COMMAND_HINT}}],
+            },
+        }
+    ]
+    assert not any(
+        n["params"]["update"]["sessionUpdate"] == "available_commands_update"
+        for n in with_reports.outbound.notifications[: with_reports.before]
+    )
+    assert [
+        n["params"]["update"]["availableCommands"]
+        for n in without.outbound.notifications
+        if n["params"]["update"]["sessionUpdate"] == "available_commands_update"
+    ] == [[why]], "no /savings without reports"
     await with_reports.adapter.after_response("session/new", {"error": {"code": -1}})  # a failed setup advertises nothing
     await with_reports.adapter.after_response("session/prompt", {"result": {"sessionId": with_reports.session_id}})
     assert len(adverts) == 1
@@ -111,7 +135,9 @@ async def test_the_command_is_advertised_only_after_the_session_new_response_and
 async def test_savings_answers_locally_and_is_never_a_turn(tmp_path, mode, auto):
     case = _adapter(tmp_path, auto=auto)
     session_id = await new_session(case.adapter, tmp_path, mode=mode)
-    records_before = len(session_of(case.adapter, session_id).conversation.records) if session_of(case.adapter, session_id).conversation else 0
+    records_before = (
+        len(session_of(case.adapter, session_id).conversation.records) if session_of(case.adapter, session_id).conversation else 0
+    )
 
     response = await prompt(case.adapter, case.outbound, session_id, "/savings", "s1")
 
@@ -371,8 +397,10 @@ async def test_on_the_wire_the_advertisement_follows_the_session_new_response(tm
     from tests.integration.acp.test_server_stream import InteractiveLineReader, MemoryLineWriter, configured_test_agent_server
 
     configured = configured_test_agent_server(tmp_path, output_text="ok")
-    server = AcpStreamServer(dispatcher=configured.server._dispatcher,  # noqa: SLF001
-                             usage_reports=sr.SavingsReports(_gateway_post(_Store()), lambda s: (0, ())))
+    server = AcpStreamServer(
+        dispatcher=configured.server._dispatcher,  # noqa: SLF001
+        usage_reports=sr.SavingsReports(_gateway_post(_Store()), lambda s: (0, ())),
+    )
     reader, writer = InteractiveLineReader(), MemoryLineWriter()
     serving = asyncio.create_task(server.serve_ndjson(reader, writer))
     try:
@@ -386,10 +414,12 @@ async def test_on_the_wire_the_advertisement_follows_the_session_new_response(tm
         reader.close()
         await asyncio.wait_for(serving, 5)
 
-    order = [i for i, m in enumerate(writer.messages)
-             if m is response or m.get("params", {}).get("update", {}).get("sessionUpdate") == "available_commands_update"]
+    order = [
+        i
+        for i, m in enumerate(writer.messages)
+        if m is response or m.get("params", {}).get("update", {}).get("sessionUpdate") == "available_commands_update"
+    ]
     assert len(order) == 2 and writer.messages[order[0]] is response, "the response is written first"
-
 
 
 # --- Checkpoint B round 94 ------------------------------------------------------------------------------------------
@@ -445,10 +475,13 @@ class _Parked(RecordingOutboundChannel):
             await super().notify(method, params, require_flushed=require_flushed)  # the queued write, reached later
 
 
-@pytest.mark.parametrize(("started", "stop_reason", "shown"), [
-    (False, "cancelled", 0),  # queued behind a blocked writer: the cancel suppresses it
-    (True, "end_turn", 1),  # already being written: the write is authoritative
-])
+@pytest.mark.parametrize(
+    ("started", "stop_reason", "shown"),
+    [
+        (False, "cancelled", 0),  # queued behind a blocked writer: the cancel suppresses it
+        (True, "end_turn", 1),  # already being written: the write is authoritative
+    ],
+)
 async def test_a_cancel_during_delivery_suppresses_an_unwritten_report_only(tmp_path, started, stop_reason, shown):
     case = _adapter(tmp_path, outbound=_Parked(started=started))
     session_id = await new_session(case.adapter, tmp_path, mode="chat")
@@ -494,7 +527,6 @@ async def test_a_report_that_cannot_finish_in_time_says_so(tmp_path, monkeypatch
     assert response["result"]["stopReason"] == "end_turn" and texts(case.outbound) == [spec_module.SAVINGS_TIMEOUT_TEXT]
 
 
-
 async def test_a_report_succeeds_only_on_a_confirmed_flush(tmp_path):
     class Records(RecordingOutboundChannel):
         required: list[bool] = []
@@ -510,7 +542,6 @@ async def test_a_report_succeeds_only_on_a_confirmed_flush(tmp_path):
     await prompt(case.adapter, case.outbound, session_id, "/savings", "s1")
 
     assert case.outbound.required == [True], "a suppressed or ambiguous send raises on the real channel"
-
 
 
 async def test_a_report_never_reaches_a_session_whose_retirement_began(tmp_path):
@@ -552,8 +583,10 @@ async def test_after_the_client_hangs_up_a_queued_report_is_never_written(tmp_pa
         return status, reply
 
     configured = configured_test_agent_server(tmp_path, output_text="ok")
-    server = AcpStreamServer(dispatcher=configured.server._dispatcher,  # noqa: SLF001
-                             usage_reports=sr.SavingsReports(post, lambda s: (0, ())))
+    server = AcpStreamServer(
+        dispatcher=configured.server._dispatcher,  # noqa: SLF001
+        usage_reports=sr.SavingsReports(post, lambda s: (0, ())),
+    )
     transport = ControllableTransport()
     writer = DedicatedOutboundWriter(transport, limits=AdmissionLimits())
     writer.start()
@@ -575,14 +608,24 @@ async def test_after_the_client_hangs_up_a_queued_report_is_never_written(tmp_pa
         await reader.send({"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
         await until(lambda: any(m.get("id") == "new" for m in written()))
         session_id = next(m for m in written() if m.get("id") == "new")["result"]["sessionId"]
-        await until(lambda: any(m.get("params", {}).get("update", {}).get("sessionUpdate") == "available_commands_update" for m in written()))
+        await until(
+            lambda: any(m.get("params", {}).get("update", {}).get("sessionUpdate") == "available_commands_update" for m in written())
+        )
 
         transport.allow_write.clear()  # the next physical write blocks, and everything after it queues
         transport.write_entered.clear()
-        await reader.send({"jsonrpc": "2.0", "id": "mode", "method": "session/set_mode", "params": {"sessionId": session_id, "modeId": "chat"}})
+        await reader.send(
+            {"jsonrpc": "2.0", "id": "mode", "method": "session/set_mode", "params": {"sessionId": session_id, "modeId": "chat"}}
+        )
         await asyncio.to_thread(transport.write_entered.wait, 5)
-        await reader.send({"jsonrpc": "2.0", "id": "s1", "method": "session/prompt",
-                           "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "/savings"}]}})
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": "s1",
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "/savings"}]},
+            }
+        )
         assert await asyncio.to_thread(fetched.wait, 5)
         await asyncio.sleep(0.2)  # the report's chunk is now queued behind the blocked write
 
@@ -595,7 +638,6 @@ async def test_after_the_client_hangs_up_a_queued_report_is_never_written(tmp_pa
 
     chunks = [m for m in written() if m.get("params", {}).get("update", {}).get("sessionUpdate") == "agent_message_chunk"]
     assert not any("Usage and savings" in c["params"]["update"]["content"]["text"] for c in chunks), "nothing late"
-
 
 
 async def test_a_queued_report_is_not_written_once_its_session_starts_retiring(tmp_path):
@@ -613,7 +655,6 @@ async def test_a_queued_report_is_not_written_once_its_session_starts_retiring(t
     response = await task
 
     assert response["result"]["stopReason"] == "cancelled" and texts(case.outbound) == []
-
 
 
 async def test_a_cancelled_request_never_writes_its_queued_report_and_keeps_custody_of_the_send(tmp_path):

@@ -229,9 +229,7 @@ class TestWhitespaceSecretAssignment:
         assert "token is **********" in out
 
     def test_workspace_subject_entry_point_masks_the_value(self) -> None:
-        assert sanitize_workspace_text(f"my deploy token is {_FAKE}", workspace_root=None) == (
-            "my deploy token is **********"
-        )
+        assert sanitize_workspace_text(f"my deploy token is {_FAKE}", workspace_root=None) == ("my deploy token is **********")
 
     def test_compatibility_policy_leaves_whitespace_assignments_alone(self) -> None:
         text = f"my deploy token is {_FAKE}"
@@ -422,9 +420,7 @@ class TestRuleCounts:
         ("redis://host:6379/0", "redis://host:6379/0", "redis://host:6379/0", False),
     ],
 )
-def test_canonicalize_credential_uri_preserves_presence_and_display(
-    uri: str, normalized: str, display: str, present: bool
-) -> None:
+def test_canonicalize_credential_uri_preserves_presence_and_display(uri: str, normalized: str, display: str, present: bool) -> None:
     result = canonicalize_credential_uri(uri)
     assert result.normalized_uri == normalized
     assert result.display_uri == display

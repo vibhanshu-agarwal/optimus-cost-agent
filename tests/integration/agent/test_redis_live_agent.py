@@ -22,21 +22,13 @@ from tests.integration.agent.test_multi_turn_planning_flow import (
 
 pytestmark = pytest.mark.requires_redis
 
-_MULTILINE_PLAN_TEXT = (
-    "WRITE example.py\n"
-    "def f():\n"
-    '    """Return one."""\n'
-    "    return 1\n"
-    "\n"
-    "WRITE notes.md\n"
-    "line two\n"
-    "line three"
-)
+_MULTILINE_PLAN_TEXT = 'WRITE example.py\ndef f():\n    """Return one."""\n    return 1\n\nWRITE notes.md\nline two\nline three'
 
 
 def _plan_keys_for_run(store: RedisAgentStateStore, run_id: str) -> set[str]:
     # Seam 2, checkpoint B: raw-client operations run on the store's own owner.
     client = store.redis_client
+
     async def _collect() -> set[str]:
         keys: set[str] = set()
         async for key in client.scan_iter(match=f"agent:plan:{run_id}*"):
@@ -48,6 +40,7 @@ def _plan_keys_for_run(store: RedisAgentStateStore, run_id: str) -> set[str]:
 
 def _delete_plan_keys(store: RedisAgentStateStore, run_id: str) -> None:
     client = store.redis_client
+
     async def _delete() -> None:
         async for key in client.scan_iter(match=f"agent:plan:{run_id}*"):
             await client.delete(key)

@@ -47,9 +47,7 @@ BASELINE_PROMPT_VERSION = "MULTI_TURN_PLANNER_PROMPT_VERSION:2026-07-12-plan-9-8
 LANE_PROMPT_VERSION = "MULTI_TURN_PLANNER_PROMPT_VERSION:2026-07-12-plan-9-87-fu5a"
 BASELINE_MODEL = "z-ai/glm-5.2"
 MAX_COMPLETED_ATTEMPTS = 3
-INHERITED_PROMPT_DELTA = (
-    "Inherited frozen-runtime prompt delta fu4c -> fu5a; not an attempt dimension."
-)
+INHERITED_PROMPT_DELTA = "Inherited frozen-runtime prompt delta fu4c -> fu5a; not an attempt dimension."
 FU4B_WATCHED_PATHS = [
     "src/optimus",
     "tools/run_plan987_acpx_live_evidence.py",
@@ -537,18 +535,12 @@ def extend_evidence_summary(
         "model": str(registration["model"]),
         "previous_model": str(registration.get("previous_model", "")),
         "fixture_manifest_sha256": str(registration["fixture_manifest_sha256"]),
-        "previous_fixture_manifest_sha256": str(
-            registration.get("previous_fixture_manifest_sha256", "")
-        ),
+        "previous_fixture_manifest_sha256": str(registration.get("previous_fixture_manifest_sha256", "")),
         "fixture_file_sha256s": dict(registration.get("fixture_file_sha256s") or {}),
-        "previous_fixture_file_sha256s": dict(
-            registration.get("previous_fixture_file_sha256s") or {}
-        ),
+        "previous_fixture_file_sha256s": dict(registration.get("previous_fixture_file_sha256s") or {}),
         "task_sha256": str(registration["task_sha256"]),
         "previous_task_sha256": str(registration.get("previous_task_sha256", "")),
-        "baseline_remediation_dimension": str(
-            registration.get("baseline_remediation_dimension", "")
-        ),
+        "baseline_remediation_dimension": str(registration.get("baseline_remediation_dimension", "")),
         "session_id": str(base.get("session_id", "")),
         "run_id": str(base.get("run_id", "")),
         "debug_trace_locator": str(base.get("debug_trace_locator", "")),
@@ -617,8 +609,7 @@ def _write_agent_wrapper(workspace: Path, agent_exe: str, *, model: str) -> str:
         return "run-optimus-agent.cmd"
     wrapper = workspace / "run-optimus-agent.sh"
     wrapper.write_text(
-        "#!/usr/bin/env bash\n"
-        f'exec "{agent_exe}" --workspace-root "$PWD" --debug-trace --model {model}\n',
+        f'#!/usr/bin/env bash\nexec "{agent_exe}" --workspace-root "$PWD" --debug-trace --model {model}\n',
         encoding="utf-8",
     )
     wrapper.chmod(0o755)
@@ -674,8 +665,7 @@ def _extract_plan988_summaries(report_text: str) -> list[Plan988EvidenceSummary]
     return [
         payload  # type: ignore[misc]
         for payload in _extract_plan988_records(report_text)
-        if payload.get("record_type") == "plan988_evidence_summary"
-        and payload.get("evidence_lane") == EVIDENCE_LANE
+        if payload.get("record_type") == "plan988_evidence_summary" and payload.get("evidence_lane") == EVIDENCE_LANE
     ]
 
 
@@ -683,8 +673,7 @@ def _extract_plan988_pre_registrations(report_text: str) -> list[Plan988PreRegis
     return [
         payload  # type: ignore[misc]
         for payload in _extract_plan988_records(report_text)
-        if payload.get("record_type") == "plan988_pre_registration"
-        and payload.get("evidence_lane") == EVIDENCE_LANE
+        if payload.get("record_type") == "plan988_pre_registration" and payload.get("evidence_lane") == EVIDENCE_LANE
     ]
 
 
@@ -729,19 +718,9 @@ def _build_registration_from_args(
     raw_debug_path: str,
     raw_transcript_path: str,
 ) -> Plan988PreRegistration:
-    previous_manifest = (
-        str(previous.get("fixture_manifest_sha256", ""))
-        if previous is not None
-        else BASELINE_FIXTURE_MANIFEST_SHA256
-    )
-    previous_task = (
-        str(previous.get("task_sha256", "")) if previous is not None else BASELINE_TASK_SHA256
-    )
-    previous_files = (
-        dict(previous.get("fixture_file_sha256s") or {})
-        if previous is not None
-        else dict(BASELINE_FIXTURE_FILE_SHA256S)
-    )
+    previous_manifest = str(previous.get("fixture_manifest_sha256", "")) if previous is not None else BASELINE_FIXTURE_MANIFEST_SHA256
+    previous_task = str(previous.get("task_sha256", "")) if previous is not None else BASELINE_TASK_SHA256
+    previous_files = dict(previous.get("fixture_file_sha256s") or {}) if previous is not None else dict(BASELINE_FIXTURE_FILE_SHA256S)
     previous_model = str(previous.get("model", "")) if previous is not None else ""
     return {
         "schema_version": PLAN988_SCHEMA_VERSION,
@@ -752,9 +731,7 @@ def _build_registration_from_args(
         "implementation_sha": str(args.implementation_sha),
         "prompt_version": LANE_PROMPT_VERSION,
         "model": str(args.model or resolve_live_model(dict(os.environ))),
-        "previous_model": previous_model
-        if args.changed == "model"
-        else (previous_model if previous is not None else ""),
+        "previous_model": previous_model if args.changed == "model" else (previous_model if previous is not None else ""),
         "changed_dimension": args.changed,
         "baseline_remediation_dimension": str(args.baseline_remediation_dimension or ""),
         "rationale": str(args.rationale or f"attempt {args.attempt} {args.changed}"),
@@ -872,7 +849,10 @@ def main(argv: list[str] | None = None) -> int:
     if MULTI_TURN_PLANNER_PROMPT_VERSION != LANE_PROMPT_VERSION:
         # The lane is frozen at its fu5a planner prompt. Once the product prompt changed (Plan 12.2 Task 11),
         # a new attempt would run another prompt under this lane's label: the lane stays verifiable only.
-        print("Plan 9.88 FU-4B lane is frozen at its own planner prompt, which the current planner no longer uses; no new attempt can be captured", file=sys.stderr)
+        print(
+            "Plan 9.88 FU-4B lane is frozen at its own planner prompt, which the current planner no longer uses; no new attempt can be captured",
+            file=sys.stderr,
+        )
         return 2
 
     if args.attempt is None or not args.implementation_sha:
@@ -884,11 +864,7 @@ def main(argv: list[str] | None = None) -> int:
     raw_transcript_path = str((workspace / f"attempt-{args.attempt}-transcript.jsonl").as_posix())
     lane_header_sha256 = _lane_header_sha_from_report(args.report)
     previous = _latest_completed(args.report) if args.attempt > 1 else None
-    prior_summaries = (
-        _extract_plan988_summaries(args.report.read_text(encoding="utf-8"))
-        if args.report.exists()
-        else []
-    )
+    prior_summaries = _extract_plan988_summaries(args.report.read_text(encoding="utf-8")) if args.report.exists() else []
 
     registration: Plan988PreRegistration | None = None
     if args.pre_register:
@@ -939,9 +915,7 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        if dict(manifest["fixture_file_sha256s"]) != dict(
-            registration.get("fixture_file_sha256s") or {}
-        ):
+        if dict(manifest["fixture_file_sha256s"]) != dict(registration.get("fixture_file_sha256s") or {}):
             print(
                 "prepared fixture digests do not match pre-registration fixture_file_sha256s",
                 file=sys.stderr,

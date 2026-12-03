@@ -4,6 +4,11 @@
 schema = "test-profiles-v1"
 
 [[rules]]
+tier = "proc"
+paths = ["tests/unit/tools/test_check_ruff_format.py"]
+why = "Owns Git fixtures, the locked Ruff process and installed pre-commit hook children; run outside core-parallel."
+
+[[rules]]
 tier = "gates"
 nodes = [
   "tests/unit/tools/test_acp_instrumentation.py::test_current_owners_have_every_selected_callable_classified",

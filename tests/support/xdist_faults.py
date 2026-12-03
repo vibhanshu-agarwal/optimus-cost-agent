@@ -103,7 +103,6 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
         interactor = next(plugin for plugin in config.pluginmanager.get_plugins() if type(plugin).__name__ == "WorkerInteractor")
         data = config.hook.pytest_report_to_serializable(config=config, report=report)
         _FOREIGN.append(data["nodeid"] + "_foreign")
-        data.update(nodeid=_FOREIGN[0], item_index=interactor.item_index, worker_id=interactor.workerid,
-                    testrun_uid=interactor.testrunuid)
+        data.update(nodeid=_FOREIGN[0], item_index=interactor.item_index, worker_id=interactor.workerid, testrun_uid=interactor.testrunuid)
         interactor.sendevent("testreport", data=data)
         run_context_xdist.count_phase()

@@ -329,9 +329,7 @@ def test_a_refused_start_without_cancellation_fails_loudly(tmp_path: Path) -> No
     [OSError("disk full"), PermissionError("denied by the operating system")],
     ids=["os-error", "untyped-permission-error"],
 )
-def test_failure_after_a_write_may_have_started_is_indeterminate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
-) -> None:
+def test_failure_after_a_write_may_have_started_is_indeterminate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
     control = _RecordingControl()
     runner, request = _approved(tmp_path, WRITE_THEN_TEST, _Shell(control))
 
@@ -490,7 +488,9 @@ def test_the_unreachable_pre_approved_branch_refuses_the_same_way(tmp_path: Path
     (tmp_path / "example.py").write_bytes(b"a\r\nb\n")
     control = _RecordingControl()
     shell = _Shell(control)
-    runner = AgentRunner(gateway_client=_PlanGateway(WRITE_THEN_TEST), model="test-model", state_store=InMemoryAgentStateStore(), shell_runner=shell)
+    runner = AgentRunner(
+        gateway_client=_PlanGateway(WRITE_THEN_TEST), model="test-model", state_store=InMemoryAgentStateStore(), shell_runner=shell
+    )
     plan_hash = hashlib.sha256(WRITE_THEN_TEST.encode("utf-8")).hexdigest()
     request = AgentRunRequest(
         run_id="run-1",
@@ -534,7 +534,9 @@ class _ScriptedPlans:
         return GatewayResponse(
             response_id=f"resp-{len(self._texts)}",
             output_text=text,
-            gateway_usage=GatewayUsage(gateway_request_id=f"gw-{len(self._texts)}", provider="test", billing_units=1, cost_usd=Decimal("0.001")),
+            gateway_usage=GatewayUsage(
+                gateway_request_id=f"gw-{len(self._texts)}", provider="test", billing_units=1, cost_usd=Decimal("0.001")
+            ),
             raw={"id": "resp"},
         )
 
@@ -569,9 +571,18 @@ def test_the_refusal_never_denies_an_earlier_mcp_effect(tmp_path: Path) -> None:
     (tmp_path / "example.py").write_bytes(b"a\r\nb\n")
     service = _ApprovingMcp()
     runner = AgentRunner(
-        gateway_client=_ScriptedPlans("MCP_CALL tools write {}", WRITE_THEN_TEST), model="test-model", state_store=InMemoryAgentStateStore(), shell_runner=_Shell()
+        gateway_client=_ScriptedPlans("MCP_CALL tools write {}", WRITE_THEN_TEST),
+        model="test-model",
+        state_store=InMemoryAgentStateStore(),
+        shell_runner=_Shell(),
     )
-    base: dict[str, Any] = {"run_id": "run-1", "session_id": "sess-1", "task": "Change example.py", "execution_mode": ExecutionMode.AGENT, "workspace_root": tmp_path}
+    base: dict[str, Any] = {
+        "run_id": "run-1",
+        "session_id": "sess-1",
+        "task": "Change example.py",
+        "execution_mode": ExecutionMode.AGENT,
+        "workspace_root": tmp_path,
+    }
     plan = runner.run(AgentRunRequest(**base), client_mcp_service=service, mcp_permission_broker=_Broker())
     assert plan.status is AgentRunStatus.AWAITING_APPROVAL and service.calls == [("tools", "write")]
 

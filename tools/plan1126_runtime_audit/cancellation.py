@@ -61,7 +61,12 @@ H3_SOURCE_PATHS = (
     "src/optimus/acp/spec.py",
 )
 
-H3_CURRENT_SOURCE_PATHS = (*H3_SOURCE_PATHS, "src/optimus/acp/process_lifecycle.py", "src/optimus/acp/__main__.py", "src/optimus/acp/local_infra.py")
+H3_CURRENT_SOURCE_PATHS = (
+    *H3_SOURCE_PATHS,
+    "src/optimus/acp/process_lifecycle.py",
+    "src/optimus/acp/__main__.py",
+    "src/optimus/acp/local_infra.py",
+)
 
 _OWNERSHIP_ROLES = (
     "REGISTRATION",
@@ -114,7 +119,13 @@ class TaskSupervisionSite:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> TaskSupervisionSite:
         expected = {
-            "path", "line", "symbol", "kind", "reference", "source_baseline", "conceptual_id",
+            "path",
+            "line",
+            "symbol",
+            "kind",
+            "reference",
+            "source_baseline",
+            "conceptual_id",
         }
         if set(payload) != expected:
             raise ValueError("task supervision site fields do not match the canonical schema")
@@ -155,8 +166,14 @@ class TaskUnitRecord:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> TaskUnitRecord:
         expected = {
-            "conceptual_id", "creator", "owner", "registration_point", "cancellation_source",
-            "join_or_settlement", "escape_path", "classification",
+            "conceptual_id",
+            "creator",
+            "owner",
+            "registration_point",
+            "cancellation_source",
+            "join_or_settlement",
+            "escape_path",
+            "classification",
         }
         if set(payload) != expected:
             raise ValueError("task unit fields do not match the canonical schema")
@@ -187,7 +204,13 @@ class OwnershipSite:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> OwnershipSite:
         expected = {
-            "path", "line", "symbol", "role", "reference", "source_baseline", "conceptual_id",
+            "path",
+            "line",
+            "symbol",
+            "role",
+            "reference",
+            "source_baseline",
+            "conceptual_id",
         }
         if set(payload) != expected:
             raise ValueError("ownership site fields do not match the canonical schema")
@@ -285,11 +308,23 @@ class CancellationObservation:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> CancellationObservation:
         expected = {
-            "cancellation_point_id", "source_citations", "executed_definition_citations",
-            "seed", "seed_source", "anchor_commit", "concurrency_level", "phase",
-            "cancellation_invocation_count", "invocation_outcomes", "request_task_state",
-            "child_work_state", "final_delivery", "conversation_commit", "effect_state",
-            "cancelled_error_preserved", "complete",
+            "cancellation_point_id",
+            "source_citations",
+            "executed_definition_citations",
+            "seed",
+            "seed_source",
+            "anchor_commit",
+            "concurrency_level",
+            "phase",
+            "cancellation_invocation_count",
+            "invocation_outcomes",
+            "request_task_state",
+            "child_work_state",
+            "final_delivery",
+            "conversation_commit",
+            "effect_state",
+            "cancelled_error_preserved",
+            "complete",
         }
         if set(payload) != expected or payload["complete"] is not True:
             raise ValueError("cancellation observation fields do not match the complete schema")
@@ -388,11 +423,7 @@ class _SupervisionVisitor(ast.NodeVisitor):
             or reference.endswith(".request_transport_teardown")
             or reference.endswith(".permission_handle.cancel")
             or reference == "task.cancel"
-            or (
-                reference == "cancel"
-                and bool(self._function_has_dynamic_cancel)
-                and self._function_has_dynamic_cancel[-1]
-            )
+            or (reference == "cancel" and bool(self._function_has_dynamic_cancel) and self._function_has_dynamic_cancel[-1])
         )
         if is_owned_cancel:
             self._add(node, InventoryKind.CANCELLATION_POINT, reference)
@@ -441,11 +472,7 @@ class _OwnershipVisitor(ast.NodeVisitor):
         self.task_set_receivers: set[str] = set()
 
     def index_parents(self, tree: ast.AST) -> None:
-        self.parents = {
-            child: parent
-            for parent in ast.walk(tree)
-            for child in ast.iter_child_nodes(parent)
-        }
+        self.parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
         for node in ast.walk(tree):
             if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
                 continue
@@ -502,11 +529,7 @@ class _OwnershipVisitor(ast.NodeVisitor):
         parent = self.parents.get(node)
         if reference in _SupervisionVisitor._TASK_CONSTRUCTORS:
             if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
-                target = (
-                    parent.targets[0]
-                    if isinstance(parent, ast.Assign)
-                    else parent.target
-                )
+                target = parent.targets[0] if isinstance(parent, ast.Assign) else parent.target
                 self._add(node, "REGISTRATION", f"assign:{_target_name(target)}")
             elif isinstance(parent, ast.Await):
                 self._add(node, "JOIN", f"direct-await:{reference}")
@@ -574,7 +597,8 @@ def _ownership_citation(site: OwnershipSite) -> str:
 
 
 def _task_units(
-    sites: tuple[TaskSupervisionSite, ...], ownership_sites: tuple[OwnershipSite, ...],
+    sites: tuple[TaskSupervisionSite, ...],
+    ownership_sites: tuple[OwnershipSite, ...],
 ) -> tuple[TaskUnitRecord, ...]:
     """Describe ownership questions for every discovered created unit.
 
@@ -588,22 +612,14 @@ def _task_units(
         if site.kind is not InventoryKind.TASK_CREATE:
             continue
         local = tuple(item for item in ownership_sites if item.symbol == site.symbol)
-        registrations = tuple(
-            item for item in local if item.role == "REGISTRATION" and item.line == site.line
-        )
+        registrations = tuple(item for item in local if item.role == "REGISTRATION" and item.line == site.line)
         binding = registrations[0].reference.removeprefix("assign:") if registrations else None
         direct_joins = tuple(
             item
             for item in local
-            if item.role == "JOIN"
-            and (
-                item.line == site.line
-                or (binding is not None and item.reference == f"await:{binding}")
-            )
+            if item.role == "JOIN" and (item.line == site.line or (binding is not None and item.reference == f"await:{binding}"))
         )
-        set_joins = tuple(
-            item for item in local if item.role == "JOIN" and item.reference == "asyncio.gather"
-        )
+        set_joins = tuple(item for item in local if item.role == "JOIN" and item.reference == "asyncio.gather")
         joins = direct_joins or (set_joins if binding == "task" else ())
         cancellations = tuple(
             item
@@ -614,13 +630,10 @@ def _task_units(
         )
         if not joins and site.reference == "threading.Thread":
             joins = tuple(
-                item
-                for item in ownership_sites
-                if item.path == site.path and item.role == "JOIN" and item.reference.endswith(".join")
+                item for item in ownership_sites if item.path == site.path and item.role == "JOIN" and item.reference.endswith(".join")
             )
         directly_awaited = any(
-            item.role == "JOIN" and item.line == site.line and item.reference.startswith("direct-await:")
-            for item in local
+            item.role == "JOIN" and item.line == site.line and item.reference.startswith("direct-await:") for item in local
         )
         registration = (
             _ownership_citation(registrations[0])
@@ -643,17 +656,9 @@ def _task_units(
         cancellation_source = (
             _point_citation(cancellations[0])
             if cancellations
-            else (
-                f"parent-cancellation-propagation:{site.symbol}"
-                if directly_awaited or registrations
-                else f"NONE_OBSERVED:{site.symbol}"
-            )
+            else (f"parent-cancellation-propagation:{site.symbol}" if directly_awaited or registrations else f"NONE_OBSERVED:{site.symbol}")
         )
-        classification = (
-            "OWNED"
-            if (registrations or directly_awaited) and (joins or directly_awaited)
-            else "ESCAPED_CHILD"
-        )
+        classification = "OWNED" if (registrations or directly_awaited) and (joins or directly_awaited) else "ESCAPED_CHILD"
         records.setdefault(
             site.conceptual_id,
             TaskUnitRecord(
@@ -699,9 +704,7 @@ def discover_task_supervision(
             ),
         )
     )
-    cancellations = tuple(
-        site for site in discovered if site.kind is InventoryKind.CANCELLATION_POINT
-    )
+    cancellations = tuple(site for site in discovered if site.kind is InventoryKind.CANCELLATION_POINT)
     ownership = tuple(
         sorted(
             ownership_sites,
@@ -895,9 +898,7 @@ async def _build_schedule_observations(
         point = variants[0]
         citations = tuple(_point_citation(site) for site in variants)
         for level in _LEVELS:
-            seeds = tuple(
-                (seed, "frozen-literal") for seed in literal
-            ) + tuple(
+            seeds = tuple((seed, "frozen-literal") for seed in literal) + tuple(
                 (
                     derived_seed(
                         anchor_commit,
@@ -969,16 +970,11 @@ def _h3_vocabulary() -> dict[str, dict[str, str]]:
         "PERMISSION_ALREADY_RESOLVED": "permission_already_resolved",
         "TASK_CANCEL_REQUESTED": "task_cancel_requested",
         "TASK_ALREADY_TERMINAL": "task_already_terminal",
-        **{
-            f"TEARDOWN_{member.name}": f"teardown_{member.value}"
-            for member in FinalDelivery
-        },
+        **{f"TEARDOWN_{member.name}": f"teardown_{member.value}" for member in FinalDelivery},
     }
     return {
         "RequestTaskState": {"CANCELLED": "cancelled", "COMPLETED": "completed"},
-        "ChildWorkState": {
-            value.upper(): value for value in sorted(EXECUTION_WRITE_TEST_TERMINAL)
-        },
+        "ChildWorkState": {value.upper(): value for value in sorted(EXECUTION_WRITE_TEST_TERMINAL)},
         "FinalDelivery": {member.name: member.value for member in FinalDelivery},
         "ConversationCommit": {member.name: member.value for member in ConversationCommit},
         "EffectState": {member.name: member.value for member in EffectState},
@@ -1013,7 +1009,8 @@ def _scope_reason(field_name: str) -> tuple[str, str]:
 
 
 def _observed_values(
-    observations: tuple[CancellationObservation, ...], field_name: str,
+    observations: tuple[CancellationObservation, ...],
+    field_name: str,
 ) -> tuple[str, ...]:
     values: set[str] = set()
     for observation in observations:
@@ -1092,8 +1089,8 @@ class CancellationObservationSummary:
         object.__setattr__(self, "coverage_assessments", tuple(self.coverage_assessments))
         if self.concurrency_levels != _LEVELS:
             raise ValueError("H3 concurrency levels must be exactly 1, 2, 4, 8")
-        expected_total = self.cancellation_point_count * len(self.concurrency_levels) * (
-            len(self.literal_seeds) + self.derived_seed_count_per_family
+        expected_total = (
+            self.cancellation_point_count * len(self.concurrency_levels) * (len(self.literal_seeds) + self.derived_seed_count_per_family)
         )
         if self.total_observation_count != expected_total or len(self.observations) != expected_total:
             raise ValueError("H3 observation count does not match derived points, levels, and seeds")
@@ -1117,9 +1114,7 @@ class CancellationObservationSummary:
         for point_id in point_ids:
             for level in self.concurrency_levels:
                 family = tuple(
-                    item
-                    for item in self.observations
-                    if item.cancellation_point_id == point_id and item.concurrency_level == level
+                    item for item in self.observations if item.cancellation_point_id == point_id and item.concurrency_level == level
                 )
                 expected_seeds = self.literal_seeds + tuple(
                     derived_seed(
@@ -1129,9 +1124,7 @@ class CancellationObservationSummary:
                     )
                     for index in range(self.derived_seed_count_per_family)
                 )
-                expected_sources = ("frozen-literal",) * len(self.literal_seeds) + (
-                    "commit-derived",
-                ) * self.derived_seed_count_per_family
+                expected_sources = ("frozen-literal",) * len(self.literal_seeds) + ("commit-derived",) * self.derived_seed_count_per_family
                 if tuple(item.seed for item in family) != expected_seeds:
                     raise ValueError("H3 stored seed family is invalid")
                 if tuple(item.seed_source for item in family) != expected_sources:
@@ -1153,11 +1146,7 @@ class CancellationObservationSummary:
             vocabulary_values = tuple(sorted(set(self.vocabulary[type_name].values())))
             observed_values = _observed_values(self.observations, field_name)
             missing_values = tuple(sorted(set(vocabulary_values) - set(observed_values)))
-            expected_status = (
-                CoverageAssessmentStatus.SCOPED_OUT
-                if missing_values
-                else CoverageAssessmentStatus.FULLY_OBSERVED
-            )
+            expected_status = CoverageAssessmentStatus.SCOPED_OUT if missing_values else CoverageAssessmentStatus.FULLY_OBSERVED
             has_scope_out = has_scope_out or bool(missing_values)
             if (
                 assessment.type_name != type_name
@@ -1167,11 +1156,7 @@ class CancellationObservationSummary:
                 or assessment.status is not expected_status
             ):
                 raise ValueError("H3 coverage assessment disagrees with raw observations")
-        expected_coverage = (
-            VocabularyCoverageStatus.PARTIAL_WITH_SCOPE_OUTS
-            if has_scope_out
-            else VocabularyCoverageStatus.FULLY_OBSERVED
-        )
+        expected_coverage = VocabularyCoverageStatus.PARTIAL_WITH_SCOPE_OUTS if has_scope_out else VocabularyCoverageStatus.FULLY_OBSERVED
         if self.vocabulary_coverage_status is not expected_coverage:
             raise ValueError("H3 aggregate coverage disagrees with its assessments")
 
@@ -1190,20 +1175,28 @@ class CancellationObservationSummary:
             "vocabulary_coverage_status": self.vocabulary_coverage_status.value,
             "digest": self.digest,
             "vocabulary": {name: dict(sorted(members.items())) for name, members in sorted(self.vocabulary.items())},
-            "coverage_assessments": [
-                item.to_dict() for item in sorted(self.coverage_assessments, key=lambda item: item.field_name)
-            ],
+            "coverage_assessments": [item.to_dict() for item in sorted(self.coverage_assessments, key=lambda item: item.field_name)],
             "observations": [item.to_dict() for item in self.observations],
         }
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> CancellationObservationSummary:
         expected = {
-            "literal_seeds", "derived_seed_count_per_family", "derived_seed_anchor_commit",
-            "concurrency_levels", "cancellation_point_count", "derived_control_schedule_count",
-            "derived_race_schedule_count", "total_observation_count", "complete_observation_count",
-            "observation_closure_status", "vocabulary_coverage_status", "digest", "vocabulary",
-            "coverage_assessments", "observations",
+            "literal_seeds",
+            "derived_seed_count_per_family",
+            "derived_seed_anchor_commit",
+            "concurrency_levels",
+            "cancellation_point_count",
+            "derived_control_schedule_count",
+            "derived_race_schedule_count",
+            "total_observation_count",
+            "complete_observation_count",
+            "observation_closure_status",
+            "vocabulary_coverage_status",
+            "digest",
+            "vocabulary",
+            "coverage_assessments",
+            "observations",
         }
         if set(payload) != expected:
             raise ValueError("H3 schedule fields do not match the canonical schema")
@@ -1221,13 +1214,8 @@ class CancellationObservationSummary:
             vocabulary_coverage_status=payload["vocabulary_coverage_status"],
             digest=payload["digest"],
             vocabulary=payload["vocabulary"],
-            coverage_assessments=tuple(
-                VocabularyCoverageAssessment.from_dict(item)
-                for item in payload["coverage_assessments"]
-            ),
-            observations=tuple(
-                CancellationObservation.from_dict(item) for item in payload["observations"]
-            ),
+            coverage_assessments=tuple(VocabularyCoverageAssessment.from_dict(item) for item in payload["coverage_assessments"]),
+            observations=tuple(CancellationObservation.from_dict(item) for item in payload["observations"]),
         )
 
 
@@ -1264,11 +1252,7 @@ class CancellationEvidenceRecord:
         object.__setattr__(self, "content_free_evidence", tuple(self.content_free_evidence))
         if self.hypothesis_id != "H3" or self.record_id != "ER-H3-TASK-SUPERVISION":
             raise ValueError("Task 5 evidence record identity is invalid")
-        point_ids = {
-            site.conceptual_id
-            for site in self.discovered_sites
-            if site.kind is InventoryKind.CANCELLATION_POINT
-        }
+        point_ids = {site.conceptual_id for site in self.discovered_sites if site.kind is InventoryKind.CANCELLATION_POINT}
         if self.cancellation_point_count != len(point_ids):
             raise ValueError("N_cancellation_points must be derived from conceptual cancellation sites")
         baseline_variants: dict[str, set[str]] = {}
@@ -1284,11 +1268,7 @@ class CancellationEvidenceRecord:
         expected_citations = tuple(sorted(_point_citation(site) for site in self.discovered_sites))
         if tuple(sorted(self.symbol_citations)) != expected_citations:
             raise ValueError("H3 symbol citations must cover the raw discovered inventory")
-        task_point_ids = {
-            site.conceptual_id
-            for site in self.discovered_sites
-            if site.kind is InventoryKind.TASK_CREATE
-        }
+        task_point_ids = {site.conceptual_id for site in self.discovered_sites if site.kind is InventoryKind.TASK_CREATE}
         task_unit_ids = {item.conceptual_id for item in self.task_units}
         if task_unit_ids != task_point_ids or len(task_unit_ids) != len(self.task_units):
             raise ValueError("H3 task unit records must cover every conceptual task creation exactly once")
@@ -1346,11 +1326,26 @@ class CancellationEvidenceRecord:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> CancellationEvidenceRecord:
         expected = {
-            "record_id", "hypothesis_id", "subject", "baseline_scope", "baseline_anchor_commit",
-            "overlay_commit", "binding_commit", "vocabulary_names", "symbol_citations",
-            "discovered_sites", "ownership_sites", "ownership_role_counts", "task_units",
-            "cancellation_point_count", "contradiction_search", "schedule_observations",
-            "turn_control_ruling", "commands", "ruling", "reviewer_status",
+            "record_id",
+            "hypothesis_id",
+            "subject",
+            "baseline_scope",
+            "baseline_anchor_commit",
+            "overlay_commit",
+            "binding_commit",
+            "vocabulary_names",
+            "symbol_citations",
+            "discovered_sites",
+            "ownership_sites",
+            "ownership_role_counts",
+            "task_units",
+            "cancellation_point_count",
+            "contradiction_search",
+            "schedule_observations",
+            "turn_control_ruling",
+            "commands",
+            "ruling",
+            "reviewer_status",
             "content_free_evidence",
         }
         if set(payload) != expected:
@@ -1497,16 +1492,18 @@ def build_h3_audit_artifact(
         overlay_commit=overlay_commit,
     )
     inventory_digest = record.content_free_evidence[0].digest
-    h3_findings: list[Finding] = [Finding(
-        finding_id="H3-TURN-CONTROL-both-aligned",
-        subject="H3 TurnControl cancellation authority is canonical on both baselines",
-        classification=Classification.CANONICAL,
-        baseline_scope=BaselineScope.BOTH_ALIGNED,
-        symbols=tuple(sorted({site.symbol for site in inventory.cancellation_points})),
-        evidence=(EvidenceReference("H3-TURN-CONTROL-RULING", BaselineScope.BOTH_ALIGNED, inventory_digest),),
-        owner=_H3_OWNER,
-        ruling="Task and permission cancellation are owned subpaths; no competing turn-level cancellation authority was found.",
-    )]
+    h3_findings: list[Finding] = [
+        Finding(
+            finding_id="H3-TURN-CONTROL-both-aligned",
+            subject="H3 TurnControl cancellation authority is canonical on both baselines",
+            classification=Classification.CANONICAL,
+            baseline_scope=BaselineScope.BOTH_ALIGNED,
+            symbols=tuple(sorted({site.symbol for site in inventory.cancellation_points})),
+            evidence=(EvidenceReference("H3-TURN-CONTROL-RULING", BaselineScope.BOTH_ALIGNED, inventory_digest),),
+            owner=_H3_OWNER,
+            ruling="Task and permission cancellation are owned subpaths; no competing turn-level cancellation authority was found.",
+        )
+    ]
     finding_classification = {
         "OWNED": Classification.CANONICAL,
         "ESCAPED_CHILD": Classification.CANONICAL_BYPASSED,
@@ -1514,22 +1511,24 @@ def build_h3_audit_artifact(
     }
     for ownership_class in sorted({item.classification for item in inventory.task_units}):
         group = tuple(item for item in inventory.task_units if item.classification == ownership_class)
-        h3_findings.append(Finding(
-            finding_id=f"H3-TASK-{ownership_class}-both-aligned",
-            subject=f"H3 created units classified {ownership_class}",
-            classification=finding_classification[ownership_class],
-            baseline_scope=BaselineScope.BOTH_ALIGNED,
-            symbols=tuple(sorted(item.creator for item in group)),
-            evidence=(EvidenceReference(
-                f"H3-TASK-{ownership_class}",
-                BaselineScope.BOTH_ALIGNED,
-                _canonical_digest([item.to_dict() for item in group]),
-            ),),
-            owner=_H3_OWNER,
-            ruling=(
-                "Recorded as source-derived supervision evidence; Plan 11.26 performs no production repair."
-            ),
-        ))
+        h3_findings.append(
+            Finding(
+                finding_id=f"H3-TASK-{ownership_class}-both-aligned",
+                subject=f"H3 created units classified {ownership_class}",
+                classification=finding_classification[ownership_class],
+                baseline_scope=BaselineScope.BOTH_ALIGNED,
+                symbols=tuple(sorted(item.creator for item in group)),
+                evidence=(
+                    EvidenceReference(
+                        f"H3-TASK-{ownership_class}",
+                        BaselineScope.BOTH_ALIGNED,
+                        _canonical_digest([item.to_dict() for item in group]),
+                    ),
+                ),
+                owner=_H3_OWNER,
+                ruling=("Recorded as source-derived supervision evidence; Plan 11.26 performs no production repair."),
+            )
+        )
     cost = compute_cost(
         cancellation_points=inventory.cancellation_point_count,
         queues=base.discovered_multipliers["queues"],

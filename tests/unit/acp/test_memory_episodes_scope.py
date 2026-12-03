@@ -92,7 +92,9 @@ def test_an_item_purge_never_reaches_the_archive() -> None:
     """`/forget --purge` runs the store's item purge, which holds no archive handle: only the episode operations use it."""
     source = (REPOSITORY / "src" / "optimus_gateway" / "memory_store.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
-    users = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
-             and any(isinstance(n, ast.Attribute) and n.attr == "_archive" for n in ast.walk(node))}
-    assert users == {"__init__", "_op_checkpoint", "_op_episode_status", "episode_compare", "episodes", "episode_held",
-                     "_op_episode_purge"}
+    users = {
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and any(isinstance(n, ast.Attribute) and n.attr == "_archive" for n in ast.walk(node))
+    }
+    assert users == {"__init__", "_op_checkpoint", "_op_episode_status", "episode_compare", "episodes", "episode_held", "_op_episode_purge"}

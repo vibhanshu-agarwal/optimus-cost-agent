@@ -88,8 +88,14 @@ def prepare_attempt() -> None:
     _STATE.ordinals = ordinals
     number = next(ordinals.setdefault(gateway_request_id, itertools.count(1)))
     confirmed = writer.submit(
-        {"kind": uc.GATEWAY_ATTEMPT_INTENT, "at": _now(), "gateway_request_id": gateway_request_id,
-         "host_request_id": getattr(_STATE, "host_request_id", None), "attempt": number, "route": None}
+        {
+            "kind": uc.GATEWAY_ATTEMPT_INTENT,
+            "at": _now(),
+            "gateway_request_id": gateway_request_id,
+            "host_request_id": getattr(_STATE, "host_request_id", None),
+            "attempt": number,
+            "route": None,
+        }
     ).wait(_ack_wait)
     _STATE.pending = (gateway_request_id, number, confirmed)
 
@@ -105,8 +111,17 @@ def abandon_attempt() -> None:
 def _outcome(writer: OutboxWriter, pending: tuple[str, int, bool], outcome: str, status: int | None) -> None:
     gateway_request_id, number, confirmed = pending
     writer.submit(
-        {"kind": uc.GATEWAY_ATTEMPT_OUTCOME, "at": _now(), "gateway_request_id": gateway_request_id, "attempt": number,
-         "outcome": outcome, "http_status": status, "cost_usd": None, "billing_units": None, "intent_confirmed": confirmed}
+        {
+            "kind": uc.GATEWAY_ATTEMPT_OUTCOME,
+            "at": _now(),
+            "gateway_request_id": gateway_request_id,
+            "attempt": number,
+            "outcome": outcome,
+            "http_status": status,
+            "cost_usd": None,
+            "billing_units": None,
+            "intent_confirmed": confirmed,
+        }
     )
 
 
@@ -134,7 +149,9 @@ def physical_attempt() -> Iterator[None]:
         _outcome(writer, pending, outcome, status)
 
 
-def handle_usage_capture_request(*, authorization_header: str | None, raw_body: bytes, config: GatewayServiceConfig) -> tuple[int, dict[str, Any]]:
+def handle_usage_capture_request(
+    *, authorization_header: str | None, raw_body: bytes, config: GatewayServiceConfig
+) -> tuple[int, dict[str, Any]]:
     """`POST /v1/observability/usage-capture`: a strictly validated batch committed by the Gateway-owned ledger. Only a
     committed batch is acknowledged; anything else leaves the sender's outbox untouched. Bodies over the contract's
     limit are refused by the server before they are read."""
@@ -182,16 +199,29 @@ class GatewayAccounting:
         if self.diagnostics is not None:
             request_diagnostics.configure_copy(None)
             closed = self.diagnostics.close()
-            request_diagnostics.write_log_line(json.dumps(  # the copy's final account, on the stderr log
-                {"event": "diagnostic_copy_status", "closed": closed, **dataclasses.asdict(self.diagnostics.status()),
-                 "stderr_failures": request_diagnostics.stderr_failures()},
-                separators=(",", ":"), sort_keys=True,
-            ))
+            request_diagnostics.write_log_line(
+                json.dumps(  # the copy's final account, on the stderr log
+                    {
+                        "event": "diagnostic_copy_status",
+                        "closed": closed,
+                        **dataclasses.asdict(self.diagnostics.status()),
+                        "stderr_failures": request_diagnostics.stderr_failures(),
+                    },
+                    separators=(",", ":"),
+                    sort_keys=True,
+                )
+            )
 
 
-def start_accounting(root: Path, config: accounting_config.AccountingConfig | None, *, refusal: str | None = None,
-                     keyring_backend: Any, log: Callable[[str], None],
-                     references: ReferenceSet | None = None) -> GatewayAccounting:
+def start_accounting(
+    root: Path,
+    config: accounting_config.AccountingConfig | None,
+    *,
+    refusal: str | None = None,
+    keyring_backend: Any,
+    log: Callable[[str], None],
+    references: ReferenceSet | None = None,
+) -> GatewayAccounting:
     """Open the Gateway's accounting under its verified root with the configuration verified against the manifest (never
     re-read here). The ledger's password is read only from the Gateway-owned keyring namespace; without an approved
     configuration or that credential, capture still accumulates locally."""

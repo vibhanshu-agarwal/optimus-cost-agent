@@ -104,9 +104,7 @@ def test_sanitize_accepts_only_entry_draft_not_text_stub(tmp_path: Path) -> None
         inputs,
     )
     assert not isinstance(result, type("x", (), {}))  # placate type checkers
-    assert isinstance(result, SanitizedDraft) or (
-        isinstance(result, IngressRejection) and result.reason_code != "invalid_entry_draft"
-    )
+    assert isinstance(result, SanitizedDraft) or (isinstance(result, IngressRejection) and result.reason_code != "invalid_entry_draft")
     # Narrow Task 1 stub must no longer be the accepted sanitize input.
     from evidence_handoff.redaction.ingress import IngressTextDraft
 

@@ -42,7 +42,7 @@ UNCONDITIONAL_ALLOCATION_REASON = (
     "DUPLICATE_REQUEST_ID remains -32911."
 )
 
-PROBE_AGENT_SOURCE = '''\
+PROBE_AGENT_SOURCE = """\
 import json
 import os
 import sys
@@ -99,7 +99,7 @@ while True:
             "error": {"code": CODE, "message": "p11-fu-10 probe"},
         }
     )
-'''
+"""
 
 
 class AcpxNotFoundError(RuntimeError):
@@ -122,9 +122,7 @@ def assert_report_destination(path: Path, *, reports_root: Path) -> None:
     resolved = path.resolve()
     root = reports_root.resolve()
     if not resolved.is_relative_to(root):
-        raise AcpxEvidenceError(
-            f"report destination {resolved} is outside {root}; refuse to write evidence"
-        )
+        raise AcpxEvidenceError(f"report destination {resolved} is outside {root}; refuse to write evidence")
 
 
 def assert_report_has_no_secrets(report_text: str, *, known_secrets: Sequence[str] = ()) -> None:
@@ -244,9 +242,7 @@ def _run_one_probe(
     exit_code, stdout, stderr = _run_acpx(command, cwd=scratch_dir, env=env, timeout=timeout)
     classification = classify_probe_output(stdout=stdout, stderr=stderr)
     if classification != "error_envelope_observed":
-        raise AcpxEvidenceError(
-            f"acpx probe for {code} could not be driven; classification={classification}"
-        )
+        raise AcpxEvidenceError(f"acpx probe for {code} could not be driven; classification={classification}")
     return {
         "code": code,
         "exit_code": exit_code,
@@ -261,9 +257,7 @@ def write_markdown_report(path: Path, report: Mapping[str, Any]) -> None:
         "throwaway probe agent. No raw transcript, task prompt, environment, or "
         "credentials are recorded.\n\n"
         f"{UNCONDITIONAL_ALLOCATION_REASON}\n\n"
-        "```json\n"
-        + json.dumps(dict(report), indent=2, sort_keys=True)
-        + "\n```\n"
+        "```json\n" + json.dumps(dict(report), indent=2, sort_keys=True) + "\n```\n"
     )
     assert_report_has_no_secrets(body)
     path.write_text(body, encoding="utf-8")

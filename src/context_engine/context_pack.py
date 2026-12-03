@@ -50,7 +50,9 @@ class Pack:
     missing_required: tuple[str, ...] = ()
     stale_paths: tuple[str, ...] = ()
     outline: Mapping[str, object] | None = None  # Plan 12.14: the overflow outline's body-free metadata, when the pack carries one
-    legacy_text: str | None = None  # Plan 12.15: the legacy selection alone, when the pack grew past it; sent only if this pack does not fit
+    legacy_text: str | None = (
+        None  # Plan 12.15: the legacy selection alone, when the pack grew past it; sent only if this pack does not fit
+    )
     legacy_selected: tuple[Selected, ...] | None = None  # Plan 12.15: that selection's own manifest rows, recorded when it is the one sent
     legacy_file_sha256s: Mapping[str, str] | None = None  # and its own files
 
@@ -71,7 +73,7 @@ def _excerpt(data: bytes, hit: Hit) -> str | None:
         lines = data.decode("utf-8").splitlines()
     except UnicodeDecodeError:
         return None
-    return "\n".join(lines[max(hit.start_line - 1, 0):hit.end_line])
+    return "\n".join(lines[max(hit.start_line - 1, 0) : hit.end_line])
 
 
 def _where(hit: Hit) -> str:
@@ -86,9 +88,20 @@ def _signature_line(hit: Hit) -> str | None:
     return f"{_where(hit)} {label}: {' '.join((summary or '').split())}".rstrip(": ")
 
 
-def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Callable[[str], bytes | None], estimate: Callable[[str], int], budget_tokens: int,
-                  policy: str = "baseline", task: str = "", protected: Sequence[str] = (), target_tokens: int | None = None,
-                  overview_path: str | None = None, legacy_tokens: int | None = None) -> Pack:
+def assemble_pack(
+    *,
+    required: Sequence[str],
+    ranked: Sequence[Ranked],
+    read: Callable[[str], bytes | None],
+    estimate: Callable[[str], int],
+    budget_tokens: int,
+    policy: str = "baseline",
+    task: str = "",
+    protected: Sequence[str] = (),
+    target_tokens: int | None = None,
+    overview_path: str | None = None,
+    legacy_tokens: int | None = None,
+) -> Pack:
     """`read` returns the file's current bytes, or None when policy no longer admits it. `estimate` is the route's token estimator.
     `policy` chooses which optional items fill each phase (pack_utility); `task` gives its terms and `protected` the quota places.
     With `target_tokens` (Plan 12.14), `budget_tokens` is the hard ceiling C: required text that fits it is whole, and optional room is
@@ -126,7 +139,13 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
     required_text = f"{SECTION_REQUIRED}\n" + "\n".join(blocks) if blocks else ""
     used = estimate(required_text) if required_text else 0
     outline = None
-    if used > budget_tokens and target_tokens is not None and overview_path is not None and tuple(required) == (overview_path,) and not missing:
+    if (
+        used > budget_tokens
+        and target_tokens is not None
+        and overview_path is not None
+        and tuple(required) == (overview_path,)
+        and not missing
+    ):
         # The section header is charged first, so an outline sized to its room still fits C once wrapped (gate item 10 found the gap).
         room_for_outline = budget_tokens - estimate(f"{SECTION_REQUIRED}\n")
         outline = build_outline(overview_path, contents[overview_path] or b"", estimate=estimate, max_tokens=room_for_outline)
@@ -134,7 +153,16 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
             required_text = f"{SECTION_REQUIRED}\n{outline.text}"
             used = estimate(required_text)
             # file_sha256s names files whose bytes the text shows; an outline shows none, so its hash stays on the row only (Fable CP2 finding 2).
-            selected[0] = Selected(overview_path, "file", None, hashes.pop(overview_path), None, None, "outline", reason="outline only: the whole file is over the budget")
+            selected[0] = Selected(
+                overview_path,
+                "file",
+                None,
+                hashes.pop(overview_path),
+                None,
+                None,
+                "outline",
+                reason="outline only: the whole file is over the budget",
+            )
         else:
             outline = None
     if used > budget_tokens:
@@ -173,7 +201,11 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
     task_terms = lexical_terms(task) if policy != "baseline" else []
     keep = frozenset(protected)
     lines_by_id = {item.hit.id: line for item in verified if (line := _signature_line(item.hit)) is not None}
-    pool = [Candidate(item.hit.id, lines_by_id[item.hit.id], item.score, ordinal) for ordinal, item in enumerate(verified) if item.hit.id in lines_by_id]
+    pool = [
+        Candidate(item.hit.id, lines_by_id[item.hit.id], item.score, ordinal)
+        for ordinal, item in enumerate(verified)
+        if item.hit.id in lines_by_id
+    ]
     blocks_pool: list[Candidate] = []
     for ordinal, item in enumerate(verified):
         hit = item.hit
@@ -182,7 +214,9 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
             blocks_pool.append(Candidate(hit.id, f"--- {_where(hit)} ---\n{excerpt}", item.score, ordinal))
 
     def phase(header: str, candidates: list[Candidate], phase_room: int, seed: Sequence[Candidate] = ()) -> list[Candidate]:
-        return select(header, candidates, room=phase_room, estimate=estimate, policy=policy, task_terms=task_terms, protected=keep, seed=seed)
+        return select(
+            header, candidates, room=phase_room, estimate=estimate, policy=policy, task_terms=task_terms, protected=keep, seed=seed
+        )
 
     def section_tokens(header: str, chosen: Sequence[Candidate], candidates: list[Candidate]) -> int:
         ids = {c.id for c in chosen}
@@ -204,8 +238,15 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
         signatures = phase(SECTION_SIGNATURES, pool, legacy_signature_tokens + extra_signatures, legacy_signatures)
         bodies = phase(SECTION_BODIES, blocks_pool, legacy_body_room + extra - extra_signatures, legacy_bodies)
         if len(signatures) > len(legacy_signatures) or len(bodies) > len(legacy_bodies):
-            legacy_text = "\n".join(part for part in (required_text, _render(SECTION_SIGNATURES, legacy_signatures, pool),
-                                                      _render(SECTION_BODIES, legacy_bodies, blocks_pool)) if part)
+            legacy_text = "\n".join(
+                part
+                for part in (
+                    required_text,
+                    _render(SECTION_SIGNATURES, legacy_signatures, pool),
+                    _render(SECTION_BODIES, legacy_bodies, blocks_pool),
+                )
+                if part
+            )
     shown_signature = {c.id for c in signatures}
     signature_lines = [c.text for c in pool if c.id in shown_signature]
     signature_text = "\n".join([SECTION_SIGNATURES, *signature_lines]) if signature_lines else ""
@@ -228,7 +269,20 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
                 showable = hit.id in lines_by_id or any(c.id == hit.id for c in blocks_pool)
                 rows.append(_omitted(item, "over the budget" if showable else "no summary or excerpt to show"))
                 continue
-            rows.append(Selected(hit.path, hit.kind, hit.symbol, hit.file_hash, hit.start_line, hit.end_line, disclosure, item.score, dict(item.ranks), _reason(item)))
+            rows.append(
+                Selected(
+                    hit.path,
+                    hit.kind,
+                    hit.symbol,
+                    hit.file_hash,
+                    hit.start_line,
+                    hit.end_line,
+                    disclosure,
+                    item.score,
+                    dict(item.ranks),
+                    _reason(item),
+                )
+            )
         return tuple(rows), files
 
     rows, files = disclose(shown_signature, shown_body)
@@ -236,10 +290,22 @@ def assemble_pack(*, required: Sequence[str], ranked: Sequence[Ranked], read: Ca
     if target_tokens is not None and text and estimate(text) > ceiling:
         return Pack("", 0, ceiling, rows, {}, tuple(required))  # Plan 12.15: the anchored pack itself exceeds C, a capacity stop
     # Plan 12.15: the legacy selection's own rows and files, so a fit retry records the pack it actually sent (Codex CP3)
-    legacy_rows, legacy_files = disclose({c.id for c in legacy_signatures}, {c.id for c in legacy_bodies}) if legacy_text is not None else (None, None)
-    return Pack(text, estimate(text) if text else 0, budget_tokens, rows, files, (), tuple(stale),
-                None if outline is None else {**outline.metadata(overview_path or ""), "section_tokens": used},  # V: the outline section's cost
-                legacy_text, legacy_rows, legacy_files)
+    legacy_rows, legacy_files = (
+        disclose({c.id for c in legacy_signatures}, {c.id for c in legacy_bodies}) if legacy_text is not None else (None, None)
+    )
+    return Pack(
+        text,
+        estimate(text) if text else 0,
+        budget_tokens,
+        rows,
+        files,
+        (),
+        tuple(stale),
+        None if outline is None else {**outline.metadata(overview_path or ""), "section_tokens": used},  # V: the outline section's cost
+        legacy_text,
+        legacy_rows,
+        legacy_files,
+    )
 
 
 def _render(header: str, chosen: Sequence[Candidate], candidates: Sequence[Candidate]) -> str:
@@ -254,4 +320,6 @@ def _reason(item: Ranked) -> str:
 
 def _omitted(item: Ranked, reason: str) -> Selected:
     hit = item.hit
-    return Selected(hit.path, hit.kind, hit.symbol, hit.file_hash, hit.start_line, hit.end_line, "omitted", item.score, dict(item.ranks), reason)
+    return Selected(
+        hit.path, hit.kind, hit.symbol, hit.file_hash, hit.start_line, hit.end_line, "omitted", item.score, dict(item.ranks), reason
+    )

@@ -115,9 +115,7 @@ def test_strict_utf8_no_raw_fallback(tmp_path: Path) -> None:
     assert result.reason_code == "invalid_utf8"
     assert result.staging_path is None
     # No raw interim transcript under staging.
-    assert list(staging.iterdir()) == [] or all(
-        p.suffix != ".txt" or "ok" not in p.read_bytes() for p in staging.iterdir() if p.is_file()
-    )
+    assert list(staging.iterdir()) == [] or all(p.suffix != ".txt" or "ok" not in p.read_bytes() for p in staging.iterdir() if p.is_file())
 
 
 def test_input_too_large_quarantines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

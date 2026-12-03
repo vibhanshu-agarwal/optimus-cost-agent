@@ -31,11 +31,7 @@ class UsageReconciliationReport(BaseModel):
 
     @property
     def reconciled(self) -> bool:
-        return (
-            not self.missing_provider_usage_ids
-            and not self.missing_evidence_ids
-            and self.cost_delta_usd == Decimal("0")
-        )
+        return not self.missing_provider_usage_ids and not self.missing_evidence_ids and self.cost_delta_usd == Decimal("0")
 
 
 class UsageAccountingService:
@@ -57,6 +53,7 @@ class UsageAccountingService:
         Never invoked for a rejected divergent duplicate.
     :type event_sink: Callable[[TelemetryEvent], None] | None
     """
+
     def __init__(
         self,
         *,

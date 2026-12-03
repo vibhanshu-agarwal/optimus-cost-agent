@@ -28,15 +28,30 @@ def link(argv: tuple[str, ...]) -> str:
 
 
 def run(code: int | None, *, status: str = "completed", ordinal: int | None = 0, branch: str | None = None) -> AgentToolCall:
-    return AgentToolCall(tool_name="test_runner", summary="ran pytest", status=status, exit_code=code,  # type: ignore[arg-type]
-                         directive_ordinal=ordinal, execution_branch=branch)
+    return AgentToolCall(
+        tool_name="test_runner",
+        summary="ran pytest",
+        status=status,
+        exit_code=code,  # type: ignore[arg-type]
+        directive_ordinal=ordinal,
+        execution_branch=branch,
+    )
 
 
 def settle(calls, *, cited=(("m-aaaaaaaaaaaaaaaa", 1),), tests=(LENS,), lineage=None, served_version=1, epoch=""):
     lineage = ("r0:tool:0", link(LENS)) if lineage is None else lineage
     served = {"m-aaaaaaaaaaaaaaaa": (served_version, lineage, "5-0")}
-    return ml.settle(run_id="s:2", settled_at_ms=5 * DAY, plan_tests=tests, tool_calls=calls, cited=cited, served=served,
-                     keyed=keyed, project=PROJECT, epoch=epoch)
+    return ml.settle(
+        run_id="s:2",
+        settled_at_ms=5 * DAY,
+        plan_tests=tests,
+        tool_calls=calls,
+        cited=cited,
+        served=served,
+        keyed=keyed,
+        project=PROJECT,
+        epoch=epoch,
+    )
 
 
 def test_the_link_is_keyed_per_project_and_exact_arguments():
@@ -55,8 +70,11 @@ def test_a_matched_failure_with_every_check_eligible_is_prune_evidence():
     assert [o.verdict for o in settle([run(1)])] == ["failed"]
 
 
-@pytest.mark.parametrize("calls", [[run(2)], [run(3)], [run(4)], [run(5)], [run(None, status="failed")], [run(None)], []],
-                         ids=["interrupted", "internal", "usage", "no-tests", "stopped", "uncertain", "never-ran"])
+@pytest.mark.parametrize(
+    "calls",
+    [[run(2)], [run(3)], [run(4)], [run(5)], [run(None, status="failed")], [run(None)], []],
+    ids=["interrupted", "internal", "usage", "no-tests", "stopped", "uncertain", "never-ran"],
+)
 def test_an_ineligible_terminal_gives_neither_credit_nor_prune_evidence(calls):
     assert settle(calls) == ()
 
@@ -73,11 +91,15 @@ def test_credit_needs_every_selected_check_and_the_own_check_decides_the_verdict
     assert (both.verdict, both.credit) == ("passed", True)
 
 
-@pytest.mark.parametrize("calls", [
-    [run(0, ordinal=None)],  # no typed ordinal
-    [run(0, ordinal=1)],  # outside the plan
-    [run(0, ordinal=0), run(0, ordinal=0)],  # two results for one TEST
-], ids=["untyped", "outside", "duplicate"])
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [run(0, ordinal=None)],  # no typed ordinal
+        [run(0, ordinal=1)],  # outside the plan
+        [run(0, ordinal=0), run(0, ordinal=0)],  # two results for one TEST
+    ],
+    ids=["untyped", "outside", "duplicate"],
+)
 def test_facts_that_do_not_match_the_plan_earn_nothing(calls):
     """Codex CP1 finding 3: attribution is by the runner's directive ordinal, never by list position."""
     assert settle(calls) == ()
@@ -94,15 +116,19 @@ def test_a_branch_scoped_lesson_earns_nothing_unless_every_test_ran_on_its_branc
     assert [o.verdict for o in settle([run(0, branch="side")])] == ["passed"]  # an unscoped lesson needs no branch
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"cited": ()},  # served but not cited
-    {"cited": (("m-aaaaaaaaaaaaaaaa", 2),)},  # a stale version
-    {"cited": (("m-bbbbbbbbbbbbbbbb", 1),)},  # cited but never served
-    {"lineage": ("r0:tool:0",)},  # no validation link: admitted without a passing approved check
-    {"tests": (RIM,)},  # an unrelated check
-    {"tests": ()},  # no check at all
-    {"served_version": 2},
-], ids=["uncited", "stale", "unserved", "unlinked", "unrelated", "none", "retired"])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"cited": ()},  # served but not cited
+        {"cited": (("m-aaaaaaaaaaaaaaaa", 2),)},  # a stale version
+        {"cited": (("m-bbbbbbbbbbbbbbbb", 1),)},  # cited but never served
+        {"lineage": ("r0:tool:0",)},  # no validation link: admitted without a passing approved check
+        {"tests": (RIM,)},  # an unrelated check
+        {"tests": ()},  # no check at all
+        {"served_version": 2},
+    ],
+    ids=["uncited", "stale", "unserved", "unlinked", "unrelated", "none", "retired"],
+)
 def test_no_credit_without_the_exact_join(kwargs):
     assert settle([run(0)], **kwargs) == ()
 
@@ -140,11 +166,29 @@ class _Store:
     def __init__(self, *events: dict) -> None:
         from types import SimpleNamespace
 
-        self.rows = [SimpleNamespace(stream_id=f"{n + 1}-0",
-                                     event=SimpleNamespace(**{"project": PROJECT, "version": 1, "trust": "agent-derived", "status": "active",
-                                                              "kind": "lesson", "title": "t", "statement": "s", "scope": "project",
-                                                              "anchors": (), "lineage": (), "valid_from_ms": None, "valid_until_ms": None,
-                                                              **event})) for n, event in enumerate(events)]
+        self.rows = [
+            SimpleNamespace(
+                stream_id=f"{n + 1}-0",
+                event=SimpleNamespace(
+                    **{
+                        "project": PROJECT,
+                        "version": 1,
+                        "trust": "agent-derived",
+                        "status": "active",
+                        "kind": "lesson",
+                        "title": "t",
+                        "statement": "s",
+                        "scope": "project",
+                        "anchors": (),
+                        "lineage": (),
+                        "valid_from_ms": None,
+                        "valid_until_ms": None,
+                        **event,
+                    }
+                ),
+            )
+            for n, event in enumerate(events)
+        ]
 
     def page(self, scope: str, *, limit: int, cursor: str | None) -> tuple[list, None, str]:
         return self.rows, None, "1-0"
@@ -252,8 +296,12 @@ def test_the_real_runner_s_test_calls_feed_the_join(tmp_path):
     from tests.unit.agent.test_tools import approved_context
 
     codes = iter((0, 1))
-    toolbox = AgentToolbox.for_workspace(workspace_root=tmp_path, context=approved_context(), run_id="s:2",
-                                         shell_runner=lambda command: subprocess.CompletedProcess(command, next(codes), "", ""))
+    toolbox = AgentToolbox.for_workspace(
+        workspace_root=tmp_path,
+        context=approved_context(),
+        run_id="s:2",
+        shell_runner=lambda command: subprocess.CompletedProcess(command, next(codes), "", ""),
+    )
     runner = AgentRunner.__new__(AgentRunner)  # only the TEST execution step is driven
     runner._test_deadline_seconds = 60  # type: ignore[attr-defined]
     plan = "TEST pytest tests/test_lens.py\nTEST pytest tests/test_rim.py\n"
@@ -298,8 +346,12 @@ def test_the_runner_samples_the_branch_around_each_test_and_a_switch_voids_it(tm
 
     samples = iter(["main", "main", "side"])
     monkeypatch.setattr(memory_workspace, "head_branch", lambda _workspace: next(samples))
-    toolbox = AgentToolbox.for_workspace(workspace_root=tmp_path, context=approved_context(), run_id="s:2",
-                                         shell_runner=lambda command: subprocess.CompletedProcess(command, 0, "", ""))
+    toolbox = AgentToolbox.for_workspace(
+        workspace_root=tmp_path,
+        context=approved_context(),
+        run_id="s:2",
+        shell_runner=lambda command: subprocess.CompletedProcess(command, 0, "", ""),
+    )
     runner = AgentRunner.__new__(AgentRunner)
     runner._test_deadline_seconds = 60  # type: ignore[attr-defined]
     plan = "TEST pytest tests/test_lens.py\nTEST pytest tests/test_rim.py\n"

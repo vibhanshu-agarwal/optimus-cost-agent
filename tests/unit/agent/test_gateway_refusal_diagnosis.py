@@ -109,7 +109,9 @@ class InProcessGateway:
 
     def _urlopen(self, request, timeout):
         payload = json.loads(request.data.decode("utf-8"))
-        status, body = handle_responses_request(authorization_header=AUTH, request_body=payload, config=self.config, upstream_client=self.upstream)
+        status, body = handle_responses_request(
+            authorization_header=AUTH, request_body=payload, config=self.config, upstream_client=self.upstream
+        )
         self.replies.append((status, body))
         data = json.dumps(body, default=str).encode("utf-8")
         if status != 200:
@@ -140,12 +142,26 @@ def _ordinary(tmp_path: Path):
 def _chat(tmp_path: Path, policy, model: str, *, turn: int = 1):
     """One Chat turn through the real runner, bound to the same trusted snapshot as the Gateway."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    route = RoutePolicy(snapshot=policy.snapshot, disclosure_key=disclosure_key(SHARED_SECRET), model_id=model, role="easy" if model == HAIKU else "medium", output_cap=16384)
+    route = RoutePolicy(
+        snapshot=policy.snapshot,
+        disclosure_key=disclosure_key(SHARED_SECRET),
+        model_id=model,
+        role="easy" if model == HAIKU else "medium",
+        output_cap=16384,
+    )
     binder = route.capture(session_id="s", turn_seq=turn, deliver_notice=lambda _text: True)
     receipts: list[StageReceipt] = []
     client = GatewayClient(settings=OptimusGatewaySettings(optimus_api_key=SHARED_SECRET), transport=UrllibGatewayTransport())
-    request = AgentRunRequest(run_id=f"s:{turn}", session_id="s", task=f"Confirm the rule in one sentence. {CANARY}", workspace_root=tmp_path, execution_mode=ExecutionMode.CHAT)
-    result = AgentRunner(gateway_client=client, model=model, provider_attempt_observer=log_provider_attempts).run(request, stage_receipts=receipts.append, route_binder=binder)
+    request = AgentRunRequest(
+        run_id=f"s:{turn}",
+        session_id="s",
+        task=f"Confirm the rule in one sentence. {CANARY}",
+        workspace_root=tmp_path,
+        execution_mode=ExecutionMode.CHAT,
+    )
+    result = AgentRunner(gateway_client=client, model=model, provider_attempt_observer=log_provider_attempts).run(
+        request, stage_receipts=receipts.append, route_binder=binder
+    )
     return result, receipts
 
 
@@ -184,7 +200,12 @@ def test_a_refused_charged_reply_is_diagnosable_and_says_the_route_stopped(tmp_p
     [(status, body)] = gateway.replies
     assert (status, body["code"]) == (422, code)
     # Accounting and the result are unchanged: the charge is kept once, the turn failed and nothing is committed.
-    assert (result.stop_reason, result.total_cost_usd, result.cost_complete, result.unknown_cost_attempt_count) == ("CHAT_GATEWAY_FAILURE", CHARGE, True, 0)
+    assert (result.stop_reason, result.total_cost_usd, result.cost_complete, result.unknown_cost_attempt_count) == (
+        "CHAT_GATEWAY_FAILURE",
+        CHARGE,
+        True,
+        0,
+    )
     assert [(r.outcome, r.reported_cost_usd) for r in receipts] == [("completed", CHARGE)]
     # The route is proven stopped, so Chat no longer suggests a retry.
     assert result.output_text == CHAT_ROUTE_STOPPED_MESSAGES["CHAT_GATEWAY_FAILURE"]
@@ -242,7 +263,10 @@ def test_a_route_stopped_by_an_uncertain_attempt_refuses_the_next_request_withou
 
     result, receipts = _chat(tmp_path / "second", policy, model, turn=2)
 
-    assert [(status, body["code"]) for status, body in gateway.replies] == [(502, "UPSTREAM_ATTEMPT_UNCERTAIN"), (503, "EMPIRICAL_ROUTE_STOPPED")]
+    assert [(status, body["code"]) for status, body in gateway.replies] == [
+        (502, "UPSTREAM_ATTEMPT_UNCERTAIN"),
+        (503, "EMPIRICAL_ROUTE_STOPPED"),
+    ]
     assert (first.stop_reason, first.cost_complete) == ("CHAT_GATEWAY_COST_UNKNOWN", False)
     assert len(gateway.upstream.calls) == 1  # the stopped route reaches no provider
     assert (result.stop_reason, result.total_cost_usd, result.cost_complete) == ("CHAT_GATEWAY_REFUSED", Decimal("0"), True)
@@ -261,7 +285,9 @@ def test_an_uncertain_attempt_on_the_experimental_route_keeps_its_unknown_cost_a
 
     assert [(status, body["code"]) for status, body in gateway.replies] == [(502, "UPSTREAM_ATTEMPT_UNCERTAIN")]
     assert (result.stop_reason, result.cost_complete, result.unknown_cost_attempt_count) == ("CHAT_GATEWAY_COST_UNKNOWN", False, 1)
-    assert result.output_text == CHAT_ROUTE_STOPPED_MESSAGES["CHAT_GATEWAY_COST_UNKNOWN"] != CHAT_FAILURE_MESSAGES["CHAT_GATEWAY_COST_UNKNOWN"]
+    assert (
+        result.output_text == CHAT_ROUTE_STOPPED_MESSAGES["CHAT_GATEWAY_COST_UNKNOWN"] != CHAT_FAILURE_MESSAGES["CHAT_GATEWAY_COST_UNKNOWN"]
+    )
     [record] = _records(log)
     assert record["gateway_failure"] == {"code": "UPSTREAM_ATTEMPT_UNCERTAIN", "http_status": 502, **OK_ENVELOPE}
     [attempt] = record["attempts"]
@@ -300,7 +326,9 @@ def test_a_plan_mode_request_records_its_gateway_failure_too(tmp_path) -> None:
             raise error
 
     log = _trace(tmp_path)
-    request = AgentRunRequest(run_id="s:1", session_id="s", task="Change the greeting.", workspace_root=tmp_path, execution_mode=ExecutionMode.PLAN)
+    request = AgentRunRequest(
+        run_id="s:1", session_id="s", task="Change the greeting.", workspace_root=tmp_path, execution_mode=ExecutionMode.PLAN
+    )
     with contextlib.suppress(GatewayHttpError):  # the PLAN path lets the failure propagate, as it always has
         AgentRunner(gateway_client=Raising(), model="fake/model", provider_attempt_observer=log_provider_attempts).run(request)
 
@@ -312,7 +340,13 @@ def test_a_plan_mode_request_records_its_gateway_failure_too(tmp_path) -> None:
 # --- CP4 review 9 (A1): the real parser to the host receipt --------------------------------------------------------
 # Synthetic bodies, shaped like OpenRouter's chat completion (the P7 reply's body was not retained).
 
-_BILLED = {"prompt_tokens": 100, "completion_tokens": 512, "total_tokens": 612, "cost": "0.0028", "completion_tokens_details": {"reasoning_tokens": 512}}
+_BILLED = {
+    "prompt_tokens": 100,
+    "completion_tokens": 512,
+    "total_tokens": 612,
+    "cost": "0.0028",
+    "completion_tokens_details": {"reasoning_tokens": 512},
+}
 
 
 def _completion(content: Any) -> bytes:
@@ -322,10 +356,16 @@ def _completion(content: Any) -> bytes:
 
 @pytest.mark.parametrize(
     ("content", "gateway", "stop_reason"),
-    [(None, (200, None), "CHAT_OUTPUT_TRUNCATED"), ([{"type": "text", "text": CANARY}], (422, "REPLY_CONTENT_MALFORMED"), "CHAT_GATEWAY_FAILURE"), (3, (422, "REPLY_CONTENT_MALFORMED"), "CHAT_GATEWAY_FAILURE")],
+    [
+        (None, (200, None), "CHAT_OUTPUT_TRUNCATED"),
+        ([{"type": "text", "text": CANARY}], (422, "REPLY_CONTENT_MALFORMED"), "CHAT_GATEWAY_FAILURE"),
+        (3, (422, "REPLY_CONTENT_MALFORMED"), "CHAT_GATEWAY_FAILURE"),
+    ],
     ids=["null-content", "list-content", "number-content"],
 )
-def test_a_billed_reply_keeps_its_cost_in_the_host_receipt_whatever_its_content(tmp_path, monkeypatch, content, gateway, stop_reason) -> None:
+def test_a_billed_reply_keeps_its_cost_in_the_host_receipt_whatever_its_content(
+    tmp_path, monkeypatch, content, gateway, stop_reason
+) -> None:
     """P7's class: a 200 reply the provider billed reached the host as an uncertain attempt of unknown cost, because
     its content was not text. Through the real client, parser, Gateway and runner the receipt is completed at the
     reported cost; malformed content is still refused, visibly, never as empty text."""
@@ -371,7 +411,11 @@ def test_an_ordinary_route_refusal_is_diagnosable_but_keeps_its_retry_wording_an
     later, _ = _chat(tmp_path / "second", policy, model, turn=2)
 
     assert [(status, body.get("code")) for status, body in gateway.replies] == [(422, "FINISH_STATUS_UNVERIFIED"), (200, None)]
-    assert (result.stop_reason, result.total_cost_usd, result.output_text) == ("CHAT_GATEWAY_FAILURE", CHARGE, CHAT_FAILURE_MESSAGES["CHAT_GATEWAY_FAILURE"])
+    assert (result.stop_reason, result.total_cost_usd, result.output_text) == (
+        "CHAT_GATEWAY_FAILURE",
+        CHARGE,
+        CHAT_FAILURE_MESSAGES["CHAT_GATEWAY_FAILURE"],
+    )
     assert [(r.outcome, r.reported_cost_usd) for r in receipts] == [("completed", CHARGE)]
     assert later.status.value == "completed"  # the ordinary route was never stopped
     assert _records(log)[0]["gateway_failure"] == {"code": "FINISH_STATUS_UNVERIFIED", "http_status": 422, **OK_ENVELOPE}
@@ -400,7 +444,10 @@ def test_the_route_binder_knows_its_route_from_the_trusted_snapshot_only(tmp_pat
 @pytest.mark.parametrize(
     ("error", "facts"),
     [
-        (GatewayHttpError(422, CANARY, gateway_code="EMPIRICAL_ROUTER_FALLBACK"), {"code": "EMPIRICAL_ROUTER_FALLBACK", "http_status": 422}),
+        (
+            GatewayHttpError(422, CANARY, gateway_code="EMPIRICAL_ROUTER_FALLBACK"),
+            {"code": "EMPIRICAL_ROUTER_FALLBACK", "http_status": 422},
+        ),
         (GatewayHttpError(503, CANARY, gateway_code="EMPIRICAL_ROUTE_STOPPED"), {"code": "EMPIRICAL_ROUTE_STOPPED", "http_status": 503}),
         (GatewayHttpError(500, CANARY, gateway_code=CANARY), {"code": "UNRECOGNIZED", "http_status": 500}),
         (GatewayHttpError(502, CANARY), {"code": None, "http_status": 502}),
@@ -489,11 +536,21 @@ def test_a_guardrail_refusal_reaches_the_host_trace_with_the_stage_facts(tmp_pat
 def _agent(tmp_path: Path, policy, model: str, *, turn: int = 1):
     """One Agent turn through the real runner and planning loop, bound like `_chat`."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    route = RoutePolicy(snapshot=policy.snapshot, disclosure_key=disclosure_key(SHARED_SECRET), model_id=model, role="easy" if model == HAIKU else "medium", output_cap=16384)
+    route = RoutePolicy(
+        snapshot=policy.snapshot,
+        disclosure_key=disclosure_key(SHARED_SECRET),
+        model_id=model,
+        role="easy" if model == HAIKU else "medium",
+        output_cap=16384,
+    )
     binder = route.capture(session_id="s", turn_seq=turn, deliver_notice=lambda _text: True)
     client = GatewayClient(settings=OptimusGatewaySettings(optimus_api_key=SHARED_SECRET), transport=UrllibGatewayTransport())
-    request = AgentRunRequest(run_id=f"s:{turn}", session_id="s", task=f"Update target.py. {CANARY}", workspace_root=tmp_path, execution_mode=ExecutionMode.AGENT)
-    return AgentRunner(gateway_client=client, model=model, provider_attempt_observer=log_provider_attempts).run(request, route_binder=binder)
+    request = AgentRunRequest(
+        run_id=f"s:{turn}", session_id="s", task=f"Update target.py. {CANARY}", workspace_root=tmp_path, execution_mode=ExecutionMode.AGENT
+    )
+    return AgentRunner(gateway_client=client, model=model, provider_attempt_observer=log_provider_attempts).run(
+        request, route_binder=binder
+    )
 
 
 @pytest.mark.parametrize("code", sorted(REPLY_REFUSALS))
@@ -542,7 +599,11 @@ def test_an_ordinary_planning_failure_keeps_its_wording_and_never_claims_repetit
     result = _agent(tmp_path / "w", policy, model)
 
     assert result.stop_reason == "PLANNING_GATEWAY_FAILURE"
-    assert result.output_text == planning_corrective_text("PLANNING_GATEWAY_FAILURE") != PLANNING_ROUTE_STOPPED_MESSAGES["PLANNING_GATEWAY_FAILURE"]
+    assert (
+        result.output_text
+        == planning_corrective_text("PLANNING_GATEWAY_FAILURE")
+        != PLANNING_ROUTE_STOPPED_MESSAGES["PLANNING_GATEWAY_FAILURE"]
+    )
     assert "repeated" not in result.output_text.lower()
 
 
@@ -611,15 +672,23 @@ class _Broker:
 def test_an_approved_mcp_call_then_a_refused_reply_is_never_denied_by_the_stop_text(tmp_path, monkeypatch) -> None:
     policy, model = _haiku("attached")
     clean = {"router_pipeline": ()}
-    InProcessGateway(policy, _ScriptedReplies(("MCP_CALL tools write {}", clean), ("WRITE a.py\nx\n", {"router_pipeline": ("guardrail",)})), monkeypatch)
+    InProcessGateway(
+        policy, _ScriptedReplies(("MCP_CALL tools write {}", clean), ("WRITE a.py\nx\n", {"router_pipeline": ("guardrail",)})), monkeypatch
+    )
     service, broker = _ApprovingMcp(), _Broker()
     tmp_path.mkdir(parents=True, exist_ok=True)
-    route = RoutePolicy(snapshot=policy.snapshot, disclosure_key=disclosure_key(SHARED_SECRET), model_id=model, role="easy", output_cap=16384)
+    route = RoutePolicy(
+        snapshot=policy.snapshot, disclosure_key=disclosure_key(SHARED_SECRET), model_id=model, role="easy", output_cap=16384
+    )
     binder = route.capture(session_id="s", turn_seq=1, deliver_notice=lambda _text: True)
     client = GatewayClient(settings=OptimusGatewaySettings(optimus_api_key=SHARED_SECRET), transport=UrllibGatewayTransport())
-    request = AgentRunRequest(run_id="s:1", session_id="s", task="Update a.py.", workspace_root=tmp_path, execution_mode=ExecutionMode.AGENT)
+    request = AgentRunRequest(
+        run_id="s:1", session_id="s", task="Update a.py.", workspace_root=tmp_path, execution_mode=ExecutionMode.AGENT
+    )
 
-    result = AgentRunner(gateway_client=client, model=model).run(request, route_binder=binder, client_mcp_service=service, mcp_permission_broker=broker)
+    result = AgentRunner(gateway_client=client, model=model).run(
+        request, route_binder=binder, client_mcp_service=service, mcp_permission_broker=broker
+    )
 
     assert (broker.requests, service.calls) == (1, [("tools", "write")])  # approved and dispatched on turn 1
     assert result.stop_reason == "PLANNING_GATEWAY_FAILURE"

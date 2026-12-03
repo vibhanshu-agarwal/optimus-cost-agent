@@ -94,8 +94,9 @@ def metadata_enabled(request, monkeypatch: pytest.MonkeyPatch) -> bool:
         monkeypatch.setattr("optimus_gateway.providers.RedisGatewayToolStateStore.from_url", lambda _url: store)
 
         def serve_with_metadata(**kwargs):
-            kwargs["config"] = replace(kwargs["config"], tool_redis_url="redis://unused-unit-boundary/0",
-                                       tool_allowed_domains=("pypi.org",))
+            kwargs["config"] = replace(
+                kwargs["config"], tool_redis_url="redis://unused-unit-boundary/0", tool_allowed_domains=("pypi.org",)
+            )
             server = original_serve(**kwargs)
             deps = server.RequestHandlerClass.tool_dependencies
             if deps is None or deps.web_provider is not None:
@@ -374,9 +375,15 @@ def _await_finished(observer: _Observer, *, deadline: float) -> None:
 # --------------------------------------------------------------------------------------- primary regression
 
 
-@pytest.mark.parametrize("path,metadata_enabled", [(path, False) for path in REJECTED_PATHS] + [
-    ("/v1/tools/web/search", True), ("/v1/tools/web/extract", True),
-], indirect=["metadata_enabled"])
+@pytest.mark.parametrize(
+    "path,metadata_enabled",
+    [(path, False) for path in REJECTED_PATHS]
+    + [
+        ("/v1/tools/web/search", True),
+        ("/v1/tools/web/extract", True),
+    ],
+    indirect=["metadata_enabled"],
+)
 def test_rejected_route_consumes_declared_body_before_404(monkeypatch: pytest.MonkeyPatch, path: str, metadata_enabled) -> None:
     observer = _Observer()
     _install_observer(monkeypatch, observer)
@@ -772,8 +779,7 @@ def test_incomplete_body_eof_selects_400_without_dispatch(monkeypatch: pytest.Mo
     _run_scenario(observer, scenario)
 
 
-def _run_stalled_client(monkeypatch: pytest.MonkeyPatch, *, deadline_seconds: float,
-                        path: str = "/v1/tools/security/advisory") -> None:
+def _run_stalled_client(monkeypatch: pytest.MonkeyPatch, *, deadline_seconds: float, path: str = "/v1/tools/security/advisory") -> None:
     observer = _Observer()
     _install_observer(monkeypatch, observer)
     total = len(OPAQUE_BODY)
@@ -799,8 +805,11 @@ def _run_stalled_client(monkeypatch: pytest.MonkeyPatch, *, deadline_seconds: fl
 @pytest.mark.parametrize("metadata_enabled", [False, True], indirect=True)
 def test_stalled_client_hits_total_deadline_with_short_test_limit(monkeypatch: pytest.MonkeyPatch, metadata_enabled) -> None:
     monkeypatch.setattr(gw_server, "_REJECTED_POST_BODY_SECONDS", 0.3)
-    _run_stalled_client(monkeypatch, deadline_seconds=CHOREOGRAPHY_DEADLINE_SECONDS,
-                        path="/v1/tools/web/search" if metadata_enabled else "/v1/tools/security/advisory")
+    _run_stalled_client(
+        monkeypatch,
+        deadline_seconds=CHOREOGRAPHY_DEADLINE_SECONDS,
+        path="/v1/tools/web/search" if metadata_enabled else "/v1/tools/security/advisory",
+    )
 
 
 WATCHDOG_SECONDS = 10.0

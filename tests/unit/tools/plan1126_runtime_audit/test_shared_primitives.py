@@ -28,7 +28,7 @@ def test_audit_digest_policies_preserve_exact_bytes_and_rejection() -> None:
         def __str__(self) -> str:
             return "café"
 
-    strict_byte_digest = hashlib.sha256(br'{"a":"caf\u00e9","z":[1,2]}').hexdigest()
+    strict_byte_digest = hashlib.sha256(rb'{"a":"caf\u00e9","z":[1,2]}').hexdigest()
     strict_callers = (
         semantic_errors._digest,
         session_lease._digest,
@@ -54,8 +54,16 @@ def test_lower_hex_audit_callers_reuse_the_model_predicate() -> None:
 
 @pytest.mark.parametrize(
     ("value", "length", "expected"),
-    [("01af", 4, True), ("01aF", 4, False), ("g", 1, False), ("a", 2, False),
-     (b"a", 1, False), (None, 0, False), ("", 0, True), ("", -1, False)],
+    [
+        ("01af", 4, True),
+        ("01aF", 4, False),
+        ("g", 1, False),
+        ("a", 2, False),
+        (b"a", 1, False),
+        (None, 0, False),
+        ("", 0, True),
+        ("", -1, False),
+    ],
 )
 def test_lower_hex_audit_predicates_preserve_edge_cases(value, length, expected) -> None:
     for check in (model._is_hex, provenance._is_hex, session_lease._is_hex, audit_cli._is_lower_hex):
@@ -64,16 +72,15 @@ def test_lower_hex_audit_predicates_preserve_edge_cases(value, length, expected)
 
 def test_audit_citations_delegate_without_reinterpreting_fields(monkeypatch) -> None:
     site = SimpleNamespace(path="src/a.py", line=17, symbol="src.a.work", reference="bound:detail")
-    assert cancellation._point_citation(site) == delivery_characterization._citation(site) == (
-        "src/a.py:17:src.a.work:bound:detail"
-    )
+    assert cancellation._point_citation(site) == delivery_characterization._citation(site) == ("src/a.py:17:src.a.work:bound:detail")
 
     def render(path: str, line: int, symbol: str, reference: str | None) -> str:
         assert (path, line, symbol, reference) == ("src/a.py", 17, "src.a.work", "bound:detail")
         return "shared citation"
 
     for module, cite in (
-        (cancellation, cancellation._point_citation), (delivery_characterization, delivery_characterization._citation),
+        (cancellation, cancellation._point_citation),
+        (delivery_characterization, delivery_characterization._citation),
     ):
         monkeypatch.setattr(module, "format_point_citation", render, raising=False)
         assert cite(site) == "shared citation"
@@ -126,8 +133,7 @@ def test_audit_invariant_accessors_delegate_and_preserve_innermost_none(monkeypa
 
 @pytest.mark.parametrize(
     ("expression", "expected"),
-    [("name", "name"), ("name.child.leaf", "name.child.leaf"), ("a().b", "b"),
-     ("a[0].b.c", "b.c"), ("a()", ""), ("a[0]", "")],
+    [("name", "name"), ("name.child.leaf", "name.child.leaf"), ("a().b", "b"), ("a[0].b.c", "b.c"), ("a()", ""), ("a[0]", "")],
 )
 def test_retained_dotted_name_paths_keep_the_same_ast_result(expression: str, expected: str) -> None:
     node = ast.parse(expression, mode="eval").body

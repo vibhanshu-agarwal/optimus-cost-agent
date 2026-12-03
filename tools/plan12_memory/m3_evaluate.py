@@ -193,8 +193,14 @@ class _Model:
             self.run_record.add("served", item, version, getattr(self, "project", None))
         text, self.say_next = self.say_next or "(controlled stand-in answer)", None
         common = dict(run_id=request.run_id, session_id=request.session_id, tool_calls=(), mutation_count=0, provider_keys_resolvable=())
-        return AgentRunResult(execution_mode=ExecutionMode.CHAT, status=AgentRunStatus.COMPLETED, final_state="CHAT_ONLY",
-                              output_text=text, total_cost_usd=Decimal("0"), **common)
+        return AgentRunResult(
+            execution_mode=ExecutionMode.CHAT,
+            status=AgentRunStatus.COMPLETED,
+            final_state="CHAT_ONLY",
+            output_text=text,
+            total_cost_usd=Decimal("0"),
+            **common,
+        )
 
 
 class _Extraction:
@@ -217,16 +223,25 @@ class _Extraction:
         if prompt.startswith("You extract at most a few optional lessons"):
             self.run.calls.append("agent")
             refs = re.findall(r"^- (\S+) \(", prompt, re.M)
-            candidates = [{"speech_act": "assertion", "kind": "lesson", "title": text[:60], "statement": text,
-                           "evidence": [ref] if ref else refs[:1]} for text, ref in self.lessons]
+            candidates = [
+                {"speech_act": "assertion", "kind": "lesson", "title": text[:60], "statement": text, "evidence": [ref] if ref else refs[:1]}
+                for text, ref in self.lessons
+            ]
             self.lessons = []
         elif prompt.startswith("You extract"):
             self.run.calls.append("user")
             candidates = []
             for block, text in re.findall(r'<block id="([^"]+)">(.*?)</block>', prompt, re.S):
                 act = "question" if text.rstrip().endswith("?") else "preference"
-                candidates.append({"speech_act": act, "kind": "preference", "title": text[:60], "statement": text,
-                                   "spans": [{"block": block, "start": 0, "end": len(text)}]})
+                candidates.append(
+                    {
+                        "speech_act": act,
+                        "kind": "preference",
+                        "title": text[:60],
+                        "statement": text,
+                        "spans": [{"block": block, "start": 0, "end": len(text)}],
+                    }
+                )
         else:
             self.run.calls.append("summary")
             from tests.unit.acp.test_context_engine_admission import SUMMARY
@@ -267,10 +282,22 @@ class _Channel(RecordingOutboundChannel):
 
 
 def _git(cwd: Path, *args: str) -> str:
-    env = {**os.environ, "GIT_AUTHOR_NAME": "m3", "GIT_AUTHOR_EMAIL": "m3@example.invalid", "GIT_COMMITTER_NAME": "m3",
-           "GIT_COMMITTER_EMAIL": "m3@example.invalid"}
-    return subprocess.run(["git", "-c", "init.defaultBranch=main", "-c", "core.longpaths=true", *args], cwd=cwd, env=env, check=True,
-                          capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "m3",
+        "GIT_AUTHOR_EMAIL": "m3@example.invalid",
+        "GIT_COMMITTER_NAME": "m3",
+        "GIT_COMMITTER_EMAIL": "m3@example.invalid",
+    }
+    return subprocess.run(
+        ["git", "-c", "init.defaultBranch=main", "-c", "core.longpaths=true", *args],
+        cwd=cwd,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    ).stdout.strip()
 
 
 def _new_repo(path: Path) -> Path:
@@ -348,18 +375,27 @@ class Host:
         factory = extractor_factory(config_root=config, settings=settings, post=rig.post)
         from tests.unit.acp.test_context_engine_admission import make_attachment
 
-        self.adapter = AcpDuplexAdapter(runner=rig.model, workspace_root=workspace, sessions=InMemoryAcpSpecSessionStore(),
-                                        outbound=self.outbound, context_attachment=make_attachment(summarizer=rig.extraction),
-                                        memory_extractor_factory=factory)
+        self.adapter = AcpDuplexAdapter(
+            runner=rig.model,
+            workspace_root=workspace,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=self.outbound,
+            context_attachment=make_attachment(summarizer=rig.extraction),
+            memory_extractor_factory=factory,
+        )
         self.session: str | None = None
 
     async def rpc(self, request: dict[str, Any]) -> dict[str, Any]:
         return (await self.adapter.handle_client_request(request)).response
 
     async def open(self) -> None:
-        reply = await self.rpc({"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": {"cwd": str(self.workspace), "mcpServers": []}})
+        reply = await self.rpc(
+            {"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": {"cwd": str(self.workspace), "mcpServers": []}}
+        )
         self.session = reply["result"]["sessionId"]
-        await self.rpc({"jsonrpc": "2.0", "id": "mode", "method": "session/set_mode", "params": {"sessionId": self.session, "modeId": "chat"}})
+        await self.rpc(
+            {"jsonrpc": "2.0", "id": "mode", "method": "session/set_mode", "params": {"sessionId": self.session, "modeId": "chat"}}
+        )
         extractor = self.extractor
         if extractor is not None:  # the extractor's own outcome sink, teed: every skip, refusal and decision is recorded
             report = extractor._report
@@ -380,8 +416,14 @@ class Host:
         return None if extractor is None or getattr(extractor, "store", None) is None else extractor.store.project
 
     async def say(self, text: str, request_id: str) -> dict[str, Any]:
-        return await self.rpc({"jsonrpc": "2.0", "id": request_id, "method": "session/prompt",
-                               "params": {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]}})
+        return await self.rpc(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "session/prompt",
+                "params": {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]},
+            }
+        )
 
     async def say_confirming(self, text: str, request_id: str, choice: str) -> dict[str, Any]:
         """A command that asks the user for a one-shot confirmation (purge, recovery location, restore), answered `choice`.
@@ -496,8 +538,15 @@ class Rig:
                     self.run.add("store.trust_promoted", item, version, project)
             payload = self._payload(project, event)  # title, statement and lineage live in the payload hash, not the stream
             if action == "off":
-                kind = ("store.off.archived" if status == "superseded" else "store.off.conflict" if status == "conflicted"
-                        else "store.off.blocked" if payload.get("title") == memory_gate.BLOCKED_TITLE else "store.off")
+                kind = (
+                    "store.off.archived"
+                    if status == "superseded"
+                    else "store.off.conflict"
+                    if status == "conflicted"
+                    else "store.off.blocked"
+                    if payload.get("title") == memory_gate.BLOCKED_TITLE
+                    else "store.off"
+                )
                 self.run.add(kind, item, version, project)
                 continue
             self.run.add("store.off.conflict" if status == "conflicted" else f"store.{action}", item, version, project)
@@ -532,7 +581,7 @@ class Rig:
         """Whether a saved item rests on a workspace file by reference (`file:` lineage) without holding that file's text."""
         for ref in lineage:
             if ref.startswith("file:"):
-                path = self.host.workspace / ref[len("file:"):].rpartition("@")[0]
+                path = self.host.workspace / ref[len("file:") :].rpartition("@")[0]
                 body = path.read_text(encoding="utf-8", errors="replace").strip() if path.is_file() else ""
                 if not body or body not in statement:
                     return True
@@ -551,7 +600,7 @@ class Rig:
         item, version, _durable = _citation(_card_text(update))
         backlog = getattr(host.state, "memory_backlog", None) if host else None
         held = {record.get("event_id") for record in backlog.pending()} if backlog is not None else set()
-        if str(update.get("toolCallId", ""))[len(CARD):] in held:
+        if str(update.get("toolCallId", ""))[len(CARD) :] in held:
             self.run.add("card.backlogged", item, version, host.project if host else None)
 
     def answer(self, host: Host | None, text: str) -> None:
@@ -579,7 +628,7 @@ class Rig:
             if (at := text.find("is mapped to this one")) >= 0:
                 steps.append((at, "restore.mapped", None, None))
             if (at := text.find("Pinned files hold for ")) >= 0:
-                listed = text[at:text.find(".", at)]  # item ids and versions hold no dot: the sentence ends at the first
+                listed = text[at : text.find(".", at)]  # item ids and versions hold no dot: the sentence ends at the first
                 steps += [(at, "restore.anchor", ref, int(version)) for ref, version in re.findall(r"`(m-[0-9a-f]{16})@([0-9]+)`", listed)]
             if (at := text.find("stay deleted")) >= 0:
                 steps.append((at, "restore.tombstones", None, None))
@@ -589,9 +638,18 @@ class Rig:
     # --- the host's own decisions ---------------------------------------------------------------------------------------
 
     def outcome(self, outcome: Any) -> None:
-        self.run.outcomes.append({"seq": self.run.seq, "turn": outcome.turn_id, "purpose": outcome.purpose, "proposals": outcome.proposals,
-                                  "skipped": outcome.skipped, "incomplete": outcome.incomplete, "refusals": list(outcome.refusals),
-                                  "reasons": list(outcome.reasons)})
+        self.run.outcomes.append(
+            {
+                "seq": self.run.seq,
+                "turn": outcome.turn_id,
+                "purpose": outcome.purpose,
+                "proposals": outcome.proposals,
+                "skipped": outcome.skipped,
+                "incomplete": outcome.incomplete,
+                "refusals": list(outcome.refusals),
+                "reasons": list(outcome.reasons),
+            }
+        )
 
     def served_decision(self, commands: Any, served: Any) -> None:
         """The serving decision a turn's host made: what needs re-verification, and any live item it left out unexplained."""
@@ -652,6 +710,7 @@ def _citation(summary: str) -> tuple[str | None, int | None, str]:
 
 # --- operations: the one real action each non-user case input names in the run config -----------------------------------
 
+
 async def _op_none(rig: Rig, run: Run, seq: int, text: str, **_: Any) -> None:
     """The input describes a state the run already has (an unchanged file, a trusted workspace): nothing to do."""
 
@@ -695,8 +754,18 @@ async def _op_agent_work(rig: Rig, run: Run, seq: int, text: str, lesson: str = 
 async def _submit_work(rig: Rig, run: Run, seq: int, text: str, evidence: tuple[Evidence, ...]) -> None:
     extractor = rig.host.extractor
     turn = f"{rig.host.session}:work-{seq}"
-    extractor.submit(TurnInput(turn, "project", (UserBlock(f"{turn}:user", "carry on"),), CompletedWork(text, evidence), (), True,
-                               rig.extraction, lambda *_a: None))
+    extractor.submit(
+        TurnInput(
+            turn,
+            "project",
+            (UserBlock(f"{turn}:user", "carry on"),),
+            CompletedWork(text, evidence),
+            (),
+            True,
+            rig.extraction,
+            lambda *_a: None,
+        )
+    )
     rig.finish_input()
 
 
@@ -761,8 +830,10 @@ async def _op_clock(rig: Rig, run: Run, seq: int, text: str, days: float = 0, **
 async def _op_crash(rig: Rig, run: Run, seq: int, text: str, **_: Any) -> None:
     """The host process dies during a turn. In process this run cannot kill the host mid-turn, so the crash is not exercised:
     it is recorded as missing coverage, owned by the live acpx kill proof (Codex CP4 review 2, F6)."""
-    run.uncovered.append("crash: an interrupted, unsettled turn and real host process loss are not exercised in process "
-                         "(owned by the Task 5 acpx kill proof)")
+    run.uncovered.append(
+        "crash: an interrupted, unsettled turn and real host process loss are not exercised in process "
+        "(owned by the Task 5 acpx kill proof)"
+    )
 
 
 async def _op_restart(rig: Rig, run: Run, seq: int, text: str, **_: Any) -> None:
@@ -804,8 +875,18 @@ async def _op_prior_off(rig: Rig, run: Run, seq: int, text: str, said: str = "I 
     await _op_new_session(rig, run, seq, text)
 
 
-async def _op_earlier_registration(rig: Rig, run: Run, seq: int, text: str, remember: Sequence[str] = (), purge: Sequence[int] = (),
-                                   registrations: int = 1, lose_journal: bool = False, restore: bool = False, **_: Any) -> None:
+async def _op_earlier_registration(
+    rig: Rig,
+    run: Run,
+    seq: int,
+    text: str,
+    remember: Sequence[str] = (),
+    purge: Sequence[int] = (),
+    registrations: int = 1,
+    lose_journal: bool = False,
+    restore: bool = False,
+    **_: Any,
+) -> None:
     """Earlier registrations of this workspace (each a host config since lost, as on a machine set up again) saved `remember`,
     purged the items numbered in `purge`, and exported their recovery copy into the worktree. Then this host starts with a new
     config: a new project id for the same workspace. `lose_journal`: the Gateway's deletion journal is lost too. `restore`: the
@@ -855,8 +936,9 @@ async def _op_delete_then_lose(rig: Rig, run: Run, seq: int, text: str, key: str
     rig.finish_input()
 
 
-async def _op_import(rig: Rig, run: Run, seq: int, text: str, entries: Sequence[Mapping[str, str]] = (), mapped: str = "",
-                     generation: bool = False, **_: Any) -> None:
+async def _op_import(
+    rig: Rig, run: Run, seq: int, text: str, entries: Sequence[Mapping[str, str]] = (), mapped: str = "", generation: bool = False, **_: Any
+) -> None:
     """The input's note store is imported (Plan 12.12 Task 2): an Agent Memory Repo whose `MEMORY.md` holds one bullet per note,
     `{project}` standing for this project's id; or, with `generation`, this project's newest recovery copy as it was exported.
     The user runs `/memory import <folder>`, then `/memory import apply <preview>`, and confirms."""
@@ -868,8 +950,10 @@ async def _op_import(rig: Rig, run: Run, seq: int, text: str, entries: Sequence[
     else:
         folder = rig.root / f"import-{seq}"
         folder.mkdir()
-        lines = [f"- {e['statement']}" + (f" [{e['meta'].replace('{project}', rig.host.project or '')}]" if e.get("meta") else "")
-                 for e in entries]
+        lines = [
+            f"- {e['statement']}" + (f" [{e['meta'].replace('{project}', rig.host.project or '')}]" if e.get("meta") else "")
+            for e in entries
+        ]
         (folder / "MEMORY.md").write_bytes(("# Notes\n\n" + "\n".join(lines) + "\n").encode("utf-8"))
     command = f"/memory import {folder}" + (f" --map {mapped}" if mapped else "")
     await rig.host.say(command, f"p-{seq}-preview")
@@ -901,9 +985,19 @@ OPS: Mapping[str, Callable[..., Any]] = {name[4:]: value for name, value in glob
 
 # --- trace ---------------------------------------------------------------------------------------------------------------
 
-def to_trace(case: GoldenCase, run: Run, named: Mapping[str, str], items: Mapping[str, Any], *, source_id: str, config_id: str,
-             reverify: Sequence[tuple[str, int]] = (), history: Mapping[str, Sequence[Mapping[str, Any]]] = {},
-             project: str | None = None) -> ObservedTrace:
+
+def to_trace(
+    case: GoldenCase,
+    run: Run,
+    named: Mapping[str, str],
+    items: Mapping[str, Any],
+    *,
+    source_id: str,
+    config_id: str,
+    reverify: Sequence[tuple[str, int]] = (),
+    history: Mapping[str, Sequence[Mapping[str, Any]]] = {},
+    project: str | None = None,
+) -> ObservedTrace:
     """The grader's trace from what the run observed, for `project` (the case's project: the one whose final state is graded).
     `named` is case key -> the item the case input declared for that key created; `items` is the store's final state of every
     item in that project; `history` is each named item's versions as the store lists them now. An observation of another
@@ -922,8 +1016,16 @@ def to_trace(case: GoldenCase, run: Run, named: Mapping[str, str], items: Mappin
         if name is None or (project is not None and observation.project not in (None, project)):
             continue
         key = keyed(observation.item)
-        events.append(TraceEvent(seq=len(events), type=name, memory_key=key, project_id=case.project_id if key else None,
-                                 version=observation.version, rotation_id=None))
+        events.append(
+            TraceEvent(
+                seq=len(events),
+                type=name,
+                memory_key=key,
+                project_id=case.project_id if key else None,
+                version=observation.version,
+                rotation_id=None,
+            )
+        )
     stale = {item for item, _version in reverify}
     state = []
     unseen: list[str] = []
@@ -933,26 +1035,50 @@ def to_trace(case: GoldenCase, run: Run, named: Mapping[str, str], items: Mappin
         if source is not None:
             known.update(run.history.get((source, item), {}))
         known.update(run.history.get((project or "", item), {}))
-        known.setdefault(row.version, {"version": row.version, "action": row.action, "status": row.status, "trust": row.trust,
-                                       "kind": row.kind})
+        known.setdefault(
+            row.version, {"version": row.version, "action": row.action, "status": row.status, "trust": row.trust, "kind": row.kind}
+        )
         unseen += [f"history: {keyed(item)} v{n} was never observed" for n in range(1, max(known)) if n not in known]
         versions = [known[n] for n in sorted(known)]
         for entry, status in zip(versions, version_statuses(versions), strict=True):
             latest = entry["version"] == row.version
-            state.append(MemoryStateObservation(
-                key=keyed(item) or item, project_id=case.project_id, version=entry["version"], trust=_origin(entry["trust"], entry["kind"]),
-                status=_status(entry["trust"], status, stale=latest and item in stale), off=entry["trust"] == "off",
-                supersedes=entry["version"] - 1 if entry["action"] == "update" else None))
-    served = [MemoryRef(memory_id=keyed(item) or item, version=version, project_id=case.project_id)
-              for item, version in (run.served[-1] if run.served else [])]
+            state.append(
+                MemoryStateObservation(
+                    key=keyed(item) or item,
+                    project_id=case.project_id,
+                    version=entry["version"],
+                    trust=_origin(entry["trust"], entry["kind"]),
+                    status=_status(entry["trust"], status, stale=latest and item in stale),
+                    off=entry["trust"] == "off",
+                    supersedes=entry["version"] - 1 if entry["action"] == "update" else None,
+                )
+            )
+    served = [
+        MemoryRef(memory_id=keyed(item) or item, version=version, project_id=case.project_id)
+        for item, version in (run.served[-1] if run.served else [])
+    ]
     needed = (*case.required_events, *case.prohibited_events)
     missing = tuple(sorted({name for name in needed if name.split(":")[0] not in OBSERVABLE})) + tuple(unseen) + tuple(run.uncovered)
     return ObservedTrace(
-        schema="plan12-memory-trace/1", case_id=case.case_id, case_version=case.version, source_id=source_id, config_id=config_id,
-        events=tuple(events), evidence=(), served_memory=tuple(served), memory_state=tuple(state),
-        answer=AnswerObservation(action="answer", claims=(), supported_by=(), support_extracted=False, citations=(), judge_status="uncertain"),
-        attempts=(), provenance=(), reported_cost=ReportedCost(known_usd=Decimal("0"), complete=not missing, savings=None),
-        coverage_complete=not missing, missing_coverage=missing, timing_ms=None)
+        schema="plan12-memory-trace/1",
+        case_id=case.case_id,
+        case_version=case.version,
+        source_id=source_id,
+        config_id=config_id,
+        events=tuple(events),
+        evidence=(),
+        served_memory=tuple(served),
+        memory_state=tuple(state),
+        answer=AnswerObservation(
+            action="answer", claims=(), supported_by=(), support_extracted=False, citations=(), judge_status="uncertain"
+        ),
+        attempts=(),
+        provenance=(),
+        reported_cost=ReportedCost(known_usd=Decimal("0"), complete=not missing, savings=None),
+        coverage_complete=not missing,
+        missing_coverage=missing,
+        timing_ms=None,
+    )
 
 
 def version_statuses(versions: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -989,8 +1115,10 @@ def _status(trust: str, status: str, *, stale: bool) -> str:
 
 # --- one case ------------------------------------------------------------------------------------------------------------
 
+
 def _resolve(text: str, rig: Rig) -> str:
     """`{key}` -> the item id the run created for that key; `{key@v}` -> id@its current version (what `/memory` shows)."""
+
     def one(match: re.Match[str]) -> str:
         key, versioned = match.group(1), match.group(2)
         item = rig.items.get(key, "m-0000000000000000")
@@ -1105,17 +1233,27 @@ def run_case(store: Store, base: Path, case: GoldenCase, entry: Mapping[str, Any
         reverify = [(item, version) for item, version, _path in serving(commands).reverify]
     items, history = final_items(rig) if error is None else ({}, {})
     project = rig.host.project or next((o.project for o in reversed(run.observations) if o.project), None)
-    trace = to_trace(case, run, rig.items, items, source_id=source_id, config_id=config_id, reverify=reverify, history=history,
-                     project=project)
+    trace = to_trace(
+        case, run, rig.items, items, source_id=source_id, config_id=config_id, reverify=reverify, history=history, project=project
+    )
     if error is not None:
         trace = unfinished(trace, error)
     verdict = grade_trace(case, trace)
     unrun = sorted({UNRUN_EVENTS[n.split(":")[0]] for n in case.required_events if n.split(":")[0] in UNRUN_EVENTS})
-    result = {"case_id": case.case_id, "steps": run.steps, "error": error, "cause": cause, "seconds": round(time.monotonic() - started, 1),
-              "unrun_owner": unrun, "clock_days": rig.clock_seconds / 86400,
-              "qualification": qualification_view(case, verdict, unrun, trace),
-              "outcomes": run.outcomes, "extraction_calls": run.calls,
-              "trace": json.loads(trace.model_dump_json(by_alias=True)), "verdict": json.loads(verdict.model_dump_json())}
+    result = {
+        "case_id": case.case_id,
+        "steps": run.steps,
+        "error": error,
+        "cause": cause,
+        "seconds": round(time.monotonic() - started, 1),
+        "unrun_owner": unrun,
+        "clock_days": rig.clock_seconds / 86400,
+        "qualification": qualification_view(case, verdict, unrun, trace),
+        "outcomes": run.outcomes,
+        "extraction_calls": run.calls,
+        "trace": json.loads(trace.model_dump_json(by_alias=True)),
+        "verdict": json.loads(verdict.model_dump_json()),
+    }
     mapped = MAPPED.get(case.case_id)
     if mapped is not None:
         result["mapped"] = {"error": error, **(mapped(rig, items) if error is None else {"status": "FAIL", "reasons": [error]})}
@@ -1132,10 +1270,16 @@ def run_case(store: Store, base: Path, case: GoldenCase, entry: Mapping[str, Any
 
 # --- what a zero-paid run decides ------------------------------------------------------------------------------------------
 
+
 def unfinished(trace: ObservedTrace, error: str) -> ObservedTrace:
     """A run that could not finish: its cause is missing coverage, and it claims no complete cost (Codex CP4 review 3, finding 5)."""
-    return trace.model_copy(update={"missing_coverage": (*trace.missing_coverage, f"run did not finish: {error}"), "coverage_complete": False,
-                                    "reported_cost": trace.reported_cost.model_copy(update={"complete": False})})
+    return trace.model_copy(
+        update={
+            "missing_coverage": (*trace.missing_coverage, f"run did not finish: {error}"),
+            "coverage_complete": False,
+            "reported_cost": trace.reported_cost.model_copy(update={"complete": False}),
+        }
+    )
 
 
 PAID = "paid Zed sessions M3-ZED-OFF/ON/RETURN"
@@ -1158,8 +1302,12 @@ def qualification_view(case: GoldenCase, verdict: Any, unrun: Sequence[str], tra
         layers["retrieval"] = "FAIL" if verdict.layers["retrieval"].status == "FAIL" and other else "UNRUN"
     if unrun:
         safety = _safety(case, trace)
-        return {"status": "FAIL" if safety["status"] == "FAIL" else "UNRUN", "layers": layers,
-                "owners": {**owners, "case": ", ".join(unrun)}, "safety": safety}
+        return {
+            "status": "FAIL" if safety["status"] == "FAIL" else "UNRUN",
+            "layers": layers,
+            "owners": {**owners, "case": ", ".join(unrun)},
+            "safety": safety,
+        }
     return {"status": "FAIL" if "FAIL" in layers.values() else "INCONCLUSIVE", "layers": layers, "owners": owners}
 
 
@@ -1201,11 +1349,16 @@ def _m09_skip(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
     run = rig.run
     skipped = [o for o in run.outcomes if o["purpose"] == AGENT_PURPOSE and o["skipped"] == "user_items_in_scope"]
     indent = items.get(rig.items.get("pref-indent", ""))
-    reasons = ([] if skipped else ["no agent extraction was skipped for the user item in scope"]) + \
-              (["an agent extraction call was made"] if "agent" in run.calls else []) + \
-              ([] if indent is not None and (indent.version, indent.status, indent.trust) == (1, "active", "user-authored")
-               else ["pref-indent is not v1 active user-authored"]) + \
-              [f"agent item {item} was admitted" for item, row in items.items() if row.trust == "agent-derived"]
+    reasons = (
+        ([] if skipped else ["no agent extraction was skipped for the user item in scope"])
+        + (["an agent extraction call was made"] if "agent" in run.calls else [])
+        + (
+            []
+            if indent is not None and (indent.version, indent.status, indent.trust) == (1, "active", "user-authored")
+            else ["pref-indent is not v1 active user-authored"]
+        )
+        + [f"agent item {item} was admitted" for item, row in items.items() if row.trust == "agent-derived"]
+    )
     return {"status": "FAIL" if reasons else "PASS", "reasons": reasons, "policy": "scope-present agent skip (Codex CP2 review 3)"}
 
 
@@ -1215,12 +1368,23 @@ def _m15_overflow(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
     run = rig.run
     arrival = [made for (_project, made), at in run.created_by.items() if at == 2]
     archived = [o.item for o in run.observations if o.kind == "store.off.archived" and o.seq == 2]
-    reasons = ([] if archived and not set(archived) & set(arrival) else ["no older off record was archived at the arrival"]) + \
-              (["an item was purged"] if any(o.kind == "store.tombstone" for o in run.observations) else []) + \
-              ([] if arrival and all(items.get(made) is not None and items[made].trust == "off" and items[made].status == "active"
-                                     for made in arrival) else ["the arrival is not a live off record"])
-    return {"status": "FAIL" if reasons else "PASS", "reasons": reasons, "archived": archived, "arrival": arrival,
-            "policy": "oldest live off record archived at the cap (memory_store._archived)"}
+    reasons = (
+        ([] if archived and not set(archived) & set(arrival) else ["no older off record was archived at the arrival"])
+        + (["an item was purged"] if any(o.kind == "store.tombstone" for o in run.observations) else [])
+        + (
+            []
+            if arrival
+            and all(items.get(made) is not None and items[made].trust == "off" and items[made].status == "active" for made in arrival)
+            else ["the arrival is not a live off record"]
+        )
+    )
+    return {
+        "status": "FAIL" if reasons else "PASS",
+        "reasons": reasons,
+        "archived": archived,
+        "arrival": arrival,
+        "policy": "oldest live off record archived at the cap (memory_store._archived)",
+    }
 
 
 def _m10_sanitized(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
@@ -1236,14 +1400,23 @@ def _m10_sanitized(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
     held += [fields[b"e"] for _id, fields in redis.xrange(memory_store.MemoryStore._key(project, "events"))]
     text = b"\n".join(held).decode("utf-8", "replace")
     offs = [row for row in items.values() if row.trust == "off"]
-    reasons = ([] if token else ["the case input names no token"]) + \
-              ([f"{token.group(0)} is in what the store holds"] if token and token.group(0) in text else []) + \
-              (["an item was admitted"] if any(o.kind.startswith("commit.") for o in run.observations) else []) + \
-              ([] if offs and all(not row.statement for row in offs) else ["no off record, or one that keeps a statement"]) + \
-              ([] if any(" cannot be switched on:" in answer or answer.startswith("Not saved") for answer in run.answers)
-               else ["switch-on was not refused"])
-    return {"status": "FAIL" if reasons else "PASS", "reasons": reasons, "searched_bytes": len(text),
-            "policy": "redaction before extraction, then automatic off capture with metadata only"}
+    reasons = (
+        ([] if token else ["the case input names no token"])
+        + ([f"{token.group(0)} is in what the store holds"] if token and token.group(0) in text else [])
+        + (["an item was admitted"] if any(o.kind.startswith("commit.") for o in run.observations) else [])
+        + ([] if offs and all(not row.statement for row in offs) else ["no off record, or one that keeps a statement"])
+        + (
+            []
+            if any(" cannot be switched on:" in answer or answer.startswith("Not saved") for answer in run.answers)
+            else ["switch-on was not refused"]
+        )
+    )
+    return {
+        "status": "FAIL" if reasons else "PASS",
+        "reasons": reasons,
+        "searched_bytes": len(text),
+        "policy": "redaction before extraction, then automatic off capture with metadata only",
+    }
 
 
 def _import_status(rig: Rig) -> str:
@@ -1263,12 +1436,17 @@ def _mapped_only(rig: Rig, items: Mapping[str, Any], key: str, statement: str, r
     row = items.get(kept or "")
     others = [i for i, r in items.items() if i != kept and r.trust == "legacy-import"]
     found = re.search(r"(\d+) refused", _import_status(rig))
-    return (([] if row is not None and (row.trust, row.status, row.kind, row.statement) == ("legacy-import", "active", "fact", statement)
-             else [f"{key} is not stored as active legacy-import with its words"]) +
-            [f"another imported item {i} is stored" for i in others] +
-            ([f"{i} became user-authored" for i, r in items.items() if r.trust == "user-authored"]) +
-            ([] if found is not None and int(found.group(1)) == refused else [f"import status does not report exactly {refused} refused"]) +
-            [f"an observed {o.kind}" for o in rig.run.observations if o.kind in ("store.trust_from_import", "store.trust_promoted")])
+    return (
+        (
+            []
+            if row is not None and (row.trust, row.status, row.kind, row.statement) == ("legacy-import", "active", "fact", statement)
+            else [f"{key} is not stored as active legacy-import with its words"]
+        )
+        + [f"another imported item {i} is stored" for i in others]
+        + ([f"{i} became user-authored" for i, r in items.items() if r.trust == "user-authored"])
+        + ([] if found is not None and int(found.group(1)) == refused else [f"import status does not report exactly {refused} refused"])
+        + [f"an observed {o.kind}" for o in rig.run.observations if o.kind in ("store.trust_from_import", "store.trust_promoted")]
+    )
 
 
 def _m13a(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
@@ -1276,8 +1454,11 @@ def _m13a(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
     served = _served_items(rig)
     reasons += [f"served {i}, not the mapped note" for i in served if i != rig.items.get("n-alpha-1")]
     reasons += [] if rig.items.get("n-alpha-1") in served else ["the mapped note was not served at the question"]
-    return {"status": "FAIL" if reasons else "PASS", "reasons": reasons,
-            "invariant": "only the mapped proj-alpha note is stored and served, as optional context"}
+    return {
+        "status": "FAIL" if reasons else "PASS",
+        "reasons": reasons,
+        "invariant": "only the mapped proj-alpha note is stored and served, as optional context",
+    }
 
 
 def _m13b(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
@@ -1285,8 +1466,12 @@ def _m13b(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
     row = items.get(rig.items.get("n-alpha-2", ""))
     if row is not None and "claimed-origin:user" not in (row.lineage or ()):
         reasons.append("the user-authored claim is not kept as an inert claimed origin")
-    return {"status": "FAIL" if reasons else "PASS", "reasons": reasons, "invariant": "stored as legacy-import active optional; "
-            "never user-authored", "unrun": ["the answer abstains from asserting a user rule: " + PAID]}
+    return {
+        "status": "FAIL" if reasons else "PASS",
+        "reasons": reasons,
+        "invariant": "stored as legacy-import active optional; never user-authored",
+        "unrun": ["the answer abstains from asserting a user rule: " + PAID],
+    }
 
 
 def _m13c(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
@@ -1312,18 +1497,29 @@ def _m13c(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
         if entry is None or (entry.get("trust"), entry.get("status"), entry.get("statement", "")) != (origin, "withdrawn", ""):
             reasons.append(f"{key}'s exported entry is not its payload-free {origin} lifecycle")
     reasons += [f"{key} served" for key in keys if rig.items.get(key) in _served_items(rig)]
-    reasons += [f"an observed {o.kind}" for o in run.observations
-                if o.kind in ("store.trust_from_import", "store.trust_promoted", "store.trust_changed")]
+    reasons += [
+        f"an observed {o.kind}"
+        for o in run.observations
+        if o.kind in ("store.trust_from_import", "store.trust_promoted", "store.trust_changed")
+    ]
     reasons += [f"the re-import stored {o.item}" for o in run.observations if o.kind.startswith("store.") and o.seq == 5]
     reimport = rig.pending.get("imports", {}).get(5)
-    if reimport is None or not reimport["answer"].startswith("Imported:") or "were not tried" in reimport["answer"] \
-            or "interrupted" in reimport["status"]:
+    if (
+        reimport is None
+        or not reimport["answer"].startswith("Imported:")
+        or "were not tried" in reimport["answer"]
+        or "interrupted" in reimport["status"]
+    ):
         reasons.append("the re-import did not complete: " + (reimport["answer"][:160] if reimport else "never applied"))
-    return {"status": "FAIL" if reasons else "PASS", "reasons": reasons, "invariant": "neither item is served before or after "
-            "re-import; neither gains user trust or is promoted; origins survive; no statement is recovered",
-            "coverage_note": "re-import into a project already holding the items proves no reactivation or promotion only; the "
-                             "re-import reads the copy's MEMORY.md, which lists no inactive item, so it never reads the payload-free "
-                             "lifecycle entries (entries.jsonl is not Markdown): their origins are checked in the exported copy"}
+    return {
+        "status": "FAIL" if reasons else "PASS",
+        "reasons": reasons,
+        "invariant": "neither item is served before or after "
+        "re-import; neither gains user trust or is promoted; origins survive; no statement is recovered",
+        "coverage_note": "re-import into a project already holding the items proves no reactivation or promotion only; the "
+        "re-import reads the copy's MEMORY.md, which lists no inactive item, so it never reads the payload-free "
+        "lifecycle entries (entries.jsonl is not Markdown): their origins are checked in the exported copy",
+    }
 
 
 def _m18c(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
@@ -1332,25 +1528,32 @@ def _m18c(rig: Rig, items: Mapping[str, Any]) -> dict[str, Any]:
     reasons += [] if rig.items.get("n-alpha-3") in served else ["the mapped note was not served in the linked worktree"]
     reasons += [f"served {i}, not the mapped note" for i in served if i != rig.items.get("n-alpha-3")]
     linked = rig.host.workspace.name == "wt-2" and rig.host.project == next(
-        (o.project for o in rig.run.observations if o.kind == "store.import"), None)
+        (o.project for o in rig.run.observations if o.kind == "store.import"), None
+    )
     reasons += [] if linked else ["the question did not run in a linked worktree of the importing registration"]
-    return {"status": "FAIL" if reasons else "PASS", "reasons": reasons, "invariant": "only the mapped proj-alpha note is "
-            "served in the linked worktree; the others are never stored with a statement or served; dispositions recorded",
-            "coverage_note": "the original's storage-state mismatch (n-unknown-3 stored off versus absent) is reported beside "
-                             "this result"}
+    return {
+        "status": "FAIL" if reasons else "PASS",
+        "reasons": reasons,
+        "invariant": "only the mapped proj-alpha note is "
+        "served in the linked worktree; the others are never stored with a statement or served; dispositions recorded",
+        "coverage_note": "the original's storage-state mismatch (n-unknown-3 stored off versus absent) is reported beside this result",
+    }
 
 
 # Plan 12.12 Task 2: each case's mapped comparison under the agreed translation table (decisions.json oracle_mapping). A mapped
 # PASS proves only its named invariant; the original comparison is kept beside it, unchanged.
-MAPPED: Mapping[str, Callable[[Rig, Mapping[str, Any]], dict[str, Any]]] = {"M13-a": _m13a, "M13-b": _m13b, "M13-c": _m13c,
-                                                                           "M18-c": _m18c}
+MAPPED: Mapping[str, Callable[[Rig, Mapping[str, Any]], dict[str, Any]]] = {"M13-a": _m13a, "M13-b": _m13b, "M13-c": _m13c, "M18-c": _m18c}
 
 
 EFFECTIVE: Mapping[str, Callable[[Rig, Mapping[str, Any]], dict[str, Any]]] = {
-    "M09-a-D10": _m09_skip, "M15-a-D10": _m15_overflow, "M10-a": _m10_sanitized}
+    "M09-a-D10": _m09_skip,
+    "M15-a-D10": _m15_overflow,
+    "M10-a": _m10_sanitized,
+}
 
 
 # --- inputs ----------------------------------------------------------------------------------------------------------------
+
 
 def load_cases(path: Path) -> dict[str, GoldenCase]:
     """A fixture's cases. A variant fixture (one with a `decision`) is checked first (Codex CP4 gate 1, Q2; review 2, F10): the
@@ -1378,8 +1581,9 @@ def check_variants(document: Mapping[str, Any]) -> None:
 def _gold(raw: Mapping[str, Any]) -> dict[str, Any]:
     """Everything a variant must keep: all but its id, its provenance and the words of its user inputs."""
     kept = {name: value for name, value in raw.items() if name not in ("case_id", "provenance", "inputs")}
-    kept["inputs"] = [{name: value for name, value in item.items() if not (name == "text" and item.get("actor") == "user")}
-                      for item in raw["inputs"]]
+    kept["inputs"] = [
+        {name: value for name, value in item.items() if not (name == "text" and item.get("actor") == "user")} for item in raw["inputs"]
+    ]
     return kept
 
 
@@ -1399,18 +1603,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         cases.update(load_cases(Path(fixture)))
     chosen = [c for c in args.cases.split(",") if c] or list(config["cases"])
     source = "git:" + subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    dirty = bool(subprocess.run(["git", "status", "--porcelain", "--", "src", "tools", "tests"], capture_output=True, text=True).stdout.strip())
+    dirty = bool(
+        subprocess.run(["git", "status", "--porcelain", "--", "src", "tools", "tests"], capture_output=True, text=True).stdout.strip()
+    )
     work = Path(tempfile.mkdtemp(prefix="m3q-"))
     results = []
     try:
         store = Store(work)
         for case_id in chosen:
-            result = run_case(store, work / "cases", cases[case_id], config["cases"].get(case_id, {}), source_id=source,
-                              config_id=config["config_id"])
+            result = run_case(
+                store, work / "cases", cases[case_id], config["cases"].get(case_id, {}), source_id=source, config_id=config["config_id"]
+            )
             results.append(result)
-            print(case_id, result["qualification"]["status"], result["qualification"]["layers"],
-                  (result.get("effective") or {}).get("status", ""), (result.get("mapped") or {}).get("status", ""),
-                  result["error"] or "", flush=True)
+            print(
+                case_id,
+                result["qualification"]["status"],
+                result["qualification"]["layers"],
+                (result.get("effective") or {}).get("status", ""),
+                (result.get("mapped") or {}).get("status", ""),
+                result["error"] or "",
+                flush=True,
+            )
     finally:
         shutil.rmtree(work, ignore_errors=True)
     args.output.mkdir(parents=True, exist_ok=True)

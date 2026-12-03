@@ -11,8 +11,13 @@ from optimus.guardrails.path_safety import PathSafetyValidator
 from optimus.guardrails.unicode_confusables import contains_dangerous_confusable
 from optimus.guardrails.validation import ValidationResult, ValidationVerdict
 
-_PIPE_TO_SHELL = re.compile(r"(curl|wget|irm|iwr|Invoke-WebRequest|Invoke-RestMethod)\b.*\|\s*(sh|bash|zsh|pwsh|powershell|iex|Invoke-Expression)\b", re.IGNORECASE)
-_FETCH_THEN_EXEC = re.compile(r"(curl|wget|irm|iwr|Invoke-WebRequest|Invoke-RestMethod)\b.*(&&|;)\s*(sh|bash|zsh|pwsh|powershell|iex|Invoke-Expression)\b", re.IGNORECASE)
+_PIPE_TO_SHELL = re.compile(
+    r"(curl|wget|irm|iwr|Invoke-WebRequest|Invoke-RestMethod)\b.*\|\s*(sh|bash|zsh|pwsh|powershell|iex|Invoke-Expression)\b", re.IGNORECASE
+)
+_FETCH_THEN_EXEC = re.compile(
+    r"(curl|wget|irm|iwr|Invoke-WebRequest|Invoke-RestMethod)\b.*(&&|;)\s*(sh|bash|zsh|pwsh|powershell|iex|Invoke-Expression)\b",
+    re.IGNORECASE,
+)
 _ENV_ACCESS = re.compile(r"\b(printenv|env|set)\b|\bos\.environ\b|\$env:|%[A-Za-z_][A-Za-z0-9_]*%", re.IGNORECASE)
 # #603: the scheme alone is a match, so a URL with no host after it (also one cut off at a quote or an angle
 # bracket) reaches the network rule and is refused there.
@@ -37,6 +42,7 @@ class CommandSafetyValidator:
     :ivar _network: Validates network-related safety constraints.
     :type _network: NetworkSafetyValidator
     """
+
     def __init__(self, *, workspace_root: str | Path, allowed_network_hosts: tuple[str, ...]) -> None:
         self._paths = PathSafetyValidator(workspace_root=workspace_root)
         self._network = NetworkSafetyValidator(allowed_hosts=allowed_network_hosts)
@@ -272,7 +278,11 @@ def _git_config_env_bypass(command: tuple[str, ...], env: Mapping[str, str]) -> 
     if "alias." in joined_values or "alias." in joined_keys:
         return ValidationResult(ValidationVerdict.BLOCK, "shell.git_config_env_bypass", "git alias injection through environment is denied")
     if "core.hookspath" in joined_values or "core.hookspath" in joined_keys:
-        return ValidationResult(ValidationVerdict.BLOCK, "shell.git_config_env_bypass", "git hooksPath injection through environment is denied")
+        return ValidationResult(
+            ValidationVerdict.BLOCK, "shell.git_config_env_bypass", "git hooksPath injection through environment is denied"
+        )
     if "--no-verify" in joined_values or "\n-n\n" in f"\n{joined_values}\n":
-        return ValidationResult(ValidationVerdict.BLOCK, "shell.git_config_env_bypass", "git no-verify injection through environment is denied")
+        return ValidationResult(
+            ValidationVerdict.BLOCK, "shell.git_config_env_bypass", "git no-verify injection through environment is denied"
+        )
     return ValidationResult(ValidationVerdict.BLOCK, "shell.git_config_env_bypass", "git config injection through environment is denied")

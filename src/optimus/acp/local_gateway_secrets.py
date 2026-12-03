@@ -246,8 +246,7 @@ def resolve_provider_credentials(
                 warnings=(),
             )
         warnings.append(
-            f"optimus-agent: provider {provider!r} is configured but no {expected_key_name} "
-            "was found; run `optimus-agent --setup`."
+            f"optimus-agent: provider {provider!r} is configured but no {expected_key_name} was found; run `optimus-agent --setup`."
         )
     elif (
         provider_provenance.layer in {CredentialLayer.ENVIRONMENT, CredentialLayer.CONFIG_FILE}
@@ -255,8 +254,7 @@ def resolve_provider_credentials(
         and provider_provenance.layer is not api_key_provenance.layer
     ):
         warnings.append(
-            "optimus-agent: provider and API key came from different configuration layers; "
-            "the provider/key pairing cannot be proven."
+            "optimus-agent: provider and API key came from different configuration layers; the provider/key pairing cannot be proven."
         )
     base_url = environ.get("OPTIMUS_LOCAL_GATEWAY_BASE_URL", "").strip()
     base_url_provenance = CredentialProvenance(
@@ -310,8 +308,10 @@ def _store_entries(keyring_backend: Any, entries: tuple[tuple[str, str], ...]) -
         try:
             keyring_backend.set_password(_KEYRING_SERVICE, key, value)
         except Exception as exc:  # noqa: BLE001 - reported by class only; its text may carry the value
-            return (f"OS keychain entries written, not verified: {', '.join(names[:index]) or 'none'}; unconfirmed: {key} "
-                    f"({type(exc).__name__}; it may or may not be stored); not written: {', '.join(names[index + 1:]) or 'none'}.")
+            return (
+                f"OS keychain entries written, not verified: {', '.join(names[:index]) or 'none'}; unconfirmed: {key} "
+                f"({type(exc).__name__}; it may or may not be stored); not written: {', '.join(names[index + 1 :]) or 'none'}."
+            )
     for index, (key, value) in enumerate(entries):
         try:
             stored = keyring_backend.get_password(_KEYRING_SERVICE, key) == value
@@ -319,8 +319,10 @@ def _store_entries(keyring_backend: Any, entries: tuple[tuple[str, str], ...]) -
         except Exception as exc:  # noqa: BLE001 - reported by class only
             stored, why = False, type(exc).__name__
         if not stored:  # e.g. keyring's null backend accepts writes and keeps nothing
-            return (f"OS keychain entries written and confirmed: {', '.join(names[:index]) or 'none'}; "
-                    f"unconfirmed: {key} ({why}); not checked: {', '.join(names[index + 1:]) or 'none'}.")
+            return (
+                f"OS keychain entries written and confirmed: {', '.join(names[:index]) or 'none'}; "
+                f"unconfirmed: {key} ({why}); not checked: {', '.join(names[index + 1 :]) or 'none'}."
+            )
     return None
 
 
@@ -358,10 +360,7 @@ def run_setup_wizard(
         print_fn(f"Setup is incomplete. {incomplete} Run setup again, or use .env.gateway instead (see .env.gateway.example).")
         return 2
 
-    print_fn(
-        "Stored local gateway credentials in the OS keychain. "
-        "You can now run `optimus-agent` with no environment variables required."
-    )
+    print_fn("Stored local gateway credentials in the OS keychain. You can now run `optimus-agent` with no environment variables required.")
     if (config_root / ".env.gateway").is_file():
         print_fn(
             "Note: operator config file .env.gateway also exists; explicit environment values and "

@@ -1,4 +1,5 @@
 """Owned-process tests of the real serving root; no provider, launch authorization or live Redis claim."""
+
 from __future__ import annotations
 
 import json
@@ -38,7 +39,8 @@ def wait_marker(path, process):
         else:
             if read_failures:
                 path.with_suffix(".read-observations.json").write_text(
-                    json.dumps({"read_failures": read_failures, "codes": codes}), encoding="utf-8")
+                    json.dumps({"read_failures": read_failures, "codes": codes}), encoding="utf-8"
+                )
             return result
         assert process.poll() is None, f"child exited {process.returncode} before {path.name}"
         time.sleep(0.01)
@@ -96,7 +98,9 @@ def launch_sigint_broker(target, receipt, output, *, preparation=()):
 def verify_sigint_delivery(broker, target, receipt):
     assert broker.wait(timeout=8) == 0, "native delivery refused; never substitute another signal"
     assert json.loads(receipt.read_text(encoding="utf-8")) == {
-        "target": target.pid, "sender": broker.pid, "members": sorted((target.pid, broker.pid)),
+        "target": target.pid,
+        "sender": broker.pid,
+        "members": sorted((target.pid, broker.pid)),
     }
 
 
@@ -146,10 +150,17 @@ def _exercise(workspace, mode, scenario):
     prepare_second_sender = os.name == "nt" and repeated_sigint
     release = workspace / "release"
     with (workspace / "child.log").open("wb") as output, ExitStack() as senders:
-        target = launch([sys._base_executable, str(PEER), "--serve", str(workspace), mode, scenario,
-            sysconfig.get_path("purelib"), str(ROOT)], environment=environment, stdin=subprocess.PIPE, output=output, console=True)
+        target = launch(
+            [sys._base_executable, str(PEER), "--serve", str(workspace), mode, scenario, sysconfig.get_path("purelib"), str(ROOT)],
+            environment=environment,
+            stdin=subprocess.PIPE,
+            output=output,
+            console=True,
+        )
         try:
-            assert wait_marker(workspace / "ready.json", target) == {"pid": target.pid}, "signal target must be the real interpreter, not a redirector"
+            assert wait_marker(workspace / "ready.json", target) == {"pid": target.pid}, (
+                "signal target must be the real interpreter, not a redirector"
+            )
             if scenario == "eof":
                 target.stdin.close()
             elif scenario == "forced":
@@ -205,10 +216,15 @@ def _exercise(workspace, mode, scenario):
                     target.stdin.close()
                     release.touch(exist_ok=False)
                     if second_broker is not None:
-                        (workspace / "sender-timing.json").write_text(json.dumps({
-                            "ack1_to_ack2_ms": round(1000 * (second_ack - first_ack), 3),
-                            "ack1_to_release_ms": round(1000 * (time.monotonic() - first_ack), 3),
-                        }), encoding="utf-8")
+                        (workspace / "sender-timing.json").write_text(
+                            json.dumps(
+                                {
+                                    "ack1_to_ack2_ms": round(1000 * (second_ack - first_ack), 3),
+                                    "ack1_to_release_ms": round(1000 * (time.monotonic() - first_ack), 3),
+                                }
+                            ),
+                            encoding="utf-8",
+                        )
             expected = 0 if scenario == "eof" else 75 if scenario in {"read", "term"} else 143 if scenario == "term-clean" else 130
             assert target.wait(timeout=15) == expected, (workspace / "child.log").read_text(encoding="utf-8", errors="replace")
             result = json.loads((workspace / "result.json").read_text(encoding="utf-8"))

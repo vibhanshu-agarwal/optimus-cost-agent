@@ -265,9 +265,7 @@ def _report_with(*summaries: EvidenceSummary) -> str:
     return "".join(blocks)
 
 
-def test_fu5_ledger_allows_duplicate_infrastructure_slot_and_checks_qualifying_sha(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_fu5_ledger_allows_duplicate_infrastructure_slot_and_checks_qualifying_sha(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     report = tmp_path / "report.md"
     report.write_text(_report_with(*_refusal_ledger()), encoding="utf-8")
     checked: list[str] = []
@@ -281,9 +279,7 @@ def test_fu5_ledger_allows_duplicate_infrastructure_slot_and_checks_qualifying_s
     assert checked == ["sha-qualifying"]
 
 
-def test_fu5_rejects_drift_in_qualifying_summary_sha(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_fu5_rejects_drift_in_qualifying_summary_sha(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     report = tmp_path / "report.md"
     report.write_text(_report_with(*_refusal_ledger()), encoding="utf-8")
 
@@ -361,9 +357,7 @@ def test_fu5_rejects_more_than_three_completed_attempts(tmp_path: Path) -> None:
         verify_report(report, require=("fu5",))
 
 
-def test_each_requested_claim_checks_only_its_selected_sha(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_each_requested_claim_checks_only_its_selected_sha(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     report = tmp_path / "report.md"
     parts = [
         _report_with(_fu4a_summary(), *_refusal_ledger()),
@@ -390,9 +384,7 @@ def test_each_requested_claim_checks_only_its_selected_sha(
     assert checked == ["sha-fu4a", "sha-fu4b-plan988", "sha-qualifying"]
 
 
-def test_ambiguous_claim_summaries_are_rejected_instead_of_selecting_first(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ambiguous_claim_summaries_are_rejected_instead_of_selecting_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     report = tmp_path / "report.md"
     report.write_text(
         _report_with(_fu4a_summary(), _fu4a_summary(implementation_sha="sha-fu4a-new")),

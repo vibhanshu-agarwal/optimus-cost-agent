@@ -283,7 +283,9 @@ def parse_decision_response(body: dict[str, Any]) -> GatewayDecision:
         except (ValueError, ValidationError) as exc:
             raise GatewayResponseError("route_attempts is malformed", gateway_usage=usage, audit_code="ROUTE_ATTEMPTS_MALFORMED") from exc
     decision_id, model, answers = body.get("id"), body.get("model"), body.get("answers")
-    usable = isinstance(answers, dict) and (decision_id is None or isinstance(decision_id, str)) and (model is None or isinstance(model, str))
+    usable = (
+        isinstance(answers, dict) and (decision_id is None or isinstance(decision_id, str)) and (model is None or isinstance(model, str))
+    )
     if not usable:
         return GatewayDecision(answers=None, gateway_usage=usage, route_attempts=route_attempts)
     return GatewayDecision(decision_id=decision_id, model=model, answers=answers, gateway_usage=usage, route_attempts=route_attempts)

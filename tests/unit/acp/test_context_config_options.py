@@ -130,8 +130,12 @@ def test_a_strategy_only_change_pends_only_the_full_set():
 async def test_new_sessions_advertise_the_full_set(tmp_path):
     absent, _, _ = make_adapter(tmp_path, None)
     attached, _, _ = make_adapter(tmp_path, make_attachment())
-    absent_result = (await rpc(absent, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}))["result"]
-    attached_result = (await rpc(attached, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}))["result"]
+    absent_result = (
+        await rpc(absent, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
+    )["result"]
+    attached_result = (
+        await rpc(attached, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
+    )["result"]
 
     assert [option["id"] for option in absent_result["configOptions"]] == ["mode"]
     assert [option["id"] for option in attached_result["configOptions"]] == ["mode", STRATEGY_CONFIG_ID]

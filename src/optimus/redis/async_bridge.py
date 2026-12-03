@@ -46,6 +46,7 @@ T = TypeVar("T")
 class RedisOperationDeadlineExceeded(TimeoutError):
     """Owner admission or pre-entry deadline expired; no operation was started."""
 
+
 _START_TIMEOUT_SECONDS = 10.0
 #: Default per-call shutdown *observation* budget. It spans resource cleanup and
 #: thread termination together -- not only the join -- so a blocked cleanup cannot
@@ -546,11 +547,7 @@ class RedisLoopOwner:
 
     async def _drain_until_settled(self) -> None:
         while True:
-            pending = [
-                task
-                for task in asyncio.all_tasks(self._loop)
-                if not task.done() and task is not asyncio.current_task()
-            ]
+            pending = [task for task in asyncio.all_tasks(self._loop) if not task.done() and task is not asyncio.current_task()]
             if not pending:
                 break
             await asyncio.wait(pending, timeout=_DRAIN_POLL_SECONDS)
@@ -578,8 +575,9 @@ class RedisLoopOwner:
         # and the registry insert are one atomic step against a concurrent `close()`.
         # Otherwise an operation could slip in after close snapshotted the in-flight
         # set and would then never be cancelled or abandoned.
-        acquired = (self._state_lock.acquire() if deadline is None
-                    else self._state_lock.acquire(timeout=max(0.0, deadline - time.monotonic())))
+        acquired = (
+            self._state_lock.acquire() if deadline is None else self._state_lock.acquire(timeout=max(0.0, deadline - time.monotonic()))
+        )
         if not acquired:
             raise RedisOperationDeadlineExceeded("Redis owner admission deadline expired")
         try:
@@ -600,9 +598,7 @@ class RedisLoopOwner:
             try:
                 handle = _OwnerOperation(self._loop, operation, deadline=deadline)
             except RuntimeError as exc:  # pragma: no cover - the loop closed underneath us
-                raise RedisLoopOwnerClosed(
-                    "the Redis loop owner is closed and never starts a replacement loop"
-                ) from exc
+                raise RedisLoopOwnerClosed("the Redis loop owner is closed and never starts a replacement loop") from exc
             self._live.add(handle)
         finally:
             self._state_lock.release()
@@ -642,8 +638,7 @@ def _acquire_shared_tool_owner() -> RedisLoopOwner:
                 return current
             if not current.is_terminated:
                 raise RedisLoopOwnerClosed(
-                    "the shared Redis tool owner is closing and has not terminated; "
-                    "it is retained and no replacement loop is started"
+                    "the shared Redis tool owner is closing and has not terminated; it is retained and no replacement loop is started"
                 )
         _shared_tool_owner = RedisLoopOwner(name="optimus-redis-shared-tool-loop")
         return _shared_tool_owner

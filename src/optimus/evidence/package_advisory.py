@@ -213,9 +213,7 @@ class PackageAdvisoryService:
                 request_id=request_id,
             )
             raise
-        sources = tuple(
-            str(citation) for advisory in envelope.result.advisories for citation in advisory.citations
-        )
+        sources = tuple(str(citation) for advisory in envelope.result.advisories for citation in advisory.citations)
         record_provider_usage(
             self._usage_accounting,
             run_id=context.run_id,
@@ -262,9 +260,7 @@ class PackageAdvisoryService:
         if result.verdict is PreToolVerdict.BLOCK:
             raise ToolCallRejected(_rejected_package_advisory_decision(reason=result.reason))
         if result.verdict is PreToolVerdict.HOLD:
-            raise ToolCallRejected(
-                _rejected_package_advisory_decision(reason=f"human approval required: {result.reason}")
-            )
+            raise ToolCallRejected(_rejected_package_advisory_decision(reason=f"human approval required: {result.reason}"))
 
     def _record_parse_failure_usage(
         self,

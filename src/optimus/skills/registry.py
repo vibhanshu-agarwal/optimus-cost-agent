@@ -164,7 +164,8 @@ def _match_reasons(manifest: SkillManifest, *, task_text: str, changed_paths: tu
     if sum(1 for term in set(description_terms) if term in task_lower) >= 2:
         reasons.append("description")
     reasons.extend(
-        f"glob:{pattern}" for pattern in manifest.globs
+        f"glob:{pattern}"
+        for pattern in manifest.globs
         if any(PurePosixPath(path.replace("\\", "/")).full_match(pattern) for path in changed_paths)
     )
     return tuple(reasons)

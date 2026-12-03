@@ -93,7 +93,7 @@ def _require_gateway_reachable(gateway_url: str) -> None:
     except urllib.error.HTTPError:
         # Any HTTP response proves the listener is up (including 4xx/5xx stubs).
         return
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except urllib.error.URLError, TimeoutError, OSError:
         pytest.fail(
             "gateway_unreachable: start persistent gateway per "
             "docs/runbooks/local-live-dependencies.md §6 "
@@ -117,28 +117,34 @@ def test_collector_acpx_live_completion_without_render_claim(tmp_path: Path) -> 
     if not ndjson_path.exists():
         ndjson_path.write_text("", encoding="utf-8")
 
-    assert gather.main(
-        [
-            "prepare",
-            "--scenario",
-            str(FIXTURE.resolve()),
-            "--capture-root",
-            str(capture),
-            "--bind",
-            "model=operator-supplied",
-        ]
-    ) == 0
-    assert gather.main(
-        [
-            "check",
-            "--scenario",
-            str(FIXTURE.resolve()),
-            "--capture-root",
-            str(capture),
-            "--bind",
-            "model=operator-supplied",
-        ]
-    ) == 0
+    assert (
+        gather.main(
+            [
+                "prepare",
+                "--scenario",
+                str(FIXTURE.resolve()),
+                "--capture-root",
+                str(capture),
+                "--bind",
+                "model=operator-supplied",
+            ]
+        )
+        == 0
+    )
+    assert (
+        gather.main(
+            [
+                "check",
+                "--scenario",
+                str(FIXTURE.resolve()),
+                "--capture-root",
+                str(capture),
+                "--bind",
+                "model=operator-supplied",
+            ]
+        )
+        == 0
+    )
 
     from tools.acpx_runner_cli import AcpxClientError, agent_config
     from tools.evidence_gather_support import acp as acp_mod
@@ -208,9 +214,7 @@ def test_collector_acpx_live_completion_without_render_claim(tmp_path: Path) -> 
 
     records = ndjson_mod.read_ordered_suffix(ndjson_path, snapshot)
     exits = [item for item in records if item.get("location") == "server.py:process_request:exit"]
-    prompts = [
-        item for item in records if item.get("location") == "spec.py:_handle_session_prompt:entry"
-    ]
+    prompts = [item for item in records if item.get("location") == "spec.py:_handle_session_prompt:entry"]
     if not exits or not prompts:
         locations = [str(item.get("location")) for item in records[:20]]
         pytest.fail(

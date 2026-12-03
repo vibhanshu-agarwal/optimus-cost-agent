@@ -49,8 +49,12 @@ def _summarizer(*, prompt: str, max_output_tokens: int, purpose: str | None = No
 
 def _adapter(tmp_path: Path, factory: Any, *, attached: bool = True) -> AcpDuplexAdapter:
     return AcpDuplexAdapter(
-        runner=checked_agent_runner(Runner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=RecordingOutboundChannel(),
-        context_attachment=make_attachment(summarizer=_summarizer) if attached else None, memory_extractor_factory=factory,
+        runner=checked_agent_runner(Runner()),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=RecordingOutboundChannel(),
+        context_attachment=make_attachment(summarizer=_summarizer) if attached else None,
+        memory_extractor_factory=factory,
     )
 
 
@@ -66,8 +70,12 @@ def test_a_delivered_turn_reaches_the_extractor_with_its_own_words_and_the_turn_
         adapter = _adapter(tmp_path, factory)
         session_id = await new_session(adapter, tmp_path, mode="chat")
         assert "result" in await rpc(adapter, prompt_request(session_id, "From now on we use uv everywhere.", "p-1"))
-        (workspace, kwargs), = opened
-        assert workspace == tmp_path and kwargs["session_id"] == session_id and set(kwargs) == {"settlement", "sanitize", "session_id", "report"}
+        ((workspace, kwargs),) = opened
+        assert (
+            workspace == tmp_path
+            and kwargs["session_id"] == session_id
+            and set(kwargs) == {"settlement", "sanitize", "session_id", "report"}
+        )
         (turn,) = extractor.submitted
         assert turn.turn_id == f"{session_id}:1" and turn.scope == "project" and turn.trusted
         assert [(block.block, block.text) for block in turn.blocks] == [(f"{session_id}:1:user", "From now on we use uv everywhere.")]
@@ -110,8 +118,11 @@ def test_a_workspace_without_an_extractor_runs_its_turns_unchanged(tmp_path: Pat
 def test_an_agent_turn_s_inherited_context_reaches_the_extractor_as_lineage() -> None:
     """Codex CP2 review 1, finding 4: the adapter adds what the attached context reports it carried to the work's evidence."""
     extractor = RecordingExtractor()
-    attached = SimpleNamespace(memory_hooks=lambda: (_summarizer, lambda *args: None), memory_sources=lambda: (),
-                               memory_lineage=lambda run_id: (Evidence(f"{run_id}:context:history", "inherited"),))
+    attached = SimpleNamespace(
+        memory_hooks=lambda: (_summarizer, lambda *args: None),
+        memory_sources=lambda: (),
+        memory_lineage=lambda run_id: (Evidence(f"{run_id}:context:history", "inherited"),),
+    )
     turn = SimpleNamespace(session_id="s", run_id="s:2", execution_mode=ExecutionMode.AGENT, attached=attached)
     result = SimpleNamespace(tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran the tests"),))
     host = SimpleNamespace(_sessions={"s": SimpleNamespace(memory_extractor=extractor)})

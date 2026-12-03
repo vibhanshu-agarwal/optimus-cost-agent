@@ -429,9 +429,7 @@ def test_ordinary_response_capability_and_retirement_orders() -> None:
     # Writer-before-finalization: publish, resolve, release, then finalize.
     assert handle.mark_write_started(ticket.send_key)  # type: ignore[arg-type]
     handle.publish_authoritative(ticket.send_key, SendOutcome.FLUSHED)  # type: ignore[arg-type]
-    ticket.source_future.set_result(
-        SendCompletion(send_key=ticket.send_key, outcome=SendOutcome.FLUSHED)
-    )
+    ticket.source_future.set_result(SendCompletion(send_key=ticket.send_key, outcome=SendOutcome.FLUSHED))
     ticket.writer_token.release()
     assert notices.live_response_count() == 1
     handle.finalize_once({"ok": True})
@@ -445,9 +443,7 @@ def test_ordinary_response_capability_and_retirement_orders() -> None:
 def test_refusal_roles_and_finalization_before_writer() -> None:
     notices = NoticeControl()
     handle = notices.allocate_response_handle(ResponseKind.TERMINAL_REFUSAL)
-    assert handle.expected_roles == frozenset(
-        {ResponsePart.RESPONSE, ResponsePart.TERMINAL_REFUSAL_NOTICE}
-    )
+    assert handle.expected_roles == frozenset({ResponsePart.RESPONSE, ResponsePart.TERMINAL_REFUSAL_NOTICE})
     response_ticket = handle.start_non_turn_response_send()
     notice_ticket = handle.start_notice_send()
     assert response_ticket.writer_token is not None
@@ -541,9 +537,7 @@ def test_close_role_as_not_attempted_for_missing_refusal_notice() -> None:
     handle.mark_write_started(response_ticket.send_key)  # type: ignore[arg-type]
     handle.publish_authoritative(response_ticket.send_key, SendOutcome.FLUSHED)  # type: ignore[arg-type]
     assert response_ticket.source_future is not None
-    response_ticket.source_future.set_result(
-        SendCompletion(send_key=response_ticket.send_key, outcome=SendOutcome.FLUSHED)
-    )
+    response_ticket.source_future.set_result(SendCompletion(send_key=response_ticket.send_key, outcome=SendOutcome.FLUSHED))
     assert response_ticket.writer_token is not None
     response_ticket.writer_token.release()
     handle.finalize_once("ok")
@@ -561,14 +555,10 @@ def test_warning_sequence_monotonic_ids_retry_and_incremental_retirement() -> No
     seq.mark_write_started(first.send_key)
     seq.publish_authoritative(first.send_key, SendOutcome.CONCLUSIVE_FAILURE)
     assert first.source_future is not None
-    first.source_future.set_result(
-        SendCompletion(send_key=first.send_key, outcome=SendOutcome.CONCLUSIVE_FAILURE)
-    )
+    first.source_future.set_result(SendCompletion(send_key=first.send_key, outcome=SendOutcome.CONCLUSIVE_FAILURE))
     assert first.writer_token is not None
     first.writer_token.release()
-    seq.acknowledge_attempt(
-        SendCompletion(send_key=first.send_key, outcome=SendOutcome.CONCLUSIVE_FAILURE)
-    )
+    seq.acknowledge_attempt(SendCompletion(send_key=first.send_key, outcome=SendOutcome.CONCLUSIVE_FAILURE))
     assert seq.live_attempt_count() == 0
 
     second = seq.begin_warning_attempt()
@@ -581,22 +571,16 @@ def test_warning_sequence_monotonic_ids_retry_and_incremental_retirement() -> No
         seq.mark_write_started(second.send_key)
         seq.publish_authoritative(second.send_key, SendOutcome.AMBIGUOUS)
         assert second.source_future is not None
-        second.source_future.set_result(
-            SendCompletion(send_key=second.send_key, outcome=SendOutcome.AMBIGUOUS)
-        )
+        second.source_future.set_result(SendCompletion(send_key=second.send_key, outcome=SendOutcome.AMBIGUOUS))
         assert second.writer_token is not None
         second.writer_token.release()
-        seq.acknowledge_attempt(
-            SendCompletion(send_key=second.send_key, outcome=SendOutcome.AMBIGUOUS)
-        )
+        seq.acknowledge_attempt(SendCompletion(send_key=second.send_key, outcome=SendOutcome.AMBIGUOUS))
         second = seq.begin_warning_attempt()
 
     seq.mark_write_started(second.send_key)
     seq.publish_authoritative(second.send_key, SendOutcome.FLUSHED)
     assert second.source_future is not None
-    second.source_future.set_result(
-        SendCompletion(send_key=second.send_key, outcome=SendOutcome.FLUSHED)
-    )
+    second.source_future.set_result(SendCompletion(send_key=second.send_key, outcome=SendOutcome.FLUSHED))
     assert second.writer_token is not None
     second.writer_token.release()
     seq.acknowledge_attempt(SendCompletion(send_key=second.send_key, outcome=SendOutcome.FLUSHED))
@@ -640,12 +624,8 @@ async def test_permission_allocate_send_outcomes_and_teardown_cancel() -> None:
     turn_a = _control()
     turn_b = TurnControl(session_id="sess-2", turn_seq=1)
 
-    handle_a = channel.allocate_permission_request(
-        "session/request_permission", {"sessionId": "sess-1"}
-    )
-    handle_b = channel.allocate_permission_request(
-        "session/request_permission", {"sessionId": "sess-2"}
-    )
+    handle_a = channel.allocate_permission_request("session/request_permission", {"sessionId": "sess-1"})
+    handle_b = channel.allocate_permission_request("session/request_permission", {"sessionId": "sess-2"})
     assert handle_a.request_id != handle_b.request_id
     assert isinstance(handle_a, PermissionRequestHandle)
 
@@ -662,9 +642,7 @@ async def test_permission_allocate_send_outcomes_and_teardown_cancel() -> None:
     assert lease_b.send_key is not None
     turn_b.mark_write_started(lease_b.send_key)
     turn_b.publish_authoritative(lease_b.send_key, SendOutcome.FLUSHED)
-    handle_b.apply_send_completion(
-        SendCompletion(send_key=lease_b.send_key, outcome=SendOutcome.FLUSHED)
-    )
+    handle_b.apply_send_completion(SendCompletion(send_key=lease_b.send_key, outcome=SendOutcome.FLUSHED))
     assert not handle_b.response_future.done()
     turn_b.set_permission_handle(handle_b)
     turn_b.request_transport_teardown()
@@ -672,24 +650,16 @@ async def test_permission_allocate_send_outcomes_and_teardown_cancel() -> None:
     assert handle_b.response_future.result()["outcome"]["outcome"] == "cancelled"
 
     # Genuine response wins; late reply after cancel is no-op.
-    handle_c = channel.allocate_permission_request(
-        "session/request_permission", {"sessionId": "sess-3"}
-    )
+    handle_c = channel.allocate_permission_request("session/request_permission", {"sessionId": "sess-3"})
     turn_c = TurnControl(session_id="sess-3", turn_seq=1)
     lease_c = handle_c.begin_send(turn_c)
     assert lease_c.send_key is not None
     turn_c.mark_write_started(lease_c.send_key)
     turn_c.publish_authoritative(lease_c.send_key, SendOutcome.FLUSHED)
-    handle_c.apply_send_completion(
-        SendCompletion(send_key=lease_c.send_key, outcome=SendOutcome.FLUSHED)
-    )
-    channel.deliver_client_response(
-        {"jsonrpc": "2.0", "id": handle_c.request_id, "result": {"outcome": {"outcome": "selected"}}}
-    )
+    handle_c.apply_send_completion(SendCompletion(send_key=lease_c.send_key, outcome=SendOutcome.FLUSHED))
+    channel.deliver_client_response({"jsonrpc": "2.0", "id": handle_c.request_id, "result": {"outcome": {"outcome": "selected"}}})
     assert handle_c.response_future.result()["outcome"]["outcome"] == "selected"
-    channel.deliver_client_response(
-        {"jsonrpc": "2.0", "id": handle_c.request_id, "result": {"outcome": {"outcome": "cancelled"}}}
-    )
+    channel.deliver_client_response({"jsonrpc": "2.0", "id": handle_c.request_id, "result": {"outcome": {"outcome": "cancelled"}}})
     assert handle_c.response_future.result()["outcome"]["outcome"] == "selected"
 
 
@@ -759,9 +729,7 @@ def test_response_abandonment_keeps_terminal_outcome_and_is_idempotent(flushed: 
         handle.freeze_abandoned()
         assert notices.lookup_response(handle.response_id) is handle
         assert notices.live_response_count() == 1
-        assert handle.rpc_response_delivery is (
-            RpcResponseDelivery.FLUSHED if flushed else RpcResponseDelivery.NOT_ATTEMPTED
-        )
+        assert handle.rpc_response_delivery is (RpcResponseDelivery.FLUSHED if flushed else RpcResponseDelivery.NOT_ATTEMPTED)
         if slot is None:
             assert not handle._slots  # noqa: SLF001
         else:

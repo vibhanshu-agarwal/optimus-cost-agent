@@ -76,12 +76,18 @@ def residue(inventory: Inventory) -> Residue | None:
     files = [_AOF_NAME.fullmatch(file) for file, _kind, _seq in records]
     # The manifest Redis writes, checked whole (Codex CP2 review 4, finding 4): one base, then increments in rising sequence,
     # each named for its own type and sequence under one prefix that also names the manifest, and each one present.
-    if (any(match is None for match in files) or [kind for _file, kind, _seq in records] != ["b", *["i"] * (len(records) - 1)]
-            or any(match["type"] != {"b": "base", "i": "incr"}[kind] or int(match["seq"]) != seq or (kind == "i" and match["ext"] != "aof")
-                   for match, (_file, kind, seq) in zip(files, records, strict=True) if match)
-            or [seq for _file, kind, seq in records if kind == "i"] != sorted({seq for _file, kind, seq in records if kind == "i"})
-            or {match["prefix"] for match in files if match} != {manifests[0].removesuffix(".manifest")}
-            or {file for file, _kind, _seq in records} - names):
+    if (
+        any(match is None for match in files)
+        or [kind for _file, kind, _seq in records] != ["b", *["i"] * (len(records) - 1)]
+        or any(
+            match["type"] != {"b": "base", "i": "incr"}[kind] or int(match["seq"]) != seq or (kind == "i" and match["ext"] != "aof")
+            for match, (_file, kind, seq) in zip(files, records, strict=True)
+            if match
+        )
+        or [seq for _file, kind, seq in records if kind == "i"] != sorted({seq for _file, kind, seq in records if kind == "i"})
+        or {match["prefix"] for match in files if match} != {manifests[0].removesuffix(".manifest")}
+        or {file for file, _kind, _seq in records} - names
+    ):
         return Residue("manifest_unreadable", shown)
     retained = sorted(names - set(manifests) - {file for file, _kind, _seq in records})
     if retained:
@@ -135,8 +141,9 @@ def docker_inventory(config: MemoryStoreConfig) -> Callable[[float], Inventory]:
         if docker is None:
             raise InventoryUnavailable("docker not found")
         try:
-            view = subprocess.run([docker, "inspect", "--type", "container", config.container],
-                                  capture_output=True, text=True, check=False, timeout=timeout)
+            view = subprocess.run(
+                [docker, "inspect", "--type", "container", config.container], capture_output=True, text=True, check=False, timeout=timeout
+            )
             details = json.loads(view.stdout)[0] if view.returncode == 0 else None
             if details is None or (details.get("Config") or {}).get("Labels", {}).get(RESOURCE_LABEL) != config.resource:
                 raise InventoryUnavailable("not the provisioned container")
@@ -144,10 +151,18 @@ def docker_inventory(config: MemoryStoreConfig) -> Callable[[float], Inventory]:
             if not any(str(binding.get("HostPort")) == str(config.port) for spec in bindings.values() for binding in spec or ()):
                 raise InventoryUnavailable("container does not publish the configured port")
             mark = r"printf '\0--optimus-inventory--\0'"  # the shell's printf writes the NULs; argv cannot hold one
-            script = (rf"{mark} && find {_DATA} -mindepth 1 -maxdepth 2 -printf '%y %P\0' && {mark} && "
-                      f"cat {_DATA}/{_AOF_DIR}/*.manifest")
-            listing = subprocess.run([docker, "exec", config.container, "sh", "-c", script],
-                                     capture_output=True, encoding="utf-8", errors="replace", check=False, timeout=timeout)
+            script = (
+                rf"{mark} && find {_DATA} -mindepth 1 -maxdepth 2 -printf '%y %P\0' && {mark} && "
+                f"cat {_DATA}/{_AOF_DIR}/*.manifest"
+            )
+            listing = subprocess.run(
+                [docker, "exec", config.container, "sh", "-c", script],
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                timeout=timeout,
+            )
         except (OSError, subprocess.TimeoutExpired, ValueError, IndexError, TypeError, AttributeError) as exc:
             raise InventoryUnavailable(type(exc).__name__) from None
         if listing.returncode != 0:

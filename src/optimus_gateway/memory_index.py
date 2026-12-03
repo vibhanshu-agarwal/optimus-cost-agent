@@ -34,8 +34,21 @@ _RECORD_PREFIX: Final = f"{_PREFIX}:rec:"
 _COLD_SLOT: Final = f"{_PREFIX}:lease:cold"
 _WATCH_ATTEMPTS: Final = 3
 _CLEANUP_STEP: Final = 512
-_SEARCH_FIELDS: Final = ("path", "path_id", "file_hash", "kind", "language", "symbol", "signature", "description", "prose",
-                         "start_line", "end_line", "modified", "epoch_added")
+_SEARCH_FIELDS: Final = (
+    "path",
+    "path_id",
+    "file_hash",
+    "kind",
+    "language",
+    "symbol",
+    "signature",
+    "description",
+    "prose",
+    "start_line",
+    "end_line",
+    "modified",
+    "epoch_added",
+)
 _INT_FIELDS: Final = frozenset({"start_line", "end_line", "modified", "epoch_added"})
 _READS: Final = frozenset({"query", "catalogue", "coverage"})
 
@@ -65,9 +78,17 @@ class IndexEndpoint:
 
 
 def connect(endpoint: IndexEndpoint) -> redis.Redis:
-    return redis.Redis(host=endpoint.host, port=endpoint.port, username=endpoint.username, password=endpoint.password,
-                       socket_timeout=mic.DEADLINE_SECONDS, socket_connect_timeout=2.0, max_connections=mic.SERVING_WORKERS + 2,
-                       decode_responses=False, protocol=2)
+    return redis.Redis(
+        host=endpoint.host,
+        port=endpoint.port,
+        username=endpoint.username,
+        password=endpoint.password,
+        socket_timeout=mic.DEADLINE_SECONDS,
+        socket_connect_timeout=2.0,
+        max_connections=mic.SERVING_WORKERS + 2,
+        decode_responses=False,
+        protocol=2,
+    )
 
 
 def verify_resource(client: redis.Redis, resource: str) -> None:
@@ -142,11 +163,41 @@ class IndexStore:
             name = f"{_PREFIX}:idx:{dimensions}"
             try:
                 self._redis.execute_command(
-                    "FT.CREATE", name, "ON", "HASH", "PREFIX", "1", f"{_RECORD_PREFIX}{dimensions}:", "STOPWORDS", "0", "SCHEMA",
-                    "scope", "TAG", "kind", "TAG", "path_id", "TAG", "symbol_id", "TAG",
-                    "epoch_added", "NUMERIC", "epoch_removed", "NUMERIC",
-                    "terms", "TEXT", "NOSTEM",
-                    "vec", "VECTOR", "FLAT", "6", "TYPE", "FLOAT32", "DIM", str(dimensions), "DISTANCE_METRIC", "COSINE",
+                    "FT.CREATE",
+                    name,
+                    "ON",
+                    "HASH",
+                    "PREFIX",
+                    "1",
+                    f"{_RECORD_PREFIX}{dimensions}:",
+                    "STOPWORDS",
+                    "0",
+                    "SCHEMA",
+                    "scope",
+                    "TAG",
+                    "kind",
+                    "TAG",
+                    "path_id",
+                    "TAG",
+                    "symbol_id",
+                    "TAG",
+                    "epoch_added",
+                    "NUMERIC",
+                    "epoch_removed",
+                    "NUMERIC",
+                    "terms",
+                    "TEXT",
+                    "NOSTEM",
+                    "vec",
+                    "VECTOR",
+                    "FLAT",
+                    "6",
+                    "TYPE",
+                    "FLOAT32",
+                    "DIM",
+                    str(dimensions),
+                    "DISTANCE_METRIC",
+                    "COSINE",
                 )
             except ResponseError as exc:
                 if "already exists" not in str(exc).lower():
@@ -356,7 +407,9 @@ class IndexStore:
         if "epoch" in body:
             # Only an epoch this line has: its published ones, or the one its writer is building. A number from nowhere could otherwise be sealed in a cursor.
             building = self._redis.hget(f"{_PREFIX}:line:{scope}", "building")
-            if not ((current is not None and body["epoch"] <= current["epoch"]) or (building is not None and int(building) == body["epoch"])):
+            if not (
+                (current is not None and body["epoch"] <= current["epoch"]) or (building is not None and int(building) == body["epoch"])
+            ):
                 raise mic.IndexRequestError("NOT_PUBLISHED", 404)
             return body["epoch"], current
         if current is None:
@@ -391,14 +444,43 @@ class IndexStore:
         if mode == "dense":
             blob = mic.decode_vector(body["vector"], dimensions)
             reply = self._redis.execute_command(
-                "FT.SEARCH", name, f"({live})=>[KNN {k} @vec $blob AS distance]", "PARAMS", "2", "blob", blob, "SORTBY", "distance",
-                "RETURN", str(len(_SEARCH_FIELDS) + 1), *_SEARCH_FIELDS, "distance", "LIMIT", "0", str(k), "DIALECT", "2",
+                "FT.SEARCH",
+                name,
+                f"({live})=>[KNN {k} @vec $blob AS distance]",
+                "PARAMS",
+                "2",
+                "blob",
+                blob,
+                "SORTBY",
+                "distance",
+                "RETURN",
+                str(len(_SEARCH_FIELDS) + 1),
+                *_SEARCH_FIELDS,
+                "distance",
+                "LIMIT",
+                "0",
+                str(k),
+                "DIALECT",
+                "2",
             )
             return self._reply(reply, epoch, current, score_field="distance")
         if mode == "lexical":
             terms = "|".join(mic.query_terms(body["terms"]))
-            command = ("FT.SEARCH", name, f"{live} @terms:({terms})", "SCORER", "BM25STD", "WITHSCORES",
-                       "RETURN", *returned, "LIMIT", "0", str(k), "DIALECT", "2")
+            command = (
+                "FT.SEARCH",
+                name,
+                f"{live} @terms:({terms})",
+                "SCORER",
+                "BM25STD",
+                "WITHSCORES",
+                "RETURN",
+                *returned,
+                "LIMIT",
+                "0",
+                str(k),
+                "DIALECT",
+                "2",
+            )
             return self._reply(self._redis.execute_command(*command), epoch, current, with_scores=True)
         if mode == "symbol":
             symbol_id = hashlib.sha256(body["symbol"].encode("utf-8")).hexdigest()
@@ -409,7 +491,9 @@ class IndexStore:
         return self._reply(reply, epoch, current)
 
     @staticmethod
-    def _reply(reply: Any, epoch: int, current: dict[str, Any] | None, *, with_scores: bool = False, score_field: str | None = None) -> dict[str, Any]:
+    def _reply(
+        reply: Any, epoch: int, current: dict[str, Any] | None, *, with_scores: bool = False, score_field: str | None = None
+    ) -> dict[str, Any]:
         step = 3 if with_scores else 2
         records: list[dict[str, Any]] = []
         size = 0
@@ -489,8 +573,17 @@ class IndexStore:
                 continue
             live = True
             if kind == b"file":
-                return ({"path": _text(path), "path_id": path_id, "file_hash": _text(file_hash), "language": _text(language),
-                         "modified": int(modified) if modified else None, "description": _text(description) if description else None}, True)
+                return (
+                    {
+                        "path": _text(path),
+                        "path_id": path_id,
+                        "file_hash": _text(file_hash),
+                        "language": _text(language),
+                        "modified": int(modified) if modified else None,
+                        "description": _text(description) if description else None,
+                    },
+                    True,
+                )
         return None, live
 
     # --- progress and cleanup ------------------------------------------------------------------------------------------
@@ -550,8 +643,9 @@ class IndexStore:
                 pipe.delete(key)
                 pipe.srem(f"{_PREFIX}:members:{scope}:{path_id}", key)
             if dropping and not next_cursor:
-                pipe.delete(f"{_PREFIX}:files:{scope}", f"{_PREFIX}:current:{scope}", f"{_PREFIX}:progress:{scope}",
-                            f"{_PREFIX}:line:{scope}")
+                pipe.delete(
+                    f"{_PREFIX}:files:{scope}", f"{_PREFIX}:current:{scope}", f"{_PREFIX}:progress:{scope}", f"{_PREFIX}:line:{scope}"
+                )
                 pipe.srem(f"{_PREFIX}:lines", scope)
             more = self._seal(scope, {"cleanup": body["action"], "next": int(next_cursor)}) if next_cursor else None
             return {"status": "ok", "removed": len(doomed), "cursor": more}
@@ -593,7 +687,7 @@ class IndexService:
             return 200, self._store.dispatch(request, deadline=deadline)
         except mic.IndexRequestError as refusal:
             return refusal.status, mic.error_body(refusal.code)
-        except (RedisConnectionError, TimeoutError, OSError):
+        except RedisConnectionError, TimeoutError, OSError:
             self._verified = self._verify is None  # whatever comes back on this port has to prove itself again
             return 503, mic.error_body("INDEX_UNAVAILABLE")
         except RedisError:

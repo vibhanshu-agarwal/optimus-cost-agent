@@ -220,7 +220,10 @@ async def test_an_escalation_keeps_the_prepared_context_and_prepares_none_again(
     try:
         await call("init", "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
         session_id = (await call("new", "session/new", {"cwd": str(tmp_path), "mcpServers": []}))["result"]["sessionId"]
-        prompt = {"sessionId": session_id, "prompt": [{"type": "text", "text": "What is the release code name in a.py? Record it in b.py."}]}
+        prompt = {
+            "sessionId": session_id,
+            "prompt": [{"type": "text", "text": "What is the release code name in a.py? Record it in b.py."}],
+        }
         await reader.send({"jsonrpc": "2.0", "id": "t1", "method": "session/prompt", "params": prompt})
         seen: set[Any] = set()
         checkin = await asyncio.wait_for(_next_permission(writer, seen), timeout=10)

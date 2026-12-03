@@ -57,8 +57,9 @@ class DurableCapture:
     """The host's capture writer, one per process; thread-safe. Calls are cheap and never block, except `intent`,
     which waits at most `ack_wait` seconds for its record to be durable."""
 
-    def __init__(self, writer: OutboxWriter, *, ack_wait: float = ACK_WAIT_SECONDS,
-                 clock: Callable[[], datetime] = lambda: datetime.now(tz=UTC)) -> None:
+    def __init__(
+        self, writer: OutboxWriter, *, ack_wait: float = ACK_WAIT_SECONDS, clock: Callable[[], datetime] = lambda: datetime.now(tz=UTC)
+    ) -> None:
         self._writer = writer
         self._ack_wait = ack_wait
         self._clock = clock
@@ -125,8 +126,7 @@ class DurableCapture:
         with self._lock:
             self._report_context = True
 
-    def report_context(self, turn_id: str, session_id: str, *, selection: str, registry_hash: str | None,
-                       strategy: str | None) -> bool:
+    def report_context(self, turn_id: str, session_id: str, *, selection: str, registry_hash: str | None, strategy: str | None) -> bool:
         """Record the turn's explicit Auto/fixed selection in its epoch, beginning it; False when the feature is not
         negotiated or the turn's epoch already closed (its turn then stays unattributed)."""
         with self._lock:
@@ -137,8 +137,16 @@ class DurableCapture:
                 epoch = self._epoch(turn_id, session_id)
             except _Closed:
                 return False
-            ticket = self._submit(uc.TURN_REPORT_CONTEXT, epoch, epoch_id=epoch.epoch_id, session_id=session_id,
-                                  turn_id=turn_id, selection=selection, registry_hash=registry_hash, strategy=strategy)
+            ticket = self._submit(
+                uc.TURN_REPORT_CONTEXT,
+                epoch,
+                epoch_id=epoch.epoch_id,
+                session_id=session_id,
+                turn_id=turn_id,
+                selection=selection,
+                registry_hash=registry_hash,
+                strategy=strategy,
+            )
             return ticket.failure is None
 
     def report_scope(self, session_id: str) -> tuple[int, tuple[tuple[str, int], ...]]:
@@ -168,8 +176,16 @@ class DurableCapture:
             epoch, epoch_id = self._current(turn_id)
             self._submit(uc.INVOCATION_END, epoch, epoch_id=epoch_id, invocation_id=invocation_id, state=state)
 
-    def intent(self, turn_id: str, host_request_id: str, *, stage: str, session_id: str | None = None,
-               requested_model: str | None = None, purpose: str | None = None) -> bool:
+    def intent(
+        self,
+        turn_id: str,
+        host_request_id: str,
+        *,
+        stage: str,
+        session_id: str | None = None,
+        requested_model: str | None = None,
+        purpose: str | None = None,
+    ) -> bool:
         """Append the pre-dispatch intent for one host request; True only if it is durable within the wait. A record
         confirmed after the wait never counts as a pre-dispatch intent."""
         with self._lock:
@@ -241,9 +257,7 @@ class DurableCapture:
                 kind = part.pop("kind")
                 self._submit(kind, epoch, **part)
             begin_confirmed = epoch.begin.wait(self._ack_wait)  # FIFO: normally resolved long before
-            host_complete = (
-                summary.complete and begin_confirmed and epoch.rejected == 0 and epoch.unconfirmed_intents == 0
-            )
+            host_complete = summary.complete and begin_confirmed and epoch.rejected == 0 and epoch.unconfirmed_intents == 0
             ticket = self._submit(
                 uc.EPOCH_CLOSE,
                 epoch,

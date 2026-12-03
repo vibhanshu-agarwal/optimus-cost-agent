@@ -69,7 +69,7 @@ def capturing(intent: CaptureIntent) -> Iterator[None]:
 def validate_gateway_timeout_seconds(value: object) -> float:
     try:
         parsed = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         raise ValueError("gateway timeout must be a positive finite number of seconds") from None
     if not math.isfinite(parsed) or parsed <= 0:
         raise ValueError("gateway timeout must be a positive finite number of seconds")
@@ -136,7 +136,9 @@ class UrllibGatewayTransport:
                 _proof=_preflight_proof(urllib_request, exc, raw, gateway_code, retryable),
             ) from exc
         except URLPolicyError as exc:
-            raise GatewayHttpError(0, "gateway redirect rejected by scheme policy", failure={"kind": "transport", **exception_fact(exc)}) from None
+            raise GatewayHttpError(
+                0, "gateway redirect rejected by scheme policy", failure={"kind": "transport", **exception_fact(exc)}
+            ) from None
         except URLError as exc:
             raise GatewayHttpError(0, str(exc.reason), failure={"kind": "transport", **exception_fact(exc)}) from exc
 
@@ -161,6 +163,7 @@ class GatewayClient:
     :ivar timeout_seconds: Default timeout for network requests, in seconds.
     :type timeout_seconds: float
     """
+
     def __init__(
         self,
         *,
@@ -191,9 +194,7 @@ class GatewayClient:
                 method="POST",
                 url=self._url("/v1/responses"),
                 headers=self._dispatch_headers(),
-                payload=build_responses_payload(
-                    model=model, input_text=input_text, metadata=metadata, route_binding=route_binding
-                ),
+                payload=build_responses_payload(model=model, input_text=input_text, metadata=metadata, route_binding=route_binding),
                 timeout_seconds=self._timeout_seconds,
             )
         )
@@ -268,9 +269,7 @@ class GatewayClient:
         return headers
 
 
-def _preflight_proof(
-    request: Request, error: HTTPError, raw: bytes, code: str | None, retryable: bool | None
-) -> PreflightProof | None:
+def _preflight_proof(request: Request, error: HTTPError, raw: bytes, code: str | None, retryable: bool | None) -> PreflightProof | None:
     """Qualify the wire claim without strengthening legacy retry and accounting signals."""
     if (
         code not in PREFLIGHT_REFUSAL_CODES
@@ -296,7 +295,7 @@ def _preflight_proof(
 
     try:
         envelope = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=invalid_constant)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return None
     if isinstance(envelope, dict) and "gateway_usage" not in envelope and envelope.get("route_attempts", []) == []:
         return PreflightProof.DIRECT_REFUSAL
@@ -312,7 +311,7 @@ def _try_parse_error_usage(detail: str) -> GatewayUsage | None:
     """
     try:
         decoded = json.loads(detail, parse_float=Decimal)
-    except (json.JSONDecodeError, ValueError):
+    except json.JSONDecodeError, ValueError:
         return None
     if not isinstance(decoded, dict):
         return None
@@ -331,7 +330,7 @@ def _try_parse_error_correlation(detail: str) -> tuple[str | None, bool | None, 
     ``(None, None, ())``; malformed attempts are dropped without discarding ``retryable``."""
     try:
         decoded = json.loads(detail, parse_float=Decimal)
-    except (json.JSONDecodeError, ValueError):
+    except json.JSONDecodeError, ValueError:
         return None, None, ()
     if not isinstance(decoded, dict):
         return None, None, ()
@@ -379,7 +378,7 @@ def _route_attempts_dropped(detail: str, parsed: tuple[GatewayRouteAttempt, ...]
         return False
     try:
         decoded = json.loads(detail, parse_float=Decimal)
-    except (json.JSONDecodeError, ValueError):
+    except json.JSONDecodeError, ValueError:
         return False
     if not isinstance(decoded, dict) or "route_attempts" not in decoded:
         return False

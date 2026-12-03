@@ -217,9 +217,7 @@ async def test_dependent_follow_up_uses_turn1_history(tmp_path: Path) -> None:
 
     serve_task = asyncio.create_task(server.serve_ndjson(reader, writer))
     try:
-        await reader.send(
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}}
-        )
+        await reader.send({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}})
         new_resp = await writer.wait_for_response(1)
         session_id = new_resp["result"]["sessionId"]
 
@@ -264,9 +262,7 @@ async def test_request_id_reuse_keeps_distinct_turn_seq(tmp_path: Path) -> None:
     writer.bind_loop(asyncio.get_running_loop())
     serve_task = asyncio.create_task(server.serve_ndjson(reader, writer))
     try:
-        await reader.send(
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}}
-        )
+        await reader.send({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}})
         session_id = (await writer.wait_for_response(1))["result"]["sessionId"]
         for _ in range(2):
             await reader.send(_prompt(session_id, "hello", request_id=99))
@@ -312,9 +308,7 @@ async def test_cap_closed_refusal_is_explanatory_success(tmp_path: Path) -> None
         outbound=outbound,
     )
     new_response = (
-        await adapter.handle_client_request(
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}}
-        )
+        await adapter.handle_client_request({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}})
     ).response
     session_id = new_response["result"]["sessionId"]
     session = sessions.get(session_id)
@@ -341,9 +335,7 @@ async def test_cap_closed_refusal_is_explanatory_success(tmp_path: Path) -> None
     assert session.conversation.disposition is ConversationDisposition.CAP_CLOSED
     assert session.conversation.records == before
     assert runner.run_ids == []
-    assert any(
-        n["params"]["update"]["sessionUpdate"] == "agent_message_chunk" for n in outbound.notifications
-    )
+    assert any(n["params"]["update"]["sessionUpdate"] == "agent_message_chunk" for n in outbound.notifications)
 
 
 @pytest.mark.asyncio
@@ -357,9 +349,7 @@ async def test_concurrent_same_session_prompt_rejected(tmp_path: Path) -> None:
     runner.bind_loop(loop)
     serve_task = asyncio.create_task(server.serve_ndjson(reader, writer))
     try:
-        await reader.send(
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}}
-        )
+        await reader.send({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}})
         session_id = (await writer.wait_for_response(1))["result"]["sessionId"]
         await reader.send(_prompt(session_id, "first", request_id=2))
         await asyncio.wait_for(runner.started.wait(), timeout=5)
@@ -385,13 +375,9 @@ async def test_sanitized_secret_absent_from_planner_task(tmp_path: Path) -> None
     writer.bind_loop(asyncio.get_running_loop())
     serve_task = asyncio.create_task(server.serve_ndjson(reader, writer))
     try:
-        await reader.send(
-            {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}}
-        )
+        await reader.send({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}})
         session_id = (await writer.wait_for_response(1))["result"]["sessionId"]
-        await reader.send(
-            _prompt(session_id, "token top-secret-canary please remember", request_id=2)
-        )
+        await reader.send(_prompt(session_id, "token top-secret-canary please remember", request_id=2))
         await writer.wait_for_response(2)
         assert runner.tasks
         assert "top-secret-canary" not in runner.tasks[0]

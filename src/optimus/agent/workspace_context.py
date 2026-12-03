@@ -102,10 +102,17 @@ def rank_candidates(candidates: Sequence[str], *, task: str, reference: str, hin
     return tuple(sorted(ranked, key=lambda item: (-len(item.task_terms), -item.near_task_path, -item.verified_current, item.path)))
 
 
-def verified_hints(candidates: Sequence[str], resolved: Sequence[str], *, files: Sequence[MapFile], hashes: Mapping[str, str],
-                   read: Callable[[str], bytes | None]) -> RankingHints:
+def verified_hints(
+    candidates: Sequence[str],
+    resolved: Sequence[str],
+    *,
+    files: Sequence[MapFile],
+    hashes: Mapping[str, str],
+    read: Callable[[str], bytes | None],
+) -> RankingHints:
     """Hints from an index map whose records match the files' current bytes. An edge needs the record that holds the import to be
     current, so a changed file links nothing; module names still resolve over every mapped file, as the map's own do."""
+
     def current(path: str) -> bool:
         data = read(path)
         return data is not None and path in hashes and hashlib.sha256(data).hexdigest() == hashes[path]
@@ -118,9 +125,12 @@ def verified_hints(candidates: Sequence[str], resolved: Sequence[str], *, files:
     return RankingHints(verified, frozenset(neighbours(linked, anchors)) & set(candidates) if anchors else frozenset())
 
 
-def rank_ambiguity(diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], task: str,
-                   hints_for: Callable[[Sequence[str], Sequence[str]], RankingHints] | None = None,
-                   listed: Iterable[str] = ()) -> tuple[WorkspaceReferenceDiagnostic, ...]:
+def rank_ambiguity(
+    diagnostics: tuple[WorkspaceReferenceDiagnostic, ...],
+    task: str,
+    hints_for: Callable[[Sequence[str], Sequence[str]], RankingHints] | None = None,
+    listed: Iterable[str] = (),
+) -> tuple[WorkspaceReferenceDiagnostic, ...]:
     """Each ambiguous reference's candidates in ranked order, for ordinary assembly and the index's alike. `task` is the person's own
     prompt: what the host itself said earlier (a stop's candidate list) never adds terms. `hints_for(candidates, resolved paths)`
     gives the index's verified hints, anchored on the paths the prompt itself resolves; without one only folder names count.
@@ -134,8 +144,11 @@ def rank_ambiguity(diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], task: 
         return diagnostics
     named = {item.reference for item in diagnostics}
     own = set(_extract_file_references(task, named.__contains__, listed))  # #634; the first pass's listing, so its cap decision (#701)
-    resolved = tuple(dict.fromkeys(item.candidates[0] for item in diagnostics
-                                   if item.status is WorkspaceReferenceStatus.RESOLVED and item.reference in own))
+    resolved = tuple(
+        dict.fromkeys(
+            item.candidates[0] for item in diagnostics if item.status is WorkspaceReferenceStatus.RESOLVED and item.reference in own
+        )
+    )
     chosen = set(resolved)
     out = []
     for item in diagnostics:
@@ -357,7 +370,9 @@ def assemble_workspace_context_for_prompt(
     dropped = (*dropped, *(HistoryOmission(path, reason, resolved=True) for path, reason in alone.items()))
     own_paths = list(dict.fromkeys(item.candidates[0] for item in own if item.status is WorkspaceReferenceStatus.RESOLVED))
     if dropped:  # the earlier references that cannot be attached go; the ones that can stay
-        kept = tuple(WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history)
+        kept = tuple(
+            WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history
+        )
         second = attempt((*own, *kept), [*own_paths, *history])
         if second.blocking_stop_reason is None:
             return replace(second, history_omissions=dropped)
@@ -370,20 +385,33 @@ def _unattachable_alone(policy: FilePolicy, relative: str, max_total_bytes: int)
     """#555 N1: main's own packing of one required file, on that file alone: "not_readable" if the policy refuses it now,
     "too_large" if it alone is over the cap, None if it can be attached."""
     refused: dict[str, str] = {}
-    blocking = _pack_workspace_context(policy, [policy.root / relative], max_total_bytes=max_total_bytes, priority_relative=(relative,),
-                                       file_sha256s={}, refused=refused)[3]
+    blocking = _pack_workspace_context(
+        policy, [policy.root / relative], max_total_bytes=max_total_bytes, priority_relative=(relative,), file_sha256s={}, refused=refused
+    )[3]
     return "not_readable" if refused else "too_large" if blocking else None
 
 
-def _by_origin(prompt: str, text: str, policy: FilePolicy, index: _EligibleFileIndex,
-               hints_for: Callable[[Sequence[str], Sequence[str]], RankingHints] | None = None,
-               ) -> tuple[tuple[WorkspaceReferenceDiagnostic, ...], tuple[str, ...], tuple[HistoryOmission, ...]]:
+def _by_origin(
+    prompt: str,
+    text: str,
+    policy: FilePolicy,
+    index: _EligibleFileIndex,
+    hints_for: Callable[[Sequence[str], Sequence[str]], RankingHints] | None = None,
+) -> tuple[tuple[WorkspaceReferenceDiagnostic, ...], tuple[str, ...], tuple[HistoryOmission, ...]]:
     """#555: the prompt's own references, read as a fresh thread reads the prompt (ranked and settled on it alone); the files only
     earlier messages name that resolve, not already the prompt's; and the earlier references that did not resolve. A NOT_FOUND
     earlier reference resolves to nothing, as on main."""
     exists = _exists_in(policy.root, index)
-    own = rank_ambiguity(tuple(item for reference in _extract_file_references(prompt, exists, index.by_relative)
-                               if (item := _resolve_reference(reference, policy, index)) is not None), prompt, hints_for, index.by_relative)
+    own = rank_ambiguity(
+        tuple(
+            item
+            for reference in _extract_file_references(prompt, exists, index.by_relative)
+            if (item := _resolve_reference(reference, policy, index)) is not None
+        ),
+        prompt,
+        hints_for,
+        index.by_relative,
+    )
     named = {item.reference for item in own}
     attached = {item.candidates[0] for item in own if item.status is WorkspaceReferenceStatus.RESOLVED}
     history: list[str] = []
@@ -396,14 +424,22 @@ def _by_origin(prompt: str, text: str, policy: FilePolicy, index: _EligibleFileI
             if item.candidates[0] not in attached and item.candidates[0] not in history:
                 history.append(item.candidates[0])
         elif not (item.status is WorkspaceReferenceStatus.AMBIGUOUS and set(item.candidates) & attached):  # the prompt settles it
-            dropped.setdefault(reference, HistoryOmission(reference, "ambiguous" if item.status is WorkspaceReferenceStatus.AMBIGUOUS
-                                                          else "not_readable", item.candidates))
+            dropped.setdefault(
+                reference,
+                HistoryOmission(
+                    reference, "ambiguous" if item.status is WorkspaceReferenceStatus.AMBIGUOUS else "not_readable", item.candidates
+                ),
+            )
     return own, tuple(history), tuple(dropped.values())
 
 
-def resolve_by_origin(prompt: str, text: str, policy: FilePolicy, listed: Sequence[str],
-                      hints_for: Callable[[Sequence[str], Sequence[str]], RankingHints] | None = None,
-                      ) -> tuple[tuple[WorkspaceReferenceDiagnostic, ...], tuple[str, ...], tuple[HistoryOmission, ...]]:
+def resolve_by_origin(
+    prompt: str,
+    text: str,
+    policy: FilePolicy,
+    listed: Sequence[str],
+    hints_for: Callable[[Sequence[str], Sequence[str]], RankingHints] | None = None,
+) -> tuple[tuple[WorkspaceReferenceDiagnostic, ...], tuple[str, ...], tuple[HistoryOmission, ...]]:
     """`_by_origin` against an already known listing of admitted files (the context index's path)."""
     return _by_origin(prompt, text, policy, _build_eligible_file_index([policy.root / path for path in listed], policy.root), hints_for)
 
@@ -411,7 +447,10 @@ def resolve_by_origin(prompt: str, text: str, policy: FilePolicy, listed: Sequen
 def resolve_task_references(task: str, policy: FilePolicy, listed: Sequence[str]) -> tuple[WorkspaceReferenceDiagnostic, ...]:
     """What the task names, resolved against an already known listing of admitted files, by the rules a full walk uses."""
     index = _build_eligible_file_index([policy.root / path for path in listed], policy.root)
-    found = (_resolve_reference(reference, policy, index) for reference in _extract_file_references(task, _exists_in(policy.root, index), index.by_relative))
+    found = (
+        _resolve_reference(reference, policy, index)
+        for reference in _extract_file_references(task, _exists_in(policy.root, index), index.by_relative)
+    )
     return tuple(item for item in found if item is not None)
 
 
@@ -431,9 +470,11 @@ def _blocking_from_diagnostics(
             if not any(item.reasons() for item in diagnostic.ranked):  # nothing tells them apart: today's path order and words
                 listed = f"Candidates: {', '.join(diagnostic.candidates)}."
             else:
-                listed = ("Candidates, most likely first: "
-                          + "; ".join(f"{item.path} ({item.reasons()})" if item.reasons() else item.path for item in diagnostic.ranked)
-                          + ". The order is a suggestion and chose nothing.")
+                listed = (
+                    "Candidates, most likely first: "
+                    + "; ".join(f"{item.path} ({item.reasons()})" if item.reasons() else item.path for item in diagnostic.ranked)
+                    + ". The order is a suggestion and chose nothing."
+                )
             return (
                 "AMBIGUOUS_WORKSPACE_REFERENCE",
                 f"Workspace reference '{diagnostic.reference}' is ambiguous. {listed} Retry with one exact workspace-relative path.",
@@ -449,10 +490,7 @@ def _blocking_from_diagnostics(
         if diagnostic.status is WorkspaceReferenceStatus.TOO_LARGE:
             return (
                 "REQUIRED_WORKSPACE_FILE_TOO_LARGE",
-                (
-                    f"Workspace reference '{diagnostic.reference}' exceeds the available "
-                    "context budget. Retry with a smaller scope."
-                ),
+                (f"Workspace reference '{diagnostic.reference}' exceeds the available context budget. Retry with a smaller scope."),
             )
     return None, None
 
@@ -539,18 +577,19 @@ def _stands_alone(text: str, start: int, end: int) -> bool:
     the pattern takes inside a segment (`_SEGMENT_CHAR`) or a separator. A leading `./` names the same path. On the right, an escaped
     quote (\\" in history JSON) ends the name, and a `.` ends it only when no name character follows (a sentence's full stop), so
     "x (1).tar" is not found inside "x (1).tar.gz". Case is compared exactly, as the listing compares."""
+
     def name_char(char: str) -> bool:
         return char != "" and (_SEGMENT_CHAR_RE.fullmatch(char) is not None or char in "/\\")
 
-    if text[max(0, start - 2):start] in ("./", ".\\") and not name_char(text[max(0, start - 3):max(0, start - 2)]):
+    if text[max(0, start - 2) : start] in ("./", ".\\") and not name_char(text[max(0, start - 3) : max(0, start - 2)]):
         start -= 2
-    if name_char(text[start - 1:start] if start else ""):
+    if name_char(text[start - 1 : start] if start else ""):
         return False
-    if text[end:end + 2] in ('\\"', "\\'"):
+    if text[end : end + 2] in ('\\"', "\\'"):
         return True
-    if text[end:end + 1] == ".":
-        return not name_char(text[end + 1:end + 2])
-    return not name_char(text[end:end + 1])
+    if text[end : end + 1] == ".":
+        return not name_char(text[end + 1 : end + 2])
+    return not name_char(text[end : end + 1])
 
 
 def refused_by_name(reference: str) -> bool:
@@ -581,17 +620,23 @@ def _whole_path(text: str, start: int, end: int, exists: Callable[[str], bool] |
         span = text[at:end].replace("\\", "/")
         if exists is not None and _safe_relative_reference(span) is not None and exists(span):
             return at, span
-    quote = text[end:end + 1]
+    quote = text[end : end + 1]
     if not quote or quote not in _QUOTES:
         return None
     opened_at = text.rfind(quote, first, start)
     if opened_at < 0:
         return None
-    head = text[opened_at + 1:start]
+    head = text[opened_at + 1 : start]
     tail = head.rstrip()
     word = tail.split()[-1] if tail.split() else ""
     glued = tail != head or not text[start - 1].isascii()  # a space, or a non-ASCII symbol, joins the word to the reference
-    if not glued or not any(char in word for char in "/\\") or word[-1] in "/\\" or word[0] in _QUOTES or _FILE_REFERENCE_RE.fullmatch(word):
+    if (
+        not glued
+        or not any(char in word for char in "/\\")
+        or word[-1] in "/\\"
+        or word[0] in _QUOTES
+        or _FILE_REFERENCE_RE.fullmatch(word)
+    ):
         return None  # a folder written alone, or a quoted word, is named on its own (Codex reviews 1 and 2)
     if exists is not None and _safe_relative_reference(word) is not None and exists(word.replace("\\", "/")):
         return None  # the word is a thing of its own that is there (Codex review 2, finding 2)
@@ -643,10 +688,7 @@ def _build_eligible_file_index(candidate_paths: list[Path], root: Path) -> _Elig
         by_relative[relative] = path
         basename = path.name
         basename_map.setdefault(basename, []).append(relative)
-    by_basename = {
-        basename: tuple(sorted(relative_paths))
-        for basename, relative_paths in basename_map.items()
-    }
+    by_basename = {basename: tuple(sorted(relative_paths)) for basename, relative_paths in basename_map.items()}
     return _EligibleFileIndex(by_relative=by_relative, by_basename=by_basename)
 
 
@@ -786,7 +828,6 @@ def _mark_first_resolved_too_large(
     return tuple(updated)
 
 
-
 def _truncation_line_fitting_budget(
     used_bytes: int,
     max_total_bytes: int,
@@ -825,16 +866,8 @@ def _pack_workspace_context(
 
     path_by_relative = {path.relative_to(root).as_posix(): path for path in candidate_paths}
     priority_set = set(priority_relative)
-    priority_paths = [
-        path_by_relative[relative]
-        for relative in priority_relative
-        if relative in path_by_relative
-    ]
-    filler_paths = [
-        path
-        for path in candidate_paths
-        if path.relative_to(root).as_posix() not in priority_set
-    ]
+    priority_paths = [path_by_relative[relative] for relative in priority_relative if relative in path_by_relative]
+    filler_paths = [path for path in candidate_paths if path.relative_to(root).as_posix() not in priority_set]
 
     priority_blocks: list[str] = []
     priority_bytes = 0
@@ -943,7 +976,6 @@ def _pack_workspace_context(
     return text, len(text.encode("utf-8")), tuple(omitted), False
 
 
-
 def _reserve_bytes(truncation_line: str) -> int:
     if not truncation_line:
         return 0
@@ -964,5 +996,3 @@ def _truncate_utf8(data: bytes, max_bytes: int) -> str:
         return truncated.decode("utf-8")
     except UnicodeDecodeError:
         return truncated.decode("utf-8", errors="ignore")
-
-

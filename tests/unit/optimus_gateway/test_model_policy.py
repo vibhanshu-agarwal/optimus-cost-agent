@@ -86,7 +86,9 @@ def test_inactive_gateway_rejects_a_binding_it_cannot_enforce(route: str, snapsh
 def test_missing_binding_is_refused(route: str, snapshot) -> None:
     upstream = RecordingUpstream()
     for omit, value in ((True, None), (False, None)):
-        status, body = _send(route, gateway_config(model_policy(snapshot)), upstream, model="cn/alpha", text="hi", route_binding=value, omit=omit)
+        status, body = _send(
+            route, gateway_config(model_policy(snapshot)), upstream, model="cn/alpha", text="hi", route_binding=value, omit=omit
+        )
         assert (status, body["code"]) == (400, "BINDING_REQUIRED")
     assert upstream.calls == []
 
@@ -123,7 +125,12 @@ def test_arbitrary_models_and_aliases_are_never_routed(route: str, model: str, s
 def test_registry_model_without_an_eligible_role_is_refused(route: str, snapshot) -> None:
     upstream = RecordingUpstream()
     status, body = _send(
-        route, gateway_config(model_policy(snapshot)), upstream, model="us/idle", text="hi", route_binding=binding(snapshot, model="us/idle")
+        route,
+        gateway_config(model_policy(snapshot)),
+        upstream,
+        model="us/idle",
+        text="hi",
+        route_binding=binding(snapshot, model="us/idle"),
     )
     assert (status, body["code"]) == (400, "MODEL_NOT_ELIGIBLE")
     assert upstream.calls == []
@@ -186,7 +193,9 @@ def test_a_fixture_registry_cannot_be_enforced(tmp_path: Path) -> None:
 @pytest.mark.parametrize("route", ROUTES)
 def test_admitted_request_carries_route_controls_and_output_cap(route: str, snapshot) -> None:
     upstream = RecordingUpstream()
-    status, body = _send(route, gateway_config(model_policy(snapshot)), upstream, model="cn/alpha", text="plan the change", route_binding=binding(snapshot))
+    status, body = _send(
+        route, gateway_config(model_policy(snapshot)), upstream, model="cn/alpha", text="plan the change", route_binding=binding(snapshot)
+    )
     assert status == 200, body
     [call] = upstream.calls
     assert call["model"] == "cn/alpha"
@@ -207,7 +216,14 @@ def test_route_controls_and_cap_reach_the_provider_wire_payload(monkeypatch: pyt
     wire = Wire(reply=http_reply(200, ok_completion_body())).install(monkeypatch)
     client = UrllibOpenAICompatibleClient(api_key=PROVIDER_KEY, base_url="https://openrouter.ai/api/v1")
 
-    status, _ = _send("chat", gateway_config(model_policy(snapshot)), client, model="cn/alpha", text="hi", route_binding=binding(snapshot, input_text="hi"))
+    status, _ = _send(
+        "chat",
+        gateway_config(model_policy(snapshot)),
+        client,
+        model="cn/alpha",
+        text="hi",
+        route_binding=binding(snapshot, input_text="hi"),
+    )
     assert status == 200
     status, _ = _send("responses", gateway_config(), client, model="claude-haiku", text="hi", omit=True)
     assert status == 200
@@ -235,7 +251,12 @@ def test_route_controls_and_cap_reach_the_provider_wire_payload(monkeypatch: pyt
 def test_contributor_route_without_disclosure_is_refused(route: str, snapshot) -> None:
     upstream = RecordingUpstream()
     status, body = _send(
-        route, gateway_config(model_policy(snapshot)), upstream, model="us/contrib", text="hi", route_binding=binding(snapshot, model="us/contrib")
+        route,
+        gateway_config(model_policy(snapshot)),
+        upstream,
+        model="us/contrib",
+        text="hi",
+        route_binding=binding(snapshot, model="us/contrib"),
     )
     assert (status, body["code"]) == (400, "DISCLOSURE_REQUIRED")
     assert upstream.calls == []
@@ -264,7 +285,10 @@ def test_a_disclosure_never_covers_another_payload_request_route_or_launch(route
         ("hi", dict(issued, output_cap=CAP - 1)),  # another output cap changes the payload
         ("hi", dict(issued, disclosure=dict(issued["disclosure"], route_digest=other_model["disclosure"]["route_digest"]))),
         ("hi", dict(issued, disclosure=dict(issued["disclosure"], mac="0" * 64))),  # forged
-        ("hi", binding(snapshot, model="us/contrib", input_text="hi", disclose=True, secret="another-launch")),  # pragma: allowlist secret - synthetic test fixture
+        (
+            "hi",
+            binding(snapshot, model="us/contrib", input_text="hi", disclose=True, secret="another-launch"),
+        ),  # pragma: allowlist secret - synthetic test fixture
     ]
     for text, value in cases:
         status, body = _send(route, config, upstream, model="us/contrib", text=text, route_binding=value)
@@ -293,7 +317,14 @@ def test_chat_disclosure_binds_the_flattened_payload(snapshot) -> None:
 @pytest.mark.parametrize("finish", ["stop", "length"])
 def test_complete_and_length_limited_replies_reach_the_host(route: str, finish: str, snapshot) -> None:
     upstream = RecordingUpstream(finish_reason=finish)
-    status, body = _send(route, gateway_config(model_policy(snapshot)), upstream, model="cn/alpha", text="hi", route_binding=binding(snapshot, input_text="hi"))
+    status, body = _send(
+        route,
+        gateway_config(model_policy(snapshot)),
+        upstream,
+        model="cn/alpha",
+        text="hi",
+        route_binding=binding(snapshot, input_text="hi"),
+    )
     assert status == 200
     if route == "responses":
         assert parse_gateway_response(body).finish_reason == finish
@@ -305,7 +336,14 @@ def test_complete_and_length_limited_replies_reach_the_host(route: str, finish: 
 @pytest.mark.parametrize("finish", [None, "content_filter", "tool_calls", "error"])
 def test_missing_or_unknown_finish_status_fails_and_keeps_its_usage(route: str, finish, snapshot) -> None:
     upstream = RecordingUpstream(finish_reason=finish)
-    status, body = _send(route, gateway_config(model_policy(snapshot)), upstream, model="cn/alpha", text="hi", route_binding=binding(snapshot, input_text="hi"))
+    status, body = _send(
+        route,
+        gateway_config(model_policy(snapshot)),
+        upstream,
+        model="cn/alpha",
+        text="hi",
+        route_binding=binding(snapshot, input_text="hi"),
+    )
     assert (status, body["code"]) == (422, "FINISH_STATUS_UNVERIFIED")
     assert len(upstream.calls) == 1
     usage = parse_gateway_usage(body["gateway_usage"])  # the host keeps the billed receipt
@@ -317,7 +355,14 @@ def test_the_host_never_retries_a_billed_finish_refusal(snapshot) -> None:
     """The refusal follows a made, billed call; the host's retry policy treats it as terminal, so
     the planning loop does not re-dispatch the prompt (Fable M2)."""
     upstream = RecordingUpstream(finish_reason="content_filter")
-    status, body = _send("responses", gateway_config(model_policy(snapshot)), upstream, model="cn/alpha", text="hi", route_binding=binding(snapshot, input_text="hi"))
+    status, body = _send(
+        "responses",
+        gateway_config(model_policy(snapshot)),
+        upstream,
+        model="cn/alpha",
+        text="hi",
+        route_binding=binding(snapshot, input_text="hi"),
+    )
     error = GatewayHttpError(status, body["error"], gateway_usage=parse_gateway_usage(body["gateway_usage"]))
     classification = classify_failure(error)
     assert classification.retryable is False

@@ -115,12 +115,7 @@ class GatewayModelPolicy:
     def __post_init__(self) -> None:
         if self.snapshot.policy.fixture:
             raise ValueError("a fixture registry cannot be enforced")
-        eligible = {
-            model_id
-            for role in Role
-            if role not in DORMANT_ROLES
-            for model_id in select_eligible_models(self.snapshot, role)
-        }
+        eligible = {model_id for role in Role if role not in DORMANT_ROLES for model_id in select_eligible_models(self.snapshot, role)}
         object.__setattr__(self, "eligible_models", frozenset(eligible))
 
     @classmethod
@@ -344,7 +339,9 @@ def admit_decision(policy: GatewayModelPolicy, *, model: str, payload_text: str,
     if binding.reasoning is not None:
         raise ModelPolicyRefusal("REASONING_NOT_APPROVED", "a decision request has no reasoning setting")
     profile = snapshot.policy.estimators[entry.route.estimator]
-    if not profile.verified and not (experimental is not None and experimental.empirical_estimate and profile.method == EMPIRICAL_ESTIMATOR_METHOD):
+    if not profile.verified and not (
+        experimental is not None and experimental.empirical_estimate and profile.method == EMPIRICAL_ESTIMATOR_METHOD
+    ):
         raise ModelPolicyRefusal("ESTIMATOR_UNVERIFIED")
     # Eligibility already requires a verified window on every endpoint.
     windows = [endpoint.context_window_tokens for endpoint in entry.route.endpoints if endpoint.context_window_tokens is not None]
@@ -360,7 +357,10 @@ def admit_decision(policy: GatewayModelPolicy, *, model: str, payload_text: str,
     )
     if not decision.allowed:
         raise ModelPolicyRefusal("INPUT_EXCEEDS_CAPACITY")
-    controls = {"only": list(dict.fromkeys(endpoint.provider for endpoint in entry.route.endpoints)), "allow_fallbacks": entry.route.allow_fallbacks}
+    controls = {
+        "only": list(dict.fromkeys(endpoint.provider for endpoint in entry.route.endpoints)),
+        "allow_fallbacks": entry.route.allow_fallbacks,
+    }
     return AdmittedRequest(
         model_id=model,
         input_text=payload_text,

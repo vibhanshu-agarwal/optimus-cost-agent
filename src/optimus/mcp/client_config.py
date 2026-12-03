@@ -117,11 +117,7 @@ class ClientMcpRuntimeCapability:
 
     def __repr__(self) -> str:
         identity = self.safe_identity
-        return (
-            "ClientMcpRuntimeCapability("
-            f"transport={identity.transport!r}, "
-            f"server_name={identity.server_name!r})"
-        )
+        return f"ClientMcpRuntimeCapability(transport={identity.transport!r}, server_name={identity.server_name!r})"
 
     def __str__(self) -> str:
         return self.__repr__()
@@ -239,13 +235,9 @@ class ClientMcpConfigNormalizer:
             for env_index, (env_name, env_value) in enumerate(env_items):
                 env_values[env_name] = env_value
                 credential_names.append(env_name)
-                fingerprints.append(
-                    _fingerprint(hmac_key, kind="env", name=env_name, index=env_index, value=env_value)
-                )
+                fingerprints.append(_fingerprint(hmac_key, kind="env", name=env_name, index=env_index, value=env_value))
             try:
-                canonical_target = _resolve_stdio_command(
-                    command, controlled_path=controlled_path, pathext=self._pathext
-                )
+                canonical_target = _resolve_stdio_command(command, controlled_path=controlled_path, pathext=self._pathext)
             except ValueError:  # a NUL, or a name the filesystem encoding cannot hold
                 raise ClientMcpConfigError("client_mcp.invalid_stdio_command") from None
             scan_chunks.extend([command, *arguments, *credential_names])
@@ -395,9 +387,7 @@ def _resolve_stdio_command(command: str, *, controlled_path: str, pathext: str) 
         return _normcase_path(resolved)
 
     # Bare commands are filenames only — no directory components or traversal.
-    if command in {".", ".."} or "/" in command or "\\" in command or os.sep in command or (
-        os.altsep is not None and os.altsep in command
-    ):
+    if command in {".", ".."} or "/" in command or "\\" in command or os.sep in command or (os.altsep is not None and os.altsep in command):
         raise ClientMcpConfigError("client_mcp.invalid_bare_command")
     if Path(command).name != command:
         raise ClientMcpConfigError("client_mcp.invalid_bare_command")

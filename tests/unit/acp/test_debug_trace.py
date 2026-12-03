@@ -132,21 +132,13 @@ def test_acp_debug_log_serializes_unsupported_objects_as_safe_type_metadata(tmp_
     assert line["data"]["value"] == expected_type_metadata
 
 
-
 def test_acp_debug_log_has_no_redaction_opt_out_parameters():
     """The debug sink must never expose a caller-controlled raw-write mode."""
     import ast
 
     tree = ast.parse(Path(debug_trace.__file__).read_text(encoding="utf-8"))
-    function = next(
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "acp_debug_log"
-    )
-    parameter_names = {
-        argument.arg
-        for argument in function.args.posonlyargs + function.args.args + function.args.kwonlyargs
-    }
+    function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "acp_debug_log")
+    parameter_names = {argument.arg for argument in function.args.posonlyargs + function.args.args + function.args.kwonlyargs}
     assert not parameter_names.intersection({"raw", "redact", "unsafe", "skip_redaction", "no_redact"})
 
 
@@ -156,14 +148,9 @@ def test_authorized_launch_comparison_accepts_no_caller_supplied_secret():
 
     tree = ast.parse(Path(debug_trace.__file__).read_text(encoding="utf-8"))
     function = next(
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "log_authorized_launch_comparison"
+        node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "log_authorized_launch_comparison"
     )
-    parameter_names = [
-        argument.arg
-        for argument in function.args.posonlyargs + function.args.args + function.args.kwonlyargs
-    ]
+    parameter_names = [argument.arg for argument in function.args.posonlyargs + function.args.args + function.args.kwonlyargs]
     assert parameter_names == ["authorized_launch"]
 
 
@@ -640,9 +627,7 @@ class _Opaque:
 
 
 def _workspace_result_shape():
-    reference = SimpleNamespace(
-        reference="src/a.py", status=SimpleNamespace(value="resolved"), candidates=("src/a.py",), reason=None
-    )
+    reference = SimpleNamespace(reference="src/a.py", status=SimpleNamespace(value="resolved"), candidates=("src/a.py",), reason=None)
     return SimpleNamespace(
         max_total_bytes=4096,
         used_bytes=12,
@@ -684,9 +669,7 @@ def test_log_workspace_context_result_preserves_fields_when_enabled(tmp_path):
         "used_bytes": 12,
         "prioritized_paths": ["src/a.py"],
         "omitted_count": 2,
-        "references": [
-            {"reference": "src/a.py", "status": "resolved", "candidate_count": 1, "candidates": ["src/a.py"], "reason": None}
-        ],
+        "references": [{"reference": "src/a.py", "status": "resolved", "candidate_count": 1, "candidates": ["src/a.py"], "reason": None}],
         "blocking_stop_reason": None,
         "policy_revision": "file-policy-v1:0123456789abcdef",
         "excluded_counts": {"ignored.gitignore": 3},
@@ -859,7 +842,7 @@ def test_levelled_trace_filters_before_payload_work_and_writes_one_local_record(
     acp_debug_log(location="test:levelled", message="warning", data=supply, level=debug_trace.DiagnosticLevel.WARNING)
 
     assert calls == ["evaluated"]
-    line, = log_path.read_text(encoding="utf-8").splitlines()
+    (line,) = log_path.read_text(encoding="utf-8").splitlines()
     record = json.loads(line)
     assert record["schemaVersion"] == 1
     assert record["level"] == "warning"
@@ -876,7 +859,7 @@ def test_levelled_trace_records_an_existing_operational_error(tmp_path):
 
     debug_trace.log_late_worker_failure(run_id="invalid-id")
 
-    line, = log_path.read_text(encoding="utf-8").splitlines()
+    (line,) = log_path.read_text(encoding="utf-8").splitlines()
     record = json.loads(line)
     assert record["level"] == "error"
     assert record["location"] == "debug_trace.py:log_late_worker_failure"
@@ -897,7 +880,11 @@ def test_rows_written_from_many_threads_at_once_stay_whole(tmp_path):
     def write(worker: int) -> None:
         start.wait()
         for index in range(rows):
-            acp_debug_log(location="test:threads", message="row", data={"worker": worker, "index": index, "pad": "x" * (40 + 97 * ((worker + index) % 9))})
+            acp_debug_log(
+                location="test:threads",
+                message="row",
+                data={"worker": worker, "index": index, "pad": "x" * (40 + 97 * ((worker + index) % 9))},
+            )
 
     workers = [threading.Thread(target=write, args=(worker,)) for worker in range(threads)]
     for thread in workers:

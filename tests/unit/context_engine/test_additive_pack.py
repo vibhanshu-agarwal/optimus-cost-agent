@@ -18,8 +18,16 @@ def _estimate(text: str) -> int:
 
 
 def _hit(i: int, start: int, end: int, *, signature: bool = True) -> Ranked:
-    hit = Hit(id=f"h{i}", kind="symbol", path="a.py", file_hash=DIGEST, symbol=f"s{i}" if signature else None,
-              signature=f"def s{i}(arg_{i})" if signature else None, start_line=start, end_line=end)
+    hit = Hit(
+        id=f"h{i}",
+        kind="symbol",
+        path="a.py",
+        file_hash=DIGEST,
+        symbol=f"s{i}" if signature else None,
+        signature=f"def s{i}(arg_{i})" if signature else None,
+        start_line=start,
+        end_line=end,
+    )
     return Ranked(hit, 1.0 / (i + 1), {"lexical": i + 1})
 
 
@@ -65,7 +73,7 @@ def test_every_legacy_block_stays_byte_for_byte_and_in_order():
 
 def test_an_unseeded_larger_pass_evicts_a_legacy_block_that_the_anchored_pass_keeps():
     big, small = _hit(0, 1, 60, signature=False), _hit(1, 100, 104, signature=False)  # big ranks first
-    size = lambda h: len(f"--- a.py:{h.hit.start_line}-{h.hit.end_line} ---\n" + "\n".join(LINES[h.hit.start_line - 1:h.hit.end_line]))  # noqa: E731
+    size = lambda h: len(f"--- a.py:{h.hit.start_line}-{h.hit.end_line} ---\n" + "\n".join(LINES[h.hit.start_line - 1 : h.hit.end_line]))  # noqa: E731
     header = len(SECTION_BODIES) + 1
     legacy_budget = header + size(small) + 10  # big does not fit, small does
     ceiling = header + size(big) + 10  # big fits, big + small does not
@@ -105,18 +113,31 @@ def test_the_extra_room_is_split_a_quarter_to_signatures():
 
 def test_required_text_over_legacy_is_whole_and_the_budget_never_falls_below_legacy():
     big = ("y" * 900 + "\n").encode("utf-8")
-    pack = assemble_pack(required=("r.py",), ranked=RANKED, read={"a.py": SOURCE, "r.py": big}.get, estimate=_estimate, budget_tokens=2_000,
-                         target_tokens=100, legacy_tokens=600)
+    pack = assemble_pack(
+        required=("r.py",),
+        ranked=RANKED,
+        read={"a.py": SOURCE, "r.py": big}.get,
+        estimate=_estimate,
+        budget_tokens=2_000,
+        target_tokens=100,
+        legacy_tokens=600,
+    )
     assert pack.complete and big.decode() in pack.text
     assert pack.budget_tokens == max(600, chosen_budget(2_000, 100, len("--- required files ---\n--- r.py ---\n") + len(big.decode())))
     assert pack.tokens <= pack.budget_tokens
 
 
 def test_stale_and_refused_hits_stay_out_of_the_grown_pack():
-    stale = Ranked(Hit(id="st", kind="symbol", path="a.py", file_hash="0" * 64, symbol="st", signature="def st()", start_line=1, end_line=3),
-                   2.0, {"lexical": 1})
-    refused = Ranked(Hit(id="rf", kind="symbol", path="secret.py", file_hash=DIGEST, symbol="rf", signature="def rf()", start_line=1, end_line=3),
-                     2.0, {"lexical": 1})
+    stale = Ranked(
+        Hit(id="st", kind="symbol", path="a.py", file_hash="0" * 64, symbol="st", signature="def st()", start_line=1, end_line=3),
+        2.0,
+        {"lexical": 1},
+    )
+    refused = Ranked(
+        Hit(id="rf", kind="symbol", path="secret.py", file_hash=DIGEST, symbol="rf", signature="def rf()", start_line=1, end_line=3),
+        2.0,
+        {"lexical": 1},
+    )
     grown = _pack([stale, refused, *RANKED], 2_000, target_tokens=1_400, legacy_tokens=600)
     reasons = {item.symbol: item.reason for item in grown.selected if item.disclosure == "omitted"}
     assert reasons["st"] == "the file changed since it was indexed" and reasons["rf"] == "refused by the file policy now"
@@ -129,7 +150,9 @@ def test_an_anchored_pack_over_the_ceiling_is_a_capacity_stop_not_a_smaller_pack
     files = {"a.py": SOURCE, "r.py": b"z" * 200}
     legacy = assemble_pack(required=required, ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=600)
     assert legacy.tokens > 600
-    stopped = assemble_pack(required=required, ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=600, target_tokens=600, legacy_tokens=600)
+    stopped = assemble_pack(
+        required=required, ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=600, target_tokens=600, legacy_tokens=600
+    )
     assert stopped.text == "" and stopped.missing_required == required
 
 
@@ -137,7 +160,11 @@ def test_the_grown_packs_fallback_is_exactly_the_legacy_pack():
     """Plan 12.15: the fit retry sends the legacy pack itself, byte for byte; a pack that did not grow carries no fallback."""
     files = {"a.py": SOURCE, "r.py": b"required text\n"}
     legacy = assemble_pack(required=("r.py",), ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=600)
-    grown = assemble_pack(required=("r.py",), ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=2_000, target_tokens=1_400, legacy_tokens=600)
+    grown = assemble_pack(
+        required=("r.py",), ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=2_000, target_tokens=1_400, legacy_tokens=600
+    )
     assert grown.text != legacy.text and grown.legacy_text == legacy.text
-    same = assemble_pack(required=("r.py",), ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=2_000, target_tokens=100, legacy_tokens=1_900)
+    same = assemble_pack(
+        required=("r.py",), ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=2_000, target_tokens=100, legacy_tokens=1_900
+    )
     assert same.legacy_text is None

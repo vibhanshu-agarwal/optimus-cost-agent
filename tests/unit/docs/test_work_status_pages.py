@@ -21,7 +21,11 @@ def _workflow() -> str:
 
 
 def _page_repo() -> str:
-    block = re.search(r'<script type="application/json" id="work-status-vocabulary">.*?"repo": "(?P<repo>[^"]+)"', PAGE.read_text(encoding="utf-8"), re.DOTALL)
+    block = re.search(
+        r'<script type="application/json" id="work-status-vocabulary">.*?"repo": "(?P<repo>[^"]+)"',
+        PAGE.read_text(encoding="utf-8"),
+        re.DOTALL,
+    )
     assert block is not None
     return block["repo"]
 

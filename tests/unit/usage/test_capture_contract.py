@@ -18,8 +18,15 @@ def _payloads() -> list[dict]:
     return [
         {"kind": uc.STREAM_START, "at": _AT},
         {"kind": uc.EPOCH_BEGIN, "at": _AT, "epoch_id": _EPOCH, "turn_id": "s:1", "session_id": "s"},
-        {"kind": uc.ATTEMPT_INTENT, "at": _AT, "epoch_id": _EPOCH, "host_request_id": "s:1:planning:1:1", "stage": "planning",
-         "purpose": "agent.plan", "requested_model": None},
+        {
+            "kind": uc.ATTEMPT_INTENT,
+            "at": _AT,
+            "epoch_id": _EPOCH,
+            "host_request_id": "s:1:planning:1:1",
+            "stage": "planning",
+            "purpose": "agent.plan",
+            "requested_model": None,
+        },
     ]
 
 
@@ -123,7 +130,13 @@ def test_only_a_committed_ack_for_the_same_stream_parses():
     document = uc.build_ack(ack)
 
     assert uc.parse_ack(document, stream_id="b" * 32) == ack
-    for bad in ({**document, "status": "accepted"}, {**document, "stream_id": "d" * 32}, {**document, "sequence": 0}, {**document, "x": 1}, []):
+    for bad in (
+        {**document, "status": "accepted"},
+        {**document, "stream_id": "d" * 32},
+        {**document, "sequence": 0},
+        {**document, "x": 1},
+        [],
+    ):
         with pytest.raises(uc.ContractError):
             uc.parse_ack(bad, stream_id="b" * 32)
 
@@ -150,8 +163,17 @@ def _receipt_payload(cost: str = "0.25", usage_cost: str | None = None) -> dict:
     from optimus.usage.turn_settlement import StageReceipt
 
     usage = GatewayUsage(gateway_request_id="gw-1", provider="openrouter", billing_units=3, cost_usd=Decimal(cost))
-    receipt = StageReceipt(session_id="s", turn_id="s:1", stage="planning", attempt_id="s:1:planning:1:1", gateway_request_id="gw-1",
-                           outcome="completed", reported_cost_usd=Decimal(cost), recorded_at=datetime(2026, 10, 31, tzinfo=UTC), gateway_usage=usage)
+    receipt = StageReceipt(
+        session_id="s",
+        turn_id="s:1",
+        stage="planning",
+        attempt_id="s:1:planning:1:1",
+        gateway_request_id="gw-1",
+        outcome="completed",
+        reported_cost_usd=Decimal(cost),
+        recorded_at=datetime(2026, 10, 31, tzinfo=UTC),
+        gateway_usage=usage,
+    )
     payload = receipt_payload(receipt, epoch_id=_EPOCH, late=False)
     payload["at"] = _AT
     if usage_cost is not None:
@@ -193,13 +215,32 @@ def test_cache_presence_does_not_change_the_fingerprint_and_a_null_echo_contradi
 
 # Plan 12.9 Task 1: the report's capture kinds. A host emits turn.report_context only to a Gateway that lists the feature.
 
-_CONTEXT = {"kind": uc.TURN_REPORT_CONTEXT, "at": _AT, "epoch_id": _EPOCH, "session_id": "s", "turn_id": "s:1",
-            "selection": "auto", "registry_hash": "hex:" + "2" * 64, "strategy": None}
-_REGISTRY = {"kind": uc.REGISTRY_SNAPSHOT, "at": _AT, "registry_hash": "hex:" + "2" * 64,
-             "price_as_of": None, "entries": [{"model": "m-1", "tier": "cheap", "roles": ["easy"],
-                                               "input_usd_per_million": "0.1", "output_usd_per_million": "0.5",
-                                               "route": {"providers": ["p-1"], "quantizations": [None], "allow_fallbacks": False,
-                                                         "require_parameters": True}}]}
+_CONTEXT = {
+    "kind": uc.TURN_REPORT_CONTEXT,
+    "at": _AT,
+    "epoch_id": _EPOCH,
+    "session_id": "s",
+    "turn_id": "s:1",
+    "selection": "auto",
+    "registry_hash": "hex:" + "2" * 64,
+    "strategy": None,
+}
+_REGISTRY = {
+    "kind": uc.REGISTRY_SNAPSHOT,
+    "at": _AT,
+    "registry_hash": "hex:" + "2" * 64,
+    "price_as_of": None,
+    "entries": [
+        {
+            "model": "m-1",
+            "tier": "cheap",
+            "roles": ["easy"],
+            "input_usd_per_million": "0.1",
+            "output_usd_per_million": "0.5",
+            "route": {"providers": ["p-1"], "quantizations": [None], "allow_fallbacks": False, "require_parameters": True},
+        }
+    ],
+}
 _REGISTRY["snapshot_id"] = uc.snapshot_id(uc.REGISTRY_SNAPSHOT, _REGISTRY)
 
 

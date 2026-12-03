@@ -28,9 +28,7 @@ def build_tool_dependencies(config: GatewayServiceConfig) -> GatewayToolDependen
     """
     tavily_api_key = (config.tavily_api_key or "").strip()
     tool_redis_url = (config.tool_redis_url or "").strip()
-    allowed_domains = tuple(
-        domain for domain in (_normalize_domain(value) for value in config.tool_allowed_domains) if domain
-    )
+    allowed_domains = tuple(domain for domain in (_normalize_domain(value) for value in config.tool_allowed_domains) if domain)
     if not tool_redis_url or not allowed_domains:
         return None
 
@@ -38,13 +36,13 @@ def build_tool_dependencies(config: GatewayServiceConfig) -> GatewayToolDependen
         web_provider=TavilyWebToolProvider(
             api_key=tavily_api_key,
             base_url=(config.tavily_base_url or "https://api.tavily.com").strip() or "https://api.tavily.com",
-        ) if tavily_api_key else None,
+        )
+        if tavily_api_key
+        else None,
         package_provider=PackageRegistryToolProvider(
             pypi_base_url=(config.pypi_base_url or "https://pypi.org").strip() or "https://pypi.org",
-            npm_base_url=(config.npm_base_url or "https://registry.npmjs.org").strip()
-            or "https://registry.npmjs.org",
-            maven_base_url=(config.maven_base_url or "https://repo1.maven.org/maven2").strip()
-            or "https://repo1.maven.org/maven2",
+            npm_base_url=(config.npm_base_url or "https://registry.npmjs.org").strip() or "https://registry.npmjs.org",
+            maven_base_url=(config.maven_base_url or "https://repo1.maven.org/maven2").strip() or "https://repo1.maven.org/maven2",
         ),
         advisory_provider=OsvAdvisoryToolProvider(
             base_url=(config.osv_base_url or "https://api.osv.dev").strip() or "https://api.osv.dev",

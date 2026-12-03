@@ -13,9 +13,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCENARIO_FIXTURE = (
-    REPO_ROOT / "tests" / "fixtures" / "evidence_handoff" / "three_agent_scenario.json"
-)
+SCENARIO_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "evidence_handoff" / "three_agent_scenario.json"
 VERIFIER_MODULE = "tools.verify_evidence_handoff_live"
 
 
@@ -66,9 +64,7 @@ def test_three_agent_live_evidence_against_real_native_clients() -> None:
     """
     verifier = _import_verifier()
     # Explicit roots must be supplied by the operator environment; never default.
-    evidence_root = Path(
-        __import__("os").environ["EVIDENCE_HANDOFF_LIVE_EVIDENCE_ROOT"]
-    )
+    evidence_root = Path(__import__("os").environ["EVIDENCE_HANDOFF_LIVE_EVIDENCE_ROOT"])
     service_endpoint = __import__("os").environ["EVIDENCE_HANDOFF_LIVE_SERVICE_ENDPOINT"]
     assert evidence_root.is_absolute()
     assert service_endpoint.startswith("http")

@@ -201,7 +201,9 @@ class HybridClassifier:
                 return None
             # Cutting the 4 KB excerpt equals cutting the original prompt at any budget up to 4 KB; the flag follows the
             # pilot's rule (the original was longer than the budget).
-            contract = replace(contract, prompt=_cut(excerpt, budget), truncated=contract.truncated or len(excerpt.encode("utf-8")) > budget)
+            contract = replace(
+                contract, prompt=_cut(excerpt, budget), truncated=contract.truncated or len(excerpt.encode("utf-8")) > budget
+            )
 
     def _decide(self, state: dict[str, Any], stops: StopSet, call: ClassifierCall) -> tuple[GatewayDecision | None, BaseException | None]:
         """One decision, under the turn's dispatch lease; its attempts accounted, and a proven stop recorded, whatever
@@ -231,7 +233,9 @@ class HybridClassifier:
             if failure is not None and stops_experimental_route(failure, experimental=self._experimental):
                 stops.add(self._model)
             unknown = attempts is None or any(attempt.cost_usd is None for attempt in attempts)
-            control.complete_directive(DirectiveKind.GATEWAY, _OPERATION, "succeeded" if decision is not None else "cost_unknown" if unknown else "failed")
+            control.complete_directive(
+                DirectiveKind.GATEWAY, _OPERATION, "succeeded" if decision is not None else "cost_unknown" if unknown else "failed"
+            )
         return decision, failure
 
     def _account(

@@ -74,10 +74,7 @@ def postgres_store(tmp_path: Path):
         assert started.backend_id == "docker"
         instance_id = started.ledger_instance_id
         assert instance_id
-        conninfo = (
-            f"host=127.0.0.1 port={port} user=handoff password={password} "
-            "dbname=postgres connect_timeout=5"
-        )
+        conninfo = f"host=127.0.0.1 port={port} user=handoff password={password} dbname=postgres connect_timeout=5"
         apply_migrations(conninfo)
         store = PostgresLedgerStore(conninfo=conninfo, ledger_instance_id=instance_id)
         store.ensure_instance_metadata()
@@ -271,12 +268,18 @@ def test_default_capability_insert_yields_to_an_existing_report(postgres_store) 
 
     now = datetime.now(tz=UTC)
     report = ReaderCapability(
-        agent_id="reader-a", principal_id="reader-p", supported_schemas=frozenset({"schema-1"}),
-        reported_at=now, retired=True,
+        agent_id="reader-a",
+        principal_id="reader-p",
+        supported_schemas=frozenset({"schema-1"}),
+        reported_at=now,
+        retired=True,
     )
     default = ReaderCapability(
-        agent_id="reader-a", principal_id="reader-p", supported_schemas=frozenset(),
-        reported_at=now, retired=False,
+        agent_id="reader-a",
+        principal_id="reader-p",
+        supported_schemas=frozenset(),
+        reported_at=now,
+        retired=False,
     )
     postgres_store.upsert_reader_capability(report)
     postgres_store.insert_reader_capability_if_absent(default)
@@ -285,8 +288,11 @@ def test_default_capability_insert_yields_to_an_existing_report(postgres_store) 
     assert stored.retired is True
 
     other = ReaderCapability(
-        agent_id="reader-b", principal_id="reader-q", supported_schemas=frozenset(),
-        reported_at=now, retired=False,
+        agent_id="reader-b",
+        principal_id="reader-q",
+        supported_schemas=frozenset(),
+        reported_at=now,
+        retired=False,
     )
     postgres_store.insert_reader_capability_if_absent(other)
     assert postgres_store.get_reader_capability("reader-q").agent_id == "reader-b"

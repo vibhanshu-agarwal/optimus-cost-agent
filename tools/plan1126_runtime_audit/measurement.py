@@ -226,8 +226,12 @@ class EnvironmentBinding:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> "EnvironmentBinding":
         expected = {
-            "interpreter_executable", "interpreter_version", "prefix",
-            "source_fingerprint", "module_origins", "dependency_files",
+            "interpreter_executable",
+            "interpreter_version",
+            "prefix",
+            "source_fingerprint",
+            "module_origins",
+            "dependency_files",
         }
         if set(payload) != expected:
             raise ValueError("environment binding fields do not match the canonical schema")
@@ -242,9 +246,7 @@ class EnvironmentBinding:
 
     @property
     def digest(self) -> str:
-        return hashlib.sha256(
-            json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":")).encode("utf-8")
-        ).hexdigest()
+        return hashlib.sha256(json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def _recorded_sha256(field: str) -> str | None:
@@ -255,7 +257,7 @@ def _recorded_sha256(field: str) -> str | None:
     padded = encoded + "=" * (-len(encoded) % 4)
     try:
         return base64.urlsafe_b64decode(padded).hex()
-    except (ValueError, binascii.Error):
+    except ValueError, binascii.Error:
         return None
 
 
@@ -281,8 +283,7 @@ def distribution_closure(name: str) -> tuple[str, ...]:
         except metadata.PackageNotFoundError as exc:
             if required:
                 raise ExecutingSourceMismatch(
-                    f"dependency {current!r} is not installed, so the measurement identity "
-                    "cannot be established"
+                    f"dependency {current!r} is not installed, so the measurement identity cannot be established"
                 ) from exc
             continue
         order.append(dist.metadata["Name"] or current)
@@ -305,17 +306,13 @@ def verify_dependency_integrity(name: str) -> str:
     try:
         dist = metadata.distribution(name)
     except metadata.PackageNotFoundError as exc:
-        raise ExecutingSourceMismatch(
-            f"dependency {name!r} is not installed, so the measurement identity cannot be established"
-        ) from exc
+        raise ExecutingSourceMismatch(f"dependency {name!r} is not installed, so the measurement identity cannot be established") from exc
     # RECORD is parsed directly rather than iterated through `metadata.files()`, which
     # silently OMITS rows whose file is absent -- so a deleted installed file would never
     # be reached by the missing-file check below. A control that deleted one proved it.
     manifest = dist.read_text("RECORD")
     if not manifest:
-        raise ExecutingSourceMismatch(
-            f"dependency {name!r} publishes no RECORD manifest, so its installed files cannot be validated"
-        )
+        raise ExecutingSourceMismatch(f"dependency {name!r} publishes no RECORD manifest, so its installed files cannot be validated")
 
     digest = hashlib.sha256()
     checked = 0
@@ -347,9 +344,7 @@ def verify_dependency_integrity(name: str) -> str:
         digest.update(actual.encode("ascii"))
         digest.update(b"\0")
     if not checked:
-        raise ExecutingSourceMismatch(
-            f"dependency {name!r} has no RECORD hashes to verify, so its integrity cannot be established"
-        )
+        raise ExecutingSourceMismatch(f"dependency {name!r} has no RECORD hashes to verify, so its integrity cannot be established")
     return digest.hexdigest()
 
 
@@ -399,9 +394,7 @@ def current_bytecode_cache() -> str:
         )
     directory = Path(prefix)
     if not directory.is_dir():
-        raise ExecutingSourceMismatch(
-            f"the declared private bytecode cache {prefix!r} is not a directory"
-        )
+        raise ExecutingSourceMismatch(f"the declared private bytecode cache {prefix!r} is not a directory")
     if not sys.dont_write_bytecode:
         raise ExecutingSourceMismatch(
             "this interpreter writes bytecode, so its private cache does not stay empty and "
@@ -482,14 +475,10 @@ class VerifiedExecution:
         covered = {path for path, _, _ in self.binding.module_origins}
         missing = sorted(set(requirements.paths) - covered)
         if missing:
-            raise ExecutingSourceMismatch(
-                f"this context does not bind the modules {entry!r} executes: {missing}"
-            )
+            raise ExecutingSourceMismatch(f"this context does not bind the modules {entry!r} executes: {missing}")
         absent = sorted(set(requirements.dependencies) - {name for name, _ in self.binding.dependency_files})
         if absent:
-            raise ExecutingSourceMismatch(
-                f"this context does not bind the dependencies {entry!r} executes: {absent}"
-            )
+            raise ExecutingSourceMismatch(f"this context does not bind the dependencies {entry!r} executes: {absent}")
         prefix = sys.pycache_prefix
         if not prefix or self.cache_prefix != str(Path(prefix).resolve()):
             raise ExecutingSourceMismatch(
@@ -550,9 +539,7 @@ def capture_environment_binding(
             raise ExecutingSourceMismatch(f"{path}: the executing module exposes no __file__")
         resolved = Path(origin).resolve()
         if not any(resolved.is_relative_to(root) for root in roots):
-            raise ExecutingSourceMismatch(
-                f"{path}: executing module {resolved} is outside every declared import root"
-            )
+            raise ExecutingSourceMismatch(f"{path}: executing module {resolved} is outside every declared import root")
         _verify_no_foreign_bytecode(path, module, cache_prefix)
         verify_executing_module(identity, path, module)
         origins.append((path, str(resolved), executing_module_digest(module)))
@@ -602,9 +589,7 @@ def establish_verified_execution(
         import_roots=(str(REPOSITORY_ROOT),),
         dependencies=requirements.dependencies,
     )
-    binding = capture_environment_binding(
-        measured=measured, identity=identity, spec=scoped, cache_prefix=cache_prefix
-    )
+    binding = capture_environment_binding(measured=measured, identity=identity, spec=scoped, cache_prefix=cache_prefix)
     execution = VerifiedExecution(binding, scoped, entry, cache_prefix, _Mint(), _ExecutionWindow())
     execution.authorizes(entry)
     return execution
@@ -631,8 +616,7 @@ def verify_environment_binding(binding: EnvironmentBinding, spec: MeasurementSpe
             raise ExecutingSourceMismatch(f"{path}: the executing module origin changed")
         if executing_module_digest(module) != digest:
             raise ExecutingSourceMismatch(
-                f"{path}: the executing module changed during the measurement; "
-                "the result is not bound to a single revision"
+                f"{path}: the executing module changed during the measurement; the result is not bound to a single revision"
             )
     for name, digest in binding.dependency_files:
         if verify_dependency_integrity(name) != digest:
@@ -720,15 +704,13 @@ def verify_execution_closure(recorder: ExecutionClosureRecorder, binding: "Envir
     missing_paths = sorted(recorder.product_files - bound_paths)
     if missing_paths:
         raise ExecutingSourceMismatch(
-            "the measurement executed product files its binding does not cover, so its identity "
-            f"claim is incomplete: {missing_paths}"
+            f"the measurement executed product files its binding does not cover, so its identity claim is incomplete: {missing_paths}"
         )
     bound_distributions = {_canonical_distribution(name) for name, _ in binding.dependency_files}
     missing_distributions = sorted(executed_distributions(recorder.site_top_levels) - bound_distributions)
     if missing_distributions:
         raise ExecutingSourceMismatch(
-            "the measurement executed installed distributions its binding does not cover: "
-            f"{missing_distributions}"
+            f"the measurement executed installed distributions its binding does not cover: {missing_distributions}"
         )
 
 
@@ -782,9 +764,7 @@ def run_child_measurement(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     absent = sorted(set(entry_source_paths(payload["entry"])) - set(measured.paths()))
     if absent:
-        raise ExecutingSourceMismatch(
-            f"the measured tree omits paths {payload['entry']!r} discovers its contract from: {absent}"
-        )
+        raise ExecutingSourceMismatch(f"the measured tree omits paths {payload['entry']!r} discovers its contract from: {absent}")
     identity = SourceTree(payload["identity_files"])
     # The issuer applies this entry's requirements; the bootstrap deliberately no longer
     # does, so the widening cannot be true here and absent on the public route.
@@ -816,8 +796,7 @@ def _locate_identity_text(path: str, roots: tuple[Path, ...]) -> str:
         if candidate.is_file():
             return candidate.read_text(encoding="utf-8")
     raise ExecutingSourceMismatch(
-        f"{path}: no declared import root holds this bound module, so its executing identity "
-        "cannot be established"
+        f"{path}: no declared import root holds this bound module, so its executing identity cannot be established"
     )
 
 
@@ -884,10 +863,7 @@ def run_fresh_measurement(
         )
     if completed.returncode != 0:
         detail = (completed.stderr.strip().splitlines() or ["<no stderr>"])[-1]
-        raise ExecutingSourceMismatch(
-            "the fresh measurement child interpreter refused or failed before producing "
-            "observations: " + detail
-        )
+        raise ExecutingSourceMismatch("the fresh measurement child interpreter refused or failed before producing observations: " + detail)
     result = json.loads(completed.stdout)
     binding = EnvironmentBinding.from_dict(result["binding"])
     if binding.source_fingerprint != spec.source_fingerprint:
@@ -895,14 +871,10 @@ def run_fresh_measurement(
     covered = {path for path, _, _ in binding.module_origins}
     missing = set(requirements.paths) - covered
     if missing:
-        raise ExecutingSourceMismatch(
-            f"the child returned a binding that omits required modules: {sorted(missing)}"
-        )
+        raise ExecutingSourceMismatch(f"the child returned a binding that omits required modules: {sorted(missing)}")
     absent = set(requirements.dependencies) - {name for name, _ in binding.dependency_files}
     if absent:
-        raise ExecutingSourceMismatch(
-            f"the child returned a binding that omits required dependencies: {sorted(absent)}"
-        )
+        raise ExecutingSourceMismatch(f"the child returned a binding that omits required dependencies: {sorted(absent)}")
     return binding, result["result"]
 
 
@@ -973,7 +945,12 @@ class MeasurementReuse:
         """The binding and result, and who measured them when this is a reuse (None when measured now)."""
         installed = _installed_dependencies(spec, entry)
         key = measurement_identity(
-            source=source, spec=spec, entry=entry, options=options, repository_root=repository_root, depth=depth,
+            source=source,
+            spec=spec,
+            entry=entry,
+            options=options,
+            repository_root=repository_root,
+            depth=depth,
             installed=installed,
         )
         earlier = self._taken.get(key)
@@ -982,13 +959,15 @@ class MeasurementReuse:
             reused = EnvironmentBinding.from_dict(stored_binding)
             # The earlier binding must describe the dependency files installed NOW, not only the same names.
             if dict(reused.dependency_files) != {name: installed[name] for name in spec.dependencies}:
-                raise ExecutingSourceMismatch(
-                    "reuse refused: the earlier binding's dependency files differ from the installed ones"
-                )
+                raise ExecutingSourceMismatch("reuse refused: the earlier binding's dependency files differ from the installed ones")
             return reused, copy.deepcopy(result), measured_by
         # A failure raises here and stores nothing: the next request measures again.
         binding, result = run_fresh_measurement(
-            source=source, spec=spec, entry=entry, options=options, repository_root=repository_root,
+            source=source,
+            spec=spec,
+            entry=entry,
+            options=options,
+            repository_root=repository_root,
         )
         self._taken[key] = (binding.to_dict(), copy.deepcopy(result), requester)
         return binding, result, None

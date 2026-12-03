@@ -47,7 +47,12 @@ def _probe(tmp_path: Path, arguments: tuple[str, ...], mark: str) -> tuple[int, 
         environment["OPTIMUS_TEST_RUN_CONTEXT_PROBE_MARK"] = mark
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", _TARGET, *arguments],
-        cwd=_ROOT, env=environment, capture_output=True, text=True, timeout=300, check=False,
+        cwd=_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
     )
     reported = json.loads(sentinel.read_text(encoding="utf-8")) if sentinel.is_file() else None
     return completed.returncode, reported, completed.stdout + completed.stderr
@@ -139,9 +144,7 @@ def _config(**changes: object) -> SimpleNamespace:
         (_config(test_run_context="passive"), ("passive", "requested")),
     ],
 )
-def test_the_classifier_never_compares_a_session_with_its_own_configuration(
-    config: SimpleNamespace, expected: tuple[str, str]
-) -> None:
+def test_the_classifier_never_compares_a_session_with_its_own_configuration(config: SimpleNamespace, expected: tuple[str, str]) -> None:
     assert run_context.classify(config) == expected
 
 
@@ -211,9 +214,7 @@ def test_real_ancestry_lists_only_running_processes_created_before_their_child()
     ],
     ids=["snapshot", "first-entry", "iteration", "open-denied", "open-error", "liveness", "liveness-87", "liveness-odd-answer"],
 )
-def test_a_failed_native_query_makes_the_parent_unknown(
-    monkeypatch: pytest.MonkeyPatch, replaced: dict[str, object], stopped: str
-) -> None:
+def test_a_failed_native_query_makes_the_parent_unknown(monkeypatch: pytest.MonkeyPatch, replaced: dict[str, object], stopped: str) -> None:
     _inject(monkeypatch, **replaced)
     assert run_context_windows.ancestors() == ([], stopped)
     assert _parent_status() == {"status": "UNKNOWN", "reason": stopped, "method": "validated_process_ancestry"}
@@ -306,7 +307,7 @@ def test_live_state_does_not_depend_on_the_exit_code() -> None:
     assert run_context_windows.process_identity(running.pid).live is False
 
 
-_COLLISION_SCRIPT = '''
+_COLLISION_SCRIPT = """
 import ctypes, json, sys
 from ctypes import wintypes
 from tools.testing import run_context_windows as native
@@ -326,7 +327,7 @@ print(json.dumps({
     "limits_read": bool(read), "existing_limit_flags": int(limits.Basic.LimitFlags),
     "second_call_same_owner": native.enroll(run_id) is owner,
 }))
-'''
+"""
 
 
 @_windows
@@ -335,8 +336,13 @@ def test_a_job_name_that_already_exists_is_rejected_without_changing_that_job(tm
     script.write_text(_COLLISION_SCRIPT, encoding="utf-8")
     run_id = f"20000101T000000-{os.getpid()}-{secrets.token_hex(3)}"
     completed = subprocess.run(
-        [sys.executable, str(script), run_id], cwd=_ROOT, env={**os.environ, "PYTHONPATH": str(_ROOT)},
-        capture_output=True, text=True, timeout=120, check=False,
+        [sys.executable, str(script), run_id],
+        cwd=_ROOT,
+        env={**os.environ, "PYTHONPATH": str(_ROOT)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     seen = json.loads(completed.stdout)
@@ -351,8 +357,13 @@ def test_a_job_name_that_already_exists_is_rejected_without_changing_that_job(tm
 def test_a_failed_enrolment_is_never_summarised_as_a_job(request: pytest.FixtureRequest) -> None:
     real = _context(request)
     failed = run_context.RunContext(
-        run_id=real.run_id, mode="active", reason="default_selection", record_dir=real.record_dir,
-        started_utc=real.started_utc, worktree=real.worktree, parent_run={"status": "UNKNOWN", "reason": "snapshot_failed"},
+        run_id=real.run_id,
+        mode="active",
+        reason="default_selection",
+        record_dir=real.record_dir,
+        started_utc=real.started_utc,
+        worktree=real.worktree,
+        parent_run={"status": "UNKNOWN", "reason": "snapshot_failed"},
         native={"supported": True, "attempted": True, "valid": False, "enrolled": False, "name_already_existed": True},
     )
     line = run_context.summary_line(failed, None)
@@ -397,8 +408,7 @@ _BREAKERS = {
     "root-missing": lambda record: record.pop("root"),
     "root-without-pid": lambda record: record["root"].pop("pid"),
     "root-without-creation-time": lambda record: record["root"].pop("creation_time"),
-    "member-without-creation-time": lambda record: record.update(
-        members={"ok": True, "complete": True, "identities": [{"pid": 1}]}),
+    "member-without-creation-time": lambda record: record.update(members={"ok": True, "complete": True, "identities": [{"pid": 1}]}),
     "parent-run-without-status": lambda record: record.update(parent_run={}),
 }
 
@@ -427,8 +437,14 @@ def test_the_reader_refuses_a_stored_record_outside_the_field_table(request: pyt
 def test_an_incomplete_registry_identity_is_refused_and_cannot_abort_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
     """A well-formed entry, filed under its own run ID, whose root has no process ID."""
     run_id = f"20000101T000000-123-{secrets.token_hex(3)}"
-    incomplete = {"schema": run_context_records.SCHEMA, "checkpoint": "start", "run_id": run_id, "mode": "active",
-                  "reason": "default_selection", "root": {"creation_time": 1}}
+    incomplete = {
+        "schema": run_context_records.SCHEMA,
+        "checkpoint": "start",
+        "run_id": run_id,
+        "mode": "active",
+        "reason": "default_selection",
+        "root": {"creation_time": 1},
+    }
     assert run_context_records.violation(incomplete) == "record.root.pid"
     assert run_context_records.violation({**incomplete, "root": {"pid": 123, "creation_time": None}}) is None
     planted = run_context_records.registry_root() / f"{run_id}.json"
@@ -458,7 +474,7 @@ def test_an_incomplete_registry_identity_is_refused_and_cannot_abort_discovery(m
 
 # --- A4: the child tripwire used at the two rebuilt-environment launch sites is itself sensitive.
 
-_TRIPWIRE_PROGRAM = '''
+_TRIPWIRE_PROGRAM = """
 import sys
 from optimus.acp import trusted_paths
 try:
@@ -466,7 +482,7 @@ try:
     print("RESOLVED")
 except BaseException as error:
     print("REFUSED=" + type(error).__name__)
-'''
+"""
 
 
 def _tripwire_child(tmp_path: Path, program: str, *, hooked: bool = False) -> tuple[str, Path]:
@@ -482,7 +498,13 @@ def _tripwire_child(tmp_path: Path, program: str, *, hooked: bool = False) -> tu
     else:
         environment = child_tripwire.environment(environment, record)
     completed = subprocess.run(
-        [sys.executable, str(script)], cwd=_ROOT, env=environment, capture_output=True, text=True, timeout=120, check=False,
+        [sys.executable, str(script)],
+        cwd=_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
     return completed.stdout + completed.stderr, record
 
@@ -496,7 +518,10 @@ def test_the_child_tripwire_records_and_refuses_a_real_adapter_request(tmp_path:
         output, record = _tripwire_child(tmp_path, _TRIPWIRE_PROGRAM, hooked=True)
     assert "REFUSED=" in output and "RESOLVED" not in output, output
     assert child_tripwire.observed(record) == {
-        "loaded": 1, "loaded_after_product_import": 0, "trusted_paths_imported": True, "real_adapter_calls": 1,
+        "loaded": 1,
+        "loaded_after_product_import": 0,
+        "trusted_paths_imported": True,
+        "real_adapter_calls": 1,
         "keyring_fail_selected": 1,
     }
     with pytest.raises(AssertionError, match="asked for the real known folders"):
@@ -514,8 +539,12 @@ def test_a_tripwire_that_is_missing_or_late_never_counts_as_a_clean_child(tmp_pa
     with pytest.raises(AssertionError, match="tripwire did not load first"):
         child_tripwire.assert_no_real_adapter_access(record)
     unconfigured = subprocess.run(
-        [sys.executable, "-c", child_tripwire.PRELUDE + "print('RAN')"], cwd=_ROOT, capture_output=True, text=True,
-        timeout=120, check=False,
+        [sys.executable, "-c", child_tripwire.PRELUDE + "print('RAN')"],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
         env=child_keyring.environment({name: value for name, value in os.environ.items() if name != child_tripwire.FILE_VARIABLE}),
     )
     assert unconfigured.returncode != 0 and "RAN" not in unconfigured.stdout
@@ -525,9 +554,18 @@ def test_a_tripwire_that_is_missing_or_late_never_counts_as_a_clean_child(tmp_pa
 def test_checkout_text_that_is_not_fit_to_persist_is_withheld_by_name(request: pytest.FixtureRequest, tmp_path: Path) -> None:
     real = _context(request)
     odd = run_context.RunContext(
-        run_id=real.run_id, mode=real.mode, reason=real.reason, record_dir=tmp_path, started_utc=real.started_utc,
-        worktree="C:\\w\\" + _sensitive("labelled"), branch="agent/" + _sensitive("assignment") + "/x", head="not-a-commit",
-        declared_agent=_sensitive("assignment"), root=real.root, parent_run=real.parent_run, native=real.native,
+        run_id=real.run_id,
+        mode=real.mode,
+        reason=real.reason,
+        record_dir=tmp_path,
+        started_utc=real.started_utc,
+        worktree="C:\\w\\" + _sensitive("labelled"),
+        branch="agent/" + _sensitive("assignment") + "/x",
+        head="not-a-commit",
+        declared_agent=_sensitive("assignment"),
+        root=real.root,
+        parent_run=real.parent_run,
+        native=real.native,
         guard_mode=real.guard_mode,
     )
     payload = run_context._payload(odd, checkpoint="start")  # noqa: SLF001
@@ -555,7 +593,11 @@ def test_a_forged_registry_entry_never_reaches_a_record_or_the_terminal(request:
         accepted = [entry["run_id"] for entry in run_context_records.registry_entries("none")[0]]
         completed = subprocess.run(
             [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "tests/unit/tools/test_run_context.py::test_probe_noop"],
-            cwd=_ROOT, capture_output=True, text=True, timeout=300, check=False,
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
         )
     finally:
         for path in planted:
@@ -578,14 +620,26 @@ def test_a_forged_registry_entry_never_reaches_a_record_or_the_terminal(request:
 def _start_payload(request: pytest.FixtureRequest, tmp_path: Path) -> dict[str, object]:
     real = _context(request)
     copy = run_context.RunContext(
-        run_id=real.run_id, mode=real.mode, reason=real.reason, record_dir=tmp_path, started_utc=real.started_utc,
-        worktree=real.worktree, branch=real.branch, head=real.head, declared_agent=real.declared_agent, root=real.root,
-        parent_run=real.parent_run, native=real.native, guard_mode=real.guard_mode,
+        run_id=real.run_id,
+        mode=real.mode,
+        reason=real.reason,
+        record_dir=tmp_path,
+        started_utc=real.started_utc,
+        worktree=real.worktree,
+        branch=real.branch,
+        head=real.head,
+        declared_agent=real.declared_agent,
+        root=real.root,
+        parent_run=real.parent_run,
+        native=real.native,
+        guard_mode=real.guard_mode,
     )
     return run_context._payload(copy, checkpoint="start")  # noqa: SLF001
 
 
-def test_a_refused_replace_is_retried_within_its_bound(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_refused_replace_is_retried_within_its_bound(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     payload, real_replace, attempts, waits = _start_payload(request, tmp_path), os.replace, [], []
 
     def refused(times: int):
@@ -594,6 +648,7 @@ def test_a_refused_replace_is_retried_within_its_bound(request: pytest.FixtureRe
             if len(attempts) <= times:
                 raise PermissionError(13, "Access is denied")
             real_replace(source, target)  # type: ignore[arg-type]
+
         return replace
 
     monkeypatch.setattr(run_context_records.time, "sleep", waits.append)

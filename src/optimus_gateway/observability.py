@@ -165,9 +165,7 @@ def _validate_trace_event(raw_event: Any, index: int) -> GatewayTraceEvent:
     for field_name in _OPTIONAL_IDENTITY_FIELDS:
         value = raw_event.get(field_name)
         if value is not None and not isinstance(value, str):
-            raise ObservabilityIngressError(
-                f"event at index {index} field {field_name} must be a string when present"
-            )
+            raise ObservabilityIngressError(f"event at index {index} field {field_name} must be a string when present")
         values[field_name] = value
     identity_keys = frozenset(_REQUIRED_IDENTITY_FIELDS) | frozenset(_OPTIONAL_IDENTITY_FIELDS)
     attributes = {key: raw_value for key, raw_value in raw_event.items() if key not in identity_keys}

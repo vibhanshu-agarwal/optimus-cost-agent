@@ -4,6 +4,7 @@ These models are consumed by both the local client and (in later tasks) the Gate
 server. Task 1 scope is limited to the shared Pydantic contracts and does not include
 Gateway server handlers, ACP dispatcher wiring, or the package/advisory service.
 """
+
 from decimal import Decimal
 
 import pytest
@@ -325,21 +326,13 @@ def test_advisory_record_requires_https_citations():
 
 
 def test_web_search_result_set_accepts_https_results():
-    result_set = WebSearchResultSet(
-        results=(
-            WebSearchResult(title="Docs", url="https://docs.example.com/a", snippet="text"),
-        )
-    )
+    result_set = WebSearchResultSet(results=(WebSearchResult(title="Docs", url="https://docs.example.com/a", snippet="text"),))
 
     assert result_set.results[0].url.host == "docs.example.com"
 
 
 def test_web_extract_result_set_carries_untrusted_content():
-    result_set = WebExtractResultSet(
-        items=(
-            WebExtractItem(url="https://docs.example.com/a", title="Docs", content="page text"),
-        )
-    )
+    result_set = WebExtractResultSet(items=(WebExtractItem(url="https://docs.example.com/a", title="Docs", content="page text"),))
 
     assert result_set.items[0].content == "page text"
 
@@ -518,17 +511,34 @@ def test_parse_gateway_tool_envelope_preserves_decimal_cost_on_success():
     assert isinstance(envelope.gateway_usage.cost_usd, Decimal)
 
 
-@pytest.mark.parametrize("result_type, result", [
-    (WebSearchResultSet, {"results": []}),
-    (WebExtractResultSet, {"items": []}),
-    (PackageLookupResult, {"package": "offline", "ecosystem": "pypi", "requested_version": None,
-                           "latest_version": "1.0", "versions": [], "citations": ["https://offline.invalid/package"]}),
-    (SecurityAdvisoryResult, {"identifier": "CVE-2026-12345", "ecosystem": "npm", "version": "1.0", "advisories": []}),
-])
+@pytest.mark.parametrize(
+    "result_type, result",
+    [
+        (WebSearchResultSet, {"results": []}),
+        (WebExtractResultSet, {"items": []}),
+        (
+            PackageLookupResult,
+            {
+                "package": "offline",
+                "ecosystem": "pypi",
+                "requested_version": None,
+                "latest_version": "1.0",
+                "versions": [],
+                "citations": ["https://offline.invalid/package"],
+            },
+        ),
+        (SecurityAdvisoryResult, {"identifier": "CVE-2026-12345", "ecosystem": "npm", "version": "1.0", "advisories": []}),
+    ],
+)
 def test_runtime_envelope_specialization_validates_nested_result(result_type, result):
-    body = {"tool_class": "package_and_advisory_metadata", "policy_signal": "SECURITY_OR_CVE_CHECK",
-            "run_id": "offline-run", "result": result, "provenance": {"search_id": None, "source_urls": []},
-            "gateway_usage": _usage().model_dump(mode="json")}
+    body = {
+        "tool_class": "package_and_advisory_metadata",
+        "policy_signal": "SECURITY_OR_CVE_CHECK",
+        "run_id": "offline-run",
+        "result": result,
+        "provenance": {"search_id": None, "source_urls": []},
+        "gateway_usage": _usage().model_dump(mode="json"),
+    }
     envelope = parse_gateway_tool_envelope(body, result_type)
     assert type(envelope.result) is result_type
     assert envelope.gateway_usage.cost_usd == Decimal("0.001")

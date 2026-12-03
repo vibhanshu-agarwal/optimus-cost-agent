@@ -130,9 +130,7 @@ def validate_manifest(
 
         service_mode = str(raw.get("service_mode", "")).lower()
         service_identity = str(raw["service_identity"]).lower()
-        if service_mode in MOCK_SERVICE_MARKERS or any(
-            marker in service_identity for marker in MOCK_SERVICE_MARKERS
-        ):
+        if service_mode in MOCK_SERVICE_MARKERS or any(marker in service_identity for marker in MOCK_SERVICE_MARKERS):
             if passed_flag is True or status == "passed":
                 raise VerificationError(
                     "mocked_service_marked_passed",

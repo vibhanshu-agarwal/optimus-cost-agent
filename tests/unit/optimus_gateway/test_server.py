@@ -237,7 +237,10 @@ def test_every_model_request_outcome_is_logged_to_the_gateway_log(monkeypatch: p
         _stop_server(server, thread)
 
     lines = [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
-    assert [(line["path"], line["status"], line["code"]) for line in lines] == [("/v1/responses", 422, "X"), ("/v1/chat/completions", 422, "X")]
+    assert [(line["path"], line["status"], line["code"]) for line in lines] == [
+        ("/v1/responses", 422, "X"),
+        ("/v1/chat/completions", 422, "X"),
+    ]
     assert all("request_body_echo" not in line for line in lines)
 
 
@@ -329,8 +332,17 @@ def test_config_built_metadata_routes_work_without_search_and_preserve_controls(
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert request["package"] == {"name": "example", "ecosystem": "PyPI"}
             calls.append(("POST", self.path))
-            self.reply({"vulns": [{"id": "GHSA-1234-5678-abcd", "summary": "Unit advisory",
-                                   "references": [{"url": "https://osv.dev/GHSA-1234-5678-abcd"}]}]})
+            self.reply(
+                {
+                    "vulns": [
+                        {
+                            "id": "GHSA-1234-5678-abcd",
+                            "summary": "Unit advisory",
+                            "references": [{"url": "https://osv.dev/GHSA-1234-5678-abcd"}],
+                        }
+                    ]
+                }
+            )
 
         def reply(self, payload):
             raw = json.dumps(payload).encode()
@@ -353,9 +365,15 @@ def test_config_built_metadata_routes_work_without_search_and_preserve_controls(
     upstream_thread = threading.Thread(target=upstream.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     upstream_thread.start()
     base_url = f"https://127.0.0.1:{upstream.server_port}"
-    config = dataclasses.replace(_config(), tavily_api_key=None, tool_redis_url="redis://unused-unit-boundary/0",
-                                 tool_allowed_domains=("pypi.org", "osv.dev"), tool_max_calls_per_tool=2,
-                                 pypi_base_url=base_url, osv_base_url=base_url)
+    config = dataclasses.replace(
+        _config(),
+        tavily_api_key=None,
+        tool_redis_url="redis://unused-unit-boundary/0",
+        tool_allowed_domains=("pypi.org", "osv.dev"),
+        tool_max_calls_per_tool=2,
+        pypi_base_url=base_url,
+        osv_base_url=base_url,
+    )
     try:
         server, thread, host, port = _start_server(config=config)
         try:
@@ -375,8 +393,13 @@ def test_config_built_metadata_routes_work_without_search_and_preserve_controls(
                 assert (status, body) == (404, {"error": "not found"})
             status, body = _post_json(host, port, "/v1/tools/package/lookup", body=json.dumps(package))
             assert status == 429 and body["rule_id"] == "CALL_CAP_EXCEEDED"
-            status, _ = _post_json(host, port, "/v1/tools/package/lookup", body=json.dumps(package),
-                                   headers={"Authorization": "Bearer wrong", "Content-Type": "application/json"})
+            status, _ = _post_json(
+                host,
+                port,
+                "/v1/tools/package/lookup",
+                body=json.dumps(package),
+                headers={"Authorization": "Bearer wrong", "Content-Type": "application/json"},
+            )
             assert status == 401
             assert calls == [("GET", "/pypi/example/json"), ("POST", "/v1/query")]
         finally:
@@ -838,7 +861,9 @@ def test_each_host_request_runs_under_the_gateway_request_budget():
 
     class _BudgetProbe(_SmokeUpstreamClient):
         def create_message(self, *, model: str, input_text: str) -> ProviderMessageResult:
-            seen.append((request_budget_admits(GATEWAY_REQUEST_BUDGET_SECONDS - 1), request_budget_admits(GATEWAY_REQUEST_BUDGET_SECONDS + 1)))
+            seen.append(
+                (request_budget_admits(GATEWAY_REQUEST_BUDGET_SECONDS - 1), request_budget_admits(GATEWAY_REQUEST_BUDGET_SECONDS + 1))
+            )
             return super().create_message(model=model, input_text=input_text)
 
     server, thread, host, port = _start_server(upstream_client=_BudgetProbe())

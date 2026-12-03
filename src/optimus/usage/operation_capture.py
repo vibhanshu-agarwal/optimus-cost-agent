@@ -41,7 +41,9 @@ def captured_operation(
     response: GatewayResponse | None = None
     failure: BaseException | None = None
     try:
-        intent = CaptureIntent(turn_id=turn_id, host_request_id=base, stage="operation", purpose=f"operation.{kind}", requested_model=requested_model)
+        intent = CaptureIntent(
+            turn_id=turn_id, host_request_id=base, stage="operation", purpose=f"operation.{kind}", requested_model=requested_model
+        )
         with capturing(intent):
             response = call()
     except BaseException as exc:
@@ -56,8 +58,15 @@ def captured_operation(
     return response
 
 
-def _settle(settlement: TurnSettlement, turn_id: str, base: str, session_id: str | None, requested_model: str | None,
-            response: GatewayResponse | None, failure: BaseException | None) -> GatewayFailureReason | None:
+def _settle(
+    settlement: TurnSettlement,
+    turn_id: str,
+    base: str,
+    session_id: str | None,
+    requested_model: str | None,
+    response: GatewayResponse | None,
+    failure: BaseException | None,
+) -> GatewayFailureReason | None:
     integrity = False
     accepted_usage = False
     all_receipts_accepted = True

@@ -1,4 +1,5 @@
 """Ordering is FIFO admission; physical completion remains separately owned."""
+
 from __future__ import annotations
 
 import asyncio
@@ -85,20 +86,43 @@ async def test_cancel_during_physical_progress_drain_finalizes_real_turn(tmp_pat
 
     class Runner:
         def run(self, request, *, planning_progress_observer=None, **kwargs):
-            planning_progress_observer(PlanningProgressEvent(run_id=request.run_id, session_id=request.session_id,
-                settled_turn=1, max_planning_turns=1))
-            return AgentRunResult(run_id=request.run_id, session_id=request.session_id,
-                execution_mode=request.execution_mode, status=AgentRunStatus.COMPLETED,
-                final_state="COMPLETED", output_text="answer", tool_calls=(), total_cost_usd=Decimal("0"),
-                mutation_count=0, provider_keys_resolvable=())
+            planning_progress_observer(
+                PlanningProgressEvent(run_id=request.run_id, session_id=request.session_id, settled_turn=1, max_planning_turns=1)
+            )
+            return AgentRunResult(
+                run_id=request.run_id,
+                session_id=request.session_id,
+                execution_mode=request.execution_mode,
+                status=AgentRunStatus.COMPLETED,
+                final_state="COMPLETED",
+                output_text="answer",
+                tool_calls=(),
+                total_cost_usd=Decimal("0"),
+                mutation_count=0,
+                provider_keys_resolvable=(),
+            )
 
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(Runner()), workspace_root=tmp_path,
-        sessions=InMemoryAcpSpecSessionStore(), outbound=Outbound(), settlement_sink=settlements.append)
-    response = await adapter.handle_client_request({"jsonrpc": "2.0", "id": 1, "method": "session/new",
-        "params": {"cwd": str(tmp_path), "mcpServers": []}})
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(Runner()),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=Outbound(),
+        settlement_sink=settlements.append,
+    )
+    response = await adapter.handle_client_request(
+        {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
+    )
     session = response.response["result"]["sessionId"]
-    call = asyncio.create_task(adapter.handle_client_request({"jsonrpc": "2.0", "id": 2, "method": "session/prompt",
-        "params": {"sessionId": session, "prompt": [{"type": "text", "text": "Explain"}]}}))
+    call = asyncio.create_task(
+        adapter.handle_client_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/prompt",
+                "params": {"sessionId": session, "prompt": [{"type": "text", "text": "Explain"}]},
+            }
+        )
+    )
     try:
         await asyncio.wait_for(drain_entered.wait(), 3)
         assert not physical.done() and session in adapter._active_turns
@@ -294,25 +318,47 @@ async def test_real_prompt_branch_waits_for_progress_admission(tmp_path, branch)
     class Runner:
         def run(self, request, *, planning_progress_observer=None, **kwargs):
             assert planning_progress_observer is not None
-            planning_progress_observer(PlanningProgressEvent(run_id=request.run_id, session_id=request.session_id,
-                settled_turn=1, max_planning_turns=1))
+            planning_progress_observer(
+                PlanningProgressEvent(run_id=request.run_id, session_id=request.session_id, settled_turn=1, max_planning_turns=1)
+            )
             if branch == "failure":
                 raise RuntimeError("owned planner failure")
-            return AgentRunResult(run_id=request.run_id, session_id=request.session_id, execution_mode=request.execution_mode,
+            return AgentRunResult(
+                run_id=request.run_id,
+                session_id=request.session_id,
+                execution_mode=request.execution_mode,
                 status=AgentRunStatus.AWAITING_APPROVAL if branch == "permission" else AgentRunStatus.COMPLETED,
-                final_state="AWAITING_APPROVAL" if branch == "permission" else "COMPLETED", output_text="answer",
-                tool_calls=(), total_cost_usd=Decimal("0"), mutation_count=0, provider_keys_resolvable=(),
-                plan_hash="fixture-plan" if branch == "permission" else None)
+                final_state="AWAITING_APPROVAL" if branch == "permission" else "COMPLETED",
+                output_text="answer",
+                tool_calls=(),
+                total_cost_usd=Decimal("0"),
+                mutation_count=0,
+                provider_keys_resolvable=(),
+                plan_hash="fixture-plan" if branch == "permission" else None,
+            )
 
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(Runner()), workspace_root=tmp_path,
-        sessions=InMemoryAcpSpecSessionStore(), outbound=Outbound())
-    response = await adapter.handle_client_request({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(Runner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=Outbound()
+    )
+    response = await adapter.handle_client_request(
+        {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
+    )
     session = response.response["result"]["sessionId"]
     if branch == "chat":
-        await adapter.handle_client_request({"jsonrpc": "2.0", "id": 2, "method": "session/set_mode", "params": {"sessionId": session, "modeId": "chat"}})
+        await adapter.handle_client_request(
+            {"jsonrpc": "2.0", "id": 2, "method": "session/set_mode", "params": {"sessionId": session, "modeId": "chat"}}
+        )
     frames.clear()
-    call = asyncio.create_task(adapter.handle_client_request({"jsonrpc": "2.0", "id": 3, "method": "session/prompt",
-        "params": {"sessionId": session, "prompt": [{"type": "text", "text": "Explain"}]}}))
+    call = asyncio.create_task(
+        adapter.handle_client_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {"sessionId": session, "prompt": [{"type": "text", "text": "Explain"}]},
+            }
+        )
+    )
     try:
         await asyncio.wait_for(entered.wait(), 2)
         await loop_turn()
@@ -348,8 +394,11 @@ async def test_reader_eof_during_held_progress_flush_keeps_custody_without_later
     class Runner:
         def run(self, request, *, planning_progress_observer=None, **kwargs):
             def offer(settled_turn):
-                planning_progress_observer(PlanningProgressEvent(run_id=request.run_id, session_id=request.session_id,
-                    settled_turn=settled_turn, max_planning_turns=3))
+                planning_progress_observer(
+                    PlanningProgressEvent(
+                        run_id=request.run_id, session_id=request.session_id, settled_turn=settled_turn, max_planning_turns=3
+                    )
+                )
 
             offer(1)
             assert offer_second.wait(5), "fixture must release its own worker"
@@ -360,10 +409,19 @@ async def test_reader_eof_during_held_progress_flush_keeps_custody_without_later
             loop.call_soon_threadsafe(late_offered.set)
             assert finish.wait(5), "fixture must release its own worker"
             # Approval-bound, so an un-suppressed return would reach the wire as plan, permission and response.
-            return AgentRunResult(run_id=request.run_id, session_id=request.session_id,
-                execution_mode=request.execution_mode, status=AgentRunStatus.AWAITING_APPROVAL,
-                final_state="AWAITING_APPROVAL", output_text="answer", tool_calls=(), total_cost_usd=Decimal("0"),
-                mutation_count=0, provider_keys_resolvable=(), plan_hash="fixture-plan")
+            return AgentRunResult(
+                run_id=request.run_id,
+                session_id=request.session_id,
+                execution_mode=request.execution_mode,
+                status=AgentRunStatus.AWAITING_APPROVAL,
+                final_state="AWAITING_APPROVAL",
+                output_text="answer",
+                tool_calls=(),
+                total_cost_usd=Decimal("0"),
+                mutation_count=0,
+                provider_keys_resolvable=(),
+                plan_hash="fixture-plan",
+            )
 
     h = ServerTurn(tmp_path, monkeypatch, Runner())
     try:

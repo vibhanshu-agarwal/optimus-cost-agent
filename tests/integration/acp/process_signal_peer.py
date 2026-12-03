@@ -1,4 +1,5 @@
 """Contained signal peer: no parent-console attachment or host-process signalling."""
+
 from __future__ import annotations
 
 import ctypes
@@ -132,8 +133,7 @@ def serve_peer(workspace: Path, mode: str, scenario: str, packages: str, root: s
     def with_worker(adapter, *args, **kwargs):
         original_init(adapter, *args, **kwargs)
         session = adapter._sessions.create(cwd=workspace)
-        turn = AcpPromptTurn(session_id=session.session_id, turn_seq=1,
-            turn_control=TurnControl(session_id=session.session_id, turn_seq=1))
+        turn = AcpPromptTurn(session_id=session.session_id, turn_seq=1, turn_control=TurnControl(session_id=session.session_id, turn_seq=1))
         worker_tasks.append(asyncio.create_task(adapter._in_worker(session, turn, worker)))
 
     async def held_close(adapter):
@@ -176,11 +176,24 @@ def serve_peer(workspace: Path, mode: str, scenario: str, packages: str, root: s
     watcher.start()
     try:
         with signal_handlers(lifecycle):
-            code = asyncio.run(_run_serving_process(configured.server, lifecycle=lifecycle, framed=framed,
-                reader=reader, writer=writer, observation_seconds=0.25))
-        mark("result.json", {"code": code, "reason": lifecycle.reason, "state": lifecycle.state,
-            "complete": lifecycle.observation.complete, "pending": lifecycle.observation.pending,
-            "signals": lifecycle.signal_count, "attempts": attempts, "worker_calls": worker_calls})
+            code = asyncio.run(
+                _run_serving_process(
+                    configured.server, lifecycle=lifecycle, framed=framed, reader=reader, writer=writer, observation_seconds=0.25
+                )
+            )
+        mark(
+            "result.json",
+            {
+                "code": code,
+                "reason": lifecycle.reason,
+                "state": lifecycle.state,
+                "complete": lifecycle.observation.complete,
+                "pending": lifecycle.observation.pending,
+                "signals": lifecycle.signal_count,
+                "attempts": attempts,
+                "worker_calls": worker_calls,
+            },
+        )
         return code
     finally:
         watcher_stop.set()

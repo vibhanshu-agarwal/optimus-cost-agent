@@ -85,8 +85,7 @@ def build_session_mode_state(*, current_mode_id: str) -> dict[str, Any]:
     return {
         "currentModeId": current_mode_id,
         "availableModes": [
-            {"id": mode_id, "name": name, "description": description}
-            for mode_id, name, description in SESSION_MODE_CHOICES
+            {"id": mode_id, "name": name, "description": description} for mode_id, name, description in SESSION_MODE_CHOICES
         ],
     }
 
@@ -101,8 +100,7 @@ def build_mode_config_options(*, current_mode_id: str) -> list[dict[str, Any]]:
             "type": "select",
             "currentValue": current_mode_id,
             "options": [
-                {"value": mode_id, "name": name, "description": description}
-                for mode_id, name, description in SESSION_MODE_CHOICES
+                {"value": mode_id, "name": name, "description": description} for mode_id, name, description in SESSION_MODE_CHOICES
             ],
         }
     ]
@@ -126,10 +124,7 @@ def build_config_option_update_notification(*, session_id: str, config_options: 
 def build_planning_progress_message(*, settled_turn: int, max_planning_turns: int, read_request_count: int) -> str:
     if read_request_count:
         range_label = "range" if read_request_count == 1 else "ranges"
-        return (
-            f"Planning turn {settled_turn} of {max_planning_turns}: "
-            f"reading {read_request_count} guarded {range_label}."
-        )
+        return f"Planning turn {settled_turn} of {max_planning_turns}: reading {read_request_count} guarded {range_label}."
     return f"Planning turn {settled_turn} of {max_planning_turns}."
 
 
@@ -277,6 +272,7 @@ def build_client_mcp_permission_params(
             "reviewHint": "optimus-trust mcp review",
         },
     }
+
 
 def tool_kind_for_name(tool_name: str) -> str:
     return {

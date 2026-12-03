@@ -77,16 +77,12 @@ class EntryRequirements:
     dependencies: tuple[str, ...]
 
 
-def _h5_shutdown_schedule(
-    *, source: SourceTree, execution: VerifiedExecution, options: Mapping[str, Any]
-) -> dict[str, Any]:
+def _h5_shutdown_schedule(*, source: SourceTree, execution: VerifiedExecution, options: Mapping[str, Any]) -> dict[str, Any]:
     from .shutdown import discover_shutdown_inventory, shutdown_schedule_observations
 
     repeats = int(options.get("repeats", 1))
     inventory = discover_shutdown_inventory(source, overlay=source)
-    observations = shutdown_schedule_observations(
-        inventory=inventory, repeats=repeats, source=source, execution=execution
-    )
+    observations = shutdown_schedule_observations(inventory=inventory, repeats=repeats, source=source, execution=execution)
     identifiers = sorted({record.close_path_id for record in inventory.resources if record.schedule_applicable})
     return {
         "inventory": {
@@ -97,15 +93,11 @@ def _h5_shutdown_schedule(
             "resources": [record.to_dict() for record in inventory.resources],
         },
         "inventory_identifiers": identifiers,
-        "observations": [
-            {**asdict(item), "observation_id": item.close_path_id} for item in observations
-        ],
+        "observations": [{**asdict(item), "observation_id": item.close_path_id} for item in observations],
     }
 
 
-def _h9_connection_health(
-    *, source: SourceTree, execution: VerifiedExecution, options: Mapping[str, Any]
-) -> dict[str, Any]:
+def _h9_connection_health(*, source: SourceTree, execution: VerifiedExecution, options: Mapping[str, Any]) -> dict[str, Any]:
     from .queue_policy import (
         HealthScenario,
         connection_health_observations,
@@ -119,9 +111,7 @@ def _h9_connection_health(
     # DISCOVERED in the measured source. An inventory from another tree names other lines,
     # so its rows cannot be passed off as these.
     surface = health_probe_surface(inventory)
-    observations = connection_health_observations(
-        inventory=inventory, source=source, execution=execution
-    )
+    observations = connection_health_observations(inventory=inventory, source=source, execution=execution)
     # The scenario universe is the ENUM, not the scenarios that happened to be observed.
     # Deriving it from the rows would let the observations decide which observations are
     # admissible, which is the circularity the retained-evidence contract exists to break.
@@ -135,16 +125,11 @@ def _h9_connection_health(
             **inventory.to_dict(),
         },
         "inventory_identifiers": [f"{surface}|{scenario}" for scenario in scenarios],
-        "observations": [
-            {**item.to_dict(), "observation_id": f"{surface}|{item.scenario.value}"}
-            for item in observations
-        ],
+        "observations": [{**item.to_dict(), "observation_id": f"{surface}|{item.scenario.value}"} for item in observations],
     }
 
 
-def _identity_echo_bound_modules(
-    *, source: SourceTree, execution: VerifiedExecution, options: Mapping[str, Any]
-) -> dict[str, Any]:
+def _identity_echo_bound_modules(*, source: SourceTree, execution: VerifiedExecution, options: Mapping[str, Any]) -> dict[str, Any]:
     """Report what the verified child actually loaded, module by module.
 
     A self-check rather than a product measurement: it exists so the execution-identity
@@ -160,25 +145,23 @@ def _identity_echo_bound_modules(
     for path, origin, digest in execution.binding.module_origins:
         module = importlib.import_module(path.removesuffix(".py").replace("/", ".").removeprefix("src."))
         cached = getattr(module, "__cached__", None)
-        rows.append({
-            "observation_id": path,
-            "origin": origin,
-            "digest": digest,
-            # The RELATIONSHIP, not the path. The private cache is a fresh temporary
-            # directory on every run, so retaining its absolute path would make identical
-            # measurements produce different evidence -- and the path is not the claim
-            # anyway. The claim is that nothing was loaded from a cache we did not create.
-            "cached_under_private_prefix": (
-                cached is not None and Path(cached).resolve().is_relative_to(private_cache)
-            ),
-            # Module-level string constants the caller can use to prove WHICH text ran,
-            # as opposed to which text is on disk.
-            "constants": {
-                name: value
-                for name, value in sorted(vars(module).items())
-                if name.startswith("PLAN1126_") and isinstance(value, str)
-            },
-        })
+        rows.append(
+            {
+                "observation_id": path,
+                "origin": origin,
+                "digest": digest,
+                # The RELATIONSHIP, not the path. The private cache is a fresh temporary
+                # directory on every run, so retaining its absolute path would make identical
+                # measurements produce different evidence -- and the path is not the claim
+                # anyway. The claim is that nothing was loaded from a cache we did not create.
+                "cached_under_private_prefix": (cached is not None and Path(cached).resolve().is_relative_to(private_cache)),
+                # Module-level string constants the caller can use to prove WHICH text ran,
+                # as opposed to which text is on disk.
+                "constants": {
+                    name: value for name, value in sorted(vars(module).items()) if name.startswith("PLAN1126_") and isinstance(value, str)
+                },
+            }
+        )
     identifiers = sorted(row["observation_id"] for row in rows)
     return {
         "inventory": {"kind": "bound-modules", "paths": identifiers},
@@ -187,9 +170,7 @@ def _identity_echo_bound_modules(
     }
 
 
-def _s1_serving_custody(
-    *, source: SourceTree, execution: VerifiedExecution, options: Mapping[str, Any]
-) -> dict[str, Any]:
+def _s1_serving_custody(*, source: SourceTree, execution: VerifiedExecution, options: Mapping[str, Any]) -> dict[str, Any]:
     """Seam 2, checkpoint B: S1 serving custody, derived from source AND demonstrated wiring."""
     from .serving_custody import (
         CustodyScenario,
@@ -290,7 +271,9 @@ _ENTRIES: dict[str, Callable[..., dict[str, Any]]] = {
 
 _REQUIRED_PATHS: dict[str, tuple[str, ...]] = {
     "h5.shutdown_schedule": (
-        *_GATE_PATHS, *_REDIS_RUNTIME_PATHS, *_H5_PROBE_EXECUTES,
+        *_GATE_PATHS,
+        *_REDIS_RUNTIME_PATHS,
+        *_H5_PROBE_EXECUTES,
         "tools/plan1126_runtime_audit/shutdown.py",
         # P11-FU-33: the schedule's detection-time capture, shared with the test helpers.
         "tools/concurrency_capture.py",
@@ -298,7 +281,9 @@ _REQUIRED_PATHS: dict[str, tuple[str, ...]] = {
     "h9.connection_health": (*_GATE_PATHS, *_REDIS_RUNTIME_PATHS, "tools/plan1126_runtime_audit/queue_policy.py"),
     "identity.echo_bound_modules": _GATE_PATHS,
     "s1.serving_custody": (
-        *_GATE_PATHS, *_REDIS_RUNTIME_PATHS, *_S1_PROBE_EXECUTES,
+        *_GATE_PATHS,
+        *_REDIS_RUNTIME_PATHS,
+        *_S1_PROBE_EXECUTES,
         "tools/plan1126_runtime_audit/serving_custody.py",
     ),
 }

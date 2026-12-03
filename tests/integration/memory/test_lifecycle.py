@@ -95,8 +95,11 @@ def _saved_pair(service: memory_store.MemoryStoreService, project: str, token: i
     """An item with two versions carrying an encoded canary, and a control item that must survive everywhere."""
     canary, control = f"Zebra-Ü-{uuid.uuid4().hex}", f"Kept-é-{uuid.uuid4().hex}"
     item, other = "m-0123456789abcdef", "m-00000000000000aa"
-    for event in (_event(item, statement=f"Never {canary} v1"), _event(item, 2, statement=f"Never {canary} v2", title=f"t {canary}"),
-                  _event(other, statement=f"Keep {control}")):
+    for event in (
+        _event(item, statement=f"Never {canary} v1"),
+        _event(item, 2, statement=f"Never {canary} v2", title=f"t {canary}"),
+        _event(other, statement=f"Keep {control}"),
+    ):
         code, reply = _append(service, project, token, event)
         assert code == 200 and reply["durable_state"] == "confirmed", reply
     return item, _stored(canary), _stored(control)
@@ -164,7 +167,8 @@ def test_a_file_the_rewrite_left_behind_holds_the_purge_pending_until_it_is_gone
 
 
 def test_a_purge_interrupted_before_its_transaction_sends_nothing_and_a_retry_finishes_it(
-        visible: Provisioned, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    visible: Provisioned, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     service, project = _service(visible, tmp_path), _project()
     token = _lease(service, project)
     item, canary, control = _saved_pair(service, project, token)
@@ -184,7 +188,8 @@ def test_a_purge_interrupted_before_its_transaction_sends_nothing_and_a_retry_fi
 
 
 def test_a_redis_killed_between_the_tombstone_and_its_fsync_proof_is_finished_by_a_retry(
-        visible: Provisioned, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    visible: Provisioned, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     service, project = _service(visible, tmp_path), _project()
     token = _lease(service, project)
     item, canary, control = _saved_pair(service, project, token)
@@ -248,7 +253,8 @@ def test_an_expired_lease_is_fenced_out_by_the_next_holder(visible: Provisioned,
 
 
 def test_a_save_whose_fsync_proof_was_cut_by_a_kill_is_reconciled_by_its_retry(
-        visible: Provisioned, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    visible: Provisioned, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     service, project = _service(visible, tmp_path), _project()
     token = _lease(service, project)
     plain = memory_store.waitaof_local
@@ -343,10 +349,14 @@ def test_a_redis_killed_during_the_rewrite_or_the_snapshot_starts_the_disk_step_
             time.sleep(0.05)
         _restart(provisioned)
         _until_held(service, project, item, ("unexpected_files",))
-        left = docker("exec", CONTAINER, "find", "/data", "-maxdepth", "1", "-name", "temp-*", "-print", "-delete", check=True).stdout.split()
+        left = docker(
+            "exec", CONTAINER, "find", "/data", "-maxdepth", "1", "-name", "temp-*", "-print", "-delete", check=True
+        ).stdout.split()
         assert left, "the killed fork left no working file"  # what the operator removes, guided by the reason
         _until_completed(service, project, item, seconds=180)
-        runs = {entry.get("run_id") for entry in service._store._purge_journal.entries(memory_store.MemoryStore._project_hash(project), item)}
+        runs = {
+            entry.get("run_id") for entry in service._store._purge_journal.entries(memory_store.MemoryStore._project_hash(project), item)
+        }
         assert len(runs - {None}) == 2  # the disk step began again under the restarted Redis
         _assert_erased(provisioned, project, canary, control)
 

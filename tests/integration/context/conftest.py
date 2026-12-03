@@ -49,10 +49,28 @@ def settings(tmp: Path) -> dict[str, Any]:
     probe = tmp / "probe"
     probe.mkdir(exist_ok=True)
     _fake_artifact(repository="test/repository", revision="abc", target=probe)
-    embedding = {"model": "test/model", "source": "test", "repository": "test/repository", "revision": "abc", "licence": "MIT",
-                 "dimensions": 8, "max_input_tokens": 16, "artifact_directory": "model", "artifact_sha256": artifact_digest(probe)}
-    return {"image": IMAGE, "container": CONTAINER, "volume": VOLUME, "host": "127.0.0.1", "port": PORT, "user": "optimus-index",
-            "maxmemory_mb": 512, "artifact_megabytes": 1, "embedding": embedding}  # 1 GiB in all, with the container's headroom: the released cap
+    embedding = {
+        "model": "test/model",
+        "source": "test",
+        "repository": "test/repository",
+        "revision": "abc",
+        "licence": "MIT",
+        "dimensions": 8,
+        "max_input_tokens": 16,
+        "artifact_directory": "model",
+        "artifact_sha256": artifact_digest(probe),
+    }
+    return {
+        "image": IMAGE,
+        "container": CONTAINER,
+        "volume": VOLUME,
+        "host": "127.0.0.1",
+        "port": PORT,
+        "user": "optimus-index",
+        "maxmemory_mb": 512,
+        "artifact_megabytes": 1,
+        "embedding": embedding,
+    }  # 1 GiB in all, with the container's headroom: the released cap
 
 
 @dataclass
@@ -70,7 +88,9 @@ class Provisioned:
 
 def setup_config(tmp: Path) -> tuple[Path, MemoryIndexConfig, str]:
     keyring = FakeKeyring()
-    run_setup(tmp, lock_root=tmp, keyring_backend=keyring, confirm=lambda _description: True, download=_fake_artifact, defaults=settings(tmp))
+    run_setup(
+        tmp, lock_root=tmp, keyring_backend=keyring, confirm=lambda _description: True, download=_fake_artifact, defaults=settings(tmp)
+    )
     root = memory_index_root(tmp)
     _literal, config, _refusal = read(root)
     assert config is not None

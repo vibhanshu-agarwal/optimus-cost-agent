@@ -65,9 +65,7 @@ class LaunchAuditEvent:
     diagnostic_grant_state: str
     sanitizer_rule_counts: dict[str, int] = field(default_factory=dict)
     final_reason_code: str = "AUTHORIZED"
-    event_type: Literal["authorization", "approval_migration", "workspace_revalidation_failure"] = (
-        "authorization"
-    )
+    event_type: Literal["authorization", "approval_migration", "workspace_revalidation_failure"] = "authorization"
     workspace_identity_disposition: str = "equal"
     workspace_identity_attempts: tuple[dict[str, object], ...] = ()
     approval_migration_disposition: str = "none"
@@ -108,12 +106,8 @@ def append_launch_audit_event(event: LaunchAuditEvent, *, runtime_root: Path) ->
     # like "exact_secret_replacement" are rule identifiers, not secrets) are
     # left untouched so the blanket dict-key heuristic doesn't misfire on
     # this module's own vocabulary and corrupt otherwise value-free counts.
-    payload["rejected_names"] = sanitize_for_persistence(
-        payload["rejected_names"], known_secrets=()
-    ).value
-    payload["setting_decisions"] = sanitize_for_persistence(
-        payload["setting_decisions"], known_secrets=()
-    ).value
+    payload["rejected_names"] = sanitize_for_persistence(payload["rejected_names"], known_secrets=()).value
+    payload["setting_decisions"] = sanitize_for_persistence(payload["setting_decisions"], known_secrets=()).value
     # Sanitize rule-count VALUES (not keys — rule identifiers like
     # "exact_secret_replacement" are the plan's own vocabulary, not
     # secrets). Any non-int value routes through the sanitizer's
@@ -124,8 +118,7 @@ def append_launch_audit_event(event: LaunchAuditEvent, *, runtime_root: Path) ->
         for key, value in payload["sanitizer_rule_counts"].items()
     }
     payload["workspace_identity_attempts"] = [
-        sanitize_for_persistence(attempt, known_secrets=()).value
-        for attempt in payload["workspace_identity_attempts"]
+        sanitize_for_persistence(attempt, known_secrets=()).value for attempt in payload["workspace_identity_attempts"]
     ]
 
     try:
@@ -176,9 +169,7 @@ def _serialize_event(event: LaunchAuditEvent) -> dict[str, Any]:
         "final_reason_code": event.final_reason_code,
         "event_type": event.event_type,
         "workspace_identity_disposition": event.workspace_identity_disposition,
-        "workspace_identity_attempts": [
-            _bounded_attempt_summary(attempt) for attempt in event.workspace_identity_attempts
-        ],
+        "workspace_identity_attempts": [_bounded_attempt_summary(attempt) for attempt in event.workspace_identity_attempts],
         "approval_migration_disposition": event.approval_migration_disposition,
         "inherited_trust": event.inherited_trust,
     }

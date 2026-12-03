@@ -47,7 +47,9 @@ def _spawned_args(tmp_path, monkeypatch: pytest.MonkeyPatch, **extra: object) ->
     local_infra.ensure_local_gateway(
         gateway_url="http://127.0.0.1:8765",
         provider_credentials=ProviderCredentialResolution(
-            secrets=ProviderSecrets(provider="openrouter", model_provider_api_key="sk-or-test"),  # pragma: allowlist secret - synthetic test fixture
+            secrets=ProviderSecrets(
+                provider="openrouter", model_provider_api_key="sk-or-test"
+            ),  # pragma: allowlist secret - synthetic test fixture
             provider_provenance=provenance,
             api_key_provenance=provenance,
             base_url_provenance=provenance,

@@ -127,20 +127,24 @@ _STRUCTURED_PRESERVE_KEYS = frozenset(
 )
 
 # Dictionary keys that are always considered secret.
-_EXACT_SECRET_KEYS = frozenset({
-    "authorization",
-    "auth_header",
-    "x-api-key",
-})
+_EXACT_SECRET_KEYS = frozenset(
+    {
+        "authorization",
+        "auth_header",
+        "x-api-key",
+    }
+)
 
-_SECRET_KEY_PARTS = frozenset({
-    "api_key",
-    "apikey",
-    "token",
-    "secret",
-    "password",
-    "credential",
-})
+_SECRET_KEY_PARTS = frozenset(
+    {
+        "api_key",
+        "apikey",
+        "token",
+        "secret",
+        "password",
+        "credential",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -328,11 +332,7 @@ def _sanitize_recursive(
         result: dict[str, Any] = {}
         for key, child in value.items():
             key_str = str(key)
-            if (
-                policy.enable_secret_dict_keys
-                and _is_secret_dict_key(key_str)
-                and not _is_structured_preserve_key(key_str, child, policy)
-            ):
+            if policy.enable_secret_dict_keys and _is_secret_dict_key(key_str) and not _is_structured_preserve_key(key_str, child, policy):
                 result[key_str] = _REDACTED
                 counter.inc("dict_key_redaction")
             elif _is_structured_preserve_key(key_str, child, policy):
@@ -856,14 +856,7 @@ def _cut_outside(spans: Sequence[tuple[int, int]], boundary: int) -> int:
 def session_correlation_tag(secret: str, *, field_name: str, session_key: bytes) -> str:
     """Compute a non-derivable, session-scoped correlation tag for a secret."""
     secret_bytes = secret.encode("utf-8")
-    message = (
-        _CORRELATION_TAG_DOMAIN
-        + b"\x00"
-        + field_name.encode("utf-8")
-        + b"\x00"
-        + len(secret_bytes).to_bytes(8, "big")
-        + secret_bytes
-    )
+    message = _CORRELATION_TAG_DOMAIN + b"\x00" + field_name.encode("utf-8") + b"\x00" + len(secret_bytes).to_bytes(8, "big") + secret_bytes
     digest = hmac.new(session_key, message, hashlib.sha256).digest()
     return digest[:16].hex()
 
@@ -927,9 +920,7 @@ def canonicalize_credential_uri(
         return CredentialUriCanonicalization(normalized_uri="", display_uri="", userinfo_present=False)
     parts = _split_credential_uri(stripped, schemes)
     if parts is None:
-        raise CredentialUriError(
-            f"not an absolute {' or '.join(sorted(schemes))} URL without spaces or control characters"
-        )
+        raise CredentialUriError(f"not an absolute {' or '.join(sorted(schemes))} URL without spaces or control characters")
     userinfo_present = parts.username is not None or parts.password is not None
     start = len(parts.scheme) + 3
     hostport = parts.netloc.rpartition("@")[2]

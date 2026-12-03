@@ -99,7 +99,9 @@ if TYPE_CHECKING:
     from optimus.usage.durable_capture import DurableCapture
 
 
-MEMORY_NOT_APPROVED_NOTICE = "Context index: set up, but this launch has not approved it. Run optimus-trust approve to use it. This session uses today's context."
+MEMORY_NOT_APPROVED_NOTICE = (
+    "Context index: set up, but this launch has not approved it. Run optimus-trust approve to use it. This session uses today's context."
+)
 MEMORY_SETUP_REQUIRED_NOTICE = "Context index: setup required. Run optimus-trust memory-setup to use it. This session uses today's context."
 
 
@@ -118,7 +120,6 @@ class _BuildServerKwargs(TypedDict):
     memory_store: NotRequired[Path]
     memory_notice: NotRequired[str]
     borrowed_gateway_check: NotRequired[Callable[[], bool]]
-
 
 
 def _print_log(message: str) -> None:
@@ -178,11 +179,11 @@ async def _run_serving_process(
     observation_seconds: float = 10.0,
     start_serving: bool = True,
 ) -> int:
-    source_reader = reader if reader is not None else (
-        StdioByteReader(sys.stdin.buffer) if framed else StdioNdjsonLineReader(sys.stdin.buffer)
+    source_reader = (
+        reader if reader is not None else (StdioByteReader(sys.stdin.buffer) if framed else StdioNdjsonLineReader(sys.stdin.buffer))
     )
-    source_writer = writer if writer is not None else (
-        StdioByteWriter(sys.stdout.buffer) if framed else StdioNdjsonLineWriter(sys.stdout.buffer)
+    source_writer = (
+        writer if writer is not None else (StdioByteWriter(sys.stdout.buffer) if framed else StdioNdjsonLineWriter(sys.stdout.buffer))
     )
     dedicated: DedicatedOutboundWriter | None = None
     failures: list[tuple[str, BaseException]] = []
@@ -301,13 +302,23 @@ async def _run_serving_process(
                 if hasattr(source_writer, "write_bytes") and hasattr(source_writer, "flush"):
                     dedicated = DedicatedOutboundWriter(source_writer)
                     dedicated.start()
-                await server.serve_ndjson(source_reader, source_writer, dedicated_writer=dedicated,
-                    notice_control=NoticeControl(), join_dedicated_writer=True, lifecycle=lifecycle)
+                await server.serve_ndjson(
+                    source_reader,
+                    source_writer,
+                    dedicated_writer=dedicated,
+                    notice_control=NoticeControl(),
+                    join_dedicated_writer=True,
+                    lifecycle=lifecycle,
+                )
         except BaseException as exc:
             if isinstance(server, AcpStreamServer) and server.cleanup_control_failure is not None:
                 record_failure(*server.cleanup_control_failure)
-            if (isinstance(exc, Exception) and isinstance(server, AcpStreamServer)
-                    and server.cleanup_started and server.serving_failure is None):
+            if (
+                isinstance(exc, Exception)
+                and isinstance(server, AcpStreamServer)
+                and server.cleanup_started
+                and server.serving_failure is None
+            ):
                 failed.update(server.cleanup_failure_stages)
             elif not (isinstance(exc, asyncio.CancelledError) and lifecycle.reason in (StopReason.SIGINT, StopReason.SIGTERM)):
                 record_failure("serve", exc)
@@ -325,7 +336,9 @@ async def _run_serving_process(
         lifecycle.record(observation)
         if cancelled is not None and lifecycle.reason not in (StopReason.SIGINT, StopReason.SIGTERM):
             failures.append(("serve", cancelled))
-        if failures and (any(stage == "serve" for stage, _exc in failures) or any(not isinstance(exc, Exception) for _stage, exc in failures)):
+        if failures and (
+            any(stage == "serve" for stage, _exc in failures) or any(not isinstance(exc, Exception) for _stage, exc in failures)
+        ):
             raise_preserving_failure(cleanup_failure(failures))
         return observation
 
@@ -352,9 +365,7 @@ def _parse_gateway_timeout_seconds(value: str) -> float:
     except ValueError:
         # Stable message matches validate_gateway_timeout_seconds; avoid str(exc)
         # so Plan 9.96 surface discovery does not classify this as exception_export.
-        raise argparse.ArgumentTypeError(
-            "gateway timeout must be a positive finite number of seconds"
-        ) from None
+        raise argparse.ArgumentTypeError("gateway timeout must be a positive finite number of seconds") from None
 
 
 def _short_gateway_timeout_warning(seconds: float) -> str:
@@ -413,10 +424,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--debug-log",
         default=None,
         metavar="PATH",
-        help=(
-            "Debug trace log path. Relative paths resolve under --workspace-root. "
-            "Default with --debug-trace: .optimus/debug-acp.ndjson"
-        ),
+        help=("Debug trace log path. Relative paths resolve under --workspace-root. Default with --debug-trace: .optimus/debug-acp.ndjson"),
     )
     parser.add_argument(
         "--gateway-timeout-seconds",
@@ -613,11 +621,18 @@ def _authorize_or_exit(
         if args.expected_durable_approval:
             approval_id, record_digest = args.expected_durable_approval
             authorized = verify_exact_durable(
-                candidate, store, approval_id=approval_id, record_digest=record_digest, launch_session_id=launch_session_id,
+                candidate,
+                store,
+                approval_id=approval_id,
+                record_digest=record_digest,
+                launch_session_id=launch_session_id,
             )
         else:
             authorized = authorize_launch(
-                candidate=candidate, store=store, approval_id=args.launch_approval_id, launch_session_id=launch_session_id,
+                candidate=candidate,
+                store=store,
+                approval_id=args.launch_approval_id,
+                launch_session_id=launch_session_id,
             )
     except LaunchGateError as exc:
         if exc.code == "NO_APPROVAL":
@@ -664,9 +679,7 @@ def _audit_event_common_fields(authorized: AuthorizedLaunch) -> dict[str, object
         }
         for row in candidate.display_rows
     )
-    monotonic_dispositions = tuple(
-        {"name": name, "disposition": "recorded"} for name in sorted(candidate.monotonic_grants)
-    )
+    monotonic_dispositions = tuple({"name": name, "disposition": "recorded"} for name in sorted(candidate.monotonic_grants))
     return {
         "timestamp": datetime.now(timezone.utc),
         "workspace_digest": candidate.workspace_identity.digest,
@@ -696,14 +709,8 @@ def _authorization_audit_events(authorized: AuthorizedLaunch) -> tuple[LaunchAud
             LaunchAuditEvent(
                 **common,  # type: ignore[arg-type]
                 event_type="approval_migration",
-                approval_migration_disposition=(
-                    provenance.disposition if provenance is not None else "legacy_v2_to_v3"
-                ),
-                inherited_trust=(
-                    provenance.inherited_trust
-                    if provenance is not None
-                    else "pre_migration_assurance_not_upgraded"
-                ),
+                approval_migration_disposition=(provenance.disposition if provenance is not None else "legacy_v2_to_v3"),
+                inherited_trust=(provenance.inherited_trust if provenance is not None else "pre_migration_assurance_not_upgraded"),
                 workspace_identity_disposition="equal",
                 final_reason_code="AUTHORIZED",
             )
@@ -1064,8 +1071,12 @@ def main(argv: list[str] | None = None) -> int:
             settings = OptimusGatewaySettings.from_env(agent_environ)
             # Plan 12.9: the turn-context feature is negotiated through the report route's own bounded POST, so a
             # stalled answer costs a pass at most `CAPABILITIES_SECONDS` and never blocks ordinary delivery.
-            delivery = CaptureDelivery(durable_capture, GatewayClient(settings=settings), warn=_print_log,
-                                       capabilities=gateway_post(settings, timeout=CAPABILITIES_SECONDS))
+            delivery = CaptureDelivery(
+                durable_capture,
+                GatewayClient(settings=settings),
+                warn=_print_log,
+                capabilities=gateway_post(settings, timeout=CAPABILITIES_SECONDS),
+            )
         except Exception:  # noqa: BLE001 - without delivery, capture stays in the outbox for a later launch
             return None
         return delivery
@@ -1137,7 +1148,9 @@ def main(argv: list[str] | None = None) -> int:
                     return check()
                 except LocalInfrastructureError as refusal:
                     record_gateway_refusal(
-                        candidate.operator_paths.runtime_root, code=refusal.code, reason=refusal.user_message,
+                        candidate.operator_paths.runtime_root,
+                        code=refusal.code,
+                        reason=refusal.user_message,
                     )
                     raise
 
@@ -1155,7 +1168,8 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     # #480/#481: a Redis or Phoenix that does not prove itself is refused in the panel, as a Gateway is.
                     gateway_process = _start_gateway(
-                        otlp_endpoint=_start_local_dependencies(), on_reuse=record_borrowed_gateway,
+                        otlp_endpoint=_start_local_dependencies(),
+                        on_reuse=record_borrowed_gateway,
                     )
                 except LocalInfrastructureError as exc:
                     try:
@@ -1235,8 +1249,11 @@ def main(argv: list[str] | None = None) -> int:
             raise
         finally:
             if configured_server is not None and not lifecycle.bound:
-                asyncio.run(_run_serving_process(configured_server, lifecycle=lifecycle, framed=args.framed,
-                    gateway_process=gateway_process, start_serving=False))
+                asyncio.run(
+                    _run_serving_process(
+                        configured_server, lifecycle=lifecycle, framed=args.framed, gateway_process=gateway_process, start_serving=False
+                    )
+                )
             if gateway_process is not None and not lifecycle.gateway_attempted:
                 _stop_startup_gateway(gateway_process, lifecycle, startup_failure)
         return 0
@@ -1249,8 +1266,11 @@ def main(argv: list[str] | None = None) -> int:
             stages = getattr(exc, "_optimus_cleanup_stages", ())
             if stages:
                 lifecycle.record(ShutdownObservation(True, "done", 0, stages))
-            if startup_control or (not lifecycle.bound and lifecycle.reason in (StopReason.SIGINT, StopReason.SIGTERM)
-                    and isinstance(exc, (KeyboardInterrupt, StartupTermination))):
+            if startup_control or (
+                not lifecycle.bound
+                and lifecycle.reason in (StopReason.SIGINT, StopReason.SIGTERM)
+                and isinstance(exc, (KeyboardInterrupt, StartupTermination))
+            ):
                 if lifecycle.observation.pending == 0 and not lifecycle.observation.failure_stages:
                     lifecycle.record(ShutdownObservation(True, "done", 0, ()))
                 code = lifecycle.exit_code

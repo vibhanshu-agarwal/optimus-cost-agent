@@ -144,7 +144,11 @@ class FakeHost:
         )
 
     def prepare_source(self, request: collector.SourcePreparation) -> None:
-        spec = collector.render_isolated_spec(self.base_module_bytes(request.normal_source_root, SOURCE_COMMIT, contract.REQUIRED_MODULE_PATHS["optimus.acp.spec"]), request.source_kind, request.fixture)
+        spec = collector.render_isolated_spec(
+            self.base_module_bytes(request.normal_source_root, SOURCE_COMMIT, contract.REQUIRED_MODULE_PATHS["optimus.acp.spec"]),
+            request.source_kind,
+            request.fixture,
+        )
         if self.options.tamper_spec_kind == request.source_kind:
             spec += b"# tampered\n"
         for module, relative in contract.REQUIRED_MODULE_PATHS.items():
@@ -177,9 +181,13 @@ class FakeHost:
         ended = self.monotonic_ns()
         forced = self.options.forced_kill == key
         audit = {
-            "event_type": "authorization", "final_reason_code": "AUTHORIZED", "approval_mode": "durable",
-            "approval_migration_disposition": "none", "approval_id": request.approval.approval_id,
-            "workspace_digest": request.approval.workspace_digest, "launch_session_id": request.launch_session_id,
+            "event_type": "authorization",
+            "final_reason_code": "AUTHORIZED",
+            "approval_mode": "durable",
+            "approval_migration_disposition": "none",
+            "approval_id": request.approval.approval_id,
+            "workspace_digest": request.approval.workspace_digest,
+            "launch_session_id": request.launch_session_id,
         }
         return collector.LaunchResult(started, ended, 1 if forced else 0, forced, not self.options.unconfirmed_drain, audit)
 
@@ -202,22 +210,56 @@ class FakeHost:
         def new_session(session_id: str) -> None:
             out.append(("zed_to_agent", {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": "C:\\w", "mcpServers": []}}))
             out.append(("agent_to_zed", {"jsonrpc": "2.0", "id": 1, "result": {"sessionId": session_id, "modes": {}}}))
-            out.append(("agent_to_zed", {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "available_commands_update", "availableCommands": []}}}))
+            out.append(
+                (
+                    "agent_to_zed",
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": session_id,
+                            "update": {"sessionUpdate": "available_commands_update", "availableCommands": []},
+                        },
+                    },
+                )
+            )
 
         def update(session_id: str, kind: str, text: str | None = None) -> None:
             body: dict[str, Any] = {"sessionUpdate": kind}
             if text is not None:
                 body["content"] = {"type": "text", "text": text}
-            out.append(("agent_to_zed", {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": body}}))
+            out.append(
+                ("agent_to_zed", {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": body}})
+            )
 
         if arm_id == contract.ARM_PROMPTED:
             if launch_id == "lifecycle_a":
                 new_session(PROMPTED_SESSION)
-                out.append(("zed_to_agent", {"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": PROMPTED_SESSION, "prompt": [{"type": "text", "text": "hi"}]}}))
+                out.append(
+                    (
+                        "zed_to_agent",
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "session/prompt",
+                            "params": {"sessionId": PROMPTED_SESSION, "prompt": [{"type": "text", "text": "hi"}]},
+                        },
+                    )
+                )
                 update(PROMPTED_SESSION, "agent_message_chunk", "hello")
                 out.append(("agent_to_zed", {"jsonrpc": "2.0", "id": 2, "result": {"stopReason": "end_turn"}}))
             else:
-                out.append(("zed_to_agent", {"jsonrpc": "2.0", "id": 1, "method": "session/load", "params": {"sessionId": PROMPTED_SESSION, "cwd": "C:\\w", "mcpServers": []}}))
+                out.append(
+                    (
+                        "zed_to_agent",
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "session/load",
+                            "params": {"sessionId": PROMPTED_SESSION, "cwd": "C:\\w", "mcpServers": []},
+                        },
+                    )
+                )
                 out.append(("agent_to_zed", {"jsonrpc": "2.0", "id": 1, "result": {}}))
             return out
         session_id = session_for(arm_id, launch_id)
@@ -228,7 +270,12 @@ class FakeHost:
         if launch_id == "first" and arm_id in contract.R_DESCRIPTOR_IDS:
             descriptor = {d.descriptor_id: d for d in request.fixture.descriptors}[arm_id]
             prompt = list(self.options.empty_prompt_shape) if self.options.empty_prompt_arm == arm_id else [{"type": "text", "text": "hi"}]
-            out.append(("zed_to_agent", {"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": prompt}}))
+            out.append(
+                (
+                    "zed_to_agent",
+                    {"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": prompt}},
+                )
+            )
             if descriptor.notice_text is not None:
                 update(session_id, "agent_message_chunk", descriptor.notice_text + AGENT_MESSAGE_BLOCK_SEPARATOR)
             if self.options.extra_notice_arm == arm_id:
@@ -238,7 +285,12 @@ class FakeHost:
             else:
                 out.append(("agent_to_zed", {"jsonrpc": "2.0", "id": 2, "error": contract.descriptor_response_body(descriptor)}))
         if launch_id == "reopen" and self.options.reopen_load_arm == arm_id:
-            out.append(("zed_to_agent", {"jsonrpc": "2.0", "id": 9, "method": "session/load", "params": {"sessionId": session_for(arm_id, "first")}}))
+            out.append(
+                (
+                    "zed_to_agent",
+                    {"jsonrpc": "2.0", "id": 9, "method": "session/load", "params": {"sessionId": session_for(arm_id, "first")}},
+                )
+            )
             out.append(("agent_to_zed", {"jsonrpc": "2.0", "id": 9, "result": {}}))
         return out
 
@@ -271,7 +323,15 @@ class FakeHost:
                 continue
             path = request.source_root.joinpath(*relative.split("/"))
             payload = path.read_bytes()
-            entries.append({"module_name": module, "resolved_path": collector._canonical_text(str(path.resolve())), "source_relative_path": relative, "size_bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()})
+            entries.append(
+                {
+                    "module_name": module,
+                    "resolved_path": collector._canonical_text(str(path.resolve())),
+                    "source_relative_path": relative,
+                    "size_bytes": len(payload),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                }
+            )
         report_ns = started - 5 if self.options.report_before_launch == (request.arm_id, request.launch_id) else started + 1
         report = {
             "schema": collector.MODULE_CLOSURE_SCHEMA,
@@ -301,7 +361,10 @@ class FakeHost:
                 binding = session_for(arm_id, "first")
             connection.execute("INSERT OR REPLACE INTO sidebar_threads (thread_id, session_id) VALUES (?, ?)", (thread, binding))
             if launch_id in ("first", "lifecycle_a") and self.options.second_thread_bound_arm == arm_id:
-                connection.execute("INSERT OR REPLACE INTO sidebar_threads (thread_id, session_id) VALUES (?, ?)", (b"\x02" * 16, session_for(arm_id, launch_id)))
+                connection.execute(
+                    "INSERT OR REPLACE INTO sidebar_threads (thread_id, session_id) VALUES (?, ?)",
+                    (b"\x02" * 16, session_for(arm_id, launch_id)),
+                )
             if self.options.second_thread_arm == arm_id:
                 connection.execute("INSERT OR REPLACE INTO sidebar_threads (thread_id, session_id) VALUES (?, ?)", (b"\x01" * 16, None))
             connection.commit()

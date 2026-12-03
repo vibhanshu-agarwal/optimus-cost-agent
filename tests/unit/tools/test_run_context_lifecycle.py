@@ -56,7 +56,12 @@ def _nested(target: str, *arguments: str, behaviour: str = "") -> tuple[int, str
         environment["OPTIMUS_TEST_RUN_CONTEXT_BEHAVIOUR"] = behaviour
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", target, *arguments],
-        cwd=_ROOT, env=environment, capture_output=True, text=True, timeout=300, check=False,
+        cwd=_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
     )
     output = completed.stdout + completed.stderr
     found = _RUN.search(output)
@@ -86,7 +91,7 @@ def _end_status(data: bytes) -> str:
     try:
         root = json.loads(data)["root"]
         return run_context.process_end_status(root["pid"], root["creation_time"])[0]
-    except (ValueError, KeyError, TypeError):
+    except ValueError, KeyError, TypeError:
         return run_context.UNKNOWN
 
 
@@ -98,7 +103,7 @@ def _descendants(run_id: str | None, added: dict[str, bytes]) -> list[str]:
             entry = json.loads(data)
             parent = entry.get("parent_run", {}).get("run_id")
             parents[str(entry["run_id"])] = (name, parent)
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except ValueError, KeyError, TypeError, AttributeError:
             continue
     ours: set[str] = {run_id} if run_id else set()
     grew = True
@@ -201,7 +206,7 @@ def test_this_session_keeps_node_identities_phases_and_samples() -> None:
 
 
 def test_two_tests_that_share_a_label_keep_distinct_identities() -> None:
-    first, second = 'tests/a.py::test_x[one two]', 'tests/a.py::test_x[one_two]'
+    first, second = "tests/a.py::test_x[one two]", "tests/a.py::test_x[one_two]"
     assert run_context._label(first) == run_context._label(second) == "tests/a.py::test_x[one_two]"  # noqa: SLF001
     assert run_context._node(first) != run_context._node(second)  # noqa: SLF001
     secret_shaped = "tests/a.py::test_x[" + "token" + "=" + "hunter2" * 2 + "]"
@@ -218,7 +223,10 @@ def test_two_tests_that_share_a_label_keep_distinct_identities() -> None:
     ids=["passing", "setup-skip", "teardown-failure"],
 )
 def test_each_phase_outcome_is_kept_as_pytest_reported_it(
-    behaviour: str, exit_code: int, expected: list[tuple[str, str]], synthetic_registry: _SyntheticRegistry,
+    behaviour: str,
+    exit_code: int,
+    expected: list[tuple[str, str]],
+    synthetic_registry: _SyntheticRegistry,
 ) -> None:
     code, run_id, output = _nested(f"{_TARGETS}::test_behaviour_target", behaviour=behaviour)
     assert code == exit_code, output
@@ -276,11 +284,19 @@ def _scratch_context(tmp_path: Path) -> run_context.RunContext:
     """A context of this run's shape with its own run ID and folder, so nothing touches the real session's records."""
     real = _context()
     scratch = run_context.RunContext(
-        run_id=f"20000101T000000-{os.getpid()}-{secrets.token_hex(3)}", mode=real.mode, reason=real.reason,
-        record_dir=tmp_path, started_utc=real.started_utc, worktree=real.worktree,
-        started_monotonic=time.monotonic(), started_wall=time.time(), root=dict(real.root), native=dict(real.native),
+        run_id=f"20000101T000000-{os.getpid()}-{secrets.token_hex(3)}",
+        mode=real.mode,
+        reason=real.reason,
+        record_dir=tmp_path,
+        started_utc=real.started_utc,
+        worktree=real.worktree,
+        started_monotonic=time.monotonic(),
+        started_wall=time.time(),
+        root=dict(real.root),
+        native=dict(real.native),
         parent_run=dict(real.parent_run),
-        guard_mode=real.guard_mode, facts=dict(real.facts),
+        guard_mode=real.guard_mode,
+        facts=dict(real.facts),
     )
     scratch.last_sample = time.monotonic()  # no sample is due inside these unit checks
     _SCRATCH_CONTEXTS.append(scratch)
@@ -326,8 +342,12 @@ def test_a_stream_stops_at_its_ceiling_and_says_so(tmp_path: Path) -> None:
     assert len(run_context_records.read_entries(tmp_path / "phases.jsonl", "phases")[0]) == 2
     size = (tmp_path / "phases.jsonl").stat().st_size
     with pytest.raises(run_context_records.RecordTooLarge, match=run_context_records.TOO_LARGE):
-        run_context_records.append_entries(tmp_path / "phases.jsonl", "phases", [
-            {"node": "0" * 64, "when": "call", "outcome": "passed", "at": 0, "seconds": 0}], max_bytes=size + 10)
+        run_context_records.append_entries(
+            tmp_path / "phases.jsonl",
+            "phases",
+            [{"node": "0" * 64, "when": "call", "outcome": "passed", "at": 0, "seconds": 0}],
+            max_bytes=size + 10,
+        )
     assert (tmp_path / "phases.jsonl").stat().st_size == size
 
 
@@ -498,15 +518,25 @@ def test_phase_times_keep_sub_millisecond_precision(tmp_path: Path) -> None:
     millisecond, and the plan's gap predicate (v4 §6) needs a positive first-decile median. Times
     rounded to milliseconds made that median 0 and the verdict UNKNOWN; microseconds keep it measurable."""
     scratch = _scratch_context(tmp_path)
-    run_context.record_phase(scratch, SimpleNamespace(
-        nodeid="tests/a.py::test_x", when="call", outcome="passed", start=scratch.started_wall + 0.000437,
-        duration=0.000219, longrepr=None))
+    run_context.record_phase(
+        scratch,
+        SimpleNamespace(
+            nodeid="tests/a.py::test_x",
+            when="call",
+            outcome="passed",
+            start=scratch.started_wall + 0.000437,
+            duration=0.000219,
+            longrepr=None,
+        ),
+    )
     entry = run_context_records.read_entries(tmp_path / "phases.jsonl", "phases")[0][0]
     assert (entry["at"], entry["seconds"]) == (0.000437, 0.000219)
 
 
 def test_a_terminal_failure_is_contained_and_still_cleans_up(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, synthetic_registry: _SyntheticRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    synthetic_registry: _SyntheticRegistry,
 ) -> None:
     """json.dumps still patched when the session ends: no exception, exit status kept, entry withdrawn."""
     with synthetic_registry.view():
@@ -532,7 +562,9 @@ def test_a_terminal_failure_is_contained_and_still_cleans_up(
         assert record is None or record["checkpoint"] == "start"
         # A failure anywhere else in the terminal work is contained the same way.
         another = _scratch_context(tmp_path / "another")
-        run_context_records.write_record(run_context_records.registry_root() / f"{another.run_id}.json", {**start, "run_id": another.run_id})
+        run_context_records.write_record(
+            run_context_records.registry_root() / f"{another.run_id}.json", {**start, "run_id": another.run_id}
+        )
         monkeypatch.setattr(run_context, "_read_back", lambda _context: (_ for _ in ()).throw(RuntimeError("read-back blew up")))
         monkeypatch.setattr(run_context, "_current", another)
         final = run_context.finish_run(another, 2)
@@ -568,7 +600,12 @@ def test_a_damaged_stream_yields_only_its_whole_conforming_lines(tmp_path: Path)
         patched.setattr(Path, "read_text", lambda *_arguments, **_options: (_ for _ in ()).throw(PermissionError("denied")))
         assert run_context_records.read_entries(tmp_path / "phases.jsonl", "phases") == ([], 0, "unreadable")
     shaped_like_an_assignment = "token" + "=" + "hunter2" * 2
-    for bad in ({**good, "reason": "line\nbreak"}, {**good, "note": "x"}, {"node": "a" * 64}, {**good, "reason": shaped_like_an_assignment}):
+    for bad in (
+        {**good, "reason": "line\nbreak"},
+        {**good, "note": "x"},
+        {"node": "a" * 64},
+        {**good, "reason": shaped_like_an_assignment},
+    ):
         with pytest.raises(ValueError, match=run_context_records.REJECTED):
             run_context_records.append_entries(tmp_path / "refused.jsonl", "phases", [good, bad])
     assert not (tmp_path / "refused.jsonl").exists()
@@ -599,7 +636,11 @@ def test_the_record_states_how_many_folders_are_protected(monkeypatch: pytest.Mo
     record = _record(context.run_id)
     assert (record["protected_roots"], record["protection"]) == (4, "full")
     assert sorted(root.rsplit("\\", 1)[-1] for root in run_context_guard.protected_roots()) == [
-        "optimus-cost-agent", "optimus-cost-agent", "python keyring", "python keyring"]
+        "optimus-cost-agent",
+        "optimus-cost-agent",
+        "python keyring",
+        "python keyring",
+    ]
     monkeypatch.setattr(run_context_guard, "_protected_names", run_context_guard.protected_roots()[:3])
     assert run_context_guard.protection() == "reduced"
     monkeypatch.setattr(run_context_guard, "_mode", "not_installed")
@@ -669,22 +710,30 @@ def test_a_walk_cut_off_by_the_hop_limit_is_unknown(monkeypatch: pytest.MonkeyPa
     assert len(chain) == 1 and stopped == "hop_limit"
     monkeypatch.setattr(run_context_windows, "ancestors", lambda: (chain, stopped))
     assert run_context._discover_parent_run("20000101T000000-1-000000") == {  # noqa: SLF001
-        "status": "UNKNOWN", "reason": "hop_limit", "method": "validated_process_ancestry"}
+        "status": "UNKNOWN",
+        "reason": "hop_limit",
+        "method": "validated_process_ancestry",
+    }
 
 
-_REPEATED_SESSIONS = '''
+_REPEATED_SESSIONS = """
 import pytest
 target = "tests/unit/tools/test_run_context.py::test_probe_noop"
 common = ["-p", "no:cacheprovider", "-q", target]
 codes = [int(pytest.main(common)), int(pytest.main(common)), int(pytest.main([*common, "-m", "e2e"]))]
 print("CODES=" + ",".join(str(code) for code in codes))
-'''
+"""
 
 
 @_windows
 def test_a_second_default_session_reuses_the_job_and_a_passive_one_is_refused(synthetic_registry: _SyntheticRegistry) -> None:
     completed = subprocess.run(
-        [sys.executable, "-c", _REPEATED_SESSIONS], cwd=_ROOT, capture_output=True, text=True, timeout=300, check=False,
+        [sys.executable, "-c", _REPEATED_SESSIONS],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
     )
     output = completed.stdout + completed.stderr
     assert "CODES=0,0,4" in output and "separate interpreter" in output, output
@@ -721,7 +770,10 @@ def _plant(folder: Path, started_by: str) -> subprocess.Popen[bytes]:
     with open(folder / "output.txt", "wb") as output:
         return subprocess.Popen(
             [executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", f"{_TARGETS}::test_planted_run_target"],
-            cwd=_ROOT, env=environment, stdout=output, stderr=subprocess.STDOUT,
+            cwd=_ROOT,
+            env=environment,
+            stdout=output,
+            stderr=subprocess.STDOUT,
         )
 
 
@@ -738,7 +790,10 @@ def _planted(folder: Path) -> dict[str, object]:
 @pytest.mark.parametrize("started_by", ["venv_launcher", "base_interpreter"])
 @pytest.mark.parametrize("how", ["normal_exit", "abrupt_exit"])
 def test_a_planted_run_takes_its_own_processes_with_it_and_leaves_another_run_alone(
-    tmp_path: Path, how: str, started_by: str, synthetic_registry: _SyntheticRegistry,
+    tmp_path: Path,
+    how: str,
+    started_by: str,
+    synthetic_registry: _SyntheticRegistry,
 ) -> None:
     if started_by == "base_interpreter" and getattr(sys, "_main5_guard_activated", False):
         pytest.skip("MAIN-5 requires every Python child to start through its attempt environment")
@@ -794,7 +849,9 @@ def test_a_planted_run_takes_its_own_processes_with_it_and_leaves_another_run_al
             # A killed run never withdraws its announcement; it must never have been made in the real registry.
             real = run_context_records.registry_root()
             assert not (real / f"{planted['run_id']}.json").exists() and not (real / f"{planted['nested']['run_id']}.json").exists()
-            assert (synthetic_registry.root / f"{planted['run_id']}.json").exists(), "the killed run announced itself in the synthetic registry"
+            assert (synthetic_registry.root / f"{planted['run_id']}.json").exists(), (
+                "the killed run announced itself in the synthetic registry"
+            )
 
         (tmp_path / "survivor" / "release").write_text("go", encoding="utf-8")
         assert survivor_process.wait(timeout=120) == 0
@@ -841,7 +898,9 @@ def test_the_cleanup_deadline_is_common_to_all_members() -> None:
     assert [observer.wait_until_gone(process, 5.0, api=kernel, clock=kernel.clock) for process in (first, second)] == [4.0, 4.0]
     # A wait that fails is never an exit, and a handle that could not be validated is never an exit.
     kernel = _VirtualProcesses({1: 1.0, 2: 1.0, 3: None})
-    gone = observer.wait_all_gone([first, unreadable, observer.Watched(pid=4, creation_time=1, handle=None)], 5.0, api=kernel, clock=kernel.clock)
+    gone = observer.wait_all_gone(
+        [first, unreadable, observer.Watched(pid=4, creation_time=1, handle=None)], 5.0, api=kernel, clock=kernel.clock
+    )
     assert gone == {1: 1.0, 3: None, 4: None}, gone
 
 
@@ -864,8 +923,13 @@ def test_the_cleanup_deadline_is_common_to_all_members() -> None:
 def test_an_unobservable_root_is_unknown_and_an_ended_one_is_counted(
     monkeypatch: pytest.MonkeyPatch, identity: dict[str, object], listed_relation: str | None, ended: int
 ) -> None:
-    entry = {"run_id": "20000101T000000-4242-abcdef", "mode": "active", "root": {"pid": 4242, "creation_time": 123456},
-             "declared_agent": "claude", "worktree": "C:\\w"}
+    entry = {
+        "run_id": "20000101T000000-4242-abcdef",
+        "mode": "active",
+        "root": {"pid": 4242, "creation_time": 123456},
+        "declared_agent": "claude",
+        "worktree": "C:\\w",
+    }
     monkeypatch.setattr(run_context_records, "registry_entries", lambda _exclude: ([entry], "ok"))
     fields = {"pid": 4242, "creation_time": None, "image": None, "error": None, "live": None, "opened": False, **identity}
     monkeypatch.setattr(run_context_windows, "process_identity", lambda _pid: run_context_windows.ProcessIdentity(**fields))
@@ -963,7 +1027,10 @@ def test_a_registry_that_cannot_be_read_is_reported_not_hidden(monkeypatch: pyte
         assert (refused, how) == (0, "ok") and samples[-1]["registry"] == "unreadable" and samples[-1]["others"] == []
         monkeypatch.setattr(run_context_windows, "ancestors", lambda: ([], "root_reached"))
         assert run_context._discover_parent_run("none") == {  # noqa: SLF001
-            "status": "UNKNOWN", "reason": "registry_unreadable", "method": "validated_process_ancestry"}
+            "status": "UNKNOWN",
+            "reason": "registry_unreadable",
+            "method": "validated_process_ancestry",
+        }
     finally:
         denied.undo()
     # One entry exists but cannot be read: the rest is listed and the answer is `partial`.
@@ -1014,15 +1081,27 @@ def test_a_registry_beyond_its_ceiling_is_partial_and_never_pruned(monkeypatch: 
     # An unmatched parent is UNKNOWN; a positively validated parent among the observed entries is still found.
     monkeypatch.setattr(run_context_windows, "ancestors", lambda: ([], "root_reached"))
     assert run_context._discover_parent_run("none") == {  # noqa: SLF001
-        "status": "UNKNOWN", "reason": "registry_partial", "method": "validated_process_ancestry"}
+        "status": "UNKNOWN",
+        "reason": "registry_partial",
+        "method": "validated_process_ancestry",
+    }
     newest = run_context_records.read_record(registry / f"{ids[-1]}.json")
     assert newest is not None
-    live = run_context_windows.ProcessIdentity(pid=int(newest["root"]["pid"]), creation_time=123456,  # type: ignore[index]
-                                               image=None, error=None, live=True, opened=True)
+    live = run_context_windows.ProcessIdentity(
+        pid=int(newest["root"]["pid"]),
+        creation_time=123456,  # type: ignore[index]
+        image=None,
+        error=None,
+        live=True,
+        opened=True,
+    )
     monkeypatch.setattr(run_context_windows, "ancestors", lambda: ([live], "root_reached"))
     assert newest["mode"] == "active"
     assert run_context._discover_parent_run("none") == {  # noqa: SLF001
-        "status": "parent", "run_id": ids[-1], "method": "validated_process_ancestry"}
+        "status": "parent",
+        "run_id": ids[-1],
+        "method": "validated_process_ancestry",
+    }
     assert sorted(path.name for path in registry.iterdir()) == before, "no registry entry was deleted"
 
 
@@ -1073,7 +1152,12 @@ def test_the_stored_terminal_record_states_whether_the_announcement_was_withdraw
     stored = run_context_records.read_record(tmp_path / "clean" / "run.json")
     assert stored is not None and stored["checkpoint"] == "terminal"
     for record in (final, stored):
-        assert (record["exit_status"], record["completeness"], record["registry_withdrawal"], record["recording_errors"]) == (0, "COMPLETE", "done", 0)
+        assert (record["exit_status"], record["completeness"], record["registry_withdrawal"], record["recording_errors"]) == (
+            0,
+            "COMPLETE",
+            "done",
+            0,
+        )
     assert not (registry / f"{scratch.run_id}.json").exists() and run_context.current() is None
     # The unlink is denied by the operating system: the entry remains, and both the stored record and
     # the returned one say INVALID with the withdrawal failed; pytest's exit status is kept.
@@ -1113,7 +1197,11 @@ def test_a_refused_terminal_record_is_stored_as_invalid_when_any_record_can_be(m
     assert stored is not None and stored["checkpoint"] == "terminal" and "streams" not in stored
     for record in (final, stored):
         assert (record["completeness"], record["terminal_failure"], record["exit_status"], record["registry_withdrawal"]) == (
-            "INVALID", "record.accounting.total_processes", 1, "done")
+            "INVALID",
+            "record.accounting.total_processes",
+            1,
+            "done",
+        )
     assert not (registry / f"{scratch.run_id}.json").exists() and run_context.current() is None
     # The refused value sits in the run's own facts, shared by both attempts: nothing is stored, and
     # the returned result still says INVALID with the entry withdrawn.

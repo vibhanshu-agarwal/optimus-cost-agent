@@ -40,8 +40,12 @@ def _plan(**options: object) -> MeasurementPlan:
 
 def _identity(plan: MeasurementPlan, **changes: object) -> str:
     arguments: dict[str, object] = {
-        "source": plan.source, "spec": plan.spec, "entry": plan.entry, "options": plan.options,
-        "repository_root": ROOT, "depth": "full",
+        "source": plan.source,
+        "spec": plan.spec,
+        "entry": plan.entry,
+        "options": plan.options,
+        "repository_root": ROOT,
+        "depth": "full",
     }
     arguments.update(changes)
     return measurement.measurement_identity(**arguments)  # type: ignore[arg-type]
@@ -49,8 +53,13 @@ def _identity(plan: MeasurementPlan, **changes: object) -> str:
 
 def _measure(store: measurement.MeasurementReuse, plan: MeasurementPlan, requester: str, depth: str = "full"):
     return store.measure(
-        source=plan.source, spec=plan.spec, entry=plan.entry, options=plan.options,
-        repository_root=ROOT, depth=depth, requester=requester,
+        source=plan.source,
+        spec=plan.spec,
+        entry=plan.entry,
+        options=plan.options,
+        repository_root=ROOT,
+        depth=depth,
+        requester=requester,
     )
 
 
@@ -91,7 +100,8 @@ def test_the_reuse_key_is_the_exact_source_shape_options_depth_platform_and_envi
 
 
 def test_the_reuse_key_is_a_digest_that_writes_nothing_and_holds_no_environment_value(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Plan 9.96: measurement_identity serializes its material (which includes the inherited environment) only to
     hash it. The result is the digest alone: no environment value survives in it, and nothing is written."""
@@ -216,8 +226,10 @@ def test_a_hit_whose_earlier_binding_disagrees_with_the_installed_files_is_refus
 
     def binding(redis: str) -> measurement.EnvironmentBinding:
         return measurement.EnvironmentBinding(
-            interpreter_executable=str(Path(sys.executable).resolve()), interpreter_version=sys.version,
-            prefix=str(Path(sys.prefix).resolve()), source_fingerprint=plan.spec.source_fingerprint,
+            interpreter_executable=str(Path(sys.executable).resolve()),
+            interpreter_version=sys.version,
+            prefix=str(Path(sys.prefix).resolve()),
+            source_fingerprint=plan.spec.source_fingerprint,
             module_origins=(("src/stand_in.py", str(ROOT / "src" / "stand_in.py"), "b" * 64),),
             dependency_files=tuple((name, redis if name == "redis" else digest) for name, digest in installed.items()),
         )
@@ -245,7 +257,11 @@ def test_measurement_reuse_probe() -> None:
     plan = _plan()
     for _ in (1, 2):
         profiles_plugin.measure_current_entry(
-            source=plan.source, spec=plan.spec, entry=plan.entry, options=plan.options, repository_root=ROOT,
+            source=plan.source,
+            spec=plan.spec,
+            entry=plan.entry,
+            options=plan.options,
+            repository_root=ROOT,
         )
 
 
@@ -257,7 +273,12 @@ def test_the_terminal_record_names_every_reuse(tmp_path: Path) -> None:
     env = {**os.environ, "TMPDIR": str(scratch), "TEMP": str(scratch), "TMP": str(scratch), "OPTIMUS_MEASUREMENT_REUSE_PROBE": "1"}
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", _REUSE_PROBE],
-        cwd=ROOT, env=env, capture_output=True, text=True, timeout=600, check=False,
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
     )
     output = completed.stdout + completed.stderr
     assert completed.returncode == 0, output

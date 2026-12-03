@@ -40,7 +40,11 @@ def bound_accounting(section: dict[str, Any], root: Path, run_id: str) -> tuple[
     if not resolved.is_relative_to(Path(tempfile.gettempdir()).resolve()) or sorted(p.name for p in resolved.iterdir()) != [ac.CONFIG_NAME]:
         raise ValueError("accounting_root_not_temporary")
     literal, config, refusal = ac.read(resolved)
-    if literal is None or refusal is not None or config != ac.AccountingConfig(section["host"], section["port"], section["database"], role, entry, 5):
+    if (
+        literal is None
+        or refusal is not None
+        or config != ac.AccountingConfig(section["host"], section["port"], section["database"], role, entry, 5)
+    ):
         raise ValueError("accounting_config_not_bound")
     return literal, config
 
@@ -63,8 +67,25 @@ def _admit(k3_config: str) -> dict[str, Any]:
 
 def _psql(section: dict[str, Any], sql: str) -> None:
     subprocess.run(
-        ["docker", "exec", "-i", section["container"], "psql", "-q", "-v", "ON_ERROR_STOP=1", "-U", section["user"], "-d", section["database"]],
-        input=sql, check=True, capture_output=True, text=True, timeout=60,
+        [
+            "docker",
+            "exec",
+            "-i",
+            section["container"],
+            "psql",
+            "-q",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-U",
+            section["user"],
+            "-d",
+            section["database"],
+        ],
+        input=sql,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
 
 
@@ -91,18 +112,37 @@ def main(argv: list[str] | None = None) -> int:
         keyring.set_password(ac.KEYRING_SERVICE, entry, password)
         del password
         root.mkdir(parents=True, exist_ok=True)
-        document = {"schema_version": 1, "host": section["host"], "port": section["port"], "database": section["database"],
-                    "user": role, "credential_name": entry, "connect_timeout_seconds": 5}
+        document = {
+            "schema_version": 1,
+            "host": section["host"],
+            "port": section["port"],
+            "database": section["database"],
+            "user": role,
+            "credential_name": entry,
+            "connect_timeout_seconds": 5,
+        }
         (root / ac.CONFIG_NAME).write_bytes(json.dumps(document).encode("utf-8"))
-        print(json.dumps({"accounting_root": str(root), "config_literal": ac.config_literal(root), "role": role,
-                          "keyring_service": ac.KEYRING_SERVICE, "credential_name": entry}))
+        print(
+            json.dumps(
+                {
+                    "accounting_root": str(root),
+                    "config_literal": ac.config_literal(root),
+                    "role": role,
+                    "keyring_service": ac.KEYRING_SERVICE,
+                    "credential_name": entry,
+                }
+            )
+        )
     else:
         try:
             keyring.delete_password(ac.KEYRING_SERVICE, entry)
         except keyring.errors.PasswordDeleteError:
             pass  # already gone: cleanup is idempotent
-        _psql(section, f"DO $$ BEGIN IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') THEN "
-                       f"EXECUTE 'DROP OWNED BY {role}'; EXECUTE 'DROP ROLE {role}'; END IF; END $$;\n")
+        _psql(
+            section,
+            f"DO $$ BEGIN IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') THEN "
+            f"EXECUTE 'DROP OWNED BY {role}'; EXECUTE 'DROP ROLE {role}'; END IF; END $$;\n",
+        )
         print(json.dumps({"deleted": {"keyring_service": ac.KEYRING_SERVICE, "credential_name": entry, "role": role}}))
     return 0
 

@@ -115,11 +115,7 @@ class TestEvidencePolicyCanaries:
         }
         result = sanitization_mod.sanitize_for_persistence(payload, policy=policy)
         assert result.value == payload
-        free_text = (
-            f'session_id={CANARIES["session_id"]} '
-            f'runId: {CANARIES["run_id"]} '
-            f'gateway_request_id={CANARIES["gateway_request_id"]}'
-        )
+        free_text = f"session_id={CANARIES['session_id']} runId: {CANARIES['run_id']} gateway_request_id={CANARIES['gateway_request_id']}"
         text_result = sanitization_mod.sanitize_for_persistence(free_text, policy=policy)
         assert CANARIES["session_id"] in str(text_result.value)
         assert CANARIES["run_id"] in str(text_result.value)
@@ -152,7 +148,7 @@ class TestEvidencePolicyCanaries:
     def test_labeled_neighbor_does_not_preserve_unlabeled_canary(self) -> None:
         policy = sanitization_mod.EVIDENCE_REDACTION_POLICY
         key = CANARIES["unlabeled_api_key"]
-        line = f'session_id={CANARIES["session_id"]} {key}'
+        line = f"session_id={CANARIES['session_id']} {key}"
         result = sanitization_mod.sanitize_for_persistence(line, policy=policy)
         assert CANARIES["session_id"] in str(result.value)
         assert key not in str(result.value)

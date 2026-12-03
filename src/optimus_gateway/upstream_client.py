@@ -478,7 +478,9 @@ class UrllibOpenAICompatibleClient:
                 raw, headers = deadline.run(lambda: _read_reply(opener, request, self._timeout_seconds))
         except AttemptDeadlineExpired as exc:
             # Sent only if a connection was accepted before the deadline; a later one is refused before any byte leaves.
-            raise UpstreamAttemptFailure(ATTEMPT_UNCERTAIN if deadline.accepted else ATTEMPT_NOT_SENT, failure={"kind": exc.failure_kind}) from exc
+            raise UpstreamAttemptFailure(
+                ATTEMPT_UNCERTAIN if deadline.accepted else ATTEMPT_NOT_SENT, failure={"kind": exc.failure_kind}
+            ) from exc
         except HTTPError as exc:
             # A 4xx (other than a request timeout) is the provider refusing the request before any
             # model ran; a 408, a 5xx or an unfollowed redirect may follow a model run that was billed.
@@ -531,7 +533,9 @@ class UrllibOpenAICompatibleClient:
             with usage_capture.physical_attempt():
                 raw, _headers = deadline.run(lambda: _read_reply(opener, request, self._timeout_seconds))
         except AttemptDeadlineExpired as exc:
-            raise UpstreamAttemptFailure(ATTEMPT_UNCERTAIN if deadline.accepted else ATTEMPT_NOT_SENT, failure={"kind": exc.failure_kind}) from exc
+            raise UpstreamAttemptFailure(
+                ATTEMPT_UNCERTAIN if deadline.accepted else ATTEMPT_NOT_SENT, failure={"kind": exc.failure_kind}
+            ) from exc
         except HTTPError as exc:
             refused = 400 <= exc.code < 500 and exc.code != 408
             # The upstream error body is never read: it can echo the request's state.
@@ -585,7 +589,9 @@ def _decision_answers_error(answers: Any, questions: Mapping[str, Any]) -> str |
             return "a choice answer is not one of the options"
         if kind == "noul" and not (isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1):
             return "a noul answer is not a probability"
-        if kind == "score" and not (isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= max(len(asked.get("criteria", [])) - 1, 0)):
+        if kind == "score" and not (
+            isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= max(len(asked.get("criteria", [])) - 1, 0)
+        ):
             return "a score answer is outside its scale"
     return None
 
@@ -812,19 +818,14 @@ class UpstreamAttemptFailure(Exception):
         return self.outcome == ATTEMPT_NOT_SENT or (self.outcome == ATTEMPT_REJECTED and self.http_status == 429)
 
 
-def _urlopen_json(
-    request: Request, *, timeout_seconds: float, label: str
-) -> tuple[dict[str, Any], dict[str, str]]:
+def _urlopen_json(request: Request, *, timeout_seconds: float, label: str) -> tuple[dict[str, Any], dict[str, str]]:
     try:
         _require_model_url(request.full_url)
         with watched_urlopen(request, timeout=timeout_seconds) as response:
             decoded = json.loads(response.read().decode("utf-8"))
             if not isinstance(decoded, dict):
                 raise RuntimeError(f"{label} response was not an object")
-            headers = {
-                str(name).casefold(): str(value)
-                for name, value in getattr(response, "headers", {}).items()
-            }
+            headers = {str(name).casefold(): str(value) for name, value in getattr(response, "headers", {}).items()}
             return decoded, headers
     # Each raise carries its bounded cause, taken here while the original exception is in hand (correction plan v4, C9).
     # The exceptions' types, texts and retry classification are unchanged.
@@ -834,7 +835,9 @@ def _urlopen_json(
         raise _with_failure(error, {"kind": "http", "status": exc.code}) from exc
     except URLError as exc:
         fact = exception_fact(exc)
-        raise _with_failure(RetryableUpstreamError(f"{label} request failed ({fact.get('cause', fact['class'])})"), {"kind": "transport", **fact}) from exc
+        raise _with_failure(
+            RetryableUpstreamError(f"{label} request failed ({fact.get('cause', fact['class'])})"), {"kind": "transport", **fact}
+        ) from exc
     except TimeoutError as exc:
         raise _with_failure(RetryableUpstreamError(f"{label} request timed out"), {"kind": "transport", **exception_fact(exc)}) from exc
     except (UnicodeError, json.JSONDecodeError) as exc:
@@ -901,11 +904,7 @@ def parse_openai_chat_completion(
     input_tokens = _required_nonnegative_int(usage.get("prompt_tokens"), "input token count")
     output_tokens = _required_nonnegative_int(usage.get("completion_tokens"), "output token count")
     total_tokens_value = usage.get("total_tokens")
-    total_tokens = (
-        _required_nonnegative_int(total_tokens_value, "total token count")
-        if total_tokens_value is not None
-        else None
-    )
+    total_tokens = _required_nonnegative_int(total_tokens_value, "total token count") if total_tokens_value is not None else None
     billing_units_value = total_tokens if total_tokens is not None else usage.get("billing_units")
     billing_units = _required_nonnegative_int(billing_units_value, "provider billing units")
     cost_usd = _provider_cost(usage.get("cost"))
@@ -921,13 +920,9 @@ def parse_openai_chat_completion(
     if completion_details is not None and not isinstance(completion_details, dict):
         raise RuntimeError("upstream response has invalid completion token details")
     cached_tokens = _optional_nonnegative_int(prompt_details, "cached_tokens", "cached token count")
-    reasoning_tokens = _optional_nonnegative_int(
-        completion_details, "reasoning_tokens", "reasoning token count"
-    )
+    reasoning_tokens = _optional_nonnegative_int(completion_details, "reasoning_tokens", "reasoning token count")
     cache_status = normalized_headers.get("x-openrouter-cache-status", "").casefold()
-    cache_age_seconds = _optional_header_nonnegative_int(
-        normalized_headers, "x-openrouter-cache-age"
-    )
+    cache_age_seconds = _optional_header_nonnegative_int(normalized_headers, "x-openrouter-cache-age")
 
     return ProviderMessageResult(
         message_id=message_id,
@@ -1020,9 +1015,7 @@ def _required_nonnegative_int(value: object, field: str) -> int:
     return value
 
 
-def _optional_nonnegative_int(
-    container: dict[str, Any] | None, field: str, description: str
-) -> int | None:
+def _optional_nonnegative_int(container: dict[str, Any] | None, field: str, description: str) -> int | None:
     if container is None or field not in container:
         return None
     return _required_nonnegative_int(container[field], description)
@@ -1040,9 +1033,7 @@ def _provider_cost(value: object) -> Decimal:
     return cost
 
 
-def _optional_string(
-    container: dict[str, Any] | None, field: str, description: str
-) -> str | None:
+def _optional_string(container: dict[str, Any] | None, field: str, description: str) -> str | None:
     if container is None or field not in container:
         return None
     value = container[field]

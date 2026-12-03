@@ -62,9 +62,14 @@ class _Host:
             made.notices = mr.NoticeBacklog.shared(root, "p-1") if shared else mr.NoticeBacklog(root, "p-1")
             return made
 
-        self.adapter = AcpDuplexAdapter(runner=checked_agent_runner(Runner()), workspace_root=tmp_path,
-                                        sessions=InMemoryAcpSpecSessionStore(), outbound=self.outbound,
-                                        context_attachment=make_attachment(), memory_extractor_factory=factory)
+        self.adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(Runner()),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=self.outbound,
+            context_attachment=make_attachment(),
+            memory_extractor_factory=factory,
+        )
 
     def cards(self) -> list[str]:
         return [u["toolCallId"] for u in _updates(self.outbound) if u["sessionUpdate"] == "tool_call"]
@@ -93,11 +98,13 @@ def test_a_delivered_command_notice_is_shown_once_and_leaves_no_backlog(tmp_path
         assert card.startswith("memory/") and _file(tmp_path) == []
         await rpc(host.adapter, prompt_request(session_id, "Hello there", "p-2"))
         assert host.cards() == [card]
+
     asyncio.run(scenario())
 
 
 def test_a_command_notice_whose_backlog_write_and_card_both_fail_is_shown_at_the_next_turn(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Codex's #334 finding (command path): the change commits, the backlog refuses the record, and the card cannot be sent. The
     next turn of the same session, with the client back, shows the card once; nothing is written to the store again."""
     disk = _Disk(monkeypatch)
@@ -116,11 +123,13 @@ def test_a_command_notice_whose_backlog_write_and_card_both_fail_is_shown_at_the
         assert card.startswith("memory/")
         await rpc(host.adapter, prompt_request(session_id, "And again", "p-3"))
         assert host.cards() == [card] and _events_any(_adapter(service)) == events
+
     asyncio.run(scenario())
 
 
 def test_a_command_notice_whose_backlog_write_and_card_both_fail_is_shown_by_a_reopened_session(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The same loss, seen from a new session of the project in the same host process: it shows the card once."""
     disk = _Disk(monkeypatch)
 
@@ -135,11 +144,13 @@ def test_a_command_notice_whose_backlog_write_and_card_both_fail_is_shown_by_a_r
         (card,) = host.cards()
         await rpc(host.adapter, prompt_request(first, "Back in the first session", "p-3"))
         assert host.cards() == [card]  # delivered once for the project, not once per session
+
     asyncio.run(scenario())
 
 
 def _committed(tmp_path: Path, service: Any) -> MemoryNotice:
     """A real committed change in the store (made and delivered by a host whose disk works), as extraction would report it."""
+
     async def scenario() -> MemoryNotice:
         host = _Host(tmp_path, service, shared=False)
         session_id = await new_session(host.adapter, tmp_path, mode="chat")
@@ -147,11 +158,13 @@ def _committed(tmp_path: Path, service: Any) -> MemoryNotice:
         ((item, version, *_),) = _events_any(_adapter(service))
         event = _adapter(service).read(item).event
         return MemoryNotice(event.event_id, item, version, "admit", "confirmed", "current")
+
     return asyncio.run(scenario())
 
 
 def test_an_extraction_notice_whose_backlog_write_fails_is_shown_by_the_replacing_session(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Codex's #334 finding (extraction path): an extraction outcome commits, the backlog refuses its record, and the session is
     replaced before its next turn. The replacing session shows the card once."""
     disk = _Disk(monkeypatch)
@@ -168,11 +181,13 @@ def test_an_extraction_notice_whose_backlog_write_fails_is_shown_by_the_replacin
         second = await new_session(host.adapter, tmp_path, mode="chat")
         await rpc(host.adapter, prompt_request(second, "Hello there", "p-1"))
         assert host.cards() == [f"memory/{notice.event_id}"]
+
     asyncio.run(scenario())
 
 
 def test_a_command_notice_held_through_a_failed_write_survives_a_restart_once_a_retry_writes_it(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The acceptance: the write and the card fail; the disk recovers and the next turn's backlog read writes the held record while
     the client is still away; the host restarts. The new process shows the card once, and the store holds no second change."""
     disk = _Disk(monkeypatch)
@@ -195,11 +210,13 @@ def test_a_command_notice_held_through_a_failed_write_survives_a_restart_once_a_
         await rpc(restarted.adapter, prompt_request(session_id, "And again", "p-4"))
         assert restarted.cards() == [f"memory/{record['event_id']}"]
         assert _file(tmp_path) == [] and _events_any(_adapter(service)) == events
+
     asyncio.run(scenario())
 
 
 def test_an_extraction_notice_held_through_a_failed_write_survives_a_restart_once_a_retry_writes_it(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The extraction path's acceptance: the report's write fails, the disk recovers, another session's turn writes the held
     record while its card cannot be sent, the host restarts, and the new process shows the card once."""
     disk = _Disk(monkeypatch)
@@ -222,11 +239,11 @@ def test_an_extraction_notice_held_through_a_failed_write_survives_a_restart_onc
         await rpc(restarted.adapter, prompt_request(session_id, "Hello again", "p-2"))
         await rpc(restarted.adapter, prompt_request(session_id, "And again", "p-3"))
         assert restarted.cards() == [f"memory/{notice.event_id}"] and _file(tmp_path) == []
+
     asyncio.run(scenario())
 
 
-def test_a_delivered_notice_whose_removal_fails_is_not_shown_again_after_a_restart(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_delivered_notice_whose_removal_fails_is_not_shown_again_after_a_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The other half of "without duplicates": the card is delivered but the removal's write fails, so the record stays in the
     file. The removal is held as a tombstone, a later turn writes it once the disk recovers, and a restarted host shows nothing."""
     disk = _Disk(monkeypatch)
@@ -257,11 +274,13 @@ def test_a_delivered_notice_whose_removal_fails_is_not_shown_again_after_a_resta
         session_id = await new_session(restarted.adapter, tmp_path, mode="chat")
         await rpc(restarted.adapter, prompt_request(session_id, "Hello again", "p-4"))
         assert restarted.cards() == []
+
     asyncio.run(scenario())
 
 
 def test_known_limit_a_notice_is_lost_when_every_write_fails_until_the_process_is_replaced(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """KNOWN LIMIT (#643, put to the operator): if the disk refuses every backlog write until the host process is replaced, no
     durable record of the notice exists, so the new process shows no card. The change itself is kept: `/memory` lists it."""
     disk = _Disk(monkeypatch)
@@ -281,11 +300,13 @@ def test_known_limit_a_notice_is_lost_when_every_write_fails_until_the_process_i
         await rpc(restarted.adapter, prompt_request(session_id, "/memory", "p-4"))
         texts = [u["content"]["text"] for u in _updates(restarted.outbound) if u["sessionUpdate"] == "agent_message_chunk"]
         assert any("active " + chr(0xB7) + " Never push to main" in text for text in texts), texts  # listed, active
+
     asyncio.run(scenario())
 
 
 def test_an_extraction_notice_another_session_delivered_is_not_sent_again_from_the_first_sessions_queue(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """#643 review 1, finding 1: session A's extraction notice is queued in A and held by the shared backlog. Session B's turn
     delivers it and removes it; A's next turn must not send it again from its own queue. Also true when the write succeeds."""
     disk = _Disk(monkeypatch)
@@ -303,11 +324,11 @@ def test_an_extraction_notice_another_session_delivered_is_not_sent_again_from_t
         assert host.cards() == [f"memory/{notice.event_id}"]
         await rpc(host.adapter, prompt_request(first, "Hello from A", "p-2"))
         assert host.cards() == [f"memory/{notice.event_id}"]  # once for the project
+
     asyncio.run(scenario())
 
 
-def test_a_queued_extraction_notice_is_still_shown_when_the_backlog_cannot_be_read(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_queued_extraction_notice_is_still_shown_when_the_backlog_cannot_be_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#643 review 2, finding 2: a backlog that reads as empty (a sharing violation) is no evidence another session delivered the
     notice, so the session's own queued copy is still shown, once."""
     _Disk(monkeypatch)
@@ -332,4 +353,5 @@ def test_a_queued_extraction_notice_is_still_shown_when_the_backlog_cannot_be_re
         monkeypatch.setattr(Path, "read_text", real_read)
         await rpc(host.adapter, prompt_request(session_id, "And again", "p-2"))
         assert host.cards() == [f"memory/{notice.event_id}"] and _file(tmp_path) == []
+
     asyncio.run(scenario())

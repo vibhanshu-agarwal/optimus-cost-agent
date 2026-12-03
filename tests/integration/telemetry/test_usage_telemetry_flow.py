@@ -88,7 +88,6 @@ def _submit(operation):
     return asyncio.run(operation())
 
 
-
 def test_usage_event_is_written_to_jsonl_and_exported_to_gateway(tmp_path, monkeypatch):
     for key in LOCAL_PROVIDER_KEY_NAMES:
         monkeypatch.delenv(key, raising=False)

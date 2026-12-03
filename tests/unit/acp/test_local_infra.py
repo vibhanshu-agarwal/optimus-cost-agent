@@ -33,7 +33,6 @@ def _no_listener_to_confirm(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(local_infra, "verify_local_gateway", lambda *_a, **_k: None)
 
 
-
 def _resolution(secrets: ProviderSecrets | None) -> ProviderCredentialResolution:
     provenance = CredentialProvenance(CredentialLayer.ENVIRONMENT, "test")
     return ProviderCredentialResolution(
@@ -279,8 +278,9 @@ _URLS = pytest.mark.parametrize("url", ["redis://127.0.0.1:6379/0", "redis://127
 _EXEC = ["docker", "exec", "optimus-redis", "redis-cli", "INFO", "server"]
 
 
-def _listening(monkeypatch, listener_run_id: str | None, *, container_run_id: str | None, docker: str | None = "docker",
-               reachable: object = True) -> list[list[str]]:
+def _listening(
+    monkeypatch, listener_run_id: str | None, *, container_run_id: str | None, docker: str | None = "docker", reachable: object = True
+) -> list[list[str]]:
     """A port held by a Redis that passes ordinary preflight and reports ``listener_run_id`` (None: something that is not
     a Redis answering INFO), and an optimus-redis container whose own server reports ``container_run_id`` (None: no such
     container running). Returns the recorded Docker calls."""
@@ -376,7 +376,13 @@ def test_confirming_without_a_local_listener_leaves_redis_to_preflight(monkeypat
     assert run_calls == []
 
 
-_RUNTIME_URLS = ["redis://127.0.0.1/0?port=6380", "redis://%31%32%37.0.0.1:6380/0", "redis://127.0.0.2:6380/0", "redis://[::1]:6380/0", "redis://localhost:6380/0"]
+_RUNTIME_URLS = [
+    "redis://127.0.0.1/0?port=6380",
+    "redis://%31%32%37.0.0.1:6380/0",
+    "redis://127.0.0.2:6380/0",
+    "redis://[::1]:6380/0",
+    "redis://localhost:6380/0",
+]
 
 
 @pytest.mark.parametrize("url", _RUNTIME_URLS, ids=["query-port", "encoded-host", "loopback-range", "ipv6", "localhost"])
@@ -429,7 +435,9 @@ class _Listener:
         self._server.close()
 
 
-@pytest.mark.parametrize("reply", [b":1\r\n", b"$-1\r\n", b"-ERR unknown command\r\n", b"+OK\r\n"], ids=["integer", "null", "error", "status"])
+@pytest.mark.parametrize(
+    "reply", [b":1\r\n", b"$-1\r\n", b"-ERR unknown command\r\n", b"+OK\r\n"], ids=["integer", "null", "error", "status"]
+)
 def test_a_malformed_info_reply_is_refused_as_unconfirmed(monkeypatch, reply) -> None:
     """Codex #480 review item 6: the real client against a real socket; a reply redis-py cannot read as INFO proves nothing."""
     listener = _Listener(reply)
@@ -976,9 +984,17 @@ class _Docker:
     """A fake Docker that keeps optimus-phoenix's state, as `docker inspect` would report it. Starting the container fails,
     as Docker's exclusive bind does, while something else already listens on its port."""
 
-    def __init__(self, monkeypatch, *, exists: bool, running: bool = False, image: str = "arizephoenix/phoenix:latest",
-                 owners: list[tuple[str, str]] | None = None, port_taken: object = lambda: False,
-                 engine: str = "npipe:////./pipe/dockerDesktopLinuxEngine") -> None:
+    def __init__(
+        self,
+        monkeypatch,
+        *,
+        exists: bool,
+        running: bool = False,
+        image: str = "arizephoenix/phoenix:latest",
+        owners: list[tuple[str, str]] | None = None,
+        port_taken: object = lambda: False,
+        engine: str = "npipe:////./pipe/dockerDesktopLinuxEngine",
+    ) -> None:
         self.exists, self.running, self.image, self.port_taken, self.engine = exists, running, image, port_taken, engine
         self.bindings = [{"HostIp": "127.0.0.1", "HostPort": str(local_infra._PHOENIX_PORT)}]  # noqa: SLF001
         self.calls: list[list[str]] = []
@@ -1142,8 +1158,10 @@ def test_a_remote_docker_engine_cannot_vouch_for_this_machine_s_port(monkeypatch
     assert [call for call in docker.calls if call[1] in ("start", "run")] == []
 
 
-@pytest.mark.parametrize("engine", ["npipe:////remote-server/pipe/docker_engine", "npipe://server/pipe/docker_engine",
-                                    "ssh://me@build-box", "tcp://127.0.0.1:2375"])
+@pytest.mark.parametrize(
+    "engine",
+    ["npipe:////remote-server/pipe/docker_engine", "npipe://server/pipe/docker_engine", "ssh://me@build-box", "tcp://127.0.0.1:2375"],
+)
 def test_only_a_local_pipe_or_socket_counts_as_this_machine_s_engine(monkeypatch, engine) -> None:
     _Docker(monkeypatch, exists=True, running=True, engine=engine)
     assert local_infra._local_docker_endpoint("docker") is None  # noqa: SLF001

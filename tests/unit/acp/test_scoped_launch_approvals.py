@@ -1,4 +1,5 @@
 """Scoped E3 approval operations tested with the Windows-size fake keyring."""
+
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,7 +31,7 @@ def test_scoped_publish_records_multipart_intent_before_mutating_and_revokes_exa
         intents.append(intent)
 
     store.publish_durable_if_absent(record, "b" * 64, persist)
-    intent, = intents
+    (intent,) = intents
     assert store.read_exact_durable(record.workspace_digest, "b" * 64, record.approval_id) == record
     store.revoke_exact_durable(intent)
     assert not keyring.keys()
@@ -116,7 +117,6 @@ def test_revoke_does_not_delete_replacement(tmp_path: Path) -> None:
     assert store.read_durable(original.workspace_digest) == replacement
 
 
-
 def test_exact_gate_refuses_snapshot_and_monotonic_changes(tmp_path: Path) -> None:
     store = _store(tmp_path, WindowsLimitKeyring())
     record = _record()
@@ -161,8 +161,10 @@ def test_scoped_cli_preflight_verify_and_revoke_with_a_fake_store(tmp_path, monk
     store = _store(tmp_path, WindowsLimitKeyring())
     record = _record(digest=digest)
     candidate = SimpleNamespace(
-        workspace_identity=state.identity, workspace_state=state,
-        security_snapshot_digest=record.security_snapshot_digest, monotonic_grants={},
+        workspace_identity=state.identity,
+        workspace_state=state,
+        security_snapshot_digest=record.security_snapshot_digest,
+        monotonic_grants={},
     )
     monkeypatch.setattr(cli, "_resolve_store", lambda workspace, *, existing_only: (store, tmp_path))
     monkeypatch.setattr(cli, "_require_tty", lambda: None)

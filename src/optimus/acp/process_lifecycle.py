@@ -1,4 +1,5 @@
 """CLI-only stop coordination; observation expiry never releases a resource."""
+
 from __future__ import annotations
 
 import asyncio
@@ -28,7 +29,9 @@ class StartupTermination(BaseException):
     """The first pre-loop SIGTERM interrupts synchronous startup."""
 
 
-_STAGES = frozenset({"running", "serve", "request", "adapter", "worker", "mcp", "writer", "reader", "borrowed_stdio", "redis", "gateway", "startup", "done"})
+_STAGES = frozenset(
+    {"running", "serve", "request", "adapter", "worker", "mcp", "writer", "reader", "borrowed_stdio", "redis", "gateway", "startup", "done"}
+)
 
 
 def cleanup_failure(failures: list[tuple[str, BaseException]]) -> BaseException:
@@ -41,7 +44,7 @@ def cleanup_failure(failures: list[tuple[str, BaseException]]) -> BaseException:
             previous = next((i for i, note in enumerate(notes) if isinstance(note, str) and note.startswith(prefix)), None)
             count = len(stages)
             if previous is not None:
-                old_stages, _, old_count = notes[previous][len(prefix):].partition("; count=")
+                old_stages, _, old_count = notes[previous][len(prefix) :].partition("; count=")
                 stages = [stage for stage in old_stages.split(",") if stage in _STAGES] + stages
                 count += int(old_count) if old_count.isdecimal() else 0
             note = prefix + ",".join(dict.fromkeys(stages)) + f"; count={min(count, 99)}"
@@ -149,7 +152,13 @@ class ProcessLifecycle:
     def _apply_stop(self) -> None:
         self._stop.set()
         task = self._task
-        if self._reason is not StopReason.EOF and self._state != "DRAINING" and not self._cancel_delivered and task is not None and not task.done():
+        if (
+            self._reason is not StopReason.EOF
+            and self._state != "DRAINING"
+            and not self._cancel_delivered
+            and task is not None
+            and not task.done()
+        ):
             self._cancel_delivered = True
             task.cancel()
 
@@ -188,7 +197,9 @@ class ProcessLifecycle:
             self._failure = exc
             previous = self._observation
             self._observation = ShutdownObservation(
-                previous.complete, previous.stage, previous.pending,
+                previous.complete,
+                previous.stage,
+                previous.pending,
                 tuple(dict.fromkeys((*previous.failure_stages, "serve"))),
             )
         if self._observation.complete:

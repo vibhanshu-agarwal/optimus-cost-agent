@@ -64,9 +64,7 @@ def test_rejects_missing_acpx_with_controlled_error(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.parametrize("runner", [fu9, fu10], ids=["fu9", "fu10"])
-def test_lookup_preserves_runner_error_and_install_guidance(
-    runner, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_lookup_preserves_runner_error_and_install_guidance(runner, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda _name: None)
     with pytest.raises(runner.AcpxNotFoundError) as error:
         runner.resolve_acpx()
@@ -224,9 +222,7 @@ def test_write_probe_agent_is_temporary_fixture_without_optimus_imports(tmp_path
     assert "P11_FU_10_PROBE_CODE" in source
 
 
-def test_run_capture_writes_schema_limited_report(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_run_capture_writes_schema_limited_report(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from tools.run_p11_fu_10_acpx_error_code_evidence import run_capture
 
     reports = tmp_path / "reports"

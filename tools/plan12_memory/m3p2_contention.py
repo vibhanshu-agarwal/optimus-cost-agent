@@ -64,7 +64,7 @@ def import_source(root: Path, project: str) -> list[str]:
     root.mkdir(parents=True)
     (root / "MEMORY.md").write_text("# Notes\n\n" + "".join(f"- [[topic-{t}]]\n" for t in range(10)), encoding="utf-8")
     for t in range(10):
-        body = "".join(f"- {s} [project: {project}]\n" for s in statements[t * 100:(t + 1) * 100])
+        body = "".join(f"- {s} [project: {project}]\n" for s in statements[t * 100 : (t + 1) * 100])
         (root / f"topic-{t}.md").write_text(body, encoding="utf-8")
     return statements
 
@@ -89,8 +89,13 @@ def prepare_import(commands: mc.MemoryCommands, source: Path) -> Any:
 
 def _git_repo(path: Path) -> Path:
     path.mkdir(parents=True)
-    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
     subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q"], cwd=path, env=env, check=True, stdin=subprocess.DEVNULL)
     return path
 
@@ -106,9 +111,14 @@ def _populate(service: Any, items: int) -> float:
         if slot and slot % 2000 == 0:
             k2._call(service, {"op": "lease", "project": BI, "owner": "bi-populate", "action": "renew", "ttl_ms": 300_000, "token": token})
         item, statement = k2._item(BI_CLIENT, slot), k2._statement(BI_CLIENT, slot, 1)
-        body = {"op": "append", "project": BI, "token": token, "expected_version": 0,
-                "idempotency_key": hashlib.sha256(f"{BI}:{item}:1".encode()).hexdigest(),
-                "event": {**k2._event(item, 1, statement), "scope": "project"}}  # a host's scope: its emptiness check reads it
+        body = {
+            "op": "append",
+            "project": BI,
+            "token": token,
+            "expected_version": 0,
+            "idempotency_key": hashlib.sha256(f"{BI}:{item}:1".encode()).hexdigest(),
+            "event": {**k2._event(item, 1, statement), "scope": "project"},
+        }  # a host's scope: its emptiness check reads it
         for _attempt in range(4):
             code, reply = k2._call(service, body)
             if code == 200 and reply.get("durable_state") == "confirmed":
@@ -147,15 +157,23 @@ class Writers:
         written: dict[str, int] = {}
         for number in range(self.events // k2.CLIENTS):
             if number and number % 2000 == 0:
-                k2._call(service, {"op": "lease", "project": project, "owner": f"k2-{n}", "action": "renew", "ttl_ms": 300_000, "token": token})
+                k2._call(
+                    service, {"op": "lease", "project": project, "owner": f"k2-{n}", "action": "renew", "ttl_ms": 300_000, "token": token}
+                )
             slot = number % per_items
             item = k2._item(n, slot)
             version = written.get(item, 0) + 1
             written[item] = version
             statement = k2._statement(n, slot, version)
             key = hashlib.sha256(f"{project}:{item}:{version}".encode()).hexdigest()
-            body = {"op": "append", "project": project, "token": token, "expected_version": version - 1, "idempotency_key": key,
-                    "event": k2._event(item, version, statement)}
+            body = {
+                "op": "append",
+                "project": project,
+                "token": token,
+                "expected_version": version - 1,
+                "idempotency_key": key,
+                "event": k2._event(item, version, statement),
+            }
             started = time.perf_counter()
             code, reply = k2._call(service, body)
             retries = 0
@@ -201,15 +219,26 @@ def _verify_generation(place: Path, name: str, initial: dict[str, str], imported
     unplaced = [item for item, stream_id in imported_at if stream_id is None]  # confirmed, yet not in the stream: a loss
     expected_imports = {item for item, stream_id in imported_at if stream_id is not None and order(stream_id) <= order(head)}
     held = {shaped["entry"]["item"]: shaped["entry"] for shaped in entries}
-    missing_initial = [item for item, digest in initial.items()
-                       if item not in held or k2._digest(held[item].get("statement", "")) != digest]
+    missing_initial = [
+        item for item, digest in initial.items() if item not in held or k2._digest(held[item].get("statement", "")) != digest
+    ]
     imports = {item for item, entry in held.items() if entry.get("trust") == "legacy-import"}
-    return {"generation": name, "head": head, "entries": len(entries), "expected": len(initial) + len(expected_imports),
-            "initial_missing_or_changed": len(missing_initial), "imports_expected_at_head": len(expected_imports),
-            "imports_held": len(imports), "imports_missing": len(expected_imports - imports), "imports_unexpected": len(imports - expected_imports),
-            "confirmed_imports_not_in_stream": len(unplaced),
-            "verified": not missing_initial and not unplaced and imports == expected_imports
-            and len(entries) == len(initial) + len(expected_imports)}
+    return {
+        "generation": name,
+        "head": head,
+        "entries": len(entries),
+        "expected": len(initial) + len(expected_imports),
+        "initial_missing_or_changed": len(missing_initial),
+        "imports_expected_at_head": len(expected_imports),
+        "imports_held": len(imports),
+        "imports_missing": len(expected_imports - imports),
+        "imports_unexpected": len(imports - expected_imports),
+        "confirmed_imports_not_in_stream": len(unplaced),
+        "verified": not missing_initial
+        and not unplaced
+        and imports == expected_imports
+        and len(entries) == len(initial) + len(expected_imports),
+    }
 
 
 DEVIATIONS = [
@@ -248,8 +277,9 @@ def _run(output: Path, partial: dict[str, Any]) -> dict[str, Any]:
 
     host_service = k2._service(provisioned, work / "journal-bi")
     populate_seconds = _populate(host_service, workload["initial_population"]["items"])
-    initial = {k2._item(BI_CLIENT, slot): k2._digest(k2._statement(BI_CLIENT, slot, 1))
-               for slot in range(workload["initial_population"]["items"])}
+    initial = {
+        k2._item(BI_CLIENT, slot): k2._digest(k2._statement(BI_CLIENT, slot, 1)) for slot in range(workload["initial_population"]["items"])
+    }
     repo = _git_repo(work / "ws")
     config = work / "config"
     store = _host(host_service, BI, "session:contention")
@@ -260,9 +290,18 @@ def _run(output: Path, partial: dict[str, Any]) -> dict[str, Any]:
         recovery.written(action, item)
         if action in ("withdraw", "tombstone"):
             backups.withdrawn(item)
+
     store.guard, store.written = recovery.recovery_required, written
-    commands = mc.MemoryCommands(store, trusted=True, sanitize=lambda v: v, scope="project", recovery=recovery, workspace=repo,
-                                 backups=backups, imports=mi.ImportLog(config, BI))
+    commands = mc.MemoryCommands(
+        store,
+        trusted=True,
+        sanitize=lambda v: v,
+        scope="project",
+        recovery=recovery,
+        workspace=repo,
+        backups=backups,
+        imports=mi.ImportLog(config, BI),
+    )
     recovery.confirm(mr.location(repo), sync_consent=False)
     target.mkdir()
     backups.configure(backups.assess(target), consent=False)
@@ -284,19 +323,32 @@ def _run(output: Path, partial: dict[str, Any]) -> dict[str, Any]:
         try:
             generation = backups.backup(explicit=True)
         except mb.BackupError as failure:
-            legs[name] = {"error": failure.code, "message": failure.message, "transient": failure.transient, "started": started,
-                          "seconds": round(time.perf_counter() - started, 1)}
+            legs[name] = {
+                "error": failure.code,
+                "message": failure.message,
+                "transient": failure.transient,
+                "started": started,
+                "seconds": round(time.perf_counter() - started, 1),
+            }
             return
-        legs[name] = {"generation": generation.name, "started": started, "published": time.perf_counter(),
-                      "seconds": round(time.perf_counter() - started, 1)}
+        legs[name] = {
+            "generation": generation.name,
+            "started": started,
+            "published": time.perf_counter(),
+            "seconds": round(time.perf_counter() - started, 1),
+        }
 
     def import_leg() -> None:
         started = time.perf_counter()
         answer = commands.confirmed(asked.confirm)  # type: ignore[arg-type]
-        legs["import"] = {"answer": answer.text, "started": started, "settled": time.perf_counter(),
-                          "seconds": round(time.perf_counter() - started, 1), "status": commands.run(mc.MemoryCommand("import_status"),
-                                                                                                        block="command:3").text,
-                          "notices": [(n.item, n.event_id, n.durable_state) for n, _label in answer.notices]}
+        legs["import"] = {
+            "answer": answer.text,
+            "started": started,
+            "settled": time.perf_counter(),
+            "seconds": round(time.perf_counter() - started, 1),
+            "status": commands.run(mc.MemoryCommand("import_status"), block="command:3").text,
+            "notices": [(n.item, n.event_id, n.durable_state) for n, _label in answer.notices],
+        }
 
     sampler.start()
     window = time.perf_counter()
@@ -325,8 +377,11 @@ def _run(output: Path, partial: dict[str, Any]) -> dict[str, Any]:
         thread.join()
     stop.set()
     sampler.join()
-    end = max([t for t in writers.finished if t is not None] + [legs["import"]["settled"]]
-              + [legs.get("generation_2", {}).get("verified_at", barrier)])
+    end = max(
+        [t for t in writers.finished if t is not None]
+        + [legs["import"]["settled"]]
+        + [legs.get("generation_2", {}).get("verified_at", barrier)]
+    )
     g2_verified = legs.get("generation_2", {}).get("verified_at")
     overlap = g2_verified is not None and all(t is not None and t > g2_verified for t in writers.finished)
     inside = [latency for at, latency in writers.acks if barrier <= at <= end]
@@ -335,18 +390,26 @@ def _run(output: Path, partial: dict[str, Any]) -> dict[str, Any]:
     bi_check = _bi_check(provisioned, work, initial, imported_at)
     targets = json.loads(Path("reports/plan12-memory-m3/targets.json").read_text(encoding="utf-8"))["k2"]
     partial.update(writer_identity=identity, bi_identity=bi_check, sample=sample)
-    measured = {"ack_p95_ms": k2._summary(inside, 1000).get("p95"), "projection_p95_ms": k2._summary(projected, 1000).get("p95"),
-                "rss_mib": sample.get("used_memory_rss_mib"), "container_ram_mib": sample.get("container_ram_mib"),
-                "disk_kib": sample.get("disk_kib"),
-                "acknowledged_write_loss": identity["missing"] + identity["wrong"] + bi_check["missing"] + len(writers.failed)}
-    verdicts = {"ack_p95": measured["ack_p95_ms"] is not None and measured["ack_p95_ms"] <= targets["ack_p95_s"] * 1000,
-                "projection_p95": measured["projection_p95_ms"] is not None
-                and measured["projection_p95_ms"] <= targets["projection_after_ack_p95_ms"],
-                "rss": bool(sample.get("samples")) and measured["rss_mib"] is not None
-                and measured["rss_mib"] <= targets["physical_ram_gib"] * 1024,  # no sample is no evidence: it fails
-                "disk": bool(sample.get("samples")) and measured["disk_kib"] is not None
-                and measured["disk_kib"] <= targets["peak_persistence_disk_gib"] * 1024 * 1024,
-                "loss": measured["acknowledged_write_loss"] == targets["acknowledged_write_loss"]}
+    measured = {
+        "ack_p95_ms": k2._summary(inside, 1000).get("p95"),
+        "projection_p95_ms": k2._summary(projected, 1000).get("p95"),
+        "rss_mib": sample.get("used_memory_rss_mib"),
+        "container_ram_mib": sample.get("container_ram_mib"),
+        "disk_kib": sample.get("disk_kib"),
+        "acknowledged_write_loss": identity["missing"] + identity["wrong"] + bi_check["missing"] + len(writers.failed),
+    }
+    verdicts = {
+        "ack_p95": measured["ack_p95_ms"] is not None and measured["ack_p95_ms"] <= targets["ack_p95_s"] * 1000,
+        "projection_p95": measured["projection_p95_ms"] is not None
+        and measured["projection_p95_ms"] <= targets["projection_after_ack_p95_ms"],
+        "rss": bool(sample.get("samples"))
+        and measured["rss_mib"] is not None
+        and measured["rss_mib"] <= targets["physical_ram_gib"] * 1024,  # no sample is no evidence: it fails
+        "disk": bool(sample.get("samples"))
+        and measured["disk_kib"] is not None
+        and measured["disk_kib"] <= targets["peak_persistence_disk_gib"] * 1024 * 1024,
+        "loss": measured["acknowledged_write_loss"] == targets["acknowledged_write_loss"],
+    }
     for leg in legs.values():
         for key in ("started", "published", "settled", "verified_at"):
             if key in leg:
@@ -354,7 +417,9 @@ def _run(output: Path, partial: dict[str, Any]) -> dict[str, Any]:
     result = {
         "schema": "plan12-memory-m3p2.k2-contention.v1",
         "source": "git:" + subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip(),
-        "dirty_src": bool(subprocess.run(["git", "status", "--porcelain", "--", "src", "tools"], capture_output=True, text=True).stdout.strip()),
+        "dirty_src": bool(
+            subprocess.run(["git", "status", "--porcelain", "--", "src", "tools"], capture_output=True, text=True).stdout.strip()
+        ),
         "workload": "reports/plan12-memory-m3-part2/targets.json k2_contention, with the deviations listed",
         "deviations": DEVIATIONS,
         "populate_seconds": populate_seconds,
@@ -362,21 +427,41 @@ def _run(output: Path, partial: dict[str, Any]) -> dict[str, Any]:
         "writer_finished_after_barrier_s": [None if t is None else round(t - barrier, 1) for t in writers.finished],
         "interval_s": round(end - barrier, 1),
         "overlap": "ESTABLISHED" if overlap else "INCOMPLETE",
-        "measured": measured, "targets": {k: targets[k] for k in ("ack_p95_s", "projection_after_ack_p95_ms", "physical_ram_gib",
-                                                                   "peak_persistence_disk_gib", "acknowledged_write_loss")},
+        "measured": measured,
+        "targets": {
+            k: targets[k]
+            for k in (
+                "ack_p95_s",
+                "projection_after_ack_p95_ms",
+                "physical_ram_gib",
+                "peak_persistence_disk_gib",
+                "acknowledged_write_loss",
+            )
+        },
         "verdicts": verdicts,
         "ack_ms_whole_run": k2._summary([latency for _at, latency in writers.acks], 1000),
-        "ack_ms_interval": k2._summary(inside, 1000), "projection_ms_interval": k2._summary(projected, 1000),
-        "refusals": writers.refusals, "writers_unconfirmed": len(writers.failed), "writer_identity": identity, "bi_identity": bi_check,
-        "legs": legs, "generations": verified, "sample": sample,
+        "ack_ms_interval": k2._summary(inside, 1000),
+        "projection_ms_interval": k2._summary(projected, 1000),
+        "refusals": writers.refusals,
+        "writers_unconfirmed": len(writers.failed),
+        "writer_identity": identity,
+        "bi_identity": bi_check,
+        "legs": legs,
+        "generations": verified,
+        "sample": sample,
         "observations_only": "backup and import durations: no threshold exists",
     }
     confirmed = sum(1 for _item, _event, state in legs["import"]["notices"] if state == "confirmed")
     result["import_confirmed"] = confirmed
     verdicts["import_all_confirmed"] = confirmed == workload["import_leg"]["entries"]
     verdicts["imports_in_stream"] = all(stream_id is not None for _item, stream_id in imported_at) and len(imported_at) == confirmed
-    result["status"] = ("INCOMPLETE" if not overlap else "PASS" if all(verdicts.values()) and all(
-        v["verified"] for v in verified.values()) and len(verified) == 2 else "FAIL")
+    result["status"] = (
+        "INCOMPLETE"
+        if not overlap
+        else "PASS"
+        if all(verdicts.values()) and all(v["verified"] for v in verified.values()) and len(verified) == 2
+        else "FAIL"
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
     return result
@@ -400,9 +485,13 @@ def _bi_check(provisioned: Any, work: Path, initial: dict[str, str], imported_at
     for scope in ("project",):
         cursor = None
         while True:
-            code, reply = k2._call(fresh, {"op": "list", "project": BI, "scope": scope, "limit": 100, **({"cursor": cursor} if cursor else {})})
+            code, reply = k2._call(
+                fresh, {"op": "list", "project": BI, "scope": scope, "limit": 100, **({"cursor": cursor} if cursor else {})}
+            )
             if code != 200:
-                code, reply = k2._call(fresh, {"op": "list", "project": BI, "scope": scope, "limit": 100, **({"cursor": cursor} if cursor else {})})
+                code, reply = k2._call(
+                    fresh, {"op": "list", "project": BI, "scope": scope, "limit": 100, **({"cursor": cursor} if cursor else {})}
+                )
             assert code == 200, reply
             seen.update({record["item"]: record for record in reply["items"]})
             cursor = reply["cursor"]

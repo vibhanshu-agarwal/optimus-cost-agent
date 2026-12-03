@@ -49,12 +49,7 @@ TEST pytest tests/unit -q
 
 
 def test_parse_agent_plan_rejects_second_write_directive():
-    plan = (
-        "WRITE first.py\n"
-        "content\n"
-        "WRITE second.py\n"
-        "more content\n"
-    )
+    plan = "WRITE first.py\ncontent\nWRITE second.py\nmore content\n"
     with pytest.raises(AgentDirectiveParseError, match="multiple WRITE directives are not supported"):
         parse_agent_plan(plan)
 

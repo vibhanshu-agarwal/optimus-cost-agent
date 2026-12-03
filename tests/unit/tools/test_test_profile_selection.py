@@ -37,12 +37,20 @@ _SOURCES = {
     "tests/e2e/test_e2e.py": "E2E = 1\n",
 }
 _DATA = (
-    "tests/fixtures/data/table.json", "tests/fixtures/other.txt", "tests/fixtures/sealed/model.json",
-    "docs/guide.md", "docs/other.md", "README.md", "pyproject.toml", "reports/r.json", "reports/notes.md", "data/blob.bin",
+    "tests/fixtures/data/table.json",
+    "tests/fixtures/other.txt",
+    "tests/fixtures/sealed/model.json",
+    "docs/guide.md",
+    "docs/other.md",
+    "README.md",
+    "pyproject.toml",
+    "reports/r.json",
+    "reports/notes.md",
+    "data/blob.bin",
 )
 _TRACKED = (*_SOURCES, *_DATA)
 _NODES = tuple(f"{path}::test_a" for path in _SOURCES if "/test_" in path) + ("tests/unit/test_core.py::test_b[1]",)
-_MANIFEST = '''schema = "test-profiles-v1"
+_MANIFEST = """schema = "test-profiles-v1"
 [[rules]]
 tier = "audit-current"
 paths = ["tests/unit/test_audit.py"]
@@ -79,7 +87,7 @@ platform_paths = []
 paths = ["tests/fixtures/sealed/**"]
 tiers = ["audit-sealed"]
 why = "sealed model fixtures"
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -98,8 +106,12 @@ def dependencies(manifest: profiles.ProfileManifest) -> profiles.DependencyMap:
 
 
 def _select(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap, *changes: profiles.Change,
-    profile: str = "commit", provisional: tuple[tuple[str, str | None], ...] = (), old_graph: bool = True,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
+    *changes: profiles.Change,
+    profile: str = "commit",
+    provisional: tuple[tuple[str, str | None], ...] = (),
+    old_graph: bool = True,
 ) -> profiles.Selection:
     view = "checkpoint" if profile == "checkpoint" else "commit"
     change_set = profiles.ChangeSet(view=view, changes=changes, provisional=provisional, old_graph=old_graph)
@@ -138,12 +150,17 @@ def test_modules_are_named_from_their_source_roots(dependencies: profiles.Depend
 
 
 def test_a_module_change_selects_its_transitive_relative_and_string_importers(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     found = _select(classification, dependencies, _m("src/pkg/core.py"))
     assert _files(found) == {
-        "tests/unit/test_core.py", "tests/unit/test_leaf.py", "tests/unit/test_strings.py", "tests/unit/test_proc.py",
-        "tests/unit/test_audit.py", *_ALL_GATES,
+        "tests/unit/test_core.py",
+        "tests/unit/test_leaf.py",
+        "tests/unit/test_strings.py",
+        "tests/unit/test_proc.py",
+        "tests/unit/test_audit.py",
+        *_ALL_GATES,
     }
     assert found.fallback == () and found.label == "selected"
     # G accepted (Plan 11.30 Task 4): a commit keeps the current audit its change reaches, at quick depth.
@@ -153,14 +170,16 @@ def test_a_module_change_selects_its_transitive_relative_and_string_importers(
 
 
 def test_a_package_init_change_selects_everything_under_the_package(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     found = _select(classification, dependencies, _m("src/pkg/sub/__init__.py"))
     assert _files(found) - _ALL_GATES == {"tests/unit/test_leaf.py"}
 
 
 def test_a_renamed_or_deleted_module_selects_the_importers_of_its_old_name(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     renamed = _select(classification, dependencies, profiles.Change("R", "src/pkg/util2.py", "src/pkg/util.py"))
     assert _files(renamed) - _ALL_GATES == {"tests/unit/test_core.py", "tests/unit/test_proc.py"}
@@ -169,7 +188,8 @@ def test_a_renamed_or_deleted_module_selects_the_importers_of_its_old_name(
 
 
 def test_data_launch_and_tool_reads_select_their_readers(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     joined = _select(classification, dependencies, _m("tests/fixtures/other.txt"))
     assert _files(joined) - _ALL_GATES == {"tests/unit/test_reads.py"}
@@ -182,7 +202,8 @@ def test_data_launch_and_tool_reads_select_their_readers(
 
 
 def test_a_declared_input_selects_its_expensive_domain_and_says_why(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     found = _select(classification, dependencies, _m("tests/fixtures/sealed/model.json"))
     assert "tests/unit/test_sealed.py::test_a" in found.nodes
@@ -193,7 +214,9 @@ def test_a_declared_input_selects_its_expensive_domain_and_says_why(
 
 @pytest.mark.parametrize("path", ["docs/guide.md", "docs/new-page.md", "README.md", "reports/notes.md", "docs/architecture-new.pdf"])
 def test_prose_selects_docs_gates_and_its_readers_and_never_falls_back(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap, path: str,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
+    path: str,
 ) -> None:
     found = _select(classification, dependencies, profiles.Change("A" if "new" in path else "M", path))
     assert found.fallback == ()
@@ -202,7 +225,9 @@ def test_prose_selects_docs_gates_and_its_readers_and_never_falls_back(
 
 @pytest.mark.parametrize("path", ["reports/r.json", "data/blob.bin", "tests/fixtures/new.json", "docs/reviews/new-manifest.json"])
 def test_unmapped_machine_data_takes_the_bounded_broad_path(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap, path: str,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
+    path: str,
 ) -> None:
     found = _select(classification, dependencies, profiles.Change("A" if "new" in path else "M", path))
     assert found.fallback == (f"unmapped: {path}",)
@@ -224,9 +249,11 @@ def test_prose_in_a_folder_a_tool_scans_selects_the_gates_that_use_the_tool(mani
     """The scan can sit in a tool (`tools/doc_paths.py` reads every document): the gates importing it read a new
     document too, and are selected; cost-tier tests importing the same tool are not."""
     sources = {
-        **_SOURCES, "docs/sources/tool.py": "TOOL = 1\n",
+        **_SOURCES,
+        "docs/sources/tool.py": "TOOL = 1\n",
         "tools/scan.py": "from pathlib import Path\nROOT = Path(__file__).parents[1]\nDOCS = ROOT / 'docs'\n",
-        "tests/unit/test_gate.py": "from tools import scan\n", "tests/unit/test_core.py": "from tools import scan\n",
+        "tests/unit/test_gate.py": "from tools import scan\n",
+        "tests/unit/test_core.py": "from tools import scan\n",
     }
     dependencies = profiles.build_dependency_map(sources, (*_TRACKED, "docs/sources/tool.py", "tools/scan.py"), manifest)
     found = _select(profiles.classify_nodes(_NODES, manifest), dependencies, profiles.Change("A", "docs/new-topic.md"))
@@ -265,7 +292,9 @@ def test_a_module_only_a_conftest_imports_is_unmapped_and_one_with_tests_is_depe
     """Conftest-imported code runs inside every selected session, so it is not broad by itself: with test
     dependents it is selected through them; reached by no test, it is unmapped and takes the broad path."""
     sources = {
-        **_SOURCES, "tests/conftest.py": "from tools import harness\nfrom pkg import core\n", "tools/harness.py": "HARNESS = 1\n",
+        **_SOURCES,
+        "tests/conftest.py": "from tools import harness\nfrom pkg import core\n",
+        "tools/harness.py": "HARNESS = 1\n",
     }
     dependencies = profiles.build_dependency_map(sources, (*_TRACKED, "tools/harness.py"), manifest)
     classification = profiles.classify_nodes(_NODES, manifest)
@@ -275,7 +304,9 @@ def test_a_module_only_a_conftest_imports_is_unmapped_and_one_with_tests_is_depe
 
 @pytest.mark.parametrize("path", ["pyproject.toml", "tests/conftest.py", "tests/support/helpers.py"])
 def test_common_configuration_selects_broad_core_gates_and_platform_but_no_undeclared_expensive_domain(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap, path: str,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
+    path: str,
 ) -> None:
     found = _select(classification, dependencies, _m(path))
     assert found.fallback == (f"broad: {path}",)
@@ -289,7 +320,8 @@ def test_common_configuration_selects_broad_core_gates_and_platform_but_no_undec
 
 
 def test_no_single_change_turns_a_commit_into_the_full_suite(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     for path in _TRACKED:
         found = _select(classification, dependencies, _m(path))
@@ -303,7 +335,8 @@ def test_no_single_change_turns_a_commit_into_the_full_suite(
 
 
 def test_a_platform_source_triggers_native_platform_nodes_and_a_wsl_obligation(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     for path in ("src/pkg/winonly.py", "src/pkg/native.py"):
         found = _select(classification, dependencies, _m(path))
@@ -315,7 +348,8 @@ def test_a_platform_source_triggers_native_platform_nodes_and_a_wsl_obligation(
 
 
 def test_after_g_a_commit_runs_only_the_current_audits_its_changes_reach_and_only_at_quick_depth(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     """Plan 11.30 Task 5 (G accepted at Task 4): R5's changed-input quick switch. A commit keeps a current audit only
     when a changed input reaches it (never through broad fallback), and runs it at quick depth; the quick profile has
@@ -334,7 +368,8 @@ def test_after_g_a_commit_runs_only_the_current_audits_its_changes_reach_and_onl
 
 
 def test_a_checkpoint_adds_all_gates_and_full_depth_current_audits_even_for_prose(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     found = _select(classification, dependencies, _m("docs/guide.md"), profile="checkpoint")
     assert {"tests/unit/test_audit.py::test_a", *(f"{gate}::test_a" for gate in _ALL_GATES)} <= set(found.nodes)
@@ -345,7 +380,8 @@ def test_a_checkpoint_adds_all_gates_and_full_depth_current_audits_even_for_pros
 
 
 def test_quick_is_change_selected_core_only(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     found = _select(classification, dependencies, _m("src/pkg/core.py"), profile="quick")
     assert _files(found) == {"tests/unit/test_core.py", "tests/unit/test_leaf.py", "tests/unit/test_strings.py"}
@@ -354,14 +390,16 @@ def test_quick_is_change_selected_core_only(
 
 
 def test_an_empty_commit_is_no_commit_input_not_a_pass(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     found = _select(classification, dependencies)
     assert (found.label, found.nodes) == ("no-commit-input", ())
 
 
 def test_provisional_unstaged_divergence_is_carried_and_selected(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     provisional = (("src/pkg/core.py", "a" * 64),)
     found = _select(classification, dependencies, _m("src/pkg/core.py"), provisional=provisional)
@@ -369,14 +407,16 @@ def test_provisional_unstaged_divergence_is_carried_and_selected(
 
 
 def test_an_unavailable_old_view_takes_the_broad_path(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     found = _select(classification, dependencies, _m("src/pkg/core.py"), old_graph=False)
     assert found.fallback == ("old view unavailable",)
 
 
 def test_selection_is_deterministic_and_every_node_has_a_reason(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     changes = (_m("src/pkg/core.py"), _m("tests/fixtures/sealed/model.json"), _m("docs/guide.md"))
     first = _select(classification, dependencies, *changes)
@@ -387,7 +427,8 @@ def test_selection_is_deterministic_and_every_node_has_a_reason(
 
 
 def test_static_profiles_are_not_change_selected(
-    classification: profiles.Classification, dependencies: profiles.DependencyMap,
+    classification: profiles.Classification,
+    dependencies: profiles.DependencyMap,
 ) -> None:
     with pytest.raises(profiles.SelectionError, match="core"):
         _select(classification, dependencies, _m("src/pkg/core.py"), profile="core")
@@ -397,7 +438,7 @@ def test_static_profiles_are_not_change_selected(
     ("body", "complaint"),
     [
         ('[selection]\nbroad_paths = "x"\n', "broad_paths"),
-        ('[selection]\nunknown = []\n', "unknown"),
+        ("[selection]\nunknown = []\n", "unknown"),
         ('[[inputs]]\npaths = ["x/**"]\nwhy = "w"\n', "exactly one of"),
         ('[[inputs]]\npaths = ["x/**"]\ntiers = ["fast"]\nwhy = "w"\n', "tier"),
         ('[[inputs]]\npaths = []\ntiers = ["proc"]\nwhy = "w"\n', "empty"),

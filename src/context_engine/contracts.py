@@ -244,7 +244,13 @@ class ViewLimits:
     maintenance_calls_remaining: int | None = None
 
     def __post_init__(self) -> None:
-        for name in ("history_input_tokens", "source_max_bytes", "transient_max_bytes", "maintenance_input_tokens", "maintenance_output_tokens"):
+        for name in (
+            "history_input_tokens",
+            "source_max_bytes",
+            "transient_max_bytes",
+            "maintenance_input_tokens",
+            "maintenance_output_tokens",
+        ):
             _int("ViewLimits", name, getattr(self, name))
         _int("ViewLimits", "summary_max_bytes", self.summary_max_bytes, minimum=1)
         if self.summary_max_bytes >= self.transient_max_bytes:

@@ -110,11 +110,22 @@ line-length = 140
 target-version = "py314"
 
 [tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "lf"
+docstring-code-format = false
+preview = false
 exclude = [
   "src/optimus/acp/settlement.py",
   "src/optimus/acp/lifecycle.py",
   "src/optimus/acp/outbound_writer.py",
   "tests/unit/optimus_gateway/wire_baseline_scenarios.py",
+  "tests/unit/tools/plan1126_runtime_audit/test_composite_report.py",
+  "docs/**",
+  "reports/**",
+  "tests/fixtures/**",
+  "**/*.ipynb",
 ]
 
 [tool.ruff.lint]

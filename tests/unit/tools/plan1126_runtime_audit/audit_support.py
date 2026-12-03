@@ -22,7 +22,7 @@ def _content(value: object) -> str | None:
     """Canonical JSON text, or None when JSON cannot carry the value exactly (a tuple, a non-string key, NaN)."""
     try:
         encoded = json.dumps(value, sort_keys=True, separators=(",", ":"))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return encoded if json.loads(encoded) == value else None
 

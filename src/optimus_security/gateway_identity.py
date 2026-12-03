@@ -163,7 +163,7 @@ def parse_request(raw: bytes) -> str | None:
     """The request's nonce, or None for anything that is not exactly this contract's request."""
     try:
         body = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         return None
     if not isinstance(body, dict) or set(body) != {"nonce"}:
         return None

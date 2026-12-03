@@ -88,7 +88,12 @@ def _initialize_result() -> dict[str, Any]:
         "sessionCapabilities": {},
         "mcpCapabilities": {"http": False, "sse": False},
     }
-    return {"protocolVersion": 1, "agentCapabilities": capabilities, "agentInfo": {"name": "stage-c-rehearsal-double", "version": "1"}, "authMethods": []}
+    return {
+        "protocolVersion": 1,
+        "agentCapabilities": capabilities,
+        "agentInfo": {"name": "stage-c-rehearsal-double", "version": "1"},
+        "authMethods": [],
+    }
 
 
 class Double:
@@ -127,7 +132,14 @@ class Double:
             self.modes[session_id] = "agent"
             self.strategies[session_id] = ATTACHED_INITIAL_STRATEGY if self.attached else None
             _record({"event": "request", "method": method, "cwd": params.get("cwd"), "sessionId": session_id})
-            _result(request_id, {"sessionId": session_id, "modes": mode_state("agent"), "configOptions": config_options("agent", self.strategies[session_id])})
+            _result(
+                request_id,
+                {
+                    "sessionId": session_id,
+                    "modes": mode_state("agent"),
+                    "configOptions": config_options("agent", self.strategies[session_id]),
+                },
+            )
         elif method == "session/set_mode":
             _record({"event": "request", "method": method, "sessionId": params.get("sessionId"), "modeId": params.get("modeId")})
             self.change(request_id, params.get("sessionId"), mode=params.get("modeId"), setter=method)
@@ -179,7 +191,10 @@ class Double:
         _record({"event": "request", "method": "session/prompt", "sessionId": session_id, "mode": mode})
         if mode == "agent":
             tool_call = {"toolCallId": "rehearsal-write-1", "title": "Write the requested file", "kind": "edit", "status": "pending"}
-            options = [{"optionId": "approve", "name": "Approve", "kind": "allow_once"}, {"optionId": "cancel", "name": "Cancel", "kind": "reject_once"}]
+            options = [
+                {"optionId": "approve", "name": "Approve", "kind": "allow_once"},
+                {"optionId": "cancel", "name": "Cancel", "kind": "reject_once"},
+            ]
             _send({"jsonrpc": "2.0", "id": PERMISSION_ID, "method": "session/request_permission",
                    "params": {"sessionId": session_id, "toolCall": tool_call, "options": options}})  # fmt: skip
             while (reply := self._read()) is not None:

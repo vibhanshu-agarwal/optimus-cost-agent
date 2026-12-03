@@ -53,11 +53,7 @@ def test_default_one_key_gate_uses_release_scan_paths(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(defaults, "scan_local_credentials", fake_scan_local_credentials)
 
-    gate = next(
-        gate
-        for gate in build_phase1_release_gates(credential_scan_root=tmp_path)
-        if gate.name == "one-key-credential-scan"
-    )
+    gate = next(gate for gate in build_phase1_release_gates(credential_scan_root=tmp_path) if gate.name == "one-key-credential-scan")
     result = gate.run()
 
     assert result.passed is True

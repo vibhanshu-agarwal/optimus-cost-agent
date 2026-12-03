@@ -29,8 +29,13 @@ from tests.unit.acp.conftest import FakeKeyring
 from tests.unit.acp.test_launch_gate import _HMAC_KEY, _REQUIRED_LAUNCH_ENV, _sample_operator_paths, _sample_workspace_identity
 
 _CAP = "OPTIMUS_GATEWAY_TOOL_MAX_CALLS_PER_TOOL"
-_NAMES = ("OPTIMUS_LOCAL_GATEWAY_PROVIDER", "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY", "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET",
-          "OPTIMUS_LOCAL_GATEWAY_BASE_URL", _CAP)
+_NAMES = (
+    "OPTIMUS_LOCAL_GATEWAY_PROVIDER",
+    "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY",
+    "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET",
+    "OPTIMUS_LOCAL_GATEWAY_BASE_URL",
+    _CAP,
+)
 
 
 def _revision(tag: str, cap: str) -> dict[str, str]:
@@ -41,8 +46,10 @@ A, B = _revision("a", "2"), _revision("b", "3")
 
 
 def _text(rev: dict[str, str]) -> str:
-    return (f"OPTIMUS_LOCAL_GATEWAY_PROVIDER=openrouter\nOPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY={rev['key']}\n"
-            f"OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET={rev['secret']}\n{_CAP}={rev['cap']}\n")
+    return (
+        f"OPTIMUS_LOCAL_GATEWAY_PROVIDER=openrouter\nOPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY={rev['key']}\n"
+        f"OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET={rev['secret']}\n{_CAP}={rev['cap']}\n"
+    )
 
 
 def _write(path: Path, rev: dict[str, str]) -> None:
@@ -84,8 +91,11 @@ def test_the_launch_gate_takes_tools_and_credentials_from_one_revision(monkeypat
     reads = _replace_after_first_read(monkeypatch, paths.config_root / ".env.gateway")
 
     candidate = resolve_launch_candidate(
-        snapshot=LaunchEnvironmentSnapshot.capture(_REQUIRED_LAUNCH_ENV), workspace_identity=_sample_workspace_identity(),
-        operator_paths=paths, hmac_key=_HMAC_KEY, credential_keyring_backend=FakeKeyring(),
+        snapshot=LaunchEnvironmentSnapshot.capture(_REQUIRED_LAUNCH_ENV),
+        workspace_identity=_sample_workspace_identity(),
+        operator_paths=paths,
+        hmac_key=_HMAC_KEY,
+        credential_keyring_backend=FakeKeyring(),
     )
 
     assert len(reads) == 1
@@ -112,8 +122,12 @@ def test_run_gateway_takes_tools_and_credentials_from_one_revision(monkeypatch, 
 
     monkeypatch.setattr(launch_approval_cli.subprocess, "run", run)
     monkeypatch.setattr(launch_approval_cli, "_require_tty", lambda: None)
-    assert launch_approval_cli._cmd_run_gateway(workspace, bind_host="127.0.0.1", bind_port=8765, trusted_roots=roots,
-                                                credential_keyring_backend=FakeKeyring()) == 0
+    assert (
+        launch_approval_cli._cmd_run_gateway(
+            workspace, bind_host="127.0.0.1", bind_port=8765, trusted_roots=roots, credential_keyring_backend=FakeKeyring()
+        )
+        == 0
+    )
 
     assert len(reads) == 1
     assert spawned["env"][_CAP] == A["cap"]
@@ -148,8 +162,11 @@ def test_the_launch_gate_parses_the_file_it_checked(monkeypatch, tmp_path: Path)
     swaps = _swap_right_after_the_check(monkeypatch, paths.config_root / ".env.gateway")
 
     candidate = resolve_launch_candidate(
-        snapshot=LaunchEnvironmentSnapshot.capture(_REQUIRED_LAUNCH_ENV), workspace_identity=_sample_workspace_identity(),
-        operator_paths=paths, hmac_key=_HMAC_KEY, credential_keyring_backend=FakeKeyring(),
+        snapshot=LaunchEnvironmentSnapshot.capture(_REQUIRED_LAUNCH_ENV),
+        workspace_identity=_sample_workspace_identity(),
+        operator_paths=paths,
+        hmac_key=_HMAC_KEY,
+        credential_keyring_backend=FakeKeyring(),
     )
 
     assert len(swaps) == 1
@@ -175,8 +192,12 @@ def test_run_gateway_parses_the_file_it_checked(monkeypatch, tmp_path: Path) -> 
 
     monkeypatch.setattr(launch_approval_cli.subprocess, "run", run)
     monkeypatch.setattr(launch_approval_cli, "_require_tty", lambda: None)
-    assert launch_approval_cli._cmd_run_gateway(workspace, bind_host="127.0.0.1", bind_port=8765, trusted_roots=roots,
-                                                credential_keyring_backend=FakeKeyring()) == 0
+    assert (
+        launch_approval_cli._cmd_run_gateway(
+            workspace, bind_host="127.0.0.1", bind_port=8765, trusted_roots=roots, credential_keyring_backend=FakeKeyring()
+        )
+        == 0
+    )
 
     assert len(swaps) == 1
     assert spawned["env"][_CAP] == A["cap"]
@@ -204,6 +225,7 @@ def test_each_platform_branch_reads_through_the_handle_it_checked(monkeypatch, t
     checked: list[int] = []
     adapter = None
     if branch == "posix":
+
         def posix_stand_in(fd: int) -> None:  # the real one needs a POSIX uid; this keeps its input, the opened file
             checked.append(os.fstat(fd).st_size)
             with contextlib.suppress(PermissionError):
@@ -261,8 +283,10 @@ def test_a_parsed_mapping_reports_the_same_values_and_provenance_as_the_file(tmp
     environ: dict[str, str] = {}
     keyring = FakeKeyring()
     if layer is CredentialLayer.ENVIRONMENT:
-        environ = {"OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY": "envkey" + "e" * 16,  # pragma: allowlist secret - synthetic test value
-                   "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET": "envsecret" + "e" * 16}  # pragma: allowlist secret - synthetic test value
+        environ = {
+            "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY": "envkey" + "e" * 16,  # pragma: allowlist secret - synthetic test value
+            "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET": "envsecret" + "e" * 16,
+        }  # pragma: allowlist secret - synthetic test value
     if layer is not CredentialLayer.KEYRING:
         _write(tmp_path / ".env.gateway", A)  # below the environment, above the keyring
     keyring.set_password("optimus-cost-agent", "model_provider_api_key", "ringkey" + "k" * 16)
@@ -277,7 +301,10 @@ def test_a_parsed_mapping_reports_the_same_values_and_provenance_as_the_file(tmp
 
     secret_from_file = resolve_shared_secret_with_provenance(environ, config_root=tmp_path, keyring_backend=keyring)
     secret_from_mapping = resolve_shared_secret_with_provenance(
-        environ, config_root=elsewhere, keyring_backend=keyring, dotenv_values=mapping,
+        environ,
+        config_root=elsewhere,
+        keyring_backend=keyring,
+        dotenv_values=mapping,
     )
     assert secret_from_mapping == secret_from_file
     assert secret_from_mapping[1].layer is layer

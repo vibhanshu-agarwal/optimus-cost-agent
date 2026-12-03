@@ -116,11 +116,7 @@ def _environment_without_env_credentials(config_root: Path) -> dict[str, str]:
 
 def _system_environment() -> dict[str, str]:
     """Return only non-empty bootstrap keys from the sanctioned snapshot allowlist."""
-    return {
-        name: value
-        for name in capture_tool._SYSTEM_ENV_KEYS
-        if (value := os.environ.get(name, ""))
-    }
+    return {name: value for name in capture_tool._SYSTEM_ENV_KEYS if (value := os.environ.get(name, ""))}
 
 
 def _keyring_with_credentials(*, shared_secret: str, provider_api_key: str, provider: str = "openrouter") -> FakeKeyring:
@@ -299,7 +295,10 @@ def test_capture_rejects_mismatched_durable_approval_before_audit_or_spawn(tmp_p
         keyring=keyring,
         approval_runtime_root=approval_runtime_root,
     )
-    changed_environment = {**approved_environment, "OPTIMUS_API_KEY": "different-api-key"}  # pragma: allowlist secret - synthetic test fixture
+    changed_environment = {
+        **approved_environment,
+        "OPTIMUS_API_KEY": "different-api-key",
+    }  # pragma: allowlist secret - synthetic test fixture
 
     with pytest.raises(LaunchGateError, match="SNAPSHOT_MISMATCH"):
         authorize_capture(
@@ -390,9 +389,7 @@ def test_capture_acpx_blocks_child_when_composed_audit_fails(tmp_path: Path, mon
     assert (workspace / ".optimus").is_file()
 
 
-def test_capture_acpx_missing_approved_runtime_root_never_spawns_or_recreates_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_capture_acpx_missing_approved_runtime_root_never_spawns_or_recreates_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     config_root = tmp_path / "config"
@@ -535,24 +532,16 @@ def test_capture_tool_does_not_import_or_instantiate_project_acp_client() -> Non
                 assert forbidden_module not in alias.name
         elif isinstance(node, ast.Call):
             function = node.func
-            assert not (
-                isinstance(function, ast.Name) and function.id == forbidden_symbol
-            )
-            assert not (
-                isinstance(function, ast.Attribute) and function.attr == forbidden_symbol
-            )
+            assert not (isinstance(function, ast.Name) and function.id == forbidden_symbol)
+            assert not (isinstance(function, ast.Attribute) and function.attr == forbidden_symbol)
 
 
-def test_spawn_authorized_capture_uses_devnull_stdin(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_spawn_authorized_capture_uses_devnull_stdin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The real spawn path cannot write ACP requests to the supplied child."""
     captured: dict[str, object] = {}
     real_popen = subprocess.Popen
 
-    def spy_popen(
-        command: list[str], *args: object, **kwargs: object
-    ) -> subprocess.Popen[str]:
+    def spy_popen(command: list[str], *args: object, **kwargs: object) -> subprocess.Popen[str]:
         captured.update(kwargs)
         return real_popen(command, *args, **kwargs)
 
@@ -680,9 +669,7 @@ def test_known_secrets_folds_resolved_shared_secret_when_credentials_sourced_fro
     workspace.mkdir()
     config_root = tmp_path / "config"
     config_root.mkdir()
-    keyring = _keyring_with_credentials(
-        shared_secret=shared_secret, provider_api_key=provider_api_key
-    )
+    keyring = _keyring_with_credentials(shared_secret=shared_secret, provider_api_key=provider_api_key)
     approval_runtime_root = tmp_path / "approval-runtime"
     environment = _environment_without_env_credentials(config_root)
     _write_durable_approval(
@@ -846,9 +833,7 @@ def test_elevated_capture_fails_closed_on_wrong_session_grant(
     assert "GRANT_SESSION_MISMATCH" in captured.err
 
 
-def test_elevated_capture_consumes_valid_grant_and_records_granted_state(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_elevated_capture_consumes_valid_grant_and_records_granted_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """--mode elevated with a valid grant: the grant is consumed (single-use,
     deleted from keyring), the audit event records diagnostic_grant_state:
     'granted', and the capture proceeds. This proves the elevated path works
@@ -1090,9 +1075,7 @@ def test_elevated_capture_fails_closed_on_expired_grant(
     assert "GRANT_EXPIRED" in captured.err
 
 
-def test_capture_creates_output_directory_before_starting_child(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_capture_creates_output_directory_before_starting_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     output_dir = tmp_path / "new-output"
 
     class CompletedProcess:
@@ -1196,9 +1179,7 @@ _CROSS_CHUNK_CANARY = "canary-split-across-chunk-boundary"
     ("split_after"),
     range(1, len(_CROSS_CHUNK_CANARY)),
 )
-def test_stream_sanitized_redacts_canary_split_across_chunk_boundary(
-    tmp_path: Path, split_after: int
-) -> None:
+def test_stream_sanitized_redacts_canary_split_across_chunk_boundary(tmp_path: Path, split_after: int) -> None:
     """Exhaustive cross-chunk canary-split matrix: a known secret split across
     a chunk boundary at EVERY position (1..len(canary)-1) must not reach the
     persisted file. The StreamingTextSanitizer unit tests (test_sanitization.py)
@@ -1235,9 +1216,7 @@ def test_stream_sanitized_redacts_canary_split_across_chunk_boundary(
     assert suffix.strip() in persisted
 
 
-def test_stream_sanitized_fail_closed_on_sanitizer_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_stream_sanitized_fail_closed_on_sanitizer_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail-closed: if the sanitizer raises, no raw secret reaches disk. The
     file may contain partial sanitized output, but never the raw secret.
     Plan 9.96 Task 8 Step 1: 'fail-closed sanitizer-failure tests.'"""
@@ -1265,9 +1244,7 @@ def test_stream_sanitized_fail_closed_on_sanitizer_error(
 def test_capture_fails_closed_when_a_stream_worker_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#622: a sanitizer failure in a transcript worker must fail the capture, not leave a partial
     transcript behind a zero exit code for the caller to scan and sign."""
-    process = SimpleNamespace(
-        stdout=io.StringIO("note one"), stderr=io.StringIO("note two"), wait=lambda timeout=None: 0, returncode=0
-    )
+    process = SimpleNamespace(stdout=io.StringIO("note one"), stderr=io.StringIO("note two"), wait=lambda timeout=None: 0, returncode=0)
     monkeypatch.setattr(capture_tool, "spawn_authorized_capture", lambda *_args, **_kwargs: process)
     monkeypatch.setattr(capture_tool, "_known_secrets", lambda _capture: ())
 
@@ -1288,9 +1265,7 @@ def test_a_failed_recapture_leaves_no_earlier_evidence_behind(tmp_path: Path, mo
     out.mkdir()
     for name in ("transcript.stdout", "transcript.stderr", "sanitizer-manifest.json"):
         (out / name).write_text("run one", encoding="utf-8")
-    process = SimpleNamespace(
-        stdout=io.StringIO("note one"), stderr=io.StringIO("note two"), wait=lambda timeout=None: 0, returncode=0
-    )
+    process = SimpleNamespace(stdout=io.StringIO("note one"), stderr=io.StringIO("note two"), wait=lambda timeout=None: 0, returncode=0)
     monkeypatch.setattr(capture_tool, "spawn_authorized_capture", lambda *_args, **_kwargs: process)
     monkeypatch.setattr(capture_tool, "_known_secrets", lambda _capture: ())
 
@@ -1304,9 +1279,7 @@ def test_a_failed_recapture_leaves_no_earlier_evidence_behind(tmp_path: Path, mo
 
 
 def test_capture_promotes_transcripts_only_after_both_workers_finish(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    process = SimpleNamespace(
-        stdout=io.StringIO("note one"), stderr=io.StringIO("note two"), wait=lambda timeout=None: 0, returncode=0
-    )
+    process = SimpleNamespace(stdout=io.StringIO("note one"), stderr=io.StringIO("note two"), wait=lambda timeout=None: 0, returncode=0)
     monkeypatch.setattr(capture_tool, "spawn_authorized_capture", lambda *_args, **_kwargs: process)
     monkeypatch.setattr(capture_tool, "_known_secrets", lambda _capture: ())
     result = capture_tool._capture_to_disk(SimpleNamespace(capture=object()), command=["acpx"], output_dir=tmp_path / "out")
@@ -1315,9 +1288,7 @@ def test_capture_promotes_transcripts_only_after_both_workers_finish(tmp_path: P
     assert (tmp_path / "out" / "transcript.stdout").read_text(encoding="utf-8") == "note one"
 
 
-def test_capture_leaves_no_transcript_while_a_worker_outlives_the_timeout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_capture_leaves_no_transcript_while_a_worker_outlives_the_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#622 review: a worker still writing after the cleanup join must not race quarantine or signing."""
     release = threading.Event()
 
@@ -1343,9 +1314,7 @@ def test_capture_leaves_no_transcript_while_a_worker_outlives_the_timeout(
         release.set()
 
 
-def test_main_generates_launch_session_id_when_absent(
-    monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_main_generates_launch_session_id_when_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     """``--launch-session-id`` is optional (plan Task 8 CLI spec puts it in the
     optional bracket); when absent, main() generates one via
     ``sess_{secrets.token_hex(12)}``, mirroring the committed _cmd_run
@@ -1385,9 +1354,7 @@ def test_main_generates_launch_session_id_when_absent(
     assert len(captured_session_ids[0]) == 29
 
 
-def test_capability_gap_default_capture_remains_version_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_capability_gap_default_capture_remains_version_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The default ``acpx --version`` path never masquerades as a real session."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -1407,17 +1374,20 @@ def test_capability_gap_default_capture_remains_version_only(
     monkeypatch.setattr(capture_tool, "pinned_acpx_command", lambda: [sys.executable])
 
     output_dir = tmp_path / "output"
-    assert main(
-        [
-            "capture",
-            "--workspace",
-            str(workspace),
-            "--output-dir",
-            str(output_dir),
-            "--mode",
-            "ordinary",
-        ]
-    ) == 0
+    assert (
+        main(
+            [
+                "capture",
+                "--workspace",
+                str(workspace),
+                "--output-dir",
+                str(output_dir),
+                "--mode",
+                "ordinary",
+            ]
+        )
+        == 0
+    )
 
     manifest = json.loads((output_dir / "sanitizer-manifest.json").read_text(encoding="utf-8"))
     assert "stop_reason" not in manifest
@@ -1551,9 +1521,7 @@ def test_external_session_evidence_snapshot_collector_fails_closed_on_absent_mis
     assert not (tmp_path / "external-session-evidence.json").exists()
 
 
-def test_drive_session_collects_external_evidence_before_promotion_scan(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_drive_session_collects_external_evidence_before_promotion_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A driven session snapshots only post-offset logs before scan and promotion."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -1603,9 +1571,7 @@ def test_drive_session_collects_external_evidence_before_promotion_scan(
 
     monkeypatch.setattr(capture_tool, "append_authorized_audit", append_audit)
 
-    def capture_to_disk(
-        _audited: object, *, command: list[str], output_dir: Path, drive_session: bool
-    ) -> CaptureResult:
+    def capture_to_disk(_audited: object, *, command: list[str], output_dir: Path, drive_session: bool) -> CaptureResult:
         assert drive_session is True
         assert command[-2:] == ["exec", capture_tool.SESSION_TASK]
         with audit_path.open("a", encoding="utf-8") as handle:
@@ -1622,9 +1588,7 @@ def test_drive_session_collects_external_evidence_before_promotion_scan(
         events.append("parse")
         return session_result
 
-    def collect_external(
-        *, capture: object, session_result: object, output_dir: Path, known_secrets: tuple[str, ...]
-    ) -> SimpleNamespace:
+    def collect_external(*, capture: object, session_result: object, output_dir: Path, known_secrets: tuple[str, ...]) -> SimpleNamespace:
         assert capture is not None
         assert session_result is not None
         assert known_secrets == ()
@@ -1651,12 +1615,8 @@ def test_drive_session_collects_external_evidence_before_promotion_scan(
         assert session_mode == "ordinary"
         assert known_secrets == ()
         assert events == ["audit", "capture", "parse", "collect"]
-        (output_dir / "audit-snapshot.ndjson").write_text(
-            audit_path.read_bytes()[audit_offset:].decode("utf-8"), encoding="utf-8"
-        )
-        (output_dir / "debug-snapshot.ndjson").write_text(
-            debug_path.read_bytes()[debug_offset:].decode("utf-8"), encoding="utf-8"
-        )
+        (output_dir / "audit-snapshot.ndjson").write_text(audit_path.read_bytes()[audit_offset:].decode("utf-8"), encoding="utf-8")
+        (output_dir / "debug-snapshot.ndjson").write_text(debug_path.read_bytes()[debug_offset:].decode("utf-8"), encoding="utf-8")
         events.append("snapshot")
         return log_evidence
 
@@ -1708,20 +1668,27 @@ def test_drive_session_collects_external_evidence_before_promotion_scan(
         write_manifest,
     )
 
-    assert main([
-        "capture",
-        "--workspace", str(workspace),
-        "--output-dir", str(output_dir),
-        "--mode", "ordinary",
-        "--drive-session",
-        "--evidence-run-nonce", "run_0123456789abcdef01234567",
-    ]) == 0
+    assert (
+        main(
+            [
+                "capture",
+                "--workspace",
+                str(workspace),
+                "--output-dir",
+                str(output_dir),
+                "--mode",
+                "ordinary",
+                "--drive-session",
+                "--evidence-run-nonce",
+                "run_0123456789abcdef01234567",
+            ]
+        )
+        == 0
+    )
     assert events == ["audit", "capture", "parse", "collect", "snapshot", "scan", "manifest"]
 
 
-def test_drive_session_quarantines_when_external_evidence_collection_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_drive_session_quarantines_when_external_evidence_collection_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An invalid run-bound Redis record cannot promote a driven-session manifest."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -1760,14 +1727,23 @@ def test_drive_session_quarantines_when_external_evidence_collection_fails(
     monkeypatch.setattr(capture_tool, "_write_evidence_manifest", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(capture_tool, "_quarantine_artifacts", lambda _path: events.append("quarantine"))
 
-    assert main([
-        "capture",
-        "--workspace", str(workspace),
-        "--output-dir", str(output_dir),
-        "--mode", "ordinary",
-        "--drive-session",
-        "--evidence-run-nonce", "run_0123456789abcdef01234567",
-    ]) == 1
+    assert (
+        main(
+            [
+                "capture",
+                "--workspace",
+                str(workspace),
+                "--output-dir",
+                str(output_dir),
+                "--mode",
+                "ordinary",
+                "--drive-session",
+                "--evidence-run-nonce",
+                "run_0123456789abcdef01234567",
+            ]
+        )
+        == 1
+    )
     assert events == ["collect", "quarantine"]
 
 
@@ -1796,9 +1772,7 @@ def _write_session_evidence_artifacts(output_dir: Path) -> None:
     (output_dir / "debug-snapshot.ndjson").write_text("", encoding="utf-8")
 
 
-def _manifest_evidence_inputs(
-    *, tool_names: tuple[str, ...], elevated_comparison_record_present: bool
-) -> tuple[object, object, object]:
+def _manifest_evidence_inputs(*, tool_names: tuple[str, ...], elevated_comparison_record_present: bool) -> tuple[object, object, object]:
     session_type = getattr(capture_tool, "SessionResultEvidence", None)
     external_type = getattr(capture_tool, "ExternalSessionEvidence", None)
     assert session_type is not None, "missing capability: typed session-result evidence"
@@ -1915,9 +1889,7 @@ def test_manifest_records_elevated_comparison_presence(tmp_path: Path) -> None:
     assert manifest["elevated_comparison_record_present"] is True
 
 
-def test_verify_rejects_tampered_evidence_run_nonce(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_verify_rejects_tampered_evidence_run_nonce(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """The new nonce field is covered by the existing whole-manifest HMAC."""
     _assert_manifest_extension_interface()
     _write_session_evidence_artifacts(tmp_path)
@@ -1943,9 +1915,7 @@ def test_verify_rejects_tampered_evidence_run_nonce(
 
     fake_keyring = FakeKeyring()
     _store_hmac_key(fake_keyring, hmac_key)
-    assert _verify_evidence_manifest(
-        manifest_path, artifact_dir=tmp_path, keyring_backend=fake_keyring
-    ) == 1
+    assert _verify_evidence_manifest(manifest_path, artifact_dir=tmp_path, keyring_backend=fake_keyring) == 1
     assert "EVIDENCE_HMAC_MISMATCH" in capsys.readouterr().err
     assert (tmp_path / "quarantine" / "sanitizer-manifest.json").is_file()
 
@@ -1980,12 +1950,8 @@ def _write_run_logs(
     debug_records: list[dict[str, object]],
 ) -> None:
     runtime_root.mkdir(parents=True, exist_ok=True)
-    (runtime_root / "launch-audit.ndjson").write_text(
-        "".join(json.dumps(record) + "\n" for record in audit_records), encoding="utf-8"
-    )
-    (runtime_root / "debug-acp.ndjson").write_text(
-        "".join(json.dumps(record) + "\n" for record in debug_records), encoding="utf-8"
-    )
+    (runtime_root / "launch-audit.ndjson").write_text("".join(json.dumps(record) + "\n" for record in audit_records), encoding="utf-8")
+    (runtime_root / "debug-acp.ndjson").write_text("".join(json.dumps(record) + "\n" for record in debug_records), encoding="utf-8")
 
 
 def test_run_scoped_log_snapshot_uses_offsets_and_accepts_elevated_empty_tags(tmp_path: Path) -> None:
@@ -2002,14 +1968,11 @@ def test_run_scoped_log_snapshot_uses_offsets_and_accepts_elevated_empty_tags(tm
     audit_offset = audit_path.stat().st_size
     debug_offset = debug_path.stat().st_size
     audit_path.write_text(
-        audit_path.read_text(encoding="utf-8")
-        + "".join(json.dumps(record) + "\n" for record in _valid_run_audit_records()),
+        audit_path.read_text(encoding="utf-8") + "".join(json.dumps(record) + "\n" for record in _valid_run_audit_records()),
         encoding="utf-8",
     )
     debug_path.write_text(
-        debug_path.read_text(encoding="utf-8")
-        + json.dumps(_comparison_record([]))
-        + "\n",
+        debug_path.read_text(encoding="utf-8") + json.dumps(_comparison_record([])) + "\n",
         encoding="utf-8",
     )
 
@@ -2173,9 +2136,7 @@ def test_run_scoped_log_snapshot_fails_closed_on_foreign_or_malformed_suffix(
     assert not (tmp_path / "output" / "debug-snapshot.ndjson").exists()
 
 
-def test_nonzero_capture_result_blocks_manifest_promotion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_nonzero_capture_result_blocks_manifest_promotion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A failed child may not produce an apparently verified manifest."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -2206,25 +2167,37 @@ def test_nonzero_capture_result_blocks_manifest_promotion(
 
     monkeypatch.setattr(capture_tool, "_write_evidence_manifest", manifest_must_not_be_written)
 
-    assert main([
-        "capture",
-        "--workspace", str(workspace),
-        "--output-dir", str(tmp_path / "output"),
-        "--mode", "ordinary",
-    ]) == 17
+    assert (
+        main(
+            [
+                "capture",
+                "--workspace",
+                str(workspace),
+                "--output-dir",
+                str(tmp_path / "output"),
+                "--mode",
+                "ordinary",
+            ]
+        )
+        == 17
+    )
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Task 3's exercised tree-kill path is Windows taskkill")
 @pytest.mark.parametrize("parent_start_delay", [0.0, 3.0], ids=["normal-start", "delayed-start"])
 def test_capture_timeout_terminates_parent_and_descendant_in_an_isolated_probe(
-    tmp_path: Path, parent_start_delay: float,
+    tmp_path: Path,
+    parent_start_delay: float,
 ) -> None:
     """Bounded capture must stop an already formed parent and descendant tree."""
     _assert_capture_timeout_terminates_tree(tmp_path, parent_start_delay=parent_start_delay)
 
 
 def _assert_capture_timeout_terminates_tree(
-    tmp_path: Path, *, parent_start_delay: float = 0.0, wait_timeout_seconds: float = 1.0,
+    tmp_path: Path,
+    *,
+    parent_start_delay: float = 0.0,
+    wait_timeout_seconds: float = 1.0,
 ) -> float:
     pids_path = tmp_path / "sleeping-pids.json"
     probe_path = tmp_path / "capture-probe.py"
@@ -2311,7 +2284,7 @@ def _assert_capture_timeout_terminates_tree(
                 tool._known_secrets = lambda _capture: ()
                 started = time.monotonic()
                 try:
-                    result = tool._capture_to_disk(Audited(), command=['acpx'], output_dir=Path({str(tmp_path / 'artifacts')!r}), drive_session=True, wait_timeout_seconds={wait_timeout_seconds!r})
+                    result = tool._capture_to_disk(Audited(), command=['acpx'], output_dir=Path({str(tmp_path / "artifacts")!r}), drive_session=True, wait_timeout_seconds={wait_timeout_seconds!r})
                 finally:
                     duration_path.write_text(json.dumps({{'capture_seconds': time.monotonic() - started}}), encoding='utf-8')
                 tree_exit_path.write_text(
@@ -2357,7 +2330,9 @@ def _assert_capture_timeout_terminates_tree(
 
 @pytest.mark.parametrize("shape", ["parent-alive", "middle-exited"])
 def test_drive_session_timeout_kills_every_descendant_of_the_capture_child(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shape: str,
 ) -> None:
     """The real spawn path; only the authorization walk is stubbed. In "middle-exited" no walk of
     parent pids from the capture child reaches the grandchild, which `taskkill /T` therefore missed."""
@@ -2374,12 +2349,18 @@ def test_drive_session_timeout_kills_every_descendant_of_the_capture_child(
     with DescendantRecorder(pids, roles) as recorder:
         started = time.monotonic()
         result = capture_tool._capture_to_disk(
-            audited, command=[sys.executable, "-c", code], output_dir=tmp_path / "out",
-            drive_session=True, wait_timeout_seconds=timeout,
+            audited,
+            command=[sys.executable, "-c", code],
+            output_dir=tmp_path / "out",
+            drive_session=True,
+            wait_timeout_seconds=timeout,
         )
         assert result.exit_code != 0
         assert_descendants_killed(
-            recorder, roles, deadline=started + timeout + 10.0, what=f"drive-session timeout ({shape})",
+            recorder,
+            roles,
+            deadline=started + timeout + 10.0,
+            what=f"drive-session timeout ({shape})",
         )
 
 
@@ -2463,9 +2444,7 @@ def test_build_capture_command_keeps_default_or_builds_outer_approved_exec_argv(
         capture_tool._build_capture_command(acpx=PINNED_ACPX, workspace=tmp_path / "workspace", agent=None, drive_session=True)
 
 
-def test_default_version_spawn_uses_system_only_client_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_default_version_spawn_uses_system_only_client_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The unchanged smoke command receives only sanctioned system bootstrap keys."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -2500,12 +2479,20 @@ def test_default_version_spawn_uses_system_only_client_environment(
 
     monkeypatch.setattr(capture_tool.subprocess, "Popen", spy_popen)
 
-    assert main([
-        "capture",
-        "--workspace", str(workspace),
-        "--output-dir", str(tmp_path / "output"),
-        "--mode", "ordinary",
-    ]) == 0
+    assert (
+        main(
+            [
+                "capture",
+                "--workspace",
+                str(workspace),
+                "--output-dir",
+                str(tmp_path / "output"),
+                "--mode",
+                "ordinary",
+            ]
+        )
+        == 0
+    )
     assert len(popen_calls) == 1
     command, kwargs = popen_calls[0]
     assert command == [sys.executable, "--version"]
@@ -2527,13 +2514,21 @@ def test_agent_invocation_drive_session_fails_closed_when_optimus_agent_is_absen
         lambda name: "acpx" if name == "acpx" else None,
     )
 
-    assert main([
-        "capture",
-        "--workspace", str(tmp_path / "workspace"),
-        "--output-dir", str(tmp_path / "output"),
-        "--mode", "ordinary",
-        "--drive-session",
-    ]) == 2
+    assert (
+        main(
+            [
+                "capture",
+                "--workspace",
+                str(tmp_path / "workspace"),
+                "--output-dir",
+                str(tmp_path / "output"),
+                "--mode",
+                "ordinary",
+                "--drive-session",
+            ]
+        )
+        == 2
+    )
     assert "optimus-agent is required" in capsys.readouterr().err
 
 
@@ -2548,13 +2543,22 @@ def test_evidence_run_nonce_is_rejected_before_authorize(
     monkeypatch.setattr(capture_tool, "authorize_capture", pytest.fail)
     monkeypatch.setattr(capture_tool.shutil, "which", lambda _name: "acpx")
 
-    assert main([
-        "capture",
-        "--workspace", str(tmp_path / "workspace"),
-        "--output-dir", str(tmp_path / "output"),
-        "--mode", "ordinary",
-        "--evidence-run-nonce", nonce,
-    ]) == 2
+    assert (
+        main(
+            [
+                "capture",
+                "--workspace",
+                str(tmp_path / "workspace"),
+                "--output-dir",
+                str(tmp_path / "output"),
+                "--mode",
+                "ordinary",
+                "--evidence-run-nonce",
+                nonce,
+            ]
+        )
+        == 2
+    )
     assert "evidence-run-nonce" in capsys.readouterr().err
 
 
@@ -2570,15 +2574,25 @@ def test_an_elevated_drive_session_is_refused_before_anything_happens(
     monkeypatch.setattr(capture_tool, "_capture_to_disk", pytest.fail)
     monkeypatch.setattr(capture_tool.shutil, "which", lambda name: name if name == "optimus-agent" else None)
 
-    assert main([
-        "capture",
-        "--workspace", str(workspace),
-        "--output-dir", str(tmp_path / "output"),
-        "--mode", "elevated",
-        "--diagnostic-grant-id", "grant_inner_only",
-        "--drive-session",
-        "--evidence-run-nonce", "run_0123456789abcdef01234567",
-    ]) == 2
+    assert (
+        main(
+            [
+                "capture",
+                "--workspace",
+                str(workspace),
+                "--output-dir",
+                str(tmp_path / "output"),
+                "--mode",
+                "elevated",
+                "--diagnostic-grant-id",
+                "grant_inner_only",
+                "--drive-session",
+                "--evidence-run-nonce",
+                "run_0123456789abcdef01234567",
+            ]
+        )
+        == 2
+    )
     assert "--drive-session cannot carry --diagnostic-grant-id" in capsys.readouterr().err
     assert list(workspace.iterdir()) == []
     assert not (tmp_path / "output").exists()
@@ -2721,11 +2735,7 @@ def test_drive_session_rejects_inherited_classified_launch_settings_before_audit
     workspace.mkdir()
     config_root = tmp_path / "config"
     config_root.mkdir()
-    dirty_value = (
-        str(config_root)
-        if setting_name == "OPTIMUS_CONFIG_ROOT"
-        else f"sentinel-{setting_kind}-value"
-    )
+    dirty_value = str(config_root) if setting_name == "OPTIMUS_CONFIG_ROOT" else f"sentinel-{setting_kind}-value"
     environment = {**_system_environment(), setting_name: dirty_value}
     keyring = _keyring_with_credentials(
         shared_secret="dirty-boundary-shared-secret",  # pragma: allowlist secret - synthetic test fixture
@@ -2774,14 +2784,20 @@ def test_drive_session_rejects_inherited_classified_launch_settings_before_audit
 
     monkeypatch.setattr(capture_tool.subprocess, "Popen", spy_popen)
 
-    exit_code = main([
-        "capture",
-        "--workspace", str(workspace),
-        "--output-dir", str(tmp_path / "output"),
-        "--mode", "ordinary",
-        "--drive-session",
-        "--evidence-run-nonce", "run_0123456789abcdef01234567",
-    ])
+    exit_code = main(
+        [
+            "capture",
+            "--workspace",
+            str(workspace),
+            "--output-dir",
+            str(tmp_path / "output"),
+            "--mode",
+            "ordinary",
+            "--drive-session",
+            "--evidence-run-nonce",
+            "run_0123456789abcdef01234567",
+        ]
+    )
 
     captured = capsys.readouterr()
     assert exit_code == 2
@@ -2917,6 +2933,7 @@ def _store_hmac_key(keyring: FakeKeyring, hmac_key: bytes) -> None:
     """Store an HMAC key in the FakeKeyring using the same base64url encoding
     the real KeyringApprovalStore uses."""
     import base64
+
     keyring.set_password(
         "optimus-cost-agent-approvals",
         "hmac_integrity_key",
@@ -2943,6 +2960,7 @@ def test_evidence_manifest_hmac_is_deterministic_and_domain_separated() -> None:
     # produce a different HMAC for the same fields + key.
     import hashlib
     import hmac as hmac_mod
+
     other_domain = b"p996-record-hmac-v1"
     canonical = json.dumps(fields, sort_keys=True, separators=(",", ":"))
     other_hmac = hmac_mod.new(hmac_key, other_domain + b"\x00" + canonical.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -3166,12 +3184,8 @@ def test_joined_scan_catches_secret_split_across_real_agent_message_chunk_record
 
     canary = "split-across-records-canary"
     half = len(canary) // 2
-    record_1 = json.dumps(
-        build_agent_message_chunk_notification(session_id="s1", text=canary[:half])
-    )
-    record_2 = json.dumps(
-        build_agent_message_chunk_notification(session_id="s1", text=canary[half:])
-    )
+    record_1 = json.dumps(build_agent_message_chunk_notification(session_id="s1", text=canary[:half]))
+    record_2 = json.dumps(build_agent_message_chunk_notification(session_id="s1", text=canary[half:]))
     _write_clean_artifacts(tmp_path, stdout_text=f"{record_1}\n{record_2}\n")
 
     # The raw text does NOT contain the literal canary
@@ -3215,9 +3229,7 @@ def test_joined_scan_catches_secret_intact_in_single_json_record(tmp_path: Path)
     from optimus.acp.shapes import build_agent_message_chunk_notification
 
     canary = "split-across-records-canary"
-    record = json.dumps(
-        build_agent_message_chunk_notification(session_id="s1", text=canary)
-    )
+    record = json.dumps(build_agent_message_chunk_notification(session_id="s1", text=canary))
     _write_clean_artifacts(tmp_path, stdout_text=f"{record}\n")
 
     result = _joined_scan(tmp_path, known_secrets=(canary,))
@@ -3228,21 +3240,21 @@ def test_joined_scan_catches_secret_intact_in_single_json_record(tmp_path: Path)
 # --- Step 4: legacy 9.87/9.88 locator rejection ---
 
 
-def test_verify_rejects_plan987_locator_by_name(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_verify_rejects_plan987_locator_by_name(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Step 4: the verify path must reject a Plan 9.87 raw-transcript locator
     as Plan 9.96 evidence, by name, and name the controlled capture command."""
     legacy_manifest = tmp_path / "plan-9-87-evidence-manifest.json"
     legacy_manifest.write_text("{}", encoding="utf-8")
 
-    exit_code = main([
-        "verify",
-        "--manifest",
-        str(legacy_manifest),
-        "--artifact-dir",
-        str(tmp_path),
-    ])
+    exit_code = main(
+        [
+            "verify",
+            "--manifest",
+            str(legacy_manifest),
+            "--artifact-dir",
+            str(tmp_path),
+        ]
+    )
 
     assert exit_code == 2
     captured = capsys.readouterr()
@@ -3250,20 +3262,20 @@ def test_verify_rejects_plan987_locator_by_name(
     assert "run_plan996_acpx_security_evidence" in captured.err
 
 
-def test_verify_rejects_plan988_locator_by_name(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_verify_rejects_plan988_locator_by_name(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Step 4: the verify path must reject a Plan 9.88 raw-transcript locator."""
     legacy_manifest = tmp_path / "plan-9-88-fu4b-evidence.json"
     legacy_manifest.write_text("{}", encoding="utf-8")
 
-    exit_code = main([
-        "verify",
-        "--manifest",
-        str(legacy_manifest),
-        "--artifact-dir",
-        str(tmp_path),
-    ])
+    exit_code = main(
+        [
+            "verify",
+            "--manifest",
+            str(legacy_manifest),
+            "--artifact-dir",
+            str(tmp_path),
+        ]
+    )
 
     assert exit_code == 2
     captured = capsys.readouterr()
@@ -3271,9 +3283,7 @@ def test_verify_rejects_plan988_locator_by_name(
     assert "run_plan996_acpx_security_evidence" in captured.err
 
 
-def test_verify_rejects_run_plan987_helper_output_path(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_verify_rejects_run_plan987_helper_output_path(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Step 4: reject a path containing the frozen helper's name
     (run_plan987_acpx_live_evidence)."""
     legacy_dir = tmp_path / "run_plan987_acpx_live_evidence_output"
@@ -3281,13 +3291,15 @@ def test_verify_rejects_run_plan987_helper_output_path(
     legacy_manifest = legacy_dir / "manifest.json"
     legacy_manifest.write_text("{}", encoding="utf-8")
 
-    exit_code = main([
-        "verify",
-        "--manifest",
-        str(legacy_manifest),
-        "--artifact-dir",
-        str(legacy_dir),
-    ])
+    exit_code = main(
+        [
+            "verify",
+            "--manifest",
+            str(legacy_manifest),
+            "--artifact-dir",
+            str(legacy_dir),
+        ]
+    )
 
     assert exit_code == 2
     captured = capsys.readouterr()
@@ -3295,9 +3307,7 @@ def test_verify_rejects_run_plan987_helper_output_path(
     assert "run_plan996_acpx_security_evidence" in captured.err
 
 
-def test_verify_rejects_run_plan988_helper_output_path(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_verify_rejects_run_plan988_helper_output_path(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Step 4: reject a path containing the frozen helper's name
     (run_plan988_fu4b_live_evidence)."""
     legacy_dir = tmp_path / "run_plan988_fu4b_live_evidence_output"
@@ -3305,13 +3315,15 @@ def test_verify_rejects_run_plan988_helper_output_path(
     legacy_manifest = legacy_dir / "manifest.json"
     legacy_manifest.write_text("{}", encoding="utf-8")
 
-    exit_code = main([
-        "verify",
-        "--manifest",
-        str(legacy_manifest),
-        "--artifact-dir",
-        str(legacy_dir),
-    ])
+    exit_code = main(
+        [
+            "verify",
+            "--manifest",
+            str(legacy_manifest),
+            "--artifact-dir",
+            str(legacy_dir),
+        ]
+    )
 
     assert exit_code == 2
     captured = capsys.readouterr()
@@ -3319,9 +3331,7 @@ def test_verify_rejects_run_plan988_helper_output_path(
     assert "run_plan996_acpx_security_evidence" in captured.err
 
 
-def test_capture_rejects_plan987_artifact_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_capture_rejects_plan987_artifact_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """Step 4: the capture path must also reject a legacy locator in
     --output-dir."""
     legacy_output = tmp_path / "plan-9-87-output"
@@ -3335,15 +3345,17 @@ def test_capture_rejects_plan987_artifact_dir(
     monkeypatch.setattr(capture_tool.os, "environ", environment)
     monkeypatch.setattr(capture_tool, "authorize_capture", pytest.fail)
 
-    exit_code = main([
-        "capture",
-        "--workspace",
-        str(workspace),
-        "--output-dir",
-        str(legacy_output),
-        "--mode",
-        "ordinary",
-    ])
+    exit_code = main(
+        [
+            "capture",
+            "--workspace",
+            str(workspace),
+            "--output-dir",
+            str(legacy_output),
+            "--mode",
+            "ordinary",
+        ]
+    )
 
     assert exit_code == 2
     captured = capsys.readouterr()
@@ -3351,9 +3363,7 @@ def test_capture_rejects_plan987_artifact_dir(
     assert "run_plan996_acpx_security_evidence" in captured.err
 
 
-def test_verify_rejects_raw_transcript_locator_from_frozen_helper(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_verify_rejects_raw_transcript_locator_from_frozen_helper(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """S4b: the verify path must reject the actual raw-transcript filename the
     frozen helpers write — ``attempt-{N}-transcript.jsonl`` — constructed
     exactly as the helpers do (run_plan987:1231, run_plan988:971).
@@ -3368,13 +3378,15 @@ def test_verify_rejects_raw_transcript_locator_from_frozen_helper(
     raw_transcript = workspace / "attempt-1-transcript.jsonl"
     raw_transcript.write_text("{}", encoding="utf-8")
 
-    exit_code = main([
-        "verify",
-        "--manifest",
-        str(raw_transcript),
-        "--artifact-dir",
-        str(workspace),
-    ])
+    exit_code = main(
+        [
+            "verify",
+            "--manifest",
+            str(raw_transcript),
+            "--artifact-dir",
+            str(workspace),
+        ]
+    )
 
     assert exit_code == 2
     captured = capsys.readouterr()
@@ -3400,15 +3412,17 @@ def test_capture_rejects_raw_transcript_locator_in_output_dir(
     monkeypatch.setattr(capture_tool.os, "environ", environment)
     monkeypatch.setattr(capture_tool, "authorize_capture", pytest.fail)
 
-    exit_code = main([
-        "capture",
-        "--workspace",
-        str(workspace),
-        "--output-dir",
-        str(legacy_output / "attempt-3-transcript.jsonl"),
-        "--mode",
-        "ordinary",
-    ])
+    exit_code = main(
+        [
+            "capture",
+            "--workspace",
+            str(workspace),
+            "--output-dir",
+            str(legacy_output / "attempt-3-transcript.jsonl"),
+            "--mode",
+            "ordinary",
+        ]
+    )
 
     assert exit_code == 2
     captured = capsys.readouterr()
@@ -3416,9 +3430,7 @@ def test_capture_rejects_raw_transcript_locator_in_output_dir(
     assert "run_plan996_acpx_security_evidence" in captured.err
 
 
-def test_996_artifact_names_are_not_rejected_as_legacy(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_996_artifact_names_are_not_rejected_as_legacy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """S4b negative control: the 9.96 tool's own artifact names
     (transcript.stdout, transcript.stderr, sanitizer-manifest.json) must NOT
     be rejected as legacy locators. Guards against an over-broad pattern

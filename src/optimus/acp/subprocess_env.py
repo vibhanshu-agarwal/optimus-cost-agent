@@ -26,11 +26,7 @@ _GATEWAY_ONLY_ENV_PREFIXES = ("OPTIMUS_LOCAL_GATEWAY_",)
 
 def _agent_child_registry_names() -> frozenset[str]:
     """The set of names the registry authorizes for AGENT_CHILD propagation."""
-    return frozenset(
-        name
-        for name, policy in LAUNCH_VARIABLE_POLICIES.items()
-        if PropagationTarget.AGENT_CHILD in policy.propagation
-    )
+    return frozenset(name for name, policy in LAUNCH_VARIABLE_POLICIES.items() if PropagationTarget.AGENT_CHILD in policy.propagation)
 
 
 @frozen_exception
@@ -74,9 +70,7 @@ def _fold_system_key_aliases(environ: Mapping[str, str], *, windows_semantics: b
             conflicts.add(canonical)
         folded[canonical] = value
     if conflicts:
-        raise SubprocessEnvConfigurationError(
-            "conflicting spellings of Windows system environment names: " + ", ".join(sorted(conflicts))
-        )
+        raise SubprocessEnvConfigurationError("conflicting spellings of Windows system environment names: " + ", ".join(sorted(conflicts)))
     return folded
 
 
@@ -134,11 +128,7 @@ def build_acp_subprocess_env(
     # possible source, so only None means ambient.
     supplied = os.environ if operator_environ is None else operator_environ
     source = _fold_system_key_aliases(supplied, windows_semantics=_windows_semantics_default())
-    env = {
-        name: value.strip()
-        for name in sorted(_agent_child_registry_names())
-        if (value := source.get(name, "")).strip()
-    }
+    env = {name: value.strip() for name in sorted(_agent_child_registry_names()) if (value := source.get(name, "")).strip()}
     for name in _SYSTEM_ENV_KEYS:
         if value := source.get(name, "").strip():
             env[name] = value
@@ -151,6 +141,5 @@ def _assert_no_provider_or_gateway_secrets(env: Mapping[str, str]) -> None:
     forbidden.update(key for key in env if key.startswith(_GATEWAY_ONLY_ENV_PREFIXES))
     if forbidden:
         raise SubprocessEnvConfigurationError(
-            "ACP subprocess env must not include provider or gateway-only credentials: "
-            + ", ".join(sorted(forbidden))
+            "ACP subprocess env must not include provider or gateway-only credentials: " + ", ".join(sorted(forbidden))
         )

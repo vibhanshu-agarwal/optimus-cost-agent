@@ -1,4 +1,5 @@
 """The #361 filed digests bind canonical repository bytes on every platform."""
+
 from __future__ import annotations
 
 import hashlib
@@ -40,5 +41,7 @@ def test_filed_pdf_and_source_digests_match_repository_bytes(key: str) -> None:
 def test_adopted_plan_keeps_its_exact_approved_git_bytes() -> None:
     plan = doc_path("2026-11-17-plan-11-33-search-independent-metadata-implementation.md")
     blob = subprocess.check_output(["git", "show", f":{plan.relative_to(ROOT).as_posix()}"], cwd=ROOT)
-    approved_sha256 = "8b8585d5ad47fb96cb38e9000ce205e85734225ce559f64ae7294870bf084933"  # pragma: allowlist secret - public approval checksum
+    approved_sha256 = (
+        "8b8585d5ad47fb96cb38e9000ce205e85734225ce559f64ae7294870bf084933"  # pragma: allowlist secret - public approval checksum
+    )
     assert hashlib.sha256(blob).hexdigest() == approved_sha256

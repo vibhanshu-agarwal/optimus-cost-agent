@@ -8,6 +8,7 @@ provider, and build the common typed envelope. Provider output and caller
 metadata are always untrusted data; provider errors and state-store outages
 are sanitized before they ever reach the HTTP response.
 """
+
 from __future__ import annotations
 
 import uuid
@@ -128,9 +129,7 @@ def _handle_web_search(body: Mapping[str, Any], deps: GatewayToolDependencies) -
         return _policy_denied_response(rule_id=decision.rule_id, reason=decision.reason)
 
     try:
-        deps.state_store.increment_call(
-            run_id=context.run_id, tool_class=ToolClass.WEB_SEARCH, max_calls=deps.max_calls_per_tool
-        )
+        deps.state_store.increment_call(run_id=context.run_id, tool_class=ToolClass.WEB_SEARCH, max_calls=deps.max_calls_per_tool)
     except GatewayToolCallCapExceeded as exc:
         return _cap_exceeded_response(exc)
     except GatewayToolStateUnavailable as exc:
@@ -216,17 +215,13 @@ def _handle_web_extract(body: Mapping[str, Any], deps: GatewayToolDependencies) 
         )
 
     try:
-        deps.state_store.increment_call(
-            run_id=context.run_id, tool_class=ToolClass.WEB_EXTRACT, max_calls=deps.max_calls_per_tool
-        )
+        deps.state_store.increment_call(run_id=context.run_id, tool_class=ToolClass.WEB_EXTRACT, max_calls=deps.max_calls_per_tool)
     except GatewayToolCallCapExceeded as exc:
         return _cap_exceeded_response(exc)
     except GatewayToolStateUnavailable as exc:
         return _state_unavailable_response(exc)
 
-    provider_request = WebExtractGatewayRequest(
-        context=context, urls=fields.urls, max_chars_per_source=fields.max_chars_per_source
-    )
+    provider_request = WebExtractGatewayRequest(context=context, urls=fields.urls, max_chars_per_source=fields.max_chars_per_source)
     try:
         provider_result = web_provider.extract(provider_request)
     except Exception as exc:  # noqa: BLE001 - provider faults are always sanitized before export
@@ -360,9 +355,7 @@ def _handle_security_advisory(body: Mapping[str, Any], deps: GatewayToolDependen
     except Exception as exc:  # noqa: BLE001 - provider faults are always sanitized before export
         return _provider_error_response(exc)
 
-    all_citations = tuple(
-        citation for advisory in provider_result.advisories for citation in advisory.citations
-    )
+    all_citations = tuple(citation for advisory in provider_result.advisories for citation in advisory.citations)
     citation_check = deps.policy.authorize(
         context=context,
         tool_class=ToolClass.PACKAGE_AND_ADVISORY_METADATA,

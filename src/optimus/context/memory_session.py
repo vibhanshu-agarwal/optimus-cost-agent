@@ -118,7 +118,10 @@ class GroundingReport:
         if self.unresolved:
             parts.append("not found in the inspected scope: " + ", ".join(self.unresolved))
         if self.not_in_index:
-            parts.append(f"no definition in index generation {self.generation}, and the disk was not exhaustively checked: " + ", ".join(self.not_in_index))
+            parts.append(
+                f"no definition in index generation {self.generation}, and the disk was not exhaustively checked: "
+                + ", ".join(self.not_in_index)
+            )
         if self.ambiguous:
             parts.append("matches more than one file: " + ", ".join(self.ambiguous))
         return "; ".join(parts) or None
@@ -181,9 +184,19 @@ class _CachedMap:
 
 
 class MemorySession:
-    def __init__(self, *, policy: FilePolicy, registration: ProjectRegistration, storage_for: Callable[[str], IndexStorage], embedder_for: Callable[[], Embedder],
-                 embedding_identity: str, parser_version: str, manifest_root: Path, clock: Callable[[], float] = time.monotonic,
-                 branch_of: Callable[[Path], str] = current_branch) -> None:
+    def __init__(
+        self,
+        *,
+        policy: FilePolicy,
+        registration: ProjectRegistration,
+        storage_for: Callable[[str], IndexStorage],
+        embedder_for: Callable[[], Embedder],
+        embedding_identity: str,
+        parser_version: str,
+        manifest_root: Path,
+        clock: Callable[[], float] = time.monotonic,
+        branch_of: Callable[[Path], str] = current_branch,
+    ) -> None:
         self._policy = policy
         self._registration = registration
         self._storage_for = storage_for
@@ -193,7 +206,9 @@ class MemorySession:
         self._manifest_root = manifest_root
         self._clock = clock
         self._branch_of = branch_of
-        self._source = WorkspaceIndexSource(FilePolicy(policy.root))  # the worker's thread has its own, so neither sees the other's ignore files move
+        self._source = WorkspaceIndexSource(
+            FilePolicy(policy.root)
+        )  # the worker's thread has its own, so neither sees the other's ignore files move
         self._embedder: Embedder | None = None
         self._unusable: str | None = None
         self._stop = threading.Event()
@@ -308,7 +323,14 @@ class MemorySession:
             if not self._priorities() and changed == self._indexed_changes and self._source.revision() == self._indexed_revision:
                 continue
             storage = _BranchPinned(self._storage_for(scope.identity), self._on_branch(scope.branch))
-            worker = IndexWorker(self._source, storage, self._embedder, owner=secrets.token_hex(16), priority=self._priorities_and_changes, foreground_busy=self._busy.is_set)
+            worker = IndexWorker(
+                self._source,
+                storage,
+                self._embedder,
+                owner=secrets.token_hex(16),
+                priority=self._priorities_and_changes,
+                foreground_busy=self._busy.is_set,
+            )
             outcome = worker.run(self._cancel)
             self._last_outcome = outcome
             if outcome.detail == BRANCH_MOVED:
@@ -364,7 +386,9 @@ class MemorySession:
         """A turn's suggestions, or None. A turn never pages the catalogue or waits for it: without one it may use, it asks for one in
         the background and goes without, and its retrieval says so."""
         cached = self._catalogue
-        if cached.identity == scope.identity and (cached.epoch == epoch or (not complete and not cached.complete and self._clock() - cached.at < CATALOGUE_SECONDS)):
+        if cached.identity == scope.identity and (
+            cached.epoch == epoch or (not complete and not cached.complete and self._clock() - cached.at < CATALOGUE_SECONDS)
+        ):
             return cached.files
         with self._lock:  # a stopped session's refresh asks for nothing: its storage refuses first
             if scope is not self._scope:  # a retired line never displaces the current one's want
@@ -413,7 +437,12 @@ class MemorySession:
         self._policy.forget_ignore_files()
         scope = self._current_scope()
         self.request_pass()
-        retriever = Retriever(scope.storage, self._embedder, catalogue=lambda epoch, complete: self._catalogue_for(scope, epoch, complete), cancelled=cancelled)
+        retriever = Retriever(
+            scope.storage,
+            self._embedder,
+            catalogue=lambda epoch, complete: self._catalogue_for(scope, epoch, complete),
+            cancelled=cancelled,
+        )
         overlay: dict[str, bytes] = {}
 
         def read(path: str) -> bytes | None:
@@ -441,8 +470,18 @@ class MemorySession:
                 self.request_pass((path,))
 
         # A tool answers about the disk as it is now: a person or the agent may have just made the file being asked about.
-        tools = IndexTools(retriever=retriever, storage=scope.storage, read=read, listing=lambda: self.listing(fresh=True), cancelled=cancelled, clock=self._clock,
-                           unlisted=lambda: self._unlisted, unsaved_symbols=unsaved_symbols, before_each=self._policy.forget_ignore_files, changed=changed)
+        tools = IndexTools(
+            retriever=retriever,
+            storage=scope.storage,
+            read=read,
+            listing=lambda: self.listing(fresh=True),
+            cancelled=cancelled,
+            clock=self._clock,
+            unlisted=lambda: self._unlisted,
+            unsaved_symbols=unsaved_symbols,
+            before_each=self._policy.forget_ignore_files,
+            changed=changed,
+        )
         return MemoryTurn(self, scope, retriever, tools, cancelled, overlay, read)
 
     def listing_for(self, references: Sequence[str]) -> Sequence[str]:
@@ -464,17 +503,31 @@ class MemorySession:
             try:
                 current = scope.storage.call("coverage").get("current")
                 if current:
-                    catalogue = read_catalogue(scope.storage, current["epoch"])  # exactly this epoch: its hashes are what the symbols below are checked against
-                    self._publish_catalogue(scope, current["epoch"], self._clock(), catalogue, bool(current["coverage"].get("complete")))  # the turn's retrieval needs the same pages
-                    cached = _CachedMap(scope.identity, self._clock(), seed_files(scope.storage, current["epoch"], catalogue), {item.path: item.file_hash for item in catalogue},
-                                        current["epoch"])
+                    catalogue = read_catalogue(
+                        scope.storage, current["epoch"]
+                    )  # exactly this epoch: its hashes are what the symbols below are checked against
+                    self._publish_catalogue(
+                        scope, current["epoch"], self._clock(), catalogue, bool(current["coverage"].get("complete"))
+                    )  # the turn's retrieval needs the same pages
+                    cached = _CachedMap(
+                        scope.identity,
+                        self._clock(),
+                        seed_files(scope.storage, current["epoch"], catalogue),
+                        {item.path: item.file_hash for item in catalogue},
+                        current["epoch"],
+                    )
                     self._map = cached
                 elif cached is None:
                     _LOG.info("context index map empty: no generation published yet")
                     return ""
             except (StorageRefusedError, StorageUnavailableError) as exc:
-                if cached is None:  # the turn goes on without a map; the cause is kept (Plan 12.14: G2 run 2's first map came back empty unexplained)
-                    _LOG.warning("context index map empty: the store did not answer: %s", getattr(exc, "code", None) or str(exc) or type(exc).__name__)
+                if (
+                    cached is None
+                ):  # the turn goes on without a map; the cause is kept (Plan 12.14: G2 run 2's first map came back empty unexplained)
+                    _LOG.warning(
+                        "context index map empty: the store did not answer: %s",
+                        getattr(exc, "code", None) or str(exc) or type(exc).__name__,
+                    )
                     return ""
         return self._verified_map(cached).text
 
@@ -502,7 +555,9 @@ class MemorySession:
                     changed = True
                     if data is not None:
                         self.request_pass((item.path,))
-                        cached.at = float("-inf")  # read the repaired generation next time, or this asks for a pass on every turn until the map ages out
+                        cached.at = float(
+                            "-inf"
+                        )  # read the repaired generation next time, or this asks for a pass on every turn until the map ages out
             if not changed:
                 return built
             files = kept
@@ -527,8 +582,10 @@ class MemorySession:
             files = {item.path: item for item in cached.files}
             for path in [path for path in candidates if path in files][:_HINT_QUERIES]:
                 try:
-                    reply = scope.storage.call("query", mode="path", epoch=cached.epoch, path_id=path_id(path), k=20, kinds=["symbol", "section"])
-                except (StorageRefusedError, StorageUnavailableError):
+                    reply = scope.storage.call(
+                        "query", mode="path", epoch=cached.epoch, path_id=path_id(path), k=20, kinds=["symbol", "section"]
+                    )
+                except StorageRefusedError, StorageUnavailableError:
                     continue
                 labels = sorted({record.get("symbol") or record.get("label") or "" for record in reply.get("records", ())} - {""})
                 files[path] = MapFile(path, files[path].imports, tuple(labels))
@@ -585,7 +642,16 @@ def pack_limits(pack_budget: BudgetPolicy | None, usable_input_tokens: int) -> t
 class MemoryTurn:
     """One turn's view: one scope, and the same read path for the pack and the tools."""
 
-    def __init__(self, session: MemorySession, scope: _Scope, retriever: Retriever, tools: IndexTools, cancelled: Callable[[], bool], overlay: dict[str, bytes], read: Callable[[str], bytes | None]) -> None:
+    def __init__(
+        self,
+        session: MemorySession,
+        scope: _Scope,
+        retriever: Retriever,
+        tools: IndexTools,
+        cancelled: Callable[[], bool],
+        overlay: dict[str, bytes],
+        read: Callable[[str], bytes | None],
+    ) -> None:
         self._overlay = overlay  # the selected files' unsaved text: this turn's RAM only, never indexed, embedded or written
         self._read = read
         self._session = session
@@ -594,7 +660,9 @@ class MemoryTurn:
         self.tools = tools
         self._cancelled = cancelled
         self.manifest: dict[str, Any] = {}
-        self._legacy: tuple[Pack, WorkspaceContextResult] | None = None  # Plan 12.15: the legacy pack and its context, sent only on a fit retry
+        self._legacy: tuple[Pack, WorkspaceContextResult] | None = (
+            None  # Plan 12.15: the legacy pack and its context, sent only on a fit retry
+        )
         self._run_id = ""
         self.on_tool: Callable[[str, str, str, str], None] | None = None  # the host's live tool cards
         self.read_buffer: Callable[[str], str | None] | None = None  # set only when the client advertised it can read its own buffers
@@ -606,8 +674,18 @@ class MemoryTurn:
     def status(self) -> str:
         return self._session.status()
 
-    def assemble(self, *, run_id: str, task: str, selection_text: str, model_id: str, estimate: Callable[[str], int], usable_input_tokens: int,
-                 pack_budget: BudgetPolicy | None = None, overview_path: str | None = None) -> WorkspaceContextResult:
+    def assemble(
+        self,
+        *,
+        run_id: str,
+        task: str,
+        selection_text: str,
+        model_id: str,
+        estimate: Callable[[str], int],
+        usable_input_tokens: int,
+        pack_budget: BudgetPolicy | None = None,
+        overview_path: str | None = None,
+    ) -> WorkspaceContextResult:
         """The turn's context. Blocking conditions are today's own, so each mode's handling of them is unchanged. An index that cannot
         answer gives today's context plus a line saying so; required evidence that does not fit is never quietly dropped. `overview_path`
         is the file a direct summary task asked for (file_outline.summary_target): with a model-aware budget, the pack may outline it when
@@ -619,12 +697,16 @@ class MemoryTurn:
         budget, target, legacy = pack_limits(pack_budget, usable_input_tokens)
         chosen = pack_budget or BudgetPolicy("legacy", budget, None)  # the policy this turn was prepared with, recorded on every manifest
         with self._session.foreground():
-            named = extract_file_references(selection_text, on_disk(policy.root), self._session.listing_for(()))  # whole paths decide whether the cached listing will do (#634, #701)
+            named = extract_file_references(
+                selection_text, on_disk(policy.root), self._session.listing_for(())
+            )  # whole paths decide whether the cached listing will do (#634, #701)
             listed = self._session.listing_for(named)
             diagnostics = resolve_task_references(selection_text, policy, listed)
             diagnostics = rank_ambiguity(diagnostics, task, self._session.hints_for(self._scope), listed)  # the same listing (#701)
             selected = self._select(diagnostics)  # in main's one foreground scope, through the editor's buffers (Codex shape 1, F8)
-        first, answered = self._prepare(selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, legacy, chosen, overview_path)
+        first, answered = self._prepare(
+            selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, legacy, chosen, overview_path
+        )
         if task == selection_text or first.blocking_stop_reason is None or not answered:
             return first  # #555 I1: a turn that succeeds on main is main's; without the index, today's selection already did #555
         # #555: at most two more calls, each main's own; the index's cancellation is checked before each, and cancelled work says nothing.
@@ -637,11 +719,15 @@ class MemoryTurn:
         history = tuple(path for path in history if path not in alone)
         dropped = (*dropped, *(HistoryOmission(path, reason, resolved=True) for path, reason in alone.items()))
         if dropped and not self._cancelled():  # the earlier references that cannot be attached go; the ones that can stay
-            kept = tuple(WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,)) for path in history)
+            kept = tuple(
+                WorkspaceReferenceDiagnostic(reference=path, status=WorkspaceReferenceStatus.RESOLVED, candidates=(path,))
+                for path in history
+            )
             # the prompt alone as the query, the kept files as named paths: a fresh thread naming them (Codex delta round, 97fd0f2);
             # an index that does not answer still gives today's selection the whole text, so it does #555 itself
-            second, answered = self._attempt(run_id, task, selection_text, (*own, *kept), model_id, estimate, budget, target, legacy, chosen, overview_path,
-                                             query=task)
+            second, answered = self._attempt(
+                run_id, task, selection_text, (*own, *kept), model_id, estimate, budget, target, legacy, chosen, overview_path, query=task
+            )
             if not answered:
                 return second  # the index stopped answering: today's selection did #555 itself over the same text
             if second.blocking_stop_reason is None:
@@ -665,17 +751,32 @@ class MemoryTurn:
         data = self._read(path)
         if data is None or not _utf8(data):
             return "not_readable"
-        pack = assemble_pack(required=(path,), ranked=(), read=lambda _path: data, estimate=estimate, budget_tokens=budget)  # the same bytes
+        pack = assemble_pack(
+            required=(path,), ranked=(), read=lambda _path: data, estimate=estimate, budget_tokens=budget
+        )  # the same bytes
         return None if pack.complete else "too_large"
 
-    def _attempt(self, run_id: str, task: str, selection_text: str, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], model_id: str,
-                 estimate: Callable[[str], int], budget: int, target: int | None, legacy: int | None, chosen: BudgetPolicy,
-                 overview_path: str | None, query: str | None = None,
-                 ) -> tuple[WorkspaceContextResult, bool]:
+    def _attempt(
+        self,
+        run_id: str,
+        task: str,
+        selection_text: str,
+        diagnostics: tuple[WorkspaceReferenceDiagnostic, ...],
+        model_id: str,
+        estimate: Callable[[str], int],
+        budget: int,
+        target: int | None,
+        legacy: int | None,
+        chosen: BudgetPolicy,
+        overview_path: str | None,
+        query: str | None = None,
+    ) -> tuple[WorkspaceContextResult, bool]:
         """A retry: main's preparation for one set of references, `query` (else `selection_text`) its query; False when the index did not answer."""
         with self._session.foreground():
             selected = self._select(diagnostics)
-        return self._prepare(selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, legacy, chosen, overview_path, query)
+        return self._prepare(
+            selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, legacy, chosen, overview_path, query
+        )
 
     def _select(self, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...]) -> WorkspaceContextResult | tuple[str, ...]:
         """Main's stop check and required set, with the editor's buffers for it; inside the caller's foreground scope."""
@@ -686,16 +787,30 @@ class MemoryTurn:
         self._capture_buffers(required)
         return required
 
-    def _prepare(self, selected: WorkspaceContextResult | tuple[str, ...], run_id: str, task: str, selection_text: str,
-                 diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], model_id: str, estimate: Callable[[str], int], budget: int,
-                 target: int | None, legacy: int | None, chosen: BudgetPolicy, overview_path: str | None, query: str | None = None,
-                 ) -> tuple[WorkspaceContextResult, bool]:
+    def _prepare(
+        self,
+        selected: WorkspaceContextResult | tuple[str, ...],
+        run_id: str,
+        task: str,
+        selection_text: str,
+        diagnostics: tuple[WorkspaceReferenceDiagnostic, ...],
+        model_id: str,
+        estimate: Callable[[str], int],
+        budget: int,
+        target: int | None,
+        legacy: int | None,
+        chosen: BudgetPolicy,
+        overview_path: str | None,
+        query: str | None = None,
+    ) -> tuple[WorkspaceContextResult, bool]:
         """Main's retrieval and packing for a selected required set; False when the index did not answer (today's selection then)."""
         if isinstance(selected, WorkspaceContextResult):
             return selected, True
         policy = self._session.policy
         required = selected
-        retrieval, pack = self._retrieve(selection_text if query is None else query, required, estimate, budget, task, target, overview_path, legacy)
+        retrieval, pack = self._retrieve(
+            selection_text if query is None else query, required, estimate, budget, task, target, overview_path, legacy
+        )
         if retrieval.state != "ok" or pack is None:
             return self._today(task=selection_text, retrieval=retrieval, prompt=task, policy=chosen), False
         if not pack.complete:
@@ -704,21 +819,45 @@ class MemoryTurn:
         self._session.write_manifest(run_id, self.manifest)
         if pack.legacy_text is not None and pack.legacy_selected is not None and pack.legacy_file_sha256s is not None:
             # Plan 12.15: the legacy selection as a pack of its own, so a fit retry records what it sent, not the grown pack (Codex CP3)
-            legacy_pack = replace(pack, text=pack.legacy_text, tokens=estimate(pack.legacy_text), selected=pack.legacy_selected,
-                                  file_sha256s=pack.legacy_file_sha256s, legacy_text=None, legacy_selected=None, legacy_file_sha256s=None)
+            legacy_pack = replace(
+                pack,
+                text=pack.legacy_text,
+                tokens=estimate(pack.legacy_text),
+                selected=pack.legacy_selected,
+                file_sha256s=pack.legacy_file_sha256s,
+                legacy_text=None,
+                legacy_selected=None,
+                legacy_file_sha256s=None,
+            )
             self._legacy = (legacy_pack, self._result(retrieval, legacy_pack, required, diagnostics, policy, None))
         return self._result(retrieval, pack, required, diagnostics, policy, None if self._legacy is None else self._legacy[1].text), True
 
-    def _result(self, retrieval: Retrieval, pack: Pack, required: tuple[str, ...], diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], policy: Any,
-                fallback_text: str | None) -> WorkspaceContextResult:
+    def _result(
+        self,
+        retrieval: Retrieval,
+        pack: Pack,
+        required: tuple[str, ...],
+        diagnostics: tuple[WorkspaceReferenceDiagnostic, ...],
+        policy: Any,
+        fallback_text: str | None,
+    ) -> WorkspaceContextResult:
         """One pack as the turn's context: its text with its own scope line, the files it shows and leaves out, for lineage and /why."""
         coverage_line = self._coverage_line(retrieval, pack)
         text = f"{pack.text}\n{coverage_line}" if pack.text else coverage_line
         omitted = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure == "omitted"))
         shown = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure != "omitted"))  # Codex CP2 review 3, finding 3
-        return WorkspaceContextResult(text=text, max_total_bytes=DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES, used_bytes=len(text.encode("utf-8")), prioritized_paths=required, omitted_paths=omitted,
-                                      diagnostics=diagnostics, file_sha256s=dict(pack.file_sha256s), shown_paths=shown, policy_revision=policy.revision(),
-                                      fallback_text=fallback_text)
+        return WorkspaceContextResult(
+            text=text,
+            max_total_bytes=DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES,
+            used_bytes=len(text.encode("utf-8")),
+            prioritized_paths=required,
+            omitted_paths=omitted,
+            diagnostics=diagnostics,
+            file_sha256s=dict(pack.file_sha256s),
+            shown_paths=shown,
+            policy_revision=policy.revision(),
+            fallback_text=fallback_text,
+        )
 
     def record_fit_retry(self) -> WorkspaceContextResult | None:
         """Plan 12.15: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation fitted and is used. The
@@ -727,8 +866,12 @@ class MemoryTurn:
         if not self.manifest or self._legacy is None:
             return None
         legacy_pack, result = self._legacy
-        self.manifest = {**self.manifest, "budget": {**self.manifest["budget"], "tokens": legacy_pack.tokens},
-                         "selected": [asdict(item) for item in legacy_pack.selected], "fit_retry": "legacy"}
+        self.manifest = {
+            **self.manifest,
+            "budget": {**self.manifest["budget"], "tokens": legacy_pack.tokens},
+            "selected": [asdict(item) for item in legacy_pack.selected],
+            "fit_retry": "legacy",
+        }
         self._session.write_manifest(self._run_id, self.manifest)
         return result
 
@@ -759,8 +902,17 @@ class MemoryTurn:
             if not _same_text(data, disk) and b"\x00" not in data and len(data) <= MAX_BUFFER_BYTES:
                 self._overlay[path] = data
 
-    def _retrieve(self, text: str, required: Sequence[str], estimate: Callable[[str], int], budget: int, task: str, target: int | None = None,
-                  overview_path: str | None = None, legacy: int | None = None) -> tuple[Retrieval, Pack | None]:
+    def _retrieve(
+        self,
+        text: str,
+        required: Sequence[str],
+        estimate: Callable[[str], int],
+        budget: int,
+        task: str,
+        target: int | None = None,
+        overview_path: str | None = None,
+        legacy: int | None = None,
+    ) -> tuple[Retrieval, Pack | None]:
         query = text[:_QUERY_CHARS]
         symbols = named_symbols(task)
         pack: Pack | None = None
@@ -769,8 +921,16 @@ class MemoryTurn:
                 retrieval = self._retriever.retrieve(query, named_paths=required, named_symbols=symbols)
                 if retrieval.state != "ok":
                     return retrieval, None
-                pack = assemble_pack(required=required, ranked=retrieval.ranked, read=self._read, estimate=estimate, budget_tokens=budget, target_tokens=target,
-                                     overview_path=overview_path, legacy_tokens=legacy)
+                pack = assemble_pack(
+                    required=required,
+                    ranked=retrieval.ranked,
+                    read=self._read,
+                    estimate=estimate,
+                    budget_tokens=budget,
+                    target_tokens=target,
+                    overview_path=overview_path,
+                    legacy_tokens=legacy,
+                )
             # The wait below is outside: the worker gives way to a busy turn, so it could not do this repair while one was waiting for it.
             if not pack.stale_paths or attempt == _RECONCILE_ATTEMPTS or self._cancelled():
                 return retrieval, pack
@@ -778,19 +938,40 @@ class MemoryTurn:
             time.sleep(_RECONCILE_WAIT_SECONDS)
         raise AssertionError("unreachable")
 
-    def _today(self, *, task: str, retrieval: Retrieval, prompt: str | None = None, policy: BudgetPolicy | None = None) -> WorkspaceContextResult:
+    def _today(
+        self, *, task: str, retrieval: Retrieval, prompt: str | None = None, policy: BudgetPolicy | None = None
+    ) -> WorkspaceContextResult:
         self._overlay.clear()  # today's selection reads disk, so nothing else this turn may see other text
         result = assemble_workspace_context_for_prompt(self._session.policy.root, task=task, prompt=prompt)
         line = f"Context index: no usable generation ({retrieval.state}). These files are today's selection, not a ranked search."
-        self.manifest = {"schema": MANIFEST_SCHEMA, "run_id": self._run_id, "retrieval": {"state": retrieval.state, "channels": dict(retrieval.channels)}}
+        self.manifest = {
+            "schema": MANIFEST_SCHEMA,
+            "run_id": self._run_id,
+            "retrieval": {"state": retrieval.state, "channels": dict(retrieval.channels)},
+        }
         if policy is not None:  # no pack was built, but the turn's budget policy is still its own (Codex CP2 A3)
             self.manifest["config"] = {"budget_policy_version": POLICY_VERSION, "budget_policy": asdict(policy)}
         self._session.write_manifest(self._run_id, self.manifest)
-        return WorkspaceContextResult(**{**vars(result), "text": f"{result.text}\n{line}" if result.text else line}) if result.blocking_stop_reason is None else result
+        return (
+            WorkspaceContextResult(**{**vars(result), "text": f"{result.text}\n{line}" if result.text else line})
+            if result.blocking_stop_reason is None
+            else result
+        )
 
-    def _blocked(self, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], stop_reason: str, message: str | None) -> WorkspaceContextResult:
-        return WorkspaceContextResult(text="", max_total_bytes=DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES, used_bytes=0, prioritized_paths=(), omitted_paths=(), diagnostics=diagnostics,
-                                      blocking_stop_reason=stop_reason, blocking_message=message, policy_revision=self._session.policy.revision())
+    def _blocked(
+        self, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], stop_reason: str, message: str | None
+    ) -> WorkspaceContextResult:
+        return WorkspaceContextResult(
+            text="",
+            max_total_bytes=DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES,
+            used_bytes=0,
+            prioritized_paths=(),
+            omitted_paths=(),
+            diagnostics=diagnostics,
+            blocking_stop_reason=stop_reason,
+            blocking_message=message,
+            policy_revision=self._session.policy.revision(),
+        )
 
     def _incomplete(self, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], pack: Pack) -> WorkspaceContextResult:
         """Required evidence missing: an unreadable file is reported as one; otherwise the first is too large, which Agent turns into ranged reads."""
@@ -815,9 +996,11 @@ class MemoryTurn:
         coverage = retrieval.coverage
         state = "complete" if coverage.get("complete") else "still building"
         over = sum(1 for item in pack.selected if item.reason == "over the budget")
-        parts = [f"--- scope: index generation {retrieval.epoch}, {state}, {coverage.get('files_indexed', 0)} of {coverage.get('files_total', 0)} files; "
-                 f"{coverage.get('unsupported', 0)} in languages only listed, not parsed; channels: "
-                 + ", ".join(f"{name} {outcome}" for name, outcome in sorted(retrieval.channels.items()))]
+        parts = [
+            f"--- scope: index generation {retrieval.epoch}, {state}, {coverage.get('files_indexed', 0)} of {coverage.get('files_total', 0)} files; "
+            f"{coverage.get('unsupported', 0)} in languages only listed, not parsed; channels: "
+            + ", ".join(f"{name} {outcome}" for name, outcome in sorted(retrieval.channels.items()))
+        ]
         if over:
             parts.append(f"{over} results left out by the budget")
         if pack.stale_paths:
@@ -831,9 +1014,22 @@ class MemoryTurn:
             "schema": MANIFEST_SCHEMA,
             "run_id": self._run_id,
             "route": {"model_id": model_id},
-            "config": {"rrf_k": RRF_K, "weights": dict(WEIGHTS), "embedding": self._session._embedding_identity, "pack_share": PACK_SHARE, "pack_max_tokens": PACK_MAX_TOKENS,
-                       "budget_policy_version": POLICY_VERSION, "budget_policy": asdict(policy)},
-            "retrieval": {"state": retrieval.state, "generation": retrieval.epoch, "revision": retrieval.revision, "coverage": dict(retrieval.coverage), "channels": dict(retrieval.channels)},
+            "config": {
+                "rrf_k": RRF_K,
+                "weights": dict(WEIGHTS),
+                "embedding": self._session._embedding_identity,
+                "pack_share": PACK_SHARE,
+                "pack_max_tokens": PACK_MAX_TOKENS,
+                "budget_policy_version": POLICY_VERSION,
+                "budget_policy": asdict(policy),
+            },
+            "retrieval": {
+                "state": retrieval.state,
+                "generation": retrieval.epoch,
+                "revision": retrieval.revision,
+                "coverage": dict(retrieval.coverage),
+                "channels": dict(retrieval.channels),
+            },
             "budget": {"tokens": pack.tokens, "budget_tokens": pack.budget_tokens, "task_words": task_terms},
             "selected": [asdict(item) for item in pack.selected],
             "stale_paths": list(pack.stale_paths),
@@ -845,8 +1041,12 @@ class MemoryTurn:
     def ground(self, answer: str) -> GroundingReport:
         """Check what an answer cited against what exists now. An intended new file is #258's; here it only reads as not found."""
         self._session.policy.forget_ignore_files()
-        listed = list(self._session.listing_for(extract_file_references(answer, on_disk(self._session.policy.root), self._session.listing_for(()))))
-        references = extract_file_references(answer, on_disk(self._session.policy.root), listed)  # a whole path, never its tail (#634, #701)
+        listed = list(
+            self._session.listing_for(extract_file_references(answer, on_disk(self._session.policy.root), self._session.listing_for(())))
+        )
+        references = extract_file_references(
+            answer, on_disk(self._session.policy.root), listed
+        )  # a whole path, never its tail (#634, #701)
         names: dict[str, list[str]] = {}
         for path in listed:
             names.setdefault(path.rsplit("/", 1)[-1], []).append(path)
@@ -866,7 +1066,9 @@ class MemoryTurn:
                 resolved.setdefault(names[reference][0])
             else:
                 unresolved.setdefault(reference)
-        proved: list[tuple[tuple[int, Any], bool]] = []  # asked for at most once a reply, only if something looks absent, and good only for that generation
+        proved: list[
+            tuple[tuple[int, Any], bool]
+        ] = []  # asked for at most once a reply, only if something looks absent, and good only for that generation
 
         def generation_is_the_disk(current: Mapping[str, Any]) -> bool:
             generation = (current["epoch"], current.get("revision"))
@@ -884,7 +1086,9 @@ class MemoryTurn:
                 ambiguous.setdefault(symbol)
             elif found == "absent":
                 not_in_index.setdefault(symbol)
-        report = GroundingReport(tuple(resolved), tuple(unresolved), tuple(ambiguous), tuple(not_in_index), proved[0][0][0] if proved and not_in_index else None)
+        report = GroundingReport(
+            tuple(resolved), tuple(unresolved), tuple(ambiguous), tuple(not_in_index), proved[0][0][0] if proved and not_in_index else None
+        )
         if self.manifest:
             self.manifest["grounding"] = asdict(report)
             self._session.write_manifest(self._run_id, self.manifest)
@@ -906,8 +1110,10 @@ class MemoryTurn:
             if data is None:
                 continue  # gone or refused, and so not something a symbol could be in
             try:
-                records = self._scope.storage.call("query", mode="path", epoch=current["epoch"], path_id=path_id(path), k=1, kinds=["file"])["records"]
-            except (StorageRefusedError, StorageUnavailableError):
+                records = self._scope.storage.call(
+                    "query", mode="path", epoch=current["epoch"], path_id=path_id(path), k=1, kinds=["file"]
+                )["records"]
+            except StorageRefusedError, StorageUnavailableError:
                 return False
             if not records or records[0]["file_hash"] != hashlib.sha256(data).hexdigest():
                 session.request_pass((path,))
@@ -926,8 +1132,12 @@ class MemoryTurn:
         stale = False
         try:
             current = self._scope.storage.call("coverage").get("current")
-            records = [] if not current else self._scope.storage.call("query", mode="symbol", epoch=current["epoch"], symbol=symbol, k=_SYMBOL_OWNERS)["records"]
-        except (StorageRefusedError, StorageUnavailableError):
+            records = (
+                []
+                if not current
+                else self._scope.storage.call("query", mode="symbol", epoch=current["epoch"], symbol=symbol, k=_SYMBOL_OWNERS)["records"]
+            )
+        except StorageRefusedError, StorageUnavailableError:
             current, records = None, []
         for record in records:
             if record["path"] in self._overlay:
@@ -947,7 +1157,9 @@ class MemoryTurn:
         return "absent" if generation_is_the_disk(current) else None
 
 
-def session_factory(*, memory_root: Path, config_root: Path, settings: OptimusGatewaySettings, config: MemoryIndexConfig, artifact_directory: str) -> Callable[[Path], MemorySession | None]:
+def session_factory(
+    *, memory_root: Path, config_root: Path, settings: OptimusGatewaySettings, config: MemoryIndexConfig, artifact_directory: str
+) -> Callable[[Path], MemorySession | None]:
     """How a launch with an approved, ready index opens one per session. A workspace that cannot be registered simply has none."""
     registry = ProjectRegistry(config_root)
     identity = f"{config.embedding.model}@{config.embedding.revision[:12]}"

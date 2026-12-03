@@ -43,11 +43,7 @@ class _WalkerVisitor(ast.NodeVisitor):
 def _walker_name(node: ast.expr) -> str | None:
     if isinstance(node, ast.Attribute) and node.attr in {"glob", "iglob", "rglob"}:
         return node.attr
-    if (
-        isinstance(node, ast.Attribute)
-        and node.attr == "walk"
-        and not (isinstance(node.value, ast.Name) and node.value.id == "ast")
-    ):
+    if isinstance(node, ast.Attribute) and node.attr == "walk" and not (isinstance(node.value, ast.Name) and node.value.id == "ast"):
         return node.attr
     return None
 
@@ -66,11 +62,7 @@ def _walker_calls_from_source(relative_path: str, source: str) -> tuple[WalkerCa
 
 
 def _tracked_python_files() -> tuple[Path, ...]:
-    return tuple(
-        path
-        for path in tracked_repository_files(REPO_ROOT, pathspecs=("tests", "tools"))
-        if path.suffix == ".py"
-    )
+    return tuple(path for path in tracked_repository_files(REPO_ROOT, pathspecs=("tests", "tools")) if path.suffix == ".py")
 
 
 def _repository_walker_inventory() -> tuple[WalkerCall, ...]:
@@ -113,7 +105,7 @@ ALLOWED_NON_REPOSITORY_WALKERS: dict[str, str] = {
     "tests/unit/context/test_memory_backups.py:test_f14_a_crash_while_writing_a_file_leaves_no_generation:glob:.staging-*": "Checks the staging folder an interrupted backup left in the backup folder this test made under tmp_path, then that the next run removed it.",
     "tests/unit/context/test_memory_import.py:test_a_failed_head_swap_keeps_the_last_record:glob:*.tmp": "Checks that a failed swap of the import progress log left no staged head beside the log this test made under tmp_path.",
     "tests/unit/acp/test_guard_refusal_ends_turn.py:_files:rglob:*": "Reads every file of the workspace this test made under tmp_path, to show a refused step changed nothing.",
-    "tests/unit/context/test_memory_recovery.py:_files:rglob:*":"Reads every file of the recovery location this test wrote under tmp_path, to show withdrawn text is gone.",
+    "tests/unit/context/test_memory_recovery.py:_files:rglob:*": "Reads every file of the recovery location this test wrote under tmp_path, to show withdrawn text is gone.",
     "tests/unit/context/test_memory_recovery.py:test_a_lost_or_damaged_deletion_journal_publishes_nothing:rglob:*": "Finds a segment of the deletion journal this test's store wrote under tmp_path, to damage it.",
     "tests/unit/context/test_memory_recovery.py:test_a_removed_location_moves_only_on_confirmation_and_the_old_one_is_cleaned:glob:gen-*": "Checks that no generation is left in the old recovery location this test made under tmp_path.",
     "tests/integration/context/test_memory_b1_canaries.py:test_the_canaries_really_are_in_the_source:rglob:*": "Reads the canary repository this test module wrote under tmp_path.",

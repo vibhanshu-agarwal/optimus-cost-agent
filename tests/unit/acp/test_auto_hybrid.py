@@ -94,7 +94,10 @@ class DecisionGateway:
         assert request.url.endswith("/v1/decisions")
         self.payloads.append(request.payload)
         status, body = handle_decision_request(
-            authorization_header=request.headers.get("Authorization"), request_body=request.payload, config=self.config, upstream_client=self.upstream
+            authorization_header=request.headers.get("Authorization"),
+            request_body=request.payload,
+            config=self.config,
+            upstream_client=self.upstream,
         )
         detail = json.dumps(body, default=str)
         if status != 200:
@@ -140,7 +143,12 @@ def _contract(prompt: str, **extra: Any) -> Any:
 
 
 def test_the_frozen_settings_are_h_as_accepted() -> None:
-    assert (auto_hybrid.CUT_MEDIUM, auto_hybrid.CUT_COMPLEX, auto_hybrid.RULE_CONFIDENCE, auto_hybrid.ROUTE_UP_THRESHOLD) == (0.5, 4.5, 0.8, 0.95)
+    assert (auto_hybrid.CUT_MEDIUM, auto_hybrid.CUT_COMPLEX, auto_hybrid.RULE_CONFIDENCE, auto_hybrid.ROUTE_UP_THRESHOLD) == (
+        0.5,
+        4.5,
+        0.8,
+        0.95,
+    )
     assert QUESTIONS["tier"]["type"] == "choice" and list(QUESTIONS["tier"]["criteria"]) == ["easy", "medium", "complex"]
     assert predict_rules(json.loads(_contract(SURE).to_json())) == ("easy", 1.0)
     assert predict_rules(json.loads(_contract(UNSURE).to_json())) == ("medium", 0.75)
@@ -173,7 +181,12 @@ def test_an_unsure_turn_asks_the_classifier_once_with_the_frozen_question_and_bi
     contract = _contract(UNSURE)
     outcome = h(contract, StopSet(), turn.call)
 
-    assert (outcome.tier, outcome.answered_by, outcome.confidence_band, outcome.routed_up_for_confidence) == ("medium", "classifier", "high", False)
+    assert (outcome.tier, outcome.answered_by, outcome.confidence_band, outcome.routed_up_for_confidence) == (
+        "medium",
+        "classifier",
+        "high",
+        False,
+    )
     [payload] = gateway.payloads
     assert payload["model"] == JEV and payload["questions"] == QUESTIONS and payload["state"] == json.loads(contract.to_json())
     binding = payload["route_binding"]
@@ -256,7 +269,9 @@ def test_an_unreadable_gateway_reply_is_an_error_not_a_timeout(snapshot) -> None
         def post_json(self, request: Any) -> dict[str, Any]:
             raise GatewayHttpError(0, "gateway returned invalid JSON", failure={"kind": "gateway_invalid_json"})
 
-    outcome = HybridClassifier(snapshot=snapshot, gateway_client=_client(Garbled()), model_id=JEV)(_contract(UNSURE), StopSet(), Turn().call)
+    outcome = HybridClassifier(snapshot=snapshot, gateway_client=_client(Garbled()), model_id=JEV)(
+        _contract(UNSURE), StopSet(), Turn().call
+    )
     assert outcome.failure_kind == "error"
 
 
@@ -352,9 +367,7 @@ def _usage_body() -> dict[str, Any]:
     return {"gateway_request_id": "gw-1", "provider": "openrouter", "billing_units": 1, "cost_usd": "0.0000042"}
 
 
-@pytest.mark.parametrize(
-    "defect", [{"answers": "no"}, {"id": 42}, {"model": {}}], ids=["answers", "id", "model"]
-)
+@pytest.mark.parametrize("defect", [{"answers": "no"}, {"id": 42}, {"model": {}}], ids=["answers", "id", "model"])
 def test_a_malformed_decision_is_unusable_but_keeps_its_usage_and_attempts(defect: dict[str, Any]) -> None:
     body = {"id": "gen-1", "model": JEV, "answers": {"tier": {}}, "gateway_usage": _usage_body(),
             "route_attempts": [{"attempt": 1, "gateway_request_id": "gw-1", "outcome": "completed"}], **defect}  # fmt: skip

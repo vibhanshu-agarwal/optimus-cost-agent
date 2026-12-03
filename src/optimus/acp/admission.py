@@ -10,6 +10,7 @@ from enum import Enum
 
 _LOGGER = logging.getLogger(__name__)
 
+
 class AdmissionClass(Enum):
     ORDINARY = "ordinary"
     REQUIRED = "required"
@@ -78,7 +79,12 @@ class AdmissionAccount:
         try:
             _LOGGER.info(
                 "ACP queue %s %s count=%d bytes=%d rejected=%d wait_seconds=%.6f",
-                self._queue_id, transition, count, size, rejected, elapsed,
+                self._queue_id,
+                transition,
+                count,
+                size,
+                rejected,
+                elapsed,
             )
         except Exception:
             return  # Diagnostics cannot change admission or settlement.
@@ -100,8 +106,7 @@ class AdmissionAccount:
         with self._lock:
             full = self.count + count > self._count_limit + self._reserved_count or self.bytes + bytes > self._byte_limit
             full |= kind is AdmissionClass.ORDINARY and (
-                self.count + count > self._count_limit
-                or self.bytes + bytes > self._byte_limit - self._reserved_bytes
+                self.count + count > self._count_limit or self.bytes + bytes > self._byte_limit - self._reserved_bytes
             )
             if full or self._closed:
                 self.rejected = min(2**63 - 1, self.rejected + 1)

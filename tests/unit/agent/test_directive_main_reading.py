@@ -40,12 +40,17 @@ def test_the_corpus_is_large_and_holds_the_review_cases():
 
 def test_every_unchanged_reading_is_main_s():
     """Main's reading, rebuilt from this branch's with the listed changes put back, is exactly the pinned one."""
-    rebuilt = {name: {key: case["changed"].get(key, {"main": value})["main"] for key, value in BRANCH[name].items()} for name, case in CASES.items()}
+    rebuilt = {
+        name: {key: case["changed"].get(key, {"main": value})["main"] for key, value in BRANCH[name].items()}
+        for name, case in CASES.items()
+    }
     assert readings_sha256(rebuilt) == MAIN_READINGS_SHA256
 
 
 def test_every_listed_change_is_what_this_branch_reads():
-    assert [(name, key) for name, case in CASES.items() for key, change in case["changed"].items() if BRANCH[name][key] != change["branch"]] == []
+    assert [
+        (name, key) for name, case in CASES.items() for key, change in case["changed"].items() if BRANCH[name][key] != change["branch"]
+    ] == []
 
 
 def test_every_change_names_a_spaced_path():

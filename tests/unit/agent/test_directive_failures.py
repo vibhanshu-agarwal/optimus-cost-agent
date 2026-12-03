@@ -74,7 +74,9 @@ async def test_a_test_that_cannot_be_launched_stops_with_a_reason_and_keeps_the_
     assert result["_meta"]["runStopReason"] == "TEST_NOT_STARTED" and result["stopReason"] == "end_turn"
     assert (tmp_path / "a.py").read_bytes() == b"A = 1\n"  # the WRITE that succeeded is kept
     assert launches == [["pytest", "-q"]]  # the later TEST was not tried
-    tool_calls = [n["params"]["update"] for n in outbound.notifications if n["params"].get("update", {}).get("sessionUpdate") == "tool_call"]
+    tool_calls = [
+        n["params"]["update"] for n in outbound.notifications if n["params"].get("update", {}).get("sessionUpdate") == "tool_call"
+    ]
     assert any(_shown("did not start pytest -q") in text for text in _strings(tool_calls))  # Codex r1 L9: not "ran"
     final = _final_text(outbound)
     assert "could not be started" in final and "Applied:" + chr(10) + "- " + _shown("wrote a.py") in final  # escaped as #688 does

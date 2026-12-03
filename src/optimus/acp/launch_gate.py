@@ -192,7 +192,10 @@ def credential_uri_display(name: str, value: str, layer: CredentialLayer) -> str
 
 
 def require_gateway_tool_urls(
-    config_root: Path, environ: Mapping[str, str], *, dotenv_values: Mapping[str, str] | None = None,
+    config_root: Path,
+    environ: Mapping[str, str],
+    *,
+    dotenv_values: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """The Gateway's tool configuration (.env.gateway over the environment), with each credential-bearing URL validated
     against the source that supplied it (#671). Launchers spawn from this dictionary and never read the file again (#680).
@@ -225,7 +228,10 @@ def validate_config_file_permissions(
     Raises LaunchGateError if validation fails.
     """
     _checked_config_bytes(
-        file_path, platform_name=platform_name, win32_security_adapter=win32_security_adapter, read=False,
+        file_path,
+        platform_name=platform_name,
+        win32_security_adapter=win32_security_adapter,
+        read=False,
     )
 
 
@@ -238,13 +244,20 @@ def read_config_file_checked(
     """The file's text, read through the one handle its permissions were checked on (#693), so the file checked is the
     file parsed. Checks as `validate_config_file_permissions`; raises LaunchGateError, naming no value."""
     contents = _checked_config_bytes(
-        file_path, platform_name=platform_name, win32_security_adapter=win32_security_adapter, read=True,
+        file_path,
+        platform_name=platform_name,
+        win32_security_adapter=win32_security_adapter,
+        read=True,
     )
     return (contents or b"").decode("utf-8")
 
 
 def _checked_config_bytes(
-    file_path: Path, *, platform_name: str | None, win32_security_adapter: object | None, read: bool,
+    file_path: Path,
+    *,
+    platform_name: str | None,
+    win32_security_adapter: object | None,
+    read: bool,
 ) -> bytes | None:
     platform = platform_name or sys.platform
 
@@ -304,9 +317,7 @@ def _validate_posix_permissions(fd: int) -> None:
 
     # Require current UID ownership.
     if sys.platform == "win32":
-        raise LaunchGateError(
-            code="CONFIG_FILE_PLATFORM_CHECK_FAILED", detail="platform cannot verify file permissions"
-        )
+        raise LaunchGateError(code="CONFIG_FILE_PLATFORM_CHECK_FAILED", detail="platform cannot verify file permissions")
     current_uid = os.getuid()
     if stat.st_uid != current_uid:
         raise LaunchGateError(
@@ -436,7 +447,13 @@ def _check_windows_dacl_real(handle: int) -> None:
     dacl_ptr = ctypes.c_void_p()
     sd_ptr = ctypes.c_void_p()
     if advapi32.GetSecurityInfo(
-        handle, _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION, None, None, ctypes.byref(dacl_ptr), None,
+        handle,
+        _SE_FILE_OBJECT,
+        _DACL_SECURITY_INFORMATION,
+        None,
+        None,
+        ctypes.byref(dacl_ptr),
+        None,
         ctypes.byref(sd_ptr),
     ):
         raise LaunchGateError(code="CONFIG_FILE_DACL_UNREADABLE", detail="cannot read security descriptor")
@@ -461,9 +478,7 @@ def _reject_unauthorized_aces(dacl_ptr: Any, advapi32: Any, kernel32: Any) -> No
         ]
 
     size_info = _AclSizeInformation()
-    if not advapi32.GetAclInformation(
-        dacl_ptr, ctypes.byref(size_info), ctypes.sizeof(size_info), _ACL_SIZE_INFORMATION_CLASS
-    ):
+    if not advapi32.GetAclInformation(dacl_ptr, ctypes.byref(size_info), ctypes.sizeof(size_info), _ACL_SIZE_INFORMATION_CLASS):
         raise LaunchGateError(code="CONFIG_FILE_DACL_UNREADABLE", detail="cannot read ACL information")
 
     allowed_sids = {_current_user_sid_string(), _SID_SYSTEM, _SID_ADMINISTRATORS, _SID_OWNER_RIGHTS}
@@ -650,13 +665,15 @@ def resolve_launch_candidate(
             credential_uri_display(name, value, CredentialLayer.ENVIRONMENT)
         display_value = policy.display(value)
         decision = _compute_decision(policy, value)
-        display_rows.append(LaunchDisplayRow(
-            name=name,
-            tier=policy.tier,
-            source_class="inherited",
-            display_value=display_value,
-            decision=decision,
-        ))
+        display_rows.append(
+            LaunchDisplayRow(
+                name=name,
+                tier=policy.tier,
+                source_class="inherited",
+                display_value=display_value,
+                decision=decision,
+            )
+        )
 
         # Accumulate for snapshot digest.
         if policy.tier == LaunchVariableTier.SECRET:
@@ -693,10 +710,15 @@ def resolve_launch_candidate(
 
     if "OPTIMUS_ACP_MCP_IDLE_SECONDS" not in snapshot.values:
         idle_policy = LAUNCH_VARIABLE_POLICIES["OPTIMUS_ACP_MCP_IDLE_SECONDS"]
-        display_rows.append(LaunchDisplayRow(
-            name=idle_policy.name, tier=idle_policy.tier, source_class="default",
-            display_value=idle_policy.display(str(DEFAULT_ACP_MCP_IDLE_SECONDS)), decision="allowed",
-        ))
+        display_rows.append(
+            LaunchDisplayRow(
+                name=idle_policy.name,
+                tier=idle_policy.tier,
+                source_class="default",
+                display_value=idle_policy.display(str(DEFAULT_ACP_MCP_IDLE_SECONDS)),
+                decision="allowed",
+            )
+        )
 
     # Also check non-OPTIMUS provider keys that are in the registry.
     for name in LAUNCH_VARIABLE_POLICIES:
@@ -705,13 +727,15 @@ def resolve_launch_candidate(
         value = snapshot.values.get(name, "")
         if value.strip():
             policy = LAUNCH_VARIABLE_POLICIES[name]
-            display_rows.append(LaunchDisplayRow(
-                name=name,
-                tier=policy.tier,
-                source_class="inherited",
-                display_value=policy.display(value),
-                decision=_compute_decision(policy, value),
-            ))
+            display_rows.append(
+                LaunchDisplayRow(
+                    name=name,
+                    tier=policy.tier,
+                    source_class="inherited",
+                    display_value=policy.display(value),
+                    decision=_compute_decision(policy, value),
+                )
+            )
             if policy.tier == LaunchVariableTier.SECRET:
                 secret_inventory.append(name)
                 fp = compute_secret_fingerprint(value, field_name=name, hmac_key=hmac_key)
@@ -846,9 +870,7 @@ def resolve_launch_candidate(
             raise LaunchGateError(code="STAGE_C_ENVELOPE_INVALID", detail=exc.code) from exc
         stage_c_literal = envelope.literal
         # What the operator sees beside the literal: the release and its limits, from the envelope itself.
-        stage_c_release = (
-            f"stage-c-release:{envelope.release_id}:${envelope.limit_usd}/{envelope.max_attempts} attempts/{envelope.window_seconds // 60} min"
-        )
+        stage_c_release = f"stage-c-release:{envelope.release_id}:${envelope.limit_usd}/{envelope.max_attempts} attempts/{envelope.window_seconds // 60} min"
         security_literals[STAGE_C_LITERAL_NAME] = stage_c_literal
 
     # 2f. Plan 12.8 (ADR-032): bind the Gateway's accounting configuration (endpoint, database, role and keyring
@@ -906,8 +928,11 @@ def resolve_launch_candidate(
                 name=APPROVAL_LITERAL_NAME,
                 tier=LaunchVariableTier.SECURITY,
                 source_class=(
-                    f"test-profile:{test_profile}" if test_profile is not None
-                    else "auto-composition" if auto_launch else "trusted-composition"
+                    f"test-profile:{test_profile}"
+                    if test_profile is not None
+                    else "auto-composition"
+                    if auto_launch
+                    else "trusted-composition"
                 ),
                 display_value=registry_literal,
                 decision="requires exact approval",
@@ -1044,8 +1069,12 @@ def authorize_launch(
 
 
 def verify_exact_durable(
-    candidate: LaunchCandidate, store: KeyringApprovalStore, *, approval_id: str,
-    record_digest: str, launch_session_id: str,
+    candidate: LaunchCandidate,
+    store: KeyringApprovalStore,
+    *,
+    approval_id: str,
+    record_digest: str,
+    launch_session_id: str,
 ) -> AuthorizedLaunch:
     """Authorize only the scoped current record without allowing legacy promotion."""
     try:
@@ -1117,9 +1146,7 @@ def _record_security_value(
     security_literals[field_name] = canonical.normalized_uri
     if canonical.userinfo_present:
         key = f"{field_name}::uri_userinfo"
-        secret_fingerprints[key] = compute_secret_fingerprint(
-            value.strip(), field_name=key, hmac_key=hmac_key
-        )
+        secret_fingerprints[key] = compute_secret_fingerprint(value.strip(), field_name=key, hmac_key=hmac_key)
 
 
 def _append_display_row(

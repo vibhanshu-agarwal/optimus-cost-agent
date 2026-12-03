@@ -36,7 +36,11 @@ def test_the_shared_limits_are_the_stage_c_limits_on_the_same_snapshot() -> None
     attached = host.stage_c_limits(profiles.compose_test_profile_snapshot("attached"), HAIKU)
     for limits in (shipped, attached):
         assert limits.usable_input_tokens == 229_376
-        assert (limits.limits.history_input_tokens, limits.limits.maintenance_output_tokens, limits.limits.summary_max_bytes) == (131_072, 8_192, 8_192)
+        assert (limits.limits.history_input_tokens, limits.limits.maintenance_output_tokens, limits.limits.summary_max_bytes) == (
+            131_072,
+            8_192,
+            8_192,
+        )
         assert limits.parameters.max_maintenance_calls == 18
     assert shipped.parameters == attached.parameters
     assert (host.SOURCE_MAX_BYTES, host.RECORD_RESERVATION_BYTES, host.MAX_MAINTENANCE_CALLS) == (1_048_576, 131_072, 18)

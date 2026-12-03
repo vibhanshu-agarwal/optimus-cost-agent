@@ -108,8 +108,7 @@ def assert_scratch_paths_ignored(*, repo_root: Path) -> None:
             git_ok = False
             break
         raise AcpxEvidenceError(
-            f"git check-ignore failed for {candidate!r} (exit {completed.returncode}); "
-            "refuse to write unignored ACP/MCP scratch"
+            f"git check-ignore failed for {candidate!r} (exit {completed.returncode}); refuse to write unignored ACP/MCP scratch"
         )
     if git_ok:
         return
@@ -118,15 +117,11 @@ def assert_scratch_paths_ignored(*, repo_root: Path) -> None:
     if not gitignore.is_file():
         raise AcpxEvidenceError("git unavailable and .gitignore missing; refuse scratch write")
     lines = {
-        line.strip()
-        for line in gitignore.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.strip().startswith("#")
+        line.strip() for line in gitignore.read_text(encoding="utf-8").splitlines() if line.strip() and not line.strip().startswith("#")
     }
     missing = [candidate for candidate in SCRATCH_IGNORE_CANDIDATES if candidate not in lines]
     if missing:
-        raise AcpxEvidenceError(
-            f"git worktree unusable and .gitignore missing scratch rules: {missing}"
-        )
+        raise AcpxEvidenceError(f"git worktree unusable and .gitignore missing scratch rules: {missing}")
 
 
 def build_acpxrc_document(*, agent_argv: Sequence[str]) -> dict[str, Any]:
@@ -284,9 +279,7 @@ def write_reports(
     md_path.write_text(
         "# P11-FU-9 client MCP live acpx evidence\n\n"
         "Content-free summary only. Raw transcripts stay in ignored scratch.\n\n"
-        "```json\n"
-        + json.dumps(dict(summary), indent=2, sort_keys=True)
-        + "\n```\n",
+        "```json\n" + json.dumps(dict(summary), indent=2, sort_keys=True) + "\n```\n",
         encoding="utf-8",
     )
 

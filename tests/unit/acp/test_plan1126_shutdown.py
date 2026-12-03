@@ -55,9 +55,7 @@ def _sealed_replay():
     from tools.plan1126_runtime_audit.replay import SealedObservations
 
     root = Path(__file__).resolve().parents[3]
-    payload = _json.loads(
-        (root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8")
-    )
+    payload = _json.loads((root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8"))
     return SealedObservations.from_sealed(payload)
 
 
@@ -154,10 +152,9 @@ def _identity_tree(source, bound):
 
     root = Path(__file__).resolve().parents[3]
     held = set(source.paths())
-    return SourceTree({
-        path: (source.read_text(path) if path in held else (root / path).read_text(encoding="utf-8"))
-        for path in held | set(bound)
-    })
+    return SourceTree(
+        {path: (source.read_text(path) if path in held else (root / path).read_text(encoding="utf-8")) for path in held | set(bound)}
+    )
 
 
 def _measured(paths=None, *, bound=None):
@@ -189,17 +186,12 @@ def _measured(paths=None, *, bound=None):
         dependencies=("redis",),
         source_fingerprint=source_fingerprint(source, source.paths()),
     )
-    return source, spec, capture_environment_binding(
-        measured=source, identity=_identity_tree(source, bound), spec=spec, cache_prefix=None
-    )
+    return source, spec, capture_environment_binding(measured=source, identity=_identity_tree(source, bound), spec=spec, cache_prefix=None)
 
 
 #: Controls that must run inside a real measurement child live here; the pytest process
 #: cannot issue an authorizing context, which is the whole point of the correction.
-_CHILD_CASES = (
-    Path(__file__).resolve().parents[3]
-    / "tests" / "unit" / "tools" / "plan1126_runtime_audit" / "measurement_child_cases.py"
-)
+_CHILD_CASES = Path(__file__).resolve().parents[3] / "tests" / "unit" / "tools" / "plan1126_runtime_audit" / "measurement_child_cases.py"
 
 
 def _child_case(case: str) -> dict:
@@ -215,7 +207,10 @@ def _child_case(case: str) -> dict:
     with tempfile.TemporaryDirectory(prefix="plan1126-control-cache-") as cache:
         completed = subprocess.run(
             [sys.executable, str(_CHILD_CASES), str(root), case],
-            cwd=str(root), capture_output=True, text=True, timeout=1800,
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=1800,
             env=child_keyring.environment(fresh_child_environment(cache)),
         )
     assert completed.returncode == 0, f"{case}: {completed.stderr[-2000:]}"
@@ -231,19 +226,18 @@ def _measure_entry(entry: str, **options) -> tuple[dict, list[dict]]:
     root = Path(__file__).resolve().parents[3]
     plan = default_measurement_plan(repository_root=root, entries=(entry,), options=options)[0]
     _binding, result = measure_current_entry(
-        source=plan.source, spec=plan.spec, entry=entry,
-        options=plan.options, repository_root=root,
+        source=plan.source,
+        spec=plan.spec,
+        entry=entry,
+        options=plan.options,
+        repository_root=root,
     )
     return result["inventory"], result["observations"]
 
 
 def _sealed_payload():
     """The sealed accepted artifact -- the only legitimate source for replay."""
-    return json.loads(
-        (Path(__file__).resolve().parents[3] / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    return json.loads((Path(__file__).resolve().parents[3] / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8"))
 
 
 def _sealed_observations():
@@ -268,12 +262,32 @@ def test_shutdown_inventory_is_independent_complete_and_receiver_safe() -> None:
 
     assert inventory.close_path_count == len({site.conceptual_id for site in inventory.close_definitions})
     assert inventory.close_path_count > 0
-    assert_no_offending_rows(inventory.resources, lambda record: not (record.constructor and record.owner_transfer and record.normal_close
-        and record.cancellation_close and record.partial_failure_close and record.repeated_close), 'must hold for all: record.constructor and record.owner_transfer and record.normal_close and record.cancellation_close and record.partial_failure_close and record.repeated_close')
-    assert_no_offending_rows(inventory.resources, lambda record: not (record.dependency_rank >= 0), 'must hold for all: record.dependency_rank >= 0')
-    assert_no_offending_rows(inventory.close_sites, lambda site: not (site.reference not in {"str.join", "bytes.join"}), 'must hold for all: site.reference not in {"str.join", "bytes.join"}')
+    assert_no_offending_rows(
+        inventory.resources,
+        lambda record: (
+            not (
+                record.constructor
+                and record.owner_transfer
+                and record.normal_close
+                and record.cancellation_close
+                and record.partial_failure_close
+                and record.repeated_close
+            )
+        ),
+        "must hold for all: record.constructor and record.owner_transfer and record.normal_close and record.cancellation_close and record.partial_failure_close and record.repeated_close",
+    )
+    assert_no_offending_rows(
+        inventory.resources, lambda record: not (record.dependency_rank >= 0), "must hold for all: record.dependency_rank >= 0"
+    )
+    assert_no_offending_rows(
+        inventory.close_sites,
+        lambda site: not (site.reference not in {"str.join", "bytes.join"}),
+        'must hold for all: site.reference not in {"str.join", "bytes.join"}',
+    )
 
-    fixture = SourceTree({"fixture.py": '''
+    fixture = SourceTree(
+        {
+            "fixture.py": """
 class RealOwner:
     def close(self):
         return None
@@ -282,7 +296,9 @@ def run(owner, metrics, values):
     owner.close()
     metrics.close()
     return ",".join(values)
-'''})
+"""
+        }
+    )
     fixture_inventory = module.discover_shutdown_inventory(fixture)
     references = {site.reference for site in fixture_inventory.close_sites}
     assert "close" in references
@@ -303,20 +319,38 @@ def test_shutdown_causes_repeat_100_with_control_allowlist(audit_budget, monkeyp
         # Full depth only: a repeats=1 measurement is reused by tests that ask for an unfrozen child.
         freeze_heap_in_measurement_child(monkeypatch)
     inventory, observations = _measure_entry("h5.shutdown_schedule", repeats=repeats)
-    applicable = {
-        record["close_path_id"] for record in inventory["resources"] if record["schedule_applicable"]
-    }
+    applicable = {record["close_path_id"] for record in inventory["resources"] if record["schedule_applicable"]}
 
     assert len(observations) == len(applicable) * len(_CAUSES) * repeats
     assert {item["terminal_cause"] for item in observations} == _CAUSES
     assert {item["close_path_id"] for item in observations} == applicable
     assert_no_offending_rows(observations, lambda item: not (item["complete"]), 'must hold for all: item["complete"]')
-    assert_no_offending_rows(observations, lambda item: not (item["close_invocation_count"] == 3), 'must hold for all: item["close_invocation_count"] == 3')
-    assert_no_offending_rows(observations, lambda item: not (item["control_thread_names"]), 'must hold for all: item["control_thread_names"]')
-    assert_no_offending_rows(observations, lambda item: not (not item["unexpected_persistent_threads"]), 'must hold for all: not item["unexpected_persistent_threads"]')
-    assert_no_offending_rows(observations, lambda item: not (not item["unexpected_persistent_tasks"]), 'must hold for all: not item["unexpected_persistent_tasks"]')
-    assert_no_offending_rows(observations, lambda item: not ("probe_error" not in item["cause_effect"]), 'must hold for all: "probe_error" not in item["cause_effect"]')
-    assert_no_offending_rows(observations, lambda item: item["repeat_latency_class"] not in {"WITHIN_100MS", "ABOVE_100MS"}, 'must hold for all: item["repeat_latency_class"] in {"WITHIN_100MS", "ABOVE_100MS"}')
+    assert_no_offending_rows(
+        observations, lambda item: not (item["close_invocation_count"] == 3), 'must hold for all: item["close_invocation_count"] == 3'
+    )
+    assert_no_offending_rows(
+        observations, lambda item: not (item["control_thread_names"]), 'must hold for all: item["control_thread_names"]'
+    )
+    assert_no_offending_rows(
+        observations,
+        lambda item: not (not item["unexpected_persistent_threads"]),
+        'must hold for all: not item["unexpected_persistent_threads"]',
+    )
+    assert_no_offending_rows(
+        observations,
+        lambda item: not (not item["unexpected_persistent_tasks"]),
+        'must hold for all: not item["unexpected_persistent_tasks"]',
+    )
+    assert_no_offending_rows(
+        observations,
+        lambda item: not ("probe_error" not in item["cause_effect"]),
+        'must hold for all: "probe_error" not in item["cause_effect"]',
+    )
+    assert_no_offending_rows(
+        observations,
+        lambda item: item["repeat_latency_class"] not in {"WITHIN_100MS", "ABOVE_100MS"},
+        'must hold for all: item["repeat_latency_class"] in {"WITHIN_100MS", "ABOVE_100MS"}',
+    )
 
     by_family: dict[tuple[str, str], int] = {}
     for item in observations:
@@ -328,9 +362,7 @@ def test_shutdown_causes_repeat_100_with_control_allowlist(audit_budget, monkeyp
 
 def test_close_is_idempotent_across_discovered_paths() -> None:
     inventory, observations = _measure_entry("h5.shutdown_schedule", repeats=1)
-    applicable = {
-        record["close_path_id"] for record in inventory["resources"] if record["schedule_applicable"]
-    }
+    applicable = {record["close_path_id"] for record in inventory["resources"] if record["schedule_applicable"]}
     assert {(item["close_path_id"], item["terminal_cause"]) for item in observations} == {
         (path, cause) for path in applicable for cause in _CAUSES
     }
@@ -343,7 +375,8 @@ def test_close_is_idempotent_across_discovered_paths() -> None:
 def test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = _shutdown_module()
     paths = module.H5_SOURCE_PATHS
-    artifact = module.build_h5_audit_artifact(replay=_sealed_replay(),
+    artifact = module.build_h5_audit_artifact(
+        replay=_sealed_replay(),
         merged=_cumulative_source(_MERGED, paths),
         overlay=_cumulative_source(_OVERLAY, paths),
         merged_commit=_MERGED,
@@ -367,15 +400,19 @@ def test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register(tmp_path: P
     assert record["s1_redis_runtime_ruling"]["overlay"] == "PROVISIONAL_OVERLAY"
     assert record["shutdown_order"]["merged"][-1] != "redis_runtime"
     assert record["shutdown_order"]["overlay"][-1] == "redis_runtime"
-    applicable_ids = {
-        item["close_path_id"] for item in record["resource_ownership"] if item["schedule_applicable"]
-    }
-    scoped_ids = {
-        item["close_path_id"] for item in record["resource_ownership"] if not item["schedule_applicable"]
-    }
+    applicable_ids = {item["close_path_id"] for item in record["resource_ownership"] if item["schedule_applicable"]}
+    scoped_ids = {item["close_path_id"] for item in record["resource_ownership"] if not item["schedule_applicable"]}
     assert {item["close_path_id"] for item in record["close_path_scope_outs"]} == scoped_ids
-    assert_no_offending_rows(record["close_path_scope_outs"], lambda item: not (item["owner"] == "P11-FEAT-ZED-RESUME"), 'must hold for all: item["owner"] == "P11-FEAT-ZED-RESUME"')
-    assert_no_offending_rows(record["resource_ownership"], lambda item: not ("PENDING" not in item["repeated_close"]), 'must hold for all: "PENDING" not in item["repeated_close"]')
+    assert_no_offending_rows(
+        record["close_path_scope_outs"],
+        lambda item: not (item["owner"] == "P11-FEAT-ZED-RESUME"),
+        'must hold for all: item["owner"] == "P11-FEAT-ZED-RESUME"',
+    )
+    assert_no_offending_rows(
+        record["resource_ownership"],
+        lambda item: not ("PENDING" not in item["repeated_close"]),
+        'must hold for all: "PENDING" not in item["repeated_close"]',
+    )
 
     summary = record["schedule_observations"]
     assert summary["observation_closure_status"] == "FULLY_STRUCTURALLY_CLOSED"
@@ -386,7 +423,11 @@ def test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register(tmp_path: P
         observed = {
             value
             for observation in summary["observations"]
-            for value in (observation[assessment["field_name"]] if isinstance(observation[assessment["field_name"]], list) else [observation[assessment["field_name"]]])
+            for value in (
+                observation[assessment["field_name"]]
+                if isinstance(observation[assessment["field_name"]], list)
+                else [observation[assessment["field_name"]]]
+            )
         }
         vocabulary = set(assessment["vocabulary_values"])
         assert assessment["observed_values"] == sorted(observed)
@@ -400,10 +441,18 @@ def test_h5_artifact_derives_s1_cost_coverage_and_scope_out_register(tmp_path: P
         for assessment in evidence_record["schedule_observations"]["coverage_assessments"]
     )
     assert len(register) == expected_scope_outs
-    assert_no_offending_rows(register, lambda entry: not (entry["field_name"] and entry["owning_gate"]), 'must hold for all: entry["field_name"] and entry["owning_gate"]')
+    assert_no_offending_rows(
+        register,
+        lambda entry: not (entry["field_name"] and entry["owning_gate"]),
+        'must hold for all: entry["field_name"] and entry["owning_gate"]',
+    )
     assert_no_offending_rows(register, lambda entry: not (entry["missing_values"]), 'must hold for all: entry["missing_values"]')
     assert_no_offending_rows(register, lambda entry: not (entry["owner"]), 'must hold for all: entry["owner"]')
-    assert_no_offending_rows(register, lambda entry: not (entry["reachable_in_gate"] == "NOT_YET_ASSESSED"), 'must hold for all: entry["reachable_in_gate"] == "NOT_YET_ASSESSED"')
+    assert_no_offending_rows(
+        register,
+        lambda entry: not (entry["reachable_in_gate"] == "NOT_YET_ASSESSED"),
+        'must hold for all: entry["reachable_in_gate"] == "NOT_YET_ASSESSED"',
+    )
     assert_no_offending_rows(register, lambda entry: not (entry["reachability_reason"]), 'must hold for all: entry["reachability_reason"]')
 
     report = render_markdown(payload)
@@ -469,13 +518,8 @@ def test_bridge_probe_oracle_is_owner_identity_not_a_thread_name() -> None:
 
     module = _shutdown_module()
     paths = module.H5_SOURCE_PATHS
-    inventory = module.discover_shutdown_inventory(
-        _current_source(paths), overlay=_current_source(paths)
-    )
-    record = next(
-        item for item in inventory.resources
-        if item.resource_type == "async_bridge" and item.schedule_applicable
-    )
+    inventory = module.discover_shutdown_inventory(_current_source(paths), overlay=_current_source(paths))
+    record = next(item for item in inventory.resources if item.resource_type == "async_bridge" and item.schedule_applicable)
 
     release = threading.Event()
     decoy = threading.Thread(target=release.wait, name="optimus-redis-async", daemon=True)
@@ -484,7 +528,7 @@ def test_bridge_probe_oracle_is_owner_identity_not_a_thread_name() -> None:
         count, cause_effect = module._probe_resource(  # noqa: SLF001 - the oracle is the subject
             record, "orderly_eof", source=_current_source(paths)
         )
-        assert_threads_alive([decoy], 'decoy is not alive')
+        assert_threads_alive([decoy], "decoy is not alive")
         assert count == 1, "the probe failed to observe its own owner's termination"
         assert cause_effect.endswith("bridge_loop_stopped")
     finally:
@@ -546,9 +590,7 @@ def test_an_environment_binding_refuses_a_module_outside_the_declared_import_roo
         source_fingerprint=source_fingerprint(source, source.paths()),
     )
     with pytest.raises(ExecutingSourceMismatch, match="outside every declared import root"):
-        capture_environment_binding(
-            measured=source, identity=_identity_tree(source, bound), spec=spec, cache_prefix=None
-        )
+        capture_environment_binding(measured=source, identity=_identity_tree(source, bound), spec=spec, cache_prefix=None)
 
 
 def test_measurement_binding_digest_is_deterministic_and_content_only() -> None:
@@ -560,8 +602,12 @@ def test_measurement_binding_digest_is_deterministic_and_content_only() -> None:
 
     payload = binding.to_dict()
     assert set(payload) == {
-        "interpreter_executable", "interpreter_version", "prefix",
-        "source_fingerprint", "module_origins", "dependency_files",
+        "interpreter_executable",
+        "interpreter_version",
+        "prefix",
+        "source_fingerprint",
+        "module_origins",
+        "dependency_files",
     }
     for path, origin, digest in payload["module_origins"]:
         # Product modules and the audit's own probe implementations alike: the probe code
@@ -575,7 +621,9 @@ def test_measurement_binding_digest_is_deterministic_and_content_only() -> None:
 @pytest.mark.parametrize("base", ["Protocol", "typing.Protocol"])
 def test_shutdown_inventory_excludes_only_protocol_close_stubs(base: str) -> None:
     module = _shutdown_module()
-    source = SourceTree({"fixture.py": f"""
+    source = SourceTree(
+        {
+            "fixture.py": f"""
 import typing
 from typing import Protocol
 class Contract({base}):
@@ -596,12 +644,16 @@ class Plain:
         pass
 plain_owner = Plain()
 plain_owner.close()
-"""})
+"""
+        }
+    )
     inventory = module.discover_shutdown_inventory(source)
     definitions = {(site.symbol, site.reference) for site in inventory.close_definitions}
     assert definitions == {
-        ("fixture.RealOwner.close", "close"), ("fixture.RealOwner.aclose", "aclose"),
-        ("fixture.ExecutableContract.close", "close"), ("fixture.Plain.close", "close"),
+        ("fixture.RealOwner.close", "close"),
+        ("fixture.RealOwner.aclose", "aclose"),
+        ("fixture.ExecutableContract.close", "close"),
+        ("fixture.Plain.close", "close"),
     }
     assert any(site.site_kind == "CLOSE_INVOCATION" and site.reference == "plain_owner.close" for site in inventory.close_sites)
     assert {record.resource_type for record in inventory.resources} == {"RealOwner", "ExecutableContract", "Plain"}
@@ -631,8 +683,11 @@ def test_adapter_probe_exercises_the_discovered_close_method(method, monkeypatch
 
     module = _shutdown_module()
     source = _current_source(module.H5_CURRENT_SOURCE_PATHS)
-    record = next(row for row in module.discover_shutdown_inventory(source).resources
-                  if row.resource_type == "AcpDuplexAdapter" and row.close_method == method)
+    record = next(
+        row
+        for row in module.discover_shutdown_inventory(source).resources
+        if row.resource_type == "AcpDuplexAdapter" and row.close_method == method
+    )
     calls = {"aclose": 0, "close_all": 0}
     real_async, real_sync = AcpDuplexAdapter.aclose, AcpDuplexAdapter.close_all
 
@@ -662,13 +717,15 @@ def test_framed_writer_probe_retires_the_discovered_physical_owner() -> None:
 
     module = _shutdown_module()
     source = _current_source(module.H5_CURRENT_SOURCE_PATHS)
-    record = next(row for row in module.discover_shutdown_inventory(source).resources
-        if row.resource_type == "StdioByteWriter" and row.close_method == "close_and_join")
+    record = next(
+        row
+        for row in module.discover_shutdown_inventory(source).resources
+        if row.resource_type == "StdioByteWriter" and row.close_method == "close_and_join"
+    )
     before = {thread.ident for thread in threading.enumerate()}
     count, outcome = module._probe_resource(record, "orderly_eof", source=source)
     assert count == 1 and outcome == "orderly_eof:framed_writer_thread_joined"
-    assert not [thread for thread in threading.enumerate()
-        if thread.ident not in before and thread.name.startswith("optimus-acp-")]
+    assert not [thread for thread in threading.enumerate() if thread.ident not in before and thread.name.startswith("optimus-acp-")]
 
 
 def test_session_close_probe_retires_the_real_facade_once(monkeypatch) -> None:
@@ -677,8 +734,11 @@ def test_session_close_probe_retires_the_real_facade_once(monkeypatch) -> None:
 
     module = _shutdown_module()
     source = _current_source(module.H5_CURRENT_SOURCE_PATHS)
-    record = next(row for row in module.discover_shutdown_inventory(source).resources
-                  if row.resource_type == "ClientMcpSessionState" and row.close_method == "close")
+    record = next(
+        row
+        for row in module.discover_shutdown_inventory(source).resources
+        if row.resource_type == "ClientMcpSessionState" and row.close_method == "close"
+    )
     retired = []
     real_retire = ClientMcpSessionService.retire
 
@@ -698,13 +758,24 @@ def test_session_close_probe_retires_the_real_facade_once(monkeypatch) -> None:
     assert retired[0][0] is not retired[0][1]
 
 
-@pytest.mark.parametrize(("statement", "redis_first", "expected"), [
-    ("self._client_mcp_runtime.close()", False, ("adapter", "client_mcp_runtime", "dedicated_writer", "reader_task", "redis_runtime")),
-    ("await asyncio.to_thread(self._client_mcp_runtime.close)", False, ("adapter", "client_mcp_runtime", "dedicated_writer", "reader_task", "redis_runtime")),
-    ("await asyncio.to_thread(other.close)", False, ("adapter", "dedicated_writer", "reader_task", "redis_runtime")),
-    ("self._client_mcp_runtime.close", False, ("adapter", "dedicated_writer", "reader_task", "redis_runtime")),
-    ("await asyncio.to_thread(self._client_mcp_runtime.close)", True, ("redis_runtime", "adapter", "client_mcp_runtime", "dedicated_writer", "reader_task")),
-])
+@pytest.mark.parametrize(
+    ("statement", "redis_first", "expected"),
+    [
+        ("self._client_mcp_runtime.close()", False, ("adapter", "client_mcp_runtime", "dedicated_writer", "reader_task", "redis_runtime")),
+        (
+            "await asyncio.to_thread(self._client_mcp_runtime.close)",
+            False,
+            ("adapter", "client_mcp_runtime", "dedicated_writer", "reader_task", "redis_runtime"),
+        ),
+        ("await asyncio.to_thread(other.close)", False, ("adapter", "dedicated_writer", "reader_task", "redis_runtime")),
+        ("self._client_mcp_runtime.close", False, ("adapter", "dedicated_writer", "reader_task", "redis_runtime")),
+        (
+            "await asyncio.to_thread(self._client_mcp_runtime.close)",
+            True,
+            ("redis_runtime", "adapter", "client_mcp_runtime", "dedicated_writer", "reader_task"),
+        ),
+    ],
+)
 def test_shutdown_order_recognizes_only_executed_runtime_close(statement, redis_first, expected) -> None:
     body = ["await adapter.aclose()", statement, "dedicated.close_and_join()", "await reader_task"]
     body.insert(0 if redis_first else len(body), "self.redis_runtime.close()")

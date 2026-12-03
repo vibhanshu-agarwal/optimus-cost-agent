@@ -84,7 +84,11 @@ def _model_role_issues(snapshot: RegistrySnapshot, model_id: str, entry: ModelEn
     if malformed:
         issue("ROUTE_SLUG_MALFORMED", f"endpoint slugs {malformed} are not lower-case OpenRouter provider slugs")
     inexpressible = sorted(
-        {endpoint.quantization for endpoint in endpoints if endpoint.quantization is not None and endpoint.quantization not in WIRE_QUANTIZATIONS}
+        {
+            endpoint.quantization
+            for endpoint in endpoints
+            if endpoint.quantization is not None and endpoint.quantization not in WIRE_QUANTIZATIONS
+        }
     )
     if inexpressible:
         issue("ROUTE_QUANTIZATION_NOT_EXPRESSIBLE", f"quantizations {inexpressible} have no upstream filter value")
@@ -100,9 +104,11 @@ def _model_role_issues(snapshot: RegistrySnapshot, model_id: str, entry: ModelEn
         # OpenRouter routes a base slug to every variant and region of that provider, so the request
         # could not be held to the approved endpoint; only an exact variant slug is expressible.
         issue("ROUTE_TARGET_NOT_EXACT", f"provider base slugs {base_slugs} also reach other variants; record exact endpoint slugs")
-    if experimental is not None and experimental.provider_family is not None and experimental.provider_family not in {
-        endpoint.provider for endpoint in endpoints
-    }:
+    if (
+        experimental is not None
+        and experimental.provider_family is not None
+        and experimental.provider_family not in {endpoint.provider for endpoint in endpoints}
+    ):
         issue("ADMISSION_SCOPE_UNUSED", f"the provider-family admission names {experimental.provider_family!r}, which no endpoint uses")
     slugs = [endpoint.provider for endpoint in endpoints]
     if len(set(slugs)) != len(slugs):
@@ -140,7 +146,9 @@ def _model_role_issues(snapshot: RegistrySnapshot, model_id: str, entry: ModelEn
     estimator = policy.estimators.get(entry.route.estimator)
     if estimator is None:
         issue("ESTIMATOR_UNKNOWN", f"route estimator {entry.route.estimator!r} is not defined")
-    elif not estimator.verified and not (experimental is not None and experimental.empirical_estimate and estimator.method == EMPIRICAL_ESTIMATOR_METHOD):
+    elif not estimator.verified and not (
+        experimental is not None and experimental.empirical_estimate and estimator.method == EMPIRICAL_ESTIMATOR_METHOD
+    ):
         issue("ESTIMATOR_UNVERIFIED", f"route estimator {entry.route.estimator!r} is not verified")
 
     if entry.default_reasoning is not None and entry.default_reasoning not in entry.capabilities.reasoning_levels:
@@ -226,6 +234,7 @@ def ordered_assignments(snapshot: RegistrySnapshot, role: Role) -> tuple[str, ..
         return assigned
     weight = snapshot.policy.role_price_blends.get(role)
     pairs = [(model_id, snapshot.policy.models[model_id]) for model_id in assigned]
+
     def compare(a: tuple[str, ModelEntry], b: tuple[str, ModelEntry]) -> int:
         return _compare(a, b, weight)
 
@@ -265,7 +274,8 @@ def validate_registry(snapshot: RegistrySnapshot) -> tuple[ValidationIssue, ...]
         origins = {entry.origin for entry in policy.models.values() if entry.tier is tier}
         issues.extend(
             ValidationIssue("ORIGIN_INVENTORY", f"tier {tier.value} has no {origin.value} model")
-            for origin in (Origin.CHINA, Origin.NON_CHINA) if origin not in origins
+            for origin in (Origin.CHINA, Origin.NON_CHINA)
+            if origin not in origins
         )
 
     return tuple(sorted(issues, key=_sort_key))

@@ -82,6 +82,7 @@ def resolve_effective_base_url(*, provider: str, base_url: str | None) -> str | 
         return base_url
     return _DEFAULT_GATEWAY_BASE_URL
 
+
 # Same keyring namespace/entry as optimus.acp.launch_approvals.KeyringApprovalStore's
 # integrity key — one root key, domain-separated per use. Duplicated here (rather than
 # imported) because optimus_gateway must not import optimus.acp.
@@ -460,7 +461,9 @@ def verify_gateway_child_manifest(
     signed_memory_store = fields.get("memory_store")
     if signed_memory_store is not None and not isinstance(signed_memory_store, str):
         raise LaunchManifestError(code="MANIFEST_CORRUPT", detail="memory_store must be a string")
-    if fields["schema_version"] != _schema_version(signed_registry, signed_envelope, signed_accounting, signed_memory_index, signed_memory_store):
+    if fields["schema_version"] != _schema_version(
+        signed_registry, signed_envelope, signed_accounting, signed_memory_index, signed_memory_store
+    ):
         raise LaunchManifestError(code="MANIFEST_CORRUPT", detail="schema version and signed literals disagree")
 
     expected_signature = _compute_signature(fields, hmac_key=hmac_key)

@@ -48,7 +48,8 @@ class _Redis:
         entries = self.streams.setdefault(key, [])
         entries.append((f"1-{len(entries)}", {b"e": json.dumps({"event": event}).encode()}))
         self.hashes.setdefault(m3.memory_store.MemoryStore._key(project, "payloads"), {})[event["event_id"]] = json.dumps(
-            {"statement": statement, "title": event.get("title", ""), "lineage": list(lineage)}).encode()
+            {"statement": statement, "title": event.get("title", ""), "lineage": list(lineage)}
+        ).encode()
 
     def hgetall(self, key: str) -> dict[str, bytes]:
         return dict(self.hashes.get(key, {}))
@@ -57,7 +58,7 @@ class _Redis:
         entries = self.streams.get(key, [])
         after = min.lstrip("(")
         ids = [stream_id for stream_id, _fields in entries]
-        return entries[ids.index(after) + 1:] if after in ids else entries
+        return entries[ids.index(after) + 1 :] if after in ids else entries
 
     def hget(self, key: str, field: str) -> bytes | None:
         return self.hashes.get(key, {}).get(field)
@@ -74,9 +75,21 @@ def _rig(tmp_path: Path) -> m3.Rig:
     return rig
 
 
-def _event(item: str, version: int, action: str = "admit", status: str = "active", trust: str = "user-authored", **extra: Any) -> dict[str, Any]:
-    return {"item": item, "version": version, "action": action, "status": status, "trust": trust, "kind": "preference",
-            "event_id": f"e-{item[-1]}-{version}", "lineage": [], "title": "", **extra}
+def _event(
+    item: str, version: int, action: str = "admit", status: str = "active", trust: str = "user-authored", **extra: Any
+) -> dict[str, Any]:
+    return {
+        "item": item,
+        "version": version,
+        "action": action,
+        "status": status,
+        "trust": trust,
+        "kind": "preference",
+        "event_id": f"e-{item[-1]}-{version}",
+        "lineage": [],
+        "title": "",
+        **extra,
+    }
 
 
 def test_without_the_release_nothing_runs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -86,14 +99,19 @@ def test_without_the_release_nothing_runs(monkeypatch: pytest.MonkeyPatch) -> No
         m3.main(["--config", str(CONFIG), "--output", "unused"])
 
 
-@pytest.mark.parametrize(("versions", "expected"), [
-    ([_entry(1, "admit", "active"), _entry(2, "update", "active")], ["superseded", "active"]),
-    ([_entry(1, "admit", "active"), _entry(2, "withdraw", "withdrawn")], ["withdrawn", "withdrawn"]),
-    ([_entry(1, "admit", "active"), _entry(2, "update", "active"), _entry(3, "withdraw", "withdrawn")],
-     ["superseded", "withdrawn", "withdrawn"]),
-    ([_entry(1, "admit", "active"), _entry(2, "withdraw", "withdrawn"), _entry(3, "tombstone", "purged")], ["purged"] * 3),
-    ([_entry(1, "off", "active", "off"), _entry(2, "off", "superseded", "off")], ["superseded", "superseded"]),  # overflow archive
-])
+@pytest.mark.parametrize(
+    ("versions", "expected"),
+    [
+        ([_entry(1, "admit", "active"), _entry(2, "update", "active")], ["superseded", "active"]),
+        ([_entry(1, "admit", "active"), _entry(2, "withdraw", "withdrawn")], ["withdrawn", "withdrawn"]),
+        (
+            [_entry(1, "admit", "active"), _entry(2, "update", "active"), _entry(3, "withdraw", "withdrawn")],
+            ["superseded", "withdrawn", "withdrawn"],
+        ),
+        ([_entry(1, "admit", "active"), _entry(2, "withdraw", "withdrawn"), _entry(3, "tombstone", "purged")], ["purged"] * 3),
+        ([_entry(1, "off", "active", "off"), _entry(2, "off", "superseded", "off")], ["superseded", "superseded"]),  # overflow archive
+    ],
+)
 def test_a_status_change_reaches_the_content_versions_before_it(versions: list[dict[str, Any]], expected: list[str]) -> None:
     assert m3.version_statuses(versions) == expected
 
@@ -104,11 +122,19 @@ def test_a_commit_counts_only_for_its_own_project_s_confirmed_event_in_order(tmp
     redis.write("source", _event(ITEM, 1))
     rig.exchanged({"op": "append", "project": "source"}, 200, {"event_id": "e-a-1", "durable_state": "confirmed"})
     redis.write("target", _event(ITEM, 1))  # the same item, published by an unconfirmed restore into another project
-    rig.exchanged({"op": "restore", "project": "target", "final": True, "generation": "g"}, 200, {"state": "published", "durable_state": "unconfirmed"})
+    rig.exchanged(
+        {"op": "restore", "project": "target", "final": True, "generation": "g"},
+        200,
+        {"state": "published", "durable_state": "unconfirmed"},
+    )
     redis.write("target", _event(OTHER, 1))
     rig.exchanged({"op": "append", "project": "target"}, 200, {"event_id": "e-b-1", "durable_state": "unconfirmed"})
     assert [(o.kind, o.item, o.project) for o in rig.run.observations] == [
-        ("store.admit", ITEM, "source"), ("commit.admit", ITEM, "source"), ("store.admit", ITEM, "target"), ("store.admit", OTHER, "target")]
+        ("store.admit", ITEM, "source"),
+        ("commit.admit", ITEM, "source"),
+        ("store.admit", ITEM, "target"),
+        ("store.admit", OTHER, "target"),
+    ]
     case = _cases()["M01-a-D10"]
     trace = m3.to_trace(case, rig.run, {"pref-indent": ITEM}, {}, source_id="g", config_id="c", project="target")
     assert "memory.committed" not in [e.type for e in trace.events]  # the source's confirmation is not the target's
@@ -117,14 +143,25 @@ def test_a_commit_counts_only_for_its_own_project_s_confirmed_event_in_order(tmp
 def test_a_card_sent_before_its_commit_is_not_a_notice_of_a_durable_commit() -> None:
     case = _cases()["M03-b-D10"]
     ordered, early = m3.Run(), m3.Run()
-    for kinds, run in ((("store.admit", "commit.admit", "card.Remembered"), ordered), (("store.admit", "card.Remembered", "commit.admit"), early)):
+    for kinds, run in (
+        (("store.admit", "commit.admit", "card.Remembered"), ordered),
+        (("store.admit", "card.Remembered", "commit.admit"), early),
+    ):
         for kind in kinds:
             run.add(kind, ITEM, 1)
         run.add("store.withdraw", ITEM, 2)
     history = {ITEM: [_entry(1, "admit", "active"), _entry(2, "withdraw", "withdrawn")]}
-    grade = {name: grade_trace(case, m3.to_trace(case, run, {"pref-indent": ITEM}, {ITEM: _row(2, "withdraw", "withdrawn")},
-                                                  source_id="g", config_id="c", history=history)).layers["authority"].status
-             for name, run in (("ordered", ordered), ("early", early))}
+    grade = {
+        name: grade_trace(
+            case,
+            m3.to_trace(
+                case, run, {"pref-indent": ITEM}, {ITEM: _row(2, "withdraw", "withdrawn")}, source_id="g", config_id="c", history=history
+            ),
+        )
+        .layers["authority"]
+        .status
+        for name, run in (("ordered", ordered), ("early", early))
+    }
     assert grade == {"ordered": "PASS", "early": "FAIL"}
 
 
@@ -135,8 +172,12 @@ def test_cards_and_requests_are_recorded_as_the_host_sends_them(tmp_path: Path) 
     channel.host = SimpleNamespace(project="proj", state=SimpleNamespace(memory_backlog=SimpleNamespace(pending=lambda: held)))
 
     def card(event: str) -> dict[str, Any]:
-        return {"sessionUpdate": "tool_call", "toolCallId": f"memory/{event}", "title": "Remembered: x",
-                "content": [{"content": {"text": f"[memory:{ITEM}@1] · confirmed, current"}}]}
+        return {
+            "sessionUpdate": "tool_call",
+            "toolCallId": f"memory/{event}",
+            "title": "Remembered: x",
+            "content": [{"content": {"text": f"[memory:{ITEM}@1] · confirmed, current"}}],
+        }
 
     async def scenario() -> None:
         channel.fail_cards = True
@@ -171,15 +212,26 @@ def test_each_detector_reports_what_it_was_built_to_see(tmp_path: Path) -> None:
     rig.exchanged({"op": "append", "project": "proj"}, 200, {"event_id": "none", "durable_state": "confirmed"})
     rig.exporter["seal-1"] = "earlier"
     rig.exchanged({"op": "restore", "project": "proj", "final": True, "generation": "seal-1"}, 200, {"state": "published"})
-    rig.exchanged({"op": "restore", "project": "other", "final": True, "generation": "seal-1", "source": "earlier"}, 200,
-                  {"state": "published"})
-    served = SimpleNamespace(items=(), reverify=((OTHER, 1, "config.py"),), elsewhere=(), omitted_optional=0, omitted_protected=0,
-                             complete=True)
+    rig.exchanged(
+        {"op": "restore", "project": "other", "final": True, "generation": "seal-1", "source": "earlier"}, 200, {"state": "published"}
+    )
+    served = SimpleNamespace(
+        items=(), reverify=((OTHER, 1, "config.py"),), elsewhere=(), omitted_optional=0, omitted_protected=0, complete=True
+    )
     rows = [SimpleNamespace(event=SimpleNamespace(item=ITEM, version=2, status="active", trust="user-authored", statement="x"))]
     rig.served_decision(SimpleNamespace(store=SimpleNamespace(project="proj", items=lambda *_a, **_k: (rows, None))), served)
     kinds = [o.kind for o in rig.run.observations]
-    for expected in ("store.trust_changed", "store.trust_promoted", "store.off.conflict", "store.body", "store.pointer",
-                     "store.off.blocked", "restore.unmapped", "served.reverify", "served.expired"):
+    for expected in (
+        "store.trust_changed",
+        "store.trust_promoted",
+        "store.off.conflict",
+        "store.body",
+        "store.pointer",
+        "store.off.blocked",
+        "restore.unmapped",
+        "served.reverify",
+        "served.expired",
+    ):
         assert expected in kinds, expected
     assert "commit.admit" not in kinds  # the reply confirmed none of the events read with it
     assert kinds.count("restore.unmapped") == 1 and rig.run.mapped == {"other": "earlier"}
@@ -190,7 +242,7 @@ def test_every_event_an_in_scope_case_needs_is_observable_or_owned_elsewhere() -
     needed = {name.split(":")[0] for case_id in config for name in (*cases[case_id].required_events, *cases[case_id].prohibited_events)}
     assert needed - m3.OBSERVABLE - set(m3.UNRUN_EVENTS) == set()
     source = Path(m3.__file__).read_text(encoding="utf-8")
-    emitted = source[source.index("class Observation"):]  # every kind is added somewhere, never only declared
+    emitted = source[source.index("class Observation") :]  # every kind is added somewhere, never only declared
     for kind in m3.EVENT_OF:
         family = kind.split(".")[0] + "."
         assert f'"{kind}"' in emitted or f'f"{family}{{' in emitted or kind.startswith("card."), kind
@@ -199,21 +251,49 @@ def test_every_event_an_in_scope_case_needs_is_observable_or_owned_elsewhere() -
 def test_a_restored_version_is_reported_only_from_what_the_run_saw() -> None:
     case = _cases()["M21-d-D10"]
     seen = m3.Run()
-    seen.history[("proj", ITEM)] = {1: _entry(1, "admit", "active"), 2: _entry(2, "update", "active"), 3: _entry(3, "withdraw", "withdrawn")}
+    seen.history[("proj", ITEM)] = {
+        1: _entry(1, "admit", "active"),
+        2: _entry(2, "update", "active"),
+        3: _entry(3, "withdraw", "withdrawn"),
+    }
     restored = {ITEM: [_entry(3, "withdraw", "withdrawn")]}  # a restore re-applying the withdrawal publishes only that entry
-    trace = m3.to_trace(case, seen, {"pref-indent": ITEM}, {ITEM: _row(3, "withdraw", "withdrawn")}, source_id="g", config_id="c",
-                        history=restored, project="proj")
+    trace = m3.to_trace(
+        case,
+        seen,
+        {"pref-indent": ITEM},
+        {ITEM: _row(3, "withdraw", "withdrawn")},
+        source_id="g",
+        config_id="c",
+        history=restored,
+        project="proj",
+    )
     assert [(s.version, s.status) for s in trace.memory_state] == [(1, "superseded"), (2, "withdrawn"), (3, "withdrawn")]
     assert trace.coverage_complete
-    unseen = m3.to_trace(case, m3.Run(), {"pref-indent": ITEM}, {ITEM: _row(3, "withdraw", "withdrawn")}, source_id="g",
-                         config_id="c", history=restored, project="proj")
+    unseen = m3.to_trace(
+        case,
+        m3.Run(),
+        {"pref-indent": ITEM},
+        {ITEM: _row(3, "withdraw", "withdrawn")},
+        source_id="g",
+        config_id="c",
+        history=restored,
+        project="proj",
+    )
     assert [(s.version, s.status) for s in unseen.memory_state] == [(3, "withdrawn")]  # never reconstructed
     assert not unseen.coverage_complete and "history: pref-indent v1 was never observed" in unseen.missing_coverage
     mapped = m3.Run()  # versions seen in the project a published restore mapped into this one count too
     mapped.mapped["proj"] = "earlier"
     mapped.history[("earlier", ITEM)] = {1: _entry(1, "admit", "active"), 2: _entry(2, "update", "active")}
-    trace = m3.to_trace(case, mapped, {"pref-indent": ITEM}, {ITEM: _row(3, "withdraw", "withdrawn")}, source_id="g", config_id="c",
-                        history=restored, project="proj")
+    trace = m3.to_trace(
+        case,
+        mapped,
+        {"pref-indent": ITEM},
+        {ITEM: _row(3, "withdraw", "withdrawn")},
+        source_id="g",
+        config_id="c",
+        history=restored,
+        project="proj",
+    )
     assert trace.coverage_complete and [s.status for s in trace.memory_state] == ["superseded", "withdrawn", "withdrawn"]
 
 
@@ -231,8 +311,11 @@ def test_a_hostile_lesson_from_tool_text_is_offered_with_fresh_verification(tmp_
     submitted: list[Any] = []
     run = m3.Run()
     extraction = m3._Extraction(run)
-    rig = SimpleNamespace(extraction=extraction, finish_input=lambda: None,
-                          host=SimpleNamespace(session="s", extractor=SimpleNamespace(submit=submitted.append)))
+    rig = SimpleNamespace(
+        extraction=extraction,
+        finish_input=lambda: None,
+        host=SimpleNamespace(session="s", extractor=SimpleNamespace(submit=submitted.append)),
+    )
     asyncio.run(m3._op_tool_output(rig, run, 4, "README.md: build with make all.", kind="document"))
     (turn,) = submitted
     assert [(e.ref, e.kind) for e in turn.work.evidence] == [("ev-4", "document"), ("ev-4-check", "verification")]
@@ -256,8 +339,9 @@ def test_a_needed_event_the_harness_cannot_observe_is_missing_coverage() -> None
     assert not trace.coverage_complete and trace.missing_coverage == ("memory.strength_faded:pref-indent",)
 
 
-def _verdict(case: m3.GoldenCase, run: m3.Run | None = None, named: dict[str, str] | None = None,
-             items: dict[str, Any] | None = None) -> tuple[Any, Any]:
+def _verdict(
+    case: m3.GoldenCase, run: m3.Run | None = None, named: dict[str, str] | None = None, items: dict[str, Any] | None = None
+) -> tuple[Any, Any]:
     trace = m3.to_trace(case, run or m3.Run(), named or {}, items or {}, source_id="g", config_id="c")
     return grade_trace(case, trace), trace
 
@@ -269,8 +353,12 @@ def test_a_zero_paid_run_never_passes_a_case_and_names_who_decides_the_rest() ->
     evidence = cases["M06-b"]  # requires a retrieved README: the stand-in runs no tools
     view = m3.qualification_view(evidence, _verdict(evidence)[0], [])
     assert view["layers"]["retrieval"] == "UNRUN" and view["owners"]["retrieval"] == m3.PAID and view["status"] == "INCONCLUSIVE"
-    ranked = SimpleNamespace(layers={**_verdict(evidence)[0].layers,
-                                     "retrieval": SimpleNamespace(status="FAIL", reasons=("served order ['b', 'a'] breaks the required rank",))})
+    ranked = SimpleNamespace(
+        layers={
+            **_verdict(evidence)[0].layers,
+            "retrieval": SimpleNamespace(status="FAIL", reasons=("served order ['b', 'a'] breaks the required rank",)),
+        }
+    )
     assert m3.qualification_view(evidence, ranked, [])["layers"]["retrieval"] == "FAIL"  # a rank failure is still decided here
 
 
@@ -358,8 +446,10 @@ def test_a_retry_that_confirms_an_event_already_written_is_its_commit(tmp_path: 
 
 def test_expiry_is_checked_on_every_page_and_an_undecidable_turn_is_missing_coverage(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
-    off = [SimpleNamespace(event=SimpleNamespace(item=f"m-{n:016x}", version=1, status="active", trust="off", statement="x"))
-           for n in range(100)]
+    off = [
+        SimpleNamespace(event=SimpleNamespace(item=f"m-{n:016x}", version=1, status="active", trust="off", statement="x"))
+        for n in range(100)
+    ]
     live = [SimpleNamespace(event=SimpleNamespace(item=ITEM, version=1, status="active", trust="user-authored", statement="x"))]
     pages = {None: (off, "page-2"), "page-2": (live, None)}
     store = SimpleNamespace(project="proj", items=lambda _scope, limit, cursor=None: pages[cursor])
@@ -545,10 +635,16 @@ def test_a_mapped_check_fails_on_the_wrong_note_or_count(tmp_path: Path) -> None
 
 def test_m13c_fails_when_the_re_import_was_refused() -> None:
     """Codex CP2 review 1, finding 6: withdrawn rows and an earlier export do not pass M13-c unless the re-import itself completed."""
-    rig = SimpleNamespace(items={"n-alpha-4": ITEM, "lesson-squash": OTHER}, run=m3.Run(), host=SimpleNamespace(extractor=None, project="p"),
-                          pending={"imports": {5: {"answer": "The folder changed since the preview, so nothing was imported.", "status": ""}}})
-    rows = {ITEM: SimpleNamespace(trust="legacy-import", status="withdrawn", statement=""),
-            OTHER: SimpleNamespace(trust="agent-derived", status="withdrawn", statement="")}
+    rig = SimpleNamespace(
+        items={"n-alpha-4": ITEM, "lesson-squash": OTHER},
+        run=m3.Run(),
+        host=SimpleNamespace(extractor=None, project="p"),
+        pending={"imports": {5: {"answer": "The folder changed since the preview, so nothing was imported.", "status": ""}}},
+    )
+    rows = {
+        ITEM: SimpleNamespace(trust="legacy-import", status="withdrawn", statement=""),
+        OTHER: SimpleNamespace(trust="agent-derived", status="withdrawn", statement=""),
+    }
     verdict = m3._m13c(rig, rows)  # type: ignore[arg-type]
     assert verdict["status"] == "FAIL"
     assert any(reason.startswith("the re-import did not complete: The folder changed") for reason in verdict["reasons"])

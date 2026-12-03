@@ -70,16 +70,22 @@ def test_a_pre_candidate_approval_is_refused_and_a_fresh_one_binds(tmp_path: Pat
 
 
 @pytest.mark.parametrize("auto", [False, True], ids=["ordinary", "auto"])
-def test_run_gateway_refuses_a_pre_candidate_registry_approval_and_signs_a_fresh_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, auto: bool) -> None:
+def test_run_gateway_refuses_a_pre_candidate_registry_approval_and_signs_a_fresh_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, auto: bool
+) -> None:
     use_operator_override(None)
     stale, fresh = _literals(_pre_candidate(tmp_path), auto=auto), _literals(packaged_defaults(), auto=auto)
     assert stale != fresh
     composition = {COMPOSITION_LITERAL_NAME: AUTO_COMPOSITION} if auto else {}
 
-    code, spawned, err = _run_gateway(tmp_path, monkeypatch, approval=SimpleNamespace(security_literals={APPROVAL_LITERAL_NAME: stale, **composition}), auto=auto)
+    code, spawned, err = _run_gateway(
+        tmp_path, monkeypatch, approval=SimpleNamespace(security_literals={APPROVAL_LITERAL_NAME: stale, **composition}), auto=auto
+    )
     assert (code, spawned) == (2, []) and "MODEL_REGISTRY_NOT_APPROVED" in err
 
-    code, spawned, _ = _run_gateway(tmp_path, monkeypatch, approval=SimpleNamespace(security_literals={APPROVAL_LITERAL_NAME: fresh, **composition}), auto=auto)
+    code, spawned, _ = _run_gateway(
+        tmp_path, monkeypatch, approval=SimpleNamespace(security_literals={APPROVAL_LITERAL_NAME: fresh, **composition}), auto=auto
+    )
     assert code == 0 and len(spawned) == 1
 
 

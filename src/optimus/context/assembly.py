@@ -91,10 +91,7 @@ __all__ = [
     "render_context_view",
 ]
 
-STATE_HEADER = (
-    "Exact execution record (host facts for every committed turn; "
-    "an earlier approval never authorizes a new change):"
-)
+STATE_HEADER = "Exact execution record (host facts for every committed turn; an earlier approval never authorizes a new change):"
 _ADMITTED_DOMAIN = b"optimus/admitted-context/v1\x00"
 _SOURCE_CHARS = 8_388_608  # all of one turn's requests the source-overlap check keeps, in RAM only; past it every scan fails
 
@@ -164,8 +161,7 @@ def render_context_view(snapshot: HistorySnapshot, view: PreparedView) -> str:
     lines = [STATE_HEADER, *(render_protected_state(state) for state in view.protected)]
     exact = (*view.head_turn_ids, *view.tail_turn_ids)
     lines.append(
-        f"View: exact turns: {_ids(exact)}; summarized turns: {_ids(view.covered_turn_ids)}; "
-        f"omitted turns: {_ids(view.omitted_turn_ids)}."
+        f"View: exact turns: {_ids(exact)}; summarized turns: {_ids(view.covered_turn_ids)}; omitted turns: {_ids(view.omitted_turn_ids)}."
     )
     lines.extend(_exact_turn(by_seq[seq]) for seq in view.head_turn_ids)
     if view.checkpoint is not None:
@@ -820,8 +816,14 @@ class AttachedTurn:
 
     def record_dispatch(self, text: str, *, planning_round: int | None = None, attempt: int | None = None) -> None:
         """The runner is sending `text` as a complete planning/answer request now."""
-        self._dispatches.append(DispatchReading(tokens=self._attachment.estimate_request(text), capacity=self._attachment.usable_input_tokens,
-                                                planning_round=planning_round, attempt=attempt))
+        self._dispatches.append(
+            DispatchReading(
+                tokens=self._attachment.estimate_request(text),
+                capacity=self._attachment.usable_input_tokens,
+                planning_round=planning_round,
+                attempt=attempt,
+            )
+        )
         # Every request of the turn is kept, whole: a file shown only in the first planning round is still source text at the
         # end (Codex CP2 review 2, finding 7). Past the bound none is dropped silently: the sources are marked lost.
         self._source_chars += len(text)
@@ -845,8 +847,11 @@ class AttachedTurn:
             return ()
         turns = {turn.seq: turn for turn in self._snapshot.turns}
         session = self._snapshot.revision.session_key
-        return tuple(UserBlock(f"turn:{hashlib.sha256(session.encode()).hexdigest()[:16]}:{seq}:user", turns[seq].user_prompt)
-                     for seq in checkpoint.covered_turn_ids if seq in turns and turns[seq].user_prompt.strip())
+        return tuple(
+            UserBlock(f"turn:{hashlib.sha256(session.encode()).hexdigest()[:16]}:{seq}:user", turns[seq].user_prompt)
+            for seq in checkpoint.covered_turn_ids
+            if seq in turns and turns[seq].user_prompt.strip()
+        )
 
     def record_context(self, context: Any) -> None:
         """The runner reports each automatic workspace or index context it attached (Plan 12.11): every file it delivered, the
@@ -897,12 +902,27 @@ class AttachedTurn:
             return None
 
         def record(_turn_id: str, purpose: str, attempt: SummarizerAttempt, finish_status: str | None) -> None:
-            self._receipt_sink(MaintenanceReceipt(
-                identity=identity, stage="summarization", attempt_id=attempt.attempt_id, gateway_request_id=attempt.gateway_request_id,
-                outcome=attempt.outcome, cost_usd=attempt.cost_usd, finish_status=finish_status, covered_turn_ids=(),
-                recorded_at=datetime.now(UTC), provider_request_id=attempt.provider_request_id, http_status=attempt.http_status,
-                provider=attempt.provider, resolved_provider=attempt.resolved_provider, resolved_model=attempt.resolved_model,
-                gateway_usage=attempt.gateway_usage, purpose=purpose, reasoning=attempt.reasoning))
+            self._receipt_sink(
+                MaintenanceReceipt(
+                    identity=identity,
+                    stage="summarization",
+                    attempt_id=attempt.attempt_id,
+                    gateway_request_id=attempt.gateway_request_id,
+                    outcome=attempt.outcome,
+                    cost_usd=attempt.cost_usd,
+                    finish_status=finish_status,
+                    covered_turn_ids=(),
+                    recorded_at=datetime.now(UTC),
+                    provider_request_id=attempt.provider_request_id,
+                    http_status=attempt.http_status,
+                    provider=attempt.provider,
+                    resolved_provider=attempt.resolved_provider,
+                    resolved_model=attempt.resolved_model,
+                    gateway_usage=attempt.gateway_usage,
+                    purpose=purpose,
+                    reasoning=attempt.reasoning,
+                )
+            )
 
         return call, record
 

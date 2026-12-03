@@ -28,8 +28,13 @@ from tools.tracked_repository_files import tracked_repository_files
 _ROOT = Path(__file__).resolve().parents[3]
 _MAP = Path(__file__).with_name("run_context_child_sites.json")
 # A verdict that restates the site's run-context proof is held to that disposition, which the site map test checks.
-_DISPOSITION_FOR = {"non_python": {"non_python"}, "literal_program": {"literal_program"}, "reviewed_program": {"reviewed_program"},
-                    "not_in_default_run": {"runner_only_plant"}, "nested_pytest": {"nested_pytest", "nested_pytest_passive"}}
+_DISPOSITION_FOR = {
+    "non_python": {"non_python"},
+    "literal_program": {"literal_program"},
+    "reviewed_program": {"reviewed_program"},
+    "not_in_default_run": {"runner_only_plant"},
+    "nested_pytest": {"nested_pytest", "nested_pytest_passive"},
+}
 
 
 def _document() -> dict:
@@ -46,13 +51,18 @@ def _calls(relative: str, name: str) -> set[str]:
 
 
 def _file_calls(relative: str) -> set[str]:
-    return {ast.unparse(node.func) for node in ast.walk(ast.parse((_ROOT / relative).read_text(encoding="utf-8"))) if isinstance(node, ast.Call)}
+    return {
+        ast.unparse(node.func) for node in ast.walk(ast.parse((_ROOT / relative).read_text(encoding="utf-8"))) if isinstance(node, ast.Call)
+    }
 
 
 def _helper_calls(relative: str, name: str) -> set[str]:
     """Calls made by the module-level functions `name` calls directly, one level down."""
-    module_functions = {node.name for node in ast.parse((_ROOT / relative).read_text(encoding="utf-8")).body
-                        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    module_functions = {
+        node.name
+        for node in ast.parse((_ROOT / relative).read_text(encoding="utf-8")).body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
     return {call for helper in _calls(relative, name) & module_functions for call in _calls(relative, helper)}
 
 
@@ -77,8 +87,15 @@ def assert_control_reaches_the_launch(site: dict[str, object], control_in: str |
     value = next((keyword.value for keyword in launch.keywords if keyword.arg == "env"), None)
     functions = _functions(str(site["file"]), function)
     if value is None and any(keyword.arg is None for keyword in launch.keywords):
-        stores = [node for f in functions for node in ast.walk(f) if isinstance(node, ast.Assign) and len(node.targets) == 1
-                  and isinstance(node.targets[0], ast.Subscript) and ast.unparse(node.targets[0].slice) == "'env'"]
+        stores = [
+            node
+            for f in functions
+            for node in ast.walk(f)
+            if isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Subscript)
+            and ast.unparse(node.targets[0].slice) == "'env'"
+        ]
         assert stores and all(_is_control(node.value) for node in stores), f"{key}: **kwargs carry no controlled env"
         return
     assert value is not None, f"{key}: the launch passes no env, so the child inherits this process's environment"
@@ -109,13 +126,21 @@ def site_program(site: dict[str, object]) -> str:
     if isinstance(program, ast.Constant) and isinstance(program.value, str):
         return program.value
     assert isinstance(program, ast.Name), f"{site['key']}: the program is neither a literal nor a named constant"
-    local = [node for function in _functions(str(site["file"]), str(site["function"])) for node in ast.walk(function)
-             if node is not function and node_binds(node, program.id)]
+    local = [
+        node
+        for function in _functions(str(site["file"]), str(site["function"]))
+        for node in ast.walk(function)
+        if node is not function and node_binds(node, program.id)
+    ]
     if not local:
         return module_constant(str(site["file"]), program.id)
     # A name the launching function binds: exactly one plain assignment of a string constant, nothing else.
-    assert len(local) == 1 and isinstance(local[0], ast.Assign) and isinstance(local[0].value, ast.Constant) \
-        and isinstance(local[0].value.value, str), f"{site['key']}: {program.id} is not one plain string assignment"
+    assert (
+        len(local) == 1
+        and isinstance(local[0], ast.Assign)
+        and isinstance(local[0].value, ast.Constant)
+        and isinstance(local[0].value.value, str)
+    ), f"{site['key']}: {program.id} is not one plain string assignment"
     return local[0].value.value
 
 
@@ -174,8 +199,9 @@ def test_every_default_launch_site_that_starts_no_python_is_accounted_for() -> N
     tools = _document()["keyring_tools"]
     python = {str(site["key"]) for site in default_python_sites(_ROOT)}
     others = [site for site in launch_sites(_ROOT) if not site["excluded_by_marker"] and str(site["key"]) not in python]
-    unclassified = sorted(str(site["key"]) for site in others
-                          if site["mechanism"] not in tools["mechanisms"] and str(site["key"]) not in tools["sites"])
+    unclassified = sorted(
+        str(site["key"]) for site in others if site["mechanism"] not in tools["mechanisms"] and str(site["key"]) not in tools["sites"]
+    )
     assert unclassified == [], "classify each tool launch under keyring_tools in run_context_child_sites.json"
     assert sorted(set(tools["sites"]) - {str(site["key"]) for site in others}) == [], "keyring_tools lists sites that no longer exist"
 
@@ -199,7 +225,11 @@ _REPORT_BACKEND = (
 
 
 def _backend_child(
-    tmp_path: Path, variable: str | None = None, *, tripwire: bool = True, hooked: bool = False,
+    tmp_path: Path,
+    variable: str | None = None,
+    *,
+    tripwire: bool = True,
+    hooked: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """A child launched with the tripwire's environment, which carries the control; `variable` replaces the selection.
     Without `tripwire` the program runs without the tripwire's prelude; `hooked` loads the tripwire through its
@@ -212,8 +242,13 @@ def _backend_child(
     if variable is not None:
         environment[child_keyring.VARIABLE] = variable
     completed = subprocess.run(
-        [sys.executable, "-c", (child_tripwire.PRELUDE if tripwire and not hooked else "") + _REPORT_BACKEND], cwd=_ROOT,
-        capture_output=True, text=True, timeout=120, check=False, env=environment,
+        [sys.executable, "-c", (child_tripwire.PRELUDE if tripwire and not hooked else "") + _REPORT_BACKEND],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+        env=environment,
     )
     return completed, record
 
@@ -309,17 +344,22 @@ def test_every_nested_pytest_verdict_loads_the_root_conftest() -> None:
             command = ast.unparse(_launch_call(found[key]).args[0]) if _launch_call(found[key]).args else ""
             # The pytest arguments: after `-m pytest`, or the inline program that calls pytest.main.
             arguments = command.split("'pytest'", 1)[1] if "'-m', 'pytest'" in command else site_program(found[key])
-            assert not any(flag in arguments for flag in ("'-c'", '"-c"', "--rootdir", "--noconftest", "--confcutdir")), f"{key}: {arguments}"
+            assert not any(flag in arguments for flag in ("'-c'", '"-c"', "--rootdir", "--noconftest", "--confcutdir")), (
+                f"{key}: {arguments}"
+            )
 
 
 def test_every_test_that_drives_a_measurement_controls_the_measurement_child() -> None:
     """The audit tool launches measurement children itself; a test module that reaches that launch in-process applies
     `child_keyring.control_measurement_children` (Codex round 1, finding 4)."""
     missing = []
-    for path in sorted(path for path in tracked_repository_files(_ROOT, pathspecs=["tests"]) if path.name.startswith("test_") and path.suffix == ".py"):
+    for path in sorted(
+        path for path in tracked_repository_files(_ROOT, pathspecs=["tests"]) if path.name.startswith("test_") and path.suffix == ".py"
+    ):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} | {
-            node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+            node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)
+        }
         if names & set(child_keyring.MEASUREMENT_CALLS) and "control_measurement_children" not in names:
             missing.append(path.relative_to(_ROOT).as_posix())
     assert missing == []

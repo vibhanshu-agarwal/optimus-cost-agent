@@ -105,10 +105,7 @@ def running_ledger_service(tmp_path: Path):
         assert started.backend_id == "docker"
         instance_id = started.ledger_instance_id
         assert instance_id
-        conninfo = (
-            f"host=127.0.0.1 port={pg_port} user=handoff password={password} "
-            "dbname=postgres connect_timeout=5"
-        )
+        conninfo = f"host=127.0.0.1 port={pg_port} user=handoff password={password} dbname=postgres connect_timeout=5"
         apply_migrations(conninfo)
         store = PostgresLedgerStore(
             conninfo=conninfo,
@@ -123,9 +120,7 @@ def running_ledger_service(tmp_path: Path):
             request_limits={"max_body_bytes": 65536},
             protocol_versions=(EXPECTED_PROTOCOL,),
         )
-        service = LedgerService.start(
-            service_config, store, bootstrap, allow_unauthenticated_stub=True
-        )
+        service = LedgerService.start(service_config, store, bootstrap, allow_unauthenticated_stub=True)
         service.wait_ready(timeout_seconds=30.0)
         yield {
             "service": service,
@@ -176,9 +171,7 @@ async def test_official_mcp_client_initializes_and_lists_only_allowed_tools(
                 read_stream, write_stream = streams[0], streams[1]
             async with ClientSession(read_stream, write_stream) as session:
                 init = await session.initialize()
-                negotiated = getattr(init, "protocolVersion", None) or getattr(
-                    init, "protocol_version", None
-                )
+                negotiated = getattr(init, "protocolVersion", None) or getattr(init, "protocol_version", None)
                 assert negotiated == EXPECTED_PROTOCOL
                 listed = await session.list_tools()
                 names = {tool.name for tool in listed.tools}

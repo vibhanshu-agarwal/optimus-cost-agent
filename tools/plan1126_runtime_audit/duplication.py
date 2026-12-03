@@ -15,11 +15,13 @@ from typing import Any, Iterable, Mapping, Protocol, Sequence
 _ALGORITHM_VERSION = "plan1126-duplication-v1"
 _INVENTORY_SCHEMA_VERSION = "plan-11-26-duplication-candidates-v1"
 _AUDIT_SCHEMA_VERSION = "plan-11-26-duplication-audit-v1"
-_DISPOSITIONS = frozenset({
-    "CONFIRMED_DUPLICATION",
-    "INTENTIONAL_REPETITION",
-    "STRUCTURAL_SIMILARITY_ONLY",
-})
+_DISPOSITIONS = frozenset(
+    {
+        "CONFIRMED_DUPLICATION",
+        "INTENTIONAL_REPETITION",
+        "STRUCTURAL_SIMILARITY_ONLY",
+    }
+)
 _SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 _CONSTANT_NAME = re.compile(r"^_?[A-Z][A-Z0-9_]+$")
 
@@ -60,10 +62,7 @@ DEFAULT_SCOPE = ScopeManifest(
         ScopeExclusion(
             exclusion_id="tests",
             owner="Plan 11.26 / production-risk boundary",
-            reason=(
-                "Duplicated test scaffolding does not carry the production latent-defect risk "
-                "that motivated Task 13."
-            ),
+            reason=("Duplicated test scaffolding does not carry the production latent-defect risk that motivated Task 13."),
             path_prefixes=("tests/",),
         ),
         ScopeExclusion(
@@ -194,11 +193,7 @@ def _nontrivial_body(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.s
         for statement in body
         if not (
             isinstance(statement, ast.Pass)
-            or (
-                isinstance(statement, ast.Expr)
-                and isinstance(statement.value, ast.Constant)
-                and statement.value.value is Ellipsis
-            )
+            or (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant) and statement.value.value is Ellipsis)
         )
     ]
     if len(body) == 1 and sum(1 for _ in ast.walk(body[0])) < 12:
@@ -208,15 +203,17 @@ def _nontrivial_body(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.s
 
 def _signature_shape(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     arguments = node.args
-    return ":".join((
-        f"posonly={len(arguments.posonlyargs)}",
-        f"positional={len(arguments.args)}",
-        f"kwonly={len(arguments.kwonlyargs)}",
-        f"defaults={len(arguments.defaults)}",
-        f"kwdefaults={sum(value is not None for value in arguments.kw_defaults)}",
-        f"vararg={int(arguments.vararg is not None)}",
-        f"kwarg={int(arguments.kwarg is not None)}",
-    ))
+    return ":".join(
+        (
+            f"posonly={len(arguments.posonlyargs)}",
+            f"positional={len(arguments.args)}",
+            f"kwonly={len(arguments.kwonlyargs)}",
+            f"defaults={len(arguments.defaults)}",
+            f"kwdefaults={sum(value is not None for value in arguments.kw_defaults)}",
+            f"vararg={int(arguments.vararg is not None)}",
+            f"kwarg={int(arguments.kwarg is not None)}",
+        )
+    )
 
 
 def _receiver_role(node: ast.expr) -> str:
@@ -232,7 +229,10 @@ def _receiver_role(node: ast.expr) -> str:
 
 
 def _callable_record(
-    *, path: str, stack: Sequence[str], node: ast.FunctionDef | ast.AsyncFunctionDef,
+    *,
+    path: str,
+    stack: Sequence[str],
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> tuple[dict[str, Any], Counter[str]]:
     copied = copy.deepcopy(node)
     copied.body = _nontrivial_body(copied)
@@ -241,16 +241,30 @@ def _callable_record(
     dumped = ast.dump(normalized, include_attributes=False)
     calls = [item for item in ast.walk(node) if isinstance(item, ast.Call)]
     call_leaves = sorted(leaf for item in calls if (leaf := _call_name(item.func)[0]))
-    receiver_roles = sorted(
-        _receiver_role(item.func.value)
-        for item in calls
-        if isinstance(item.func, ast.Attribute)
+    receiver_roles = sorted(_receiver_role(item.func.value) for item in calls if isinstance(item.func, ast.Attribute))
+    controls = sorted(
+        {
+            type(item).__name__
+            for item in ast.walk(node)
+            if isinstance(
+                item,
+                (
+                    ast.If,
+                    ast.For,
+                    ast.AsyncFor,
+                    ast.While,
+                    ast.Try,
+                    ast.With,
+                    ast.AsyncWith,
+                    ast.Match,
+                    ast.Raise,
+                    ast.Await,
+                    ast.Yield,
+                    ast.YieldFrom,
+                ),
+            )
+        }
     )
-    controls = sorted({
-        type(item).__name__
-        for item in ast.walk(node)
-        if isinstance(item, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith, ast.Match, ast.Raise, ast.Await, ast.Yield, ast.YieldFrom))
-    })
     feature_counts = Counter(type(item).__name__ for item in ast.walk(normalized))
     symbol = ".".join((_module(path), *stack, node.name))
     material = {
@@ -345,24 +359,26 @@ def _constant_records(path: str, tree: ast.Module) -> list[dict[str, Any]]:
                     continue
                 symbol = ".".join((_module(path), *stack, target.id))
                 material = {"path": path, "symbol": symbol, "line": statement.lineno, "value": normalized_value}
-                records.append({
-                    "member_id": "member-" + _digest(material)[:20],
-                    "path": path,
-                    "symbol": symbol,
-                    "line_start": statement.lineno,
-                    "line_end": getattr(statement, "end_lineno", statement.lineno),
-                    "async_kind": "N/A",
-                    "signature_shape": value_kind,
-                    "shape_digest": hashlib.sha256(target.id.encode("utf-8")).hexdigest(),
-                    "token_digest": hashlib.sha256(normalized_value.encode("utf-8")).hexdigest(),
-                    "call_leaves": [],
-                    "receiver_roles": [],
-                    "control_flow": [],
-                    "node_count": sum(1 for _ in ast.walk(value)),
-                    "_constant_name": target.id,
-                    "_constant_value": normalized_value,
-                    "_constant_kind": value_kind,
-                })
+                records.append(
+                    {
+                        "member_id": "member-" + _digest(material)[:20],
+                        "path": path,
+                        "symbol": symbol,
+                        "line_start": statement.lineno,
+                        "line_end": getattr(statement, "end_lineno", statement.lineno),
+                        "async_kind": "N/A",
+                        "signature_shape": value_kind,
+                        "shape_digest": hashlib.sha256(target.id.encode("utf-8")).hexdigest(),
+                        "token_digest": hashlib.sha256(normalized_value.encode("utf-8")).hexdigest(),
+                        "call_leaves": [],
+                        "receiver_roles": [],
+                        "control_flow": [],
+                        "node_count": sum(1 for _ in ast.walk(value)),
+                        "_constant_name": target.id,
+                        "_constant_value": normalized_value,
+                        "_constant_kind": value_kind,
+                    }
+                )
 
     visit_body(tree.body)
     return records
@@ -410,7 +426,7 @@ def _callable_groups(records: Sequence[tuple[dict[str, Any], Counter[str]]]) -> 
     for indices in blocks.values():
         for offset, left_index in enumerate(indices):
             left, left_features = records[left_index]
-            for right_index in indices[offset + 1:]:
+            for right_index in indices[offset + 1 :]:
                 right, right_features = records[right_index]
                 largest = max(left["node_count"], right["node_count"])
                 if largest and abs(left["node_count"] - right["node_count"]) / largest > 0.15:
@@ -430,12 +446,14 @@ def _callable_groups(records: Sequence[tuple[dict[str, Any], Counter[str]]]) -> 
         members = sorted(members, key=lambda item: item["member_id"])
         reasons = ["AST_SHAPE_EQUAL"] if len({item["shape_digest"] for item in members}) == 1 else ["FEATURE_SIMILARITY"]
         group_material = {"kind": "CALLABLE_SHAPE", "members": [item["member_id"] for item in members]}
-        groups.append({
-            "group_id": "group-" + _digest(group_material)[:20],
-            "kind": "CALLABLE_SHAPE",
-            "join_reasons": reasons,
-            "members": members,
-        })
+        groups.append(
+            {
+                "group_id": "group-" + _digest(group_material)[:20],
+                "kind": "CALLABLE_SHAPE",
+                "join_reasons": reasons,
+                "members": members,
+            }
+        )
     return groups
 
 
@@ -453,17 +471,16 @@ def _constant_groups(records: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         if kind == "CONSTANT_VALUE" and len({item["_constant_name"] for item in members}) < 2:
             continue
-        public_members = [
-            {key: value for key, value in member.items() if not key.startswith("_constant_")}
-            for member in members
-        ]
+        public_members = [{key: value for key, value in member.items() if not key.startswith("_constant_")} for member in members]
         material = {"kind": kind, "members": [item["member_id"] for item in public_members]}
-        groups.append({
-            "group_id": "group-" + _digest(material)[:20],
-            "kind": kind,
-            "join_reasons": ["REPEATED_NAME" if kind == "CONSTANT_NAME" else "NORMALIZED_VALUE_EQUAL"],
-            "members": public_members,
-        })
+        groups.append(
+            {
+                "group_id": "group-" + _digest(material)[:20],
+                "kind": kind,
+                "join_reasons": ["REPEATED_NAME" if kind == "CONSTANT_NAME" else "NORMALIZED_VALUE_EQUAL"],
+                "members": public_members,
+            }
+        )
     return groups
 
 
@@ -484,16 +501,18 @@ def _reconcile_seeds(groups: Sequence[Mapping[str, Any]], seeds: Sequence[PriorS
                     matched_groups.add(str(group["group_id"]))
                     matched_members.add(str(member["member_id"]))
         rediscovered = len(matched_members) >= seed.minimum_matches and bool(matched_groups)
-        reconciled.append({
-            "seed_id": seed.seed_id,
-            "status": "REDISCOVERED" if rediscovered else "NOT_REDISCOVERED",
-            "candidate_group_ids": sorted(matched_groups),
-            "explanation": (
-                "Candidate inventory contains the minimum reviewed seed membership."
-                if rediscovered
-                else f"Only {len(matched_members)} candidate members matched; {seed.minimum_matches} are required under {_ALGORITHM_VERSION}."
-            ),
-        })
+        reconciled.append(
+            {
+                "seed_id": seed.seed_id,
+                "status": "REDISCOVERED" if rediscovered else "NOT_REDISCOVERED",
+                "candidate_group_ids": sorted(matched_groups),
+                "explanation": (
+                    "Candidate inventory contains the minimum reviewed seed membership."
+                    if rediscovered
+                    else f"Only {len(matched_members)} candidate members matched; {seed.minimum_matches} are required under {_ALGORITHM_VERSION}."
+                ),
+            }
+        )
     return sorted(reconciled, key=lambda item: item["seed_id"])
 
 
@@ -528,10 +547,9 @@ def discover_duplication_candidates(
         constants.extend(_constant_records(path, tree))
     groups = _callable_groups(callable_records) + _constant_groups(constants)
     groups = sorted(groups, key=lambda item: (item["kind"], item["group_id"]))
-    source_tree_digest = _digest([
-        {"path": path, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
-        for path, text in sorted(sources.items())
-    ])
+    source_tree_digest = _digest(
+        [{"path": path, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()} for path, text in sorted(sources.items())]
+    )
     inventory: dict[str, Any] = {
         "schema_version": _INVENTORY_SCHEMA_VERSION,
         "algorithm_version": _ALGORITHM_VERSION,
@@ -602,10 +620,7 @@ def verify_duplication_audit(
     if audit.get("inventory_digest") != inventory.get("inventory_digest"):
         raise ValueError("duplication audit inventory digest mismatch")
 
-    expected_frozen = {
-        path: _lf_normalized_text_digest(payload)
-        for path, payload in frozen_artifact_bytes.items()
-    }
+    expected_frozen = {path: _lf_normalized_text_digest(payload) for path, payload in frozen_artifact_bytes.items()}
     recorded_frozen = {item["path"]: item["sha256"] for item in audit["frozen_task12_artifacts"]}
     if recorded_frozen != expected_frozen:
         raise ValueError("frozen Task 12 artifact digest mismatch")
@@ -730,22 +745,25 @@ def render_duplication_markdown(inventory: Mapping[str, Any], audit: Mapping[str
         lines.append(
             f"| `{exclusion['exclusion_id']}` | `{exclusion['owner']}` | {len(exclusion['matched_paths'])} | {exclusion['reason']} |"
         )
-    lines.extend((
-        "",
-        "## Raw candidate groups",
-        "",
-        f"Raw groups: **{audit['counts']['raw_groups']}**; confirmed partitions: "
-        f"**{audit['counts']['confirmed_partitions']}**.",
-        "",
-        "| Raw group | Kind | Members | Join basis |",
-        "|---|---|---:|---|",
-    ))
+    lines.extend(
+        (
+            "",
+            "## Raw candidate groups",
+            "",
+            f"Raw groups: **{audit['counts']['raw_groups']}**; confirmed partitions: **{audit['counts']['confirmed_partitions']}**.",
+            "",
+            "| Raw group | Kind | Members | Join basis |",
+            "|---|---|---:|---|",
+        )
+    )
     for group in inventory["candidate_groups"]:
         lines.append(
             f"| `{group['group_id']}` | `{group['kind']}` | {len(group['members'])} | "
             f"{', '.join(f'`{reason}`' for reason in group['join_reasons'])} |"
         )
-    lines.extend(("", "## Reviewed partitions", "", "| Partition | Raw group | Disposition | Members | Rationale |", "|---|---|---|---:|---|"))
+    lines.extend(
+        ("", "## Reviewed partitions", "", "| Partition | Raw group | Disposition | Members | Rationale |", "|---|---|---|---:|---|")
+    )
     for partition in audit["reviewed_partitions"]:
         lines.append(
             f"| `{partition['partition_id']}` | `{partition['raw_group_id']}` | "

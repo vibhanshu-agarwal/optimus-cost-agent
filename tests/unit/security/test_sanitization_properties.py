@@ -109,8 +109,26 @@ def test_text_is_unchanged_unless_a_rule_fired(text):
 # rule counter -- this catches an over-redaction that also increments a counter, which the
 # counter-consistency check above would miss.
 _SAFE_WORDS = [
-    "the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "hello", "world",
-    "alpha", "beta", "gamma", "report", "value", "result", "done", "ready", "note", "item",
+    "the",
+    "quick",
+    "brown",
+    "fox",
+    "jumps",
+    "over",
+    "lazy",
+    "dog",
+    "hello",
+    "world",
+    "alpha",
+    "beta",
+    "gamma",
+    "report",
+    "value",
+    "result",
+    "done",
+    "ready",
+    "note",
+    "item",
 ]
 _known_benign = st.lists(st.sampled_from(_SAFE_WORDS), min_size=1, max_size=20).map(" ".join)
 
@@ -134,9 +152,7 @@ def test_documented_counterexamples_behave_correctly():
 # The whitespace assignment rule (on under the evidence and workspace policies), both directions (#584).
 _WS_POLICIES = st.sampled_from([EVIDENCE_REDACTION_POLICY, WORKSPACE_SUBJECT_SANITIZATION_POLICY])
 _WS_KEYWORDS = st.sampled_from(["token", "password", "secret", "credential", "api_key", "api-key", "TOKEN", "Password"])
-_WS_FORMS = st.sampled_from(
-    ["{kw} {v}", "{kw} is {v}", "{kw} was {v}", "{kw} = {v}", "{kw} : {v}", "{kw} is: {v}", "{kw} was = {v}"]
-)
+_WS_FORMS = st.sampled_from(["{kw} {v}", "{kw} is {v}", "{kw} was {v}", "{kw} = {v}", "{kw} : {v}", "{kw} is: {v}", "{kw} was = {v}"])
 # Function words that are not a bare copula ("token is X" is an assignment); a test-local list, independent of the rule's.
 _FUNCTION_WORDS = st.sampled_from(["not", "for", "and", "or", "the", "of", "to", "in", "never", "is not", "was not"])
 _SEPARATOR_FORMS = st.sampled_from(["{kw} = {v}", "{kw} : {v}", "{kw} is: {v}", "{kw} was = {v}", "{kw} is : {v}"])

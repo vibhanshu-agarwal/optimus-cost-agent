@@ -108,9 +108,7 @@ def test_router_pipeline_stages_and_fallback_attempts_are_reported() -> None:
         ("invalid", "cost"),
     ],
 )
-def test_parse_openai_chat_completion_rejects_invalid_provider_cost(
-    cost: object, error: str
-) -> None:
+def test_parse_openai_chat_completion_rejects_invalid_provider_cost(cost: object, error: str) -> None:
     body = _openrouter_body()
     usage = body["usage"]
     assert isinstance(usage, dict)
@@ -140,9 +138,7 @@ def test_parse_openai_chat_completion_rejects_absent_provider_cost() -> None:
         (("id",), "", "id"),
     ],
 )
-def test_parse_openai_chat_completion_rejects_malformed_required_fields(
-    path: tuple[str | int, ...], value: object, error: str
-) -> None:
+def test_parse_openai_chat_completion_rejects_malformed_required_fields(path: tuple[str | int, ...], value: object, error: str) -> None:
     body = _openrouter_body()
     target: object = body
     for segment in path[:-1]:
@@ -173,7 +169,9 @@ def test_a_reply_shape_problem_keeps_the_usage_beside_its_reason(path: tuple[str
 
     result = parse_openai_chat_completion(body, _openrouter_headers(), requested_model="claude-haiku")
     assert (result.content_error, result.output_text) == (error, "")
-    assert result.cost_usd == parse_openai_chat_completion(_openrouter_body(), _openrouter_headers(), requested_model="claude-haiku").cost_usd
+    assert (
+        result.cost_usd == parse_openai_chat_completion(_openrouter_body(), _openrouter_headers(), requested_model="claude-haiku").cost_usd
+    )
 
 
 _SECOND_SELECTED = {"provider": "Google", "model": "anthropic/claude-haiku-4.5", "selected": True}
@@ -249,8 +247,14 @@ def test_token_details_stay_breakdowns_of_their_parent_counts() -> None:
     # OpenRouter usage accounting (fetched 2026-11-01, Plan 12.9 Task 0): cached tokens are a breakdown of prompt tokens
     # and reasoning tokens of completion tokens, so total = prompt + completion. The report's B1 arithmetic relies on it.
     body = _openrouter_body()
-    body["usage"] = {"prompt_tokens": 194, "completion_tokens": 30, "total_tokens": 224, "cost": "0.001",
-                     "prompt_tokens_details": {"cached_tokens": 100}, "completion_tokens_details": {"reasoning_tokens": 12}}
+    body["usage"] = {
+        "prompt_tokens": 194,
+        "completion_tokens": 30,
+        "total_tokens": 224,
+        "cost": "0.001",
+        "prompt_tokens_details": {"cached_tokens": 100},
+        "completion_tokens_details": {"reasoning_tokens": 12},
+    }
 
     result = parse_openai_chat_completion(body, _openrouter_headers(), requested_model="claude-haiku")
 

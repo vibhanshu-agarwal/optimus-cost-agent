@@ -104,7 +104,10 @@ class InProcessGateway:
     def post_json(self, request: GatewayRequest) -> dict[str, Any]:
         self.payloads.append(request.payload)
         status, body = handle_responses_request(
-            authorization_header=request.headers.get("Authorization"), request_body=request.payload, config=self.config, upstream_client=self.upstream
+            authorization_header=request.headers.get("Authorization"),
+            request_body=request.payload,
+            config=self.config,
+            upstream_client=self.upstream,
         )
         self.replies.append((status, body))
         detail = json.dumps(body, default=str)
@@ -122,7 +125,9 @@ def _client(transport) -> GatewayClient:
 
 
 def _policy(snapshot, model: str = STANDARD, *, output_cap: int = CAP) -> RoutePolicy:
-    return RoutePolicy(snapshot=snapshot, disclosure_key=disclosure_key(SHARED_SECRET), model_id=model, role="medium", output_cap=output_cap)
+    return RoutePolicy(
+        snapshot=snapshot, disclosure_key=disclosure_key(SHARED_SECRET), model_id=model, role="medium", output_cap=output_cap
+    )
 
 
 class Notices:
@@ -141,7 +146,9 @@ def _request(tmp_path: Path, mode: ExecutionMode, task: str = "Change the greeti
     return AgentRunRequest(run_id="s:1", session_id="s", task=task, workspace_root=workspace, execution_mode=mode, **extra)
 
 
-def _run(tmp_path, snapshot, model, mode, *, upstream=None, notices=None, output_cap=CAP, task="Change the greeting.", runner=None, control=None):
+def _run(
+    tmp_path, snapshot, model, mode, *, upstream=None, notices=None, output_cap=CAP, task="Change the greeting.", runner=None, control=None
+):
     upstream = upstream or ScriptedUpstream()
     gateway = InProcessGateway(snapshot, upstream)
     runner = runner or AgentRunner(gateway_client=_client(gateway), model=model)
@@ -168,7 +175,12 @@ def test_a_standard_route_is_bound_without_a_notice_and_admitted_by_the_gateway(
     [receipt] = receipts
     identity = binder.identity
     assert (receipt.requested_model, receipt.role, receipt.route, receipt.reasoning, receipt.quantizations, receipt.registry_hash) == (
-        STANDARD, "medium", ("alpha-cloud/fp8", "alpha-backup/bf16"), "high", ("fp8", "bf16"), snapshot.effective_hash
+        STANDARD,
+        "medium",
+        ("alpha-cloud/fp8", "alpha-backup/bf16"),
+        "high",
+        ("fp8", "bf16"),
+        snapshot.effective_hash,
     )
     assert identity.route == receipt.route
     assert (receipt.outcome, receipt.reported_cost_usd, receipt.gateway_usage.billing_units) == ("completed", Decimal("0.0002"), 15)
@@ -317,14 +329,18 @@ def test_a_reasonless_capacity_refusal_keeps_the_generic_refusal(tmp_path, snaps
 
     binder = _policy(snapshot).capture(session_id="s", turn_seq=1, deliver_notice=Notices())
     receipts: list[StageReceipt] = []
-    result = AgentRunner(gateway_client=Refusing(), model=STANDARD).run(_request(tmp_path, mode), stage_receipts=receipts.append, route_binder=binder)
+    result = AgentRunner(gateway_client=Refusing(), model=STANDARD).run(
+        _request(tmp_path, mode), stage_receipts=receipts.append, route_binder=binder
+    )
 
     expected = "CHAT_GATEWAY_REFUSED" if mode is ExecutionMode.CHAT else "PLANNING_GATEWAY_REFUSED"
     assert (result.stop_reason, result.cost_complete, result.total_cost_usd) == (expected, True, Decimal("0"))
     assert [(r.outcome, r.reported_cost_usd) for r in receipts] == [("rejected", Decimal("0"))]
 
 
-@pytest.mark.parametrize("mode", [ExecutionMode.CHAT, ExecutionMode.AGENT, ExecutionMode.PLAN], ids=["chat", "planning", "single-shot-plan"])
+@pytest.mark.parametrize(
+    "mode", [ExecutionMode.CHAT, ExecutionMode.AGENT, ExecutionMode.PLAN], ids=["chat", "planning", "single-shot-plan"]
+)
 def test_the_request_reading_is_the_gateways_own_complete_input_and_capacity(tmp_path, snapshot, mode) -> None:
     """Release supplement V1: without an engine, the meter reads the request actually sent with the
     same packed input, verified estimator and usable capacity as the Gateway's final guard."""
@@ -334,7 +350,9 @@ def test_the_request_reading_is_the_gateways_own_complete_input_and_capacity(tmp
 
     decisions = [
         guard_request(
-            PackedModelRequest(model_id=STANDARD, messages=(Message(role="user", content=payload["input"]),), tools_json="", output_cap=CAP),
+            PackedModelRequest(
+                model_id=STANDARD, messages=(Message(role="user", content=payload["input"]),), tools_json="", output_cap=CAP
+            ),
             snapshot,
             snapshot.effective_hash,
         )
@@ -343,7 +361,10 @@ def test_the_request_reading_is_the_gateways_own_complete_input_and_capacity(tmp
     assert decisions and all(decision.allowed for decision in decisions)
     largest = max(decisions, key=lambda decision: decision.input_tokens)
     reading = binder.largest_dispatch()
-    assert reading is not None and (reading.tokens, reading.capacity) == (largest.input_tokens, largest.usable_input) == (largest.input_tokens, 262144 - CAP)
+    assert reading is not None and (reading.tokens, reading.capacity) == (largest.input_tokens, largest.usable_input) == (
+        largest.input_tokens,
+        262144 - CAP,
+    )
 
 
 def test_an_output_cap_over_the_route_is_refused_by_the_gateway_at_no_cost(tmp_path, snapshot) -> None:
@@ -367,7 +388,9 @@ def test_applying_a_stored_plan_sends_nothing_and_needs_no_new_notice(tmp_path, 
     # into this suite (Plan 12.2 CP4 run t12-full-1).
     shell: list[list[str]] = []
     runner = AgentRunner(
-        gateway_client=_client(gateway), model=CONTRIBUTOR, shell_runner=lambda command: shell.append(command) or CompletedProcess(command, 0, "1 passed", "")
+        gateway_client=_client(gateway),
+        model=CONTRIBUTOR,
+        shell_runner=lambda command: shell.append(command) or CompletedProcess(command, 0, "1 passed", ""),
     )
     planned, _, _, notices, _ = _run(tmp_path, snapshot, CONTRIBUTOR, ExecutionMode.AGENT, runner=runner)
     assert planned.status is AgentRunStatus.AWAITING_APPROVAL and len(notices.events) == 1
@@ -417,7 +440,13 @@ def test_a_binder_for_another_model_is_refused_before_anything_is_sent(tmp_path,
     [({"output_cap": 0}, "output cap"), ({"model_id": "vendor/unknown"}, "not in the trusted registry"), ({"role": ""}, "role")],
 )
 def test_a_route_policy_needs_its_explicit_trusted_settings(snapshot, kwargs, message) -> None:
-    settings = {"snapshot": snapshot, "disclosure_key": disclosure_key(SHARED_SECRET), "model_id": STANDARD, "role": "medium", "output_cap": CAP}
+    settings = {
+        "snapshot": snapshot,
+        "disclosure_key": disclosure_key(SHARED_SECRET),
+        "model_id": STANDARD,
+        "role": "medium",
+        "output_cap": CAP,
+    }
 
     with pytest.raises(RouteIdentityError, match=message):
         RoutePolicy(**{**settings, **kwargs})

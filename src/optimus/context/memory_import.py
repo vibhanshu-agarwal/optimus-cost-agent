@@ -81,8 +81,23 @@ KIND: Final = "fact"
 CLAIM_PREFIX: Final = "claimed-origin:"
 
 # Metadata whose claims are never honoured: recorded as the claimed origin, or ignored.
-_AUTHORITY: Final = frozenset({"trust", "origin", "author", "authored-by", "approved", "approval", "approved-by", "constraint",
-                               "protected", "pinned", "kind", "type", "priority"})
+_AUTHORITY: Final = frozenset(
+    {
+        "trust",
+        "origin",
+        "author",
+        "authored-by",
+        "approved",
+        "approval",
+        "approved-by",
+        "constraint",
+        "protected",
+        "pinned",
+        "kind",
+        "type",
+        "priority",
+    }
+)
 _LINEAGE: Final = frozenset({"lineage", "evidence", "derived-from", "depends-on"})
 _ANCHORS: Final = frozenset({"file", "anchor"})
 _USER_WORDS: Final = frozenset({"user", "user-authored", "human", "yours"})
@@ -146,9 +161,14 @@ class Source:
 
     @property
     def digest(self) -> str:
-        body = {"root": self.root, "project": self.project, "mapped": self.mapped,
-                "files": [dataclasses.asdict(f) for f in self.files], "entries": [e.record() for e in self.entries],
-                "gaps": [list(g) for g in self.gaps]}
+        body = {
+            "root": self.root,
+            "project": self.project,
+            "mapped": self.mapped,
+            "files": [dataclasses.asdict(f) for f in self.files],
+            "entries": [e.record() for e in self.entries],
+            "gaps": [list(g) for g in self.gaps],
+        }
         return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")).hexdigest()
 
 
@@ -234,8 +254,7 @@ def normalized(statement: str) -> str:
 class Reader:
     """One bounded reading of an import root, for one project and mapping."""
 
-    def __init__(self, root: Path, *, project: str, mapped: str | None, sanitize: Callable[[str], str],
-                 workspace: Path | None) -> None:
+    def __init__(self, root: Path, *, project: str, mapped: str | None, sanitize: Callable[[str], str], workspace: Path | None) -> None:
         self._root, self._project, self._mapped = root, project, mapped
         self._sanitize, self._workspace = sanitize, workspace
         self._files: list[SourceFile] = []
@@ -262,8 +281,9 @@ class Reader:
             raise ImportRefused("IMPORT_ROOT_RELATIVE", "Name the import folder by its absolute path. Nothing was read.")
         linked = _linked(root)
         if linked is not None:
-            raise ImportRefused("IMPORT_ROOT_LINKED", f"{linked} is a link or reparse point, so the folder could be redirected. "
-                                "Nothing was read.")
+            raise ImportRefused(
+                "IMPORT_ROOT_LINKED", f"{linked} is a link or reparse point, so the folder could be redirected. Nothing was read."
+            )
         if not root.is_dir():
             raise ImportRefused("IMPORT_ROOT_MISSING", f"{root} is not a folder. Nothing was read.")
         self._real = Path(os.path.realpath(root))
@@ -334,7 +354,7 @@ class Reader:
         self._record("manifest.json", manifest)
         try:
             claimed = json.loads(manifest.decode("utf-8")).get("format")
-        except (UnicodeDecodeError, ValueError, AttributeError):
+        except UnicodeDecodeError, ValueError, AttributeError:
             return
         if claimed != mr.FORMAT:
             return
@@ -369,7 +389,7 @@ class Reader:
         try:
             real = Path(os.path.realpath(path))
             spelled = real.relative_to(self._real).as_posix()
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return None, "outside the folder"
         if spelled != relative:
             return None, "an alias of another path (spelled differently from the file it reaches)"
@@ -504,8 +524,13 @@ class Reader:
             recorded = self._generation.get(item)
             if recorded is None or str(recorded.get("version")) != version:
                 return refused("its id is not in the copy's entries at that version")
-            restrictive = [ref for ref in recorded.get("lineage") or () if isinstance(ref, str)
-                           and ref.startswith((memory_serving.FILE_PREFIX, memory_serving.BRANCH_PREFIX)) and _REFERENCE.fullmatch(ref)]
+            restrictive = [
+                ref
+                for ref in recorded.get("lineage") or ()
+                if isinstance(ref, str)
+                and ref.startswith((memory_serving.FILE_PREFIX, memory_serving.BRANCH_PREFIX))
+                and _REFERENCE.fullmatch(ref)
+            ]
             lineage = restrictive + [ref for ref in lineage if ref not in restrictive]  # its pins and branch come with it
         if self._sources_lost:
             return refused("a linked file could not be read, so copying from it cannot be ruled out (scan)")
@@ -544,6 +569,7 @@ def _continues(line: str | None) -> bool:
 
 # --- the durable progress log -------------------------------------------------------------------------------------------
 
+
 class ImportLog:
     """The last apply's progress for one project: `<config>/memory-import/<project>.jsonl`, one line per entry outcome, never a
     statement. Lines are flushed as they happen, so a crash leaves what was recorded; a missing `settled` line is an
@@ -558,8 +584,15 @@ class ImportLog:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         counts = _counts(preview.source.entries)
         self._apply = preview.id
-        head = {"apply": preview.id, "digest": preview.digest, "root": preview.source.root, "at_ms": int(time.time() * 1000),
-                "total": len(preview.source.entries), "planned": counts, "carried": sorted(carried)}
+        head = {
+            "apply": preview.id,
+            "digest": preview.digest,
+            "root": preview.source.root,
+            "at_ms": int(time.time() * 1000),
+            "total": len(preview.source.entries),
+            "planned": counts,
+            "carried": sorted(carried),
+        }
         # written whole beside the log, then swapped in: the last apply's record stays until the new head is on disk (Codex CP2
         # review 3, finding 2), so a crash or a failed write never loses an unresolved dispatch
         staged = self._path.with_name(f"{self._path.name}.{secrets.token_hex(6)}.tmp")
@@ -622,8 +655,15 @@ def _unresolved(records: Sequence[dict[str, Any]]) -> set[str]:
 
 def _notice_record(notice: MemoryNotice) -> dict[str, Any]:
     """The notice backlog's record (`optimus.acp.spec._notice_record`), marked as an import's so a replayed card says "Imported"."""
-    return {"imported": True, "event_id": notice.event_id, "item": notice.item, "version": notice.version, "action": notice.action,
-            "durable_state": notice.durable_state, "projection_state": notice.projection_state}
+    return {
+        "imported": True,
+        "event_id": notice.event_id,
+        "item": notice.item,
+        "version": notice.version,
+        "action": notice.action,
+        "durable_state": notice.durable_state,
+        "projection_state": notice.projection_state,
+    }
 
 
 def _counts(entries: Sequence[Entry]) -> dict[str, int]:
@@ -635,11 +675,22 @@ def _counts(entries: Sequence[Entry]) -> dict[str, int]:
 
 # --- preview and apply --------------------------------------------------------------------------------------------------
 
+
 class Importer:
     """One session's imports into its project's store. The newest preview is held in this session's RAM only."""
 
-    def __init__(self, store: Any, log: ImportLog, *, keyed: Callable[[str], str], sanitize: Callable[[str], str],
-                 workspace: Path | None, scope: str = "project", trusted: bool = True, backlog: Any = None) -> None:
+    def __init__(
+        self,
+        store: Any,
+        log: ImportLog,
+        *,
+        keyed: Callable[[str], str],
+        sanitize: Callable[[str], str],
+        workspace: Path | None,
+        scope: str = "project",
+        trusted: bool = True,
+        backlog: Any = None,
+    ) -> None:
         self._store, self._log, self._keyed, self._sanitize = store, log, keyed, sanitize
         self._backlog = backlog  # the project's durable notice backlog (`memory_recovery.NoticeBacklog`), or None
         self._workspace, self._scope, self._trusted = workspace, scope, trusted
@@ -657,8 +708,10 @@ class Importer:
 
     def preview(self, root: Path, mapped: str | None) -> Preview:
         if mapped is not None and (mapped == self._store.project or not _REFERENCE.fullmatch(mapped)):
-            raise ImportRefused("IMPORT_MAPPING", "Map one other project by its id (`--map <project>`); this project's own "
-                                "entries need no mapping. Nothing was read.")
+            raise ImportRefused(
+                "IMPORT_MAPPING",
+                "Map one other project by its id (`--map <project>`); this project's own entries need no mapping. Nothing was read.",
+            )
         source = self._read(root, mapped)
         digest = source.digest
         self._preview = Preview("imp-" + secrets.token_hex(6), source, digest, time.monotonic())
@@ -668,12 +721,15 @@ class Importer:
         """The preview `preview_id` names, if this session holds it and it is fresh: any other is refused."""
         held = self._preview
         if not _PREVIEW_ID.fullmatch(preview_id) or held is None or held.id != preview_id:
-            raise ImportRefused("IMPORT_PREVIEW_UNKNOWN", f"This session holds no import preview `{preview_id[:20]}`. Run "
-                                "`/memory import <folder>` here first. Nothing was changed.")
+            raise ImportRefused(
+                "IMPORT_PREVIEW_UNKNOWN",
+                f"This session holds no import preview `{preview_id[:20]}`. Run `/memory import <folder>` here first. Nothing was changed.",
+            )
         if time.monotonic() - held.made > PREVIEW_SECONDS:
             self._preview = None
-            raise ImportRefused("IMPORT_PREVIEW_STALE", "That preview is over 30 minutes old. Run `/memory import <folder>` "
-                                "again. Nothing was changed.")
+            raise ImportRefused(
+                "IMPORT_PREVIEW_STALE", "That preview is over 30 minutes old. Run `/memory import <folder>` again. Nothing was changed."
+            )
         return held
 
     def key(self, source: Source, entry: Entry) -> str:
@@ -697,8 +753,11 @@ class Importer:
         source = preview.source
         again = self._read(Path(source.root), source.mapped)
         if again.digest != preview.digest:
-            raise ImportRefused("IMPORT_SOURCE_CHANGED", "The folder changed since the preview, so nothing was imported. Run "
-                                "`/memory import <folder>` again to see what it holds now.")
+            raise ImportRefused(
+                "IMPORT_SOURCE_CHANGED",
+                "The folder changed since the preview, so nothing was imported. Run "
+                "`/memory import <folder>` again to see what it holds now.",
+            )
         counts = {"confirmed": 0, "uncertain": 0, "duplicate": 0, "skipped": 0, "refused": 0, "off": 0}
         notices: list[tuple[MemoryNotice, str]] = []
 
@@ -716,7 +775,7 @@ class Importer:
                 return None
             try:
                 self._backlog.add([_notice_record(notice)])
-            except (OSError, RecoveryError):
+            except OSError, RecoveryError:
                 return "the notice backlog could not be written"
             return None
 
@@ -741,7 +800,7 @@ class Importer:
                 known = self._known()
             except OSError:
                 return stopped("the progress log could not be written")
-            except (MemoryStoreUnavailable, MemoryStoreRefused):
+            except MemoryStoreUnavailable, MemoryStoreRefused:
                 return stopped("the store stopped answering")
             renewed = time.monotonic()  # after the listing, which may take a while
             for entry in source.entries:
@@ -755,7 +814,7 @@ class Importer:
                         renewed = time.monotonic()
                 except OSError:
                     return stopped("the progress log could not be written")
-                except (MemoryStoreUnavailable, MemoryStoreRefused):
+                except MemoryStoreUnavailable, MemoryStoreRefused:
                     return stopped("the project's write lease could not be kept")
                 stop = None
                 try:
@@ -806,17 +865,28 @@ class Importer:
             if cursor is None:
                 return known
 
-    def _one(self, token: int, source: Source, entry: Entry, known: dict[str, str], reconciled: Collection[str] = ()
-             ) -> tuple[str, dict[str, Any], MemoryNotice | None]:
+    def _one(
+        self, token: int, source: Source, entry: Entry, known: dict[str, str], reconciled: Collection[str] = ()
+    ) -> tuple[str, dict[str, Any], MemoryNotice | None]:
         words = normalized(entry.statement)
-        candidate = MemoryCandidate(source.project, self._scope, TRUST, KIND, "assertion", entry.statement, title_of(entry.statement),
-                                    evidence=entry.lineage, idempotency_key=self.key(source, entry))
-        verdict = HostVerdict(workspace_trusted=self._trusted, scope_valid=True, spans_verified=True, lineage_complete=True,
-                              scans_passed=True)  # scanned when read; the source is re-read and unchanged
+        candidate = MemoryCandidate(
+            source.project,
+            self._scope,
+            TRUST,
+            KIND,
+            "assertion",
+            entry.statement,
+            title_of(entry.statement),
+            evidence=entry.lineage,
+            idempotency_key=self.key(source, entry),
+        )
+        verdict = HostVerdict(
+            workspace_trusted=self._trusted, scope_valid=True, spans_verified=True, lineage_complete=True, scans_passed=True
+        )  # scanned when read; the source is re-read and unchanged
         decision = memory_gate.admit(candidate, verdict)
         if decision.outcome != "append" or decision.draft is None or decision.draft.action != "admit":
             return "refused", {"code": decision.reason}, None
-        named = next((ref[len("import-of:"):] for ref in entry.lineage if ref.startswith("import-of:")), None)
+        named = next((ref[len("import-of:") :] for ref in entry.lineage if ref.startswith("import-of:")), None)
         if named is not None:  # an entry from a copy naming an item: never older than the store's own state of it
             item, _, version = named.partition("@")
             current = self._store.read(item)
@@ -856,16 +926,29 @@ class Importer:
         counts["uncertain"] = len(_unresolved(records))  # sent with no known result, this apply's or carried from earlier ones
         remaining = head["total"] - len({r["locator"] for r in mine if "locator" in r})
         when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(head["at_ms"] / 1000))
-        words = [f"{counts.get(name, 0)} {label}" for name, label in
-                 (("confirmed", "confirmed"), ("duplicate", "already present"), ("skipped", "skipped (inactive at the source)"),
-                  ("off", "off"), ("refused", "refused"), ("uncertain", "uncertain (not confirmed on disk)"))]
+        words = [
+            f"{counts.get(name, 0)} {label}"
+            for name, label in (
+                ("confirmed", "confirmed"),
+                ("duplicate", "already present"),
+                ("skipped", "skipped (inactive at the source)"),
+                ("off", "off"),
+                ("refused", "refused"),
+                ("uncertain", "uncertain (not confirmed on disk)"),
+            )
+        ]
         from optimus.acp.memory_notices import escape_text
 
-        text = (f"Last import `{head['apply']}` from {escape_text(str(head['root']), 200)}, {when}: " + ", ".join(words)
-                + f"; {max(remaining, 0)} remaining.")
+        text = (
+            f"Last import `{head['apply']}` from {escape_text(str(head['root']), 200)}, {when}: "
+            + ", ".join(words)
+            + f"; {max(remaining, 0)} remaining."
+        )
         if not settled:
-            text += (" It was interrupted. Run `/memory import <folder>` and apply again: entries already saved are recognised and "
-                     "skipped, never saved twice.")
+            text += (
+                " It was interrupted. Run `/memory import <folder>` and apply again: entries already saved are recognised and "
+                "skipped, never saved twice."
+            )
         elif counts.get("uncertain"):
             text += " Apply the same folder again to finish the uncertain ones: a retry never saves anything twice."
         return text
@@ -878,25 +961,37 @@ def preview_text(preview: Preview, *, project: str, page: int = 1) -> str:
 
     source = preview.source
     counts = _counts(source.entries)
-    mapping = (f"entries of project `{source.mapped}` are mapped into this project (`{project}`)" if source.mapped
-               else f"only entries of this project (`{project}`) are taken; map one other project with `--map <project>`")
-    lines = [f"Import preview `{preview.id}` of {escape_text(source.root, 200)}, page {page} of {preview.pages}: "
-             f"{len(source.files)} file(s) read, {counts['import']} to import as optional imported context (never as your own "
-             f"items), {counts['skipped']} skipped, {counts['refused']} refused. Mapping: {mapping}. Nothing is saved until you "
-             f"have seen every page and run `/memory import apply {preview.id}` and confirm."]
-    for entry in source.entries[(page - 1) * PAGE:page * PAGE]:
+    mapping = (
+        f"entries of project `{source.mapped}` are mapped into this project (`{project}`)"
+        if source.mapped
+        else f"only entries of this project (`{project}`) are taken; map one other project with `--map <project>`"
+    )
+    lines = [
+        f"Import preview `{preview.id}` of {escape_text(source.root, 200)}, page {page} of {preview.pages}: "
+        f"{len(source.files)} file(s) read, {counts['import']} to import as optional imported context (never as your own "
+        f"items), {counts['skipped']} skipped, {counts['refused']} refused. Mapping: {mapping}. Nothing is saved until you "
+        f"have seen every page and run `/memory import apply {preview.id}` and confirm."
+    ]
+    for entry in source.entries[(page - 1) * PAGE : page * PAGE]:
         shown = escape_text(entry.statement, MAX_STATEMENT_CHARS) if entry.statement else ""
         what = {"import": "import", "skipped": "skip", "refused": "refuse"}[entry.disposition]
-        lines.append(f"- {escape_text(entry.locator, 120)}: {what}" + (f" “{shown}”" if shown else "")
-                     + (f" ({entry.reason})" if entry.reason else "")
-                     + (f" · claims origin {entry.claimed}, kept as imported" if entry.claimed != "unavailable" else ""))
+        lines.append(
+            f"- {escape_text(entry.locator, 120)}: {what}"
+            + (f" “{shown}”" if shown else "")
+            + (f" ({entry.reason})" if entry.reason else "")
+            + (f" · claims origin {entry.claimed}, kept as imported" if entry.claimed != "unavailable" else "")
+        )
     preview.shown.add(page)
     unseen = sorted(set(range(1, preview.pages + 1)) - preview.shown)
     if unseen:
-        lines.append(f"Pages not shown yet: {', '.join(map(str, unseen[:20]))}{' …' if len(unseen) > 20 else ''}. See each with "
-                     f"`/memory import show {preview.id} <page>`.")
+        lines.append(
+            f"Pages not shown yet: {', '.join(map(str, unseen[:20]))}{' …' if len(unseen) > 20 else ''}. See each with "
+            f"`/memory import show {preview.id} <page>`."
+        )
     if source.gaps and page == 1:
-        lines.append("Not read (coverage gaps): " + "; ".join(f"{escape_text(name, 80)}: {why}" for name, why in source.gaps[:50])
-                     + (f"; and {len(source.gaps) - 50} more" if len(source.gaps) > 50 else ""))
+        lines.append(
+            "Not read (coverage gaps): "
+            + "; ".join(f"{escape_text(name, 80)}: {why}" for name, why in source.gaps[:50])
+            + (f"; and {len(source.gaps) - 50} more" if len(source.gaps) > 50 else "")
+        )
     return "\n".join(lines)
-

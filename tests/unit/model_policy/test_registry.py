@@ -130,9 +130,7 @@ def test_the_loader_rejects_ambiguous_or_executable_yaml(tmp_path: Path, label: 
 
 
 def test_anchor_like_characters_inside_ordinary_text_are_fine(tmp_path: Path) -> None:
-    text = _edited(
-        'policy_version: "fixture-1"', 'policy_version: "fixture-1 & not *an* alias, <<: or !tag"'
-    )
+    text = _edited('policy_version: "fixture-1"', 'policy_version: "fixture-1 & not *an* alias, <<: or !tag"')
     snapshot = load_registry(_write(tmp_path, "defaults.yaml", text), None)
     assert snapshot.policy.policy_version == "fixture-1 & not *an* alias, <<: or !tag"
 
@@ -149,8 +147,11 @@ def test_anchor_like_characters_inside_ordinary_text_are_fine(tmp_path: Path) ->
         ('input_usd_per_million: "0.10"', 'input_usd_per_million: ".inf"'),
         ('input_usd_per_million: "0.10"', 'input_usd_per_million: "NaN"'),
         ("    origin: china\n", "    origin: atlantis\n"),
-        ("    data_use: {provider_may_train_on_inputs: \"no\", disclosure: none}\n", ""),
-        ("      estimator: fixture-bytes\n      endpoints:\n        - {provider: alpha-cloud", "      endpoints:\n        - {provider: alpha-cloud"),
+        ('    data_use: {provider_may_train_on_inputs: "no", disclosure: none}\n', ""),
+        (
+            "      estimator: fixture-bytes\n      endpoints:\n        - {provider: alpha-cloud",
+            "      endpoints:\n        - {provider: alpha-cloud",
+        ),
         ("context_ceiling_tokens: 262144\n", "context_ceiling_tokens: true\n"),
         ("context_ceiling_tokens: 262144\n", "context_ceiling_tokens: 262144.0\n"),
         ("context_ceiling_tokens: 262144\n", 'context_ceiling_tokens: "262144"\n'),
@@ -163,9 +164,24 @@ def test_anchor_like_characters_inside_ordinary_text_are_fine(tmp_path: Path) ->
         ("context_window_tokens: 300000,", 'context_window_tokens: "300000",'),
     ],
     ids=[
-        "unknown-top-field", "unknown-model-field", "negative-price", "infinite-price", "nan-price", "unknown-origin",
-        "missing-data-use", "missing-route-estimator", "bool-count", "float-count", "quoted-count", "float-framing",
-        "bool-schema-version", "quoted-flag", "integer-flag", "whitespace-model-id", "float-max-output", "quoted-window",
+        "unknown-top-field",
+        "unknown-model-field",
+        "negative-price",
+        "infinite-price",
+        "nan-price",
+        "unknown-origin",
+        "missing-data-use",
+        "missing-route-estimator",
+        "bool-count",
+        "float-count",
+        "quoted-count",
+        "float-framing",
+        "bool-schema-version",
+        "quoted-flag",
+        "integer-flag",
+        "whitespace-model-id",
+        "float-max-output",
+        "quoted-window",
     ],
 )
 def test_the_schema_rejects_unknown_fields_bad_numbers_and_missing_facts(tmp_path: Path, old: str, new: str) -> None:
@@ -322,7 +338,9 @@ def test_a_route_without_reasoning_levels_needs_no_level(tmp_path: Path) -> None
 
 
 def test_a_reasoning_level_the_request_cannot_express_is_not_eligible(tmp_path: Path) -> None:
-    text = _edited("reasoning_levels: [low, high]}\n    default_reasoning: high", "reasoning_levels: [low, turbo]}\n    default_reasoning: turbo")
+    text = _edited(
+        "reasoning_levels: [low, high]}\n    default_reasoning: high", "reasoning_levels: [low, turbo]}\n    default_reasoning: turbo"
+    )
     snapshot = load_registry(_write(tmp_path, "a.yaml", text), None)
     assert [i.model_id for i in _issues(snapshot, "REASONING_NOT_EXPRESSIBLE")] == ["cn/alpha"]
     assert select_eligible_models(snapshot, Role.MEDIUM) == ("us/beta",)
@@ -365,7 +383,9 @@ def _receipt(**changes: str) -> str:
 def _with_receipt(tmp_path: Path, receipt: str):
     """cn/alpha assigned the summarizer role, with `receipt` as its only summary receipt."""
     text = _edited("roles:\n  medium: [us/beta, cn/alpha]\n", "roles:\n  medium: [us/beta, cn/alpha]\n  summarizer: [cn/alpha]\n")
-    anchor = "      - {provider: alpha-cloud/fp8, quantization: fp8, context_window_tokens: 300000, max_output_tokens: 32768, verified: true}\n"
+    anchor = (
+        "      - {provider: alpha-cloud/fp8, quantization: fp8, context_window_tokens: 300000, max_output_tokens: 32768, verified: true}\n"
+    )
     assert text.count(anchor) == 1
     return load_registry(_write(tmp_path, "defaults.yaml", text.replace(anchor, anchor + receipt, 1)), None)
 
@@ -398,7 +418,9 @@ def test_a_receipt_bound_to_every_qualification_key_makes_the_summarizer_eligibl
         {"reasoning": "low"},
         {"fixture_digest": '"' + "0" * 64 + '"'},
         # A receipt for the superseded fixture v1 (1,200-token output cap) never qualifies v2.
-        {"fixture_digest": '"10eafc91d3ca0025887e82ecf08136218bb1e886bfc5b627d72688fce8efd960"'},  # pragma: allowlist secret - public fixture digest
+        {
+            "fixture_digest": '"10eafc91d3ca0025887e82ecf08136218bb1e886bfc5b627d72688fce8efd960"'
+        },  # pragma: allowlist secret - public fixture digest
         {"prompt_digest": '"' + "0" * 64 + '"'},
         {"validator": "context-summary-validator-v0"},
         # A receipt judged by a lexical validator never qualifies under the offline assessment, even for the
@@ -408,7 +430,21 @@ def test_a_receipt_bound_to_every_qualification_key_makes_the_summarizer_eligibl
         {"validator": "context-summary-validator-v5"},
         {"validator": "context-summary-validator-v6"},
     ],
-    ids=["model", "format", "route", "quantization", "quantization-unrecorded", "reasoning", "fixture", "fixture-v1", "prompt", "validator", "validator-v4", "validator-v5", "validator-v6"],
+    ids=[
+        "model",
+        "format",
+        "route",
+        "quantization",
+        "quantization-unrecorded",
+        "reasoning",
+        "fixture",
+        "fixture-v1",
+        "prompt",
+        "validator",
+        "validator-v4",
+        "validator-v5",
+        "validator-v6",
+    ],
 )
 def test_changing_any_qualification_key_withdraws_eligibility(tmp_path: Path, changes) -> None:
     snapshot = _with_receipt(tmp_path, _receipt(**changes))
@@ -419,25 +455,34 @@ def test_changing_any_qualification_key_withdraws_eligibility(tmp_path: Path, ch
 def test_the_reviewer_is_dormant_and_the_classifier_needs_its_own_reserve(tmp_path: Path) -> None:
     """Plan 12.4 v7 Design 1: the classifier is active wherever a composition assigns it, and like any active role it
     needs its reserve; the reviewer stays dormant (ADR-008)."""
-    text = _edited("roles:\n  medium: [us/beta, cn/alpha]\n", "roles:\n  medium: [us/beta, cn/alpha]\n  reviewer: [us/beta]\n  classifier: [cn/alpha]\n")
+    text = _edited(
+        "roles:\n  medium: [us/beta, cn/alpha]\n",
+        "roles:\n  medium: [us/beta, cn/alpha]\n  reviewer: [us/beta]\n  classifier: [cn/alpha]\n",
+    )
     snapshot = load_registry(_write(tmp_path, "defaults.yaml", text), None)
     assert select_eligible_models(snapshot, Role.REVIEWER) == ()
     assert select_eligible_models(snapshot, Role.CLASSIFIER) == ()
     assert {i.role for i in _issues(snapshot, "RESERVE_UNSET")} == {Role.CLASSIFIER}
     assert _issues(snapshot, "ROLE_DORMANT") == []
 
-    reserved = load_registry(_write(tmp_path, "reserved.yaml", text.replace("  reviewer: 8192\n", "  reviewer: 8192\n  classifier: 256\n")), None)
+    reserved = load_registry(
+        _write(tmp_path, "reserved.yaml", text.replace("  reviewer: 8192\n", "  reviewer: 8192\n  classifier: 256\n")), None
+    )
     assert select_eligible_models(reserved, Role.CLASSIFIER) == ("cn/alpha",)
 
 
 def test_a_classifier_window_need_only_reach_the_classifier_request_bound(tmp_path: Path) -> None:
     """A classifier's window is measured against its complete-request bound (8,192), not the global ceiling."""
     text = _edited("roles:\n  medium: [us/beta, cn/alpha]\n", "roles:\n  medium: [us/beta, cn/alpha]\n  classifier: [cn/alpha]\n")
-    text = text.replace("  reviewer: 8192\n", "  reviewer: 8192\n  classifier: 256\n").replace("context_window_tokens: 300000", "context_window_tokens: 32768")
+    text = text.replace("  reviewer: 8192\n", "  reviewer: 8192\n  classifier: 256\n").replace(
+        "context_window_tokens: 300000", "context_window_tokens: 32768"
+    )
     snapshot = load_registry(_write(tmp_path, "small.yaml", text), None)
     assert select_eligible_models(snapshot, Role.CLASSIFIER) == ("cn/alpha",)
     assert "cn/alpha" not in select_eligible_models(snapshot, Role.MEDIUM)  # the same window is below the global ceiling
-    too_small = load_registry(_write(tmp_path, "tiny.yaml", text.replace("context_window_tokens: 32768", "context_window_tokens: 8191")), None)
+    too_small = load_registry(
+        _write(tmp_path, "tiny.yaml", text.replace("context_window_tokens: 32768", "context_window_tokens: 8191")), None
+    )
     assert select_eligible_models(too_small, Role.CLASSIFIER) == ()
 
 
@@ -470,8 +515,9 @@ def test_crossed_prices_need_a_declared_role_blend(tmp_path: Path) -> None:
 
 
 def test_an_exact_price_tie_prefers_the_china_origin(tmp_path: Path) -> None:
-    tied = _edited('{input_usd_per_million: "0.20", output_usd_per_million: "0.80"}',
-                            '{input_usd_per_million: "0.10", output_usd_per_million: "0.40"}')
+    tied = _edited(
+        '{input_usd_per_million: "0.20", output_usd_per_million: "0.80"}', '{input_usd_per_million: "0.10", output_usd_per_million: "0.40"}'
+    )
     snapshot = load_registry(_write(tmp_path, "tied.yaml", tied), None)
     assert select_eligible_models(snapshot, Role.MEDIUM) == ("cn/alpha", "us/beta")
 
@@ -501,7 +547,11 @@ def test_the_shipped_defaults_keep_the_frozen_role_order() -> None:
     assert ordered_assignments(snapshot, Role.EASY) == ("anthropic/claude-haiku-5.5",)
     assert ordered_assignments(snapshot, Role.SUMMARIZER) == ("anthropic/claude-haiku-5.5",)
     # Terra is cheapest; Kimi K3.1 Pro and Sonnet 5.5 tie at $2 / $10, and a tie prefers the China origin.
-    assert ordered_assignments(snapshot, Role.REVIEWER) == ("openai/gpt-6.1-terra", "moonshotai/kimi-k3.1-pro", "anthropic/claude-sonnet-5.5")
+    assert ordered_assignments(snapshot, Role.REVIEWER) == (
+        "openai/gpt-6.1-terra",
+        "moonshotai/kimi-k3.1-pro",
+        "anthropic/claude-sonnet-5.5",
+    )
 
 
 def test_the_shipped_defaults_list_without_granting_roles() -> None:

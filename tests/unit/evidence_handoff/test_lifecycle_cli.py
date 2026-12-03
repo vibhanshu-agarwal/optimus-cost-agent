@@ -144,11 +144,8 @@ def test_parser_accepts_only_implemented_docker_backend_id(tmp_path: Path) -> No
     assert raised.value.code != 0
 
     with pytest.raises(SystemExit) as raised_unknown:
-        parser.parse_args(
-            _required_status_argv(tmp_path, password_file, "--backend-id", "native-windows")
-        )
+        parser.parse_args(_required_status_argv(tmp_path, password_file, "--backend-id", "native-windows"))
     assert raised_unknown.value.code != 0
-
 
 
 def test_a_lifecycle_lock_held_elsewhere_is_a_bounded_error_and_exit_2(tmp_path: Path, capsys, monkeypatch) -> None:
@@ -161,9 +158,23 @@ def test_a_lifecycle_lock_held_elsewhere_is_a_bounded_error_and_exit_2(tmp_path:
     password_file = tmp_path / "admin.password"
     password_file.write_text("cli-admin-password-canary-value\n", encoding="utf-8")
     lock = tmp_path / "lifecycle.lock"
-    argv = ["status", "--control-root", str(roots["control"]), "--lock-path", str(lock), "--capture-root", str(roots["capture"]),
-            "--staging-root", str(roots["staging"]), "--quarantine-root", str(roots["quarantine"]), "--forbidden-root",
-            str(roots["forbidden"]), "--admin-password-file", str(password_file)]
+    argv = [
+        "status",
+        "--control-root",
+        str(roots["control"]),
+        "--lock-path",
+        str(lock),
+        "--capture-root",
+        str(roots["capture"]),
+        "--staging-root",
+        str(roots["staging"]),
+        "--quarantine-root",
+        str(roots["quarantine"]),
+        "--forbidden-root",
+        str(roots["forbidden"]),
+        "--admin-password-file",
+        str(password_file),
+    ]
     with optimus_file_lock.held(lock, wait=0):
         code = lifecycle_cli.main(argv)
     captured = capsys.readouterr()

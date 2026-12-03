@@ -38,9 +38,7 @@ def _sealed_replay():
     from tools.plan1126_runtime_audit.replay import SealedObservations
 
     root = Path(__file__).resolve().parents[3]
-    payload = _json.loads(
-        (root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8")
-    )
+    payload = _json.loads((root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8"))
     return SealedObservations.from_sealed(payload)
 
 
@@ -93,11 +91,7 @@ def _lexical_semantic_oracle(source: SourceTree) -> set[_LexicalSemanticSite]:
 
 
 def _sealed_payload():
-    return json.loads(
-        (Path(__file__).resolve().parents[3] / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    return json.loads((Path(__file__).resolve().parents[3] / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8"))
 
 
 def _sealed_observations():
@@ -117,10 +111,7 @@ def test_semantic_inventory_is_independent_complete_and_not_seeded() -> None:
     source = _immutable_source(_MERGED, module.H7_SOURCE_PATHS)
     inventory = module.discover_semantic_inventory(source)
 
-    actual = {
-        _LexicalSemanticSite(site.path, site.line, site.site_kind)
-        for site in inventory.sites
-    }
+    actual = {_LexicalSemanticSite(site.path, site.line, site.site_kind) for site in inventory.sites}
     assert actual == _lexical_semantic_oracle(source)
     assert inventory.site_count == len(actual) > 0
     assert inventory.expected_site_count is None
@@ -131,7 +122,9 @@ def test_semantic_inventory_is_independent_complete_and_not_seeded() -> None:
     assert all(site.category.value == "CANCELLATION_DEADLINE" for site in cancelled)
     assert all(site.public_output == "NO_WIRE_OUTPUT" for site in cancelled)
 
-    fixture = SourceTree({"src/optimus/acp/errors.py": '''
+    fixture = SourceTree(
+        {
+            "src/optimus/acp/errors.py": """
 LOCAL_INPUT = -32600
 def error_response(request_id, error):
     return error
@@ -140,11 +133,16 @@ def select():
         return JsonRpcError(code=LOCAL_INPUT, message="invalid")
     except LookupError:
         return None
-'''})
+"""
+        }
+    )
     fixture_inventory = module.discover_semantic_inventory(fixture)
     assert fixture_inventory.site_count == 4
     assert {site.site_kind for site in fixture_inventory.sites} == {
-        "NAMED_ERROR_CONSTANT", "PUBLIC_OUTPUT_BUILDER", "WIRE_ERROR_SELECTION", "EXCEPTION_SELECTION",
+        "NAMED_ERROR_CONSTANT",
+        "PUBLIC_OUTPUT_BUILDER",
+        "WIRE_ERROR_SELECTION",
+        "EXCEPTION_SELECTION",
     }
 
 
@@ -180,7 +178,8 @@ def test_eight_categories_execute_100_real_sanitizer_cases_each() -> None:
 
 def test_h6_h7_artifact_recomputes_coverage_findings_and_scope_out_debt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = _semantic_module()
-    artifact = module.build_h7_audit_artifact(replay=_sealed_replay(),
+    artifact = module.build_h7_audit_artifact(
+        replay=_sealed_replay(),
         merged=_cumulative_source(_MERGED, module.H7_SOURCE_PATHS),
         overlay=_cumulative_source(_OVERLAY, module.H7_SOURCE_PATHS),
         merged_commit=_MERGED,

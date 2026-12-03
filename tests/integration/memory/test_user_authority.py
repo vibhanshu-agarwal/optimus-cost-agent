@@ -24,8 +24,19 @@ from tests.integration.memory.test_store import _project
 pytestmark = [pytest.mark.requires_plan12_memory_redis]
 
 RULE = "From now on, new tests should use plain pytest asserts."
-PROPOSED = json.dumps({"candidates": [{"speech_act": "preference", "kind": "preference", "title": "test style", "statement": RULE,
-                                       "spans": [{"block": "b-1", "start": 0, "end": len(RULE)}]}]})
+PROPOSED = json.dumps(
+    {
+        "candidates": [
+            {
+                "speech_act": "preference",
+                "kind": "preference",
+                "title": "test style",
+                "statement": RULE,
+                "spans": [{"block": "b-1", "start": 0, "end": len(RULE)}],
+            }
+        ]
+    }
+)
 
 
 def _service(provisioned: Provisioned, journal: Path) -> memory_store.MemoryStoreService:
@@ -61,15 +72,25 @@ class _Upstream:
     def bind(self, _turn_id: str) -> Any:
         def call(*, prompt: str, max_output_tokens: int, purpose: str) -> SummarizerResponse:
             self.calls += 1
-            return SummarizerResponse(text=self.replies.pop(0), finish_status="stop",
-                                      attempts=(SummarizerAttempt(f"a-{self.calls}", f"gw-{self.calls}", "completed", None),))
+            return SummarizerResponse(
+                text=self.replies.pop(0),
+                finish_status="stop",
+                attempts=(SummarizerAttempt(f"a-{self.calls}", f"gw-{self.calls}", "completed", None),),
+            )
+
         return call
 
 
 def _extractor(store: GatewayMemoryStore, *replies: str) -> tuple[mx.MemoryExtractor, list[mx.Outcome]]:
     outcomes: list[mx.Outcome] = []
-    extractor = mx.MemoryExtractor(store=store, settlement=TurnSettlement(session_id="s"), bind=_Upstream(*replies).bind,
-                                   record=lambda *_a: None, sanitize=lambda v: v, report=outcomes.append)
+    extractor = mx.MemoryExtractor(
+        store=store,
+        settlement=TurnSettlement(session_id="s"),
+        bind=_Upstream(*replies).bind,
+        record=lambda *_a: None,
+        sanitize=lambda v: v,
+        report=outcomes.append,
+    )
     return extractor, outcomes
 
 
@@ -125,15 +146,30 @@ def test_switch_on_cannot_execute_inferred_update_or_withdrawal(provisioned: Pro
     saved = _run(commands, f"/memory switch-on {off.item}@1").notices[0][0]
     assert saved.saved and store.read(saved.item).event.statement == RULE and store.read(off.item).event.status == "withdrawn"
     rule = _run(commands, "/remember Always deploy staging before production.").notices[0][0]
-    retraction = json.dumps({"candidates": [{"speech_act": "retraction", "kind": "decision", "title": "deploy", "target": rule.item,
-                                             "statement": "Cancel it.", "spans": [{"block": "b-2", "start": 0, "end": 58}]}]})
+    retraction = json.dumps(
+        {
+            "candidates": [
+                {
+                    "speech_act": "retraction",
+                    "kind": "decision",
+                    "title": "deploy",
+                    "target": rule.item,
+                    "statement": "Cancel it.",
+                    "spans": [{"block": "b-2", "start": 0, "end": 58}],
+                }
+            ]
+        }
+    )
     other, more = _extractor(store, retraction)
-    other.submit(mx.TurnInput("s:2", "project", (mx.UserBlock("b-2", "Cancel the rule about deploying production before staging."),),
-                              None, (), True))
+    other.submit(
+        mx.TurnInput("s:2", "project", (mx.UserBlock("b-2", "Cancel the rule about deploying production before staging."),), None, (), True)
+    )
     _until(more, 1)
     (retracted_off,) = more[0].notices
-    refused = _run(_commands(store, keyed=other.keyed, source=other.source, source_digest=other.source_digest),
-                   f"/memory switch-on {retracted_off.item}@1")
+    refused = _run(
+        _commands(store, keyed=other.keyed, source=other.source, source_digest=other.source_digest),
+        f"/memory switch-on {retracted_off.item}@1",
+    )
     assert refused.notices == () and store.read(rule.item).event.version == 1 and store.read(rule.item).event.status == "active"
     extractor.close()
     other.close()
@@ -142,11 +178,30 @@ def test_switch_on_cannot_execute_inferred_update_or_withdrawal(provisioned: Pro
 def test_switch_on_and_edit_preserve_origin_ceiling(provisioned: Provisioned, tmp_path: Path) -> None:
     project = _project()
     store = host(_service(provisioned, tmp_path / "journal"), project)
-    lesson = json.dumps({"candidates": [{"speech_act": "assertion", "kind": "lesson", "title": "clock",
-                                         "statement": "The scheduler test needs a fake clock.", "evidence": ["ev-1"]}]})
+    lesson = json.dumps(
+        {
+            "candidates": [
+                {
+                    "speech_act": "assertion",
+                    "kind": "lesson",
+                    "title": "clock",
+                    "statement": "The scheduler test needs a fake clock.",
+                    "evidence": ["ev-1"],
+                }
+            ]
+        }
+    )
     extractor, outcomes = _extractor(store, lesson)
-    extractor.submit(mx.TurnInput("s:1", "project", (mx.UserBlock("b-1", "Fix the scheduler test."),),
-                                  mx.CompletedWork("done", (mx.Evidence("ev-1", "verification"),)), (), True))
+    extractor.submit(
+        mx.TurnInput(
+            "s:1",
+            "project",
+            (mx.UserBlock("b-1", "Fix the scheduler test."),),
+            mx.CompletedWork("done", (mx.Evidence("ev-1", "verification"),)),
+            (),
+            True,
+        )
+    )
     _until(outcomes, 1)
     (kept,) = [n for n in outcomes[0].notices if n.action == "admit"]
     assert _run(_commands(store), f"/memory edit {kept.item}@1 Use a real clock.").notices == ()

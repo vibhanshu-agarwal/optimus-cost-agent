@@ -80,7 +80,11 @@ def _post(policy, guard, upstream, *, request_id: str = "host-req-1") -> tuple[i
     config = dataclasses.replace(gateway_config(policy), stage_c_guard=guard)
     return handle_responses_request(
         authorization_header=AUTH,
-        request_body={"model": "cn/alpha", "input": INPUT, "route_binding": binding(policy.snapshot, input_text=INPUT, request_id=request_id)},
+        request_body={
+            "model": "cn/alpha",
+            "input": INPUT,
+            "route_binding": binding(policy.snapshot, input_text=INPUT, request_id=request_id),
+        },
         config=config,
         upstream_client=upstream,
     )
@@ -95,7 +99,10 @@ def _expected_reserve(policy) -> Decimal:
     entry = policy.snapshot.policy.models["cn/alpha"]
     estimate = -(-len(INPUT.encode("utf-8")) // 2) + 8 + 64  # ceil(0.5 * bytes) + one message + fixed framing
     return stage_c.reservation_usd(
-        input_tokens=estimate, output_tokens=CAP, input_usd_per_million=entry.prices.input_usd_per_million, output_usd_per_million=entry.prices.output_usd_per_million
+        input_tokens=estimate,
+        output_tokens=CAP,
+        input_usd_per_million=entry.prices.input_usd_per_million,
+        output_usd_per_million=entry.prices.output_usd_per_million,
     )
 
 
@@ -137,7 +144,11 @@ def test_the_full_reservation_is_durable_before_the_attempt_and_the_charge_is_se
     assert (guard.state.attempts, guard.state.charged_usd, guard.state.outstanding_usd) == (1, Decimal("0.0002"), Decimal("0"))
 
 
-@pytest.mark.parametrize("first", [UpstreamAttemptFailure(ATTEMPT_NOT_SENT), UpstreamAttemptFailure(ATTEMPT_REJECTED, http_status=429)], ids=["not-sent", "rate-limited"])
+@pytest.mark.parametrize(
+    "first",
+    [UpstreamAttemptFailure(ATTEMPT_NOT_SENT), UpstreamAttemptFailure(ATTEMPT_REJECTED, http_status=429)],
+    ids=["not-sent", "rate-limited"],
+)
 def test_a_safe_resend_is_admitted_again_and_its_unbilled_attempt_still_counts(guarded, first) -> None:
     policy, guard, path, _ = guarded
     upstream = Observing(path, attempts=[first, None])
@@ -181,7 +192,9 @@ def test_a_reply_that_fails_its_finish_check_keeps_its_settled_charge(guarded) -
 
 def test_an_exhausted_envelope_refuses_before_any_provider_call(guarded) -> None:
     policy, guard, _path, _ = guarded
-    guard.settle_charged(guard.admit(attempt_id="gw-" + "0" * 32, request_id="earlier", reserve_usd=Decimal("7.995")), Decimal("7.995"))  # the next reservation (about $0.0066) no longer fits
+    guard.settle_charged(
+        guard.admit(attempt_id="gw-" + "0" * 32, request_id="earlier", reserve_usd=Decimal("7.995")), Decimal("7.995")
+    )  # the next reservation (about $0.0066) no longer fits
     upstream = RecordingUpstream()
 
     status, body = _post(policy, guard, upstream)
@@ -245,7 +258,9 @@ _LONG_INPUT = _LONG_PREFIX + " and the question"
 class _AnyCache(RecordingUpstream):
     def create_message_once(self, *, model, input_text, max_tokens, provider_controls, reasoning, **cache):
         self.cache = cache
-        return super().create_message_once(model=model, input_text=input_text, max_tokens=max_tokens, provider_controls=provider_controls, reasoning=reasoning)
+        return super().create_message_once(
+            model=model, input_text=input_text, max_tokens=max_tokens, provider_controls=provider_controls, reasoning=reasoning
+        )
 
 
 def _cached_guard(tmp_path: Path, mode: str):
@@ -254,12 +269,16 @@ def _cached_guard(tmp_path: Path, mode: str):
     envelope = stage_c.compose_stage_c_envelope(ledger=path)
     stage_c.initialize_stage_c_ledger(path, envelope, clock=clock)
     guard = StageCGuard.open(path, envelope, clock=clock)
-    policy_text = VERIFIED_POLICY.replace("    route:\n      estimator: half\n", f"    route:\n      prompt_cache: {mode}\n      estimator: half\n", 1)
+    policy_text = VERIFIED_POLICY.replace(
+        "    route:\n      estimator: half\n", f"    route:\n      prompt_cache: {mode}\n      estimator: half\n", 1
+    )
     return model_policy(verified_snapshot(tmp_path, policy_text)), guard, path
 
 
 def _post_cached(policy, guard, upstream, *, chars: int | None) -> tuple[int, dict[str, Any]]:
-    bound = RouteBinding(registry_hash=policy.snapshot.effective_hash, request_id="host-req-1", output_cap=CAP, cache_prefix_chars=chars).to_wire()
+    bound = RouteBinding(
+        registry_hash=policy.snapshot.effective_hash, request_id="host-req-1", output_cap=CAP, cache_prefix_chars=chars
+    ).to_wire()
     return handle_responses_request(
         authorization_header=AUTH,
         request_body={"model": "cn/alpha", "input": _LONG_INPUT, "route_binding": bound},
@@ -272,13 +291,21 @@ def _reserve_at(policy, multiplier: Decimal) -> Decimal:
     entry = policy.snapshot.policy.models["cn/alpha"]
     estimate = -(-len(_LONG_INPUT.encode("utf-8")) // 2) + 8 + 64
     return stage_c.reservation_usd(
-        input_tokens=estimate, output_tokens=CAP, input_usd_per_million=entry.prices.input_usd_per_million * multiplier, output_usd_per_million=entry.prices.output_usd_per_million
+        input_tokens=estimate,
+        output_tokens=CAP,
+        input_usd_per_million=entry.prices.input_usd_per_million * multiplier,
+        output_usd_per_million=entry.prices.output_usd_per_million,
     )
 
 
 @pytest.mark.parametrize(
     "mode, chars, multiplier",
-    [("prefix", len(_LONG_PREFIX), Decimal("1.25")), ("prefix", None, Decimal("1")), ("top_level", None, Decimal("1.25")), ("none", None, Decimal("1"))],
+    [
+        ("prefix", len(_LONG_PREFIX), Decimal("1.25")),
+        ("prefix", None, Decimal("1")),
+        ("top_level", None, Decimal("1.25")),
+        ("none", None, Decimal("1")),
+    ],
     ids=["named-prefix", "prefix-route-nothing-named", "top-level", "uncached"],
 )
 def test_only_a_request_that_can_write_reserves_the_write_price(tmp_path, mode, chars, multiplier) -> None:

@@ -164,7 +164,9 @@ def parse_index_tool_reply(text: str) -> tuple[IndexToolRequest, ...] | None:
         match = _INDEX_TOOL_LINE.match(line)
         if match is None:
             return None
-        requests.append(IndexToolRequest(match.group(1) or match.group(3) or match.group(5), match.group(2) or match.group(4) or match.group(6)))
+        requests.append(
+            IndexToolRequest(match.group(1) or match.group(3) or match.group(5), match.group(2) or match.group(4) or match.group(6))
+        )
     # #583: the argument reaches the tool card, the call summary and the model's next request, so the path rule
     # applies to it, raised only once the whole reply is tool lines.
     if any(unsafe_path_text(request.argument) for request in requests):

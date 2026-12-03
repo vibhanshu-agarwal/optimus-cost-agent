@@ -63,6 +63,7 @@ class ShadowWorkspace:
     :ivar shadow_root: The root path of the temporary shadow workspace directory.
     :type shadow_root: Path
     """
+
     def __init__(self, *, workspace_root: Path, ignore_patterns: tuple[str, ...] = ()) -> None:
         self.workspace_root = workspace_root.resolve()
         self.ignore_patterns = tuple(dict.fromkeys((*DEFAULT_SHADOW_IGNORE_PATTERNS, *ignore_patterns)))
@@ -127,11 +128,7 @@ def _apply_shadow_change(change: ShadowChange, source: Path | None, target: Path
 
 
 def _file_digests_by_relative_path(root: Path) -> dict[Path, str]:
-    return {
-        path.relative_to(root): _sha256_file(path)
-        for path in root.rglob("*")
-        if path.is_file()
-    }
+    return {path.relative_to(root): _sha256_file(path) for path in root.rglob("*") if path.is_file()}
 
 
 def _sha256_file(path: Path) -> str:

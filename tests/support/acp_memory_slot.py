@@ -70,8 +70,12 @@ def ledger_port(slot: Slot) -> int:
 
 def names(slot: Slot) -> dict[str, str]:
     index = slot_index(slot)
-    return {"memory_container": f"acp-suite-memory-slot{index}", "memory_volume": f"acp-suite-memory-slot{index}-data",
-            "ledger_container": f"acp-suite-ledger-slot{index}", "ledger_volume": f"acp-suite-ledger-slot{index}-data"}
+    return {
+        "memory_container": f"acp-suite-memory-slot{index}",
+        "memory_volume": f"acp-suite-memory-slot{index}-data",
+        "ledger_container": f"acp-suite-ledger-slot{index}",
+        "ledger_volume": f"acp-suite-ledger-slot{index}-data",
+    }
 
 
 def add_memory(slot: Slot, *, keyring_backend: Any) -> dict[str, Any]:
@@ -87,20 +91,46 @@ def add_memory(slot: Slot, *, keyring_backend: Any) -> dict[str, Any]:
     if memory_store_root(slot.config_root).exists() or accounting.exists():
         raise SlotError(f"{slot.config_root} already holds a memory store or ledger configuration")
     label = names(slot)
-    defaults = {**shipped_store_defaults(), "container": label["memory_container"], "volume": label["memory_volume"], "port": memory_port(slot)}
+    defaults = {
+        **shipped_store_defaults(),
+        "container": label["memory_container"],
+        "volume": label["memory_volume"],
+        "port": memory_port(slot),
+    }
     lock_root = resolve_trusted_operator_roots(platform_name=sys.platform).approval_runtime_root
-    store = run_store_setup(slot.config_root, keyring_backend=keyring_backend, confirm=lambda _description: True, lock_root=lock_root,
-                            defaults=defaults)
+    store = run_store_setup(
+        slot.config_root, keyring_backend=keyring_backend, confirm=lambda _description: True, lock_root=lock_root, defaults=defaults
+    )
     credential = f"acp-suite-ledger-{secrets.token_hex(8)}"
     keyring_backend.set_password(KEYRING_SERVICE, credential, secrets.token_urlsafe(32))
     accounting.parent.mkdir(parents=True, exist_ok=True)
-    accounting.write_text(json.dumps({"schema_version": 1, "host": "127.0.0.1", "port": ledger_port(slot), "database": LEDGER_DATABASE,
-                                      "user": LEDGER_USER, "credential_name": credential, "connect_timeout_seconds": 5},
-                                     indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    accounting.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "host": "127.0.0.1",
+                "port": ledger_port(slot),
+                "database": LEDGER_DATABASE,
+                "user": LEDGER_USER,
+                "credential_name": credential,
+                "connect_timeout_seconds": 5,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     data = json.loads((slot.root / "slot.json").read_text(encoding="utf-8"))
     data["features"] = sorted(FEATURES)
     (slot.root / "slot.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    return {"memory_store": str(store), "accounting": str(accounting), "memory_port": memory_port(slot), "ledger_port": ledger_port(slot), **label}
+    return {
+        "memory_store": str(store),
+        "accounting": str(accounting),
+        "memory_port": memory_port(slot),
+        "ledger_port": ledger_port(slot),
+        **label,
+    }
 
 
 def _ledger_state(slot: Slot, port: int) -> str:
@@ -115,7 +145,7 @@ def _ledger_state(slot: Slot, port: int) -> str:
         raise SlotError(f"could not inspect {label['ledger_container']}: {(seen.stderr or '').strip()[:200]}")
     try:
         view = json.loads(seen.stdout)[0]
-    except (ValueError, IndexError, TypeError):
+    except ValueError, IndexError, TypeError:
         raise SlotError(f"could not read {label['ledger_container']}'s inspection") from None
     config, host = view.get("Config") or {}, view.get("HostConfig") or {}
     ports = [(b.get("HostIp"), b.get("HostPort")) for bindings in (host.get("PortBindings") or {}).values() for b in bindings or []]
@@ -127,8 +157,9 @@ def _ledger_state(slot: Slot, port: int) -> str:
 
 def _docker(*args: str, env: dict[str, str] | None = None, timeout: int = 120) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False,
-                              stdin=subprocess.DEVNULL, env=env)
+        return subprocess.run(
+            ["docker", *args], capture_output=True, text=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL, env=env
+        )
     except (subprocess.TimeoutExpired, OSError) as exc:  # Codex CP3 resume #3, minor 2: callers handle one failure type
         raise SlotError(f"docker {args[0] if args else ''} failed: {type(exc).__name__}") from None
 
@@ -151,16 +182,36 @@ def ledger_up(slot: Slot, *, keyring_backend: Any, wait_seconds: float = 60.0) -
         if not password:
             raise SlotError("the ledger's keyring entry is missing; run add-memory again on a fresh slot")
         env = {**os.environ, "POSTGRES_PASSWORD": password}  # docker run -e NAME passes it from the environment, never argv
-        created = _docker("run", "-d", "--name", label["ledger_container"], "-e", "POSTGRES_PASSWORD", "-e", f"POSTGRES_USER={LEDGER_USER}",
-                          "-e", f"POSTGRES_DB={LEDGER_DATABASE}", "-p", f"127.0.0.1:{config.port}:5432",
-                          "--mount", f"type=volume,source={label['ledger_volume']},target=/var/lib/postgresql/data", LEDGER_IMAGE, env=env)
+        created = _docker(
+            "run",
+            "-d",
+            "--name",
+            label["ledger_container"],
+            "-e",
+            "POSTGRES_PASSWORD",
+            "-e",
+            f"POSTGRES_USER={LEDGER_USER}",
+            "-e",
+            f"POSTGRES_DB={LEDGER_DATABASE}",
+            "-p",
+            f"127.0.0.1:{config.port}:5432",
+            "--mount",
+            f"type=volume,source={label['ledger_volume']},target=/var/lib/postgresql/data",
+            LEDGER_IMAGE,
+            env=env,
+        )
         if created.returncode != 0:
             raise SlotError(f"the ledger container did not start: {created.stderr.strip()[:300]}")
     elif state == "stopped" and _docker("start", label["ledger_container"]).returncode != 0:
         raise SlotError("the ledger container did not start")
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
-        if _docker("exec", label["ledger_container"], "pg_isready", "-q", "-h", "127.0.0.1", "-U", LEDGER_USER, "-d", LEDGER_DATABASE).returncode == 0:
+        if (
+            _docker(
+                "exec", label["ledger_container"], "pg_isready", "-q", "-h", "127.0.0.1", "-U", LEDGER_USER, "-d", LEDGER_DATABASE
+            ).returncode
+            == 0
+        ):
             return
         time.sleep(1)
     raise SlotError("the ledger did not become ready")

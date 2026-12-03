@@ -71,9 +71,7 @@ def _report_threads(what: str, offenders: Sequence[threading.Thread], verdict: s
     annotated = []
     for thread, snapshot in zip(offenders, snapshots, strict=True):
         still = "yes" if alive_after_bounded_join(thread, DIAGNOSTIC_JOIN_SECONDS) else "no"
-        annotated.append(
-            f"{_thread_text(snapshot)}\n    still alive after a {DIAGNOSTIC_JOIN_SECONDS}s diagnostic join: {still}"
-        )
+        annotated.append(f"{_thread_text(snapshot)}\n    still alive after a {DIAGNOSTIC_JOIN_SECONDS}s diagnostic join: {still}")
     return f"{what}: {len(offenders)} thread(s) {verdict} at detection\n" + "\n".join(annotated)
 
 
@@ -120,10 +118,7 @@ def describe_task(task: asyncio.Future[Any]) -> str:
 def assert_tasks_done(tasks: Iterable[asyncio.Future[Any]], what: str) -> None:
     pending = [task for task in tasks if not task.done()]
     if pending:
-        raise AssertionError(
-            f"{what}: {len(pending)} task(s) pending at detection\n"
-            + "\n".join(describe_task(task) for task in pending)
-        )
+        raise AssertionError(f"{what}: {len(pending)} task(s) pending at detection\n" + "\n".join(describe_task(task) for task in pending))
 
 
 def _process_state(snapshot: Any) -> str:
@@ -142,18 +137,14 @@ def assert_processes_exited(processes: Iterable[Any], what: str) -> None:
     running = [process for process in processes if snapshot_process(process).running]
     if running:
         raise AssertionError(
-            f"{what}: {len(running)} process(es) running at detection\n"
-            + "\n".join(describe_process(process) for process in running)
+            f"{what}: {len(running)} process(es) running at detection\n" + "\n".join(describe_process(process) for process in running)
         )
 
 
 def announce_pid_code(directory: Path | str, role: str) -> str:
     """Python statements a descendant runs first: publish its pid as ``<directory>/<role>.pid``."""
     target = str(Path(directory) / f"{role}.pid")
-    return (
-        f"import os as _o; _t = {target!r}; open(_t + '.tmp', 'w').write(str(_o.getpid())); "
-        "_o.replace(_t + '.tmp', _t)"
-    )
+    return f"import os as _o; _t = {target!r}; open(_t + '.tmp', 'w').write(str(_o.getpid())); _o.replace(_t + '.tmp', _t)"
 
 
 class DescendantRecorder:
@@ -208,7 +199,7 @@ class DescendantRecorder:
                 continue
             try:
                 pid = int((self._directory / f"{role}.pid").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 continue
             with self._lock:
                 self._pids[role] = pid
@@ -263,9 +254,7 @@ class DescendantRecorder:
             return self._pids.get(role), snapshot, self._exit_seen.get(role)
 
 
-def assert_descendants_killed(
-    recorder: DescendantRecorder, roles: Iterable[str], *, deadline: float, what: str
-) -> None:
+def assert_descendants_killed(recorder: DescendantRecorder, roles: Iterable[str], *, deadline: float, what: str) -> None:
     """Every role announced itself, and was gone by ``deadline`` (a ``time.monotonic()`` value).
 
     A kill takes effect asynchronously, so the verdict is taken at the deadline: this waits, at
@@ -288,13 +277,9 @@ def assert_descendants_killed(
             state = _process_state(snapshot) if snapshot is not None else "unknown"
             lines.append(f"{role} pid={pid} state={state}")
         elif gone_at > deadline:
-            lines.append(
-                f"{role} pid={pid} exited {gone_at - deadline:.2f}s after the deadline (it was waited for, not killed)"
-            )
+            lines.append(f"{role} pid={pid} exited {gone_at - deadline:.2f}s after the deadline (it was waited for, not killed)")
     if lines:
-        raise AssertionError(
-            f"{what}: {len(lines)} of {len(wanted)} descendant(s) not killed by the deadline\n" + "\n".join(lines)
-        )
+        raise AssertionError(f"{what}: {len(lines)} of {len(wanted)} descendant(s) not killed by the deadline\n" + "\n".join(lines))
 
 
 # Keys whose values are never shown: command lines, environments, payloads, streams, locals.

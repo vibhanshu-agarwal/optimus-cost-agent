@@ -27,14 +27,37 @@ BODY_MARKER = "BODY_MARKER_TEXT = 'never shown'"
 
 
 def _snapshot(**fields: Any) -> why.Snapshot:
-    base: dict[str, Any] = dict(run_id="s:1", turn_seq=1, outcome="completed", stop=None, index="not configured", contexts=(), dispatches=(),
-                                rounds=None, reads=None, limits=LIMITS, manifest=None, served=memory_serving.EMPTY, memory_read=None)
+    base: dict[str, Any] = dict(
+        run_id="s:1",
+        turn_seq=1,
+        outcome="completed",
+        stop=None,
+        index="not configured",
+        contexts=(),
+        dispatches=(),
+        rounds=None,
+        reads=None,
+        limits=LIMITS,
+        manifest=None,
+        served=memory_serving.EMPTY,
+        memory_read=None,
+    )
     return why.capture(**{**base, **fields})
 
 
-def _raw(snapshot: why.Snapshot | None, page: int = 1, *, admits=lambda path: True, sanitize=lambda text: text, refused: bool = False,
-         on_disk: bool = False, admits_name=None) -> str:
-    return why.answer(snapshot, page, sanitize=sanitize, admits=admits, refused_after=refused, manifests_on_disk=on_disk, admits_name=admits_name)
+def _raw(
+    snapshot: why.Snapshot | None,
+    page: int = 1,
+    *,
+    admits=lambda path: True,
+    sanitize=lambda text: text,
+    refused: bool = False,
+    on_disk: bool = False,
+    admits_name=None,
+) -> str:
+    return why.answer(
+        snapshot, page, sanitize=sanitize, admits=admits, refused_after=refused, manifests_on_disk=on_disk, admits_name=admits_name
+    )
 
 
 def _plain(text: str) -> str:
@@ -49,11 +72,26 @@ def _text(snapshot: why.Snapshot | None, page: int = 1, **kwargs: Any) -> str:
 # --- parsing ------------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("text", "expected"), [("/why", 1), ("  /why  ", 1), ("/why 3", 3), ("/why 1000", 1000), ("/why 0", 0),
-                                                ("/why 1001", why.USAGE), ("/why next", why.USAGE), ("/why 2 3", why.USAGE),
-                                                ("/whyy", None), ("why", None), ("explain /why", None),
-                                                ("/why \u00b2", why.USAGE), ("/why \u0663", why.USAGE), ("/why " + "9" * 5000, why.USAGE),
-                                                ("/why 0001", 1)])
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("/why", 1),
+        ("  /why  ", 1),
+        ("/why 3", 3),
+        ("/why 1000", 1000),
+        ("/why 0", 0),
+        ("/why 1001", why.USAGE),
+        ("/why next", why.USAGE),
+        ("/why 2 3", why.USAGE),
+        ("/whyy", None),
+        ("why", None),
+        ("explain /why", None),
+        ("/why \u00b2", why.USAGE),
+        ("/why \u0663", why.USAGE),
+        ("/why " + "9" * 5000, why.USAGE),
+        ("/why 0001", 1),
+    ],
+)
 def test_only_why_and_why_n_are_the_command(text, expected):
     assert why.parse(text, attachments=False) == expected
 
@@ -77,19 +115,46 @@ def test_a_blocked_turn_explains_its_ranked_stop_and_that_nothing_was_dispatched
 
     assert "outcome: failed; stop: AMBIGUOUS_WORKSPACE_REFERENCE" in text
     assert "main model requests sent: none, so this context was prepared and never sent as a main model request" in text
-    assert "config.py was ambiguous, so nothing was chosen; candidates, most likely first:\n  - src/gateway/config.py (task terms: gateway)\n  - src/agent/config.py" in text
+    assert (
+        "config.py was ambiguous, so nothing was chosen; candidates, most likely first:\n  - src/gateway/config.py (task terms: gateway)\n  - src/agent/config.py"
+        in text
+    )
     assert BODY_MARKER not in text and "never shown" not in text
 
 
 def test_an_index_turn_shows_its_choices_ranks_fit_and_grounding_but_no_bodies():
-    manifest = {"selected": [{"path": "pkg/a.py", "kind": "symbol", "symbol": "helper", "file_hash": "f" * 64, "start_line": 1, "end_line": 3,
-                              "disclosure": "body", "score": 0.5, "ranks": {"lexical": 1, "dense": 2}, "reason": "matched the task"},
-                             {"path": "pkg/b.py", "kind": "file", "symbol": None, "file_hash": "e" * 64, "start_line": None, "end_line": None,
-                              "disclosure": "omitted", "ranks": {"dense": 7}, "reason": "over the budget"}],
-                "budget": {"tokens": 120, "budget_tokens": 4096, "task_words": 3},
-                "retrieval": {"state": "ok", "generation": 3, "coverage": {"files_indexed": 2, "files_total": 2}, "channels": {"dense": "ok"}},
-                "grounding": {"resolved": ["pkg/a.py"], "unresolved": ["gone.py"], "ambiguous": [], "not_in_index": []},
-                "unsaved_buffers": ["pkg/a.py"], "stale_paths": []}
+    manifest = {
+        "selected": [
+            {
+                "path": "pkg/a.py",
+                "kind": "symbol",
+                "symbol": "helper",
+                "file_hash": "f" * 64,
+                "start_line": 1,
+                "end_line": 3,
+                "disclosure": "body",
+                "score": 0.5,
+                "ranks": {"lexical": 1, "dense": 2},
+                "reason": "matched the task",
+            },
+            {
+                "path": "pkg/b.py",
+                "kind": "file",
+                "symbol": None,
+                "file_hash": "e" * 64,
+                "start_line": None,
+                "end_line": None,
+                "disclosure": "omitted",
+                "ranks": {"dense": 7},
+                "reason": "over the budget",
+            },
+        ],
+        "budget": {"tokens": 120, "budget_tokens": 4096, "task_words": 3},
+        "retrieval": {"state": "ok", "generation": 3, "coverage": {"files_indexed": 2, "files_total": 2}, "channels": {"dense": "ok"}},
+        "grounding": {"resolved": ["pkg/a.py"], "unresolved": ["gone.py"], "ambiguous": [], "not_in_index": []},
+        "unsaved_buffers": ["pkg/a.py"],
+        "stale_paths": [],
+    }
 
     text = _text(_snapshot(index="used", manifest=manifest, dispatches=[(900, 40000), (1200, 40000)], rounds=2, reads=[100, 50]))
 
@@ -108,26 +173,54 @@ def test_an_index_turn_shows_its_choices_ranks_fit_and_grounding_but_no_bodies()
 def test_a_v2_manifest_names_its_budget_policy_and_the_pre_escalation_route():
     """Plan 12.14 Task 2: the budget is computed once before preparation, so /why says whose route it is."""
     config = {"budget_policy_version": "m2b-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 13107}}
-    text = _text(_snapshot(index="used", manifest={"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 9000, "budget_tokens": 14131}}))
-    assert ("- pack budget: model-aware, ceiling 32768, target 13107 tokens (policy m2b-v1); computed once before preparation for the route "
-            "bound then, so after an Auto escalation it is the pre-escalation route's") in _plain(text)
+    text = _text(
+        _snapshot(
+            index="used",
+            manifest={"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 9000, "budget_tokens": 14131}},
+        )
+    )
+    assert (
+        "- pack budget: model-aware, ceiling 32768, target 13107 tokens (policy m2b-v1); computed once before preparation for the route "
+        "bound then, so after an Auto escalation it is the pre-escalation route's"
+    ) in _plain(text)
     legacy = {"budget_policy_version": "m2b-v1", "budget_policy": {"name": "legacy", "ceiling": 16384, "target": None}}
     text = _plain(_text(_snapshot(index="used", manifest={"config": legacy, "budget": {"tokens": 1, "budget_tokens": 16384}})))
-    assert "- pack budget: legacy, ceiling 16384 tokens (policy m2b-v1)" in text and "target" not in text.split("pack budget:")[1].split("\n")[0]
+    assert (
+        "- pack budget: legacy, ceiling 16384 tokens (policy m2b-v1)" in text
+        and "target" not in text.split("pack budget:")[1].split("\n")[0]
+    )
 
 
-OUTLINE = {"path": "pkg/big.py", "generator": "m2b-outline-v1", "language": "python", "source_sha256": "a" * 64, "source_bytes": 20480,
-           "representation_sha256": "b" * 64, "ranges": [[1, 2], [5, 6]], "entries_shown": 2, "entries_omitted": 398, "bodies_omitted": True, "reread_required": True}
+OUTLINE = {
+    "path": "pkg/big.py",
+    "generator": "m2b-outline-v1",
+    "language": "python",
+    "source_sha256": "a" * 64,
+    "source_bytes": 20480,
+    "representation_sha256": "b" * 64,
+    "ranges": [[1, 2], [5, 6]],
+    "entries_shown": 2,
+    "entries_omitted": 398,
+    "bodies_omitted": True,
+    "reread_required": True,
+}
 
 
 def test_an_outline_says_what_it_stood_in_for_by_hashes_ranges_and_counts_never_its_text():
     """Plan 12.14 Task 3: the outline's disclosure, generator, source and outline hashes, omissions and the reread requirement."""
-    manifest = {"selected": [{"path": "pkg/big.py", "disclosure": "outline", "ranks": {}, "reason": "outline only: the whole file is over the budget"}], "outline": OUTLINE}
+    manifest = {
+        "selected": [
+            {"path": "pkg/big.py", "disclosure": "outline", "ranks": {}, "reason": "outline only: the whole file is over the budget"}
+        ],
+        "outline": OUTLINE,
+    }
     text = _text(_snapshot(index="used", manifest=manifest))
     assert "- 1. pkg/big.py: outline; outline only: the whole file is over the budget" in text
-    assert ("- outline only, full file not included: pkg/big.py; 2 entries shown by line range and signature or heading, 398 later entries and every "
-            f"body omitted; generator m2b-outline-v1; source sha256 {'a' * 64}, 20480 bytes; outline sha256 {'b' * 64}; exact ranges must be read "
-            "before relying on omitted details") in text
+    assert (
+        "- outline only, full file not included: pkg/big.py; 2 entries shown by line range and signature or heading, 398 later entries and every "
+        f"body omitted; generator m2b-outline-v1; source sha256 {'a' * 64}, 20480 bytes; outline sha256 {'b' * 64}; exact ranges must be read "
+        "before relying on omitted details"
+    ) in text
 
 
 def test_an_outline_of_a_file_refused_now_withholds_its_path():
@@ -147,12 +240,21 @@ def test_a_snapshot_is_immutable_once_captured():
 
 
 def test_todays_denials_sanitizing_and_escaping_apply_to_every_recorded_value():
-    manifest = {"selected": [{"path": ".env", "symbol": "TOKEN", "disclosure": "body", "ranks": {}},
-                             {"path": "docs/a_*b*.md", "symbol": "[click](http://x)", "disclosure": "signature", "ranks": {}}]}
-    text = _raw(_snapshot(index="used", manifest=manifest), admits=lambda path: path != ".env",
-                sanitize=lambda value: value.replace("TOKEN", "[secret]"))
+    manifest = {
+        "selected": [
+            {"path": ".env", "symbol": "TOKEN", "disclosure": "body", "ranks": {}},
+            {"path": "docs/a_*b*.md", "symbol": "[click](http://x)", "disclosure": "signature", "ranks": {}},
+        ]
+    }
+    text = _raw(
+        _snapshot(index="used", manifest=manifest),
+        admits=lambda path: path != ".env",
+        sanitize=lambda value: value.replace("TOKEN", "[secret]"),
+    )
 
-    assert f"- 1. {_plain(why.WITHHELD)}: body" in _plain(text) and ".env" not in _plain(text) and "TOKEN" not in text, "a file refused now is withheld with its symbol"
+    assert f"- 1. {_plain(why.WITHHELD)}: body" in _plain(text) and ".env" not in _plain(text) and "TOKEN" not in text, (
+        "a file refused now is withheld with its symbol"
+    )
     assert "docs/a\\_\\*b\\*\\.md" in text and "\\[click\\]\\(http\\[:\\]//x\\)" in text, "Markdown and links render inert"
 
 
@@ -173,18 +275,32 @@ def test_served_memory_is_identified_by_id_and_version_only():
     assert "Never push" not in text and "push rule" not in text
     assert "agent lessons chosen by: the baseline order (kind, id, version)" in text  # Plan 12.16: the historical choice
     ranked = memory_serving.ServedSet((item,), (), selector="strength")  # type: ignore[arg-type]
-    assert "agent lessons chosen by: strength (verified outcomes, within each kind)" in _text(_snapshot(served=ranked, memory_read="served"))
+    assert "agent lessons chosen by: strength (verified outcomes, within each kind)" in _text(
+        _snapshot(served=ranked, memory_read="served")
+    )
 
 
 def test_no_snapshot_and_a_later_refusal_are_said_explicitly():
     assert _text(None) == why.NO_SNAPSHOT
     assert _text(None, on_disk=True) == f"{why.NO_SNAPSHOT} {why.NO_SNAPSHOT_ON_DISK}"
-    assert "A later prompt was refused before its context was prepared, so this still explains turn 4." in _text(_snapshot(turn_seq=4), refused=True)
+    assert "A later prompt was refused before its context was prepared, so this still explains turn 4." in _text(
+        _snapshot(turn_seq=4), refused=True
+    )
 
 
 def test_pages_are_bounded_deterministic_and_lose_no_entry():
-    manifest = {"selected": [{"path": f"pkg/module_{number:03}.py", "symbol": f"name_{number}", "disclosure": "body",
-                              "ranks": {"lexical": number}, "reason": "matched " + "x" * (number % 7) * 40} for number in range(300)]}
+    manifest = {
+        "selected": [
+            {
+                "path": f"pkg/module_{number:03}.py",
+                "symbol": f"name_{number}",
+                "disclosure": "body",
+                "ranks": {"lexical": number},
+                "reason": "matched " + "x" * (number % 7) * 40,
+            }
+            for number in range(300)
+        ]
+    }
     snapshot = _snapshot(index="used", manifest=manifest)
     shown = [_plain(page) for page in why.pages(snapshot, sanitize=lambda text: text, admits=lambda path: True)]
 
@@ -194,7 +310,10 @@ def test_pages_are_bounded_deterministic_and_lose_no_entry():
         if number < len(shown):
             assert body[-1] == f"Page {number} of {len(shown)}. `/why {number + 1}` shows the next page."
             body = body[:-2]
-        assert len(why.pages(snapshot, sanitize=lambda text: text, admits=lambda path: True)[number - 1].encode("utf-8")) <= why.MAX_PAGE_BYTES and len([line for line in body if line]) <= why.MAX_ENTRIES
+        assert (
+            len(why.pages(snapshot, sanitize=lambda text: text, admits=lambda path: True)[number - 1].encode("utf-8")) <= why.MAX_PAGE_BYTES
+            and len([line for line in body if line]) <= why.MAX_ENTRIES
+        )
     joined = "\n".join(shown)
     assert all(f"pkg/module_{number:03}.py" in joined for number in range(300)) and "[cut:" not in joined
     assert _text(snapshot, len(shown) + 1) == f"The explanation has {len(shown)} page(s); `/why {len(shown)}` shows the last."
@@ -223,13 +342,28 @@ class _ReportingRunner(Runner):
             context = assemble_workspace_context_for_prompt(self.root, task=request.selection_text or request.task)
             packer.record_context(context)
             if context.blocking_stop_reason is not None:
-                return AgentRunResult(run_id=request.run_id, session_id=request.session_id, execution_mode=request.execution_mode,
-                                      status=AgentRunStatus.FAILED, final_state="FAILED", output_text=context.blocking_message or "stopped",
-                                      stop_reason=context.blocking_stop_reason)
+                return AgentRunResult(
+                    run_id=request.run_id,
+                    session_id=request.session_id,
+                    execution_mode=request.execution_mode,
+                    status=AgentRunStatus.FAILED,
+                    final_state="FAILED",
+                    output_text=context.blocking_message or "stopped",
+                    stop_reason=context.blocking_stop_reason,
+                )
             packer.record_dispatch("x" * 400)
             if observer is not None:
-                observer(PlanningProgressEvent(run_id=request.run_id, settled_turn=1, max_planning_turns=3, read_request_count=2, read_byte_counts=(30, 12),
-                                         read_identities=("pkg/app.py#bytes=0:30", "pkg/app.py#bytes=30:42"), source_sha256s=("a" * 64, "a" * 64)))
+                observer(
+                    PlanningProgressEvent(
+                        run_id=request.run_id,
+                        settled_turn=1,
+                        max_planning_turns=3,
+                        read_request_count=2,
+                        read_byte_counts=(30, 12),
+                        read_identities=("pkg/app.py#bytes=0:30", "pkg/app.py#bytes=30:42"),
+                        source_sha256s=("a" * 64, "a" * 64),
+                    )
+                )
         return super().run(request, **kwargs)
 
 
@@ -305,10 +439,15 @@ async def test_each_session_explains_only_its_own_turns(tmp_path):
 
 async def test_why_is_advertised_without_any_memory_or_usage_store(tmp_path):
     adapter, outbound, _runner = await _host(tmp_path)
-    response = await rpc(adapter, {"jsonrpc": "2.0", "id": "n", "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
+    response = await rpc(
+        adapter, {"jsonrpc": "2.0", "id": "n", "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
+    )
     await adapter.after_response("session/new", response)
-    adverts = [n["params"]["update"]["availableCommands"] for n in outbound.notifications
-               if n["params"]["update"]["sessionUpdate"] == "available_commands_update"]
+    adverts = [
+        n["params"]["update"]["availableCommands"]
+        for n in outbound.notifications
+        if n["params"]["update"]["sessionUpdate"] == "available_commands_update"
+    ]
     assert adverts == [[{"name": "why", "description": why.DESCRIPTION, "input": {"hint": why.HINT}}]]
 
 
@@ -326,8 +465,17 @@ async def test_a_cancel_while_the_prompt_finds_its_names_answers_nothing(tmp_pat
         return await real(function, *args, **kwargs)
 
     monkeypatch.setattr(asyncio, "to_thread", slow)
-    request = asyncio.create_task(rpc(adapter, {"jsonrpc": "2.0", "id": "w1", "method": "session/prompt",
-                                                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "/why"}]}}))
+    request = asyncio.create_task(
+        rpc(
+            adapter,
+            {
+                "jsonrpc": "2.0",
+                "id": "w1",
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "/why"}]},
+            },
+        )
+    )
     await asyncio.sleep(0.05)
     await adapter.handle_client_notification({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}})
     gate.set()
@@ -353,14 +501,26 @@ async def test_an_index_turn_is_explained_from_its_own_manifest_and_a_silent_ind
     from tests.unit.acp.test_memory_wiring import FakeSession, MemoryRunner
 
     def record(memory: Any) -> None:
-        memory.manifest = {"selected": [{"path": "pkg/app.py", "symbol": "main", "disclosure": "body", "ranks": {"lexical": 1}, "reason": "named"}],
-                           "budget": {"tokens": 10, "budget_tokens": 4096}, "retrieval": {"state": "ok", "generation": 5}, "grounding": None}
+        memory.manifest = {
+            "selected": [{"path": "pkg/app.py", "symbol": "main", "disclosure": "body", "ranks": {"lexical": 1}, "reason": "named"}],
+            "budget": {"tokens": 10, "budget_tokens": 4096},
+            "retrieval": {"state": "ok", "generation": 5},
+            "grounding": None,
+        }
 
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "app.py").write_text("def main():\n    pass\n", encoding="utf-8")
     adapter, outbound = _memory_host(tmp_path, FakeSession(), MemoryRunner(record))
     session_id = await new_session(adapter, tmp_path, mode="chat")
-    await rpc(adapter, {"jsonrpc": "2.0", "id": "p1", "method": "session/prompt", "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "hi"}]}})
+    await rpc(
+        adapter,
+        {
+            "jsonrpc": "2.0",
+            "id": "p1",
+            "method": "session/prompt",
+            "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "hi"}]},
+        },
+    )
     await prompt(adapter, outbound, session_id, "/why", "w1")
     answer = _plain(texts(outbound)[-1])
     assert "context index: used" in answer and "- 1. pkg/app.py main: body; ranks: lexical 1; named" in answer and "generation 5" in answer
@@ -372,7 +532,15 @@ async def test_an_index_turn_is_explained_from_its_own_manifest_and_a_silent_ind
     adapter, outbound = _memory_host(tmp_path / "s", Silent(), MemoryRunner())
     (tmp_path / "s").mkdir()
     session_id = await new_session(adapter, tmp_path / "s", mode="chat")
-    await rpc(adapter, {"jsonrpc": "2.0", "id": "p1", "method": "session/prompt", "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "hi"}]}})
+    await rpc(
+        adapter,
+        {
+            "jsonrpc": "2.0",
+            "id": "p1",
+            "method": "session/prompt",
+            "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "hi"}]},
+        },
+    )
     await prompt(adapter, outbound, session_id, "/why", "w1")
     assert "context index: not answering" in _plain(texts(outbound)[-1])
 
@@ -388,7 +556,15 @@ async def test_a_turn_whose_run_raised_is_still_explained_as_failed(tmp_path):
     adapter, outbound, _runner = make_adapter(tmp_path, make_attachment(), Raising(tmp_path))
     session_id = await new_session(adapter, tmp_path, mode="chat")
     with pytest.raises(RuntimeError):
-        await rpc(adapter, {"jsonrpc": "2.0", "id": "p1", "method": "session/prompt", "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "explain pkg/app.py"}]}})
+        await rpc(
+            adapter,
+            {
+                "jsonrpc": "2.0",
+                "id": "p1",
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "explain pkg/app.py"}]},
+            },
+        )
 
     await prompt(adapter, outbound, session_id, "/why", "w1")
 
@@ -415,12 +591,21 @@ def test_a_later_refusal_is_said_even_when_page_one_is_full():
     note = len(why.refusal_note(1).encode("utf-8")) + 1
 
     def full(width: int) -> why.Snapshot:
-        return _snapshot(index="used", manifest={"selected": [{"path": f"pkg/m_{number:03}.py", "disclosure": "body", "ranks": {},
-                                                               "reason": "r" * width} for number in range(120)]})
+        return _snapshot(
+            index="used",
+            manifest={
+                "selected": [
+                    {"path": f"pkg/m_{number:03}.py", "disclosure": "body", "ranks": {}, "reason": "r" * width} for number in range(120)
+                ]
+            },
+        )
 
     # page 1 filled by bytes so tightly that the notice cannot sit beside it (the old answer dropped it then)
-    snapshot = next(full(width) for width in range(300, 420)
-                    if len(why.pages(full(width), sanitize=lambda text: text, admits=lambda path: True)[0].encode("utf-8")) + note > why.MAX_PAGE_BYTES)
+    snapshot = next(
+        full(width)
+        for width in range(300, 420)
+        if len(why.pages(full(width), sanitize=lambda text: text, admits=lambda path: True)[0].encode("utf-8")) + note > why.MAX_PAGE_BYTES
+    )
     noted = why.pages(snapshot, sanitize=lambda text: text, admits=lambda path: True, refused_after=True)
     first = _plain(_raw(snapshot, refused=True))
     assert why.refusal_note(1) in first and len(_raw(snapshot, refused=True).encode("utf-8")) <= why.MAX_PAGE_BYTES
@@ -458,8 +643,15 @@ async def test_e05_a_turn_cancelled_before_its_context_is_prepared_replaces_the_
     class Cancelling(_ReportingRunner):
         def run(self, request, **kwargs):
             if "stop now" in request.task:
-                return AgentRunResult(run_id=request.run_id, session_id=request.session_id, execution_mode=request.execution_mode,
-                                      status=AgentRunStatus.TERMINATED, final_state="TERMINATED", output_text="Cancelled.", stop_reason="cancelled")
+                return AgentRunResult(
+                    run_id=request.run_id,
+                    session_id=request.session_id,
+                    execution_mode=request.execution_mode,
+                    status=AgentRunStatus.TERMINATED,
+                    final_state="TERMINATED",
+                    output_text="Cancelled.",
+                    stop_reason="cancelled",
+                )
             return super().run(request, **kwargs)
 
     (tmp_path / "pkg").mkdir()
@@ -488,19 +680,26 @@ def test_e09_each_round_lists_the_requests_it_sent_and_a_retry_by_its_own_round_
     dispatches = [(100, 1000, 1, 1), (300, 1000, 2, 1), (300, 1000, 2, 2), (500, 1000, 3, 1)]
     text = _text(_snapshot(dispatches=dispatches, rounds=3, reads=[10, 20, 30]))
 
-    assert ("- main model requests sent: 4; planning rounds: 3\n  - round 1: 1 request(s) sent\n  - round 2: 2 request(s) sent, 1 of them a "
-            "retry\n  - round 3: 1 request(s) sent\n  - the Gateway's own route attempts inside one request are not host requests and are "
-            "not counted") in text
+    assert (
+        "- main model requests sent: 4; planning rounds: 3\n  - round 1: 1 request(s) sent\n  - round 2: 2 request(s) sent, 1 of them a "
+        "retry\n  - round 3: 1 request(s) sent\n  - the Gateway's own route attempts inside one request are not host requests and are "
+        "not counted"
+    ) in text
     assert "largest request: about 500 of 1000 usable input tokens" in text
 
 
 def test_e09_a_round_that_prepared_a_request_and_sent_none_is_listed():
     """Codex CP3 review 2, finding 1: round 3 prepared a request that did not fit, so nothing was sent for it."""
-    text = _text(_snapshot(dispatches=[(100, 1000, 1, 1), (300, 1000, 2, 1)], rounds=2, reads=[10, 20],
-                           preparations=[(1, True), (2, True), (3, False)]))
+    text = _text(
+        _snapshot(
+            dispatches=[(100, 1000, 1, 1), (300, 1000, 2, 1)], rounds=2, reads=[10, 20], preparations=[(1, True), (2, True), (3, False)]
+        )
+    )
 
-    assert ("  - round 1: prepared 1 time(s); 1 request(s) sent\n  - round 2: prepared 1 time(s); 1 request(s) sent\n"
-            "  - round 3: prepared 1 time(s), 1 of them did not fit; 0 request(s) sent\n") in text
+    assert (
+        "  - round 1: prepared 1 time(s); 1 request(s) sent\n  - round 2: prepared 1 time(s); 1 request(s) sent\n"
+        "  - round 3: prepared 1 time(s), 1 of them did not fit; 0 request(s) sent\n"
+    ) in text
     nothing_sent = _text(_snapshot(dispatches=[], preparations=[(1, False)]))
     assert "never sent as a main model request" in nothing_sent and "round 1: prepared 1 time(s), 1 of them did not fit" in nothing_sent
 
@@ -532,8 +731,12 @@ async def test_e09_the_host_records_each_requests_round_and_attempt_through_the_
 
 
 def test_e12_130_entries_page_into_four_within_the_bounds_and_past_the_end_names_the_last():
-    manifest = {"selected": [{"path": f"pkg/m{number:03}.py", "disclosure": "body", "ranks": {"lexical": number}, "reason": "matched"}
-                             for number in range(130)]}
+    manifest = {
+        "selected": [
+            {"path": f"pkg/m{number:03}.py", "disclosure": "body", "ranks": {"lexical": number}, "reason": "matched"}
+            for number in range(130)
+        ]
+    }
     snapshot = _snapshot(index="used", manifest=manifest)
     shown = why.pages(snapshot, sanitize=lambda text: text, admits=lambda path: True)
 
@@ -549,9 +752,18 @@ def test_e12_130_entries_page_into_four_within_the_bounds_and_past_the_end_names
 
 def test_a_model_aware_pack_shows_its_legacy_floor_and_allowance():
     """Plan 12.15: /why says the floor the pack kept (the legacy budget) and what this pack was allowed; a legacy line is unchanged."""
-    config = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384}}
-    text = _plain(_text(_snapshot(index="used", manifest={"schema": "optimus.context-manifest.v2", "config": config,
-                                                           "budget": {"tokens": 18000, "budget_tokens": 19660}})))
+    config = {
+        "budget_policy_version": "m2c-v1",
+        "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384},
+    }
+    text = _plain(
+        _text(
+            _snapshot(
+                index="used",
+                manifest={"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 18000, "budget_tokens": 19660}},
+            )
+        )
+    )
     assert "- pack budget: model-aware, ceiling 32768, target 19660, legacy floor 16384, allowance 19660 tokens (policy m2c-v1)" in text
     legacy = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "legacy", "ceiling": 16384, "target": None, "legacy": None}}
     line = _plain(_text(_snapshot(index="used", manifest={"config": legacy, "budget": {"tokens": 1, "budget_tokens": 16384}})))
@@ -561,15 +773,29 @@ def test_a_model_aware_pack_shows_its_legacy_floor_and_allowance():
 def test_an_index_pack_reports_its_bytes_without_todays_byte_limit():
     """Plan 12.15 (Zed check, Z3): an index pack is budgeted in tokens, so the automatic context line gives its bytes without today's
     16 KiB selection limit, which a model-aware pack may pass; a turn without an index pack keeps today's limit."""
+
     def context(used: int) -> SimpleNamespace:
-        return SimpleNamespace(used_bytes=used, max_total_bytes=16384, prioritized_paths=(), omitted_paths=(), diagnostics=(), blocking_stop_reason=None)
-    config = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384}}
+        return SimpleNamespace(
+            used_bytes=used, max_total_bytes=16384, prioritized_paths=(), omitted_paths=(), diagnostics=(), blocking_stop_reason=None
+        )
+
+    config = {
+        "budget_policy_version": "m2c-v1",
+        "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384},
+    }
     manifest = {"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 23751, "budget_tokens": 24061}}
     text = _text(_snapshot(index="used", contexts=(context(23784),), manifest=manifest))
-    assert ("- automatic context: 23784 bytes of prepared index context, budgeted in tokens (see the index pack line)" in text
-            and "of 16384 bytes" not in text)
+    assert (
+        "- automatic context: 23784 bytes of prepared index context, budgeted in tokens (see the index pack line)" in text
+        and "of 16384 bytes" not in text
+    )
     assert "- automatic context: 900 of 16384 bytes" in _text(_snapshot(contexts=(context(900),)))
-    fallback = {"schema": "optimus.context-manifest.v2", "run_id": "s:1", "retrieval": {"state": "unpublished", "channels": {"all": "nothing has been published"}}, "config": config}  # no budget
+    fallback = {
+        "schema": "optimus.context-manifest.v2",
+        "run_id": "s:1",
+        "retrieval": {"state": "unpublished", "channels": {"all": "nothing has been published"}},
+        "config": config,
+    }  # no budget
     assert "- automatic context: 900 of 16384 bytes" in _text(_snapshot(index="used", contexts=(context(900),), manifest=fallback))
 
 
@@ -577,13 +803,26 @@ def test_a_fit_retry_says_the_legacy_pack_fitted_and_whose_allowance_is_shown():
     """Plan 12.15: when the grown pack did not fit, /why says the request was rebuilt with the legacy pack, which fitted, never that it
     was sent (the requests line says that); the tokens are the legacy pack's and the allowance is labelled the grown preparation's; a
     later Chat request's retry keeps the rows and says so (Codex review of the CP3 fix)."""
-    config = {"budget_policy_version": "m2c-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384}}
-    manifest = {"schema": "optimus.context-manifest.v2", "config": config, "budget": {"tokens": 15000, "budget_tokens": 19660}, "fit_retry": "legacy"}
+    config = {
+        "budget_policy_version": "m2c-v1",
+        "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384},
+    }
+    manifest = {
+        "schema": "optimus.context-manifest.v2",
+        "config": config,
+        "budget": {"tokens": 15000, "budget_tokens": 19660},
+        "fit_retry": "legacy",
+    }
     text = _plain(_text(_snapshot(index="used", manifest=manifest)))
-    assert ("- fit retry: the grown pack did not fit the route, so the request was rebuilt with the legacy pack from the same preparation, "
-            "which fitted") in text
+    assert (
+        "- fit retry: the grown pack did not fit the route, so the request was rebuilt with the legacy pack from the same preparation, "
+        "which fitted"
+    ) in text
     assert "- index pack: 15000 tokens in the legacy pack; the grown preparation was allowed 19660" in text
     assert "was used" not in text and "15000 of 19660" not in text
     later = _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": "legacy-later"})))
-    assert "- fit retry: a later request in this turn did not fit with the grown pack" in later and "- index pack: 15000 of 19660 tokens" in later
+    assert (
+        "- fit retry: a later request in this turn did not fit with the grown pack" in later
+        and "- index pack: 15000 of 19660 tokens" in later
+    )
     assert "fit retry" not in _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": None})))

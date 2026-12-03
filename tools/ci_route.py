@@ -32,12 +32,18 @@ DOCUMENTARY_TESTS = (
 )
 # Standing documents whose every reading test is in DOCUMENTARY_TESTS or the gates profile (reviewed). Any other
 # document that another tracked non-Markdown file names takes the full route.
-REVIEWED = frozenset({
-    "README.md", "CONTRIBUTING.md", "docs/README.md", "docs/decisions/README.md", "docs/superpowers/plans/README.md",
-    "docs/superpowers/plans/2026-07-01-phase-1-roadmap.md",
-    "docs/superpowers/plans/2026-07-23-consolidated-deferred-followups-backlog.md",
-    "docs/superpowers/plans/hardening-runtime-quality-masterplan.md",
-})
+REVIEWED = frozenset(
+    {
+        "README.md",
+        "CONTRIBUTING.md",
+        "docs/README.md",
+        "docs/decisions/README.md",
+        "docs/superpowers/plans/README.md",
+        "docs/superpowers/plans/2026-07-01-phase-1-roadmap.md",
+        "docs/superpowers/plans/2026-07-23-consolidated-deferred-followups-backlog.md",
+        "docs/superpowers/plans/hardening-runtime-quality-masterplan.md",
+    }
+)
 _ABSENT, _REGULAR = "000000", "100644"
 
 
@@ -77,7 +83,8 @@ def _named_elsewhere(repo: Path, head: str, path: str, *, reports: bool) -> str 
     if not reports:
         outside.append(":(exclude)reports")
     completed = subprocess.run(  # noqa: S603 - fixed program
-        ["git", "grep", "-lF", "-e", name, head, "--", ".", *outside], cwd=repo, capture_output=True, check=False)  # noqa: S607
+        ["git", "grep", "-lF", "-e", name, head, "--", ".", *outside], cwd=repo, capture_output=True, check=False
+    )  # noqa: S607
     if completed.returncode not in (0, 1):
         raise FullRoute(f"{path}: the reader search failed")
     return completed.stdout.decode("utf-8").splitlines()[0] if completed.returncode == 0 else None
@@ -116,7 +123,13 @@ def _admit(repo: Path, base: str, head: str, status: str, path: str, added: set[
 
 def classify(repo: Path, event: dict[str, object]) -> dict[str, object]:
     """The route record. Never raises: a problem is the full route with its reason."""
-    record: dict[str, object] = {"schema": "ci-route-v1", "route": "full", "base": None, "head": None, "merge": os.environ.get("GITHUB_SHA")}
+    record: dict[str, object] = {
+        "schema": "ci-route-v1",
+        "route": "full",
+        "base": None,
+        "head": None,
+        "merge": os.environ.get("GITHUB_SHA"),
+    }
     try:
         pull = event.get("pull_request")
         if not isinstance(pull, dict):
@@ -136,8 +149,11 @@ def classify(repo: Path, event: dict[str, object]) -> dict[str, object]:
     except Exception as error:  # noqa: BLE001 - fail closed: any classifier error is the full route
         record["reason"] = f"classifier error: {type(error).__name__}"
     else:
-        record.update(route="documentary", reason="every changed path is an admitted document",
-                      coverage="not recomputed: ADR-052 Decision 3; the push to main after the merge runs in full")
+        record.update(
+            route="documentary",
+            reason="every changed path is an admitted document",
+            coverage="not recomputed: ADR-052 Decision 3; the push to main after the merge runs in full",
+        )
     return record
 
 
@@ -154,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         event = json.loads(arguments.event.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         event = {}
     record = classify(arguments.repo, event)
     arguments.record.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

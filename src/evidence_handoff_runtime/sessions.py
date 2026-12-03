@@ -83,9 +83,7 @@ class SessionRegistry:
             raise SessionError("session_expired_or_unknown")
         if binding.principal_id != principal.principal_id:
             raise SessionError("session_principal_mismatch")
-        if protocol_version is not None and not self._protocol_accepted(
-            binding.protocol_version, protocol_version
-        ):
+        if protocol_version is not None and not self._protocol_accepted(binding.protocol_version, protocol_version):
             raise SessionError("session_protocol_mismatch")
         return binding
 

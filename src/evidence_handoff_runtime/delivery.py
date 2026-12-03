@@ -48,9 +48,7 @@ def _page_digest(
         "last_committed": resulting_witness.last_committed,
         "last_content_sha256": resulting_witness.last_content_sha256,
     }
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 class DeliveryService:

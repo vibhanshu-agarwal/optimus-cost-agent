@@ -253,8 +253,9 @@ _BASELINE_KEY = b"bundle-l-baseline-fixture-key-32"  # synthetic; the generator 
 def test_a_publication_and_signed_receipt_frozen_from_the_baseline_still_verify_and_revoke(tmp_path: Path) -> None:
     """Codex verification item 2: bytes produced by fa0f8e2 (the 1,800-byte, two-part baseline) and frozen in a fixture,
     not rebuilt with current code, so a coordinated writer and reader change cannot pass unnoticed."""
-    fixture = json.loads((Path(__file__).parents[2] / "fixtures" / "acp" / "bundle-l-baseline-two-part-publication.json")
-                         .read_text(encoding="utf-8"))
+    fixture = json.loads(
+        (Path(__file__).parents[2] / "fixtures" / "acp" / "bundle-l-baseline-two-part-publication.json").read_text(encoding="utf-8")
+    )
     keyring = WindowsLimitKeyring()
     for key, value in fixture["keyring_entries"].items():
         keyring.set_password(_SERVICE, key, value)

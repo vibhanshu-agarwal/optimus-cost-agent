@@ -88,4 +88,3 @@ def _relative_parts(path: Path, root: Path) -> tuple[str, ...]:
         return path.relative_to(root).parts
     except ValueError:
         return ()
-

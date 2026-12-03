@@ -63,8 +63,11 @@ async def test_owned_cli_signal_returns_incomplete_for_only_borrowed_input(tmp_p
     reader = StdioNdjsonLineReader(Input())
     lifecycle = ProcessLifecycle()
     configured = configured_test_agent_server(tmp_path, output_text="unused")
-    call = asyncio.create_task(function(configured.server, lifecycle=lifecycle, reader=reader,
-        writer=StdioNdjsonLineWriter(io.BytesIO()), observation_seconds=0.03))
+    call = asyncio.create_task(
+        function(
+            configured.server, lifecycle=lifecycle, reader=reader, writer=StdioNdjsonLineWriter(io.BytesIO()), observation_seconds=0.03
+        )
+    )
     try:
         assert await asyncio.to_thread(entered.wait, 2)
         lifecycle.request_stop(StopReason.SIGTERM)
@@ -95,8 +98,9 @@ async def test_owned_cli_reports_failed_actual_redis_teardown_as_nonzero(tmp_pat
     configured = configured_test_agent_server(tmp_path, output_text="unused")
     configured.server._redis_runtime = runtime
     lifecycle = ProcessLifecycle()
-    code = await function(configured.server, lifecycle=lifecycle, reader=StdioNdjsonLineReader(io.BytesIO(b"")),
-        writer=StdioNdjsonLineWriter(io.BytesIO()))
+    code = await function(
+        configured.server, lifecycle=lifecycle, reader=StdioNdjsonLineReader(io.BytesIO(b"")), writer=StdioNdjsonLineWriter(io.BytesIO())
+    )
     assert code == 74
     assert runtime.teardown_record.owner_terminated
     assert not runtime.teardown_record.is_clean
@@ -122,7 +126,9 @@ async def test_startup_stop_cleanup_never_starts_a_later_read_or_serving_phase(t
     reader = StdioNdjsonLineReader(Input())
     lifecycle = ProcessLifecycle()
     lifecycle.request_stop(StopReason.SIGINT)
-    code = await function(configured.server, lifecycle=lifecycle, reader=reader, writer=StdioNdjsonLineWriter(io.BytesIO()), start_serving=False)
+    code = await function(
+        configured.server, lifecycle=lifecycle, reader=reader, writer=StdioNdjsonLineWriter(io.BytesIO()), start_serving=False
+    )
     assert code == 130
     assert reader.read_thread is None
     assert configured.fake_gateway_call_count == 0
@@ -155,8 +161,12 @@ async def test_completed_owned_cleanup_failure_uses_failed_exit_not_clean_signal
             raise ValueError("completed cleanup failure")
 
         monkeypatch.setattr(DedicatedOutboundWriter, "close_and_join", close)
-    code = await function(configured.server, lifecycle=ProcessLifecycle(), reader=StdioNdjsonLineReader(io.BytesIO(b"")),
-        writer=StdioNdjsonLineWriter(io.BytesIO()))
+    code = await function(
+        configured.server,
+        lifecycle=ProcessLifecycle(),
+        reader=StdioNdjsonLineReader(io.BytesIO(b"")),
+        writer=StdioNdjsonLineWriter(io.BytesIO()),
+    )
     assert code == 74
 
 
@@ -187,13 +197,15 @@ async def test_signal_does_not_absorb_an_independent_cleanup_control(tmp_path, m
     monkeypatch.setattr(server_module.AcpDuplexAdapter, "aclose", close)
     configured = configured_test_agent_server(tmp_path, output_text="unused")
     lifecycle = ProcessLifecycle()
-    task = asyncio.create_task(_owned_serving()(configured.server, lifecycle=lifecycle, reader=Reader(),
-        writer=StdioNdjsonLineWriter(io.BytesIO())))
+    task = asyncio.create_task(
+        _owned_serving()(configured.server, lifecycle=lifecycle, reader=Reader(), writer=StdioNdjsonLineWriter(io.BytesIO()))
+    )
     await entered.wait()
     lifecycle.request_stop(StopReason.SIGINT)
     with pytest.raises(CleanupControl) as raised:
         await task
     assert raised.value is expected
+
 
 _HOST_STARTERS = ("ensure_local_redis", "ensure_local_phoenix", "ensure_local_gateway")
 # #480: read-only, but it probes the real loopback Redis and runs `docker exec`; every test gets a no-op unless it sets its own.
@@ -215,7 +227,9 @@ def _no_host_infrastructure(monkeypatch):
 
 
 def test_the_host_starter_tripwire_records_every_starter_main_reaches(_no_host_infrastructure: list[str]) -> None:
-    assert sorted(_HOST_STARTERS + _HOST_CHECKS) == sorted(name for name in vars(acp_main) if name.startswith(("ensure_local_", "confirm_local_")))
+    assert sorted(_HOST_STARTERS + _HOST_CHECKS) == sorted(
+        name for name in vars(acp_main) if name.startswith(("ensure_local_", "confirm_local_"))
+    )
     for name in _HOST_STARTERS:
         assert getattr(acp_main, name)("redis://127.0.0.1:6379/0") is None  # recorded, not run
     assert _no_host_infrastructure == list(_HOST_STARTERS)
@@ -481,9 +495,7 @@ def test_unapproved_workspace_fails_closed_before_any_side_effect(monkeypatch, t
     assert not (tmp_path / ".optimus").exists()
 
 
-def test_approved_fresh_workspace_audits_and_revalidates_after_approval_ceremony(
-    monkeypatch, tmp_path
-) -> None:
+def test_approved_fresh_workspace_audits_and_revalidates_after_approval_ceremony(monkeypatch, tmp_path) -> None:
     """A completed TTY approval creates the root before identity capture.
 
     This deliberately drives the real approval preparation boundary rather
@@ -700,7 +712,9 @@ def test_a_person_in_the_editor_is_told_why_the_index_is_not_in_use(monkeypatch,
     _authorize(monkeypatch, tmp_path, _base_env())
     monkeypatch.setattr(acp_main, "ensure_local_redis", lambda *a, **k: None)
     monkeypatch.setattr(acp_main, "gateway_memory_index", lambda *a, **k: (tmp_path, "literal"))
-    monkeypatch.setattr(acp_main, "ensure_memory_redis", lambda *a, **k: SimpleNamespace(state="unavailable", detail="the container is stopped"))
+    monkeypatch.setattr(
+        acp_main, "ensure_memory_redis", lambda *a, **k: SimpleNamespace(state="unavailable", detail="the container is stopped")
+    )
     served = _served_kwargs(monkeypatch)
     assert acp_main.main(["--no-auto-start", "--workspace-root", str(tmp_path)]) == 0
     assert served[0]["memory_notice"] == "Context index: unavailable (the container is stopped). This session uses today's context."
@@ -718,7 +732,9 @@ def test_set_up_but_not_approved_says_how_to_approve_it(monkeypatch, tmp_path) -
     monkeypatch.setattr(acp_main, "gateway_memory_index", not_approved)
     served = _served_kwargs(monkeypatch)
     assert acp_main.main(["--no-auto-start", "--workspace-root", str(tmp_path)]) == 0
-    assert served[0]["memory_notice"] == acp_main.MEMORY_NOT_APPROVED_NOTICE and "optimus-trust approve" in acp_main.MEMORY_NOT_APPROVED_NOTICE
+    assert (
+        served[0]["memory_notice"] == acp_main.MEMORY_NOT_APPROVED_NOTICE and "optimus-trust approve" in acp_main.MEMORY_NOT_APPROVED_NOTICE
+    )
 
 
 def test_a_machine_that_never_set_it_up_is_told_setup_is_required_and_gets_no_index(monkeypatch, tmp_path) -> None:
@@ -882,7 +898,9 @@ def test_anthropic_provider_selection_fails_before_agent_or_gateway_start(monkey
         gateway_call_seen["provider_credentials"] = provider_credentials
         return None
 
-    def fake_build_configured_server(*, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None):
+    def fake_build_configured_server(
+        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None
+    ):
         agent_environ_seen.update(environ)
 
         class FakeServer:
@@ -923,7 +941,9 @@ def test_openrouter_provider_key_reaches_gateway_child_but_not_agent_settings(mo
         gateway_call_seen["shared_secret"] = shared_secret
         return None
 
-    def fake_build_configured_server(*, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None):
+    def fake_build_configured_server(
+        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None
+    ):
         agent_environ_seen.update(environ)
 
         class FakeServer:
@@ -949,10 +969,17 @@ def test_openrouter_provider_key_reaches_gateway_child_but_not_agent_settings(mo
     assert "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET" not in agent_environ_seen
 
 
-@pytest.mark.parametrize("case,reason", [
-    ("id", "APPROVAL_ID_MISMATCH"), ("digest", "APPROVAL_RECORD_MISMATCH"), ("snapshot", "effective configuration changed"),
-    ("workspace", "no launch approval"), ("no-key", "HMAC_KEY_MISSING"), ("legacy", "LEGACY_APPROVAL_PRESENT"),
-])
+@pytest.mark.parametrize(
+    "case,reason",
+    [
+        ("id", "APPROVAL_ID_MISMATCH"),
+        ("digest", "APPROVAL_RECORD_MISMATCH"),
+        ("snapshot", "effective configuration changed"),
+        ("workspace", "no launch approval"),
+        ("no-key", "HMAC_KEY_MISSING"),
+        ("legacy", "LEGACY_APPROVAL_PRESENT"),
+    ],
+)
 def test_scoped_child_refuses_before_audit_or_startup(monkeypatch, tmp_path, capsys, case, reason):
     from optimus.acp.launch_approvals import KeyringApprovalStore, serialize_approval_record
     from optimus.acp.trusted_paths import resolve_workspace_security_state
@@ -986,7 +1013,9 @@ def test_scoped_child_refuses_before_audit_or_startup(monkeypatch, tmp_path, cap
     events = []
     monkeypatch.setattr(acp_main, "append_launch_audit_event", lambda *args, **kwargs: events.append(args))
     before = acp_main.keyring._store.copy()
-    result = acp_main.main(["--workspace-root", str(workspace), "--expected-durable-approval", f"{approval_id}:{digest}", "--no-auto-start"])
+    result = acp_main.main(
+        ["--workspace-root", str(workspace), "--expected-durable-approval", f"{approval_id}:{digest}", "--no-auto-start"]
+    )
     assert result == 2
     assert reason.lower() in capsys.readouterr().err.lower()
     assert not events and not any(sinks.values())
@@ -1008,9 +1037,7 @@ def test_audit_event_appended_before_redis_or_gateway_startup(monkeypatch, tmp_p
 
     monkeypatch.setattr(acp_main, "append_launch_audit_event", recording_append)
     monkeypatch.setattr(acp_main, "ensure_local_redis", lambda *a, **k: call_order.append("ensure_local_redis"))
-    monkeypatch.setattr(
-        acp_main, "ensure_local_gateway", lambda **k: call_order.append("ensure_local_gateway") or None
-    )
+    monkeypatch.setattr(acp_main, "ensure_local_gateway", lambda **k: call_order.append("ensure_local_gateway") or None)
     _patch_common(monkeypatch)
 
     exit_code = acp_main.main(["--workspace-root", str(tmp_path)])
@@ -1119,13 +1146,8 @@ def test_diagnostic_grant_id_consumed_and_attached_to_authorized_launch(monkeypa
     )
 
     assert exit_code == 0
-    log_entries = [
-        json.loads(line)
-        for line in (tmp_path / ".optimus" / "debug-acp.ndjson").read_text(encoding="utf-8").splitlines()
-    ]
-    comparison_entries = [
-        entry for entry in log_entries if entry["location"] == "launch_authorization_comparison"
-    ]
+    log_entries = [json.loads(line) for line in (tmp_path / ".optimus" / "debug-acp.ndjson").read_text(encoding="utf-8").splitlines()]
+    comparison_entries = [entry for entry in log_entries if entry["location"] == "launch_authorization_comparison"]
     assert len(comparison_entries) == 1
     tags = comparison_entries[0]["data"]["correlation_tags"]
     assert tags == [{"field_name": "OPTIMUS_API_KEY", "tag": tags[0]["tag"]}]
@@ -1170,9 +1192,7 @@ def test_invalid_diagnostic_grant_id_downgrades_to_ordinary_not_launch_failure(m
     assert exit_code == 0
 
 
-def test_workspace_relocated_after_authorization_fails_closed_before_side_effect(
-    monkeypatch, tmp_path
-) -> None:
+def test_workspace_relocated_after_authorization_fails_closed_before_side_effect(monkeypatch, tmp_path) -> None:
     """Plan 9.96, Task 5 Step 7 (TOCTOU matrix): unlike os.environ/config
     bytes/the keyring HMAC key -- all captured ONCE into an immutable value
     that downstream code never rereads -- workspace identity is a filesystem
@@ -1315,7 +1335,9 @@ def test_no_gated_helper_reads_os_environ_after_capture(monkeypatch, tmp_path) -
         os_module.environ["OPTIMUS_API_KEY"] = "attacker-injected-key"  # pragma: allowlist secret
         return result
 
-    def fake_build_configured_server(*, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None):
+    def fake_build_configured_server(
+        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None
+    ):
         agent_environ_seen.update(environ)
 
         class FakeServer:
@@ -1462,7 +1484,9 @@ def test_main_forwards_gateway_timeout_seconds_to_build_configured_server(monkey
 
 
 @pytest.mark.parametrize(("seconds", "warned"), [("30", True), ("135", False), ("200", False)])
-def test_main_warns_once_when_the_gateway_timeout_override_is_below_the_shared_host_wait(monkeypatch, tmp_path, capsys, seconds, warned) -> None:
+def test_main_warns_once_when_the_gateway_timeout_override_is_below_the_shared_host_wait(
+    monkeypatch, tmp_path, capsys, seconds, warned
+) -> None:
     """Codex round 1 on #397 Z2: a lower override is allowed, but can abandon a reply the provider has billed."""
     env = _base_env()
     _authorize(monkeypatch, tmp_path, env)
@@ -1494,9 +1518,7 @@ def test_main_omits_gateway_timeout_override_when_flag_absent(monkeypatch, tmp_p
     captured_kwargs: dict[str, object] = {}
 
     def capturing_build(*, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None):
-        captured_kwargs.update(
-            {"environ": environ, "workspace_root": workspace_root, "model": model}
-        )
+        captured_kwargs.update({"environ": environ, "workspace_root": workspace_root, "model": model})
 
         class FakeServer:
             def serve_ndjson(self, *_a, **_k):
@@ -1652,9 +1674,7 @@ def test_strict_check_config_with_phoenix_starts_gateway_and_stops_it(monkeypatc
     )
     _patch_common(monkeypatch)
 
-    exit_code = acp_main.main(
-        ["--workspace-root", str(tmp_path), "--check-config", "--strict", "--with-local-phoenix"]
-    )
+    exit_code = acp_main.main(["--workspace-root", str(tmp_path), "--check-config", "--strict", "--with-local-phoenix"])
 
     assert exit_code == 0
     assert call_order == [
@@ -1758,9 +1778,7 @@ def _side_effect_sinks(monkeypatch) -> dict[str, list[object]]:
     return sinks
 
 
-def test_preserve_approval_when_identity_unavailable_at_final_revalidation(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_preserve_approval_when_identity_unavailable_at_final_revalidation(monkeypatch, tmp_path, capsys) -> None:
     """P11-FU-29: uncertainty at final revalidation stops launch but must not
     invalidate the durable record or surface as NO_APPROVAL."""
     from optimus.acp import trusted_paths
@@ -1770,9 +1788,7 @@ def test_preserve_approval_when_identity_unavailable_at_final_revalidation(
     workspace.mkdir()
     env = _base_env()
     fake_keyring = FakeKeyring()
-    candidate = authorize_workspace_for_test(
-        env=env, workspace_root=workspace, fake_keyring=fake_keyring
-    )
+    candidate = authorize_workspace_for_test(env=env, workspace_root=workspace, fake_keyring=fake_keyring)
     monkeypatch.setattr(acp_main, "keyring", fake_keyring)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
@@ -1828,9 +1844,7 @@ def test_preserve_approval_when_identity_unavailable_at_final_revalidation(
     assert sinks["server"] == []
 
 
-def test_identity_unavailable_at_initial_resolution_never_constructs_store(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_identity_unavailable_at_initial_resolution_never_constructs_store(monkeypatch, tmp_path, capsys) -> None:
     """Initial unavailability must not consult the store or create audit/debug files."""
     from optimus.acp import trusted_paths
     from optimus.acp.trusted_paths import GitContextDisposition, GitContextResult
@@ -1880,9 +1894,7 @@ def test_identity_unavailable_at_initial_resolution_never_constructs_store(
     assert sinks["server"] == []
 
 
-def test_fu29_transient_git_fault_preserves_digest_and_authorization(
-    monkeypatch, tmp_path
-) -> None:
+def test_fu29_transient_git_fault_preserves_digest_and_authorization(monkeypatch, tmp_path) -> None:
     """One WinError 6 then success must match the no-fault digest and authorize."""
     from optimus.acp.trusted_paths import resolve_workspace_identity
 
@@ -1910,9 +1922,7 @@ def test_fu29_transient_git_fault_preserves_digest_and_authorization(
     assert acp_main.main(["--no-auto-start", "--workspace-root", str(workspace)]) == 0
 
 
-def test_fu29_exhausted_git_fault_is_unavailable_without_no_approval(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_fu29_exhausted_git_fault_is_unavailable_without_no_approval(monkeypatch, tmp_path, capsys) -> None:
     """Three WinError 6 failures must not look up a fallback digest or print NO_APPROVAL.
 
     Rerunning the unrelated P11-FU-5 DuplicateHandle hygiene flake is not
@@ -1923,9 +1933,7 @@ def test_fu29_exhausted_git_fault_is_unavailable_without_no_approval(
     env = _base_env()
     _wrap_git_context_run(monkeypatch, workspace, failures=[])
     fake_keyring = FakeKeyring()
-    candidate = authorize_workspace_for_test(
-        env=env, workspace_root=workspace, fake_keyring=fake_keyring
-    )
+    candidate = authorize_workspace_for_test(env=env, workspace_root=workspace, fake_keyring=fake_keyring)
     durable_key = f"durable:{candidate.workspace_identity.digest}"
     original_record_bytes = fake_keyring.get_password(_APPROVAL_SERVICE, durable_key)
     assert original_record_bytes is not None
@@ -1966,9 +1974,7 @@ def test_fu29_exhausted_git_fault_is_unavailable_without_no_approval(
     assert sinks["server"] == []
 
 
-def test_remediation_matrix_workspace_not_found_does_not_recommend_reapproval(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_remediation_matrix_workspace_not_found_does_not_recommend_reapproval(monkeypatch, tmp_path, capsys) -> None:
     missing = tmp_path / "missing-workspace"
     monkeypatch.setattr(acp_main, "keyring", FakeKeyring())
     for name, value in _base_env().items():
@@ -1986,9 +1992,7 @@ def test_remediation_matrix_workspace_not_found_does_not_recommend_reapproval(
     assert sinks["redis"] == []
 
 
-def test_remediation_matrix_stable_identity_mismatch_recommends_reapproval(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_remediation_matrix_stable_identity_mismatch_recommends_reapproval(monkeypatch, tmp_path, capsys) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     env = _base_env()
@@ -2022,9 +2026,7 @@ def test_remediation_matrix_stable_identity_mismatch_recommends_reapproval(
     assert sinks["server"] == []
 
 
-def test_remediation_matrix_topology_mismatch_recommends_reapproval(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_remediation_matrix_topology_mismatch_recommends_reapproval(monkeypatch, tmp_path, capsys) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     env = _base_env()
@@ -2053,9 +2055,7 @@ def test_remediation_matrix_topology_mismatch_recommends_reapproval(
     assert sinks["server"] == []
 
 
-def test_remediation_matrix_permanent_unavailable_recommends_repair(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_remediation_matrix_permanent_unavailable_recommends_repair(monkeypatch, tmp_path, capsys) -> None:
     from optimus.acp import trusted_paths
     from optimus.acp.trusted_paths import GitContextDisposition, GitContextResult, ProbeDiagnostic
 
@@ -2063,9 +2063,7 @@ def test_remediation_matrix_permanent_unavailable_recommends_repair(
     workspace.mkdir()
     env = _base_env()
     fake_keyring = FakeKeyring()
-    candidate = authorize_workspace_for_test(
-        env=env, workspace_root=workspace, fake_keyring=fake_keyring
-    )
+    candidate = authorize_workspace_for_test(env=env, workspace_root=workspace, fake_keyring=fake_keyring)
     durable_key = f"durable:{candidate.workspace_identity.digest}"
     original_record_bytes = fake_keyring.get_password(_APPROVAL_SERVICE, durable_key)
     monkeypatch.setattr(acp_main, "keyring", fake_keyring)
@@ -2109,9 +2107,7 @@ def test_remediation_matrix_permanent_unavailable_recommends_repair(
     assert sinks["redis"] == []
 
 
-def test_remediation_matrix_genuine_missing_approval_recommends_reapproval(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_remediation_matrix_genuine_missing_approval_recommends_reapproval(monkeypatch, tmp_path, capsys) -> None:
     env = _base_env()
     monkeypatch.setattr(acp_main, "keyring", FakeKeyring())
     for name, value in env.items():
@@ -2216,14 +2212,23 @@ def _seed_migrated_approval(workspace: Path, env: dict[str, str], fake_keyring: 
     candidate, store = _seed_legacy_v1_approval(workspace, env, fake_keyring)
     state = resolve_workspace_security_state(workspace)
     record = build_approval_record(
-        mode="durable", workspace_identity=candidate.workspace_identity, security_literals=candidate.security_literals,
-        secret_fingerprints=candidate.secret_fingerprints, monotonic_grants=candidate.monotonic_grants,
-        model_observation=candidate.model_observation, hmac_key=store.hmac_key,
+        mode="durable",
+        workspace_identity=candidate.workspace_identity,
+        security_literals=candidate.security_literals,
+        secret_fingerprints=candidate.secret_fingerprints,
+        monotonic_grants=candidate.monotonic_grants,
+        model_observation=candidate.model_observation,
+        hmac_key=store.hmac_key,
     )
-    record = replace(record, migration_provenance=ApprovalMigrationProvenance(
-        disposition="legacy_v2_to_v3", source_identity_format_version=2,
-        source_workspace_digest=state.legacy_v2_digest, inherited_trust="pre_migration_assurance_not_upgraded",
-    ))
+    record = replace(
+        record,
+        migration_provenance=ApprovalMigrationProvenance(
+            disposition="legacy_v2_to_v3",
+            source_identity_format_version=2,
+            source_workspace_digest=state.legacy_v2_digest,
+            inherited_trust="pre_migration_assurance_not_upgraded",
+        ),
+    )
     store.write_durable(replace(record, record_hmac=compute_record_hmac(record, hmac_key=store.hmac_key)))
 
 
@@ -2234,9 +2239,7 @@ def _read_audit_events(workspace: Path) -> list[dict[str, object]]:
     return [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def test_migrated_authorization_appends_migration_event_before_authorization(
-    monkeypatch, tmp_path
-) -> None:
+def test_migrated_authorization_appends_migration_event_before_authorization(monkeypatch, tmp_path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     env = _base_env()
@@ -2260,9 +2263,7 @@ def test_migrated_authorization_appends_migration_event_before_authorization(
     monkeypatch.setattr(acp_main, "append_launch_audit_event", tracking_append)
     monkeypatch.setattr(acp_main, "revalidate_workspace_security_state", tracking_revalidate)
     monkeypatch.setattr(acp_main, "ensure_local_redis", lambda *a, **k: call_order.append("ensure_local_redis"))
-    monkeypatch.setattr(
-        acp_main, "ensure_local_gateway", lambda **k: call_order.append("ensure_local_gateway") or None
-    )
+    monkeypatch.setattr(acp_main, "ensure_local_gateway", lambda **k: call_order.append("ensure_local_gateway") or None)
     _patch_common(monkeypatch)
 
     exit_code = acp_main.main(["--workspace-root", str(workspace)])
@@ -2318,9 +2319,7 @@ def test_fresh_v3_authorization_emits_no_migration_event(monkeypatch, tmp_path) 
     assert "legacy_v2_to_v3" not in json.dumps(events)
 
 
-def test_revalidation_failure_appends_identity_disposition_event_without_mutating_approval(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_revalidation_failure_appends_identity_disposition_event_without_mutating_approval(monkeypatch, tmp_path, capsys) -> None:
     from optimus.acp import trusted_paths
     from optimus.acp.trusted_paths import GitContextDisposition, GitContextResult, ProbeDiagnostic
 
@@ -2328,9 +2327,7 @@ def test_revalidation_failure_appends_identity_disposition_event_without_mutatin
     workspace.mkdir()
     env = _base_env()
     fake_keyring = FakeKeyring()
-    candidate = authorize_workspace_for_test(
-        env=env, workspace_root=workspace, fake_keyring=fake_keyring
-    )
+    candidate = authorize_workspace_for_test(env=env, workspace_root=workspace, fake_keyring=fake_keyring)
     durable_key = f"durable:{candidate.workspace_identity.digest}"
     original_record_bytes = fake_keyring.get_password(_APPROVAL_SERVICE, durable_key)
     monkeypatch.setattr(acp_main, "keyring", fake_keyring)
@@ -2388,16 +2385,12 @@ def test_revalidation_failure_appends_identity_disposition_event_without_mutatin
     assert sinks["server"] == []
 
 
-def test_revalidation_stable_identity_mismatch_records_typed_identity_disposition(
-    monkeypatch, tmp_path
-) -> None:
+def test_revalidation_stable_identity_mismatch_records_typed_identity_disposition(monkeypatch, tmp_path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     env = _base_env()
     fake_keyring = FakeKeyring()
-    candidate = authorize_workspace_for_test(
-        env=env, workspace_root=workspace, fake_keyring=fake_keyring
-    )
+    candidate = authorize_workspace_for_test(env=env, workspace_root=workspace, fake_keyring=fake_keyring)
     durable_key = f"durable:{candidate.workspace_identity.digest}"
     original_record_bytes = fake_keyring.get_password(_APPROVAL_SERVICE, durable_key)
     monkeypatch.setattr(acp_main, "keyring", fake_keyring)
@@ -2433,16 +2426,12 @@ def test_revalidation_stable_identity_mismatch_records_typed_identity_dispositio
     assert sinks["server"] == []
 
 
-def test_revalidation_root_topology_mismatch_records_typed_identity_disposition(
-    monkeypatch, tmp_path
-) -> None:
+def test_revalidation_root_topology_mismatch_records_typed_identity_disposition(monkeypatch, tmp_path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     env = _base_env()
     fake_keyring = FakeKeyring()
-    candidate = authorize_workspace_for_test(
-        env=env, workspace_root=workspace, fake_keyring=fake_keyring
-    )
+    candidate = authorize_workspace_for_test(env=env, workspace_root=workspace, fake_keyring=fake_keyring)
     durable_key = f"durable:{candidate.workspace_identity.digest}"
     original_record_bytes = fake_keyring.get_password(_APPROVAL_SERVICE, durable_key)
     monkeypatch.setattr(acp_main, "keyring", fake_keyring)
@@ -2472,9 +2461,7 @@ def test_revalidation_root_topology_mismatch_records_typed_identity_disposition(
     assert sinks["server"] == []
 
 
-def test_revalidation_permanent_unavailable_records_typed_identity_disposition(
-    monkeypatch, tmp_path
-) -> None:
+def test_revalidation_permanent_unavailable_records_typed_identity_disposition(monkeypatch, tmp_path) -> None:
     from optimus.acp import trusted_paths
     from optimus.acp.trusted_paths import GitContextDisposition, GitContextResult, ProbeDiagnostic
 
@@ -2482,9 +2469,7 @@ def test_revalidation_permanent_unavailable_records_typed_identity_disposition(
     workspace.mkdir()
     env = _base_env()
     fake_keyring = FakeKeyring()
-    candidate = authorize_workspace_for_test(
-        env=env, workspace_root=workspace, fake_keyring=fake_keyring
-    )
+    candidate = authorize_workspace_for_test(env=env, workspace_root=workspace, fake_keyring=fake_keyring)
     durable_key = f"durable:{candidate.workspace_identity.digest}"
     original_record_bytes = fake_keyring.get_password(_APPROVAL_SERVICE, durable_key)
     monkeypatch.setattr(acp_main, "keyring", fake_keyring)
@@ -2533,18 +2518,14 @@ def test_revalidation_permanent_unavailable_records_typed_identity_disposition(
     assert sinks["redis"] == []
 
 
-def test_revalidation_failure_audit_append_unavailable_still_stops_startup(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_revalidation_failure_audit_append_unavailable_still_stops_startup(monkeypatch, tmp_path, capsys) -> None:
     from optimus.acp.launch_audit import LaunchAuditError
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     env = _base_env()
     fake_keyring = FakeKeyring()
-    candidate = authorize_workspace_for_test(
-        env=env, workspace_root=workspace, fake_keyring=fake_keyring
-    )
+    candidate = authorize_workspace_for_test(env=env, workspace_root=workspace, fake_keyring=fake_keyring)
     durable_key = f"durable:{candidate.workspace_identity.digest}"
     original_record_bytes = fake_keyring.get_password(_APPROVAL_SERVICE, durable_key)
     monkeypatch.setattr(acp_main, "keyring", fake_keyring)
@@ -2640,7 +2621,15 @@ def test_main_supplies_a_captured_system_view_and_not_the_agent_environ(monkeypa
     exit_code = acp_main.main(["--workspace-root", str(tmp_path)])
 
     assert exit_code == 0
-    assert set(captured) == {"environ", "workspace_root", "model", "system_environ", "ephemeral_hmac", "durable_capture", "memory_notice"}, sorted(captured)
+    assert set(captured) == {
+        "environ",
+        "workspace_root",
+        "model",
+        "system_environ",
+        "ephemeral_hmac",
+        "durable_capture",
+        "memory_notice",
+    }, sorted(captured)
     view = captured["system_environ"]
     assert view.get("PATH") == "/captured/bin", "must derive from the snapshot, not from agent_environ or os.environ"
     assert view.get("PATHEXT") == ".EXE"
@@ -2680,9 +2669,7 @@ def test_main_cannot_inherit_the_ephemeral_hmac_flag_through_the_launch_gate(mon
     [(None, False), ("", False), ("   ", True)],
     ids=["unset", "empty", "whitespace-only-passes-the-gate-and-binds-True"],
 )
-def test_main_binds_the_ephemeral_hmac_flag_from_the_snapshot_through_the_real_entrypoint(
-    monkeypatch, tmp_path, value, expected
-):
+def test_main_binds_the_ephemeral_hmac_flag_from_the_snapshot_through_the_real_entrypoint(monkeypatch, tmp_path, value, expected):
     """Seam 3 R2 (reporting correction): the real entry point with the existing
     authorization fixtures. Unset and empty bind False; whitespace-only passes the
     launch gate and binds True under the preserved truthiness rule. In every case

@@ -91,22 +91,12 @@ PHASE_PREREQUISITES: dict[str, tuple[str, ...]] = {
     "finalize": (),
 }
 
-PROMPT_FIXTURE_TEXT = (
-    "Read README.md and answer with one sentence naming this project. Do not modify files.\n"
-)
-PROMPT_FIXTURE_SHA256 = (
-    "8EEA4738E72159A863FEA22A542F92D6A99E3681803BA21863F734C577480D82"
-)
+PROMPT_FIXTURE_TEXT = "Read README.md and answer with one sentence naming this project. Do not modify files.\n"
+PROMPT_FIXTURE_SHA256 = "8EEA4738E72159A863FEA22A542F92D6A99E3681803BA21863F734C577480D82"
 PROMPT_FIXTURE_PATH = ROOT / "tests" / "fixtures" / "evidence" / "plan117-server-custody-prompt.txt"
-PROMPT_FIXTURE_V2_PATH = (
-    ROOT / "tests" / "fixtures" / "evidence" / "plan117-server-custody-prompt-v2.txt"
-)
-PROMPT_FIXTURE_V2_SHA256 = (
-    "9195EFEEE3A2180CFB85EDE409FF7785F159F64E36426DCDB369251560E28A50"
-)
-PYPROJECT_TARGET_SHA256 = (
-    "AE28C0C3776F6B78DF23E86FC0E88B0088FEBB7241A04650C604D713E23EF697"
-)
+PROMPT_FIXTURE_V2_PATH = ROOT / "tests" / "fixtures" / "evidence" / "plan117-server-custody-prompt-v2.txt"
+PROMPT_FIXTURE_V2_SHA256 = "9195EFEEE3A2180CFB85EDE409FF7785F159F64E36426DCDB369251560E28A50"
+PYPROJECT_TARGET_SHA256 = "AE28C0C3776F6B78DF23E86FC0E88B0088FEBB7241A04650C604D713E23EF697"
 
 SETTINGS_TX_META = "settings-transaction.json"
 SETTINGS_PREIMAGE = "settings-preimage.bin"
@@ -383,14 +373,10 @@ def _atomic_replace_settings_rename_away(
     direct_exc: OSError,
 ) -> dict[str, str]:
     """Move the locked live file aside, then place the prepared bytes."""
-    mutated_backup = settings_path.with_name(
-        f"{settings_path.name}.mutated-hold-{uuid.uuid4().hex}"
-    )
+    mutated_backup = settings_path.with_name(f"{settings_path.name}.mutated-hold-{uuid.uuid4().hex}")
     # Use a distinct sibling name so the final place is not the same "replace onto
     # live path from *.partial-*" operation that just failed under a file lock.
-    restored_sibling = settings_path.with_name(
-        f"{settings_path.name}.restored-{uuid.uuid4().hex}"
-    )
+    restored_sibling = settings_path.with_name(f"{settings_path.name}.restored-{uuid.uuid4().hex}")
     try:
         if prepared_path.resolve() != restored_sibling.resolve():
             os.replace(prepared_path, restored_sibling)
@@ -416,9 +402,7 @@ def _atomic_replace_settings_rename_away(
         for path in (prepared_path, restored_sibling):
             if path.exists():
                 path.unlink(missing_ok=True)
-        raise CustodyRunnerError("settings_atomic_replace_failed", "settings_path") from (
-            exc if exc is not direct_exc else direct_exc
-        )
+        raise CustodyRunnerError("settings_atomic_replace_failed", "settings_path") from (exc if exc is not direct_exc else direct_exc)
 
 
 def mutate_settings_insert_relay(
@@ -441,9 +425,7 @@ def mutate_settings_insert_relay(
         raise CustodyRunnerError("settings_absent", "settings_path")
     pre_bytes = settings_path.read_bytes() if existed else None
     pre_digest = _digest_bytes(pre_bytes) if pre_bytes is not None else None
-    _validate_settings_approval(
-        approval, settings_path=settings_path, pre_image_sha256=pre_digest
-    )
+    _validate_settings_approval(approval, settings_path=settings_path, pre_image_sha256=pre_digest)
 
     payload = _load_settings_json(settings_path) if existed else {}
     servers = payload.setdefault("agent_servers", {})
@@ -1018,9 +1000,7 @@ def compare_approval_equality(
             raise CustodyRunnerError("invalid_probe_relay_environment_mismatch", f"{label}.approval_id")
         if _mode(audit) != str(durable_approval.get("mode")):
             raise CustodyRunnerError("invalid_probe_relay_environment_mismatch", f"{label}.mode")
-        if str(audit.get("security_snapshot_digest")) != str(
-            durable_approval.get("security_snapshot_digest")
-        ):
+        if str(audit.get("security_snapshot_digest")) != str(durable_approval.get("security_snapshot_digest")):
             raise CustodyRunnerError(
                 "invalid_probe_relay_environment_mismatch",
                 f"{label}.security_snapshot_digest",
@@ -1043,9 +1023,7 @@ def compare_approval_equality(
             )
     if not durable_approval.get("record_hmac_verified"):
         raise CustodyRunnerError("invalid_probe_relay_environment_mismatch", "record_hmac_verified")
-    if str(direct_audit.get("security_snapshot_digest")) != str(
-        relay_audit.get("security_snapshot_digest")
-    ):
+    if str(direct_audit.get("security_snapshot_digest")) != str(relay_audit.get("security_snapshot_digest")):
         raise CustodyRunnerError(
             "invalid_probe_relay_environment_mismatch",
             "direct_vs_relay.security_snapshot_digest",
@@ -1303,15 +1281,11 @@ def run_direct_control_phase(
     )
     if operator_wait:
         if wait_fn is not None:
-            wait_fn(
-                "Press Enter when the direct-control observation window is complete "
-                f"(attempt={attempt_dir})."
-            )
+            wait_fn(f"Press Enter when the direct-control observation window is complete (attempt={attempt_dir}).")
         else:
             _operator_continue_wait(
                 attempt_dir,
-                "Waiting for direct-control observation window to complete "
-                f"(attempt={attempt_dir}).",
+                f"Waiting for direct-control observation window to complete (attempt={attempt_dir}).",
             )
     return attempt_dir
 
@@ -1361,23 +1335,16 @@ def run_relay_mediated_phase(
         )
         _write_phase_observation(attempt_dir, phase=phase, settings_mutated=True)
         if phase == "relay-control":
-            print(
-                "Operator action (relay-control): launch Zed while settings point at the "
-                "custody relay. Runner sends no ACP bytes."
-            )
+            print("Operator action (relay-control): launch Zed while settings point at the custody relay. Runner sends no ACP bytes.")
         if observe is not None:
             observe(attempt_dir)
         elif operator_wait:
             if wait_fn is not None:
-                wait_fn(
-                    "Press Enter when the relay observation window is complete "
-                    f"(settings will restore; attempt={attempt_dir})."
-                )
+                wait_fn(f"Press Enter when the relay observation window is complete (settings will restore; attempt={attempt_dir}).")
             else:
                 _operator_continue_wait(
                     attempt_dir,
-                    "Waiting for relay observation window to complete "
-                    f"(settings remain mutated until continue; attempt={attempt_dir}).",
+                    f"Waiting for relay observation window to complete (settings remain mutated until continue; attempt={attempt_dir}).",
                 )
 
     run_with_settings_transaction(
@@ -1557,11 +1524,7 @@ def load_stage_ledger(path: Path) -> StageLedger:
     if not isinstance(records_raw, list) or not records_raw:
         raise CustodyRunnerError("invalid_probe_retry_ledger_unavailable", "records")
     try:
-        records = tuple(
-            _stage_record_from_payload(item)
-            for item in records_raw
-            if isinstance(item, Mapping)
-        )
+        records = tuple(_stage_record_from_payload(item) for item in records_raw if isinstance(item, Mapping))
         if len(records) != len(records_raw):
             raise CustodyRunnerError("invalid_probe_retry_ledger_unavailable", "records")
         return normalize_stage_ledger(records)
@@ -1809,9 +1772,7 @@ def run_origin_a_prompt_retry(
     prompt_two = [
         record
         for record in ledger.terminal_records
-        if record.run_attempt_id == run_attempt_id
-        and record.stage is StageKind.POST_NEW_PROMPT
-        and record.ordinal == 2
+        if record.run_attempt_id == run_attempt_id and record.stage is StageKind.POST_NEW_PROMPT and record.ordinal == 2
     ]
     if not prompt_two:
         raise CustodyRunnerError("invalid_probe_stage_accounting", "prompt_ordinal_2")
@@ -1823,11 +1784,9 @@ def run_origin_a_prompt_retry(
         ordinal=PROMPT_RETRY_ORDINAL,
         status=StageStatus.SUCCEEDED if prompt_ok else StageStatus.FAILED,
         failure_class=FailureClass.NONE if prompt_ok else FailureClass.TRANSIENT,
-        reason_code=None if prompt_ok else (
-            prompt_error.reason_code
-            if prompt_error is not None
-            else "invalid_probe_retry_second_prompt_failure"
-        ),
+        reason_code=None
+        if prompt_ok
+        else (prompt_error.reason_code if prompt_error is not None else "invalid_probe_retry_second_prompt_failure"),
         evidence=(
             EvidenceReference(
                 relative_path=f"attempts/{run_attempt_id}/live-session-proof-ref.json",
@@ -1835,9 +1794,7 @@ def run_origin_a_prompt_retry(
                 hash_method="raw_file_sha256",
             ),
             EvidenceReference(
-                relative_path=str(reservation_path.relative_to(capture_root)).replace(
-                    "\\", "/"
-                ),
+                relative_path=str(reservation_path.relative_to(capture_root)).replace("\\", "/"),
                 sha256=sha256_file(reservation_path),
                 hash_method="raw_file_sha256",
             ),
@@ -2014,9 +1971,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    if args.phase == "finalize" and (
-        args.evidence_capture_root is None or args.result is None
-    ):
+    if args.phase == "finalize" and (args.evidence_capture_root is None or args.result is None):
         print(
             "finalize requires --evidence-capture-root and --result",
             file=sys.stderr,
@@ -2121,9 +2076,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
     elif args.phase == "finalize":
         mark_phase_complete(state_path, "finalize")
-        print(
-            json.dumps({"phase": "finalize", "ok": True}, separators=(",", ":"), sort_keys=True)
-        )
+        print(json.dumps({"phase": "finalize", "ok": True}, separators=(",", ":"), sort_keys=True))
         return 0
 
     if args.phase not in {"restore-settings", "finalize"}:

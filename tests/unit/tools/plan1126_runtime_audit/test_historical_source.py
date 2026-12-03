@@ -115,7 +115,9 @@ def test_dispatch_is_by_pinned_identity_only(tmp_path: Path) -> None:
     with pytest.raises(subprocess.CalledProcessError):
         hs.historical_source("0" * 40, repository=repo)
     with pytest.raises(subprocess.CalledProcessError):
-        hs.historical_source("fac32284888850bacde93815265cbabe3afd4664", repository=repo)  # pragma: allowlist secret - one hex digit off the pin
+        hs.historical_source(
+            "fac32284888850bacde93815265cbabe3afd4664", repository=repo
+        )  # pragma: allowlist secret - one hex digit off the pin
     assert isinstance(hs.historical_source(OVERLAY.upper(), repository=repo), hs.HistoricalSourceSnapshot)
 
 
@@ -135,7 +137,14 @@ def test_a_live_commit_still_uses_git(tmp_path: Path) -> None:
 
 def test_out_of_scope_and_escaping_paths_are_refused() -> None:
     snapshot = _snapshot()
-    for bad in ("src/optimus/acp/not_in_scope.py", "pyproject.toml", "../src/optimus/acp/server.py", "/etc/passwd", "src/optimus/acp/../acp/server.py", ""):
+    for bad in (
+        "src/optimus/acp/not_in_scope.py",
+        "pyproject.toml",
+        "../src/optimus/acp/server.py",
+        "/etc/passwd",
+        "src/optimus/acp/../acp/server.py",
+        "",
+    ):
         with pytest.raises(hs.HistoricalSourceError):
             snapshot.read_text(bad)
 
@@ -200,7 +209,13 @@ def test_a_commit_object_naming_another_tree_is_refused(tmp_path: Path) -> None:
 
 def test_unknown_identity_has_no_snapshot(tmp_path: Path) -> None:
     root = _copy_fixture(tmp_path)
-    other = hs.SnapshotIdentity(commit="1" * 40, tree=IDENTITY.tree, manifest_sha256=IDENTITY.manifest_sha256, content_sha256=IDENTITY.content_sha256, directory=OVERLAY)
+    other = hs.SnapshotIdentity(
+        commit="1" * 40,
+        tree=IDENTITY.tree,
+        manifest_sha256=IDENTITY.manifest_sha256,
+        content_sha256=IDENTITY.content_sha256,
+        directory=OVERLAY,
+    )
     with pytest.raises(hs.HistoricalSourceError, match="snapshot file missing"):
         hs.HistoricalSourceSnapshot(other, root=root)
 
@@ -208,7 +223,9 @@ def test_unknown_identity_has_no_snapshot(tmp_path: Path) -> None:
 def test_a_wrong_content_pin_is_refused_before_any_byte_is_served(tmp_path: Path) -> None:
     """The SHA-256 content pin binds the whole scope independently of Git's SHA-1 chain."""
     root = _copy_fixture(tmp_path)
-    other = hs.SnapshotIdentity(commit=OVERLAY, tree=IDENTITY.tree, manifest_sha256=IDENTITY.manifest_sha256, content_sha256="0" * 64, directory=OVERLAY)
+    other = hs.SnapshotIdentity(
+        commit=OVERLAY, tree=IDENTITY.tree, manifest_sha256=IDENTITY.manifest_sha256, content_sha256="0" * 64, directory=OVERLAY
+    )
     snapshot = hs.HistoricalSourceSnapshot(other, root=root)  # chain verification alone still passes
     with pytest.raises(hs.HistoricalSourceError, match="content digest"):
         snapshot.read_text("src/optimus/acp/server.py")

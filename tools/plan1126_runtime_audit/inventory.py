@@ -51,7 +51,9 @@ def _contains(*fragments: str) -> Callable[[_CallContext], bool]:
 
 _CALL_RULES = (
     InventoryRule(InventoryKind.TASK_CREATE, _leaf_in("create_task", "start_soon", "submit", "ensure_future")),
-    InventoryRule(InventoryKind.CANCELLATION_POINT, _leaf_in("cancel", "cancel_scope", "request_session_cancel", "request_transport_teardown")),
+    InventoryRule(
+        InventoryKind.CANCELLATION_POINT, _leaf_in("cancel", "cancel_scope", "request_session_cancel", "request_transport_teardown")
+    ),
     InventoryRule(InventoryKind.QUEUE, _leaf_in("Queue", "PriorityQueue", "LifoQueue")),
     InventoryRule(InventoryKind.RESOURCE_CONSTRUCT, _leaf_in("RedisRuntime", "OutboundWriter", "AcpDuplexAdapter")),
     InventoryRule(InventoryKind.RESOURCE_CLOSE, _leaf_in("close", "aclose", "release", "close_all")),
@@ -67,15 +69,17 @@ _CALL_RULES = (
     InventoryRule(InventoryKind.DELIVERY_SETTLEMENT, _contains("settle_delivery", "settlement", "commit_delivery")),
 )
 
-_SETTLED_DELIVERY_VOCABULARY = frozenset({
-    "SendState",
-    "SendOutcome",
-    "Settlement",
-    "FinalDelivery",
-    "RpcResponseDelivery",
-    "ConversationCommit",
-    "EffectState",
-})
+_SETTLED_DELIVERY_VOCABULARY = frozenset(
+    {
+        "SendState",
+        "SendOutcome",
+        "Settlement",
+        "FinalDelivery",
+        "RpcResponseDelivery",
+        "ConversationCommit",
+        "EffectState",
+    }
+)
 
 
 def _comments(source: str) -> dict[int, str]:
@@ -119,15 +123,17 @@ class _Visitor(ast.NodeVisitor):
     def _add(self, node: ast.Call | ast.Assign | ast.ExceptHandler, kind: InventoryKind) -> None:
         invariant = self._invariant_for(node.lineno)
         material = f"{self.path}\0{self.symbol}\0{kind.value}\0{ast.dump(node, include_attributes=False)}\0{invariant or ''}"
-        self.sites.append(DiscoveredSite(
-            path=self.path,
-            symbol=self.symbol,
-            line=node.lineno,
-            kind=kind,
-            baseline_scope=self.scope,
-            evidence_digest="sha256:" + hashlib.sha256(material.encode("utf-8")).hexdigest(),
-            invariant=invariant,
-        ))
+        self.sites.append(
+            DiscoveredSite(
+                path=self.path,
+                symbol=self.symbol,
+                line=node.lineno,
+                kind=kind,
+                baseline_scope=self.scope,
+                evidence_digest="sha256:" + hashlib.sha256(material.encode("utf-8")).hexdigest(),
+                invariant=invariant,
+            )
+        )
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         self.function_stack.append((node.name, ast.get_docstring(node, clean=True)))
@@ -146,7 +152,10 @@ class _Visitor(ast.NodeVisitor):
         for rule in _CALL_RULES:
             if rule.matches(context):
                 self._add(node, rule.kind)
-        if leaf == "print" and any(keyword.arg == "file" and isinstance(keyword.value, ast.Attribute) and keyword.value.attr == "stderr" for keyword in node.keywords):
+        if leaf == "print" and any(
+            keyword.arg == "file" and isinstance(keyword.value, ast.Attribute) and keyword.value.attr == "stderr"
+            for keyword in node.keywords
+        ):
             self._add(node, InventoryKind.STDERR)
         self.generic_visit(node)
 
@@ -219,7 +228,11 @@ def discover_sites(
                 merged_site = merged_group[index] if index < len(merged_group) else None
                 overlay_site = overlay_group[index] if index < len(overlay_group) else None
                 if merged_site and overlay_site:
-                    scope = BaselineScope.BOTH_ALIGNED if merged_site.evidence_digest == overlay_site.evidence_digest else BaselineScope.BOTH_DIVERGENT
+                    scope = (
+                        BaselineScope.BOTH_ALIGNED
+                        if merged_site.evidence_digest == overlay_site.evidence_digest
+                        else BaselineScope.BOTH_DIVERGENT
+                    )
                     combined.append(replace(merged_site, baseline_scope=scope))
                     if scope is BaselineScope.BOTH_DIVERGENT:
                         combined.append(replace(overlay_site, baseline_scope=scope))
@@ -227,10 +240,7 @@ def discover_sites(
                     combined.append(merged_site)
                 elif overlay_site:
                     combined.append(overlay_site)
-    classified = [
-        replace(site, classification=(classifications or {}).get(_key(site), Classification.UNCLASSIFIED))
-        for site in combined
-    ]
+    classified = [replace(site, classification=(classifications or {}).get(_key(site), Classification.UNCLASSIFIED)) for site in combined]
     unique = {(site.path, site.symbol, site.line, site.kind.value, site.evidence_digest): site for site in classified}
     return tuple(sorted(unique.values(), key=lambda site: (site.path, site.symbol, site.line, site.kind.value, site.evidence_digest)))
 
@@ -290,9 +300,7 @@ def _global_class_fields(sources: Mapping[str, str]) -> dict[tuple[str, str], st
                 if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
                 parameters = tuple(
-                    argument.arg
-                    for argument in (*statement.args.posonlyargs, *statement.args.args)
-                    if argument.arg != "self"
+                    argument.arg for argument in (*statement.args.posonlyargs, *statement.args.args) if argument.arg != "self"
                 )
                 if statement.name == "__init__":
                     constructor_parameters[node.name] = parameters
@@ -306,11 +314,7 @@ def _global_class_fields(sources: Mapping[str, str]) -> dict[tuple[str, str], st
                     targets = assignment.targets if isinstance(assignment, ast.Assign) else [assignment.target]
                     value = assignment.value
                     for target in targets:
-                        if not (
-                            isinstance(target, ast.Attribute)
-                            and isinstance(target.value, ast.Name)
-                            and target.value.id == "self"
-                        ):
+                        if not (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self"):
                             continue
                         annotation = assignment.annotation if isinstance(assignment, ast.AnnAssign) else None
                         role = _annotation_role(annotation)
@@ -346,10 +350,7 @@ def _global_class_fields(sources: Mapping[str, str]) -> dict[tuple[str, str], st
                 for statement in node.body
                 if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef))
             }
-            functions = [
-                node for node in ast.walk(tree)
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            ]
+            functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
             for function in functions:
                 role_candidates = {
                     argument.arg: {role}
@@ -361,11 +362,7 @@ def _global_class_fields(sources: Mapping[str, str]) -> dict[tuple[str, str], st
                 local_changed = True
                 while local_changed:
                     local_changed = False
-                    roles = {
-                        name: next(iter(candidates))
-                        for name, candidates in role_candidates.items()
-                        if len(candidates) == 1
-                    }
+                    roles = {name: next(iter(candidates)) for name, candidates in role_candidates.items() if len(candidates) == 1}
                     for assignment in ast.walk(function):
                         if not isinstance(assignment, (ast.Assign, ast.AnnAssign)):
                             continue
@@ -384,23 +381,12 @@ def _global_class_fields(sources: Mapping[str, str]) -> dict[tuple[str, str], st
                                 if role not in candidates:
                                     candidates.add(role)
                                     local_changed = True
-                roles = {
-                    name: next(iter(candidates))
-                    for name, candidates in role_candidates.items()
-                    if len(candidates) == 1
-                }
+                roles = {name: next(iter(candidates)) for name, candidates in role_candidates.items() if len(candidates) == 1}
                 for call in (item for item in ast.walk(function) if isinstance(item, ast.Call)):
                     class_name, _ = _call_name(call.func)
                     parameters = constructor_parameters.get(class_name, ())
-                    arguments = {
-                        parameter: argument
-                        for parameter, argument in zip(parameters, call.args, strict=False)
-                    }
-                    arguments.update(
-                        (keyword.arg, keyword.value)
-                        for keyword in call.keywords
-                        if keyword.arg is not None
-                    )
+                    arguments = {parameter: argument for parameter, argument in zip(parameters, call.args, strict=False)}
+                    arguments.update((keyword.arg, keyword.value) for keyword in call.keywords if keyword.arg is not None)
                     for parameter, argument in arguments.items():
                         field = parameter_fields.get((class_name, parameter))
                         role = expression_role(argument, roles)
@@ -531,12 +517,7 @@ class _DeliveryVisitor(ast.NodeVisitor):
                     annotation = assignment.annotation if isinstance(assignment, ast.AnnAssign) else None
                     role = _annotation_role(annotation) or role
                     for target in targets:
-                        if (
-                            role
-                            and isinstance(target, ast.Attribute)
-                            and isinstance(target.value, ast.Name)
-                            and target.value.id == "self"
-                        ):
+                        if role and isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
                             fields[target.attr] = role
         # A method exposes one immediate phase from its typed boundary or a direct
         # queue/future/physical operation. Callee-transitive phases are deliberately
@@ -561,11 +542,7 @@ class _DeliveryVisitor(ast.NodeVisitor):
                         continue
                     receiver = candidate.func.value
                     receiver_role = None
-                    if (
-                        isinstance(receiver, ast.Attribute)
-                        and isinstance(receiver.value, ast.Name)
-                        and receiver.value.id == "self"
-                    ):
+                    if isinstance(receiver, ast.Attribute) and isinstance(receiver.value, ast.Name) and receiver.value.id == "self":
                         receiver_role = self.class_fields.get(node.name, {}).get(receiver.attr)
                     if candidate.func.attr in {"put", "put_nowait"} and receiver_role == "queue":
                         direct_phases.append(DeliveryPhase.QUEUE_ADMISSION)
@@ -604,10 +581,7 @@ class _DeliveryVisitor(ast.NodeVisitor):
         rationale: str,
     ) -> None:
         invariant = rationale
-        material = (
-            f"{self.path}\0{self.symbol}\0{reference}\0{phase.value}\0"
-            f"{ast.dump(node, include_attributes=False)}\0{rationale}"
-        )
+        material = f"{self.path}\0{self.symbol}\0{reference}\0{phase.value}\0{ast.dump(node, include_attributes=False)}\0{rationale}"
         site = DiscoveredSite(
             path=self.path,
             symbol=self.symbol,
@@ -707,7 +681,8 @@ class _DeliveryVisitor(ast.NodeVisitor):
         function = self.function_nodes[-1]
 
         def containing_block(
-            statements: list[ast.stmt], line: int,
+            statements: list[ast.stmt],
+            line: int,
         ) -> tuple[list[ast.stmt], int] | None:
             for index, statement in enumerate(statements):
                 if not (statement.lineno <= line <= getattr(statement, "end_lineno", statement.lineno)):
@@ -743,7 +718,7 @@ class _DeliveryVisitor(ast.NodeVisitor):
             owner = _target_reference(candidate.value.func.value)
             if owner:
                 lease_owners[candidate.targets[0].id] = owner
-        for statement in statements[write_index + 1:]:
+        for statement in statements[write_index + 1 :]:
             for candidate in ast.walk(statement):
                 if not isinstance(candidate, ast.Call) or not isinstance(candidate.func, ast.Attribute):
                     continue
@@ -813,11 +788,7 @@ class _DeliveryVisitor(ast.NodeVisitor):
 
 def _discover_delivery(source_tree: SourceTree, scope: BaselineScope) -> list[DiscoveredSite]:
     discovered: list[DiscoveredSite] = []
-    sources = {
-        path: source_tree.read_text(path)
-        for path in source_tree.paths()
-        if path.endswith(".py")
-    }
+    sources = {path: source_tree.read_text(path) for path in source_tree.paths() if path.endswith(".py")}
     class_fields = _global_class_fields(sources)
     seed_visitors = [
         _DeliveryVisitor(
@@ -833,9 +804,7 @@ def _discover_delivery(source_tree: SourceTree, scope: BaselineScope) -> list[Di
     for visitor in seed_visitors:
         for method, phases in visitor.method_phases.items():
             global_method_phases.setdefault(method, set()).update(phases)
-    shared_method_phases = {
-        method: frozenset(phases) for method, phases in global_method_phases.items()
-    }
+    shared_method_phases = {method: frozenset(phases) for method, phases in global_method_phases.items()}
     for path, source in sources.items():
         visitor = _DeliveryVisitor(
             path=path,
@@ -888,20 +857,21 @@ def discover_delivery_sites(
                 if merged_site.evidence_digest == overlay_site.evidence_digest:
                     combined.append(replace(merged_site, baseline_scope=BaselineScope.BOTH_ALIGNED))
                 else:
-                    combined.extend((
-                        replace(merged_site, baseline_scope=BaselineScope.BOTH_DIVERGENT),
-                        replace(overlay_site, baseline_scope=BaselineScope.BOTH_DIVERGENT),
-                    ))
+                    combined.extend(
+                        (
+                            replace(merged_site, baseline_scope=BaselineScope.BOTH_DIVERGENT),
+                            replace(overlay_site, baseline_scope=BaselineScope.BOTH_DIVERGENT),
+                        )
+                    )
             elif merged_site is not None:
                 combined.append(merged_site)
             elif overlay_site is not None:
                 combined.append(overlay_site)
 
-    classified = [
-        replace(site, classification=_delivery_classification(site))
-        for site in combined
-    ]
-    return tuple(sorted(
-        classified,
-        key=lambda site: (site.path, site.symbol, site.line, site.reference or ""),
-    ))
+    classified = [replace(site, classification=_delivery_classification(site)) for site in combined]
+    return tuple(
+        sorted(
+            classified,
+            key=lambda site: (site.path, site.symbol, site.line, site.reference or ""),
+        )
+    )

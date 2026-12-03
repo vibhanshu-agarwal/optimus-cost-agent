@@ -56,7 +56,9 @@ class Gateway:
         assert metadata["purpose"] == "context_summary" and model == HAIKU
         self.summaries += 1
         self.bindings.append(route_binding)
-        return GatewayResponse(output_text=SUMMARY, gateway_usage=_usage(f"gw-{self.summaries}", cost_usd=Decimal("0.0004")), raw={}, finish_reason="stop")
+        return GatewayResponse(
+            output_text=SUMMARY, gateway_usage=_usage(f"gw-{self.summaries}", cost_usd=Decimal("0.0004")), raw={}, finish_reason="stop"
+        )
 
 
 @pytest.fixture
@@ -70,7 +72,9 @@ def launch(tmp_path: Path) -> host.StageCLaunch:
 
 
 def _attached(launch: host.StageCLaunch, gateway: Gateway, **kwargs: Any):
-    return host.compose_stage_c_attachment(composition=_composition("attached"), gateway_client=gateway, shared_secret=SECRET, launch=launch, clock=lambda: T0, **kwargs)
+    return host.compose_stage_c_attachment(
+        composition=_composition("attached"), gateway_client=gateway, shared_secret=SECRET, launch=launch, clock=lambda: T0, **kwargs
+    )
 
 
 def _adapter(tmp_path: Path, attachment, scenario, runner: Runner | None = None):
@@ -84,12 +88,16 @@ def _adapter(tmp_path: Path, attachment, scenario, runner: Runner | None = None)
 
 def test_only_an_attached_stage_c_launch_attaches_the_engine(launch) -> None:
     gateway = Gateway()
-    attachment, seeder = host.stage_c_attachment(composition=_composition("attached"), launch=launch, gateway_client=gateway, shared_secret=SECRET)
+    attachment, seeder = host.stage_c_attachment(
+        composition=_composition("attached"), launch=launch, gateway_client=gateway, shared_secret=SECRET
+    )
     assert attachment is not None and seeder is not None
     for composition, staged in ((_composition("qualification"), launch), (_composition("attached"), None), (None, launch), (None, None)):
         assert host.stage_c_attachment(composition=composition, launch=staged, gateway_client=gateway, shared_secret=SECRET) == (None, None)
     with pytest.raises(BindingError) as caught:
-        host.compose_stage_c_attachment(composition=_composition("qualification"), gateway_client=gateway, shared_secret=SECRET, launch=launch)
+        host.compose_stage_c_attachment(
+            composition=_composition("qualification"), gateway_client=gateway, shared_secret=SECRET, launch=launch
+        )
     assert caught.value.code == "STAGE_C_ATTACHMENT_PROFILE"
 
 
@@ -121,10 +129,21 @@ def test_the_attachment_uses_the_accepted_limits_on_the_profiles_route(launch) -
         1_048_576, 524_288, 131_072, 8_192, 8_192
     )  # fmt: skip
     assert (attachment.usable_input_tokens, lim.history_input_tokens) == (262_144 - 32_768, 131_072)
-    assert (attachment.source_max_bytes, attachment.record_reservation_bytes, attachment.max_repacks, attachment.initial_strategy) == (1_048_576, 131_072, 1, "compaction")
+    assert (attachment.source_max_bytes, attachment.record_reservation_bytes, attachment.max_repacks, attachment.initial_strategy) == (
+        1_048_576,
+        131_072,
+        1,
+        "compaction",
+    )
     assert lim.estimate_history("é") == 2 and attachment.estimate_request("é") == 2 + 16 + 256  # one token per byte plus the framing
     route = attachment.summarizer_route
-    assert (route.model_id, route.role, route.route, route.reasoning, route.quantizations) == (HAIKU, "summarizer", ("anthropic",), "low", ("unknown",))
+    assert (route.model_id, route.role, route.route, route.reasoning, route.quantizations) == (
+        HAIKU,
+        "summarizer",
+        ("anthropic",),
+        "low",
+        ("unknown",),
+    )
     assert (attachment.registry_hash, attachment.model_id) == (profiles.TEST_PROFILES["attached"].effective_hash, HAIKU)
 
 
@@ -137,7 +156,10 @@ def test_the_seed_is_the_pinned_synthetic_history_over_the_floor() -> None:
 
     assert host.seed_identity(records, approvals) == (seed["records_sha256"], seed["records_bytes"])
     assert CONVERSATION_MAX_BYTES < rendered_byte_length(records) < host.SOURCE_MAX_BYTES - host.RECORD_RESERVATION_BYTES
-    assert len(records) == 64 and all(r.user_prompt.startswith("Synthetic Stage C seed turn") and r.completion_text.startswith("Synthetic seed reply") for r in records.values())
+    assert len(records) == 64 and all(
+        r.user_prompt.startswith("Synthetic Stage C seed turn") and r.completion_text.startswith("Synthetic seed reply")
+        for r in records.values()
+    )
     assert {(r.outcome, r.effect_state, r.plan_text) for r in records.values()} == {(ConversationOutcome.COMPLETED, EffectState.NONE, "")}
     facts = [fact for seq in sorted(approvals) for fact in approvals[seq]]
     assert [(f.turn_seq, f.artifact_hash, f.scope) for f in facts] == [
@@ -167,12 +189,16 @@ async def test_only_the_launchs_first_new_session_is_seeded(tmp_path: Path, laun
     assert fresh.conversation.records == {} and fresh.context_approvals == {}
 
 
-async def test_a_session_whose_sanitizer_would_change_the_seed_is_refused_and_the_cases_are_unrun(tmp_path: Path, launch, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_session_whose_sanitizer_would_change_the_seed_is_refused_and_the_cases_are_unrun(
+    tmp_path: Path, launch, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Codex completion review: an unseeded session never stands in for the pinned >512 KiB case. The
     designated session is refused with a readable UNRUN reason, and so is every later session of the launch."""
     attachment, scenario = _attached(launch, Gateway())
     adapter, _outbound, _runner = _adapter(tmp_path, attachment, scenario)
-    monkeypatch.setitem(stage_c.STAGE_C_SCENARIOS[stage_c.STAGE_C_ATTACHED_SCENARIO]["seed"], "records_bytes", 1)  # as if sanitized differently
+    monkeypatch.setitem(
+        stage_c.STAGE_C_SCENARIOS[stage_c.STAGE_C_ATTACHED_SCENARIO]["seed"], "records_bytes", 1
+    )  # as if sanitized differently
     new = {"jsonrpc": "2.0", "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
 
     first = await rpc(adapter, {**new, "id": "n1"})
@@ -248,8 +274,13 @@ async def test_the_scheduled_turns_are_unavailable_then_the_engine_recovers(tmp_
 
     await prompt(adapter, outbound, session_id, "Live turn 6: recovered?", "p6")
     assert len(runner.requests) == 4
-    assert [e for e in scenario.events if "simulated" in e] == ["turn 4: simulated engine unavailability", "turn 5: simulated engine unavailability"]
-    assert all(binding is not None and binding.registry_hash == profiles.TEST_PROFILES["attached"].effective_hash for binding in gateway.bindings)
+    assert [e for e in scenario.events if "simulated" in e] == [
+        "turn 4: simulated engine unavailability",
+        "turn 5: simulated engine unavailability",
+    ]
+    assert all(
+        binding is not None and binding.registry_hash == profiles.TEST_PROFILES["attached"].effective_hash for binding in gateway.bindings
+    )
 
 
 # --- The cancellation pause -------------------------------------------------------------------------------------
@@ -330,7 +361,9 @@ class Clocks:
 
 
 def _paused_call(launch, clocks: Clocks, *, cancelled=lambda: False, poll_seconds: float = 0.05):
-    scenario = host.StageCScenario(ledger=launch.ledger, clock=clocks.clock, sleep=clocks.sleep, monotonic=clocks.monotonic, poll_seconds=poll_seconds)
+    scenario = host.StageCScenario(
+        ledger=launch.ledger, clock=clocks.clock, sleep=clocks.sleep, monotonic=clocks.monotonic, poll_seconds=poll_seconds
+    )
     notices: list[str] = []
     scenario._turns, scenario._designated = 7, "s"  # noqa: SLF001
     scenario._notices[7] = lambda text: notices.append(text) or True  # noqa: SLF001
@@ -395,5 +428,10 @@ def test_the_pause_counts_the_turns_maintenance_calls_across_its_views(launch) -
 
 def test_the_scenario_is_part_of_the_envelope(launch) -> None:
     scenario = json.loads(json.dumps(stage_c.STAGE_C_SCENARIOS[stage_c.STAGE_C_ATTACHED_SCENARIO]))
-    assert scenario["schedule"] == {"engine_unavailable_turns": [4, 5], "cancel_pause_turn": 7, "cancel_pause_before_call": 2, "cancel_wait_seconds": 30}
+    assert scenario["schedule"] == {
+        "engine_unavailable_turns": [4, 5],
+        "cancel_pause_turn": 7,
+        "cancel_pause_before_call": 2,
+        "cancel_wait_seconds": 30,
+    }
     assert launch.envelope.scenarios == stage_c.scenario_catalogue_digest()

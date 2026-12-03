@@ -132,10 +132,7 @@ def snapshot_task(task: asyncio.Future[Any], *, limit: int = DEFAULT_FRAME_LIMIT
         name=named_task.get_name() if named_task is not None else "-",
         coroutine=coroutine_name(named_task.get_coro()) if named_task is not None else "-",
         state="cancelled" if task.cancelled() else "done" if task.done() else "pending",
-        frames=tuple(
-            FrameLocation(frame.f_code.co_filename, frame.f_lineno, frame.f_code.co_name)
-            for frame in reversed(stack)
-        ),
+        frames=tuple(FrameLocation(frame.f_code.co_filename, frame.f_lineno, frame.f_code.co_name) for frame in reversed(stack)),
     )
 
 

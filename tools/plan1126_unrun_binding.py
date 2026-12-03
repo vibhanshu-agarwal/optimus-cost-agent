@@ -38,10 +38,7 @@ def _validate_manifest_shape(manifest: ScopeoutManifest) -> None:
     if manifest.owner != OWNER:
         raise ValueError("scope-out manifest owner drifted")
     if len(manifest.node_ids) != EXPECTED_NODE_COUNT:
-        raise ValueError(
-            f"scope-out manifest must contain exactly {EXPECTED_NODE_COUNT} node IDs; "
-            f"found {len(manifest.node_ids)}"
-        )
+        raise ValueError(f"scope-out manifest must contain exactly {EXPECTED_NODE_COUNT} node IDs; found {len(manifest.node_ids)}")
     if len(set(manifest.node_ids)) != EXPECTED_NODE_COUNT:
         raise ValueError("scope-out manifest contains duplicate node IDs")
     if tuple(sorted(manifest.node_ids)) != manifest.node_ids:
@@ -59,14 +56,10 @@ def load_scopeout_manifest(repo_root: Path) -> ScopeoutManifest:
     if payload.get("schema_version") != _SCHEMA_VERSION:
         raise ValueError("scope-out manifest schema version drifted")
     raw_node_ids = payload.get("node_ids")
-    if not isinstance(raw_node_ids, list) or not all(
-        isinstance(node_id, str) and node_id for node_id in raw_node_ids
-    ):
+    if not isinstance(raw_node_ids, list) or not all(isinstance(node_id, str) and node_id for node_id in raw_node_ids):
         raise ValueError("scope-out manifest node_ids must be non-empty strings")
     raw_commit_chunks = payload.get("binding_commit_chunks")
-    if not isinstance(raw_commit_chunks, list) or not all(
-        isinstance(chunk, str) and len(chunk) == 8 for chunk in raw_commit_chunks
-    ):
+    if not isinstance(raw_commit_chunks, list) or not all(isinstance(chunk, str) and len(chunk) == 8 for chunk in raw_commit_chunks):
         raise ValueError("scope-out manifest binding_commit_chunks must contain eight-character strings")
 
     manifest = ScopeoutManifest(
@@ -124,14 +117,8 @@ def scopeout_nodeids(
 
 
 def scopeout_reason() -> str:
-    return (
-        f"{OBLIGATION}: binding commit {BINDING_COMMIT} is unavailable; "
-        f"owner {OWNER}; claim remains UNRUN and not verified"
-    )
+    return f"{OBLIGATION}: binding commit {BINDING_COMMIT} is unavailable; owner {OWNER}; claim remains UNRUN and not verified"
 
 
 def format_terminal_summary(skipped_count: int) -> str:
-    return (
-        f"{OBLIGATION}: {skipped_count} tests skipped as UNRUN; owner {OWNER}; "
-        "their claims are not verified"
-    )
+    return f"{OBLIGATION}: {skipped_count} tests skipped as UNRUN; owner {OWNER}; their claims are not verified"

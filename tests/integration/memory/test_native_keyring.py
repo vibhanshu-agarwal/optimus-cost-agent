@@ -21,8 +21,16 @@ from optimus_security import memory_store_contract as msc
 pytestmark = [pytest.mark.requires_os_keyring_write]
 
 _SERVICE = "optimus-p1211-test"
-_SETTINGS = {"image": "redis@sha256:" + "a" * 64, "container": "test-memory-store", "volume": "test-memory-data", "host": "127.0.0.1", "port": 9,
-             "user": "optimus-memory", "maxmemory_mb": 128, "admission_ceiling_mb": 96}
+_SETTINGS = {
+    "image": "redis@sha256:" + "a" * 64,
+    "container": "test-memory-store",
+    "volume": "test-memory-data",
+    "host": "127.0.0.1",
+    "port": 9,
+    "user": "optimus-memory",
+    "maxmemory_mb": 128,
+    "admission_ceiling_mb": 96,
+}
 
 
 @pytest.fixture
@@ -62,7 +70,9 @@ def test_the_real_keyring_holds_the_password_and_no_file_does(isolated_service: 
 def test_a_rerun_keeps_the_real_keyrings_password(isolated_service: str, credential: str, tmp_path: Path) -> None:
     _setup(tmp_path)
     before = keyring.get_password(isolated_service, credential)
-    memory_setup.run_store_setup(tmp_path, lock_root=tmp_path, keyring_backend=keyring, confirm=lambda _d: pytest.fail("no prompt"), defaults=_SETTINGS)
+    memory_setup.run_store_setup(
+        tmp_path, lock_root=tmp_path, keyring_backend=keyring, confirm=lambda _d: pytest.fail("no prompt"), defaults=_SETTINGS
+    )
     assert keyring.get_password(isolated_service, credential) == before
 
 
@@ -72,4 +82,7 @@ def test_a_deleted_real_credential_is_gone_and_the_gateway_says_so(isolated_serv
     keyring.delete_password(isolated_service, credential)
     assert keyring.get_password(isolated_service, credential) is None  # the native backend reports the deletion
     service = memory_store.build_memory_store_service(config, keyring_backend=keyring, hmac_key=b"k" * 32)
-    assert service.handle(b'{"op":"capabilities"}', deadline=time.monotonic() + 1) == (503, msc.error_body("MEMORY_STORE_CREDENTIAL_MISSING"))
+    assert service.handle(b'{"op":"capabilities"}', deadline=time.monotonic() + 1) == (
+        503,
+        msc.error_body("MEMORY_STORE_CREDENTIAL_MISSING"),
+    )

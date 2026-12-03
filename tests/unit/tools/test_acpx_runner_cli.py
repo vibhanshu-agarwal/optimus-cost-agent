@@ -121,7 +121,9 @@ def test_a_config_someone_else_rewrote_during_the_run_is_left_alone(tmp_path: Pa
     assert config.read_text(encoding="utf-8") == "{}\n"
 
 
-@pytest.mark.parametrize(("name", "argv"), [("Optimus", ["a.exe"]), ("optimus x", ["a.exe"]), ("optimus-x", []), ("optimus-x", ["a.exe", ""])])
+@pytest.mark.parametrize(
+    ("name", "argv"), [("Optimus", ["a.exe"]), ("optimus x", ["a.exe"]), ("optimus-x", []), ("optimus-x", ["a.exe", ""])]
+)
 def test_a_bad_agent_name_or_argv_is_refused_before_anything_is_written(tmp_path: Path, name: str, argv: list[str]) -> None:
     with pytest.raises(cli.AcpxClientError), cli.agent_config(tmp_path, name, argv):
         pass
@@ -169,8 +171,23 @@ def test_a_one_shot_launch_handle_never_reaches_a_workspace_file(tmp_path: Path,
 
 
 def test_the_agents_other_options_are_not_mistaken_for_handles() -> None:
-    argv = ["agent.exe", "--workspace-root", "C:/w", "--launch-session-id", "s-1", "--debug-trace", "--debug-log=C:/l",
-            "--no-auto-start", "--with-local-phoenix", "--expected-durable-approval", "d", "--model", "auto", "--d", "-l"]
+    argv = [
+        "agent.exe",
+        "--workspace-root",
+        "C:/w",
+        "--launch-session-id",
+        "s-1",
+        "--debug-trace",
+        "--debug-log=C:/l",
+        "--no-auto-start",
+        "--with-local-phoenix",
+        "--expected-durable-approval",
+        "d",
+        "--model",
+        "auto",
+        "--d",
+        "-l",
+    ]
     assert cli.launch_handle_options(argv) == ["--diagnostic-grant-id"]  # "--d" alone is a prefix argparse would expand
     assert cli.launch_handle_options(argv[:-2]) == []
 
@@ -202,4 +219,6 @@ def test_only_frozen_tools_resolve_acpx_from_path() -> None:
         for path in tracked_repository_files(_ROOT, pathspecs=["tools", "src"])
         if path.suffix == ".py" and lookup.search(path.read_text(encoding="utf-8"))
     }
-    assert found <= _FROZEN_PATH_ACPX, f"resolve acpx with tools.acpx_runner_cli.resolve_pinned_acpx instead: {sorted(found - _FROZEN_PATH_ACPX)}"
+    assert found <= _FROZEN_PATH_ACPX, (
+        f"resolve acpx with tools.acpx_runner_cli.resolve_pinned_acpx instead: {sorted(found - _FROZEN_PATH_ACPX)}"
+    )

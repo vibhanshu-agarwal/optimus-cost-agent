@@ -16,8 +16,14 @@ from optimus_gateway.memory_episode_archive import EpisodeArchive, episode_id
 from optimus_gateway.usage_store import StoreError
 from tests.unit.optimus_gateway.test_memory_store_commit import call, lease, store
 
-EPISODE = {"branch": "main", "head": "a" * 40, "outcome": "completed", "paths": ["src/a.py"],
-           "tests": [{"label": "tests/unit/test_a.py", "result": "passed"}], "subject": "Validate archive pages"}
+EPISODE = {
+    "branch": "main",
+    "head": "a" * 40,
+    "outcome": "completed",
+    "paths": ["src/a.py"],
+    "tests": [{"label": "tests/unit/test_a.py", "result": "passed"}],
+    "subject": "Validate archive pages",
+}
 
 
 class Ledger:
@@ -44,8 +50,9 @@ class Ledger:
     def purge(self, project: str, session: str, sequence: int) -> None:
         self.rows[(project, session, sequence)].update(summary=None, digest=None)
 
-    def episode_keys(self, project: str, keys: list[tuple[str, int]], *,
-                     deadline: float | None = None) -> tuple[frozenset[tuple[str, int]], bool]:
+    def episode_keys(
+        self, project: str, keys: list[tuple[str, int]], *, deadline: float | None = None
+    ) -> tuple[frozenset[tuple[str, int]], bool]:
         assert deadline is not None  # the status read runs under the request's deadline (CP2 review 1, finding 3)
         if self.down:
             raise StoreError("unavailable")
@@ -54,9 +61,23 @@ class Ledger:
 
 
 def point(sequence: int = 1, session: str = "sess-1") -> dict[str, Any]:
-    return {"session": session, "sequence": sequence, "branch": "main", "worktree": "wt-1", "baseline": "a" * 40,
-            "settled_at_ms": 5 + sequence, "outcome": "completed", "objective": "obj-1", "provenance": f"{session}:{sequence}",
-            "plan_hash": "", "pending": [], "amendments": [], "completion": [], "verification": [], "remaining": []}
+    return {
+        "session": session,
+        "sequence": sequence,
+        "branch": "main",
+        "worktree": "wt-1",
+        "baseline": "a" * 40,
+        "settled_at_ms": 5 + sequence,
+        "outcome": "completed",
+        "objective": "obj-1",
+        "provenance": f"{session}:{sequence}",
+        "plan_hash": "",
+        "pending": [],
+        "amendments": [],
+        "completion": [],
+        "verification": [],
+        "remaining": [],
+    }
 
 
 def checkpoint(service: Any, token: int, sequence: int = 1, episode: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
@@ -250,15 +271,19 @@ def test_memory_labels_the_archive_plaintext_and_shows_its_coverage(tmp_path: An
     ledger = Ledger()
     lane = EpisodeArchive(ledger)
     service._store._archive = lane
-    assert "(plaintext, not encrypted): empty, and no recent checkpoint that carried an episode is missing" in _run(commands, "/memory").text
+    assert (
+        "(plaintext, not encrypted): empty, and no recent checkpoint that carried an episode is missing" in _run(commands, "/memory").text
+    )
     token = lease(service)
     checkpoint(service, token, 1, EPISODE)
     assert lane.wait_idle(5)
     service._store._archive = None
     checkpoint(service, token, 2, EPISODE)  # confirmed in Redis, never queued
     service._store._archive = lane
-    assert ("1 of the last 2 checkpoints with an episode are not in it; one another Gateway is still writing can appear later, "
-            "and a lost one is never backfilled") in _run(commands, "/memory").text
+    assert (
+        "1 of the last 2 checkpoints with an episode are not in it; one another Gateway is still writing can appear later, "
+        "and a lost one is never backfilled"
+    ) in _run(commands, "/memory").text
     ledger.down = True
     assert "(plaintext, not encrypted): coverage unknown right now" in _run(commands, "/memory").text
 
@@ -294,16 +319,26 @@ class _Conn:
         self.committed = True
 
 
-@pytest.mark.parametrize(("error", "code"), [("InsufficientPrivilege", "migration_denied"), ("DuplicateTable", "schema_conflict"),
-                                             ("DuplicateFunction", "schema_conflict"), ("DuplicateObject", "schema_conflict")])
-def test_migrate_takes_the_shared_lock_first_and_maps_ddl_failures_to_stable_codes(monkeypatch: pytest.MonkeyPatch, error: str,
-                                                                                code: str) -> None:
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        ("InsufficientPrivilege", "migration_denied"),
+        ("DuplicateTable", "schema_conflict"),
+        ("DuplicateFunction", "schema_conflict"),
+        ("DuplicateObject", "schema_conflict"),
+    ],
+)
+def test_migrate_takes_the_shared_lock_first_and_maps_ddl_failures_to_stable_codes(
+    monkeypatch: pytest.MonkeyPatch, error: str, code: str
+) -> None:
     import psycopg
 
     from optimus_gateway.usage_store import UsageStore
 
-    conn = _Conn(fail=("CREATE TABLE optimus_usage.memory_episode", getattr(psycopg.errors, error)()),
-                 applied=("001_durable_capture.sql", "002_savings_report.sql"))
+    conn = _Conn(
+        fail=("CREATE TABLE optimus_usage.memory_episode", getattr(psycopg.errors, error)()),
+        applied=("001_durable_capture.sql", "002_savings_report.sql"),
+    )
     ledger = UsageStore("host=unused")
     monkeypatch.setattr(ledger, "_connect", lambda: conn)
     with pytest.raises(StoreError) as refused:

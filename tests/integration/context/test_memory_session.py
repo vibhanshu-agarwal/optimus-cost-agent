@@ -86,12 +86,24 @@ class _Sessions:
         self.manifests = manifests
         self.opened: list[MemorySession] = []
 
-    def open(self, root: Path, *, embedder: Any = None, wrap: Callable[[Any], Any] = lambda storage: storage, project: str | None = None, prepare: Callable[[MemorySession], None] = lambda _session: None) -> MemorySession:
+    def open(
+        self,
+        root: Path,
+        *,
+        embedder: Any = None,
+        wrap: Callable[[Any], Any] = lambda storage: storage,
+        project: str | None = None,
+        prepare: Callable[[MemorySession], None] = lambda _session: None,
+    ) -> MemorySession:
         name = project or f"project-{root.parent.name}"
         session = MemorySession(
-            policy=FilePolicy(root), registration=ProjectRegistration(name, 1, f"git:{name}", str(root), created=False),
-            storage_for=lambda scope: wrap(GatewayIndexStorage(self.settings, scope=scope)), embedder_for=lambda: embedder or StubEmbedder(),
-            embedding_identity=StubEmbedder.identity, parser_version="test", manifest_root=self.manifests,
+            policy=FilePolicy(root),
+            registration=ProjectRegistration(name, 1, f"git:{name}", str(root), created=False),
+            storage_for=lambda scope: wrap(GatewayIndexStorage(self.settings, scope=scope)),
+            embedder_for=lambda: embedder or StubEmbedder(),
+            embedding_identity=StubEmbedder.identity,
+            parser_version="test",
+            manifest_root=self.manifests,
         )
         self.opened.append(session)
         prepare(session)
@@ -153,7 +165,9 @@ def test_each_tool_answers_through_the_real_route(root: Path, sessions: _Session
     assert "first.py" in tools.run("LIST", ".")
 
 
-@pytest.mark.parametrize("words", ["SecondThing METHOD_TWO", "second.py line:3", "what's in (first)?", "a" * 300, "x" * 40 + " " + "y" * 40, "naïve café"])
+@pytest.mark.parametrize(
+    "words", ["SecondThing METHOD_TWO", "second.py line:3", "what's in (first)?", "a" * 300, "x" * 40 + " " + "y" * 40, "naïve café"]
+)
 def test_what_a_model_may_type_is_never_a_refused_search(root: Path, sessions: _Sessions, words: str) -> None:
     """The route refuses what is not a folded term. A person's or a model's words must never reach it unfolded."""
     session = sessions.open(root)
@@ -202,7 +216,9 @@ def test_a_partial_build_is_usable_and_says_so_and_a_turn_does_not_wait_for_the_
     session = sessions.open(root, embedder=Gated())
     try:
         assert published.wait(30)
-        status = _until(lambda: (line := session.status()) if "building, " in (line := session.status()) and "nothing" not in line else None)
+        status = _until(
+            lambda: (line := session.status()) if "building, " in (line := session.status()) and "nothing" not in line else None
+        )
         assert " of 43 files" in status
         started = time.monotonic()
         result = _assemble(session.turn(), "where is partial_1")
@@ -260,7 +276,12 @@ def test_a_branch_made_at_the_same_commit_as_a_pass_finishes_still_gets_its_own_
 
         def call(self, op: str, **fields: Any) -> dict[str, Any]:
             reply = self._storage.call(op, **fields)
-            if op == "generation" and fields.get("action") == "publish" and reply["current"]["coverage"]["complete"] and not switched.is_set():
+            if (
+                op == "generation"
+                and fields.get("action") == "publish"
+                and reply["current"]["coverage"]["complete"]
+                and not switched.is_set()
+            ):
                 _git(root, "checkout", "-q", "-b", "feature")
                 holder["session"]._current_scope()
                 switched.set()
@@ -273,7 +294,9 @@ def test_a_branch_made_at_the_same_commit_as_a_pass_finishes_still_gets_its_own_
     assert "first.py:" in holder["session"].turn().tools.run("SYMBOLS", "first_function")
 
 
-def test_a_switch_before_a_pass_looks_at_the_disk_never_writes_that_branch_into_this_line(root: Path, sessions: _Sessions, settings: OptimusGatewaySettings) -> None:
+def test_a_switch_before_a_pass_looks_at_the_disk_never_writes_that_branch_into_this_line(
+    root: Path, sessions: _Sessions, settings: OptimusGatewaySettings
+) -> None:
     switched = threading.Event()
 
     def prepare(session: MemorySession) -> None:
@@ -284,6 +307,7 @@ def test_a_switch_before_a_pass_looks_at_the_disk_never_writes_that_branch_into_
                     (root / "feature_only.py").write_text("def feature_function():\n    return 1\n", encoding="utf-8")
                     switched.set()
                 return real()
+
             return switch_then_look
 
         # The switch lands at the pass's first look at the disk, whichever that is: Git's changed files, or the whole-tree revision.
@@ -333,7 +357,9 @@ def test_grounding_checks_real_symbols_on_a_complete_index(root: Path, sessions:
     session = sessions.open(root)
     _ready(session)
     report = session.turn().ground("`first_function` is in first.py but `invented_name` is not.")
-    assert set(report.resolved) == {"first.py", "first_function"} and report.not_in_index == ("invented_name",)  # the disk is what was published
+    assert set(report.resolved) == {"first.py", "first_function"} and report.not_in_index == (
+        "invented_name",
+    )  # the disk is what was published
 
 
 def test_on_a_real_revision_absence_is_claimed_only_while_the_disk_matches(root: Path, sessions: _Sessions) -> None:
@@ -499,7 +525,9 @@ def test_a_generation_that_expires_under_a_reader_is_tried_again_and_never_answe
     assert any(item.hit.symbol == "edited_function" for item in retrieval.ranked)
 
 
-def test_an_outage_keeps_todays_context_says_so_and_the_session_recovers(root: Path, sessions: _Sessions, provisioned: Provisioned, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_outage_keeps_todays_context_says_so_and_the_session_recovers(
+    root: Path, sessions: _Sessions, provisioned: Provisioned, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(memory_session, "RETRY_SECONDS", 0.5)
     session = sessions.open(root)
     _ready(session)
@@ -530,8 +558,22 @@ def test_the_host_drives_a_real_session_through_a_turn(root: Path, sessions: _Se
     seen: dict[str, Any] = {}
 
     def during(memory: Any) -> None:
-        seen["context"] = memory.assemble(run_id="host-1", task="how does first_function work", selection_text="how does first_function work", model_id="m", estimate=len, usable_input_tokens=40_000)
-        seen["ran"] = run_index_tools((IndexToolRequest("SEARCH", "first_function"), IndexToolRequest("LIST", ".")), memory, AgentToolbox.for_workspace(workspace_root=root, context=RuntimeContext(execution_mode=ExecutionMode.CHAT), run_id="r", session_id="s"), halted=lambda: False)
+        seen["context"] = memory.assemble(
+            run_id="host-1",
+            task="how does first_function work",
+            selection_text="how does first_function work",
+            model_id="m",
+            estimate=len,
+            usable_input_tokens=40_000,
+        )
+        seen["ran"] = run_index_tools(
+            (IndexToolRequest("SEARCH", "first_function"), IndexToolRequest("LIST", ".")),
+            memory,
+            AgentToolbox.for_workspace(
+                workspace_root=root, context=RuntimeContext(execution_mode=ExecutionMode.CHAT), run_id="r", session_id="s"
+            ),
+            halted=lambda: False,
+        )
 
     async def scenario() -> list[dict[str, Any]]:
         adapter, outbound = _adapter(root, lambda workspace: session, runner=MemoryRunner(during))
@@ -544,10 +586,19 @@ def test_the_host_drives_a_real_session_through_a_turn(root: Path, sessions: _Se
     assert _BODY_CANARY in seen["context"].text
     assert [call.authorization_outcome for call in seen["ran"].calls] == ["ALLOW", "ALLOW"]
     assert any("Context index: ready, 3 of 3 files." in str(update) for update in updates)
-    titles = [(update["sessionUpdate"], update["title"], update["status"]) for update in updates if update.get("sessionUpdate", "").startswith("tool_call") and update["title"].split(" ")[0] in {"SEARCH", "LIST"}]
+    titles = [
+        (update["sessionUpdate"], update["title"], update["status"])
+        for update in updates
+        if update.get("sessionUpdate", "").startswith("tool_call") and update["title"].split(" ")[0] in {"SEARCH", "LIST"}
+    ]
     # the model's argument is escaped for Markdown where it is shown (#591)
     search, listing = "SEARCH first\\_function", "LIST \\."
-    assert titles == [("tool_call", search, "in_progress"), ("tool_call_update", search, "completed"), ("tool_call", listing, "in_progress"), ("tool_call_update", listing, "completed")]
+    assert titles == [
+        ("tool_call", search, "in_progress"),
+        ("tool_call_update", search, "completed"),
+        ("tool_call", listing, "in_progress"),
+        ("tool_call_update", listing, "completed"),
+    ]
 
 
 def _pings(connection: redis.Redis) -> bool:
@@ -568,14 +619,29 @@ def test_the_real_artifact_answers_a_turn_while_its_own_worker_embeds(tmp_path: 
 
     defaults = shipped_defaults()
     config_root = tmp_path / "config"
-    run_setup(config_root, lock_root=config_root, keyring_backend=FakeKeyring(), confirm=lambda _description: True, download=copy, defaults=defaults)
+    run_setup(
+        config_root,
+        lock_root=config_root,
+        keyring_backend=FakeKeyring(),
+        confirm=lambda _description: True,
+        download=copy,
+        defaults=defaults,
+    )
     memory_root = memory_index_root(config_root)
     _literal, config, _refusal = read(memory_root)
     assert config is not None
     root = _repository(tmp_path / "repo")
     for number in range(150):
-        (root / f"real{number:03}.py").write_text(f"def real_function_{number}(value):\n    \"\"\"Adds {number} to a value.\"\"\"\n    return value + {number}\n", encoding="utf-8")
-    session = session_factory(memory_root=memory_root, config_root=config_root, settings=settings, config=config, artifact_directory=defaults["embedding"]["artifact_directory"])(root)
+        (root / f"real{number:03}.py").write_text(
+            f'def real_function_{number}(value):\n    """Adds {number} to a value."""\n    return value + {number}\n', encoding="utf-8"
+        )
+    session = session_factory(
+        memory_root=memory_root,
+        config_root=config_root,
+        settings=settings,
+        config=config,
+        artifact_directory=defaults["embedding"]["artifact_directory"],
+    )(root)
     assert session is not None
     session.start()
     try:
@@ -613,7 +679,9 @@ def _outcome(ev: Any, result: Any, reference: str) -> tuple[str, list[str]]:
 
 
 @pytest.mark.parametrize("family", ["A-F1", "A-F2", "A-F3", "A-F4", "A-F5", "A-F6"])
-def test_a_frozen_family_ranks_through_the_real_session_as_the_offline_index_order_did(family: str, tmp_path: Path, sessions: _Sessions) -> None:
+def test_a_frozen_family_ranks_through_the_real_session_as_the_offline_index_order_did(
+    family: str, tmp_path: Path, sessions: _Sessions
+) -> None:
     """Train and development families only: running held-out ones here would be a second held-out use (Codex CP2 review 2). The worker
     publishes, then pauses; files the frozen case marks stale are edited and those it marks unindexed are added, as at the index check.
     Each case's stop, candidates and order, denials and exact-path retry must equal split.json's offline replay of the index order."""

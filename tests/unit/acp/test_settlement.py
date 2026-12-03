@@ -141,9 +141,7 @@ def test_planning_read_full_vocabularies() -> None:
             "suppressed",
         }
     )
-    assert PLANNING_READ_TERMINAL == frozenset(
-        {"succeeded", "failed_no_effect", "abandoned_no_effect", "suppressed"}
-    )
+    assert PLANNING_READ_TERMINAL == frozenset({"succeeded", "failed_no_effect", "abandoned_no_effect", "suppressed"})
     assert spec.consequence is Consequence.READ_NEVER_IN_E
 
 
@@ -161,9 +159,7 @@ def test_gateway_full_vocabularies() -> None:
             "suppressed",
         }
     )
-    assert GATEWAY_TERMINAL == frozenset(
-        {"succeeded", "failed_known_cost", "cost_unknown", "suppressed"}
-    )
+    assert GATEWAY_TERMINAL == frozenset({"succeeded", "failed_known_cost", "cost_unknown", "suppressed"})
     assert spec.consequence is Consequence.GATEWAY_COST_NEVER_IN_E
 
 
@@ -181,9 +177,7 @@ def test_execution_expands_read_and_write_test_vocabularies() -> None:
             "suppressed",
         }
     )
-    assert EXECUTION_WRITE_TEST_TERMINAL == frozenset(
-        {"succeeded", "failed_no_effect", "failed_effect_unknown", "suppressed"}
-    )
+    assert EXECUTION_WRITE_TEST_TERMINAL == frozenset({"succeeded", "failed_no_effect", "failed_effect_unknown", "suppressed"})
     assert spec.lifecycle_vocabulary == EXECUTION_READ_LIFECYCLE | EXECUTION_WRITE_TEST_LIFECYCLE
     assert spec.terminal_vocabulary == EXECUTION_READ_TERMINAL | EXECUTION_WRITE_TEST_TERMINAL
     assert spec.consequence is Consequence.EXECUTION_EFFECT_ALGEBRA
@@ -193,9 +187,7 @@ def test_plan_persistence_full_vocabularies() -> None:
     spec = _by_class()[WorkClass.PLAN_PERSISTENCE]
     assert spec.lifecycle_vocabulary == PLAN_PERSISTENCE_LIFECYCLE
     assert spec.terminal_vocabulary == PLAN_PERSISTENCE_TERMINAL
-    assert PLAN_PERSISTENCE_TERMINAL == frozenset(
-        {"persisted", "persistence_failed", "persistence_partial", "suppressed"}
-    )
+    assert PLAN_PERSISTENCE_TERMINAL == frozenset({"persisted", "persistence_failed", "persistence_partial", "suppressed"})
     assert "persisted" in PLAN_PERSISTENCE_LIFECYCLE
     assert "persistence_failed" in PLAN_PERSISTENCE_LIFECYCLE
     assert "persistence_partial" in PLAN_PERSISTENCE_LIFECYCLE
@@ -213,9 +205,7 @@ def test_send_rows_share_common_lifecycle_and_terminal_sets() -> None:
             "suppressed",
         }
     )
-    assert COMMON_SEND_TERMINAL == frozenset(
-        {"flushed", "conclusive_failure", "ambiguous", "suppressed"}
-    )
+    assert COMMON_SEND_TERMINAL == frozenset({"flushed", "conclusive_failure", "ambiguous", "suppressed"})
     for work_class in SEND_CLASSES:
         spec = _by_class()[work_class]
         assert spec.lifecycle_vocabulary == COMMON_SEND_LIFECYCLE
@@ -254,10 +244,7 @@ def test_send_owners_gates_and_start_operations() -> None:
     assert by_class[WorkClass.PROTOCOL_RESPONSE].gate_lane is GateLane.TRANSPORT_ABANDONED_CHECK
     assert by_class[WorkClass.PROTOCOL_RESPONSE].start_operation is StartOperation.START_RESPONSE_SEND
     assert by_class[WorkClass.TERMINAL_REFUSAL].start_operation is StartOperation.START_NOTICE_SEND
-    assert (
-        by_class[WorkClass.NON_TURN_PROTOCOL_RESPONSE].start_operation
-        is StartOperation.START_NON_TURN_RESPONSE_SEND
-    )
+    assert by_class[WorkClass.NON_TURN_PROTOCOL_RESPONSE].start_operation is StartOperation.START_NON_TURN_RESPONSE_SEND
     assert by_class[WorkClass.WARNING_NOTICE].start_operation is StartOperation.BEGIN_WARNING_ATTEMPT
 
 
@@ -361,70 +348,32 @@ def test_read_gateway_and_plan_persistence_never_enter_e() -> None:
 
 
 def test_send_outcome_to_final_delivery_mapping() -> None:
-    assert (
-        final_delivery_for_outcome(WorkClass.TERMINAL_SET_MESSAGE, SendOutcome.FLUSHED)
-        is FinalDelivery.FLUSHED
-    )
-    assert (
-        final_delivery_for_outcome(WorkClass.FALLBACK_SUB_SEND, SendOutcome.AMBIGUOUS)
-        is FinalDelivery.AMBIGUOUS
-    )
-    assert (
-        final_delivery_for_outcome(WorkClass.TERMINAL_SET_MESSAGE, SendOutcome.SUPPRESSED)
-        is FinalDelivery.NOT_ATTEMPTED
-    )
-    assert (
-        final_delivery_for_outcome(WorkClass.TERMINAL_SET_MESSAGE, SendOutcome.CONCLUSIVE_FAILURE)
-        is FinalDelivery.CONCLUSIVE_FAILURE
-    )
+    assert final_delivery_for_outcome(WorkClass.TERMINAL_SET_MESSAGE, SendOutcome.FLUSHED) is FinalDelivery.FLUSHED
+    assert final_delivery_for_outcome(WorkClass.FALLBACK_SUB_SEND, SendOutcome.AMBIGUOUS) is FinalDelivery.AMBIGUOUS
+    assert final_delivery_for_outcome(WorkClass.TERMINAL_SET_MESSAGE, SendOutcome.SUPPRESSED) is FinalDelivery.NOT_ATTEMPTED
+    assert final_delivery_for_outcome(WorkClass.TERMINAL_SET_MESSAGE, SendOutcome.CONCLUSIVE_FAILURE) is FinalDelivery.CONCLUSIVE_FAILURE
 
 
 def test_send_outcome_to_rpc_response_delivery_mapping() -> None:
+    assert rpc_response_delivery_for_outcome(WorkClass.PROTOCOL_RESPONSE, SendOutcome.FLUSHED) is RpcResponseDelivery.FLUSHED
     assert (
-        rpc_response_delivery_for_outcome(WorkClass.PROTOCOL_RESPONSE, SendOutcome.FLUSHED)
-        is RpcResponseDelivery.FLUSHED
+        rpc_response_delivery_for_outcome(WorkClass.NON_TURN_PROTOCOL_RESPONSE, SendOutcome.SUPPRESSED) is RpcResponseDelivery.NOT_ATTEMPTED
     )
-    assert (
-        rpc_response_delivery_for_outcome(WorkClass.NON_TURN_PROTOCOL_RESPONSE, SendOutcome.SUPPRESSED)
-        is RpcResponseDelivery.NOT_ATTEMPTED
-    )
-    assert (
-        rpc_response_delivery_for_outcome(WorkClass.PROTOCOL_RESPONSE, SendOutcome.AMBIGUOUS)
-        is RpcResponseDelivery.AMBIGUOUS
-    )
+    assert rpc_response_delivery_for_outcome(WorkClass.PROTOCOL_RESPONSE, SendOutcome.AMBIGUOUS) is RpcResponseDelivery.AMBIGUOUS
 
 
 def test_provisional_history_consequences() -> None:
-    assert (
-        provisional_history_for_outcome(SendOutcome.FLUSHED)
-        is ProvisionalHistoryEffect.PRIOR_HISTORY_FLUSH_TRUE
-    )
-    assert (
-        provisional_history_for_outcome(SendOutcome.CONCLUSIVE_FAILURE)
-        is ProvisionalHistoryEffect.PRIOR_HISTORY_FLUSH_FALSE
-    )
-    assert (
-        provisional_history_for_outcome(SendOutcome.AMBIGUOUS)
-        is ProvisionalHistoryEffect.LATCH_DELIVERY_INDETERMINATE
-    )
-    assert (
-        provisional_history_for_outcome(SendOutcome.SUPPRESSED)
-        is ProvisionalHistoryEffect.PRIOR_HISTORY_FLUSH_FALSE
-    )
+    assert provisional_history_for_outcome(SendOutcome.FLUSHED) is ProvisionalHistoryEffect.PRIOR_HISTORY_FLUSH_TRUE
+    assert provisional_history_for_outcome(SendOutcome.CONCLUSIVE_FAILURE) is ProvisionalHistoryEffect.PRIOR_HISTORY_FLUSH_FALSE
+    assert provisional_history_for_outcome(SendOutcome.AMBIGUOUS) is ProvisionalHistoryEffect.LATCH_DELIVERY_INDETERMINATE
+    assert provisional_history_for_outcome(SendOutcome.SUPPRESSED) is ProvisionalHistoryEffect.PRIOR_HISTORY_FLUSH_FALSE
 
 
 def test_permission_eligibility() -> None:
     assert permission_eligibility_for_outcome(SendOutcome.FLUSHED) is PermissionEligibility.AWAITABLE
-    assert (
-        permission_eligibility_for_outcome(SendOutcome.AMBIGUOUS) is PermissionEligibility.NOT_APPROVED
-    )
-    assert (
-        permission_eligibility_for_outcome(SendOutcome.CONCLUSIVE_FAILURE)
-        is PermissionEligibility.NOT_APPROVED
-    )
-    assert (
-        permission_eligibility_for_outcome(SendOutcome.SUPPRESSED) is PermissionEligibility.NOT_APPROVED
-    )
+    assert permission_eligibility_for_outcome(SendOutcome.AMBIGUOUS) is PermissionEligibility.NOT_APPROVED
+    assert permission_eligibility_for_outcome(SendOutcome.CONCLUSIVE_FAILURE) is PermissionEligibility.NOT_APPROVED
+    assert permission_eligibility_for_outcome(SendOutcome.SUPPRESSED) is PermissionEligibility.NOT_APPROVED
 
 
 def test_notice_behavior_is_best_effort() -> None:

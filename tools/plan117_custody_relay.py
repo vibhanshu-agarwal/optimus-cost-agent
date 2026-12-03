@@ -81,12 +81,7 @@ class ObservedProcessIdentity:
 
 
 def _utc_now_iso() -> str:
-    return (
-        datetime.now(timezone.utc)
-        .replace(microsecond=0)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _control_error(reason_code: str, field_path: str = "") -> CustodyContractError:
@@ -112,20 +107,13 @@ def _reject_network_endpoint_address(address: object) -> None:
         )
     if isinstance(address, str):
         lowered = address.strip().lower()
-        if lowered.startswith("tcp://") or lowered.startswith("http://") or lowered.startswith(
-            "https://"
-        ):
+        if lowered.startswith("tcp://") or lowered.startswith("http://") or lowered.startswith("https://"):
             raise _control_error(
                 "invalid_probe_retry_control_channel_failure",
                 "endpoint_address",
             )
         # host:port form (but allow Windows named-pipe paths).
-        if (
-            "\\" not in address
-            and "/" not in address
-            and address.count(":") == 1
-            and not address.lower().startswith("af_unix:")
-        ):
+        if "\\" not in address and "/" not in address and address.count(":") == 1 and not address.lower().startswith("af_unix:"):
             host, _, port = address.partition(":")
             if host and port.isdigit():
                 raise _control_error(
@@ -163,11 +151,7 @@ _DESCRIPTOR_DIGEST_EXCLUDE = frozenset(
 
 def _descriptor_payload_for_digest(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Locator identity only - mutable terminal flags are never digest-bound."""
-    return {
-        key: payload[key]
-        for key in sorted(payload)
-        if key not in _DESCRIPTOR_DIGEST_EXCLUDE
-    }
+    return {key: payload[key] for key in sorted(payload) if key not in _DESCRIPTOR_DIGEST_EXCLUDE}
 
 
 def _descriptor_sha256(payload: Mapping[str, Any]) -> str:
@@ -320,11 +304,7 @@ class RelayControlRuntime:
                 "invalid_probe_retry_process_identity_mismatch",
                 "zed_process_identity",
             )
-        if (
-            observed.pid != pid
-            or observed.process_start_time_utc != self.zed_process_start_time_utc
-            or not observed.alive
-        ):
+        if observed.pid != pid or observed.process_start_time_utc != self.zed_process_start_time_utc or not observed.alive:
             raise _control_error(
                 "invalid_probe_retry_process_identity_mismatch",
                 "zed_process_identity",
@@ -404,9 +384,7 @@ class RelayControlRuntime:
         with self._lock:
             if self.closed or not self.relay_alive:
                 raise _control_error(
-                    "invalid_probe_retry_second_prompt_failure"
-                    if self.prompt_forwarded
-                    else "invalid_probe_retry_control_channel_failure",
+                    "invalid_probe_retry_second_prompt_failure" if self.prompt_forwarded else "invalid_probe_retry_control_channel_failure",
                     "relay_closed",
                 )
             if self.prompt_forwarded:
@@ -654,7 +632,7 @@ class RelayControlEndpoint:
     def _mark_descriptor_terminal(self, *, prompt_sealed: bool = False) -> None:
         try:
             payload = json.loads(self.descriptor_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except OSError, json.JSONDecodeError:
             return
         if not isinstance(payload, dict):
             return
@@ -671,7 +649,7 @@ class RelayControlEndpoint:
         while not self._stop.is_set() and not self._runtime.closed:
             try:
                 connection = self._listener.accept()
-            except (OSError, EOFError, AuthenticationError):
+            except OSError, EOFError, AuthenticationError:
                 if self._stop.is_set() or self._runtime.closed:
                     return
                 continue
@@ -683,7 +661,7 @@ class RelayControlEndpoint:
                 with connection:
                     try:
                         request = connection.recv()
-                    except (EOFError, OSError):
+                    except EOFError, OSError:
                         continue
                     if not isinstance(request, Mapping):
                         connection.send(
@@ -706,9 +684,7 @@ class RelayControlEndpoint:
         try:
             if op == CONTROL_OP_GET_PROOF:
                 caller = _require_caller_owner_id(
-                    request.get("caller_owner_id")
-                    if isinstance(request.get("caller_owner_id"), str)
-                    else None
+                    request.get("caller_owner_id") if isinstance(request.get("caller_owner_id"), str) else None
                 )
                 proof = self._runtime.get_live_session_proof(
                     run_attempt_id=str(request.get("run_attempt_id", "")),
@@ -741,9 +717,7 @@ class RelayControlEndpoint:
                 }
             if op == CONTROL_OP_SEND_PROMPT:
                 caller = _require_caller_owner_id(
-                    request.get("caller_owner_id")
-                    if isinstance(request.get("caller_owner_id"), str)
-                    else None
+                    request.get("caller_owner_id") if isinstance(request.get("caller_owner_id"), str) else None
                 )
                 result = self._runtime.send_existing_session_prompt(
                     run_attempt_id=str(request.get("run_attempt_id", "")),
@@ -880,9 +854,7 @@ def send_existing_session_prompt(
         },
     )
     if not response.get("ok"):
-        reason = str(
-            response.get("reason_code") or "invalid_probe_retry_control_channel_failure"
-        )
+        reason = str(response.get("reason_code") or "invalid_probe_retry_control_channel_failure")
         field = str(response.get("field_path") or "")
         raise CustodyContractError(reason, field)
     return {
@@ -1311,7 +1283,7 @@ def run_relay(
                         zed_eof = True
                     elif record.get("direction") == EOF_AGENT_TO_ZED:
                         agent_eof = True
-            except (OSError, json.JSONDecodeError):
+            except OSError, json.JSONDecodeError:
                 pass
         try:
             _write_summary(

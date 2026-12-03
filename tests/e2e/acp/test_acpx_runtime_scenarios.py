@@ -77,7 +77,7 @@ def _scenario_steps() -> list[tuple[str, str]]:
     for name in SCENARIOS:
         try:
             steps += [(name, step["id"]) for step in json.loads((SCENARIO_DIR / f"{name}.json").read_text(encoding="utf-8"))["steps"]]
-        except (OSError, ValueError, KeyError, TypeError):
+        except OSError, ValueError, KeyError, TypeError:
             steps.append((name, "<unreadable>"))
     return steps
 
@@ -178,7 +178,12 @@ def _wait_for_stub(stub: subprocess.Popen[bytes], log: Path, port: int) -> None:
 def _drive(node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, manifest: dict[str, Any]) -> None:
     """Start the runner as one job, wait, then end the whole job and confirm it is empty."""
     with (out / "runner-stdout.txt").open("wb") as stdout, (out / "runner-stderr.txt").open("wb") as stderr:
-        runner = popen([node, str(FIXTURE / "runner.mjs"), str(scenario), str(slot.workspace), str(launcher), str(out)], stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
+        runner = popen(
+            [node, str(FIXTURE / "runner.mjs"), str(scenario), str(slot.workspace), str(launcher), str(out)],
+            stdin=subprocess.DEVNULL,
+            stdout=stdout,
+            stderr=stderr,
+        )
         try:
             manifest["runner_exit"] = runner.wait(timeout=RUNNER_SECONDS)
         except subprocess.TimeoutExpired:
@@ -198,11 +203,15 @@ def _session_reply(out: Path) -> str:
     the "refused-" id a launch its own gate refused answers with."""
     wire = _ndjson(out / "wire.ndjson")
     asked = [row["message"]["id"] for row in wire if row["direction"] == "outbound" and row["message"].get("method") == "session/new"]
-    replies = [row["message"].get("result") for row in wire if row["direction"] == "inbound" and "method" not in row["message"]
-               and row["message"].get("id") in asked]
+    replies = [
+        row["message"].get("result")
+        for row in wire
+        if row["direction"] == "inbound" and "method" not in row["message"] and row["message"].get("id") in asked
+    ]
     sessions = [reply.get("sessionId") for reply in replies if isinstance(reply, dict)]
     assert len(asked) == 1 and len(sessions) == 1 and isinstance(sessions[0], str), (
-        f"expected one session/new and one sessionId in its reply, got {asked} / {sessions}")
+        f"expected one session/new and one sessionId in its reply, got {asked} / {sessions}"
+    )
     return sessions[0]
 
 
@@ -243,10 +252,17 @@ def _redis_custody(slot: Slot, out: Path, sid: str) -> dict[str, Any]:
     others = [db for db in range(16) if db != slot.redis_db]
     elsewhere = {db: slot.redis_keys(f"*{sid}:*", database=db) for db in others}
     claims = {db: slot.claimed(requests, database=db) for db in others}
-    custody = {"database": slot.redis_db, "session": sid, "gateway_requests": len(requests),
-               "required": {name: slot.redis_keys(pattern.format(sid=sid)) for name, pattern in REDIS_REQUIRED.items()},
-               "run_keys": slot.run_keys(sid), "any_keys": slot.redis_keys(f"*{sid}:*"), "slot_claims": slot.claimed(requests, database=slot.redis_db),
-               "elsewhere": {db: n for db, n in elsewhere.items() if n}, "claims_elsewhere": {db: n for db, n in claims.items() if n}}
+    custody = {
+        "database": slot.redis_db,
+        "session": sid,
+        "gateway_requests": len(requests),
+        "required": {name: slot.redis_keys(pattern.format(sid=sid)) for name, pattern in REDIS_REQUIRED.items()},
+        "run_keys": slot.run_keys(sid),
+        "any_keys": slot.redis_keys(f"*{sid}:*"),
+        "slot_claims": slot.claimed(requests, database=slot.redis_db),
+        "elsewhere": {db: n for db, n in elsewhere.items() if n},
+        "claims_elsewhere": {db: n for db, n in claims.items() if n},
+    }
     custody["deleted"] = slot.delete_run_state(sid, requests)
     return custody
 
@@ -274,7 +290,9 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
             slot.reset_workspace()
             out.mkdir(parents=True)
             launcher = slot.write_launcher(out / "run-agent.cmd", Path(sys.executable).parent, out / "debug-acp.ndjson")
-            stub = subprocess.Popen([sys.executable, "-I", str(FIXTURE / "stub_provider.py"), str(out), str(scenario_path), str(slot.stub_port), "900"])
+            stub = subprocess.Popen(
+                [sys.executable, "-I", str(FIXTURE / "stub_provider.py"), str(out), str(scenario_path), str(slot.stub_port), "900"]
+            )
             try:
                 _wait_for_stub(stub, out / "stub-requests.ndjson", slot.stub_port)
                 _drive(node, slot, scenario_path, launcher, out, manifest)
@@ -301,21 +319,32 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
                     manifest["ledger"] = f"not stopped: {exc}"
                     manifest.setdefault("error", f"SlotError: the ledger was not stopped: {exc}")
             manifest["after"] = _source_state(scenario_path)
-            manifest["artifacts"] = {n: (out / n).exists() for n in ("results.json", "wire.ndjson", "stub-requests.ndjson", "debug-acp.ndjson")}
+            manifest["artifacts"] = {
+                n: (out / n).exists() for n in ("results.json", "wire.ndjson", "stub-requests.ndjson", "debug-acp.ndjson")
+            }
             out.mkdir(parents=True, exist_ok=True)
             (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     assert "error" not in manifest, f"{manifest['error']}; evidence {out}"
     assert manifest["cleanup"] == "job empty" and manifest["ports_released"], f"teardown incomplete ({manifest['cleanup']}); evidence {out}"
     assert manifest["after"] == manifest["before"], f"the code under test changed during the run; evidence {out}"
-    results = json.loads((out / "results.json").read_text(encoding="utf-8")) if manifest["artifacts"]["results.json"] else {"error": "no results.json"}
+    results = (
+        json.loads((out / "results.json").read_text(encoding="utf-8"))
+        if manifest["artifacts"]["results.json"]
+        else {"error": "no results.json"}
+    )
     # A launch the agent refused (its own gate, e.g. REDIS_IDENTITY_UNCONFIRMED) answers session/new with a "refused-"
     # session, explains itself in its first prompt reply and answers mode or config changes with an error: say that
     # once, before any runner error a refused session causes, instead of every step failing on its own.
     if "refused" in manifest:
         first_text = next((step["text"] for step in results.get("steps", []) if step.get("text")), "")
-        why = " ".join(line for line in first_text.splitlines() if line.strip())[:600] or f"no reply text (the first step was not a prompt); runner: {results['error']}"
+        why = (
+            " ".join(line for line in first_text.splitlines() if line.strip())[:600]
+            or f"no reply text (the first step was not a prompt); runner: {results['error']}"
+        )
         pytest.fail(f"the agent refused to start: {why}; evidence {out}")
-    assert manifest["runner_exit"] == 0 and results["error"] is None, f"runner failed ({manifest['runner_exit']}): {results['error']}; evidence {out}"
+    assert manifest["runner_exit"] == 0 and results["error"] is None, (
+        f"runner failed ({manifest['runner_exit']}): {results['error']}; evidence {out}"
+    )
     return _evidence(scenario, out) | {"redis": manifest["redis"]}
 
 
@@ -373,7 +402,10 @@ def _turn(run: dict[str, Any], step: dict[str, Any]) -> tuple[dict[str, Any], di
     prompt = prompts[[s["id"] for s in _prompt_steps(run["scenario"])].index(step["id"])]
     wire = run["wire"]
     start = next(i for i, m in enumerate(wire) if m is prompt)
-    end = next((i for i, m in enumerate(wire) if i > start and m["_direction"] == "inbound" and "method" not in m and m.get("id") == prompt["id"]), None)
+    end = next(
+        (i for i, m in enumerate(wire) if i > start and m["_direction"] == "inbound" and "method" not in m and m.get("id") == prompt["id"]),
+        None,
+    )
     assert end is not None, "the prompt reply must be on the wire"
     return prompt, wire[end], wire[start + 1 : end]
 
@@ -385,7 +417,9 @@ def _turn_calls(run: dict[str, Any], step: dict[str, Any]) -> list[dict[str, Any
     prompt, reply, _ = _turn(run, step)
     (sent_from, sent_to), (reply_from, reply_to) = _wire_span(prompt), _wire_span(reply)
     boundary = [row for row in run["stub"] if sent_from <= _when(row["at"]) < sent_to or reply_from <= _when(row["at"]) < reply_to]
-    assert boundary == [], f"inconclusive: an upstream call was admitted in the same millisecond as step {step['id']}'s prompt or reply ({boundary})"
+    assert boundary == [], (
+        f"inconclusive: an upstream call was admitted in the same millisecond as step {step['id']}'s prompt or reply ({boundary})"
+    )
     return [row for row in run["stub"] if sent_to <= _when(row["at"]) < reply_from]
 
 
@@ -431,7 +465,13 @@ def _outcome(step: dict[str, Any]) -> tuple[str | None, str | None]:
 def _usage_moment(run: dict[str, Any], step: dict[str, Any]) -> tuple[datetime, datetime]:
     """When this turn's usage_update reached the client, from the ACP wire (acpx stamps it on receipt), as an interval."""
     _, _, turn = _turn(run, step)
-    updates = [m for m in turn if m["_direction"] == "inbound" and m.get("method") == "session/update" and (m.get("params") or {}).get("update", {}).get("sessionUpdate") == "usage_update"]
+    updates = [
+        m
+        for m in turn
+        if m["_direction"] == "inbound"
+        and m.get("method") == "session/update"
+        and (m.get("params") or {}).get("update", {}).get("sessionUpdate") == "usage_update"
+    ]
     assert len(updates) == 1, f"expected one usage_update on the wire, got {len(updates)}"
     return _wire_span(updates[0])
 
@@ -468,8 +508,12 @@ def _assert_cancel_on_wire(run: dict[str, Any], step: dict[str, Any]) -> None:
     assert len(cancels) == 1, "exactly one session/cancel inside the turn"
     if step["cancel"] == "on_permission":
         assert len(asked) == 1
-        answers = [i for i, m in enumerate(turn) if m["_direction"] == "outbound" and "method" not in m and m.get("id") == turn[asked[0]]["id"]]
-        assert answers and asked[0] < cancels[0] < answers[0], "the cancel goes out while the question is pending, then the question is answered"
+        answers = [
+            i for i, m in enumerate(turn) if m["_direction"] == "outbound" and "method" not in m and m.get("id") == turn[asked[0]]["id"]
+        ]
+        assert answers and asked[0] < cancels[0] < answers[0], (
+            "the cancel goes out while the question is pending, then the question is answered"
+        )
         assert turn[answers[0]]["result"]["outcome"] == {"outcome": "cancelled"}
     else:
         assert asked == [], "cancelled in the model call: no permission was asked"
@@ -505,10 +549,18 @@ def test_zero_paid_every_model_call_was_scripted_in_order_inside_its_turn(runs, 
     assert all(row["outcome"] == "served" for row in rows), [row for row in rows if row["outcome"] != "served"]
     assert _call_names(rows) == [call for step in run["scenario"]["steps"] for call in model_calls_of(step)]
     for kind, case in {(row["kind"], row["case"]) for row in rows}:
-        assert [row["index"] for row in rows if (row["kind"], row["case"]) == (kind, case)] == list(range(len([r for r in rows if (r["kind"], r["case"]) == (kind, case)]))), f"{kind} {case} replies out of script order"
+        assert [row["index"] for row in rows if (row["kind"], row["case"]) == (kind, case)] == list(
+            range(len([r for r in rows if (r["kind"], r["case"]) == (kind, case)]))
+        ), f"{kind} {case} replies out of script order"
     in_turns = [row for step in _prompt_steps(run["scenario"]) for row in _turn_calls(run, step)]
     assert in_turns == rows, "every upstream call happened inside a prompt turn"
-    in_flight = {_key(row) for step in run["scenario"]["steps"] if step.get("cancel") == "in_model_call" for row in _turn_calls(run, step) if row.get("held")}
+    in_flight = {
+        _key(row)
+        for step in run["scenario"]["steps"]
+        if step.get("cancel") == "in_model_call"
+        for row in _turn_calls(run, step)
+        if row.get("held")
+    }
     undelivered = [row for row in rows if _key(row) not in in_flight and run["settled"].get(_key(row), {}).get("event") != "sent"]
     assert undelivered == [], "every reply except one held across a cancel was delivered"
 
@@ -552,7 +604,9 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
                 assert named is not None, f"label {label!r}, but the agent's text has no line naming that model"
                 assert models[i] == named, f"chat call {i + 1} went to {models[i]}, but the agent named {named} as the {label} model"
         for i, j in ((i, j) for i in range(len(labels)) for j in range(len(labels))):
-            assert (models[i] == models[j]) == (labels[i] == labels[j]), f"chat calls {i + 1} and {j + 1}: models {models[i]} and {models[j]}, labels {labels[i]} and {labels[j]}"
+            assert (models[i] == models[j]) == (labels[i] == labels[j]), (
+                f"chat calls {i + 1} and {j + 1}: models {models[i]} and {models[j]}, labels {labels[i]} and {labels[j]}"
+            )
 
     def trace() -> None:
         for expected in expect["trace"]:
@@ -560,7 +614,9 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
 
     def permissions() -> None:
         answered = [p["answered"] for p in got["permissions"]]
-        assert answered == (["cancel-turn"] if step.get("cancel") == "on_permission" else step.get("answers", [])), "the turn's permission requests"
+        assert answered == (["cancel-turn"] if step.get("cancel") == "on_permission" else step.get("answers", [])), (
+            "the turn's permission requests"
+        )
 
     def options() -> None:
         assert [[f"{o['optionId']}:{o['kind']}" for o in p["options"]] for p in got["permissions"]] == expect["options"]
@@ -598,12 +654,34 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
 
     if "prompt" not in step:
         return {"files": files}
+
     def capture() -> None:  # Codex CP3 review, new 6: a declared capture must match this turn's text
         missing = [name for name in step.get("capture", {}) if name not in (got.get("captured") or {})]
         assert not missing, f"capture {missing} did not match the agent's text"
 
-    named = {"files": files, "calls": calls, "chat_models": chat_models, "permissions": permissions, "options": options, "stop": stop, "text": text, "trace": trace, "cancel": cancel, "max_seconds": max_seconds, "usage": usage, "capture": capture}
-    present = {"options": "options" in expect, "text": "text" in expect, "cancel": "cancel" in step, "max_seconds": "max_seconds" in expect, "chat_models": "chat_models" in expect, "trace": "trace" in expect, "capture": "capture" in step}
+    named = {
+        "files": files,
+        "calls": calls,
+        "chat_models": chat_models,
+        "permissions": permissions,
+        "options": options,
+        "stop": stop,
+        "text": text,
+        "trace": trace,
+        "cancel": cancel,
+        "max_seconds": max_seconds,
+        "usage": usage,
+        "capture": capture,
+    }
+    present = {
+        "options": "options" in expect,
+        "text": "text" in expect,
+        "cancel": "cancel" in step,
+        "max_seconds": "max_seconds" in expect,
+        "chat_models": "chat_models" in expect,
+        "trace": "trace" in expect,
+        "capture": "capture" in step,
+    }
     return {name: check for name, check in named.items() if present.get(name, True)}
 
 

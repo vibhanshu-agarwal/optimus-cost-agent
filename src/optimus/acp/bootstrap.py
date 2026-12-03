@@ -186,7 +186,9 @@ def build_agent_harness_runtime(
     except BaseException as exc:
         _rollback_redis_runtime(redis_runtime, exc)
         raise
-    return AgentHarnessRuntime(agent_runner=agent_runner, redis_runtime=redis_runtime, telemetry_writer=telemetry_writer, attempt_observer=attempt_observer)
+    return AgentHarnessRuntime(
+        agent_runner=agent_runner, redis_runtime=redis_runtime, telemetry_writer=telemetry_writer, attempt_observer=attempt_observer
+    )
 
 
 def build_configured_server(
@@ -355,7 +357,10 @@ def build_configured_server(
             _literal, memory_config, _refused = memory_index_config.read(memory_index[0])
             if memory_config is not None:
                 memory_factory = session_factory(
-                    memory_root=memory_index[0], config_root=memory_index[1], settings=settings, config=memory_config,
+                    memory_root=memory_index[0],
+                    config_root=memory_index[1],
+                    settings=settings,
+                    config=memory_config,
                     artifact_directory=shipped_defaults()["embedding"]["artifact_directory"],
                 )
         # Seam 2, checkpoint B: the server takes custody of the Redis runtime and closes
@@ -448,7 +453,8 @@ def build_client_mcp_runtime(
     hmac_key = approval_store.hmac_key
     workspace_identity = resolve_workspace_identity(workspace_root)
     durable = ClientMcpDurableStore(
-        keyring_backend=approval_store._keyring, hmac_key=hmac_key,
+        keyring_backend=approval_store._keyring,
+        hmac_key=hmac_key,
         locked_key=None if ephemeral_hmac else approval_store.locked_key,  # the ephemeral key has nothing to reread
     )
     supervisor = MCPAsyncSupervisor()

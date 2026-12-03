@@ -87,8 +87,15 @@ class Coverage:
     parsed_loc: dict[str, int] = field(default_factory=dict)
 
     def report(self, *, complete: bool) -> dict[str, Any]:
-        return {"complete": complete, "files_indexed": self.files_indexed, "files_total": self.files_total, "records": self.records,
-                "unsupported": self.unsupported, "excluded": self.excluded, "parsed_loc": dict(self.parsed_loc)}
+        return {
+            "complete": complete,
+            "files_indexed": self.files_indexed,
+            "files_total": self.files_total,
+            "records": self.records,
+            "unsupported": self.unsupported,
+            "excluded": self.excluded,
+            "parsed_loc": dict(self.parsed_loc),
+        }
 
 
 @dataclass(frozen=True)
@@ -117,9 +124,19 @@ class _Batch:
 
 
 class IndexWorker:
-    def __init__(self, source: IndexSource, storage: IndexStorage, embedder: Embedder, *, owner: str, cold_admission: bool = True,
-                 priority: Callable[[], Sequence[str]] = tuple, foreground_busy: Callable[[], bool] = lambda: False,
-                 pause: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        source: IndexSource,
+        storage: IndexStorage,
+        embedder: Embedder,
+        *,
+        owner: str,
+        cold_admission: bool = True,
+        priority: Callable[[], Sequence[str]] = tuple,
+        foreground_busy: Callable[[], bool] = lambda: False,
+        pause: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._source = source
         self._storage = storage
         self._embedder = embedder
@@ -184,13 +201,18 @@ class IndexWorker:
             if token:
                 try:
                     self._storage.call("lease", action="release", owner=self._owner, kind=kind, token=token)
-                except (StorageUnavailableError, StorageRefusedError):
+                except StorageUnavailableError, StorageRefusedError:
                     pass  # it expires on its own
         self._token, self._cold_token = 0, None
 
     def _run(self, cancel: threading.Event) -> WorkerOutcome:
-        opened = self._storage.call("generation", action="open", embedding=self._embedder.identity, dimensions=self._embedder.dimensions,
-                                    schema_version=SCHEMA_VERSION)
+        opened = self._storage.call(
+            "generation",
+            action="open",
+            embedding=self._embedder.identity,
+            dimensions=self._embedder.dimensions,
+            schema_version=SCHEMA_VERSION,
+        )
         current = opened.get("current")
         self._published_any = current is not None
         self._token = self._storage.call("lease", action="acquire", owner=self._owner, ttl_ms=LEASE_MS, kind="scope")["token"]
@@ -262,7 +284,14 @@ class IndexWorker:
         self._progress("idle")
         self._prune()
         detail = "" if complete else f"{unreachable} folders could not be read" if unreachable else "the source changed during this pass"
-        return WorkerOutcome("complete" if complete else "paused", detail, current, self._files_written, self._records_written, self._coverage.report(complete=complete))
+        return WorkerOutcome(
+            "complete" if complete else "paused",
+            detail,
+            current,
+            self._files_written,
+            self._records_written,
+            self._coverage.report(complete=complete),
+        )
 
     def _still_what_was_read(self, contents: dict[str, str | None], cancel: threading.Event) -> bool:
         """The final word on `complete`: the same files with the same bytes. A file's size and time can stay the same when its contents do not.
@@ -293,7 +322,9 @@ class IndexWorker:
                 continue
             parsed = parse_file(path, data, modified=self._source.modified(path))
             try:
-                held = self._storage.call("query", mode="path", epoch=current["epoch"], path_id=path_id(path), k=1, kinds=["file"])["records"]
+                held = self._storage.call("query", mode="path", epoch=current["epoch"], path_id=path_id(path), k=1, kinds=["file"])[
+                    "records"
+                ]
             except StorageRefusedError:
                 held = []
             if held and held[0].get("file_hash") == parsed.file_hash:
@@ -323,7 +354,9 @@ class IndexWorker:
         held: dict[str, str] = {}
         cursor = None
         while True:
-            page = self._storage.call("catalogue", epoch=self._epoch, limit=_CATALOGUE_PAGE, **({} if cursor is None else {"cursor": cursor}))
+            page = self._storage.call(
+                "catalogue", epoch=self._epoch, limit=_CATALOGUE_PAGE, **({} if cursor is None else {"cursor": cursor})
+            )
             for item in page["files"]:
                 held[item["path_id"]] = item["file_hash"]
             for identity in page.get("unfinished", ()):  # no hash matches this, so it is redone if still wanted and removed if not
@@ -347,10 +380,12 @@ class IndexWorker:
                 self._send(batch)
 
     def _embed_into(self, window: list[IndexRecord], batch: _Batch) -> None:
-        wanting = sorted((index for index, record in enumerate(window) if record.embed_text), key=lambda index: len(window[index].embed_text or ""))
+        wanting = sorted(
+            (index for index, record in enumerate(window) if record.embed_text), key=lambda index: len(window[index].embed_text or "")
+        )
         vectors: dict[int, bytes] = {}
         for start in range(0, len(wanting), EMBED_BATCH):
-            group = wanting[start:start + EMBED_BATCH]
+            group = wanting[start : start + EMBED_BATCH]
             if self._cancel.is_set():
                 # Nothing of this window was sent, so a resume redoes it whole and no file looks finished.
                 pending_again = window
@@ -375,8 +410,15 @@ class IndexWorker:
 
     def _publish(self, *, complete: bool, coverage: dict[str, Any] | None = None) -> int:
         revision, dirty = self._revision
-        result = self._storage.call("generation", action="publish", token=self._token, epoch=self._epoch, revision=revision, dirty=dirty,
-                                    coverage=coverage or self._coverage.report(complete=complete))
+        result = self._storage.call(
+            "generation",
+            action="publish",
+            token=self._token,
+            epoch=self._epoch,
+            revision=revision,
+            dirty=dirty,
+            coverage=coverage or self._coverage.report(complete=complete),
+        )
         self._published_any = True
         self._published_at = self._clock()
         epoch: int = result["current"]["epoch"]

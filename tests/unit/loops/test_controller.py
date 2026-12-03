@@ -60,7 +60,14 @@ def test_loop_stops_on_completion(tmp_path):
     ledger = InMemoryProgressLedger()
     runner = StaticRunner([IterationOutcome(summary="updated", cost_usd=Decimal("0.1"))])
     evaluator = StaticEvaluator([CompletionEvaluation(completed=True, reason="tests pass", cost_usd=Decimal("0.01"))])
-    controller = GoalLoopController(policy=policy(), runner=runner, tools=loop_tools(tmp_path), evaluator=evaluator, ledger=ledger, now=lambda: datetime(2026, 7, 6, tzinfo=UTC))
+    controller = GoalLoopController(
+        policy=policy(),
+        runner=runner,
+        tools=loop_tools(tmp_path),
+        evaluator=evaluator,
+        ledger=ledger,
+        now=lambda: datetime(2026, 7, 6, tzinfo=UTC),
+    )
 
     result = controller.run(state())
 
@@ -72,9 +79,18 @@ def test_loop_stops_on_completion(tmp_path):
 
 def test_loop_stops_on_max_iterations(tmp_path):
     ledger = InMemoryProgressLedger()
-    runner = StaticRunner([IterationOutcome(summary="not done"), IterationOutcome(summary="not done"), IterationOutcome(summary="not done")])
+    runner = StaticRunner(
+        [IterationOutcome(summary="not done"), IterationOutcome(summary="not done"), IterationOutcome(summary="not done")]
+    )
     evaluator = StaticEvaluator([CompletionEvaluation(completed=False, reason="not done")] * 3)
-    controller = GoalLoopController(policy=policy(), runner=runner, tools=loop_tools(tmp_path), evaluator=evaluator, ledger=ledger, now=lambda: datetime(2026, 7, 6, tzinfo=UTC))
+    controller = GoalLoopController(
+        policy=policy(),
+        runner=runner,
+        tools=loop_tools(tmp_path),
+        evaluator=evaluator,
+        ledger=ledger,
+        now=lambda: datetime(2026, 7, 6, tzinfo=UTC),
+    )
 
     result = controller.run(state())
 
@@ -86,7 +102,14 @@ def test_loop_stops_on_budget_exhaustion(tmp_path):
     ledger = InMemoryProgressLedger()
     runner = StaticRunner([IterationOutcome(summary="expensive", cost_usd=Decimal("1.25"))])
     evaluator = StaticEvaluator([])
-    controller = GoalLoopController(policy=policy(), runner=runner, tools=loop_tools(tmp_path), evaluator=evaluator, ledger=ledger, now=lambda: datetime(2026, 7, 6, tzinfo=UTC))
+    controller = GoalLoopController(
+        policy=policy(),
+        runner=runner,
+        tools=loop_tools(tmp_path),
+        evaluator=evaluator,
+        ledger=ledger,
+        now=lambda: datetime(2026, 7, 6, tzinfo=UTC),
+    )
 
     result = controller.run(state())
 
@@ -98,7 +121,14 @@ def test_loop_stops_on_deterministic_completion_without_evaluator(tmp_path):
     ledger = InMemoryProgressLedger()
     runner = StaticRunner([IterationOutcome(summary="tests pass", deterministic_completion=True, evidence={"pytest": "passed"})])
     evaluator = StaticEvaluator([])
-    controller = GoalLoopController(policy=policy(), runner=runner, tools=loop_tools(tmp_path), evaluator=evaluator, ledger=ledger, now=lambda: datetime(2026, 7, 6, tzinfo=UTC))
+    controller = GoalLoopController(
+        policy=policy(),
+        runner=runner,
+        tools=loop_tools(tmp_path),
+        evaluator=evaluator,
+        ledger=ledger,
+        now=lambda: datetime(2026, 7, 6, tzinfo=UTC),
+    )
 
     result = controller.run(state())
 
@@ -137,7 +167,14 @@ def test_loop_stops_on_repeated_failure(tmp_path):
         ]
     )
     evaluator = StaticEvaluator([CompletionEvaluation(completed=False, reason="not done")] * 2)
-    controller = GoalLoopController(policy=policy(), runner=runner, tools=loop_tools(tmp_path), evaluator=evaluator, ledger=ledger, now=lambda: datetime(2026, 7, 6, tzinfo=UTC))
+    controller = GoalLoopController(
+        policy=policy(),
+        runner=runner,
+        tools=loop_tools(tmp_path),
+        evaluator=evaluator,
+        ledger=ledger,
+        now=lambda: datetime(2026, 7, 6, tzinfo=UTC),
+    )
 
     result = controller.run(state())
 
@@ -150,7 +187,14 @@ def test_loop_stops_on_human_halt(tmp_path):
     ledger = InMemoryProgressLedger()
     runner = StaticRunner([])
     evaluator = StaticEvaluator([])
-    controller = GoalLoopController(policy=policy(), runner=runner, tools=loop_tools(tmp_path), evaluator=evaluator, ledger=ledger, now=lambda: datetime(2026, 7, 6, tzinfo=UTC))
+    controller = GoalLoopController(
+        policy=policy(),
+        runner=runner,
+        tools=loop_tools(tmp_path),
+        evaluator=evaluator,
+        ledger=ledger,
+        now=lambda: datetime(2026, 7, 6, tzinfo=UTC),
+    )
 
     result = controller.run(state().request_halt())
 
@@ -190,7 +234,14 @@ def test_loop_stops_on_budget_exhaustion_at_or_above_max_budget_usd(tmp_path, co
     ledger = InMemoryProgressLedger()
     runner = StaticRunner([IterationOutcome(summary="at or above budget", cost_usd=cost_usd)])
     evaluator = StaticEvaluator([])
-    controller = GoalLoopController(policy=policy(), runner=runner, tools=loop_tools(tmp_path), evaluator=evaluator, ledger=ledger, now=lambda: datetime(2026, 7, 6, tzinfo=UTC))
+    controller = GoalLoopController(
+        policy=policy(),
+        runner=runner,
+        tools=loop_tools(tmp_path),
+        evaluator=evaluator,
+        ledger=ledger,
+        now=lambda: datetime(2026, 7, 6, tzinfo=UTC),
+    )
 
     result = controller.run(state())
 

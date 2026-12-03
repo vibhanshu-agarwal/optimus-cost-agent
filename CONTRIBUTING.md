@@ -108,6 +108,41 @@ git worktree prune
 - Agents must ask at task start whether to create a new worktree and branch (see
   `AGENTS.md`).
 
+### Changed-file Python formatting
+
+Install the index-based Ruff formatter hook for commits and automatic merges:
+
+```bash
+uv run --frozen --no-sync pre-commit install --hook-type pre-commit --hook-type pre-merge-commit
+```
+
+Installing the pre-merge-commit hook also runs all configured hooks without a
+stage restriction on automatic merges, including the commit-profile tests.
+
+When a feature branch merges main, the local hook compares the merge index
+with the feature branch's current HEAD. Incoming files from main can be
+selected and may need formatting before the merge can be committed.
+
+Stage the files you intend to commit, then check those exact staged bytes and
+configuration:
+
+```bash
+uv run --frozen --no-sync python tools/check_ruff_format.py
+```
+
+If Ruff flags files, format the relevant working-tree paths and stage them
+again. Use explicit paths with `--force-exclude` to respect protected files:
+
+```bash
+uv run --frozen --no-sync ruff format --force-exclude -- <paths>
+```
+
+The checker covers changed, surviving tracked `.py` and `.pyi` files under
+`src/`, `tests/`, and `tools/`. It honors the effective Git index for partial
+commits and leaves existing unstaged edits alone. On pull requests, Guardrails
+checks the exact PR head against its merge base using the head's configuration.
+The other Guardrails checks use the event checkout.
+
 ### Parallel test runs
 
 Follow [Parallel tests and evidence attribution](AGENTS.md#parallel-tests-and-evidence-attribution)

@@ -132,7 +132,11 @@ def process_identity(pid: int) -> ProcessIdentity:
         buffer = ctypes.create_unicode_buffer(size.value)
         image = os.path.basename(buffer.value) if api.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)) else None
         return ProcessIdentity(
-            pid=pid, creation_time=created, image=image, error=error if error is not None else live_error, live=live,
+            pid=pid,
+            creation_time=created,
+            image=image,
+            error=error if error is not None else live_error,
+            live=live,
             opened=True,
         )
     finally:
@@ -143,7 +147,11 @@ def current_identity() -> ProcessIdentity:
     api = _kernel32()
     created, error = _creation_time(api, api.GetCurrentProcess())
     return ProcessIdentity(
-        pid=os.getpid(), creation_time=created, image=os.path.basename(sys.executable), error=error, live=True,
+        pid=os.getpid(),
+        creation_time=created,
+        image=os.path.basename(sys.executable),
+        error=error,
+        live=True,
         opened=True,
     )
 
@@ -163,7 +171,9 @@ def _member_pids(api: object, job: object) -> tuple[list[int] | None, int | None
 
     listing = _structures().ProcessIdList()
     returned = wintypes.DWORD()
-    if not api.QueryInformationJobObject(job, _PROCESS_ID_LIST_CLASS, ctypes.byref(listing), ctypes.sizeof(listing), ctypes.byref(returned)):
+    if not api.QueryInformationJobObject(
+        job, _PROCESS_ID_LIST_CLASS, ctypes.byref(listing), ctypes.sizeof(listing), ctypes.byref(returned)
+    ):
         return None, ctypes.get_last_error()
     return [int(listing.Pids[index]) for index in range(listing.InList)], None
 
@@ -179,9 +189,15 @@ def _parent_map(api: object) -> tuple[dict[int, int] | None, str | None]:
 
     class ProcessEntry(ctypes.Structure):
         _fields_ = [
-            ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-            ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
-            ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
             ("szExeFile", wintypes.WCHAR * 260),
         ]
 
@@ -312,8 +328,11 @@ def enroll(run_id: str) -> JobOwner:
         facts["flags_error"] = ctypes.get_last_error()
 
     valid = (
-        facts["enrolled"] and facts["handle_inheritable"] is False and facts.get("kill_on_close") is True
-        and facts.get("breakaway_ok") is False and facts.get("silent_breakaway_ok") is False
+        facts["enrolled"]
+        and facts["handle_inheritable"] is False
+        and facts.get("kill_on_close") is True
+        and facts.get("breakaway_ok") is False
+        and facts.get("silent_breakaway_ok") is False
     )
     # The handle is kept even when a read-back failed: this process is in the job, and closing a
     # kill-on-close job would end it.
@@ -358,7 +377,9 @@ def accounting() -> dict[str, object]:
     api = _kernel32()
     totals = _structures().AccountingAndIo()
     returned = wintypes.DWORD()
-    if not api.QueryInformationJobObject(_owner.handle, _ACCOUNTING_AND_IO_CLASS, ctypes.byref(totals), ctypes.sizeof(totals), ctypes.byref(returned)):
+    if not api.QueryInformationJobObject(
+        _owner.handle, _ACCOUNTING_AND_IO_CLASS, ctypes.byref(totals), ctypes.sizeof(totals), ctypes.byref(returned)
+    ):
         return {"ok": False, "error": ctypes.get_last_error()}
     return {
         "ok": True,

@@ -147,8 +147,12 @@ def build_plan117_v5_recovery_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="evidence_gather recover-plan117-v5-approvals")
     parser.add_argument("--control-dir", type=Path, required=True)
     parser.add_argument("--run-root", type=Path, required=True)
-    parser.add_argument("--confirm-processes-stopped", action="store_true", required=True,
-                        help="Attest that the original collector and all its Zed, relay, agent and trust processes have stopped.")
+    parser.add_argument(
+        "--confirm-processes-stopped",
+        action="store_true",
+        required=True,
+        help="Attest that the original collector and all its Zed, relay, agent and trust processes have stopped.",
+    )
     return parser
 
 
@@ -242,7 +246,9 @@ def _handle_recover_plan117_v5_approvals(args: argparse.Namespace) -> int:
         raise HostError("plan117_v5_real_actions_forbidden_in_pytest")
     environment = scoped_process_environment(os.environ)
     session = NativeWorkspaceApprovals.resume(
-        require_absolute_path(args.control_dir), require_absolute_path(args.run_root), environment,
+        require_absolute_path(args.control_dir),
+        require_absolute_path(args.run_root),
+        environment,
     )
     if not session.recover(processes_stopped=args.confirm_processes_stopped):
         raise HostError("scoped_approval_recovery_incomplete")
@@ -445,11 +451,7 @@ def _handle_collect(args: argparse.Namespace) -> int:
             correlate_run_id,
             debug_session_id,
         ) = ndjson_mod.discover_unique_completion(records)
-        records = tuple(
-            record
-            for record in records
-            if record.get("sessionId") in (None, debug_session_id)
-        )
+        records = tuple(record for record in records if record.get("sessionId") in (None, debug_session_id))
     elif "auto" in auto_tokens:
         raise HostError("completion_correlation_missing")
     claim = ndjson_mod.normalize_completion(
@@ -656,9 +658,9 @@ def _handle_classify(args: argparse.Namespace) -> int:
     batches = load_verified_raw_bundle(context=context, bundle_path=bundle_path)
     bundle_digest = json.loads(bundle_path.read_text(encoding="utf-8"))["bundle_sha256"]
 
-    allowed_render_detectors = tuple(
-        item.adapter_id for item in scenario.detection if item.adapter_id == "render_detector"
-    ) or ("render_detector",)
+    allowed_render_detectors = tuple(item.adapter_id for item in scenario.detection if item.adapter_id == "render_detector") or (
+        "render_detector",
+    )
     render_claim = None
     if args.render_observation is not None:
         render_claim = load_render_observation(
@@ -839,8 +841,14 @@ def _plan117_v5_context(args: argparse.Namespace) -> tuple[RunContext, Path, byt
     if existing is None:
         raise HostError("run_dir_missing")
     run_id, origin = existing
-    context = RunContext(schema="evidence-run-v1", scenario_id=scenario.scenario_id, run_id=run_id, scenario_sha256=digest,
-                         capture_root=capture_root, monotonic_origin_ns=origin)
+    context = RunContext(
+        schema="evidence-run-v1",
+        scenario_id=scenario.scenario_id,
+        run_id=run_id,
+        scenario_sha256=digest,
+        capture_root=capture_root,
+        monotonic_origin_ns=origin,
+    )
     return context, capture_root / run_id, scenario_bytes
 
 
@@ -859,8 +867,13 @@ def _handle_collect_plan117_v5(args: argparse.Namespace) -> int:
     if spec.scenario_sha256 != context.scenario_sha256 or spec.scenario_source_sha256 != plan117_contract.sha256_hex(scenario_bytes):
         raise HostError("run_spec_mismatch")
     scratch = require_absolute_path(Path(args.scratch_parent)).resolve()
-    plan117_mod.verify_invocation_record(Path(args.invocation_record), checkout_root=checkout, checkout_commit=_plan117_v5_checkout_head(checkout),
-                                         forbidden_roots=(context.capture_root, scratch), run_id=context.run_id)
+    plan117_mod.verify_invocation_record(
+        Path(args.invocation_record),
+        checkout_root=checkout,
+        checkout_commit=_plan117_v5_checkout_head(checkout),
+        forbidden_roots=(context.capture_root, scratch),
+        run_id=context.run_id,
+    )
     fixture, fixture_sha = plan117_mod.load_descriptor_fixture(checkout)
     normal = require_absolute_path(Path(args.normal_source_root)).resolve()
     control = Path(args.invocation_record).resolve(strict=True).parent / f"workspace-approvals-{context.run_id}"
@@ -872,7 +885,13 @@ def _handle_collect_plan117_v5(args: argparse.Namespace) -> int:
         write_raw_bundle(context=context, batches=(batch,))
     except OSError:
         raise HostError("raw_bundle_write_failed") from None  # a storage error's message can carry private paths
-    print(json.dumps({"run_id": context.run_id, "observations": len(batch.observations), "artifacts": len(batch.artifacts)}, separators=(",", ":"), sort_keys=True))
+    print(
+        json.dumps(
+            {"run_id": context.run_id, "observations": len(batch.observations), "artifacts": len(batch.artifacts)},
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    )
     return 0
 
 
@@ -898,8 +917,11 @@ def _handle_redact_plan117_v5(args: argparse.Namespace) -> int:
         for path in (plan117_mod.SCENARIO_RELATIVE, plan117_mod.APPROVED_RUNS_RELATIVE, plan117_mod.DESCRIPTOR_FIXTURE_RELATIVE)
     }
     receipt = None if args.review_receipt is None else require_absolute_path(Path(args.review_receipt)).resolve()
-    if (result_path in protected_files or result_path == receipt
-            or any(result_path.is_relative_to(root) for root in (*protected_roots, checkout))):
+    if (
+        result_path in protected_files
+        or result_path == receipt
+        or any(result_path.is_relative_to(root) for root in (*protected_roots, checkout))
+    ):
         raise HostError("redact_result_path_overlap")
     redaction_mod.reject_cloud_sync_roots(protected_roots)
     tokens = tuple(PLAN117_V5_IDENTITY_TOKENS_FACTORY())
@@ -910,9 +932,15 @@ def _handle_redact_plan117_v5(args: argparse.Namespace) -> int:
         if receipt.is_relative_to(sanitized):
             raise HostError("receipt_inside_promoted_root")
         try:
-            plan117_mod.promote_with_receipt(context, staging_root=staging, sanitized_root=sanitized, receipt_path=receipt, identity_tokens=tokens)
+            plan117_mod.promote_with_receipt(
+                context, staging_root=staging, sanitized_root=sanitized, receipt_path=receipt, identity_tokens=tokens
+            )
         except plan117_mod.PromotionStop as exc:
-            print(json.dumps({"run_id": context.run_id, "status": "refused", "gate": exc.gate.to_json()}, separators=(",", ":"), sort_keys=True))
+            print(
+                json.dumps(
+                    {"run_id": context.run_id, "status": "refused", "gate": exc.gate.to_json()}, separators=(",", ":"), sort_keys=True
+                )
+            )
             raise
         summary = {"status": "promoted"}
     _atomic_write_json(result_path, {"schema": "plan117-v5-redact-result-v1", "complete": True, "run_id": context.run_id, **summary})

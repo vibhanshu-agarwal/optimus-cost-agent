@@ -36,14 +36,20 @@ def _source_of(key: str) -> str:
     source = (_ROOT / relative).read_text(encoding="utf-8")
     if function == "<module>":
         return source
-    nodes = [node for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function]
+    nodes = [
+        node for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function
+    ]
     return textwrap.dedent("\n".join(" " * node.col_offset + (ast.get_source_segment(source, node) or "") for node in nodes))
 
 
 def _launch_calls(source: str) -> list[ast.Call]:
     """The launch calls in a function's source."""
-    return [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] in {
-        "Popen", "run", "check_output", "check_call", "call", "popen", "run_bounded"}]
+    return [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func).split(".")[-1] in {"Popen", "run", "check_output", "check_call", "call", "popen", "run_bounded"}
+    ]
 
 
 def _launch_programs(source: str) -> list[str]:
@@ -58,16 +64,24 @@ def _test_module_names() -> dict[str, tuple[set[str], set[str]]]:
     for path in tracked_repository_files(_ROOT, pathspecs=["tests"]):
         if path.name.startswith("test_") and path.suffix == ".py":
             tree = ast.parse(path.read_text(encoding="utf-8"))
-            used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} | {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
-            called = {node.func.id if isinstance(node.func, ast.Name) else node.func.attr for node in ast.walk(tree)
-                      if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute))}
+            used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} | {
+                node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)
+            }
+            called = {
+                node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute))
+            }
             modules[path.relative_to(_ROOT).as_posix()] = (used, called)
     return modules
 
 
 def problems(
-    found: Mapping[str, Mapping[str, object]], document: Mapping[str, object], *,
-    source_of: Callable[[str], str] = _source_of, test_modules: Mapping[str, tuple[set[str], set[str]]] | None = None,
+    found: Mapping[str, Mapping[str, object]],
+    document: Mapping[str, object],
+    *,
+    source_of: Callable[[str], str] = _source_of,
+    test_modules: Mapping[str, tuple[set[str], set[str]]] | None = None,
     exists: Callable[[str], bool] = lambda relative: (_ROOT / relative).is_file(),
 ) -> list[str]:
     """Every way the map and the sources disagree; empty when each launch function has a verdict its check confirms."""
@@ -101,7 +115,9 @@ def problems(
                 found_problems.append(f"{key}: closure_clear entries {unnamed or 'missing'} are not what the function launches")
             closure = child_keyring.import_closure(entry.get("entries") or ["<none>"])
             if closure["keyring_importers"] or closure["unbounded"]:
-                found_problems.append(f"{key}: the child's closure imports keyring {closure['keyring_importers']} or is unbounded {closure['unbounded']}")
+                found_problems.append(
+                    f"{key}: the child's closure imports keyring {closure['keyring_importers']} or is unbounded {closure['unbounded']}"
+                )
         elif verdict == "nested_pytest":
             if "pytest" not in (_module_text(key) if source_of is _source_of else source_of(key)):
                 found_problems.append(f"{key}: nested_pytest, but its module builds no pytest command")
@@ -115,7 +131,8 @@ def problems(
                 found_problems.append(f"{key}: controlled needs a control that child_keyring defines and the calls that reach it")
             else:
                 if control == "control_inherited_children" and any(
-                        keyword.arg == "env" or keyword.arg is None for call in _launch_calls(source) for keyword in call.keywords):
+                    keyword.arg == "env" or keyword.arg is None for call in _launch_calls(source) for keyword in call.keywords
+                ):
                     found_problems.append(f"{key}: the control relies on the child inheriting the environment, but a launch passes env=")
                 for module, (used, called) in (test_modules if test_modules is not None else _test_module_names()).items():
                     if used & set(calls) and control not in called:
@@ -140,14 +157,23 @@ def test_the_map_describes_what_the_census_recorded() -> None:
     assert reached, "the census found launches that default-selection tests reach"
     # The one reached child that runs product code reaching keyring is the measurement child, and it is controlled.
     assert document["functions"]["tools/plan1126_runtime_audit/measurement.py::run_fresh_measurement"]["verdict"] == "controlled"
-    assert {entry["verdict"] for entry in reached.values()} <= {"closure_clear", "controlled", "caller_program", "nested_pytest", "non_python", "not_reached"}
+    assert {entry["verdict"] for entry in reached.values()} <= {
+        "closure_clear",
+        "controlled",
+        "caller_program",
+        "nested_pytest",
+        "non_python",
+        "not_reached",
+    }
 
 
 # Mutation controls: each change a reviewer could make wrongly, and the check that must catch it.
 _FOUND = {"tools/x.py::go": {"count": 1, "names": ["subprocess.run"]}}
 
 
-def _document_for(entry: dict, verdicts: tuple[str, ...] = ("non_python", "closure_clear", "nested_pytest", "caller_program", "controlled", "not_reached")) -> dict:
+def _document_for(
+    entry: dict, verdicts: tuple[str, ...] = ("non_python", "closure_clear", "nested_pytest", "caller_program", "controlled", "not_reached")
+) -> dict:
     return {"verdicts": dict.fromkeys(verdicts, ""), "functions": {"tools/x.py::go": {"launches": 1, **entry}}}
 
 
@@ -157,7 +183,9 @@ def _problems(entry: dict, source: str = "subprocess.run(['git'])", **options: o
 
 def test_a_launch_function_without_a_verdict_fails() -> None:
     new = scan_source("tools/y.py", "import subprocess\ndef go():\n    subprocess.run(['x'])\n")
-    assert problems(new, {"verdicts": {}, "functions": {}})[0].endswith("a launch with no verdict (#661); classify it in helper_launches.json")
+    assert problems(new, {"verdicts": {}, "functions": {}})[0].endswith(
+        "a launch with no verdict (#661); classify it in helper_launches.json"
+    )
 
 
 def test_a_removed_verdict_and_a_function_that_stopped_launching_both_fail() -> None:
@@ -189,8 +217,13 @@ def test_non_python_fails_when_the_function_does_not_name_its_tool() -> None:
 
 def test_closure_clear_fails_for_a_child_whose_closure_imports_keyring() -> None:
     assert _problems({"verdict": "closure_clear", "entries": ["optimus.acp.launch_gate"]}) != []
-    assert _problems({"verdict": "closure_clear", "entries": ["evidence_handoff_runtime.service_cli"]},
-                     source="subprocess.run([sys.executable, '-m', 'evidence_handoff_runtime.service_cli'])") == []
+    assert (
+        _problems(
+            {"verdict": "closure_clear", "entries": ["evidence_handoff_runtime.service_cli"]},
+            source="subprocess.run([sys.executable, '-m', 'evidence_handoff_runtime.service_cli'])",
+        )
+        == []
+    )
 
 
 def test_caller_program_fails_when_the_function_names_its_own_python() -> None:
@@ -201,7 +234,9 @@ def test_caller_program_fails_when_the_function_names_its_own_python() -> None:
 def test_controlled_fails_for_a_test_module_that_reaches_the_launch_without_the_control() -> None:
     entry = {"verdict": "controlled", "control": "control_inherited_children", "entry_calls": ["run_contained"]}
     assert _problems(entry, test_modules={"tests/a.py": ({"run_contained"}, set())}) != []
-    assert _problems(entry, test_modules={"tests/a.py": ({"run_contained", "control_inherited_children"}, set())}) != [], "named, never called"
+    assert _problems(entry, test_modules={"tests/a.py": ({"run_contained", "control_inherited_children"}, set())}) != [], (
+        "named, never called"
+    )
     assert _problems(entry, test_modules={"tests/a.py": ({"run_contained"}, {"control_inherited_children"})}) == []
     assert _problems({**entry, "control": "no_such_control"}, test_modules={}) != []
 

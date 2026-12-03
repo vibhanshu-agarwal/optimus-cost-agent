@@ -192,6 +192,7 @@ def _operator_line(line: str) -> None:
     with contextlib.suppress(Exception):
         print(line, file=sys.stderr)
 
+
 class _PlanningRequestFields(TypedDict):
     run_id: str
     session_id: str
@@ -230,8 +231,7 @@ CAPACITY_WARNING_TEXT = (
 past 80% of `CONVERSATION_MAX_BYTES` (operator ruling 2026-08-20; Plan 12.2 Task 3)."""
 
 CAPACITY_REFUSAL_TEXT = (
-    "This conversation has reached its context limit, so this prompt was refused. "
-    "Please start a new thread to continue."
+    "This conversation has reached its context limit, so this prompt was refused. Please start a new thread to continue."
 )
 
 CAPACITY_REACHED_TEXT = (
@@ -311,8 +311,10 @@ _CONTEXT_CANCELLED_TEXT = "Cancelled before the model was asked."
 SAVINGS_WAIT_SECONDS = 17.0  # Plan 12.9: a `/savings` report's wait; the host transport's own deadline is 15 s
 SAVINGS_TIMEOUT_TEXT = "The usage report took too long and was stopped. Try again, or ask for one turn with `/savings turn <run-id>`."
 MEMORY_COMMAND_WAIT_SECONDS = 30.0  # Plan 12.11: a memory command's wait; each store call has its own 5 s deadline
-MEMORY_COMMAND_TIMEOUT_TEXT = ("The memory store took too long, so the wait was stopped. The change may still have been made: "
-                               "`/memory` shows what is stored. Running the same command again never makes a second change.")
+MEMORY_COMMAND_TIMEOUT_TEXT = (
+    "The memory store took too long, so the wait was stopped. The change may still have been made: "
+    "`/memory` shows what is stored. Running the same command again never makes a second change."
+)
 PURGE_CONFIRM_SECONDS = 120.0  # a purge question expires; a later answer deletes nothing
 MEMORY_SERVE_SECONDS = 4.0  # a turn waits at most this long for its memory; then it is served none
 MEMORY_RECOVERY_WAIT_SECONDS = 120.0  # an export or restore of a large project pages through the store
@@ -355,6 +357,7 @@ class _SavingsSendOwner:
     def publish_diagnostic(self, send_key: Any, outcome: Any) -> None:
         return
 
+
 _AUTO_REFUSAL_TEXT = {
     "BORROWED_GATEWAY_COST_UNKNOWN": (
         "Auto stopped after losing the connection to the shared local Gateway. The classification call's cost is unknown. "
@@ -372,12 +375,9 @@ ATTACHED_STORAGE_WARNING_TEXT = (
     "Heads-up: this conversation has used about 80% of its storage limit. "
     "Please start a new thread soon; once its storage is full, new prompts in this thread will be refused."
 )
-ATTACHED_STORAGE_REFUSAL_TEXT = (
-    "This conversation's storage is full, so this prompt was refused. Please start a new thread to continue."
-)
+ATTACHED_STORAGE_REFUSAL_TEXT = "This conversation's storage is full, so this prompt was refused. Please start a new thread to continue."
 ATTACHED_STORAGE_REACHED_TEXT = (
-    "This conversation's storage is now full. "
-    "Please start a new thread to continue; new prompts in this thread will be refused."
+    "This conversation's storage is now full. Please start a new thread to continue; new prompts in this thread will be refused."
 )
 # Release supplement V1 (D7 request-capacity exception): with a trusted route policy and no engine, the
 # 80% storage notice names storage and says a model request can be refused sooner; the request meter and
@@ -401,8 +401,7 @@ _STRATEGY_LABELS = {"compaction": "compaction", "hybrid": "hybrid", "sliding_win
 # #400 (Codex round 40, finding 2): the summarizer shares the planner's experimental route, so after a summary
 # failure that proved it stopped, neither a retry nor Sliding window can help; the engine reason is kept unshown.
 CONTEXT_ROUTE_STOPPED_TEXT = (
-    "The {strategy} summary could not be completed, and the model gateway has stopped this experimental route. "
-    f"{ROUTE_STOPPED_NO_RETRY}"
+    f"The {{strategy}} summary could not be completed, and the model gateway has stopped this experimental route. {ROUTE_STOPPED_NO_RETRY}"
 )
 
 
@@ -461,11 +460,9 @@ class AcpOutboundChannel(Protocol):
         """Send a notification. With ``require_flushed``, anything short of a confirmed flush raises."""
         ...
 
-    async def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        ...
+    async def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]: ...
 
-    def cancel_request(self, request_id: str | int, result: dict[str, Any]) -> None:
-        ...
+    def cancel_request(self, request_id: str | int, result: dict[str, Any]) -> None: ...
 
 
 @dataclass
@@ -589,15 +586,13 @@ class InMemoryAcpSpecSessionStore:
 
     def bind_retention(self, owner: SessionRetentionOwner) -> None:
         if self._retention is not None:
-            raise RuntimeError('session store already bound')
+            raise RuntimeError("session store already bound")
         owner.adopt(tuple(self._sessions.values()))
         self._retention = owner
 
-    def create(self, *, cwd: Path, conversation: ConversationState | None = None,
-               provisional: bool = False) -> AcpSpecSession:
+    def create(self, *, cwd: Path, conversation: ConversationState | None = None, provisional: bool = False) -> AcpSpecSession:
         if self._retention is not None:
-            return self._retention.create(lambda: self._create_unchecked(cwd=cwd, conversation=conversation),
-                                          provisional=provisional)
+            return self._retention.create(lambda: self._create_unchecked(cwd=cwd, conversation=conversation), provisional=provisional)
         return self._create_unchecked(cwd=cwd, conversation=conversation)
 
     def _create_unchecked(self, *, cwd: Path, conversation: ConversationState | None = None) -> AcpSpecSession:
@@ -620,7 +615,9 @@ class InMemoryAcpSpecSessionStore:
             session.memory.stop()  # closing the session pauses its indexing
         if session.memory_extractor is not None:
             # Off the event loop: queued jobs release their turns at once; a running one finishes on its own.
-            threading.Thread(target=session.memory_extractor.close, kwargs={"timeout": 5.0}, name="memory-extract-close", daemon=True).start()
+            threading.Thread(
+                target=session.memory_extractor.close, kwargs={"timeout": 5.0}, name="memory-extract-close", daemon=True
+            ).start()
         if session.backup_scheduler is not None:
             session.backup_scheduler.close()  # stops the checks; a backup already running finishes on its own thread
         if session.recovery_scheduler is not None:  # a last export at clean shutdown, best effort, off the loop
@@ -679,7 +676,7 @@ class ProgressSubmission:
 
 progress_submission: ContextVar[ProgressSubmission | None] = ContextVar("progress_submission", default=None)
 request_worker_custody: ContextVar[set[asyncio.Task[Any]] | None] = ContextVar("request_worker_custody", default=None)
-request_session_custody: ContextVar[list[SessionUseLease] | None] = ContextVar('request_session_custody', default=None)
+request_session_custody: ContextVar[list[SessionUseLease] | None] = ContextVar("request_session_custody", default=None)
 
 
 def fork_request_session_use(session_id: str | None = None) -> SessionUseLease | None:
@@ -823,6 +820,7 @@ class RecordingOutboundChannel:
     :ivar requests: List of recorded JSON-RPC request messages.
     :type requests: list[dict[str, Any]]
     """
+
     def __init__(self) -> None:
         self.notifications: list[dict[str, Any]] = []
         self.requests: list[dict[str, Any]] = []
@@ -911,6 +909,7 @@ class AcpDuplexAdapter:
     :ivar outbound: Channel for managing outbound requests and notifications.
     :type outbound: AcpOutboundChannel
     """
+
     def __init__(
         self,
         *,
@@ -1023,8 +1022,12 @@ class AcpDuplexAdapter:
 
     def _ensure_retention(self) -> SessionRetentionOwner:
         if self._retention is None:
-            owner = SessionRetentionOwner(policy=self._session_retention_policy, clock=self._monotonic_clock,
-                                          close_session=self._close_retained_session, detach_session=self._detach_retained_session)
+            owner = SessionRetentionOwner(
+                policy=self._session_retention_policy,
+                clock=self._monotonic_clock,
+                close_session=self._close_retained_session,
+                detach_session=self._detach_retained_session,
+            )
             self._sessions.bind_retention(owner)
             self._retention = owner
         return self._retention
@@ -1042,8 +1045,7 @@ class AcpDuplexAdapter:
         self._active_turns.pop(session.session_id, None)
         return True
 
-    async def _close_retained_session(self, session: AcpSpecSession,
-                                      states: tuple[ClientMcpSessionState, ...]) -> SessionCloseResult:
+    async def _close_retained_session(self, session: AcpSpecSession, states: tuple[ClientMcpSessionState, ...]) -> SessionCloseResult:
         runtime = self._client_mcp_runtime
         disposition = runtime.disposition if isinstance(runtime, ClientMcpRuntime) else None
         lane = disposition if isinstance(disposition, ClientMcpDisposition) else None
@@ -1051,8 +1053,8 @@ class AcpDuplexAdapter:
         failures: list[str] = []
         pending = False
         idle = self._idle_mcp.get(session.session_id)
-        if idle is not None and idle.phase == 'QUARANTINED':
-            failures.append('CLEANUP_UNCERTAIN')
+        if idle is not None and idle.phase == "QUARANTINED":
+            failures.append("CLEANUP_UNCERTAIN")
         for state in reversed(states):
             operation = state.prepare_owned_close()
             try:
@@ -1069,7 +1071,7 @@ class AcpDuplexAdapter:
                 if operation.result.done():
                     failures.extend(operation.result.result())
                 else:
-                    failures.append('SESSION_CLOSE_UNKNOWN')
+                    failures.append("SESSION_CLOSE_UNKNOWN")
             pending = pending or operation.pending
         if primary is not None:
             self.retention.retain_close_result(session, SessionCloseResult(tuple(failures), pending))
@@ -1090,10 +1092,19 @@ class AcpDuplexAdapter:
         known = idle.marker_seen and idle.committed is not None
         idle.marker_seen = False
         state = session.client_mcp_state if session is not None else None
-        if (self._closed or cancelled or control.halt_requested() or not known
-                or idle.turn_epoch != idle.idle_epoch or control.rpc_response_delivery is not RpcResponseDelivery.FLUSHED
-                or state is None or state._closed or state.suspended or not state.has_open_peer()
-                or idle.phase not in {"ACTIVE", "IDLE_CANDIDATE"}):
+        if (
+            self._closed
+            or cancelled
+            or control.halt_requested()
+            or not known
+            or idle.turn_epoch != idle.idle_epoch
+            or control.rpc_response_delivery is not RpcResponseDelivery.FLUSHED
+            or state is None
+            or state._closed
+            or state.suspended
+            or not state.has_open_peer()
+            or idle.phase not in {"ACTIVE", "IDLE_CANDIDATE"}
+        ):
             return
         assert self._mcp_idle_seconds is not None
         idle.phase = "IDLE_CANDIDATE"
@@ -1103,11 +1114,13 @@ class AcpDuplexAdapter:
     def start_idle_mcp_sweeper(self) -> None:
         if self._mcp_idle_seconds is None or self._closed or self._idle_sweeper is not None:
             return
+
         async def sweep() -> None:
             assert self._mcp_idle_seconds is not None
             while True:
                 await asyncio.sleep(min(60, self._mcp_idle_seconds))
                 await self.sweep_idle_mcp_once()
+
         self._idle_sweeper = asyncio.create_task(sweep(), name="optimus-idle-mcp-sweeper", context=detached_request_context())
 
     @observe_operation
@@ -1124,13 +1137,12 @@ class AcpDuplexAdapter:
                 task.result()
             self._idle_sweeper = None
 
-    def _quarantine_idle_mcp(self, session_id: str, idle: _IdleMcpState,
-                             failures: tuple[str, ...] = ('CLEANUP_UNCERTAIN',)) -> None:
-        if idle.phase != 'QUARANTINED':
+    def _quarantine_idle_mcp(self, session_id: str, idle: _IdleMcpState, failures: tuple[str, ...] = ("CLEANUP_UNCERTAIN",)) -> None:
+        if idle.phase != "QUARANTINED":
             session = self._sessions.get(session_id)
             if session is not None:
                 self.retention.retain_close_result(session, SessionCloseResult(failures, False))
-        idle.phase = 'QUARANTINED'
+        idle.phase = "QUARANTINED"
 
     async def sweep_idle_mcp_once(self) -> None:
         runtime = self._client_mcp_runtime
@@ -1142,8 +1154,13 @@ class AcpDuplexAdapter:
                 if session is None:
                     self._idle_mcp.pop(session_id, None)
                     continue
-                if (idle.phase != "IDLE_CANDIDATE" or idle.deadline is None or self._monotonic_clock() < idle.deadline
-                        or session_id in self._active_turns or session_id in self._reopen_reservations):
+                if (
+                    idle.phase != "IDLE_CANDIDATE"
+                    or idle.deadline is None
+                    or self._monotonic_clock() < idle.deadline
+                    or session_id in self._active_turns
+                    or session_id in self._reopen_reservations
+                ):
                     continue
                 state = session.client_mcp_state
                 if state is None:
@@ -1162,16 +1179,22 @@ class AcpDuplexAdapter:
                     idle.phase = "ACTIVE"
                     continue
                 idle.phase = "MCP_CLOSING"
+
                 async def close_peer(
-                    state: ClientMcpSessionState = state, hooks: tuple[Callable[[], None], ...] = hooks,
-                    idle: _IdleMcpState = idle, session_id: str = session_id, use: SessionUseLease = use,
+                    state: ClientMcpSessionState = state,
+                    hooks: tuple[Callable[[], None], ...] = hooks,
+                    idle: _IdleMcpState = idle,
+                    session_id: str = session_id,
+                    use: SessionUseLease = use,
                 ) -> None:
                     try:
+
                         def work() -> tuple[str, ...]:
                             failures = run_close_hooks(hooks)
                             if runtime.sdk_adapter.has_pending_connections_for_session(session_id):
                                 failures += ("CLEANUP_UNCERTAIN",)
                             return failures
+
                         failures = await runtime.disposition.run_blocking(work)
                     except BaseException:
                         state.complete_suspend(("CLEANUP_UNCERTAIN",))
@@ -1186,6 +1209,7 @@ class AcpDuplexAdapter:
                         idle.phase = "MCP_SUSPENDED"
                     else:
                         self._quarantine_idle_mcp(session_id, idle, failures)
+
                 job = asyncio.create_task(close_peer(), name="optimus-idle-mcp-close", context=detached_request_context())
                 self._mcp_close_tasks.add(job)
                 budget = max(1, len(state.server_names())) * runtime.sdk_adapter._operation_timeout_seconds
@@ -1218,7 +1242,9 @@ class AcpDuplexAdapter:
     async def aclose(self) -> None:
         if self._shutdown_task is None:
             self._shutdown_task = asyncio.create_task(
-                self._shutdown_retained_sessions(), name='optimus-session-shutdown', context=detached_request_context(),
+                self._shutdown_retained_sessions(),
+                name="optimus-session-shutdown",
+                context=detached_request_context(),
             )
             self._mcp_close_tasks.add(self._shutdown_task)
         job = self._shutdown_task
@@ -1299,7 +1325,7 @@ class AcpDuplexAdapter:
         try:
             results = await owner.drain()
             if any(result.close.failures or result.close.pending for result in results):
-                raise RuntimeError('session cleanup incomplete')
+                raise RuntimeError("session cleanup incomplete")
         except BaseException as exc:
             if prior_failure is None:
                 prior_failure = exc
@@ -1374,11 +1400,7 @@ class AcpDuplexAdapter:
             from optimus.telemetry.fanout import emit_acp_turn_settlement_contained
 
             fields = turn.turn_control.current_settlement_fields()
-            phase = (
-                "transport_abandoned"
-                if fields["post_teardown"]
-                else "completed"
-            )
+            phase = "transport_abandoned" if fields["post_teardown"] else "completed"
             event = TelemetryEvent.acp_turn_settlement(
                 run_id=turn.run_id,
                 session_id=turn.session_id,
@@ -1413,8 +1435,8 @@ class AcpDuplexAdapter:
             custody = []
             token = request_session_custody.set(custody)
         try:
-            params = request.get('params')
-            session_id = params.get('sessionId') if isinstance(params, dict) else None
+            params = request.get("params")
+            session_id = params.get("sessionId") if isinstance(params, dict) else None
             if isinstance(session_id, str) and not any(use.session_id == session_id for use in custody):
                 use = owner.acquire(session_id) if owner.is_active(session_id) else None
                 if use is not None:
@@ -1482,8 +1504,15 @@ class AcpDuplexAdapter:
         )
 
     @observe_operation
-    async def _handle_savings(self, request: dict[str, Any], session_id: str, command: SavingsCommand | str,
-                              ownership_slot: ResponseOwnershipSlot | None, *, cancelled: bool = False) -> ResponseEnvelope:
+    async def _handle_savings(
+        self,
+        request: dict[str, Any],
+        session_id: str,
+        command: SavingsCommand | str,
+        ownership_slot: ResponseOwnershipSlot | None,
+        *,
+        cancelled: bool = False,
+    ) -> ResponseEnvelope:
         """Plan 12.9 `/savings`: answered locally, before admission or classification. It enters no conversation,
         creates no accounting epoch, calls no model or tool and changes no mode or strategy (`_answer_locally`)."""
         reports = self._usage_reports
@@ -1501,12 +1530,20 @@ class AcpDuplexAdapter:
             text = build_agent_message_chunk_notification(session_id=session_id, text=answer.text)
             return [text], lambda: reports.delivered(session_id, answer)
 
-        return await self._answer_locally(request, session_id, compute, ownership_slot, "the usage report could not be delivered",
-                                          cancelled=cancelled)
+        return await self._answer_locally(
+            request, session_id, compute, ownership_slot, "the usage report could not be delivered", cancelled=cancelled
+        )
 
     @observe_operation
-    async def _handle_memory_command(self, request: dict[str, Any], session_id: str, command: MemoryCommand | str,
-                                     ownership_slot: ResponseOwnershipSlot | None, *, cancelled: bool = False) -> ResponseEnvelope:
+    async def _handle_memory_command(
+        self,
+        request: dict[str, Any],
+        session_id: str,
+        command: MemoryCommand | str,
+        ownership_slot: ResponseOwnershipSlot | None,
+        *,
+        cancelled: bool = False,
+    ) -> ResponseEnvelope:
         """Plan 12.11 v4 D10: a memory command, answered locally like `/savings` and calling no model. A change's notice is a
         host card (`memory/<event_id>`) followed by the answer text; a purge first asks the user's one-shot confirmation."""
         session = self._sessions.get(session_id)
@@ -1548,12 +1585,20 @@ class AcpDuplexAdapter:
 
             return updates, delivered
 
-        return await self._answer_locally(request, session_id, compute, ownership_slot, "the memory answer could not be delivered",
-                                          cancelled=cancelled)
+        return await self._answer_locally(
+            request, session_id, compute, ownership_slot, "the memory answer could not be delivered", cancelled=cancelled
+        )
 
     @observe_operation
-    async def _handle_why(self, request: dict[str, Any], session_id: str, page: int | str,
-                          ownership_slot: ResponseOwnershipSlot | None, *, cancelled: bool = False) -> ResponseEnvelope:
+    async def _handle_why(
+        self,
+        request: dict[str, Any],
+        session_id: str,
+        page: int | str,
+        ownership_slot: ResponseOwnershipSlot | None,
+        *,
+        cancelled: bool = False,
+    ) -> ResponseEnvelope:
         """Plan 12.13 `/why`: the session's last turn's recorded explanation, answered locally like `/savings`. It reads the
         snapshot already in RAM, asks the file policy only whether each path may be shown now, and calls no model, index, store
         or extractor. A rejected prompt or a command never replaces the snapshot."""
@@ -1568,8 +1613,15 @@ class AcpDuplexAdapter:
 
                 def render() -> str:
                     policy = FilePolicy(Path(session.cwd))
-                    return context_why.answer(snapshot, page, sanitize=sanitize, admits=policy.admitter(), admits_name=policy.name_admitter(),
-                                              refused_after=refused, manifests_on_disk=session.memory is not None)
+                    return context_why.answer(
+                        snapshot,
+                        page,
+                        sanitize=sanitize,
+                        admits=policy.admitter(),
+                        admits_name=policy.name_admitter(),
+                        refused_after=refused,
+                        manifests_on_disk=session.memory is not None,
+                    )
 
                 work = asyncio.create_task(asyncio.to_thread(render))
                 if not await wait(work, context_why.WAIT_SECONDS):
@@ -1580,8 +1632,9 @@ class AcpDuplexAdapter:
                     text = context_why.UNPREPARED_TEXT
             return [build_agent_message_chunk_notification(session_id=session_id, text=text)], lambda: None
 
-        return await self._answer_locally(request, session_id, compute, ownership_slot, "the explanation could not be delivered",
-                                          cancelled=cancelled)
+        return await self._answer_locally(
+            request, session_id, compute, ownership_slot, "the explanation could not be delivered", cancelled=cancelled
+        )
 
     async def _ask_once(self, params: dict[str, Any], option: str, wait: _LocalWait) -> bool | None:
         """One host-generated `session/request_permission`: True only for its own response choosing `option`; False for cancel,
@@ -1606,13 +1659,21 @@ class AcpDuplexAdapter:
         outcome = response.get("outcome") if isinstance(response, dict) else None
         return isinstance(outcome, dict) and outcome.get("outcome") == "selected" and outcome.get("optionId") == option
 
-    async def _confirm_recovery(self, session_id: str, commands: MemoryCommands, confirmation: Confirmation,
-                                wait: _LocalWait) -> MemoryAnswer | None:
+    async def _confirm_recovery(
+        self, session_id: str, commands: MemoryCommands, confirmation: Confirmation, wait: _LocalWait
+    ) -> MemoryAnswer | None:
         """Plan 12.11 recovery: setting the copy's location (with sync consent when it is synced) or restoring one generation
         needs the user's fresh one-shot confirmation, bound to exactly what they were shown."""
-        params = memory_notices.confirm_permission_params(session_id, kind=confirmation.kind, title=confirmation.title,
-                                                          text=confirmation.text, meta=confirmation.meta, nonce=confirmation.nonce,
-                                                          option=confirmation.option, cancel_option=f"memory-{confirmation.kind}-cancel")
+        params = memory_notices.confirm_permission_params(
+            session_id,
+            kind=confirmation.kind,
+            title=confirmation.title,
+            text=confirmation.text,
+            meta=confirmation.meta,
+            nonce=confirmation.nonce,
+            option=confirmation.option,
+            cancel_option=f"memory-{confirmation.kind}-cancel",
+        )
         agreed = await self._ask_once(params, confirmation.option, wait)
         if agreed is None:
             return None
@@ -1623,15 +1684,22 @@ class AcpDuplexAdapter:
             return None
         return work.result() if work.done() else MemoryAnswer(MEMORY_COMMAND_TIMEOUT_TEXT)
 
-    async def _confirm_purge(self, session_id: str, commands: MemoryCommands, purge: PurgeRequest,
-                             wait: _LocalWait) -> MemoryAnswer | None:
+    async def _confirm_purge(self, session_id: str, commands: MemoryCommands, purge: PurgeRequest, wait: _LocalWait) -> MemoryAnswer | None:
         """The purge's one-shot confirmation (plan v4, Commands): a host-generated request and tool-call id bound to the
         project, item, version and deletion boundary. Only this request's own response can answer it, and only its Purge
         option with this nonce counts; cancel, expiry, an error or anything else deletes nothing. None: the command was
         cancelled."""
-        params = memory_notices.purge_permission_params(session_id, project=commands.project, item=purge.item,
-                                                        version=purge.version, title=purge.title, nonce=purge.nonce,
-                                                        option=purge.option, cancel_option=PURGE_CANCEL, note=purge.note)
+        params = memory_notices.purge_permission_params(
+            session_id,
+            project=commands.project,
+            item=purge.item,
+            version=purge.version,
+            title=purge.title,
+            nonce=purge.nonce,
+            option=purge.option,
+            cancel_option=PURGE_CANCEL,
+            note=purge.note,
+        )
         agreed = await self._ask_once(params, purge.option, wait)
         if agreed is None:
             return None
@@ -1642,10 +1710,16 @@ class AcpDuplexAdapter:
             return None
         return work.result() if work.done() else MemoryAnswer(MEMORY_COMMAND_TIMEOUT_TEXT)
 
-    async def _answer_locally(self, request: dict[str, Any], session_id: str,
-                              compute: Callable[[_LocalWait], Awaitable[_LocalAnswer | None]],
-                              ownership_slot: ResponseOwnershipSlot | None, undelivered: str, *,
-                              cancelled: bool = False) -> ResponseEnvelope:
+    async def _answer_locally(
+        self,
+        request: dict[str, Any],
+        session_id: str,
+        compute: Callable[[_LocalWait], Awaitable[_LocalAnswer | None]],
+        ownership_slot: ResponseOwnershipSlot | None,
+        undelivered: str,
+        *,
+        cancelled: bool = False,
+    ) -> ResponseEnvelope:
         """A command answered by the host itself, before admission or classification: `/savings` and the memory commands. It
         enters no conversation, creates no accounting epoch and calls no model or tool. It holds the session's prompt slot
         while it runs; a cancel, a retired session or the server's close ends the wait and nothing late is sent. The request's
@@ -1658,8 +1732,13 @@ class AcpDuplexAdapter:
 
         def gone() -> bool:
             # Retirement begins while this request's own lease still holds the entry, so presence is not enough.
-            return (abandoned or cancel.is_set() or self._closed or self._sessions.get(session_id) is None
-                    or not self.retention.is_active(session_id))
+            return (
+                abandoned
+                or cancel.is_set()
+                or self._closed
+                or self._sessions.get(session_id) is None
+                or not self.retention.is_active(session_id)
+            )
 
         async def wait(work: asyncio.Task[Any], limit: float | None) -> bool:
             return await self._until_cancelled(work, cancel, limit)
@@ -1698,8 +1777,9 @@ class AcpDuplexAdapter:
                 except Exception:  # noqa: BLE001 - an undelivered answer is this request's outcome only
                     if not owner.started and gone():
                         return self._non_turn(success_response(request.get("id"), {"stopReason": "cancelled"}), ownership_slot)
-                    return self._non_turn(error_response(request.get("id"), JsonRpcError(code=INTERNAL_ERROR, message=undelivered)),
-                                          ownership_slot)
+                    return self._non_turn(
+                        error_response(request.get("id"), JsonRpcError(code=INTERNAL_ERROR, message=undelivered)), ownership_slot
+                    )
                 if not owner.started:  # a channel that dropped the suppressed send without raising
                     return self._non_turn(success_response(request.get("id"), {"stopReason": "cancelled"}), ownership_slot)
             delivered()
@@ -1733,20 +1813,30 @@ class AcpDuplexAdapter:
         if not isinstance(session_id, str) or self._sessions.get(session_id) is None:
             return
         with contextlib.suppress(Exception):  # an unadvertised command still works when typed
-            await self._outbound.notify("session/update", {"sessionId": session_id, "update": {
-                "sessionUpdate": "available_commands_update",
-                "availableCommands": self._available_commands(),
-            }})
+            await self._outbound.notify(
+                "session/update",
+                {
+                    "sessionId": session_id,
+                    "update": {
+                        "sessionUpdate": "available_commands_update",
+                        "availableCommands": self._available_commands(),
+                    },
+                },
+            )
 
     def _available_commands(self) -> list[dict[str, Any]]:
         """The host's own commands: `/why` always (Plan 12.13), `/savings` with durable capture (Plan 12.9), the memory commands
         with a memory store (Plan 12.11), each independently of the others."""
-        commands: list[dict[str, Any]] = [{"name": context_why.COMMAND, "description": context_why.DESCRIPTION, "input": {"hint": context_why.HINT}}]
+        commands: list[dict[str, Any]] = [
+            {"name": context_why.COMMAND, "description": context_why.DESCRIPTION, "input": {"hint": context_why.HINT}}
+        ]
         if self._usage_reports is not None:
             commands.append({"name": SAVINGS_COMMAND, "description": SAVINGS_DESCRIPTION, "input": {"hint": SAVINGS_HINT}})
         if self._memory_extractor_factory is not None:
-            commands += [{"name": name, "description": description, **({"input": {"hint": hint}} if hint else {})}
-                         for name, (description, hint) in MEMORY_COMMAND_DESCRIPTIONS.items()]
+            commands += [
+                {"name": name, "description": description, **({"input": {"hint": hint}} if hint else {})}
+                for name, (description, hint) in MEMORY_COMMAND_DESCRIPTIONS.items()
+            ]
         return commands
 
     @observe_operation
@@ -1767,7 +1857,9 @@ class AcpDuplexAdapter:
         acp_debug_log(
             location="spec.py:handle_client_notification:session_cancel",
             message="session/cancel notification received",
-            data=lambda: {"session_id": notification.get("params", {}).get("sessionId") if isinstance(notification.get("params"), dict) else None},
+            data=lambda: {
+                "session_id": notification.get("params", {}).get("sessionId") if isinstance(notification.get("params"), dict) else None
+            },
             hypothesis_id="H1",
         )
         # endregion
@@ -1898,9 +1990,7 @@ class AcpDuplexAdapter:
                 result={"configOptions": build_session_config_options(self._config_snapshot(session))},
             )
 
-    async def _apply_session_config(
-        self, session: AcpSpecSession, *, mode: ExecutionMode | None, strategy: str | None
-    ) -> None:
+    async def _apply_session_config(self, session: AcpSpecSession, *, mode: ExecutionMode | None, strategy: str | None) -> None:
         """Commit any change once, then publish what is pending. Caller holds ``session.config_lock``.
 
         A mode change pends ``current_mode_update`` and the full set; a strategy-only change pends only
@@ -1933,9 +2023,7 @@ class AcpDuplexAdapter:
             )
         await self._outbound.notify(
             "session/update",
-            build_config_option_update_notification(
-                session_id=session.session_id, config_options=build_session_config_options(snapshot)
-            ),
+            build_config_option_update_notification(session_id=session.session_id, config_options=build_session_config_options(snapshot)),
             require_flushed=True,
         )
         publication.confirmed(revision)
@@ -1961,8 +2049,9 @@ class AcpDuplexAdapter:
         try:
             session = self._sessions.create(cwd=cwd, provisional=True)
         except SessionCapacityError:
-            return error_response(request.get('id'), JsonRpcError(code=REQUEST_CANCELLED, message='Server busy',
-                                  data={'reason': 'SESSION_CAPACITY'}))
+            return error_response(
+                request.get("id"), JsonRpcError(code=REQUEST_CANCELLED, message="Server busy", data={"reason": "SESSION_CAPACITY"})
+            )
         use = self.retention.acquire(session.session_id)
         assert use is not None
         custody = request_session_custody.get()
@@ -1977,25 +2066,32 @@ class AcpDuplexAdapter:
             session.conversation = self._new_conversation(Path(session.cwd))
             if self._context_attachment is not None:
                 session.context_strategy = self._context_attachment.initial_strategy
-                session.sliding_notice_pending = session.context_strategy == 'sliding_window'
+                session.sliding_notice_pending = session.context_strategy == "sliding_window"
                 refusal = self._session_seeder(session) if self._session_seeder is not None else None
                 if refusal is not None:
-                    return error_response(request.get('id'), JsonRpcError(code=INVALID_REQUEST, message=refusal))
+                    return error_response(request.get("id"), JsonRpcError(code=INVALID_REQUEST, message=refusal))
             if mcp_servers:
                 runtime = self._client_mcp_runtime
                 if runtime is None:
-                    return error_response(request.get('id'), JsonRpcError(code=INVALID_REQUEST,
-                                          message='client MCP runtime not configured'))
+                    return error_response(
+                        request.get("id"), JsonRpcError(code=INVALID_REQUEST, message="client MCP runtime not configured")
+                    )
+
                 async def request_permission(permission_params: dict[str, Any]) -> dict[str, Any]:
-                    return await self._outbound.request('session/request_permission', permission_params)
+                    return await self._outbound.request("session/request_permission", permission_params)
+
                 try:
                     state = await runtime.disposition.disposition_for_new_session(
-                        session.session_id, cwd, mcp_servers, request_permission,
-                        on_provisional_state=lambda state: self.retention.retain_setup_state(session.session_id, state))
+                        session.session_id,
+                        cwd,
+                        mcp_servers,
+                        request_permission,
+                        on_provisional_state=lambda state: self.retention.retain_setup_state(session.session_id, state),
+                    )
                     session.client_mcp_state = state
                     runtime.disposition.attach_runtime_resolver(state, sdk_adapter=runtime.sdk_adapter)
                 except Exception:
-                    return error_response(request.get('id'), JsonRpcError(code=INVALID_REQUEST, message='invalid request'))
+                    return error_response(request.get("id"), JsonRpcError(code=INVALID_REQUEST, message="invalid request"))
             if self._memory_factory is not None:
                 # A session without an index keeps today's context; nothing about opening one refuses a session.
                 session.memory = await asyncio.to_thread(self._memory_factory, Path(cwd))
@@ -2004,28 +2100,44 @@ class AcpDuplexAdapter:
             if self._memory_extractor_factory is not None:
                 # Without a registered, trusted workspace there is none: memory stays read-only and the session is unchanged.
                 session.memory_extractor = await asyncio.to_thread(
-                    self._memory_extractor_factory, Path(cwd), settlement=session.cost_settlement,
+                    self._memory_extractor_factory,
+                    Path(cwd),
+                    settlement=session.cost_settlement,
                     sanitize=ConversationSanitizer(self._sanitizer_inputs, workspace=Path(cwd)).sanitize_in_workspace,
                     session_id=session.session_id,
-                    report=_memory_report(session))
+                    report=_memory_report(session),
+                )
                 repair = getattr(session.memory_extractor, "registry_recovery", None)
                 if repair is not None:  # the project registry is lost: only its repair is offered
-                    session.memory_commands = MemoryCommands(None, trusted=True, registry_recovery=repair,
-                                                             sanitize=ConversationSanitizer(self._sanitizer_inputs).sanitize)
+                    session.memory_commands = MemoryCommands(
+                        None, trusted=True, registry_recovery=repair, sanitize=ConversationSanitizer(self._sanitizer_inputs).sanitize
+                    )
                 elif session.memory_extractor is not None:
                     extractor = session.memory_extractor
                     session.memory_backlog = getattr(extractor, "notices", None)
                     session.continuity = Continuity(
-                        extractor.store, workspace=Path(cwd), worktree=extractor.worktree, session=session.session_id,
-                        sanitize=ConversationSanitizer(self._sanitizer_inputs, workspace=Path(cwd)).sanitize_in_workspace)
+                        extractor.store,
+                        workspace=Path(cwd),
+                        worktree=extractor.worktree,
+                        session=session.session_id,
+                        sanitize=ConversationSanitizer(self._sanitizer_inputs, workspace=Path(cwd)).sanitize_in_workspace,
+                    )
                     recovery = getattr(extractor, "recovery", None)
                     session.memory_commands = MemoryCommands(
-                        extractor.store, trusted=True, keyed=extractor.keyed, source=extractor.source,
+                        extractor.store,
+                        trusted=True,
+                        keyed=extractor.keyed,
+                        source=extractor.source,
                         source_digest=extractor.source_digest,
                         sanitize=ConversationSanitizer(self._sanitizer_inputs, workspace=Path(cwd)).sanitize_in_workspace,
-                        brief=session.continuity.welcome, recovery=recovery, workspace=Path(cwd),
-                        backups=getattr(extractor, "backups", None), imports=getattr(extractor, "imports", None),
-                        backlog=session.memory_backlog, strength=getattr(extractor, "strength_ranking", False) is True)
+                        brief=session.continuity.welcome,
+                        recovery=recovery,
+                        workspace=Path(cwd),
+                        backups=getattr(extractor, "backups", None),
+                        imports=getattr(extractor, "imports", None),
+                        backlog=session.memory_backlog,
+                        strength=getattr(extractor, "strength_ranking", False) is True,
+                    )
                     if recovery is not None:
                         session.recovery_scheduler = RecoveryScheduler(recovery)
                         detached_request_context().run(session.recovery_scheduler.start)
@@ -2036,7 +2148,7 @@ class AcpDuplexAdapter:
             self.retention.activate(session.session_id)
             add_trusted_request_identity(session_id=session.session_id)
             completed = True
-            return success_response(request_id=request.get('id'), result=result)
+            return success_response(request_id=request.get("id"), result=result)
         finally:
             if not completed:
                 custody.remove(use)
@@ -2120,14 +2232,16 @@ class AcpDuplexAdapter:
         if why is not None:  # Plan 12.13: answered from RAM, before admission, classification or any model call
             return await self._handle_why(request, session_id, why, ownership_slot, cancelled=cancelled)
         if self._usage_reports is not None:
-            command = parse_savings_command(task, attachments=any(
-                not (isinstance(block, dict) and block.get("type") == "text") for block in prompt))
+            command = parse_savings_command(
+                task, attachments=any(not (isinstance(block, dict) and block.get("type") == "text") for block in prompt)
+            )
             if command is not None:
                 return await self._handle_savings(request, session_id, command, ownership_slot, cancelled=cancelled)
         if self._memory_extractor_factory is not None:
             # Plan 12.11 Task 4: the user's own memory commands, before admission, classification or any model call.
-            memory_command = parse_memory_command(task, attachments=any(
-                not (isinstance(block, dict) and block.get("type") == "text") for block in prompt))
+            memory_command = parse_memory_command(
+                task, attachments=any(not (isinstance(block, dict) and block.get("type") == "text") for block in prompt)
+            )
             if memory_command is not None:
                 return await self._handle_memory_command(request, session_id, memory_command, ownership_slot, cancelled=cancelled)
 
@@ -2172,10 +2286,11 @@ class AcpDuplexAdapter:
             runtime = self._client_mcp_runtime
             if runtime is None:
                 return self._mcp_refusal(request, session_id, "mcp_reopen_refused", ownership_slot)
+
             async def request_permission(params):
                 return await self._outbound.request("session/request_permission", params)
-            reservation = asyncio.create_task(runtime.disposition.reopen_suspended(state, request_permission),
-                                               name="optimus-mcp-renewal")
+
+            reservation = asyncio.create_task(runtime.disposition.reopen_suspended(state, request_permission), name="optimus-mcp-renewal")
             self._reopen_reservations[session_id] = reservation
             if cancelled:  # as the cancel handler does; the renewal never asks
                 self._reopen_cancelled.add(session_id)
@@ -2203,8 +2318,13 @@ class AcpDuplexAdapter:
             if self._closed or state._closed or not admission.admitted:
                 state.restore_suspended()
                 if not admission.admitted:
-                    return await self._refuse_prompt(request_id=request.get("id"), session_id=session_id,
-                        conversation=conversation, reason=admission.refuse_reason or "refused", ownership_slot=ownership_slot)
+                    return await self._refuse_prompt(
+                        request_id=request.get("id"),
+                        session_id=session_id,
+                        conversation=conversation,
+                        reason=admission.refuse_reason or "refused",
+                        ownership_slot=ownership_slot,
+                    )
                 return self._mcp_refusal(request, session_id, "mcp_closing", ownership_slot)
             if idle is not None:
                 idle.phase = "ACTIVE"
@@ -2281,8 +2401,13 @@ class AcpDuplexAdapter:
         session.cost_settlement.report_context(
             run_id,
             selection="auto" if self._auto_router is not None else "fixed",
-            registry_hash=(self._auto_router.snapshot.effective_hash if self._auto_router is not None
-                           else None if self._route_policy is None else self._route_policy.registry_hash),
+            registry_hash=(
+                self._auto_router.snapshot.effective_hash
+                if self._auto_router is not None
+                else None
+                if self._route_policy is None
+                else self._route_policy.registry_hash
+            ),
             strategy=attached_turn.strategy if attached_turn is not None else None,
         )
         try:
@@ -2297,17 +2422,25 @@ class AcpDuplexAdapter:
                     except asyncio.CancelledError:
                         if self._auto_router is not None:
                             self._record_auto_turn(
-                                session, turn, "abandoned" if turn_control.transport_abandoned() else "cancelled", outcome=None,
+                                session,
+                                turn,
+                                "abandoned" if turn_control.transport_abandoned() else "cancelled",
+                                outcome=None,
                             )
                         raise
                 if turn_control.halt_requested():
                     if self._auto_router is not None:
                         self._record_auto_turn(
-                            session, turn, "abandoned" if turn_control.transport_abandoned() else "cancelled", outcome=None,
+                            session,
+                            turn,
+                            "abandoned" if turn_control.transport_abandoned() else "cancelled",
+                            outcome=None,
                         )
                     turn_control.record_outcome(Settlement.CANCELLED)
                     return self._turn(
-                        success_response(request.get("id"), {"stopReason": "cancelled"}), turn_control, ownership_slot,
+                        success_response(request.get("id"), {"stopReason": "cancelled"}),
+                        turn_control,
+                        ownership_slot,
                     )
                 if refusal is not None:
                     if self._auto_router is not None:
@@ -2322,7 +2455,9 @@ class AcpDuplexAdapter:
                         )
                     await self._emit_final_text(session_id=session_id, text=text, turn=turn)
                     return self._turn(
-                        success_response(request.get("id"), {"stopReason": "end_turn"}), turn_control, ownership_slot,
+                        success_response(request.get("id"), {"stopReason": "end_turn"}),
+                        turn_control,
+                        ownership_slot,
                     )
             if attached_turn is not None and session.memory is not None:
                 await self._prepare_memory(session, turn, attached_turn)
@@ -2356,9 +2491,7 @@ class AcpDuplexAdapter:
                     raise
                 if routed is not None:
                     return routed
-            if admission.crosses_warning and conversation.note_warning_threshold_for_attempt(
-                admission.projected_bytes
-            ):
+            if admission.crosses_warning and conversation.note_warning_threshold_for_attempt(admission.projected_bytes):
                 await self._emit_capacity_notice(
                     session_id=session_id, conversation=conversation, text=self._warning_text(), is_warning=True
                 )
@@ -2422,11 +2555,7 @@ class AcpDuplexAdapter:
                 planning_fields["max_planning_turns"] = self._max_planning_turns
             planning_request = AgentRunRequest(**planning_fields)
             loop = asyncio.get_running_loop()
-            default_observer = (
-                self._runner._planning_progress_observer
-                if hasattr(self._runner, "_planning_progress_observer")
-                else None
-            )
+            default_observer = self._runner._planning_progress_observer if hasattr(self._runner, "_planning_progress_observer") else None
 
             async def send_progress(event: PlanningProgressEvent, admitted: ProgressAdmission) -> None:
                 await self._emit_planning_progress(session_id=session_id, event=event, turn=turn, admission=admitted)
@@ -2508,8 +2637,10 @@ class AcpDuplexAdapter:
             if turn.served_memory is not None:
                 await self._emit_citation_check(turn, planning_result.output_text)
                 if planning_result.status is AgentRunStatus.AWAITING_APPROVAL and planning_result.plan_hash:
-                    turn.plan_citations = (planning_result.plan_hash,
-                                           memory_serving.check_citations(planning_result.output_text or "", turn.served_memory).cited)
+                    turn.plan_citations = (
+                        planning_result.plan_hash,
+                        memory_serving.check_citations(planning_result.output_text or "", turn.served_memory).cited,
+                    )
             if turn.execution_mode is ExecutionMode.CHAT:
                 return await self._finish_chat_turn(
                     request_id=request.get("id"),
@@ -2568,7 +2699,9 @@ class AcpDuplexAdapter:
                     outcome=_conversation_outcome(planning_result),
                 )
                 return self._turn(
-                    success_response(request_id=request.get("id"), result=_prompt_result(_stop_reason(planning_result), planning_result, turn_control)),
+                    success_response(
+                        request_id=request.get("id"), result=_prompt_result(_stop_reason(planning_result), planning_result, turn_control)
+                    ),
                     turn_control,
                     ownership_slot,
                 )
@@ -2583,7 +2716,9 @@ class AcpDuplexAdapter:
                     outcome=_conversation_outcome(planning_result),
                 )
                 return self._turn(
-                    success_response(request_id=request.get("id"), result=_prompt_result(_stop_reason(planning_result), planning_result, turn_control)),
+                    success_response(
+                        request_id=request.get("id"), result=_prompt_result(_stop_reason(planning_result), planning_result, turn_control)
+                    ),
                     turn_control,
                     ownership_slot,
                 )
@@ -2621,9 +2756,7 @@ class AcpDuplexAdapter:
                     turn=turn,
                     sanitized_user_prompt=admission.sanitized_user_prompt,
                     result=planning_result,
-                    outcome=ConversationOutcome.CANCELLED
-                    if turn.turn_control.halt_requested()
-                    else ConversationOutcome.REJECTED,
+                    outcome=ConversationOutcome.CANCELLED if turn.turn_control.halt_requested() else ConversationOutcome.REJECTED,
                 )
                 return self._turn(
                     success_response(request_id=request.get("id"), result=_prompt_result("cancelled", planning_result, turn_control)),
@@ -2640,7 +2773,10 @@ class AcpDuplexAdapter:
                     )
                 }
             )
-            turn.approved_plan = (planning_result.plan_hash, approved_request.approval.approval_id or "")  # Plan 12.16: the accepted approval
+            turn.approved_plan = (
+                planning_result.plan_hash,
+                approved_request.approval.approval_id or "",
+            )  # Plan 12.16: the accepted approval
             approved_result = await self._in_worker(
                 session,
                 turn,
@@ -2685,7 +2821,9 @@ class AcpDuplexAdapter:
                 outcome=_conversation_outcome(approved_result),
             )
             return self._turn(
-                success_response(request_id=request.get("id"), result=_prompt_result(_stop_reason(approved_result), approved_result, turn_control)),
+                success_response(
+                    request_id=request.get("id"), result=_prompt_result(_stop_reason(approved_result), approved_result, turn_control)
+                ),
                 turn_control,
                 ownership_slot,
             )
@@ -2737,13 +2875,18 @@ class AcpDuplexAdapter:
         memory = None if attached is None else attached.memory
         try:
             session.why = context_why.capture(
-                run_id=turn.run_id, turn_seq=turn.turn_seq, outcome=turn.turn_control.settlement.value, stop=turn.result_stop,
+                run_id=turn.run_id,
+                turn_seq=turn.turn_seq,
+                outcome=turn.turn_control.settlement.value,
+                stop=turn.result_stop,
                 index="not configured" if session.memory is None else "not answering" if memory is None else "used",
                 contexts=None if attached is None else attached.contexts(),
-                dispatches=None if attached is None else [(item.tokens, item.capacity, item.planning_round, item.attempt)
-                                                          for item in attached.dispatch_readings()],
+                dispatches=None
+                if attached is None
+                else [(item.tokens, item.capacity, item.planning_round, item.attempt) for item in attached.dispatch_readings()],
                 preparations=None if attached is None else attached.preparations(),
-                rounds=turn.planning_rounds, reads=turn.planning_reads if turn.planning_rounds is not None else None,
+                rounds=turn.planning_rounds,
+                reads=turn.planning_reads if turn.planning_rounds is not None else None,
                 limits=(PLANNING_OBSERVATION_MAX_BYTES, PLANNING_NEW_READ_MAX_BYTES),
                 manifest=getattr(memory, "manifest", None),
                 served=turn.served_memory or memory_serving.EMPTY,
@@ -2755,14 +2898,25 @@ class AcpDuplexAdapter:
         session.why_refused_after = False
 
     def _mcp_refusal(
-        self, request: dict[str, Any], session_id: str, reason: str,
+        self,
+        request: dict[str, Any],
+        session_id: str,
+        reason: str,
         ownership_slot: ResponseOwnershipSlot | None,
     ) -> ResponseEnvelope:
         self._pre_run_refused(request, session_id, reason)
         code = MCP_REOPEN_REFUSED if reason == "mcp_reopen_refused" else REQUEST_CANCELLED
-        return self._non_turn(error_response(request.get("id"), JsonRpcError(
-            code=code, message="client MCP unavailable" if code == MCP_REOPEN_REFUSED else "session unavailable",
-            data={"reason": reason})), ownership_slot)
+        return self._non_turn(
+            error_response(
+                request.get("id"),
+                JsonRpcError(
+                    code=code,
+                    message="client MCP unavailable" if code == MCP_REOPEN_REFUSED else "session unavailable",
+                    data={"reason": reason},
+                ),
+            ),
+            ownership_slot,
+        )
 
     async def _refuse_prompt(
         self,
@@ -2856,10 +3010,15 @@ class AcpDuplexAdapter:
             outcome = await self._in_worker(session, turn, router.classify, contract, call)
         except ClassifierHalted:
             outcome = None  # the dispatch lease was refused: a cancel or teardown, handled below
-        except (ClassificationAccountingError, AttemptIntegrityError):
+        except ClassificationAccountingError, AttemptIntegrityError:
             # Accounting failures never enter the classifier-failure rule (Codex round 67).
             return await self._refuse_auto_turn(
-                request_id=request_id, session=session, turn=turn, reason="ACCOUNTING_INTEGRITY", outcome=None, ownership_slot=ownership_slot
+                request_id=request_id,
+                session=session,
+                turn=turn,
+                reason="ACCOUNTING_INTEGRITY",
+                outcome=None,
+                ownership_slot=ownership_slot,
             )
         except AutoTurnRefused as exc:
             return await self._refuse_auto_turn(
@@ -2870,7 +3029,9 @@ class AcpDuplexAdapter:
         if turn.turn_control.transport_abandoned():
             # Finalization and late-cost handling run as for any turn; no answer call and no new notice start.
             self._record_auto_turn(session, turn, "abandoned", outcome=outcome)
-            return self._turn(success_response(request_id=request_id, result={"stopReason": "cancelled"}), turn.turn_control, ownership_slot)
+            return self._turn(
+                success_response(request_id=request_id, result={"stopReason": "cancelled"}), turn.turn_control, ownership_slot
+            )
         if outcome is None or turn.turn_control.halt_requested():
             self._record_auto_turn(session, turn, "cancelled", outcome=outcome)
             await self._commit_turn(
@@ -2881,15 +3042,25 @@ class AcpDuplexAdapter:
                 outcome=ConversationOutcome.CANCELLED,
                 completion_text=_CONTEXT_CANCELLED_TEXT,
             )
-            return self._turn(success_response(request_id=request_id, result={"stopReason": "cancelled"}), turn.turn_control, ownership_slot)
-        if borrowed_gateway and outcome.failure_kind == "timeout" and any(
-            receipt.stage == "classification" and receipt.reported_cost_usd is None
-            for receipt in session.cost_settlement.receipts(turn.run_id)
+            return self._turn(
+                success_response(request_id=request_id, result={"stopReason": "cancelled"}), turn.turn_control, ownership_slot
+            )
+        if (
+            borrowed_gateway
+            and outcome.failure_kind == "timeout"
+            and any(
+                receipt.stage == "classification" and receipt.reported_cost_usd is None
+                for receipt in session.cost_settlement.receipts(turn.run_id)
+            )
         ):
             # A lost reply may already have incurred a charge. An Auto fallback must not send another request.
             return await self._refuse_auto_turn(
-                request_id=request_id, session=session, turn=turn, reason="BORROWED_GATEWAY_COST_UNKNOWN",
-                outcome=outcome, ownership_slot=ownership_slot,
+                request_id=request_id,
+                session=session,
+                turn=turn,
+                reason="BORROWED_GATEWAY_COST_UNKNOWN",
+                outcome=outcome,
+                ownership_slot=ownership_slot,
             )
         try:
             decision = router.resolve(outcome)
@@ -2900,7 +3071,9 @@ class AcpDuplexAdapter:
         if decision.failure_kind is not None:
             log_auto_route(run_id=turn.run_id, outcome="failure_rule", reason=decision.failure_kind, telemetry=self._failure_telemetry)
         turn.route_binder = router.route_policy(decision).capture(
-            session_id=turn.session_id, turn_seq=turn.turn_seq, deliver_notice=self._blocking_notice(turn.session_id, asyncio.get_running_loop())
+            session_id=turn.session_id,
+            turn_seq=turn.turn_seq,
+            deliver_notice=self._blocking_notice(turn.session_id, asyncio.get_running_loop()),
         )
         if turn.attached is not None:
             turn.attached.bind_attachment(router.attachments[decision.model_id])
@@ -2938,9 +3111,18 @@ class AcpDuplexAdapter:
         def card(call_id: str, phase: str, tool: str, argument: str, summary: str) -> None:
             title = _shown(f"{tool} {argument[:80]}")  # the argument is the model's (#591)
             if phase == "started":
-                payload = build_tool_call_notification(session_id=session_id, tool_call_id=call_id, title=title, summary="running", kind=tool_kind_for_name(f"index_{tool.lower()}"), status="in_progress")
+                payload = build_tool_call_notification(
+                    session_id=session_id,
+                    tool_call_id=call_id,
+                    title=title,
+                    summary="running",
+                    kind=tool_kind_for_name(f"index_{tool.lower()}"),
+                    status="in_progress",
+                )
             else:
-                payload = build_tool_call_update_notification(session_id=session_id, tool_call_id=call_id, title=title, summary=_shown(summary), status=phase)
+                payload = build_tool_call_update_notification(
+                    session_id=session_id, tool_call_id=call_id, title=title, summary=_shown(summary), status=phase
+                )
             future = asyncio.run_coroutine_threadsafe(self._outbound.notify("session/update", payload), loop)
             future.add_done_callback(lambda done: None if done.cancelled() else done.exception())
 
@@ -2951,7 +3133,9 @@ class AcpDuplexAdapter:
         and a cancel ends the wait at once. Cancelling the request removes it, so a late reply finds nothing."""
 
         def read(path: str) -> str | None:
-            future = asyncio.run_coroutine_threadsafe(self._outbound.request("fs/read_text_file", {"sessionId": session_id, "path": path}), loop)
+            future = asyncio.run_coroutine_threadsafe(
+                self._outbound.request("fs/read_text_file", {"sessionId": session_id, "path": path}), loop
+            )
             deadline = monotonic() + BUFFER_READ_SECONDS
             while True:
                 try:
@@ -3000,7 +3184,9 @@ class AcpDuplexAdapter:
             return
         session.memory_state_shown = state
         try:
-            await self._outbound.notify("session/update", build_agent_message_chunk_notification(session_id=turn.session_id, text=status), require_flushed=True)
+            await self._outbound.notify(
+                "session/update", build_agent_message_chunk_notification(session_id=turn.session_id, text=status), require_flushed=True
+            )
         except Exception:  # noqa: BLE001 - informational, like the Auto line
             return
 
@@ -3032,8 +3218,9 @@ class AcpDuplexAdapter:
         bound, or on a failure, it is rendered by the session sanitizer alone, which looks at no file, so a long file name is
         then masked as it was before #525."""
         try:
-            return await asyncio.wait_for(asyncio.to_thread(memory_serving.render, served, sanitize=session.memory_commands.sanitize),
-                                          timeout=MEMORY_SERVE_SECONDS)
+            return await asyncio.wait_for(
+                asyncio.to_thread(memory_serving.render, served, sanitize=session.memory_commands.sanitize), timeout=MEMORY_SERVE_SECONDS
+            )
         except Exception:  # noqa: BLE001 - the items are still served, without the workspace's file names
             return memory_serving.render(served, sanitize=ConversationSanitizer(self._sanitizer_inputs).sanitize)
 
@@ -3044,9 +3231,17 @@ class AcpDuplexAdapter:
         if note is None or turn.turn_control.transport_abandoned():
             return
         with contextlib.suppress(Exception):  # informational
-            await self._outbound.notify("session/update", build_tool_call_notification(
-                session_id=turn.session_id, tool_call_id=f"{memory_notices.CARD_PREFIX}citations-{turn.run_id}",
-                title="Unsupported memory citations", summary=note, kind="other", status="failed"))
+            await self._outbound.notify(
+                "session/update",
+                build_tool_call_notification(
+                    session_id=turn.session_id,
+                    tool_call_id=f"{memory_notices.CARD_PREFIX}citations-{turn.run_id}",
+                    title="Unsupported memory citations",
+                    summary=note,
+                    kind="other",
+                    status="failed",
+                ),
+            )
 
     async def _emit_brief(self, session: AcpSpecSession, turn: AcpPromptTurn) -> None:
         """Plan 12.11 Task 4 (P5-b): the welcome-back brief at this session's first response, when the project was left at least
@@ -3068,10 +3263,13 @@ class AcpDuplexAdapter:
         turn.served_memory, turn.brief, turn.memory_read = served[0], text, "served"
         log_memory_served(run_id=turn.run_id, source="brief", outcome="served", served=served[0])
         with contextlib.suppress(Exception):
-            await self._outbound.notify("session/update", build_agent_message_chunk_notification(session_id=turn.session_id, text=text),
-                                        require_flushed=True)
+            await self._outbound.notify(
+                "session/update", build_agent_message_chunk_notification(session_id=turn.session_id, text=text), require_flushed=True
+            )
 
-    def _checkpoint_turn(self, turn: AcpPromptTurn, sanitized_user_prompt: str, result: AgentRunResult, outcome: ConversationOutcome) -> None:
+    def _checkpoint_turn(
+        self, turn: AcpPromptTurn, sanitized_user_prompt: str, result: AgentRunResult, outcome: ConversationOutcome
+    ) -> None:
         """Plan 12.11 Task 4: the settled turn's continuation checkpoint, written on a thread of its own so the turn never
         waits on the store. References only; the prompt only decides whether the turn sets the objective."""
         session = self._sessions.get(turn.session_id)
@@ -3080,12 +3278,16 @@ class AcpDuplexAdapter:
         continuity = session.continuity
         plan_hash = result.plan_hash or ""
         settled = Settled(
-            sequence=max(1, int(turn.turn_seq)), run_id=turn.run_id, outcome=str(outcome.value).lower(), prompt=sanitized_user_prompt,
+            sequence=max(1, int(turn.turn_seq)),
+            run_id=turn.run_id,
+            outcome=str(outcome.value).lower(),
+            prompt=sanitized_user_prompt,
             plan_hash=plan_hash if re.fullmatch(r"[0-9a-f]{64}", plan_hash) else "",
             verification=tuple(item.ref for item in evidence_from(turn.run_id, result.tool_calls) if item.kind == "verification"),
             # #598: never pending. A turn commits only after its final text, and no turn with an open approval request has one.
             responded=result.stop_reason in ("PLANNING_MODEL_REFUSED", PLANNING_ANSWERED),
-            episode=_episode_facts(turn, result, str(outcome.value).lower(), Path(session.cwd)))
+            episode=_episode_facts(turn, result, str(outcome.value).lower(), Path(session.cwd)),
+        )
         continuity.submit(settled)  # one ordered writer per session, off the turn's path
 
     async def _emit_memory_notices(self, session: AcpSpecSession, turn: AcpPromptTurn) -> None:
@@ -3099,7 +3301,8 @@ class AcpDuplexAdapter:
         if backlog is not None:  # what any session of the project left undelivered, durably (Codex CP3 review 1, finding 6)
             with contextlib.suppress(Exception):
                 records, acked = await asyncio.to_thread(
-                    lambda: (backlog.pending(), backlog.acknowledged([notice.event_id for notice in due])))
+                    lambda: (backlog.pending(), backlog.acknowledged([notice.event_id for notice in due]))
+                )
                 for notice in [notice for notice in due if notice.event_id in acked]:  # another session delivered it (#643)
                     due.remove(notice)
                     with contextlib.suppress(ValueError):
@@ -3118,9 +3321,11 @@ class AcpDuplexAdapter:
                 return
             label = "" if commands is None else await asyncio.to_thread(commands.label, notice.item)
             try:
-                await self._outbound.notify("session/update", memory_notices.card(turn.session_id, notice, label,
-                                                                                  imported=notice.event_id in imported),
-                                            require_flushed=True)
+                await self._outbound.notify(
+                    "session/update",
+                    memory_notices.card(turn.session_id, notice, label, imported=notice.event_id in imported),
+                    require_flushed=True,
+                )
             except Exception:  # noqa: BLE001 - informational; it stays pending for the next turn
                 return
             with contextlib.suppress(ValueError):
@@ -3136,7 +3341,14 @@ class AcpDuplexAdapter:
             if note is None or turn.turn_control.transport_abandoned():
                 return
             await self._outbound.notify(
-                "session/update", build_tool_call_notification(session_id=turn.session_id, tool_call_id=new_tool_call_id(), title="grounding_check", summary=_shown(note), kind=tool_kind_for_name("grounding_check"))
+                "session/update",
+                build_tool_call_notification(
+                    session_id=turn.session_id,
+                    tool_call_id=new_tool_call_id(),
+                    title="grounding_check",
+                    summary=_shown(note),
+                    kind=tool_kind_for_name("grounding_check"),
+                ),
             )
         except Exception:  # noqa: BLE001 - see above
             return
@@ -3144,12 +3356,21 @@ class AcpDuplexAdapter:
     async def _emit_history_notice(self, session: AcpSpecSession, turn: AcpPromptTurn, result: AgentRunResult) -> None:
         """#555: the person's one sentence that files earlier messages named were left out, once per session and never for a run
         that failed or was stopped. Never stored in the conversation, so it never selects anything; it names no file."""
-        if (not result.history_dropped or session.history_told or result.status in (AgentRunStatus.FAILED, AgentRunStatus.TERMINATED)
-                or turn.turn_control.transport_abandoned()):
+        if (
+            not result.history_dropped
+            or session.history_told
+            or result.status in (AgentRunStatus.FAILED, AgentRunStatus.TERMINATED)
+            or turn.turn_control.transport_abandoned()
+        ):
             return
         try:
-            await self._outbound.notify("session/update", build_agent_message_chunk_notification(
-                session_id=turn.session_id, text=history_notice_text(result.history_dropped, why=turn.attached is not None)), require_flushed=True)
+            await self._outbound.notify(
+                "session/update",
+                build_agent_message_chunk_notification(
+                    session_id=turn.session_id, text=history_notice_text(result.history_dropped, why=turn.attached is not None)
+                ),
+                require_flushed=True,
+            )
         except Exception:  # noqa: BLE001 - informational: an undelivered sentence is told on a later turn
             return
         session.history_told = True
@@ -3247,7 +3468,9 @@ class AcpDuplexAdapter:
                 outcome=ConversationOutcome.CANCELLED,
                 completion_text=_CONTEXT_CANCELLED_TEXT,
             )
-            return self._turn(success_response(request_id=request_id, result={"stopReason": "cancelled"}), turn.turn_control, ownership_slot)
+            return self._turn(
+                success_response(request_id=request_id, result={"stopReason": "cancelled"}), turn.turn_control, ownership_slot
+            )
         if outcome.kind == "unavailable":
             await self._emit_final_text(
                 session_id=turn.session_id,
@@ -3256,9 +3479,13 @@ class AcpDuplexAdapter:
             )
             await self._emit_cost_alerts(turn)
             return self._turn(success_response(request_id=request_id, result={"stopReason": "end_turn"}), turn.turn_control, ownership_slot)
-        if borrowed_gateway and outcome.kind == "fallback" and any(
-            receipt.stage == "summarization" and receipt.outcome == "uncertain" and receipt.http_status in {None, 0}
-            for receipt in session.cost_settlement.receipts(turn.run_id)
+        if (
+            borrowed_gateway
+            and outcome.kind == "fallback"
+            and any(
+                receipt.stage == "summarization" and receipt.outcome == "uncertain" and receipt.http_status in {None, 0}
+                for receipt in session.cost_settlement.receipts(turn.run_id)
+            )
         ):
             self._apply_settled_cost(session, turn)
             await self._emit_final_text(
@@ -3325,9 +3552,7 @@ class AcpDuplexAdapter:
 
         def deliver(text: str) -> bool:
             payload = build_agent_message_chunk_notification(session_id=session_id, text=text)
-            future = asyncio.run_coroutine_threadsafe(
-                self._outbound.notify("session/update", payload, require_flushed=True), loop
-            )
+            future = asyncio.run_coroutine_threadsafe(self._outbound.notify("session/update", payload, require_flushed=True), loop)
             try:
                 future.result(timeout=_NOTICE_FLUSH_TIMEOUT_SECONDS)
             except Exception:  # noqa: BLE001 - unconfirmed: nothing that needs the notice is sent
@@ -3446,8 +3671,19 @@ class AcpDuplexAdapter:
             if evidence:  # earlier turns, attached documents and unreported context taint what the work learned
                 evidence = (*evidence, *turn.attached.memory_lineage(turn.run_id))
             work = CompletedWork(completion, evidence) if evidence else None
-            extractor.submit(TurnInput(turn.run_id, "project", (UserBlock(f"{turn.run_id}:user", sanitized_user_prompt),), work,
-                                       turn.attached.memory_sources(), True, call, record, outcomes))
+            extractor.submit(
+                TurnInput(
+                    turn.run_id,
+                    "project",
+                    (UserBlock(f"{turn.run_id}:user", sanitized_user_prompt),),
+                    work,
+                    turn.attached.memory_sources(),
+                    True,
+                    call,
+                    record,
+                    outcomes,
+                )
+            )
 
     async def _commit_turn(
         self,
@@ -3519,9 +3755,7 @@ class AcpDuplexAdapter:
         await self._emit_request_capacity_warning(turn)
         await self._emit_cost_alerts(turn)
 
-    def _apply_turn_cost(
-        self, session: AcpSpecSession, turn: AcpPromptTurn, *, planning_cost: Decimal, planning_complete: bool
-    ) -> None:
+    def _apply_turn_cost(self, session: AcpSpecSession, turn: AcpPromptTurn, *, planning_cost: Decimal, planning_complete: bool) -> None:
         """A runner's own reported total, kept only for a runner that reports no planning or answer
         receipt for the turn (one that does not report its attempts). Receipts, when present, are the
         turn's cost and its projection never adds this claim: no second debit (Codex CP3 ruling R2)."""
@@ -3548,15 +3782,20 @@ class AcpDuplexAdapter:
         )
 
     async def _in_worker(
-        self, session: AcpSpecSession, turn: AcpPromptTurn, function: Any, *args: Any,
-        gateway_failure_owner: GatewayFailureFacts | None = None, **kwargs: Any
+        self,
+        session: AcpSpecSession,
+        turn: AcpPromptTurn,
+        function: Any,
+        *args: Any,
+        gateway_failure_owner: GatewayFailureFacts | None = None,
+        **kwargs: Any,
     ) -> Any:
         """Run `function` off the event loop as one invocation of this turn: the turn's cost stays
         incomplete while the worker runs, even after this coroutine stops waiting for it (transport
         teardown), and a worker that never started can never start later (Codex CP3 ruling R2)."""
         use = fork_request_session_use(session.session_id) or self.retention.acquire(session.session_id)
         if use is None and self._sessions.get(session.session_id) is not None:
-            raise RuntimeError('unknown session')
+            raise RuntimeError("unknown session")
         invocation = session.cost_settlement.open_invocation(turn.run_id)
 
         def call() -> tuple[bool, Any]:
@@ -3668,7 +3907,12 @@ class AcpDuplexAdapter:
                 f"category={fault.category} detail={fault.detail or 'none'} outcome={ended}"
             )
             log_context_fault(
-                run_id=turn.run_id, phase=fault.phase, category=fault.category, detail=fault.detail, outcome=ended, telemetry=self._failure_telemetry
+                run_id=turn.run_id,
+                phase=fault.phase,
+                category=fault.category,
+                detail=fault.detail,
+                outcome=ended,
+                telemetry=self._failure_telemetry,
             )
 
     def _pre_run_refused(self, request: dict[str, Any], session_id: object, reason: str) -> None:
@@ -3726,11 +3970,7 @@ class AcpDuplexAdapter:
         present, is bookkeeping retired as soon as the attempt settles. Main has no
         `session/load`, so the notice is live-only: nothing stores or replays it.
         """
-        handle = (
-            self._notice_control.allocate_warning_sequence()
-            if is_warning and self._notice_control is not None
-            else None
-        )
+        handle = self._notice_control.allocate_warning_sequence() if is_warning and self._notice_control is not None else None
         payload = build_agent_message_chunk_notification(session_id=session_id, text=text)
         try:
             await self._outbound.notify("session/update", payload, require_flushed=True)
@@ -3744,9 +3984,7 @@ class AcpDuplexAdapter:
             if handle is not None and self._notice_control is not None:
                 self._notice_control.abort_warning_sequence(handle)
 
-    async def _emit_usage_update(
-        self, *, session_id: str, conversation: ConversationState, turn: AcpPromptTurn | None = None
-    ) -> None:
+    async def _emit_usage_update(self, *, session_id: str, conversation: ConversationState, turn: AcpPromptTurn | None = None) -> None:
         """Send the ACP `usage_update` meter after a committed turn, with the session's cost only
         when it is complete.
 
@@ -3841,7 +4079,10 @@ class AcpDuplexAdapter:
         async def ask(checkin: PlanningCheckIn) -> CheckInDecision:
             params = build_loop_checkin_params(
                 # host text quoting the repeated step and any refusal reason: those parts escaped (#591)
-                session_id=turn.session_id, tool_call_id=new_tool_call_id(), text=_shown_quoting(checkin.text, checkin.quoted), run_id=turn.run_id
+                session_id=turn.session_id,
+                tool_call_id=new_tool_call_id(),
+                text=_shown_quoting(checkin.text, checkin.quoted),
+                run_id=turn.run_id,
             )
             try:
                 response = await self._send_permission_request(turn, params)
@@ -3892,7 +4133,7 @@ class AcpDuplexAdapter:
                 if control.halt_requested():
                     pending.cancel()
                 pending.result(timeout=_NOTICE_FLUSH_TIMEOUT_SECONDS)
-            except (Exception, concurrent.futures.CancelledError):  # noqa: BLE001
+            except Exception, concurrent.futures.CancelledError:  # noqa: BLE001
                 pending.cancel()
                 return False
             finally:
@@ -3914,9 +4155,13 @@ class AcpDuplexAdapter:
                     session_id=turn.session_id, turn_seq=turn.turn_seq, deliver_notice=self._blocking_notice(turn.session_id, loop)
                 )
                 attachment = None if turn.attached is None else router.attachments[target]
-                text = escalation_notice_text(router.snapshot, from_model=current, to_model=target, what=_shown_quoting(move.what, move.quoted))  # #591
+                text = escalation_notice_text(
+                    router.snapshot, from_model=current, to_model=target, what=_shown_quoting(move.what, move.quoted)
+                )  # #591
             except Exception as exc:  # noqa: BLE001 - recorded with its class facts, never its text
-                log_auto_route(run_id=turn.run_id, outcome="escalation_failed", reason="error", telemetry=self._failure_telemetry, failure=exc)
+                log_auto_route(
+                    run_id=turn.run_id, outcome="escalation_failed", reason="error", telemetry=self._failure_telemetry, failure=exc
+                )
                 _operator_line(
                     f"optimus.acp: auto escalation failed session_id={host_session_id(turn.session_id) or 'none'} "
                     f"turn_seq={turn.turn_seq} error={type(exc).__name__}"
@@ -3956,7 +4201,7 @@ class AcpDuplexAdapter:
         kwargs: dict[str, Any] = {}
         try:
             parameters: Mapping[str, inspect.Parameter] = inspect.signature(self._runner.run).parameters
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             parameters = {}
         accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
 
@@ -4002,7 +4247,7 @@ class AcpDuplexAdapter:
         async def _request(params: dict[str, Any]) -> dict[str, Any]:
             use = fork_request_session_use(session.session_id) or self.retention.acquire(session.session_id)
             if use is None:
-                raise RuntimeError('unknown session')
+                raise RuntimeError("unknown session")
             try:
                 return await self._outbound.request("session/request_permission", params)
             finally:
@@ -4219,7 +4464,9 @@ _WRITE_NOT_EXECUTED_MESSAGE = (
 )
 
 # Stops whose plan's work was not done: they end as end_turn, not refusal (#559, #565).
-_UNAPPLIED_PLAN_STOP_REASONS = frozenset({"EDIT_NOT_APPLICABLE", "UNSAFE_TEST_DIRECTIVE", "WRITE_DIRECTIVE_NOT_EXECUTED", *GUARD_REFUSAL_TEXTS})
+_UNAPPLIED_PLAN_STOP_REASONS = frozenset(
+    {"EDIT_NOT_APPLICABLE", "UNSAFE_TEST_DIRECTIVE", "WRITE_DIRECTIVE_NOT_EXECUTED", *GUARD_REFUSAL_TEXTS}
+)
 
 
 def history_notice_text(count: int, *, why: bool) -> str:
@@ -4354,10 +4601,17 @@ def _learning(turn: Any, result: Any, extractor: Any) -> tuple[dict[int, str], t
     if citations is None or citations[0] != approved[0] or served is None:
         return checks, ()
     facts = {item: (refs, stream) for item, _version, refs, stream in served.checks}
-    outcomes = memory_learning.settle(run_id=turn.run_id, settled_at_ms=time_ns() // 1_000_000, plan_tests=tests,
-                                      tool_calls=result.tool_calls, cited=citations[1],
-                                      served={i.item: (i.version, *facts[i.item]) for i in served.items if i.item in facts},
-                                      keyed=keyed, project=project, epoch=served.epoch)
+    outcomes = memory_learning.settle(
+        run_id=turn.run_id,
+        settled_at_ms=time_ns() // 1_000_000,
+        plan_tests=tests,
+        tool_calls=result.tool_calls,
+        cited=citations[1],
+        served={i.item: (i.version, *facts[i.item]) for i in served.items if i.item in facts},
+        keyed=keyed,
+        project=project,
+        epoch=served.epoch,
+    )
     return checks, outcomes
 
 
@@ -4370,7 +4624,10 @@ def _approved_run_tests(turn: Any, result: Any) -> tuple[tuple[str, ...], ...] |
     if turn.execution_mode is not ExecutionMode.AGENT or approved is None:
         return None
     if (getattr(result, "run_id", None), getattr(result, "plan_hash", None), getattr(result, "approval_id", None)) != (
-            turn.run_id, approved[0], approved[1]):
+        turn.run_id,
+        approved[0],
+        approved[1],
+    ):
         return None
     return approved_tests(getattr(result, "candidate_plan_text", None), approved[0]) or None
 
@@ -4384,10 +4641,15 @@ def _episode_facts(turn: Any, result: Any, outcome: str, workspace: Path) -> Any
     try:
         sources = None if turn.attached is None else turn.attached.memory_sources()
         served = getattr(turn, "served_memory", None)
-        return memory_episode.capture(workspace=workspace, outcome=outcome, tool_calls=result.tool_calls,
-                                      plan_tests=_approved_run_tests(turn, result), sources=sources,
-                                      served=() if served is None else tuple(item.statement for item in served.items),
-                                      plan=getattr(result, "candidate_plan_text", None) or None)
+        return memory_episode.capture(
+            workspace=workspace,
+            outcome=outcome,
+            tool_calls=result.tool_calls,
+            plan_tests=_approved_run_tests(turn, result),
+            sources=sources,
+            served=() if served is None else tuple(item.statement for item in served.items),
+            plan=getattr(result, "candidate_plan_text", None) or None,
+        )
     except Exception as exc:  # noqa: BLE001 - a capture fault costs the turn its episode, never its checkpoint
         _LOG.warning("Memory episode capture failed (%s); this checkpoint has no episode", type(exc).__name__)
         return None
@@ -4396,6 +4658,7 @@ def _episode_facts(turn: Any, result: Any, outcome: str, workspace: Path) -> Any
 def _memory_report(session: AcpSpecSession) -> Callable[[Any], None]:
     """Where a session's extraction outcomes go (worker threads): kept for measurement, and every change that is not an off
     record queued for its card at the next turn."""
+
     def report(outcome: Any) -> None:
         session.memory_outcomes.append(outcome)
         shown = [notice for notice in outcome.notices if notice.action != "off"]
@@ -4409,16 +4672,23 @@ def _memory_report(session: AcpSpecSession) -> Callable[[Any], None]:
 
 def _notice_record(notice: Any, *, imported: bool = False) -> dict[str, Any]:
     """A notice backlog record; `imported` keeps an import's card wording when it is replayed (Codex CP3 review 1, finding 3)."""
-    return {"event_id": notice.event_id, "item": notice.item, "version": notice.version, "action": notice.action,
-            "durable_state": notice.durable_state, "projection_state": notice.projection_state} | ({"imported": True} if imported else {})
+    return {
+        "event_id": notice.event_id,
+        "item": notice.item,
+        "version": notice.version,
+        "action": notice.action,
+        "durable_state": notice.durable_state,
+        "projection_state": notice.projection_state,
+    } | ({"imported": True} if imported else {})
 
 
 def _notice_of(record: dict[str, Any]) -> Any:
     from context_engine.memory_contracts import MemoryNotice
 
     try:
-        return MemoryNotice(record["event_id"], record["item"], record["version"], record["action"], record["durable_state"],
-                            record["projection_state"])
+        return MemoryNotice(
+            record["event_id"], record["item"], record["version"], record["action"], record["durable_state"], record["projection_state"]
+        )
     except Exception:  # noqa: BLE001 - a record that no longer parses is skipped, never delivered wrongly
         return None
 
@@ -4449,9 +4719,7 @@ def _permission_approved(permission_result: dict[str, Any]) -> bool:
 
 def _text_from_content_blocks(blocks: list[Any]) -> str:
     texts = [
-        block["text"]
-        for block in blocks
-        if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+        block["text"] for block in blocks if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
     ]
     return "\n".join(texts).strip()
 
@@ -4534,14 +4802,16 @@ def _outbound_error_payload(run_id: str, exc: AcpOutboundError) -> Callable[[], 
     return payload
 
 
-def _tool_call_payload(session_id: str, tool_call: AgentToolCall, tool_call_id: str, payload: Mapping[str, Mapping[str, object]]) -> Callable[[], dict[str, object]]:
+def _tool_call_payload(
+    session_id: str, tool_call: AgentToolCall, tool_call_id: str, payload: Mapping[str, Mapping[str, object]]
+) -> Callable[[], dict[str, object]]:
     def supply() -> dict[str, object]:
         return {
-        "session_id": session_id,
-        "tool_call_id": tool_call_id,
-        "session_update": payload["update"]["sessionUpdate"],
-        "tool_name": tool_call.tool_name,
-        "status": payload["update"]["status"],
+            "session_id": session_id,
+            "tool_call_id": tool_call_id,
+            "session_update": payload["update"]["sessionUpdate"],
+            "tool_name": tool_call.tool_name,
+            "status": payload["update"]["status"],
         }
 
     return supply

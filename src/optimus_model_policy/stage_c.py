@@ -210,7 +210,7 @@ def ledger_deadline(path: Path) -> datetime | None:
             record = json.loads(raw) if raw else None
             if isinstance(record, dict) and record.get("kind") == "window":
                 return datetime.fromisoformat(record["deadline"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         return None
     return None
 
@@ -418,7 +418,7 @@ class StageCGuard:
                 break  # the newline after the last complete record
             try:
                 StageCGuard._apply(state, json.loads(raw))
-            except (ValueError, KeyError, TypeError, InvalidOperation):
+            except ValueError, KeyError, TypeError, InvalidOperation:
                 state.halted = state.halted or f"malformed record at line {number}"
                 break
         if state.halted is None and state.outstanding is not None:
@@ -518,9 +518,18 @@ class StageCGuard:
             if r.attempts + 1 > self.envelope.max_attempts:
                 raise StageCRefusal("STAGE_C_ATTEMPTS_EXHAUSTED", f"{r.attempts} of {self.envelope.max_attempts} attempts used")
             if r.charged + reserve_usd > self.envelope.limit_usd:
-                raise StageCRefusal("STAGE_C_BUDGET_EXHAUSTED", f"known charges {r.charged} USD plus this reservation exceed {self.envelope.limit_usd} USD")
+                raise StageCRefusal(
+                    "STAGE_C_BUDGET_EXHAUSTED", f"known charges {r.charged} USD plus this reservation exceed {self.envelope.limit_usd} USD"
+                )
             admission = Admission(r.attempts + 1, attempt_id, reserve_usd)
-            record = {"kind": "reserve", "n": admission.number, "attempt_id": attempt_id, "request_id": request_id, "reserve_usd": str(reserve_usd), "at": now.isoformat()}
+            record = {
+                "kind": "reserve",
+                "n": admission.number,
+                "attempt_id": attempt_id,
+                "request_id": request_id,
+                "reserve_usd": str(reserve_usd),
+                "at": now.isoformat(),
+            }
             if not self._append(record):
                 raise StageCRefusal(
                     "STAGE_C_LEDGER_WRITE_FAILED", f"the reservation is not durable, so nothing is dispatched ({self._write_failure})"
@@ -548,7 +557,16 @@ class StageCGuard:
         """Record an attempt whose charge is unknown and stop every later dispatch."""
         self._settle(admission, "unknown", None, None, reason=reason)
 
-    def _settle(self, admission: Admission, result: str, cost_text: str | None, charge: Decimal | None, *, outcome: str | None = None, reason: str | None = None) -> None:
+    def _settle(
+        self,
+        admission: Admission,
+        result: str,
+        cost_text: str | None,
+        charge: Decimal | None,
+        *,
+        outcome: str | None = None,
+        reason: str | None = None,
+    ) -> None:
         with self._mutex:
             r = self._replay
             if admission.number in r.settlements:
@@ -558,7 +576,13 @@ class StageCGuard:
             if r.outstanding is None or r.outstanding.number != admission.number:
                 self._halt(f"settlement of attempt {admission.number}, which is not outstanding")
                 return
-            record: dict[str, Any] = {"kind": "settle", "n": admission.number, "result": result, "cost_usd": cost_text, "at": self._clock().isoformat()}
+            record: dict[str, Any] = {
+                "kind": "settle",
+                "n": admission.number,
+                "result": result,
+                "cost_usd": cost_text,
+                "at": self._clock().isoformat(),
+            }
             if outcome is not None:
                 record["outcome"] = outcome
             if reason is not None:

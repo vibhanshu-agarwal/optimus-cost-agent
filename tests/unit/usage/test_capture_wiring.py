@@ -60,8 +60,15 @@ def _records(capture: DurableCapture) -> list[dict]:
 def _receipt(attempt: str = "s:1:planning:1:1", *, cost: str = "0.25", gw: str = "gw-a") -> StageReceipt:
     usage = GatewayUsage(gateway_request_id=gw, provider="openrouter", billing_units=3, cost_usd=Decimal(cost))
     return StageReceipt(
-        session_id="s", turn_id="s:1", stage="planning", attempt_id=attempt, gateway_request_id=gw, outcome="completed",
-        reported_cost_usd=Decimal(cost), recorded_at=_AT, gateway_usage=usage,
+        session_id="s",
+        turn_id="s:1",
+        stage="planning",
+        attempt_id=attempt,
+        gateway_request_id=gw,
+        outcome="completed",
+        reported_cost_usd=Decimal(cost),
+        recorded_at=_AT,
+        gateway_usage=usage,
     )
 
 
@@ -118,8 +125,17 @@ def test_settlement_appends_invocations_new_receipts_integrity_and_the_close(tmp
     kinds = [r["kind"] for r in records]
 
     assert kinds == [
-        uc.STREAM_START, uc.EPOCH_BEGIN, uc.INVOCATION_OPEN, uc.ATTEMPT_RECEIPT, uc.INTEGRITY_FAILURE, uc.INTEGRITY_FAILURE,
-        uc.EPOCH_TERMINAL, uc.INVOCATION_END, uc.EPOCH_IDENTITIES, uc.EPOCH_CLOSE, uc.STREAM_END,
+        uc.STREAM_START,
+        uc.EPOCH_BEGIN,
+        uc.INVOCATION_OPEN,
+        uc.ATTEMPT_RECEIPT,
+        uc.INTEGRITY_FAILURE,
+        uc.INTEGRITY_FAILURE,
+        uc.EPOCH_TERMINAL,
+        uc.INVOCATION_END,
+        uc.EPOCH_IDENTITIES,
+        uc.EPOCH_CLOSE,
+        uc.STREAM_END,
     ]
     assert [r["reason"] for r in records if r["kind"] == uc.INTEGRITY_FAILURE] == ["receipt_conflict", "ledger_refused"]
     assert records[1]["session_id"] == "s"
@@ -208,15 +224,23 @@ def test_an_operation_call_gets_its_own_complete_epoch(tmp_path):
     events: list[str] = []
     client = GatewayClient(settings=_settings(), transport=_Transport(events), capture=capture.hook)
 
-    reply = captured_operation(capture, kind="gateway_passthrough", requested_model="m",
-                               call=lambda: client.create_response(model="m", input_text="hi"))
+    reply = captured_operation(
+        capture, kind="gateway_passthrough", requested_model="m", call=lambda: client.create_response(model="m", input_text="hi")
+    )
 
     records = _records(capture)
     kinds = [r["kind"] for r in records]
     assert reply.output_text == "ok"
     assert kinds == [
-        uc.STREAM_START, uc.EPOCH_BEGIN, uc.INVOCATION_OPEN, uc.ATTEMPT_INTENT, uc.ATTEMPT_RECEIPT, uc.INVOCATION_END,
-        uc.EPOCH_IDENTITIES, uc.EPOCH_CLOSE, uc.STREAM_END,
+        uc.STREAM_START,
+        uc.EPOCH_BEGIN,
+        uc.INVOCATION_OPEN,
+        uc.ATTEMPT_INTENT,
+        uc.ATTEMPT_RECEIPT,
+        uc.INVOCATION_END,
+        uc.EPOCH_IDENTITIES,
+        uc.EPOCH_CLOSE,
+        uc.STREAM_END,
     ]
     intent, receipt, close = records[3], records[4], records[-2]
     assert intent["purpose"] == "operation.gateway_passthrough" and intent["stage"] == "operation"
@@ -261,11 +285,21 @@ async def test_a_real_spec_turn_begins_receipts_and_closes_its_epoch(tmp_path):
 
     class ReceiptingRunner(Runner):
         def run(self, request, **kwargs):
-            kwargs["stage_receipts"](_receipt(f"{request.run_id}:planning:1:1", gw=f"gw-{request.run_id}").__class__(
-                session_id=request.session_id, turn_id=request.run_id, stage="planning", attempt_id=f"{request.run_id}:planning:1:1",
-                gateway_request_id=f"gw-{request.run_id}", outcome="completed", reported_cost_usd=Decimal("0.002"), recorded_at=_AT,
-                gateway_usage=GatewayUsage(gateway_request_id=f"gw-{request.run_id}", provider="openrouter", billing_units=1, cost_usd=Decimal("0.002")),
-            ))
+            kwargs["stage_receipts"](
+                _receipt(f"{request.run_id}:planning:1:1", gw=f"gw-{request.run_id}").__class__(
+                    session_id=request.session_id,
+                    turn_id=request.run_id,
+                    stage="planning",
+                    attempt_id=f"{request.run_id}:planning:1:1",
+                    gateway_request_id=f"gw-{request.run_id}",
+                    outcome="completed",
+                    reported_cost_usd=Decimal("0.002"),
+                    recorded_at=_AT,
+                    gateway_usage=GatewayUsage(
+                        gateway_request_id=f"gw-{request.run_id}", provider="openrouter", billing_units=1, cost_usd=Decimal("0.002")
+                    ),
+                )
+            )
             return super().run(request, **kwargs)
 
     capture = _capture(tmp_path)
@@ -297,8 +331,17 @@ def test_a_memory_extraction_s_purpose_reaches_its_intent_and_its_receipt(tmp_pa
     client = GatewayClient(settings=_settings(), transport=_Transport([]), capture=capture.hook)
     with capturing(CaptureIntent("s:1", "s:1:memory:1:1", "summarization", purpose="memory.extract_user")):
         client.create_response(model="m", input_text="hi")
-    receipt = StageReceipt(session_id="s", turn_id="s:1", stage="summarization", attempt_id="s:1:memory:1:1", gateway_request_id="gw-m",
-                           outcome="completed", reported_cost_usd=Decimal("0.001"), recorded_at=_AT, purpose="memory.extract_user")
+    receipt = StageReceipt(
+        session_id="s",
+        turn_id="s:1",
+        stage="summarization",
+        attempt_id="s:1:memory:1:1",
+        gateway_request_id="gw-m",
+        outcome="completed",
+        reported_cost_usd=Decimal("0.001"),
+        recorded_at=_AT,
+        purpose="memory.extract_user",
+    )
     settlement.record_attempt(receipt)
     invocation.end()
     settlement.finalize_turn("s:1")
@@ -308,11 +351,22 @@ def test_a_memory_extraction_s_purpose_reaches_its_intent_and_its_receipt(tmp_pa
     assert (intent["purpose"], settled["purpose"]) == ("memory.extract_user", "memory.extract_user")
 
 
-@pytest.mark.parametrize(("stage", "purpose"), [("planning", "memory.extract_user"), ("summarization", "context.summary"), ("summarization", "memory")])
+@pytest.mark.parametrize(
+    ("stage", "purpose"), [("planning", "memory.extract_user"), ("summarization", "context.summary"), ("summarization", "memory")]
+)
 def test_only_a_summarization_receipt_names_a_memory_purpose(stage, purpose):
     with pytest.raises(ValueError):
-        StageReceipt(session_id="s", turn_id="s:1", stage=stage, attempt_id="a", gateway_request_id=None, outcome="not_sent",
-                     reported_cost_usd=Decimal("0"), recorded_at=_AT, purpose=purpose)
+        StageReceipt(
+            session_id="s",
+            turn_id="s:1",
+            stage=stage,
+            attempt_id="a",
+            gateway_request_id=None,
+            outcome="not_sent",
+            reported_cost_usd=Decimal("0"),
+            recorded_at=_AT,
+            purpose=purpose,
+        )
 
 
 @pytest.mark.parametrize(("purpose", "sent"), [("memory.extract_agent", "memory.extract_agent"), (None, "context_summary")])
@@ -327,7 +381,9 @@ def test_the_summarizer_call_sends_and_captures_the_purpose_it_is_given(purpose,
             seen.append((metadata["purpose"], gateway_client._CURRENT_INTENT.get()))
             raise ConnectionError("not sent anywhere")  # classified as an unknown attempt; nothing else matters here
 
-    call = GatewaySummarizerCall(gateway_client=_Client(), model_id="m", session_id="s", request_ids=lambda: "s:1:memory:1:x", turn_id="s:1")
+    call = GatewaySummarizerCall(
+        gateway_client=_Client(), model_id="m", session_id="s", request_ids=lambda: "s:1:memory:1:x", turn_id="s:1"
+    )
     call(prompt="p", max_output_tokens=16, purpose=purpose)
-    (metadata_purpose, intent), = seen
+    ((metadata_purpose, intent),) = seen
     assert metadata_purpose == sent and intent is not None and intent.purpose == purpose and intent.stage == "summarization"

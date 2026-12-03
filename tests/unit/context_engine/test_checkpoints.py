@@ -47,7 +47,9 @@ def _state(seq: int, *, outcome: str = "completed", effect: str = "none", facts:
     return ProtectedTurnState(seq=seq, outcome=outcome, effect_state=effect, approval_facts=facts)
 
 
-def snapshot(seqs: tuple[int, ...] | int, *, session: str = "s-1", generation: int | None = None, edits: dict[int, str] | None = None) -> HistorySnapshot:
+def snapshot(
+    seqs: tuple[int, ...] | int, *, session: str = "s-1", generation: int | None = None, edits: dict[int, str] | None = None
+) -> HistorySnapshot:
     ids = tuple(range(1, seqs + 1)) if isinstance(seqs, int) else seqs
     turns = tuple(_turn(i, (edits or {}).get(i, "")) for i in ids)
     protected = tuple(_state(i) for i in ids)
@@ -142,7 +144,16 @@ def test_host_enums_cannot_cross_the_boundary() -> None:
         lambda: HistoryRevision(session_key="s", generation=-1, last_committed_seq=0, digest="a" * 64),
         lambda: HistoryRevision(session_key="s", generation=0, last_committed_seq=0, digest="A" * 64),
     ],
-    ids=["bool-seq", "zero-seq", "lone-surrogate", "list-not-tuple", "empty-outcome", "empty-session", "negative-generation", "uppercase-digest"],
+    ids=[
+        "bool-seq",
+        "zero-seq",
+        "lone-surrogate",
+        "list-not-tuple",
+        "empty-outcome",
+        "empty-session",
+        "negative-generation",
+        "uppercase-digest",
+    ],
 )
 def test_records_reject_values_outside_the_contract(build) -> None:
     with pytest.raises(ContractError):
@@ -309,7 +320,11 @@ def test_a_current_uncancelled_candidate_publishes() -> None:
     assert publish_checkpoint(candidate, current_revision=snap.revision, current_parameters_digest=PARAMS.digest, cancelled=False)
 
 
-@pytest.mark.parametrize("cancelled, revision_turns, params_digest", [(True, 4, None), (False, 5, None), (False, 4, "e" * 64)], ids=["cancelled", "stale-revision", "changed-parameters"])
+@pytest.mark.parametrize(
+    "cancelled, revision_turns, params_digest",
+    [(True, 4, None), (False, 5, None), (False, 4, "e" * 64)],
+    ids=["cancelled", "stale-revision", "changed-parameters"],
+)
 def test_a_stale_or_cancelled_candidate_never_publishes(cancelled, revision_turns, params_digest) -> None:
     snap = snapshot(4)
     candidate = checkpoint(snap, (1, 2))

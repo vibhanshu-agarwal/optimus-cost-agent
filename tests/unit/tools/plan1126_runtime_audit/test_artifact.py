@@ -92,8 +92,11 @@ def _provenance() -> dict[str, object]:
         "embedded_commit_sha256": "4" * 64,
         "launcher_sha256": "5" * 64,
         "client_provenance": {
-            "name": "zed", "version": "1.17.2", "path": "C:/installed/Zed.exe",
-            "sha256": "6" * 64, "metadata_sha256": "7" * 64,
+            "name": "zed",
+            "version": "1.17.2",
+            "path": "C:/installed/Zed.exe",
+            "sha256": "6" * 64,
+            "metadata_sha256": "7" * 64,
         },
         "environment_fingerprint": "8" * 64,
     }
@@ -117,14 +120,28 @@ def test_audit_artifact_live_status_is_machine_checkable() -> None:
 def test_closed_vocabularies_are_exact() -> None:
     assert [item.value for item in BaselineScope] == ["merged", "overlay", "both-aligned", "both-divergent", "binding"]
     assert [item.value for item in Classification] == [
-        "CANONICAL", "CANONICAL_BYPASSED", "DUPLICATED", "CONTRADICTORY", "MISSING",
-        "INTENTIONALLY_EXCEPTIONAL", "PROVISIONAL_OVERLAY", "NOT_PRESENT", "SUPERSEDED", "UNCLASSIFIED",
+        "CANONICAL",
+        "CANONICAL_BYPASSED",
+        "DUPLICATED",
+        "CONTRADICTORY",
+        "MISSING",
+        "INTENTIONALLY_EXCEPTIONAL",
+        "PROVISIONAL_OVERLAY",
+        "NOT_PRESENT",
+        "SUPERSEDED",
+        "UNCLASSIFIED",
     ]
     assert [item.value for item in LiveStatus] == ["UNRUN", "PARTIAL", "INVALID", "COMPLETE"]
     assert [item.value for item in GateStatus] == ["PASS", "PASS_WITH_FINDINGS", "INCOMPLETE"]
     assert [item.value for item in PrerequisiteStatus] == [
-        "SATISFIED", "SATISFIED_AT_PICKUP", "UNRESOLVED", "DEFERRED_TASK_3", "UNAVAILABLE",
-        "UNAUTHORIZED", "UNAVAILABLE_AND_UNAUTHORIZED", "NOT_YET_IMPLEMENTED",
+        "SATISFIED",
+        "SATISFIED_AT_PICKUP",
+        "UNRESOLVED",
+        "DEFERRED_TASK_3",
+        "UNAVAILABLE",
+        "UNAUTHORIZED",
+        "UNAVAILABLE_AND_UNAUTHORIZED",
+        "NOT_YET_IMPLEMENTED",
     ]
 
 
@@ -145,10 +162,12 @@ def test_artifact_rejects_unknown_fields_missing_evidence_and_count_mismatch() -
     with pytest.raises(ValueError, match="evidence"):
         _artifact(findings=(_finding(evidence=()),))
     with pytest.raises(ValueError, match="finding_counts_by_classification"):
-        AuditArtifact.from_dict({
-            **_artifact().to_dict(),
-            "finding_counts_by_classification": {**_artifact().to_dict()["finding_counts_by_classification"], "CANONICAL": 2},
-        })
+        AuditArtifact.from_dict(
+            {
+                **_artifact().to_dict(),
+                "finding_counts_by_classification": {**_artifact().to_dict()["finding_counts_by_classification"], "CANONICAL": 2},
+            }
+        )
     with pytest.raises(ValueError, match="discovered_multipliers"):
         _artifact(discovered_multipliers={"cancellation_points": 0})
     with pytest.raises(ValueError, match="computed_run_cost"):
@@ -244,7 +263,8 @@ def test_python_model_rejects_every_schema_constrained_negative_shape() -> None:
     ],
 )
 def test_python_and_schema_reject_non_string_values_for_every_artifact_string(
-    path: tuple[str | int, ...], value: object,
+    path: tuple[str | int, ...],
+    value: object,
 ) -> None:
     payload = deepcopy(_artifact().to_dict())
     target: object = payload
@@ -269,7 +289,8 @@ def test_python_and_schema_reject_non_string_values_for_every_artifact_string(
     ],
 )
 def test_python_and_schema_reject_non_string_provenance_identity_fields(
-    path: tuple[str, ...], value: object,
+    path: tuple[str, ...],
+    value: object,
 ) -> None:
     payload = deepcopy(_artifact(binding_commit=_MERGED, running_artifact_provenance=_provenance()).to_dict())
     target: object = payload
@@ -367,7 +388,8 @@ def test_model_and_schema_validate_closed_derived_provenance_record() -> None:
 )
 @pytest.mark.parametrize("status", [LiveStatus.PARTIAL, LiveStatus.COMPLETE])
 def test_live_partial_or_complete_requires_binding_and_provenance_in_model_and_schema(
-    field: str, status: LiveStatus,
+    field: str,
+    status: LiveStatus,
 ) -> None:
     with pytest.raises(ValueError, match="live evidence"):
         _artifact(**{field: status})

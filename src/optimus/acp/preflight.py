@@ -19,9 +19,7 @@ if TYPE_CHECKING:
     from optimus.usage.durable_capture import DurableCapture
 
 DEFAULT_REDIS_URL_HINT = DEFAULT_REDIS_URL
-_LOCAL_STARTUP_RUNBOOK = (
-    "docs/runbooks/local-live-dependencies.md"
-)
+_LOCAL_STARTUP_RUNBOOK = "docs/runbooks/local-live-dependencies.md"
 _REDIS_TS_PROBE_KEY = "optimus:preflight:timeseries-probe"
 
 
@@ -133,8 +131,7 @@ def _require_redis_url(environ: Mapping[str, str]) -> str:
         raise PreflightFailure(
             exit_code=2,
             user_message=(
-                f"Set OPTIMUS_REDIS_URL={DEFAULT_REDIS_URL_HINT} "
-                f"(see {_LOCAL_STARTUP_RUNBOOK} for named Redis dependency startup)."
+                f"Set OPTIMUS_REDIS_URL={DEFAULT_REDIS_URL_HINT} (see {_LOCAL_STARTUP_RUNBOOK} for named Redis dependency startup)."
             ),
         )
     try:
@@ -164,8 +161,7 @@ def _require_redis_timeseries(runtime: RedisRuntime) -> None:
         raise PreflightFailure(
             exit_code=2,
             user_message=(
-                "Redis lacks TimeSeries support. Use redis:8 or redis/redis-stack-server "
-                f"(LLD section 10 requires TS.* commands). ({exc})"
+                f"Redis lacks TimeSeries support. Use redis:8 or redis/redis-stack-server (LLD section 10 requires TS.* commands). ({exc})"
             ),
         ) from exc
 
@@ -189,7 +185,9 @@ def _probe_route_binding(model_id: str, shared_secret: str, *, auto: bool = Fals
     if snapshot is None:
         return None
     policy = ordinary_route_policy(snapshot=snapshot, model_id=model_id, shared_secret=shared_secret)
-    bound = policy.capture(session_id="preflight", turn_seq=0, deliver_notice=lambda _text: False).bind(stage="auth-probe", input_text="preflight")
+    bound = policy.capture(session_id="preflight", turn_seq=0, deliver_notice=lambda _text: False).bind(
+        stage="auth-probe", input_text="preflight"
+    )
     if bound is None:
         raise PreflightFailure(
             exit_code=2, user_message=f"the strict auth probe cannot use {model_id}: it needs a disclosure notice the probe cannot show"
@@ -197,7 +195,9 @@ def _probe_route_binding(model_id: str, shared_secret: str, *, auto: bool = Fals
     return bound.binding
 
 
-def _require_gateway_auth(environ: Mapping[str, str], *, cli_model: str | None = None, durable_capture: DurableCapture | None = None) -> None:
+def _require_gateway_auth(
+    environ: Mapping[str, str], *, cli_model: str | None = None, durable_capture: DurableCapture | None = None
+) -> None:
     """
     Validates the authentication credentials for the Optimus gateway using preflight checks. This function attempts to
     initiate a request to the gateway with provided environment configurations to ensure that the credentials are valid.
@@ -372,9 +372,7 @@ def collect_preflight_checks(
                         detail=f"Redis is not reachable ({exc})",
                     )
                 )
-            if require_timeseries and any(
-                check.name == "redis connectivity" and check.passed for check in results
-            ):
+            if require_timeseries and any(check.name == "redis connectivity" and check.passed for check in results):
                 try:
                     _require_redis_timeseries(runtime)
                 except PreflightFailure as exc:
@@ -459,8 +457,6 @@ def _probe_redis_timeseries(runtime: RedisRuntime) -> None:
         try:
             await client.delete(key)
         except Exception as exc:
-            raise PreflightFailure(
-                exit_code=2, user_message="Redis TimeSeries probe cleanup failed after TS.ADD succeeded."
-            ) from exc
+            raise PreflightFailure(exit_code=2, user_message="Redis TimeSeries probe cleanup failed after TS.ADD succeeded.") from exc
 
     runtime.run_sync(_probe)

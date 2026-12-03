@@ -21,10 +21,7 @@ from optimus.guardrails import mcp_trust as mcp_trust_mod
 from optimus.guardrails.mcp_trust import MCPToolDescriptor
 from optimus.mcp.client_catalog import classify_client_tool_effect
 
-TERRAFORM_IMAGE = (
-    "hashicorp/terraform-mcp-server@"
-    "sha256:bd095e2b442a2cb61255fe4db52f9e824f35d307a2044784c95d37a93f18d324"
-)
+TERRAFORM_IMAGE = "hashicorp/terraform-mcp-server@sha256:bd095e2b442a2cb61255fe4db52f9e824f35d307a2044784c95d37a93f18d324"
 CONTEXT7_URL = "https://mcp.context7.com/mcp"
 PROPOSED_PROTOCOL_VERSION = "2026-07-28"
 EXPECTED_NEGOTIATED_VERSION = "2025-11-25"

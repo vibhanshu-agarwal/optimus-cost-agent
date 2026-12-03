@@ -107,7 +107,7 @@ def test_close_cancels_in_flight_and_surfaces_shutdown_error() -> None:
     assert entered.is_set()
     supervisor.close()
     worker.join(timeout=3.0)
-    assert_threads_stopped([worker], 'worker is still alive')
+    assert_threads_stopped([worker], "worker is still alive")
     assert supervisor.state is MCPSupervisorState.DEAD
 
 
@@ -142,7 +142,7 @@ def test_close_drains_pending_tasks_and_closes_event_loop() -> None:
         warnings.simplefilter("always")
         supervisor.close()
         worker.join(timeout=3.0)
-        assert_threads_stopped([worker], 'worker is still alive')
+        assert_threads_stopped([worker], "worker is still alive")
         gc.collect()
     assert loop.is_closed()
     assert supervisor.state is MCPSupervisorState.DEAD
@@ -263,9 +263,9 @@ def test_close_timeout_retains_ownership_then_reentrant_finalizes() -> None:
             release.set()
             w.join(5)
             captured_thread.join(5)
-        assert_threads_stopped([w], 'w is still alive')
+        assert_threads_stopped([w], "w is still alive")
         assert worker_outcome == ["SUBMIT_TIMEOUT"], worker_outcome
-        assert_threads_stopped([captured_thread], 'captured_thread is still alive')
+        assert_threads_stopped([captured_thread], "captured_thread is still alive")
 
         sup.close()  # re-entrant finalize once the owner thread has terminated
         assert sup.state is MCPSupervisorState.DEAD
@@ -300,7 +300,7 @@ def test_finalize_requires_the_owner_to_have_closed_its_loop() -> None:
     try:
         sup.close()
         owner.join(5)
-        assert_threads_stopped([owner], 'owner is still alive')
+        assert_threads_stopped([owner], "owner is still alive")
         assert not loop.is_closed(), "precondition: the owner could not close its loop"
         # Owner gone, loop still open -> no false completion.
         assert sup.state is MCPSupervisorState.STOPPING
@@ -327,9 +327,7 @@ def test_repeated_close_during_owner_drain_does_not_abort_cleanup() -> None:
     gate: dict[str, asyncio.Event] = {}
     thread_errors: list[tuple[str, str]] = []
     old_hook = threading.excepthook
-    threading.excepthook = lambda args: thread_errors.append(
-        (args.exc_type.__name__, str(args.exc_value))
-    )
+    threading.excepthook = lambda args: thread_errors.append((args.exc_type.__name__, str(args.exc_value)))
 
     async def operation() -> None:
         gate["gate"] = asyncio.Event()
@@ -364,12 +362,12 @@ def test_repeated_close_during_owner_drain_does_not_abort_cleanup() -> None:
         assert entered.wait(5)
         sup.close()  # initiator: bounded join elapses while cleanup is held
         assert sup.state is MCPSupervisorState.STOPPING
-        assert_threads_alive([owner], 'owner is not alive')
+        assert_threads_alive([owner], "owner is not alive")
         leave_initial_hold.set()
         assert drain_ack.wait(5)  # owner is now inside run_until_complete(gather(...))
         sup.close()  # later closer: must NOT stop the loop again
         assert sup.state is MCPSupervisorState.STOPPING, "later close published DEAD mid-drain"
-        assert_threads_alive([owner], 'owner is not alive')
+        assert_threads_alive([owner], "owner is not alive")
         assert not loop.is_closed()
     finally:
         leave_initial_hold.set()
@@ -423,9 +421,9 @@ def test_start_refused_across_entire_stopping_window() -> None:
             release.set()
             w.join(5)
             captured_thread.join(5)
-        assert_threads_stopped([w], 'w is still alive')
+        assert_threads_stopped([w], "w is still alive")
         assert worker_outcome == ["SUBMIT_TIMEOUT"], worker_outcome
-        assert_threads_stopped([captured_thread], 'captured_thread is still alive')
+        assert_threads_stopped([captured_thread], "captured_thread is still alive")
 
         # thread-dead-but-not-finalized STOPPING window: start still refused.
         assert sup.state is MCPSupervisorState.STOPPING
@@ -496,7 +494,7 @@ def test_two_closer_chronology_preserves_new_generation() -> None:
         # The stale closer B must not have touched generation G+1 ...
         assert sup.state is MCPSupervisorState.RUNNING
         assert sup._thread is gen2_thread  # noqa: SLF001
-        assert_threads_alive([gen2_thread], 'gen2_thread is not alive')
+        assert_threads_alive([gen2_thread], "gen2_thread is not alive")
         # ... and G+1 is still functional after the stale finalization attempt.
         assert sup.submit(sentinel(), timeout_seconds=5) == "ok"
         assert len(ran) == 2

@@ -61,13 +61,7 @@ CHUNK = 64 * 1024  # must equal tools.local_secret_scan.CHUNK_BYTES; asserted in
 def _configured_local_hook() -> dict:
     """The real local hook definition, taken from the repository's pre-commit config."""
     config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
-    hooks = [
-        hook
-        for repo in config["repos"]
-        if repo.get("repo") == "local"
-        for hook in repo["hooks"]
-        if hook["id"] == LOCAL_HOOK_ID
-    ]
+    hooks = [hook for repo in config["repos"] if repo.get("repo") == "local" for hook in repo["hooks"] if hook["id"] == LOCAL_HOOK_ID]
     assert len(hooks) == 1, f"expected exactly one {LOCAL_HOOK_ID} hook, found {len(hooks)}"
     return hooks[0]
 
@@ -127,9 +121,7 @@ def _hook_env(repo: Path, *, utf8_mode: bool) -> dict[str, str]:
     return child_keyring.environment(env)
 
 
-def _run_local_hook(
-    repo: Path, files: list[Path], *, utf8_mode: bool, stage: bool = True
-) -> subprocess.CompletedProcess[str]:
+def _run_local_hook(repo: Path, files: list[Path], *, utf8_mode: bool, stage: bool = True) -> subprocess.CompletedProcess[str]:
     if stage:
         parity.stage_fixture_files(repo)
     argv = [
@@ -270,7 +262,10 @@ def test_historical_reader_omits_cp1252_undecodable_text(tmp_path: Path):
     env = {k: v for k, v in os.environ.items() if k != "PYTHONUTF8"}
     off = subprocess.run(
         [str(_venv_python()), "-X", "utf8=0", "-c", _READER_SCRIPT, str(target)],
-        capture_output=True, text=True, encoding="utf-8", env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
     )
     assert off.returncode == 0, off.stderr
     off_facts = json.loads(off.stdout)
@@ -279,7 +274,10 @@ def test_historical_reader_omits_cp1252_undecodable_text(tmp_path: Path):
         pytest.skip(outcome)
     on = subprocess.run(
         [str(_venv_python()), "-X", "utf8=1", "-c", _READER_SCRIPT, str(target)],
-        capture_output=True, text=True, encoding="utf-8", env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
     )
     assert on.returncode == 0, on.stderr
     on_facts = json.loads(on.stdout)
@@ -291,7 +289,9 @@ def test_historical_reader_omits_invalid_utf8_even_in_utf8_mode(tmp_path: Path):
     target = _write(tmp_path / "invalid.py", INVALID_UTF8_BYTES + CANARY_LINE.encode("utf-8"))
     result = subprocess.run(
         [str(_venv_python()), "-X", "utf8=1", "-c", _READER_SCRIPT, str(target)],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["lines"] == 0, "UTF-8 process silently drops invalid UTF-8 (defect control)"
@@ -580,9 +580,7 @@ def test_adapter_rejects_invalid_utf8_before_delegation(adapter, tmp_path: Path,
     ],
     ids=["two-byte", "three-byte", "four-byte", "four-byte-late"],
 )
-def test_adapter_accepts_valid_sequences_spanning_chunk_boundaries(
-    adapter, tmp_path: Path, monkeypatch, name, prefix_len, sequence
-):
+def test_adapter_accepts_valid_sequences_spanning_chunk_boundaries(adapter, tmp_path: Path, monkeypatch, name, prefix_len, sequence):
     repo, baseline = _adapter_repo(tmp_path)
     content = b"x" * prefix_len + sequence.encode("utf-8") + b"\nok\n"
     content.decode("utf-8")  # fixture self-check: valid UTF-8 straddling the boundary
@@ -682,7 +680,14 @@ def test_strict_reader_decodes_reports_as_utf16_and_everything_else_as_utf8(adap
         ("src/corrupt.py", INVALID_UTF8_BYTES, "as UTF-8 at byte offset 10"),
         ("src/missing.py", None, "file not found"),
     ],
-    ids=["utf16-outside-namespace", "utf16-namespace-as-a-file", "malformed-utf16-report", "utf32-report", "invalid-utf8-source", "missing"],
+    ids=[
+        "utf16-outside-namespace",
+        "utf16-namespace-as-a-file",
+        "malformed-utf16-report",
+        "utf32-report",
+        "invalid-utf8-source",
+        "missing",
+    ],
 )
 def test_strict_reader_fails_closed_instead_of_yielding_nothing(adapter, tmp_path: Path, monkeypatch, relpath, content, fragment):
     monkeypatch.chdir(tmp_path)
@@ -797,7 +802,13 @@ SCAN_TIME_FAILURES = [
     ("report-vanishes-after-scan-check", REPORT_RELPATH, UTF16_CANARY, "vanish-after-check", "file not found"),
     ("source-denied", "src/probe.py", CLEAN_ASCII_LINE.encode("utf-8"), "deny", "permission denied"),
     ("source-deleted", "src/probe.py", CLEAN_ASCII_LINE.encode("utf-8"), "delete", "file not found"),
-    ("source-to-invalid-utf8", "src/probe.py", CLEAN_ASCII_LINE.encode("utf-8"), INVALID_UTF8_BYTES + UTF8_CANARY, "as UTF-8 at byte offset 10"),
+    (
+        "source-to-invalid-utf8",
+        "src/probe.py",
+        CLEAN_ASCII_LINE.encode("utf-8"),
+        INVALID_UTF8_BYTES + UTF8_CANARY,
+        "as UTF-8 at byte offset 10",
+    ),
     ("source-to-utf16-canary", "src/probe.py", CLEAN_ASCII_LINE.encode("utf-8"), UTF16_CANARY, "as UTF-8 at byte offset 0"),
     ("source-to-directory", "src/probe.py", UTF8_CANARY, "directory", "unexpected directory argument"),
     ("source-vanishes-after-scan-check", "src/probe.py", UTF8_CANARY, "vanish-after-check", "file not found"),
@@ -869,7 +880,9 @@ def test_adapter_reports_a_validation_failure_raised_during_delegation(adapter, 
     def delegate(argv: list[str]) -> int:
         raise adapter.ValidationError("cannot decode src/a.py as UTF-16 at byte offset 4: illegal encoding")
 
-    status, err = _run_adapter(adapter, repo, ["--baseline", ".secrets.baseline", "src", "src/a.py"], delegate=delegate, monkeypatch=monkeypatch)
+    status, err = _run_adapter(
+        adapter, repo, ["--baseline", ".secrets.baseline", "src", "src/a.py"], delegate=delegate, monkeypatch=monkeypatch
+    )
     assert status == 2 and "local-secret-scan: cannot decode src/a.py as UTF-16" in err, (status, err)
 
 
@@ -885,8 +898,13 @@ def test_adapter_reports_a_validation_failure_raised_during_delegation(adapter, 
         (["--baseline", ".secrets.baseline", "src/subdir"], "unexpected directory argument"),
     ],
     ids=[
-        "no-baseline", "dangling-baseline", "duplicate-baseline", "unknown-option",
-        "missing-file", "directory-arg", "directory-arg-without-marker",
+        "no-baseline",
+        "dangling-baseline",
+        "duplicate-baseline",
+        "unknown-option",
+        "missing-file",
+        "directory-arg",
+        "directory-arg-without-marker",
     ],
 )
 def test_adapter_rejects_malformed_or_unexpected_arguments(adapter, tmp_path: Path, monkeypatch, argv, fragment):
@@ -943,7 +961,10 @@ def test_adapter_process_without_utf8_flag_refuses(tmp_path: Path):
     _write(repo / "src" / "a.py", CLEAN_ASCII_LINE)
     result = subprocess.run(
         [str(_venv_python()), "-X", "utf8=0", str(ROOT / ADAPTER_RELPATH), "--baseline", ".secrets.baseline", "src", "src/a.py"],
-        cwd=str(repo), capture_output=True, text=True, encoding="utf-8",
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 2 and "-X utf8" in result.stderr, (result.returncode, result.stderr)
 
@@ -1076,14 +1097,24 @@ def test_adapter_drops_only_byte_identical_archive_moves(adapter, tmp_path: Path
     parity.stage_fixture_files(repo)
     delegate = _Delegate(0)
     argv = [
-        "--baseline", ".secrets.baseline", "src",
-        "docs/specs/archive/frozen.md", "docs/specs/archive/edited.md", "src/archive/frozen.py",
+        "--baseline",
+        ".secrets.baseline",
+        "src",
+        "docs/specs/archive/frozen.md",
+        "docs/specs/archive/edited.md",
+        "src/archive/frozen.py",
     ]
     status, err = _run_adapter(adapter, repo, argv, delegate=delegate, monkeypatch=monkeypatch)
     assert status == 0, err
-    assert delegate.calls == [[
-        "--baseline", ".secrets.baseline", "src", "docs/specs/archive/edited.md", "src/archive/frozen.py",
-    ]]
+    assert delegate.calls == [
+        [
+            "--baseline",
+            ".secrets.baseline",
+            "src",
+            "docs/specs/archive/edited.md",
+            "src/archive/frozen.py",
+        ]
+    ]
 
 
 SHA1_BLOB = "1" * 40
@@ -1149,9 +1180,17 @@ VALID_SECOND = _archive_move_record("docs/b.md", "docs/archive/b.md")
         _archive_move_record(old_blob="1" * 64, new_blob="1" * 64),  # sha256-length id in a sha1 repo
     ],
     ids=[
-        "undecodable-path", "garbage", "truncated", "missing-final-nul", "valid-then-partial",
-        "valid-then-stray-field", "malformed-then-valid", "no-colon", "bad-status-then-valid",
-        "bad-mode-then-valid", "wrong-id-length",
+        "undecodable-path",
+        "garbage",
+        "truncated",
+        "missing-final-nul",
+        "valid-then-partial",
+        "valid-then-stray-field",
+        "malformed-then-valid",
+        "no-colon",
+        "bad-status-then-valid",
+        "bad-mode-then-valid",
+        "wrong-id-length",
     ],
 )
 def test_malformed_git_output_drops_nothing(adapter, monkeypatch, stdout):
@@ -1179,8 +1218,16 @@ def test_unknown_object_format_drops_nothing(adapter, monkeypatch):
         _archive_move_record("docs/a.md", "docs/Archive/a.md"),  # case differs from archive
     ],
     ids=[
-        "mode-change", "symlink", "different-blobs", "null-blob", "not-100", "dotdot",
-        "dot", "already-archived", "Docs", "Archive",
+        "mode-change",
+        "symlink",
+        "different-blobs",
+        "null-blob",
+        "not-100",
+        "dotdot",
+        "dot",
+        "already-archived",
+        "Docs",
+        "Archive",
     ],
 )
 def test_well_formed_record_outside_the_rule_is_not_exempt(adapter, monkeypatch, record):

@@ -93,6 +93,7 @@ WorkspaceContextObserver = Callable[[AgentRunRequest, WorkspaceContextResult], N
 ProviderAttemptObserver = Callable[..., None]
 _OVERSIZED_REQUIRED_CONTEXT_TRIGGER = "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
 
+
 # Plan 12.1: visible corrective text for Chat's single-call terminal failures.
 @dataclass(frozen=True)
 class _ChatReply:
@@ -101,13 +102,20 @@ class _ChatReply:
     unknown: int
 
 
-def _chat_builder(request: AgentRunRequest, files: str, *, memory: Any, repo_map: str, index_results: str, tools_open: bool) -> Callable[[str], str]:
+def _chat_builder(
+    request: AgentRunRequest, files: str, *, memory: Any, repo_map: str, index_results: str, tools_open: bool
+) -> Callable[[str], str]:
     """Renders one Chat request around a history view. Without a context index it is the Plan 12.1 prompt, byte for byte."""
 
     def build(conversation_envelope: str) -> str:
         if memory is None:
-            return build_agent_planner_input(request.task, workspace_context=files, conversation_envelope=conversation_envelope, advisory=True,
-                                             memory_context=request.memory_context)
+            return build_agent_planner_input(
+                request.task,
+                workspace_context=files,
+                conversation_envelope=conversation_envelope,
+                advisory=True,
+                memory_context=request.memory_context,
+            )
         return build_indexed_chat_input(
             request.task,
             workspace_context=files,
@@ -130,28 +138,20 @@ CHAT_FAILURE_MESSAGES: dict[str, str] = {
         "or shown. Please try again."
     ),
     "CHAT_GATEWAY_FAILURE": "Chat could not get an answer: the model gateway reported a failure. Please try again.",
-    "CHAT_GATEWAY_COST_UNKNOWN": (
-        "Chat stopped because the model gateway failed without reporting the call's cost. Please try again."
-    ),
+    "CHAT_GATEWAY_COST_UNKNOWN": ("Chat stopped because the model gateway failed without reporting the call's cost. Please try again."),
     "CHAT_GATEWAY_REFUSED": (
-        "Chat could not answer: the model gateway refused the request before sending it to any model, "
-        "so nothing was charged."
+        "Chat could not answer: the model gateway refused the request before sending it to any model, so nothing was charged."
     ),
     # Plan 12.2 closure: the adopted Gateway enforces no registry or another one (Codex 6249427656).
     # With the placeholder workspace; a Chat turn shows its own workspace (gateway_registry_mismatch_text).
     "CHAT_GATEWAY_REGISTRY_MISMATCH": gateway_registry_mismatch_text("CHAT_GATEWAY_REGISTRY_MISMATCH", None),
     "CHAT_NOTICE_UNDELIVERED": (
-        "Chat could not answer: the required notice for this model could not be shown, so the request "
-        "was not sent."
+        "Chat could not answer: the required notice for this model could not be shown, so the request was not sent."
     ),
-    "BUDGET_EXHAUSTED": (
-        "Chat's answer exceeded this prompt's cost limit, so it is not shown. Try a narrower question."
-    ),
+    "BUDGET_EXHAUSTED": ("Chat's answer exceeded this prompt's cost limit, so it is not shown. Try a narrower question."),
     "CHAT_HALTED": "Chat answer cancelled before it was shown.",
     "CHAT_OUTPUT_TRUNCATED": "This answer is incomplete: it reached the model's output limit.",
-    "CHAT_OUTPUT_UNFINISHED": (
-        "A content filter or a provider error ended the model's answer before it finished, so it is not shown."
-    ),
+    "CHAT_OUTPUT_UNFINISHED": ("A content filter or a provider error ended the model's answer before it finished, so it is not shown."),
     "CHAT_CONTEXT_CAPACITY_EXCEEDED": (
         "Chat could not answer: the request would not fit the model's input capacity, even with a smaller view "
         "of the conversation. It was not sent. A shorter prompt or a narrower request that involves fewer "
@@ -421,6 +421,7 @@ class AgentRunner:
         task execution.
     :type planning_progress_observer: PlanningProgressObserver | None
     """
+
     def __init__(
         self,
         *,
@@ -481,11 +482,7 @@ class AgentRunner:
         model (Plan 12.4 Task 4), sent instead of the launch model; `model_stops` is told each model a failed
         request proved stopped, for the launch. `recovery_escalation` (#397) may move an interactive planning run
         to a stronger model once. All belong to this invocation alone."""
-        observer = (
-            planning_progress_observer
-            if planning_progress_observer is not None
-            else self._planning_progress_observer
-        )
+        observer = planning_progress_observer if planning_progress_observer is not None else self._planning_progress_observer
         model = turn_model if turn_model is not None else self._model
         # A bound turn's attached packer states the model its limits were taken for (Plan 12.4 Task 4); it must match too.
         packer_model = getattr(context_packer, "model_id", None)
@@ -693,7 +690,12 @@ class AgentRunner:
             # Every attempt is accounted for, known or not, before the failure propagates as it always
             # has (an accounting-integrity error propagates instead).
             self._account(
-                request, scope, usage=getattr(exc, "gateway_usage", None), classify=_failure_classifier(exc), identity=_identity(bound), failure=exc
+                request,
+                scope,
+                usage=getattr(exc, "gateway_usage", None),
+                classify=_failure_classifier(exc),
+                identity=_identity(bound),
+                failure=exc,
             )
             if is_input_capacity_refusal(exc):
                 # Release supplement V1: a complete request over the route's input capacity is a readable
@@ -710,7 +712,9 @@ class AgentRunner:
                     stop_reason="PLANNING_INPUT_CAPACITY_EXCEEDED",
                 )
             raise
-        attempts = self._account(request, scope, usage=response.gateway_usage, classify=lambda: attempts_from_response(response), identity=_identity(bound))
+        attempts = self._account(
+            request, scope, usage=response.gateway_usage, classify=lambda: attempts_from_response(response), identity=_identity(bound)
+        )
         total_cost_usd = response.gateway_usage.cost_usd
         unknown = sum(1 for attempt in attempts if attempt.cost_usd is None)
         unfinished_reason = None
@@ -779,7 +783,8 @@ class AgentRunner:
         )
         policy = PlanningLoopPolicy(
             # A search round is a planning turn, so it must not eat the turns planning had before.
-            max_planning_turns=request.max_planning_turns + (MAX_INDEX_ROUNDS if getattr(context_packer, "memory", None) is not None else 0),
+            max_planning_turns=request.max_planning_turns
+            + (MAX_INDEX_ROUNDS if getattr(context_packer, "memory", None) is not None else 0),
             max_wall_clock_minutes=request.planning_wall_clock_minutes,
         )
 
@@ -798,7 +803,13 @@ class AgentRunner:
             failure: BaseException | None = None,
         ) -> None:
             self._report_attempts(
-                request, current[0], settled_turn=settled_turn, wire_attempt=wire_attempt, attempts=attempts, identity=identity, failure=failure
+                request,
+                current[0],
+                settled_turn=settled_turn,
+                wire_attempt=wire_attempt,
+                attempts=attempts,
+                identity=identity,
+                failure=failure,
             )
 
         def escalate(move: PlanningEscalation) -> EscalationGrant | EscalationRefusal:
@@ -850,11 +861,7 @@ class AgentRunner:
         scope = current[0]  # the plan's result names the model that produced it
         if planning_result.stop_reason is not None:
             status, final_state = PLANNING_STOP_SETTLEMENT.get(planning_result.stop_reason, (AgentRunStatus.TERMINATED, "TERMINATED"))
-            output_text = (
-                planning_result.corrective_text
-                or planning_result.refusal_reason
-                or "Planning could not settle a final plan."
-            )
+            output_text = planning_result.corrective_text or planning_result.refusal_reason or "Planning could not settle a final plan."
             return self._build_result(
                 request=request,
                 status=status,
@@ -1075,7 +1082,14 @@ class AgentRunner:
                 plan_hash=plan_hash, cost_complete=cost_complete, unknown_cost_attempt_count=unknown_cost_attempt_count,
             )  # fmt: skip
         if gate.stopped is not None:
-            return self._test_stopped_result(request=request, stop=gate.stopped, tool_calls=tool_calls, mutation_count=mutation_count, total_cost_usd=total_cost_usd, plan_hash=plan_hash)
+            return self._test_stopped_result(
+                request=request,
+                stop=gate.stopped,
+                tool_calls=tool_calls,
+                mutation_count=mutation_count,
+                total_cost_usd=total_cost_usd,
+                plan_hash=plan_hash,
+            )
         if gate.halted:
             return self._cancelled_execution_result(
                 request=request,
@@ -1187,7 +1201,12 @@ class AgentRunner:
         with contextlib.suppress(Exception):
             observer(
                 stage=stage,
-                correlation=lambda: {"run_id": request.run_id, "session_id": request.session_id, "settled_turn": settled_turn, "wire_attempt": wire_attempt},
+                correlation=lambda: {
+                    "run_id": request.run_id,
+                    "session_id": request.session_id,
+                    "settled_turn": settled_turn,
+                    "wire_attempt": wire_attempt,
+                },
                 attempts=attempts,
                 failure=failure,
             )
@@ -1247,11 +1266,18 @@ class AgentRunner:
         to the diagnostic observer, with the request's error if it failed: every Chat and planning report (the
         classified attempts and a proven unsent one alike) passes here once."""
         try:
-            self._report_receipts(request, scope, settled_turn=settled_turn, wire_attempt=wire_attempt, attempts=attempts, identity=identity)
+            self._report_receipts(
+                request, scope, settled_turn=settled_turn, wire_attempt=wire_attempt, attempts=attempts, identity=identity
+            )
         finally:
             # Plan 12.4 Task 4: a proven stop is recorded for the launch even when the receipts or accounting raise.
             experimental = scope.route is not None and scope.route.experimental
-            if failure is not None and identity is not None and scope.model_stops is not None and stops_experimental_route(failure, experimental=experimental):
+            if (
+                failure is not None
+                and identity is not None
+                and scope.model_stops is not None
+                and stops_experimental_route(failure, experimental=experimental)
+            ):
                 scope.model_stops(identity.model_id)
             self._observe_attempts(request, settled_turn=settled_turn, wire_attempt=wire_attempt, attempts=attempts, failure=failure)
 
@@ -1279,9 +1305,7 @@ class AgentRunner:
         refused: list[Exception] = []
         for attempt in attempts:
             try:
-                self._report_one(
-                    sink, request, stage=stage, base=base, attempt=attempt, identity=identity, post_teardown=post_teardown
-                )
+                self._report_one(sink, request, stage=stage, base=base, attempt=attempt, identity=identity, post_teardown=post_teardown)
             except Exception as error:  # noqa: BLE001 - offered every receipt first
                 refused.append(error)
         if refused:
@@ -1342,11 +1366,15 @@ class AgentRunner:
 
         if not _record_matches_request(record, request):
             return self._missing_plan_result(request)
-        result = self._apply_stored_plan(request=request, record=record, context=context, toolbox=toolbox, operation_control=operation_control)
+        result = self._apply_stored_plan(
+            request=request, record=record, context=context, toolbox=toolbox, operation_control=operation_control
+        )
         if record.cost_complete is not True:
             # Application carries the stored planning cost unchanged, including its incompleteness; a
             # legacy record without completeness is unverified, never complete (Plan 12.2 Task 11).
-            result = result.model_copy(update={"cost_complete": False, "unknown_cost_attempt_count": max(result.unknown_cost_attempt_count, 1)})
+            result = result.model_copy(
+                update={"cost_complete": False, "unknown_cost_attempt_count": max(result.unknown_cost_attempt_count, 1)}
+            )
         return result
 
     def _apply_stored_plan(
@@ -1372,9 +1400,7 @@ class AgentRunner:
         context = self._transition(context, AgentState.PLAN_READY)
         gate = _DirectiveGate(operation_control, run_id=request.run_id, phase="approved")
         self._register_known_effects(record.plan_text, gate)
-        tool_calls = self._execute_read_directives(
-            record.plan_text, workspace_root=request.workspace_root, toolbox=toolbox, gate=gate
-        )
+        tool_calls = self._execute_read_directives(record.plan_text, workspace_root=request.workspace_root, toolbox=toolbox, gate=gate)
         if gate.halted:
             return self._cancelled_execution_result(
                 request=request,
@@ -1417,7 +1443,14 @@ class AgentRunner:
                 plan_hash=record.plan_hash,
             )  # fmt: skip
         if gate.stopped is not None:
-            return self._test_stopped_result(request=request, stop=gate.stopped, tool_calls=tool_calls, mutation_count=mutation_count, total_cost_usd=record.cost_usd, plan_hash=record.plan_hash)
+            return self._test_stopped_result(
+                request=request,
+                stop=gate.stopped,
+                tool_calls=tool_calls,
+                mutation_count=mutation_count,
+                total_cost_usd=record.cost_usd,
+                plan_hash=record.plan_hash,
+            )
         if gate.halted:
             return self._cancelled_execution_result(
                 request=request,
@@ -1611,9 +1644,7 @@ class AgentRunner:
         operations: list[tuple[Any, str]] = []
         if directives.write is not None and self._is_safe_relative_path(directives.write.path):
             operations.append((DirectiveKind.WRITE, gate.operation_id("write", 0)))
-        operations.extend(
-            (DirectiveKind.TEST, gate.operation_id("test", ordinal)) for ordinal in range(len(directives.tests))
-        )
+        operations.extend((DirectiveKind.TEST, gate.operation_id("test", ordinal)) for ordinal in range(len(directives.tests)))
         gate.register(operations)
 
     def _execute_read_directives(
@@ -1645,7 +1676,7 @@ class AgentRunner:
                 started, read = _run_gated(
                     gate, kind, operation_id, partial(toolbox.read_file, target, requested=relative_path), effectful=False
                 )
-            except (OSError, UnicodeDecodeError):
+            except OSError, UnicodeDecodeError:
                 # _run_gated settled the READ failed_no_effect. A READ only informs: the plan's change was fixed at
                 # planning time. A WRITE or EDIT of the same file meets the failure in its own read and stops typed (#700).
                 continue
@@ -1779,9 +1810,7 @@ class AgentRunner:
             content = apply_edit_blocks(text, edit.blocks)
         except EditNotApplicable as failure:
             return not_applicable(failure.code)
-        write = partial(
-            toolbox.write_file, target, content, requested=edit.path, newline="", expected_sha256=edit.base_sha256
-        )
+        write = partial(toolbox.write_file, target, content, requested=edit.path, newline="", expected_sha256=edit.base_sha256)
         try:
             started, write_call = _run_gated(gate, DirectiveKind.WRITE, write_id, write, effectful=True)
         except WriteSourceChanged:
@@ -2029,9 +2058,7 @@ class AgentRunner:
             # Plan 12.2 Task 9: an attached turn selects from its exact text, never from a summary.
             selection_text = request.selection_text
         else:
-            selection_text = (
-                f"{request.conversation_envelope}\n{request.task}" if request.conversation_envelope else request.task
-            )
+            selection_text = f"{request.conversation_envelope}\n{request.task}" if request.conversation_envelope else request.task
         memory = getattr(context_packer, "memory", None)  # Plan 12.10: the turn's context index, when it has one
         workspace_context = self._turn_context(request, selection_text, context_packer)
         scope.history_dropped[:] = [len(workspace_context.history_omissions)]
@@ -2083,13 +2110,20 @@ class AgentRunner:
             else:
                 fitted = context_packer.fit(build)
                 fallback = workspace_context.fallback_text
-                if fitted is None and fallback is not None and context_text != fallback and not (halt_requested is not None and halt_requested()):
+                if (
+                    fitted is None
+                    and fallback is not None
+                    and context_text != fallback
+                    and not (halt_requested is not None and halt_requested())
+                ):
                     # Plan 12.15: the grown pack does not fit the route (an escalation can shrink it): the legacy pack from the same
                     # preparation, once, before refusing. It sends no extra request.
                     context_text = fallback
-                    fitted = context_packer.fit(_chat_builder(
-                        request, context_text, memory=memory, repo_map=repo_map, index_results=index_results, tools_open=tools_open
-                    ))
+                    fitted = context_packer.fit(
+                        _chat_builder(
+                            request, context_text, memory=memory, repo_map=repo_map, index_results=index_results, tools_open=tools_open
+                        )
+                    )
                     # recorded only once the legacy pack fits (a halt or gateway failure may still follow); the turn's own hook also
                     # records the legacy pack's files in lineage and /why (Codex CP3); a packer without one leaves it to the index
                     record = getattr(context_packer, "record_fit_retry", None) or getattr(memory, "record_fit_retry", None)
@@ -2104,7 +2138,11 @@ class AgentRunner:
                         return fail(stop_reason="CHAT_HALTED", status=AgentRunStatus.TERMINATED)
                     # A summary this turn may have stopped the shared route (#400; Codex round 41). Packers that
                     # predate the fact (test doubles) have none.
-                    stopped_text = CHAT_ROUTE_STOPPED_MESSAGES["CHAT_CONTEXT_CAPACITY_EXCEEDED"] if getattr(context_packer, "route_stopped", False) is True else None
+                    stopped_text = (
+                        CHAT_ROUTE_STOPPED_MESSAGES["CHAT_CONTEXT_CAPACITY_EXCEEDED"]
+                        if getattr(context_packer, "route_stopped", False) is True
+                        else None
+                    )
                     return fail(stop_reason="CHAT_CONTEXT_CAPACITY_EXCEEDED", output_text=stopped_text)
                 chat_input = fitted
             if halt_requested is not None and halt_requested():
@@ -2135,7 +2173,15 @@ class AgentRunner:
                 # No fifth round, and tool syntax is not an answer.
                 return fail(stop_reason="CHAT_SEARCH_LIMIT_REACHED")
             assert memory is not None  # `requests` is only ever parsed with one
-            ran = run_index_tools(requests, memory, toolbox, halted=halt_requested or (lambda: False), event_sink=self._event_sink, run_id=request.run_id, session_id=request.session_id)
+            ran = run_index_tools(
+                requests,
+                memory,
+                toolbox,
+                halted=halt_requested or (lambda: False),
+                event_sink=self._event_sink,
+                run_id=request.run_id,
+                session_id=request.session_id,
+            )
             calls.extend(ran.calls)
             index_results = keep_newest(index_results + ran.envelope)
             # A reply of only repeats has nothing new to look at, so the next call is the final one.
@@ -2162,8 +2208,11 @@ class AgentRunner:
         memory = getattr(context_packer, "memory", None)
         result: WorkspaceContextResult
         if memory is None:  # an engine-absent ACP turn selects from its decoded history, never its JSON envelope (#555)
-            prompt, text = ((request.workspace_selection.prompt, request.workspace_selection.text) if request.workspace_selection is not None
-                            else (request.task, selection_text))
+            prompt, text = (
+                (request.workspace_selection.prompt, request.workspace_selection.text)
+                if request.workspace_selection is not None
+                else (request.task, selection_text)
+            )
             result = assemble_workspace_context_for_prompt(request.workspace_root, task=text, prompt=prompt)
         else:
             result = memory.assemble(
@@ -2201,7 +2250,9 @@ class AgentRunner:
             # started provider attempt.
             bound = scope.route.bind(stage="answer", input_text=chat_input, stable_prefix=stable_prefix)
             if bound is None:
-                self._report_attempts(request, scope, settled_turn=ordinal, wire_attempt=1, attempts=(_NOT_SENT,), identity=scope.route.identity)
+                self._report_attempts(
+                    request, scope, settled_turn=ordinal, wire_attempt=1, attempts=(_NOT_SENT,), identity=scope.route.identity
+                )
                 return fail(stop_reason="CHAT_NOTICE_UNDELIVERED")
         from optimus.acp.lifecycle import DirectiveKind
 
@@ -2244,7 +2295,13 @@ class AgentRunner:
             # accounting-integrity error propagates out of the turn once everything was recorded.
             try:
                 attempts = self._account(
-                    request, scope, usage=getattr(exc, "gateway_usage", None), classify=_failure_classifier(exc), identity=identity, settled_turn=ordinal, failure=exc
+                    request,
+                    scope,
+                    usage=getattr(exc, "gateway_usage", None),
+                    classify=_failure_classifier(exc),
+                    identity=identity,
+                    settled_turn=ordinal,
+                    failure=exc,
                 )
             except Exception:
                 complete("cost_unknown")
@@ -2276,7 +2333,14 @@ class AgentRunner:
             return fail(stop_reason="CHAT_GATEWAY_FAILURE", output_text=text("CHAT_GATEWAY_FAILURE"), total_cost_usd=known)
 
         complete("succeeded")
-        attempts = self._account(request, scope, usage=response.gateway_usage, classify=lambda: attempts_from_response(response), identity=identity, settled_turn=ordinal)
+        attempts = self._account(
+            request,
+            scope,
+            usage=response.gateway_usage,
+            classify=lambda: attempts_from_response(response),
+            identity=identity,
+            settled_turn=ordinal,
+        )
         total_cost_usd = response.gateway_usage.cost_usd
         overall_cost = prior_cost + total_cost_usd
         # A routed success can follow an earlier attempt whose cost is unknown; it stays unknown.
@@ -2306,11 +2370,17 @@ class AgentRunner:
             # Ended by a content filter or provider error: not shown as an answer at all (operator
             # decision 2026-10-02, Claude and Codex concurring). The receipt above is kept.
             return fail(
-                stop_reason="CHAT_OUTPUT_UNFINISHED", total_cost_usd=total_cost_usd, cost_complete=not unknown, unknown_cost_attempt_count=unknown
+                stop_reason="CHAT_OUTPUT_UNFINISHED",
+                total_cost_usd=total_cost_usd,
+                cost_complete=not unknown,
+                unknown_cost_attempt_count=unknown,
             )
         if not answer:
             return fail(
-                stop_reason="CHAT_EMPTY_ANSWER", total_cost_usd=total_cost_usd, cost_complete=not unknown, unknown_cost_attempt_count=unknown
+                stop_reason="CHAT_EMPTY_ANSWER",
+                total_cost_usd=total_cost_usd,
+                cost_complete=not unknown,
+                unknown_cost_attempt_count=unknown,
             )
         return _ChatReply(answer, total_cost_usd, unknown)
 
@@ -2416,6 +2486,7 @@ def _bind_edit(plan_text: str, edit: AgentEditDirective, workspace_root: Path, e
 
 def _reads_as_main(plan_text: str) -> bool:
     """#711: main's grammar (no quoted paths) reads the plan exactly as the current one does, or fails as it does."""
+
     def outcome(quoted_paths: bool) -> object:
         try:
             return parse_agent_plan(plan_text, quoted_paths=quoted_paths)

@@ -29,8 +29,10 @@ def test_markdown_in_a_label_is_escaped_not_stripped() -> None:
     assert memory_notices.escape_label("**bold** [a](b) `c` <i> #h") == r"\*\*bold\*\* \[a\]\(b\) \`c\` \<i\> \#h"
 
 
-@pytest.mark.parametrize(("text", "shown"), [("see http://x.test", r"see http\[:\]//x\.test"), ("HTTPS://a", r"HTTPS\[:\]//a"),
-                                             ("www.example.test", r"www\[\.\]example\.test")])
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [("see http://x.test", r"see http\[:\]//x\.test"), ("HTTPS://a", r"HTTPS\[:\]//a"), ("www.example.test", r"www\[\.\]example\.test")],
+)
 def test_a_web_address_in_a_label_cannot_become_a_link(text: str, shown: str) -> None:
     assert memory_notices.escape_label(text) == shown
 
@@ -58,10 +60,22 @@ def test_a_card_uses_the_reserved_id_and_carries_the_citation() -> None:
 def test_the_probe_answers_without_a_network_and_emits_the_real_cards(tmp_path: Path) -> None:
     """Z0's agent, run as Zed runs it, over stdio, with sockets refused: the session, the first-response brief, cards and `/welcome`."""
     log = tmp_path / "z0.jsonl"
-    lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
-             {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}},
-             {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": "z0-session", "prompt": [{"type": "text", "text": "hi"}]}},
-             {"jsonrpc": "2.0", "id": 4, "method": "session/prompt", "params": {"sessionId": "z0-session", "prompt": [{"type": "text", "text": "/welcome"}]}}]
+    lines = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+        {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "session/prompt",
+            "params": {"sessionId": "z0-session", "prompt": [{"type": "text", "text": "hi"}]},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "session/prompt",
+            "params": {"sessionId": "z0-session", "prompt": [{"type": "text", "text": "/welcome"}]},
+        },
+    ]
     # asyncio's own self-pipe connects to a port this process bound; anything else, and any name lookup, is refused
     no_network = (
         "import sys\nbound = []\n"
@@ -73,15 +87,30 @@ def test_the_probe_answers_without_a_network_and_emits_the_real_cards(tmp_path: 
         "sys.addaudithook(guard)\n"
     )
     probe = Path(__file__).resolve().parents[3] / "tools" / "plan12_memory" / "m3_notice_probe.py"
-    run = subprocess.run([sys.executable, "-c", no_network + f"import runpy, sys; sys.argv = ['probe', '--log', {str(log)!r}]; runpy.run_path({str(probe)!r}, run_name='__main__')"],
-                         input="".join(json.dumps(line) + "\n" for line in lines).encode(), capture_output=True, timeout=60, check=True,
-                         env=child_keyring.environment(os.environ))
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            no_network
+            + f"import runpy, sys; sys.argv = ['probe', '--log', {str(log)!r}]; runpy.run_path({str(probe)!r}, run_name='__main__')",
+        ],
+        input="".join(json.dumps(line) + "\n" for line in lines).encode(),
+        capture_output=True,
+        timeout=60,
+        check=True,
+        env=child_keyring.environment(os.environ),
+    )
     replies = [json.loads(line) for line in run.stdout.splitlines()]
     assert {reply.get("id") for reply in replies if "result" in reply} == {1, 2, 3, 4}
-    cards = [reply["params"]["update"] for reply in replies if reply.get("params", {}).get("update", {}).get("sessionUpdate") == "tool_call"]
+    cards = [
+        reply["params"]["update"] for reply in replies if reply.get("params", {}).get("update", {}).get("sessionUpdate") == "tool_call"
+    ]
     assert [card["toolCallId"] for card in cards] == ["memory/e-z0-saved", "memory/e-z0-pending"]
-    texts = [reply["params"]["update"]["content"]["text"] for reply in replies
-             if reply.get("params", {}).get("update", {}).get("sessionUpdate") == "agent_message_chunk"]
+    texts = [
+        reply["params"]["update"]["content"]["text"]
+        for reply in replies
+        if reply.get("params", {}).get("update", {}).get("sessionUpdate") == "agent_message_chunk"
+    ]
     assert texts[1].startswith("Welcome back.") and texts[-1].startswith("Welcome back.")  # first response and /welcome
     assert all("\u202e" not in card["title"] for card in cards)
     assert log.read_text(encoding="utf-8").count('"direction": "in"') == 4

@@ -51,9 +51,7 @@ class DeferredObligationStatus(StrEnum):
 
 
 def _digest(value: object) -> str:
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,12 +95,14 @@ class _DurableSymbolVisitor(ast.NodeVisitor):
     def _record(self, target: ast.expr, node: ast.Assign | ast.AnnAssign) -> None:
         if not isinstance(target, ast.Name) or target.id not in _REQUIRED_SYMBOLS:
             return
-        self.symbols.append(DurableSymbol(
-            path=self.path,
-            line=node.lineno,
-            symbol=target.id,
-            evidence_digest=_digest({"path": self.path, "line": node.lineno, "symbol": target.id}),
-        ))
+        self.symbols.append(
+            DurableSymbol(
+                path=self.path,
+                line=node.lineno,
+                symbol=target.id,
+                evidence_digest=_digest({"path": self.path, "line": node.lineno, "symbol": target.id}),
+            )
+        )
 
     def visit_Assign(self, node: ast.Assign) -> None:
         for target in node.targets:
@@ -228,7 +228,10 @@ def _distinct_plan_heads(intake: Mapping[str, Any]) -> tuple[str, ...]:
 
 
 def evaluate_binding_presence_gate(
-    *, intake: Mapping[str, Any], merged: SourceTree, overlay: SourceTree,
+    *,
+    intake: Mapping[str, Any],
+    merged: SourceTree,
+    overlay: SourceTree,
 ) -> BindingPresenceDecision:
     binding_commit = intake.get("binding_commit")
     reconciliation = intake.get("baseline_reconciliation_status")
@@ -395,18 +398,12 @@ class SessionLeaseEvidenceRecord:
             raise ValueError("H10 record gate outcome disagrees with its decision")
         if self.classification is not self.binding_presence.classification:
             raise ValueError("H10 classification disagrees with its gate decision")
-        expected_scope = (
-            BaselineScope.OVERLAY
-            if self.classification is Classification.PROVISIONAL_OVERLAY
-            else BaselineScope.MERGED
-        )
+        expected_scope = BaselineScope.OVERLAY if self.classification is Classification.PROVISIONAL_OVERLAY else BaselineScope.MERGED
         if self.baseline_scope is not expected_scope:
             raise ValueError("H10 baseline scope disagrees with classification")
         if self.executed_predicate_count != 0 or self.runtime_predicates_executed or self.live_redis_predicates_executed:
             raise ValueError("H10 scoped-out record cannot claim executed runtime evidence")
-        if tuple(item.to_dict() for item in self.deferred_obligations) != tuple(
-            item.to_dict() for item in _deferred_obligations()
-        ):
+        if tuple(item.to_dict() for item in self.deferred_obligations) != tuple(item.to_dict() for item in _deferred_obligations()):
             raise ValueError("H10 deferred obligation set is incomplete")
 
     @property
@@ -460,8 +457,12 @@ class SessionLeaseEvidenceRecord:
 
 
 def session_lease_gate_record(
-    *, intake: Mapping[str, Any], merged: SourceTree, overlay: SourceTree,
-    merged_commit: str, overlay_commit: str,
+    *,
+    intake: Mapping[str, Any],
+    merged: SourceTree,
+    overlay: SourceTree,
+    merged_commit: str,
+    overlay_commit: str,
 ) -> SessionLeaseEvidenceRecord:
     intake_merged = intake.get("merged_baseline")
     intake_overlay = intake.get("runtime_overlay")
@@ -476,11 +477,7 @@ def session_lease_gate_record(
     decision = evaluate_binding_presence_gate(intake=intake, merged=merged, overlay=overlay)
     if decision.outcome is BindingGateOutcome.BINDING_PRESENT:
         raise ValueError("H10 binding-present execution requires Steps 2-6 and cannot use the scoped-out builder")
-    baseline_scope = (
-        BaselineScope.OVERLAY
-        if decision.classification is Classification.PROVISIONAL_OVERLAY
-        else BaselineScope.MERGED
-    )
+    baseline_scope = BaselineScope.OVERLAY if decision.classification is Classification.PROVISIONAL_OVERLAY else BaselineScope.MERGED
     gate_digest = _digest(decision.to_dict())
     return SessionLeaseEvidenceRecord(
         record_id="ER-H10-SESSION-LEASE-GATE",
@@ -516,10 +513,7 @@ def _finding(record: SessionLeaseEvidenceRecord) -> Finding:
         subject="Durable session lease and retention path lacks a nominated binding integration tree",
         classification=record.classification,
         baseline_scope=record.baseline_scope,
-        symbols=tuple(
-            f"{item.path}:{item.line}:{item.symbol}"
-            for item in record.binding_presence.overlay_symbols
-        ),
+        symbols=tuple(f"{item.path}:{item.line}:{item.symbol}" for item in record.binding_presence.overlay_symbols),
         evidence=(evidence,),
         owner=_OWNER,
         ruling=(
@@ -529,8 +523,12 @@ def _finding(record: SessionLeaseEvidenceRecord) -> Finding:
 
 
 def build_h10_audit_artifact(
-    *, merged: SourceTree, overlay: SourceTree, intake: Mapping[str, Any],
-    merged_commit: str, overlay_commit: str,
+    *,
+    merged: SourceTree,
+    overlay: SourceTree,
+    intake: Mapping[str, Any],
+    merged_commit: str,
+    overlay_commit: str,
     replay: "SealedObservations",
 ) -> AuditArtifact:
     from .queue_policy import build_h9_audit_artifact

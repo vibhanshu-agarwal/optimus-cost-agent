@@ -61,8 +61,14 @@ def _lease_lock(project: str, owner: str) -> Any:
 
 
 class GatewayMemoryStore:
-    def __init__(self, settings: OptimusGatewaySettings, *, project: str, owner: str,
-                 post: Callable[..., Callable[[bytes], tuple[int, Any]]] = gateway_post) -> None:
+    def __init__(
+        self,
+        settings: OptimusGatewaySettings,
+        *,
+        project: str,
+        owner: str,
+        post: Callable[..., Callable[[bytes], tuple[int, Any]]] = gateway_post,
+    ) -> None:
         self.project = project
         self._owner = owner
         self._post = post(settings, timeout=msc.DEADLINE_SECONDS + 2.0, path=msc.PATH)
@@ -116,12 +122,25 @@ class GatewayMemoryStore:
 
     def append(self, token: int, candidate: MemoryCandidate, draft: EventDraft) -> MemoryCommitResult:
         key = digest(f"{candidate.idempotency_key}\0{draft.item}\0{draft.expected_version}")
-        event = {"event_id": f"e-{key[:24]}", "item": draft.item, "version": draft.expected_version + 1, "action": draft.action,
-                 "trust": draft.trust, "status": draft.status, "kind": draft.kind, "scope": draft.scope, "title": draft.title,
-                 "statement": draft.statement, "anchors": list(draft.anchors), "lineage": list(draft.lineage), "valid_from_ms": 0,
-                 "valid_until_ms": 0}
-        reply = self.call("append", project=self.project, token=token, expected_version=draft.expected_version, idempotency_key=key,
-                          event=event)
+        event = {
+            "event_id": f"e-{key[:24]}",
+            "item": draft.item,
+            "version": draft.expected_version + 1,
+            "action": draft.action,
+            "trust": draft.trust,
+            "status": draft.status,
+            "kind": draft.kind,
+            "scope": draft.scope,
+            "title": draft.title,
+            "statement": draft.statement,
+            "anchors": list(draft.anchors),
+            "lineage": list(draft.lineage),
+            "valid_from_ms": 0,
+            "valid_until_ms": 0,
+        }
+        reply = self.call(
+            "append", project=self.project, token=token, expected_version=draft.expected_version, idempotency_key=key, event=event
+        )
         result = MemoryCommitResult(reply["event_id"], reply["item"], reply["version"], reply["durable_state"], reply["projection_state"])
         self._heard(draft.action, result.item, result.durable_state)
         return result
@@ -130,11 +149,25 @@ class GatewayMemoryStore:
         """Plan 12.16: the Gate's supersede_duplicate draft. Its key binds the loser's version and the keeper reference, so a
         replay can only repeat this exact decision; the store checks both items again under its fence."""
         key = digest(f"plan12-memory-supersede/v1\0{draft.item}\0{draft.expected_version}\0{draft.lineage[0]}")
-        event = {"event_id": f"e-{key[:24]}", "item": draft.item, "version": draft.expected_version + 1, "action": draft.action,
-                 "trust": draft.trust, "status": draft.status, "kind": draft.kind, "scope": draft.scope, "title": "", "statement": "",
-                 "anchors": [], "lineage": list(draft.lineage), "valid_from_ms": 0, "valid_until_ms": 0}
-        reply = self.call("append", project=self.project, token=token, expected_version=draft.expected_version, idempotency_key=key,
-                          event=event)
+        event = {
+            "event_id": f"e-{key[:24]}",
+            "item": draft.item,
+            "version": draft.expected_version + 1,
+            "action": draft.action,
+            "trust": draft.trust,
+            "status": draft.status,
+            "kind": draft.kind,
+            "scope": draft.scope,
+            "title": "",
+            "statement": "",
+            "anchors": [],
+            "lineage": list(draft.lineage),
+            "valid_from_ms": 0,
+            "valid_until_ms": 0,
+        }
+        reply = self.call(
+            "append", project=self.project, token=token, expected_version=draft.expected_version, idempotency_key=key, event=event
+        )
         result = MemoryCommitResult(reply["event_id"], reply["item"], reply["version"], reply["durable_state"], reply["projection_state"])
         self._heard(draft.action, result.item, result.durable_state)
         return result
@@ -161,8 +194,12 @@ class GatewayMemoryStore:
     def page_at(self, scope: str, *, limit: int, cursor: str | None = None) -> tuple[list[StoredEvent], str | None, str, str | None]:
         """`page`, plus the stream's restore epoch the page was answered from (Plan 12.16, Codex CP1 finding 1)."""
         reply = self.call("list", project=self.project, scope=scope, limit=limit, **({"cursor": cursor} if cursor else {}))
-        return ([StoredEvent.from_record(self.project, record) for record in reply["items"]], reply["cursor"], str(reply["watermark"]),
-                None if "epoch" not in reply else str(reply["epoch"]))
+        return (
+            [StoredEvent.from_record(self.project, record) for record in reply["items"]],
+            reply["cursor"],
+            str(reply["watermark"]),
+            None if "epoch" not in reply else str(reply["epoch"]),
+        )
 
     def history(self, item: str, *, limit: int, before: int | None = None) -> tuple[list[dict[str, Any]], bool]:
         """One page of an item's versions, newest first, and whether older ones remain (Q4)."""
@@ -172,10 +209,21 @@ class GatewayMemoryStore:
     def checkpoint(self, token: int, point: ContinuationCheckpoint, *, episode: dict[str, Any] | None = None) -> CheckpointResult:
         """One settled turn's continuation checkpoint, under the project's lease; a retry of the same one replays it. `episode`
         (Plan 12.16) is the turn's checked summary for the plaintext task archive; the Gateway keeps it out of Redis."""
-        reply = self.call("checkpoint", project=self.project, token=token, checkpoint=point.to_record(),
-                          **({"episode": episode} if episode is not None else {}))
-        return CheckpointResult(reply["session"], reply["sequence"], reply["stream_id"], reply["durable_state"], reply["projection_state"],
-                                bool(reply.get("replayed", False)))
+        reply = self.call(
+            "checkpoint",
+            project=self.project,
+            token=token,
+            checkpoint=point.to_record(),
+            **({"episode": episode} if episode is not None else {}),
+        )
+        return CheckpointResult(
+            reply["session"],
+            reply["sequence"],
+            reply["stream_id"],
+            reply["durable_state"],
+            reply["projection_state"],
+            bool(reply.get("replayed", False)),
+        )
 
     def checkpoints(self, *, limit: int, branch: str | None = None, worktree: str | None = None) -> list[StoredCheckpoint]:
         """The project's newest confirmed checkpoints, newest first: all of them, or one branch's, or one branch and worktree's."""
@@ -213,9 +261,19 @@ class GatewayMemoryStore:
     def record_outcome(self, token: int, outcome: Any) -> bool:
         """Plan 12.16: one verified outcome (`memory_learning.Outcome`) under the project's lease. True only once the store
         confirmed it on disk; a stale version raises MemoryStoreRefused("OUTCOME_STALE")."""
-        reply = self.call("record_outcome", project=self.project, token=token, item=outcome.item, version=outcome.version,
-                          run_id=outcome.run_id, verdict=outcome.verdict, settled_at_ms=outcome.settled_at_ms,
-                          stream_id=outcome.stream_id, credit=outcome.credit, epoch=outcome.epoch)
+        reply = self.call(
+            "record_outcome",
+            project=self.project,
+            token=token,
+            item=outcome.item,
+            version=outcome.version,
+            run_id=outcome.run_id,
+            verdict=outcome.verdict,
+            settled_at_ms=outcome.settled_at_ms,
+            stream_id=outcome.stream_id,
+            credit=outcome.credit,
+            epoch=outcome.epoch,
+        )
         return reply.get("durable_state") == "confirmed"
 
     def outcomes(self, items: Sequence[str]) -> dict[str, Any]:
@@ -227,8 +285,12 @@ class GatewayMemoryStore:
         """The same proven read, plus each requested active agent item's current (version, stream position), the stream's
         restore epoch (Codex CP1 finding 4) and whether this Gateway ranks by strength now (Codex CP3 review, new 3)."""
         reply = self.call("outcomes", project=self.project, items=list(items))
-        return (dict(reply["outcomes"]), {item: (int(at[0]), str(at[1])) for item, at in reply["current"].items()},
-                str(reply["epoch"]), reply.get("strength_ranking") is True)
+        return (
+            dict(reply["outcomes"]),
+            {item: (int(at[0]), str(at[1])) for item, at in reply["current"].items()},
+            str(reply["epoch"]),
+            reply.get("strength_ranking") is True,
+        )
 
     def user_items(self, scope: str, *, limit: int) -> list[ExistingItem]:
         """Live user-authored items in one scope, for a retraction to name; at most `limit`, never the payloads."""
@@ -236,8 +298,11 @@ class GatewayMemoryStore:
         cursor: str | None = None
         while len(found) < limit:
             reply = self.call("list", project=self.project, scope=scope, limit=msc.MAX_LIST, **({"cursor": cursor} if cursor else {}))
-            found += [ExistingItem(record["item"], record["title"]) for record in reply["items"]
-                      if record["trust"] == "user-authored" and record["status"] in ("active", "reverify")]
+            found += [
+                ExistingItem(record["item"], record["title"])
+                for record in reply["items"]
+                if record["trust"] == "user-authored" and record["status"] in ("active", "reverify")
+            ]
             cursor = reply["cursor"]
             if cursor is None:
                 break

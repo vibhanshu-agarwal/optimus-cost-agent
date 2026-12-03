@@ -92,6 +92,7 @@ class PreToolGuard:
     :ivar mcp_trust_registry: Trust registry for validating MCP tool calls, if applicable.
     :type mcp_trust_registry: MCPTrustRegistry | None
     """
+
     def __init__(
         self,
         *,

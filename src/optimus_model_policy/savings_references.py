@@ -36,8 +36,17 @@ from optimus_model_policy.registry import (
     _parse_yaml,
 )
 
-__all__ = ["Benchmark", "CategoryPrices", "Reference", "ReferenceSet", "RuleSource", "Source", "load_references",
-           "packaged_references", "parse_references"]
+__all__ = [
+    "Benchmark",
+    "CategoryPrices",
+    "Reference",
+    "ReferenceSet",
+    "RuleSource",
+    "Source",
+    "load_references",
+    "packaged_references",
+    "parse_references",
+]
 
 SNAPSHOT_VERSION = "savings-reference-v1"
 TOKENS_PER_PRICE_UNIT = Decimal(1_000_000)  # the one supported unit: USD per million tokens

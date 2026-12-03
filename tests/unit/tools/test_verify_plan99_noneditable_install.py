@@ -32,12 +32,8 @@ def test_select_wheel_requires_exactly_one_wheel(tmp_path):
 
 
 def test_installed_script_path_uses_scripts_on_windows_and_bin_on_posix(tmp_path):
-    assert installed_script_path(tmp_path / "venv", "optimus-agent", windows=True) == (
-        tmp_path / "venv" / "Scripts" / "optimus-agent.exe"
-    )
-    assert installed_script_path(tmp_path / "venv", "optimus-agent", windows=False) == (
-        tmp_path / "venv" / "bin" / "optimus-agent"
-    )
+    assert installed_script_path(tmp_path / "venv", "optimus-agent", windows=True) == (tmp_path / "venv" / "Scripts" / "optimus-agent.exe")
+    assert installed_script_path(tmp_path / "venv", "optimus-agent", windows=False) == (tmp_path / "venv" / "bin" / "optimus-agent")
 
 
 def test_offline_commands_build_isolated_environment_without_editable_install(tmp_path):
@@ -89,9 +85,7 @@ def test_sanitized_evidence_rejects_secret_values():
         )
 
 
-def test_live_prerequisites_check_acpx_redis_and_credentials(
-    tmp_path, monkeypatch
-):
+def test_live_prerequisites_check_acpx_redis_and_credentials(tmp_path, monkeypatch):
     (tmp_path / ".env.gateway").write_text("OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET=omitted\n")  # pragma: allowlist secret - placeholder
 
     class ReachableSocket:
@@ -133,7 +127,7 @@ def test_live_prerequisites_check_acpx_redis_and_credentials(
 
 
 _OPTIONS = '[{"optionId":"approve","kind":"allow_once"},{"optionId":"cancel","kind":"reject_once"}]'
-_REQUEST = '{"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{"options":' + _OPTIONS + '}}'
+_REQUEST = '{"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{"options":' + _OPTIONS + "}}"
 _APPROVED = '{"jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"selected","optionId":"approve"}}}'
 _PERMISSION = _REQUEST + "\n" + _APPROVED
 _END_TURN = '{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}'
@@ -166,7 +160,7 @@ def test_a_request_that_was_not_approved_is_not_approval_evidence(reply):
 @pytest.mark.parametrize("kind", ["allow_typo", "allowed", "reject_once", ""])
 def test_only_an_allow_once_or_allow_always_option_counts_as_approval(kind):
     options = '[{"optionId":"approve","kind":"' + kind + '"}]'
-    request = '{"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{"options":' + options + '}}'
+    request = '{"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{"options":' + options + "}}"
     with pytest.raises(VerificationError, match="permission"):
         parse_live_output(f"{request}\n{_APPROVED}\n{_END_TURN}\n")
     always = request.replace(f'"kind":"{kind}"', '"kind":"allow_always"')
@@ -231,6 +225,7 @@ def test_live_acpx_command_uses_posix_cwd_and_names_the_wrapper_through_agent_co
     assert 'agent_config(workspace, "optimus-plan99", [str(wrapper)])' in source
     assert "wrapper.as_posix()" not in source
 
+
 # --- Plan 12.2 Task 12: packaged extraction --------------------------------------------------------
 
 
@@ -272,8 +267,15 @@ def test_the_extraction_probe_reports_a_clean_engine_import_and_is_caught_in_a_c
 
     script = tmp_path / "probe.py"
     script.write_text(verifier.EXTRACTION_PROBE, encoding="utf-8")
-    result = subprocess.run([sys.executable, str(script)], cwd=tmp_path, capture_output=True, text=True, check=True, timeout=120,
-                            env=child_keyring.environment(os.environ))
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+        env=child_keyring.environment(os.environ),
+    )
     values = json.loads(result.stdout)
 
     assert values["host_modules_after_engine_import"] == []
@@ -290,8 +292,15 @@ def test_the_extraction_probe_detects_a_host_package_loaded_with_the_engine(tmp_
 
     script = tmp_path / "tainted_probe.py"
     script.write_text("import optimus.acp.conversation\n" + verifier.EXTRACTION_PROBE, encoding="utf-8")
-    result = subprocess.run([sys.executable, str(script)], cwd=tmp_path, capture_output=True, text=True, check=True, timeout=120,
-                            env=child_keyring.environment(os.environ))
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+        env=child_keyring.environment(os.environ),
+    )
     values = json.loads(result.stdout)
 
     assert "optimus" in values["host_modules_after_engine_import"]

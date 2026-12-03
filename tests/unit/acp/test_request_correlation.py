@@ -76,5 +76,5 @@ def test_legacy_trace_keeps_its_envelope_and_omits_request_lifecycle(tmp_path):
     with observe_request(RequestCorrelation("test", "framed", "optimus.ping")) as seen:
         acp_debug_log(location="test:legacy", message="legacy record")
         seen.returned(has_error=False)
-    line, = path.read_text(encoding="utf-8").splitlines()
+    (line,) = path.read_text(encoding="utf-8").splitlines()
     assert set(json.loads(line)) == {"sessionId", "timestamp", "location", "message", "data", "hypothesisId", "runId"}

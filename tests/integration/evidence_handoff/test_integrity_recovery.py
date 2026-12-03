@@ -98,10 +98,7 @@ def integrity_harness(tmp_path: Path):
         assert started.backend_id == "docker"
         instance_id = started.ledger_instance_id
         assert instance_id
-        conninfo = (
-            f"host=127.0.0.1 port={port} user=handoff password={password} "
-            "dbname=postgres connect_timeout=5"
-        )
+        conninfo = f"host=127.0.0.1 port={port} user=handoff password={password} dbname=postgres connect_timeout=5"
         apply_migrations(conninfo)
         store = PostgresLedgerStore(conninfo=conninfo, ledger_instance_id=instance_id)
         store.ensure_instance_metadata()
@@ -240,12 +237,8 @@ def test_chain_break_latches_survives_restart_and_blocks_append(integrity_harnes
     from evidence_handoff_runtime.integrity import IntegrityMonitor
     from evidence_handoff_runtime.store import PostgresLedgerStore
 
-    restarted_store = PostgresLedgerStore(
-        conninfo=h.conninfo, ledger_instance_id=h.store._ledger_instance_id
-    )
-    restarted_monitor = IntegrityMonitor(
-        store=restarted_store, control_root=h.control_root, lifecycle=restarted_manager
-    )
+    restarted_store = PostgresLedgerStore(conninfo=h.conninfo, ledger_instance_id=h.store._ledger_instance_id)
+    restarted_monitor = IntegrityMonitor(store=restarted_store, control_root=h.control_root, lifecycle=restarted_manager)
     status = restarted_manager.status()
     assert status.summary_code == "ledger_integrity_failed"
     assert status.integrity_incident is not None
@@ -266,9 +259,7 @@ def test_chain_break_latches_survives_restart_and_blocks_append(integrity_harnes
         ("rollback_divergence", "rollback_divergence", 2),
     ],
 )
-def test_induced_failure_classes_latch(
-    integrity_harness, corrupt: str, cause: str, safe_boundary: int
-) -> None:
+def test_induced_failure_classes_latch(integrity_harness, corrupt: str, cause: str, safe_boundary: int) -> None:
     import psycopg
 
     from evidence_handoff_runtime.integrity import IntegrityCause, LedgerIntegrityError
@@ -281,9 +272,7 @@ def test_induced_failure_classes_latch(
     with psycopg.connect(h.conninfo) as conn:
         if corrupt == "sequence_duplicate":
             conn.execute("ALTER TABLE evidence_handoff_entries DROP CONSTRAINT IF EXISTS evidence_handoff_entries_sequence_key")
-            conn.execute(
-                "ALTER TABLE evidence_handoff_entries DROP CONSTRAINT IF EXISTS evidence_handoff_entries_pkey"
-            )
+            conn.execute("ALTER TABLE evidence_handoff_entries DROP CONSTRAINT IF EXISTS evidence_handoff_entries_pkey")
             row = conn.execute(
                 "SELECT * FROM evidence_handoff_entries WHERE ledger_instance_id = %s AND sequence = 2",
                 (instance_id,),

@@ -39,14 +39,24 @@ def _service(store: _Store, **kwargs: Any) -> memory_store.MemoryStoreService:
 class _Redis:
     """The few replies verification and capabilities read; any other command fails the test."""
 
-    def __init__(self, *, aof: bool = True, policy: str = "noeviction", stored: bytes | None = None, keys: int = 0,
-                 waitaof: Any = (1, 0), used: int = 10 * 1024 * 1024) -> None:
+    def __init__(
+        self,
+        *,
+        aof: bool = True,
+        policy: str = "noeviction",
+        stored: bytes | None = None,
+        keys: int = 0,
+        waitaof: Any = (1, 0),
+        used: int = 10 * 1024 * 1024,
+    ) -> None:
         self.aof, self.policy, self.stored, self.keys, self.waitaof, self.used = aof, policy, stored, keys, waitaof, used
         self.writes: list[tuple[str, str]] = []
 
     def info(self, section: str) -> dict[str, Any]:
-        sections: dict[str, dict[str, Any]] = {"persistence": {"aof_enabled": int(self.aof)},
-                                               "memory": {"maxmemory_policy": self.policy, "used_memory": self.used}}
+        sections: dict[str, dict[str, Any]] = {
+            "persistence": {"aof_enabled": int(self.aof)},
+            "memory": {"maxmemory_policy": self.policy, "used_memory": self.used},
+        }
         return sections[section]
 
     def get(self, key: str) -> bytes | None:
@@ -112,12 +122,14 @@ def test_a_store_already_marked_as_ours_is_served_without_writing() -> None:
 
 @pytest.mark.parametrize(
     ("client", "code"),
-    [(_Redis(aof=False), "MEMORY_STORE_CONFIGURATION_UNEXPECTED"),
-     (_Redis(policy="allkeys-lru"), "MEMORY_STORE_CONFIGURATION_UNEXPECTED"),
-     (_Redis(keys=3), "MEMORY_STORE_UNIDENTIFIED_DATA"),
-     (_Redis(stored=b"optimus-memory-store-other"), "MEMORY_STORE_RESOURCE_MISMATCH"),
-     (_Redis(waitaof=(0, 0)), "MEMORY_STORE_FSYNC_UNCONFIRMED"),
-     (_Redis(waitaof="OK"), "MEMORY_STORE_WAITAOF_UNEXPECTED")],
+    [
+        (_Redis(aof=False), "MEMORY_STORE_CONFIGURATION_UNEXPECTED"),
+        (_Redis(policy="allkeys-lru"), "MEMORY_STORE_CONFIGURATION_UNEXPECTED"),
+        (_Redis(keys=3), "MEMORY_STORE_UNIDENTIFIED_DATA"),
+        (_Redis(stored=b"optimus-memory-store-other"), "MEMORY_STORE_RESOURCE_MISMATCH"),
+        (_Redis(waitaof=(0, 0)), "MEMORY_STORE_FSYNC_UNCONFIRMED"),
+        (_Redis(waitaof="OK"), "MEMORY_STORE_WAITAOF_UNEXPECTED"),
+    ],
     ids=["aof-off", "evicting", "populated-unmarked", "another-resource", "no-fsync", "odd-waitaof"],
 )
 def test_a_store_that_cannot_keep_acknowledged_writes_is_refused(client: _Redis, code: str) -> None:
@@ -133,8 +145,15 @@ def test_populated_unidentified_data_is_never_marked() -> None:
 def test_capabilities_reports_only_counts_and_flags() -> None:
     store = memory_store.MemoryStore(_Redis(used=100 * 1024 * 1024), _Redis(), admission_ceiling_mb=384, cursor_key=b"k")  # type: ignore[arg-type]
     reply = store.dispatch(msc.parse_request(_CAPS))
-    assert reply == {"status": "ok", "schema_version": 1, "durable": True, "admitting": True, "used_mb": 100, "admission_ceiling_mb": 384,
-                     "strength_ranking": False}
+    assert reply == {
+        "status": "ok",
+        "schema_version": 1,
+        "durable": True,
+        "admitting": True,
+        "used_mb": 100,
+        "admission_ceiling_mb": 384,
+        "strength_ranking": False,
+    }
     full = memory_store.MemoryStore(_Redis(used=384 * 1024 * 1024), _Redis(), admission_ceiling_mb=384, cursor_key=b"k")  # type: ignore[arg-type]
     assert full.dispatch(msc.parse_request(_CAPS))["admitting"] is False
     ranked = memory_store.MemoryStore(_Redis(), _Redis(), admission_ceiling_mb=384, cursor_key=b"k", strength_ranking=True)  # type: ignore[arg-type]
@@ -205,7 +224,9 @@ def test_an_outage_makes_the_store_prove_itself_again() -> None:
 
 
 def _config_for(port: int = 9) -> MemoryStoreConfig:
-    return MemoryStoreConfig("optimus-memory-store-x", "redis@sha256:" + "0" * 64, "c1", "v1", "127.0.0.1", port, "u", "n", 512, 384, "0" * 64)
+    return MemoryStoreConfig(
+        "optimus-memory-store-x", "redis@sha256:" + "0" * 64, "c1", "v1", "127.0.0.1", port, "u", "n", 512, 384, "0" * 64
+    )
 
 
 def test_a_missing_password_serves_a_stable_refusal() -> None:
@@ -254,7 +275,10 @@ def test_the_route_authenticates_first_and_serves_the_closed_operation() -> None
         assert _post(host, port, _CAPS, token="wrong") == (401, msc.error_body("UNAUTHORIZED"))
         assert store.calls == 0
         assert _post(host, port, b'{"op": "nope"}', token=config.shared_secret) == (400, msc.error_body("REQUEST_INVALID"))
-        assert _declared_only(host, port, msc.MAX_REQUEST_BYTES + 1, token=config.shared_secret) == (413, msc.error_body("REQUEST_TOO_LARGE"))
+        assert _declared_only(host, port, msc.MAX_REQUEST_BYTES + 1, token=config.shared_secret) == (
+            413,
+            msc.error_body("REQUEST_TOO_LARGE"),
+        )
         assert _post(host, port, _CAPS, token=config.shared_secret) == (200, {"status": "ok"})
     finally:
         server.shutdown()

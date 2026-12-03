@@ -57,19 +57,11 @@ class CompositeGateResult:
 
     @property
     def failed_gate_names(self) -> tuple[str, ...]:
-        return tuple(
-            result.name
-            for result in self.results
-            if result.required and result.status in {GateStatus.FAIL, GateStatus.ERROR}
-        )
+        return tuple(result.name for result in self.results if result.required and result.status in {GateStatus.FAIL, GateStatus.ERROR})
 
     @property
     def warning_gate_names(self) -> tuple[str, ...]:
-        return tuple(
-            result.name
-            for result in self.results
-            if not result.required and result.status in {GateStatus.FAIL, GateStatus.ERROR}
-        )
+        return tuple(result.name for result in self.results if not result.required and result.status in {GateStatus.FAIL, GateStatus.ERROR})
 
     @property
     def duration_ms(self) -> int:

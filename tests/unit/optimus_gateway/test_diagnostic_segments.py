@@ -124,7 +124,9 @@ def test_a_line_queued_before_midnight_and_written_after_another_gateways_new_da
 
     segments = _records(root)
     assert {name: [r["seq"] for r in records] for name, records in segments.items()} == {
-        "gateway-diagnostics-20261031-000001.log": [1], "gateway-diagnostics-20261101-000001.log": [2, 3, 4]}
+        "gateway-diagnostics-20261031-000001.log": [1],
+        "gateway-diagnostics-20261101-000001.log": [2, 3, 4],
+    }
     late = segments["gateway-diagnostics-20261101-000001.log"][1]
     assert (late["record"]["n"], late["at"]) == (3, "2026-10-31T23:59:59+00:00"), "the late line keeps its own time"
 
@@ -330,8 +332,15 @@ def test_two_gateway_processes_share_one_sequence_rollover_and_cap(tmp_path, cap
     size = _record_size(tmp_path) + 2  # two-digit offers and up to three-digit sequences
     root, start, lines = tmp_path / "copy", tmp_path / "start", 60
     segment_bytes, cap_bytes = 4 * size, (12 * size if capped else 1000 * size)
-    children = [subprocess.Popen([sys.executable, "-c", _GATEWAY_COPY, str(root), str(start), str(lines), str(segment_bytes), str(cap_bytes)],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    children = [
+        subprocess.Popen(
+            [sys.executable, "-c", _GATEWAY_COPY, str(root), str(start), str(lines), str(segment_bytes), str(cap_bytes)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(2)
+    ]
     start.write_bytes(b"")
     reports = []
     for child in children:
@@ -444,7 +453,6 @@ def test_the_gateway_copy_aimed_at_the_real_config_root_is_refused_and_creates_n
     assert run_context_guard.denials() > before, "the guard refused the write"
     assert (accounting / "gateway-diagnostics").exists() == existed
     assert any("write failures" in r for r in reports)
-
 
 
 def test_a_line_whose_lock_is_held_elsewhere_is_a_counted_failure_and_the_next_is_written(tmp_path, monkeypatch):

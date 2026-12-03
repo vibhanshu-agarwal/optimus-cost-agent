@@ -82,9 +82,18 @@ def _utc_now() -> datetime:
 
 
 class OutboxDrain:
-    def __init__(self, writer: ob.OutboxWriter, send: Send, *, pass_seconds: float = PASS_SECONDS, name: str = "outbox-drain",
-                 warn: Callable[[str], None] | None = None, clock: Callable[[], datetime] = _utc_now,
-                 warn_bytes: int = WARN_PENDING_BYTES, warn_age: timedelta = WARN_PENDING_AGE) -> None:
+    def __init__(
+        self,
+        writer: ob.OutboxWriter,
+        send: Send,
+        *,
+        pass_seconds: float = PASS_SECONDS,
+        name: str = "outbox-drain",
+        warn: Callable[[str], None] | None = None,
+        clock: Callable[[], datetime] = _utc_now,
+        warn_bytes: int = WARN_PENDING_BYTES,
+        warn_age: timedelta = WARN_PENDING_AGE,
+    ) -> None:
         self._writer = writer
         self._send = send
         self._root = writer.directory.parent
@@ -127,8 +136,12 @@ class OutboxDrain:
         cause = f"pass_failed:{type(exc).__name__}"[:80]  # the class only: an exception's text may carry a value
         previous = self.last_report
         self._last_failure = cause
-        self.last_report = DrainReport(pending_streams=previous.pending_streams, failures=[cause], pass_failure=cause,
-                                       backlog=dataclasses.replace(previous.backlog, last_failure=cause))
+        self.last_report = DrainReport(
+            pending_streams=previous.pending_streams,
+            failures=[cause],
+            pass_failure=cause,
+            backlog=dataclasses.replace(previous.backlog, last_failure=cause),
+        )
         entering, self._pass_failure = self._pass_failure is None, cause
         if entering:  # once per failing streak, whatever the causes within it
             self._tell(f"{self._name}: a drain pass failed ({cause}); nothing pending is deleted and the next pass retries.")
@@ -172,9 +185,11 @@ class OutboxDrain:
             crossed.add("pending_age")
         backlog.warnings = tuple(sorted(crossed))
         if self._warn is not None:  # only a change is reported: newly crossed, then back below
-            facts = (f"events={backlog.pending_events} bytes={backlog.pending_bytes} damaged={backlog.damaged_bytes} "
-                     f"oldest={None if backlog.oldest_pending_at is None else backlog.oldest_pending_at.isoformat()} "
-                     f"last_failure={backlog.last_failure}")
+            facts = (
+                f"events={backlog.pending_events} bytes={backlog.pending_bytes} damaged={backlog.damaged_bytes} "
+                f"oldest={None if backlog.oldest_pending_at is None else backlog.oldest_pending_at.isoformat()} "
+                f"last_failure={backlog.last_failure}"
+            )
             for name in sorted(crossed - self._crossed):
                 self._warn(f"{self._name}: capture backlog above its {name} threshold ({facts}); nothing pending is deleted.")
             for name in sorted(self._crossed - crossed):
@@ -206,13 +221,16 @@ class OutboxDrain:
             return
         for batch in batches(pending):
             committed = self._committed(stream_dir.name, ledger, after, batch, scan.unverified_tail)
-            if ob.write_ack(stream_dir, scan, ledger_instance=committed.ledger_instance, sequence=committed.sequence, digest=committed.digest):
+            if ob.write_ack(
+                stream_dir, scan, ledger_instance=committed.ledger_instance, sequence=committed.sequence, digest=committed.digest
+            ):
                 report.committed += committed.sequence - after[0]
             after, ledger = (committed.sequence, committed.digest), committed.ledger_instance
             report.compacted += len(ob.compact(stream_dir, scan, ledger_instance=ledger, active_segment=active))
 
-    def _committed(self, stream_id: str, ledger: str | None, after: tuple[int, str], batch: list[ob.Record],
-                   withheld: ob.Record | None) -> uc.CaptureAck:
+    def _committed(
+        self, stream_id: str, ledger: str | None, after: tuple[int, str], batch: list[ob.Record], withheld: ob.Record | None
+    ) -> uc.CaptureAck:
         """The ledger's acknowledgement of ``batch``. It may instead name the withheld tail of a dead writer's stream with
         that record's exact digest: the writer died after the ledger committed it, so the ledger already holds those bytes."""
         last = "unsent"

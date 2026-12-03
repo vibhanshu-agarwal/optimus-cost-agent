@@ -229,6 +229,25 @@
     "docker"
    ]
   },
+  "tools/check_ruff_format.py::_git": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ],
+   "note": "Runs the fixed Git executable for repository, object and effective-index reads. The checker-child census is separate from direct helper reach."
+  },
+  "tools/check_ruff_format.py::_ruff": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "ruff"
+   ],
+   "note": "The locked interpreter runs -I -m ruff. Verified venv package dispatches to the native Ruff executable; the isolation test excludes a synthetic PYTHONPATH shadow.",
+   "reached_by": [
+    "tests/unit/tools/test_check_ruff_format.py"
+   ]
+  },
   "tools/acpx_runner_cli.py::acpx_version": {
    "launches": 1,
    "verdict": "non_python",

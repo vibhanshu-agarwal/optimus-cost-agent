@@ -100,7 +100,9 @@ def test_a_mixed_file_is_never_fitted() -> None:
 def test_the_shared_write_is_exact(tmp_path: Path) -> None:
     """R6: no platform translation, for both callers of the primitive."""
     target = tmp_path / "exact.txt"
-    write_file(target, "a\nb\r\nc", context=_approved(), guard=PreToolGuard.for_workspace(workspace_root=tmp_path, allowed_network_hosts=()))
+    write_file(
+        target, "a\nb\r\nc", context=_approved(), guard=PreToolGuard.for_workspace(workspace_root=tmp_path, allowed_network_hosts=())
+    )
     assert target.read_bytes() == b"a\nb\r\nc"
 
 

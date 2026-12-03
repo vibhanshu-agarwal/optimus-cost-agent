@@ -67,6 +67,7 @@ def entry_ruling(entry: str, inventory: Mapping[str, Any], observations: list[Ma
         return derive_s1_ruling(tuple(observations), inventory)
     return _RULING
 
+
 _RULING = (
     "Measured on current source in a fresh child interpreter under a verified execution "
     "context, with the inventory and observations retained beside this artifact. This is "
@@ -202,9 +203,7 @@ def measure_current(
     return tuple(records)
 
 
-def verify_current_records(
-    artifact: AuditArtifact, evidence_directory: str | Path
-) -> tuple[dict[str, Any], ...]:
+def verify_current_records(artifact: AuditArtifact, evidence_directory: str | Path) -> tuple[dict[str, Any], ...]:
     """Reconstruct every current record's evidence from disk and check its claims."""
     resolved: list[dict[str, Any]] = []
     for record in artifact.current_measurement_records:

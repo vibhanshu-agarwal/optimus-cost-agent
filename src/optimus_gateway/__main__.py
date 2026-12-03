@@ -81,10 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--manifest",
         required=True,
-        help=(
-            "Serialized, HMAC-signed GatewayChildManifest from the authorized parent. "
-            "Direct unmanifested startup fails closed."
-        ),
+        help=("Serialized, HMAC-signed GatewayChildManifest from the authorized parent. Direct unmanifested startup fails closed."),
     )
     parser.add_argument(
         "--plan12-test-profile",
@@ -307,8 +304,12 @@ def main(argv: list[str] | None = None) -> int:
     accounting = None
     if accounting_dir is not None:
         accounting = usage_capture.start_accounting(
-            accounting_dir, accounting_config, refusal=accounting_refusal, keyring_backend=_keyring_module,
-            log=lambda line: print(line, file=sys.stderr), references=references,
+            accounting_dir,
+            accounting_config,
+            refusal=accounting_refusal,
+            keyring_backend=_keyring_module,
+            log=lambda line: print(line, file=sys.stderr),
+            references=references,
         )  # the configuration verified above, never a second read
         config = replace(config, usage_store=accounting.store)
 
@@ -322,16 +323,19 @@ def main(argv: list[str] | None = None) -> int:
         from optimus_gateway.memory_store import build_memory_store_service
 
         archive = None if config.usage_store is None else EpisodeArchive(config.usage_store)  # Plan 12.16: no ledger, no archive
-        config = replace(config, memory_store=build_memory_store_service(
-            store_config, keyring_backend=_keyring_module, hmac_key=hmac_key, journal_root=store_dir / "journal", archive=archive))
+        config = replace(
+            config,
+            memory_store=build_memory_store_service(
+                store_config, keyring_backend=_keyring_module, hmac_key=hmac_key, journal_root=store_dir / "journal", archive=archive
+            ),
+        )
 
     try:
         server = serve_gateway(config=config)
         host = str(server.server_address[0])
         port = server.server_address[1]
         print(
-            f"optimus local gateway listening on http://{host}:{port} "
-            f"(provider={config.provider})",
+            f"optimus local gateway listening on http://{host}:{port} (provider={config.provider})",
             flush=True,
         )
         try:

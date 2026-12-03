@@ -55,9 +55,10 @@ def _is_local_only(entry: Path) -> bool:
 def _local_only_index_names(names: list[str]) -> list[str]:
     """The Git index names that fall under the local-only rule, exactly as the index spells them."""
     return sorted(
-        name for name in names
+        name
+        for name in names
         if name.startswith(_LOCAL_ONLY_INDEX_PREFIX)
-        and "/" not in name[len(_LOCAL_ONLY_INDEX_PREFIX):]
+        and "/" not in name[len(_LOCAL_ONLY_INDEX_PREFIX) :]
         and name.endswith(LOCAL_ONLY_SUFFIX)
     )
 
@@ -66,7 +67,11 @@ def _tracked_document_names() -> list[str]:
     """Every tracked name under docs, NUL-separated from the index. Fails if the inventory fails."""
     completed = subprocess.run(
         ["git", "ls-files", "-z", "--", "docs"],
-        cwd=DOCS_ROOT.parent, check=True, capture_output=True, text=True, encoding="utf-8",
+        cwd=DOCS_ROOT.parent,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
         env=index_environment(DOCS_ROOT.parent),  # inside a commit hook's test run: the commit's own index
     )
     names = [name for name in completed.stdout.split("\0") if name]

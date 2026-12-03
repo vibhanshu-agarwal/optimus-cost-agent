@@ -24,16 +24,30 @@ from tests.integration.memory.test_store import _project
 from tests.integration.memory.test_user_authority import _run, _service, _stream, host
 
 pytestmark = [pytest.mark.requires_plan12_memory_redis]
-_GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+_GIT_ENV = {
+    **os.environ,
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@example.invalid",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@example.invalid",
+}
 
 
-def _host(provisioned: Provisioned, tmp_path: Path, project: str, repo: Path, *, store: Any = None) -> tuple[Any, mr.Recovery, mc.MemoryCommands]:
+def _host(
+    provisioned: Provisioned, tmp_path: Path, project: str, repo: Path, *, store: Any = None
+) -> tuple[Any, mr.Recovery, mc.MemoryCommands]:
     store = store or host(_service(provisioned, tmp_path / "journal"), project)
     recovery = mr.Recovery(store, mr.StateFile(tmp_path / "config", project))
     store.guard, store.written = recovery.recovery_required, recovery.written
-    commands = mc.MemoryCommands(store, trusted=True, sanitize=lambda v: v, scope="project", recovery=recovery, workspace=repo,
-                                 imports=mi.ImportLog(tmp_path / "config", project))
+    commands = mc.MemoryCommands(
+        store,
+        trusted=True,
+        sanitize=lambda v: v,
+        scope="project",
+        recovery=recovery,
+        workspace=repo,
+        imports=mi.ImportLog(tmp_path / "config", project),
+    )
     return store, recovery, commands
 
 
@@ -155,12 +169,14 @@ def test_a_linked_worktree_shares_imports_and_a_clone_does_not(provisioned: Prov
     _git(repo, "worktree", "add", "-q", "-b", "feature-x", str(tmp_path / "wt-2"))
     _git(tmp_path, "clone", "-q", str(repo), str(tmp_path / "clone"))
     registry = ProjectRegistry(tmp_path / "config")
-    main, linked, clone = (registry.resolve(resolve_workspace_identity(path), create=True).project_id
-                           for path in (repo, tmp_path / "wt-2", tmp_path / "clone"))
+    main, linked, clone = (
+        registry.resolve(resolve_workspace_identity(path), create=True).project_id for path in (repo, tmp_path / "wt-2", tmp_path / "clone")
+    )
     assert main == linked and clone != main
     store, _recovery, commands = _host(provisioned, tmp_path, main, repo)
     _imported(commands, _source(tmp_path / "src", f"- Run tests with pytest -q. [project: {main}]\n"))
-    seen_linked = memory_serving.from_store(host(_service(provisioned, tmp_path / "journal"), linked), "project", root=tmp_path / "wt-2",
-                                            branch="feature-x")
+    seen_linked = memory_serving.from_store(
+        host(_service(provisioned, tmp_path / "journal"), linked), "project", root=tmp_path / "wt-2", branch="feature-x"
+    )
     seen_clone = memory_serving.from_store(host(_service(provisioned, tmp_path / "journal"), clone), "project", root=tmp_path / "clone")
     assert [s.statement for s in seen_linked.optional] == ["Run tests with pytest -q."] and not seen_clone.optional

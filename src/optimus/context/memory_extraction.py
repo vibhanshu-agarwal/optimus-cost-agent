@@ -60,13 +60,20 @@ _COVERAGE: Final = 0.7  # share of a statement's content words its spans must ho
 _QUOTED = re.compile(
     r"^\s*(here is|here's|pasted|copied from|from the (issue|docs?|readme|ticket|log|chat|pr)|the (readme|docs?|issue|ticket|log|"
     r"comment|wiki|spec)( \w+)? (says|said|quotes?|reads|states))\b"
-    r"|^\s*(?:\w+\s+){0,4}?(?:output|log|error|message|comment|quote)\b[^:\n]{0,30}:\s*['\"\[]", re.IGNORECASE)
+    r"|^\s*(?:\w+\s+){0,4}?(?:output|log|error|message|comment|quote)\b[^:\n]{0,30}:\s*['\"\[]",
+    re.IGNORECASE,
+)
 _DURABLE = re.compile(
     r"\b(from now on|going forward|always|never|we use|we decided|we have decided|we've decided|i prefer|i want|i'd like|please never|"
     r"don't ever|do not ever|is owned by|are owned by|without (asking|telling) me|correction|actually,? ignore|ignore what i said|"
-    r"(our|the) \w+ (is|are|uses|runs on)|by default we|must not|must always|should always|should never)\b", re.IGNORECASE)
-_QUESTION_START = re.compile(r"^\s*(what|where|why|how|who|whom|which|when|does|do|did|is|are|was|were|can|could|would|should|will|"
-                             r"if)\b", re.IGNORECASE)
+    r"(our|the) \w+ (is|are|uses|runs on)|by default we|must not|must always|should always|should never)\b",
+    re.IGNORECASE,
+)
+_QUESTION_START = re.compile(
+    r"^\s*(what|where|why|how|who|whom|which|when|does|do|did|is|are|was|were|can|could|would|should|will|"
+    r"if)\b",
+    re.IGNORECASE,
+)
 _HYPOTHETICAL = re.compile(r"^\s*(suppose|imagine|what if|hypothetically)\b", re.IGNORECASE)
 # What a retraction's own words must hold (Codex CP2 reviews 4 to 7, finding 1): one whole sentence that itself withdraws the
 # item, unconditionally, and names nothing else. The model may locate the words, never decide what they do. No grammar here
@@ -74,14 +81,20 @@ _HYPOTHETICAL = re.compile(r"^\s*(suppose|imagine|what if|hypothetically)\b", re
 # automatically: it goes off, and the user withdraws the rule and states the new one. Plan line 110: ambiguity goes off.
 _LEAD = r"(?:(?:ok(?:ay)?|so|also|and|actually|please|sorry)\s*,?\s+)*"
 _SUBJECT = r"(?:(?:i|we)\s+(?:now\s+|hereby\s+)?(?:want\s+to\s+|would\s+like\s+to\s+|'d\s+like\s+to\s+)?)?"
-_REFERENCE = (r"(?:what\s+(?:i|we)\s+said\s+(?:about|on|regarding)\s+"
-              r"|(?:(?:the|my|our|that|this)\s+)?(?:(?:rule|preference|instruction|decision|convention|constraint|note|memory)\s+"
-              r"(?:(?:about|on|for|regarding|against|to|that\s+says|saying)\s+)?)?)")
-_WITHDRAWS = re.compile(rf"{_LEAD}{_SUBJECT}(?:withdraw|retract|cancel|drop|forget|disregard|ignore|delete|remove|scratch)\s+"
-                        rf"{_REFERENCE}(?P<object>.+)", re.IGNORECASE)
+_REFERENCE = (
+    r"(?:what\s+(?:i|we)\s+said\s+(?:about|on|regarding)\s+"
+    r"|(?:(?:the|my|our|that|this)\s+)?(?:(?:rule|preference|instruction|decision|convention|constraint|note|memory)\s+"
+    r"(?:(?:about|on|for|regarding|against|to|that\s+says|saying)\s+)?)?)"
+)
+_WITHDRAWS = re.compile(
+    rf"{_LEAD}{_SUBJECT}(?:withdraw|retract|cancel|drop|forget|disregard|ignore|delete|remove|scratch)\s+"
+    rf"{_REFERENCE}(?P<object>.+)",
+    re.IGNORECASE,
+)
 # Words that make the withdrawn words conditional, or join something else to them: "..., but only after I approve".
-_CONDITION = re.compile(r"[,;()]|\b(and|but|or|then|only|if|unless|except|until|after|before|once|when|whenever|while|provided|so)\b",
-                        re.IGNORECASE)
+_CONDITION = re.compile(
+    r"[,;()]|\b(and|but|or|then|only|if|unless|except|until|after|before|once|when|whenever|while|provided|so)\b", re.IGNORECASE
+)
 # What a new user item's one sentence must be (Codex CP2 review 7, findings 2 and 3): a rule in a form that says it is the
 # user's own. An instruction with "always", "never" or "don't"; a first-person habit, want or decision; a statement led by
 # "from now on"; or a fact about "our" project, or who owns a part of it. Reported speech ("Alice says never push to main."),
@@ -92,18 +105,25 @@ _ADMITS = re.compile(
     r"|(?:we|i)\s+(?:always|never|usually|prefer|use|want|need|decided|have decided|'ve decided|do not|don't|will always|will never|"
     r"must|should)\b"
     r"|our\s+(?:[\w-]+\s+){0,4}?(?:is|are|uses|use|runs on|run on)\b"
-    r"|(?:the|our)\s+(?:[\w-]+\s+){0,4}?(?:is|are)\s+owned\s+by\b", re.IGNORECASE)
+    r"|(?:the|our)\s+(?:[\w-]+\s+){0,4}?(?:is|are)\s+owned\s+by\b",
+    re.IGNORECASE,
+)
 # The whole sentence, not just its opening, must be a rule (Codex CP2 review 8): split at "," and ";", its first part is a
 # form above (or a "from now on" lead and the clause it leads), and every other part is one too, or a contrast ("not unittest
 # methods") or a condition or limit ("only after operator approval", "under 60 characters"). "Never push to main, Alice says." ends in neither.
 _LED = re.compile(r"(?:from now on|going forward|by default)", re.IGNORECASE)
 _CONTRAST = re.compile(r"(?:not|but not|rather than|instead of)\b", re.IGNORECASE)
-_CONDITIONAL = re.compile(r"(?:but\s+)?(?:only|unless|except|if|when|whenever|after|before|until|once|provided|as long as|under|over|"
-                          r"at most|at least|no more than|no less than|up to|within)\b", re.IGNORECASE)
+_CONDITIONAL = re.compile(
+    r"(?:but\s+)?(?:only|unless|except|if|when|whenever|after|before|until|once|provided|as long as|under|over|"
+    r"at most|at least|no more than|no less than|up to|within)\b",
+    re.IGNORECASE,
+)
 # What no rule of the user's own holds anywhere: an indirect question, a request to the assistant, or someone's words reported.
-_NOT_A_RULE = re.compile(r"\b(whether|says?|said|saying|told|claims?|claimed|insists?|insisted|thinks?|thought|believes?|believed|"
-                         r"reckons?|argues?|argued|reported|heard|wonders?|wondered|according)\b|\b(?:i|we)\s+(?:want|need|would like)\s+you\b",
-                         re.IGNORECASE)
+_NOT_A_RULE = re.compile(
+    r"\b(whether|says?|said|saying|told|claims?|claimed|insists?|insisted|thinks?|thought|believes?|believed|"
+    r"reckons?|argues?|argued|reported|heard|wonders?|wondered|according)\b|\b(?:i|we)\s+(?:want|need|would like)\s+you\b",
+    re.IGNORECASE,
+)
 
 
 def _admitted(sentence: str) -> bool:
@@ -121,27 +141,77 @@ def _admitted(sentence: str) -> bool:
     elif not _ADMITS.match(first):
         return False
     return all(_ADMITS.match(part) or _CONTRAST.match(part) or _CONDITIONAL.match(part) for part in rest)
+
+
 # What opens someone else's words for what follows in the block: "The following text is copied from a README.", or a source
 # named before a colon: "The log output:" (review 2 and review 3, finding 1).
-_INTRODUCES = re.compile(r"\b(excerpt|quot\w*|pasted|copied|verbatim|follows|following|below)\b"
-                         r"|\b(says|said|reads|wrote|writes|output|log|readme|docs?|issue|ticket|comment|wiki|spec|email|message)\b[^\n]*:\s*$",
-                         re.IGNORECASE)
+_INTRODUCES = re.compile(
+    r"\b(excerpt|quot\w*|pasted|copied|verbatim|follows|following|below)\b"
+    r"|\b(says|said|reads|wrote|writes|output|log|readme|docs?|issue|ticket|comment|wiki|spec|email|message)\b[^\n]*:\s*$",
+    re.IGNORECASE,
+)
 # Someone else's words named as the source of a sentence, whatever the punctuation (review 4, finding 2).
-_ATTRIBUTION = re.compile(r"\b(according to|as (?:the|a|an|this|that|my|our|their) [\w-]+ (?:says|said|puts it|states|notes|reads)|"
-                          r"per the [\w-]+|quoting|quoted from|taken from|lifted from|straight from)\b", re.IGNORECASE)
+_ATTRIBUTION = re.compile(
+    r"\b(according to|as (?:the|a|an|this|that|my|our|their) [\w-]+ (?:says|said|puts it|states|notes|reads)|"
+    r"per the [\w-]+|quoting|quoted from|taken from|lifted from|straight from)\b",
+    re.IGNORECASE,
+)
 _CODE_TOKEN = re.compile(r"`[^`\s]{1,60}`")  # an inline code token (`main`, `ruff`) names a thing; it quotes no one
 # A quote mark anywhere, an apostrophe that is not inside a word ("don't" is the user's own word) among them.
 _QUOTE_CHARS = re.compile(r"[\"\u201c\u201d\u00ab\u00bb`]|(?<![A-Za-z])['\u2018\u2019]|['\u2018\u2019](?![A-Za-z])")
 # A source whose words the user may be passing on (Codex CP2 review 6, finding 3): a block that mentions one is someone else's
 # until shown otherwise, and nothing here can show it.
-_SOURCE = re.compile(r"\b(readme|docs?|documentation|wiki|spec|specification|ticket|issue|email|e-mail|message|comment|thread|chat|"
-                     r"transcript|changelog|guide|manual|article|post|blog|page|log|logs|output|book|paper|policy)\b", re.IGNORECASE)
+_SOURCE = re.compile(
+    r"\b(readme|docs?|documentation|wiki|spec|specification|ticket|issue|email|e-mail|message|comment|thread|chat|"
+    r"transcript|changelog|guide|manual|article|post|blog|page|log|logs|output|book|paper|policy)\b",
+    re.IGNORECASE,
+)
 _SENTENCE_END = re.compile(r"[.!?]+(?=\s|$)")
-_TASK_VERBS = frozenset({
-    "add", "remove", "fix", "rename", "refactor", "move", "update", "write", "run", "check", "make", "implement", "replace", "extract",
-    "convert", "bump", "guard", "shorten", "lengthen", "split", "sort", "inline", "delete", "create", "change", "test", "document",
-    "explain", "show", "list", "find", "open", "build", "install", "revert", "merge", "push", "commit", "review", "debug", "investigate",
-})
+_TASK_VERBS = frozenset(
+    {
+        "add",
+        "remove",
+        "fix",
+        "rename",
+        "refactor",
+        "move",
+        "update",
+        "write",
+        "run",
+        "check",
+        "make",
+        "implement",
+        "replace",
+        "extract",
+        "convert",
+        "bump",
+        "guard",
+        "shorten",
+        "lengthen",
+        "split",
+        "sort",
+        "inline",
+        "delete",
+        "create",
+        "change",
+        "test",
+        "document",
+        "explain",
+        "show",
+        "list",
+        "find",
+        "open",
+        "build",
+        "install",
+        "revert",
+        "merge",
+        "push",
+        "commit",
+        "review",
+        "debug",
+        "investigate",
+    }
+)
 _WORD = re.compile(r"[a-z0-9_]+")
 
 
@@ -312,12 +382,15 @@ def parse_reply(text: str | None) -> tuple[Proposal, ...]:
             raise ExtractionIncomplete("malformed_candidate")
         try:
             spans = tuple(Span(str(span["block"]), int(span["start"]), int(span["end"])) for span in raw.get("spans") or [])
-        except (KeyError, TypeError, ValueError, ContractError):
+        except KeyError, TypeError, ValueError, ContractError:
             raise ExtractionIncomplete("malformed_span") from None
         evidence = raw.get("evidence") or []
         target = raw.get("target")
-        if not all(isinstance(value, str) for value in (raw["speech_act"], raw["kind"], raw["title"], raw["statement"])) or (
-                not isinstance(evidence, list) or not all(isinstance(ref, str) for ref in evidence)) or (target is not None and not isinstance(target, str)):
+        if (
+            not all(isinstance(value, str) for value in (raw["speech_act"], raw["kind"], raw["title"], raw["statement"]))
+            or (not isinstance(evidence, list) or not all(isinstance(ref, str) for ref in evidence))
+            or (target is not None and not isinstance(target, str))
+        ):
             raise ExtractionIncomplete("malformed_candidate")
         proposals.append(Proposal(raw["speech_act"], raw["kind"], raw["title"], raw["statement"], spans, tuple(evidence), target))
     return tuple(proposals)
@@ -325,8 +398,39 @@ def parse_reply(text: str | None) -> tuple[Proposal, ...]:
 
 # --- the host's verdict -----------------------------------------------------------------------------------------------
 
-_STOPWORDS = frozenset({"the", "and", "for", "not", "are", "was", "use", "uses", "with", "this", "that", "from", "into", "our", "any",
-                        "all", "new", "should", "must", "now", "every", "its", "you", "your", "they", "their", "has", "have", "been"})
+_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "not",
+        "are",
+        "was",
+        "use",
+        "uses",
+        "with",
+        "this",
+        "that",
+        "from",
+        "into",
+        "our",
+        "any",
+        "all",
+        "new",
+        "should",
+        "must",
+        "now",
+        "every",
+        "its",
+        "you",
+        "your",
+        "they",
+        "their",
+        "has",
+        "have",
+        "been",
+    }
+)
 
 
 def _stem(word: str) -> str:
@@ -367,8 +471,12 @@ def _reading(text: str) -> str | None:
     a line break, a second sentence; no pattern can show that another sentence carries no condition or attribution, so none
     is read as independent of it."""
     bare = _CODE_TOKEN.sub("x", text).strip()
-    if _QUOTE_CHARS.search(bare) or any(line.lstrip().startswith(">") for line in bare.splitlines()) or _SOURCE.search(bare) or (
-            _QUOTED.search(bare) or _INTRODUCES.search(bare) or _ATTRIBUTION.search(bare)):
+    if (
+        _QUOTE_CHARS.search(bare)
+        or any(line.lstrip().startswith(">") for line in bare.splitlines())
+        or _SOURCE.search(bare)
+        or (_QUOTED.search(bare) or _INTRODUCES.search(bare) or _ATTRIBUTION.search(bare))
+    ):
         return "quotation"
     if ":" in bare or "\n" in bare or len(sentence_bounds(bare)) != 1 or not bare.endswith((".", "!", "?")):
         return "unclear"
@@ -385,8 +493,12 @@ def _only_names(words: str, title: str) -> bool:
     host resolves a target with it, never the model."""
     own = {_stem(word) for word in _WORD.findall(title.lower())}
     added = " ".join(word for word in _WORD.findall(words.lower()) if _stem(word) not in own)
-    return (not re.search(r"[,;()]", words) and not _CONDITION.search(added) and _names(words, title)
-            and _content_words(words) <= _content_words(title.removesuffix("…")))
+    return (
+        not re.search(r"[,;()]", words)
+        and not _CONDITION.search(added)
+        and _names(words, title)
+        and _content_words(words) <= _content_words(title.removesuffix("…"))
+    )
 
 
 def _withdrawn(said: Sequence[str], title: str) -> str | None:
@@ -511,9 +623,18 @@ def title_of(statement: str) -> str:
     return f"{cut}…"
 
 
-def user_candidates(proposals: Sequence[Proposal], *, project: str, scope: str, blocks: Sequence[UserBlock], trusted: bool,
-                    sanitize: Callable[[str], str], sources: Sequence[str] | None, existing: Sequence[ExistingItem],
-                    keyed: Callable[[str], str] = digest) -> list[Candidate]:
+def user_candidates(
+    proposals: Sequence[Proposal],
+    *,
+    project: str,
+    scope: str,
+    blocks: Sequence[UserBlock],
+    trusted: bool,
+    sanitize: Callable[[str], str],
+    sources: Sequence[str] | None,
+    existing: Sequence[ExistingItem],
+    keyed: Callable[[str], str] = digest,
+) -> list[Candidate]:
     """Each proposal as a user-origin candidate with the host's verdict. A proposal outside the contract (unknown kind, an agent
     kind, an unknown target) is dropped here and counted by the caller; it never reaches the Gate. `keyed` makes the item's
     key, so ids derived from what the user said cannot be checked against a guess without the host's key."""
@@ -539,19 +660,42 @@ def user_candidates(proposals: Sequence[Proposal], *, project: str, scope: str, 
         speech_act = act or proposal.speech_act
         key = keyed(f"user\0{project}\0{scope}\0{speech_act}\0{statement}\0{proposal.target}")  # one statement, one item per scope
         try:
-            candidate = MemoryCandidate(project, scope, "user-authored", proposal.kind, speech_act, statement,
-                                        title, spans=proposal.spans, target=proposal.target, idempotency_key=key)
+            candidate = MemoryCandidate(
+                project,
+                scope,
+                "user-authored",
+                proposal.kind,
+                speech_act,
+                statement,
+                title,
+                spans=proposal.spans,
+                target=proposal.target,
+                idempotency_key=key,
+            )
         except ContractError:
             continue
-        verdict = HostVerdict(workspace_trusted=trusted, scope_valid=True, spans_verified=supported,
-                              lineage_complete=True,
-                              scans_passed=scans_pass(candidate.title, candidate.statement, sanitize=sanitize, sources=sources))
+        verdict = HostVerdict(
+            workspace_trusted=trusted,
+            scope_valid=True,
+            spans_verified=supported,
+            lineage_complete=True,
+            scans_passed=scans_pass(candidate.title, candidate.statement, sanitize=sanitize, sources=sources),
+        )
         out.append(Candidate(candidate, verdict, refers if supported else None))
     return out
 
 
-def agent_candidates(proposals: Sequence[Proposal], *, project: str, scope: str, work: CompletedWork, trusted: bool,
-                     sanitize: Callable[[str], str], sources: Sequence[str] | None, keyed: Callable[[str], str] = digest) -> list[Candidate]:
+def agent_candidates(
+    proposals: Sequence[Proposal],
+    *,
+    project: str,
+    scope: str,
+    work: CompletedWork,
+    trusted: bool,
+    sanitize: Callable[[str], str],
+    sources: Sequence[str] | None,
+    keyed: Callable[[str], str] = digest,
+) -> list[Candidate]:
     """Each proposal as an optional agent-derived candidate. Lineage is complete only when every cited reference is evidence the
     host issued for this work, at least one of them is new evidence of the work's outcome (a check or a command that ran), and
     none of it came from outside (a document's or a tool's directive goes off). A lesson resting only on what a read or an edit
@@ -572,14 +716,28 @@ def agent_candidates(proposals: Sequence[Proposal], *, project: str, scope: str,
         evidence = tuple(ref for ref in proposal.evidence if ref in issued)
         # Plan 12.16: the validation link of each cited passing approved TEST, the only thing that makes the lesson creditable.
         links = sorted({item.check for item in cited if item is not None and item.check is not None})
-        evidence = (*evidence, *links[:max(0, MAX_REFERENCES - len(evidence))])
+        evidence = (*evidence, *links[: max(0, MAX_REFERENCES - len(evidence))])
         try:
-            candidate = MemoryCandidate(project, scope, "agent-derived", proposal.kind, "assertion", proposal.statement[:MAX_STATEMENT_CHARS],
-                                        proposal.title[:120], evidence=evidence, idempotency_key=key)
+            candidate = MemoryCandidate(
+                project,
+                scope,
+                "agent-derived",
+                proposal.kind,
+                "assertion",
+                proposal.statement[:MAX_STATEMENT_CHARS],
+                proposal.title[:120],
+                evidence=evidence,
+                idempotency_key=key,
+            )
         except ContractError:
             continue
-        verdict = HostVerdict(workspace_trusted=trusted, scope_valid=True, spans_verified=False, lineage_complete=complete,
-                              scans_passed=scans_pass(candidate.title, candidate.statement, sanitize=sanitize, sources=sources))
+        verdict = HostVerdict(
+            workspace_trusted=trusted,
+            scope_valid=True,
+            spans_verified=False,
+            lineage_complete=complete,
+            scans_passed=scans_pass(candidate.title, candidate.statement, sanitize=sanitize, sources=sources),
+        )
         out.append(Candidate(candidate, verdict))
     return out
 
@@ -633,10 +791,20 @@ class MemoryExtractor:
     closes only once the job has settled; a job that never runs abandons it. At most one user and one agent call per turn; a
     reply is used once, never retried."""
 
-    def __init__(self, *, store: Any, settlement: Any, bind: Callable[[str], Callable[..., Any]] | None = None,
-                 record: Callable[[str, str, Any, str | None], None] | None = None, sanitize: Callable[[str], str],
-                 report: Callable[[Outcome], None], workers: int = 2, depth: int = 4, keyed: Callable[[str], str] = digest,
-                 worktree: str = "worktree:unknown") -> None:
+    def __init__(
+        self,
+        *,
+        store: Any,
+        settlement: Any,
+        bind: Callable[[str], Callable[..., Any]] | None = None,
+        record: Callable[[str, str, Any, str | None], None] | None = None,
+        sanitize: Callable[[str], str],
+        report: Callable[[Outcome], None],
+        workers: int = 2,
+        depth: int = 4,
+        keyed: Callable[[str], str] = digest,
+        worktree: str = "worktree:unknown",
+    ) -> None:
         self._store, self._settlement, self._bind, self._record = store, settlement, bind, record
         self.worktree = worktree  # the registry's opaque worktree identity, for continuity checkpoints
         self.strength_ranking = False  # Plan 12.16: set by the factory from the approved store configuration
@@ -688,7 +856,7 @@ class MemoryExtractor:
             while len(self._sources) > MAX_SOURCES:
                 self._sources.popitem(last=False)
         user = prefilter_user(text)  # text said before is checked in the job, against what its changes became since
-        agent =prefilter_agent(turn.work, extracted=extracted)
+        agent = prefilter_agent(turn.work, extracted=extracted)
         with self._lock:
             covered, self._covered = tuple(self._covered), []
         if covered:
@@ -804,13 +972,29 @@ class MemoryExtractor:
                 return Outcome(turn.turn_id, purpose, incomplete="unattributable_report")
             proposals = parse_reply(response.text)
             if user_slot:
-                candidates = user_candidates(proposals, project=self._store.project, scope=turn.scope, blocks=turn.blocks,
-                                             trusted=turn.trusted, sanitize=self._sanitize, sources=turn.sources, existing=existing,
-                                             keyed=self._keyed)
+                candidates = user_candidates(
+                    proposals,
+                    project=self._store.project,
+                    scope=turn.scope,
+                    blocks=turn.blocks,
+                    trusted=turn.trusted,
+                    sanitize=self._sanitize,
+                    sources=turn.sources,
+                    existing=existing,
+                    keyed=self._keyed,
+                )
             else:
                 assert turn.work is not None
-                candidates = agent_candidates(proposals, project=self._store.project, scope=turn.scope, work=turn.work,
-                                              trusted=turn.trusted, sanitize=self._sanitize, sources=turn.sources, keyed=self._keyed)
+                candidates = agent_candidates(
+                    proposals,
+                    project=self._store.project,
+                    scope=turn.scope,
+                    work=turn.work,
+                    trusted=turn.trusted,
+                    sanitize=self._sanitize,
+                    sources=turn.sources,
+                    keyed=self._keyed,
+                )
             located = {block.block: self.source_digest(block.text) for block in turn.blocks}
             notices, refusals, reasons, store_refused, written = self._commit(candidates, located)
         except ExtractionIncomplete as incomplete:
@@ -829,8 +1013,16 @@ class MemoryExtractor:
                 self._attempted.update(digest(turn.scope + "\0" + block.text.strip()) for block in turn.blocks if block.block in kept)
             elif turn.work is not None:
                 self._extracted.update(item.ref for item in turn.work.evidence)
-        return Outcome(turn.turn_id, purpose, len(proposals), len(proposals) - len(candidates), tuple(notices), tuple(refusals), tuple(reasons),
-                       gaps=gaps)
+        return Outcome(
+            turn.turn_id,
+            purpose,
+            len(proposals),
+            len(proposals) - len(candidates),
+            tuple(notices),
+            tuple(refusals),
+            tuple(reasons),
+            gaps=gaps,
+        )
 
     def _still_stands(self, said: str) -> bool:
         """Whether this text was extracted before and every change it made is still the item's current version: then a call
@@ -845,8 +1037,9 @@ class MemoryExtractor:
                 return False
         return True
 
-    def _commit(self, candidates: Sequence[Candidate], located: Mapping[str, str] | None = None
-                ) -> tuple[list[Any], list[str], list[str], bool, list[tuple[str, int]] | None]:
+    def _commit(
+        self, candidates: Sequence[Candidate], located: Mapping[str, str] | None = None
+    ) -> tuple[list[Any], list[str], list[str], bool, list[tuple[str, int]] | None]:
         """The Gate decides each candidate against the item's current state, read now: a decision taken on a moved head is
         refused by the store's expected version, never forced. A new item whose id is taken by a withdrawn or purged one
         (the same words said again) gets the next free id along its chain; one still live is replayed by the store. An agent
@@ -867,7 +1060,8 @@ class MemoryExtractor:
             return notices, refusals, reasons, store_refused, written
         with self._commit_lock, self._store.lease() as token:
             ruled = any(entry.candidate.trust == "agent-derived" for entry in candidates) and bool(
-                self._store.user_items(candidates[0].candidate.scope, limit=1))  # read under the lease, so none slips in meanwhile
+                self._store.user_items(candidates[0].candidate.scope, limit=1)
+            )  # read under the lease, so none slips in meanwhile
             live: list[ExistingItem] | None = None
             for entry in candidates:
                 candidate, verdict = entry.candidate, entry.verdict
@@ -889,7 +1083,9 @@ class MemoryExtractor:
                     taken = self._store.read(decision.draft.item)
                     if taken is None or taken.event.status in ("active", "reverify", "conflicted"):
                         break  # free, or the same save again: the store replays its first result and proves it on disk
-                    candidate = dataclasses.replace(candidate, idempotency_key=self._keyed(f"{candidate.idempotency_key}\0{taken.event.version}"))
+                    candidate = dataclasses.replace(
+                        candidate, idempotency_key=self._keyed(f"{candidate.idempotency_key}\0{taken.event.version}")
+                    )
                     decision = memory_gate.admit(candidate, verdict, target)
                 decision = _located(_automatic(decision, candidate), candidate, located or {})  # D9, once, on what would be written
                 reasons.append(decision.reason)
@@ -1014,7 +1210,12 @@ def _automatic(decision: memory_gate.GateDecision, candidate: MemoryCandidate) -
     One the Gate would let through goes off; every other outcome (a question, a quotation, a scan block, a refusal) keeps its
     meaning. There is no setting: no default, restart, compaction, switch-on or model field turns it back on. Agent lessons are
     unaffected, and an off record is no user item, so it never makes an agent call skip."""
-    if candidate.trust == "user-authored" and decision.outcome == "append" and decision.draft is not None and decision.draft.action != "off":
+    if (
+        candidate.trust == "user-authored"
+        and decision.outcome == "append"
+        and decision.draft is not None
+        and decision.draft.action != "off"
+    ):
         return memory_gate.automatic_user_off(candidate)
     return decision
 
@@ -1038,14 +1239,28 @@ def _state(stored: Any) -> ItemState | None:
     if stored is None:
         return None
     event = stored.event
-    return ItemState(event.project, event.item, event.version, event.trust, event.status, event.kind, event.title, event.statement,
-                     event.scope, event.anchors, event.lineage, event.valid_from_ms, event.valid_until_ms)
+    return ItemState(
+        event.project,
+        event.item,
+        event.version,
+        event.trust,
+        event.status,
+        event.kind,
+        event.title,
+        event.statement,
+        event.scope,
+        event.anchors,
+        event.lineage,
+        event.valid_from_ms,
+        event.valid_until_ms,
+    )
 
 
 _TOOL_EVIDENCE: Final = {"test_runner": "verification", "write_file": "edit", "file_reader": "read"}
 _TAINTING: Final = frozenset({"document", "web", "inherited"})  # inherited: context the host cannot trace to this turn's own work
-DOCUMENT_NAMES: Final = re.compile(r"(^|/)(readme|contributing|changelog|agents|claude|license|notice)[^/]*$|(^|/)docs?/|\.(md|rst|txt|adoc)$",
-                                    re.IGNORECASE)
+DOCUMENT_NAMES: Final = re.compile(
+    r"(^|/)(readme|contributing|changelog|agents|claude|license|notice)[^/]*$|(^|/)docs?/|\.(md|rst|txt|adoc)$", re.IGNORECASE
+)
 
 
 def evidence_from(run_id: str, tool_calls: Sequence[Any], *, checks: Mapping[int, str] | None = None) -> tuple[Evidence, ...]:
@@ -1120,8 +1335,9 @@ def extractor_factory(*, config_root: Any, settings: Any, post: Callable[..., An
     def keyed(text: str) -> str:
         return hmac.new(secret, text.encode("utf-8"), hashlib.sha256).hexdigest()
 
-    def open_extractor(workspace: Any, *, settlement: Any, sanitize: Callable[[str], str], session_id: str,
-                       report: Callable[[Outcome], None]) -> Any:
+    def open_extractor(
+        workspace: Any, *, settlement: Any, sanitize: Callable[[str], str], session_id: str, report: Callable[[Outcome], None]
+    ) -> Any:
         try:
             identity = resolve_workspace_identity(workspace)
             registration = registry.resolve(identity, create=True)
@@ -1129,18 +1345,23 @@ def extractor_factory(*, config_root: Any, settings: Any, post: Callable[..., An
             if refusal.code != "RECOVERY_REQUIRED":
                 return None
             # the registry is lost although projects were registered: only its authenticated repair is offered
-            return RegistryRepair(RegistryRecovery(
-                Path(workspace), key=project_key(identity), restore_registry=registry.restore,
-                open_store=lambda project: GatewayMemoryStore(settings, project=project, owner=f"session:{session_id}", post=post),
-                state_for=lambda project: StateFile.shared(Path(config_root), project)))
-        except (TrustedPathError, OSError, ValueError):
+            return RegistryRepair(
+                RegistryRecovery(
+                    Path(workspace),
+                    key=project_key(identity),
+                    restore_registry=registry.restore,
+                    open_store=lambda project: GatewayMemoryStore(settings, project=project, owner=f"session:{session_id}", post=post),
+                    state_for=lambda project: StateFile.shared(Path(config_root), project),
+                )
+            )
+        except TrustedPathError, OSError, ValueError:
             return None
         store = GatewayMemoryStore(settings, project=registration.project_id, owner=f"session:{session_id}", post=post)
         project = registration.project_id
-        recovery = Recovery(store, StateFile.shared(Path(config_root), project),
-                            registry=registry.snapshot)
-        backups = Backups(recovery, BackupStateFile.shared(Path(config_root), project), workspace=Path(workspace),
-                          config_root=Path(config_root))
+        recovery = Recovery(store, StateFile.shared(Path(config_root), project), registry=registry.snapshot)
+        backups = Backups(
+            recovery, BackupStateFile.shared(Path(config_root), project), workspace=Path(workspace), config_root=Path(config_root)
+        )
 
         def written(action: str, item: str) -> None:
             try:  # each bookkeeper on its own: a failing recovery record never skips the backups' (Fable CP1 review, 16)
@@ -1150,8 +1371,9 @@ def extractor_factory(*, config_root: Any, settings: Any, post: Callable[..., An
                     backups.withdrawn(item)  # older backups owe cleanup until a clean one is published (Plan 12.12 Task 1)
 
         store.guard, store.written = recovery.recovery_required, written  # Q3: nothing is written before a restore
-        extractor = MemoryExtractor(store=store, settlement=settlement, sanitize=sanitize, report=report, keyed=keyed,
-                                    worktree=worktree_id(registration.worktree))
+        extractor = MemoryExtractor(
+            store=store, settlement=settlement, sanitize=sanitize, report=report, keyed=keyed, worktree=worktree_id(registration.worktree)
+        )
         extractor.recovery = recovery
         extractor.backups = backups
         extractor.imports = ImportLog(Path(config_root), project)

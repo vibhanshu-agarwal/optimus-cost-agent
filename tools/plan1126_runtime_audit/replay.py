@@ -70,15 +70,9 @@ def replayed_family(sealed: Mapping[str, Any], family: str) -> tuple[Any, ...]:
     except KeyError:
         raise MissingSealedEvidence(f"{family!r} is not a replayable observation family") from None
 
-    records = [
-        record
-        for record in sealed.get("evidence_records", [])
-        if record.get("hypothesis_id") == hypothesis
-    ]
+    records = [record for record in sealed.get("evidence_records", []) if record.get("hypothesis_id") == hypothesis]
     if len(records) != 1:
-        raise MissingSealedEvidence(
-            f"sealed evidence must contain exactly one {hypothesis} record to replay {family!r}"
-        )
+        raise MissingSealedEvidence(f"sealed evidence must contain exactly one {hypothesis} record to replay {family!r}")
     container = records[0].get(field)
     rows = container.get(key) if isinstance(container, Mapping) else None
     if not rows:

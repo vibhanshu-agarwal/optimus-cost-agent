@@ -12,6 +12,7 @@ Unavailability of the configured backend always fails closed: callers get a
 ``GatewayToolStateUnavailable`` exception, never a silent switch to
 ``InMemoryGatewayToolStateStore``, which exists purely as a unit-test double.
 """
+
 from __future__ import annotations
 
 import itertools

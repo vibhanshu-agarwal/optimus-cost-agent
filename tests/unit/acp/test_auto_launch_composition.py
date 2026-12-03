@@ -61,7 +61,11 @@ def _candidate(workspace: Path, keyring: FakeKeyring, env: dict[str, str], **kwa
     paths = resolve_authorized_operator_paths(workspace_root=workspace, snapshot_values=snapshot.values, platform_name=sys.platform)
     store = KeyringApprovalStore(keyring_backend=keyring, runtime_root=workspace / ".optimus-runtime")
     candidate = resolve_launch_candidate(
-        snapshot=snapshot, workspace_state=resolve_workspace_security_state(workspace), operator_paths=paths, hmac_key=store.hmac_key, **kwargs
+        snapshot=snapshot,
+        workspace_state=resolve_workspace_security_state(workspace),
+        operator_paths=paths,
+        hmac_key=store.hmac_key,
+        **kwargs,
     )
     return candidate, store
 
@@ -158,7 +162,9 @@ def test_the_gateway_composes_auto_and_refuses_another_hash(started: list) -> No
     # A swapped composition on either side refuses before serving: an Auto Gateway under an ordinary manifest, and an
     # ordinary Gateway under an Auto manifest.
     assert gateway_main.main([*argv, "--manifest", _manifest(trusted_approval_literal())]) == 2
-    assert gateway_main.main(["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", _manifest(approval_literal(auto_snapshot()))]) == 2
+    assert (
+        gateway_main.main(["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", _manifest(approval_literal(auto_snapshot()))]) == 2
+    )
     assert started == []
     with pytest.raises(SystemExit):
         gateway_main.main([*argv, "--plan12-test-profile", "attached", "--manifest", _manifest(None)])
@@ -191,7 +197,9 @@ def test_run_gateway_auto_signs_only_under_an_approval_binding_auto(tmp_path: Pa
 
 def test_run_gateway_auto_refuses_a_changed_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     use_operator_override(None)
-    bound = SimpleNamespace(security_literals={APPROVAL_LITERAL_NAME: approval_literal(auto_snapshot()), COMPOSITION_LITERAL_NAME: AUTO_COMPOSITION})
+    bound = SimpleNamespace(
+        security_literals={APPROVAL_LITERAL_NAME: approval_literal(auto_snapshot()), COMPOSITION_LITERAL_NAME: AUTO_COMPOSITION}
+    )
     _write_override(tmp_path / "config", LUNA_OVERRIDE)  # the composed Auto hash now differs from the approved one
     code, spawned, err = _run_gateway(tmp_path, monkeypatch, approval=bound, auto=True)
     assert (code, spawned) == (2, []) and "MODEL_REGISTRY_NOT_APPROVED" in err

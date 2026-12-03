@@ -74,7 +74,10 @@ def _current_tree(paths=S1_SOURCE_PATHS) -> SourceTree:
 def _measure_s1(repository_root: Path = ROOT) -> tuple[dict, list[dict]]:
     plan = default_measurement_plan(repository_root=repository_root, entries=(S1_MEASUREMENT_ENTRY,))[0]
     _binding, result = run_fresh_measurement(
-        source=plan.source, spec=plan.spec, entry=S1_MEASUREMENT_ENTRY, options=plan.options,
+        source=plan.source,
+        spec=plan.spec,
+        entry=S1_MEASUREMENT_ENTRY,
+        options=plan.options,
         repository_root=repository_root,
     )
     return result["inventory"], result["observations"]
@@ -100,10 +103,16 @@ def test_the_entry_is_allowlisted_and_binds_the_serving_graph_it_executes() -> N
     assert entry_source_paths(S1_MEASUREMENT_ENTRY) == S1_SOURCE_PATHS
     requirements = entry_requirements(S1_MEASUREMENT_ENTRY)
     for path in (
-        "src/optimus/acp/bootstrap.py", "src/optimus/acp/server.py", "src/optimus/redis/runtime.py",
-        "src/optimus/redis/async_bridge.py", "src/optimus/guardrails/pre_tool.py", "src/optimus/acp/debug_trace.py",
-        "src/optimus/acp/lifecycle.py", "src/optimus/acp/request_ids.py",
-        "tools/plan1126_runtime_audit/serving_custody.py", "tools/plan1126_runtime_audit/measurement.py",
+        "src/optimus/acp/bootstrap.py",
+        "src/optimus/acp/server.py",
+        "src/optimus/redis/runtime.py",
+        "src/optimus/redis/async_bridge.py",
+        "src/optimus/guardrails/pre_tool.py",
+        "src/optimus/acp/debug_trace.py",
+        "src/optimus/acp/lifecycle.py",
+        "src/optimus/acp/request_ids.py",
+        "tools/plan1126_runtime_audit/serving_custody.py",
+        "tools/plan1126_runtime_audit/measurement.py",
     ):
         assert path in requirements.paths, path
     for distribution in ("redis", "keyring", "pydantic"):
@@ -130,7 +139,11 @@ def test_the_current_tree_retains_the_handle_and_closes_redis_last() -> None:
     assert CustodySiteKind.NULL_HANDLE_CONSTRUCTION not in kinds
     assert inventory.retained_handle
     assert inventory.serving_shutdown_order == (
-        "adapter", "client_mcp_runtime", "dedicated_writer", "reader_task", "redis_runtime",
+        "adapter",
+        "client_mcp_runtime",
+        "dedicated_writer",
+        "reader_task",
+        "redis_runtime",
     )
     assert inventory.redis_stage_last
     assert inventory.shared_loop_reaches == 0, [s for s in inventory.sites if s.kind is CustodySiteKind.SHARED_LOOP_REACH]
@@ -161,7 +174,9 @@ def test_dropping_the_retained_handle_from_source_makes_retention_false() -> Non
 
 def test_a_serving_graph_that_reaches_the_shared_loop_is_a_retention_defect() -> None:
     texts = {path: (ROOT / path).read_text(encoding="utf-8") for path in S1_SOURCE_PATHS}
-    texts["src/optimus/telemetry/redis_sink.py"] += "\n\ndef _leak(coro):\n    from optimus.redis.async_bridge import sync_await\n    return sync_await(coro)\n"
+    texts["src/optimus/telemetry/redis_sink.py"] += (
+        "\n\ndef _leak(coro):\n    from optimus.redis.async_bridge import sync_await\n    return sync_await(coro)\n"
+    )
     inventory = discover_serving_custody_inventory(SourceTree(texts))
     assert inventory.shared_loop_reaches == 1
     assert serving_custody._source_retention(inventory).outcome is CustodyOutcome.NOT_DEMONSTRATED
@@ -192,8 +207,12 @@ def test_classification_is_canonical_only_when_every_scenario_is_demonstrated() 
 
 
 def test_the_ruling_names_the_classification_and_the_undemonstrated_scenarios() -> None:
-    inventory = {"retained_handle": True, "redis_stage_last": True, "shared_loop_reaches": 0,
-                 "serving_shutdown_order": ["adapter", "redis_runtime"]}
+    inventory = {
+        "retained_handle": True,
+        "redis_stage_last": True,
+        "shared_loop_reaches": 0,
+        "serving_shutdown_order": ["adapter", "redis_runtime"],
+    }
     canonical = derive_s1_ruling(_rows(), inventory)
     assert "CANONICAL" in canonical and "Not demonstrated: none" in canonical
     missing = derive_s1_ruling(_rows(startup_rollback="NOT_DEMONSTRATED"), inventory)
@@ -313,8 +332,11 @@ def test_a_failing_serving_task_persists_a_content_free_failure_never_its_text(t
         "observations": [row.to_dict()],
     }
     reference = write_evidence_sidecar(
-        directory=tmp_path / "evidence", record_id="r15-control", entry="s1.serving_custody",
-        binding={}, result=result,
+        directory=tmp_path / "evidence",
+        record_id="r15-control",
+        entry="s1.serving_custody",
+        binding={},
+        result=result,
     )
     sealed = (tmp_path / "evidence" / reference.location).read_bytes()
     assert b"synthetic-sensitive-marker" not in sealed and b"X" * 64 not in sealed
@@ -387,8 +409,9 @@ def test_a_failing_earlier_stage_still_demonstrates_custody_on_this_tree(tmp_pat
 def test_stage_spy_observes_awaited_adapter_and_restores_it(tmp_path, body_raises) -> None:
     from optimus.acp.spec import AcpDuplexAdapter, InMemoryAcpSpecSessionStore, RecordingOutboundChannel
 
-    adapter = AcpDuplexAdapter(runner=object(), workspace_root=tmp_path,
-        sessions=InMemoryAcpSpecSessionStore(), outbound=RecordingOutboundChannel())
+    adapter = AcpDuplexAdapter(
+        runner=object(), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=RecordingOutboundChannel()
+    )
     original = AcpDuplexAdapter.aclose
     try:
         with serving_custody._stage_spy() as sequence:
@@ -418,13 +441,24 @@ def test_prior_stage_probe_rejects_an_unrelated_failure(tmp_path, monkeypatch) -
     assert AcpDuplexAdapter.aclose is unrelated_failure
 
 
-@pytest.mark.parametrize(("statement", "redis_first", "expected"), [
-    ("self._client_mcp_runtime.close()", False, ("adapter", "client_mcp_runtime", "dedicated_writer", "reader_task", "redis_runtime")),
-    ("await asyncio.to_thread(self._client_mcp_runtime.close)", False, ("adapter", "client_mcp_runtime", "dedicated_writer", "reader_task", "redis_runtime")),
-    ("await asyncio.to_thread(other.close)", False, ("adapter", "dedicated_writer", "reader_task", "redis_runtime")),
-    ("self._client_mcp_runtime.close", False, ("adapter", "dedicated_writer", "reader_task", "redis_runtime")),
-    ("await asyncio.to_thread(self._client_mcp_runtime.close)", True, ("redis_runtime", "adapter", "client_mcp_runtime", "dedicated_writer", "reader_task")),
-])
+@pytest.mark.parametrize(
+    ("statement", "redis_first", "expected"),
+    [
+        ("self._client_mcp_runtime.close()", False, ("adapter", "client_mcp_runtime", "dedicated_writer", "reader_task", "redis_runtime")),
+        (
+            "await asyncio.to_thread(self._client_mcp_runtime.close)",
+            False,
+            ("adapter", "client_mcp_runtime", "dedicated_writer", "reader_task", "redis_runtime"),
+        ),
+        ("await asyncio.to_thread(other.close)", False, ("adapter", "dedicated_writer", "reader_task", "redis_runtime")),
+        ("self._client_mcp_runtime.close", False, ("adapter", "dedicated_writer", "reader_task", "redis_runtime")),
+        (
+            "await asyncio.to_thread(self._client_mcp_runtime.close)",
+            True,
+            ("redis_runtime", "adapter", "client_mcp_runtime", "dedicated_writer", "reader_task"),
+        ),
+    ],
+)
 def test_serving_order_recognizes_only_executed_runtime_close(statement, redis_first, expected) -> None:
     body = ["await adapter.aclose()", statement, "dedicated.close_and_join()", "await reader_task"]
     body.insert(0 if redis_first else len(body), "self.redis_runtime.close()")
@@ -435,9 +469,18 @@ def test_serving_order_recognizes_only_executed_runtime_close(statement, redis_f
 @pytest.mark.parametrize("writer", ["dedicated.close_and_join()", "await self._close_writer_stage(dedicated)"])
 @pytest.mark.parametrize("reader", ["await reader_task", "reader.request_close()"])
 def test_current_serving_order_recognizes_owned_writer_and_reader_decision(writer, reader) -> None:
-    source = "async def serve_ndjson(self):\n    " + "\n    ".join([
-        "await adapter.aclose()", writer, reader, "await self._close_redis_runtime_stage()",
-    ]) + "\n"
+    source = (
+        "async def serve_ndjson(self):\n    "
+        + "\n    ".join(
+            [
+                "await adapter.aclose()",
+                writer,
+                reader,
+                "await self._close_redis_runtime_stage()",
+            ]
+        )
+        + "\n"
+    )
     assert serving_custody._serving_shutdown_order(source) == ("adapter", "dedicated_writer", "reader_task", "redis_runtime")
 
 
@@ -446,7 +489,9 @@ def test_current_serving_order_recognizes_owned_writer_and_reader_decision(write
 
 def _binding_with(paths: tuple[str, ...], dependencies: tuple[str, ...]) -> EnvironmentBinding:
     return EnvironmentBinding(
-        interpreter_executable="C:/python.exe", interpreter_version="3.14", prefix="C:/venv",
+        interpreter_executable="C:/python.exe",
+        interpreter_version="3.14",
+        prefix="C:/venv",
         source_fingerprint="a" * 64,
         module_origins=tuple((path, str(ROOT / path), "b" * 64) for path in paths),
         dependency_files=tuple((name, "c" * 64) for name in dependencies),
@@ -459,9 +504,7 @@ def test_a_binding_that_omits_an_executing_product_file_is_refused() -> None:
     recorder.product_files.update({"src/optimus/guardrails/pre_tool.py", "src/optimus/acp/server.py"})
     with pytest.raises(ExecutingSourceMismatch, match="pre_tool.py"):
         verify_execution_closure(recorder, _binding_with(("src/optimus/acp/server.py",), ("redis",)))
-    verify_execution_closure(
-        recorder, _binding_with(("src/optimus/acp/server.py", "src/optimus/guardrails/pre_tool.py"), ("redis",))
-    )
+    verify_execution_closure(recorder, _binding_with(("src/optimus/acp/server.py", "src/optimus/guardrails/pre_tool.py"), ("redis",)))
 
 
 def test_a_binding_that_omits_an_executing_distribution_is_refused() -> None:
@@ -519,7 +562,8 @@ def test_a_null_handoff_measures_missing_through_the_public_path(tmp_path) -> No
 def test_an_omitted_rollback_measures_missing_through_the_public_path(tmp_path) -> None:
     """R2 COUNTEREXAMPLE INVERTED: the reviewer's no-op rollback mutation now measures MISSING."""
     copy = _mutated_copy(
-        tmp_path, "rollback-noop",
+        tmp_path,
+        "rollback-noop",
         "    try:\n        redis_runtime.close()\n    except Exception as exc:",
         "    try:\n        pass  # reviewer fault: omit product rollback\n    except Exception as exc:",
     )
@@ -534,7 +578,8 @@ def test_a_sealed_s1_record_verifies_and_an_edited_ruling_is_refused(tmp_path) -
     """MUTATION: the ruling is edited over unchanged retained rows."""
     records = measure_current(
         plans=default_measurement_plan(repository_root=ROOT, entries=(S1_MEASUREMENT_ENTRY,)),
-        repository_root=ROOT, evidence_directory=tmp_path,
+        repository_root=ROOT,
+        evidence_directory=tmp_path,
     )
     [record] = records
     assert record.record_id == "CM-s1-serving_custody" and record.hypothesis_id == "S1"
@@ -549,9 +594,7 @@ def test_a_sealed_s1_record_verifies_and_an_edited_ruling_is_refused(tmp_path) -
 
     from dataclasses import replace
 
-    edited = replace(successor, current_measurement_records=(
-        replace(record, ruling=record.ruling.replace("CANONICAL", "MISSING")),
-    ))
+    edited = replace(successor, current_measurement_records=(replace(record, ruling=record.ruling.replace("CANONICAL", "MISSING")),))
     with pytest.raises(RetainedEvidenceError, match="ruling does not match"):
         verify_current_records(edited, tmp_path)
 
@@ -571,8 +614,12 @@ def _child_case(case: str) -> dict:
 
     with tempfile.TemporaryDirectory(prefix="plan1126-s1-control-") as cache:
         completed = subprocess.run(
-            [sys.executable, str(CHILD_CASES), str(ROOT), case], cwd=str(ROOT),
-            capture_output=True, text=True, timeout=1800, env=child_keyring.environment(fresh_child_environment(cache)),
+            [sys.executable, str(CHILD_CASES), str(ROOT), case],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            env=child_keyring.environment(fresh_child_environment(cache)),
         )
     assert completed.returncode == 0, f"{case}: {completed.stderr[-2000:]}"
     return json.loads(completed.stdout.strip().splitlines()[-1])

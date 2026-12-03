@@ -574,9 +574,10 @@ def drip_tls_url(provider_server_tls):
         yield f"https://127.0.0.1:{server.server_port}", server.reply_started
 
 
-
 def _client(base_url: str, **kwargs) -> UrllibOpenAICompatibleClient:
-    return UrllibOpenAICompatibleClient(api_key="drip-test", base_url=base_url, timeout_seconds=_DRIP_ATTEMPT_SECONDS, **kwargs)  # pragma: allowlist secret
+    return UrllibOpenAICompatibleClient(
+        api_key="drip-test", base_url=base_url, timeout_seconds=_DRIP_ATTEMPT_SECONDS, **kwargs
+    )  # pragma: allowlist secret
 
 
 def _ends_in_time(started: float) -> None:
@@ -680,6 +681,7 @@ def test_a_handshake_that_finishes_after_the_deadline_still_sends_nothing():
 
 def test_a_slow_name_lookup_cannot_outlast_the_deadline(monkeypatch):
     """Codex round 2: resolution precedes any socket, so only waiting no longer than the deadline bounds it."""
+
     def slow_getaddrinfo(*args, **kwargs):
         time.sleep(3)
         raise socket.gaierror(11001, "getaddrinfo failed")  # never the host's resolver: it can take 11 s to fail a name
@@ -735,7 +737,9 @@ def test_a_proxy_that_drips_its_connect_reply_cannot_outlast_the_deadline_or_kee
         assert not urllib.request.proxy_bypass_environment("upstream.test")
         started = time.monotonic()
         with pytest.raises(UpstreamAttemptFailure) as raised:
-            _client("https://upstream.test").create_message_once(model="m", input_text="x", max_tokens=1, provider_controls={}, reasoning=None)
+            _client("https://upstream.test").create_message_once(
+                model="m", input_text="x", max_tokens=1, provider_controls={}, reasoning=None
+            )
         _ends_in_time(started)
         wait_until = time.monotonic() + 5
         while not _PROXY_ENDINGS and time.monotonic() < wait_until:
@@ -764,7 +768,9 @@ def test_stalled_attempts_hold_at_most_their_slots_and_later_ones_fail_at_once(m
 
     def attempt() -> UpstreamAttemptFailure:
         with pytest.raises(UpstreamAttemptFailure) as raised:
-            _client("https://upstream.test").create_message_once(model="m", input_text="x", max_tokens=1, provider_controls={}, reasoning=None)
+            _client("https://upstream.test").create_message_once(
+                model="m", input_text="x", max_tokens=1, provider_controls={}, reasoning=None
+            )
         return raised.value
 
     try:
@@ -788,13 +794,18 @@ def test_stalled_attempts_hold_at_most_their_slots_and_later_ones_fail_at_once(m
 
 def test_the_production_tool_adapters_use_the_watched_opener():
     """Codex round 2: the adapters passed the standard ``urlopen`` explicitly, so the deadline never saw their sockets."""
-    defaults = [inspect.signature(adapter).parameters["urlopen"].default for adapter in (TavilyWebToolProvider, PackageRegistryToolProvider, OsvAdvisoryToolProvider)]
+    defaults = [
+        inspect.signature(adapter).parameters["urlopen"].default
+        for adapter in (TavilyWebToolProvider, PackageRegistryToolProvider, OsvAdvisoryToolProvider)
+    ]
     assert defaults == [watched_https_urlopen] * 3
 
 
 def test_a_tool_adapter_ends_its_attempts_at_their_deadline_while_bytes_keep_arriving(drip_tls_url):
     url, reply_started = drip_tls_url
-    adapter = TavilyWebToolProvider(api_key="drip-test", base_url=url, timeout_seconds=_DRIP_ATTEMPT_SECONDS, sleep=lambda _delay: None)  # pragma: allowlist secret
+    adapter = TavilyWebToolProvider(
+        api_key="drip-test", base_url=url, timeout_seconds=_DRIP_ATTEMPT_SECONDS, sleep=lambda _delay: None
+    )  # pragma: allowlist secret
     request = WebSearchGatewayRequest(
         context=GatewayToolContext(run_id="run-drip", authenticated_subject="test"),
         query="q",
@@ -851,7 +862,9 @@ def test_enforced_approved_scheme_rejects_before_open_and_reports_not_sent(monke
     client = _client("https://fixture.invalid")
     monkeypatch.setattr(client, "_attempt_opener", types.SimpleNamespace(open=unexpected_open))
     monkeypatch.setattr(client, "_request", lambda *args, **kwargs: _AttemptRequest("policy-test://fixture.invalid"))
-    payload = {"input_text": "test", "max_tokens": 1, "reasoning": None} if entry == "create_message_once" else {"state": {}, "questions": {}}
+    payload = (
+        {"input_text": "test", "max_tokens": 1, "reasoning": None} if entry == "create_message_once" else {"state": {}, "questions": {}}
+    )
     with pytest.raises(UpstreamAttemptFailure) as raised:
         getattr(client, entry)(model="test", provider_controls={}, **payload)
     assert raised.value.outcome == "not_sent"
@@ -868,10 +881,15 @@ def test_provider_approved_scheme_checks_before_injected_open_and_retry(request_
     with pytest.raises(ToolProviderError, match=r"^test provider failed$"):
         request_fn(Request(url), label="test provider", urlopen_fn=unexpected_open, sleep=unexpected_open)
 
+
 def test_loopback_model_approved_scheme_stays_off_configured_http_proxy(monkeypatch):
-    monkeypatch.setattr(urllib.request, "getproxies", lambda: {
-        "http": "http://proxy.fixture.invalid",
-        "https": "http://proxy.fixture.invalid",
-    })
+    monkeypatch.setattr(
+        urllib.request,
+        "getproxies",
+        lambda: {
+            "http": "http://proxy.fixture.invalid",
+            "https": "http://proxy.fixture.invalid",
+        },
+    )
     proxy_handler = upstream_module._upstream_proxy_handler()  # noqa: SLF001
     assert proxy_handler.proxies == {"https": "http://proxy.fixture.invalid"}

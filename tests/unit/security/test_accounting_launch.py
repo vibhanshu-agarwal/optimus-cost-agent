@@ -38,8 +38,15 @@ _INPUTS = {
     "bind_host": "127.0.0.1",
     "bind_port": 8765,
 }
-_CONFIG = {"schema_version": 1, "host": "127.0.0.1", "port": 55432, "database": "optimus_usage", "user": "optimus",
-           "credential_name": "optimus@127.0.0.1:55432/optimus_usage", "connect_timeout_seconds": 5}
+_CONFIG = {
+    "schema_version": 1,
+    "host": "127.0.0.1",
+    "port": 55432,
+    "database": "optimus_usage",
+    "user": "optimus",
+    "credential_name": "optimus@127.0.0.1:55432/optimus_usage",
+    "connect_timeout_seconds": 5,
+}
 
 
 def _write_config(root: Path, document: dict | None = None) -> None:
@@ -48,12 +55,20 @@ def _write_config(root: Path, document: dict | None = None) -> None:
 
 
 def _serialized(*, model_registry: str | None = None, accounting: str | None = None) -> str:
-    manifest = build_gateway_child_manifest(workspace_digest="a" * 64, security_snapshot_digest="b" * 64, hmac_key=_KEY,
-                                            policy_version="P9.99-v1", model_registry=model_registry, accounting=accounting, **_INPUTS)
+    manifest = build_gateway_child_manifest(
+        workspace_digest="a" * 64,
+        security_snapshot_digest="b" * 64,
+        hmac_key=_KEY,
+        policy_version="P9.99-v1",
+        model_registry=model_registry,
+        accounting=accounting,
+        **_INPUTS,
+    )
     return serialize_gateway_child_manifest(manifest)
 
 
 # Manifest -------------------------------------------------------------------------------------------------------------
+
 
 def test_an_accounting_manifest_is_its_version_plus_three_and_signs_the_literal():
     literal = ac.accounting_literal(Path("/x/accounting"), None)
@@ -61,7 +76,9 @@ def test_an_accounting_manifest_is_its_version_plus_three_and_signs_the_literal(
 
     assert plain["schema_version"] == MANIFEST_SCHEMA_VERSION + MANIFEST_ACCOUNTING_VERSION_OFFSET == 104
     assert registry["schema_version"] == MANIFEST_REGISTRY_SCHEMA_VERSION + MANIFEST_ACCOUNTING_VERSION_OFFSET == 105
-    assert verify_gateway_child_manifest(_serialized(accounting=literal), hmac_key=_KEY, accounting=literal, **_INPUTS).accounting == literal
+    assert (
+        verify_gateway_child_manifest(_serialized(accounting=literal), hmac_key=_KEY, accounting=literal, **_INPUTS).accounting == literal
+    )
 
 
 def test_a_manifest_without_accounting_keeps_its_version_and_field_set():
@@ -90,6 +107,7 @@ def test_a_tampered_accounting_literal_breaks_the_signature():
 
 # Configuration --------------------------------------------------------------------------------------------------------
 
+
 def test_the_configuration_is_the_documented_non_secret_shape(tmp_path):
     _write_config(tmp_path)
 
@@ -99,12 +117,15 @@ def test_the_configuration_is_the_documented_non_secret_shape(tmp_path):
     assert ac.load(tmp_path / "absent") is None and ac.config_literal(tmp_path / "absent") is None
 
 
-@pytest.mark.parametrize(("change", "code"), [
-    ({"password": "hunter2"}, "schema"),  # pragma: allowlist secret - the refused shape under test
-    ({"port": 0}, "endpoint"),
-    ({"user": "bad user"}, "names"),
-    ({"connect_timeout_seconds": 600}, "timeout"),
-])
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"password": "hunter2"}, "schema"),  # pragma: allowlist secret - the refused shape under test
+        ({"port": 0}, "endpoint"),
+        ({"user": "bad user"}, "names"),
+        ({"connect_timeout_seconds": 600}, "timeout"),
+    ],
+)
 def test_anything_but_that_shape_is_refused_so_no_password_is_ever_read(tmp_path, change, code):
     _write_config(tmp_path, {**_CONFIG, **change})
 
@@ -127,6 +148,7 @@ def test_the_literal_follows_the_exact_bytes_and_an_oversized_file_is_refused(tm
 
 # Launch gate ----------------------------------------------------------------------------------------------------------
 
+
 @pytest.mark.usefixtures("isolated_windows_known_folders")
 def test_the_launch_gate_binds_the_configuration_and_a_change_needs_reapproval(tmp_path, tmp_path_factory):
     from optimus.acp.launch_approvals import KeyringApprovalStore
@@ -143,8 +165,14 @@ def test_the_launch_gate_binds_the_configuration_and_a_change_needs_reapproval(t
     store = KeyringApprovalStore(keyring_backend=FakeKeyring(), runtime_root=tmp_path / ".optimus-runtime")
 
     def candidate():
-        return resolve_launch_candidate(snapshot=snapshot, workspace_state=resolve_workspace_security_state(tmp_path), operator_paths=paths,
-                                        hmac_key=store.hmac_key, test_profile=None, stage_c=False)
+        return resolve_launch_candidate(
+            snapshot=snapshot,
+            workspace_state=resolve_workspace_security_state(tmp_path),
+            operator_paths=paths,
+            hmac_key=store.hmac_key,
+            test_profile=None,
+            stage_c=False,
+        )
 
     without = candidate()
     _write_config(ac.accounting_root(paths.config_root))
@@ -162,6 +190,7 @@ def test_the_launch_gate_binds_the_configuration_and_a_change_needs_reapproval(t
 
 
 # Gateway startup ------------------------------------------------------------------------------------------------------
+
 
 class _Keyring:
     def __init__(self, password: str | None = None) -> None:
@@ -232,6 +261,7 @@ def test_the_ledger_opens_only_with_the_credential_from_the_gateway_keyring_name
 
 # Parent launch --------------------------------------------------------------------------------------------------------
 
+
 def test_the_parent_signs_the_root_and_the_approved_configuration_only_when_they_match(tmp_path, monkeypatch):
     from tests.unit.acp.test_local_infra_model_registry import _spawned_args
 
@@ -242,7 +272,13 @@ def test_the_parent_signs_the_root_and_the_approved_configuration_only_when_they
 
     args = _spawned_args(tmp_path, monkeypatch, config_root=config_root, usage_accounting=True, approved_accounting_config=approved)
     manifest = json.loads(args[args.index("--manifest") + 1])
-    stale = _spawned_args(tmp_path, monkeypatch, config_root=config_root, usage_accounting=True, approved_accounting_config="accounting-config:sha256:" + "0" * 64)
+    stale = _spawned_args(
+        tmp_path,
+        monkeypatch,
+        config_root=config_root,
+        usage_accounting=True,
+        approved_accounting_config="accounting-config:sha256:" + "0" * 64,
+    )
     absent = _spawned_args(tmp_path, monkeypatch, config_root=config_root)
 
     assert args[args.index("--accounting-root") + 1] == str(root)

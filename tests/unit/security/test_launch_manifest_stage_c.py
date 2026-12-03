@@ -48,13 +48,19 @@ def _serialized(model_registry: str | None, stage_c_envelope: str | None) -> str
 
 
 def _verify(serialized: str, model_registry: str | None, stage_c_envelope: str | None):
-    return verify_gateway_child_manifest(serialized, hmac_key=_KEY, model_registry=model_registry, stage_c_envelope=stage_c_envelope, **_INPUTS)
+    return verify_gateway_child_manifest(
+        serialized, hmac_key=_KEY, model_registry=model_registry, stage_c_envelope=stage_c_envelope, **_INPUTS
+    )
 
 
 def test_a_stage_c_manifest_is_version_three_and_signs_both_literals() -> None:
     serialized = _serialized(_REGISTRY, _ENVELOPE)
     data = json.loads(serialized)
-    assert (data["schema_version"], data["model_registry"], data["stage_c_envelope"]) == (MANIFEST_STAGE_C_SCHEMA_VERSION, _REGISTRY, _ENVELOPE)
+    assert (data["schema_version"], data["model_registry"], data["stage_c_envelope"]) == (
+        MANIFEST_STAGE_C_SCHEMA_VERSION,
+        _REGISTRY,
+        _ENVELOPE,
+    )
     assert MANIFEST_STAGE_C_SCHEMA_VERSION == 103
     verified = _verify(serialized, _REGISTRY, _ENVELOPE)
     assert (verified.model_registry, verified.stage_c_envelope) == (_REGISTRY, _ENVELOPE)

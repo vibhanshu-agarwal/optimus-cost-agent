@@ -41,7 +41,9 @@ def test_the_acp_launcher_keeps_the_base_url_off_argv_and_its_gateway_still_veri
     provenance = CredentialProvenance(CredentialLayer.ENVIRONMENT, "test")
     credentials = ProviderCredentialResolution(
         secrets=ProviderSecrets(provider="openrouter", model_provider_api_key=_API_KEY, base_url=BASE_URLS[form]),
-        provider_provenance=provenance, api_key_provenance=provenance, base_url_provenance=provenance,
+        provider_provenance=provenance,
+        api_key_provenance=provenance,
+        base_url_provenance=provenance,
     )
     spawned: dict[str, Any] = {}
 
@@ -66,9 +68,15 @@ def test_the_acp_launcher_keeps_the_base_url_off_argv_and_its_gateway_still_veri
     monkeypatch.setattr(local_infra, "_tcp_reachable", reachable)
     monkeypatch.setattr(local_infra, "verify_local_gateway", lambda *_a, **_k: None)  # no listener is contacted
     local_infra.ensure_local_gateway(
-        gateway_url="http://127.0.0.1:8765", provider_credentials=credentials, shared_secret=_SECRET, manifest_hmac_key=_KEY,
-        workspace_digest="a" * 64, security_snapshot_digest="b" * 64, policy_version="P9.99-v1",
-        runtime_root=tmp_path / "runtime", model_registry=trusted_approval_literal(),
+        gateway_url="http://127.0.0.1:8765",
+        provider_credentials=credentials,
+        shared_secret=_SECRET,
+        manifest_hmac_key=_KEY,
+        workspace_digest="a" * 64,
+        security_snapshot_digest="b" * 64,
+        policy_version="P9.99-v1",
+        runtime_root=tmp_path / "runtime",
+        model_registry=trusted_approval_literal(),
     )
 
     _assert_argv_clean(spawned["argv"])
@@ -102,8 +110,12 @@ def test_run_gateway_keeps_the_base_url_off_argv_and_its_gateway_still_verifies(
 
     monkeypatch.setattr(launch_approval_cli.subprocess, "run", run)
     monkeypatch.setattr(launch_approval_cli, "_require_tty", lambda: None)
-    assert launch_approval_cli._cmd_run_gateway(workspace, bind_host="127.0.0.1", bind_port=8765, trusted_roots=roots,
-                                                credential_keyring_backend=keyring) == 0
+    assert (
+        launch_approval_cli._cmd_run_gateway(
+            workspace, bind_host="127.0.0.1", bind_port=8765, trusted_roots=roots, credential_keyring_backend=keyring
+        )
+        == 0
+    )
 
     _assert_argv_clean(spawned["argv"])
     assert spawned["env"]["OPTIMUS_LOCAL_GATEWAY_BASE_URL"] == BASE_URLS[form]

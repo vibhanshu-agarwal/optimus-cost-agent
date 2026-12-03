@@ -24,15 +24,69 @@ SECURITY_LITERAL_NAME = "_memory_store_config"  # not an environment variable, l
 KEYRING_SERVICE = "optimus-gateway-memory-store"  # the Gateway's own namespace, apart from the index, approvals and credentials
 # Streams carry the authoritative events; hashes, sets and sorted sets the rebuildable projection; WATCH/MULTI the fence;
 # WAITAOF the same-connection fsync. BGREWRITEAOF and BGSAVE complete a purge. No scripting, no CONFIG, no FLUSH.
-ACL_COMMANDS = ("ping", "info", "dbsize", "get", "set", "del", "exists", "incrby", "pexpire", "pttl", "scan",
-                "hset", "hsetnx", "hget", "hmget", "hgetall", "hdel", "hlen", "sadd", "srem", "smembers", "sismember", "scard",
-                "zadd", "zrem", "zrange", "zrangebyscore", "zcard",
-                "xadd", "xrange", "xrevrange", "xlen", "xdel",
-                "multi", "exec", "discard", "watch", "unwatch", "waitaof", "client|id", "bgrewriteaof", "bgsave", "lastsave")
+ACL_COMMANDS = (
+    "ping",
+    "info",
+    "dbsize",
+    "get",
+    "set",
+    "del",
+    "exists",
+    "incrby",
+    "pexpire",
+    "pttl",
+    "scan",
+    "hset",
+    "hsetnx",
+    "hget",
+    "hmget",
+    "hgetall",
+    "hdel",
+    "hlen",
+    "sadd",
+    "srem",
+    "smembers",
+    "sismember",
+    "scard",
+    "zadd",
+    "zrem",
+    "zrange",
+    "zrangebyscore",
+    "zcard",
+    "xadd",
+    "xrange",
+    "xrevrange",
+    "xlen",
+    "xdel",
+    "multi",
+    "exec",
+    "discard",
+    "watch",
+    "unwatch",
+    "waitaof",
+    "client|id",
+    "bgrewriteaof",
+    "bgsave",
+    "lastsave",
+)
 KEY_PATTERN = "omem:*"
 _MAX_BYTES = 16 * 1024
-_KEYS = frozenset({"schema_version", "resource", "image", "container", "volume", "host", "port", "user", "credential_name",
-                   "maxmemory_mb", "admission_ceiling_mb", "acl_sha256"})
+_KEYS = frozenset(
+    {
+        "schema_version",
+        "resource",
+        "image",
+        "container",
+        "volume",
+        "host",
+        "port",
+        "user",
+        "credential_name",
+        "maxmemory_mb",
+        "admission_ceiling_mb",
+        "acl_sha256",
+    }
+)
 _KEYS_V2 = _KEYS | {"strength_ranking_enabled"}  # Plan 12.16: v2 adds only the dormant ranker's launch-bound switch
 _NAME = re.compile(r"[A-Za-z0-9_.@:/-]{1,128}")
 _RESOURCE = re.compile(r"[a-z0-9-]{8,64}")
@@ -111,14 +165,17 @@ def memory_store_literal(root: Path, config: str | None) -> str:
 def _parse(data: bytes) -> MemoryStoreConfig:
     try:
         document = json.loads(data)
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         raise MemoryStoreConfigError("malformed") from None
     if not isinstance(document, dict) or (document.get("schema_version"), set(document)) not in ((1, _KEYS), (2, _KEYS_V2)):
         raise MemoryStoreConfigError("schema")
     enabled = document.get("strength_ranking_enabled", False)
     if type(enabled) is not bool:
         raise MemoryStoreConfigError("schema")
-    if not all(isinstance(document[key], str) for key in ("resource", "image", "container", "volume", "host", "user", "credential_name", "acl_sha256")):
+    if not all(
+        isinstance(document[key], str)
+        for key in ("resource", "image", "container", "volume", "host", "user", "credential_name", "acl_sha256")
+    ):
         raise MemoryStoreConfigError("schema")
     if not _RESOURCE.fullmatch(document["resource"]) or not _IMAGE.fullmatch(document["image"]):
         raise MemoryStoreConfigError("resource")
@@ -137,8 +194,18 @@ def _parse(data: bytes) -> MemoryStoreConfig:
     if not _DIGEST.fullmatch(document["acl_sha256"]):
         raise MemoryStoreConfigError("digest")
     return MemoryStoreConfig(
-        document["resource"], document["image"], document["container"], document["volume"], document["host"], port, document["user"],
-        document["credential_name"], maxmemory, ceiling, document["acl_sha256"], enabled,
+        document["resource"],
+        document["image"],
+        document["container"],
+        document["volume"],
+        document["host"],
+        port,
+        document["user"],
+        document["credential_name"],
+        maxmemory,
+        ceiling,
+        document["acl_sha256"],
+        enabled,
     )
 
 

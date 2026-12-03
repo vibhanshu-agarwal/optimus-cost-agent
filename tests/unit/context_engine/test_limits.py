@@ -45,7 +45,11 @@ def test_storage_admission_boundaries_are_exact(alphabet) -> None:
     boundaries = limits.storage_boundaries(alphabet, source_max_bytes=96 * 1024, reservation=8 * 1024)
 
     assert boundaries["attached_at_limit_minus_reservation"] == {"admitted": True, "projected_bytes": 88 * 1024, "refuse_reason": None}
-    assert boundaries["attached_one_over_reservation"] == {"admitted": False, "projected_bytes": 88 * 1024 + 1, "refuse_reason": "reservation"}
+    assert boundaries["attached_one_over_reservation"] == {
+        "admitted": False,
+        "projected_bytes": 88 * 1024 + 1,
+        "refuse_reason": "reservation",
+    }
     assert boundaries["attached_one_over_limit"] == {"admitted": False, "projected_bytes": 96 * 1024 + 1, "refuse_reason": "cap"}
 
 
@@ -71,7 +75,11 @@ def test_the_exact_authority_turn_count_matches_the_engine_turn_for_turn(facts, 
     check = limits.protected_growth_check(facts, ratio, 4_096)
 
     assert check["at_most"] == {"turns": check["computed_most"], "available": True, "reason": None}
-    assert check["one_more"] == {"turns": check["computed_most"] + 1, "available": False, "reason": "exact authority exceeds history capacity"}
+    assert check["one_more"] == {
+        "turns": check["computed_most"] + 1,
+        "available": False,
+        "reason": "exact authority exceeds history capacity",
+    }
 
 
 def test_protected_records_grow_with_turn_number_and_facts() -> None:
@@ -88,7 +96,9 @@ def test_the_output_reserve_is_counted_once_and_history_gets_the_rest() -> None:
     assert limits.allocation(window=None, ceiling=262_144, reserve=1, fixed_tokens=0, prompt_tokens=0)["reason"] == "window unrecorded"
 
 
-@pytest.mark.parametrize(("usable", "target", "expected"), [(229_376, 100_000, 100_000), (100_000, 131_072, 80_000), (100_000, 80_000, 80_000)])
+@pytest.mark.parametrize(
+    ("usable", "target", "expected"), [(229_376, 100_000, 100_000), (100_000, 131_072, 80_000), (100_000, 80_000, 80_000)]
+)
 def test_the_adr003_trigger_is_the_smaller_of_80_percent_and_the_tier_target(usable, target, expected) -> None:
     assert limits.adr003_trigger(usable, target) == expected
 
@@ -109,7 +119,9 @@ def test_write_plan_sizes_cover_every_file_given() -> None:
     sizes = limits.write_plan_sizes(paths, (Decimal("1"), Decimal("0.25")))
 
     assert sizes["files"] == 5
-    assert sizes["plan_bytes"]["p100"] == max(len(limits.write_plan(p, (limits.REPO_ROOT / p).read_text(encoding="utf-8")).encode()) for p in paths)
+    assert sizes["plan_bytes"]["p100"] == max(
+        len(limits.write_plan(p, (limits.REPO_ROOT / p).read_text(encoding="utf-8")).encode()) for p in paths
+    )
     assert sizes["reserve_tokens_by_ratio"]["1"]["p100"] == sizes["plan_bytes"]["p100"]
 
 
@@ -119,7 +131,10 @@ def test_a_truncated_or_unfinished_reply_is_never_used_in_any_mode() -> None:
     for mode in ("CHAT", "PLAN", "AGENT"):
         for finish in ("length", "content_filter", "error"):
             row = rows[(mode, finish)]
-            assert (row["plan_for_approval"], row["answer_shown"], row["mutations"], row["gateway_calls"]) == (False, False, 0, 1), (mode, finish)
+            assert (row["plan_for_approval"], row["answer_shown"], row["mutations"], row["gateway_calls"]) == (False, False, 0, 1), (
+                mode,
+                finish,
+            )
             assert row["stop_reason"] is not None
     assert rows[("AGENT", "stop")]["plan_for_approval"] and rows[("CHAT", "stop")]["answer_shown"]
 
@@ -133,7 +148,9 @@ def test_fixed_request_material_includes_every_existing_maximum() -> None:
 
 
 def test_allocations_report_the_floor_ratio_for_every_recorded_implementer_route() -> None:
-    rows = limits.allocations(limits.load_policy(), {"implementer": 32_768}, {"planning": 40_000, "summarizer": 1_000}, (Decimal("1"),), 0, (100_000,))
+    rows = limits.allocations(
+        limits.load_policy(), {"implementer": 32_768}, {"planning": 40_000, "summarizer": 1_000}, (Decimal("1"),), 0, (100_000,)
+    )
 
     recorded = [row for row in rows if row["usable_input"] is not None]
     assert recorded and all(row["reserve_class"] == "implementer" for row in rows)
@@ -225,7 +242,13 @@ def test_the_d7_absent_engine_history_bound_at_ratio_one() -> None:
 
 
 def check(**changes: object) -> dict:
-    return limits.check_proposal({**PROPOSAL, **changes}, policy=limits.load_policy(), plan_bytes=[1_000, 30_000, 100_000], record_bytes_measured=[1_100, 31_000, 140_000], fixed=FIXED)
+    return limits.check_proposal(
+        {**PROPOSAL, **changes},
+        policy=limits.load_policy(),
+        plan_bytes=[1_000, 30_000, 100_000],
+        record_bytes_measured=[1_100, 31_000, 140_000],
+        fixed=FIXED,
+    )
 
 
 def test_a_consistent_proposal_has_no_violations_and_reports_its_coverage() -> None:
@@ -314,7 +337,13 @@ def test_the_proven_whole_turn_worst_case_bounds_the_engines_real_call_count(rat
     bound = limits.whole_turn_worst_calls(small, ratio)["calls"]
     capacity = limits.chunk_capacity(small, ratio)
     adverse = min(int(Decimal(capacity["tokens"]) / ratio), capacity["bytes"]) // 2 + 1
-    fixture = dataclasses.replace(limits.EngineFixture.from_proposal(small, ratio=ratio), history_input_tokens=400_000, tail_tokens=1, hybrid_tail_tokens=2, max_calls=1_000)
+    fixture = dataclasses.replace(
+        limits.EngineFixture.from_proposal(small, ratio=ratio),
+        history_input_tokens=400_000,
+        tail_tokens=1,
+        hybrid_tail_tokens=2,
+        max_calls=1_000,
+    )
 
     calls = {}
     for turn in (2_048, adverse):
@@ -362,14 +391,29 @@ def test_a_steady_state_turn_reuses_its_checkpoint_with_at_most_one_call() -> No
         ({"max_repacks": -1}, "repacks must be a finite count"),
         ({"max_repacks": 18}, "repacks must be a finite count"),
         ({"max_repacks": 1.5}, "repacks must be a finite count"),
-        ({"summary_output_tokens": 110_000, "summarizer_output_reserve": 110_000}, "the derived summary byte bound at ratio 0.2 must be below the transient bound"),
+        (
+            {"summary_output_tokens": 110_000, "summarizer_output_reserve": 110_000},
+            "the derived summary byte bound at ratio 0.2 must be below the transient bound",
+        ),
         ({"implementer_output_reserve": 0}, "every output reserve must be positive"),
-        ({"history_input_tokens_by_tier": {"ultra-cheap": 131_072, "cheap": 80_000}}, "hybrid's anchor, tail and summary must fit the smallest history target"),
+        (
+            {"history_input_tokens_by_tier": {"ultra-cheap": 131_072, "cheap": 80_000}},
+            "hybrid's anchor, tail and summary must fit the smallest history target",
+        ),
         ({"history_input_tokens_by_tier": {"cheap": 40_000}}, "compaction's tail and summary must fit the smallest history target"),
-        ({"history_input_tokens_by_tier": {"cheap": 131_072, "review": 131_072}}, "history target for review has no active implementer route"),
+        (
+            {"history_input_tokens_by_tier": {"cheap": 131_072, "review": 131_072}},
+            "history target for review has no active implementer route",
+        ),
         ({"implementer_output_reserve": 128_001}, "implementer reserve exceeds anthropic/claude-haiku-5.5's max output"),
-        ({"summarizer_output_reserve": 128_001, "summary_output_tokens": 128_001}, "summarizer reserve exceeds anthropic/claude-haiku-5.5's max output"),
-        ({"maintenance_input_tokens": 260_000, "transient_max_bytes": 1_040_000}, "a maintenance call does not fit anthropic/claude-haiku-5.5"),
+        (
+            {"summarizer_output_reserve": 128_001, "summary_output_tokens": 128_001},
+            "summarizer reserve exceeds anthropic/claude-haiku-5.5's max output",
+        ),
+        (
+            {"maintenance_input_tokens": 260_000, "transient_max_bytes": 1_040_000},
+            "a maintenance call does not fit anthropic/claude-haiku-5.5",
+        ),
         ({"history_input_tokens_by_tier": {"cheap": 200_000}}, "cheap history target leaves no room for planning material"),
     ],
 )

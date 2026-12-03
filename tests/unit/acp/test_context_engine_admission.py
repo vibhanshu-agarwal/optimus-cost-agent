@@ -181,7 +181,9 @@ async def rpc(adapter: AcpDuplexAdapter, request: dict[str, Any]) -> dict[str, A
 
 
 async def new_session(adapter: AcpDuplexAdapter, tmp_path: Path, *, mode: str = "agent") -> str:
-    result = (await rpc(adapter, {"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}))["result"]
+    result = (
+        await rpc(adapter, {"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
+    )["result"]
     session_id = result["sessionId"]
     if mode != "agent":
         set_mode = {"jsonrpc": "2.0", "id": "m", "method": "session/set_mode", "params": {"sessionId": session_id, "modeId": mode}}
@@ -190,7 +192,12 @@ async def new_session(adapter: AcpDuplexAdapter, tmp_path: Path, *, mode: str = 
 
 
 def prompt_request(session_id: str, text: str, request_id: str) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": request_id, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]}}
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "session/prompt",
+        "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]},
+    }
 
 
 async def prompt(adapter, outbound, session_id, text, request_id, *, approve=False) -> dict[str, Any]:
@@ -316,7 +323,9 @@ async def _session_at_floor(tmp_path, *, failures: int, prompt_bytes: int):
 
 
 async def test_an_unavailable_engine_at_exactly_the_floor_falls_back_to_full_history(tmp_path):
-    adapter, outbound, runner, session_id, conversation, _, text = await _session_at_floor(tmp_path, failures=1, prompt_bytes=CONVERSATION_MAX_BYTES)
+    adapter, outbound, runner, session_id, conversation, _, text = await _session_at_floor(
+        tmp_path, failures=1, prompt_bytes=CONVERSATION_MAX_BYTES
+    )
 
     response = await prompt(adapter, outbound, session_id, text, "p1")
 
@@ -361,7 +370,13 @@ class _SummarizingThenFailingEngine:
 
         self.calls += 1
         kwargs["maintenance"](
-            MaintenanceRequest(input_text="history", covered_turn_ids=(1,), max_output_tokens=10, prompt_version=PROMPT_VERSION, format_version=SUMMARY_FORMAT)
+            MaintenanceRequest(
+                input_text="history",
+                covered_turn_ids=(1,),
+                max_output_tokens=10,
+                prompt_version=PROMPT_VERSION,
+                format_version=SUMMARY_FORMAT,
+            )
         )
         return PreparedView((), (), None, snapshot.protected, (), (), False, "maintenance failed")
 
@@ -408,8 +423,10 @@ async def test_an_uncertain_summary_refuses_fallback_only_for_a_borrowed_gateway
     engine = _SummarizingThenFailingEngine()
     runner, outbound = Runner(), RecordingOutboundChannel()
     adapter = AcpDuplexAdapter(
-        runner=checked_agent_runner(runner), workspace_root=tmp_path,
-        sessions=InMemoryAcpSpecSessionStore(), outbound=outbound,
+        runner=checked_agent_runner(runner),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
         context_attachment=make_attachment(engine=engine, summarizer=lost_summary),
         borrowed_gateway_check=lambda: borrowed,
     )
@@ -615,7 +632,13 @@ async def test_a_plan_too_large_for_its_record_fails_before_approval(tmp_path):
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("source_max_bytes", 0), ("record_reservation_bytes", -1), ("record_reservation_bytes", 2_000_000), ("usable_input_tokens", 0), ("initial_strategy", "auto")],
+    [
+        ("source_max_bytes", 0),
+        ("record_reservation_bytes", -1),
+        ("record_reservation_bytes", 2_000_000),
+        ("usable_input_tokens", 0),
+        ("initial_strategy", "auto"),
+    ],
 )
 def test_the_attachment_rejects_an_invalid_configuration(field, value):
     with pytest.raises(ValueError):
@@ -650,7 +673,9 @@ class _LongReplyRunner(Runner):
             return result
         from optimus.agent.models import AgentToolCall
 
-        calls = tuple(AgentToolCall(tool_name="write_file", summary=f"wrote module_{n}.py with its new docstrings and type hints") for n in range(14))
+        calls = tuple(
+            AgentToolCall(tool_name="write_file", summary=f"wrote module_{n}.py with its new docstrings and type hints") for n in range(14)
+        )
         # As production application does (runner._apply_stored_plan), the applied result carries the plan.
         return result.model_copy(update={"tool_calls": calls, "mutation_count": len(calls), "candidate_plan_text": self.plan_text})
 
@@ -955,7 +980,6 @@ async def test_finding_a_prompts_names_never_holds_up_another_session(tmp_path, 
     assert {request.task for request in runner.requests} == {"a slow prompt", "a quick prompt"}
 
 
-
 def _held_finder(monkeypatch):
     """The prompt's name finder held on its thread until released; `entered` is set once it is running."""
     import threading
@@ -1004,6 +1028,7 @@ async def test_a_cancel_while_the_names_are_found_cancels_the_prompt_before_any_
     assert later["result"]["stopReason"] == "end_turn"
     assert runner.model_calls == [False, True]  # the cancelled prompt's model call never starts; the next one's does
 
+
 def test_extraction_scans_a_block_naming_a_workspace_file_as_written(tmp_path):
     """The extractor's scan uses the session's sanitizer for its workspace (spec.py), so a block that now keeps a name passes."""
     import json
@@ -1012,13 +1037,25 @@ def test_extraction_scans_a_block_naming_a_workspace_file_as_written(tmp_path):
     from tests.unit.context.test_memory_serving import RUNNER_ID, _aware, _persisted, _workspace
 
     text = f"From now on, run {RUNNER_ID} before committing."
-    reply = json.dumps({"candidates": [{"speech_act": "preference", "kind": "preference", "title": "pre-commit check",
-                                        "statement": text, "spans": [{"block": "b-1", "start": 0, "end": len(text)}]}]})
+    reply = json.dumps(
+        {
+            "candidates": [
+                {
+                    "speech_act": "preference",
+                    "kind": "preference",
+                    "title": "pre-commit check",
+                    "statement": text,
+                    "spans": [{"block": "b-1", "start": 0, "end": len(text)}],
+                }
+            ]
+        }
+    )
     blocks = (mx.UserBlock("b-1", text),)
 
     def scanned(sanitize):
-        (candidate,) = mx.user_candidates(mx.parse_reply(reply), project="p-1", scope="s-1", blocks=blocks, trusted=True,
-                                          sanitize=sanitize, sources=(), existing=())
+        (candidate,) = mx.user_candidates(
+            mx.parse_reply(reply), project="p-1", scope="s-1", blocks=blocks, trusted=True, sanitize=sanitize, sources=(), existing=()
+        )
         return candidate.verdict.scans_passed
 
     assert scanned(_aware(_workspace(tmp_path))) and not scanned(_persisted)

@@ -32,8 +32,14 @@ pytestmark = [pytest.mark.requires_plan12_m6_stores]
 
 CONFIG_ENV = "P1216_M6_STORES_CONFIG"
 PASSWORD_ENV = "P1216_M6_STORES_PASSWORD"  # pragma: allowlist secret - an environment variable name, not a credential
-EPISODE = {"branch": "main", "head": "a" * 40, "outcome": "completed", "paths": ["src/a.py"],
-           "tests": [{"label": "tests/unit/test_a.py", "result": "passed"}], "subject": "Validate archive pages"}
+EPISODE = {
+    "branch": "main",
+    "head": "a" * 40,
+    "outcome": "completed",
+    "paths": ["src/a.py"],
+    "tests": [{"label": "tests/unit/test_a.py", "result": "passed"}],
+    "subject": "Validate archive pages",
+}
 
 
 @pytest.fixture(scope="module")
@@ -51,8 +57,10 @@ def released() -> dict[str, Any]:
 
 def _info(released: dict[str, Any], database: str, user: str | None = None, password: str | None = None) -> str:
     section = released["section"]
-    return (f"host={section['host']} port={section['port']} dbname={database} user={user or section['user']} "
-            f"password={password or released['password']}")
+    return (
+        f"host={section['host']} port={section['port']} dbname={database} user={user or section['user']} "
+        f"password={password or released['password']}"
+    )
 
 
 @pytest.fixture
@@ -84,8 +92,9 @@ def _record(store: UsageStore, sequence: int = 1, episode: dict[str, Any] | None
     summary = canonical(episode or EPISODE)
     import hashlib
 
-    return store.record_episode(project, "sess-1", sequence, episode_id(project, "sess-1", sequence), summary,
-                                hashlib.sha256(summary.encode()).hexdigest())
+    return store.record_episode(
+        project, "sess-1", sequence, episode_id(project, "sess-1", sequence), summary, hashlib.sha256(summary.encode()).hexdigest()
+    )
 
 
 def test_the_role_and_its_grants_are_recorded_before_003(released: dict[str, Any], database: str) -> None:
@@ -94,12 +103,23 @@ def test_the_role_and_its_grants_are_recorded_before_003(released: dict[str, Any
         can_create = conn.execute("SELECT has_database_privilege(current_user, current_database(), 'CREATE')").fetchone()
         commit = conn.execute("SHOW synchronous_commit").fetchone()
     assert role is not None and can_create == (True,)  # the ledger role must be able to create the archive schema objects
-    print(json.dumps({"role": role[0], "superuser": role[1], "createdb": role[2], "createrole": role[3],
-                      "database_create": can_create[0], "synchronous_commit": commit[0] if commit else None}))
+    print(
+        json.dumps(
+            {
+                "role": role[0],
+                "superuser": role[1],
+                "createdb": role[2],
+                "createrole": role[3],
+                "database_create": can_create[0],
+                "synchronous_commit": commit[0] if commit else None,
+            }
+        )
+    )
 
 
-def test_003_upgrades_a_002_ledger_in_place_and_reports_need_every_pin(released: dict[str, Any], database: str,
-                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+def test_003_upgrades_a_002_ledger_in_place_and_reports_need_every_pin(
+    released: dict[str, Any], database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     info = _info(released, database)
     old = _at_002(info, monkeypatch)
     with pytest.raises(StoreError) as before:
@@ -112,8 +132,9 @@ def test_003_upgrades_a_002_ledger_in_place_and_reports_need_every_pin(released:
 
 
 @pytest.mark.parametrize("round_", range(3))
-def test_archive_first_use_and_ingest_race_on_a_002_ledger(released: dict[str, Any], database: str, monkeypatch: pytest.MonkeyPatch,
-                                                            round_: int) -> None:
+def test_archive_first_use_and_ingest_race_on_a_002_ledger(
+    released: dict[str, Any], database: str, monkeypatch: pytest.MonkeyPatch, round_: int
+) -> None:
     info = _info(released, database)
     instance = _at_002(info, monkeypatch)
     start, outcomes = threading.Barrier(2), {}
@@ -200,8 +221,9 @@ def test_redis_progresses_while_sql_refuses(limited: tuple[str, str]) -> None:
     assert status(service)["coverage"] == "unknown"
 
 
-def test_a_schema_conflict_is_reported_and_nothing_is_half_applied(released: dict[str, Any], database: str,
-                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_schema_conflict_is_reported_and_nothing_is_half_applied(
+    released: dict[str, Any], database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     info = _info(released, database)
     _at_002(info, monkeypatch)
     with psycopg.connect(info, autocommit=True) as conn:
@@ -212,8 +234,12 @@ def test_a_schema_conflict_is_reported_and_nothing_is_half_applied(released: dic
     assert _applied(info) == ["001_durable_capture.sql", "002_savings_report.sql"]
     with psycopg.connect(info) as conn:
         assert conn.execute("SELECT to_regproc('optimus_usage.memory_episode_guard')").fetchone() == (None,)  # rolled back whole
-        assert [r[0] for r in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = 'optimus_usage' "
-                                           "AND table_name = 'memory_episode'")] == ["squatter"]
+        assert [
+            r[0]
+            for r in conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'optimus_usage' AND table_name = 'memory_episode'"
+            )
+        ] == ["squatter"]
 
 
 @pytest.fixture
@@ -226,16 +252,22 @@ def archive(released: dict[str, Any], database: str) -> tuple[str, UsageStore]:
 
 def _purge(info: str, sequence: int = 1) -> None:
     with psycopg.connect(info) as conn:
-        conn.execute("UPDATE optimus_usage.memory_episode SET summary = NULL, summary_sha256 = NULL, purged_at = now(), "
-                     "purge_action = %s WHERE project_id = 'p-1' AND session = 'sess-1' AND sequence = %s", ("f" * 64, sequence))
+        conn.execute(
+            "UPDATE optimus_usage.memory_episode SET summary = NULL, summary_sha256 = NULL, purged_at = now(), "
+            "purge_action = %s WHERE project_id = 'p-1' AND session = 'sess-1' AND sequence = %s",
+            ("f" * 64, sequence),
+        )
 
 
-@pytest.mark.parametrize("statement", [
-    "DELETE FROM optimus_usage.memory_episode",
-    "TRUNCATE optimus_usage.memory_episode",
-    "UPDATE optimus_usage.memory_episode SET session = 'other'",
-    "UPDATE optimus_usage.memory_episode SET summary = 'x', summary_sha256 = summary_sha256",
-])
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "DELETE FROM optimus_usage.memory_episode",
+        "TRUNCATE optimus_usage.memory_episode",
+        "UPDATE optimus_usage.memory_episode SET session = 'other'",
+        "UPDATE optimus_usage.memory_episode SET summary = 'x', summary_sha256 = summary_sha256",
+    ],
+)
 def test_the_guard_refuses_delete_truncate_and_changes_other_than_one_purge(archive: tuple[str, UsageStore], statement: str) -> None:
     info, store = archive
     assert _record(store) == "inserted"
@@ -251,13 +283,17 @@ def test_a_purge_marker_is_final_and_a_replay_cannot_revive_it(archive: tuple[st
     _purge(info)
     assert _record(store) == "purged"
     with psycopg.connect(info) as conn, pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
-        conn.execute("UPDATE optimus_usage.memory_episode SET summary = 'x', summary_sha256 = %s, purged_at = NULL, purge_action = NULL",
-                     ("a" * 64,))
+        conn.execute(
+            "UPDATE optimus_usage.memory_episode SET summary = 'x', summary_sha256 = %s, purged_at = NULL, purge_action = NULL", ("a" * 64,)
+        )
     with psycopg.connect(info) as conn:
         assert conn.execute("SELECT summary, summary_sha256 FROM optimus_usage.memory_episode").fetchone() == (None, None)
     with psycopg.connect(info) as conn, pytest.raises(psycopg.errors.CheckViolation):  # neither shape: refused by the table
-        conn.execute("INSERT INTO optimus_usage.memory_episode (project_id, session, sequence, episode_id, ledger_instance_id) "
-                     "VALUES ('p-1', 's', 9, %s, 'x')", (episode_id("p-1", "s", 9),))
+        conn.execute(
+            "INSERT INTO optimus_usage.memory_episode (project_id, session, sequence, episode_id, ledger_instance_id) "
+            "VALUES ('p-1', 's', 9, %s, 'x')",
+            (episode_id("p-1", "s", 9),),
+        )
 
 
 def test_an_insert_never_replaces_and_the_status_snapshot_counts_markers(archive: tuple[str, UsageStore]) -> None:

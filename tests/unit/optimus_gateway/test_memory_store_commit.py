@@ -25,8 +25,15 @@ class Server:
     def __init__(self) -> None:
         self.strings: dict[str, bytes] = {}
         self.hashes: dict[str, dict[str, bytes]] = {}
-        self.persistence = {"aof_rewrites": 0, "aof_rewrite_in_progress": 0, "aof_rewrite_scheduled": 0, "aof_last_bgrewrite_status": "ok",
-                            "rdb_saves": 0, "rdb_bgsave_in_progress": 0, "rdb_last_bgsave_status": "ok"}
+        self.persistence = {
+            "aof_rewrites": 0,
+            "aof_rewrite_in_progress": 0,
+            "aof_rewrite_scheduled": 0,
+            "aof_last_bgrewrite_status": "ok",
+            "rdb_saves": 0,
+            "rdb_bgsave_in_progress": 0,
+            "rdb_last_bgsave_status": "ok",
+        }
         self.run_id = "run-1"
         self.background: list[str] = []
         self.streams: dict[str, list[tuple[bytes, dict[bytes, bytes]]]] = {}
@@ -147,6 +154,7 @@ class Pipeline:
                 return self
             self.client.check()
             return getattr(self.server, name)(*args, **kwargs)
+
         return call
 
     def execute_command(self, *args: Any) -> Any:
@@ -160,8 +168,10 @@ class Pipeline:
             hook()
         if any(self.server.versions.get(key, 0) != seen for key, seen in self.watched.items()):
             raise WatchError("watched key changed")
-        results = [self.client.execute_command(*args) if name == "execute_command" else getattr(self.server, name)(*args, **kwargs)
-                   for name, args, kwargs in self.queued]
+        results = [
+            self.client.execute_command(*args) if name == "execute_command" else getattr(self.server, name)(*args, **kwargs)
+            for name, args, kwargs in self.queued
+        ]
         self.queued = []
         return results
 
@@ -205,6 +215,7 @@ class Client:
         def call(*args: Any, **kwargs: Any) -> Any:
             self.check()
             return getattr(self.server, name)(*args, **kwargs)
+
         return call
 
 
@@ -239,15 +250,39 @@ def lease(service: memory_store.MemoryStoreService, owner: str = "host-1", proje
 
 
 def event(version: int = 1, item: str = "m-0123456789abcdef", **changes: Any) -> dict[str, Any]:
-    base = {"event_id": f"e-{item[-4:]}-{version}", "item": item, "version": version, "action": "admit" if version == 1 else "update",
-            "trust": "user-authored", "status": "active", "kind": "preference", "scope": "s-1", "title": "t",
-            "statement": f"v{version}", "anchors": [], "lineage": [], "valid_from_ms": 0, "valid_until_ms": 0}
+    base = {
+        "event_id": f"e-{item[-4:]}-{version}",
+        "item": item,
+        "version": version,
+        "action": "admit" if version == 1 else "update",
+        "trust": "user-authored",
+        "status": "active",
+        "kind": "preference",
+        "scope": "s-1",
+        "title": "t",
+        "statement": f"v{version}",
+        "anchors": [],
+        "lineage": [],
+        "valid_from_ms": 0,
+        "valid_until_ms": 0,
+    }
     return {**base, **changes}
 
 
-def append(service: memory_store.MemoryStoreService, token: int, change: dict[str, Any], key: str | None = None) -> tuple[int, dict[str, Any]]:
-    return call(service, {"op": "append", "project": "p-1", "token": token, "expected_version": change["version"] - 1,
-                          "idempotency_key": key or (change["event_id"].encode().hex() * 8)[:64], "event": change})
+def append(
+    service: memory_store.MemoryStoreService, token: int, change: dict[str, Any], key: str | None = None
+) -> tuple[int, dict[str, Any]]:
+    return call(
+        service,
+        {
+            "op": "append",
+            "project": "p-1",
+            "token": token,
+            "expected_version": change["version"] - 1,
+            "idempotency_key": key or (change["event_id"].encode().hex() * 8)[:64],
+            "event": change,
+        },
+    )
 
 
 def read(service: memory_store.MemoryStoreService, item: str = "m-0123456789abcdef") -> Any:
@@ -308,7 +343,9 @@ def test_the_fence_moves_on_and_only_the_holder_appends() -> None:
     assert call(service, {"op": "lease", "project": "p-1", "owner": "host-2", "action": "acquire", "ttl_ms": 60_000})[0] == 409
     second = lease(service)
     assert second > first and append(service, first, event()) == (409, msc.error_body("LEASE_LOST"))
-    assert call(service, {"op": "lease", "project": "p-1", "owner": "host-1", "action": "renew", "ttl_ms": 60_000, "token": second})[0] == 200
+    assert (
+        call(service, {"op": "lease", "project": "p-1", "owner": "host-1", "action": "renew", "ttl_ms": 60_000, "token": second})[0] == 200
+    )
     assert call(service, {"op": "lease", "project": "p-1", "owner": "host-1", "action": "release", "token": second})[0] == 200
     assert append(service, second, event()) == (409, msc.error_body("LEASE_LOST"))
 
@@ -535,12 +572,15 @@ def test_the_fsync_recheck_waits_only_for_what_is_left_of_the_request() -> None:
     assert server.waitaof_timeouts and max(server.waitaof_timeouts) <= 400
 
 
-@pytest.mark.parametrize(("error", "code"), [
-    (RedisTimeoutError, "MEMORY_TIMEOUT"),
-    (memory_store.DeadlinePassed, "MEMORY_TIMEOUT"),
-    (RedisConnectionError, "MEMORY_UNAVAILABLE"),
-    (OSError, "MEMORY_UNAVAILABLE"),
-])
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (RedisTimeoutError, "MEMORY_TIMEOUT"),
+        (memory_store.DeadlinePassed, "MEMORY_TIMEOUT"),
+        (RedisConnectionError, "MEMORY_UNAVAILABLE"),
+        (OSError, "MEMORY_UNAVAILABLE"),
+    ],
+)
 def test_fsync_recheck_preserves_a_timeout_or_disconnect_before_the_request_deadline(error: type[Exception], code: str) -> None:
     service, server, writer = store()
     token = lease(service)
@@ -568,7 +608,9 @@ def test_a_read_waits_for_the_read_lock_only_inside_its_budget() -> None:
     holder.start()
     held.wait(5)
     started = time.monotonic()
-    reply = service.handle(json.dumps({"op": "read", "project": "p-1", "item": "m-0123456789abcdef"}).encode(), deadline=time.monotonic() + 0.3)
+    reply = service.handle(
+        json.dumps({"op": "read", "project": "p-1", "item": "m-0123456789abcdef"}).encode(), deadline=time.monotonic() + 0.3
+    )
     release.set()
     holder.join(5)
     assert reply == (503, msc.error_body("MEMORY_TIMEOUT")) and time.monotonic() - started < 1.0  # the wait used the whole budget
@@ -576,7 +618,9 @@ def test_a_read_waits_for_the_read_lock_only_inside_its_budget() -> None:
 
 @pytest.mark.parametrize(("has_deadline", "code"), [(True, "MEMORY_TIMEOUT"), (False, "MEMORY_BUSY")])
 def test_read_lock_expiration_classifies_the_wait_before_the_outer_deadline(
-    monkeypatch: pytest.MonkeyPatch, has_deadline: bool, code: str,
+    monkeypatch: pytest.MonkeyPatch,
+    has_deadline: bool,
+    code: str,
 ) -> None:
     service, _, _ = store()
     lease(service)
@@ -606,17 +650,36 @@ def test_replies_convert_into_the_engine_contracts() -> None:
     token = lease(service)
     wire = event(anchors=["b-1:0-25"], lineage=["ev-1"], valid_from_ms=3)
     saved = append(service, token, wire)[1]
-    result = engine.MemoryCommitResult(saved["event_id"], saved["item"], saved["version"], saved["durable_state"], saved["projection_state"])
+    result = engine.MemoryCommitResult(
+        saved["event_id"], saved["item"], saved["version"], saved["durable_state"], saved["projection_state"]
+    )
     assert result.durable_state == "confirmed"
     stored = engine.StoredEvent.from_record("p-1", read(service))
     assert stored.event.lineage == ("ev-1",) and stored.stream_id == saved["stream_id"] and stored.to_record() == read(service)
     listed = call(service, {"op": "list", "project": "p-1", "scope": "s-1", "limit": 10})[1]["items"]
     assert [engine.StoredEvent.from_record("p-1", item).event.item for item in listed] == [wire["item"]]
-    point = {"session": "sess-1", "sequence": 1, "branch": "main", "worktree": "wt-1", "baseline": "", "settled_at_ms": 1, "outcome": "settled",
-             "objective": "obj-1", "provenance": "turn-1", "plan_hash": "", "pending": [], "amendments": [], "completion": [], "verification": [],
-             "remaining": []}
+    point = {
+        "session": "sess-1",
+        "sequence": 1,
+        "branch": "main",
+        "worktree": "wt-1",
+        "baseline": "",
+        "settled_at_ms": 1,
+        "outcome": "settled",
+        "objective": "obj-1",
+        "provenance": "turn-1",
+        "plan_hash": "",
+        "pending": [],
+        "amendments": [],
+        "completion": [],
+        "verification": [],
+        "remaining": [],
+    }
     ack = call(service, {"op": "checkpoint", "project": "p-1", "token": token, "checkpoint": point})[1]
-    assert engine.CheckpointResult(ack["session"], ack["sequence"], ack["stream_id"], ack["durable_state"], ack["projection_state"]).sequence == 1
+    assert (
+        engine.CheckpointResult(ack["session"], ack["sequence"], ack["stream_id"], ack["durable_state"], ack["projection_state"]).sequence
+        == 1
+    )
     served = call(service, {"op": "checkpoints", "project": "p-1", "limit": 5})[1]["checkpoints"]
     assert engine.StoredCheckpoint.from_record("p-1", served[0]).checkpoint.provenance == "turn-1"
 
@@ -666,7 +729,9 @@ def test_a_read_whose_reconciliation_cannot_get_the_writer_serves_the_watermark(
     holder.start()
     held.wait(5)
     try:
-        code, reply = service.handle(json.dumps({"op": "read", "project": "p-1", "item": "m-0123456789abcdef"}).encode(), deadline=time.monotonic() + 0.5)
+        code, reply = service.handle(
+            json.dumps({"op": "read", "project": "p-1", "item": "m-0123456789abcdef"}).encode(), deadline=time.monotonic() + 0.5
+        )
     finally:
         release.set()
         holder.join(5)

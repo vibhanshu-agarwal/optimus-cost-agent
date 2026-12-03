@@ -100,7 +100,10 @@ def test_a_rule_that_matches_nothing_is_reported() -> None:
         ('[[rules]]\ntier = "core"\nnodes = ["x.py"]\nwhy = "w"\n', "::"),
         ('[[rules]]\ntier = "core"\npaths = ["x.py::t"]\nwhy = "w"\n', "::"),
         ('[[rules]]\ntier = "core"\npaths = ["x.py", "x.py"]\nwhy = "w"\n', "more than once"),
-        ('[[rules]]\ntier = "core"\npaths = ["x.py"]\nwhy = "w"\n[[rules]]\ntier = "proc"\npaths = ["x.py"]\nwhy = "w"\n', "more than once"),
+        (
+            '[[rules]]\ntier = "core"\npaths = ["x.py"]\nwhy = "w"\n[[rules]]\ntier = "proc"\npaths = ["x.py"]\nwhy = "w"\n',
+            "more than once",
+        ),
         ('[[tags]]\nname = "slow"\npaths = ["x.py"]\nwhy = "w"\n', "tag"),
         ("unexpected = true\n", "unknown"),
         ('[measurement]\nsource = "run"\nexplicit_seconds = 2.0\nslow_nodes = ["x.py"]\n', "::"),
@@ -146,14 +149,24 @@ def test_static_profiles_select_by_tier_or_tag_and_full_selects_everything() -> 
     assert profiles.profile_members(found, "core") == {"tests/unit/a/test_one.py::test_x"}
     assert profiles.profile_members(found, "proc") == {"tests/unit/b/test_two.py::test_w"}
     assert profiles.profile_members(found, "audit") == {
-        "tests/unit/a/test_one.py::test_y[1]", "tests/unit/a/test_one.py::test_y[2]", "tests/unit/a/test_one.py::TestGroup::test_z",
+        "tests/unit/a/test_one.py::test_y[1]",
+        "tests/unit/a/test_one.py::test_y[2]",
+        "tests/unit/a/test_one.py::TestGroup::test_z",
     }
     assert profiles.profile_members(found, "platform") == {"tests/unit/a/test_one.py::test_x"}
     assert profiles.profile_members(found, "concurrency") == frozenset()
     with pytest.raises(profiles.ClassificationError, match="commit"):
         profiles.profile_members(found, "commit")
     assert set(profiles.STATIC_PROFILES) == {
-        "full", "core", "core-parallel", "core-serial", "gates", "proc", "audit", "platform", "concurrency",
+        "full",
+        "core",
+        "core-parallel",
+        "core-serial",
+        "gates",
+        "proc",
+        "audit",
+        "platform",
+        "concurrency",
     }
 
 
@@ -167,16 +180,16 @@ _PARALLEL_RULES = (
 def test_core_splits_into_a_reviewed_parallel_set_and_a_serial_remainder() -> None:
     """Plan 11.30 Task 5: only core nodes the reviewed [parallel] rule admits run on xdist workers. Tagged
     concurrency and platform nodes and the rule's serial list stay serial; together the two are exactly core."""
-    manifest = _manifest(
-        _PARALLEL_RULES + '[parallel]\nserial = ["tests/unit/a/test_one.py::TestGroup"]\nwhy = "shares a fixed path"\n'
-    )
+    manifest = _manifest(_PARALLEL_RULES + '[parallel]\nserial = ["tests/unit/a/test_one.py::TestGroup"]\nwhy = "shares a fixed path"\n')
     found = profiles.classify_nodes(_NODES, manifest)
     core = profiles.profile_members(found, "core")
     parallel = profiles.profile_members(found, "core-parallel")
     serial = profiles.profile_members(found, "core-serial")
     assert parallel == {"tests/unit/a/test_one.py::test_x", "tests/e2e/test_three.py::test_v"}
     assert serial == {
-        "tests/unit/a/test_one.py::test_y[1]", "tests/unit/a/test_one.py::test_y[2]", "tests/unit/a/test_one.py::TestGroup::test_z",
+        "tests/unit/a/test_one.py::test_y[1]",
+        "tests/unit/a/test_one.py::test_y[2]",
+        "tests/unit/a/test_one.py::TestGroup::test_z",
     }
     assert parallel | serial == core and not parallel & serial
     assert found.unmatched == ()
@@ -251,7 +264,9 @@ _ROOT = Path(__file__).resolve().parents[3]
 _THIS = "tests/unit/tools/test_test_profiles.py"
 _PROC_FILE = "tests/unit/tools/test_run_context_targets.py"
 _PLUGIN = "tests.support.profiles_plugin"
-_PROFILE_LINE = re.compile(r"test-profiles: profile=(?P<profile>\S+) selected=(?P<selected>\d+) deselected=(?P<deselected>\d+) manifest=(?P<manifest>[0-9a-f]{12})")
+_PROFILE_LINE = re.compile(
+    r"test-profiles: profile=(?P<profile>\S+) selected=(?P<selected>\d+) deselected=(?P<deselected>\d+) manifest=(?P<manifest>[0-9a-f]{12})"
+)
 _RUN_CONTEXT_LINE = re.compile(r"test-run-context: mode=(?P<mode>\S+) reason=(?P<reason>\S+)")
 
 
@@ -266,7 +281,12 @@ def _pytest(tmp_path: Path, *arguments: str, extra_env: dict[str, str] | None = 
     env = {**os.environ, "TMPDIR": str(scratch), "TEMP": str(scratch), "TMP": str(scratch), **(extra_env or {})}
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", *arguments],
-        cwd=_ROOT, env=env, capture_output=True, text=True, timeout=300, check=False,
+        cwd=_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
     )
     return completed.returncode, completed.stdout + completed.stderr
 
@@ -370,7 +390,11 @@ def test_only_the_h5_repeat_budget_is_lowered_and_full_is_the_sealed_count() -> 
     ],
 )
 def test_the_effective_audit_depth_and_budget_are_in_the_terminal_record_and_summary(
-    tmp_path: Path, arguments: tuple[str, ...], probe: bool, depth: str, budgets: int | None,
+    tmp_path: Path,
+    arguments: tuple[str, ...],
+    probe: bool,
+    depth: str,
+    budgets: int | None,
 ) -> None:
     from tools.testing import run_context, run_context_records
 
@@ -383,10 +407,20 @@ def test_the_effective_audit_depth_and_budget_are_in_the_terminal_record_and_sum
     # #477: an INVALID child record has no audit fields; say that, not that a field is missing.
     assert record.get("completeness") != "INVALID", f"the child's run record is INVALID ({record.get('terminal_failure')})"
     assert record["audit_depth"] == depth
-    expected = [] if budgets is None else [{
-        "entry": "h5.shutdown_schedule", "depth": depth, "repeats": budgets, "full_repeats": 100,
-        "node": run_context._node(_BUDGET_PROBE), "label": run_context._label(_BUDGET_PROBE),  # noqa: SLF001
-    }]
+    expected = (
+        []
+        if budgets is None
+        else [
+            {
+                "entry": "h5.shutdown_schedule",
+                "depth": depth,
+                "repeats": budgets,
+                "full_repeats": 100,
+                "node": run_context._node(_BUDGET_PROBE),
+                "label": run_context._label(_BUDGET_PROBE),  # noqa: SLF001
+            }
+        ]
+    )
     assert record["audit_budgets"] == expected
     line = _AUDIT_LINE.search(output)
     if depth == "full" and budgets is None:
@@ -429,7 +463,10 @@ def test_an_unknown_audit_depth_is_a_usage_error(tmp_path: Path) -> None:
     ],
 )
 def test_a_profile_never_changes_how_the_run_context_classifies_the_session(
-    tmp_path: Path, arguments: tuple[str, ...], mode: str, reason: str,
+    tmp_path: Path,
+    arguments: tuple[str, ...],
+    mode: str,
+    reason: str,
 ) -> None:
     code, output = _pytest(tmp_path, "--profile", "core", *arguments, f"{_THIS}::test_profile_probe_noop")
     assert code == 0, output
@@ -441,12 +478,15 @@ def test_a_profile_never_changes_how_the_run_context_classifies_the_session(
 def test_unrun_counts_only_the_final_selection(request: pytest.FixtureRequest) -> None:
     """The bound-node skip is marked before deselection; the UNRUN count is taken from the final items."""
     conftest = next(
-        plugin for plugin in request.config.pluginmanager.get_plugins()
+        plugin
+        for plugin in request.config.pluginmanager.get_plugins()
         if getattr(plugin, "__file__", "") and Path(plugin.__file__).resolve() == _ROOT / "tests" / "conftest.py"
     )
     stash = pytest.Stash()
     stash[conftest._PLAN1126_UNRUN_MARKED] = frozenset({"kept::a", "deselected::b"})  # noqa: SLF001
-    session = SimpleNamespace(config=SimpleNamespace(stash=stash), items=[SimpleNamespace(nodeid="kept::a"), SimpleNamespace(nodeid="other::c")])
+    session = SimpleNamespace(
+        config=SimpleNamespace(stash=stash), items=[SimpleNamespace(nodeid="kept::a"), SimpleNamespace(nodeid="other::c")]
+    )
     conftest.pytest_collection_finish(session)
     assert stash[conftest._PLAN1126_UNRUN_COUNT] == 1  # noqa: SLF001
 
@@ -488,8 +528,12 @@ _CURRENT_SOURCE_GUARDS = {
         "tests/unit/tools/test_probe_p11_zed_session_load.py::test_establishing_import_closure_refuses_a_genuinely_unlisted_reachable_module",
         "tests/unit/tools/test_probe_p11_zed_session_load.py::test_establishing_import_closure_refuses_each_seam2_module_when_unlisted",
     ),
-    "logging-surface manifest": ("tests/unit/tools/test_verify_plan996_logging_surfaces.py::test_checked_in_manifest_covers_current_surface_inventory",),
-    "walker allowlist": ("tests/unit/guardrails/test_tracked_file_scanners.py::test_every_filesystem_walker_is_migrated_or_has_a_reviewed_non_repository_reason",),
+    "logging-surface manifest": (
+        "tests/unit/tools/test_verify_plan996_logging_surfaces.py::test_checked_in_manifest_covers_current_surface_inventory",
+    ),
+    "walker allowlist": (
+        "tests/unit/guardrails/test_tracked_file_scanners.py::test_every_filesystem_walker_is_migrated_or_has_a_reviewed_non_repository_reason",
+    ),
     "debug-trace": (
         "tests/unit/acp/test_debug_trace_call_sites.py::test_call_inventory_is_exactly_the_classified_sites",
         "tests/unit/tools/test_debug_trace_message_rule.py::test_real_sink_module_passes_the_gate",
@@ -508,7 +552,9 @@ _CURRENT_SOURCE_GUARDS = {
         "tests/unit/tools/test_run_context.py::test_the_context_creates_no_thread",
         "tests/unit/tools/test_run_context_child_sites.py::test_every_default_launch_site_is_mapped_to_a_proof",
     ),
-    "the profile manifest itself": ("tests/unit/tools/test_test_profiles.py::test_the_manifest_classifies_the_whole_default_selection_with_no_dead_rule",),
+    "the profile manifest itself": (
+        "tests/unit/tools/test_test_profiles.py::test_the_manifest_classifies_the_whole_default_selection_with_no_dead_rule",
+    ),
 }
 # Files with child launch sites that keep `core` nodes, each reviewed. In every other launching file the
 # nodes are proc, an audit tier, e2e-local or current-source gates.
@@ -530,7 +576,7 @@ _REVIEWED_CHEAP_LAUNCHERS = {
     "tests/unit/guardrails/test_ci_parity.py": _MIXED,
     "tests/unit/guardrails/test_local_secret_scan_encoding.py": _MIXED,
     "tests/unit/optimus_gateway/test_diagnostic_segments.py": "two literal diagnostic-copy writer children sharing one temporary directory; the other nodes run in-process on temporary files",
-    "tests/unit/optimus_gateway/test_request_body_rejection.py":"one gateway child with the tripwire at the site; the file's cost is server shutdown polling",
+    "tests/unit/optimus_gateway/test_request_body_rejection.py": "one gateway child with the tripwire at the site; the file's cost is server shutdown polling",
     "tests/unit/support/test_concurrency_diagnostics.py": "tests of the concurrency helpers: two short literal programs and one reviewed program",
     "tests/unit/tools/test_coverage_products.py": "one short coverage.py run over a synthetic package; the Git end-to-end binding node is proc; tool unit tests",
     "tests/unit/tools/plan1126_runtime_audit/test_current_measurement.py": _MIXED,
@@ -588,7 +634,8 @@ def _signal_files(signal: object, universe: tuple[str, ...]) -> set[str]:
 
 
 def test_the_manifest_classifies_the_whole_default_selection_with_no_dead_rule(
-    classification: profiles.Classification, universe: tuple[str, ...],
+    classification: profiles.Classification,
+    universe: tuple[str, ...],
 ) -> None:
     assert set(classification.tiers) == set(universe)
     assert classification.unmatched == ()
@@ -598,7 +645,8 @@ def test_the_manifest_classifies_the_whole_default_selection_with_no_dead_rule(
 
 
 def test_every_measured_slow_node_has_an_explicit_rule(
-    classification: profiles.Classification, manifest: profiles.ProfileManifest,
+    classification: profiles.Classification,
+    manifest: profiles.ProfileManifest,
 ) -> None:
     assert manifest.slow_nodes and manifest.measurement_source
     # A snapshot entry that is not a collected node ID would make this check vacuous: refresh it instead.
@@ -615,7 +663,9 @@ def test_run_context_and_process_tree_tests_are_proc(classification: profiles.Cl
 
 @pytest.mark.parametrize("path", ["tests/conftest.py", "tests/support/profiles_plugin.py"])
 def test_a_session_hook_change_selects_the_run_context_controls(
-    classification: profiles.Classification, manifest: profiles.ProfileManifest, path: str,
+    classification: profiles.Classification,
+    manifest: profiles.ProfileManifest,
+    path: str,
 ) -> None:
     """The conftest and the profile plugin carry run-context identity (collection, deselection, phases, UNRUN); only
     the proc run-context tests control those hooks, so a change to either runs them, not only core and gates."""
@@ -633,7 +683,8 @@ def test_unmarked_end_to_end_tests_are_e2e_local(classification: profiles.Classi
 
 
 def test_the_concurrency_tag_follows_its_maintained_signal(
-    classification: profiles.Classification, universe: tuple[str, ...],
+    classification: profiles.Classification,
+    universe: tuple[str, ...],
 ) -> None:
     signal = _signal_files(profiles.concurrency_signal, universe)
     assert set(_CONCURRENCY_SIGNAL_NOT_PRODUCT) <= signal, "a reviewed exclusion lost its signal"
@@ -647,7 +698,8 @@ def test_the_concurrency_tag_follows_its_maintained_signal(
 
 
 def test_the_platform_tag_follows_its_maintained_signal(
-    classification: profiles.Classification, universe: tuple[str, ...],
+    classification: profiles.Classification,
+    universe: tuple[str, ...],
 ) -> None:
     signal = _signal_files(profiles.platform_signal, universe)
     tagged = {node.split("::", 1)[0] for node, tags in classification.tags.items() if "platform" in tags}
@@ -701,13 +753,18 @@ def test_no_core_file_that_launches_a_child_runs_on_xdist_workers(classification
 def test_current_source_guards_are_gates_or_audit_current(classification: profiles.Classification) -> None:
     for category, targets in _CURRENT_SOURCE_GUARDS.items():
         for target in targets:
-            found = {node: tier for node, tier in classification.tiers.items() if node == target or node.startswith((target + "::", target + "["))}
+            found = {
+                node: tier
+                for node, tier in classification.tiers.items()
+                if node == target or node.startswith((target + "::", target + "["))
+            }
             assert found, f"{category}: {target} is not collected"
             assert set(found.values()) <= {"gates", "audit-current"}, (category, found)
 
 
 def test_every_selection_declaration_still_names_something(
-    classification: profiles.Classification, manifest: profiles.ProfileManifest,
+    classification: profiles.Classification,
+    manifest: profiles.ProfileManifest,
 ) -> None:
     """A stale broad path, input or docs-gate pattern would silently change what a commit selects."""
     from pathlib import PurePosixPath
@@ -732,13 +789,20 @@ def h5_capture_scope(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
     monkeypatch.delenv("PYTEST_OPTIMUS_H5_CAPTURE_DIRECTORY", raising=False)
     context = run_context.RunContext(
-        run_id=f"20261023T000000-{os.getpid()}-abc123", mode="passive", reason="synthetic_fixture",
-        record_dir=tmp_path / "records", started_utc="2026-10-23T00:00:00+00:00",
-        worktree=str(_ROOT), head="a" * 40, root={"pid": os.getpid(), "creation_time": 123456},
+        run_id=f"20261023T000000-{os.getpid()}-abc123",
+        mode="passive",
+        reason="synthetic_fixture",
+        record_dir=tmp_path / "records",
+        started_utc="2026-10-23T00:00:00+00:00",
+        worktree=str(_ROOT),
+        head="a" * 40,
+        root={"pid": os.getpid(), "creation_time": 123456},
     )
     monkeypatch.setattr(plugin, "_h5_context", lambda: context)
     monkeypatch.setattr(plugin, "_SESSIONS", [{"depth": "full", "reused": []}, {"depth": "full", "reused": []}])
-    monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/unit/acp/test_plan1126_shutdown.py::test_shutdown_causes_repeat_100_with_control_allowlist (call)")
+    monkeypatch.setenv(
+        "PYTEST_CURRENT_TEST", "tests/unit/acp/test_plan1126_shutdown.py::test_shutdown_causes_repeat_100_with_control_allowlist (call)"
+    )
     directory = tmp_path / "capture"
     directory.mkdir()
     monkeypatch.setenv("PYTEST_OPTIMUS_H5_CAPTURE_DIRECTORY", str(directory))
@@ -767,16 +831,25 @@ def _h5_synthetic_measurement():
     from tools.plan1126_runtime_audit.measurement import EnvironmentBinding
     from tools.plan1126_runtime_audit.shutdown import ResourceOwnershipRecord, ShutdownScheduleObservation
 
-    binding = EnvironmentBinding(sys.executable, sys.version, sys.prefix, "a" * 64,
-                                 (("src/fixture.py", str(_ROOT / "src/fixture.py"), "b" * 64),), ())
-    resource = ResourceOwnershipRecord("h5-synthetic", "Fixture", "Fixture.close", "fixture", "fixture", "fixture",
-                                       "fixture", "fixture", "fixture", 1, ("merged",), True)
-    inventory = {"kind": "shutdown-close-paths", "resources": [resource.to_dict()], "source_fingerprint": "a" * 64, "close_path_count": 1, "close_sites": []}
+    binding = EnvironmentBinding(
+        sys.executable, sys.version, sys.prefix, "a" * 64, (("src/fixture.py", str(_ROOT / "src/fixture.py"), "b" * 64),), ()
+    )
+    resource = ResourceOwnershipRecord(
+        "h5-synthetic", "Fixture", "Fixture.close", "fixture", "fixture", "fixture", "fixture", "fixture", "fixture", 1, ("merged",), True
+    )
+    inventory = {
+        "kind": "shutdown-close-paths",
+        "resources": [resource.to_dict()],
+        "source_fingerprint": "a" * 64,
+        "close_path_count": 1,
+        "close_sites": [],
+    }
     rows = []
     for cause in ("orderly_eof", "request_cancellation", "transport_failure", "server_cancellation", "partial_startup_failure"):
         for _ in range(100):
-            row = ShutdownScheduleObservation("h5-synthetic", cause, True, 3, ("MainThread",), (), (),
-                                              "WITHIN_100MS", 1, "CLOSED_ONCE", f"{cause}:prepared").to_dict()
+            row = ShutdownScheduleObservation(
+                "h5-synthetic", cause, True, 3, ("MainThread",), (), (), "WITHIN_100MS", 1, "CLOSED_ONCE", f"{cause}:prepared"
+            ).to_dict()
             rows.append({"observation_id": "h5-synthetic", **row})
     return binding, {"inventory": inventory, "inventory_identifiers": ["h5-synthetic"], "observations": rows}
 
@@ -794,9 +867,15 @@ def test_h5_existing_bridge_retains_complete_bundle_before_assertions(h5_capture
         return binding, result, None
 
     monkeypatch.setattr(measurement, "session_measurement_reuse", lambda: SimpleNamespace(measure=measure))
-    monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/unit/acp/test_plan1126_shutdown.py::test_shutdown_causes_repeat_100_with_control_allowlist (call)")
+    monkeypatch.setenv(
+        "PYTEST_CURRENT_TEST", "tests/unit/acp/test_plan1126_shutdown.py::test_shutdown_causes_repeat_100_with_control_allowlist (call)"
+    )
     actual_binding, actual_result = plugin.measure_current_entry(
-        source=None, spec=None, entry="h5.shutdown_schedule", options={"repeats": 100}, repository_root=_ROOT,
+        source=None,
+        spec=None,
+        entry="h5.shutdown_schedule",
+        options={"repeats": 100},
+        repository_root=_ROOT,
     )
     assert actual_binding is binding and actual_result is result
     assert len(calls) == 1 and calls[0]["depth"] == "full" and calls[0]["options"] == {"repeats": 100}
@@ -807,15 +886,20 @@ def test_h5_existing_bridge_retains_complete_bundle_before_assertions(h5_capture
 
 def _h5_stub(monkeypatch, *, earlier=None, error=None):
     from tools.plan1126_runtime_audit import measurement
+
     binding, result = _h5_synthetic_measurement()
     calls = []
+
     def measure(**kwargs):
         calls.append(kwargs)
         if error is not None:
             raise error
         return binding, result, earlier
+
     monkeypatch.setattr(measurement, "session_measurement_reuse", lambda: SimpleNamespace(measure=measure))
-    monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/unit/acp/test_plan1126_shutdown.py::test_shutdown_causes_repeat_100_with_control_allowlist (call)")
+    monkeypatch.setenv(
+        "PYTEST_CURRENT_TEST", "tests/unit/acp/test_plan1126_shutdown.py::test_shutdown_causes_repeat_100_with_control_allowlist (call)"
+    )
     return binding, result, calls
 
 
@@ -841,6 +925,7 @@ def _h5_report(plugin, *, nodeid=None):
 @pytest.mark.parametrize("defect", ["absent", "empty", "other_node", "setup", "quick", "other_entry", "bool", "nested", "root"])
 def test_h5_disabled_and_ineligible_calls_do_no_observer_work(h5_capture_scope, monkeypatch, defect):
     from tests.support import h5_failure_capture as capture
+
     plugin, context, directory = h5_capture_scope
     binding, result, calls = _h5_stub(monkeypatch)
     overrides = {}
@@ -849,8 +934,12 @@ def test_h5_disabled_and_ineligible_calls_do_no_observer_work(h5_capture_scope, 
     elif defect == "empty":
         monkeypatch.setenv("PYTEST_OPTIMUS_H5_CAPTURE_DIRECTORY", "")
     elif defect in {"other_node", "setup"}:
-        monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/unit/acp/test_other.py::test_other (call)" if defect == "other_node" else
-                           "tests/unit/acp/test_plan1126_shutdown.py::test_shutdown_causes_repeat_100_with_control_allowlist (setup)")
+        monkeypatch.setenv(
+            "PYTEST_CURRENT_TEST",
+            "tests/unit/acp/test_other.py::test_other (call)"
+            if defect == "other_node"
+            else "tests/unit/acp/test_plan1126_shutdown.py::test_shutdown_causes_repeat_100_with_control_allowlist (setup)",
+        )
     elif defect == "quick":
         plugin.current_audit_session()["depth"] = "quick"
     elif defect == "other_entry":
@@ -889,10 +978,16 @@ def test_disabled_raising_target_keeps_original_report_sections(h5_capture_scope
 @pytest.mark.parametrize("kind", ["source", "source_subclass", "ordinary", "base"])
 def test_measurement_failure_kind_and_original_exception_escape(h5_capture_scope, monkeypatch, kind):
     from tools.plan1126_runtime_audit.source import ExecutingSourceMismatch
+
     class DerivedRefusal(ExecutingSourceMismatch):
         pass
-    errors = {"source": ExecutingSourceMismatch("SOURCE_REFUSAL"), "source_subclass": DerivedRefusal("SOURCE_REFUSAL"),
-              "ordinary": OSError("ORIGINAL"), "base": KeyboardInterrupt()}
+
+    errors = {
+        "source": ExecutingSourceMismatch("SOURCE_REFUSAL"),
+        "source_subclass": DerivedRefusal("SOURCE_REFUSAL"),
+        "ordinary": OSError("ORIGINAL"),
+        "base": KeyboardInterrupt(),
+    }
     plugin, context, directory = h5_capture_scope
     error = errors[kind]
     _h5_stub(monkeypatch, error=error)
@@ -917,8 +1012,10 @@ def test_failure_kind_write_error_preserves_original_exception(h5_capture_scope,
     cause = ValueError("CAUSE")
     error.__cause__ = cause
     _h5_stub(monkeypatch, error=error)
+
     def broken_write(*args):
         raise RuntimeError("DIAGNOSTIC_WRITE")
+
     monkeypatch.setattr(plugin, "_h5_record_failure", broken_write)
     with pytest.raises(OSError) as found:
         _h5_bridge(plugin)
@@ -939,7 +1036,9 @@ def test_h5_reuse_keeps_original_objects_and_existing_bookkeeping(h5_capture_sco
     binding, result, calls = _h5_stub(monkeypatch, earlier=earlier)
     actual = _h5_bridge(plugin)
     assert actual[0] is binding and actual[1] is result and len(calls) == 1
-    assert plugin.current_audit_session()["reused"] == [{"entry": "h5.shutdown_schedule", "nodeid": calls[0]["requester"], "from_nodeid": earlier}]
+    assert plugin.current_audit_session()["reused"] == [
+        {"entry": "h5.shutdown_schedule", "nodeid": calls[0]["requester"], "from_nodeid": earlier}
+    ]
     receipt = json.loads((directory / context.run_id / "h5/capture.json").read_text())
     assert receipt["reuse_state"] == "REUSED" and receipt["producer_window"] == "unknown"
     assert _h5_report(plugin).sections == [("existing", "UNCHANGED")]
@@ -1005,7 +1104,8 @@ def _h5_native_fixture(tmp_path: Path) -> Path:
     target = root / "tests/unit/acp"
     target.mkdir(parents=True)
     (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
-    (root / "conftest.py").write_text('''
+    (root / "conftest.py").write_text(
+        """
 import json, os
 from pathlib import Path
 from types import SimpleNamespace
@@ -1084,8 +1184,11 @@ def pytest_runtest_logreport(report):
 def pytest_sessionfinish(session):
     (ROOT/"reports.json").write_text(json.dumps(reports),encoding="utf-8")
     (ROOT/"contract.json").write_text(json.dumps(facts),encoding="utf-8")
-''', encoding="utf-8")
-    (target / "test_plan1126_shutdown.py").write_text('''
+""",
+        encoding="utf-8",
+    )
+    (target / "test_plan1126_shutdown.py").write_text(
+        """
 import os
 from pathlib import Path
 from tests.support.profiles_plugin import measure_current_entry
@@ -1093,10 +1196,13 @@ def test_shutdown_causes_repeat_100_with_control_allowlist():
     measure_current_entry(source=None,spec=None,entry="h5.shutdown_schedule",options={"repeats":100},repository_root=Path(__file__).parents[3])
     if os.environ.get("H5_FIXTURE_PASS")!="yes": raise AssertionError("ORIGINAL_H5_FAILURE")
 def test_later(): pass
-''', encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
     known = ("pytest.ini", "conftest.py", "tests/unit/acp/test_plan1126_shutdown.py")
-    (root / "fixture-source.json").write_text(json.dumps({name: hashlib.sha256((root / name).read_bytes()).hexdigest()
-                                                        for name in known}), encoding="utf-8")
+    (root / "fixture-source.json").write_text(
+        json.dumps({name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in known}), encoding="utf-8"
+    )
     return root
 
 
@@ -1113,15 +1219,36 @@ def _h5_native_run(root: Path, directory: Path | None, *, failure="", passed=Fal
     if directory is not None:
         directory.mkdir(exist_ok=True)
         env["PYTEST_OPTIMUS_H5_CAPTURE_DIRECTORY"] = str(directory)
-    completed = subprocess.run([sys.executable, "-m", "pytest", "--no-cov", "-q", "-c", str(root / "pytest.ini"),
-                                "--rootdir", str(root), "--junitxml", str(root / "junit.xml"), str(root / "tests")],
-                               cwd=root, env=child_keyring.environment(env), capture_output=True, text=True, timeout=90, check=False)
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--no-cov",
+            "-q",
+            "-c",
+            str(root / "pytest.ini"),
+            "--rootdir",
+            str(root),
+            "--junitxml",
+            str(root / "junit.xml"),
+            str(root / "tests"),
+        ],
+        cwd=root,
+        env=child_keyring.environment(env),
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+    )
     assert set(os.listdir(_ROOT / "tmp/test-runs")) == runs_before, "H5_FIXTURE_RUN_RECORD_DRIFT"
     output = completed.stdout + completed.stderr
     facts = json.loads((root / "contract.json").read_text(encoding="utf-8"))
     reports = json.loads((root / "reports.json").read_text(encoding="utf-8"))
-    nodes = ["tests/unit/acp/test_plan1126_shutdown.py::test_shutdown_causes_repeat_100_with_control_allowlist",
-             "tests/unit/acp/test_plan1126_shutdown.py::test_later"]
+    nodes = [
+        "tests/unit/acp/test_plan1126_shutdown.py::test_shutdown_causes_repeat_100_with_control_allowlist",
+        "tests/unit/acp/test_plan1126_shutdown.py::test_later",
+    ]
     assert facts["collected"] == facts["executed"] == [r["nodeid"] for r in reports] == nodes
     assert facts["stub_calls"] == 1 and facts["forbidden"] == {"start_run": 0, "prune_run_folders": 0, "repository_append": 0}
     assert type(facts["pid"]) is int and facts["pid"] > 0 and facts["pid"] != os.getpid()
@@ -1142,9 +1269,14 @@ def _h5_native_run(root: Path, directory: Path | None, *, failure="", passed=Fal
     else:
         from tests.support.h5_failure_capture import verify_h5_capture_bundle
 
-        bundle = verify_h5_capture_bundle(directory / facts["run_id"] / "h5", expected_run_id=facts["run_id"],
-            expected_head=facts["head"], expected_pid=facts["pid"], expected_creation_time=facts["creation_time"],
-            expected_repository_root=root)
+        bundle = verify_h5_capture_bundle(
+            directory / facts["run_id"] / "h5",
+            expected_run_id=facts["run_id"],
+            expected_head=facts["head"],
+            expected_pid=facts["pid"],
+            expected_creation_time=facts["creation_time"],
+            expected_repository_root=root,
+        )
         assert len(bundle["observations"]) == 500 and bundle["receipt"]["mode"] == "passive"
         assert "ISSUE287_H5_CAPTURE_METRICS" in output and "ISSUE287_H5_CAPTURE_CAPTURED" in output
     prefix = "disabled" if directory is None else "enabled"
@@ -1152,8 +1284,9 @@ def _h5_native_run(root: Path, directory: Path | None, *, failure="", passed=Fal
         with (root / f"{prefix}-{name}").open("xb") as handle:
             handle.write((root / name).read_bytes())
     with (root / f"{prefix}-execution.json").open("x", encoding="utf-8") as handle:
-        json.dump({"command": completed.args, "exit_code": completed.returncode,
-                   "stdout": completed.stdout, "stderr": completed.stderr}, handle)
+        json.dump(
+            {"command": completed.args, "exit_code": completed.returncode, "stdout": completed.stdout, "stderr": completed.stderr}, handle
+        )
     return completed, reports
 
 
@@ -1200,8 +1333,14 @@ def test_native_h5_capture_preserves_original_failure_and_later_test(tmp_path, m
         assert len(run_names) == 1
         run_id = run_names[0]
         facts = json.loads((root / "contract.json").read_text(encoding="utf-8"))
-        bundle = verify_h5_capture_bundle(directory / run_id / "h5", expected_run_id=run_id, expected_head="a"*40,
-            expected_pid=facts["pid"], expected_creation_time=facts["creation_time"], expected_repository_root=root)
+        bundle = verify_h5_capture_bundle(
+            directory / run_id / "h5",
+            expected_run_id=run_id,
+            expected_head="a" * 40,
+            expected_pid=facts["pid"],
+            expected_creation_time=facts["creation_time"],
+            expected_repository_root=root,
+        )
         assert len(bundle["observations"]) == 500 and bundle["receipt"]["mode"] == "passive"
         assert "ISSUE287_H5_CAPTURE_METRICS" in output
 
@@ -1240,12 +1379,15 @@ def test_malformed_capture_path_non_target_has_no_output(h5_capture_scope, monke
     monkeypatch.setenv("PYTEST_OPTIMUS_H5_CAPTURE_DIRECTORY", declaration)
     events = []
     session = plugin.current_audit_session()
+
     def path(value):
         events.append("syntax")
         return Path(value)
+
     def current():
         events.append("session")
         return session
+
     monkeypatch.setattr(plugin, "Path", path)
     monkeypatch.setattr(plugin, "current_audit_session", current)
     monkeypatch.setattr(capture, "validate_capture_directory", lambda *a: pytest.fail("no filesystem admission"))
@@ -1286,8 +1428,11 @@ def test_h5_activation_token_is_item_and_call_scoped_and_cleared(h5_capture_scop
 
 def _h5_launcher_callers(source):
     import ast
+
     tree = ast.parse(source)
-    definitions = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == "_h5_native_run"]
+    definitions = [
+        n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == "_h5_native_run"
+    ]
     assert len(definitions) == 1 and isinstance(definitions[0], ast.FunctionDef) and definitions[0] in tree.body
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
     calls = []
@@ -1319,15 +1464,24 @@ def test_h5_native_launcher_caller_inventory_is_complete():
     tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
     definitions, calls = _h5_launcher_callers(Path(__file__).read_text(encoding="utf-8"))
     assert calls == [
-        ("test_native_h5_capture_preserves_original_failure_and_later_test", "_h5_native_run(root, directory, failure=failure, passed=passed)"),
+        (
+            "test_native_h5_capture_preserves_original_failure_and_later_test",
+            "_h5_native_run(root, directory, failure=failure, passed=passed)",
+        ),
         ("test_capture_controls_never_touch_inherited_outer_base", "_h5_native_run(root, None)"),
         ("test_capture_controls_never_touch_inherited_outer_base", "_h5_native_run(root, tmp_path / 'child-capture')"),
     ]
     # Core's classification control must not reach a nested collection via fixture dependencies.
-    fixtures = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)
-                and any(ast.unparse(d).startswith("pytest.fixture") for d in n.decorator_list)}
-    check = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
-                 and n.name == "test_h5_launching_nodes_have_explicit_reviewed_core_disposition")
+    fixtures = {
+        n.name: n
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef) and any(ast.unparse(d).startswith("pytest.fixture") for d in n.decorator_list)
+    }
+    check = next(
+        n
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef) and n.name == "test_h5_launching_nodes_have_explicit_reviewed_core_disposition"
+    )
     pending, visited = [arg.arg for arg in check.args.args], set()
     while pending:
         name = pending.pop()
@@ -1335,8 +1489,10 @@ def test_h5_native_launcher_caller_inventory_is_complete():
             continue
         visited.add(name)
         fixture = fixtures[name]
-        assert not any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-                       and n.func.id in {"_pytest", "_h5_native_run"} for n in ast.walk(fixture)), "core fixture must not launch pytest"
+        assert not any(
+            isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in {"_pytest", "_h5_native_run"}
+            for n in ast.walk(fixture)
+        ), "core fixture must not launch pytest"
         pending.extend(arg.arg for arg in fixture.args.args)
     launches = [n for n in ast.walk(definitions[0]) if isinstance(n, ast.Call) and ast.unparse(n.func) == "subprocess.run"]
     assert len(launches) == 1
@@ -1344,10 +1500,12 @@ def test_h5_native_launcher_caller_inventory_is_complete():
     decorator = next(n for n in primary.decorator_list if isinstance(n, ast.Call))
     assert ast.literal_eval(decorator.args[1]) == [("", False), ("write", False), ("verify", False), ("rename", False), ("write", True)]
     factory = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_h5_native_fixture")
-    program = next(n.value for n in ast.walk(factory) if isinstance(n, ast.Constant) and isinstance(n.value, str) and "pytest_plugins" in n.value)
+    program = next(
+        n.value for n in ast.walk(factory) if isinstance(n, ast.Constant) and isinstance(n.value, str) and "pytest_plugins" in n.value
+    )
     child = ast.parse(program)
     statements = [ast.unparse(n) for n in child.body]
-    helper_import = next(i for i,s in enumerate(statements) if "from tests.unit.tools.test_test_profiles import" in s)
+    helper_import = next(i for i, s in enumerate(statements) if "from tests.unit.tools.test_test_profiles import" in s)
     for assignment in ("run_context.start_run =", "run_context_records.prune_run_folders =", "run_context._append ="):
         assert any(s.startswith(assignment) for s in statements[:helper_import]), assignment
     assert "current_identity()" in program and "123456" not in program
@@ -1367,20 +1525,47 @@ def _h5_check_untracked_source(relative, source):
     aliases = {}
     banned_modules = {"subprocess", "multiprocessing", "asyncio", "ctypes", "importlib", "tools.process_tree"}
     admitted_imports = {
-        "__future__.annotations", "copy", "json", "os", "re", "stat", "sys", "tempfile", "time", "pytest", "_winapi",
-        "collections.Counter", "collections.abc.Mapping", "dataclasses.dataclass", "dataclasses.fields",
-        "datetime.UTC", "datetime.datetime", "pathlib.Path", "types.SimpleNamespace", "typing.Any",
-        "jsonschema.Draft202012Validator", "tests.support.h5_failure_capture",
-        "tools.plan1126_runtime_audit.evidence_store", "tools.plan1126_runtime_audit.shutdown",
-        "tools.plan1126_runtime_audit.measurement.EnvironmentBinding", "tools.plan1126_runtime_audit.shutdown.CloseSite",
-        "tools.plan1126_runtime_audit.shutdown.ResourceOwnershipRecord", "tools.plan1126_runtime_audit.shutdown.ShutdownScheduleObservation",
-        "tools.plan1126_runtime_audit.source.ExecutingSourceMismatch", "tools.testing.run_context.RunContext",
-        "tools.testing.run_context_records.COMMIT", "tools.testing.run_context_records.RUN_ID",
+        "__future__.annotations",
+        "copy",
+        "json",
+        "os",
+        "re",
+        "stat",
+        "sys",
+        "tempfile",
+        "time",
+        "pytest",
+        "_winapi",
+        "collections.Counter",
+        "collections.abc.Mapping",
+        "dataclasses.dataclass",
+        "dataclasses.fields",
+        "datetime.UTC",
+        "datetime.datetime",
+        "pathlib.Path",
+        "types.SimpleNamespace",
+        "typing.Any",
+        "jsonschema.Draft202012Validator",
+        "tests.support.h5_failure_capture",
+        "tools.plan1126_runtime_audit.evidence_store",
+        "tools.plan1126_runtime_audit.shutdown",
+        "tools.plan1126_runtime_audit.measurement.EnvironmentBinding",
+        "tools.plan1126_runtime_audit.shutdown.CloseSite",
+        "tools.plan1126_runtime_audit.shutdown.ResourceOwnershipRecord",
+        "tools.plan1126_runtime_audit.shutdown.ShutdownScheduleObservation",
+        "tools.plan1126_runtime_audit.source.ExecutingSourceMismatch",
+        "tools.testing.run_context.RunContext",
+        "tools.testing.run_context_records.COMMIT",
+        "tools.testing.run_context_records.RUN_ID",
     }
-    helper_imports = {
-        "tests.unit.tools.plan1126_runtime_audit.test_current_measurement._budget_tempfile_facade",
-        "tests.unit.tools.plan1126_runtime_audit.test_current_measurement._pad_budget_directory",
-    } if relative == _H5_UNTRACKED[1] else set()
+    helper_imports = (
+        {
+            "tests.unit.tools.plan1126_runtime_audit.test_current_measurement._budget_tempfile_facade",
+            "tests.unit.tools.plan1126_runtime_audit.test_current_measurement._pad_budget_directory",
+        }
+        if relative == _H5_UNTRACKED[1]
+        else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -1391,44 +1576,81 @@ def _h5_check_untracked_source(relative, source):
             assert node.module is not None and all(a.name != "*" for a in node.names)
             assert not any(node.module == m or node.module.startswith(m + ".") for m in banned_modules)
             for alias in node.names:
-                assert node.level == 0 and node.module + "." + alias.name in (
-                    admitted_imports | helper_imports
-                ), "unreviewed import/re-export"
+                assert node.level == 0 and node.module + "." + alias.name in (admitted_imports | helper_imports), (
+                    "unreviewed import/re-export"
+                )
                 aliases[alias.asname or alias.name] = node.module + "." + alias.name
+
     def name(node):
         if isinstance(node, ast.Name):
             return aliases.get(node.id, node.id)
         if isinstance(node, ast.Attribute):
             return name(node.value) + "." + node.attr
         return ""
-    inert = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "exec"
-             and len(n.args) == 2 and not n.keywords and isinstance(n.args[1], ast.Dict) and not n.args[1].keys
-             and isinstance(n.args[0], ast.Call) and isinstance(n.args[0].func, ast.Name) and n.args[0].func.id == "compile"
-             and not n.args[0].keywords and len(n.args[0].args) == 3
-             and isinstance(n.args[0].args[0], ast.Constant) and n.args[0].args[0].value == "raise OSError(5, 'PRIVATE_MESSAGE')"
-             and isinstance(n.args[0].args[1], ast.Name) and n.args[0].args[1].id == "filename"
-             and isinstance(n.args[0].args[2], ast.Constant) and n.args[0].args[2].value == "exec"]
+
+    inert = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Name)
+        and n.func.id == "exec"
+        and len(n.args) == 2
+        and not n.keywords
+        and isinstance(n.args[1], ast.Dict)
+        and not n.args[1].keys
+        and isinstance(n.args[0], ast.Call)
+        and isinstance(n.args[0].func, ast.Name)
+        and n.args[0].func.id == "compile"
+        and not n.args[0].keywords
+        and len(n.args[0].args) == 3
+        and isinstance(n.args[0].args[0], ast.Constant)
+        and n.args[0].args[0].value == "raise OSError(5, 'PRIVATE_MESSAGE')"
+        and isinstance(n.args[0].args[1], ast.Name)
+        and n.args[0].args[1].id == "filename"
+        and isinstance(n.args[0].args[2], ast.Constant)
+        and n.args[0].args[2].value == "exec"
+    ]
     assert len(inert) <= (1 if relative == _H5_UNTRACKED[1] else 0)
     allowed_dynamic = {id(n.func) for call in inert for n in (call, call.args[0])}
-    dangerous = {"system", "popen", "startfile", "CreateProcess", "ShellExecute", "stdio_client", "StdioServerParameters",
-                 "vars", "__dict__", "modules", "importorskip"}
+    dangerous = {
+        "system",
+        "popen",
+        "startfile",
+        "CreateProcess",
+        "ShellExecute",
+        "stdio_client",
+        "StdioServerParameters",
+        "vars",
+        "__dict__",
+        "modules",
+        "importorskip",
+    }
     for node in ast.walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)):
             spelled = name(node)
             tail = spelled.rsplit(".", 1)[-1]
-            assert not (tail in dangerous or tail.startswith(("CreateProcess", "ShellExecute", "create_subprocess"))
-                        or tail in {"glob", "iglob", "rglob", "iterdir", "listdir", "scandir", "fork", "forkpty"}
-                        or (tail == "walk" and spelled != "ast.walk")
-                        or (spelled.startswith("os.") and tail.startswith(("spawn", "exec", "posix_spawn"))))
+            assert not (
+                tail in dangerous
+                or tail.startswith(("CreateProcess", "ShellExecute", "create_subprocess"))
+                or tail in {"glob", "iglob", "rglob", "iterdir", "listdir", "scandir", "fork", "forkpty"}
+                or (tail == "walk" and spelled != "ast.walk")
+                or (spelled.startswith("os.") and tail.startswith(("spawn", "exec", "posix_spawn")))
+            )
             assert not (spelled.startswith("_winapi.") and spelled != "_winapi.CreateJunction")
             if tail in {"exec", "eval", "compile", "__import__"}:
                 assert id(node) in allowed_dynamic
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
                 assert node.id not in aliases and node.id not in {"exec", "eval", "compile", "__import__"}
         if isinstance(node, ast.Call) and name(node.func) == "getattr":
-            assert (not node.keywords and len(node.args) == 3 and ast.unparse(node.args[0]) == "info"
-                    and isinstance(node.args[1], ast.Constant) and node.args[1].value == "st_file_attributes"
-                    and isinstance(node.args[2], ast.Constant) and node.args[2].value == 0), "dynamic attribute lookup"
+            assert (
+                not node.keywords
+                and len(node.args) == 3
+                and ast.unparse(node.args[0]) == "info"
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value == "st_file_attributes"
+                and isinstance(node.args[2], ast.Constant)
+                and node.args[2].value == 0
+            ), "dynamic attribute lookup"
 
 
 def _h5_recognized_untracked(monkeypatch, sources):
@@ -1438,8 +1660,11 @@ def _h5_recognized_untracked(monkeypatch, sources):
     real_read = Path.read_text
     with monkeypatch.context() as scoped:
         scoped.setattr(child_launch_inventory, "tracked_repository_files", lambda *a, **kw: paths)
-        scoped.setattr(Path, "read_text", lambda path, *a, **kw: sources[path.relative_to(_ROOT).as_posix()]
-                       if path in paths else real_read(path, *a, **kw))
+        scoped.setattr(
+            Path,
+            "read_text",
+            lambda path, *a, **kw: sources[path.relative_to(_ROOT).as_posix()] if path in paths else real_read(path, *a, **kw),
+        )
         return child_launch_inventory.launch_sites(_ROOT)
 
 
@@ -1452,23 +1677,85 @@ def test_h5_untracked_files_have_no_launch_or_scanner_sites(monkeypatch):
 
 
 @pytest.mark.usefixtures("h5_isolated_activation")
-@pytest.mark.parametrize("relative,source,accepted", [
-    pytest.param(_H5_UNTRACKED[1], "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _budget_tempfile_facade", True, id="facade"),
-    pytest.param(_H5_UNTRACKED[1], "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _pad_budget_directory", True, id="padding"),
-    pytest.param(_H5_UNTRACKED[1], "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _budget_tempfile_facade, _pad_budget_directory", True, id="both"),
-    pytest.param(_H5_UNTRACKED[1], "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _budget_tempfile_facade as facade, _pad_budget_directory as padding", True, id="aliases"),
-    pytest.param(_H5_UNTRACKED[0], "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _budget_tempfile_facade", False, id="support-facade"),
-    pytest.param(_H5_UNTRACKED[0], "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _pad_budget_directory", False, id="support-padding"),
-    pytest.param(_H5_UNTRACKED[1], "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import *", False, id="star"),
-    pytest.param(_H5_UNTRACKED[1], "import tests.unit.tools.plan1126_runtime_audit.test_current_measurement", False, id="module"),
-    pytest.param(_H5_UNTRACKED[1], "import tests.unit.tools.plan1126_runtime_audit.test_current_measurement as hidden", False, id="module-alias"),
-    pytest.param(_H5_UNTRACKED[1], "import tests.unit.tools.plan1126_runtime_audit.test_current_measurement._budget_tempfile_facade", False, id="dotted-facade"),
-    pytest.param(_H5_UNTRACKED[1], "import tests.unit.tools.plan1126_runtime_audit.test_current_measurement._pad_budget_directory", False, id="dotted-padding"),
-    pytest.param(_H5_UNTRACKED[1], "from tests.unit.tools.plan1126_runtime_audit import test_current_measurement", False, id="parent-reexport"),
-    pytest.param(_H5_UNTRACKED[1], "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _tree", False, id="unknown-helper"),
-    pytest.param(_H5_UNTRACKED[1], "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import run_fresh_measurement", False, id="measurement"),
-    pytest.param(_H5_UNTRACKED[1], "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _budget_tempfile_facade, _tree", False, id="mixed"),
-])
+@pytest.mark.parametrize(
+    "relative,source,accepted",
+    [
+        pytest.param(
+            _H5_UNTRACKED[1],
+            "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _budget_tempfile_facade",
+            True,
+            id="facade",
+        ),
+        pytest.param(
+            _H5_UNTRACKED[1],
+            "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _pad_budget_directory",
+            True,
+            id="padding",
+        ),
+        pytest.param(
+            _H5_UNTRACKED[1],
+            "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _budget_tempfile_facade, _pad_budget_directory",
+            True,
+            id="both",
+        ),
+        pytest.param(
+            _H5_UNTRACKED[1],
+            "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _budget_tempfile_facade as facade, _pad_budget_directory as padding",
+            True,
+            id="aliases",
+        ),
+        pytest.param(
+            _H5_UNTRACKED[0],
+            "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _budget_tempfile_facade",
+            False,
+            id="support-facade",
+        ),
+        pytest.param(
+            _H5_UNTRACKED[0],
+            "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _pad_budget_directory",
+            False,
+            id="support-padding",
+        ),
+        pytest.param(_H5_UNTRACKED[1], "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import *", False, id="star"),
+        pytest.param(_H5_UNTRACKED[1], "import tests.unit.tools.plan1126_runtime_audit.test_current_measurement", False, id="module"),
+        pytest.param(
+            _H5_UNTRACKED[1], "import tests.unit.tools.plan1126_runtime_audit.test_current_measurement as hidden", False, id="module-alias"
+        ),
+        pytest.param(
+            _H5_UNTRACKED[1],
+            "import tests.unit.tools.plan1126_runtime_audit.test_current_measurement._budget_tempfile_facade",
+            False,
+            id="dotted-facade",
+        ),
+        pytest.param(
+            _H5_UNTRACKED[1],
+            "import tests.unit.tools.plan1126_runtime_audit.test_current_measurement._pad_budget_directory",
+            False,
+            id="dotted-padding",
+        ),
+        pytest.param(
+            _H5_UNTRACKED[1], "from tests.unit.tools.plan1126_runtime_audit import test_current_measurement", False, id="parent-reexport"
+        ),
+        pytest.param(
+            _H5_UNTRACKED[1],
+            "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _tree",
+            False,
+            id="unknown-helper",
+        ),
+        pytest.param(
+            _H5_UNTRACKED[1],
+            "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import run_fresh_measurement",
+            False,
+            id="measurement",
+        ),
+        pytest.param(
+            _H5_UNTRACKED[1],
+            "from tests.unit.tools.plan1126_runtime_audit.test_current_measurement import _budget_tempfile_facade, _tree",
+            False,
+            id="mixed",
+        ),
+    ],
+)
 def test_h5_budget_helper_imports_are_scoped(relative, source, accepted):
     if accepted:
         _h5_check_untracked_source(relative, source)
@@ -1484,13 +1771,21 @@ def test_h5_untracked_file_check_detects_forbidden_sites(monkeypatch):
     sites = _h5_recognized_untracked(monkeypatch, sources)
     assert [site["key"] for site in sites] == [_H5_UNTRACKED[0] + "::bad#1"]
     for source in (
-        sources[_H5_UNTRACKED[0]], "from subprocess import run as hidden\nhidden([])",
-        "import os as hidden\nhidden.system('ignored')", "from os import spawnv as hidden\nhidden(0, 'x', [])",
-        "import multiprocessing as hidden\nhidden.Process()", "import _winapi\n_winapi.CreateProcess()",
-        "import ctypes\nctypes.windll.kernel32.CreateProcessW()", "from pathlib import Path\nPath('.').rglob('*')",
-        "import os as hidden\nhidden.listdir('.')", "eval('ignored')", "f = exec\nf('ignored')",
-        "exec(compile('import subprocess', filename, 'exec'), {})", "import importlib\nimportlib.import_module('subprocess')",
-        "import os\ngetattr(os, 'system')('ignored')", "from unknown_launcher import launch\nlaunch()",
+        sources[_H5_UNTRACKED[0]],
+        "from subprocess import run as hidden\nhidden([])",
+        "import os as hidden\nhidden.system('ignored')",
+        "from os import spawnv as hidden\nhidden(0, 'x', [])",
+        "import multiprocessing as hidden\nhidden.Process()",
+        "import _winapi\n_winapi.CreateProcess()",
+        "import ctypes\nctypes.windll.kernel32.CreateProcessW()",
+        "from pathlib import Path\nPath('.').rglob('*')",
+        "import os as hidden\nhidden.listdir('.')",
+        "eval('ignored')",
+        "f = exec\nf('ignored')",
+        "exec(compile('import subprocess', filename, 'exec'), {})",
+        "import importlib\nimportlib.import_module('subprocess')",
+        "import os\ngetattr(os, 'system')('ignored')",
+        "from unknown_launcher import launch\nlaunch()",
     ):
         with pytest.raises(AssertionError):
             _h5_check_untracked_source(_H5_UNTRACKED[1], source)
@@ -1498,6 +1793,7 @@ def test_h5_untracked_file_check_detects_forbidden_sites(monkeypatch):
 
 def test_h5_fixture_keeps_outer_recorder_context(h5_capture_scope):
     from tools.testing import run_context
+
     _, synthetic, _ = h5_capture_scope
     assert run_context.current() is not synthetic
     assert run_context.current() is not None
@@ -1509,13 +1805,16 @@ def test_h5_diagnostic_import_and_constructor_errors_are_contained(h5_capture_sc
     import builtins
 
     from tests.support import h5_failure_capture as capture
+
     plugin, _, _ = h5_capture_scope
     binding, result, calls = _h5_stub(monkeypatch)
     real_import = builtins.__import__
+
     def fail_import(name, *args, **kwargs):
         if name == "tests.support.h5_failure_capture":
             raise ImportError("PRIVATE_IMPORT")
         return real_import(name, *args, **kwargs)
+
     if site == "admission_import":
         with monkeypatch.context() as scoped:
             scoped.setattr(builtins, "__import__", fail_import)
@@ -1525,16 +1824,21 @@ def test_h5_diagnostic_import_and_constructor_errors_are_contained(h5_capture_sc
         assert _h5_report(plugin).sections == [("existing", "UNCHANGED")]
     else:
         if site == "status_constructor":
+
             def fail_status(*args, **kwargs):
                 raise RuntimeError("PRIVATE_CONSTRUCTOR")
+
             monkeypatch.setattr(capture, "CaptureStatus", fail_status)
         # Fail the post-measurement import at its real bridge point, after admission succeeds.
         if site == "returned_import":
+
             def measure(**kwargs):
                 calls.append(kwargs)
                 monkeypatch.setattr(builtins, "__import__", fail_import)
                 return binding, result, None
+
             from tools.plan1126_runtime_audit import measurement
+
             monkeypatch.setattr(measurement, "session_measurement_reuse", lambda: SimpleNamespace(measure=measure))
         actual = _h5_bridge(plugin)
         monkeypatch.setattr(builtins, "__import__", real_import)
@@ -1556,22 +1860,35 @@ def test_h5_duplicate_call_preserves_first_status_and_bundle(h5_capture_scope, m
     _h5_report(plugin)
     lines = plugin.current_audit_session()["h5_lines"]
     assert [line for line in lines if not line.startswith("ISSUE287_H5_CAPTURE_METRICS")] == [
-        "ISSUE287_H5_CAPTURE_CAPTURED", "ISSUE287_H5_CAPTURE_INVALID"]
+        "ISSUE287_H5_CAPTURE_CAPTURED",
+        "ISSUE287_H5_CAPTURE_INVALID",
+    ]
     assert "h5_capture" not in plugin.current_audit_session()
 
 
-@pytest.mark.parametrize("escape", ["alias = _h5_native_run", "class Escape:\n    alias = _h5_native_run", "class _h5_native_run: pass", "def escape():\n    global _h5_native_run\n    _h5_native_run = None"])
+@pytest.mark.parametrize(
+    "escape",
+    [
+        "alias = _h5_native_run",
+        "class Escape:\n    alias = _h5_native_run",
+        "class _h5_native_run: pass",
+        "def escape():\n    global _h5_native_run\n    _h5_native_run = None",
+    ],
+)
 def test_h5_launcher_inventory_rejects_outside_and_rebound_references(escape):
     with pytest.raises(AssertionError):
         _h5_launcher_callers("def _h5_native_run(): pass\n" + escape)
 
 
-@pytest.mark.parametrize("source", [
-    "import sys\nsys.modules['subprocess'].run([])",
-    "import os\nvars(os)['system']('ignored')",
-    "import os\nos.__dict__['system']('ignored')",
-    "import pytest\npytest.importorskip('subprocess').run([])",
-])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import sys\nsys.modules['subprocess'].run([])",
+        "import os\nvars(os)['system']('ignored')",
+        "import os\nos.__dict__['system']('ignored')",
+        "import pytest\npytest.importorskip('subprocess').run([])",
+    ],
+)
 def test_h5_untracked_checker_rejects_namespace_escapes(source):
     with pytest.raises(AssertionError):
         _h5_check_untracked_source(_H5_UNTRACKED[0], source)
@@ -1581,14 +1898,15 @@ def test_h5_launching_nodes_have_explicit_reviewed_core_disposition(manifest):
     import ast
 
     tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
-    primary = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
-                   and n.name == "test_native_h5_capture_preserves_original_failure_and_later_test")
-    parameterize = next(n for n in primary.decorator_list if isinstance(n, ast.Call)
-                        and ast.unparse(n.func) == "pytest.mark.parametrize")
+    primary = next(
+        n
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef) and n.name == "test_native_h5_capture_preserves_original_failure_and_later_test"
+    )
+    parameterize = next(n for n in primary.decorator_list if isinstance(n, ast.Call) and ast.unparse(n.func) == "pytest.mark.parametrize")
     assert ast.literal_eval(parameterize.args[0]) == "failure,passed"
     cases = ast.literal_eval(parameterize.args[1])
-    nodes = tuple(f"tests/unit/tools/test_test_profiles.py::{primary.name}[{failure}-{passed}]"
-                  for failure, passed in cases) + (
+    nodes = tuple(f"tests/unit/tools/test_test_profiles.py::{primary.name}[{failure}-{passed}]" for failure, passed in cases) + (
         "tests/unit/tools/test_test_profiles.py::test_capture_controls_never_touch_inherited_outer_base",
     )
     actual = profiles.classify_nodes(nodes, manifest).tiers

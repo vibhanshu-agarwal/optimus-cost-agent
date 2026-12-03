@@ -55,12 +55,14 @@ COMMANDS: Final = ("remember", "forget", "memory", "welcome")
 DESCRIPTIONS: Final = {
     "remember": ("Save a rule or fact to this project's memory", "[--branch <name>] <statement>"),
     "forget": ("Withdraw a memory item (history is kept); --purge deletes its text", "<id>@<version> [--purge]"),
-    "memory": ("List memory, or view, edit, switch on or forget one item; export, restore or back up the recovery copy; "
-               "import an Agent Memory Repo; browse or purge the task history",
-               "[view <id> | edit <id>@<version> <statement> | switch-on <id>@<version> | forget <id>@<version> | page <n> | "
-               "export | restore [<generation>] | backup [configure <folder> [--cloud] | now | disable] | "
-               "import <folder> [--map <project>] | import show <preview> <page> | import apply <preview> | import status | "
-               "episodes [next | purge <episode>]]"),
+    "memory": (
+        "List memory, or view, edit, switch on or forget one item; export, restore or back up the recovery copy; "
+        "import an Agent Memory Repo; browse or purge the task history",
+        "[view <id> | edit <id>@<version> <statement> | switch-on <id>@<version> | forget <id>@<version> | page <n> | "
+        "export | restore [<generation>] | backup [configure <folder> [--cloud] | now | disable] | "
+        "import <folder> [--map <project>] | import show <preview> <page> | import apply <preview> | import status | "
+        "episodes [next | purge <episode>]]",
+    ),
     "welcome": ("Show the welcome-back brief for this project", ""),
 }
 PAGE_ITEMS: Final = 20
@@ -91,14 +93,20 @@ USAGE: Final = (
     "recovery copies, backups, exports or imports; `/forget` does not reach it.\n"
     "A change names the version you saw in `/memory`, for example `m-0123456789abcdef@2`."
 )
-EPISODE_RESIDUE: Final = ("Copies outside the archive table can still hold the old text: the database's write-ahead log, old row "
-                          "versions until the database cleans them up, and any database backups or snapshots.")
-EPISODE_UNCONFIRMED: Final = ("The deletion of `{episode}` is not confirmed: the database did not report whether it committed. Run "
-                              "`/memory episodes purge {episode}` again; it reconciles this same request.")
+EPISODE_RESIDUE: Final = (
+    "Copies outside the archive table can still hold the old text: the database's write-ahead log, old row "
+    "versions until the database cleans them up, and any database backups or snapshots."
+)
+EPISODE_UNCONFIRMED: Final = (
+    "The deletion of `{episode}` is not confirmed: the database did not report whether it committed. Run "
+    "`/memory episodes purge {episode}` again; it reconciles this same request."
+)
 NEEDS_VERSION: Final = "Name the version you mean, as `/memory` shows it: for example `{verb} {item}@2`. Nothing was changed."
 READ_ONLY: Final = "Memory is read-only here: this workspace is not registered and trusted, so nothing can be saved or changed."
-UNAVAILABLE: Final = ("The memory store did not answer, so this is not confirmed: it may or may not have been changed. `/memory` "
-                      "shows what is stored, and running the same command again never makes a second change.")
+UNAVAILABLE: Final = (
+    "The memory store did not answer, so this is not confirmed: it may or may not have been changed. `/memory` "
+    "shows what is stored, and running the same command again never makes a second change."
+)
 _ITEM: Final = re.compile(r"m-[0-9a-f]{16}")  # the route's item id
 _REF: Final = re.compile(r"(m-[0-9a-f]{16})@([1-9][0-9]{0,9})")
 _GENERATION: Final = re.compile(r"gen-[0-9]{1,16}-[0-9a-f]{12}")
@@ -299,7 +307,7 @@ def _import_command(text: str, rest: list[str]) -> MemoryCommand | str:
         return MemoryCommand("import_show", preview=rest[1], page=int(rest[2]))
     if not rest or rest[0] in ("apply", "show", "status"):  # a malformed sub-command is never read as a folder
         return USAGE
-    folder = text[text.index("import", text.index("/memory")) + len("import"):].strip()
+    folder = text[text.index("import", text.index("/memory")) + len("import") :].strip()
     mapped = None
     if len(rest) >= 3 and rest[-2] == "--map":
         mapped = rest[-1]
@@ -313,8 +321,21 @@ def _state(stored: Any) -> ItemState | None:
     if stored is None:
         return None
     event = stored.event
-    return ItemState(event.project, event.item, event.version, event.trust, event.status, event.kind, event.title, event.statement,
-                     event.scope, event.anchors, event.lineage, event.valid_from_ms, event.valid_until_ms)
+    return ItemState(
+        event.project,
+        event.item,
+        event.version,
+        event.trust,
+        event.status,
+        event.kind,
+        event.title,
+        event.statement,
+        event.scope,
+        event.anchors,
+        event.lineage,
+        event.valid_from_ms,
+        event.valid_until_ms,
+    )
 
 
 @dataclass(frozen=True)
@@ -344,8 +365,14 @@ class Locator:
         return cls(tags.get("origin"), tags.get("act"), tags.get("target"), tuple(spans), digests)
 
 
-_STATUS_WORDS: Final = {"active": "active", "reverify": "needs re-verification", "conflicted": "conflicted",
-                        "superseded": "superseded", "withdrawn": "forgotten (history kept)", "purged": "deleted"}
+_STATUS_WORDS: Final = {
+    "active": "active",
+    "reverify": "needs re-verification",
+    "conflicted": "conflicted",
+    "superseded": "superseded",
+    "withdrawn": "forgotten (history kept)",
+    "purged": "deleted",
+}
 _ORIGIN_WORDS: Final = {"user-authored": "yours", "agent-derived": "agent lesson", "legacy-import": "imported", "off": "off (not used)"}
 
 
@@ -356,12 +383,26 @@ class MemoryCommands:
     `sanitize` is the session's persistence sanitizer, so a statement it would change (something secret-shaped) is refused.
     `source` and `source_digest` are the session extractor's RAM copy of its raw user blocks, for switch-on."""
 
-    def __init__(self, store: Any, *, trusted: bool, sanitize: Callable[[str], str], keyed: Callable[[str], str] = digest,
-                 scope: str = "project", source: Callable[[str], str | None] = lambda _block: None,
-                 source_digest: Callable[[str], str] | None = None, recovery: Any = None, workspace: Path | None = None,
-                 brief: Callable[[memory_serving.ServedSet], str] | None = None, registry_recovery: Any = None,
-                 backups: Any = None, imports: Any = None, backlog: Any = None, strength: bool = False,
-                 clock_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000) -> None:
+    def __init__(
+        self,
+        store: Any,
+        *,
+        trusted: bool,
+        sanitize: Callable[[str], str],
+        keyed: Callable[[str], str] = digest,
+        scope: str = "project",
+        source: Callable[[str], str | None] = lambda _block: None,
+        source_digest: Callable[[str], str] | None = None,
+        recovery: Any = None,
+        workspace: Path | None = None,
+        brief: Callable[[memory_serving.ServedSet], str] | None = None,
+        registry_recovery: Any = None,
+        backups: Any = None,
+        imports: Any = None,
+        backlog: Any = None,
+        strength: bool = False,
+        clock_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
+    ) -> None:
         self._store, self._trusted, self._sanitize, self._keyed = store, trusted, sanitize, keyed
         # Plan 12.16: the host's approved store configuration enables strength ranking; the Gateway must agree once per session.
         self._strength, self._clock_ms, self._strength_agreed = strength, clock_ms, False
@@ -379,8 +420,9 @@ class MemoryCommands:
         if imports is not None and store is not None:  # the project's `memory_import.ImportLog`
             from optimus.context.memory_import import Importer
 
-            self._importer = Importer(store, imports, keyed=keyed, sanitize=sanitize, workspace=workspace, scope=scope,
-                                      trusted=trusted, backlog=backlog)
+            self._importer = Importer(
+                store, imports, keyed=keyed, sanitize=sanitize, workspace=workspace, scope=scope, trusted=trusted, backlog=backlog
+            )
 
     @property
     def project(self) -> str:
@@ -410,12 +452,14 @@ class MemoryCommands:
         if not self._strength_agreed:
             try:
                 self._strength_agreed = self._store.capabilities().get("strength_ranking") is True
-            except (MemoryStoreUnavailable, MemoryStoreRefused):
+            except MemoryStoreUnavailable, MemoryStoreRefused:
                 return False  # asked again next turn
             if not self._strength_agreed:
                 self._strength = False  # mismatched attachment: baseline for the rest of the session
-                _LOG.warning("Strength ranking is enabled for this launch but the attached Gateway does not report it; "
-                             "the baseline order is used for this session")
+                _LOG.warning(
+                    "Strength ranking is enabled for this launch but the attached Gateway does not report it; "
+                    "the baseline order is used for this session"
+                )
         return self._strength_agreed
 
     def _strength_scores(self, items: Sequence[Any], epoch: str | None = None) -> dict[tuple[str, int], int] | None:
@@ -435,7 +479,7 @@ class MemoryCommands:
             return None  # shortcut: one page of evidence; more agent items keep the baseline rather than a partial order
         try:
             found, current, read_epoch, ranking = self._store.outcomes_at(names)
-        except (MemoryStoreUnavailable, MemoryStoreRefused):
+        except MemoryStoreUnavailable, MemoryStoreRefused:
             return None
         if not ranking:  # the Gateway answering now does not rank (replaced since the check): baseline, and ask again next turn
             self._strength_agreed = False
@@ -443,7 +487,9 @@ class MemoryCommands:
         if read_epoch != epoch or any(tuple(current.get(name, ())) != listed[name] for name in names):
             return None  # an item changed, or the store was restored, between the listing and the read
         now = self._clock_ms()
-        return {(item, entry["version"]): memory_learning.points([at for at, _run in entry["passed"]], now) for item, entry in found.items()}
+        return {
+            (item, entry["version"]): memory_learning.points([at for at, _run in entry["passed"]], now) for item, entry in found.items()
+        }
 
     def _conditions(self, lineage: Sequence[str], *, live: bool) -> str:
         """How `/memory` shows an item's host conditions: its branch, and a pinned file that changed."""
@@ -453,8 +499,7 @@ class MemoryCommands:
             words.append(f"only on branch `{branch}`")  # a host reference: no backtick or markup can occur
         changed = memory_serving.changed_file(lineage, self._workspace) if live else None
         if changed is not None:
-            words.append(f"needs re-verification: `{changed}` changed since it was saved; "
-                         "`/memory edit` saves it again")
+            words.append(f"needs re-verification: `{changed}` changed since it was saved; `/memory edit` saves it again")
         return "".join(f" · {word}" for word in words)
 
     def label(self, item: str) -> str:
@@ -463,7 +508,7 @@ class MemoryCommands:
 
         try:
             stored = self._store.read(item)
-        except (MemoryStoreUnavailable, MemoryStoreRefused):
+        except MemoryStoreUnavailable, MemoryStoreRefused:
             return ""
         return "" if stored is None else str(stored.event.title)
 
@@ -482,8 +527,9 @@ class MemoryCommands:
                 assert command.item is not None
                 return MemoryAnswer(self._view(command.item, command.before))
             if command.verb == "welcome":
-                return MemoryAnswer(self._brief(self.served()) if self._brief is not None
-                                    else "No welcome-back brief is available for this project yet.")
+                return MemoryAnswer(
+                    self._brief(self.served()) if self._brief is not None else "No welcome-back brief is available for this project yet."
+                )
             if command.verb in ("export", "restore"):
                 return self._recovery_command(command)
             if command.verb.startswith("backup"):
@@ -499,15 +545,15 @@ class MemoryCommands:
                 return self._prepare_episode_purge(command.episode)
             if command.verb == "remember":
                 assert command.statement is not None
-                return self._remember(command.statement, Span(block, command.start, command.start + len(command.statement)),
-                                      command.branch)
+                return self._remember(command.statement, Span(block, command.start, command.start + len(command.statement)), command.branch)
             assert command.item is not None and command.version is not None
             if command.verb == "forget":
                 return self._forget(command.item, command.version)
             if command.verb == "edit":
                 assert command.statement is not None
-                return self._edit(command.item, command.version, command.statement,
-                                  Span(block, command.start, command.start + len(command.statement)))
+                return self._edit(
+                    command.item, command.version, command.statement, Span(block, command.start, command.start + len(command.statement))
+                )
             if command.verb == "switch_on":
                 return self._switch_on(command.item, command.version)
             if command.verb == "purge":
@@ -522,8 +568,13 @@ class MemoryCommands:
     # --- changes -------------------------------------------------------------------------------------------------------
 
     def _verdict(self, title: str, statement: str) -> HostVerdict:
-        return HostVerdict(workspace_trusted=self._trusted, scope_valid=True, spans_verified=True, lineage_complete=True,
-                           scans_passed=scans_pass(title, statement, sanitize=self._sanitize, sources=()))
+        return HostVerdict(
+            workspace_trusted=self._trusted,
+            scope_valid=True,
+            spans_verified=True,
+            lineage_complete=True,
+            scans_passed=scans_pass(title, statement, sanitize=self._sanitize, sources=()),
+        )
 
     def _lineage(self, statement: str, branch: str | None) -> tuple[str, ...]:
         limited = memory_serving.branch_ref(branch) if branch is not None else None
@@ -532,10 +583,21 @@ class MemoryCommands:
     def _remember(self, statement: str, span: Span, branch: str | None = None) -> MemoryAnswer:
         title = title_of(statement)
         lineage = self._lineage(statement, branch)
-        key = self._keyed(f"{_COMMAND_KEY}\0remember\0{self.project}\0{self._scope}\0{statement}"
-                          + (f"\0{chr(0).join(lineage)}" if lineage else ""))
-        candidate = MemoryCandidate(self.project, self._scope, "user-authored", "fact", "assertion", statement, title, spans=(span,),
-                                    evidence=lineage, idempotency_key=key)
+        key = self._keyed(
+            f"{_COMMAND_KEY}\0remember\0{self.project}\0{self._scope}\0{statement}" + (f"\0{chr(0).join(lineage)}" if lineage else "")
+        )
+        candidate = MemoryCandidate(
+            self.project,
+            self._scope,
+            "user-authored",
+            "fact",
+            "assertion",
+            statement,
+            title,
+            spans=(span,),
+            evidence=lineage,
+            idempotency_key=key,
+        )
         verdict = self._verdict(title, statement)
         if not verdict.scans_passed:
             return MemoryAnswer(_SCAN_REFUSED)
@@ -560,8 +622,10 @@ class MemoryCommands:
         if target is None:
             return None, f"No memory item `{item}` in this project."
         if target.version != version:
-            return None, (f"`{item}` is at version {target.version} now, not {version}, so nothing was changed. Look at it with "
-                          f"`/memory view {item}` and name the version you mean.")
+            return None, (
+                f"`{item}` is at version {target.version} now, not {version}, so nothing was changed. Look at it with "
+                f"`/memory view {item}` and name the version you mean."
+            )
         return target, None
 
     def _edit(self, item: str, version: int, statement: str, span: Span) -> MemoryAnswer:
@@ -572,15 +636,28 @@ class MemoryCommands:
                 return MemoryAnswer(why or "")
             if target.trust != "user-authored":
                 # an edit never promotes an agent lesson or an off record to the user's own item
-                return MemoryAnswer(f"`{item}` is not one of your items, so it cannot be edited. Forget it with "
-                                    f"`/forget {item}@{version}` and save your own with `/remember`.")
+                return MemoryAnswer(
+                    f"`{item}` is not one of your items, so it cannot be edited. Forget it with "
+                    f"`/forget {item}@{version}` and save your own with `/remember`."
+                )
             if not target.live:
                 return MemoryAnswer(f"`{item}` is {_STATUS_WORDS[target.status]}, so it cannot be edited.")
             key = self._keyed(f"{_COMMAND_KEY}\0edit\0{self.project}\0{item}\0{version}\0{statement}")
             # an edit keeps the item's branch and pins the files the new words name, as they are now
             lineage = self._lineage(statement, memory_serving.branch_of(target.lineage))
-            candidate = MemoryCandidate(self.project, target.scope, "user-authored", target.kind, "assertion", statement, title,
-                                        spans=(span,), evidence=lineage, target=item, idempotency_key=key)
+            candidate = MemoryCandidate(
+                self.project,
+                target.scope,
+                "user-authored",
+                target.kind,
+                "assertion",
+                statement,
+                title,
+                spans=(span,),
+                evidence=lineage,
+                target=item,
+                idempotency_key=key,
+            )
             verdict = self._verdict(title, statement)
             if not verdict.scans_passed:
                 return MemoryAnswer(_SCAN_REFUSED)
@@ -588,10 +665,12 @@ class MemoryCommands:
 
     def _withdraw(self, token: int, target: ItemState, label: str) -> MemoryAnswer:
         key = self._keyed(f"{_COMMAND_KEY}\0forget\0{self.project}\0{target.item}\0{target.version}")
-        candidate = MemoryCandidate(self.project, target.scope, "user-authored", "fact", "retraction", "", "", target=target.item,
-                                    idempotency_key=key)
-        verdict = HostVerdict(workspace_trusted=self._trusted, scope_valid=True, spans_verified=True, lineage_complete=True,
-                              scans_passed=True)  # nothing is persisted from the command's words
+        candidate = MemoryCandidate(
+            self.project, target.scope, "user-authored", "fact", "retraction", "", "", target=target.item, idempotency_key=key
+        )
+        verdict = HostVerdict(
+            workspace_trusted=self._trusted, scope_valid=True, spans_verified=True, lineage_complete=True, scans_passed=True
+        )  # nothing is persisted from the command's words
         return self._appended(token, candidate, memory_gate.admit(candidate, verdict, target), label)
 
     def _forget(self, item: str, version: int) -> MemoryAnswer:
@@ -616,14 +695,24 @@ class MemoryCommands:
             locator = Locator.of(target)
             said, refusal = self._exact_source(locator)
             if said is None:
-                return MemoryAnswer(f"`{item}` cannot be switched on: {refusal} Nothing was changed. To save it, use "
-                                    "`/remember` with your exact words.")
+                return MemoryAnswer(
+                    f"`{item}` cannot be switched on: {refusal} Nothing was changed. To save it, use `/remember` with your exact words."
+                )
             block, text, start = said
             kind = target.kind if target.kind in USER_KINDS else "fact"
             key = self._keyed(f"{_COMMAND_KEY}\0switch-on\0{self.project}\0{item}\0{version}\0{text}")
             title = title_of(text)
-            candidate = MemoryCandidate(self.project, target.scope, "user-authored", kind, "assertion", text, title,
-                                        spans=(Span(block, start, start + len(text)),), idempotency_key=key)
+            candidate = MemoryCandidate(
+                self.project,
+                target.scope,
+                "user-authored",
+                kind,
+                "assertion",
+                text,
+                title,
+                spans=(Span(block, start, start + len(text)),),
+                idempotency_key=key,
+            )
             verdict = self._verdict(title, text)
             if not verdict.scans_passed:
                 return MemoryAnswer(_SCAN_REFUSED)
@@ -681,7 +770,9 @@ class MemoryCommands:
             report = self._purge_report(item, self._store.purge_status(item))
             return MemoryAnswer(report.text + self._duplicates_note(item), report.notices)
         title = target.title or self._earlier_title(item)
-        return MemoryAnswer("", purge=PurgeRequest(item, version, title, secrets.token_hex(16), note=self._duplicates_note(item, before=True)))
+        return MemoryAnswer(
+            "", purge=PurgeRequest(item, version, title, secrets.token_hex(16), note=self._duplicates_note(item, before=True))
+        )
 
     def purge(self, request: PurgeRequest) -> MemoryAnswer:
         """After the user chose Purge for exactly `request`: recheck the version confirmed, withdraw a live item first (its
@@ -693,8 +784,10 @@ class MemoryCommands:
             with self._store.lease() as token:
                 target = _state(self._store.read(request.item))
                 if target is None or target.version != request.version:
-                    return MemoryAnswer(f"`{request.item}` changed after you were asked, so nothing was deleted. Run "
-                                        f"`/forget {request.item}@<version> --purge` again with its current version.")
+                    return MemoryAnswer(
+                        f"`{request.item}` changed after you were asked, so nothing was deleted. Run "
+                        f"`/forget {request.item}@<version> --purge` again with its current version."
+                    )
                 if target.live:
                     withdrawn = self._withdraw(token, target, request.title)
                     if not withdrawn.notices or not withdrawn.notices[0][0].saved:
@@ -712,8 +805,9 @@ class MemoryCommands:
             return MemoryAnswer(UNAVAILABLE, tuple(notices))
         except MemoryStoreRefused as refused:
             return MemoryAnswer(_refused(refused.code), tuple(notices))
-        notice = MemoryNotice(reply["event_id"], reply["item"], reply["version"], "tombstone", reply["durable_state"],
-                              reply["projection_state"])
+        notice = MemoryNotice(
+            reply["event_id"], reply["item"], reply["version"], "tombstone", reply["durable_state"], reply["projection_state"]
+        )
         notices.append((notice, request.title))
         return MemoryAnswer(self._purge_report(request.item, reply).text + self._duplicates_note(request.item), tuple(notices))
 
@@ -743,7 +837,7 @@ class MemoryCommands:
                     if cursor is None:
                         done.set()
                         return
-            except (MemoryStoreUnavailable, MemoryStoreRefused):
+            except MemoryStoreUnavailable, MemoryStoreRefused:
                 return
 
         worker = threading.Thread(target=scan, name="memory-duplicate-scan", daemon=True)
@@ -761,7 +855,11 @@ class MemoryCommands:
                     queue.append(loser)
         named = ", ".join(f"`/forget {loser}@{version} --purge`" for loser, version in found)
         lead = " This purge does not reach" if before else " Not reached by this purge:"
-        text = f"{lead} {len(found)} lesson(s) kept as its duplicate, which hold the same text in their history; {named} deletes it." if found else ""
+        text = (
+            f"{lead} {len(found)} lesson(s) kept as its duplicate, which hold the same text in their history; {named} deletes it."
+            if found
+            else ""
+        )
         if not complete:
             text += " The memory listing could not be read in full, so other duplicates holding the same text may exist."
         # Codex CP3 resume #1, F3: a duplicate whose own keeper was purged earlier is no longer linked to this item
@@ -771,13 +869,18 @@ class MemoryCommands:
     def _purge_report(self, item: str, reply: dict[str, Any]) -> MemoryAnswer:
         state = reply.get("purge_state")
         if reply.get("durable_state") == "unconfirmed":
-            return MemoryAnswer(f"Deletion of `{item}` is not confirmed on disk yet; it is excluded from use. Run the same purge "
-                                "again to finish it.")
+            return MemoryAnswer(
+                f"Deletion of `{item}` is not confirmed on disk yet; it is excluded from use. Run the same purge again to finish it."
+            )
         if state == "completed-within-declared-boundary":
-            return MemoryAnswer(f"Deleted `{item}`: its text is gone from the memory store and its disk files. Copies outside "
-                                "the store (synced folders, recycle bins, other copies) cannot be checked.")
-        return MemoryAnswer(f"`{item}` is deleted from use; removing its text from the store's disk files is still pending. "
-                            "Running the same purge again checks it.")
+            return MemoryAnswer(
+                f"Deleted `{item}`: its text is gone from the memory store and its disk files. Copies outside "
+                "the store (synced folders, recycle bins, other copies) cannot be checked."
+            )
+        return MemoryAnswer(
+            f"`{item}` is deleted from use; removing its text from the store's disk files is still pending. "
+            "Running the same purge again checks it."
+        )
 
     def _earlier_title(self, item: str) -> str:
         versions, _more = self._store.history(item, limit=msc.MAX_HISTORY)
@@ -810,8 +913,10 @@ class MemoryCommands:
             if event.trust == "off" and state is not None and state.live:
                 line += f" · {self._availability(Locator.of(state))}"
             if (event.item, event.version) in failed:
-                line += (f" · its approved check failed on {failed[(event.item, event.version)]}: "
-                         f"`/forget {event.item}@{event.version}` withdraws it")
+                line += (
+                    f" · its approved check failed on {failed[(event.item, event.version)]}: "
+                    f"`/forget {event.item}@{event.version}` withdraws it"
+                )
             lines.append(line)
         if cursor is not None:
             lines.append(f"More: `/memory page {page + 1}`.")
@@ -823,16 +928,19 @@ class MemoryCommands:
         the store cannot prove suggest nothing."""
         from optimus.context.authored_memory import MemoryStoreRefused, MemoryStoreUnavailable
 
-        names = [e.item for e in events if e.trust == "agent-derived" and e.status == "active"][:msc.MAX_OUTCOME_ITEMS]
+        names = [e.item for e in events if e.trust == "agent-derived" and e.status == "active"][: msc.MAX_OUTCOME_ITEMS]
         if not names or not hasattr(self._store, "outcomes"):
             return {}
         try:
             found = self._store.outcomes(names)
-        except (MemoryStoreUnavailable, MemoryStoreRefused):
+        except MemoryStoreUnavailable, MemoryStoreRefused:
             return {}
         current = {e.item: e.version for e in events}
-        return {(item, entry["version"]): time.strftime("%Y-%m-%d", time.gmtime(entry["latest"][0] / 1000)) for item, entry in found.items()
-                if entry.get("latest") and entry["latest"][2] == "failed" and current.get(item) == entry["version"]}
+        return {
+            (item, entry["version"]): time.strftime("%Y-%m-%d", time.gmtime(entry["latest"][0] / 1000))
+            for item, entry in found.items()
+            if entry.get("latest") and entry["latest"][2] == "failed" and current.get(item) == entry["version"]
+        }
 
     def _availability(self, locator: Locator) -> str:
         """Whether switch-on could find this off record's source: shown, never acted on, and never a prompt to approve it."""
@@ -842,11 +950,15 @@ class MemoryCommands:
     def _footer(self) -> str:
         recovery = self._recovery.status_line() if self._recovery is not None else "Recovery copy: not available for this session."
         if self._recovery is not None and self._recovery.recovery_required():
-            recovery = ("**Recovery required:** the memory store holds nothing for this project although it held memory before. "
-                        "Nothing is served or saved until you restore it: `/memory restore` lists the copies.\n" + recovery)
+            recovery = (
+                "**Recovery required:** the memory store holds nothing for this project although it held memory before. "
+                "Nothing is served or saved until you restore it: `/memory restore` lists the copies.\n" + recovery
+            )
         backups = f"\n{self._backups.status_line()}" if self._backups is not None else ""
-        return (f"\n\n{recovery}{backups}{self._archive_line()}\nItems never expire through inactivity. `/memory view <id>` shows one "
-                "item's history.")
+        return (
+            f"\n\n{recovery}{backups}{self._archive_line()}\nItems never expire through inactivity. `/memory view <id>` shows one "
+            "item's history."
+        )
 
     def _archive_line(self) -> str:
         """Plan 12.16: the plaintext task-history archive and its recent coverage, from the Gateway's bounded status read. Only
@@ -857,7 +969,7 @@ class MemoryCommands:
             return ""
         try:
             reply = self._store.episode_status()
-        except (MemoryStoreUnavailable, MemoryStoreRefused):
+        except MemoryStoreUnavailable, MemoryStoreRefused:
             reply = {}
         coverage = reply.get("coverage") if isinstance(reply, dict) else None
         if coverage == "unavailable":
@@ -869,8 +981,10 @@ class MemoryCommands:
         elif coverage == "recent":
             words = f"the last {reply.get('checked', 0)} checkpoints with an episode are all accounted for"
         elif coverage == "partial":
-            words = (f"{reply.get('missing', 0)} of the last {reply.get('checked', 0)} checkpoints with an episode are not in it; one "
-                     "another Gateway is still writing can appear later, and a lost one is never backfilled")
+            words = (
+                f"{reply.get('missing', 0)} of the last {reply.get('checked', 0)} checkpoints with an episode are not in it; one "
+                "another Gateway is still writing can appear later, and a lost one is never backfilled"
+            )
         else:
             words = "coverage unknown right now"
         return f"\nTask history archive (plaintext, not encrypted): {words}. `/memory episodes` shows it."
@@ -885,14 +999,18 @@ class MemoryCommands:
             return str(value).replace("`", "'")
 
         paths = [shown(p) for p in summary.get("paths", [])]
-        touched = "touched " + ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "") if paths else "no files listed"
+        touched = (
+            "touched " + ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "") if paths else "no files listed"
+        )
         tests = summary.get("tests", [])
         passed = sum(1 for t in tests if t.get("result") == "passed")
         checks = f"{passed} of {len(tests)} approved tests passed" if tests else "no approved tests"
         head = str(summary.get("head", ""))[:7] or "an unknown commit"
         subject = f" · commit: {shown(summary['subject'])}" if summary.get("subject") else ""
-        line = (f"`{episode['episode_id']}` · {shown(summary.get('branch', ''))} at {head} · {shown(summary.get('outcome', ''))} · "
-                f"{touched} · {checks}{subject}")
+        line = (
+            f"`{episode['episode_id']}` · {shown(summary.get('branch', ''))} at {head} · {shown(summary.get('outcome', ''))} · "
+            f"{touched} · {checks}{subject}"
+        )
         return self._sanitize(line)
 
     def _episodes(self, *, more: bool) -> str:
@@ -916,8 +1034,11 @@ class MemoryCommands:
             return "No task history is archived for this project." if not more else "No more task history."
         lines = [self._episode_line(e) for e in episodes]
         tail = "\n`/memory episodes next` shows older entries." if self._episode_cursor else ""
-        return ("Task history (plaintext, not encrypted; newest first). `/memory episodes purge <episode>` deletes one entry's text.\n"
-                + "\n".join(f"- {line}" for line in lines) + tail)
+        return (
+            "Task history (plaintext, not encrypted; newest first). `/memory episodes purge <episode>` deletes one entry's text.\n"
+            + "\n".join(f"- {line}" for line in lines)
+            + tail
+        )
 
     def _prepare_episode_purge(self, episode: str) -> MemoryAnswer:
         """`/memory episodes purge <episode>`: show the entry and ask once, bound to this project, the episode, its live row
@@ -935,9 +1056,14 @@ class MemoryCommands:
             return MemoryAnswer(f"No episode `{episode}` in this project's task history.")
         if found.get("summary") is None:
             return MemoryAnswer(f"The task history of `{episode}` was already deleted.")
-        meta = {"project": self.project, "episode_id": episode, "digest": found["digest"], "ledger": reply["ledger"],
-                "action": secrets.token_hex(32)}
-        text = (f"Delete the task history of `{episode}`?\n{self._episode_line(found)}\n{EPISODE_RESIDUE} This cannot be undone.")
+        meta = {
+            "project": self.project,
+            "episode_id": episode,
+            "digest": found["digest"],
+            "ledger": reply["ledger"],
+            "action": secrets.token_hex(32),
+        }
+        text = f"Delete the task history of `{episode}`?\n{self._episode_line(found)}\n{EPISODE_RESIDUE} This cannot be undone."
         return MemoryAnswer("", confirm=Confirmation("episodes", f"Delete task history {episode}?", text, meta, secrets.token_hex(8)))
 
     def _episode_purge_confirmed(self, confirmation: Confirmation) -> MemoryAnswer:
@@ -967,8 +1093,7 @@ class MemoryCommands:
         """Codex CP2 resume #3: a refused retry speaks for itself only; an earlier request whose answer was lost stays open."""
         if episode not in self._episode_pending:
             return ""
-        return (f" Your earlier deletion request for `{episode}` is still not confirmed; `/memory episodes purge {episode}` "
-                "settles it.")
+        return f" Your earlier deletion request for `{episode}` is still not confirmed; `/memory episodes purge {episode}` settles it."
 
     def _episode_report(self, episode: str, reply: dict[str, Any], bound: tuple[str, str, str]) -> MemoryAnswer:
         result = reply.get("result")
@@ -981,17 +1106,22 @@ class MemoryCommands:
         text = {
             "purged": f"Deleted the task history of `{episode}`: only its key and a purge receipt remain. {EPISODE_RESIDUE}",
             "already_purged": f"The task history of `{episode}` was already deleted.",
-            "changed": (f"`{episode}` changed since you were asked, so nothing was deleted. `/memory episodes purge {episode}` shows "
-                        "it as it is now."),
+            "changed": (
+                f"`{episode}` changed since you were asked, so nothing was deleted. `/memory episodes purge {episode}` shows "
+                "it as it is now."
+            ),
             "wrong_ledger": "The Gateway now uses a different usage ledger than the one you were asked about, so nothing was deleted.",
             "not_found": f"No episode `{episode}` in this project's task history, so nothing was deleted.",
-            "not_durable": ("The archive's database cannot make a deletion durable right now (fsync is off or the table is not "
-                            "logged), so nothing was deleted."),
+            "not_durable": (
+                "The archive's database cannot make a deletion durable right now (fsync is off or the table is not "
+                "logged), so nothing was deleted."
+            ),
             "timeout": "The task history was busy, so nothing was deleted. Try again.",
         }.get(str(result), f"The task history of `{episode}` was not deleted.")
         if still_pending:  # Codex CP2 resume #2, minor 3: this retry changed nothing, which says nothing about the earlier request
             text = text.replace("so nothing was deleted", "so this retry deleted nothing").replace(
-                "nothing was deleted. Try again.", "this retry deleted nothing.")
+                "nothing was deleted. Try again.", "this retry deleted nothing."
+            )
             text += self._still_pending(episode)
         return MemoryAnswer(text)
 
@@ -1002,8 +1132,10 @@ class MemoryCommands:
         versions, more = self._store.history(item, limit=HISTORY_PAGE, before=before)
         event = stored.event
         state = _state(stored)
-        lines = [f"**`{item}@{event.version}`** · {_ORIGIN_WORDS[event.trust]} · {_STATUS_WORDS[event.status]}"
-                 + self._conditions(event.lineage, live=state is not None and state.servable)]
+        lines = [
+            f"**`{item}@{event.version}`** · {_ORIGIN_WORDS[event.trust]} · {_STATUS_WORDS[event.status]}"
+            + self._conditions(event.lineage, live=state is not None and state.servable)
+        ]
         if event.trust != "off" and event.status == "active":
             lines.append(f"Cited as `[memory:{item}@{event.version}]`.")
         for version in versions:
@@ -1013,7 +1145,6 @@ class MemoryCommands:
         if more and versions:
             lines.append(f"Older: `/memory view {item} older {versions[-1]['version']}`.")
         return "\n".join(lines)
-
 
     # --- the recovery copy -----------------------------------------------------------------------------------------------
 
@@ -1034,8 +1165,10 @@ class MemoryCommands:
                     # the location was removed: never silently replaced, so the user confirms a move (Codex CP3 review 1)
                     return MemoryAnswer("", confirm=self._location_question(mr.location(self._workspace), moved_from=state.destination))
                 generation = recovery.export()
-                return MemoryAnswer(f"Saved the recovery copy `{generation.name}`: {generation.count} items, deletion frontier "
-                                    f"{generation.deletions}. {recovery.status_line()}")
+                return MemoryAnswer(
+                    f"Saved the recovery copy `{generation.name}`: {generation.count} items, deletion frontier "
+                    f"{generation.deletions}. {recovery.status_line()}"
+                )
             # a project with no location yet (a new registration of this workspace) still reads its worktree's default one
             place = Path(state.destination) if state.destination else mr.location(self._workspace) if self._workspace else None
             if place is None or (not state.destination and not place.is_dir()):
@@ -1058,13 +1191,21 @@ class MemoryCommands:
                     found = found + backed
                 if not found:
                     return MemoryAnswer(f"No recovery copies are in {place}.{backup_note}")
-                lines = [f"Recovery copies in {place} (newest first). Restore one with `/memory restore <generation>`; "
-                         "nothing chooses for you when they differ:"]
-                lines += [f"- `{g.name}`: {g.count} items, head {g.head}, {g.deletions} withdrawn or deleted, saved "
-                          f"{time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(g.created_ms / 1000))}"
-                          + (f" · backup in {backup_place}" if g in backed else "")
-                          + ("" if g.project == self.project else f" · written for project `{g.project}`: `/memory restore {g.name} "
-                             "--map` maps it to this project") for g in found[:10]]
+                lines = [
+                    f"Recovery copies in {place} (newest first). Restore one with `/memory restore <generation>`; "
+                    "nothing chooses for you when they differ:"
+                ]
+                lines += [
+                    f"- `{g.name}`: {g.count} items, head {g.head}, {g.deletions} withdrawn or deleted, saved "
+                    f"{time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(g.created_ms / 1000))}"
+                    + (f" · backup in {backup_place}" if g in backed else "")
+                    + (
+                        ""
+                        if g.project == self.project
+                        else f" · written for project `{g.project}`: `/memory restore {g.name} --map` maps it to this project"
+                    )
+                    for g in found[:10]
+                ]
                 return MemoryAnswer("\n".join(lines) + backup_note)
             chosen = next((g for g in found if g.name == command.generation), None)
             from_backup = None
@@ -1082,24 +1223,44 @@ class MemoryCommands:
             if command.mapped:
                 mapped_place = from_backup if from_backup is not None else place
                 source = recovery.mapping_source(chosen.name, mapped_place)  # the same registry-key and ambiguity checks
-                text = (f"Map project `{source}` to this project (`{self.project}`) and restore `{chosen.name}` ({chosen.count} "
-                        f"items, {chosen.deletions} withdrawn or deleted) into its memory store? `{source}` was an earlier "
-                        "registration of this workspace. Only an empty store is restored into; deletions recorded since, in "
-                        "either project, still apply.")
-                return MemoryAnswer("", confirm=Confirmation("restore", f"Map {source} and restore {chosen.name}?", text,
-                                                             {"project": self.project, "generation": chosen.name, "seal": chosen.seal,
-                                                              "source": source, "place": str(mapped_place)}, secrets.token_hex(16)))
+                text = (
+                    f"Map project `{source}` to this project (`{self.project}`) and restore `{chosen.name}` ({chosen.count} "
+                    f"items, {chosen.deletions} withdrawn or deleted) into its memory store? `{source}` was an earlier "
+                    "registration of this workspace. Only an empty store is restored into; deletions recorded since, in "
+                    "either project, still apply."
+                )
+                return MemoryAnswer(
+                    "",
+                    confirm=Confirmation(
+                        "restore",
+                        f"Map {source} and restore {chosen.name}?",
+                        text,
+                        {
+                            "project": self.project,
+                            "generation": chosen.name,
+                            "seal": chosen.seal,
+                            "source": source,
+                            "place": str(mapped_place),
+                        },
+                        secrets.token_hex(16),
+                    ),
+                )
             if chosen.project != self.project:
-                return MemoryAnswer(f"`{chosen.name}` was written for project `{chosen.project}`. To restore it into this project, "
-                                    f"map it: `/memory restore {chosen.name} --map`. Nothing was changed.")
-            text = (f"Restore `{chosen.name}` ({chosen.count} items, head {chosen.head}, {chosen.deletions} withdrawn or deleted) into "
-                    "this project's memory store? Only an empty store is restored into; deletions recorded since still apply."
-                    + (f" It is read from the backup in {from_backup}." if from_backup is not None else ""))
+                return MemoryAnswer(
+                    f"`{chosen.name}` was written for project `{chosen.project}`. To restore it into this project, "
+                    f"map it: `/memory restore {chosen.name} --map`. Nothing was changed."
+                )
+            text = (
+                f"Restore `{chosen.name}` ({chosen.count} items, head {chosen.head}, {chosen.deletions} withdrawn or deleted) into "
+                "this project's memory store? Only an empty store is restored into; deletions recorded since still apply."
+                + (f" It is read from the backup in {from_backup}." if from_backup is not None else "")
+            )
             meta = {"project": self.project, "generation": chosen.name, "seal": chosen.seal}
             if from_backup is not None:
                 meta["backup"] = str(from_backup)
-            return MemoryAnswer("", confirm=Confirmation("restore", f"Restore memory from {chosen.name}?", text, meta,
-                                                         secrets.token_hex(16)))
+            return MemoryAnswer(
+                "", confirm=Confirmation("restore", f"Restore memory from {chosen.name}?", text, meta, secrets.token_hex(16))
+            )
         except mr.RecoveryError as failure:
             return MemoryAnswer(failure.message)
 
@@ -1116,8 +1277,9 @@ class MemoryCommands:
                 return MemoryAnswer(backups.status_line())
             if command.verb == "backup_disable":
                 backups.disable()
-                return MemoryAnswer("Backups are off for this project. Existing backups are kept and still listed. "
-                                    + backups.status_line())
+                return MemoryAnswer(
+                    "Backups are off for this project. Existing backups are kept and still listed. " + backups.status_line()
+                )
             if command.verb == "backup_now":
                 generation = backups.backup(explicit=True)  # the user's own write: also releases held synced cleanup
                 return MemoryAnswer(f"Backed up `{generation.name}`: {generation.count} items. {backups.status_line()}")
@@ -1129,19 +1291,26 @@ class MemoryCommands:
             return MemoryAnswer(failure.message)
         except mr.RecoveryError as failure:
             return MemoryAnswer(failure.message)
-        domain = {"separate": f"It is on a separate physical disk ({assessed['reason']}).",
-                  "same": f"WARNING: it is on the same physical disk as the memory store or the recovery copy ({assessed['reason']}), "
-                          "so it does not protect against losing that drive.",
-                  "unknown": f"Whether it is on a separate drive is unknown ({assessed['reason']})."}[assessed["domain"]]
-        text = (f"Back up this project's memory to {assessed['target']} once a day while Optimus runs, keeping 30 days? {domain} "
-                f"{mb.ENCRYPTION_UNAVAILABLE} Copies of later-withdrawn items are removed after a clean backup, where Optimus can reach "
-                "them.")
+        domain = {
+            "separate": f"It is on a separate physical disk ({assessed['reason']}).",
+            "same": f"WARNING: it is on the same physical disk as the memory store or the recovery copy ({assessed['reason']}), "
+            "so it does not protect against losing that drive.",
+            "unknown": f"Whether it is on a separate drive is unknown ({assessed['reason']}).",
+        }[assessed["domain"]]
+        text = (
+            f"Back up this project's memory to {assessed['target']} once a day while Optimus runs, keeping 30 days? {domain} "
+            f"{mb.ENCRYPTION_UNAVAILABLE} Copies of later-withdrawn items are removed after a clean backup, where Optimus can reach "
+            "them."
+        )
         if assessed["synced"]:
-            text += (f" This folder is synced ({assessed['synced']}): the sync service may keep copies, including of later-withdrawn "
-                     "items, that Optimus cannot erase. Confirming also consents to that; each backup there is taken only by "
-                     "`/memory backup now`.")
-        return MemoryAnswer("", confirm=Confirmation("backup", "Set up memory backups?", text,
-                                                     {"project": self.project, **assessed}, secrets.token_hex(16)))
+            text += (
+                f" This folder is synced ({assessed['synced']}): the sync service may keep copies, including of later-withdrawn "
+                "items, that Optimus cannot erase. Confirming also consents to that; each backup there is taken only by "
+                "`/memory backup now`."
+            )
+        return MemoryAnswer(
+            "", confirm=Confirmation("backup", "Set up memory backups?", text, {"project": self.project, **assessed}, secrets.token_hex(16))
+        )
 
     def _backup_confirmed(self, confirmation: Confirmation) -> MemoryAnswer:
         from optimus.context import memory_backups as mb
@@ -1179,19 +1348,30 @@ class MemoryCommands:
                 held = importer.held(command.preview)
                 if not held.all_shown:
                     unseen = sorted(set(range(1, held.pages + 1)) - held.shown)
-                    return MemoryAnswer(f"Not yet: see every page of the preview first (not shown: "
-                                        f"{', '.join(map(str, unseen[:20]))}) with `/memory import show {held.id} <page>`. "
-                                        "Nothing was changed.")
+                    return MemoryAnswer(
+                        f"Not yet: see every page of the preview first (not shown: "
+                        f"{', '.join(map(str, unseen[:20]))}) with `/memory import show {held.id} <page>`. "
+                        "Nothing was changed."
+                    )
                 counts = {"import": 0, "skipped": 0, "refused": 0}
                 for entry in held.source.entries:
                     counts[entry.disposition] += 1
-                text = (f"Import {counts['import']} entries from {escape_text(held.source.root, 200)} into this project's memory as "
-                        f"optional imported context (preview `{held.id}`)? They are never saved as your own items. "
-                        f"{counts['skipped']} skipped and {counts['refused']} refused entries are not saved. Each entry is saved "
-                        "on its own; a repeat saves nothing twice.")
-                return MemoryAnswer("", confirm=Confirmation("import", "Import memory entries?", text,
-                                                             {"project": self.project, "preview": held.id, "digest": held.digest},
-                                                             secrets.token_hex(16)))
+                text = (
+                    f"Import {counts['import']} entries from {escape_text(held.source.root, 200)} into this project's memory as "
+                    f"optional imported context (preview `{held.id}`)? They are never saved as your own items. "
+                    f"{counts['skipped']} skipped and {counts['refused']} refused entries are not saved. Each entry is saved "
+                    "on its own; a repeat saves nothing twice."
+                )
+                return MemoryAnswer(
+                    "",
+                    confirm=Confirmation(
+                        "import",
+                        "Import memory entries?",
+                        text,
+                        {"project": self.project, "preview": held.id, "digest": held.digest},
+                        secrets.token_hex(16),
+                    ),
+                )
             assert command.target is not None
             preview = importer.preview(Path(command.target), command.source)
             return MemoryAnswer(mi.preview_text(preview, project=self.project))
@@ -1207,28 +1387,39 @@ class MemoryCommands:
             counts, notices = self._importer.apply(confirmation.meta["preview"], confirmation.meta["digest"])
         except mi.ImportRefused as refused:
             return MemoryAnswer(refused.message)
-        text = (f"Imported: {counts['confirmed']} saved, {counts['duplicate']} already present, {counts['skipped']} skipped, "
-                f"{counts['refused']} refused, {counts['uncertain']} uncertain.")
+        text = (
+            f"Imported: {counts['confirmed']} saved, {counts['duplicate']} already present, {counts['skipped']} skipped, "
+            f"{counts['refused']} refused, {counts['uncertain']} uncertain."
+        )
         if "stopped" in counts:
-            text += (f" It stopped because {counts['stopped']}, so {counts['remaining']} were not tried; "
-                     "`/memory import status` shows where it stopped. What was saved is kept.")
+            text += (
+                f" It stopped because {counts['stopped']}, so {counts['remaining']} were not tried; "
+                "`/memory import status` shows where it stopped. What was saved is kept."
+            )
         return MemoryAnswer(text, tuple(notices), imported=True)
 
     def _location_question(self, destination: Path, *, moved_from: str | None = None) -> Confirmation:
         from optimus.context import memory_recovery as mr
 
         synced = mr.sync_root(self._workspace) if self._workspace is not None else None  # the location lies in the worktree
-        text = (f"Keep this project's plaintext recovery copy in {destination}? It is same-drive plaintext, not a backup: active items "
-                "only, kept out of Git and out of the model's reach, but readable by authorized TEST or shell commands.")
+        text = (
+            f"Keep this project's plaintext recovery copy in {destination}? It is same-drive plaintext, not a backup: active items "
+            "only, kept out of Git and out of the model's reach, but readable by authorized TEST or shell commands."
+        )
         if moved_from is not None:
-            text = (f"The recovery location {moved_from} is gone. " + text + " The old location stays listed until no copy is "
-                    "left in it.")
+            text = f"The recovery location {moved_from} is gone. " + text + " The old location stays listed until no copy is left in it."
         if synced:
-            text += (f" This folder is synced ({synced}): the sync service may keep copies, including of later-withdrawn items, that "
-                     "Optimus cannot erase. Confirming also consents to that.")
-        return Confirmation("location", "Move the memory recovery copy?" if moved_from else "Set up the memory recovery copy?", text,
-                            {"project": self.project, "destination": str(destination), "synced": synced or "",
-                             "moved_from": moved_from or ""}, secrets.token_hex(16))
+            text += (
+                f" This folder is synced ({synced}): the sync service may keep copies, including of later-withdrawn items, that "
+                "Optimus cannot erase. Confirming also consents to that."
+            )
+        return Confirmation(
+            "location",
+            "Move the memory recovery copy?" if moved_from else "Set up the memory recovery copy?",
+            text,
+            {"project": self.project, "destination": str(destination), "synced": synced or "", "moved_from": moved_from or ""},
+            secrets.token_hex(16),
+        )
 
     def _registry_command(self, command: MemoryCommand) -> MemoryAnswer:
         """The project registry is lost: only a confirmed repair from an authenticated recovery copy is offered."""
@@ -1244,13 +1435,24 @@ class MemoryCommands:
                 manifest, _entries = repair.read(chosen.name)
             except mr.RecoveryError as failure:
                 return MemoryAnswer(failure.message)
-            text = (f"This project's registry is lost. Restore it from `{chosen.name}` (project {manifest['metadata']['project']}, "
-                    f"{chosen.count} items), and restore the memory store from it if the store is empty?")
-            return MemoryAnswer("", confirm=Confirmation("registry", "Repair the project registry?", text,
-                                                         {"generation": chosen.name, "seal": chosen.seal,
-                                                          "project": manifest["metadata"]["project"]}, secrets.token_hex(16)))
-        lines = ["**Recovery required:** this project's registry is lost, so memory is unavailable until it is repaired from a "
-                 "recovery copy. Restore one with `/memory restore <generation>`:"]
+            text = (
+                f"This project's registry is lost. Restore it from `{chosen.name}` (project {manifest['metadata']['project']}, "
+                f"{chosen.count} items), and restore the memory store from it if the store is empty?"
+            )
+            return MemoryAnswer(
+                "",
+                confirm=Confirmation(
+                    "registry",
+                    "Repair the project registry?",
+                    text,
+                    {"generation": chosen.name, "seal": chosen.seal, "project": manifest["metadata"]["project"]},
+                    secrets.token_hex(16),
+                ),
+            )
+        lines = [
+            "**Recovery required:** this project's registry is lost, so memory is unavailable until it is repaired from a "
+            "recovery copy. Restore one with `/memory restore <generation>`:"
+        ]
         lines += [f"- `{g.name}`: {g.count} items, head {g.head}" for g in found[:10]] or ["- (no recovery copy in this worktree)"]
         return MemoryAnswer("\n".join(lines))
 
@@ -1266,7 +1468,7 @@ class MemoryCommands:
                 return MemoryAnswer(self._registry_recovery.recover(confirmation.meta["generation"], seal=confirmation.meta["seal"]))
             except mr.RecoveryError as failure:
                 return MemoryAnswer(failure.message)
-            except (MemoryStoreUnavailable, MemoryStoreRefused):
+            except MemoryStoreUnavailable, MemoryStoreRefused:
                 return MemoryAnswer(UNAVAILABLE)
         if confirmation.kind == "import":
             try:
@@ -1284,13 +1486,24 @@ class MemoryCommands:
             if confirmation.kind == "location":
                 recovery.confirm(Path(confirmation.meta["destination"]), sync_consent=bool(confirmation.meta["synced"]))
                 generation = recovery.export()
-                return MemoryAnswer(f"Recovery copies now go to {confirmation.meta['destination']}. Saved `{generation.name}`: "
-                                    f"{generation.count} items.")
+                return MemoryAnswer(
+                    f"Recovery copies now go to {confirmation.meta['destination']}. Saved `{generation.name}`: {generation.count} items."
+                )
             source = confirmation.meta.get("source")
-            directory = (Path(confirmation.meta["place"]) / confirmation.meta["generation"] if source else
-                         Path(confirmation.meta["backup"]) / confirmation.meta["generation"] if confirmation.meta.get("backup") else None)
-            reply = recovery.restore(confirmation.meta["generation"], seal=confirmation.meta["seal"], source=source,
-                                     directory=directory, workspace=self._workspace)  # exactly what was confirmed
+            directory = (
+                Path(confirmation.meta["place"]) / confirmation.meta["generation"]
+                if source
+                else Path(confirmation.meta["backup"]) / confirmation.meta["generation"]
+                if confirmation.meta.get("backup")
+                else None
+            )
+            reply = recovery.restore(
+                confirmation.meta["generation"],
+                seal=confirmation.meta["seal"],
+                source=source,
+                directory=directory,
+                workspace=self._workspace,
+            )  # exactly what was confirmed
             # In the order the restore did them: the mapping was confirmed, the pins were validated, the deletions applied.
             steps = [f"Project `{source}` is mapped to this one."] if source else []
             anchors = reply.get("anchors") or {}
@@ -1299,8 +1512,15 @@ class MemoryCommands:
             steps += [f"`{item}@{version}` needs re-verification: `{path}` changed." for item, version, path in anchors.get("changed", ())]
             if reply.get("purged"):
                 steps.append(f"{len(reply['purged'])} were deleted since and stay deleted.")
-            return MemoryAnswer(" ".join([f"Restored `{confirmation.meta['generation']}`{' into this project' if source else ''}: "
-                                          f"{reply.get('restored', 0)} items, {reply.get('durable_state')} on disk.", *steps]))
+            return MemoryAnswer(
+                " ".join(
+                    [
+                        f"Restored `{confirmation.meta['generation']}`{' into this project' if source else ''}: "
+                        f"{reply.get('restored', 0)} items, {reply.get('durable_state')} on disk.",
+                        *steps,
+                    ]
+                )
+            )
         except mr.RecoveryError as failure:
             return MemoryAnswer(failure.message)
         except MemoryStoreUnavailable:
@@ -1309,8 +1529,9 @@ class MemoryCommands:
             return MemoryAnswer(_refused(refused.code))
 
 
-_SCAN_REFUSED: Final = ("Not saved: the statement looks like it holds a secret or an instruction to the model, so it was refused. "
-                        "Nothing was stored.")
+_SCAN_REFUSED: Final = (
+    "Not saved: the statement looks like it holds a secret or an instruction to the model, so it was refused. Nothing was stored."
+)
 
 
 def _said(notice: MemoryNotice, label: str) -> str:
@@ -1334,7 +1555,7 @@ _REFUSALS: Final = {
     "CURSOR_INVALID": "That page of task history is no longer valid; `/memory episodes` starts again from the newest.",
     "MEMORY_FULL": "Not saved: this project's memory is full. Existing items are kept; forget some to make room.",
     "MEMORY_NOT_ADMITTING": "Not saved: the memory store is not accepting new saves right now (it cannot prove writes reach disk). "
-                            "Existing items are kept.",
+    "Existing items are kept.",
     "OFF_RECORDS_FULL": "Not saved: too many items that are off are kept for this project.",
     "VERSION_CONFLICT": "Nothing was changed: the item changed meanwhile. Look at it with `/memory view <id>` and try again.",
     "LEASE_HELD": "Nothing was changed: another writer (this session's or another's) holds this project's memory. Try again in a moment.",
@@ -1343,16 +1564,21 @@ _REFUSALS: Final = {
     "ITEM_UNKNOWN": "No such memory item in this project.",
     "MEMORY_CONTENDED": "Nothing was changed: the store was busy. Try again.",
     "IDEMPOTENCY_CONFLICT": "Nothing was changed: this change conflicts with an earlier one under the same command.",
-    "RECOVERY_REQUIRED": ("Nothing was saved: this project's memory store is empty although it held memory before. Restore it "
-                          "first: `/memory restore` lists the recovery copies."),
+    "RECOVERY_REQUIRED": (
+        "Nothing was saved: this project's memory store is empty although it held memory before. Restore it "
+        "first: `/memory restore` lists the recovery copies."
+    ),
     "RESTORE_TARGET_NOT_EMPTY": "Not restored: the memory store already holds this project's memory. Nothing was changed.",
-    "RESTORE_DELETION_UNCERTAIN": ("Not restored: a deletion is unfinished. Run the same purge again to finish it, then restore. "
-                                   "Nothing was changed."),
+    "RESTORE_DELETION_UNCERTAIN": (
+        "Not restored: a deletion is unfinished. Run the same purge again to finish it, then restore. Nothing was changed."
+    ),
     "RESTORE_GENERATION_INVALID": "Not restored: that copy is incomplete or was altered. Nothing was changed.",
     "RESTORE_ENTRY_INVALID": "Not restored: that copy holds an entry the store did not write. Nothing was changed.",
     "MEMORY_RECOVERY_UNAVAILABLE": "The recovery copy is not available: the store's credential is not set up.",
-    "RESTORE_DELETION_UNKNOWN": ("Not restored: the deletion journal is damaged or shorter than when this copy was written, so a "
-                                 "deletion could be undone. Nothing was changed."),
+    "RESTORE_DELETION_UNKNOWN": (
+        "Not restored: the deletion journal is damaged or shorter than when this copy was written, so a "
+        "deletion could be undone. Nothing was changed."
+    ),
 }
 
 

@@ -23,21 +23,16 @@ class EvidenceDomainPolicy:
         access.
     :type configured_domains: frozenset[str]
     """
+
     def __init__(self, *, configured_allowed_domains: tuple[str, ...]) -> None:
         self._configured_domains = frozenset(
-            domain
-            for domain in (_normalize_domain(value) for value in configured_allowed_domains)
-            if domain
+            domain for domain in (_normalize_domain(value) for value in configured_allowed_domains) if domain
         )
         if not self._configured_domains:
             raise ValueError("configured_allowed_domains must not be empty")
 
     def effective_allowed_domains(self, requested_domains: tuple[str, ...]) -> tuple[str, ...]:
-        normalized = tuple(
-            domain
-            for domain in (_normalize_domain(value) for value in requested_domains)
-            if domain
-        )
+        normalized = tuple(domain for domain in (_normalize_domain(value) for value in requested_domains) if domain)
         effective = tuple(
             domain
             for domain in normalized

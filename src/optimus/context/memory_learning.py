@@ -46,7 +46,7 @@ def check_link(keyed: Callable[[str], str], project: str, argv: Sequence[str]) -
 
 
 def verdict(call: Any) -> str | None:
-    """"passed", "failed", or None for every terminal that proves nothing: launch failure, cancellation, an uncertain stop,
+    """ "passed", "failed", or None for every terminal that proves nothing: launch failure, cancellation, an uncertain stop,
     pytest's interrupted, internal, usage and no-tests exits."""
     if getattr(call, "tool_name", None) != "test_runner" or getattr(call, "status", None) != "completed":
         return None
@@ -68,19 +68,32 @@ def _by_ordinal(plan_tests: Sequence[Sequence[str]], tool_calls: Sequence[Any]) 
     return found
 
 
-def links_for_passing(keyed: Callable[[str], str], project: str, plan_tests: Sequence[Sequence[str]],
-                      tool_calls: Sequence[Any]) -> dict[int, str]:
+def links_for_passing(
+    keyed: Callable[[str], str], project: str, plan_tests: Sequence[Sequence[str]], tool_calls: Sequence[Any]
+) -> dict[int, str]:
     """For admission: tool-call index -> the check link of each approved TEST that passed, matched by its recorded directive
     ordinal. Nothing when the run's facts do not match the plan."""
     if _by_ordinal(plan_tests, tool_calls) is None:
         return {}
-    return {index: check_link(keyed, project, plan_tests[call.directive_ordinal]) for index, call in enumerate(tool_calls)
-            if getattr(call, "tool_name", None) == "test_runner" and verdict(call) == "passed"}
+    return {
+        index: check_link(keyed, project, plan_tests[call.directive_ordinal])
+        for index, call in enumerate(tool_calls)
+        if getattr(call, "tool_name", None) == "test_runner" and verdict(call) == "passed"
+    }
 
 
-def settle(*, run_id: str, settled_at_ms: int, plan_tests: Sequence[Sequence[str]], tool_calls: Sequence[Any],
-           cited: Iterable[tuple[str, int]], served: Mapping[str, tuple[int, Sequence[str], str]], keyed: Callable[[str], str],
-           project: str, epoch: str | None) -> tuple[Outcome, ...]:
+def settle(
+    *,
+    run_id: str,
+    settled_at_ms: int,
+    plan_tests: Sequence[Sequence[str]],
+    tool_calls: Sequence[Any],
+    cited: Iterable[tuple[str, int]],
+    served: Mapping[str, tuple[int, Sequence[str], str]],
+    keyed: Callable[[str], str],
+    project: str,
+    epoch: str | None,
+) -> tuple[Outcome, ...]:
     """The outcomes one committed, approved Agent run earns. `cited` holds the valid citations kept from the approved plan
     artifact; `served` maps each served item to (version, lineage references, served stream position); `epoch` is the stream
     generation they were served from (None: unknown, so nothing). The run's TEST facts must match the plan by directive ordinal,
@@ -98,7 +111,7 @@ def settle(*, run_id: str, settled_at_ms: int, plan_tests: Sequence[Sequence[str
         entry = served.get(item)
         if entry is None or entry[0] != version:
             continue  # not served in this turn, or not this version
-        limited = next((ref[len(BRANCH_PREFIX):] for ref in entry[1] if ref.startswith(BRANCH_PREFIX)), None)
+        limited = next((ref[len(BRANCH_PREFIX) :] for ref in entry[1] if ref.startswith(BRANCH_PREFIX)), None)
         if limited is not None and limited != branch:
             continue  # saved for another branch than the one every TEST ran on
         own_links = {ref for ref in entry[1] if ref.startswith(CHECK_PREFIX)}

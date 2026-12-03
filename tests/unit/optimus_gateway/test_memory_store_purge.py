@@ -26,8 +26,13 @@ PROJECT = memory_store.MemoryStore._project_hash("p-1")
 
 
 MANIFEST = "file appendonly.aof.2.base.rdb seq 2 type b\nfile appendonly.aof.2.incr.aof seq 2 type i\n"
-CURRENT = ("appendonlydir", "dump.rdb", "appendonlydir/appendonly.aof.2.base.rdb", "appendonlydir/appendonly.aof.2.incr.aof",
-           "appendonlydir/appendonly.aof.manifest")
+CURRENT = (
+    "appendonlydir",
+    "dump.rdb",
+    "appendonlydir/appendonly.aof.2.base.rdb",
+    "appendonlydir/appendonly.aof.2.incr.aof",
+    "appendonlydir/appendonly.aof.manifest",
+)
 
 
 def files(*extra: str | Entry, manifest: str = MANIFEST) -> Inventory:
@@ -40,7 +45,9 @@ def files(*extra: str | Entry, manifest: str = MANIFEST) -> Inventory:
 CLEAN = files()
 
 
-def store(root: Path, server: Server | None = None, *, journal: bool = True) -> tuple[memory_store.MemoryStoreService, Server, PurgeJournal]:
+def store(
+    root: Path, server: Server | None = None, *, journal: bool = True
+) -> tuple[memory_store.MemoryStoreService, Server, PurgeJournal]:
     server = server or Server()
     server.files = CLEAN  # type: ignore[attr-defined]  # what the data directory holds; a test may leave an old file in it
     purge_journal = PurgeJournal(root / "journal", journal_key("pw"))
@@ -51,9 +58,15 @@ def store(root: Path, server: Server | None = None, *, journal: bool = True) -> 
             raise InventoryUnavailable("docker not found")
         return files
 
-    inner = memory_store.MemoryStore(Client(server, 9), Client(server), admission_ceiling_mb=384, cursor_key=b"k",  # type: ignore[arg-type]
-                                     journal=purge_journal if journal else None, inventory=inventory,
-                                     recovery_key=memory_store.recovery_key("pw"))
+    inner = memory_store.MemoryStore(
+        Client(server, 9),
+        Client(server),
+        admission_ceiling_mb=384,
+        cursor_key=b"k",  # type: ignore[arg-type]
+        journal=purge_journal if journal else None,
+        inventory=inventory,
+        recovery_key=memory_store.recovery_key("pw"),
+    )
 
     def verify(deadline: float) -> None:
         inner.verify(RESOURCE, deadline=deadline)
@@ -87,8 +100,12 @@ def saved(service: memory_store.MemoryStoreService, token: int) -> None:
 
 def finish_background(server: Server) -> None:
     """What Redis does when the rewrite and the snapshot it was asked for finish well."""
-    server.persistence.update(aof_rewrites=server.persistence["aof_rewrites"] + 1, rdb_saves=server.persistence["rdb_saves"] + 1,
-                              aof_rewrite_in_progress=0, rdb_bgsave_in_progress=0)
+    server.persistence.update(
+        aof_rewrites=server.persistence["aof_rewrites"] + 1,
+        rdb_saves=server.persistence["rdb_saves"] + 1,
+        aof_rewrite_in_progress=0,
+        rdb_bgsave_in_progress=0,
+    )
 
 
 def test_a_purge_destroys_every_version_and_keeps_only_a_payload_free_tombstone(tmp_path: Path) -> None:
@@ -132,15 +149,26 @@ UNPAIRED = files("appendonlydir/appendonly.aof.3.incr.aof", manifest=MANIFEST + 
 # Review 3, finding 2: no listing shows that Redis made a file and has retired it, so nothing is ever removed. What a Redis
 # killed mid-fork leaves (its forks' working files), an increment Redis may name next, and a file anyone made under a Redis
 # name alike hold the purge pending until they are gone.
-@pytest.mark.parametrize(("inventory", "why"), [
-    (RETAINED, "retained_files"), (HISTORY, "history_files"), (LEFTOVER, "unexpected_files"), (SPACED, "unexpected_files"),
-    (NOT_A_FILE, "unexpected_files"), (UNPAIRED, "manifest_unreadable"), (None, "file_inventory_unavailable"),
-    (files("temp-4242.rdb"), "unexpected_files"), (files("temp-rewriteaof-bg-31.aof"), "unexpected_files"),
-    (files("temp-rewriteaof-32.aof"), "unexpected_files"), (files("appendonlydir/appendonly.aof.3.incr.aof"), "retained_files"),
-    (files(Entry("l", "temp-4244.rdb")), "unexpected_files"),
-])
-def test_a_file_outside_the_current_set_holds_the_purge_pending_until_it_is_gone(tmp_path: Path, inventory: Inventory | None,
-                                                                                  why: str) -> None:
+@pytest.mark.parametrize(
+    ("inventory", "why"),
+    [
+        (RETAINED, "retained_files"),
+        (HISTORY, "history_files"),
+        (LEFTOVER, "unexpected_files"),
+        (SPACED, "unexpected_files"),
+        (NOT_A_FILE, "unexpected_files"),
+        (UNPAIRED, "manifest_unreadable"),
+        (None, "file_inventory_unavailable"),
+        (files("temp-4242.rdb"), "unexpected_files"),
+        (files("temp-rewriteaof-bg-31.aof"), "unexpected_files"),
+        (files("temp-rewriteaof-32.aof"), "unexpected_files"),
+        (files("appendonlydir/appendonly.aof.3.incr.aof"), "retained_files"),
+        (files(Entry("l", "temp-4244.rdb")), "unexpected_files"),
+    ],
+)
+def test_a_file_outside_the_current_set_holds_the_purge_pending_until_it_is_gone(
+    tmp_path: Path, inventory: Inventory | None, why: str
+) -> None:
     """Codex CP2 review 1, finding 2: Redis reports a rewrite as done even when it could not delete the old AOF file."""
     service, server, journal = store(tmp_path)
     token = lease(service)
@@ -162,22 +190,32 @@ BASE, INCR = "file appendonly.aof.2.base.rdb seq 2 type b\n", "file appendonly.a
 OLD_BASE = "appendonlydir/appendonly.aof.1.base.rdb"
 
 
-@pytest.mark.parametrize(("inventory", "blocking"), [
-    # Codex CP2 review 4, finding 4: a retained old base the manifest lists as a second base is not the manifest Redis writes
-    (files(OLD_BASE, manifest=MANIFEST + "file appendonly.aof.1.base.rdb seq 1 type b\n"), ["appendonlydir/appendonly.aof.manifest"]),
-    (files(manifest=INCR), ["appendonlydir/appendonly.aof.manifest"]),  # no base
-    (files(manifest=INCR + BASE), ["appendonlydir/appendonly.aof.manifest"]),  # the base after an increment
-    (files("appendonlydir/appendonly.aof.1.incr.aof", manifest=MANIFEST + "file appendonly.aof.1.incr.aof seq 1 type i\n"),
-     ["appendonlydir/appendonly.aof.manifest"]),  # increments out of sequence
-    (files(manifest=MANIFEST + INCR), ["appendonlydir/appendonly.aof.manifest"]),  # a file named twice
-    (files(manifest="file appendonly.aof.2.incr.aof seq 2 type b\nfile appendonly.aof.2.base.rdb seq 2 type i\n"),
-     ["appendonlydir/appendonly.aof.manifest"]),  # a file named for another type
-    (files(manifest="file appendonly.aof.2.base.rdb seq 3 type b\n" + INCR), ["appendonlydir/appendonly.aof.manifest"]),  # seq
-    (files("appendonlydir/other.aof.2.base.rdb", manifest="file other.aof.2.base.rdb seq 2 type b\n" + INCR),
-     ["appendonlydir/appendonly.aof.manifest"]),  # another prefix than the manifest's
-    (files(manifest=MANIFEST + "file appendonly.aof.3.incr.aof seq 3 type i\n"), ["appendonlydir/appendonly.aof.manifest"]),  # missing
-    (files(OLD_BASE), [OLD_BASE]), (files("temp-4242.rdb", "dump.rdb.bak"), ["dump.rdb.bak", "temp-4242.rdb"]),
-])
+@pytest.mark.parametrize(
+    ("inventory", "blocking"),
+    [
+        # Codex CP2 review 4, finding 4: a retained old base the manifest lists as a second base is not the manifest Redis writes
+        (files(OLD_BASE, manifest=MANIFEST + "file appendonly.aof.1.base.rdb seq 1 type b\n"), ["appendonlydir/appendonly.aof.manifest"]),
+        (files(manifest=INCR), ["appendonlydir/appendonly.aof.manifest"]),  # no base
+        (files(manifest=INCR + BASE), ["appendonlydir/appendonly.aof.manifest"]),  # the base after an increment
+        (
+            files("appendonlydir/appendonly.aof.1.incr.aof", manifest=MANIFEST + "file appendonly.aof.1.incr.aof seq 1 type i\n"),
+            ["appendonlydir/appendonly.aof.manifest"],
+        ),  # increments out of sequence
+        (files(manifest=MANIFEST + INCR), ["appendonlydir/appendonly.aof.manifest"]),  # a file named twice
+        (
+            files(manifest="file appendonly.aof.2.incr.aof seq 2 type b\nfile appendonly.aof.2.base.rdb seq 2 type i\n"),
+            ["appendonlydir/appendonly.aof.manifest"],
+        ),  # a file named for another type
+        (files(manifest="file appendonly.aof.2.base.rdb seq 3 type b\n" + INCR), ["appendonlydir/appendonly.aof.manifest"]),  # seq
+        (
+            files("appendonlydir/other.aof.2.base.rdb", manifest="file other.aof.2.base.rdb seq 2 type b\n" + INCR),
+            ["appendonlydir/appendonly.aof.manifest"],
+        ),  # another prefix than the manifest's
+        (files(manifest=MANIFEST + "file appendonly.aof.3.incr.aof seq 3 type i\n"), ["appendonlydir/appendonly.aof.manifest"]),  # missing
+        (files(OLD_BASE), [OLD_BASE]),
+        (files("temp-4242.rdb", "dump.rdb.bak"), ["dump.rdb.bak", "temp-4242.rdb"]),
+    ],
+)
 def test_only_the_manifest_redis_writes_bounds_what_may_stay(inventory: Inventory, blocking: list[str]) -> None:
     """The manifest is checked whole, and a pending residue names what holds it."""
     from optimus_gateway import memory_files
@@ -187,19 +225,24 @@ def test_only_the_manifest_redis_writes_bounds_what_may_stay(inventory: Inventor
     assert why is not None and list(why.entries) == blocking, why
 
 
-LISTING = ("\0--optimus-inventory--\0d appendonlydir\0f dump.rdb\0f appendonlydir/appendonly.aof.2.base.rdb\0"
-           "f appendonlydir/appendonly.aof.manifest\0\0--optimus-inventory--\0file appendonly.aof.2.base.rdb seq 2 type b\n")
+LISTING = (
+    "\0--optimus-inventory--\0d appendonlydir\0f dump.rdb\0f appendonlydir/appendonly.aof.2.base.rdb\0"
+    "f appendonlydir/appendonly.aof.manifest\0\0--optimus-inventory--\0file appendonly.aof.2.base.rdb seq 2 type b\n"
+)
 
 
-@pytest.mark.parametrize("output", [
-    LISTING.replace("manifest\0\0--", "manifest\0--", 1),  # the last record is not terminated
-    LISTING.replace("f dump.rdb\0", "f dump.rdb\0d dump.rdb\0", 1),  # a path twice: a later entry would mask the first
-    LISTING.replace("f dump.rdb\0", "ff dump.rdb\0", 1),  # a malformed record (" dump.rdb" with a leading space is a real name)
-    LISTING.replace("f dump.rdb\0", "dump.rdb\0", 1),  # a record without its type
-    LISTING.replace("f dump.rdb\0", "f /dump.rdb\0", 1),  # not a path relative to the data directory
-    LISTING.replace("\0--optimus-inventory--\0", "", 1),  # the framing is incomplete
-    "x" + LISTING,  # something before the listing
-])
+@pytest.mark.parametrize(
+    "output",
+    [
+        LISTING.replace("manifest\0\0--", "manifest\0--", 1),  # the last record is not terminated
+        LISTING.replace("f dump.rdb\0", "f dump.rdb\0d dump.rdb\0", 1),  # a path twice: a later entry would mask the first
+        LISTING.replace("f dump.rdb\0", "ff dump.rdb\0", 1),  # a malformed record (" dump.rdb" with a leading space is a real name)
+        LISTING.replace("f dump.rdb\0", "dump.rdb\0", 1),  # a record without its type
+        LISTING.replace("f dump.rdb\0", "f /dump.rdb\0", 1),  # not a path relative to the data directory
+        LISTING.replace("\0--optimus-inventory--\0", "", 1),  # the framing is incomplete
+        "x" + LISTING,  # something before the listing
+    ],
+)
 def test_a_malformed_listing_is_unavailable_never_clean(output: str) -> None:
     """Codex CP2 review 3, finding 4: a listing that is not exactly what find and the manifest produce proves nothing."""
     from optimus_gateway import memory_files
@@ -219,9 +262,13 @@ def test_the_inventory_reads_only_the_provisioned_container(monkeypatch: pytest.
     config = SimpleNamespace(container="c", resource="r-1", port=6394)
     # Codex CP2 review 2, finding 3: a name with spaces or a newline is one entry, never two allowed ones
     odd = memory_files.parse(LISTING.replace("f dump.rdb\0", "f dump.rdb dump.rdb\0f a\nb\0", 1))
-    assert [entry.path for entry in odd.entries][1:3] == ["dump.rdb dump.rdb", "a\nb"] and memory_files.residue(odd) == memory_files.Residue(
-        "unexpected_files", ("a\nb", "dump.rdb dump.rdb"))
-    inspected = {"Config": {"Labels": {"optimus.memory.resource": "r-1"}}, "HostConfig": {"PortBindings": {"6379/tcp": [{"HostPort": "6394"}]}}}
+    assert [entry.path for entry in odd.entries][1:3] == ["dump.rdb dump.rdb", "a\nb"] and memory_files.residue(
+        odd
+    ) == memory_files.Residue("unexpected_files", ("a\nb", "dump.rdb dump.rdb"))
+    inspected = {
+        "Config": {"Labels": {"optimus.memory.resource": "r-1"}},
+        "HostConfig": {"PortBindings": {"6379/tcp": [{"HostPort": "6394"}]}},
+    }
     argvs: list[list[str]] = []
 
     def run(argv, **_kwargs):  # type: ignore[no-untyped-def]

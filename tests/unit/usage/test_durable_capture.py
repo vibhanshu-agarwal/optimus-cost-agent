@@ -103,8 +103,15 @@ def test_a_clean_turn_records_begin_intent_receipt_and_a_complete_close_in_order
     records = _records(capture)
 
     assert [r["kind"] for r in records] == [
-        uc.STREAM_START, uc.EPOCH_BEGIN, uc.INVOCATION_OPEN, uc.ATTEMPT_INTENT, uc.ATTEMPT_RECEIPT, uc.INVOCATION_END,
-        uc.EPOCH_IDENTITIES, uc.EPOCH_CLOSE, uc.STREAM_END,
+        uc.STREAM_START,
+        uc.EPOCH_BEGIN,
+        uc.INVOCATION_OPEN,
+        uc.ATTEMPT_INTENT,
+        uc.ATTEMPT_RECEIPT,
+        uc.INVOCATION_END,
+        uc.EPOCH_IDENTITIES,
+        uc.EPOCH_CLOSE,
+        uc.STREAM_END,
     ]
     assert len({r["epoch_id"] for r in records if r.get("epoch_id")}) == 1
     identities, close = records[6], records[7]
@@ -321,7 +328,9 @@ def test_stop_records_the_open_epochs_without_closing_them(tmp_path):
     assert uc.EPOCH_CLOSE not in [r["kind"] for r in records]
 
 
-@pytest.mark.parametrize(("stage", "purpose", "expected"), [("summarization", "memory.extract", "memory.extract"), ("answer", None, "agent.answer")])
+@pytest.mark.parametrize(
+    ("stage", "purpose", "expected"), [("summarization", "memory.extract", "memory.extract"), ("answer", None, "agent.answer")]
+)
 def test_purposes_default_by_stage_and_memory_is_summarization_only(stage, purpose, expected):
     assert ev.purpose_for(stage, purpose) == expected
     with pytest.raises(ValueError):

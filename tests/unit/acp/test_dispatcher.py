@@ -298,9 +298,7 @@ def test_dispatcher_routes_gateway_responses_method_to_gateway_client(inactive_r
             "cost_usd": "0.0012",
         },
     }
-    assert gateway_client.calls == [
-        {"model": "glm-5.2", "input_text": "Write a plan.", "metadata": {"run_id": "run-1"}}
-    ]
+    assert gateway_client.calls == [{"model": "glm-5.2", "input_text": "Write a plan.", "metadata": {"run_id": "run-1"}}]
 
 
 def test_gateway_responses_are_allowed_in_plan_chat_mode_by_design(inactive_registry):
@@ -324,9 +322,7 @@ def test_gateway_responses_are_allowed_in_plan_chat_mode_by_design(inactive_regi
 
     assert "error" not in response
     assert response["result"]["output_text"] == "planned"
-    assert gateway_client.calls == [
-        {"model": "glm-5.2", "input_text": "Draft an advisory answer.", "metadata": None}
-    ]
+    assert gateway_client.calls == [{"model": "glm-5.2", "input_text": "Draft an advisory answer.", "metadata": None}]
 
 
 def test_dispatcher_rejects_gateway_responses_messages_shape(inactive_registry):
@@ -993,10 +989,14 @@ def test_dispatcher_keeps_recent_denials_and_forwards_exact_drop_count(tmp_path)
     dispatcher = JsonRpcDispatcher(runtime_context=approved_agent_context(), workspace_root=tmp_path)
     secret_path = tmp_path / ".env"
     for index in range(20):
-        response = dispatcher.dispatch({
-            "jsonrpc": "2.0", "id": f"write-secret-{index}", "method": "optimus.mutation.writeFile",
-            "params": {"path": str(secret_path), "content": "blocked"},
-        })
+        response = dispatcher.dispatch(
+            {
+                "jsonrpc": "2.0",
+                "id": f"write-secret-{index}",
+                "method": "optimus.mutation.writeFile",
+                "params": {"path": str(secret_path), "content": "blocked"},
+            }
+        )
         assert response["error"]["code"] == MUTATION_FORBIDDEN
     assert not secret_path.exists()
     assert len(dispatcher.audit_events()) == 16

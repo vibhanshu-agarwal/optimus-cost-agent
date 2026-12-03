@@ -103,9 +103,7 @@ def evaluate_http_preamble(
             # RFC 9110: repeated header fields may be combined with commas.
             # Cursor sends MCP-Protocol-Version twice after session establish.
             candidates = parse_mcp_protocol_version_header(version_header)
-            if not candidates or not any(
-                token in allowed_protocol_versions for token in candidates
-            ):
+            if not candidates or not any(token in allowed_protocol_versions for token in candidates):
                 return TransportDecision(
                     allowed=False,
                     http_status=400,

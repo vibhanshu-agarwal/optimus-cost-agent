@@ -49,8 +49,10 @@ class _SymbolsOnly(_Storage):
 
 
 def _records() -> list[dict]:
-    return [_record("x", "pkg/a.py", "helper", _sha(SOURCE), lines=(6, 7), signature="def helper():"),
-            _record("y", "pkg/b.py", "Loader", _sha(LOADER), lines=(1, 3), signature="class Loader:")]
+    return [
+        _record("x", "pkg/a.py", "helper", _sha(SOURCE), lines=(6, 7), signature="def helper():"),
+        _record("y", "pkg/b.py", "Loader", _sha(LOADER), lines=(1, 3), signature="class Loader:"),
+    ]
 
 
 def _digest(text: str) -> str:
@@ -75,8 +77,16 @@ def _measured(root: Path, storage: _Storage | None = None) -> dict[str, Any]:
     (root / "pkg" / "b.py").write_text(LOADER, encoding="utf-8", newline="\n")
     case = {"case_id": "QX", "kind": "ordinary-fit", "task": TASK, "required_files": [{"path": "pkg/a.py"}]}
     retrieval = ev.production_retrieve(Retriever(storage or _SymbolsOnly(_records()), None), TASK, named=["pkg/a.py"])
-    return ev.budget_case(case, retrieval, ev.policy_reader(root), policy="baseline", model_aware=MODEL_AWARE, legacy=legacy_budget(USABLE),
-                          full_input=len, pack_estimate=len)
+    return ev.budget_case(
+        case,
+        retrieval,
+        ev.policy_reader(root),
+        policy="baseline",
+        model_aware=MODEL_AWARE,
+        legacy=legacy_budget(USABLE),
+        full_input=len,
+        pack_estimate=len,
+    )
 
 
 def _queries(storage: _Storage) -> list[dict]:
@@ -89,27 +99,60 @@ def test_each_arms_pack_in_the_budget_pass_is_the_pack_production_builds(workspa
     turns = []
     for policy in (None, MODEL_AWARE):
         turns.append(_SymbolsOnly(_records()))
-        _session(workspace, turns[-1]).turn().assemble(run_id="r", task=TASK, selection_text=TASK, model_id="m", estimate=len,
-                                                       usable_input_tokens=USABLE, pack_budget=policy)
+        _session(workspace, turns[-1]).turn().assemble(
+            run_id="r", task=TASK, selection_text=TASK, model_id="m", estimate=len, usable_input_tokens=USABLE, pack_budget=policy
+        )
     assert _queries(measured) == _queries(turns[0]) == _queries(turns[1]), "the same index queries: query text, named files and symbols"
     assert [_digest(pack.text) for pack in packs] == [row["arms"]["BU"]["pack_sha256"], row["arms"]["F"]["pack_sha256"]]
-    assert (row["arms"]["BU"]["optional_items"], row["arms"]["F"]["optional_items"]) == (0, 1) and row["arms"]["BU"]["complete"], "the arrangement"
+    assert (row["arms"]["BU"]["optional_items"], row["arms"]["F"]["optional_items"]) == (0, 1) and row["arms"]["BU"]["complete"], (
+        "the arrangement"
+    )
 
 
-def _attached(root: Path, pack_budget: BudgetPolicy, *, records: dict | None = None, prompt: str = TASK, mode: ExecutionMode = ExecutionMode.CHAT,
-              memory: bool = True) -> AttachedTurn:
+def _attached(
+    root: Path,
+    pack_budget: BudgetPolicy,
+    *,
+    records: dict | None = None,
+    prompt: str = TASK,
+    mode: ExecutionMode = ExecutionMode.CHAT,
+    memory: bool = True,
+) -> AttachedTurn:
     """A Q row's packer as a launch prepares one: a real attached turn (no history unless `records` gives some), the memory turn joined to
     it, then the history view prepared, in the adapter's order (spec.py: _prepare_memory, then _prepare_attached_context; Codex CP2 A2)."""
     records = records or {}
     attachment = ContextAttachment(
-        engine=ContextEngine(), parameters=parameters(), limits=limits(), source_max_bytes=1_000_000, record_reservation_bytes=0,
-        usable_input_tokens=50_000, estimate_request=len, pack_budget=pack_budget, registry_hash="e" * 64, model_id=STANDARD,
+        engine=ContextEngine(),
+        parameters=parameters(),
+        limits=limits(),
+        source_max_bytes=1_000_000,
+        record_reservation_bytes=0,
+        usable_input_tokens=50_000,
+        estimate_request=len,
+        pack_budget=pack_budget,
+        registry_hash="e" * 64,
+        model_id=STANDARD,
         summarizer=lambda identity, deliver_notice: _SummarizerCall(),
-        summarizer_route=SummarizerRoute(model_id="test/summarizer", role="summarizer", route=("p",), reasoning=None, quantizations=("fp8",)),
-        record_receipt=[].append, max_repacks=2,
+        summarizer_route=SummarizerRoute(
+            model_id="test/summarizer", role="summarizer", route=("p",), reasoning=None, quantizations=("fp8",)
+        ),
+        record_receipt=[].append,
+        max_repacks=2,
     )
-    attached = AttachedTurn.capture(attachment=attachment, session_key="q", records=records, approvals={}, generation=len(records), sanitizer=SANITIZER,
-                                    strategy="compaction", mode=mode, checkpoint=None, current_prompt=prompt, turn_seq=len(records) + 1, cancelled=lambda: False)
+    attached = AttachedTurn.capture(
+        attachment=attachment,
+        session_key="q",
+        records=records,
+        approvals={},
+        generation=len(records),
+        sanitizer=SANITIZER,
+        strategy="compaction",
+        mode=mode,
+        checkpoint=None,
+        current_prompt=prompt,
+        turn_seq=len(records) + 1,
+        cancelled=lambda: False,
+    )
     if memory:
         attached.memory = _session(root, _SymbolsOnly(_records())).turn()
     assert attached.prepare().kind == "view"
@@ -124,8 +167,19 @@ def test_n_must_run_on_the_attached_turn_because_a_bare_runner_is_not_production
     sent = []
     for packer in (None, _attached(workspace, BudgetPolicy("legacy", 500, None), memory=False)):
         gateway = InProcessGateway(snapshot, ScriptedUpstream(replies=["An answer."]))
-        row = paid.run_one({"case_id": "QX", "task": TASK}, "N", position=1, gateway=_client(gateway), approved=_approved(snapshot), model=STANDARD,
-                           packer=packer, binder=_binder(snapshot), workspace=workspace, ceiling=_ceiling(), allowance=1)
+        row = paid.run_one(
+            {"case_id": "QX", "task": TASK},
+            "N",
+            position=1,
+            gateway=_client(gateway),
+            approved=_approved(snapshot),
+            model=STANDARD,
+            packer=packer,
+            binder=_binder(snapshot),
+            workspace=workspace,
+            ceiling=_ceiling(),
+            allowance=1,
+        )
         assert row["logical_requests"] == 1 and row["reconciliation"]["problems"] == []
         [payload] = gateway.payloads
         sent.append(payload["input"])
@@ -139,17 +193,32 @@ def test_fs_paid_request_is_productions_final_round_request_carrying_the_measure
     delta) fitted by an identically prepared packer, and carries exactly the pack whose digest the budget pass recorded."""
     row = _measured(workspace)
     gateway = InProcessGateway(snapshot, ScriptedUpstream(replies=["An answer."]))
-    sent = paid.run_one({"case_id": "QX", "task": TASK}, "F", position=1, gateway=_client(gateway), approved=_approved(snapshot), model=STANDARD,
-                        packer=_attached(workspace, MODEL_AWARE), binder=_binder(snapshot), workspace=workspace, ceiling=_ceiling(), allowance=1)
+    sent = paid.run_one(
+        {"case_id": "QX", "task": TASK},
+        "F",
+        position=1,
+        gateway=_client(gateway),
+        approved=_approved(snapshot),
+        model=STANDARD,
+        packer=_attached(workspace, MODEL_AWARE),
+        binder=_binder(snapshot),
+        workspace=workspace,
+        ceiling=_ceiling(),
+        allowance=1,
+    )
     assert sent["logical_requests"] == 1 and sent["reconciliation"]["problems"] == []
     [payload] = gateway.payloads
     [pack] = packs
     assert _digest(pack.text) == row["arms"]["F"]["pack_sha256"] and pack.text in payload["input"]
 
     packer = _attached(workspace, MODEL_AWARE)
-    request = AgentRunRequest(run_id="m2b-q-QX-F", task=TASK, execution_mode=ExecutionMode.CHAT, workspace_root=workspace, max_planning_turns=1)
+    request = AgentRunRequest(
+        run_id="m2b-q-QX-F", task=TASK, execution_mode=ExecutionMode.CHAT, workspace_root=workspace, max_planning_turns=1
+    )
     context = AgentRunner(gateway_client=None, model=STANDARD, state_store=InMemoryAgentStateStore())._turn_context(request, TASK, packer)  # noqa: SLF001
-    build = runner_module._chat_builder(request, context.text, memory=packer.memory, repo_map=packer.memory.repo_map(), index_results="", tools_open=False)  # noqa: SLF001
+    build = runner_module._chat_builder(
+        request, context.text, memory=packer.memory, repo_map=packer.memory.repo_map(), index_results="", tools_open=False
+    )  # noqa: SLF001
     assert payload["input"] == packer.fit(build)
     assert sent["sent"][0]["input_sha256"] == _digest(payload["input"])
 
@@ -164,8 +233,17 @@ def _measured_outline(root: Path, storage: _Storage) -> dict[str, Any]:
     (root / "pkg" / "big.py").write_text(BIG, encoding="utf-8", newline="\n")
     case = {"case_id": "QO-X", "kind": "outline", "task": SUMMARY, "required_files": [{"path": "pkg/big.py"}]}
     retrieval = ev.production_retrieve(Retriever(storage, None), SUMMARY, named=["pkg/big.py"])
-    return ev.budget_case(case, retrieval, ev.policy_reader(root), policy="baseline", model_aware=MODEL_AWARE, legacy=legacy_budget(USABLE),
-                          full_input=len, pack_estimate=len, outline=True)
+    return ev.budget_case(
+        case,
+        retrieval,
+        ev.policy_reader(root),
+        policy="baseline",
+        model_aware=MODEL_AWARE,
+        legacy=legacy_budget(USABLE),
+        full_input=len,
+        pack_estimate=len,
+        outline=True,
+    )
 
 
 def test_an_outline_rows_pack_in_the_budget_pass_is_the_pack_productions_chat_turn_builds(workspace, packs):  # noqa: F811
@@ -178,15 +256,25 @@ def test_an_outline_rows_pack_in_the_budget_pass_is_the_pack_productions_chat_tu
     turns = []
     for policy in (None, MODEL_AWARE):
         turns.append(_SymbolsOnly(_records()))
-        _session(workspace, turns[-1]).turn().assemble(run_id="r", task=SUMMARY, selection_text=SUMMARY, model_id="m", estimate=len,
-                                                       usable_input_tokens=USABLE, pack_budget=policy, overview_path=summary_target(SUMMARY))
+        _session(workspace, turns[-1]).turn().assemble(
+            run_id="r",
+            task=SUMMARY,
+            selection_text=SUMMARY,
+            model_id="m",
+            estimate=len,
+            usable_input_tokens=USABLE,
+            pack_budget=policy,
+            overview_path=summary_target(SUMMARY),
+        )
     assert _queries(measured) == _queries(turns[0]) == _queries(turns[1])
     assert [_digest(pack.text) for pack in packs] == [row["arms"]["BU"]["pack_sha256"], row["arms"]["F"]["pack_sha256"]]
     assert (row["arms"]["BU"]["complete"], row["arms"]["F"]["complete"], row["arms"]["F"]["outline"]) == (False, True, True)
     assert DISCLOSURE in packs[1].text and "OUTLINE_BODY" not in packs[1].text
     v = packs[1].outline["section_tokens"]
     assert 0 < v <= MODEL_AWARE.ceiling and row["arms"]["F"]["optional_room"] == row["arms"]["F"]["budget"] - v >= 0
-    assert (row["arms"]["F"]["outline_section_tokens"], row["arms"]["BU"]["outline_section_tokens"]) == (v, None), "the report carries V (Codex round 124 A5)"
+    assert (row["arms"]["F"]["outline_section_tokens"], row["arms"]["BU"]["outline_section_tokens"]) == (v, None), (
+        "the report carries V (Codex round 124 A5)"
+    )
 
 
 def test_the_production_runner_sends_no_outline_request(tmp_path, workspace, snapshot, packs):  # noqa: F811
@@ -196,7 +284,18 @@ def test_the_production_runner_sends_no_outline_request(tmp_path, workspace, sna
     and the budget pass above."""
     (workspace / "pkg" / "big.py").write_text(BIG, encoding="utf-8", newline="\n")  # over the ceiling, as in _measured_outline
     gateway = InProcessGateway(snapshot, ScriptedUpstream(replies=["unused"]))
-    sent = paid.run_one({"case_id": "QO-X", "task": SUMMARY}, "F", position=1, gateway=_client(gateway), approved=_approved(snapshot), model=STANDARD,
-                        packer=_attached(workspace, MODEL_AWARE, prompt=SUMMARY), binder=_binder(snapshot), workspace=workspace, ceiling=_ceiling(), allowance=1)
+    sent = paid.run_one(
+        {"case_id": "QO-X", "task": SUMMARY},
+        "F",
+        position=1,
+        gateway=_client(gateway),
+        approved=_approved(snapshot),
+        model=STANDARD,
+        packer=_attached(workspace, MODEL_AWARE, prompt=SUMMARY),
+        binder=_binder(snapshot),
+        workspace=workspace,
+        ceiling=_ceiling(),
+        allowance=1,
+    )
     assert sent["logical_requests"] == 0 and gateway.payloads == []
     assert all(pack.outline is None for pack in packs)
