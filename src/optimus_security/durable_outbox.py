@@ -28,7 +28,6 @@ separately flushed.
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import hashlib
 import json
@@ -465,8 +464,10 @@ class StreamWriter:
 
     def _abandon_segment(self) -> None:
         if self._segment is not None:
-            with contextlib.suppress(OSError):  # its bytes stay as they are; the reader verifies them
+            try:
                 self._segment.close()
+            except OSError:
+                pass  # its bytes stay as they are; the reader verifies them
             self._segment = None
 
     def close(self) -> None:

@@ -7,7 +7,7 @@ entries. IntegrityWitness is the witness type (no parallel invent).
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -543,7 +543,7 @@ def test_hidden_entries_not_disclosed_in_page_or_unread() -> None:
     assert [e.sequence for e in page.entries] == [2]
 
 
-@pytest.mark.parametrize(("cursor", "refused"), [(6, True), (4, False)])
+@pytest.mark.parametrize(("cursor", "refused"), [(6, True), (5, False), (4, False)])
 def test_read_refuses_only_a_cursor_past_both_confirmed_and_head(cursor: int, refused: bool) -> None:
     from evidence_handoff_runtime.delivery import DeliveryError, DeliveryService
 
@@ -581,3 +581,4 @@ def test_stored_token_expiry_reads_back_as_utc_from_text_or_datetime(expires_at:
         }
     )
     assert token.expires_at == datetime(2026, 8, 9, 12, 0, 0, tzinfo=UTC)
+    assert token.expires_at.utcoffset() == timedelta(0)

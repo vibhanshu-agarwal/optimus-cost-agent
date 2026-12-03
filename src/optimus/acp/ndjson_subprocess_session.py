@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import json
 import queue
 import subprocess
@@ -109,10 +108,12 @@ class NdjsonSubprocessSession:
 
     def close_stdin(self) -> None:
         if self._process.stdin is not None:
-            # Best-effort cleanup only: a child that already closed its
-            # end of the pipe makes this close() redundant, not an error.
-            with contextlib.suppress(OSError):
+            try:
                 self._process.stdin.close()
+            except OSError:
+                # Best-effort cleanup only: a child that already closed its
+                # end of the pipe makes this close() redundant, not an error.
+                pass
 
     def wait_for(  # noqa: RET503 - terminal _fail_timeout/_fail_subprocess_exited helpers return Never
         self,
@@ -308,8 +309,10 @@ class NdjsonSubprocessSession:
         # near-instantly once the child has actually exited -- so
         # stderr_text() below reflects the complete output instead of
         # whatever had been read by pure luck at the moment of the check.
-        with contextlib.suppress(subprocess.TimeoutExpired):
+        try:
             self._process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
         self._stderr_reader.join(timeout=5)
         code = self._process.poll()
         code_text = "closing" if code is None else str(code)

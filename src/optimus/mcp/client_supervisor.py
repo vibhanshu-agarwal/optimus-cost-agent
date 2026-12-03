@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-import contextlib
 import math
 import os
 import threading
@@ -138,8 +137,10 @@ class MCPAsyncSupervisor:
                 future.cancel()
 
             if loop is not None and not loop.is_closed():
-                with contextlib.suppress(RuntimeError):
+                try:
                     loop.call_soon_threadsafe(loop.stop)
+                except RuntimeError:
+                    pass
 
         if thread is not None and thread.is_alive():
             thread.join(timeout=self._close_join_timeout_seconds)

@@ -20,7 +20,7 @@ import re
 import secrets
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from importlib.metadata import PackageNotFoundError, version
@@ -1063,8 +1063,10 @@ class KeyringApprovalStore:
         if generation is None:
             return
         for index in range(_MAX_PARTS):
-            with suppress(ApprovalError):
+            try:
                 self._delete(_part_key(key, generation, index))
+            except ApprovalError:
+                pass
 
     def _read(self, key: str) -> tuple[str, _PartsManifest | None] | None:
         """Return the canonical record JSON published at `key` and its manifest, or None; fail closed on any defect.
@@ -1172,8 +1174,10 @@ class KeyringApprovalStore:
             except ApprovalError:
                 pass
         for part_key in new_parts:
-            with suppress(ApprovalError):  # unreferenced, or behind an outcome already reported as unknown
+            try:
                 self._delete(part_key)
+            except ApprovalError:
+                pass  # unreferenced, or behind an outcome already reported as unknown
         if outcome == "kept":
             kept = "previous approval unchanged" if previous is not None else "no approval was written"
             return ApprovalError(code=failure.code, detail=f"{failure.detail}; {kept}")

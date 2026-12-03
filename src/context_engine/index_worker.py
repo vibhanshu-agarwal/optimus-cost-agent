@@ -10,7 +10,6 @@ Indexing reads disk and calls the local embedder and the storage port. It makes 
 from __future__ import annotations
 
 import base64
-import contextlib
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -200,8 +199,10 @@ class IndexWorker:
             self._heartbeat.join(5)
         for kind, token in (("scope", self._token), ("cold", self._cold_token)):
             if token:
-                with contextlib.suppress(StorageUnavailableError, StorageRefusedError):  # it expires on its own
+                try:
                     self._storage.call("lease", action="release", owner=self._owner, kind=kind, token=token)
+                except StorageUnavailableError, StorageRefusedError:
+                    pass  # it expires on its own
         self._token, self._cold_token = 0, None
 
     def _run(self, cancel: threading.Event) -> WorkerOutcome:

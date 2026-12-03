@@ -626,4 +626,7 @@ def is_valid_json_object_prefix(text: str) -> bool:
             expect = "comma_or_end"
             continue
         # Incomplete literals
-        return any(lit.startswith(text[i:]) and text[i:] for lit in ("true", "false", "null"))
+        for lit in ("true", "false", "null"):  # noqa: SIM110 - each value is tested once, and an error from it passes through unchanged
+            if lit.startswith(text[i:]) and text[i:]:
+                return True
+        return False

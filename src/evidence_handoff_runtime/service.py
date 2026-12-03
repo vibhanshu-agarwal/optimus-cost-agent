@@ -155,11 +155,15 @@ def list_advertised_tools() -> list[dict[str, str]]:
 def _write_json_private(path: Path, payload: dict[str, Any]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
-    with contextlib.suppress(OSError):
+    try:
         os.chmod(tmp, 0o600)
+    except OSError:
+        pass
     os.replace(tmp, path)
-    with contextlib.suppress(OSError):
+    try:
         os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 def _serialize_enrollments(enrollments: dict[Any, Any]) -> list[dict[str, Any]]:
@@ -298,8 +302,10 @@ class LedgerService:
             stderr_handle.close()
         # Child should already have unlinked the bundle; parent best-effort sweep.
         if auth_bundle_path is not None:
-            with contextlib.suppress(OSError):
+            try:
                 auth_bundle_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         return running
 
 

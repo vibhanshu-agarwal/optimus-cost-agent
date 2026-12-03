@@ -8,7 +8,6 @@ process loads it into memory and deletes the file immediately.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import sys
 from pathlib import Path
@@ -47,8 +46,10 @@ def _serve(runtime_file: Path, auth_bundle_file: Path | None) -> int:
     auth_bundle = None
     if auth_bundle_file is not None:
         auth_bundle = json.loads(auth_bundle_file.read_text(encoding="utf-8"))
-        with contextlib.suppress(OSError):
+        try:
             auth_bundle_file.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     app = build_asgi_app(runtime, auth_bundle=auth_bundle)
     uvicorn.run(

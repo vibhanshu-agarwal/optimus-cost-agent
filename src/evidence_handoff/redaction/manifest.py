@@ -118,4 +118,7 @@ def manifest_canary_scan(
         path_aliases=(),
         policy=EVIDENCE_REDACTION_POLICY,
     )
-    return not any(secret and secret in str(result.value) for secret in known_secrets)
+    for secret in known_secrets:  # noqa: SIM110 - each value is tested once, and an error from it passes through unchanged
+        if secret and secret in str(result.value):
+            return False
+    return True

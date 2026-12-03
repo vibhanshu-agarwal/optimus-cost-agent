@@ -82,8 +82,9 @@ def _kind_mismatch(kind: ArtifactKind, magic: bytes) -> bool:
         return not (magic.startswith(_PNG) or magic.startswith(_JPEG))
     if kind is ArtifactKind.PROCESS_DUMP:
         return False  # unknown magic still handled as dump quarantine
-    return kind in {ArtifactKind.TEXT, ArtifactKind.JSON, ArtifactKind.NDJSON, ArtifactKind.ACP_DEBUG_TRACE} and (
-        magic.startswith(_PNG) or magic.startswith(_JPEG) or magic.startswith(_MDMP) or magic.startswith(_ELF)
+    return bool(
+        kind in {ArtifactKind.TEXT, ArtifactKind.JSON, ArtifactKind.NDJSON, ArtifactKind.ACP_DEBUG_TRACE}
+        and (magic.startswith(_PNG) or magic.startswith(_JPEG) or magic.startswith(_MDMP) or magic.startswith(_ELF))
     )
 
 

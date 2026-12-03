@@ -131,7 +131,10 @@ def _contains_canary(haystack: str, *, secrets: tuple[str, ...], pii: tuple[str,
         for encoded in _secret_encodings(secret):
             if encoded and encoded in haystack:
                 return True
-    return any(value and value in haystack for value in pii)
+    for value in pii:  # noqa: SIM110 - each value is tested once, and an error from it passes through unchanged
+        if value and value in haystack:
+            return True
+    return False
 
 
 def _sanitize_text(
