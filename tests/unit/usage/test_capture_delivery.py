@@ -287,20 +287,40 @@ def test_batches_respect_the_record_count_and_body_limits(tmp_path):
 
 
 def test_an_acknowledgement_that_names_another_record_is_never_stored(tmp_path):
-    capture = _capture(tmp_path)
-    _fill(capture, 1)
-
     class _Lying(_AckingStore):
+        ack: uc.CaptureAck | None = None
+
         def ingest(self, batch: uc.CaptureBatch) -> Any:
             from optimus_gateway.usage_store import IngestResult
 
+            self.batches.append(batch)
             first = batch.records[0]
-            return IngestResult(uc.CaptureAck(_LEDGER, batch.stream_id, first.sequence, first.digest), 1, 0)
+            self.ack = uc.CaptureAck(_LEDGER, batch.stream_id, first.sequence, first.digest)
+            return IngestResult(self.ack, 1, 0)
 
-    report = CaptureDelivery(capture, _client(_RouteTransport(_Lying()))).drain_once()
+    stream = ob.StreamWriter(host_outbox_root(tmp_path / "config"))
+    try:
+        stream.append({"kind": uc.STREAM_START, "at": _AT.isoformat()})
+        stream.append({"kind": uc.STREAM_END, "at": _AT.isoformat(), "open_epochs": []})
+    finally:
+        stream.close()
 
-    assert report.failures == ["ack_mismatch"] and ob.read_ack(capture.writer.directory) is None
-    capture.stop()
+    fixture = ob.scan_stream(stream.directory, orphan=True)
+    assert [record.sequence for record in fixture.records] == [1, 2] and not fixture.damage, "fixture needs two verified records"
+    capture = _capture(tmp_path)
+    store = _Lying()
+    try:
+        report = CaptureDelivery(capture, _client(_RouteTransport(store))).drain_once()
+    finally:
+        capture.stop()
+
+    assert len(store.batches) == 1, f"ledger must receive one batch; delivery failures: {report.failures!r}"
+    batch = store.batches[0]
+    assert batch.records == fixture.records, "ledger batch must contain both verified records"
+    first = batch.records[0]
+    assert store.ack == uc.CaptureAck(_LEDGER, stream.stream_id, first.sequence, first.digest)
+    assert report.failures == ["ack_mismatch"]
+    assert ob.read_ack(stream.directory) is None
 
 
 def test_the_route_refuses_bad_credentials_and_malformed_batches_before_the_ledger():
