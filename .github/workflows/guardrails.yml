@@ -328,7 +328,27 @@ jobs:
         run: uv run pre-commit run optimus-ast-grep --all-files
 
       - name: Tool tests
-        run: uv run python -m pytest --no-cov -q --ci-job="tools-${SHARD}" --durations=0 --junitxml="${RUNNER_TEMP}/tool-tests/durations.xml"
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/probe-cover.sqlite
+        run: uv run python -m pytest --cov --cov-context=test --cov-report= -q --ci-job="tools-${SHARD}" --durations=0 --junitxml="${RUNNER_TEMP}/tool-tests/durations.xml"
+
+      # EXPERIMENT (issue 785, never merge): which tool test reaches the Linux disk probe.
+      - name: Name the tests that reach the disk probe
+        if: ${{ !cancelled() }}
+        run: |
+          uv run python - "${RUNNER_TEMP}/probe-cover.sqlite" <<'PY'
+          import sys
+          import coverage
+          data = coverage.CoverageData(sys.argv[1])
+          data.read()
+          for measured in data.measured_files():
+              if measured.endswith("memory_backups.py"):
+                  by_line = data.contexts_by_lineno(measured)
+                  print("probe-cover: lines measured:", len(by_line))
+                  for line in range(332, 346):
+                      print("probe-cover:", line, sorted(c for c in by_line.get(line, []) if c)[:12])
+          print("probe-cover: done")
+          PY
 
       - name: Record the partition facts
         id: partition
