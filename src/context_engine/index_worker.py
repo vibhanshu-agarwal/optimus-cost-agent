@@ -375,9 +375,8 @@ class IndexWorker:
         while pending and (force or len(pending) >= EMBED_WINDOW):
             window, pending[:] = pending[:EMBED_WINDOW], pending[EMBED_WINDOW:]
             self._embed_into(window, batch)
-        if batch.records or batch.removals:
-            if force or len(batch.records) >= BATCH_RECORDS or batch.size >= BATCH_BYTES:
-                self._send(batch)
+        if (batch.records or batch.removals) and (force or len(batch.records) >= BATCH_RECORDS or batch.size >= BATCH_BYTES):
+            self._send(batch)
 
     def _embed_into(self, window: list[IndexRecord], batch: _Batch) -> None:
         wanting = sorted(

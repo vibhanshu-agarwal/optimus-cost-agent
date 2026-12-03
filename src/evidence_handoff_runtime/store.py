@@ -691,10 +691,7 @@ class PostgresLedgerStore:
         prev = payload["previous_witness"]
         resulting = payload["resulting_witness"]
         expires_raw = payload["expires_at"]
-        if isinstance(expires_raw, str):
-            expires_at = datetime.fromisoformat(expires_raw)
-        else:
-            expires_at = expires_raw
+        expires_at = datetime.fromisoformat(expires_raw) if isinstance(expires_raw, str) else expires_raw
         if getattr(expires_at, "tzinfo", None) is None:
             expires_at = expires_at.replace(tzinfo=UTC)
         return DeliveryToken(

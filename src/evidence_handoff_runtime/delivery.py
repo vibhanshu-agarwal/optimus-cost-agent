@@ -100,10 +100,9 @@ class DeliveryService:
         )
         confirmed = int(getattr(cursor_row, "confirmed_sequence", cursor) or 0)
         # Client-supplied cursor must not exceed confirmed or head.
-        if int(cursor) > confirmed:
-            # Allow explicit re-read at confirmed cursor; reject jumping ahead of store.
-            if int(cursor) > int(status.last_committed):
-                raise DeliveryError("cursor_ahead_of_head")
+        # Allow explicit re-read at confirmed cursor; reject jumping ahead of store.
+        if int(cursor) > confirmed and int(cursor) > int(status.last_committed):
+            raise DeliveryError("cursor_ahead_of_head")
         if confirmed > int(status.last_committed):
             raise DeliveryError("cursor_ahead_of_head")
 

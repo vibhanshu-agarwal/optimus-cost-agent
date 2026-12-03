@@ -228,7 +228,7 @@ _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
 def _decimal_text(value: Any) -> Any:
     """Money and ratios come from quoted text or integers, never binary floats."""
-    if isinstance(value, bool) or isinstance(value, float):
+    if isinstance(value, (bool, float)):
         raise ValueError('write this number as quoted text, e.g. "0.10"')
     return value
 

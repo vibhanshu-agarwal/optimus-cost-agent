@@ -761,9 +761,8 @@ class ClientMcpSessionService:
     def _record_resolution_failure(self, server: str, error: Exception) -> None:
         """Disposition supplies validated leased identities; retain only constant codes."""
         code = "DISCOVERY_FAILED"
-        if isinstance(error, (ClientMcpCatalogError, ClientMcpSdkError)):
-            if error.code in _VISIBLE_RESOLUTION_CODES:
-                code = error.code
+        if isinstance(error, (ClientMcpCatalogError, ClientMcpSdkError)) and error.code in _VISIBLE_RESOLUTION_CODES:
+            code = error.code
         failures: dict[str, str] = object.__getattribute__(self, "_resolution_failures")
         # Preserve the catalog cause when the resolver later sees SERVICE_UNAVAILABLE.
         failures.setdefault(server, code)

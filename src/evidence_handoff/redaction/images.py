@@ -157,10 +157,7 @@ def sanitize_screenshot_artifact(
                         return _quarantine_result("image_pixels_too_large")
                     img.load()
                     mode = "RGBA" if img.mode in {"RGBA", "LA", "PA"} or "A" in img.getbands() else "RGB"
-                    if mode == "RGBA":
-                        pixels = img.convert("RGBA")
-                    else:
-                        pixels = img.convert("RGB")
+                    pixels = img.convert("RGBA") if mode == "RGBA" else img.convert("RGB")
                     clean = Image.new(mode, pixels.size)
                     clean.paste(pixels, (0, 0))
             except UnidentifiedImageError:
