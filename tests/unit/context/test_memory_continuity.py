@@ -349,3 +349,31 @@ def test_the_brief_lists_memory_changes_but_never_an_off_record(repo: Path) -> N
     assert "m-000000000000000c" in brief and "m-000000000000000c" not in later.welcome(memory_serving.EMPTY)
     assert "`m-000000000000000a@2` was forgotten" in brief and "m-000000000000000b" not in brief
     assert "\n\nYour items that apply now:\n" in brief and "\n\nMemory changed since then:\n" in brief
+
+
+def test_a_turn_settled_while_the_writer_is_busy_joins_its_queue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second turn settles while the writer still holds the first: no second writer starts, and the order is kept.
+    Covered on purpose: only timing decided whether a test met a live writer, so this changed between CI runs (issue 785)."""
+    import threading
+
+    session = Continuity(object(), workspace=tmp_path, worktree="worktree:a", session="s")
+    entered, release, written = threading.Event(), threading.Event(), []
+
+    def record(settled: Settled) -> bool:
+        entered.set()
+        assert release.wait(30)
+        written.append(settled.sequence)
+        return True
+
+    monkeypatch.setattr(session, "record", record)
+    session.submit(_turn(1, "Fix the scheduler test."))
+    assert entered.wait(30)
+    writer = session._writer
+    assert writer is not None and writer.is_alive()
+
+    session.submit(_turn(2, "And the docs."))
+
+    assert session._writer is writer
+    release.set()
+    writer.join(30)
+    assert written == [1, 2] and session._writer is None
