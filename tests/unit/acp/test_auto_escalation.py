@@ -173,6 +173,32 @@ async def test_a_cancel_or_teardown_while_the_notice_is_parked_ends_the_wait_and
     assert (turn.route_binder, turn.escalated_model, turn.permission_handle) == (before, None, None)
 
 
+@pytest.mark.parametrize("stop", ["request_session_cancel", "request_transport_teardown"])
+async def test_a_stop_before_the_notices_handle_is_registered_still_ends_the_wait(tmp_path, monkeypatch, stop: str) -> None:
+    router = _router()
+    adapter, _, _ = _adapter(tmp_path, router)
+    adapter._outbound = ParkedNotices()  # noqa: SLF001
+    turn = _turn(router)
+    control, before = turn.turn_control, turn.route_binder
+    register = control.set_permission_handle
+    stopped_before_registration = []
+
+    def stop_then_register(handle) -> None:
+        if handle is not None:
+            assert turn.permission_handle is None and not control.halt_requested()
+            getattr(control, stop)()
+            stopped_before_registration.append(handle)
+        register(handle)
+
+    monkeypatch.setattr(control, "set_permission_handle", stop_then_register)
+    started = time.monotonic()
+    bridge = adapter._recovery_escalation_for(turn, asyncio.get_running_loop())  # noqa: SLF001
+    outcome = await asyncio.wait_for(asyncio.to_thread(bridge, MOVE), timeout=5)
+    assert outcome is EscalationRefusal.HALTED and time.monotonic() - started < 5  # never the 30-second flush timeout
+    assert len(stopped_before_registration) == 1
+    assert (turn.route_binder, turn.escalated_model, turn.permission_handle) == (before, None, None)
+
+
 async def test_a_switch_that_cannot_be_prepared_fails_with_its_cause_recorded_and_nothing_published(tmp_path, monkeypatch, capsys) -> None:
     router = _router()
     adapter, outbound, _ = _adapter(tmp_path, router)
