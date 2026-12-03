@@ -7,6 +7,7 @@ A fake keyring is permitted in this unit task.
 
 from __future__ import annotations
 
+import hmac
 import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -180,6 +181,11 @@ class TestApprovalRecordSchema:
 
 class TestSecretFingerprints:
     """Domain-separated HMAC fingerprints for secret values."""
+
+    def test_approval_secret_fingerprint_preserves_the_wire_bytes(self) -> None:
+        key = b"v" * 32
+        expected = hmac.new(key, b"p996-secret-fingerprint-v1\0fixture-field\0fixture-\xc3\xa9", "sha256").hexdigest()
+        assert compute_secret_fingerprint("fixture-é", field_name="fixture-field", hmac_key=key) == expected
 
     def test_fingerprint_is_deterministic(self) -> None:
         hmac_key = b"test-key-for-fingerprint-32byte"
@@ -927,6 +933,16 @@ def test_client_mcp_keyed_credential_fingerprint_is_domain_separated() -> None:
     fp_query = compute_client_mcp_credential_fingerprint(same_value, kind="query", name="authorization", index=0, hmac_key=hmac_key)
     fp_header_other_index = compute_client_mcp_credential_fingerprint(
         same_value, kind="header", name="authorization", index=1, hmac_key=hmac_key
+    )
+    domain = b"p11-fu-9-client-mcp-credential-fingerprint-v1"
+    assert (fp_header, fp_env, fp_query, fp_header_other_index) == tuple(
+        hmac.new(hmac_key, domain + frame, "sha256").hexdigest()
+        for frame in (
+            b"\0header\0authorization\x000\0raw-secret-value",
+            b"\0env\0authorization\x000\0raw-secret-value",
+            b"\0query\0authorization\x000\0raw-secret-value",
+            b"\0header\0authorization\x001\0raw-secret-value",
+        )
     )
     assert same_value not in fp_header
     assert fp_header != fp_env != fp_query

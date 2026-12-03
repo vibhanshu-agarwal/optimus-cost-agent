@@ -16,6 +16,16 @@ _ASCII_LOOKALIKES = frozenset(
 )
 
 
+def contains_ascii_control(text: str) -> bool:
+    """Detect DEL and ASCII controls other than tab and line endings."""
+    return any((ord(char) < 32 and char not in "\t\r\n") or ord(char) == 127 for char in text)
+
+
+def contains_format_control(text: str) -> bool:
+    """Detect Unicode format controls."""
+    return any(unicodedata.category(char) == "Cf" for char in text)
+
+
 def contains_dangerous_confusable(text: str, *, latin_lookalikes_only: bool = False) -> bool:
     """True for punycode, fullwidth Latin beside Latin, or mixed scripts holding a confusable character.
 

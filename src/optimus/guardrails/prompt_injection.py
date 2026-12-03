@@ -7,7 +7,9 @@ from enum import StrEnum
 from pathlib import Path
 from sys import argv
 
+from optimus.guardrails.unicode_confusables import contains_ascii_control as _contains_control_character
 from optimus.guardrails.unicode_confusables import contains_dangerous_confusable
+from optimus.guardrails.unicode_confusables import contains_format_control as _contains_format_control
 
 
 class TrustScanSubject(StrEnum):
@@ -108,14 +110,6 @@ class ConfigTrustScanner:
             source_path=source_path,
             findings=tuple(findings),
         )
-
-
-def _contains_control_character(text: str) -> bool:
-    return any((ord(char) < 32 and char not in "\t\r\n") or ord(char) == 127 for char in text)
-
-
-def _contains_format_control(text: str) -> bool:
-    return any(unicodedata.category(char) == "Cf" for char in text)
 
 
 def _excerpt(text: str) -> str:
