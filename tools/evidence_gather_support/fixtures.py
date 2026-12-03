@@ -33,9 +33,7 @@ def prepare_fixtures(
         "run_id": run_id,
         "scenario_sha256": digest,
         "fixture_adapter_id": scenario.fixture.adapter_id,
-        "fixture_digest": hashlib.sha256(
-            f"{scenario.fixture.adapter_id}:{digest}".encode()
-        ).hexdigest(),
+        "fixture_digest": hashlib.sha256(f"{scenario.fixture.adapter_id}:{digest}".encode()).hexdigest(),
     }
     if marker.exists():
         try:
@@ -102,13 +100,8 @@ def run_preconditions(
             raise HostError("atomic_write_failed")
         if not _matches_precondition_record(result_path, canonical_json(payload)):
             _atomic_write_json(result_path, payload)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         raise HostError("atomic_write_failed") from None
-    if any(
-        code.endswith("_missing")
-        or code.endswith("_incomplete")
-        or code == "unknown_precondition"
-        for code in codes
-    ):
+    if any(code.endswith("_missing") or code.endswith("_incomplete") or code == "unknown_precondition" for code in codes):
         raise HostError(codes[-1] if codes else "precondition_failed")
     return tuple(codes)

@@ -47,7 +47,15 @@ def test_density_divides_by_the_candidates_own_cost():
 def test_coverage_prefers_new_task_terms_without_dividing_by_size():
     redundant = _c("a", "one", 0, score=0.03)
     novel = _c("b", "two three", 1, score=0.025)
-    order = select("H", [redundant, novel], room=1_000, estimate=_estimate, policy="coverage", task_terms=("one", "two", "three"), protected=frozenset())
+    order = select(
+        "H",
+        [redundant, novel],
+        room=1_000,
+        estimate=_estimate,
+        policy="coverage",
+        task_terms=("one", "two", "three"),
+        protected=frozenset(),
+    )
     assert [c.id for c in order] == ["b", "a"]  # 0.025 * (1 + 2/3) > 0.03 * (1 + 1/3)
 
 
@@ -55,7 +63,15 @@ def test_marginal_coverage_is_recomputed_after_each_selection():
     first = _c("a", "alpha beta", 0, score=0.02)
     same = _c("b", "alpha beta", 1, score=0.02)
     other = _c("c", "gamma", 2, score=0.019)
-    order = select("H", [first, same, other], room=1_000, estimate=_estimate, policy="coverage", task_terms=("alpha", "beta", "gamma"), protected=frozenset())
+    order = select(
+        "H",
+        [first, same, other],
+        room=1_000,
+        estimate=_estimate,
+        policy="coverage",
+        task_terms=("alpha", "beta", "gamma"),
+        protected=frozenset(),
+    )
     assert [c.id for c in order] == ["a", "c", "b"]  # once a covers alpha and beta, b adds nothing and c's one new term wins
     assert marginal_terms(same, {"alpha"}, frozenset({"alpha", "beta", "gamma"})) == 1
 
@@ -63,14 +79,18 @@ def test_marginal_coverage_is_recomputed_after_each_selection():
 def test_quota_places_go_first_in_their_existing_order_when_they_fit():
     protected = _c("q", "zzz", 3, score=0.001)
     strong = _c("s", "alpha", 0, score=0.05)
-    order = select("H", [strong, protected], room=1_000, estimate=_estimate, policy="density", task_terms=("alpha",), protected=frozenset({"q"}))
+    order = select(
+        "H", [strong, protected], room=1_000, estimate=_estimate, policy="density", task_terms=("alpha",), protected=frozenset({"q"})
+    )
     assert [c.id for c in order] == ["q", "s"]
 
 
 def test_a_quota_place_that_does_not_fit_is_skipped_not_forced():
     protected = _c("q", "z" * 100, 0)
     other = _c("o", "alpha", 1)
-    order = select("H", [protected, other], room=20, estimate=_estimate, policy="coverage", task_terms=("alpha",), protected=frozenset({"q"}))
+    order = select(
+        "H", [protected, other], room=20, estimate=_estimate, policy="coverage", task_terms=("alpha",), protected=frozenset({"q"})
+    )
     assert [c.id for c in order] == ["o"]
 
 
@@ -83,7 +103,9 @@ def test_ties_go_to_the_fused_ordinal():
 @pytest.mark.parametrize("policy", POLICIES)
 def test_no_policy_exceeds_the_room_as_rendered(policy):
     pool = [_c(str(i), ("alpha beta gamma " * (i % 4 + 1)).strip(), i, score=0.02 - i / 10_000) for i in range(30)]
-    chosen = select("HEADER", pool, room=200, estimate=_estimate, policy=policy, task_terms=("alpha", "gamma"), protected=frozenset({"3", "7"}))
+    chosen = select(
+        "HEADER", pool, room=200, estimate=_estimate, policy=policy, task_terms=("alpha", "gamma"), protected=frozenset({"3", "7"})
+    )
     assert chosen and _fits("HEADER", chosen, 200)
     assert len({c.id for c in chosen}) == len(chosen)
 
@@ -96,7 +118,16 @@ SOURCE = b"def first():\n    return 1\n\ndef second():\n    return 2\n\ndef thir
 
 
 def _ranked(ident: str, symbol: str, lines: tuple[int, int], score: float) -> Ranked:
-    hit = Hit(id=ident, kind="symbol", path="a.py", file_hash=_sha(SOURCE), symbol=symbol, signature=f"def {symbol}()", start_line=lines[0], end_line=lines[1])
+    hit = Hit(
+        id=ident,
+        kind="symbol",
+        path="a.py",
+        file_hash=_sha(SOURCE),
+        symbol=symbol,
+        signature=f"def {symbol}()",
+        start_line=lines[0],
+        end_line=lines[1],
+    )
     return Ranked(hit, score, {"lexical": 1})
 
 
@@ -109,14 +140,18 @@ RANKED = [_ranked("1", "first", (1, 2), 0.03), _ranked("2", "second", (4, 5), 0.
 
 def test_the_default_pack_is_the_baseline_byte_for_byte():
     default = assemble_pack(required=(), ranked=RANKED, read=_read, estimate=_estimate, budget_tokens=150)
-    baseline = assemble_pack(required=(), ranked=RANKED, read=_read, estimate=_estimate, budget_tokens=150, policy="baseline", task="third", protected=())
+    baseline = assemble_pack(
+        required=(), ranked=RANKED, read=_read, estimate=_estimate, budget_tokens=150, policy="baseline", task="third", protected=()
+    )
     assert default == baseline
 
 
 def test_a_utility_changes_only_which_optional_items_fit_and_keeps_fused_order_in_the_text():
     close = [_ranked("1", "first", (1, 2), 0.012), _ranked("2", "second", (4, 5), 0.011), _ranked("3", "third", (7, 8), 0.010)]
     baseline = assemble_pack(required=(), ranked=close, read=_read, estimate=_estimate, budget_tokens=150)
-    pack = assemble_pack(required=(), ranked=close, read=_read, estimate=_estimate, budget_tokens=150, policy="coverage", task="third", protected=())
+    pack = assemble_pack(
+        required=(), ranked=close, read=_read, estimate=_estimate, budget_tokens=150, policy="coverage", task="third", protected=()
+    )
     assert [s.symbol for s in baseline.selected if s.disclosure == "body"] == ["first", "second"]
     assert [s.symbol for s in pack.selected if s.disclosure == "body"] == ["first", "third"]  # 0.010 * (1 + 1/1) outranks 0.011
     assert [s.symbol for s in pack.selected] == [s.symbol for s in baseline.selected] and pack.tokens <= 150
@@ -128,7 +163,9 @@ def test_a_utility_changes_only_which_optional_items_fit_and_keeps_fused_order_i
 
 def test_required_evidence_is_untouched_by_the_policy():
     for policy in POLICIES:
-        pack = assemble_pack(required=("a.py",), ranked=RANKED, read=_read, estimate=_estimate, budget_tokens=10, policy=policy, task="third", protected=())
+        pack = assemble_pack(
+            required=("a.py",), ranked=RANKED, read=_read, estimate=_estimate, budget_tokens=10, policy=policy, task="third", protected=()
+        )
         assert not pack.complete and pack.missing_required == ("a.py",)
 
 
@@ -152,8 +189,17 @@ def _delivered_m2a_pack_module():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[3]
-    source = subprocess.run(["git", "-C", str(root), "show", "5467386be9ede1374c471cd6fffdd037fe5a673e:src/context_engine/context_pack.py"],  # pragma: allowlist secret (a git commit)
-                            capture_output=True, check=True).stdout.decode("utf-8")
+    source = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "show",
+            "5467386be9ede1374c471cd6fffdd037fe5a673e:src/context_engine/context_pack.py",
+        ],  # pragma: allowlist secret (a git commit)
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8")
     spec = importlib.util.spec_from_loader("context_engine._m2a_context_pack", loader=None)
     module = importlib.util.module_from_spec(spec)
     module.__package__ = "context_engine"
@@ -170,5 +216,13 @@ def test_the_default_pack_equals_delivered_m2a_byte_for_byte(budget, required):
     for ranked in (RANKED, close, list(reversed(RANKED))):
         now = assemble_pack(required=required, ranked=ranked, read=_read, estimate=_estimate, budget_tokens=budget)
         then = m2a.assemble_pack(required=required, ranked=ranked, read=_read, estimate=_estimate, budget_tokens=budget)
-        assert (now.text, now.tokens, now.budget_tokens, now.missing_required, now.stale_paths) == (then.text, then.tokens, then.budget_tokens, then.missing_required, then.stale_paths)
-        assert [(s.path, s.symbol, s.disclosure, s.reason) for s in now.selected] == [(s.path, s.symbol, s.disclosure, s.reason) for s in then.selected]
+        assert (now.text, now.tokens, now.budget_tokens, now.missing_required, now.stale_paths) == (
+            then.text,
+            then.tokens,
+            then.budget_tokens,
+            then.missing_required,
+            then.stale_paths,
+        )
+        assert [(s.path, s.symbol, s.disclosure, s.reason) for s in now.selected] == [
+            (s.path, s.symbol, s.disclosure, s.reason) for s in then.selected
+        ]

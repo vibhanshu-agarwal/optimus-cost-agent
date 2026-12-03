@@ -38,9 +38,7 @@ PLAN_1126_DUPLICATION_CANDIDATES = REPO_ROOT / "reports/plan-11-26-duplication-c
 PLAN_1126_DUPLICATION_AUDIT = REPO_ROOT / "reports/plan-11-26-duplication-audit.json"
 PLAN_1126_DUPLICATION_REPORT = REPO_ROOT / "reports/plan-11-26-duplication-audit.md"
 HARDENING_MASTERPLAN = PLANS_ROOT / "hardening-runtime-quality-masterplan.md"
-PLAN_1126_IMPLEMENTATION_LINK = (
-    "archive/2026-08-29-plan-11-26-acp-runtime-hardening-audit-implementation.md"
-)
+PLAN_1126_IMPLEMENTATION_LINK = "archive/2026-08-29-plan-11-26-acp-runtime-hardening-audit-implementation.md"
 PHASE_1_ROADMAP = doc_path("2026-07-01-phase-1-roadmap.md")
 PLAN_11_CHARTER = doc_path("2026-07-25-plan-11-v1-milestone-charter.md")
 AGENTS_FILE = REPO_ROOT / "AGENTS.md"
@@ -182,10 +180,7 @@ EXPECTED_DOCUMENT_STATUSES = {
         "entire ten-item Definition of Done were never ticked and remain preserved as historical "
         "record; this status does not claim those checkboxes passed."
     ),
-    PLAN_999: (
-        "Partially implemented. Tasks 1-6 landed; three final verification and handoff checkboxes "
-        "remain visibly unchecked."
-    ),
+    PLAN_999: ("Partially implemented. Tasks 1-6 landed; three final verification and handoff checkboxes remain visibly unchecked."),
     PLAN_114: "Closed. Implemented and merged to `main` through PR #91 (`d80e112`).",
     PLAN_119: "Closed. Implemented through PR #123 and PR #124.",
 }
@@ -199,9 +194,7 @@ EXPECTED_NESTED_STATUSES = {
         ),
     },
     PLAN_987: {
-        "P9.87-FU-1: Mechanical current-raw-evidence grounding guard": (
-            "Remains open. Plan 9.88 did not resolve this follow-up."
-        ),
+        "P9.87-FU-1: Mechanical current-raw-evidence grounding guard": ("Remains open. Plan 9.88 did not resolve this follow-up."),
         "P9.85-FU-6: Billable failed retry aggregation and unknown transport cost": (
             "Remains open. Plan 9.87 expands retry-wrapper coverage but does not close unresolved "
             "accounting cases. Plan 9.88 did not resolve this follow-up."
@@ -217,7 +210,11 @@ PLAN_11_SUMMARY_EVIDENCE = {
     "Plan 11.4": ("Closed", "PR #91"),
     "Plan 11.5": ("Closed", "PR #95"),
     "Plan 11.6": ("Merged", "PR #97"),
-    "Plan 11.7": ("[Issue #240](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/240)", "owns status and the next gate", "Plan 11.7 v6"),
+    "Plan 11.7": (
+        "[Issue #240](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/240)",
+        "owns status and the next gate",
+        "Plan 11.7 v6",
+    ),
     "Plan 11.8": ("Historical", "Plan 11.12"),
     "Plan 11.9": ("Closed", "PR #123", "PR #124"),
 }
@@ -227,8 +224,7 @@ EXPECTED_SETTLED_STATUSES = {
     "Plan 10.3 frozen-plan status correction (historical)": "Closed",
     "`uv.lock` missing direct dependencies: `keyring`, `redis`, and their transitive chain "
     "(disclosed 2026-07-23 during Plan 10.1 Task 1)": "Closed",
-    "Tools: `SurfaceAuditError` frozen-dataclass CI wart "
-    "(disclosed 2026-07-23 during Plan 10.1 Task 7)": "Closed",
+    "Tools: `SurfaceAuditError` frozen-dataclass CI wart (disclosed 2026-07-23 during Plan 10.1 Task 7)": "Closed",
 }
 EXPECTED_POOL_TABLE_IDENTITIES = (
     ("Live implementation plan registry", 0),
@@ -314,14 +310,10 @@ EXPECTED_FEATURE_SCOPE_TOKENS = {
     "P11-FEAT-IDE": ("Conditional",),
     "Plan 12": ("Post-v1.0",),
 }
-PROMOTED_PLAN_117_STATUS = (
-    "Promoted -> [Plan 11.7 v3](2026-07-29-plan-11-7-p11-feat-zed-resume-implementation_v3.md)"
-)
+PROMOTED_PLAN_117_STATUS = "Promoted -> [Plan 11.7 v3](2026-07-29-plan-11-7-p11-feat-zed-resume-implementation_v3.md)"
 PARTIAL_PLAN_1120_STATUS = "Partially implemented"
 FABRICATED_P11_FU_20_SCHEDULED_TOKEN = "Scheduled — Plan 11.20"
-PROMOTED_PLAN_1121_STATUS = (
-    "Promoted -> [Plan 11.21](archive/2026-08-17-plan-11-21-p11-5-fu-1-otlp-failure-delivery-state.md)"
-)
+PROMOTED_PLAN_1121_STATUS = "Promoted -> [Plan 11.21](archive/2026-08-17-plan-11-21-p11-5-fu-1-otlp-failure-delivery-state.md)"
 ALLOWED_PRIORITIES = frozenset({"HIGH", "MEDIUM", "LOW"})
 
 # Plan 11.29: a record the cutover moved keeps only a pointer in the pool (its identity, its issue and a pinned link to its former
@@ -346,10 +338,14 @@ SUPPLEMENT_RECORD_KEYS = frozenset({"id", "kind", "title", "aliases", "anchors",
 # The hardening records keep their rows in frozen historical tables, so they are mapped to issues in the masterplan's issue map instead of being moved.
 ISSUE_MAP_KINDS = frozenset({"track", "item", "candidate", "obligation"})
 ISSUE_MAP_KEYS = frozenset({"id", "kind", "issue", "parent"})
-ISSUE_MAP_OPTIONAL_KEYS = frozenset({"intake_section"})  # a pool section whose text now lives in the record's issue: the section is a history pointer
+ISSUE_MAP_OPTIONAL_KEYS = frozenset(
+    {"intake_section"}
+)  # a pool section whose text now lives in the record's issue: the section is a history pointer
 HARDENING_ID_PREFIXES = ("HARDENING-TRACK-", "HARDENING-ITEM-", "P11.26-CAND-", "T13-CAND-", "P11.26-UNRUN-")
 DELIVERED_HARDENING_RECORDS = frozenset({"HARDENING-ITEM-LOCKFILE-CI-ENFORCEMENT"})  # delivered before the migration: it has no issue
-ISSUE_MAP_ROW_RE = re.compile(r"^\| `(?P<id>[^`]+)` \| (?P<kind>[a-z]+) \| \[#(?P<issue>\d+)\]\((?P<url>[^)]+)\) \| `(?P<parent>[^`]+)` \|$", re.MULTILINE)
+ISSUE_MAP_ROW_RE = re.compile(
+    r"^\| `(?P<id>[^`]+)` \| (?P<kind>[a-z]+) \| \[#(?P<issue>\d+)\]\((?P<url>[^)]+)\) \| `(?P<parent>[^`]+)` \|$", re.MULTILINE
+)
 FROZEN_CUSTODY_TABLES = ("Plan 11.26 reviewed disposition and remediation custody", "Plan 11.26 Task 13 reviewed duplication disposition")
 MOVED_ENTRY_RE = re.compile(
     r"^\*\*Moved:\*\* tracked in \[#(?P<issue>\d+)\]\((?P<url>[^)]+)\)\. "
@@ -414,17 +410,11 @@ MARKDOWN_FENCE_RE = re.compile(r"^\s*(?P<marker>`{3,}|~{3,})")
 MARKDOWN_TABLE_DELIMITER_CELL_RE = re.compile(r"^:?-{3,}:?$")
 FROZEN_AUTHORITY_ROW_RE = re.compile(
     r"^- `(?P<path>docs/superpowers/(?:plans|specs)/[^`]+\.md)` — SHA-256 "
-    r"`(?P<digest>[A-F0-9]{64})` — "
-    + re.escape(FROZEN_AUTHORITY_MARKER)
-    + r" Live owner: (?P<owner>.+)$",
+    r"`(?P<digest>[A-F0-9]{64})` — " + re.escape(FROZEN_AUTHORITY_MARKER) + r" Live owner: (?P<owner>.+)$",
     re.MULTILINE,
 )
-FIXED_STATUS_RE = re.compile(
-    r"^(?P<token>Open|Partially implemented|Closed|Reviewed disposition)[.:](?:\s|$)"
-)
-PROMOTED_STATUS_RE = re.compile(
-    r"^(?P<token>Promoted -> \[[^\]]+\]\((?P<target>[^)]+)\))[.:](?:\s|$)"
-)
+FIXED_STATUS_RE = re.compile(r"^(?P<token>Open|Partially implemented|Closed|Reviewed disposition)[.:](?:\s|$)")
+PROMOTED_STATUS_RE = re.compile(r"^(?P<token>Promoted -> \[[^\]]+\]\((?P<target>[^)]+)\))[.:](?:\s|$)")
 FU_INDEX_ROW_RE = re.compile(
     rf"^\|\s*`(?P<identity>{FU_ID_BODY})`\s*\|\s*(?P<item>[^|]+?)\s*\|"
     r"\s*(?P<status>.*?)\s*\|\s*(?P<priority>HIGH|MEDIUM|LOW|—)\s*\|"
@@ -494,11 +484,7 @@ def _status_lines_by_owner(text: str) -> tuple[tuple[tuple[str, ...], str], ...]
     for line in text.splitlines():
         fence = MARKDOWN_FENCE_RE.match(line)
         if fence_marker is not None:
-            if (
-                fence is not None
-                and fence.group("marker")[0] == fence_marker[0]
-                and len(fence.group("marker")) >= len(fence_marker)
-            ):
+            if fence is not None and fence.group("marker")[0] == fence_marker[0] and len(fence.group("marker")) >= len(fence_marker):
                 fence_marker = None
             continue
         if fence is not None:
@@ -545,8 +531,7 @@ def _frozen_authority_rows(text: str) -> tuple[tuple[str, str, str], ...]:
     assert heading in text
     section = text.split(heading, 1)[1].split("\n## ", 1)[0]
     return tuple(
-        (match.group("path"), match.group("digest"), match.group("owner").strip())
-        for match in FROZEN_AUTHORITY_ROW_RE.finditer(section)
+        (match.group("path"), match.group("digest"), match.group("owner").strip()) for match in FROZEN_AUTHORITY_ROW_RE.finditer(section)
     )
 
 
@@ -643,7 +628,10 @@ def _prerequisites_plan_bytes(plan_path: Path) -> bytes:
     revision = ":" if environment is not None else "HEAD:"
     result = subprocess.run(
         ["git", "show", revision + plan_path.relative_to(REPO_ROOT).as_posix()],
-        cwd=REPO_ROOT, env=environment, check=True, capture_output=True,
+        cwd=REPO_ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
     )
     return result.stdout
 
@@ -656,9 +644,7 @@ def _assert_prerequisites_table(plan: str, exception: tuple[str, str] | None = N
             continue
         header = _markdown_table_cells(line)
         delimiter = _markdown_table_cells(lines[index + 1])
-        if len(header) != len(delimiter) or not all(
-            MARKDOWN_TABLE_DELIMITER_CELL_RE.fullmatch(cell) for cell in delimiter
-        ):
+        if len(header) != len(delimiter) or not all(MARKDOWN_TABLE_DELIMITER_CELL_RE.fullmatch(cell) for cell in delimiter):
             continue
         assert all(column in header for column in PREREQUISITE_TABLE_COLUMNS)
         rows: list[dict[str, str]] = []
@@ -676,9 +662,7 @@ def _assert_prerequisites_table(plan: str, exception: tuple[str, str] | None = N
             cell = row["If unsatisfied: genuinely hard, or merely unauthorized?"]
             disposition = cell.casefold()
             if satisfied != "yes" and (row[header[0]], cell) != exception:
-                assert disposition.startswith(
-                    ("genuinely hard", "genuinely absent", "merely unauthorized")
-                )
+                assert disposition.startswith(("genuinely hard", "genuinely absent", "merely unauthorized"))
         return
     raise AssertionError("Prerequisites section has no valid Markdown table")
 
@@ -702,8 +686,7 @@ def _post_amendment_plan_paths(name_status: str) -> tuple[Path, ...]:
 
 def _git_name_status_since_prerequisites_amendment() -> str:
     environment = index_environment(REPO_ROOT)
-    revisions = (["--cached", PREREQUISITES_AMENDMENT_COMMIT] if environment is not None
-                 else [f"{PREREQUISITES_AMENDMENT_COMMIT}..HEAD"])
+    revisions = ["--cached", PREREQUISITES_AMENDMENT_COMMIT] if environment is not None else [f"{PREREQUISITES_AMENDMENT_COMMIT}..HEAD"]
     result = subprocess.run(
         [
             "git",
@@ -738,11 +721,7 @@ def _markdown_tables(
         line = lines[index]
         fence = MARKDOWN_FENCE_RE.match(line)
         if fence_marker is not None:
-            if (
-                fence is not None
-                and fence.group("marker")[0] == fence_marker[0]
-                and len(fence.group("marker")) >= len(fence_marker)
-            ):
+            if fence is not None and fence.group("marker")[0] == fence_marker[0] and len(fence.group("marker")) >= len(fence_marker):
                 fence_marker = None
             index += 1
             continue
@@ -762,9 +741,7 @@ def _markdown_tables(
             continue
         header = _markdown_table_cells(line)
         delimiter = _markdown_table_cells(lines[index + 1])
-        if len(delimiter) != len(header) or not all(
-            MARKDOWN_TABLE_DELIMITER_CELL_RE.fullmatch(cell) for cell in delimiter
-        ):
+        if len(delimiter) != len(header) or not all(MARKDOWN_TABLE_DELIMITER_CELL_RE.fullmatch(cell) for cell in delimiter):
             index += 1
             continue
 
@@ -797,11 +774,7 @@ def _h2_section(text: str, title_prefix: str) -> str:
     assert len(matches) == 1
     index, heading = matches[0]
     end = next(
-        (
-            candidate.start()
-            for candidate in headings[index + 1 :]
-            if candidate.group("level") == "##"
-        ),
+        (candidate.start() for candidate in headings[index + 1 :] if candidate.group("level") == "##"),
         len(text),
     )
     return text[heading.end() : end]
@@ -810,10 +783,7 @@ def _h2_section(text: str, title_prefix: str) -> str:
 def _has_semantic_anchor_group(text: str, *anchors: str) -> bool:
     blocks = re.split(r"\n(?=- )|\n\s*\n", text)
     normalized_anchors = tuple(" ".join(anchor.casefold().split()) for anchor in anchors)
-    return any(
-        all(anchor in " ".join(block.casefold().split()) for anchor in normalized_anchors)
-        for block in blocks
-    )
+    return any(all(anchor in " ".join(block.casefold().split()) for anchor in normalized_anchors) for block in blocks)
 
 
 def _contains_anchors_in_order(text: str, *anchors: str) -> bool:
@@ -912,7 +882,9 @@ def _record_of(pointer: Pointer) -> str:
         planned = _manifest()["plan_files"].get(f"docs/superpowers/plans/{link.group('target')}")
         if planned is not None:
             return planned["record"]
-        by_plan_file = {rec["plan_file"]: rec["id"] for rec in _supplement_records().values() if "plan_file" in rec}  # a plan a later batch moved
+        by_plan_file = {
+            rec["plan_file"]: rec["id"] for rec in _supplement_records().values() if "plan_file" in rec
+        }  # a plan a later batch moved
         if link.group("target") in by_plan_file:
             return by_plan_file[link.group("target")]
         number = re.match(r"Plan (\d+(?:\.\d+)*)", pointer.label[1:])  # a plan file the manifest does not list: by its plan number
@@ -983,12 +955,16 @@ def test_every_moved_pointer_names_its_manifest_issue_and_pins_its_former_detail
     for pointer in pointers:
         if pointer.label in _intake_sections():  # a history pointer of an issue-mapped record, pinned at the issue map's commit
             owner = _intake_sections()[pointer.label]
-            assert pointer.kind == "section" and pointer.issue == owner["issue"] and pointer.url == f"{ISSUES_URL}{pointer.issue}", pointer.label
+            assert pointer.kind == "section" and pointer.issue == owner["issue"] and pointer.url == f"{ISSUES_URL}{pointer.issue}", (
+                pointer.label
+            )
             intake_pin = PINNED_DETAIL_RE.match(pointer.pin)
             assert intake_pin is not None and intake_pin["commit"] == _supplement()["issue_map"]["pin_commit"], pointer.pin
             intake_lines = _pool_at(intake_pin["commit"]).splitlines()
             intake_first, intake_last = int(intake_pin["first"]), int(intake_pin["last"])
-            assert 1 <= intake_first <= intake_last <= len(intake_lines) and intake_lines[intake_first - 1] == f"## {pointer.label}", pointer.label
+            assert 1 <= intake_first <= intake_last <= len(intake_lines) and intake_lines[intake_first - 1] == f"## {pointer.label}", (
+                pointer.label
+            )
             intake_seen.add(pointer.label)
             continue
         record_id = _record_of(pointer)
@@ -1080,7 +1056,9 @@ def test_pointer_supplement_is_valid_and_consistent_with_the_manifest_and_the_pi
             if record["kind"] != "plan":  # a plan row is identified by its linked plan file and stays with the pointer test
                 # The declared pointers must be the source's actual obligations at the pin: an entry heading and a quoted-identity row
                 # exist exactly when "entry" and "row" are declared.
-                assert _source_obligations(pinned_pool, record["id"]) == ("entry" in record["pointers"], "row" in record["pointers"]), record["id"]
+                assert _source_obligations(pinned_pool, record["id"]) == ("entry" in record["pointers"], "row" in record["pointers"]), (
+                    record["id"]
+                )
 
 
 def test_hardening_issue_map_is_complete_canonical_projected_and_the_frozen_custody_tables_are_unchanged() -> None:
@@ -1110,7 +1088,9 @@ def test_hardening_issue_map_is_complete_canonical_projected_and_the_frozen_cust
         assert ISSUE_MAP_KEYS <= set(record) <= ISSUE_MAP_KEYS | ISSUE_MAP_OPTIONAL_KEYS, record.get("id")
         assert record["kind"] in ISSUE_MAP_KINDS, record["id"]
         assert (record["kind"], record["parent"]) == (applicable[record["id"]]["kind"], applicable[record["id"]]["parent"]), record["id"]
-        if "intake_section" in record:  # the pinned pool has that section; the live pool has turned it into a history pointer (checked with the pointers)
+        if (
+            "intake_section" in record
+        ):  # the pinned pool has that section; the live pool has turned it into a history pointer (checked with the pointers)
             assert f"## {record['intake_section']}" in pool_at_pin.splitlines(), record["id"]
         assert isinstance(record["issue"], int) and record["issue"] > 0, record["id"]
         assert record["issue"] not in taken and record["issue"] not in seen, record["id"]
@@ -1130,10 +1110,7 @@ def test_hardening_issue_map_is_complete_canonical_projected_and_the_frozen_cust
 def test_immutable_documents_match_approved_digests_after_archival() -> None:
     # Looked up by file name and read from the index (the committed blob once committed), so a
     # later move into archive/ keeps the pin; the bytes themselves must never change.
-    actual = {
-        path: _head_blob_sha256(repo_relative(doc_path(path)), revision="")
-        for path in PROTECTED_BLOB_SHA256
-    }
+    actual = {path: _head_blob_sha256(repo_relative(doc_path(path)), revision="") for path in PROTECTED_BLOB_SHA256}
 
     assert actual == PROTECTED_BLOB_SHA256
 
@@ -1181,9 +1158,7 @@ def test_publication_plan_custody_is_a_real_indexed_pool_entry() -> None:
     ):
         assert anchor in body
 
-    tables = {
-        identity: rows for identity, _header, rows in _markdown_tables(pool)
-    }
+    tables = {identity: rows for identity, _header, rows in _markdown_tables(pool)}
     followup_rows = tables[("Follow-up status index", 0)]
     row = next(row for row in followup_rows if row["ID"] == "`P11-FU-27`")
     assert row["Priority"] == "MEDIUM"
@@ -1202,11 +1177,7 @@ def test_nested_statuses_in_plan_987_remain_exact() -> None:
 
 
 def test_document_status_accepts_charter_status_and_only_that_depth_two_owner() -> None:
-    charter = (
-        "# Plan 11 v1.0 Milestone Charter\n\n"
-        "## Status and baseline\n\n"
-        "**Status:** Ratified sentinel.\n"
-    )
+    charter = "# Plan 11 v1.0 Milestone Charter\n\n## Status and baseline\n\n**Status:** Ratified sentinel.\n"
     non_charter = "# Another document\n\n## Status and baseline\n\n**Status:** Nested sentinel.\n"
 
     assert _document_status(charter) == "Ratified sentinel."
@@ -1244,12 +1215,8 @@ def test_plan_versioning_uses_forward_only_semantic_anchor_groups() -> None:
     assert _has_semantic_anchor_group(agents, "XYZ.md", "XYZ_v2.md", "XYZ_v3.md")
     assert _has_semantic_anchor_group(agents, "_v1", "_v2", "immutable")
     assert _has_semantic_anchor_group(agents, "consolidated backlog", "live version")
-    assert _has_semantic_anchor_group(
-        agents, "going forward", "do not create", "amendment documents"
-    )
-    assert _has_semantic_anchor_group(
-        agents, "historical amendment documents", "not retroactively renamed", "archive"
-    )
+    assert _has_semantic_anchor_group(agents, "going forward", "do not create", "amendment documents")
+    assert _has_semantic_anchor_group(agents, "historical amendment documents", "not retroactively renamed", "archive")
     assert _has_semantic_anchor_group(
         agents,
         "archive/evidence-handoff-risk-bearing-slice-implementation.md",
@@ -1617,9 +1584,7 @@ def test_a2a_ledger_row_records_not_shipped_state() -> None:
     assert "No ordinary Optimus" in row and "runtime import" in row
     assert A2A_NOT_SHIPPED_VERBATIM in row
     assert "[closure plan `_v3`](evidence-handoff-a2a-not-shipped-closure_v3.md)" in row
-    assert (
-        "[remediation-scoping contract](../../specs/evidence-handoff-a2a-ledger-remediation-scoping.md)"
-    ) in row
+    assert ("[remediation-scoping contract](../../specs/evidence-handoff-a2a-ledger-remediation-scoping.md)") in row
     for doc in A2A_BACKTICK_ONLY_REVIEW_DOCS:
         assert f"`{doc}`" in row
         assert f"]({doc})" not in row
@@ -1627,11 +1592,7 @@ def test_a2a_ledger_row_records_not_shipped_state() -> None:
         assert f"`{slice_id}`" in row
     assert A2A_LEDGER_DESIGN.is_file()
 
-    header_line = next(
-        line
-        for line in pool_text.splitlines()
-        if line.strip() == "| Identity | State | Priority | Scope detail |"
-    )
+    header_line = next(line for line in pool_text.splitlines() if line.strip() == "| Identity | State | Priority | Scope detail |")
     assert header_line.count("Priority") == 1
 
     non_medium: dict[str, str] = {}
@@ -1719,10 +1680,7 @@ def test_adjacent_custody_rows_reflect_restored_dual_ownership() -> None:
     assert "integrity guards belong at operation entry" not in design_refresh_row
     assert "Restate the local store ladder as Docker Desktop PostgreSQL" in design_refresh_row
     assert "wslc removed" in design_refresh_row
-    assert (
-        "read-path verification only covers the unread range behind confirmed cursors"
-        in design_refresh_row
-    )
+    assert "read-path verification only covers the unread range behind confirmed cursors" in design_refresh_row
     assert "Session protocol admission is Option A" in design_refresh_row
     assert "EVIDENCE-HANDOFF-FEAT-LEDGER-INTEGRITY-BOUNDARY" in design_refresh_row
     assert "remains on this agenda" not in design_refresh_row
@@ -1849,26 +1807,20 @@ def test_a2a_ledger_chain_break_recovery_and_rollback_residual_are_explicit(desi
 def test_every_optimus_pool_entry_has_one_canonical_status() -> None:
     pool_text = _read(OPTIMUS_POOL)
     entries = _entry_sections(pool_text)
-    indexed_headings = {
-        f"{identity}: {item}" for identity, (item, _status) in _fu_index_rows(pool_text).items()
-    }
+    indexed_headings = {f"{identity}: {item}" for identity, (item, _status) in _fu_index_rows(pool_text).items()}
     settled_headings = set(_settled_index_rows(pool_text))
 
     assert indexed_headings.isdisjoint(settled_headings)
     assert indexed_headings | settled_headings == set(entries)
     assert all(_entry_state(body) for body in entries.values())
     # A moved record is a pointer in both places or in neither: its index row says Moved exactly when its entry is a pointer.
-    moved_rows = {
-        f"{identity}: {item}" for identity, (item, status) in _fu_index_rows(pool_text).items() if status == MOVED
-    }
+    moved_rows = {f"{identity}: {item}" for identity, (item, status) in _fu_index_rows(pool_text).items() if status == MOVED}
     assert moved_rows == {heading for heading, body in entries.items() if _is_moved_entry(body)}
 
 
 def test_p996_aggregate_uses_canonical_closed_status() -> None:
     pool_text = _read(OPTIMUS_POOL)
-    section = pool_text.split("## P9.96 Task 9 Disclosed Follow-Ups", 1)[1].split(
-        "\n## Closed Historical Follow-Ups", 1
-    )[0]
+    section = pool_text.split("## P9.96 Task 9 Disclosed Follow-Ups", 1)[1].split("\n## Closed Historical Follow-Ups", 1)[0]
 
     assert _status_token(section) == "Closed"
 
@@ -1910,10 +1862,7 @@ def test_pool_tables_have_collision_safe_identities_and_valid_priority_cells() -
 
 
 def test_priority_seed_preserves_only_approved_non_medium_values() -> None:
-    tables = {
-        identity: (header, rows)
-        for identity, header, rows in _markdown_tables(_read(OPTIMUS_POOL))
-    }
+    tables = {identity: (header, rows) for identity, header, rows in _markdown_tables(_read(OPTIMUS_POOL))}
     followup_header, followup_rows = tables[("Follow-up status index", 0)]
 
     assert followup_header == (
@@ -1927,11 +1876,9 @@ def test_priority_seed_preserves_only_approved_non_medium_values() -> None:
     moved = _moved_records()
     # The priorities still kept in the pool are the unmoved rows'; a moved row keeps none (the issue has it).
     followup_priorities = {row["ID"].strip("`"): row["Priority"] for row in followup_rows if row["Status"] != MOVED}
-    assert {
-        identity: priority
-        for identity, priority in followup_priorities.items()
-        if priority != "MEDIUM"
-    } == {identity: priority for identity, priority in EXPECTED_NON_MEDIUM_PRIORITIES.items() if identity not in moved}
+    assert {identity: priority for identity, priority in followup_priorities.items() if priority != "MEDIUM"} == {
+        identity: priority for identity, priority in EXPECTED_NON_MEDIUM_PRIORITIES.items() if identity not in moved
+    }
     # The approved seed of a moved follow-up is the value the sealed manifest migrated, not the issue's current priority.
     assert {
         identity: record["priority"]
@@ -1944,14 +1891,10 @@ def test_priority_seed_preserves_only_approved_non_medium_values() -> None:
         "HARDENING-FEAT-RUNTIME-QUALITY": "HIGH",
     }
     assert {
-        row["Identity"].strip("`"): row["Priority"]
-        for row in feature_rows
-        if row["Status"] != MOVED and row["Priority"] == "HIGH"
+        row["Identity"].strip("`"): row["Priority"] for row in feature_rows if row["Status"] != MOVED and row["Priority"] == "HIGH"
     } == {identity: priority for identity, priority in expected_high_features.items() if identity not in moved}
     assert {
-        identity: record["priority"]
-        for identity, record in moved.items()
-        if record["kind"] == "feature" and record["priority"] == "HIGH"
+        identity: record["priority"] for identity, record in moved.items() if record["kind"] == "feature" and record["priority"] == "HIGH"
     } == {identity: priority for identity, priority in expected_high_features.items() if identity in moved}
     assert all(
         row["Priority"] in {"MEDIUM", "LOW"}
@@ -1969,9 +1912,7 @@ def test_priority_seed_preserves_only_approved_non_medium_values() -> None:
     # A moved evidence feature keeps no priority here (its issue has it), as in the assertions above; the placeholder is checked for every table by the priority-cell test.
     evidence_rows = tables[("Evidence and handoff feature registry", 0)][1]
     assert {
-        row["Identity"].strip("`"): row["Priority"]
-        for row in evidence_rows
-        if row["Priority"] != "MEDIUM" and MOVED not in row.values()
+        row["Identity"].strip("`"): row["Priority"] for row in evidence_rows if row["Priority"] != "MEDIUM" and MOVED not in row.values()
     } == {"EVIDENCE-HANDOFF-FEAT-CREDENTIAL-LIFECYCLE": "HIGH"}
 
 
@@ -1980,10 +1921,7 @@ def test_priority_is_authored_only_in_table_cells() -> None:
 
 
 def test_feature_status_is_canonical_and_state_prose_lives_in_scope_detail() -> None:
-    tables = {
-        identity: (header, rows)
-        for identity, header, rows in _markdown_tables(_read(OPTIMUS_POOL))
-    }
+    tables = {identity: (header, rows) for identity, header, rows in _markdown_tables(_read(OPTIMUS_POOL))}
     header, rows = tables[("Feature slices", 0)]
 
     assert header == ("Identity", "Status", "Priority", "Scope detail")
@@ -1998,9 +1936,9 @@ def test_feature_status_is_canonical_and_state_prose_lives_in_scope_detail() -> 
         if identity not in moved:
             assert all(token in scopes[identity] for token in expected_tokens)
     # What was recorded at the move: a moved feature's status and scope detail at the pinned base (history, not its state now).
-    pinned_header, pinned_rows = {
-        identity: (header, rows) for identity, header, rows in _markdown_tables(_pool_at_cutover_base())
-    }[("Feature slices", 0)]
+    pinned_header, pinned_rows = {identity: (header, rows) for identity, header, rows in _markdown_tables(_pool_at_cutover_base())}[
+        ("Feature slices", 0)
+    ]
     assert pinned_header == header
     assert {row["Identity"].strip("`"): row["Status"] for row in pinned_rows} == EXPECTED_FEATURE_STATUS
     pinned_scopes = {row["Identity"].strip("`"): row["Scope detail"] for row in pinned_rows}
@@ -2013,11 +1951,7 @@ def test_plan_11_26_runtime_audit_is_archived_while_remediation_custody_stays_op
     pool = _read(OPTIMUS_POOL)
     tables = {identity: rows for identity, _header, rows in _markdown_tables(pool)}
     registry_rows = tables[("Live implementation plan registry", 0)]
-    plan_rows = [
-        row
-        for row in registry_rows
-        if Path(PLAN_1126_IMPLEMENTATION_LINK).name in row["Plan"]
-    ]
+    plan_rows = [row for row in registry_rows if Path(PLAN_1126_IMPLEMENTATION_LINK).name in row["Plan"]]
 
     assert plan_rows == []
 
@@ -2034,11 +1968,7 @@ def test_plan_11_26_runtime_audit_is_archived_while_remediation_custody_stays_op
 def test_hardening_masterplan_status_is_parent_owned_and_candidate_tables_are_historical() -> None:
     pool = _read(OPTIMUS_POOL)
     tables = {identity: rows for identity, _header, rows in _markdown_tables(pool)}
-    feature_rows = [
-        row
-        for row in tables[("Feature slices", 0)]
-        if row["Identity"].strip("`") == "HARDENING-FEAT-RUNTIME-QUALITY"
-    ]
+    feature_rows = [row for row in tables[("Feature slices", 0)] if row["Identity"].strip("`") == "HARDENING-FEAT-RUNTIME-QUALITY"]
 
     # The feature is a pointer to its issue now: the pool row carries no status or priority, and the issue is the manifest's.
     feature_issue = _moved_records()["HARDENING-FEAT-RUNTIME-QUALITY"]["target_issue"]
@@ -2099,9 +2029,7 @@ def test_plan_11_26_hypothesis_scope_authority_and_dispositions_cover_h1_through
         assert record["baseline_scope"] == registered[hypothesis_id]
 
     dispositions = {
-        finding["finding_id"].split("-", 1)[0]: finding
-        for finding in audit["findings"]
-        if finding["finding_id"].startswith(("H1-", "H2-"))
+        finding["finding_id"].split("-", 1)[0]: finding for finding in audit["findings"] if finding["finding_id"].startswith(("H1-", "H2-"))
     }
     assert set(records) | set(dispositions) == set(registered)
     assert dispositions["H1"]["classification"] == "SUPERSEDED"
@@ -2109,9 +2037,7 @@ def test_plan_11_26_hypothesis_scope_authority_and_dispositions_cover_h1_through
     assert dispositions["H2"]["classification"] == "SUPERSEDED"
     assert dispositions["H2"]["baseline_scope"] == registered["H2"]
     assert dispositions["H2"]["owner"] == "P11-FEAT-ZED-RESUME"
-    expected_intake_digest = hashlib.sha256(
-        json.dumps(baseline, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    expected_intake_digest = hashlib.sha256(json.dumps(baseline, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
     assert records["H10"]["binding_presence"]["intake_digest"] == expected_intake_digest
     assert dispositions["H2"]["evidence"] == records["H10"]["content_free_evidence"]
 
@@ -2131,10 +2057,7 @@ def test_plan_11_26_telemetry_precision_findings_do_not_widen_observation_values
     assert "CLEAN_NOT_STORED" in clean_semantics["ruling"]
 
     telemetry = next(record for record in audit["evidence_records"] if record["hypothesis_id"] == "H8")
-    observed_results = {
-        observation["overall_result"]
-        for observation in telemetry["redaction_observations"]["rows"]
-    }
+    observed_results = {observation["overall_result"] for observation in telemetry["redaction_observations"]["rows"]}
     assert observed_results == {"CLEAN", "LEAKED"}
 
 
@@ -2168,11 +2091,7 @@ def test_plan_11_26_candidates_are_ranked_and_unrun_owners_remain_distinct() -> 
         "P11.26-CAND-4-QUEUE-BACKPRESSURE",
         "P11.26-CAND-5-REPEATABILITY-ATTRIBUTION",
     )
-    assert tuple(
-        identity
-        for identity, row in by_identity.items()
-        if row["Kind"] == "Candidate"
-    ) == candidate_ids
+    assert tuple(identity for identity, row in by_identity.items() if row["Kind"] == "Candidate") == candidate_ids
     assert tuple(by_identity[identity]["Rank"] for identity in candidate_ids) == (
         "1",
         "2",
@@ -2209,13 +2128,9 @@ def test_plan_11_26_task13_custody_is_separate_accepted_and_reproducible() -> No
     audit = json.loads(PLAN_1126_DUPLICATION_AUDIT.read_text(encoding="utf-8"))
 
     expected = audit["remediation_candidates"]
-    assert [row["Identity"].strip("`") for row in rows] == [
-        candidate["candidate_id"] for candidate in expected
-    ]
+    assert [row["Identity"].strip("`") for row in rows] == [candidate["candidate_id"] for candidate in expected]
     assert [int(row["Rank"]) for row in rows] == [candidate["rank"] for candidate in expected]
-    assert [int(row["Surface"]) for row in rows] == [
-        candidate["latent_surface_closed"] for candidate in expected
-    ]
+    assert [int(row["Surface"]) for row in rows] == [candidate["latent_surface_closed"] for candidate in expected]
     assert all(row["Disposition"] == "`ACCEPTED_OPEN`" for row in rows)
     assert all(row["Owner-to-be"] for row in rows)
     assert all(row["Next gate"] for row in rows)
@@ -2284,9 +2199,7 @@ def test_every_relative_optimus_pool_link_resolves() -> None:
 
 def _promoted_tokens(pool_text: str) -> tuple[str, ...]:
     return tuple(
-        token
-        for token in (_entry_state(body) for body in _entry_sections(pool_text).values())
-        if token.startswith("Promoted -> ")
+        token for token in (_entry_state(body) for body in _entry_sections(pool_text).values()) if token.startswith("Promoted -> ")
     )
 
 
@@ -2451,10 +2364,7 @@ def test_archived_product_pool_retains_its_historical_document_inventory() -> No
     pool_text = _read(PRODUCT_POOL)
     ownership_section = pool_text.split("## Product-owned documents temporarily hosted in Optimus", 1)[1].split("\n## ", 1)[0]
     listed_docs = frozenset(re.findall(r"`(docs/superpowers/(?:plans|specs)/[^`]+\.md)`", ownership_section))
-    expected_historical_docs = {
-        path.replace("docs/superpowers/plans/archive/", "docs/superpowers/plans/")
-        for path in PRODUCT_OWNED_DOCS
-    }
+    expected_historical_docs = {path.replace("docs/superpowers/plans/archive/", "docs/superpowers/plans/") for path in PRODUCT_OWNED_DOCS}
 
     assert listed_docs == expected_historical_docs
     assert all(doc_path(path).is_file() for path in PRODUCT_OWNED_DOCS)
@@ -2560,9 +2470,7 @@ def test_plan_1116_terminal_partial_outcome_keeps_distinct_followup_custody() ->
     assert _lane_state(fu19_status) in {"scheduled", "closed"}
     assert "Plan 11.16" in p11_fu_7
     assert "terminal partial outcome" in p11_fu_7
-    assert _has_semantic_anchor_group(
-        p11_fu_7, "future Windows", "coverage-flake closure lane"
-    )
+    assert _has_semantic_anchor_group(p11_fu_7, "future Windows", "coverage-flake closure lane")
     assert "Plan 11.16" in p11_fu_19
     assert "P11-FU-19" not in fu7_row["Evidence"]
     assert "P11-FU-7" not in fu19_row["Evidence"]
@@ -2592,9 +2500,7 @@ def test_plan_1118_current_docs_close_p11_fu_10() -> None:
     entries = _entry_sections(pool)
     p11_fu_10_entry = entries["P11-FU-10: Complete ACP Error-Code Registry Audit"]
     p11_fu_10_status = _status_token(p11_fu_10_entry)
-    frozen_plan_117_text = _read(
-        doc_path("2026-07-29-plan-11-7-p11-feat-zed-resume-implementation.md")
-    )
+    frozen_plan_117_text = _read(doc_path("2026-07-29-plan-11-7-p11-feat-zed-resume-implementation.md"))
 
     assert "ACP callers receive JSON-RPC code `-32910`" in readme
     assert "ACP callers receive JSON-RPC code `-32002`" not in readme
@@ -2627,9 +2533,7 @@ def test_p11_fu_20_is_partial_and_owned_by_live_blocked_plan_1123() -> None:
     heading = f"P11-FU-20: {item}"
     body = entries[heading]
     detail_status = _status_token(body)
-    status_line = next(
-        match.group("value").strip() for match in STATUS_LINE_RE.finditer(body)
-    )
+    status_line = next(match.group("value").strip() for match in STATUS_LINE_RE.finditer(body))
     index_row = next(row for row in followup_rows if row["ID"] == "`P11-FU-20`")
 
     assert item == "Attach per-server catalog/authorizer to session tool service for real one-call issuance"
@@ -2648,11 +2552,7 @@ def test_p11_fu_20_is_partial_and_owned_by_live_blocked_plan_1123() -> None:
     assert index_status != "Closed"
     assert detail_status != "Closed"
     assert not status_line.startswith("Closed")
-    task6_only_closure = (
-        (index_status == "Closed" or detail_status == "Closed")
-        and "Task 6" in body
-        and "Plan 11.20" not in index_status
-    )
+    task6_only_closure = (index_status == "Closed" or detail_status == "Closed") and "Task 6" in body and "Plan 11.20" not in index_status
     assert not task6_only_closure
     assert "Plan 11.20 is a terminal intermediate slice" in body
     assert _has_semantic_anchor_group(body, "Live", "Plan 11.23", "supersedes")
@@ -2743,9 +2643,7 @@ def _issue_only_plan_pointers(text: str, plans_root: Path = PLANS_ROOT) -> tuple
 
 def _issue_only_registry_fixture(*rows: str) -> str:
     return (
-        "## Live implementation plan registry\n\n"
-        "| Plan | State | Backlog owner | Next gate |\n"
-        "|---|---|---|---|\n" + "\n".join(rows) + "\n"
+        "## Live implementation plan registry\n\n| Plan | State | Backlog owner | Next gate |\n|---|---|---|---|\n" + "\n".join(rows) + "\n"
     )
 
 
@@ -2760,9 +2658,7 @@ def test_issue_only_plan_pointer_accepts_distinct_existing_plans(tmp_path: Path)
         f"| [New](new-plan.md) | — | — | [#350]({ISSUES_URL}350) |",
         f"| [Second](second.md) | — | — | [#351]({ISSUES_URL}351) |",
     )
-    assert _issue_only_plan_pointers(_issue_only_registry_fixture(*rows), tmp_path) == (
-        ("new-plan.md", 350), ("second.md", 351)
-    )
+    assert _issue_only_plan_pointers(_issue_only_registry_fixture(*rows), tmp_path) == (("new-plan.md", 350), ("second.md", 351))
 
 
 @pytest.mark.parametrize(

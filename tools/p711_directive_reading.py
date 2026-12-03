@@ -30,7 +30,9 @@ if str(ROOT) not in sys.path:  # run as a script: make the repository's `tools` 
 from tools.tracked_repository_files import tracked_repository_files  # noqa: E402
 
 HEX = "0" * 64
-_KEYWORD_LINE = re.compile(r"(?m)^[ \t]*(?:[-*+][ \t]+)?(?:READ|WRITE|EDIT|OUTLINE|LIST|SYMBOLS|SEARCH|TEST|MCP_LIST|MCP_CALL|OBSERVE:|ANSWER:)")
+_KEYWORD_LINE = re.compile(
+    r"(?m)^[ \t]*(?:[-*+][ \t]+)?(?:READ|WRITE|EDIT|OUTLINE|LIST|SYMBOLS|SEARCH|TEST|MCP_LIST|MCP_CALL|OBSERVE:|ANSWER:)"
+)
 _FENCED_BLOCK = re.compile(r"(?ms)^```[^\n]*\n(.*?)^```")
 _MAX_LITERAL = 20_000
 _GENERATED = 600
@@ -49,11 +51,13 @@ REVIEW_CASES = {
     "spaced-quoted-edit": f'EDIT "New folder (2)/a.py" base_sha256={HEX}\n<<<<<<< OLD\nx\n======= NEW\ny\n>>>>>>> END\n',
     "base-named-file": f'EDIT "a.py base_sha256={HEX}"\n<<<<<<< OLD\nx\n======= NEW\ny\n>>>>>>> END\n',
     "codex-f1": (
-        'READ observed.py\nx\rREAD "a.py"\n\vWRITE decoy\nEDIT target.py base_sha256=' + HEX
+        'READ observed.py\nx\rREAD "a.py"\n\vWRITE decoy\nEDIT target.py base_sha256='
+        + HEX
         + "\r<<<<<<< OLD\rold\r======= NEW\rnew\r>>>>>>> END\n"
     ),
     "codex-f1-spaced": (
-        'READ observed.py\nx\rREAD "a b.py"\n\vWRITE decoy\nEDIT target.py base_sha256=' + HEX
+        'READ observed.py\nx\rREAD "a b.py"\n\vWRITE decoy\nEDIT target.py base_sha256='
+        + HEX
         + "\r<<<<<<< OLD\rold\r======= NEW\rnew\r>>>>>>> END\n"
     ),
     "codex-f2-bullet-crlf": '```\r\nWRITE g.md\r\ntext\r\n\r\n- READ "my notes.md"\r\n```',
@@ -88,7 +92,7 @@ def corpus() -> dict[str, str]:
     for path in (path for path in tracked if path.suffix == ".py" and path.parts[len(ROOT.parts)] == "tests"):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
+        except SyntaxError, UnicodeDecodeError:
             continue
         pieces = {id(value) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for value in node.values}
         for node in ast.walk(tree):
@@ -102,9 +106,42 @@ def corpus() -> dict[str, str]:
             if _KEYWORD_LINE.search(block) and len(block) <= _MAX_LITERAL:
                 cases.setdefault(f"doc:{hashlib.sha256(block.encode('utf-8')).hexdigest()[:16]}", block)
     rng = random.Random(711)
-    heads = ["READ", "WRITE", "EDIT", "TEST", "OUTLINE", "LIST", "SYMBOLS", "SEARCH", "READ:", "OBSERVE:", "ANSWER:", "- READ", "* WRITE", "MCP_LIST"]
-    paths = ["a.py", "a b.py", '"a b.py"', '"a.py"', '" a.py"', "New folder (2)/a.py", '"New folder (2)/a.py"', "a.py  # new", '"a.py" # x',
-             '"a b.py', '""', "docs/x.md", "a\tb.py", '"a  b.py"', f"a.py base_sha256={HEX}", f'"a b.py" base_sha256={HEX}', "x#bytes=0:4", '"x y"#bytes=0:4']
+    heads = [
+        "READ",
+        "WRITE",
+        "EDIT",
+        "TEST",
+        "OUTLINE",
+        "LIST",
+        "SYMBOLS",
+        "SEARCH",
+        "READ:",
+        "OBSERVE:",
+        "ANSWER:",
+        "- READ",
+        "* WRITE",
+        "MCP_LIST",
+    ]
+    paths = [
+        "a.py",
+        "a b.py",
+        '"a b.py"',
+        '"a.py"',
+        '" a.py"',
+        "New folder (2)/a.py",
+        '"New folder (2)/a.py"',
+        "a.py  # new",
+        '"a.py" # x',
+        '"a b.py',
+        '""',
+        "docs/x.md",
+        "a\tb.py",
+        '"a  b.py"',
+        f"a.py base_sha256={HEX}",
+        f'"a b.py" base_sha256={HEX}',
+        "x#bytes=0:4",
+        '"x y"#bytes=0:4',
+    ]
     blanks = [" ", "\t", "  ", " \t"]
     bodies = ["x = 1", "", "READ inside body", 'READ "in body.md"', "<<<<<<< OLD", "old", "======= NEW", "new", ">>>>>>> END", "```"]
     ends = ["\n", "\r\n", "\r", "\v", "\x85"]
@@ -126,7 +163,10 @@ def _outcome(call) -> str:
 
 def reading(text: str, d, p, **plan_options) -> dict[str, str]:
     """How the directives module `d` and planning module `p` read one input; `plan_options` go to parse_agent_plan."""
-    out = {f"plan:{base}": _outcome(lambda base=base: d.parse_agent_plan(text, edit_base=base, **plan_options)) for base in ("any", "forbidden", "required")}
+    out = {
+        f"plan:{base}": _outcome(lambda base=base: d.parse_agent_plan(text, edit_base=base, **plan_options))
+        for base in ("any", "forbidden", "required")
+    }
     out["turn"] = _outcome(lambda: p.parse_planning_turn(text))
     out["turn:index"] = _outcome(lambda: p.parse_planning_turn(text, index_tools=True))
     out["index"] = _outcome(lambda: d.parse_index_tool_reply(text))
@@ -164,10 +204,17 @@ def main(argv: list[str] | None = None) -> int:
             "source": "origin/main 5c8f719 src/optimus/agent/directives.py and planning_loop.py, read by tools/p711_directive_reading.py",
             # Every input, and each reading this branch changes in full, main's and the branch's. The unchanged readings
             # are main's whole reading minus these, pinned by `readings_sha256` in the test.
-            "cases": {name: {"input": inputs[name],
-                             "changed": {key: {"main": main_run[name][key], "branch": value}
-                                         for key, value in branch_run[name].items() if value != main_run[name][key]}}
-                      for name in inputs},
+            "cases": {
+                name: {
+                    "input": inputs[name],
+                    "changed": {
+                        key: {"main": main_run[name][key], "branch": value}
+                        for key, value in branch_run[name].items()
+                        if value != main_run[name][key]
+                    },
+                }
+                for name in inputs
+            },
         }
         args.out.write_bytes((json.dumps(merged, ensure_ascii=True, indent=1, sort_keys=True) + "\n").encode("ascii"))  # LF on every host
         print(f"main readings_sha256: {readings_sha256({name: main_run[name] for name in inputs})}")

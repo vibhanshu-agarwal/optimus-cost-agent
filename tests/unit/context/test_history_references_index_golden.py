@@ -38,8 +38,13 @@ def _stable(value):
 def _digest(workspace: Path, task: str, selection_text: str) -> str:
     turn = _session(workspace, _Storage()).turn()
     result = _assemble(turn, task=task, selection_text=selection_text)
-    facts = {"text": result.text.replace(str(workspace), "<root>"), "required": list(result.prioritized_paths), "sha256s": dict(result.file_sha256s),
-             "stop": result.blocking_stop_reason, "manifest": _stable(turn.manifest)}
+    facts = {
+        "text": result.text.replace(str(workspace), "<root>"),
+        "required": list(result.prioritized_paths),
+        "sha256s": dict(result.file_sha256s),
+        "stop": result.blocking_stop_reason,
+        "manifest": _stable(turn.manifest),
+    }
     return "sha256:" + hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 

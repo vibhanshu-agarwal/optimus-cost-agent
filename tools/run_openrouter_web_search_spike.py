@@ -113,11 +113,7 @@ def _post_chat(*, api_key: str, query: str, plugin: dict[str, Any]) -> dict[str,
                 "url": citation.get("url"),
                 "title": citation.get("title"),
                 "content_chars": len(content) if isinstance(content, str) else 0,
-                "content_sha256": (
-                    hashlib.sha256(content.encode("utf-8")).hexdigest()
-                    if isinstance(content, str) and content
-                    else None
-                ),
+                "content_sha256": (hashlib.sha256(content.encode("utf-8")).hexdigest() if isinstance(content, str) and content else None),
                 "start_index": citation.get("start_index"),
                 "end_index": citation.get("end_index"),
             }
@@ -214,9 +210,7 @@ def main() -> int:
         query="What is the current stable Python release? Return a very short answer with sources.",
         plugin={"id": "web", "max_results": MAX_RESULTS},
     )
-    filter_query = (
-        "What does pathlib.Path.read_text do? Use the official Python documentation as the source."
-    )
+    filter_query = "What does pathlib.Path.read_text do? Use the official Python documentation as the source."
     include_probe = _post_chat(
         api_key=api_key,
         query=filter_query,
@@ -228,11 +222,7 @@ def main() -> int:
         plugin={"id": "web", "max_results": MAX_RESULTS, "exclude_domains": ["docs.python.org"]},
     )
 
-    include_urls = [
-        annotation.get("url")
-        for annotation in include_probe["annotations"]
-        if isinstance(annotation.get("url"), str)
-    ]
+    include_urls = [annotation.get("url") for annotation in include_probe["annotations"] if isinstance(annotation.get("url"), str)]
     if not include_urls:
         raise RuntimeError("include-domain probe returned no extractable citation")
     try:
@@ -262,15 +252,11 @@ def main() -> int:
         "domain_measurements": {
             "include_annotation_count": include_probe["annotation_count"],
             "include_violations": sum(
-                1
-                for annotation in include_probe["annotations"]
-                if not _matches_domain(annotation.get("url"), "docs.python.org")
+                1 for annotation in include_probe["annotations"] if not _matches_domain(annotation.get("url"), "docs.python.org")
             ),
             "exclude_annotation_count": exclude_probe["annotation_count"],
             "exclude_violations": sum(
-                1
-                for annotation in exclude_probe["annotations"]
-                if _matches_domain(annotation.get("url"), "docs.python.org")
+                1 for annotation in exclude_probe["annotations"] if _matches_domain(annotation.get("url"), "docs.python.org")
             ),
         },
     }

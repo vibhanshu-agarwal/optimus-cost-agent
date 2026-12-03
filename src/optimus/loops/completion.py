@@ -45,6 +45,7 @@ class GatewayCompletionEvaluator:
     :ivar workspace_root: Optional path to the workspace root directory, if applicable.
     :type workspace_root: str | Path | None
     """
+
     def __init__(
         self,
         *,
@@ -130,7 +131,4 @@ def _sanitize_prompt_evidence(evidence: dict[str, str], *, workspace_root: str |
     redacted = redact_for_telemetry(evidence)
     if not isinstance(redacted, dict):
         return {}
-    return {
-        str(key): sanitize_workspace_text(str(value), workspace_root=workspace_root)
-        for key, value in redacted.items()
-    }
+    return {str(key): sanitize_workspace_text(str(value), workspace_root=workspace_root) for key, value in redacted.items()}

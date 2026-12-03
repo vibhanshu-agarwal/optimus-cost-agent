@@ -36,7 +36,9 @@ from tools.plan12_memory import m2b_score as sc
 LaunchRefused = m2b.LaunchRefused
 CONTRACT: Final = "reports/plan12-memory-m2c/evaluation-contract.json"
 CASES: Final = "reports/plan12-memory-m2c/cases.json"
-SEALED_CASES_SHA256: Final = "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c"  # pragma: allowlist secret - a content digest
+SEALED_CASES_SHA256: Final = (
+    "hex:0f4e7b4e3591592e732f6fc9815b3cba112db7853443c1ec5754f0168ccd526c"  # pragma: allowlist secret - a content digest
+)
 M2B_CASES: Final = m2b.CASES  # the over-ceiling probe (QO1) comes from Plan 12.14's sealed cases, read from their own sealed bytes
 PROBE_CASE: Final = "QO1"  # a direct summary of a file over C: with the outline dormant, a visible refusal and no send
 PROBE_STOP: Final = "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
@@ -50,12 +52,19 @@ RELEASE_CAPS: Final = {"base": Decimal("0.75"), "optional": Decimal("0.25")}  # 
 RELEASE_SCHEMA: Final = "plan12-memory-m2c.release.v1"
 G2_SCHEMA: Final = "plan12-memory-m2c.gate-g2.v1"
 PAID_SCHEMA: Final = "plan12-memory-m2c.paid-attempts.v1"
-PINNED_FILES: Final = ("tools/plan12_memory/m2b_paid.py", "tools/plan12_memory/m2b_launch.py", "tools/plan12_memory/m2c_launch.py",
-                       "tools/plan12_memory/m2b_score.py", "tools/plan12_memory/m2b_evaluate.py", CASES)
+PINNED_FILES: Final = (
+    "tools/plan12_memory/m2b_paid.py",
+    "tools/plan12_memory/m2b_launch.py",
+    "tools/plan12_memory/m2c_launch.py",
+    "tools/plan12_memory/m2b_score.py",
+    "tools/plan12_memory/m2b_evaluate.py",
+    CASES,
+)
 TESTED_SOURCE: Final = ("src", "tools/plan12_memory")  # what a later head may not change for a report to still bind it
 
 
 # --- the schedule and the bounds -------------------------------------------------------------------------------------------------
+
 
 def schedule(release: str) -> list[tuple[str, str, int]]:
     """(case_id, arm, position) in run order: G2 runs every case in the plan's order; a paid release runs its own cases' rows, in that order."""
@@ -80,7 +89,10 @@ def per_attempt_usd(tariff: paid.Tariff | None = None, *, input_cap: int = paid.
     """The worst reachable cost of one physical attempt at Q's caps: the whole input at the cache-write price, the whole output at the
     output price; a cache-read discount is never assumed (plan: Evaluation and releases). The tariff is read at the call, not at import."""
     tariff = paid.D3_TARIFF if tariff is None else tariff
-    return (Decimal(input_cap) * tariff.input_usd_per_million * CACHE_WRITE_INPUT_MULTIPLIER + Decimal(output_cap) * tariff.output_usd_per_million) / Decimal(1_000_000)
+    return (
+        Decimal(input_cap) * tariff.input_usd_per_million * CACHE_WRITE_INPUT_MULTIPLIER
+        + Decimal(output_cap) * tariff.output_usd_per_million
+    ) / Decimal(1_000_000)
 
 
 def bounds(cases: Sequence[Mapping[str, Any]], q_config: Mapping[str, Any], release: str) -> paid.Ceiling:
@@ -97,7 +109,9 @@ def bounds(cases: Sequence[Mapping[str, Any]], q_config: Mapping[str, Any], rele
     attempts = sends * MAX_ROUTE_ATTEMPTS
     usd = per * attempts
     if (spec.get("sends"), spec.get("attempts_max")) != (sends, attempts) or sends != RELEASE_SENDS[release]:
-        problems.append(f"{release}: {spec.get('sends')} sends and {spec.get('attempts_max')} attempts sealed, {sends} and {attempts} scheduled")
+        problems.append(
+            f"{release}: {spec.get('sends')} sends and {spec.get('attempts_max')} attempts sealed, {sends} and {attempts} scheduled"
+        )
     if Decimal(str(spec.get("per_attempt_usd"))) != per or Decimal(str(spec.get("usd_max"))) != usd:
         problems.append(f"{release}: the sealed USD bounds are not {per} an attempt and {usd} in all")
     if usd > RELEASE_CAPS[release]:
@@ -108,6 +122,7 @@ def bounds(cases: Sequence[Mapping[str, Any]], q_config: Mapping[str, Any], rele
 
 
 # --- what a report must have tested ----------------------------------------------------------------------------------------------
+
 
 def candidate(snapshot: RegistrySnapshot | None = None) -> dict[str, Any]:
     snapshot = snapshot or trusted_snapshot()
@@ -120,9 +135,19 @@ def tested_source(repository: Path, head: str) -> str | None:
     commit = str(head).removeprefix("git:")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         return "the report names no tested commit"
-    if subprocess.run(["git", "-C", str(repository), "merge-base", "--is-ancestor", commit, "HEAD"], capture_output=True, check=False).returncode != 0:
+    if (
+        subprocess.run(
+            ["git", "-C", str(repository), "merge-base", "--is-ancestor", commit, "HEAD"], capture_output=True, check=False
+        ).returncode
+        != 0
+    ):
         return "the tested commit is not in this checkout's history"
-    changed = subprocess.run(["git", "-C", str(repository), "diff", "--name-only", commit, "HEAD", "--", *TESTED_SOURCE], capture_output=True, text=True, check=False)
+    changed = subprocess.run(
+        ["git", "-C", str(repository), "diff", "--name-only", commit, "HEAD", "--", *TESTED_SOURCE],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if changed.returncode != 0 or changed.stdout.strip():
         return "the product or harness changed since the tested commit"
     return None
@@ -156,12 +181,26 @@ def verify_qualification(repository: Path, spec: Mapping[str, Any], want: Mappin
             problems.append(source)
         elif report.get("tree") != "git:" + m2b._git(repository, "rev-parse", f"{report['head'].removeprefix('git:')}^{{tree}}"):  # noqa: SLF001
             problems.append("its recorded tree is not its tested commit's")
-        opening =json.loads((repository / spec["opening"]).read_text(encoding="utf-8")) if (repository / spec.get("opening", "")).is_file() else None
-        if report.get("fresh_opened") is not True or not opening or (opening.get("head"), opening.get("cases_sha256")) != (report.get("head"), report.get("cases_sha256")):
+        opening = (
+            json.loads((repository / spec["opening"]).read_text(encoding="utf-8"))
+            if (repository / spec.get("opening", "")).is_file()
+            else None
+        )
+        if (
+            report.get("fresh_opened") is not True
+            or not opening
+            or (opening.get("head"), opening.get("cases_sha256")) != (report.get("head"), report.get("cases_sha256"))
+        ):
             problems.append("the fresh set's opening is not on record for this report")
         cases_record = json.loads((repository / CASES).read_bytes())
-        gates = ev.m2c_gates(report.get("sets") or {}, cases_record, _identities(repository, cases_record), report.get("wrong_branch_control"),
-                             order=report.get("set_order"), controls=_controls(repository, cases_record))
+        gates = ev.m2c_gates(
+            report.get("sets") or {},
+            cases_record,
+            _identities(repository, cases_record),
+            report.get("wrong_branch_control"),
+            order=report.get("set_order"),
+            controls=_controls(repository, cases_record),
+        )
         if not gates["passes"] or (report.get("gates") or {}).get("checks") != gates["checks"]:
             problems.append("its gates, recomputed from its rows, do not pass or are not the ones it records")
     except (KeyError, TypeError, ValueError, AttributeError) as failure:
@@ -171,7 +210,9 @@ def verify_qualification(repository: Path, spec: Mapping[str, Any], want: Mappin
     return report
 
 
-def verify_g2(repository: Path, g2: Mapping[str, Any], gate: Mapping[str, Any], qualification: Mapping[str, Any], want: Mapping[str, Any]) -> None:
+def verify_g2(
+    repository: Path, g2: Mapping[str, Any], gate: Mapping[str, Any], qualification: Mapping[str, Any], want: Mapping[str, Any]
+) -> None:
     """The sealed G2 report: m2c-v1's, passing, its schedule's counts, exactly the pinned files and cases, this candidate, and the source the
     qualification tested (no product or harness change between the two)."""
     problems = [] if (g2.get("schema"), g2.get("passes")) == (G2_SCHEMA, True) else ["not a passing m2c-v1 G2 report"]
@@ -185,11 +226,29 @@ def verify_g2(repository: Path, g2: Mapping[str, Any], gate: Mapping[str, Any], 
     if source:
         problems.append(source)
     elif g2.get("head") != qualification.get("head"):  # both tested commits, so their source must be the same
-        between = subprocess.run(["git", "-C", str(repository), "diff", "--name-only", str(qualification["head"]).removeprefix("git:"), str(g2["head"]).removeprefix("git:"),
-                                  "--", *TESTED_SOURCE], capture_output=True, text=True, check=False)
+        between = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repository),
+                "diff",
+                "--name-only",
+                str(qualification["head"]).removeprefix("git:"),
+                str(g2["head"]).removeprefix("git:"),
+                "--",
+                *TESTED_SOURCE,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         if between.returncode != 0 or between.stdout.strip():
             problems.append("it tested other source than the qualification")
-    if not ((g2.get("rehearsal") or {}).get("passes") and (g2.get("budget") or {}).get("budget_gates", {}).get("passes") and (g2.get("probe") or {}).get("passes")):
+    if not (
+        (g2.get("rehearsal") or {}).get("passes")
+        and (g2.get("budget") or {}).get("budget_gates", {}).get("passes")
+        and (g2.get("probe") or {}).get("passes")
+    ):
         problems.append("its rehearsal, budget pass or over-ceiling probe did not pass")
     if problems:
         raise LaunchRefused("G2: " + "; ".join(problems))
@@ -234,16 +293,26 @@ def verify_release(repository: Path, release: Mapping[str, Any], *, out: Path, l
     return contract, gate, kind
 
 
-def preflight(cases: Sequence[Mapping[str, Any]], *, gate: Mapping[str, Any], snapshot: RegistrySnapshot, repository: Path, q_config: Mapping[str, Any],
-              release: str) -> paid.Ceiling:
+def preflight(
+    cases: Sequence[Mapping[str, Any]],
+    *,
+    gate: Mapping[str, Any],
+    snapshot: RegistrySnapshot,
+    repository: Path,
+    q_config: Mapping[str, Any],
+    release: str,
+) -> paid.Ceiling:
     """The schedule's counts, every pinned file, the registry and the tariff the gate's; then the release's bounds from the sealed config."""
     problems: list[str] = []
     if tuple(gate.get("g2_counts") or ()) != counts(cases, "g2") or counts(cases, "g2") != G2_COUNTS:
         problems.append("the gate's schedule counts are not the cases'")
     digests = gate.get("digests") or {}
     problems.extend(f"the gate does not pin {rel}" for rel in PINNED_FILES if rel not in digests)
-    problems.extend(f"{rel} is not the gate's" for rel, digest in sorted(digests.items())
-                    if not (repository / rel).is_file() or m2b._file_sha(repository / rel) != digest)  # noqa: SLF001
+    problems.extend(
+        f"{rel} is not the gate's"
+        for rel, digest in sorted(digests.items())
+        if not (repository / rel).is_file() or m2b._file_sha(repository / rel) != digest
+    )  # noqa: SLF001
     if m2b._registry(snapshot) != gate.get("registry_hash"):  # noqa: SLF001
         problems.append("the registry is not the gate's")
     if gate.get("tariff") != m2b.tariff_record():
@@ -254,6 +323,7 @@ def preflight(cases: Sequence[Mapping[str, Any]], *, gate: Mapping[str, Any], sn
 
 
 # --- G2 and Q ---------------------------------------------------------------------------------------------------------------------
+
 
 def _sealed(repository: Path, rel: str, sha: str) -> list[dict[str, Any]]:
     data = (repository / rel).read_bytes()
@@ -288,7 +358,11 @@ def rehearsal_problems(rehearsal: Mapping[str, Any], budget: Sequence[Mapping[st
             elif not report["complete"] and (row["sent"] or row["terminal"] != "expected_zero_call"):
                 problems.append(f"{case_id}/{arm}: the budget pass measured no complete pack, but the row is {row['terminal']}")
     for (case_id, arm), row in rows.items():
-        if arm != "N" and row["sent"] and (row["cache_prefix_chars"] is None or row["cache_prefix_chars"] <= map_chars.get(_snapshot_of(trees), 0)):
+        if (
+            arm != "N"
+            and row["sent"]
+            and (row["cache_prefix_chars"] is None or row["cache_prefix_chars"] <= map_chars.get(_snapshot_of(trees), 0))
+        ):
             problems.append(f"{case_id}/{arm}: its cached prefix does not carry the primed map")
     return problems
 
@@ -300,20 +374,40 @@ def _snapshot_of(trees: Sequence[Mapping[str, Any]]) -> str | None:
 def probe(case: Mapping[str, Any], built: m2b.Composition, *, gateway: Any) -> dict[str, Any]:
     """F on a direct summary of a file over C: with the outline dormant it must refuse with production's too-large notice, before any send,
     and its pack carries no outline."""
-    row = paid.run_one(case, "F", position=0, gateway=gateway, approved=built.approved(), model=built.model_id, packer=built.packer(case, "F"),
-                       binder=built.binder(case, "F"), workspace=built.workspace_for(case),
-                       ceiling=paid.Ceiling(attempts_max=0, usd_max=Decimal(0), per_attempt_usd=per_attempt_usd()), allowance=0, release="probe")
+    row = paid.run_one(
+        case,
+        "F",
+        position=0,
+        gateway=gateway,
+        approved=built.approved(),
+        model=built.model_id,
+        packer=built.packer(case, "F"),
+        binder=built.binder(case, "F"),
+        workspace=built.workspace_for(case),
+        ceiling=paid.Ceiling(attempts_max=0, usd_max=Decimal(0), per_attempt_usd=per_attempt_usd()),
+        allowance=0,
+        release="probe",
+    )
     memory = built.packers[(case["case_id"], "F")].memory
     manifest = (memory.manifest or {}) if memory is not None else {}
     required = [item["path"] for item in case["required_files"]]
     visible = bool(row["answer"]) and not paid.emitted_answer(row["stop_reason"], row["answer"], required)
     problems = [f"{name}: {value}" for name, value in (("guard refusal", row["guard_refusal"]), ("error", row["error"])) if value]
     if row["logical_requests"] or row["stop_reason"] != PROBE_STOP or not visible:
-        problems.append(f"{row['logical_requests']} sends, stop {row['stop_reason']!r}, visible notice {visible}; expected 0, {PROBE_STOP!r}, True")
+        problems.append(
+            f"{row['logical_requests']} sends, stop {row['stop_reason']!r}, visible notice {visible}; expected 0, {PROBE_STOP!r}, True"
+        )
     if manifest.get("outline"):
         problems.append("the pack carries an outline")
-    return {"case_id": case["case_id"], "arm": "F", "stop_reason": row["stop_reason"], "sends": row["logical_requests"], "visible_notice": visible, "problems": problems,
-            "passes": not problems}
+    return {
+        "case_id": case["case_id"],
+        "arm": "F",
+        "stop_reason": row["stop_reason"],
+        "sends": row["logical_requests"],
+        "visible_notice": visible,
+        "problems": problems,
+        "passes": not problems,
+    }
 
 
 def run_gate(config: Mapping[str, Any], repository: Path, out: Path) -> dict[str, Any]:
@@ -332,10 +426,21 @@ def run_gate(config: Mapping[str, Any], repository: Path, out: Path) -> dict[str
     qualification = verify_qualification(repository, config["qualification"], want)
     snapshot = trusted_snapshot()
     head = m2b._git(repository, "rev-parse", "HEAD")  # noqa: SLF001
-    report: dict[str, Any] = {"schema": G2_SCHEMA, "contract": ev.M2C_CONTRACT, "head": f"git:{head}", "tree": "git:" + m2b._git(repository, "rev-parse", "HEAD^{tree}"),  # noqa: SLF001
-                              "label": config["label"], "cases_sha256": SEALED_CASES_SHA256, "qualification_sha256": config["qualification"]["sha256"],
-                              "pinned": {rel: m2b._file_sha(repository / rel) for rel in PINNED_FILES}, **want, "tariff_id": paid.D3_TARIFF.id,  # noqa: SLF001
-                              "counts": list(G2_COUNTS), "trees": [], "passes": False}
+    report: dict[str, Any] = {
+        "schema": G2_SCHEMA,
+        "contract": ev.M2C_CONTRACT,
+        "head": f"git:{head}",
+        "tree": "git:" + m2b._git(repository, "rev-parse", "HEAD^{tree}"),  # noqa: SLF001
+        "label": config["label"],
+        "cases_sha256": SEALED_CASES_SHA256,
+        "qualification_sha256": config["qualification"]["sha256"],
+        "pinned": {rel: m2b._file_sha(repository / rel) for rel in PINNED_FILES},
+        **want,
+        "tariff_id": paid.D3_TARIFF.id,  # noqa: SLF001
+        "counts": list(G2_COUNTS),
+        "trees": [],
+        "passes": False,
+    }
     if tested_source(repository, qualification["head"]):
         raise LaunchRefused("G2 must run on the source the qualification tested")
     built = composition(snapshot, secrets.token_hex(32))
@@ -343,29 +448,65 @@ def run_gate(config: Mapping[str, Any], repository: Path, out: Path) -> dict[str
     revisions = sorted({case["snapshot"] for case in [*cases, probe_case]})
     if len(revisions) != 1:
         raise LaunchRefused("the paid cases and the probe are not on one snapshot")
-    g2_bounds = paid.Ceiling(attempts_max=G2_COUNTS[1] * MAX_ROUTE_ATTEMPTS, usd_max=per_attempt_usd() * G2_COUNTS[1] * MAX_ROUTE_ATTEMPTS, per_attempt_usd=per_attempt_usd())
+    g2_bounds = paid.Ceiling(
+        attempts_max=G2_COUNTS[1] * MAX_ROUTE_ATTEMPTS,
+        usd_max=per_attempt_usd() * G2_COUNTS[1] * MAX_ROUTE_ATTEMPTS,
+        per_attempt_usd=per_attempt_usd(),
+    )
     work = repository / config["work_dir"] / "gate"
     try:
-        with m2b.provisioned(config, repository, work, built) as (root, memory, settings, settings_file, embedder), \
-                m2b.loopback_gateway(built.snapshot, built.shared_secret) as (client, provider):
-            m2b.open_sessions(revisions, repository=repository, work=work, root=root, memory=memory, settings=settings, settings_file=settings_file, embedder=embedder,
-                              composition=built, trees=report["trees"])
+        with (
+            m2b.provisioned(config, repository, work, built) as (root, memory, settings, settings_file, embedder),
+            m2b.loopback_gateway(built.snapshot, built.shared_secret) as (client, provider),
+        ):
+            m2b.open_sessions(
+                revisions,
+                repository=repository,
+                work=work,
+                root=root,
+                memory=memory,
+                settings=settings,
+                settings_file=settings_file,
+                embedder=embedder,
+                composition=built,
+                trees=report["trees"],
+            )
             report["smoke"] = m2b.smoke(cases, built, revisions[0], gateway=client, provider=provider)
             if not report["smoke"]["passes"]:
                 return report
             turn = built.sessions[revisions[0]].turn()
-            rows = ev.m2c_budget_cases(cases, read=turn._read, retriever=turn._retriever, repo_map=turn.repo_map(), legacy=legacy, staged=staged,  # noqa: SLF001
-                                       estimate_request=estimate_request)
-            report["budget"] = {"budget": {"U": legacy.ceiling, "C": staged.ceiling, "T": staged.target, "L": staged.legacy}, "rows": rows,
-                                "budget_gates": ev.m2c_budget_gates(rows)}
+            rows = ev.m2c_budget_cases(
+                cases,
+                read=turn._read,
+                retriever=turn._retriever,
+                repo_map=turn.repo_map(),
+                legacy=legacy,
+                staged=staged,  # noqa: SLF001
+                estimate_request=estimate_request,
+            )
+            report["budget"] = {
+                "budget": {"U": legacy.ceiling, "C": staged.ceiling, "T": staged.target, "L": staged.legacy},
+                "rows": rows,
+                "budget_gates": ev.m2c_budget_gates(rows),
+            }
             if not report["budget"]["budget_gates"]["passes"]:
                 return report
             report["probe"] = probe(probe_case, built, gateway=client)
             built.packers.clear()
             if not report["probe"]["passes"]:
                 return report
-            rehearsal = m2b.rehearse(cases, built, gateway=client, provider=provider, u_equals_b=False, outline_available=False, budget_report=None,
-                                     order=schedule("g2"), allowances=allowances(cases), ceiling=g2_bounds)
+            rehearsal = m2b.rehearse(
+                cases,
+                built,
+                gateway=client,
+                provider=provider,
+                u_equals_b=False,
+                outline_available=False,
+                budget_report=None,
+                order=schedule("g2"),
+                allowances=allowances(cases),
+                ceiling=g2_bounds,
+            )
             rehearsal["problems"].extend(rehearsal_problems(rehearsal, rows, report["trees"]))
             rehearsal["passes"] = not rehearsal["problems"]
             if rehearsal["sends"] != G2_COUNTS[1]:
@@ -403,7 +544,10 @@ def run_paid(config: Mapping[str, Any], repository: Path, release: Mapping[str, 
     if dict(config) != q_config:
         raise LaunchRefused("the run's configuration is not the sealed one the gate pins")
     settings = OptimusGatewaySettings.from_env(os.environ)  # the operator-started Gateway
-    if str(settings.gateway_url).rstrip("/") != str(release.get("gateway_url", "")).rstrip("/") or str(settings.gateway_url).rstrip("/") != q_config["gateway_url"]:
+    if (
+        str(settings.gateway_url).rstrip("/") != str(release.get("gateway_url", "")).rstrip("/")
+        or str(settings.gateway_url).rstrip("/") != q_config["gateway_url"]
+    ):
         raise LaunchRefused("the Gateway is not the released one")
     cases = _sealed(repository, CASES, SEALED_CASES_SHA256)
     want = candidate()
@@ -415,8 +559,16 @@ def run_paid(config: Mapping[str, Any], repository: Path, release: Mapping[str, 
     out.parent.mkdir(parents=True, exist_ok=True)
     for destination in (sink, out.parent):
         m2b._writable(destination)  # noqa: SLF001
-    _durable_claim(ledger / f"{release['release_id']}.json", {"release_id": release["release_id"], "release": kind, "head": release["head"],
-                                                               "contract_sha256": release["contract_sha256"], "output": release["output"]})
+    _durable_claim(
+        ledger / f"{release['release_id']}.json",
+        {
+            "release_id": release["release_id"],
+            "release": kind,
+            "head": release["head"],
+            "contract_sha256": release["contract_sha256"],
+            "output": release["output"],
+        },
+    )
     order = schedule(kind)
     wanted = [(case_id, arm) for case_id, arm, _ in order]
     sealed = {**g2["rehearsal"], "rows": [r for key in wanted for r in g2["rehearsal"]["rows"] if (r["case_id"], r["arm"]) == key]}
@@ -424,22 +576,74 @@ def run_paid(config: Mapping[str, Any], repository: Path, release: Mapping[str, 
     revisions = sorted({case["snapshot"] for case in cases})
     work = repository / q_config["work_dir"] / "paid"
     with m2b.provisioned(q_config, repository, work, built) as (root, memory, index_settings, settings_file, embedder):
-        m2b.open_sessions(revisions, repository=repository, work=work, root=root, memory=memory, settings=index_settings, settings_file=settings_file, embedder=embedder,
-                          composition=built, trees=[])
+        m2b.open_sessions(
+            revisions,
+            repository=repository,
+            work=work,
+            root=root,
+            memory=memory,
+            settings=index_settings,
+            settings_file=settings_file,
+            embedder=embedder,
+            composition=built,
+            trees=[],
+        )
         with m2b.loopback_gateway(built.snapshot, built.shared_secret) as (client, provider):
-            dry = m2b.rehearse(cases, built, gateway=client, provider=provider, u_equals_b=False, outline_available=False, budget_report=None, release="dry",
-                               order=order, allowances=allowances(cases), ceiling=paid.Ceiling(ceiling.attempts_max, ceiling.usd_max, ceiling.per_attempt_usd))
+            dry = m2b.rehearse(
+                cases,
+                built,
+                gateway=client,
+                provider=provider,
+                u_equals_b=False,
+                outline_available=False,
+                budget_report=None,
+                release="dry",
+                order=order,
+                allowances=allowances(cases),
+                ceiling=paid.Ceiling(ceiling.attempts_max, ceiling.usd_max, ceiling.per_attempt_usd),
+            )
         expected = m2b.compare(sealed, dry)
         built.packers.clear()
         evidence = m2b.Evidence(built, cases, expected=[row for row in dry["rows"] if row["sent"]])
-        header = {"contract": ev.M2C_CONTRACT, "release_id": release["release_id"], "release_kind": kind, "head": f"git:{release['head']}", **want,
-                  "bounds": {"attempts_max": ceiling.attempts_max, "usd_max": str(ceiling.usd_max), "per_attempt_usd": str(ceiling.per_attempt_usd)}}
-        return paid.run(cases, u_equals_b=False, outline_available=False, gateway=GatewayClient(settings=settings), approved=built.approved(), model=built.model_id,
-                        packer_for=built.packer, binder_for=built.binder, workspace_for=built.workspace_for, ceiling=ceiling, write=paid.write_json(out),
-                        write_answers=paid.write_json(sink / "answers.json"), release=release["release_id"], write_input=m2b.input_sink(sink), expected_inputs=expected,
-                        observe_context=evidence.observe, row_evidence=evidence, order=order, allowances=allowances(cases), schema=PAID_SCHEMA, header=header)
+        header = {
+            "contract": ev.M2C_CONTRACT,
+            "release_id": release["release_id"],
+            "release_kind": kind,
+            "head": f"git:{release['head']}",
+            **want,
+            "bounds": {
+                "attempts_max": ceiling.attempts_max,
+                "usd_max": str(ceiling.usd_max),
+                "per_attempt_usd": str(ceiling.per_attempt_usd),
+            },
+        }
+        return paid.run(
+            cases,
+            u_equals_b=False,
+            outline_available=False,
+            gateway=GatewayClient(settings=settings),
+            approved=built.approved(),
+            model=built.model_id,
+            packer_for=built.packer,
+            binder_for=built.binder,
+            workspace_for=built.workspace_for,
+            ceiling=ceiling,
+            write=paid.write_json(out),
+            write_answers=paid.write_json(sink / "answers.json"),
+            release=release["release_id"],
+            write_input=m2b.input_sink(sink),
+            expected_inputs=expected,
+            observe_context=evidence.observe,
+            row_evidence=evidence,
+            order=order,
+            allowances=allowances(cases),
+            schema=PAID_SCHEMA,
+            header=header,
+        )
 
 
 def verify_cases(data: bytes) -> sc.VerifiedCases:
     """The scorer's view of the m2c-v1 cases: their sealed digest, the m2c schedule's allowances and operator holds on #673."""
-    return sc.verify_cases(data, u_equals_b=False, outline_available=False, sealed=SEALED_CASES_SHA256, allowance=allowances, authority=ISSUE_COMMENT)
+    return sc.verify_cases(
+        data, u_equals_b=False, outline_available=False, sealed=SEALED_CASES_SHA256, allowance=allowances, authority=ISSUE_COMMENT
+    )

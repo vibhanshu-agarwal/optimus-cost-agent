@@ -38,7 +38,7 @@ def imports_of(description: str | None) -> tuple[str, ...]:
     """The observed imports a file record's description lists."""
     if not description or not description.startswith(_IMPORTS_PREFIX):
         return ()
-    return tuple(description[len(_IMPORTS_PREFIX):].split())
+    return tuple(description[len(_IMPORTS_PREFIX) :].split())
 
 
 def _module_paths(files: Sequence[MapFile]) -> Mapping[str, str]:

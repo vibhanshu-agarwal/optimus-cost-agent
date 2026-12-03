@@ -28,6 +28,7 @@ async def test_outbound_request_retires_its_future_after_failure(failure):
         async def write_line(self, _payload):
             if failure == "send":
                 raise RuntimeError("send failed")
+
     channel = server.NdjsonOutboundChannel(Writer())
     task = asyncio.create_task(channel.request("session/request_permission", {}))
     await asyncio.sleep(0)
@@ -223,9 +224,7 @@ async def test_serve_ndjson_sanitizes_request_processing_response_and_stderr(tmp
                                             cause = serving.exception()
                                     else:
                                         state = "still pending after cancellation"
-                                        serving.add_done_callback(
-                                            lambda task: None if task.cancelled() else task.exception()
-                                        )
+                                        serving.add_done_callback(lambda task: None if task.cancelled() else task.exception())
                                     failure = AssertionError(f"serve_ndjson missed EOF deadline; {state}")
                                     if cause is None:
                                         raise failure
@@ -311,9 +310,7 @@ async def test_serve_ndjson_eof_cancels_pending_requests_and_closes_owned_state_
     runtime = MagicMock(spec=ClientMcpRuntime)
     runtime.disposition = object()
     runtime.supervisor = supervisor
-    runtime.close = lambda: close_counts.__setitem__(
-        "supervisor", close_counts["supervisor"] + 1
-    ) or supervisor.close()
+    runtime.close = lambda: close_counts.__setitem__("supervisor", close_counts["supervisor"] + 1) or supervisor.close()
 
     server = AcpStreamServer(dispatcher=dispatcher, client_mcp_runtime=runtime)
 
@@ -347,14 +344,13 @@ async def test_serve_ndjson_handler_exception_still_tears_down_owned_state(tmp_p
     closes = {"n": 0}
 
     real_aclose = server.AcpDuplexAdapter.aclose
+
     async def tracking_aclose(self):
         closes["n"] += 1
         await real_aclose(self)
 
     monkeypatch.setattr(server.AcpDuplexAdapter, "aclose", tracking_aclose)
-    reader = StdioNdjsonLineReader(
-        io.BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{}}\n')
-    )
+    reader = StdioNdjsonLineReader(io.BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{}}\n'))
     await asyncio.wait_for(configured.server.serve_ndjson(reader, _CapturingNdjsonWriter()), timeout=2)
     assert closes["n"] == 1
 
@@ -524,9 +520,7 @@ class _ErrorDeliveryFailingWriter:
         return await asyncio.wait_for(_poll(), timeout=timeout)
 
 
-async def test_seam4_a1_delivery_failure_is_reported_once_before_shutdown(
-    tmp_path, monkeypatch, caplog, seam4_trace
-):
+async def test_seam4_a1_delivery_failure_is_reported_once_before_shutdown(tmp_path, monkeypatch, caplog, seam4_trace):
     """A1: a failure delivering the error response must be accounted for while still serving.
 
     Guards `task.add_done_callback(request_tasks.discard)`: a bare discard never retrieved the
@@ -557,9 +551,7 @@ async def test_seam4_a1_delivery_failure_is_reported_once_before_shutdown(
     try:
         with caplog.at_level(logging.ERROR, logger="asyncio"):
             await reader.send({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {}})
-            await reader.send(
-                {"jsonrpc": "2.0", "id": 3, "method": "session/new", "params": {"cwd": str(tmp_path)}}
-            )
+            await reader.send({"jsonrpc": "2.0", "id": 3, "method": "session/new", "params": {"cwd": str(tmp_path)}})
 
             minted_ok = await _seam4_wait_for(lambda: len(_seam4_minted_by_method(trace_path)) == 2)
             assert minted_ok, f"both requests must enter the error path (saw {_seam4_minted_by_method(trace_path)})"
@@ -572,9 +564,7 @@ async def test_seam4_a1_delivery_failure_is_reported_once_before_shutdown(
             )
 
             assert not serve_task.done(), "reports must arrive while the server is still serving"
-            assert writer.attempts == 2, (
-                f"exactly one error-delivery attempt per request (2 total), saw {writer.attempts}"
-            )
+            assert writer.attempts == 2, f"exactly one error-delivery attempt per request (2 total), saw {writer.attempts}"
 
             minted = _seam4_minted_by_method(trace_path)
             for record in failures:
@@ -717,9 +707,7 @@ async def test_seam4_a_unknown_method_is_reported_as_unknown_never_raw(tmp_path,
         await _seam4_finally(reader, serve_task)
 
 
-async def test_seam4_a_control_success_and_real_cancellation_produce_no_failure_report(
-    tmp_path, monkeypatch, caplog, seam4_trace
-):
+async def test_seam4_a_control_success_and_real_cancellation_produce_no_failure_report(tmp_path, monkeypatch, caplog, seam4_trace):
     """A control: neither a successful request nor a genuinely cancelled one is a failure -- and
 
     classifying an ordinary cancellation must never raise into the loop. Removing the observer's
@@ -773,9 +761,7 @@ async def test_seam4_a_control_success_and_real_cancellation_produce_no_failure_
 
         assert cancellation_seen.is_set(), "the control never established cancellation"
         assert captured["task"].cancelled(), "the pending request task's final state must be cancelled"
-        assert _seam4_failure_records(trace_path) == [], (
-            "success and ordinary cancellation are not failures and must produce no diagnostic"
-        )
+        assert _seam4_failure_records(trace_path) == [], "success and ordinary cancellation are not failures and must produce no diagnostic"
         callback_errors = [r for r in caplog.records if "Exception in callback" in r.getMessage()]
         assert callback_errors == [], (
             "classifying the ordinary cancellation raised into the event loop; asyncio reported "
@@ -785,9 +771,7 @@ async def test_seam4_a_control_success_and_real_cancellation_produce_no_failure_
         await _seam4_finally(reader, serve_task)
 
 
-async def test_seam4_a_control_handled_error_with_successful_delivery_is_not_reported(
-    tmp_path, monkeypatch, seam4_trace
-):
+async def test_seam4_a_control_handled_error_with_successful_delivery_is_not_reported(tmp_path, monkeypatch, seam4_trace):
     """A control: a handler error whose INTERNAL_ERROR response IS delivered is not an escape."""
     from tests.integration.acp.test_server_stream import InteractiveLineReader, MemoryLineWriter
 
@@ -848,9 +832,7 @@ async def test_seam4_a_control_one_escape_does_not_break_a_sibling(tmp_path, mon
         await _seam4_finally(reader, serve_task)
 
 
-async def test_seam4_a_control_trace_disabled_reports_without_leaking_raw_content(
-    tmp_path, monkeypatch, capsys, seam4_trace_off
-):
+async def test_seam4_a_control_trace_disabled_reports_without_leaking_raw_content(tmp_path, monkeypatch, capsys, seam4_trace_off):
     """A control: with trace DISABLED, an established escape still yields a content-free stderr
 
     diagnostic -- so failures are not silently lost -- and never the raw exception content.
@@ -1006,9 +988,7 @@ async def _seam4_drive_a2_escape(tmp_path, monkeypatch, reader, writer, serve_ta
     return await _seam4_join_eof(reader, serve_task)  # EOF -> cancel -> cleanup raises -> escape
 
 
-async def test_seam4_a2_escape_surfaces_content_free_stderr_when_trace_disabled(
-    tmp_path, monkeypatch, capsys, seam4_trace_off
-):
+async def test_seam4_a2_escape_surfaces_content_free_stderr_when_trace_disabled(tmp_path, monkeypatch, capsys, seam4_trace_off):
     """Isolates the observer's stderr diagnostic. RED if that stderr line is removed.
 
     The A2 (cancellation-cleanup) escape prints nothing to stderr on its own, so unlike A1 there
@@ -1031,17 +1011,14 @@ async def test_seam4_a2_escape_surfaces_content_free_stderr_when_trace_disabled(
     captured = capsys.readouterr()
     assert not trace_path.exists(), "no trace file may be written while debug trace is disabled"
     assert "request task failed" in captured.err, (
-        "with trace off, the observer must still surface the escaped failure on stderr; "
-        f"none seen (stderr={captured.err!r})"
+        f"with trace off, the observer must still surface the escaped failure on stderr; none seen (stderr={captured.err!r})"
     )
     assert "method=session/prompt" in captured.err, "the content-free diagnostic must carry the approved category"
     assert "cancellation cleanup failed" not in captured.err, "the raw exception message must never be echoed"
     assert "traceback" not in captured.err.lower(), "no traceback content in the diagnostic"
 
 
-async def test_seam4_reporter_contains_a_failing_stderr_write(
-    tmp_path, monkeypatch, caplog, seam4_trace_off
-):
+async def test_seam4_reporter_contains_a_failing_stderr_write(tmp_path, monkeypatch, caplog, seam4_trace_off):
     """The observer must never raise into the loop. RED if the reporter's containment is removed.
 
     Trace is off, so the observer takes its stderr path; stderr is replaced with a writer that
@@ -1161,7 +1138,7 @@ async def test_seam4_levelled_error_trace_preserves_escaped_request_failure(tmp_
         assert "cancellation cleanup failed" not in captured.err
     else:
         lines = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()] if log_path.is_file() else []
-        failure, = [row for row in lines if row["location"] == "server.py:serve_ndjson:request_task_failed"]
+        (failure,) = [row for row in lines if row["location"] == "server.py:serve_ndjson:request_task_failed"]
         assert failure["level"] == "error"
         assert failure["data"]["request_method"] == "session/prompt"
         assert "cancellation cleanup failed" not in str(failure)
@@ -1213,8 +1190,10 @@ async def test_ndjson_versioned_request_correlation_keeps_handler_and_delivery_s
     lifecycle = [row for row in records if row["location"].startswith("request_correlation:")]
     start_first, start_second, end_second, end_first = lifecycle
     assert [row["location"] for row in lifecycle] == [
-        "request_correlation:start", "request_correlation:start",
-        "request_correlation:terminal", "request_correlation:terminal",
+        "request_correlation:start",
+        "request_correlation:start",
+        "request_correlation:terminal",
+        "request_correlation:terminal",
     ]
     assert start_first["correlation"] == end_first["correlation"]
     assert start_second["correlation"] == end_second["correlation"]
@@ -1237,15 +1216,23 @@ async def test_ndjson_request_trace_joins_the_host_session_and_run(tmp_path):
     reader, writer = InteractiveLineReader(), MemoryLineWriter()
     task = asyncio.create_task(configured.server.serve_ndjson(reader, writer))
     try:
-        await reader.send({
-            "id": 1, "jsonrpc": "2.0", "method": "session/new",
-            "params": {"cwd": str(tmp_path), "mcpServers": []},
-        })
+        await reader.send(
+            {
+                "id": 1,
+                "jsonrpc": "2.0",
+                "method": "session/new",
+                "params": {"cwd": str(tmp_path), "mcpServers": []},
+            }
+        )
         session_id = (await asyncio.wait_for(writer.wait_for_response(1), timeout=10))["result"]["sessionId"]
-        await reader.send({
-            "id": 2, "jsonrpc": "2.0", "method": "session/prompt",
-            "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "local fixture"}]},
-        })
+        await reader.send(
+            {
+                "id": 2,
+                "jsonrpc": "2.0",
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "local fixture"}]},
+            }
+        )
         permission = await asyncio.wait_for(writer.wait_for_request("session/request_permission"), timeout=10)
         await reader.send({"jsonrpc": "2.0", "id": permission["id"], "result": {"outcome": {"outcome": "cancelled"}}})
         assert "result" in await asyncio.wait_for(writer.wait_for_response(2), timeout=10)
@@ -1254,19 +1241,24 @@ async def test_ndjson_request_trace_joins_the_host_session_and_run(tmp_path):
         await asyncio.wait_for(task, timeout=10)
 
     records = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
-    start, terminal = [row for row in records if row["location"].startswith("request_correlation:")
-                       and row["correlation"]["method"] == "session/prompt"]
+    start, terminal = [
+        row for row in records if row["location"].startswith("request_correlation:") and row["correlation"]["method"] == "session/prompt"
+    ]
     assert start["correlation"]["sessionId"] == session_id
     assert start["correlation"]["operationId"] == terminal["correlation"]["operationId"]
     assert terminal["correlation"]["runId"] == f"{session_id}:1"
-    worker, = [row for row in records if row["location"] == "spec.py:_handle_session_prompt:entry"]
+    (worker,) = [row for row in records if row["location"] == "spec.py:_handle_session_prompt:entry"]
     assert worker["correlation"]["runId"] == terminal["correlation"]["runId"]
 
 
 @pytest.mark.parametrize("path", ["prompt", "recovery"])
 @pytest.mark.parametrize("trace_level", ["legacy", "debug", "error"])
 async def test_ndjson_peer_error_returns_host_error_without_retaining_peer_body(
-    path, trace_level, tmp_path, monkeypatch, capsys,
+    path,
+    trace_level,
+    tmp_path,
+    monkeypatch,
+    capsys,
 ):
     from optimus.acp.debug_trace import DiagnosticLevel, configure_debug_trace
     from tests.integration.acp.test_server_stream import InteractiveLineReader, MemoryLineWriter
@@ -1288,29 +1280,44 @@ async def test_ndjson_peer_error_returns_host_error_without_retaining_peer_body(
     reader, writer = InteractiveLineReader(), MemoryLineWriter()
     serve_task = asyncio.create_task(configured.server.serve_ndjson(reader, writer))
     try:
-        await reader.send({
-            "jsonrpc": "2.0", "id": 1, "method": "session/new",
-            "params": {"cwd": str(tmp_path), "mcpServers": []},
-        })
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "session/new",
+                "params": {"cwd": str(tmp_path), "mcpServers": []},
+            }
+        )
         opened = await asyncio.wait_for(writer.wait_for_response(1), timeout=A_BOUND_SECONDS)
-        await reader.send({
-            "jsonrpc": "2.0", "id": 2, "method": "session/prompt",
-            "params": {"sessionId": opened["result"]["sessionId"], "prompt": [{"type": "text", "text": "fixture"}]},
-        })
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/prompt",
+                "params": {"sessionId": opened["result"]["sessionId"], "prompt": [{"type": "text", "text": "fixture"}]},
+            }
+        )
         pending = await asyncio.wait_for(writer.wait_for_request("session/request_permission"), timeout=A_BOUND_SECONDS)
-        await reader.send({
-            "jsonrpc": "2.0", "id": pending["id"],
-            "error": {
-                "code": -31415,
-                "message": "peer-detail-marker",
-                "data": {"nested": {"peer-payload-marker": "synthetic fixture"}},
-            },
-        })
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": pending["id"],
+                "error": {
+                    "code": -31415,
+                    "message": "peer-detail-marker",
+                    "data": {"nested": {"peer-payload-marker": "synthetic fixture"}},
+                },
+            }
+        )
         reply = await asyncio.wait_for(writer.wait_for_response(2), timeout=A_BOUND_SECONDS)
-        await reader.send({
-            "jsonrpc": "2.0", "id": 3, "method": "session/new",
-            "params": {"cwd": str(tmp_path), "mcpServers": []},
-        })
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/new",
+                "params": {"cwd": str(tmp_path), "mcpServers": []},
+            }
+        )
         assert "result" in await asyncio.wait_for(writer.wait_for_response(3), timeout=A_BOUND_SECONDS)
     finally:
         await _seam4_finally(reader, serve_task)
@@ -1318,7 +1325,8 @@ async def test_ndjson_peer_error_returns_host_error_without_retaining_peer_body(
     assert sum(message.get("id") == 2 for message in writer.messages) == 1
     assert not (tmp_path / "example.py").exists()
     assert reply == {
-        "jsonrpc": "2.0", "id": 2,
+        "jsonrpc": "2.0",
+        "id": 2,
         "error": {
             "code": errors.INTERNAL_ERROR,
             "message": "client rejected outbound request",

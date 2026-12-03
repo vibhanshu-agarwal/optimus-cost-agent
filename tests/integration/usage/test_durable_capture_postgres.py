@@ -63,19 +63,43 @@ def _capture(tmp_path: Path) -> DurableCapture:
     return DurableCapture(ob.OutboxWriter(host_outbox_root(tmp_path / "config")), ack_wait=5.0, clock=lambda: _AT)
 
 
-def _gateway_evidence(store: UsageStore, tmp_path: Path, receipts: list[StageReceipt], *, outcomes: tuple[str, ...] = ("completed",),
-                      gateway_request_id: str | None = None) -> None:
+def _gateway_evidence(
+    store: UsageStore,
+    tmp_path: Path,
+    receipts: list[StageReceipt],
+    *,
+    outcomes: tuple[str, ...] = ("completed",),
+    gateway_request_id: str | None = None,
+) -> None:
     """The Gateway's physical-attempt records (attempts 1..n with these outcomes) for each receipt's host request, under the
     receipt's own Gateway request unless another is named, committed to the ledger as its drain would."""
     writer = ob.OutboxWriter(tmp_path / "gateway-outbox")
     for receipt in receipts:
         gw = gateway_request_id or receipt.gateway_request_id
         for number, outcome in enumerate(outcomes, start=1):
-            writer.submit({"kind": uc.GATEWAY_ATTEMPT_INTENT, "at": _AT.isoformat(), "gateway_request_id": gw,
-                           "host_request_id": receipt.attempt_id, "attempt": number, "route": None})
-            writer.submit({"kind": uc.GATEWAY_ATTEMPT_OUTCOME, "at": _AT.isoformat(), "gateway_request_id": gw, "attempt": number,
-                           "outcome": outcome, "http_status": 503 if outcome == "failed" else None, "cost_usd": None,
-                           "billing_units": None, "intent_confirmed": True})
+            writer.submit(
+                {
+                    "kind": uc.GATEWAY_ATTEMPT_INTENT,
+                    "at": _AT.isoformat(),
+                    "gateway_request_id": gw,
+                    "host_request_id": receipt.attempt_id,
+                    "attempt": number,
+                    "route": None,
+                }
+            )
+            writer.submit(
+                {
+                    "kind": uc.GATEWAY_ATTEMPT_OUTCOME,
+                    "at": _AT.isoformat(),
+                    "gateway_request_id": gw,
+                    "attempt": number,
+                    "outcome": outcome,
+                    "http_status": 503 if outcome == "failed" else None,
+                    "cost_usd": None,
+                    "billing_units": None,
+                    "intent_confirmed": True,
+                }
+            )
     writer.close()
     scan = ob.scan_stream(writer.directory)
     store.ingest(uc.parse_batch(uc.build_batch("gateway", scan.stream_id, None, 0, ob.GENESIS, list(scan.records))))
@@ -98,7 +122,10 @@ def test_migrations_are_pinned_and_the_ledger_instance_is_stable(released, store
 
     assert again == store.ledger_instance
     assert _rows(released, "SELECT filename FROM optimus_usage_schema_migrations ORDER BY filename") == [
-        ("001_durable_capture.sql",), ("002_savings_report.sql",), ("003_memory_episodes.sql",)]
+        ("001_durable_capture.sql",),
+        ("002_savings_report.sql",),
+        ("003_memory_episodes.sql",),
+    ]
 
 
 def test_a_batch_commits_atomically_and_reads_back_from_a_new_connection(released, store, tmp_path):
@@ -113,11 +140,19 @@ def test_a_batch_commits_atomically_and_reads_back_from_a_new_connection(release
     assert result.ack.sequence == batch.records[-1].sequence and result.ack.digest == batch.records[-1].digest
     events = _rows(released, "SELECT count(*) FROM optimus_usage.capture_event WHERE stream_id = %s", batch.stream_id)
     assert events == [(len(batch.records),)]
-    assert _rows(released, "SELECT reported_cost_usd FROM optimus_usage.attempt_receipt WHERE attempt_id = %s", attempt) == [(Decimal("0.25"),)]
-    epoch = _rows(released, "SELECT state, reasons FROM optimus_usage.coverage_epoch WHERE stream_id = %s AND turn_id = %s", batch.stream_id, "s:1")
-    assert epoch == [("incomplete", ["physical_evidence_missing", "receipt_without_physical"])], "a host request alone cannot prove its physical attempts"
+    assert _rows(released, "SELECT reported_cost_usd FROM optimus_usage.attempt_receipt WHERE attempt_id = %s", attempt) == [
+        (Decimal("0.25"),)
+    ]
+    epoch = _rows(
+        released, "SELECT state, reasons FROM optimus_usage.coverage_epoch WHERE stream_id = %s AND turn_id = %s", batch.stream_id, "s:1"
+    )
+    assert epoch == [("incomplete", ["physical_evidence_missing", "receipt_without_physical"])], (
+        "a host request alone cannot prove its physical attempts"
+    )
     _gateway_evidence(store, tmp_path, [receipt])
-    epoch = _rows(released, "SELECT state, reasons FROM optimus_usage.coverage_epoch WHERE stream_id = %s AND turn_id = %s", batch.stream_id, "s:1")
+    epoch = _rows(
+        released, "SELECT state, reasons FROM optimus_usage.coverage_epoch WHERE stream_id = %s AND turn_id = %s", batch.stream_id, "s:1"
+    )
     assert epoch == [("complete", [])], "the Gateway's evidence arriving later certifies it"
     cursor = _rows(released, "SELECT sequence, record_digest FROM optimus_usage.drain_cursor WHERE stream_id = %s", batch.stream_id)
     assert cursor == [(result.ack.sequence, result.ack.digest)]
@@ -131,7 +166,9 @@ def test_a_lost_acknowledgement_replays_idempotently(released, store, tmp_path):
     first, second = store.ingest(batch), store.ingest(batch)
 
     assert first.ack == second.ack and second.inserted == 0 and second.replayed == len(batch.records)
-    assert _rows(released, "SELECT count(*) FROM optimus_usage.capture_event WHERE stream_id = %s", batch.stream_id) == [(len(batch.records),)]
+    assert _rows(released, "SELECT count(*) FROM optimus_usage.capture_event WHERE stream_id = %s", batch.stream_id) == [
+        (len(batch.records),)
+    ]
 
 
 def test_a_contradictory_duplicate_is_evidence_and_an_identical_alias_is_linked(released, store, tmp_path):
@@ -146,16 +183,25 @@ def test_a_contradictory_duplicate_is_evidence_and_an_identical_alias_is_linked(
     result = store.ingest(_batch(second))
 
     assert result.ack.conflicts >= 1
-    assert _rows(released, "SELECT reported_cost_usd FROM optimus_usage.attempt_receipt WHERE attempt_id = %s", attempt) == [(Decimal("0.25"),)]
-    assert _rows(released, "SELECT canonical_attempt_id FROM optimus_usage.receipt_alias WHERE attempt_id = %s", attempt + "x") == [(attempt,)]
-    assert _rows(released, "SELECT reason FROM optimus_usage.receipt_conflict WHERE attempt_id = %s", attempt) == [("attempt_facts_differ",)]
+    assert _rows(released, "SELECT reported_cost_usd FROM optimus_usage.attempt_receipt WHERE attempt_id = %s", attempt) == [
+        (Decimal("0.25"),)
+    ]
+    assert _rows(released, "SELECT canonical_attempt_id FROM optimus_usage.receipt_alias WHERE attempt_id = %s", attempt + "x") == [
+        (attempt,)
+    ]
+    assert _rows(released, "SELECT reason FROM optimus_usage.receipt_conflict WHERE attempt_id = %s", attempt) == [
+        ("attempt_facts_differ",)
+    ]
 
 
-@pytest.mark.parametrize("statement", [
-    "UPDATE optimus_usage.capture_event SET kind = 'x' WHERE stream_id = %s",
-    "DELETE FROM optimus_usage.capture_event WHERE stream_id = %s",
-    "TRUNCATE optimus_usage.capture_event CASCADE",  # a plain TRUNCATE is refused by the foreign keys already
-])
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE optimus_usage.capture_event SET kind = 'x' WHERE stream_id = %s",
+        "DELETE FROM optimus_usage.capture_event WHERE stream_id = %s",
+        "TRUNCATE optimus_usage.capture_event CASCADE",  # a plain TRUNCATE is refused by the foreign keys already
+    ],
+)
 def test_facts_are_immutable_in_the_database(released, store, tmp_path, statement):
     capture = _capture(tmp_path)
     _turn(capture, "s:1", [])
@@ -202,7 +248,9 @@ def test_concurrent_drains_of_one_batch_commit_it_once(released, store, tmp_path
         worker.join(60)
 
     assert len(acks) == 4 and len({(a.sequence, a.digest) for a in acks}) == 1
-    assert _rows(released, "SELECT count(*) FROM optimus_usage.capture_event WHERE stream_id = %s", batch.stream_id) == [(len(batch.records),)]
+    assert _rows(released, "SELECT count(*) FROM optimus_usage.capture_event WHERE stream_id = %s", batch.stream_id) == [
+        (len(batch.records),)
+    ]
 
 
 def test_an_outage_is_retryable_and_committed_rows_survive_a_restart(released, store, tmp_path):
@@ -230,7 +278,9 @@ def test_an_outage_is_retryable_and_committed_rows_survive_a_restart(released, s
 
     assert down.value.code == "unavailable"
     assert replay.ack == committed.ack and replay.inserted == 0
-    assert _rows(released, "SELECT count(*) FROM optimus_usage.capture_event WHERE stream_id = %s", batch.stream_id) == [(len(batch.records),)]
+    assert _rows(released, "SELECT count(*) FROM optimus_usage.capture_event WHERE stream_id = %s", batch.stream_id) == [
+        (len(batch.records),)
+    ]
 
 
 def test_host_delivery_through_the_real_route_commits_acknowledges_and_compacts(released, store, tmp_path):
@@ -249,8 +299,14 @@ def test_host_delivery_through_the_real_route_commits_acknowledges_and_compacts(
     ack = ob.read_ack(capture.writer.directory)
     assert report.failures == [] and ack is not None and ack.ledger_instance == store.ledger_instance
     assert report.compacted >= 1
-    epochs = _rows(released, "SELECT state, reasons FROM optimus_usage.coverage_epoch WHERE stream_id = %s AND close_sequence IS NOT NULL", capture.writer.stream_id)
-    assert epochs == [("incomplete", ["physical_evidence_missing", "receipt_without_physical"])] * 4, "all four closed; only the Gateway's evidence is missing"
+    epochs = _rows(
+        released,
+        "SELECT state, reasons FROM optimus_usage.coverage_epoch WHERE stream_id = %s AND close_sequence IS NOT NULL",
+        capture.writer.stream_id,
+    )
+    assert epochs == [("incomplete", ["physical_evidence_missing", "receipt_without_physical"])] * 4, (
+        "all four closed; only the Gateway's evidence is missing"
+    )
     capture.stop()
 
 
@@ -319,7 +375,10 @@ def _psql(section: dict[str, Any], sql: str) -> list[str]:
     """Readback inside the container's own local socket: the pytest process never holds the ledger password."""
     completed = subprocess.run(
         ["docker", "exec", section["container"], "psql", "-U", section["user"], "-d", section["database"], "-tAc", sql],
-        check=True, capture_output=True, text=True, timeout=60,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     return [line for line in completed.stdout.splitlines() if line]
 
@@ -339,8 +398,13 @@ def test_the_host_delivers_over_http_to_a_gateway_process_that_alone_holds_the_l
     section, root, run_id, literal = boundary
     key = secrets_module.token_hex(16)
     environ = {k: v for k, v in os.environ.items() if k != PASSWORD_ENV}
-    child = subprocess.Popen([sys.executable, "-c", _GATEWAY_CHILD, str(root), key, json.dumps(section), run_id, literal],
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environ)
+    child = subprocess.Popen(
+        [sys.executable, "-c", _GATEWAY_CHILD, str(root), key, json.dumps(section), run_id, literal],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=environ,
+    )
     try:
         ready = json.loads(_ready_line(child))
         assert ready["store"] is True, "the Gateway process resolved its own credential"
@@ -369,7 +433,9 @@ def test_the_host_delivers_over_http_to_a_gateway_process_that_alone_holds_the_l
 
 
 def _epoch_state(released, stream_id: str) -> list[tuple[Any, ...]]:
-    return _rows(released, "SELECT state, reasons FROM optimus_usage.coverage_epoch WHERE stream_id = %s AND close_sequence IS NOT NULL", stream_id)
+    return _rows(
+        released, "SELECT state, reasons FROM optimus_usage.coverage_epoch WHERE stream_id = %s AND close_sequence IS NOT NULL", stream_id
+    )
 
 
 @pytest.mark.parametrize(
@@ -472,8 +538,13 @@ def test_a_stale_certification_waits_for_the_epoch_and_never_erases_a_downgrade(
     assert held.wait(30), "the Gateway's certification read its evidence"
     prior = batch.records[split - 1]
     results: list[Any] = []
-    rest = dataclasses.replace(batch, after_sequence=prior.sequence, after_digest=prior.digest, ledger_instance=store.ledger_instance,
-                               records=batch.records[split:])
+    rest = dataclasses.replace(
+        batch,
+        after_sequence=prior.sequence,
+        after_digest=prior.digest,
+        ledger_instance=store.ledger_instance,
+        records=batch.records[split:],
+    )
     late = threading.Thread(target=lambda: results.append(UsageStore(released["conninfo"]).ingest(rest)))
     late.start()
     late.join(2)
@@ -497,7 +568,7 @@ def test_a_late_receipt_or_a_ledger_conflict_downgrades_a_certified_epoch(releas
     store.ingest(batch)
     _gateway_evidence(store, tmp_path / "g", [receipt, late])
 
-    assert ("late_receipt" in _epoch_state(released, batch.stream_id)[0][1])
+    assert "late_receipt" in _epoch_state(released, batch.stream_id)[0][1]
 
     other = f"{uuid.uuid4().hex}:planning:1:1"
     clean_receipt = _receipt("s:2", other, gw="gw-shared-" + other)
@@ -606,13 +677,18 @@ def _until_accepting(released) -> None:
 
 
 def _epochs(released, stream_id: str) -> list[tuple[Any, ...]]:
-    return _rows(released, "SELECT turn_id, state, reasons, close_sequence IS NOT NULL FROM optimus_usage.coverage_epoch "
-                           "WHERE stream_id = %s ORDER BY begin_sequence", stream_id)
+    return _rows(
+        released,
+        "SELECT turn_id, state, reasons, close_sequence IS NOT NULL FROM optimus_usage.coverage_epoch "
+        "WHERE stream_id = %s ORDER BY begin_sequence",
+        stream_id,
+    )
 
 
 def _costs(released, stream_id: str) -> list[tuple[Any, ...]]:
-    return _rows(released, "SELECT outcome, reported_cost_usd FROM optimus_usage.attempt_receipt WHERE stream_id = %s ORDER BY sequence",
-                 stream_id)
+    return _rows(
+        released, "SELECT outcome, reported_cost_usd FROM optimus_usage.attempt_receipt WHERE stream_id = %s ORDER BY sequence", stream_id
+    )
 
 
 _MISSING = ["physical_evidence_missing", "receipt_without_physical"]
@@ -627,8 +703,9 @@ def test_an_outage_before_dispatch_grows_a_warned_backlog_that_catches_up_beside
     container = released["section"]["container"]
     capture = _capture(tmp_path)
     warnings: list[str] = []
-    delivery = CaptureDelivery(capture, route_client(UsageStore(released["conninfo"], connect_timeout=2)), warn=warnings.append,
-                               clock=lambda: _AT, warn_bytes=1)
+    delivery = CaptureDelivery(
+        capture, route_client(UsageStore(released["conninfo"], connect_timeout=2)), warn=warnings.append, clock=lambda: _AT, warn_bytes=1
+    )
     first = _receipt("s:1", f"{uuid.uuid4().hex}:planning:1:1")
     second = _receipt("s:2", f"{uuid.uuid4().hex}:planning:1:1", cost="0.50")
 
@@ -719,8 +796,13 @@ def test_a_killed_writer_recovers_through_production_delivery_with_exact_rows(re
     from optimus.usage.capture_delivery import CaptureDelivery
 
     config_root = tmp_path / "config"
-    child = subprocess.Popen([sys.executable, "-c", _CRASH_CHILD, str(config_root), point], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True)
+    child = subprocess.Popen(
+        [sys.executable, "-c", _CRASH_CHILD, str(config_root), point],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
     try:
         child.stdin.write(released["conninfo"] + "\n")  # type: ignore[union-attr]
         child.stdin.flush()  # type: ignore[union-attr]

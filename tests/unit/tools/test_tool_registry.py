@@ -81,9 +81,7 @@ def test_search_result_urls_are_tracked_per_run():
         urls=("https://docs.example.com/a", "https://docs.example.com/b"),
     )
 
-    assert registry.search_result_urls("run-1") == frozenset(
-        {"https://docs.example.com/a", "https://docs.example.com/b"}
-    )
+    assert registry.search_result_urls("run-1") == frozenset({"https://docs.example.com/a", "https://docs.example.com/b"})
     assert registry.search_result_urls("other-run") == frozenset()
 
 
@@ -165,9 +163,7 @@ def test_extract_rejects_non_https_url_before_provenance_match():
     assert registry.call_count("run-1") == 0
 
 
-@pytest.mark.parametrize(
-    "target_url", ["https://[", "https://[::1", "https://[not-an-address]/x", "https://docs.example.com:65536/a"]
-)
+@pytest.mark.parametrize("target_url", ["https://[", "https://[::1", "https://[not-an-address]/x", "https://docs.example.com:65536/a"])
 def test_web_extract_with_a_url_the_parser_rejects_is_refused_not_raised(target_url):
     """#603: urllib raises ValueError for these; the policy answers as for any URL that is not HTTPS."""
     registry = ToolRegistry()

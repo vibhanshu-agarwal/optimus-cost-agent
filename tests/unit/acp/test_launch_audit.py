@@ -33,12 +33,8 @@ def _sample_event(**overrides: object) -> LaunchAuditEvent:
         "approval_mode": "durable",
         "registry_version": "P9.96-v1",
         "policy_version": "P9.96-v1",
-        "setting_decisions": (
-            {"name": "OPTIMUS_GATEWAY_URL", "tier": "security", "source_class": "inherited", "decision": "approved"},
-        ),
-        "monotonic_dispositions": (
-            {"name": "OPTIMUS_LIVE_MAX_COST_USD", "disposition": "tightened"},
-        ),
+        "setting_decisions": ({"name": "OPTIMUS_GATEWAY_URL", "tier": "security", "source_class": "inherited", "decision": "approved"},),
+        "monotonic_dispositions": ({"name": "OPTIMUS_LIVE_MAX_COST_USD", "disposition": "tightened"},),
         "rejected_names": (),
         "child_propagation_decisions": {"agent_child": ("OPTIMUS_GATEWAY_URL",), "gateway_child": ()},
         "diagnostic_grant_state": "none",
@@ -292,9 +288,7 @@ class TestMigrationObservability:
 
 
 class TestIdentityDispositionValueSafety:
-    def test_identity_disposition_attempts_drop_raw_git_stderr_paths_and_secrets(
-        self, tmp_path: Path
-    ) -> None:
+    def test_identity_disposition_attempts_drop_raw_git_stderr_paths_and_secrets(self, tmp_path: Path) -> None:
         event = _sample_event(
             event_type="workspace_revalidation_failure",
             workspace_identity_disposition="unavailable_permanent",
@@ -365,9 +359,7 @@ class TestAuditSelfConsistency:
         assert runtime_root.name == ".optimus"
         assert runtime_root.parent == resolved
 
-        included_before = sorted(
-            child.name for child in workspace.iterdir() if not is_excluded_immediate_basename(child.name)
-        )
+        included_before = sorted(child.name for child in workspace.iterdir() if not is_excluded_immediate_basename(child.name))
         assert ".optimus" in included_before
         optimus_stat_before = runtime_root.stat()
         initial = resolve_workspace_security_state(workspace)
@@ -375,9 +367,7 @@ class TestAuditSelfConsistency:
         append_launch_audit_event(_sample_event(), runtime_root=runtime_root)
 
         recaptured = resolve_workspace_security_state(workspace)
-        included_after = sorted(
-            child.name for child in workspace.iterdir() if not is_excluded_immediate_basename(child.name)
-        )
+        included_after = sorted(child.name for child in workspace.iterdir() if not is_excluded_immediate_basename(child.name))
         optimus_stat_after = runtime_root.stat()
 
         assert recaptured.change_snapshot.immediate_root_digest == initial.change_snapshot.immediate_root_digest

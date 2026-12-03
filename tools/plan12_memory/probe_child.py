@@ -35,11 +35,19 @@ def _license(dist: metadata.Distribution) -> str:
 def _smoke_redisvl() -> str:
     from redisvl.schema import IndexSchema
 
-    schema = IndexSchema.from_dict({"index": {"name": "p127", "prefix": "p127:item", "storage_type": "json"},
-                                    "fields": [{"name": "kind", "type": "tag"},
-                                               {"name": "vector", "type": "vector", "attrs": {
-                                                   "algorithm": "flat", "dims": 384, "distance_metric": "cosine",
-                                                   "datatype": "float32"}}]})
+    schema = IndexSchema.from_dict(
+        {
+            "index": {"name": "p127", "prefix": "p127:item", "storage_type": "json"},
+            "fields": [
+                {"name": "kind", "type": "tag"},
+                {
+                    "name": "vector",
+                    "type": "vector",
+                    "attrs": {"algorithm": "flat", "dims": 384, "distance_metric": "cosine", "datatype": "float32"},
+                },
+            ],
+        }
+    )
     return f"schema with {len(schema.fields)} fields"
 
 
@@ -73,8 +81,7 @@ def _smoke_rustworkx() -> str:
 def _smoke_graspologic_native() -> str:
     import graspologic_native
 
-    edges = [("a", "b", 1.0), ("b", "c", 1.0), ("c", "a", 1.0), ("d", "e", 1.0), ("e", "f", 1.0), ("f", "d", 1.0),
-             ("c", "d", 0.1)]
+    edges = [("a", "b", 1.0), ("b", "c", 1.0), ("c", "a", 1.0), ("d", "e", 1.0), ("e", "f", 1.0), ("f", "d", 1.0), ("c", "d", 0.1)]
     outcome = graspologic_native.leiden(edges=edges, seed=7)
     return f"leiden returned {type(outcome).__name__}"
 
@@ -130,9 +137,13 @@ def smoke(names: list[str]) -> dict:
         row: dict = {}
         try:
             dist = metadata.distribution(name)
-            row.update(version=dist.version, license=_license(dist),
-                       wheel_tags=[line.split(":", 1)[1].strip() for line in (dist.read_text("WHEEL") or "").splitlines()
-                                   if line.startswith("Tag:")])
+            row.update(
+                version=dist.version,
+                license=_license(dist),
+                wheel_tags=[
+                    line.split(":", 1)[1].strip() for line in (dist.read_text("WHEEL") or "").splitlines() if line.startswith("Tag:")
+                ],
+            )
             row["result"] = _SMOKES[name]() if name in _SMOKES else "imported metadata only"
             row["ok"] = True
         except Exception as error:  # every failure is a row, not a crash
@@ -143,10 +154,31 @@ def smoke(names: list[str]) -> dict:
 
 def corpus(items: int) -> list[str]:
     rng = random.Random(1207)
-    words = ["cache", "index", "memory", "redis", "vector", "parser", "module", "graph", "token", "budget", "session",
-             "anchor", "project", "worker", "cursor", "embed", "query", "ledger", "notice", "policy"]
-    return [f"def {rng.choice(words)}_{i}({rng.choice(words)}): return " + " ".join(rng.choice(words) for _ in range(30))
-            for i in range(items)]
+    words = [
+        "cache",
+        "index",
+        "memory",
+        "redis",
+        "vector",
+        "parser",
+        "module",
+        "graph",
+        "token",
+        "budget",
+        "session",
+        "anchor",
+        "project",
+        "worker",
+        "cursor",
+        "embed",
+        "query",
+        "ledger",
+        "notice",
+        "policy",
+    ]
+    return [
+        f"def {rng.choice(words)}_{i}({rng.choice(words)}): return " + " ".join(rng.choice(words) for _ in range(30)) for i in range(items)
+    ]
 
 
 def _write_cursor(path: Path, state: dict) -> None:
@@ -169,8 +201,11 @@ def embed(args: argparse.Namespace) -> dict:
     catalogue = {row.get("model"): row for row in TextEmbedding.list_supported_models()}
     texts = corpus(args.items)
     cursor = Path(args.cursor)
-    state = json.loads(cursor.read_text(encoding="utf-8")) if cursor.exists() else {
-        "model": args.model, "items": args.items, "batch": args.batch, "next_batch": 0, "chain": hashlib.sha256().hexdigest()}
+    state = (
+        json.loads(cursor.read_text(encoding="utf-8"))
+        if cursor.exists()
+        else {"model": args.model, "items": args.items, "batch": args.batch, "next_batch": 0, "chain": hashlib.sha256().hexdigest()}
+    )
     if (state["model"], state["items"], state["batch"]) != (args.model, args.items, args.batch):
         return {"ok": False, "error": "cursor belongs to a different run"}
     batches = (args.items + args.batch - 1) // args.batch
@@ -179,7 +214,7 @@ def embed(args: argparse.Namespace) -> dict:
         if args.stop_after is not None and done_here >= args.stop_after:
             return {"ok": True, "status": "stopped", "next_batch": state["next_batch"], "batches": batches}
         start = state["next_batch"] * args.batch
-        vectors = list(model.embed(texts[start:start + args.batch], batch_size=args.batch))
+        vectors = list(model.embed(texts[start : start + args.batch], batch_size=args.batch))
         dimensions = len(vectors[0])
         chain = hashlib.sha256(bytes.fromhex(state["chain"]))
         for vector in vectors:
@@ -191,14 +226,24 @@ def embed(args: argparse.Namespace) -> dict:
     memory = psutil.Process().memory_info()
     entry = catalogue.get(args.model, {})
     cache = Path(args.model_path)
-    return {"ok": True, "status": "complete", "output_sha256": state["chain"], "batches": batches,
-            "batches_this_run": done_here, "items_this_run": min(args.items, done_here * args.batch),
-            "dimensions": dimensions or entry.get("dim"), "load_seconds": round(loaded - started, 3),
-            "embed_seconds": round(elapsed, 3),
-            "items_per_second": round(min(args.items, done_here * args.batch) / elapsed, 1) if done_here else None,
-            "peak_working_set_bytes": getattr(memory, "peak_wset", None), "rss_bytes": memory.rss,
-            "cpu_count": os.cpu_count(), "model_license": entry.get("license"), "model_sources": entry.get("sources"),
-            "model_cache_bytes": sum(f.stat().st_size for f in cache.rglob("*") if f.is_file()) if cache.exists() else 0}
+    return {
+        "ok": True,
+        "status": "complete",
+        "output_sha256": state["chain"],
+        "batches": batches,
+        "batches_this_run": done_here,
+        "items_this_run": min(args.items, done_here * args.batch),
+        "dimensions": dimensions or entry.get("dim"),
+        "load_seconds": round(loaded - started, 3),
+        "embed_seconds": round(elapsed, 3),
+        "items_per_second": round(min(args.items, done_here * args.batch) / elapsed, 1) if done_here else None,
+        "peak_working_set_bytes": getattr(memory, "peak_wset", None),
+        "rss_bytes": memory.rss,
+        "cpu_count": os.cpu_count(),
+        "model_license": entry.get("license"),
+        "model_sources": entry.get("sources"),
+        "model_cache_bytes": sum(f.stat().st_size for f in cache.rglob("*") if f.is_file()) if cache.exists() else 0,
+    }
 
 
 def _catalogue_entry(model: str) -> dict:
@@ -219,13 +264,24 @@ def model_info(model: str) -> dict:
     if not repo:
         raise LookupError("model has no Hugging Face source")
     info = HfApi(endpoint="https://huggingface.co").model_info(repo, files_metadata=True)
-    files = [{"name": item.rfilename, "size": item.size,
-              "sha256": f"sha256:{item.lfs.sha256}" if item.lfs else f"gitsha1:{item.blob_id}" if item.blob_id else None}
-             for item in info.siblings or []]
+    files = [
+        {
+            "name": item.rfilename,
+            "size": item.size,
+            "sha256": f"sha256:{item.lfs.sha256}" if item.lfs else f"gitsha1:{item.blob_id}" if item.blob_id else None,
+        }
+        for item in info.siblings or []
+    ]
     card = getattr(info, "card_data", None)
-    return {"ok": True, "repo": repo, "revision": info.sha, "files": files,
-            "license": (card.get("license") if card else None) or entry.get("license"),
-            "catalogue_license": entry.get("license"), "dimensions": entry.get("dim")}
+    return {
+        "ok": True,
+        "repo": repo,
+        "revision": info.sha,
+        "files": files,
+        "license": (card.get("license") if card else None) or entry.get("license"),
+        "catalogue_license": entry.get("license"),
+        "dimensions": entry.get("dim"),
+    }
 
 
 def digests(data: bytes) -> list[str]:

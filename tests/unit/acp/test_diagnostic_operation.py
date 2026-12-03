@@ -78,7 +78,7 @@ async def test_async_operation_preserves_the_exact_termination(tmp_path, error):
     assert caught.value is error
     lines = trace.read_text(encoding="utf-8")
     assert "private-error-text" not in lines
-    line, = lines.splitlines()
+    (line,) = lines.splitlines()
     record = json.loads(line)
     assert record["data"]["durationNs"] >= 0
     assert record["data"]["outcome"] == ("cancelled" if isinstance(error, asyncio.CancelledError) else "raised")
@@ -130,7 +130,7 @@ def test_real_cleanup_boundary_emits_one_local_completion(tmp_path, capsys):
     assert lifecycle.begin_cleanup() is None
     assert (lifecycle.state, lifecycle.reason) == ("DRAINING", StopReason.EOF)
     assert capsys.readouterr().out == ""
-    line, = path.read_text(encoding="utf-8").splitlines()
+    (line,) = path.read_text(encoding="utf-8").splitlines()
     row = json.loads(line)
     assert row["location"] == "operation:optimus.acp.process_lifecycle.ProcessLifecycle.begin_cleanup"
     assert row["data"]["outcome"] == "returned"

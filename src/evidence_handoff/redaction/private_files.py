@@ -413,9 +413,7 @@ def _apply_windows_restrictive_dacl(path: Path, *, is_directory: bool) -> None:
         kernel32.LocalFree(system_sid)
         _raise("windows_dacl_apply_failed")
 
-    inheritance = (
-        _CONTAINER_INHERIT_ACE | _OBJECT_INHERIT_ACE if is_directory else _NO_INHERITANCE
-    )
+    inheritance = _CONTAINER_INHERIT_ACE | _OBJECT_INHERIT_ACE if is_directory else _NO_INHERITANCE
     entries = (EXPLICIT_ACCESS * 3)()
     sid_ptrs = (
         (user_sid, _TRUSTEE_IS_USER),
@@ -556,17 +554,13 @@ def _enumerate_windows_allow_sids(path: Path) -> tuple[str, ...]:
     if needed.value == 0:
         _raise("windows_dacl_unreadable")
     sd_buffer = ctypes.create_string_buffer(needed.value)
-    if not advapi32.GetFileSecurityW(
-        file_str, _DACL_SECURITY_INFORMATION, sd_buffer, needed.value, ctypes.byref(needed)
-    ):
+    if not advapi32.GetFileSecurityW(file_str, _DACL_SECURITY_INFORMATION, sd_buffer, needed.value, ctypes.byref(needed)):
         _raise("windows_dacl_unreadable")
 
     dacl_present = wintypes.BOOL()
     dacl_ptr = ctypes.c_void_p()
     dacl_defaulted = wintypes.BOOL()
-    if not advapi32.GetSecurityDescriptorDacl(
-        sd_buffer, ctypes.byref(dacl_present), ctypes.byref(dacl_ptr), ctypes.byref(dacl_defaulted)
-    ):
+    if not advapi32.GetSecurityDescriptorDacl(sd_buffer, ctypes.byref(dacl_present), ctypes.byref(dacl_ptr), ctypes.byref(dacl_defaulted)):
         _raise("windows_dacl_unreadable")
     if not dacl_present.value or not dacl_ptr:
         _raise("windows_dacl_unreadable")
@@ -579,9 +573,7 @@ def _enumerate_windows_allow_sids(path: Path) -> tuple[str, ...]:
         ]
 
     size_info = _AclSizeInformation()
-    if not advapi32.GetAclInformation(
-        dacl_ptr, ctypes.byref(size_info), ctypes.sizeof(size_info), _ACL_SIZE_INFORMATION_CLASS
-    ):
+    if not advapi32.GetAclInformation(dacl_ptr, ctypes.byref(size_info), ctypes.sizeof(size_info), _ACL_SIZE_INFORMATION_CLASS):
         _raise("windows_dacl_unreadable")
 
     found: list[str] = []

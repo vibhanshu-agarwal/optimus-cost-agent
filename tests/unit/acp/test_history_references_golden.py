@@ -43,8 +43,11 @@ def _breaks(root: Path) -> dict:
 # The behaviour table's other rows (design note section 4): only the cells whose every turn succeeds on main are compared.
 TABLE = {
     "r4-retry": {"texts": ["Explain a.py", "Explain one/a.py"], "cells": [(shape, mode) for shape in t.SHAPES for mode in t.MODES]},
-    "f4-newline": {"texts": ["Compare docs" + chr(10) + "notes.py please", "What is a good name for a counter?"],
-                   "cells": [(shape, mode) for shape in t.SHAPES for mode in t.MODES], "setup": _docs},
+    "f4-newline": {
+        "texts": ["Compare docs" + chr(10) + "notes.py please", "What is a good name for a counter?"],
+        "cells": [(shape, mode) for shape in t.SHAPES for mode in t.MODES],
+        "setup": _docs,
+    },
     "r2-too-large": {"texts": ["Explain big.txt", "What is a good name for a counter variable?"], "cells": AGENT},
     "r3-too-large": {"texts": ["Explain big.txt", "Explain b.py"], "cells": AGENT},
     "r5-too-large": {"texts": ["Explain c.py", "Now explain the second function."], "cells": AGENT, "between": _breaks},
@@ -52,8 +55,11 @@ TABLE = {
     "r2-ambiguous": {"texts": ["Explain a.py", "What is a good name for a counter variable?"], "cells": [("absent", "agent")]},
     "r3-ambiguous": {"texts": ["Explain a.py", "Explain b.py"], "cells": [("absent", "agent")]},
     "history-settles": {"texts": ["Explain one/a.py", "Explain a.py"], "cells": [("absent", "agent")]},
-    "f4-real-file": {"texts": ["Compare docs" + chr(10) + "notes.py please", "Explain b.py"],
-                     "cells": [(shape, mode) for shape in t.SHAPES for mode in t.MODES], "setup": _notes},
+    "f4-real-file": {
+        "texts": ["Compare docs" + chr(10) + "notes.py please", "Explain b.py"],
+        "cells": [(shape, mode) for shape in t.SHAPES for mode in t.MODES],
+        "setup": _notes,
+    },
 }
 FACTS: list[list] = []
 
@@ -66,29 +72,81 @@ EXCEPTIONS = {
     # The one exception where a turn that answered on main now stops: on the engine-absent shape main ranks over the whole envelope,
     # so history settles the prompt's own ambiguity, which Plan 12.13 Task 4 (a570c94) forbids and the attached shape already
     # refuses. The branch stops as the attached shape does; the stop names the candidates, so the person can type the exact path.
-    ("history-settles", "absent", "agent"): ("history settles the prompt's ambiguity", [[None, ["one/a.py"]], [None, ["one/a.py", "out.py"]]],
-                                             [[None, ["one/a.py"]], A_STOP]),
-    ("r4-retry", "absent", "chat"): ("the stop notice's second candidate attached", [A_STOP, [None, ["one/a.py", "two/a.py"]]],
-                                     [A_STOP, [None, ["one/a.py"]]]),
-    ("r4-retry", "absent", "agent"): ("the stop notice's second candidate attached", [A_STOP, [None, ["one/a.py", "two/a.py"]]],
-                                      [A_STOP, [None, ["one/a.py"]]]),
-    ("r2-ambiguous", "absent", "agent"): ("the stop notice's candidates attached", [A_STOP, [None, ["one/a.py", "two/a.py"]]], [A_STOP, [None, []]]),
-    ("r3-ambiguous", "absent", "agent"): ("the stop notice's candidates attached", [A_STOP, [None, ["one/a.py", "two/a.py", "b.py"]]],
-                                          [A_STOP, [None, ["b.py"]]]),
-    ("f4-newline", "absent", "chat"): ("a file selected through the envelope's escaped newline", [[None, []], [None, ["docs/nnotes.py"]]],
-                                       [[None, []], [None, []]]),
-    ("f4-newline", "absent", "agent"): ("a file selected through the envelope's escaped newline", [[None, []], [None, ["docs/nnotes.py", "out.py"]]],
-                                        [[None, []], [None, ["out.py"]]]),
-    ("f4-real-file", "absent", "chat"): ("a named file dropped, read through the envelope's escaped newline as docs/nnotes.py",
-                                         [[None, ["notes.py"]], [None, ["b.py"]]], [[None, ["notes.py"]], [None, ["notes.py", "b.py"]]]),
-    ("f4-real-file", "absent", "agent"): ("a named file dropped, read through the envelope's escaped newline as docs/nnotes.py",
-                                          [[None, ["notes.py"]], [None, ["out.py", "b.py"]]], [[None, ["notes.py"]], [None, ["notes.py", "out.py", "b.py"]]]),
-    ("r2-too-large", "absent", "agent"): ("nothing shown for a file only turn 1 named", [[None, []], [None, []]], [[None, []], [None, ["out.py"]]]),
-    ("r2-too-large", "attached", "agent"): ("nothing shown for a file only turn 1 named", [[None, []], [None, []]], [[None, []], [None, ["out.py"]]]),
-    ("r3-too-large", "absent", "agent"): ("nothing shown, b.py included", [[None, []], [None, []]], [[None, []], [None, ["b.py", "out.py"]]]),
-    ("r3-too-large", "attached", "agent"): ("nothing shown, b.py included", [[None, []], [None, []]], [[None, []], [None, ["b.py", "out.py"]]]),
-    ("r5-too-large", "absent", "agent"): ("nothing shown after c.py grew too large", [[None, ["c.py"]], [None, []]], [[None, ["c.py"]], [None, ["out.py"]]]),
-    ("r5-too-large", "attached", "agent"): ("nothing shown after c.py grew too large", [[None, ["c.py"]], [None, []]], [[None, ["c.py"]], [None, ["out.py"]]]),
+    ("history-settles", "absent", "agent"): (
+        "history settles the prompt's ambiguity",
+        [[None, ["one/a.py"]], [None, ["one/a.py", "out.py"]]],
+        [[None, ["one/a.py"]], A_STOP],
+    ),
+    ("r4-retry", "absent", "chat"): (
+        "the stop notice's second candidate attached",
+        [A_STOP, [None, ["one/a.py", "two/a.py"]]],
+        [A_STOP, [None, ["one/a.py"]]],
+    ),
+    ("r4-retry", "absent", "agent"): (
+        "the stop notice's second candidate attached",
+        [A_STOP, [None, ["one/a.py", "two/a.py"]]],
+        [A_STOP, [None, ["one/a.py"]]],
+    ),
+    ("r2-ambiguous", "absent", "agent"): (
+        "the stop notice's candidates attached",
+        [A_STOP, [None, ["one/a.py", "two/a.py"]]],
+        [A_STOP, [None, []]],
+    ),
+    ("r3-ambiguous", "absent", "agent"): (
+        "the stop notice's candidates attached",
+        [A_STOP, [None, ["one/a.py", "two/a.py", "b.py"]]],
+        [A_STOP, [None, ["b.py"]]],
+    ),
+    ("f4-newline", "absent", "chat"): (
+        "a file selected through the envelope's escaped newline",
+        [[None, []], [None, ["docs/nnotes.py"]]],
+        [[None, []], [None, []]],
+    ),
+    ("f4-newline", "absent", "agent"): (
+        "a file selected through the envelope's escaped newline",
+        [[None, []], [None, ["docs/nnotes.py", "out.py"]]],
+        [[None, []], [None, ["out.py"]]],
+    ),
+    ("f4-real-file", "absent", "chat"): (
+        "a named file dropped, read through the envelope's escaped newline as docs/nnotes.py",
+        [[None, ["notes.py"]], [None, ["b.py"]]],
+        [[None, ["notes.py"]], [None, ["notes.py", "b.py"]]],
+    ),
+    ("f4-real-file", "absent", "agent"): (
+        "a named file dropped, read through the envelope's escaped newline as docs/nnotes.py",
+        [[None, ["notes.py"]], [None, ["out.py", "b.py"]]],
+        [[None, ["notes.py"]], [None, ["notes.py", "out.py", "b.py"]]],
+    ),
+    ("r2-too-large", "absent", "agent"): (
+        "nothing shown for a file only turn 1 named",
+        [[None, []], [None, []]],
+        [[None, []], [None, ["out.py"]]],
+    ),
+    ("r2-too-large", "attached", "agent"): (
+        "nothing shown for a file only turn 1 named",
+        [[None, []], [None, []]],
+        [[None, []], [None, ["out.py"]]],
+    ),
+    ("r3-too-large", "absent", "agent"): (
+        "nothing shown, b.py included",
+        [[None, []], [None, []]],
+        [[None, []], [None, ["b.py", "out.py"]]],
+    ),
+    ("r3-too-large", "attached", "agent"): (
+        "nothing shown, b.py included",
+        [[None, []], [None, []]],
+        [[None, []], [None, ["b.py", "out.py"]]],
+    ),
+    ("r5-too-large", "absent", "agent"): (
+        "nothing shown after c.py grew too large",
+        [[None, ["c.py"]], [None, []]],
+        [[None, ["c.py"]], [None, ["out.py"]]],
+    ),
+    ("r5-too-large", "attached", "agent"): (
+        "nothing shown after c.py grew too large",
+        [[None, ["c.py"]], [None, []]],
+        [[None, ["c.py"]], [None, ["out.py"]]],
+    ),
 }
 
 

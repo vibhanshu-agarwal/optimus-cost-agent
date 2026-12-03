@@ -61,9 +61,16 @@ class StubAgent:
         return self._update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
 
     def _card(self, session: str, number: int) -> dict[str, Any]:
-        return self._update(session, {"sessionUpdate": "tool_call", "toolCallId": f"memory/p127-{number}",
-                                      "title": f"Remembered (synthetic) {self.canary['card']}", "kind": "other",
-                                      "status": "completed"})
+        return self._update(
+            session,
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": f"memory/p127-{number}",
+                "title": f"Remembered (synthetic) {self.canary['card']}",
+                "kind": "other",
+                "status": "completed",
+            },
+        )
 
     def handle(self, message: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         method, ident, params = message.get("method"), message.get("id"), message.get("params") or {}
@@ -72,24 +79,36 @@ class StubAgent:
             content = (message.get("result") or {}).get("content")
             if asked == "fs/read_text_file" and isinstance(content, str):
                 disk = Path(self.buffer_path).read_bytes() if Path(self.buffer_path).exists() else b""
-                row = {"event": "fs_read_result", "client_sha256": hashlib.sha256(content.encode()).hexdigest(),
-                       "disk_sha256": hashlib.sha256(disk).hexdigest()}
+                row = {
+                    "event": "fs_read_result",
+                    "client_sha256": hashlib.sha256(content.encode()).hexdigest(),
+                    "disk_sha256": hashlib.sha256(disk).hexdigest(),
+                }
                 row["matches_disk"] = row["client_sha256"] == row["disk_sha256"]
                 return [], [row]
             return [], [{"event": "client_response", "method": asked, "error": message.get("error")}]
         if method == "initialize":
             self.client_capabilities = dict(params.get("clientCapabilities") or {})
-            reply = {"jsonrpc": "2.0", "id": ident, "result": {"protocolVersion": PROTOCOL_VERSION,
-                                                                 "agentCapabilities": {"loadSession": False},
-                                                                 "authMethods": []}}
-            return [reply], [{"event": "initialize", "protocolVersion": params.get("protocolVersion"),
-                              "clientCapabilities": self.client_capabilities,
-                              "clientInfo": params.get("clientInfo")}]
+            reply = {
+                "jsonrpc": "2.0",
+                "id": ident,
+                "result": {"protocolVersion": PROTOCOL_VERSION, "agentCapabilities": {"loadSession": False}, "authMethods": []},
+            }
+            return [reply], [
+                {
+                    "event": "initialize",
+                    "protocolVersion": params.get("protocolVersion"),
+                    "clientCapabilities": self.client_capabilities,
+                    "clientInfo": params.get("clientInfo"),
+                }
+            ]
         if method == "session/new":
             session = f"p127-{int(time.time() * 1000)}"
-            out = [{"jsonrpc": "2.0", "id": ident, "result": {"sessionId": session}},
-                   self._text(session, f"Welcome back (synthetic pre-prompt brief) {self.canary['message']}"),
-                   self._card(session, 0)]
+            out = [
+                {"jsonrpc": "2.0", "id": ident, "result": {"sessionId": session}},
+                self._text(session, f"Welcome back (synthetic pre-prompt brief) {self.canary['message']}"),
+                self._card(session, 0),
+            ]
             return out, [{"event": "session_new", "pre_prompt_updates_sent": 2}]
         if method == "session/prompt":
             session = str(params.get("sessionId", ""))
@@ -98,14 +117,18 @@ class StubAgent:
             advertised = bool((self.client_capabilities.get("fs") or {}).get("readTextFile"))
             if advertised:
                 out.append(self._request("fs/read_text_file", {"sessionId": session, "path": self.buffer_path}))
-            out += [self._text(session, f"Synthetic reply {self.prompts}; fs.readTextFile advertised: {advertised}."),
-                    self._card(session, self.prompts),
-                    {"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}}]
+            out += [
+                self._text(session, f"Synthetic reply {self.prompts}; fs.readTextFile advertised: {advertised}."),
+                self._card(session, self.prompts),
+                {"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}},
+            ]
             return out, [{"event": "prompt", "fs_read_requested": advertised}]
         if method == "session/cancel" or ident is None:
             return [], [{"event": "notification", "method": method}]
-        return ([{"jsonrpc": "2.0", "id": ident, "error": {"code": -32601, "message": "method not found"}}],
-                [{"event": "unsupported", "method": method}])
+        return (
+            [{"jsonrpc": "2.0", "id": ident, "error": {"code": -32601, "message": "method not found"}}],
+            [{"event": "unsupported", "method": method}],
+        )
 
 
 def serve(agent: StubAgent, log: Path, stdin: Any = None, stdout: Any = None) -> None:
@@ -130,8 +153,7 @@ def serve(agent: StubAgent, log: Path, stdin: Any = None, stdout: Any = None) ->
 
 
 def _text_hits(data: bytes, needles: Mapping[str, str]) -> set[str]:
-    return {name for name, value in needles.items()
-            if value.encode("utf-8") in data or value.encode("utf-16-le") in data}
+    return {name for name, value in needles.items() if value.encode("utf-8") in data or value.encode("utf-16-le") in data}
 
 
 def _sqlite_hits(path: Path, needles: Mapping[str, str]) -> tuple[set[str], list[str]]:
@@ -190,8 +212,11 @@ _PHASES = ("visible_history", "close_reopen", "restart")
 
 
 def _shot(entry: Any) -> bool:
-    return isinstance(entry, dict) and isinstance(entry.get("screenshot_sha256"), str) and bool(
-        re.fullmatch(r"[0-9a-f]{64}", entry["screenshot_sha256"]))
+    return (
+        isinstance(entry, dict)
+        and isinstance(entry.get("screenshot_sha256"), str)
+        and bool(re.fullmatch(r"[0-9a-f]{64}", entry["screenshot_sha256"]))
+    )
 
 
 def _observed(entry: Any, key: str) -> bool | None:
@@ -235,42 +260,82 @@ def run_zed(context: Any, result: Any, runner: Callable[..., Any] | None = None)
     advertised = bool(((init or {}).get("clientCapabilities") or {}).get("fs", {}).get("readTextFile")) if init else None
     pre_prompt_sent = any(row.get("event") == "session_new" for row in rows)
     p5: dict[str, Any] = {}
-    p5["P5-a"] = {"status": ("UNRUN" if init is None else "UNSUPPORTED" if not advertised else
-                             "PASS" if any(not row["matches_disk"] for row in reads) else
-                             "FAIL" if reads and (gui.get("P5-a") or {}).get("buffer_dirty") is True else "INCONCLUSIVE"),
-                  "fs_readTextFile_advertised": advertised, "reads": reads,
-                  "scope": "client-only: real Zed serving a synthetic unsaved buffer to the stub agent"}
+    p5["P5-a"] = {
+        "status": (
+            "UNRUN"
+            if init is None
+            else "UNSUPPORTED"
+            if not advertised
+            else "PASS"
+            if any(not row["matches_disk"] for row in reads)
+            else "FAIL"
+            if reads and (gui.get("P5-a") or {}).get("buffer_dirty") is True
+            else "INCONCLUSIVE"
+        ),
+        "fs_readTextFile_advertised": advertised,
+        "reads": reads,
+        "scope": "client-only: real Zed serving a synthetic unsaved buffer to the stub agent",
+    }
     visible = _observed(gui.get("P5-b"), "pre_prompt_text_visible")
-    p5["P5-b"] = {"status": "UNRUN" if not pre_prompt_sent or visible is None else "PASS" if visible else "UNSUPPORTED",
-                  "pre_prompt_updates_sent": pre_prompt_sent, "gui": gui.get("P5-b"),
-                  "fallback": "first-response brief when unsolicited display is unsupported",
-                  "scope": "client-only: whether Zed renders an update sent before the first prompt"}
+    p5["P5-b"] = {
+        "status": "UNRUN" if not pre_prompt_sent or visible is None else "PASS" if visible else "UNSUPPORTED",
+        "pre_prompt_updates_sent": pre_prompt_sent,
+        "gui": gui.get("P5-b"),
+        "fallback": "first-response brief when unsolicited display is unsupported",
+        "scope": "client-only: whether Zed renders an update sent before the first prompt",
+    }
     card = _observed(gui.get("P5-c"), "reference_card_rendered")
-    p5["P5-c"] = {"status": "UNRUN",
-                  "optimus_path": {"status": "UNRUN", "owner": "M3", "reason": "Optimus has no host-generated card path "
-                                   "without a model turn; no ad-hoc save mechanism is added here"},
-                  "provider_calls": "not established: no Optimus or Gateway process ran for P5-c",
-                  "reference_peer": {"status": "UNRUN" if not pre_prompt_sent or card is None else "PASS" if card else "FAIL",
-                                     "gui": gui.get("P5-c"), "scope": "client-only control: Zed rendering a stub card"}}
+    p5["P5-c"] = {
+        "status": "UNRUN",
+        "optimus_path": {
+            "status": "UNRUN",
+            "owner": "M3",
+            "reason": "Optimus has no host-generated card path without a model turn; no ad-hoc save mechanism is added here",
+        },
+        "provider_calls": "not established: no Optimus or Gateway process ran for P5-c",
+        "reference_peer": {
+            "status": "UNRUN" if not pre_prompt_sent or card is None else "PASS" if card else "FAIL",
+            "gui": gui.get("P5-c"),
+            "scope": "client-only control: Zed rendering a stub card",
+        },
+    }
     sinks = scan_sinks([Path(root) for root in section.get("sink_roots", [])], needles)
     persisted = {name: paths for name, paths in sinks["found"].items() if paths}
     phases = (gui.get("P5-d") or {}).get("phases") or {}
     seen = {phase: _observed(phases.get(phase), "canary_visible") for phase in _PHASES}
     complete = bool(section.get("sink_roots")) and sinks["files_scanned"] > 0 and not sinks["unreadable"] and not sinks["opaque"]
-    p5["P5-d"] = {"status": ("UNRUN" if not rows else
-                             "FAIL" if persisted or seen["close_reopen"] or seen["restart"] else
-                             "UNSUPPORTED" if seen["visible_history"] is False else  # never displayed: nothing to qualify
-                             "INCONCLUSIVE" if not complete or None in seen.values() else "PASS"),
-                  "canaries_persisted_in": persisted, "phases": seen,
-                  "sink_scan": {key: value for key, value in sinks.items() if key != "found"},
-                  "canary_sha256": {name: hashlib.sha256(value.encode()).hexdigest() for name, value in needles.items()},
-                  "scope": "only the inspected sinks; a PASS is a candidate for M3 qualification, never a confidentiality proof",
-                  "consequence": "without an accepted M3 qualification, M3 uses the restricted-file fallback (spec 6.1.1) "
-                                 "or keeps encryption/rotation unavailable"}
+    p5["P5-d"] = {
+        "status": (
+            "UNRUN"
+            if not rows
+            else "FAIL"
+            if persisted or seen["close_reopen"] or seen["restart"]
+            else "UNSUPPORTED"
+            if seen["visible_history"] is False
+            # never displayed: nothing to qualify
+            else "INCONCLUSIVE"
+            if not complete or None in seen.values()
+            else "PASS"
+        ),
+        "canaries_persisted_in": persisted,
+        "phases": seen,
+        "sink_scan": {key: value for key, value in sinks.items() if key != "found"},
+        "canary_sha256": {name: hashlib.sha256(value.encode()).hexdigest() for name, value in needles.items()},
+        "scope": "only the inspected sinks; a PASS is a candidate for M3 qualification, never a confidentiality proof",
+        "consequence": "without an accepted M3 qualification, M3 uses the restricted-file fallback (spec 6.1.1) "
+        "or keeps encryption/rotation unavailable",
+    }
     result.observations.update({"versions": versions, "stub_events": len(rows), "P5": p5})
     statuses = [row["status"] for row in p5.values()]
-    result.outcome = ("UNRUN" if all(s == "UNRUN" for s in statuses) else "FAIL" if "FAIL" in statuses else
-                      "INCONCLUSIVE" if any(s in {"UNRUN", "INCONCLUSIVE"} for s in statuses) else "PASS")
+    result.outcome = (
+        "UNRUN"
+        if all(s == "UNRUN" for s in statuses)
+        else "FAIL"
+        if "FAIL" in statuses
+        else "INCONCLUSIVE"
+        if any(s in {"UNRUN", "INCONCLUSIVE"} for s in statuses)
+        else "PASS"
+    )
     result.disposition = "handoff" if any(s in {"UNRUN", "INCONCLUSIVE"} for s in statuses) else "concluded"
     result.limitations.append("stub-agent evidence is client-only; it proves nothing about Optimus integration (M1/M3)")
     result.follow_up = "M1 owns buffer integration; M3 owns brief/notice binding, the Optimus card path and the phrase channel"

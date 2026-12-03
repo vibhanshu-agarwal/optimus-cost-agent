@@ -158,9 +158,7 @@ def _literal_audit(inventory: dict[str, object], frozen: dict[str, bytes]) -> di
         "schema_version": "plan-11-26-duplication-audit-v1",
         "source_commit": _PINNED_COMMIT,
         "inventory_digest": inventory["inventory_digest"],
-        "frozen_task12_artifacts": [
-            {"path": path, "sha256": _sha256(payload)} for path, payload in sorted(frozen.items())
-        ],
+        "frozen_task12_artifacts": [{"path": path, "sha256": _sha256(payload)} for path, payload in sorted(frozen.items())],
         "reviewed_partitions": [
             {
                 "partition_id": "partition-wide",
@@ -249,21 +247,16 @@ def test_duplication_scope_excludes_products_before_ast_extraction() -> None:
     exclusions = {item["exclusion_id"]: item for item in inventory["scope_exclusions"]}
     assert set(exclusions) == {"tests", "evidence-collector", "a2a-ledger"}
     assert all(item["matched_paths"] for item in exclusions.values())
-    excluded = {
-        path for item in exclusions.values() for path in item["matched_paths"]
-    }
-    members = {
-        member["path"]
-        for group in inventory["candidate_groups"]
-        for member in group["members"]
-    }
+    excluded = {path for item in exclusions.values() for path in item["matched_paths"]}
+    members = {member["path"] for group in inventory["candidate_groups"] for member in group["members"]}
     assert members == {"src/optimus/core.py", "src/optimus/other.py"}
     assert excluded.isdisjoint(members)
 
 
 def test_duplication_discovery_ignores_trivial_accessors_and_enum_members() -> None:
-    source = SourceTree({
-        "src/optimus/a.py": '''
+    source = SourceTree(
+        {
+            "src/optimus/a.py": """
 from enum import StrEnum
 
 MODULE_DEFAULT = "shared-default"
@@ -280,8 +273,8 @@ class Holder:
 def normalize(value):
     cleaned = value.strip()
     return cleaned.lower()
-''',
-        "src/optimus/b.py": '''
+""",
+            "src/optimus/b.py": """
 MODULE_FALLBACK = "shared-default"
 
 class Holder:
@@ -292,15 +285,12 @@ class Holder:
 def normalize(value):
     cleaned = value.strip()
     return cleaned.lower()
-''',
-    })
+""",
+        }
+    )
 
     inventory = discover_duplication_candidates(source, DEFAULT_SCOPE, ())
-    symbols = {
-        member["symbol"]
-        for group in inventory["candidate_groups"]
-        for member in group["members"]
-    }
+    symbols = {member["symbol"] for group in inventory["candidate_groups"] for member in group["members"]}
     assert "src.optimus.a.Holder.value" not in symbols
     assert "src.optimus.b.Holder.value" not in symbols
     assert not any(symbol.endswith((".OPEN", ".CLOSED")) for symbol in symbols)
@@ -325,16 +315,11 @@ def test_duplication_inventory_is_deterministic_and_reconciles_prior_seeds() -> 
     assert first["source_commit"] == _PINNED_COMMIT
     assert first["candidate_groups"]
     reconciliation = first["prior_seed_reconciliation"]
-    assert {item["seed_id"] for item in reconciliation} == {
-        seed.seed_id for seed in DEFAULT_PRIOR_SEEDS
-    }
+    assert {item["seed_id"] for item in reconciliation} == {seed.seed_id for seed in DEFAULT_PRIOR_SEEDS}
     assert all(item["status"] in {"REDISCOVERED", "NOT_REDISCOVERED"} for item in reconciliation)
     by_seed = {item["seed_id"]: item for item in reconciliation}
     assert by_seed["directive-regex-values"]["status"] == "REDISCOVERED"
-    assert all(
-        item["candidate_group_ids"] or item["explanation"]
-        for item in reconciliation
-    )
+    assert all(item["candidate_group_ids"] or item["explanation"] for item in reconciliation)
 
 
 def test_duplication_audit_partitions_every_member_and_ranks_confirmed_custody() -> None:
@@ -432,12 +417,8 @@ def test_duplication_json_schemas_are_closed_and_accept_canonical_documents() ->
     inventory = _literal_inventory()
     frozen = {"reports/task12.json": b"frozen-task-12"}
     audit = _literal_audit(inventory, frozen)
-    inventory_schema = json.loads(
-        (_SCHEMA_DIR / "duplication-candidates.schema.json").read_text(encoding="utf-8")
-    )
-    audit_schema = json.loads(
-        (_SCHEMA_DIR / "duplication-audit.schema.json").read_text(encoding="utf-8")
-    )
+    inventory_schema = json.loads((_SCHEMA_DIR / "duplication-candidates.schema.json").read_text(encoding="utf-8"))
+    audit_schema = json.loads((_SCHEMA_DIR / "duplication-audit.schema.json").read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(inventory_schema)
     Draft202012Validator.check_schema(audit_schema)
     assert not list(Draft202012Validator(inventory_schema).iter_errors(inventory))
@@ -451,14 +432,19 @@ def test_duplication_json_schemas_are_closed_and_accept_canonical_documents() ->
 def test_duplication_cli_discovers_pinned_inventory(tmp_path: Path) -> None:
     inventory_path = tmp_path / "candidates.json"
 
-    assert audit_cli_main([
-        "duplication",
-        "discover",
-        "--source-commit",
-        _PINNED_COMMIT,
-        "--inventory",
-        str(inventory_path),
-    ]) == 0
+    assert (
+        audit_cli_main(
+            [
+                "duplication",
+                "discover",
+                "--source-commit",
+                _PINNED_COMMIT,
+                "--inventory",
+                str(inventory_path),
+            ]
+        )
+        == 0
+    )
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
     assert inventory["source_commit"] == _PINNED_COMMIT
     assert inventory["candidate_groups"]
@@ -475,24 +461,32 @@ def test_duplication_cli_verifies_and_renders_reviewed_artifacts(tmp_path: Path)
     inventory_path.write_bytes(canonical_json_bytes(inventory))
     audit_path.write_bytes(canonical_json_bytes(audit))
 
-    assert audit_cli_main([
-        "duplication",
-        "verify",
-        "--inventory",
-        str(inventory_path),
-        "--artifact",
-        str(audit_path),
-    ]) == 0
-    assert audit_cli_main([
-        "duplication",
-        "render",
-        "--inventory",
-        str(inventory_path),
-        "--artifact",
-        str(audit_path),
-        "--report",
-        str(report_path),
-    ]) == 0
-    assert report_path.read_text(encoding="utf-8").startswith(
-        "# Plan 11.26 Task 13 Duplication Audit\n"
+    assert (
+        audit_cli_main(
+            [
+                "duplication",
+                "verify",
+                "--inventory",
+                str(inventory_path),
+                "--artifact",
+                str(audit_path),
+            ]
+        )
+        == 0
     )
+    assert (
+        audit_cli_main(
+            [
+                "duplication",
+                "render",
+                "--inventory",
+                str(inventory_path),
+                "--artifact",
+                str(audit_path),
+                "--report",
+                str(report_path),
+            ]
+        )
+        == 0
+    )
+    assert report_path.read_text(encoding="utf-8").startswith("# Plan 11.26 Task 13 Duplication Audit\n")

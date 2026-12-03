@@ -116,7 +116,9 @@ def test_a_request_without_metadata_keeps_its_defaults():
 
 
 def _toolbox(workspace: Path) -> AgentToolbox:
-    context = RuntimeContext(execution_mode=ExecutionMode.AGENT, state=AgentState.EXECUTING, approval_granted=True, user_approval_id="approval-1")
+    context = RuntimeContext(
+        execution_mode=ExecutionMode.AGENT, state=AgentState.EXECUTING, approval_granted=True, user_approval_id="approval-1"
+    )
     return AgentToolbox.for_workspace(workspace_root=workspace, context=context, run_id="run-1")
 
 

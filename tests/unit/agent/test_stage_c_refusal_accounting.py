@@ -73,7 +73,11 @@ def _post(policy, guard, upstream) -> tuple[int, dict[str, Any]]:
     config = dataclasses.replace(gateway_config(policy), stage_c_guard=guard)
     return handle_responses_request(
         authorization_header=AUTH,
-        request_body={"model": "cn/alpha", "input": INPUT, "route_binding": binding(policy.snapshot, input_text=INPUT, request_id="host-req")},
+        request_body={
+            "model": "cn/alpha",
+            "input": INPUT,
+            "route_binding": binding(policy.snapshot, input_text=INPUT, request_id="host-req"),
+        },
         config=config,
         upstream_client=upstream,
     )
@@ -205,7 +209,13 @@ def test_a_refused_resend_keeps_the_earlier_unbilled_attempt(first, envelope_gua
 
     assert not is_preflight_refusal(error)  # an attempt was made: never "nothing happened"
     [attempt] = attempts_from_failure(error)
-    assert (attempt.number, attempt.outcome, attempt.cost_usd, attempt.gateway_request_id, attempt.routed) == (1, first, Decimal("0"), sent["gateway_request_id"], True)
+    assert (attempt.number, attempt.outcome, attempt.cost_usd, attempt.gateway_request_id, attempt.routed) == (
+        1,
+        first,
+        Decimal("0"),
+        sent["gateway_request_id"],
+        True,
+    )
     result, receipts, _gateway = _run(tmp_path, ExecutionMode.CHAT, error)
     assert [(r.outcome, r.reported_cost_usd) for r in receipts] == [(first, Decimal("0"))]
     assert (result.cost_complete, result.total_cost_usd) == (True, Decimal("0"))

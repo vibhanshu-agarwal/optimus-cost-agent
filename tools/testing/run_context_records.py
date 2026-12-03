@@ -119,134 +119,247 @@ def _seconds(value: object) -> bool:
 
 # An identity always names its process and always states its creation time, even when that time
 # could not be read (null). A consumer may therefore index both without checking.
-_IDENTITY = _Table({
-    "pid": _count, "creation_time": _optional(_count), "image": _optional(_text(IMAGE)),
-    "error": _optional(_count), "live": _optional(_flag),
-}, required=("pid", "creation_time"))
+_IDENTITY = _Table(
+    {
+        "pid": _count,
+        "creation_time": _optional(_count),
+        "image": _optional(_text(IMAGE)),
+        "error": _optional(_count),
+        "live": _optional(_flag),
+    },
+    required=("pid", "creation_time"),
+)
 _ACCOUNTING: dict[str, object] = {
-    "ok": _flag, "error": lambda value: _count(value) or _text(_TOKEN)(value), "total_processes": _count,
-    "active_processes": _count, "user_seconds": _seconds, "kernel_seconds": _seconds,
-    "io": {name: _count for name in (
-        "read_operations", "write_operations", "other_operations", "read_bytes", "write_bytes", "other_bytes")},
+    "ok": _flag,
+    "error": lambda value: _count(value) or _text(_TOKEN)(value),
+    "total_processes": _count,
+    "active_processes": _count,
+    "user_seconds": _seconds,
+    "kernel_seconds": _seconds,
+    "io": {
+        name: _count for name in ("read_operations", "write_operations", "other_operations", "read_bytes", "write_bytes", "other_bytes")
+    },
 }
 # The three append-only streams beside a run record. Each line is one entry of exactly one table.
 _STREAMS: dict[str, _Table] = {
     # Every collected test: an exact digest of its node ID, and a display label that may be withheld.
-    "nodes": _Table({
-        "node": _text(_DIGEST), "label": _optional(_text(LABEL)), "state": _one_of("selected", "deselected"),
-    }, required=("node", "label", "state")),
+    "nodes": _Table(
+        {
+            "node": _text(_DIGEST),
+            "label": _optional(_text(LABEL)),
+            "state": _one_of("selected", "deselected"),
+        },
+        required=("node", "label", "state"),
+    ),
     # One test phase as pytest reported it. `at` and `seconds` are relative to the start of the run.
     # `worker`: the xdist worker that ran the phase, when the run had workers (Plan 11.30 Task 5).
-    "phases": _Table({
-        "node": _text(_DIGEST), "when": _one_of("setup", "call", "teardown"),
-        "outcome": _one_of("passed", "failed", "skipped"), "at": _seconds, "seconds": _seconds,
-        "reason": _text(REASON), "worker": _text(WORKER),
-    }, required=("node", "when", "outcome", "at", "seconds")),
+    "phases": _Table(
+        {
+            "node": _text(_DIGEST),
+            "when": _one_of("setup", "call", "teardown"),
+            "outcome": _one_of("passed", "failed", "skipped"),
+            "at": _seconds,
+            "seconds": _seconds,
+            "reason": _text(REASON),
+            "worker": _text(WORKER),
+        },
+        required=("node", "when", "outcome", "at", "seconds"),
+    ),
     # What else was running, read at a phase boundary. `gap` is the time since the previous sample.
-    "samples": _Table({
-        "at": _seconds, "gap": _seconds, "checkpoint": _one_of("start", "phase", "terminal"),
-        "accounting": _ACCOUNTING,
-        # `unknown`: the identity could not be observed (denied or failed query), as distinct from a
-        # root that has positively ended or whose PID was reused, which is counted in `others_ended`.
-        "others": [_Table({
-            "run_id": _text(RUN_ID), "relation": _one_of("own_job", "outside", "unverified", "unknown"),
-            "declared_agent": _optional(_text(AGENT)), "worktree": _optional(_text(WORKTREE)),
-        }, required=("run_id", "relation"))],
-        # `registry`: how the registry read went. `absent` and an empty `ok` listing mean no other
-        # run has announced itself; `unreadable` and `partial` mean the answer is incomplete.
-        "others_not_listed": _count, "others_ended": _count, "registry": _one_of(*REGISTRY_STATES),
-    }, required=("at", "gap", "checkpoint", "others")),
+    "samples": _Table(
+        {
+            "at": _seconds,
+            "gap": _seconds,
+            "checkpoint": _one_of("start", "phase", "terminal"),
+            "accounting": _ACCOUNTING,
+            # `unknown`: the identity could not be observed (denied or failed query), as distinct from a
+            # root that has positively ended or whose PID was reused, which is counted in `others_ended`.
+            "others": [
+                _Table(
+                    {
+                        "run_id": _text(RUN_ID),
+                        "relation": _one_of("own_job", "outside", "unverified", "unknown"),
+                        "declared_agent": _optional(_text(AGENT)),
+                        "worktree": _optional(_text(WORKTREE)),
+                    },
+                    required=("run_id", "relation"),
+                )
+            ],
+            # `registry`: how the registry read went. `absent` and an empty `ok` listing mean no other
+            # run has announced itself; `unreadable` and `partial` mean the answer is incomplete.
+            "others_not_listed": _count,
+            "others_ended": _count,
+            "registry": _one_of(*REGISTRY_STATES),
+        },
+        required=("at", "gap", "checkpoint", "others"),
+    ),
 }
-_FIELDS = _Table({
-    "schema": _one_of(SCHEMA),
-    "checkpoint": _one_of("start", "terminal"),
-    "run_id": _text(RUN_ID),
-    "mode": _one_of("active", "passive"),
-    "reason": _text(_TOKEN),
-    "session_index": _count,
-    "started_utc": _text(_TIMESTAMP),
-    "finished_utc": _text(_TIMESTAMP),
-    "worktree": _optional(_text(WORKTREE)),
-    "branch": _optional(_text(BRANCH)),
-    "head": _optional(_text(COMMIT)),
-    "declared_agent": _optional(_text(AGENT)),
-    "withheld": [_one_of("worktree", "branch", "head", "declared_agent")],
-    "platform": _text(_TOKEN),
-    "root": _IDENTITY,
-    "root_parent": _IDENTITY,
-    "parent_run": _Table({
-        "status": _one_of("parent", "none", "not_found", "UNKNOWN", "same_interpreter", "unsupported"),
-        "run_id": _text(RUN_ID), "method": _one_of("validated_process_ancestry"), "reason": _text(_TOKEN),
-    }, required=("status",)),
-    "native": {
-        "supported": _flag, "attempted": _flag, "enrolled": _flag, "valid": _flag, "job_name": _text(JOB_NAME),
-        "reused_from_earlier_session": _flag, "created": _flag, "create_error": _optional(_count),
-        "name_already_existed": _flag, "handle_inheritable": _optional(_flag), "limits_set": _flag,
-        "limits_error": _optional(_count), "assigned": _flag, "assign_error": _optional(_count),
-        "self_is_member": _optional(_flag), "kill_on_close": _flag, "breakaway_ok": _flag,
-        "silent_breakaway_ok": _flag, "flags_error": _count,
+_FIELDS = _Table(
+    {
+        "schema": _one_of(SCHEMA),
+        "checkpoint": _one_of("start", "terminal"),
+        "run_id": _text(RUN_ID),
+        "mode": _one_of("active", "passive"),
+        "reason": _text(_TOKEN),
+        "session_index": _count,
+        "started_utc": _text(_TIMESTAMP),
+        "finished_utc": _text(_TIMESTAMP),
+        "worktree": _optional(_text(WORKTREE)),
+        "branch": _optional(_text(BRANCH)),
+        "head": _optional(_text(COMMIT)),
+        "declared_agent": _optional(_text(AGENT)),
+        "withheld": [_one_of("worktree", "branch", "head", "declared_agent")],
+        "platform": _text(_TOKEN),
+        "root": _IDENTITY,
+        "root_parent": _IDENTITY,
+        "parent_run": _Table(
+            {
+                "status": _one_of("parent", "none", "not_found", "UNKNOWN", "same_interpreter", "unsupported"),
+                "run_id": _text(RUN_ID),
+                "method": _one_of("validated_process_ancestry"),
+                "reason": _text(_TOKEN),
+            },
+            required=("status",),
+        ),
+        "native": {
+            "supported": _flag,
+            "attempted": _flag,
+            "enrolled": _flag,
+            "valid": _flag,
+            "job_name": _text(JOB_NAME),
+            "reused_from_earlier_session": _flag,
+            "created": _flag,
+            "create_error": _optional(_count),
+            "name_already_existed": _flag,
+            "handle_inheritable": _optional(_flag),
+            "limits_set": _flag,
+            "limits_error": _optional(_count),
+            "assigned": _flag,
+            "assign_error": _optional(_count),
+            "self_is_member": _optional(_flag),
+            "kill_on_close": _flag,
+            "breakaway_ok": _flag,
+            "silent_breakaway_ok": _flag,
+            "flags_error": _count,
+        },
+        "guard_mode": _text(_TOKEN),
+        "exit_status": _count,
+        "accounting": _ACCOUNTING,
+        "accounting_baseline": _ACCOUNTING,
+        "python": _text(_VERSION),
+        "pytest": _text(_VERSION),
+        "lock_sha256": _optional(_text(_DIGEST)),
+        "config_sha256": _optional(_text(_DIGEST)),
+        "selection_sha256": _text(_DIGEST),
+        "protected_roots": _count,
+        "protection": _one_of("full", "reduced", "none"),
+        "selected": _count,
+        "deselected": _count,
+        "collection_errors": _count,
+        "streams": {
+            "nodes": _count,
+            "phases": _count,
+            "samples": _count,
+            "truncated": _flag,
+            "reconciled": _flag,
+            "read_back": {"nodes": _text(_TOKEN), "phases": _text(_TOKEN), "samples": _text(_TOKEN)},
+        },
+        "recording_errors": _count,
+        "deferred_appends": _count,
+        "last_sample_at": _seconds,
+        "completeness": _one_of("COMPLETE", "TRUNCATED", "INVALID"),
+        "terminal_failure": _text(_PLACE),
+        # Whether the run's own registry announcement was withdrawn before this record was written.
+        "registry_withdrawal": _one_of("done", "failed"),
+        "members": {"ok": _flag, "complete": _flag, "error": _optional(_count), "identities": [_IDENTITY]},
+        # Plan 11.30 Task 4, terminal records only: the session's effective `--audit-depth` and each reduced-depth
+        # budget a test used (its probe entry, the repeats it ran against the full count, and its node).
+        "audit_depth": _one_of("full", "quick"),
+        "audit_budgets": [
+            _Table(
+                {
+                    "entry": _text(LABEL),
+                    "depth": _one_of("full", "quick"),
+                    "repeats": _count,
+                    "full_repeats": _count,
+                    "node": _text(_DIGEST),
+                    "label": _optional(_text(LABEL)),
+                },
+                required=("entry", "depth", "repeats", "full_repeats", "node", "label"),
+            )
+        ],
+        # ... and each current measurement a test reused instead of executing, with the test that measured it.
+        "audit_reuse": [
+            _Table(
+                {
+                    "entry": _text(LABEL),
+                    "node": _text(_DIGEST),
+                    "label": _optional(_text(LABEL)),
+                    "from_node": _text(_DIGEST),
+                    "from_label": _optional(_text(LABEL)),
+                },
+                required=("entry", "node", "label", "from_node", "from_label"),
+            )
+        ],
+        # Plan 11.30 Task 5, terminal records of a run with xdist workers: the controller's verdict on them.
+        "xdist": _Table(
+            {
+                "workers": _count,
+                "verdict": _one_of("valid", "INVALID"),
+                "capability": _one_of("native", "weaker"),
+                "problems": [_text(_PROBLEM)],
+                "identities": [
+                    _Table(
+                        {"worker": _text(WORKER), "pid": _count, "creation_time": _optional(_count)},
+                        required=("worker", "pid", "creation_time"),
+                    )
+                ],
+                # Members of the run's job still running at the end, each with its parent process (a worker, usually).
+                "escaped": [
+                    _Table(
+                        {"pid": _count, "creation_time": _optional(_count), "parent_pid": _optional(_count)},
+                        required=("pid", "creation_time", "parent_pid"),
+                    )
+                ],
+            },
+            required=("workers", "verdict", "capability", "problems", "identities"),
+        ),
     },
-    "guard_mode": _text(_TOKEN),
-    "exit_status": _count,
-    "accounting": _ACCOUNTING,
-    "accounting_baseline": _ACCOUNTING,
-    "python": _text(_VERSION), "pytest": _text(_VERSION),
-    "lock_sha256": _optional(_text(_DIGEST)), "config_sha256": _optional(_text(_DIGEST)),
-    "selection_sha256": _text(_DIGEST),
-    "protected_roots": _count, "protection": _one_of("full", "reduced", "none"),
-    "selected": _count, "deselected": _count, "collection_errors": _count,
-    "streams": {"nodes": _count, "phases": _count, "samples": _count, "truncated": _flag,
-                "reconciled": _flag, "read_back": {"nodes": _text(_TOKEN), "phases": _text(_TOKEN), "samples": _text(_TOKEN)}},
-    "recording_errors": _count, "deferred_appends": _count, "last_sample_at": _seconds,
-    "completeness": _one_of("COMPLETE", "TRUNCATED", "INVALID"),
-    "terminal_failure": _text(_PLACE),
-    # Whether the run's own registry announcement was withdrawn before this record was written.
-    "registry_withdrawal": _one_of("done", "failed"),
-    "members": {"ok": _flag, "complete": _flag, "error": _optional(_count), "identities": [_IDENTITY]},
-    # Plan 11.30 Task 4, terminal records only: the session's effective `--audit-depth` and each reduced-depth
-    # budget a test used (its probe entry, the repeats it ran against the full count, and its node).
-    "audit_depth": _one_of("full", "quick"),
-    "audit_budgets": [_Table({
-        "entry": _text(LABEL), "depth": _one_of("full", "quick"), "repeats": _count, "full_repeats": _count,
-        "node": _text(_DIGEST), "label": _optional(_text(LABEL)),
-    }, required=("entry", "depth", "repeats", "full_repeats", "node", "label"))],
-    # ... and each current measurement a test reused instead of executing, with the test that measured it.
-    "audit_reuse": [_Table({
-        "entry": _text(LABEL), "node": _text(_DIGEST), "label": _optional(_text(LABEL)),
-        "from_node": _text(_DIGEST), "from_label": _optional(_text(LABEL)),
-    }, required=("entry", "node", "label", "from_node", "from_label"))],
-    # Plan 11.30 Task 5, terminal records of a run with xdist workers: the controller's verdict on them.
-    "xdist": _Table({
-        "workers": _count, "verdict": _one_of("valid", "INVALID"), "capability": _one_of("native", "weaker"),
-        "problems": [_text(_PROBLEM)],
-        "identities": [_Table({"worker": _text(WORKER), "pid": _count, "creation_time": _optional(_count)},
-                              required=("worker", "pid", "creation_time"))],
-        # Members of the run's job still running at the end, each with its parent process (a worker, usually).
-        "escaped": [_Table({"pid": _count, "creation_time": _optional(_count), "parent_pid": _optional(_count)},
-                           required=("pid", "creation_time", "parent_pid"))],
-    }, required=("workers", "verdict", "capability", "problems", "identities")),
-}, required=("schema", "checkpoint", "run_id", "mode", "reason", "root"))
+    required=("schema", "checkpoint", "run_id", "mode", "reason", "root"),
+)
 
 # One xdist worker's own record, beside its controller's run record (Plan 11.30 Task 5). The controller signs
 # nothing; the worker signs this with the run's secret, which the controller handed it over xdist's channel.
-_WORKER_FIELDS = _Table({
-    "schema": _one_of(WORKER_SCHEMA),
-    "run_id": _text(RUN_ID),
-    "worker": _text(WORKER),
-    "pid": _count,
-    "creation_time": _optional(_count),
-    "ancestry": _Table({
-        "status": _one_of("controller", "pid_ancestry", "not_found"),
-        "method": _one_of("validated_process_ancestry", "proc_parent_chain"), "reason": _text(_TOKEN),
-    }, required=("status",)),
-    "guard_mode": _text(_TOKEN),
-    "facts": _Table({
-        "python": _optional(_text(_VERSION)), "pytest": _optional(_text(_VERSION)),
-        "lock_sha256": _optional(_text(_DIGEST)), "config_sha256": _optional(_text(_DIGEST)),
-        "head": _optional(_text(COMMIT)),
-    }, required=("python", "pytest", "lock_sha256", "config_sha256", "head")),
-    "signature": _text(_DIGEST),
-}, required=("schema", "run_id", "worker", "pid", "creation_time", "ancestry", "guard_mode", "facts", "signature"))
+_WORKER_FIELDS = _Table(
+    {
+        "schema": _one_of(WORKER_SCHEMA),
+        "run_id": _text(RUN_ID),
+        "worker": _text(WORKER),
+        "pid": _count,
+        "creation_time": _optional(_count),
+        "ancestry": _Table(
+            {
+                "status": _one_of("controller", "pid_ancestry", "not_found"),
+                "method": _one_of("validated_process_ancestry", "proc_parent_chain"),
+                "reason": _text(_TOKEN),
+            },
+            required=("status",),
+        ),
+        "guard_mode": _text(_TOKEN),
+        "facts": _Table(
+            {
+                "python": _optional(_text(_VERSION)),
+                "pytest": _optional(_text(_VERSION)),
+                "lock_sha256": _optional(_text(_DIGEST)),
+                "config_sha256": _optional(_text(_DIGEST)),
+                "head": _optional(_text(COMMIT)),
+            },
+            required=("python", "pytest", "lock_sha256", "config_sha256", "head"),
+        ),
+        "signature": _text(_DIGEST),
+    },
+    required=("schema", "run_id", "worker", "pid", "creation_time", "ancestry", "guard_mode", "facts", "signature"),
+)
 
 
 def _violation(value: object, rule: object, place: str) -> str | None:
@@ -328,7 +441,7 @@ def read_worker_record(source: Path) -> dict[str, object] | None:
         if source.stat().st_size > MAX_RECORD_BYTES:
             return None
         payload = json.loads(source.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     return payload if _violation(payload, _WORKER_FIELDS, "record") is None else None
 
@@ -381,7 +494,11 @@ def _load_record(source: Path) -> tuple[dict[str, object] | None, str]:
 
 
 def append_entries(
-    target: Path, stream: str, entries: list[dict[str, object]], *, max_bytes: int = MAX_STREAM_BYTES,
+    target: Path,
+    stream: str,
+    entries: list[dict[str, object]],
+    *,
+    max_bytes: int = MAX_STREAM_BYTES,
     held: dict[Path, IO[str]] | None = None,
 ) -> list[bytes]:
     """Append conforming entries to one of a run's streams. The run context's only other sink.
@@ -473,7 +590,7 @@ def stream_line_digests(source: Path) -> list[bytes] | None:
     """A digest of every line of a stream as stored, or None when the stream cannot be read."""
     try:
         return [line_digest(line) for line in source.read_text(encoding="utf-8").splitlines()]
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
 
 
@@ -490,7 +607,7 @@ def read_entries(source: Path, stream: str) -> tuple[list[dict[str, object]], in
         if source.stat().st_size > MAX_STREAM_BYTES:
             return [], 0, "oversized"
         lines = source.read_text(encoding="utf-8").splitlines()
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return [], 0, "unreadable"
     entries: list[dict[str, object]] = []
     refused = 0

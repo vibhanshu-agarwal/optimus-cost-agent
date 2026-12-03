@@ -100,7 +100,9 @@ def test_in_memory_store_rejects_missing_plan_hash():
 
 def test_validate_redis_url_rejects_passwords():
     with pytest.raises(ValueError, match="must not contain username or password"):
-        validate_redis_url("redis://user:secret@localhost:6379/0")  # pragma: allowlist secret - synthetic test fixture, not a real credential
+        validate_redis_url(
+            "redis://user:secret@localhost:6379/0"
+        )  # pragma: allowlist secret - synthetic test fixture, not a real credential
 
 
 def test_validate_redis_url_accepts_redis_and_rediss_without_credentials():
@@ -436,7 +438,11 @@ def test_hset_compatibility_preserves_call_order(asynchronous, legacy):
 
     client = create_autospec(aioredis.Redis if asynchronous else redis.Redis, instance=True, spec_set=True)
     client.hset.side_effect = async_invoke if asynchronous else invoke
-    result = asyncio.run(_async_hset(client, "plan-key", mapping, lambda native, name, values: native.hset(name, mapping=values))) if asynchronous else _sync_hset(client, "plan-key", mapping, lambda native, name, values: native.hset(name, mapping=values))
+    result = (
+        asyncio.run(_async_hset(client, "plan-key", mapping, lambda native, name, values: native.hset(name, mapping=values)))
+        if asynchronous
+        else _sync_hset(client, "plan-key", mapping, lambda native, name, values: native.hset(name, mapping=values))
+    )
     assert result is None
     expected = [(("plan-key",), {"mapping": mapping})]
     if legacy:
@@ -514,8 +520,14 @@ def test_store_legacy_hset_preserves_primary_expiry_pointer_order(asynchronous, 
         submissions.append("owner")
         return asyncio.run(factory())
 
-    store = (RedisAgentStateStore(async_store=AsyncRedisAgentStateStore(client=_checked_redis(LegacyAsync(), asynchronous=True), ttl_seconds=60), submit=_checked_submit(submit))
-             if asynchronous else RedisAgentStateStore(client=_checked_redis(LegacySync()), ttl_seconds=60))
+    store = (
+        RedisAgentStateStore(
+            async_store=AsyncRedisAgentStateStore(client=_checked_redis(LegacyAsync(), asynchronous=True), ttl_seconds=60),
+            submit=_checked_submit(submit),
+        )
+        if asynchronous
+        else RedisAgentStateStore(client=_checked_redis(LegacySync()), ttl_seconds=60)
+    )
     if operation == "save":
         store.save_plan(plan_record())
     else:
@@ -611,9 +623,11 @@ def test_every_store_operation_releases_unrelated_expired_records(operation):
 @pytest.mark.parametrize("operation", ["save", "persist", "load", "latest"])
 def test_each_store_operation_samples_the_clock_once(operation):
     samples = []
+
     def clock():
         samples.append(None)
         return 1000
+
     store = InMemoryAgentStateStore(clock_ms=clock)
     record = _short_plan()
     for index in range(3):
@@ -633,6 +647,7 @@ def test_each_store_operation_samples_the_clock_once(operation):
 @pytest.mark.parametrize("operation", ["save", "persist"])
 def test_expired_write_is_not_retained_or_authorizing(operation):
     from optimus.agent.state_store import PlanPersistenceOutcome
+
     store = InMemoryAgentStateStore(clock_ms=lambda: 2000)
     record = _short_plan()
     reference = weakref.ref(record)
@@ -678,8 +693,10 @@ def test_expiry_reporting_failure_preserves_refusal_and_releases_record(monkeypa
     store.save_plan(record)
     reference = weakref.ref(record)
     del record
+
     def failed(*args, **kwargs):
         raise OSError("expiry-private-payload-canary")
+
     monkeypatch.setattr(logging.getLogger("optimus.agent.state_store"), "info", failed)
     now[0] = 2000
     with pytest.raises(KeyError, match="stored plan not found"):

@@ -53,7 +53,7 @@ HMAC_KEY = b"p11-fu-9-disposition-test-hmac-key!!"
 
 
 def test_owned_close_first_empty_claim_is_real_and_repeat_is_not():
-    state = ClientMcpSessionState(session_id='empty-owned')
+    state = ClientMcpSessionState(session_id="empty-owned")
     operation = state.prepare_owned_close()
     assert operation.claim_hooks() == ()
     assert not operation.result.done()
@@ -66,41 +66,41 @@ def test_owned_close_first_empty_claim_is_real_and_repeat_is_not():
 
 
 def test_owned_close_failure_is_sticky_and_independent():
-    state = ClientMcpSessionState(session_id='failed-owned')
-    other = ClientMcpSessionState(session_id='other-owned')
+    state = ClientMcpSessionState(session_id="failed-owned")
+    other = ClientMcpSessionState(session_id="other-owned")
     calls = []
 
     def fail():
-        calls.append('failed')
-        raise RuntimeError('private remote detail')
+        calls.append("failed")
+        raise RuntimeError("private remote detail")
 
     state.register_close_hook(fail)
     state.close()
     operation = state.prepare_owned_close()
-    assert operation.result.result() == ('SESSION_CLOSE_FAILED',)
+    assert operation.result.result() == ("SESSION_CLOSE_FAILED",)
     state.close()
     assert state.prepare_owned_close() is operation
     operation.finish(())
-    assert operation.result.result() == ('SESSION_CLOSE_FAILED',)
-    assert calls == ['failed']
+    assert operation.result.result() == ("SESSION_CLOSE_FAILED",)
+    assert calls == ["failed"]
     other.close()
     assert other.prepare_owned_close().result.result() == ()
 
 
 def test_owned_close_legacy_tuple_path_is_unknown():
-    state = ClientMcpSessionState(session_id='legacy')
+    state = ClientMcpSessionState(session_id="legacy")
     assert state.prepare_close() == ()
     state.complete_close(())
     state.close()
-    assert state.prepare_owned_close().result.result() == ('SESSION_CLOSE_UNKNOWN',)
+    assert state.prepare_owned_close().result.result() == ("SESSION_CLOSE_UNKNOWN",)
 
 
 def _owned_context_sdk(supervisor, operations):
     class Remote(_ControlledRemoteSession):
         async def initialize(self):
-            if self.server_name == 'broken':
-                operations.append('failed-open')
-                raise ValueError('controlled initialize failure')
+            if self.server_name == "broken":
+                operations.append("failed-open")
+                raise ValueError("controlled initialize failure")
             return await super().initialize()
 
     @asynccontextmanager
@@ -109,18 +109,21 @@ def _owned_context_sdk(supervisor, operations):
         try:
             yield name, None
         finally:
-            if name == 'broken':
-                raise OSError(5, 'controlled context exit failure')
+            if name == "broken":
+                raise OSError(5, "controlled context exit failure")
 
     @asynccontextmanager
     async def session(name, _write):
         yield Remote(name, operations, _catalog_pages())
 
     return ClientMcpSdkAdapter(
-        supervisor=supervisor, session_factory=lambda _capability: None,
+        supervisor=supervisor,
+        session_factory=lambda _capability: None,
         http_client_factory=lambda: SimpleNamespace(follow_redirects=False, trust_env=False),
-        stdio_transport_factory=lambda _capability: None, process_control=_ControlledProcessControl(),
-        transport_context_factory=transport, session_context_factory=session,
+        stdio_transport_factory=lambda _capability: None,
+        process_control=_ControlledProcessControl(),
+        transport_context_factory=transport,
+        session_context_factory=session,
     )
 
 
@@ -142,28 +145,28 @@ async def test_bound_store_failed_sdk_open_without_hook_retains_capacity(tmp_pat
     store = InMemoryAcpSpecSessionStore()
 
     async def unused_close(session, states):
-        raise AssertionError('synchronous retirement must not retry')
+        raise AssertionError("synchronous retirement must not retry")
 
-    owner = SessionRetentionOwner(policy=SessionRetentionPolicy(2), clock=monotonic,
-                                  close_session=unused_close, detach_session=store._detach_session)
+    owner = SessionRetentionOwner(
+        policy=SessionRetentionPolicy(2), clock=monotonic, close_session=unused_close, detach_session=store._detach_session
+    )
     store.bind_retention(owner)
     broken, live = store.create(cwd=tmp_path), store.create(cwd=tmp_path)
     bad = broken.client_mcp_state = await disp.disposition_for_new_session(
-        broken.session_id, tmp_path, [_http_entry(name='broken')], _allow)
-    good = live.client_mcp_state = await disp.disposition_for_new_session(
-        live.session_id, tmp_path, [_http_entry()], _allow)
+        broken.session_id, tmp_path, [_http_entry(name="broken")], _allow
+    )
+    good = live.client_mcp_state = await disp.disposition_for_new_session(live.session_id, tmp_path, [_http_entry()], _allow)
     disp.attach_runtime_resolver(bad, sdk_adapter=adapter)
     disp.attach_runtime_resolver(good, sdk_adapter=adapter)
-    bad.tool_service.list_tools('broken')
-    assert operations == ['failed-open']
+    bad.tool_service.list_tools("broken")
+    assert operations == ["failed-open"]
     assert bad._close_hooks == [] and not bad.has_open_peer()
     assert adapter.has_pending_connections_for_session(broken.session_id)
-    pending = next(connection for connection in adapter._connections.values()
-                   if connection.session_id == broken.session_id)
+    pending = next(connection for connection in adapter._connections.values() if connection.session_id == broken.session_id)
     assert pending.owner_terminal and isinstance(pending.owner_error, OSError)
     store.remove(broken.session_id)
     assert owner.retained_count == 2
-    result, = await owner.drain()
+    (result,) = await owner.drain()
     assert result.status is RetirementStatus.QUARANTINED and result.close.pending
     assert store.get(broken.session_id) is broken
     with pytest.raises(SessionCapacityError):
@@ -171,15 +174,15 @@ async def test_bound_store_failed_sdk_open_without_hook_retains_capacity(tmp_pat
     assert bad.prepare_owned_close()._adapter is adapter
     assert bad._resolver_adapter is None
     assert owner.request_retire(broken.session_id, reason=RetirementReason.SHUTDOWN) is RetirementStatus.QUARANTINED
-    listed, call = good.tool_service.list_tools('tools')
-    assert call.authorization_outcome == 'ALLOW' and 'list_providers' in listed.text
+    listed, call = good.tool_service.list_tools("tools")
+    assert call.authorization_outcome == "ALLOW" and "list_providers" in listed.text
     store.remove(live.session_id)
     assert owner.retained_count == 1 and store.get(live.session_id) is None
     assert adapter.has_pending_connections_for_session(broken.session_id)
     assert not adapter.has_pending_connections_for_session(live.session_id)
     assert good.prepare_owned_close()._adapter is None
     assert await owner.drain() == (result,)
-    assert operations.count('failed-open') == 1
+    assert operations.count("failed-open") == 1
 
 
 async def test_bound_store_sdk_pending_query_error_is_owned_unknown(tmp_path, sdk_supervisor):
@@ -194,25 +197,27 @@ async def test_bound_store_sdk_pending_query_error_is_owned_unknown(tmp_path, sd
     store = InMemoryAcpSpecSessionStore()
 
     async def unused_close(session, states):
-        raise AssertionError('synchronous retirement must not retry')
+        raise AssertionError("synchronous retirement must not retry")
 
-    owner = SessionRetentionOwner(policy=SessionRetentionPolicy(1), clock=monotonic,
-                                  close_session=unused_close, detach_session=store._detach_session)
+    owner = SessionRetentionOwner(
+        policy=SessionRetentionPolicy(1), clock=monotonic, close_session=unused_close, detach_session=store._detach_session
+    )
     store.bind_retention(owner)
     session = store.create(cwd=tmp_path)
     state = session.client_mcp_state = await disp.disposition_for_new_session(
-        session.session_id, tmp_path, [_http_entry(name='broken')], _allow)
+        session.session_id, tmp_path, [_http_entry(name="broken")], _allow
+    )
     disp.attach_runtime_resolver(state, sdk_adapter=adapter)
-    state.tool_service.list_tools('broken')
+    state.tool_service.list_tools("broken")
     assert adapter.has_pending_connections_for_session(session.session_id)
     sdk_supervisor.close()
-    with pytest.raises(MCPSupervisorError, match='SUPERVISOR_DEAD'):
+    with pytest.raises(MCPSupervisorError, match="SUPERVISOR_DEAD"):
         store.remove(session.session_id)
-    result, = await owner.drain()
+    (result,) = await owner.drain()
     assert result.status is RetirementStatus.QUARANTINED and result.close.pending
     operation = state.prepare_owned_close()
     assert operation._adapter is adapter
-    assert operation.failure_fact == {'class': 'MCPSupervisorError', 'errno': None}
+    assert operation.failure_fact == {"class": "MCPSupervisorError", "errno": None}
     assert owner.retained_count == 1 and store.get(session.session_id) is session
     store.remove(session.session_id)
     assert await owner.drain() == (result,)
@@ -221,10 +226,10 @@ async def test_bound_store_sdk_pending_query_error_is_owned_unknown(tmp_path, sd
 async def test_standalone_owned_close_releases_sdk_reference(tmp_path, sdk_supervisor):
     adapter = _owned_context_sdk(sdk_supervisor, [])
     disp = _disposition(tmp_path)
-    state = await disp.disposition_for_new_session('standalone', tmp_path, [_http_entry()], _allow)
+    state = await disp.disposition_for_new_session("standalone", tmp_path, [_http_entry()], _allow)
     disp.attach_runtime_resolver(state, sdk_adapter=adapter)
-    listed, call = state.tool_service.list_tools('tools')
-    assert call.authorization_outcome == 'ALLOW' and 'list_providers' in listed.text
+    listed, call = state.tool_service.list_tools("tools")
+    assert call.authorization_outcome == "ALLOW" and "list_providers" in listed.text
     adapter_ref = weakref.ref(adapter)
     state.close()
     assert adapter.pending_connections() == ()
@@ -234,20 +239,24 @@ async def test_standalone_owned_close_releases_sdk_reference(tmp_path, sdk_super
     assert adapter_ref() is None
 
 
-@pytest.mark.parametrize('failure_point', ['callback', 'candidate'])
+@pytest.mark.parametrize("failure_point", ["callback", "candidate"])
 async def test_provisional_callback_precedes_registration_and_owned_close_preserves_primary(tmp_path, monkeypatch, failure_point):
     disp = _disposition(tmp_path)
     states, closed = [], []
-    primary = ValueError('controlled callback failure') if failure_point == 'callback' else asyncio.CancelledError('controlled candidate cancellation')
+    primary = (
+        ValueError("controlled callback failure")
+        if failure_point == "callback"
+        else asyncio.CancelledError("controlled candidate cancellation")
+    )
 
     def fail_close():
-        closed.append('closed')
-        raise OSError('secondary cleanup failure')
+        closed.append("closed")
+        raise OSError("secondary cleanup failure")
 
     def provisional(state):
         states.append(state)
         state.register_close_hook(fail_close)
-        if failure_point == 'callback':
+        if failure_point == "callback":
             raise primary
 
     original = disp._own_candidates
@@ -257,15 +266,14 @@ async def test_provisional_callback_precedes_registration_and_owned_close_preser
         original(state)
         raise primary
 
-    monkeypatch.setattr(disp, '_own_candidates', candidates)
+    monkeypatch.setattr(disp, "_own_candidates", candidates)
     with pytest.raises(type(primary)) as caught:
-        await disp.disposition_for_new_session('provisional', tmp_path, None, _allow,
-                                               on_provisional_state=provisional)
-    assert caught.value is primary and closed == ['closed']
+        await disp.disposition_for_new_session("provisional", tmp_path, None, _allow, on_provisional_state=provisional)
+    assert caught.value is primary and closed == ["closed"]
     operation = states[0].prepare_owned_close()
-    assert operation.result.result() == ('SESSION_CLOSE_FAILED',)
+    assert operation.result.result() == ("SESSION_CLOSE_FAILED",)
     states[0].close()
-    assert states[0].prepare_owned_close() is operation and closed == ['closed']
+    assert states[0].prepare_owned_close() is operation and closed == ["closed"]
 
 
 async def test_provisional_callback_success_precedes_first_permission_await(tmp_path):
@@ -275,31 +283,30 @@ async def test_provisional_callback_success_precedes_first_permission_await(tmp_
     async def permission(params):
         assert len(states) == 1 and states[0]._capabilities
         await asyncio.sleep(0)
-        return 'reject'
+        return "reject"
 
-    state = await disp.disposition_for_new_session('provisional', tmp_path, [_http_entry()], permission,
-                                                   on_provisional_state=states.append)
+    state = await disp.disposition_for_new_session("provisional", tmp_path, [_http_entry()], permission, on_provisional_state=states.append)
     assert states == [state]
     state.close()
     assert state.prepare_owned_close().result.result() == ()
 
 
-@pytest.mark.parametrize('failure', [asyncio.CancelledError('cancel'), SystemExit(19)])
+@pytest.mark.parametrize("failure", [asyncio.CancelledError("cancel"), SystemExit(19)])
 def test_owned_close_preserves_control_exception_and_first_failure(failure):
-    state = ClientMcpSessionState(session_id='control')
+    state = ClientMcpSessionState(session_id="control")
     calls = []
 
     def fail():
         raise failure
 
     state.register_close_hook(fail)
-    state.register_close_hook(lambda: calls.append('remaining'))
+    state.register_close_hook(lambda: calls.append("remaining"))
     with pytest.raises(type(failure)) as caught:
         state.close()
     assert caught.value is failure
-    assert calls == ['remaining']
+    assert calls == ["remaining"]
     state.close()
-    assert state.prepare_owned_close().result.result() == ('SESSION_CLOSE_FAILED',)
+    assert state.prepare_owned_close().result.result() == ("SESSION_CLOSE_FAILED",)
 
 
 def test_split_close_detaches_once_and_records_legacy_hook_failure(tmp_path):
@@ -318,8 +325,10 @@ def test_split_close_detaches_once_and_records_legacy_hook_failure(tmp_path):
 
 async def test_suspend_and_renew_is_atomic_and_replaces_facade(tmp_path):
     disposition = _disposition(tmp_path)
+
     async def allow(_params):
         return "allow"
+
     state = await disposition.disposition_for_new_session("renew", tmp_path, [_http_entry(name="one"), _http_entry(name="two")], allow)
     old_facade = state.tool_service
     closed = []
@@ -333,8 +342,10 @@ async def test_suspend_and_renew_is_atomic_and_replaces_facade(tmp_path):
     assert state.complete_suspend(())
     assert state.suspended and not state.is_leased("one")
     answers = iter(["allow", "reject"])
+
     async def partial(_params):
         return next(answers)
+
     assert await disposition.reopen_suspended(state, partial) == "reject"
     assert state.suspended and not state.is_leased("one") and not state.is_leased("two")
     assert await disposition.reopen_suspended(state, allow) == "allow"
@@ -348,9 +359,11 @@ async def test_cancelled_initial_disposition_retires_its_owned_candidate(tmp_pat
     disposition = _disposition(tmp_path)
     disposition._candidate_endpoint = endpoint
     entered = asyncio.Event()
+
     async def permission(_params):
         entered.set()
         await asyncio.Event().wait()
+
     task = asyncio.create_task(disposition.disposition_for_new_session("cancelled-new", tmp_path, [_http_entry()], permission))
     try:
         await asyncio.wait_for(entered.wait(), 1)
@@ -368,10 +381,13 @@ async def test_answered_candidate_survives_until_session_lifetime_and_denials_st
     endpoint = PendingClientMcpCandidateEndpoint(authkey=b"candidate-lifetime-test")
     disposition = _disposition(tmp_path)
     disposition._candidate_endpoint = endpoint
+
     async def allow(_params):
         return "allow"
+
     async def reject(_params):
         return "reject"
+
     state = await disposition.disposition_for_new_session("candidate-owner", tmp_path, [_http_entry()], allow)
     try:
         assert endpoint.pending_count == 1
@@ -396,20 +412,26 @@ async def test_candidate_retirement_only_separates_typed_retained_listener(tmp_p
     endpoint = PendingClientMcpCandidateEndpoint(authkey=b"retirement-classification")
     disposition = _disposition(tmp_path)
     disposition._candidate_endpoint = endpoint
+
     async def allow(_params):
         return "allow"
+
     state = await disposition.disposition_for_new_session("retirement", tmp_path, [_http_entry()], allow)
+
     class ForgedError(RuntimeError):
         code = "client_mcp.ipc_stop_incomplete"
+
     failure = {
         "retained": LocalIpcError("client_mcp.ipc_stop_incomplete"),
         "different": LocalIpcError("client_mcp.ipc_not_listening"),
         "forged": ForgedError(),
     }[failure_kind]
     real_stop = endpoint._stop_listener
+
     def incomplete_stop():
         assert endpoint.pending_count == 0, "actual candidate removal must precede the stop"
         raise failure
+
     try:
         assert endpoint.pending_count == 1
         state.register_close_hook(lambda: None, peer=True)
@@ -857,7 +879,9 @@ def test_permission_params_shape_is_opaque_and_names_cli_review() -> None:
     assert params["sessionId"] == "session-1"
     assert params["candidateId"] == "cand-abc"
     assert {opt["kind"] for opt in params["options"]} == {"allow_once", "reject_once"}
-    assert_no_offending_rows(params["options"], lambda opt: not (opt["kind"] != "allow_always"), 'must hold for all: opt["kind"] != "allow_always"')
+    assert_no_offending_rows(
+        params["options"], lambda opt: not (opt["kind"] != "allow_always"), 'must hold for all: opt["kind"] != "allow_always"'
+    )
     assert "SECRET" not in blob
 
 
@@ -947,9 +971,7 @@ async def test_acp_mcp_permission_broker_reject_timeout_error_return_none() -> N
             execution_mode=ExecutionMode.AGENT,
             tool_surface=ToolSurface.MCP,
             action="tools.write",
-            generation_scope=__import__(
-                "optimus.guardrails.permissions", fromlist=["GenerationScope"]
-            ).GenerationScope.INLINE_SNIPPET,
+            generation_scope=__import__("optimus.guardrails.permissions", fromlist=["GenerationScope"]).GenerationScope.INLINE_SNIPPET,
             approval_granted=False,
             mcp_authority="client_session",
             mcp_server_id="tools",
@@ -1160,8 +1182,10 @@ async def test_lazy_failure_closes_opened_connection_and_registers_nothing(
     disp.attach_runtime_resolver(state, sdk_adapter=adapter)
 
     listed, call = state.tool_service.list_tools("tools")
-    code = "DISCOVERY_FAILED" if discover_error else (
-        "CATALOG_BUDGET_EXCEEDED" if len(pages) > MAX_CATALOG_PAGES else "CATALOG_MALFORMED_PAGE"
+    code = (
+        "DISCOVERY_FAILED"
+        if discover_error
+        else ("CATALOG_BUDGET_EXCEEDED" if len(pages) > MAX_CATALOG_PAGES else "CATALOG_MALFORMED_PAGE")
     )
     assert listed.text == f"unavailable:{code}"
     assert call.authorization_outcome == "BLOCK"
@@ -1315,7 +1339,11 @@ async def test_sessions_and_servers_never_share_lazy_connections_or_services(
         state_a.tool_service.ensure_server("docs"),
         state_b.tool_service.ensure_server("tools"),
     )
-    assert_no_offending_rows(services, lambda service: not (isinstance(service, AdapterBackedClientMcpToolService)), 'must hold for all: isinstance(service, AdapterBackedClientMcpToolService)')
+    assert_no_offending_rows(
+        services,
+        lambda service: not (isinstance(service, AdapterBackedClientMcpToolService)),
+        "must hold for all: isinstance(service, AdapterBackedClientMcpToolService)",
+    )
     assert len({id(service) for service in services}) == 3
     connections = [object.__getattribute__(service, "_connection") for service in services]
     assert len({id(connection) for connection in connections}) == 3
@@ -1443,13 +1471,9 @@ async def test_two_sessions_and_two_servers_do_not_cross_consume(tmp_path: Path)
     assert b_docs_call.authorization_outcome == "BLOCK"
 
     args = {"id": "abc"}
-    approval_a = state_a.tool_service.issue_one_call_approval(
-        _write_request(session_id="session-a", arguments=args)
-    )
+    approval_a = state_a.tool_service.issue_one_call_approval(_write_request(session_id="session-a", arguments=args))
     assert approval_a is not None
-    approval_b_wrong_session = state_b.tool_service.issue_one_call_approval(
-        _write_request(session_id="session-a", arguments=args)
-    )
+    approval_b_wrong_session = state_b.tool_service.issue_one_call_approval(_write_request(session_id="session-a", arguments=args))
     assert approval_b_wrong_session is None
     stolen, stolen_call = state_b.tool_service.call_tool(
         "tools",
@@ -1578,9 +1602,7 @@ def test_supervisor_close_raise_after_dead_is_non_clean() -> None:
     runtime = _runtime(
         calls,
         adapter=_RecordingAdapter(calls),
-        supervisor=_RecordingSupervisor(
-            calls, state=MCPSupervisorState.DEAD, raise_on_close=True
-        ),
+        supervisor=_RecordingSupervisor(calls, state=MCPSupervisorState.DEAD, raise_on_close=True),
         endpoint=_RecordingEndpoint(calls),
     )
     outcome = runtime.close()
@@ -1644,9 +1666,7 @@ def test_pending_supervisor_then_dead_completes() -> None:
     w = threading.Thread(target=worker, name="row4c-submit")
     w.start()
     calls: list[str] = []
-    runtime = ClientMcpRuntime(
-        disposition=object(), supervisor=sup, sdk_adapter=_RecordingAdapter(calls)
-    )
+    runtime = ClientMcpRuntime(disposition=object(), supervisor=sup, sdk_adapter=_RecordingAdapter(calls))
     try:
         assert started.wait(2)
         assert cleanup_entered.wait(2)  # cleanup held -> real pending shutdown
@@ -1659,7 +1679,7 @@ def test_pending_supervisor_then_dead_completes() -> None:
         w.join(5)
         owner.join(5)
 
-    assert_threads_stopped([owner], 'owner is still alive')
+    assert_threads_stopped([owner], "owner is still alive")
     second = runtime.close()
     assert second.supervisor_state is MCPSupervisorState.DEAD
     assert second.complete is True
@@ -1667,7 +1687,9 @@ def test_pending_supervisor_then_dead_completes() -> None:
 
 @pytest.mark.parametrize("page_count", [1, 2])
 def test_real_client_session_resolves_all_pages(
-    tmp_path: Path, sdk_supervisor: MCPAsyncSupervisor, page_count: int,
+    tmp_path: Path,
+    sdk_supervisor: MCPAsyncSupervisor,
+    page_count: int,
 ) -> None:
     """A real ListToolsResult must reach a usable, complete identity-bound catalog."""
     from mcp import Client, ClientSession
@@ -1721,7 +1743,9 @@ def test_real_client_session_resolves_all_pages(
 
 @pytest.mark.asyncio
 async def test_discovery_elapsed_reaches_catalog_and_is_visible(
-    tmp_path: Path, sdk_supervisor: MCPAsyncSupervisor, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sdk_supervisor: MCPAsyncSupervisor,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Dropping measured elapsed would admit a completed over-budget discovery."""
     import optimus.mcp.client_disposition as module
@@ -1742,7 +1766,10 @@ async def test_discovery_elapsed_reaches_catalog_and_is_visible(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error_kind", ["sdk-code", "catalog-code", "unknown-code", "untyped-code"])
 async def test_discovery_failure_exposes_only_allowlisted_typed_codes(
-    tmp_path: Path, sdk_supervisor: MCPAsyncSupervisor, monkeypatch: pytest.MonkeyPatch, error_kind: str,
+    tmp_path: Path,
+    sdk_supervisor: MCPAsyncSupervisor,
+    monkeypatch: pytest.MonkeyPatch,
+    error_kind: str,
 ) -> None:
     """Raw remote messages and forged error codes must not reach list output."""
     from optimus.mcp.client_catalog import ClientMcpCatalogError
@@ -1757,8 +1784,10 @@ async def test_discovery_failure_exposes_only_allowlisted_typed_codes(
     }
     errors["untyped-code"].code = "OPERATION_TIMEOUT"
     adapter = _actual_sdk_adapter(sdk_supervisor, operations=[])
+
     def fail(_connection: object) -> Any:
         raise errors[error_kind]
+
     monkeypatch.setattr(adapter, "discover", fail)
     disp = _disposition(tmp_path)
     state = await disp.disposition_for_new_session("failure", tmp_path, [_http_entry()], _allow)

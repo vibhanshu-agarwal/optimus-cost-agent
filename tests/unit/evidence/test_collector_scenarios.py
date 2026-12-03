@@ -43,9 +43,7 @@ def test_toml_and_json_fixtures_produce_identical_scenarios() -> None:
     assert from_toml.client.adapter_id == "zed_acp_client"
     # Fixture requires model at runtime and never assigns a model parameter value.
     assert from_toml.client.parameters == ()
-    assert all(
-        parameter.name != "model" for parameter in from_toml.client.parameters
-    )
+    assert all(parameter.name != "model" for parameter in from_toml.client.parameters)
     canonical = json.dumps(models.scenario_to_canonical_dict(from_toml), sort_keys=True)
     assert '"name": "model"' in canonical
     assert '"value"' not in canonical.split('"required_bindings"')[1].split('"client"')[0]
@@ -57,9 +55,7 @@ def test_toml_json_parity_includes_identical_digests_after_binding() -> None:
     from_json = scenarios.load_scenario(FIXTURE_JSON)
     bindings_toml = scenarios.resolve_bindings(from_toml, ("model=operator-supplied",))
     bindings_json = scenarios.resolve_bindings(from_json, ("model=operator-supplied",))
-    assert scenarios.scenario_sha256(from_toml, bindings_toml) == scenarios.scenario_sha256(
-        from_json, bindings_json
-    )
+    assert scenarios.scenario_sha256(from_toml, bindings_toml) == scenarios.scenario_sha256(from_json, bindings_json)
 
 
 def test_rejects_unknown_top_level_field(tmp_path: Path) -> None:
@@ -181,9 +177,7 @@ def test_rejects_unknown_supplied_binding() -> None:
         'package = "evil_pkg"',
     ],
 )
-def test_rejects_non_executable_input_constructs(
-    tmp_path: Path, forbidden_fragment: str
-) -> None:
+def test_rejects_non_executable_input_constructs(tmp_path: Path, forbidden_fragment: str) -> None:
     scenarios = _scenarios()
     text = FIXTURE_TOML.read_text(encoding="utf-8") + f"\n{forbidden_fragment}\n"
     path = _write(tmp_path, "exec.toml", text)
@@ -196,16 +190,12 @@ def test_rejects_environment_expansion_and_shell_metacharacters_in_parameters(
 ) -> None:
     scenarios = _scenarios()
     payload = json.loads(FIXTURE_JSON.read_text(encoding="utf-8"))
-    payload["client"]["parameters"] = [
-        {"name": "label", "kind": "string", "value": "${HOME}/x"}
-    ]
+    payload["client"]["parameters"] = [{"name": "label", "kind": "string", "value": "${HOME}/x"}]
     path = _write(tmp_path, "env.json", json.dumps(payload))
     with pytest.raises(ValueError, match="non_executable_input"):
         scenarios.load_scenario(path)
 
-    payload["client"]["parameters"] = [
-        {"name": "label", "kind": "string", "value": "$(uname)"}
-    ]
+    payload["client"]["parameters"] = [{"name": "label", "kind": "string", "value": "$(uname)"}]
     path = _write(tmp_path, "shell.json", json.dumps(payload))
     with pytest.raises(ValueError, match="non_executable_input"):
         scenarios.load_scenario(path)
@@ -227,9 +217,7 @@ def test_rejects_ambiguous_toml_parameter_types(tmp_path: Path) -> None:
 def test_boolean_binding_rejects_ambiguous_cli_tokens(tmp_path: Path) -> None:
     scenarios = _scenarios()
     payload = json.loads(FIXTURE_JSON.read_text(encoding="utf-8"))
-    payload["required_bindings"] = [
-        {"name": "enabled", "kind": "boolean", "required": True}
-    ]
+    payload["required_bindings"] = [{"name": "enabled", "kind": "boolean", "required": True}]
     path = _write(tmp_path, "bool.json", json.dumps(payload))
     scenario = scenarios.load_scenario(path)
     with pytest.raises(ValueError, match="ambiguous_type|invalid_binding"):
@@ -241,9 +229,7 @@ def test_boolean_binding_rejects_ambiguous_cli_tokens(tmp_path: Path) -> None:
 def test_absolute_path_binding_requires_absolute_value(tmp_path: Path) -> None:
     scenarios = _scenarios()
     payload = json.loads(FIXTURE_JSON.read_text(encoding="utf-8"))
-    payload["required_bindings"] = [
-        {"name": "capture", "kind": "absolute_path", "required": True}
-    ]
+    payload["required_bindings"] = [{"name": "capture", "kind": "absolute_path", "required": True}]
     path = _write(tmp_path, "path.json", json.dumps(payload))
     scenario = scenarios.load_scenario(path)
     with pytest.raises(ValueError, match="invalid_binding"):
@@ -264,15 +250,11 @@ def test_absolute_path_binding_requires_absolute_value(tmp_path: Path) -> None:
         "//server/share/evidence",
     ],
 )
-def test_absolute_path_binding_accepts_portable_absolute_syntax(
-    tmp_path: Path, absolute_value: str
-) -> None:
+def test_absolute_path_binding_accepts_portable_absolute_syntax(tmp_path: Path, absolute_value: str) -> None:
     """Host-independent absolute syntax — same accept/reject on Windows and POSIX."""
     scenarios = _scenarios()
     payload = json.loads(FIXTURE_JSON.read_text(encoding="utf-8"))
-    payload["required_bindings"] = [
-        {"name": "capture", "kind": "absolute_path", "required": True}
-    ]
+    payload["required_bindings"] = [{"name": "capture", "kind": "absolute_path", "required": True}]
     path = _write(tmp_path, "portable-abs.json", json.dumps(payload))
     scenario = scenarios.load_scenario(path)
     bindings = scenarios.resolve_bindings(scenario, (f"capture={absolute_value}",))
@@ -289,14 +271,10 @@ def test_absolute_path_binding_accepts_portable_absolute_syntax(
         "C:relative",  # drive-relative, not absolute
     ],
 )
-def test_absolute_path_binding_rejects_non_absolute_on_any_host(
-    tmp_path: Path, relative_value: str
-) -> None:
+def test_absolute_path_binding_rejects_non_absolute_on_any_host(tmp_path: Path, relative_value: str) -> None:
     scenarios = _scenarios()
     payload = json.loads(FIXTURE_JSON.read_text(encoding="utf-8"))
-    payload["required_bindings"] = [
-        {"name": "capture", "kind": "absolute_path", "required": True}
-    ]
+    payload["required_bindings"] = [{"name": "capture", "kind": "absolute_path", "required": True}]
     path = _write(tmp_path, "portable-rel.json", json.dumps(payload))
     scenario = scenarios.load_scenario(path)
     with pytest.raises(ValueError, match="invalid_binding"):
@@ -313,14 +291,10 @@ def test_absolute_path_binding_rejects_non_absolute_on_any_host(
         "$(uname)",
     ],
 )
-def test_rejects_bare_and_windows_env_expansion_in_parameters(
-    tmp_path: Path, value: str
-) -> None:
+def test_rejects_bare_and_windows_env_expansion_in_parameters(tmp_path: Path, value: str) -> None:
     scenarios = _scenarios()
     payload = json.loads(FIXTURE_JSON.read_text(encoding="utf-8"))
-    payload["client"]["parameters"] = [
-        {"name": "label", "kind": "string", "value": value}
-    ]
+    payload["client"]["parameters"] = [{"name": "label", "kind": "string", "value": value}]
     path = _write(tmp_path, "env-forms.json", json.dumps(payload))
     with pytest.raises(ValueError, match="non_executable_input"):
         scenarios.load_scenario(path)
@@ -338,9 +312,7 @@ def test_rejects_bare_and_windows_env_expansion_in_parameters(
         ("contract_version", "%VERSION%"),
     ],
 )
-def test_rejects_executable_content_in_adapter_id_and_contract_version(
-    tmp_path: Path, field: str, value: str
-) -> None:
+def test_rejects_executable_content_in_adapter_id_and_contract_version(tmp_path: Path, field: str, value: str) -> None:
     scenarios = _scenarios()
     payload = json.loads(FIXTURE_JSON.read_text(encoding="utf-8"))
     payload["client"][field] = value
@@ -358,9 +330,7 @@ def test_rejects_executable_content_in_adapter_id_and_contract_version(
         "Prompt-Injection-Adapter",
     ],
 )
-def test_rejects_prompt_injection_adapter_ids_case_insensitively(
-    tmp_path: Path, adapter_id: str
-) -> None:
+def test_rejects_prompt_injection_adapter_ids_case_insensitively(tmp_path: Path, adapter_id: str) -> None:
     scenarios = _scenarios()
     payload = json.loads(FIXTURE_JSON.read_text(encoding="utf-8"))
     payload["client"]["adapter_id"] = adapter_id

@@ -13,9 +13,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCENARIO_FIXTURE = (
-    REPO_ROOT / "tests" / "fixtures" / "evidence_handoff" / "three_agent_scenario.json"
-)
+SCENARIO_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "evidence_handoff" / "three_agent_scenario.json"
 VERIFIER_MODULE = "tools.verify_evidence_handoff_live"
 VERIFIER_PATH = REPO_ROOT / "tools" / "verify_evidence_handoff_live.py"
 

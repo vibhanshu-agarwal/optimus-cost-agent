@@ -154,8 +154,13 @@ def measure_current_entry(*, source: Any, spec: Any, entry: str, options: Any, r
 
         try:
             binding, result, earlier = session_measurement_reuse().measure(
-                source=source, spec=spec, entry=entry, options=options, repository_root=repository_root,
-                depth=current_audit_session()["depth"], requester=nodeid,
+                source=source,
+                spec=spec,
+                entry=entry,
+                options=options,
+                repository_root=repository_root,
+                depth=current_audit_session()["depth"],
+                requester=nodeid,
             )
         except ExecutingSourceMismatch:
             try:
@@ -172,8 +177,13 @@ def measure_current_entry(*, source: Any, spec: Any, entry: str, options: Any, r
         _h5_capture_returned(admitted, binding, result, earlier, options, ExecutingSourceMismatch)
     else:
         binding, result, earlier = session_measurement_reuse().measure(
-            source=source, spec=spec, entry=entry, options=options, repository_root=repository_root,
-            depth=current_audit_session()["depth"], requester=nodeid,
+            source=source,
+            spec=spec,
+            entry=entry,
+            options=options,
+            repository_root=repository_root,
+            depth=current_audit_session()["depth"],
+            requester=nodeid,
         )
     if earlier is not None:
         current_audit_session()["reused"].append({"entry": entry, "nodeid": nodeid, "from_nodeid": earlier})
@@ -188,29 +198,43 @@ def _h5_admission(nodeid: str, entry: str, options: Any, repository_root: Any) -
         base = Path(directory)
         if not base.is_absolute() or ".." in base.parts or "\x00" in directory:
             return None
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
-    if (nodeid != _H5_TARGET or not os.environ.get("PYTEST_CURRENT_TEST", "").endswith(" (call)")
-            or entry != "h5.shutdown_schedule" or current_audit_session()["depth"] != "full"
-            or type(options) is not dict or options != {"repeats": 100} or type(options.get("repeats")) is not int
-            or len(_SESSIONS) != 2):
+    if (
+        nodeid != _H5_TARGET
+        or not os.environ.get("PYTEST_CURRENT_TEST", "").endswith(" (call)")
+        or entry != "h5.shutdown_schedule"
+        or current_audit_session()["depth"] != "full"
+        or type(options) is not dict
+        or options != {"repeats": 100}
+        or type(options.get("repeats")) is not int
+        or len(_SESSIONS) != 2
+    ):
         return None
     try:
         from tests.support.h5_failure_capture import CaptureStatus, validate_capture_directory  # noqa: PLC0415
 
         context = _h5_context()
-        if (context is None or not context.head
-                or context.root.get("pid") != os.getpid() or type(context.root.get("pid")) is not int):
+        if context is None or not context.head or context.root.get("pid") != os.getpid() or type(context.root.get("pid")) is not int:
             return None
         if _H5_PLATFORM == "win32":
-            if (Path(repository_root).resolve(strict=True) != _H5_REPOSITORY_ROOT
-                    or Path(context.worktree).resolve(strict=True) != _H5_REPOSITORY_ROOT):
+            if (
+                Path(repository_root).resolve(strict=True) != _H5_REPOSITORY_ROOT
+                or Path(context.worktree).resolve(strict=True) != _H5_REPOSITORY_ROOT
+            ):
                 return None
             validate_capture_directory(base)
         elif Path(repository_root) != _H5_REPOSITORY_ROOT or Path(context.worktree) != _H5_REPOSITORY_ROOT:
             return None
-        token = {"nodeid": nodeid, "phase": "call", "context": context, "directory": base,
-                 "state": "STARTED", "failure_kind": None, "status": None}
+        token = {
+            "nodeid": nodeid,
+            "phase": "call",
+            "context": context,
+            "directory": base,
+            "state": "STARTED",
+            "failure_kind": None,
+            "status": None,
+        }
         if _H5_PLATFORM == "win32":
             token["started"] = _h5_utc_now()
         else:
@@ -228,11 +252,13 @@ def _h5_admission(nodeid: str, entry: str, options: Any, repository_root: Any) -
 def _h5_context():
     """Read the real recorder context; bridge fixtures replace only this local reader."""
     from tools.testing import run_context  # noqa: PLC0415
+
     return run_context.current()
 
 
 def _h5_utc_now() -> str:
     from datetime import UTC, datetime  # noqa: PLC0415
+
     return datetime.now(UTC).isoformat()
 
 
@@ -240,16 +266,27 @@ def _h5_record_failure(token: dict[str, Any], kind: str) -> None:
     token["failure_kind"] = kind  # One atomic dict write, guarded by the original exception handler.
 
 
-def _h5_capture_returned(token: dict[str, Any], binding: Any, result: Any, earlier: Any, options: Any,
-                         source_refusal: type[Exception]) -> None:
+def _h5_capture_returned(
+    token: dict[str, Any], binding: Any, result: Any, earlier: Any, options: Any, source_refusal: type[Exception]
+) -> None:
     try:
         from tests.support.h5_failure_capture import capture_h5_measurement  # noqa: PLC0415
 
         finished = _h5_utc_now()
         token["state"] = "RETURNED"
-        token["status"] = capture_h5_measurement(directory=token["directory"], repository_root=_H5_REPOSITORY_ROOT,
-            context=token["context"], binding=binding, result=result, requester=token["nodeid"], earlier=earlier,
-            depth="full", options=options, request_started_utc=token["started"], request_finished_utc=finished)
+        token["status"] = capture_h5_measurement(
+            directory=token["directory"],
+            repository_root=_H5_REPOSITORY_ROOT,
+            context=token["context"],
+            binding=binding,
+            result=result,
+            requester=token["nodeid"],
+            earlier=earlier,
+            depth="full",
+            options=options,
+            request_started_utc=token["started"],
+            request_finished_utc=finished,
+        )
     except source_refusal:
         raise
     except Exception:
@@ -261,8 +298,7 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[Any]):
     report = yield
     session = current_audit_session()
     token = session.get("h5_capture")
-    if (not isinstance(token, dict) or token.get("nodeid") != item.nodeid
-            or token.get("phase") != "call" or call.when != "call"):
+    if not isinstance(token, dict) or token.get("nodeid") != item.nodeid or token.get("phase") != "call" or call.when != "call":
         return report
     try:
         lines = []
@@ -276,16 +312,20 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[Any]):
                 marker = "ISSUE287_H5_CAPTURE_INVALID"
                 lines.append(marker)
                 report.sections.append(("H5 in-suite capture", marker))
-                lines.append(f"ISSUE287_H5_CAPTURE_METRICS run_id={attempt['context'].run_id} requester={attempt['nodeid']} "
-                             "elapsed_ns=unknown published_files=unknown logical_bytes=unknown")
+                lines.append(
+                    f"ISSUE287_H5_CAPTURE_METRICS run_id={attempt['context'].run_id} requester={attempt['nodeid']} "
+                    "elapsed_ns=unknown published_files=unknown logical_bytes=unknown"
+                )
             elif status is not None:
                 marker = "ISSUE287_H5_CAPTURE_" + status.state
                 lines.append(marker)
                 if status.state in ("INVALID", "UNSUPPORTED"):
                     report.sections.append(("H5 in-suite capture", marker))
                 if status.state != "UNSUPPORTED":
-                    metrics = " ".join(f"{key}={getattr(status, key) if getattr(status, key) is not None else 'unknown'}"
-                                       for key in ("elapsed_ns", "published_files", "logical_bytes"))
+                    metrics = " ".join(
+                        f"{key}={getattr(status, key) if getattr(status, key) is not None else 'unknown'}"
+                        for key in ("elapsed_ns", "published_files", "logical_bytes")
+                    )
                     lines.append(f"ISSUE287_H5_CAPTURE_METRICS run_id={status.run_id} requester={status.requester} {metrics}")
         session.setdefault("h5_lines", []).extend(lines)
     except Exception:
@@ -303,10 +343,15 @@ def audit_budget(request: pytest.FixtureRequest) -> Callable[[str], dict[str, in
 
     def budget(entry: str) -> dict[str, int]:
         options = audit_options(depth, entry)
-        request.config.stash.setdefault(_AUDIT_USED, []).append({
-            "entry": entry, "depth": depth, "repeats": options["repeats"],
-            "full_repeats": AUDIT_BUDGETS[entry]["full"]["repeats"], "nodeid": request.node.nodeid,
-        })
+        request.config.stash.setdefault(_AUDIT_USED, []).append(
+            {
+                "entry": entry,
+                "depth": depth,
+                "repeats": options["repeats"],
+                "full_repeats": AUDIT_BUDGETS[entry]["full"]["repeats"],
+                "nodeid": request.node.nodeid,
+            }
+        )
         return options
 
     return budget

@@ -81,7 +81,9 @@ def wait_until_gone(process: Watched, seconds: float, *, api: object = None, clo
     return clock() - started if result == _WAIT_OBJECT_0 else None
 
 
-def wait_all_gone(processes: list[Watched], seconds: float, *, api: object = None, clock: Callable[[], float] = time.monotonic) -> dict[int, float | None]:
+def wait_all_gone(
+    processes: list[Watched], seconds: float, *, api: object = None, clock: Callable[[], float] = time.monotonic
+) -> dict[int, float | None]:
     """One deadline for all: `seconds` from now, shared. Each process gets only what remains of it.
 
     The result maps PID to seconds-from-now at which the process was seen gone, or None when it

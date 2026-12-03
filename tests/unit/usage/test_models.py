@@ -65,12 +65,17 @@ def test_provider_usage_copies_gateway_fields_and_adds_run_attribution():
 def test_provider_usage_uses_caller_context_when_gateway_fields_are_absent():
     usage = ProviderUsage.from_gateway_usage(
         GatewayUsage(
-            gateway_request_id="gw-1", provider="openrouter", billing_units=10,
+            gateway_request_id="gw-1",
+            provider="openrouter",
+            billing_units=10,
             cost_usd=Decimal("0.002"),
         ),
-        run_id="run-1", session_id="session-1", request_id="req-1",
+        run_id="run-1",
+        session_id="session-1",
+        request_id="req-1",
         occurred_at=datetime(2026, 7, 28, tzinfo=UTC),
-        service="agent.model", native_unit="tokens",
+        service="agent.model",
+        native_unit="tokens",
     )
     assert usage.service == "agent.model"
     assert usage.native_unit == "tokens"
@@ -80,9 +85,12 @@ def test_provider_usage_uses_caller_context_when_gateway_fields_are_absent():
 def test_provider_usage_copies_resolved_provider_model_and_token_detail():
     usage = ProviderUsage.from_gateway_usage(
         gateway_usage_with_resolved_fields(),
-        run_id="run-1", session_id=None, request_id="req-1",
+        run_id="run-1",
+        session_id=None,
+        request_id="req-1",
         occurred_at=datetime(2026, 7, 28, tzinfo=UTC),
-        service="agent.model", native_unit="tokens",
+        service="agent.model",
+        native_unit="tokens",
     )
     assert usage.resolved_provider == "provider-a"
     assert usage.resolved_model == "model-v1"

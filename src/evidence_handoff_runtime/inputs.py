@@ -59,11 +59,7 @@ class RuntimeInputSupplier:
         )
 
     def __repr__(self) -> str:
-        return (
-            "RuntimeInputSupplier("
-            f"enabled={self._config.enabled!r}, "
-            f"startup={self._startup!r})"
-        )
+        return f"RuntimeInputSupplier(enabled={self._config.enabled!r}, startup={self._startup!r})"
 
     def __str__(self) -> str:
         return self.__repr__()

@@ -868,7 +868,7 @@ class PostgresLedgerStore:
                 detected_at=str(payload["detected_at"]),
                 disposition=str(payload["disposition"]),
             )
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             return None
 
     def _load_integrity_incident(self) -> IntegrityIncident | None:
@@ -933,10 +933,7 @@ class PostgresLedgerStore:
                         """,
                         (sequence,),
                     ).fetchone()
-                    if (
-                        foreign is not None
-                        and foreign["ledger_instance_id"] != self._ledger_instance_id
-                    ):
+                    if foreign is not None and foreign["ledger_instance_id"] != self._ledger_instance_id:
                         raise LedgerIntegrityError(
                             cause=IntegrityCause.LEDGER_INSTANCE_MISMATCH,
                             ledger_instance_id=self._ledger_instance_id,
@@ -989,10 +986,7 @@ class PostgresLedgerStore:
     def _row_to_envelope(self, row: dict[str, Any]) -> ImmutableEntryEnvelope:
         message_json = row["message_json"]
         artifacts_json = row["artifacts_json"]
-        parts = tuple(
-            MessagePart(kind=part["kind"], text=part.get("text"), data=part.get("data"))
-            for part in message_json["parts"]
-        )
+        parts = tuple(MessagePart(kind=part["kind"], text=part.get("text"), data=part.get("data")) for part in message_json["parts"])
         artifacts = tuple(
             ArtifactRef(
                 name=item["name"],
@@ -1151,9 +1145,7 @@ class PostgresLedgerStore:
             conn.commit()
         return ActivationStatus(schema_id=schema_id, writer_active=bool(active), activated_at=now)
 
-    def retire_principal(
-        self, principal_id: str, *, agent_id: str | None = None
-    ) -> AdministrativeAuditResult:
+    def retire_principal(self, principal_id: str, *, agent_id: str | None = None) -> AdministrativeAuditResult:
         with psycopg.connect(self._conninfo, row_factory=dict_row) as conn:
             row = conn.execute(
                 """
@@ -1286,9 +1278,7 @@ class PostgresLedgerStore:
         integrity = self.global_integrity_fact()
         incident_id = integrity.get("incident_id")
         clock = now or datetime.now(tz=UTC)
-        freshness_window = (
-            stale_after if isinstance(stale_after, _timedelta) else CAPABILITY_STALE_AFTER
-        )
+        freshness_window = stale_after if isinstance(stale_after, _timedelta) else CAPABILITY_STALE_AFTER
         with psycopg.connect(self._conninfo, row_factory=dict_row) as conn:
             rows = conn.execute(
                 """

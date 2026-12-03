@@ -74,12 +74,7 @@ class IngressSanitizedText:
         return None
 
     def __repr__(self) -> str:
-        return (
-            "IngressSanitizedText("
-            f"kind={self.kind!r}, "
-            f"content_sha256={self.content_sha256!r}, "
-            f"rule_counts={dict(self.rule_counts)!r})"
-        )
+        return f"IngressSanitizedText(kind={self.kind!r}, content_sha256={self.content_sha256!r}, rule_counts={dict(self.rule_counts)!r})"
 
 
 @dataclass(frozen=True)
@@ -100,11 +95,7 @@ class IngressRejection:
         return ""
 
     def __repr__(self) -> str:
-        return (
-            "IngressRejection("
-            f"reason_code={self.reason_code!r}, "
-            f"rule_counts={dict(self.rule_counts)!r})"
-        )
+        return f"IngressRejection(reason_code={self.reason_code!r}, rule_counts={dict(self.rule_counts)!r})"
 
     def __str__(self) -> str:
         return self.reason_code
@@ -209,35 +200,25 @@ class StructuredIngress:
             if part.kind == "text":
                 text = part.text or ""
                 part_texts.append(text)
-                cleaned, part_counts = _sanitize_text(
-                    text, secrets=secrets, pii=pii, inputs=inputs
-                )
+                cleaned, part_counts = _sanitize_text(text, secrets=secrets, pii=pii, inputs=inputs)
                 counts = _merge_counts(counts, part_counts)
                 sanitized_parts.append(MessagePart(kind="text", text=cleaned))
             else:
                 data = dict(part.data or {})
                 part_texts.append(json.dumps(data, ensure_ascii=False, separators=(",", ":"), sort_keys=True))
-                cleaned_data, part_counts = _sanitize_data(
-                    data, secrets=secrets, pii=pii, inputs=inputs
-                )
+                cleaned_data, part_counts = _sanitize_data(data, secrets=secrets, pii=pii, inputs=inputs)
                 counts = _merge_counts(counts, part_counts)
                 sanitized_parts.append(MessagePart(kind="data", data=cleaned_data))
 
         sanitized_artifacts: list[ArtifactRef] = []
         for artifact in draft.artifacts:
-            meta_blob = "|".join(
-                item
-                for item in (artifact.name, artifact.uri or "", artifact.media_type or "")
-                if item
-            )
+            meta_blob = "|".join(item for item in (artifact.name, artifact.uri or "", artifact.media_type or "") if item)
             if _contains_canary(meta_blob, secrets=secrets, pii=pii):
                 return IngressRejection(
                     reason_code="artifact_metadata_rejected",
                     rule_counts=counts,
                 )
-            name, name_counts = _sanitize_text(
-                artifact.name, secrets=secrets, pii=pii, inputs=inputs
-            )
+            name, name_counts = _sanitize_text(artifact.name, secrets=secrets, pii=pii, inputs=inputs)
             counts = _merge_counts(counts, name_counts)
             uri = artifact.uri
             if uri is not None:
@@ -245,13 +226,9 @@ class StructuredIngress:
                 counts = _merge_counts(counts, uri_counts)
             media_type = artifact.media_type
             if media_type is not None:
-                media_type, mt_counts = _sanitize_text(
-                    media_type, secrets=secrets, pii=pii, inputs=inputs
-                )
+                media_type, mt_counts = _sanitize_text(media_type, secrets=secrets, pii=pii, inputs=inputs)
                 counts = _merge_counts(counts, mt_counts)
-            cleaned_meta = "|".join(
-                item for item in (name, uri or "", media_type or "") if item
-            )
+            cleaned_meta = "|".join(item for item in (name, uri or "", media_type or "") if item)
             if _contains_canary(cleaned_meta, secrets=secrets, pii=pii):
                 return IngressRejection(
                     reason_code="artifact_metadata_rejected",
@@ -327,9 +304,7 @@ class StructuredIngress:
         )
         counts = _merge_counts(counts, residual.rule_counts)
         residual_text = str(residual.value)
-        if residual_text != serialized or _contains_canary(
-            residual_text, secrets=secrets, pii=pii
-        ):
+        if residual_text != serialized or _contains_canary(residual_text, secrets=secrets, pii=pii):
             return IngressRejection(reason_code="final_scan_hit", rule_counts=counts)
 
         # Reparse closed mapping to prove deterministic round-trip.

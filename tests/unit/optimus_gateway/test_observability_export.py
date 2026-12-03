@@ -127,9 +127,7 @@ def test_validate_trace_batch_rejects_non_object_event():
         validate_trace_batch(body)
 
 
-@pytest.mark.parametrize(
-    "missing_field", ("schema_version", "event_id", "trace_id", "kind", "run_id", "request_id", "occurred_at")
-)
+@pytest.mark.parametrize("missing_field", ("schema_version", "event_id", "trace_id", "kind", "run_id", "request_id", "occurred_at"))
 def test_validate_trace_batch_rejects_event_missing_any_required_identity_field(missing_field: str):
     event = _event_payload(event_id="e1", trace_id="t1")
     del event[missing_field]

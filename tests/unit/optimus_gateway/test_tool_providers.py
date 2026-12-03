@@ -87,9 +87,7 @@ def test_search_normalizes_https_results_and_usage() -> None:
     result = provider.search(_request())
 
     assert isinstance(result, WebSearchProviderResult)
-    assert [(item.url, item.title, item.snippet) for item in result.results] == [
-        ("https://python.org/docs", "Docs", "A snippet")
-    ]
+    assert [(item.url, item.title, item.snippet) for item in result.results] == [("https://python.org/docs", "Docs", "A snippet")]
     assert result.usage.provider == "tavily"
     assert result.usage.billing_units == 0
     assert result.usage.cost_usd == "0"
@@ -142,9 +140,7 @@ def test_extract_normalizes_https_items_and_truncates_content() -> None:
     result = provider.extract(_extract_request(max_chars=10))
 
     assert isinstance(result, WebExtractProviderResult)
-    assert [(item.url, item.title, item.content) for item in result.items] == [
-        ("https://python.org/", "Python", "0123456789")
-    ]
+    assert [(item.url, item.title, item.content) for item in result.items] == [("https://python.org/", "Python", "0123456789")]
 
 
 @pytest.mark.parametrize("failure", ["timeout", "http"])
@@ -416,9 +412,7 @@ def test_osv_query_maps_ecosystem_casing_for_outgoing_payload_only(
     )
     result = provider.lookup(_advisory_request(ecosystem=wire_ecosystem))
 
-    assert captured == [
-        {"package": {"name": "demo-package", "ecosystem": osv_ecosystem}, "version": "1.2.3"}
-    ]
+    assert captured == [{"package": {"name": "demo-package", "ecosystem": osv_ecosystem}, "version": "1.2.3"}]
     assert result.ecosystem == wire_ecosystem
 
 
@@ -496,9 +490,7 @@ def test_maven_citations_are_url_encoded() -> None:
     result = provider.lookup(_package_request("maven", "com.example:demo artifact"))
 
     assert result.citations == ("https://central.sonatype.com/artifact/com.example/demo%20artifact",)
-    assert result.versions[0].source_url == (
-        "https://central.sonatype.com/artifact/com.example/demo%20artifact/1.0.0"
-    )
+    assert result.versions[0].source_url == ("https://central.sonatype.com/artifact/com.example/demo%20artifact/1.0.0")
 
 
 @pytest.mark.parametrize("failure", ["timeout", "http_transient", "http_permanent", "os_error"])
@@ -555,6 +547,7 @@ def test_provider_upstream_faults_are_sanitized(provider_kind: str) -> None:
             urlopen=fake_urlopen,
             sleep=lambda _: None,
         )
+
         def operation():
             return provider.lookup(_package_request("pypi", "demo"))
     else:
@@ -564,6 +557,7 @@ def test_provider_upstream_faults_are_sanitized(provider_kind: str) -> None:
             urlopen=fake_urlopen,
             sleep=lambda _: None,
         )
+
         def operation():
             return provider.lookup(_advisory_request())
 

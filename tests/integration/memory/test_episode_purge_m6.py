@@ -46,8 +46,11 @@ def _recorded(store: UsageStore, project: str = "p-1", sequence: int = 1) -> str
 
 def _row(info: str, project: str = "p-1", sequence: int = 1) -> tuple[Any, ...]:
     with psycopg.connect(info) as conn:
-        row = conn.execute("SELECT summary, summary_sha256, purge_action FROM optimus_usage.memory_episode WHERE project_id = %s "
-                           "AND session = 'sess-1' AND sequence = %s", (project, sequence)).fetchone()
+        row = conn.execute(
+            "SELECT summary, summary_sha256, purge_action FROM optimus_usage.memory_episode WHERE project_id = %s "
+            "AND session = 'sess-1' AND sequence = %s",
+            (project, sequence),
+        ).fetchone()
     assert row is not None
     return tuple(row)
 
@@ -164,8 +167,11 @@ def test_a_delayed_replay_and_a_purge_end_as_the_marker_in_both_lock_orders(rele
         blocked = 0  # Codex CP2 resume #2: Postgres itself must show the other process's backend waiting on a lock
         for _ in range(300):
             with psycopg.connect(info, autocommit=True) as admin:
-                blocked = int(admin.execute("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
-                                            "AND datname = current_database()").fetchone()[0])  # type: ignore[index]
+                blocked = int(
+                    admin.execute(
+                        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+                    ).fetchone()[0]
+                )  # type: ignore[index]
             if blocked:
                 break
             time.sleep(0.1)
@@ -198,8 +204,9 @@ def test_a_replay_from_another_os_process_never_revives_a_purge(released: dict[s
     ident = _recorded(store)
     action = secrets.token_hex(32)
     context = multiprocessing.get_context("spawn")
-    purge = json.dumps({"op": "episode_purge", "project": "p-1", "episode_id": ident, "digest": DIGEST, "ledger": ledger,
-                        "action": action}).encode()
+    purge = json.dumps(
+        {"op": "episode_purge", "project": "p-1", "episode_id": ident, "digest": DIGEST, "ledger": ledger, "action": action}
+    ).encode()
     with context.Pool(1) as pool:
         running = pool.apply_async(_replay_forever, (info, ident, time.monotonic() + 6))
         time.sleep(2)
@@ -287,8 +294,9 @@ def test_a_purge_waiting_on_a_page_answers_timeout_before_the_request_deadline(r
     ident = _recorded(store)
     service = _service(info)
     page = json.dumps({"op": "episodes", "project": "p-1"}).encode()
-    purge = json.dumps({"op": "episode_purge", "project": "p-1", "episode_id": ident, "digest": DIGEST, "ledger": ledger,
-                        "action": "e" * 64}).encode()
+    purge = json.dumps(
+        {"op": "episode_purge", "project": "p-1", "episode_id": ident, "digest": DIGEST, "ledger": ledger, "action": "e" * 64}
+    ).encode()
     with service.held(page, deadline=time.monotonic() + 30) as (code, _body):
         assert code == 200
         deadline = time.monotonic() + 3.0
@@ -308,8 +316,10 @@ def _service(info: str) -> Any:
 
 def _locks(info: str) -> int:
     with psycopg.connect(info) as conn:
-        row = conn.execute("SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation "
-                           "WHERE c.relname = 'memory_episode' AND l.pid <> pg_backend_pid()").fetchone()
+        row = conn.execute(
+            "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation "
+            "WHERE c.relname = 'memory_episode' AND l.pid <> pg_backend_pid()"
+        ).fetchone()
     return int(row[0]) if row else 0
 
 
@@ -323,9 +333,13 @@ def test_the_page_holds_its_row_locks_through_the_send_and_a_purge_waits(release
     finished: dict[str, float] = {}
     with service.held(raw, deadline=time.monotonic() + 30) as (code, body):
         assert code == 200 and [e["episode_id"] for e in body["episodes"]] == [ident]
-        purge = threading.Thread(target=lambda: finished.update(
-            purged=time.monotonic() if UsageStore(info).purge_episode("p-1", ident, DIGEST, ledger, "c" * 64)["result"] == "purged"
-            else -1.0))
+        purge = threading.Thread(
+            target=lambda: finished.update(
+                purged=time.monotonic()
+                if UsageStore(info).purge_episode("p-1", ident, DIGEST, ledger, "c" * 64)["result"] == "purged"
+                else -1.0
+            )
+        )
         purge.start()
         time.sleep(1.5)  # the page's bytes are being written: the purge must still be waiting
         assert purge.is_alive() and _locks(info) > 0
@@ -335,8 +349,9 @@ def test_the_page_holds_its_row_locks_through_the_send_and_a_purge_waits(release
     assert _locks(info) == 0 and _row(info)[0] is None
 
 
-def test_the_http_route_writes_the_page_while_its_postgres_row_locks_are_held(released: dict[str, Any], database: str,
-                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_http_route_writes_the_page_while_its_postgres_row_locks_are_held(
+    released: dict[str, Any], database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Codex CP2 review, new 5: the Gateway's real HTTP route with real Postgres. While the page's bytes are written its
     FOR SHARE row locks are held and a purge waits; once the reply is written the locks are gone and the purge commits."""
     from dataclasses import replace
@@ -378,8 +393,9 @@ def test_the_http_route_writes_the_page_while_its_postgres_row_locks_are_held(re
     assert purged["result"] == "purged" and _locks(info) == 0 and _row(info)[0] is None
 
 
-def test_a_failed_http_send_releases_the_postgres_locks_and_slot(released: dict[str, Any], database: str,
-                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_failed_http_send_releases_the_postgres_locks_and_slot(
+    released: dict[str, Any], database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Codex CP2 resume #1, F11: through the real HTTP route on real Postgres, a send that fails after it began releases the
     page's row locks, connection and slot at once, is logged once, and a purge then commits without waiting."""
     from dataclasses import replace
@@ -438,9 +454,13 @@ def test_a_purge_confirmation_holds_its_row_until_written_and_never_shows_purged
     finished: dict[str, float] = {}
     with service.held(lookup, deadline=time.monotonic() + 30) as (code, body):
         assert code == 200 and body["episode"]["summary"] is not None
-        purge = threading.Thread(target=lambda: finished.update(
-            purged=time.monotonic() if UsageStore(info).purge_episode("p-1", ident, DIGEST, ledger, "b" * 64)["result"] == "purged"
-            else -1.0))
+        purge = threading.Thread(
+            target=lambda: finished.update(
+                purged=time.monotonic()
+                if UsageStore(info).purge_episode("p-1", ident, DIGEST, ledger, "b" * 64)["result"] == "purged"
+                else -1.0
+            )
+        )
         purge.start()
         time.sleep(1.5)  # the confirmation's bytes are being written: the purge must still be waiting
         assert purge.is_alive() and _locks(info) > 0
@@ -468,7 +488,8 @@ def test_a_purge_confirmation_holds_its_row_until_written_and_never_shows_purged
     confirming.join(30)
     shown = reply["body"].get("episode") if reply["code"] == 200 else None
     assert (reply["code"], reply["body"]) == (503, {"status": "rejected", "error": "ARCHIVE_BUSY"}) or (
-        reply["code"] == 200 and shown is not None and shown["summary"] is None)  # never the text the purge removed
+        reply["code"] == 200 and shown is not None and shown["summary"] is None
+    )  # never the text the purge removed
     assert _locks(info) == 0
 
 
@@ -497,7 +518,8 @@ def test_a_purge_that_got_there_first_is_never_shown(released: dict[str, Any], d
     page.join(30)
     # purge first: either the page is refused before anything is sent, or it is built after the commit without the row
     assert (reply["code"], reply["body"]) == (503, {"status": "rejected", "error": "ARCHIVE_BUSY"}) or (
-        reply["code"] == 200 and reply["body"]["episodes"] == [])
+        reply["code"] == 200 and reply["body"]["episodes"] == []
+    )
     assert _locks(info) == 0
     # the race usually ends ARCHIVE_BUSY (repeatable read); a page opened after the commit must not list the marker either
     with service.held(json.dumps({"op": "episodes", "project": "p-1"}).encode(), deadline=time.monotonic() + 30) as (code, body):
@@ -590,6 +612,7 @@ def test_the_runbook_erases_an_orphaned_scope_and_leaves_its_sibling(released: d
     _recorded(store, "p-sibling", 1)
     action = secrets.token_hex(32)
     values = {"project_id": "p-orphan", "ledger_id": ledger, "action": action}
+
     def run_block(conn: psycopg.Connection[Any], name: str, chosen: dict[str, str]) -> tuple[list[Any], int]:
         """The block's statements in order; returns the single-value outputs (SHOW, relpersistence) and the UPDATE row count."""
         shown, updated = [], -1

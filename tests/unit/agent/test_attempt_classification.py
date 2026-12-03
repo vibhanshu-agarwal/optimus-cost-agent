@@ -80,7 +80,9 @@ def _run(tmp_path: Path, mode: ExecutionMode, error: BaseException):
 
 
 def _summarize(error: BaseException):
-    call = GatewaySummarizerCall(gateway_client=RaisingGateway(error), model_id="fake/summarizer", session_id="s", request_ids=lambda: "req")
+    call = GatewaySummarizerCall(
+        gateway_client=RaisingGateway(error), model_id="fake/summarizer", session_id="s", request_ids=lambda: "req"
+    )
     return call(prompt="P", max_output_tokens=9)
 
 
@@ -179,7 +181,11 @@ def test_the_route_stop_codes_are_exactly_where_the_gateway_stops_an_experimenta
 
 def test_no_host_call_path_keeps_its_own_refusal_classifier() -> None:
     """Every stage imports the one classifier; none re-declares the code set or the predicate."""
-    paths = [SRC / "optimus" / "agent" / "runner.py", SRC / "optimus" / "agent" / "planning_loop.py", SRC / "optimus" / "context" / "maintenance.py"]
+    paths = [
+        SRC / "optimus" / "agent" / "runner.py",
+        SRC / "optimus" / "agent" / "planning_loop.py",
+        SRC / "optimus" / "context" / "maintenance.py",
+    ]
     for path in paths:
         text = path.read_text(encoding="utf-8")
         assert "from optimus.gateway.attempts import" in text, path.name
@@ -196,9 +202,10 @@ def test_a_preflight_refusal_through_planning_is_complete_at_zero(tmp_path, code
     # Only a stated input-capacity refusal is shown as one (release supplement V1), and a Gateway that enforces
     # no registry or another one gets restart guidance (Plan 12.2 closure); every other preflight code, the
     # reasonless CAPACITY_REFUSED included, keeps the generic refusal.
-    expected = {"INPUT_EXCEEDS_CAPACITY": "PLANNING_INPUT_CAPACITY_EXCEEDED", **dict.fromkeys(GATEWAY_REGISTRY_MISMATCH_CODES, "PLANNING_GATEWAY_REGISTRY_MISMATCH")}.get(
-        code, "PLANNING_GATEWAY_REFUSED"
-    )
+    expected = {
+        "INPUT_EXCEEDS_CAPACITY": "PLANNING_INPUT_CAPACITY_EXCEEDED",
+        **dict.fromkeys(GATEWAY_REGISTRY_MISMATCH_CODES, "PLANNING_GATEWAY_REGISTRY_MISMATCH"),
+    }.get(code, "PLANNING_GATEWAY_REFUSED")
     assert [(r.stage, r.outcome, r.reported_cost_usd) for r in receipts] == [("planning", "rejected", Decimal("0"))]
     assert (result.stop_reason, result.cost_complete, result.total_cost_usd) == (expected, True, Decimal("0"))
     assert gateway.calls == 1  # not retried
@@ -208,9 +215,10 @@ def test_a_preflight_refusal_through_planning_is_complete_at_zero(tmp_path, code
 def test_a_preflight_refusal_through_chat_is_complete_at_zero(tmp_path, code) -> None:
     result, receipts, gateway = _run(tmp_path, ExecutionMode.CHAT, _refusal(code))
 
-    expected = {"INPUT_EXCEEDS_CAPACITY": "CHAT_INPUT_CAPACITY_EXCEEDED", **dict.fromkeys(GATEWAY_REGISTRY_MISMATCH_CODES, "CHAT_GATEWAY_REGISTRY_MISMATCH")}.get(
-        code, "CHAT_GATEWAY_REFUSED"
-    )
+    expected = {
+        "INPUT_EXCEEDS_CAPACITY": "CHAT_INPUT_CAPACITY_EXCEEDED",
+        **dict.fromkeys(GATEWAY_REGISTRY_MISMATCH_CODES, "CHAT_GATEWAY_REGISTRY_MISMATCH"),
+    }.get(code, "CHAT_GATEWAY_REFUSED")
     assert [(r.stage, r.outcome, r.reported_cost_usd) for r in receipts] == [("answer", "rejected", Decimal("0"))]
     assert (result.stop_reason, result.cost_complete, result.total_cost_usd) == (expected, True, Decimal("0"))
     assert gateway.calls == 1
@@ -423,7 +431,11 @@ def _pipeline_refusal() -> GatewayHttpError:
 )
 def test_a_summary_failure_records_whether_it_proved_the_route_stopped(error, experimental, stopped) -> None:
     call = GatewaySummarizerCall(
-        gateway_client=RaisingGateway(error), model_id="fake/summarizer", session_id="s", request_ids=lambda: "req", experimental=experimental
+        gateway_client=RaisingGateway(error),
+        model_id="fake/summarizer",
+        session_id="s",
+        request_ids=lambda: "req",
+        experimental=experimental,
     )
     response = call(prompt="P", max_output_tokens=9)
     assert (response.text, response.route_stopped) == (None, stopped)
@@ -437,8 +449,12 @@ def test_the_shipped_summarizer_knows_its_route_is_experimental() -> None:
 
     snapshot = load_registry(packaged_defaults(), None)
     trusted = registry_route_identity(snapshot, model_id="anthropic/claude-haiku-5.5", role="summarizer")
-    route = SummarizerRoute(model_id=trusted.model_id, role=trusted.role, route=trusted.route, reasoning=trusted.reasoning, quantizations=trusted.quantizations)
-    factory = gateway_summarizer_factory(gateway_client=RaisingGateway(_pipeline_refusal()), route=route, snapshot=snapshot, disclosure_key=disclosure_key("k"))
+    route = SummarizerRoute(
+        model_id=trusted.model_id, role=trusted.role, route=trusted.route, reasoning=trusted.reasoning, quantizations=trusted.quantizations
+    )
+    factory = gateway_summarizer_factory(
+        gateway_client=RaisingGateway(_pipeline_refusal()), route=route, snapshot=snapshot, disclosure_key=disclosure_key("k")
+    )
     identity = MaintenanceIdentity(
         session_id="s", turn_seq=1, model_id=route.model_id, role=route.role, route=route.route, reasoning=route.reasoning,
         quantizations=route.quantizations, strategy="compaction", revision_digest="d" * 64, registry_hash=snapshot.effective_hash,

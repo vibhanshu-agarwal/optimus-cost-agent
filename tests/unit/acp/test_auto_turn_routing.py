@@ -47,7 +47,9 @@ SECRET = "s" * 32
 def _router(classifier: Any = None) -> AutoRouter:
     snapshot = auto_snapshot()
     assert snapshot is not None
-    return auto_router(AutoComposition(snapshot), gateway_client=object(), shared_secret=SECRET, attempt_observer=None, classifier=classifier)
+    return auto_router(
+        AutoComposition(snapshot), gateway_client=object(), shared_secret=SECRET, attempt_observer=None, classifier=classifier
+    )
 
 
 def _outcome(tier: Any, **extra: Any) -> ClassifierOutcome:
@@ -60,7 +62,13 @@ def _outcome(tier: Any, **extra: Any) -> ClassifierOutcome:
 @pytest.mark.parametrize(("tier", "model"), [("easy", LUNA), ("medium", GEMINI), ("complex", GEMINI)])
 def test_each_tier_routes_to_the_cheapest_model_in_its_role(tier: str, model: str) -> None:
     decision = _router().resolve(_outcome(tier))
-    assert (decision.tier, decision.role, decision.model_id, decision.escalations, decision.default_fallback) == (tier, tier, model, (), False)
+    assert (decision.tier, decision.role, decision.model_id, decision.escalations, decision.default_fallback) == (
+        tier,
+        tier,
+        model,
+        (),
+        False,
+    )
 
 
 def test_a_low_confidence_route_up_is_the_classifiers_alone_and_never_applied_again() -> None:
@@ -111,7 +119,11 @@ def test_every_routable_model_has_its_own_route_policy_and_context_limits_and_th
         assert (policy.identity.model_id, policy.identity.role) == (model_id, role)
     for model_id in (LUNA, HAIKU, GEMINI):
         limits, attachment = attachment_limits(router.snapshot, model_id), router.attachments[model_id]
-        assert (attachment.model_id, attachment.usable_input_tokens, attachment.parameters) == (model_id, limits.usable_input_tokens, limits.parameters)
+        assert (attachment.model_id, attachment.usable_input_tokens, attachment.parameters) == (
+            model_id,
+            limits.usable_input_tokens,
+            limits.parameters,
+        )
         # Each composition builds its own estimator closure; everything else in the limits is equal.
         assert replace(attachment.limits, estimate_history=len) == replace(limits.limits, estimate_history=len)
         assert attachment.summarizer_route == router.base_attachment.summarizer_route
@@ -144,7 +156,11 @@ class Classifier:
 def _adapter(tmp_path: Path, router: AutoRouter, runner: Runner | None = None):
     outbound, runner = RecordingOutboundChannel(), runner or Runner()
     adapter = AcpDuplexAdapter(
-        runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound, auto_router=router
+        runner=checked_agent_runner(runner),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+        auto_router=router,
     )
     return adapter, outbound, runner
 
@@ -226,8 +242,13 @@ async def test_gateway_refusal_records_the_auto_turn_without_classifying(tmp_pat
         return True
 
     adapter = AcpDuplexAdapter(
-        runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-        outbound=outbound, auto_router=_router(classifier), settlement_sink=events.append, borrowed_gateway_check=check,
+        runner=checked_agent_runner(runner),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+        auto_router=_router(classifier),
+        settlement_sink=events.append,
+        borrowed_gateway_check=check,
     )
     session_id = await new_session(adapter, tmp_path, mode="chat")
     assert (await prompt(adapter, outbound, session_id, "Before recovery?", "q1"))["result"]["stopReason"] == "end_turn"
@@ -257,8 +278,13 @@ async def test_abandoned_auto_turn_during_gateway_identity_check_records_no_atte
         return True
 
     adapter = AcpDuplexAdapter(
-        runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-        outbound=outbound, auto_router=_router(classifier), settlement_sink=events.append, borrowed_gateway_check=check,
+        runner=checked_agent_runner(runner),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+        auto_router=_router(classifier),
+        settlement_sink=events.append,
+        borrowed_gateway_check=check,
     )
     session_id = await new_session(adapter, tmp_path, mode="chat")
     task = asyncio.create_task(rpc(adapter, prompt_request(session_id, "Check before disconnect", "q1")))
@@ -292,8 +318,12 @@ async def test_transport_loss_stops_auto_fallback_after_the_gateway_is_borrowed(
     events = []
     borrowed = False
     adapter = AcpDuplexAdapter(
-        runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-        outbound=outbound, auto_router=replace(router, classifier=classifier), settlement_sink=events.append,
+        runner=checked_agent_runner(runner),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+        auto_router=replace(router, classifier=classifier),
+        settlement_sink=events.append,
         borrowed_gateway_check=lambda: borrowed,
     )
     session_id = await new_session(adapter, tmp_path, mode="chat")
@@ -363,7 +393,9 @@ class _FailingFirstRunner(Runner):
     def run(self, request, **kwargs):
         result = super().run(request, **kwargs)
         if len(self.requests) == 1:
-            return AgentRunResult(**{**result.model_dump(), "status": AgentRunStatus.FAILED, "final_state": "FAILED", "output_text": "failed"})
+            return AgentRunResult(
+                **{**result.model_dump(), "status": AgentRunStatus.FAILED, "final_state": "FAILED", "output_text": "failed"}
+            )
         return result
 
 

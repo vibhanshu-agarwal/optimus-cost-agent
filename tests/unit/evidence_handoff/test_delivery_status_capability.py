@@ -92,9 +92,7 @@ def test_absent_capability_is_initialized(monkeypatch: pytest.MonkeyPatch, tmp_p
     "error",
     [LedgerStoreError("capability_row_corrupt"), OSError("connection reset"), ValueError("bad row")],
 )
-def test_storage_uncertainty_leaves_capability_alone(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: Exception
-) -> None:
+def test_storage_uncertainty_leaves_capability_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: Exception) -> None:
     store = _Store(error)
     with pytest.raises(type(error)):
         _delivery_status(monkeypatch, tmp_path, store)()

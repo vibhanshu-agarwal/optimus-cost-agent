@@ -157,12 +157,8 @@ def _run_mocked_search_then_extract(monkeypatch):
         ledger=EvidenceLedger(),
     )
 
-    search_response, _ = service.search(
-        _search_request(), execution_mode=ExecutionMode.PLAN
-    )
-    extract_response, ledger = service.extract(
-        _extract_request(), execution_mode=ExecutionMode.PLAN
-    )
+    search_response, _ = service.search(_search_request(), execution_mode=ExecutionMode.PLAN)
+    extract_response, ledger = service.extract(_extract_request(), execution_mode=ExecutionMode.PLAN)
     return ledger, [search_response.gateway_usage, extract_response.gateway_usage]
 
 

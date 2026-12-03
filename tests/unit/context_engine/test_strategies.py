@@ -50,9 +50,15 @@ def chars(text: str) -> int:
 
 
 def make_snapshot(sizes: list[int], *, facts: dict[int, tuple[str, ...]] | None = None, session: str = "s-1") -> HistorySnapshot:
-    turns = tuple(OrdinaryTurn(seq=i, user_prompt="u" * size, plan_text="", completion_text=f"c{i}") for i, size in enumerate(sizes, start=1))
-    protected = tuple(ProtectedTurnState(seq=t.seq, outcome="completed", effect_state="none", approval_facts=(facts or {}).get(t.seq, ())) for t in turns)
-    revision = HistoryRevision(session_key=session, generation=len(turns), last_committed_seq=len(turns), digest=history_digest(turns, protected))
+    turns = tuple(
+        OrdinaryTurn(seq=i, user_prompt="u" * size, plan_text="", completion_text=f"c{i}") for i, size in enumerate(sizes, start=1)
+    )
+    protected = tuple(
+        ProtectedTurnState(seq=t.seq, outcome="completed", effect_state="none", approval_facts=(facts or {}).get(t.seq, ())) for t in turns
+    )
+    revision = HistoryRevision(
+        session_key=session, generation=len(turns), last_committed_seq=len(turns), digest=history_digest(turns, protected)
+    )
     return HistorySnapshot(revision=revision, turns=turns, protected=protected)
 
 
@@ -102,7 +108,9 @@ class FakeMaintenance:
     def __call__(self, request: MaintenanceRequest) -> MaintenanceResult:
         self.requests.append(request)
         text = None if self._text is None else summary_text(f"{self._text} {request.covered_turn_ids}")
-        return MaintenanceResult(summary_text=text, attempt_ids=(f"attempt-{len(self.requests)}",), status=self._status, finish_status=self._finish)
+        return MaintenanceResult(
+            summary_text=text, attempt_ids=(f"attempt-{len(self.requests)}",), status=self._status, finish_status=self._finish
+        )
 
 
 ENGINE = ContextEngine()
@@ -212,7 +220,14 @@ def test_sliding_makes_zero_maintenance_calls_even_with_a_checkpoint_after_a_swi
     compaction = view(snap, "compaction", params(compaction_tail_input_tokens=cost(snap, 4)))
     assert compaction.checkpoint is not None
     maintenance = FakeMaintenance()
-    v = view(snap, "sliding_window", params(), lim=limits(history=authority(snap) + cost(snap, 4)), checkpoint=compaction.checkpoint, maintenance=maintenance)
+    v = view(
+        snap,
+        "sliding_window",
+        params(),
+        lim=limits(history=authority(snap) + cost(snap, 4)),
+        checkpoint=compaction.checkpoint,
+        maintenance=maintenance,
+    )
     assert maintenance.requests == []
     assert v.checkpoint is None and v.omitted_turn_ids == (1, 2, 3)
 
@@ -255,7 +270,12 @@ def test_an_empty_history_needs_no_maintenance(strategy) -> None:
 @pytest.mark.parametrize("strategy", ["compaction", "hybrid", "sliding_window"])
 def test_every_turn_lands_in_exactly_one_partition(strategy) -> None:
     snap = make_snapshot([25, 70, 15, 40, 90, 5, 33])
-    v = view(snap, strategy, params(anchor_input_tokens=200, compaction_tail_input_tokens=150, hybrid_tail_input_tokens=300), lim=limits(history=authority(snap) + 600))
+    v = view(
+        snap,
+        strategy,
+        params(anchor_input_tokens=200, compaction_tail_input_tokens=150, hybrid_tail_input_tokens=300),
+        lim=limits(history=authority(snap) + 600),
+    )
     assert v.available and partitions(v) == snap.ids
 
 
@@ -284,7 +304,13 @@ def test_older_history_is_chunked_within_maintenance_input() -> None:
     snap = make_snapshot([200, 200, 200, 200, 200])
     maintenance = FakeMaintenance()
     lim = limits(maintenance_input_tokens=two_turn_chunks(snap))
-    v = view(snap, "compaction", params(compaction_tail_input_tokens=cost(snap, 5), summary_output_tokens=RESERVE), lim=lim, maintenance=maintenance)
+    v = view(
+        snap,
+        "compaction",
+        params(compaction_tail_input_tokens=cost(snap, 5), summary_output_tokens=RESERVE),
+        lim=lim,
+        maintenance=maintenance,
+    )
     assert v.available and v.covered_turn_ids == (1, 2, 3, 4)
     assert [r.covered_turn_ids for r in maintenance.requests] == [(1, 2), (1, 2, 3, 4)]
     assert all(chars(r.input_text) <= lim.maintenance_input_tokens for r in maintenance.requests)
@@ -299,7 +325,12 @@ def test_chunks_are_planned_for_the_longest_allowed_prior_summary() -> None:
     class LongSummary(FakeMaintenance):
         def __call__(self, request: MaintenanceRequest) -> MaintenanceResult:
             self.requests.append(request)
-            return MaintenanceResult(summary_text=summary_text("L", length=request.max_output_tokens), attempt_ids=("a",), status="completed", finish_status="stop")
+            return MaintenanceResult(
+                summary_text=summary_text("L", length=request.max_output_tokens),
+                attempt_ids=("a",),
+                status="completed",
+                finish_status="stop",
+            )
 
     maintenance = LongSummary()
     lim = limits(maintenance_input_tokens=9 * cost(snap, 1) + 8, maintenance_output_tokens=300)
@@ -322,7 +353,13 @@ def test_an_input_the_estimator_prices_above_its_plan_is_refused_before_the_call
     maintenance = FakeMaintenance()
     planned = cost(snap, 1, 2, 3) + 2  # three whole turns and two separators, as planning adds them
     lim = limits(maintenance_input_tokens=planned + 100, estimate_history=superadditive)
-    v = view(snap, "compaction", params(compaction_tail_input_tokens=superadditive(render_ordinary_turn(snap.turns[3]))), lim=lim, maintenance=maintenance)
+    v = view(
+        snap,
+        "compaction",
+        params(compaction_tail_input_tokens=superadditive(render_ordinary_turn(snap.turns[3]))),
+        lim=lim,
+        maintenance=maintenance,
+    )
     assert (v.available, v.reason, maintenance.requests) == (False, "maintenance input exceeded", [])
 
 
@@ -392,7 +429,13 @@ def test_the_remaining_allowance_bounds_the_whole_plan_before_any_call() -> None
 def test_a_larger_remaining_allowance_never_lifts_the_parameters_bound() -> None:
     snap, p, lim = _four_chunk_case()
     maintenance = FakeMaintenance()
-    v = view(snap, "compaction", dataclasses.replace(p, max_maintenance_calls=3), lim=dataclasses.replace(lim, maintenance_calls_remaining=18), maintenance=maintenance)
+    v = view(
+        snap,
+        "compaction",
+        dataclasses.replace(p, max_maintenance_calls=3),
+        lim=dataclasses.replace(lim, maintenance_calls_remaining=18),
+        maintenance=maintenance,
+    )
     assert (v.available, v.reason, maintenance.requests) == (False, "maintenance allowance exceeded", [])
 
 
@@ -409,7 +452,9 @@ def test_zero_remaining_allows_only_a_view_that_needs_no_call() -> None:
     assert reused.available and again.requests == [] and reused.checkpoint == full.checkpoint
     # Sliding and an all-tail view need no call either.
     assert view(snap, "sliding_window", p, lim=exhausted, maintenance=again).available
-    assert view(snap, "compaction", dataclasses.replace(p, compaction_tail_input_tokens=100_000), lim=exhausted, maintenance=again).available
+    assert view(
+        snap, "compaction", dataclasses.replace(p, compaction_tail_input_tokens=100_000), lim=exhausted, maintenance=again
+    ).available
     assert again.requests == []
     # A cold plan needing calls refuses before its first callback.
     cold = view(snap, "compaction", p, lim=exhausted, maintenance=again)
@@ -425,7 +470,14 @@ def test_the_remaining_allowance_is_outside_checkpoint_identity() -> None:
     assert prefix.available and prefix.checkpoint is not None and prefix.checkpoint.covered_turn_ids == (1, 2)
 
     maintenance = FakeMaintenance()
-    v = view(snap, "compaction", p, lim=dataclasses.replace(lim, maintenance_calls_remaining=2), checkpoint=prefix.checkpoint, maintenance=maintenance)
+    v = view(
+        snap,
+        "compaction",
+        p,
+        lim=dataclasses.replace(lim, maintenance_calls_remaining=2),
+        checkpoint=prefix.checkpoint,
+        maintenance=maintenance,
+    )
     assert v.available and v.checkpoint is not None
     assert v.checkpoint.parameters_digest == p.digest == prefix.checkpoint.parameters_digest
     assert [request.covered_turn_ids for request in maintenance.requests] == [(1, 2, 3), (1, 2, 3, 4)]
@@ -435,7 +487,13 @@ def test_the_remaining_allowance_is_outside_checkpoint_identity() -> None:
 def test_a_turn_larger_than_the_maintenance_input_is_unavailable_and_never_cut() -> None:
     snap = make_snapshot([500, 10, 10])
     maintenance = FakeMaintenance()
-    v = view(snap, "compaction", params(compaction_tail_input_tokens=cost(snap, 3)), lim=limits(maintenance_input_tokens=100), maintenance=maintenance)
+    v = view(
+        snap,
+        "compaction",
+        params(compaction_tail_input_tokens=cost(snap, 3)),
+        lim=limits(maintenance_input_tokens=100),
+        maintenance=maintenance,
+    )
     assert (v.available, v.reason, maintenance.requests) == (False, "turn exceeds maintenance input", [])
 
 
@@ -499,7 +557,13 @@ def test_a_result_that_arrives_after_cancellation_is_discarded() -> None:
     """The call ran and is settled by the host, but a cancelled turn's summary is never offered."""
     snap = make_snapshot([30, 30, 30])
     maintenance = FakeMaintenance()
-    v = view(snap, "compaction", params(compaction_tail_input_tokens=cost(snap, 3)), maintenance=maintenance, cancelled=lambda: bool(maintenance.requests))
+    v = view(
+        snap,
+        "compaction",
+        params(compaction_tail_input_tokens=cost(snap, 3)),
+        maintenance=maintenance,
+        cancelled=lambda: bool(maintenance.requests),
+    )
     assert (v.available, v.reason, v.checkpoint, len(maintenance.requests)) == (False, "cancelled", None, 1)
 
 
@@ -536,14 +600,20 @@ class FixedSummary(FakeMaintenance):
 
     def __call__(self, request: MaintenanceRequest) -> MaintenanceResult:
         self.requests.append(request)
-        return MaintenanceResult(summary_text=self._fixed, attempt_ids=(f"attempt-{len(self.requests)}",), status="completed", finish_status="stop")
+        return MaintenanceResult(
+            summary_text=self._fixed, attempt_ids=(f"attempt-{len(self.requests)}",), status="completed", finish_status="stop"
+        )
 
 
 def history_used(v, snapshot: HistorySnapshot, estimate=chars) -> int:
     """What the view puts in the history budget: exact authority, exact turns and the summary."""
     exact = v.head_turn_ids + v.tail_turn_ids
     summary = estimate(v.checkpoint.summary_text) if v.checkpoint is not None else 0
-    return sum(estimate(render_protected_state(s)) for s in snapshot.protected) + sum(estimate(render_ordinary_turn(t)) for t in snapshot.turns if t.seq in exact) + summary
+    return (
+        sum(estimate(render_protected_state(s)) for s in snapshot.protected)
+        + sum(estimate(render_ordinary_turn(t)) for t in snapshot.turns if t.seq in exact)
+        + summary
+    )
 
 
 def test_a_valid_checkpoint_covering_the_whole_range_is_reused_without_a_call() -> None:
@@ -635,7 +705,9 @@ def test_a_rebuild_that_needs_more_calls_than_allowed_is_unavailable_with_zero_c
 def test_a_prefix_checkpoint_over_the_current_bound_is_not_merged() -> None:
     small, grown = make_snapshot([30, 30, 30, 30]), make_snapshot([30, 30, 30, 30, 30])
     p = params(compaction_tail_input_tokens=cost(small, 4), summary_output_tokens=400)
-    prior = view(small, "compaction", p, lim=limits(maintenance_output_tokens=400), maintenance=FixedSummary(summary_text("L", length=400))).checkpoint
+    prior = view(
+        small, "compaction", p, lim=limits(maintenance_output_tokens=400), maintenance=FixedSummary(summary_text("L", length=400))
+    ).checkpoint
     assert prior is not None and prior.covered_turn_ids == (1, 2, 3)
     maintenance = FakeMaintenance()
     v = view(grown, "compaction", p, lim=limits(maintenance_output_tokens=200), checkpoint=prior, maintenance=maintenance)
@@ -661,14 +733,21 @@ def test_an_appended_turn_merges_only_the_new_range_into_the_prior_summary() -> 
 
 
 def test_no_summarizer_output_capacity_is_unavailable_not_an_error() -> None:
-    v = view(make_snapshot([30, 30, 30]), "compaction", params(compaction_tail_input_tokens=cost(make_snapshot([30, 30, 30]), 3)), lim=limits(maintenance_output_tokens=0))
+    v = view(
+        make_snapshot([30, 30, 30]),
+        "compaction",
+        params(compaction_tail_input_tokens=cost(make_snapshot([30, 30, 30]), 3)),
+        lim=limits(maintenance_output_tokens=0),
+    )
     assert (v.available, v.reason) == (False, "maintenance unavailable")
 
 
 def test_a_reused_summary_too_long_to_sit_beside_the_next_turn_falls_back_to_source() -> None:
     small, grown = make_snapshot([30, 30, 30, 30]), make_snapshot([30, 30, 30, 30, 30])
     p = params(compaction_tail_input_tokens=cost(small, 4), summary_output_tokens=400)
-    prior = view(small, "compaction", p, lim=limits(maintenance_output_tokens=400), maintenance=FixedSummary(summary_text("L", length=400))).checkpoint
+    prior = view(
+        small, "compaction", p, lim=limits(maintenance_output_tokens=400), maintenance=FixedSummary(summary_text("L", length=400))
+    ).checkpoint
     assert prior is not None and prior.covered_turn_ids == (1, 2, 3)
     # Four whole turns fit the input; the long prior summary plus turn 4 does not.
     lim = limits(maintenance_input_tokens=cost(grown, 1, 2, 3, 4) + 3, maintenance_output_tokens=400)
@@ -700,7 +779,9 @@ def test_a_hybrid_checkpoint_made_while_the_first_turn_was_pinned_is_resummarize
     pinned = view(snap, "hybrid", p)
     assert pinned.head_turn_ids == (1,) and pinned.checkpoint is not None and pinned.checkpoint.covered_turn_ids == (2, 3)
     maintenance = FakeMaintenance()
-    unpinned = view(snap, "hybrid", p, lim=limits(history=authority(snap) + cost(snap, 1) - 1), checkpoint=pinned.checkpoint, maintenance=maintenance)
+    unpinned = view(
+        snap, "hybrid", p, lim=limits(history=authority(snap) + cost(snap, 1) - 1), checkpoint=pinned.checkpoint, maintenance=maintenance
+    )
     assert unpinned.available and unpinned.head_turn_ids == () and unpinned.covered_turn_ids == (1, 2, 3)
     [request] = maintenance.requests
     assert render_ordinary_turn(snap.turns[0]) in request.input_text and pinned.checkpoint.summary_text not in request.input_text
@@ -780,13 +861,21 @@ def text_of(alphabet: str, size: int) -> str:
 
 
 def turns_of(sizes: list[int], alphabet: str = "ascii", *, start: int = 1) -> list[OrdinaryTurn]:
-    return [OrdinaryTurn(seq=seq, user_prompt=text_of(alphabet, size), plan_text="", completion_text=f"c{seq}") for seq, size in enumerate(sizes, start=start)]
+    return [
+        OrdinaryTurn(seq=seq, user_prompt=text_of(alphabet, size), plan_text="", completion_text=f"c{seq}")
+        for seq, size in enumerate(sizes, start=start)
+    ]
 
 
 def snapshot_of(turns: list[OrdinaryTurn], *, session: str = "s-c2") -> HistorySnapshot:
     turns_tuple = tuple(turns)
     protected = tuple(ProtectedTurnState(seq=t.seq, outcome="completed", effect_state="none", approval_facts=()) for t in turns_tuple)
-    revision = HistoryRevision(session_key=session, generation=len(turns_tuple), last_committed_seq=turns_tuple[-1].seq, digest=history_digest(turns_tuple, protected))
+    revision = HistoryRevision(
+        session_key=session,
+        generation=len(turns_tuple),
+        last_committed_seq=turns_tuple[-1].seq,
+        digest=history_digest(turns_tuple, protected),
+    )
     return HistorySnapshot(revision=revision, turns=turns_tuple, protected=protected)
 
 
@@ -909,7 +998,9 @@ def test_a_plan_over_the_call_allowance_by_bytes_is_refused_before_any_call() ->
 
 def test_a_summary_exactly_at_the_byte_bound_is_accepted_and_one_byte_more_is_not() -> None:
     # A token cap of 100 at 0.01 tokens per byte allows 10,000 bytes, so only the byte bound decides.
-    lim = dataclasses.replace(byte_limits(Fraction(1, 100), maintenance_input=10**6, transient=100_000, summary_tokens=100), summary_max_bytes=2_000)
+    lim = dataclasses.replace(
+        byte_limits(Fraction(1, 100), maintenance_input=10**6, transient=100_000, summary_tokens=100), summary_max_bytes=2_000
+    )
     snap = snapshot_of(turns_of([500, 500]))
 
     exact = view(snap, "compaction", compaction(100, 3), lim=lim, maintenance=MaximalSummary(lim, fixed=summary_text("s", length=2_000)))
@@ -921,7 +1012,9 @@ def test_a_summary_exactly_at_the_byte_bound_is_accepted_and_one_byte_more_is_no
 
 def test_a_reused_summary_over_todays_byte_bound_is_rebuilt_from_source() -> None:
     # The same token cap and parameters, so only the byte bound differs between the two turns.
-    roomy = dataclasses.replace(byte_limits(Fraction(1, 100), maintenance_input=10**6, transient=100_000, summary_tokens=100), summary_max_bytes=4_000)
+    roomy = dataclasses.replace(
+        byte_limits(Fraction(1, 100), maintenance_input=10**6, transient=100_000, summary_tokens=100), summary_max_bytes=4_000
+    )
     tight = dataclasses.replace(roomy, summary_max_bytes=2_000)
     turns = turns_of([500, 500, 500, 500])
     old = view(snapshot_of(turns[:3]), "compaction", compaction(100, 3), lim=roomy, maintenance=MaximalSummary(roomy))
@@ -947,7 +1040,9 @@ def test_a_non_subadditive_estimator_never_sends_an_oversized_input() -> None:
     turns = turns_of([1_000] * 10)
     pieces = sum(superadditive(render_ordinary_turn(turn)) for turn in turns) + 9 * superadditive("\n")
     lim = dataclasses.replace(
-        byte_limits(Fraction(1), maintenance_input=pieces, transient=10**6, summary_tokens=5), estimate_history=superadditive, estimator_id="superadditive-test"
+        byte_limits(Fraction(1), maintenance_input=pieces, transient=10**6, summary_tokens=5),
+        estimate_history=superadditive,
+        estimator_id="superadditive-test",
     )
     assert superadditive("\n".join(render_ordinary_turn(turn) for turn in turns)) > lim.maintenance_input_tokens
     maintenance = MaximalSummary(lim)

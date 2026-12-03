@@ -94,7 +94,9 @@ def test_an_unconfirmed_listener_after_a_failed_stop_ends_in_the_value_free_refu
     provenance = CredentialProvenance(CredentialLayer.ENVIRONMENT, "test")
     credentials = ProviderCredentialResolution(
         secrets=ProviderSecrets(provider="openrouter", model_provider_api_key=_API_KEY, base_url="https://gw-synthetic.example/v1"),
-        provider_provenance=provenance, api_key_provenance=provenance, base_url_provenance=provenance,
+        provider_provenance=provenance,
+        api_key_provenance=provenance,
+        base_url_provenance=provenance,
     )
     listener = ThreadingHTTPServer(("127.0.0.1", 0), _Unconfirming, bind_and_activate=False)
     listener.server_bind()  # the port is reserved but refuses connections until the "child" starts
@@ -120,9 +122,15 @@ def test_an_unconfirmed_listener_after_a_failed_stop_ends_in_the_value_free_refu
     try:
         with pytest.raises(LocalInfrastructureError) as raised:
             local_infra.ensure_local_gateway(
-                gateway_url=f"http://127.0.0.1:{port}", provider_credentials=credentials, shared_secret=_SECRET,
-                manifest_hmac_key=_KEY, workspace_digest="a" * 64, security_snapshot_digest="b" * 64,
-                policy_version="P9.99-v1", runtime_root=tmp_path / "runtime", model_registry=trusted_approval_literal(),
+                gateway_url=f"http://127.0.0.1:{port}",
+                provider_credentials=credentials,
+                shared_secret=_SECRET,
+                manifest_hmac_key=_KEY,
+                workspace_digest="a" * 64,
+                security_snapshot_digest="b" * 64,
+                policy_version="P9.99-v1",
+                runtime_root=tmp_path / "runtime",
+                model_registry=trusted_approval_literal(),
             )
     finally:
         if serving.is_alive():

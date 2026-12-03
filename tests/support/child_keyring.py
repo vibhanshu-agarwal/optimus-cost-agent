@@ -29,8 +29,7 @@ CONTROL_CALLS = ("child_keyring.environment", "child_tripwire.environment", "chi
 _ROOT = Path(__file__).resolve().parents[2]
 _SEARCH = (_ROOT / "src", _ROOT)
 # Any reference to these, called or aliased, can load code by a computed name: the closure is then unbounded.
-_UNBOUNDED_NAMES = {"import_module", "__import__", "run_path", "run_module", "spec_from_file_location", "module_from_spec",
-                    "exec", "eval"}
+_UNBOUNDED_NAMES = {"import_module", "__import__", "run_path", "run_module", "spec_from_file_location", "module_from_spec", "exec", "eval"}
 
 
 def environment(base: Mapping[str, str]) -> dict[str, str]:
@@ -79,7 +78,7 @@ def _installed(top: str) -> bool:
         return True
     try:
         return importlib.util.find_spec(top) is not None
-    except (ImportError, ValueError):
+    except ImportError, ValueError:
         return False
 
 

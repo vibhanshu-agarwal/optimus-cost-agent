@@ -44,6 +44,8 @@ def _new_credential_name() -> str:
     """A fresh keyring entry for every setup (#526): two config roots, or a root set up again after its configuration was moved
     away, never overwrite or remove each other's password. Readers use the name the configuration records."""
     return f"{_CREDENTIAL_PREFIX}:{secrets.token_hex(16)}"
+
+
 # Exactly what the configured digest covers and what is proved to load offline. A wildcard also fetches files outside the digest.
 _ALLOWED_ARTIFACT_FILES = ("config.json", "model_optimized.onnx", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json")
 
@@ -74,7 +76,9 @@ def _store_password(keyring_backend: Any, service: str, credential: str, passwor
     except memory_recovery.RecoveryError as refused:
         if refused.code == "MEMORY_SETUP_LOCK_FAILED":
             raise MemorySetupError(f"The password was not stored: {refused.message} Nothing was configured.") from None
-        raise MemorySetupError("Another memory setup is storing its password; nothing was configured. Run this again in a moment.") from None
+        raise MemorySetupError(
+            "Another memory setup is storing its password; nothing was configured. Run this again in a moment."
+        ) from None
     except OSError as exc:
         what = "was stored, but releasing the setup lock" if stored else "was not stored: the setup lock"
         raise MemorySetupError(f"The password {what} {lock} failed (errno {exc.errno}); nothing was configured. Run this again.") from None
@@ -169,7 +173,9 @@ def run_setup(
         "credential_name": credential,
         "maxmemory_mb": settings["maxmemory_mb"],
         "acl_sha256": hashlib.sha256(acl).hexdigest(),
-        "embedding": {key: embedding[key] for key in ("model", "source", "revision", "licence", "dimensions", "max_input_tokens", "artifact_sha256")},
+        "embedding": {
+            key: embedding[key] for key in ("model", "source", "revision", "licence", "dimensions", "max_input_tokens", "artifact_sha256")
+        },
     }
     _atomic_write(root / CONFIG_NAME, json.dumps(config, indent=2, sort_keys=True).encode("utf-8"), mode=0o600)
     return root / CONFIG_NAME
@@ -210,7 +216,9 @@ def run_store_setup(
     try:
         literal, _config, refusal = read_store(root)
     except MemoryStoreConfigError as exc:
-        raise MemorySetupError(f"The existing memory store configuration cannot be read ({exc.code}). Move it aside and run this again.") from exc
+        raise MemorySetupError(
+            f"The existing memory store configuration cannot be read ({exc.code}). Move it aside and run this again."
+        ) from exc
     if refusal is not None:
         raise MemorySetupError(f"The existing memory store configuration is not usable ({refusal}). Move it aside and run this again.")
     if literal is not None:

@@ -46,8 +46,9 @@ class ItemState:
         """The served form; only a servable item has one."""
         if not self.servable:
             raise ContractError(f"item {self.item} is not servable")
-        return ServedMemory(self.project, self.item, self.version, self.trust, self.kind, self.scope, self.title, self.statement,
-                            self.anchors)
+        return ServedMemory(
+            self.project, self.item, self.version, self.trust, self.kind, self.scope, self.title, self.statement, self.anchors
+        )
 
 
 def fold(events: Iterable[MemoryEvent]) -> dict[str, ItemState]:
@@ -93,7 +94,20 @@ def _fold(events: Iterable[MemoryEvent]) -> dict[str, ItemState]:
         elif event.action == "tombstone" and current is not None:
             state = replace(current, version=event.version, status="purged", title="", statement="", anchors=())
         else:
-            state = ItemState(event.project, event.item, event.version, event.trust, event.status, event.kind, event.title, event.statement,
-                              event.scope, event.anchors, event.lineage, event.valid_from_ms, event.valid_until_ms)
+            state = ItemState(
+                event.project,
+                event.item,
+                event.version,
+                event.trust,
+                event.status,
+                event.kind,
+                event.title,
+                event.statement,
+                event.scope,
+                event.anchors,
+                event.lineage,
+                event.valid_from_ms,
+                event.valid_until_ms,
+            )
         items[event.item] = state
     return items

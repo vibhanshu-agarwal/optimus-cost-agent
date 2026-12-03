@@ -1,4 +1,5 @@
 """Offline recovery and drain checks for the scoped Plan 11.7 acquisition."""
+
 from __future__ import annotations
 
 import hashlib
@@ -55,7 +56,9 @@ def coordinator(tmp_path, monkeypatch):
     return session, root, _store(tmp_path, WindowsLimitKeyring())
 
 
-@pytest.mark.parametrize("failure", ["decline", "before-intent", "after-intent", "receipt-mismatch", "held", "revoke-interrupt", "unexpected-absence", None])
+@pytest.mark.parametrize(
+    "failure", ["decline", "before-intent", "after-intent", "receipt-mismatch", "held", "revoke-interrupt", "unexpected-absence", None]
+)
 def test_journal_recovers_the_exact_owned_scopes(coordinator, monkeypatch, failure):
     session, root, store = coordinator
     commands = []
@@ -80,8 +83,12 @@ def test_journal_recovers_the_exact_owned_scopes(coordinator, monkeypatch, failu
         else:
             receipt = DurableWriteIntent.read(Path(args[0]))
             if command == "scoped-verify":
-                reply = dict(workspace_digest=digest, approval_id=receipt.approval_id, record_digest=receipt.record_digest,
-                             configuration_sha256="a" * 64)
+                reply = dict(
+                    workspace_digest=digest,
+                    approval_id=receipt.approval_id,
+                    record_digest=receipt.record_digest,
+                    configuration_sha256="a" * 64,
+                )
                 if item.arm == "r_refusal" and failure == "receipt-mismatch":
                     reply["record_digest"] = "c" * 64
             elif command == "scoped-revoke":
@@ -135,7 +142,10 @@ def test_noninteractive_command_keeps_diagnostics_in_private_control_directory(c
     assert result.returncode == 2
     retained = session.directory / "approval-diagnostics.ndjson"
     assert json.loads(retained.read_text(encoding="utf-8")) == {
-        "arm": "a_prime", "command": "scoped-verify", "exit": 2, "stderr": diagnostic[-4096:],
+        "arm": "a_prime",
+        "command": "scoped-verify",
+        "exit": 2,
+        "stderr": diagnostic[-4096:],
     }
     assert retained.parent == session.directory
 
@@ -182,7 +192,10 @@ def test_scoped_zed_waits_for_job_drain_before_final_observation(monkeypatch, ou
     monkeypatch.setattr(probe.process_tree, "wait_for_empty", wait)
     monkeypatch.setattr(probe.process_tree, "kill_tree", lambda process: order.append("kill"))
     result = probe._wait_scoped_zed(
-        SimpleNamespace(pid=42, poll=poll), lambda notify: order.append(notify) or True, timeout_s=1, drain_timeout_s=1,
+        SimpleNamespace(pid=42, poll=poll),
+        lambda notify: order.append(notify) or True,
+        timeout_s=1,
+        drain_timeout_s=1,
     )
     assert result["tree_stopped"] is (outcome != "untracked")
     assert result["readiness_verified"] is (outcome in {"forced", "drained"})

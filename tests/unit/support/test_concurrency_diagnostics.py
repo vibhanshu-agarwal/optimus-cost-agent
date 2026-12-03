@@ -119,9 +119,7 @@ def test_a_pending_task_is_named_with_its_coroutine_and_suspended_frame():
 
 def test_a_running_process_is_reported_by_pid_without_its_command_line():
     marker = "diag-command-line-must-not-appear"
-    process = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(30)", marker], stdin=subprocess.DEVNULL
-    )
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", marker], stdin=subprocess.DEVNULL)
     try:
         with pytest.raises(AssertionError) as caught:
             assert_processes_exited([process], "children left")
@@ -269,9 +267,7 @@ def test_a_watched_process_is_pinned_and_reports_its_exit(tmp_path):
     # Windows reads a non-child's exit code through its handle; a Linux pidfd only signals the exit.
     expected = 3 if sys.platform == "win32" else None
     assert snapshot.returncode == expected
-    assert description == (
-        f"process pid={process.pid} state=exited(3)" if expected == 3 else f"process pid={process.pid} state=exited"
-    )
+    assert description == (f"process pid={process.pid} state=exited(3)" if expected == 3 else f"process pid={process.pid} state=exited")
     with pytest.raises(ValueError, match="closed"):
         watch.snapshot()
 
@@ -424,8 +420,9 @@ def _leaky_rows() -> list[object]:
     ]
 
 
-@pytest.mark.parametrize("fields", [None, ("close_path_id", "api_key", "nested", "argv", "note", "locals", "object",
-                                           "terminal_cause", "password", "context")])
+@pytest.mark.parametrize(
+    "fields", [None, ("close_path_id", "api_key", "nested", "argv", "note", "locals", "object", "terminal_cause", "password", "context")]
+)
 def test_offending_rows_never_print_credential_values_payloads_or_object_reprs(fields):
     """Codex review R4: the row report names each row by index and safe identity only."""
     with pytest.raises(AssertionError) as caught:

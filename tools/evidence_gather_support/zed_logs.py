@@ -148,10 +148,7 @@ def discover_zed_editor_pids() -> tuple[int, ...]:
             "powershell",
             "-NoProfile",
             "-Command",
-            (
-                "Get-CimInstance Win32_Process -Filter \"Name='Zed.exe'\" "
-                "| ForEach-Object { \"{0}`t{1}\" -f $_.ProcessId, $_.CommandLine }"
-            ),
+            ('Get-CimInstance Win32_Process -Filter "Name=\'Zed.exe\'" | ForEach-Object { "{0}`t{1}" -f $_.ProcessId, $_.CommandLine }'),
         ],
         capture_output=True,
         text=True,

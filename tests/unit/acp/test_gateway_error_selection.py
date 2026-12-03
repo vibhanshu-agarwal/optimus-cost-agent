@@ -79,7 +79,8 @@ def _secondary_receipt_conflict_body() -> bytes:
 
 def _client(capture=None, *, scheme="http"):
     settings = OptimusGatewaySettings(
-        gateway_url=f"{scheme}://127.0.0.1:8765", optimus_api_key="opt_fixture_gateway_only"  # pragma: allowlist secret
+        gateway_url=f"{scheme}://127.0.0.1:8765",
+        optimus_api_key="opt_fixture_gateway_only",  # pragma: allowlist secret
     )
     return gateway_client.GatewayClient(settings=settings, capture=capture.hook if capture is not None else None)
 
@@ -99,20 +100,44 @@ def _client(capture=None, *, scheme="http"):
         (_REFUSAL, "proxy", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", [("rejected", "0")]),
         (_REFUSAL, "tunnel", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", [("rejected", "0")]),
         (_REFUSAL.replace(b"false", b"true"), "direct", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", [("uncertain", None)]),
-        (_REFUSAL.replace(b"CAPACITY_REFUSED", b"UNKNOWN_REFUSAL"), "direct", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", [("uncertain", None)]),
+        (
+            _REFUSAL.replace(b"CAPACITY_REFUSED", b"UNKNOWN_REFUSAL"),
+            "direct",
+            "GATEWAY_OUTCOME_UNCERTAIN",
+            "unknown",
+            [("uncertain", None)],
+        ),
         (_REFUSAL, "no-reply", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", [("uncertain", None)]),
         (_failed_body(matched=True), "no-capture", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", []),
         (_REFUSAL, "no-capture", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", []),
         (_REFUSAL[:-1] + b',"gateway_usage":null}', "direct", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", [("rejected", "0")]),
         (_REFUSAL[:-1] + b',"message":"\xff"}', "direct", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", [("rejected", "0")]),
-        (_REFUSAL[:-3] + b'null}', "direct", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", [("uncertain", None)]),
+        (_REFUSAL[:-3] + b"null}", "direct", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", [("uncertain", None)]),
         (b'{"route_attempts":[{}],' + _REFUSAL[1:], "direct", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", [("rejected", "0")]),
         (_REFUSAL[:-1] + b',"value":NaN}', "direct", "GATEWAY_OUTCOME_UNCERTAIN", "unknown", [("rejected", "0")]),
     ],
     ids=[
-        "refused", "accounted", "mixed-uncertain", "invalid-receipt", "recording-refused", "integrity", "custom", "redirect-chain", "wrong-url",
-        "proxy", "tunnel", "retryable", "unknown-code", "no-reply", "no-capture", "refusal-without-capture",
-        "usage", "utf8", "attempts", "duplicate", "nan",
+        "refused",
+        "accounted",
+        "mixed-uncertain",
+        "invalid-receipt",
+        "recording-refused",
+        "integrity",
+        "custom",
+        "redirect-chain",
+        "wrong-url",
+        "proxy",
+        "tunnel",
+        "retryable",
+        "unknown-code",
+        "no-reply",
+        "no-capture",
+        "refusal-without-capture",
+        "usage",
+        "utf8",
+        "attempts",
+        "duplicate",
+        "nan",
     ],
 )
 async def test_offline_framed_gateway_fixture(tmp_path, monkeypatch, body, transport_result, reason, certainty, receipts):
@@ -249,7 +274,9 @@ async def test_ndjson_gateway_failure_custody(tmp_path, monkeypatch, mode, case,
         session_id = created["result"]["sessionId"]
         mode_set = await rpc("mode", "session/set_mode", {"sessionId": session_id, "modeId": mode})
         assert "result" in mode_set
-        response = await rpc("prompt", "session/prompt", {"sessionId": session_id, "prompt": [{"type": "text", "text": "Explain the greeting."}]})
+        response = await rpc(
+            "prompt", "session/prompt", {"sessionId": session_id, "prompt": [{"type": "text", "text": "Explain the greeting."}]}
+        )
     finally:
         reader.close()
         await asyncio.wait_for(serving, timeout=5)
@@ -258,7 +285,9 @@ async def test_ndjson_gateway_failure_custody(tmp_path, monkeypatch, mode, case,
     assert response["id"] == "prompt"
     assert len(calls) == (0 if case in {"injected", "duplicate-publication"} else 1)
     if case in {"conflict", "storage-first", "storage-only", "replacement"}:
-        paid = [Decimal(r["reported_cost_usd"]) for r in records if r["kind"] == capture_contract.ATTEMPT_RECEIPT and r["reported_cost_usd"]]
+        paid = [
+            Decimal(r["reported_cost_usd"]) for r in records if r["kind"] == capture_contract.ATTEMPT_RECEIPT and r["reported_cost_usd"]
+        ]
         assert paid == [Decimal("0.0003")]
     if case == "secondary-receipt-conflict":
         assert any(r["kind"] == capture_contract.INTEGRITY_FAILURE and r["reason"] == "receipt_conflict" for r in records)
@@ -272,7 +301,10 @@ async def test_ndjson_gateway_failure_custody(tmp_path, monkeypatch, mode, case,
         assert response["result"]["_meta"]["runStopReason"] == expected_stop
         assert "error" not in response
     else:
-        assert response["error"] == {"code": -32603, "message": "fixture exit failure" if case == "replacement" else "fixture storage failure"}
+        assert response["error"] == {
+            "code": -32603,
+            "message": "fixture exit failure" if case == "replacement" else "fixture storage failure",
+        }
 
 
 @pytest.mark.parametrize(
@@ -284,9 +316,7 @@ def test_gateway_preflight_proof_is_limited_to_model_calls(monkeypatch, path, pr
         raise HTTPError(request.full_url, 422, "refused", {}, io.BytesIO(_REFUSAL))
 
     monkeypatch.setattr(gateway_client, "urlopen", open_stub)
-    request = gateway_client.GatewayRequest(
-        method="POST", url=f"http://127.0.0.1:8765{path}", headers={}, payload={}, timeout_seconds=1
-    )
+    request = gateway_client.GatewayRequest(method="POST", url=f"http://127.0.0.1:8765{path}", headers={}, payload={}, timeout_seconds=1)
     with pytest.raises(GatewayHttpError) as failure:
         gateway_client.UrllibGatewayTransport().post_json(request)
     assert failure.value.preflight_proof is proof
@@ -326,9 +356,7 @@ async def test_ndjson_gateway_recovery_does_not_reuse_planning_custody(tmp_path,
         if request.approval.approved:
             assert gateway_failure_facts is None
             raise failure
-        return runner_run(
-            self, request, operation_control=operation_control, gateway_failure_facts=gateway_failure_facts, **kwargs
-        )
+        return runner_run(self, request, operation_control=operation_control, gateway_failure_facts=gateway_failure_facts, **kwargs)
 
     monkeypatch.setattr(AgentRunner, "run", run)
     monkeypatch.setattr(server_module, "_request_failure_payload", observe_recovery)
@@ -344,15 +372,20 @@ async def test_ndjson_gateway_recovery_does_not_reuse_planning_custody(tmp_path,
         session = await rpc("new", "session/new", {"cwd": str(tmp_path), "mcpServers": []})
         session_id = session["result"]["sessionId"]
         await reader.send(
-            {"jsonrpc": "2.0", "id": "prompt", "method": "session/prompt",
-             "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Change the greeting."}]}}
+            {
+                "jsonrpc": "2.0",
+                "id": "prompt",
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Change the greeting."}]},
+            }
         )
         if boundary == "approved-execution":
             permission = await asyncio.wait_for(writer.wait_for_request("session/request_permission"), timeout=5)
             plan_hash = permission["params"]["options"][0]["metadata"]["planHash"]
             await reader.send(
                 {
-                    "jsonrpc": "2.0", "id": permission["id"],
+                    "jsonrpc": "2.0",
+                    "id": permission["id"],
                     "result": {
                         "outcome": {"outcome": "selected", "optionId": "approve"},
                         "metadata": {"approvalId": "approval-1", "planHash": plan_hash},

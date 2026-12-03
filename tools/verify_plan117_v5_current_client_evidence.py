@@ -63,7 +63,7 @@ def _parse(payload: bytes | None) -> Any:
 def _permissive(payload: bytes) -> Any:
     try:
         return json.loads(payload.decode("utf-8", "replace"))
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return None
 
 
@@ -99,7 +99,9 @@ def verify(manifest_path: Path, attestation_path: Path, bundle_root: Path, *, ch
     manifest_file = Path(manifest_path).resolve()
     manifest_bytes, manifest_error = _read_contained(manifest_path, root)
     if manifest_error is not None:
-        raise VerificationAbort({"escape": "path_escape", "missing": "manifest_missing", "unreadable": "manifest_unreadable"}[manifest_error])
+        raise VerificationAbort(
+            {"escape": "path_escape", "missing": "manifest_missing", "unreadable": "manifest_unreadable"}[manifest_error]
+        )
     assert manifest_bytes is not None
     failures: list[str] = []
     manifest_doc = _parse(manifest_bytes)
@@ -113,9 +115,14 @@ def verify(manifest_path: Path, attestation_path: Path, bundle_root: Path, *, ch
             recovered = contract.scan_json_positive_signals(manifest_bytes)
     attestation_bytes, attestation_error = _read_contained(attestation_path, root)
     if attestation_error is not None:
-        failures.append({"escape": "path_escape", "missing": "attestation_missing", "unreadable": "attestation_unreadable"}[attestation_error])
+        failures.append(
+            {"escape": "path_escape", "missing": "attestation_missing", "unreadable": "attestation_unreadable"}[attestation_error]
+        )
     checkout = Path(checkout_root).resolve()
-    trust_files = [checkout.joinpath(*relative.split("/")) for relative in (collector.SCENARIO_RELATIVE, collector.APPROVED_RUNS_RELATIVE, collector.DESCRIPTOR_FIXTURE_RELATIVE)]
+    trust_files = [
+        checkout.joinpath(*relative.split("/"))
+        for relative in (collector.SCENARIO_RELATIVE, collector.APPROVED_RUNS_RELATIVE, collector.DESCRIPTOR_FIXTURE_RELATIVE)
+    ]
     try:
         trust_outside = not any(_inside(path.resolve(), root) for path in trust_files)
     except OSError:
@@ -153,9 +160,9 @@ def verify(manifest_path: Path, attestation_path: Path, bundle_root: Path, *, ch
     if manifest is not None and trust_outside:
         try:
             failures += _check_run_spec(manifest, attestation, checkout)
-        except (OSError, HostError):
+        except OSError, HostError:
             failures.append("trust_input_unreadable")
-        except (ValueError, TypeError, KeyError):
+        except ValueError, TypeError, KeyError:
             failures.append("trust_input_invalid")  # e.g. a malformed registered scenario; the manifest's STOP is kept
 
     plain = contract.reduce_document(manifest_doc, layer="sanitized", extra_hits=recovered)
@@ -175,17 +182,27 @@ def _report_consistent(report: Any, attestation: contract.Plan117RedactionAttest
     if type(report) is not dict or set(report) != _REPORT_KEYS or report["schema"] != contract.REDACTION_REPORT_SCHEMA:
         return False
     bindings = (
-        (report["run_id"], attestation.run_id), (report["scenario_id"], attestation.scenario_id),
-        (report["scenario_sha256"], attestation.scenario_sha256), (report["raw_manifest_sha256"], attestation.raw_manifest_sha256),
+        (report["run_id"], attestation.run_id),
+        (report["scenario_id"], attestation.scenario_id),
+        (report["scenario_sha256"], attestation.scenario_sha256),
+        (report["raw_manifest_sha256"], attestation.raw_manifest_sha256),
         (report["gate"], dict(attestation.gate)),
         (report["privacy"], {"status": "passed", "violations": []}),
-        (report["derivatives"], [{"locator": collector.SANITIZED_NAME, "sha256": contract.sha256_hex(manifest_bytes), "size_bytes": len(manifest_bytes)}]),
+        (
+            report["derivatives"],
+            [{"locator": collector.SANITIZED_NAME, "sha256": contract.sha256_hex(manifest_bytes), "size_bytes": len(manifest_bytes)}],
+        ),
     )
     return all(type(left) is type(right) and left == right for left, right in bindings)
 
 
-def _check_attestation(attestation: contract.Plan117RedactionAttestation, manifest: contract.Plan117SanitizedManifest | None,
-                       manifest_bytes: bytes, manifest_file: Path, root: Path) -> tuple[list[str], dict[str, bytes]]:
+def _check_attestation(
+    attestation: contract.Plan117RedactionAttestation,
+    manifest: contract.Plan117SanitizedManifest | None,
+    manifest_bytes: bytes,
+    manifest_file: Path,
+    root: Path,
+) -> tuple[list[str], dict[str, bytes]]:
     failures: list[str] = []
     if attestation.evidence_kind != contract.EVIDENCE_KIND_GATE:
         failures.append("unsupported_evidence_kind")
@@ -212,19 +229,38 @@ def _check_attestation(attestation: contract.Plan117RedactionAttestation, manife
     if receipt.verdict != "accepting":
         failures.append("receipt_not_accepting")
     bound = (
-        (receipt.run_id, attestation.run_id), (receipt.scenario_id, attestation.scenario_id), (receipt.scenario_sha256, attestation.scenario_sha256),
-        (receipt.source_commit, attestation.source_commit), (receipt.raw_manifest_sha256, attestation.raw_manifest_sha256),
-        (receipt.raw_bundle_sha256, attestation.raw_bundle_sha256), (receipt.sanitized_manifest_sha256, attestation.sanitized_manifest_sha256),
-        (receipt.mapping_sha256, attestation.mapping_sha256), (receipt.redaction_report_sha256, attestation.redaction_report_sha256),
+        (receipt.run_id, attestation.run_id),
+        (receipt.scenario_id, attestation.scenario_id),
+        (receipt.scenario_sha256, attestation.scenario_sha256),
+        (receipt.source_commit, attestation.source_commit),
+        (receipt.raw_manifest_sha256, attestation.raw_manifest_sha256),
+        (receipt.raw_bundle_sha256, attestation.raw_bundle_sha256),
+        (receipt.sanitized_manifest_sha256, attestation.sanitized_manifest_sha256),
+        (receipt.mapping_sha256, attestation.mapping_sha256),
+        (receipt.redaction_report_sha256, attestation.redaction_report_sha256),
         (receipt.derivatives, ((collector.SANITIZED_NAME, attestation.sanitized_manifest_sha256),)),
     )
     if any(left != right for left, right in bound):
         failures.append("receipt_binding_mismatch")
     if manifest is not None:
-        facts = (manifest.run_id, manifest.scenario_id, manifest.scenario_sha256, manifest.approval_id, manifest.raw_bundle_sha256,
-                 manifest.provisional_classification_sha256, manifest.source.actual_source_commit)
-        claimed = (attestation.run_id, attestation.scenario_id, attestation.scenario_sha256, attestation.approval_id, attestation.raw_bundle_sha256,
-                   attestation.provisional_classification_sha256, attestation.source_commit)
+        facts = (
+            manifest.run_id,
+            manifest.scenario_id,
+            manifest.scenario_sha256,
+            manifest.approval_id,
+            manifest.raw_bundle_sha256,
+            manifest.provisional_classification_sha256,
+            manifest.source.actual_source_commit,
+        )
+        claimed = (
+            attestation.run_id,
+            attestation.scenario_id,
+            attestation.scenario_sha256,
+            attestation.approval_id,
+            attestation.raw_bundle_sha256,
+            attestation.provisional_classification_sha256,
+            attestation.source_commit,
+        )
         if facts != claimed:
             failures.append("attestation_manifest_mismatch")
         if receipt.reviewed_at < manifest.run_window.wall_ended_at:
@@ -232,7 +268,9 @@ def _check_attestation(attestation: contract.Plan117RedactionAttestation, manife
     return failures, payloads
 
 
-def _check_run_spec(manifest: contract.Plan117SanitizedManifest, attestation: contract.Plan117RedactionAttestation | None, checkout: Path) -> list[str]:
+def _check_run_spec(
+    manifest: contract.Plan117SanitizedManifest, attestation: contract.Plan117RedactionAttestation | None, checkout: Path
+) -> list[str]:
     for relative in (collector.APPROVED_RUNS_RELATIVE, collector.SCENARIO_RELATIVE, collector.DESCRIPTOR_FIXTURE_RELATIVE):
         path = checkout.joinpath(*relative.split("/"))
         if path.exists():

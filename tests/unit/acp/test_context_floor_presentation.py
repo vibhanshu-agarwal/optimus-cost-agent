@@ -46,10 +46,7 @@ WARNING_TEXT = (
     "Heads-up: this conversation has used about 80% of its context budget. "
     "Please start a new thread soon; once it is full, new prompts in this thread will be refused."
 )
-REFUSAL_TEXT = (
-    "This conversation has reached its context limit, so this prompt was refused. "
-    "Please start a new thread to continue."
-)
+REFUSAL_TEXT = "This conversation has reached its context limit, so this prompt was refused. Please start a new thread to continue."
 REACHED_TEXT = (
     "This conversation has now reached its context limit. "
     "Please start a new thread to continue; new prompts in this thread will be refused."
@@ -60,9 +57,7 @@ CHAT_ANSWER = "calc.py defines add()."
 # The prompt response for a turn the runner completed (#268: `_meta` carries the run's stop code and committed outcome).
 COMPLETED_RESULT = {"stopReason": "end_turn", "_meta": {"runStopReason": None, "outcome": "completed"}}
 
-_SCHEMA = json.loads(
-    (Path(__file__).resolve().parents[2] / "fixtures" / "acp" / "acp-v1-schema.json").read_text(encoding="utf-8")
-)
+_SCHEMA = json.loads((Path(__file__).resolve().parents[2] / "fixtures" / "acp" / "acp-v1-schema.json").read_text(encoding="utf-8"))
 
 
 def _assert_session_notification(params: dict[str, Any]) -> None:
@@ -392,9 +387,7 @@ class _UnusedLineWriter:
 
 
 @pytest.mark.parametrize(("fail_at", "warnings_on_the_wire"), [("write", 1), ("flush", 2)])
-async def test_an_undelivered_warning_is_sent_again_when_the_turn_commits(
-    tmp_path: Path, fail_at: str, warnings_on_the_wire: int
-) -> None:
+async def test_an_undelivered_warning_is_sent_again_when_the_turn_commits(tmp_path: Path, fail_at: str, warnings_on_the_wire: int) -> None:
     """A possible duplicate warning is preferred to a lost one: only a confirmed flush confirms it."""
     transport = _FailOnceForWarningTransport(fail_at)
     dedicated = DedicatedOutboundWriter(transport)
@@ -485,9 +478,7 @@ async def test_the_meter_follows_chat_answers_and_cancelled_chat_turns(tmp_path:
     outbound.notifications.clear()
     prompt = asyncio.create_task(_rpc(adapter, _prompt_request(session_id, "And why?", "c2")))
     assert await asyncio.to_thread(runner.entered.wait, 5)
-    await adapter.handle_client_notification(
-        {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}}
-    )
+    await adapter.handle_client_notification({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}})
     release.set()
     cancelled = await asyncio.wait_for(prompt, timeout=10)
 

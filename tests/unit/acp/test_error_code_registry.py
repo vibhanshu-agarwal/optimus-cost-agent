@@ -31,11 +31,7 @@ RESERVED_MIN, RESERVED_MAX = -32768, -32000
 
 def schema_error_codes() -> frozenset[int]:
     schema = json.loads(ACP_SCHEMA_PATH.read_text(encoding="utf-8"))
-    return frozenset(
-        item["const"]
-        for item in schema["$defs"]["ErrorCode"]["anyOf"]
-        if isinstance(item.get("const"), int)
-    )
+    return frozenset(item["const"] for item in schema["$defs"]["ErrorCode"]["anyOf"] if isinstance(item.get("const"), int))
 
 
 def test_registry_is_unique_and_protocol_aligned() -> None:

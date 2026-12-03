@@ -166,10 +166,7 @@ def _process_rows() -> list[dict[str, str]]:
             "powershell",
             "-NoProfile",
             "-Command",
-            (
-                "Get-CimInstance Win32_Process -Filter \"Name='Zed.exe'\" "
-                "| ForEach-Object { \"{0}`t{1}\" -f $_.ProcessId, $_.CommandLine }"
-            ),
+            ('Get-CimInstance Win32_Process -Filter "Name=\'Zed.exe\'" | ForEach-Object { "{0}`t{1}" -f $_.ProcessId, $_.CommandLine }'),
         ],
         capture_output=True,
         text=True,
@@ -202,15 +199,9 @@ def _root_markers(root: Path) -> dict[str, Any]:
         "has_config_dir": (root / "config").is_dir(),
         "has_db_dir": (root / "db").is_dir(),
         "has_zed_log": log_file.is_file(),
-        "zed_log_sha256": _sha256_text(log_file.read_text(encoding="utf-8", errors="replace"))
-        if log_file.is_file()
-        else None,
+        "zed_log_sha256": _sha256_text(log_file.read_text(encoding="utf-8", errors="replace")) if log_file.is_file() else None,
         "zed_log_size": log_file.stat().st_size if log_file.is_file() else 0,
-        "child_dir_names": sorted(
-            path.name for path in root.iterdir() if path.is_dir()
-        )
-        if root.is_dir()
-        else [],
+        "child_dir_names": sorted(path.name for path in root.iterdir() if path.is_dir()) if root.is_dir() else [],
     }
 
 
@@ -353,9 +344,7 @@ def test_zed_user_data_live_investigation(tmp_path: Path) -> None:
                     continue
                 for row in rows:
                     cmdline = row["cmdline"]
-                    if "--user-data-dir" in cmdline and _cmdline_references_root(
-                        cmdline, root
-                    ):
+                    if "--user-data-dir" in cmdline and _cmdline_references_root(cmdline, root):
                         if "--crash-handler" in cmdline.lower():
                             continue
                         pid = int(row["pid"])
@@ -383,9 +372,7 @@ def test_zed_user_data_live_investigation(tmp_path: Path) -> None:
             # Prefer any live row that still references this root if spawn pid vanished.
             if not cmdline:
                 for row in rows:
-                    if _cmdline_references_root(
-                        row["cmdline"], root
-                    ) and "--user-data-dir" in row["cmdline"]:
+                    if _cmdline_references_root(row["cmdline"], root) and "--user-data-dir" in row["cmdline"]:
                         if "--crash-handler" in row["cmdline"].lower():
                             continue
                         pid = int(row["pid"])
@@ -426,15 +413,11 @@ def test_zed_user_data_live_investigation(tmp_path: Path) -> None:
         )
 
         ambient_present = bool(pre_pids)
-        spawn_exits = [
-            child.poll() is not None for child in children
-        ]
+        spawn_exits = [child.poll() is not None for child in children]
         if isolated:
             outcome: ProbeOutcome = "supported"
             reason = "two_isolated_user_data_instances"
-        elif not any(item["still_running"] for item in custody) and not (
-            markers_a["has_logs_dir"] and markers_b["has_logs_dir"]
-        ):
+        elif not any(item["still_running"] for item in custody) and not (markers_a["has_logs_dir"] and markers_b["has_logs_dir"]):
             if ambient_present and all(spawn_exits):
                 # Ambient Zed already running; hermetic launches exited without
                 # materializing roots — single-instance / IPC handoff blocks
@@ -444,15 +427,9 @@ def test_zed_user_data_live_investigation(tmp_path: Path) -> None:
             else:
                 outcome = "indeterminate"
                 reason = "processes_exited_before_observation"
-        elif markers_a["has_logs_dir"] and markers_b["has_logs_dir"] and (
-            custody[0]["pid"] != custody[1]["pid"]
-        ):
+        elif markers_a["has_logs_dir"] and markers_b["has_logs_dir"] and (custody[0]["pid"] != custody[1]["pid"]):
             # Roots materialized with distinct PIDs even if cmdline snapshot raced.
-            if (
-                markers_a["has_zed_log"]
-                and markers_b["has_zed_log"]
-                and markers_a["zed_log_sha256"] != markers_b["zed_log_sha256"]
-            ):
+            if markers_a["has_zed_log"] and markers_b["has_zed_log"] and markers_a["zed_log_sha256"] != markers_b["zed_log_sha256"]:
                 outcome = "supported"
                 reason = "two_isolated_roots_with_distinct_logs"
             else:
@@ -480,9 +457,7 @@ def test_zed_user_data_live_investigation(tmp_path: Path) -> None:
         try:
             for row in _process_rows():
                 cmdline = row["cmdline"]
-                if _cmdline_references_root(cmdline, root_a) or _cmdline_references_root(
-                    cmdline, root_b
-                ):
+                if _cmdline_references_root(cmdline, root_a) or _cmdline_references_root(cmdline, root_b):
                     spawned_pids.add(int(row["pid"]))
         except Exception:
             pass
@@ -523,14 +498,7 @@ def test_zed_user_data_live_investigation(tmp_path: Path) -> None:
         "pre_pids": sorted(pre_pids),
         "ambient_pids_remaining": ambient_pids_remaining,
         "refusal_checks": refusal_checks,
-        "launches": [
-            {
-                key: value
-                for key, value in item.items()
-                if key not in {"root", "cmdline"}
-            }
-            for item in launches
-        ],
+        "launches": [{key: value for key, value in item.items() if key not in {"root", "cmdline"}} for item in launches],
         "custody": custody,
         "teardown": teardown,
         "probe_file_sha256": _sha256_text(probe.read_text(encoding="utf-8")),

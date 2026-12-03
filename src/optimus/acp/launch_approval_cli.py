@@ -229,9 +229,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
 
     # run-gateway
-    run_gateway_parser = subparsers.add_parser(
-        "run-gateway", help="Start the local gateway with approval ceremony."
-    )
+    run_gateway_parser = subparsers.add_parser("run-gateway", help="Start the local gateway with approval ceremony.")
     run_gateway_parser.add_argument(
         "--with-local-phoenix",
         action="store_true",
@@ -311,12 +309,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "approve":
             return _cmd_approve(
-                workspace_root, mode=args.mode, target_argv=args.target_argv, test_profile=args.plan12_test_profile, stage_c=args.plan12_stage_c
+                workspace_root,
+                mode=args.mode,
+                target_argv=args.target_argv,
+                test_profile=args.plan12_test_profile,
+                stage_c=args.plan12_stage_c,
             )
         if args.command == "scoped-approve":
-            return _cmd_approve(
-                workspace_root, mode="durable", target_argv=[], scope=(args.receipt, args.expected_workspace)
-            )
+            return _cmd_approve(workspace_root, mode="durable", target_argv=[], scope=(args.receipt, args.expected_workspace))
         if args.command == "scoped-preflight":
             return _cmd_scoped_preflight(workspace_root, args.expected_workspace)
         if args.command == "scoped-verify":
@@ -574,10 +574,17 @@ def _cmd_scoped_preflight(workspace_root: Path, expected_workspace: str | None) 
         raise ApprovalError(code="WORKSPACE_IDENTITY_CHANGED")
     store, _ = _resolve_store(workspace_root, existing_only=True)
     store.require_empty_durable(digest, state.legacy_v2_digest)
-    print(json.dumps({
-        "workspace_digest": digest, "canonical_path": identity.canonical_path,
-        "device": identity.device, "inode": identity.inode, "git_context": identity.git_context.disposition.value,
-    }))
+    print(
+        json.dumps(
+            {
+                "workspace_digest": digest,
+                "canonical_path": identity.canonical_path,
+                "device": identity.device,
+                "inode": identity.inode,
+                "git_context": identity.git_context.disposition.value,
+            }
+        )
+    )
     return 0
 
 
@@ -590,18 +597,33 @@ def _cmd_scoped_verify(workspace_root: Path, receipt: Path, expected_workspace: 
     if candidate.workspace_identity.digest != expected_workspace or intent.workspace_digest != expected_workspace:
         raise ApprovalError(code="WORKSPACE_IDENTITY_CHANGED")
     verify_exact_durable(
-        candidate, store, approval_id=intent.approval_id, record_digest=intent.record_digest, launch_session_id="scoped-check",
+        candidate,
+        store,
+        approval_id=intent.approval_id,
+        record_digest=intent.record_digest,
+        launch_session_id="scoped-check",
     )
-    print(json.dumps({
-        "approval_id": intent.approval_id, "record_digest": intent.record_digest,
-        "workspace_digest": expected_workspace, "configuration_sha256": candidate.security_snapshot_digest,
-    }))
+    print(
+        json.dumps(
+            {
+                "approval_id": intent.approval_id,
+                "record_digest": intent.record_digest,
+                "workspace_digest": expected_workspace,
+                "configuration_sha256": candidate.security_snapshot_digest,
+            }
+        )
+    )
     return 0
 
 
 def _cmd_approve(
-    workspace_root: Path, *, mode: ApprovalMode, target_argv: list[str], test_profile: str | None = None,
-    stage_c: bool = False, scope: tuple[Path, str] | None = None,
+    workspace_root: Path,
+    *,
+    mode: ApprovalMode,
+    target_argv: list[str],
+    test_profile: str | None = None,
+    stage_c: bool = False,
+    scope: tuple[Path, str] | None = None,
 ) -> int:
     """Author a durable or one-shot approval."""
     _require_tty()
@@ -615,7 +637,9 @@ def _cmd_approve(
     snapshot, paths = _prepare_approval_context(workspace_root)
     if scope is None:
         store, _ = _resolve_store(workspace_root)
-    candidate = _resolve_candidate(workspace_root, store, snapshot=snapshot, operator_paths=paths, test_profile=test_profile, stage_c=stage_c)
+    candidate = _resolve_candidate(
+        workspace_root, store, snapshot=snapshot, operator_paths=paths, test_profile=test_profile, stage_c=stage_c
+    )
     if scope is not None and candidate.workspace_identity.digest != scope[1]:
         raise ApprovalError(code="WORKSPACE_IDENTITY_CHANGED")
 
@@ -672,11 +696,7 @@ def _cmd_approve(
         return 0
 
     # Substitute placeholders in target argv (in-memory only, never printed).
-    substituted_argv = [
-        arg.replace("{approval_id}", handle)
-           .replace("{launch_session_id}", launch_session_id)
-        for arg in target_argv
-    ]
+    substituted_argv = [arg.replace("{approval_id}", handle).replace("{launch_session_id}", launch_session_id) for arg in target_argv]
 
     # Spawn with shell=False. Delete the one-shot record if spawning fails.
     try:
@@ -719,10 +739,7 @@ def _cmd_inspect(workspace_root: Path) -> int:
     if current is not None:
         if current.migration_provenance is not None:
             print("optimus-trust: approval record state: migrated from v2")
-            print(
-                "  inherited-trust: pre_migration_assurance_not_upgraded "
-                "(compatibility, not a fresh approval ceremony)"
-            )
+            print("  inherited-trust: pre_migration_assurance_not_upgraded (compatibility, not a fresh approval ceremony)")
         else:
             print("optimus-trust: approval record state: current")
         print(f"  Approval ID: {current.approval_id}")
@@ -740,10 +757,7 @@ def _cmd_inspect(workspace_root: Path) -> int:
         )
         return 1
 
-    print(
-        "optimus-trust: no reachable current approval exists; "
-        "an explicit approval ceremony is required."
-    )
+    print("optimus-trust: no reachable current approval exists; an explicit approval ceremony is required.")
     return 1
 
 
@@ -763,10 +777,7 @@ def _select_effect_ceiling(explicit: str | None) -> EffectCeiling:
     if explicit in {"non_mutating", "side_effect_eligible"}:
         return explicit  # type: ignore[return-value]
     try:
-        answer = input(
-            "optimus-trust: effect ceiling [non_mutating/side_effect_eligible] "
-            "(default non_mutating): "
-        )
+        answer = input("optimus-trust: effect ceiling [non_mutating/side_effect_eligible] (default non_mutating): ")
     except EOFError:
         answer = ""
     choice = answer.strip().casefold()
@@ -874,14 +885,12 @@ def _cmd_mcp_review(
             )
         except LookupError as exc:
             raise CliError(
-                "optimus-trust: pending candidate not found or expired "
-                "(use --no-ipc for manual review)",
+                "optimus-trust: pending candidate not found or expired (use --no-ipc for manual review)",
                 exit_code=2,
             ) from exc
         except Exception as exc:
             raise CliError(
-                "optimus-trust: IPC unavailable or unreadable "
-                "(use --no-ipc for manual review)",
+                "optimus-trust: IPC unavailable or unreadable (use --no-ipc for manual review)",
                 exit_code=2,
             ) from exc
 
@@ -968,9 +977,7 @@ def _cmd_revoke(workspace_root: Path) -> int:
     store, _ = _resolve_store(workspace_root)
 
     store.revoke_workspace(state.identity.digest, legacy_digest=state.legacy_v2_digest)
-    print(
-        "optimus-trust: durable approval revoked; every address it reaches is confirmed absent. " + REVOKE_REACH
-    )
+    print("optimus-trust: durable approval revoked; every address it reaches is confirmed absent. " + REVOKE_REACH)
     return 0
 
 
@@ -981,9 +988,7 @@ def _cmd_rotate_key(workspace_root: Path) -> int:
     import keyring as keyring_backend
 
     # #712: the one command that opens the store without decoding the stored key, so it also repairs a malformed one.
-    KeyringApprovalStore.rotate_key_entry(
-        keyring_backend=keyring_backend, runtime_root=_resolve_trusted_roots().approval_runtime_root
-    )
+    KeyringApprovalStore.rotate_key_entry(keyring_backend=keyring_backend, runtime_root=_resolve_trusted_roots().approval_runtime_root)
     print(
         "optimus-trust: HMAC key rotated. Every new launch and optimus-trust command uses the new key, and existing "
         "approvals (launch and client MCP) are refused: approve again. Restart running Optimus agents and Gateways: "
@@ -1049,7 +1054,9 @@ def _cmd_run(
 
     snapshot, paths = _prepare_candidate_context(workspace_root)
     store, _ = _resolve_store(workspace_root)
-    candidate = _resolve_candidate(workspace_root, store, snapshot=snapshot, operator_paths=paths, test_profile=test_profile, stage_c=stage_c)
+    candidate = _resolve_candidate(
+        workspace_root, store, snapshot=snapshot, operator_paths=paths, test_profile=test_profile, stage_c=stage_c
+    )
 
     try:
         authorized = authorize_launch(
@@ -1060,8 +1067,7 @@ def _cmd_run(
     except LaunchGateError as exc:
         if exc.code == "NO_APPROVAL":
             print(
-                "optimus-trust: no reachable current approval exists; "
-                "an explicit approval ceremony is required.",
+                "optimus-trust: no reachable current approval exists; an explicit approval ceremony is required.",
                 file=sys.stderr,
             )
         else:
@@ -1098,8 +1104,8 @@ def _cmd_run(
     # Substitute placeholders — never print identifiers.
     substituted_argv = [
         arg.replace("{approval_id}", authorized.approval_id)
-           .replace("{launch_session_id}", launch_session_id)
-           .replace("{diagnostic_grant_id}", diagnostic_grant_id)
+        .replace("{launch_session_id}", launch_session_id)
+        .replace("{diagnostic_grant_id}", diagnostic_grant_id)
         for arg in target_argv
     ]
 
@@ -1168,8 +1174,7 @@ def _cmd_run_gateway(
     env_gateway_path = config_root / ".env.gateway"
     if not env_gateway_path.is_file():
         print(
-            "optimus-trust run-gateway: no .env.gateway found at "
-            f"{env_gateway_path}. Copy .env.gateway.example and add your provider key.",
+            f"optimus-trust run-gateway: no .env.gateway found at {env_gateway_path}. Copy .env.gateway.example and add your provider key.",
             file=sys.stderr,
         )
         return 2
@@ -1212,7 +1217,9 @@ def _cmd_run_gateway(
             "OPTIMUS_LOCAL_GATEWAY_BASE_URL", provider_secrets.base_url or "", provider_credentials.base_url_provenance.layer
         )
         tool_environ = require_gateway_tool_urls(
-            config_root, LaunchEnvironmentSnapshot.capture(os.environ).values, dotenv_values=dotenv_values,
+            config_root,
+            LaunchEnvironmentSnapshot.capture(os.environ).values,
+            dotenv_values=dotenv_values,
         )
     except LaunchGateError as exc:
         print(f"optimus-trust run-gateway: {exc}", file=sys.stderr)
@@ -1246,9 +1253,7 @@ def _cmd_run_gateway(
         return 2
 
     workspace_identity = resolve_workspace_identity(workspace_root)
-    hmac_key_source = KeyringApprovalStore(
-        keyring_backend=credential_keyring_backend, runtime_root=trusted_roots.approval_runtime_root
-    )
+    hmac_key_source = KeyringApprovalStore(keyring_backend=credential_keyring_backend, runtime_root=trusted_roots.approval_runtime_root)
     approval = None
     # ADR-025: with the registry now operator data, this command signs only a registry hash that the workspace's durable
     # launch approval already binds, so composing a changed override never authorizes itself.

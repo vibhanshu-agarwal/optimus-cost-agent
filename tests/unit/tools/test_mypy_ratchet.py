@@ -29,7 +29,9 @@ from tools.tracked_repository_files import (
 )
 
 ROOT = Path(__file__).resolve().parents[3]
-BOOTSTRAP_DIGEST = "b6a756129365762efe42c77593313507fd1be1a039a85ef4ebc22490194c5bab"  # pragma: allowlist secret - approved immutable bootstrap SHA-256
+BOOTSTRAP_DIGEST = (
+    "b6a756129365762efe42c77593313507fd1be1a039a85ef4ebc22490194c5bab"  # pragma: allowlist secret - approved immutable bootstrap SHA-256
+)
 
 AUDIT_CONFIG = "tools/mypy_audit.ini"
 AUDIT_OPTIONS = {
@@ -40,8 +42,13 @@ AUDIT_OPTIONS = {
     "mypy_path": "src",
 }
 AUDIT_COMMAND = [
-    "python", "-m", "mypy", "--config-file", AUDIT_CONFIG,
-    "tools/plan1126_runtime_audit/", "tools/run_plan1126_runtime_audit.py",
+    "python",
+    "-m",
+    "mypy",
+    "--config-file",
+    AUDIT_CONFIG,
+    "tools/plan1126_runtime_audit/",
+    "tools/run_plan1126_runtime_audit.py",
 ]
 
 
@@ -100,9 +107,7 @@ def _assert_audit_config(config: bytes) -> None:
         parser.read_string(config.decode("utf-8"))
     except (UnicodeError, ConfigParserError) as exc:
         raise AssertionError(f"Invalid audit Mypy configuration: {exc}") from exc
-    assert not parser.defaults() and parser.sections() == ["mypy"], (
-        "Audit Mypy must have only the mypy section and zero exceptions"
-    )
+    assert not parser.defaults() and parser.sections() == ["mypy"], "Audit Mypy must have only the mypy section and zero exceptions"
     assert dict(parser["mypy"]) == AUDIT_OPTIONS, "Audit Mypy scope or checking policy changed"
 
 
@@ -181,7 +186,7 @@ def _candidate_configs(repo: Path) -> list[tuple[bytes, frozenset[str]]]:
     try:
         named = index_environment(repo)
     except TrackedFileInventoryError as exc:
-        raise AssertionError(f'Invalid commit index: {exc}') from exc
+        raise AssertionError(f"Invalid commit index: {exc}") from exc
     index = named.get("GIT_INDEX_FILE") if named is not None else os.environ.get("GIT_INDEX_FILE")
     if index is not None:
         index_path = Path(index)
@@ -229,7 +234,7 @@ def _config(modules: tuple[str, ...] = ()) -> bytes:
     text = '[tool.mypy]\nfiles = ["src"]\npython_version = "3.14"\nshow_error_codes = true\n'
     text += '\n[[tool.mypy.overrides]]\nmodule = "confusable_homoglyphs"\nignore_missing_imports = true\n'
     if modules:
-        text += '\n[[tool.mypy.overrides]]\nmodule = ' + json.dumps(list(modules)) + '\nignore_errors = true\n'
+        text += "\n[[tool.mypy.overrides]]\nmodule = " + json.dumps(list(modules)) + "\nignore_errors = true\n"
     return text.encode()
 
 
@@ -279,16 +284,32 @@ def test_removed_exception_cannot_return(history):
         _validate_repository(repo, {}, data, digest)
 
 
-@pytest.mark.parametrize("mutation", [
-    "global_ignore", "exclude", "follow_imports", "disabled_code", "wrong_files", "wrong_python", "wildcard",
-    "duplicate", "unknown_override", "extra_import", "source_import", "third_party_source", "deleted_config",
-])
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "global_ignore",
+        "exclude",
+        "follow_imports",
+        "disabled_code",
+        "wrong_files",
+        "wrong_python",
+        "wildcard",
+        "duplicate",
+        "unknown_override",
+        "extra_import",
+        "source_import",
+        "third_party_source",
+        "deleted_config",
+    ],
+)
 def test_configuration_cannot_widen_scope(mutation):
     text = _config(("optimus.a",)).decode()
     if mutation in {"global_ignore", "exclude", "follow_imports", "disabled_code"}:
         extra = {
-            "global_ignore": "ignore_errors = true", "exclude": 'exclude = "src"',
-            "follow_imports": 'follow_imports = "skip"', "disabled_code": 'disable_error_code = ["call-arg"]',
+            "global_ignore": "ignore_errors = true",
+            "exclude": 'exclude = "src"',
+            "follow_imports": 'follow_imports = "skip"',
+            "disabled_code": 'disable_error_code = ["call-arg"]',
         }[mutation]
         text = text.replace("[tool.mypy]\n", f"[tool.mypy]\n{extra}\n")
     elif mutation == "wrong_files":
@@ -406,8 +427,11 @@ def test_new_module_is_checked(tmp_path):
     tripwire_record = tmp_path / "mypy-child-tripwire.jsonl"
     result = subprocess.run(
         [sys.executable, "-m", "mypy", "--config-file", "pyproject.toml", "--no-incremental"],
-        cwd=tmp_path, env=child_tripwire.hooked_environment(os.environ.copy(), tripwire_record),
-        capture_output=True, text=True, check=False,
+        cwd=tmp_path,
+        env=child_tripwire.hooked_environment(os.environ.copy(), tripwire_record),
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert "new_module.py:1" in result.stdout and "[assignment]" in result.stdout
@@ -417,9 +441,9 @@ def test_new_module_is_checked(tmp_path):
 def test_repository_mypy_exception_ratchet():
     data = (ROOT / "tests/fixtures/typing/mypy-bootstrap.json").read_bytes()
     named = index_environment(ROOT)
-    index = named.get('GIT_INDEX_FILE') if named is not None else os.environ.get('GIT_INDEX_FILE')
-    staged_data = _git(ROOT, 'show', ':tests/fixtures/typing/mypy-bootstrap.json', index=index)
-    assert hashlib.sha256(staged_data).hexdigest() == BOOTSTRAP_DIGEST, 'Staged bootstrap fixture digest changed'
+    index = named.get("GIT_INDEX_FILE") if named is not None else os.environ.get("GIT_INDEX_FILE")
+    staged_data = _git(ROOT, "show", ":tests/fixtures/typing/mypy-bootstrap.json", index=index)
+    assert hashlib.sha256(staged_data).hexdigest() == BOOTSTRAP_DIGEST, "Staged bootstrap fixture digest changed"
     _validate_repository(ROOT, os.environ, data, BOOTSTRAP_DIGEST)
     _assert_audit_candidates(ROOT, index)
 
@@ -463,9 +487,7 @@ def _assert_audit_gate_wiring(hooks_config: dict, workflow: dict) -> None:
     job = workflow["jobs"]["clean-environment-recheck"]
     assert not {"if", "continue-on-error"} & job.keys(), "Audit Mypy job must run and fail normally"
     for scope in (workflow, job):
-        assert scope.get("defaults", {}).get("run", {}).get("working-directory", ".") == ".", (
-            "Audit Mypy must run from the repository root"
-        )
+        assert scope.get("defaults", {}).get("run", {}).get("working-directory", ".") == ".", "Audit Mypy must run from the repository root"
     steps = job["steps"]
     sync = [i for i, step in enumerate(steps) if step.get("run") == "uv sync --locked --all-extras"]
     assert len(sync) == 1, "Expected one locked audit dependency sync"
@@ -479,7 +501,9 @@ def _assert_audit_gate_wiring(hooks_config: dict, workflow: dict) -> None:
         assert len(matches) == 1 and matches[0] > sync[0], f"Expected {name} after locked sync"
         step = steps[matches[0]]
         assert {**step, "run": shlex.split(step["run"])} == {
-            "name": name, "run": expected, "env": {"MYPYPATH": ""},
+            "name": name,
+            "run": expected,
+            "env": {"MYPYPATH": ""},
         }, f"Audit Mypy CI scope or settings changed for {name}"
 
 
@@ -535,23 +559,25 @@ def test_audit_gate_rejects_miswiring(mutation):
         workflow.get("on", workflow.get(True))["pull_request"] = {"paths": ["src/**"]}
     else:
         audit_hook = next(
-            hook for repository in hooks_config["repos"] for hook in repository["hooks"]
-            if hook["id"] == "optimus-mypy-audit"
+            hook for repository in hooks_config["repos"] for hook in repository["hooks"] if hook["id"] == "optimus-mypy-audit"
         )
         audit_hook["always_run"] = False
     with pytest.raises(AssertionError, match="audit|Audit"):
         _assert_audit_gate_wiring(hooks_config, workflow)
 
 
-@pytest.mark.parametrize("mutation", [
-    "ignore_errors = True\n",
-    "follow_imports = skip\n",
-    "disable_error_code = arg-type\n",
-    "exclude = tools/plan1126_runtime_audit/\n",
-    "[mypy-optimus.*]\nignore_errors = True\n",
-    "[DEFAULT]\nignore_missing_imports = True\n",
-    "mypy_path = tools\n",
-])
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "ignore_errors = True\n",
+        "follow_imports = skip\n",
+        "disable_error_code = arg-type\n",
+        "exclude = tools/plan1126_runtime_audit/\n",
+        "[mypy-optimus.*]\nignore_errors = True\n",
+        "[DEFAULT]\nignore_missing_imports = True\n",
+        "mypy_path = tools\n",
+    ],
+)
 def test_audit_mypy_rejects_scope_or_exception_growth(mutation):
     clean = "[mypy]\n" + "".join(f"{key} = {value}\n" for key, value in AUDIT_OPTIONS.items())
     _assert_audit_config(clean.encode())

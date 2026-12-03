@@ -25,9 +25,7 @@ from .models import (
 SCENARIO_SCHEMA_V1 = "evidence-scenario-v1"
 
 _SCENARIO_ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
-_FEATURE_ID_RE = re.compile(
-    r"(?<![A-Z0-9-])(?:[A-Z][A-Z0-9]*-)*FEAT-[A-Z0-9]+(?:-[A-Z0-9]+)*(?![A-Z0-9-])"
-)
+_FEATURE_ID_RE = re.compile(r"(?<![A-Z0-9-])(?:[A-Z][A-Z0-9]*-)*FEAT-[A-Z0-9]+(?:-[A-Z0-9]+)*(?![A-Z0-9-])")
 _PLAN_NUMBER_RE = re.compile(r"\bPlan [0-9]|\bplan-[0-9]", re.IGNORECASE)
 # Forbid shell/env expansion forms in untrusted scenario strings (portable, host-independent).
 _ENV_OR_SHELL_RE = re.compile(
@@ -193,20 +191,12 @@ def _parse_scenario(data: Mapping[str, Any]) -> Scenario:
     if not isinstance(scenario_id, str) or not _is_safe_scenario_id(scenario_id):
         raise ValueError("unsafe_scenario_id")
 
-    required_bindings = tuple(
-        _parse_required_binding(item) for item in _require_list(data, "required_bindings")
-    )
+    required_bindings = tuple(_parse_required_binding(item) for item in _require_list(data, "required_bindings"))
     client = _parse_adapter(data.get("client"))
     fixture = _parse_adapter(data.get("fixture"))
-    preconditions = tuple(
-        _parse_adapter(item) for item in _require_list(data, "preconditions")
-    )
-    collection = tuple(
-        _parse_adapter(item) for item in _require_list(data, "collection")
-    )
-    detection = tuple(
-        _parse_adapter(item) for item in _require_list(data, "detection")
-    )
+    preconditions = tuple(_parse_adapter(item) for item in _require_list(data, "preconditions"))
+    collection = tuple(_parse_adapter(item) for item in _require_list(data, "collection"))
+    detection = tuple(_parse_adapter(item) for item in _require_list(data, "detection"))
     required_evidence = tuple(_require_list(data, "required_evidence"))
     for item in required_evidence:
         if not isinstance(item, str) or not item:

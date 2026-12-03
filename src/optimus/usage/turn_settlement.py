@@ -66,9 +66,7 @@ class ReceiptConflictError(ValueError):
     """A receipt that contradicts one already recorded for the same attempt or Gateway request."""
 
 
-def publish_accounting_conflict(
-    facts: GatewayFailureFacts | None, failure: BaseException, errors: Sequence[Exception]
-) -> None:
+def publish_accounting_conflict(facts: GatewayFailureFacts | None, failure: BaseException, errors: Sequence[Exception]) -> None:
     if facts is None:
         return
     receipt_conflict = facts.take_receipt_conflict()
@@ -135,7 +133,11 @@ class StageReceipt:
             raise ValueError("an unattributed record is the reported usage itself")
         if usage is None:
             return
-        if self.outcome not in {"completed", "unattributed"} or cost != usage.cost_usd or self.gateway_request_id != usage.gateway_request_id:
+        if (
+            self.outcome not in {"completed", "unattributed"}
+            or cost != usage.cost_usd
+            or self.gateway_request_id != usage.gateway_request_id
+        ):
             raise ValueError("only a completed attempt carries the usage that settled it, with its cost and request")
         for name in _USAGE_FACTS:
             settled = getattr(usage, name)
@@ -154,9 +156,7 @@ class StageReceipt:
         """What a Gateway replay of one request must repeat whichever host attempt carried it: every
         fact except the host attempt's own identity. The existing usage ledger likewise keys a replay
         by its Gateway request."""
-        return tuple(
-            getattr(self, field.name) for field in fields(self) if field.name not in _BOOKKEEPING and field.name != "attempt_id"
-        )
+        return tuple(getattr(self, field.name) for field in fields(self) if field.name not in _BOOKKEEPING and field.name != "attempt_id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,8 +232,7 @@ class TurnSettlement:
         if self._capture is None or self._session_id is None:
             return
         with contextlib.suppress(Exception):
-            self._capture.report_context(turn_id, self._session_id, selection=selection, registry_hash=registry_hash,
-                                         strategy=strategy)
+            self._capture.report_context(turn_id, self._session_id, selection=selection, registry_hash=registry_hash, strategy=strategy)
 
     def open_invocation(self, turn_id: str) -> Invocation:
         with self._lock:

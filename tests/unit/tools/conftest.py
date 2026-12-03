@@ -10,17 +10,19 @@ from typing import Any
 
 import pytest
 
-_QUALIFICATION_UNIT_FILES = frozenset({
-    "test_plan12_memory_m1_evaluate.py",
-    "test_plan12_memory_m1_scale.py",
-    "test_plan12_memory_m2a.py",
-    "test_plan12_memory_m2b.py",
-    "test_plan12_memory_m2b_launch.py",
-    "test_plan12_memory_m2b_paid.py",
-    "test_plan12_memory_m2b_production_bytes.py",
-    "test_plan12_memory_m2c_launch.py",
-    "test_plan12_memory_m2c_qualification.py",
-})
+_QUALIFICATION_UNIT_FILES = frozenset(
+    {
+        "test_plan12_memory_m1_evaluate.py",
+        "test_plan12_memory_m1_scale.py",
+        "test_plan12_memory_m2a.py",
+        "test_plan12_memory_m2b.py",
+        "test_plan12_memory_m2b_launch.py",
+        "test_plan12_memory_m2b_paid.py",
+        "test_plan12_memory_m2b_production_bytes.py",
+        "test_plan12_memory_m2c_launch.py",
+        "test_plan12_memory_m2c_qualification.py",
+    }
+)
 _DOCKER_EXECUTABLES = {"docker", "docker.exe", "docker.com", "docker.bat", "docker.cmd"}
 
 

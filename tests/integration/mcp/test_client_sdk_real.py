@@ -80,9 +80,7 @@ async def test_real_sdk_injected_httpx2_flags_and_context7_initialize() -> None:
         async with client:
             async with _context7_session(client) as session:
                 init = await session.initialize()
-                negotiated = str(
-                    getattr(init, "protocolVersion", None) or getattr(init, "protocol_version", "")
-                )
+                negotiated = str(getattr(init, "protocolVersion", None) or getattr(init, "protocol_version", ""))
                 tools = await session.list_tools()
     except Exception as exc:  # noqa: BLE001
         pytest.skip(f"context7_real_sdk_unavailable: {type(exc).__name__}: {exc}")

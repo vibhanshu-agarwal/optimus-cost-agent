@@ -29,8 +29,15 @@ _LITERAL_NODES: Final = frozenset({"string", "string_literal", "character_litera
 _IMPORTED_NAME_NODES: Final = frozenset({"dotted_name", "scoped_identifier", "aliased_import", "identifier"})
 _COMMENT_NODES: Final = frozenset({"comment", "line_comment", "block_comment"})
 _PYTHON_SCOPES: Final = {"function_definition": "function", "class_definition": "class"}
-_JAVA_SCOPES: Final = {"class_declaration": "class", "interface_declaration": "interface", "enum_declaration": "enum", "record_declaration": "record",
-                       "annotation_type_declaration": "annotation", "method_declaration": "method", "constructor_declaration": "constructor"}
+_JAVA_SCOPES: Final = {
+    "class_declaration": "class",
+    "interface_declaration": "interface",
+    "enum_declaration": "enum",
+    "record_declaration": "record",
+    "annotation_type_declaration": "annotation",
+    "method_declaration": "method",
+    "constructor_declaration": "constructor",
+}
 _CONTAINERS: Final = frozenset({"class", "interface", "enum", "record", "annotation"})
 _IMPORT_NODES: Final = frozenset({"import_statement", "import_from_statement", "import_declaration"})
 _CASE_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -47,7 +54,7 @@ _HTML_TRANSITION = re.compile(rf"<!--|-->|<(/?)({_HTML_CODE_NAMES})(?:\s[^>]*)?(
 _STRAY_BACKTICK = re.compile(r"`.*$", re.MULTILINE)
 _CODE_LITERAL = re.compile(
     r'''("""[\s\S]*?(?:"""|\Z)|\'\'\'[\s\S]*?(?:\'\'\'|\Z)|/\*[\s\S]*?(?:\*/|\Z)|<!--[\s\S]*?(?:-->|\Z)'''
-    r'''|"(?:\\.|[^"\\\n])*(?:"|$)|\'(?:\\.|[^\'\\\n])*(?:\'|$)|`[^`\n]*(?:`|$)|\#.*$|//.*$|--\s.*$)''',
+    r"""|"(?:\\.|[^"\\\n])*(?:"|$)|\'(?:\\.|[^\'\\\n])*(?:\'|$)|`[^`\n]*(?:`|$)|\#.*$|//.*$|--\s.*$)""",
     re.MULTILINE,
 )
 
@@ -72,8 +79,15 @@ class IndexRecord:
 
     def wire(self) -> dict[str, Any]:
         """What may leave the engine, without the vector, which the caller adds."""
-        body: dict[str, Any] = {"id": self.id, "kind": self.kind, "path": self.path, "path_id": self.path_id, "file_hash": self.file_hash,
-                                "language": self.language, "terms": self.terms}
+        body: dict[str, Any] = {
+            "id": self.id,
+            "kind": self.kind,
+            "path": self.path,
+            "path_id": self.path_id,
+            "file_hash": self.file_hash,
+            "language": self.language,
+            "terms": self.terms,
+        }
         for name in ("symbol", "signature", "description", "prose", "start_line", "end_line", "modified"):
             value = getattr(self, name)
             if value is not None:
@@ -144,8 +158,17 @@ def _listed_only(path: str, file_hash: str, modified: int | None) -> ParsedFile:
 
 
 def _file_record(path: str, file_hash: str, language: str, modified: int | None, terms: str, imports: str | None) -> IndexRecord:
-    return IndexRecord(id=_record_id("file", path, file_hash, 0, ""), kind="file", path=path, path_id=path_id(path), file_hash=file_hash,
-                       language=language, terms=terms, description=imports, modified=modified)
+    return IndexRecord(
+        id=_record_id("file", path, file_hash, 0, ""),
+        kind="file",
+        path=path,
+        path_id=path_id(path),
+        file_hash=file_hash,
+        language=language,
+        terms=terms,
+        description=imports,
+        modified=modified,
+    )
 
 
 def _parsers(language: str) -> Any:
@@ -169,7 +192,7 @@ def _walk(node: Any) -> Any:
 
 
 def _node_text(data: bytes, node: Any) -> str:
-    return data[node.start_byte:node.end_byte].decode("utf-8", "replace")
+    return data[node.start_byte : node.end_byte].decode("utf-8", "replace")
 
 
 def _identifiers(data: bytes, node: Any) -> list[str]:
@@ -185,14 +208,16 @@ def _signature(data: bytes, node: Any) -> str:
     cursor = node.start_byte
     for child in _walk(node):
         if child.type in _LITERAL_NODES | _COMMENT_NODES and child.start_byte >= cursor and child.end_byte <= end:
-            pieces += [data[cursor:child.start_byte], _MASK.encode("utf-8") if child.type in _LITERAL_NODES else b""]
+            pieces += [data[cursor : child.start_byte], _MASK.encode("utf-8") if child.type in _LITERAL_NODES else b""]
             cursor = child.end_byte
     pieces.append(data[cursor:end])
     text = " ".join(b"".join(pieces).decode("utf-8", "replace").split()).rstrip(":{ ")
     return text[:MAX_SIGNATURE_CHARS]
 
 
-def _parse_code(path: str, data: bytes, text: str, file_hash: str, modified: int | None, language: str, scopes: dict[str, str]) -> ParsedFile:
+def _parse_code(
+    path: str, data: bytes, text: str, file_hash: str, modified: int | None, language: str, scopes: dict[str, str]
+) -> ParsedFile:
     root = _parsers(language).parse(data).root_node
     records: list[IndexRecord] = []
     imports: list[str] = []
@@ -217,13 +242,28 @@ def _parse_code(path: str, data: bytes, text: str, file_hash: str, modified: int
             start, end = child.start_point[0] + 1, child.end_point[0] + 1
             signature = _signature(data, child)
             description = f"{kind} {symbol} in {path}, lines {start}-{end}"
-            records.append(IndexRecord(
-                id=_record_id("symbol", path, file_hash, len(records) + 1, symbol), kind="symbol", path=path, path_id=path_id(path), file_hash=file_hash,
-                language=language, terms=split_terms([path, *_identifiers(data, child)]), symbol=symbol[:256], signature=signature,
-                description=description[:2048], start_line=start, end_line=end, modified=modified,
-                # A container's body would repeat its members, which embed on their own: its names are enough, and far cheaper.
-                embed_text=(f"{path}\n{signature}\n" + (" ".join(sorted(set(_identifiers(data, child)))) if kind in _CONTAINERS else _node_text(data, child)))[:MAX_EMBED_CHARS],
-            ))
+            records.append(
+                IndexRecord(
+                    id=_record_id("symbol", path, file_hash, len(records) + 1, symbol),
+                    kind="symbol",
+                    path=path,
+                    path_id=path_id(path),
+                    file_hash=file_hash,
+                    language=language,
+                    terms=split_terms([path, *_identifiers(data, child)]),
+                    symbol=symbol[:256],
+                    signature=signature,
+                    description=description[:2048],
+                    start_line=start,
+                    end_line=end,
+                    modified=modified,
+                    # A container's body would repeat its members, which embed on their own: its names are enough, and far cheaper.
+                    embed_text=(
+                        f"{path}\n{signature}\n"
+                        + (" ".join(sorted(set(_identifiers(data, child)))) if kind in _CONTAINERS else _node_text(data, child))
+                    )[:MAX_EMBED_CHARS],
+                )
+            )
             body = child.child_by_field_name("body")
             if body is not None:
                 visit(body, qualified)
@@ -274,14 +314,26 @@ def _parse_document(path: str, text: str, file_hash: str, modified: int | None, 
         if not body and not block:
             return
         for piece_number, offset in enumerate(range(0, max(len(body), 1), MAX_PROSE_CHARS)):
-            piece = body[offset:offset + MAX_PROSE_CHARS]
+            piece = body[offset : offset + MAX_PROSE_CHARS]
             words = [path, heading, piece, _CODE_LITERAL.sub(" ", block)]  # a code block's names, not its strings or comments
-            records.append(IndexRecord(
-                id=_record_id("section", path, file_hash, len(records) + 1, f"{heading}\0{piece_number}"), kind="section", path=path, path_id=path_id(path),
-                file_hash=file_hash, language=language, terms=split_terms(words), symbol=heading[:256] or None, prose=piece or None,
-                description=f"section in {path}, lines {start}-{end}" + (", with code" if block else ""), start_line=start, end_line=end, modified=modified,
-                embed_text=f"{path}\n{heading}\n{piece}\n{block}"[:MAX_EMBED_CHARS],
-            ))
+            records.append(
+                IndexRecord(
+                    id=_record_id("section", path, file_hash, len(records) + 1, f"{heading}\0{piece_number}"),
+                    kind="section",
+                    path=path,
+                    path_id=path_id(path),
+                    file_hash=file_hash,
+                    language=language,
+                    terms=split_terms(words),
+                    symbol=heading[:256] or None,
+                    prose=piece or None,
+                    description=f"section in {path}, lines {start}-{end}" + (", with code" if block else ""),
+                    start_line=start,
+                    end_line=end,
+                    modified=modified,
+                    embed_text=f"{path}\n{heading}\n{piece}\n{block}"[:MAX_EMBED_CHARS],
+                )
+            )
 
     for line_number, line in enumerate(text.splitlines(), start=1):
         marker = _FENCE.match(line)

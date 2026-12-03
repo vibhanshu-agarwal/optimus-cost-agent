@@ -89,7 +89,9 @@ def synthetic_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> str:
 def unavailable_profile(monkeypatch: pytest.MonkeyPatch) -> str:
     """Both reviewed profiles are available now: an unavailable stand-in under a real name, for this test
     only, keeps the refusal path covered."""
-    stand_in = profiles.TestProfile(name="attached", override=None, effective_hash=None, model_id=None, role=None, output_cap=None, unavailable_reason="a stand-in")
+    stand_in = profiles.TestProfile(
+        name="attached", override=None, effective_hash=None, model_id=None, role=None, output_cap=None, unavailable_reason="a stand-in"
+    )
     monkeypatch.setitem(profiles.TEST_PROFILES, "attached", stand_in)
     return "attached"
 
@@ -142,7 +144,9 @@ def test_the_attached_profile_shares_the_shipped_hash_but_never_its_approval(tmp
     plain, _ = _candidate(tmp_path, keyring, test_profile=None)
     profiled, _ = _candidate(tmp_path, keyring, test_profile="attached")
     assert plain.security_literals[APPROVAL_LITERAL_NAME] == profiled.security_literals[APPROVAL_LITERAL_NAME]
-    assert plain.security_literals[APPROVAL_LITERAL_NAME] == "optimus-model-registry-v1:" + profiles.TEST_PROFILES["attached"].effective_hash
+    assert (
+        plain.security_literals[APPROVAL_LITERAL_NAME] == "optimus-model-registry-v1:" + profiles.TEST_PROFILES["attached"].effective_hash
+    )
     assert profiled.security_literals[TEST_PROFILE_LITERAL_NAME] == "attached"
     assert TEST_PROFILE_LITERAL_NAME not in plain.security_literals
     assert profiled.security_snapshot_digest != plain.security_snapshot_digest
@@ -261,11 +265,15 @@ def test_the_enforced_gateway_request_carries_the_profiles_exact_route_filter(sy
     class Recording(ScriptedUpstream):
         def create_message_once(self, *, model, input_text, max_tokens, provider_controls, reasoning):
             calls.append({"provider_controls": dict(provider_controls), "reasoning": reasoning, "max_tokens": max_tokens})
-            return super().create_message_once(model=model, input_text=input_text, max_tokens=max_tokens, provider_controls=provider_controls, reasoning=reasoning)
+            return super().create_message_once(
+                model=model, input_text=input_text, max_tokens=max_tokens, provider_controls=provider_controls, reasoning=reasoning
+            )
 
     snapshot = profiles.compose_test_profile_snapshot("qualification")
     composition = compose_test_composition("qualification", approved_literal=approval_literal(snapshot))
-    binder = composition.route_policy(model_id=LUNA, shared_secret=SHARED_SECRET).capture(session_id="s", turn_seq=1, deliver_notice=lambda text: True)
+    binder = composition.route_policy(model_id=LUNA, shared_secret=SHARED_SECRET).capture(
+        session_id="s", turn_seq=1, deliver_notice=lambda text: True
+    )
     gateway = InProcessGateway(snapshot, Recording(replies=["An answer."]))
     workspace = tmp_path / "ws"
     workspace.mkdir()
@@ -275,7 +283,12 @@ def test_the_enforced_gateway_request_carries_the_profiles_exact_route_filter(sy
 
     assert result.output_text == "An answer." and [status for status, _ in gateway.replies] == [200]
     [call] = calls
-    assert call["provider_controls"] == {"only": ["openai/fast"], "quantizations": ["unknown"], "allow_fallbacks": False, "require_parameters": True}
+    assert call["provider_controls"] == {
+        "only": ["openai/fast"],
+        "quantizations": ["unknown"],
+        "allow_fallbacks": False,
+        "require_parameters": True,
+    }
     assert (call["reasoning"], call["max_tokens"]) == ("none", 32_768)
 
 
@@ -322,7 +335,9 @@ def launch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
             started.append(("gateway-stopped",))
 
     monkeypatch.setattr(
-        acp_main, "ensure_local_gateway", lambda **k: started.append(("gateway", k.get("test_profile"), k.get("model_registry"))) or _Gateway()
+        acp_main,
+        "ensure_local_gateway",
+        lambda **k: started.append(("gateway", k.get("test_profile"), k.get("model_registry"))) or _Gateway(),
     )
 
     class _Server:
@@ -411,7 +426,9 @@ def test_an_approved_synthetic_profile_composes_the_gateway_and_server(launch, s
     assert composition.snapshot.effective_hash == synthetic_profile and composition.profile.model_id == LUNA
 
 
-def test_a_profile_launch_refuses_a_gateway_it_did_not_start(launch, synthetic_profile: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys) -> None:
+def test_a_profile_launch_refuses_a_gateway_it_did_not_start(
+    launch, synthetic_profile: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys
+) -> None:
     """Fable M1: a Gateway already listening on the port is not adopted, even a compatible one. The real
     `ensure_local_gateway` leaves it alone and the launch stops before the server, instead of serving every request into
     a generic refusal. (#465: an incompatible one is refused earlier, with its reason, in `test_gateway_attach.py`.)"""

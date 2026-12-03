@@ -134,10 +134,7 @@ class DockerPostgresBackend:
         path.parent.mkdir(parents=True, exist_ok=True)
         # Password stays in the env file, never in argv/status/repr.
         path.write_text(
-            (
-                f"POSTGRES_USER={self._bootstrap.store_admin_user}\n"
-                f"POSTGRES_PASSWORD={self._bootstrap.store_admin_password}\n"
-            ),
+            (f"POSTGRES_USER={self._bootstrap.store_admin_user}\nPOSTGRES_PASSWORD={self._bootstrap.store_admin_password}\n"),
             encoding="utf-8",
         )
         return path

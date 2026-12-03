@@ -64,11 +64,7 @@ SUBSEQUENT_READ = FRAME_QUEUED + 1
 
 
 def _queued_frame_phase(stream) -> bool:
-    return (
-        stream.returned >= FRAME_QUEUED
-        and stream.entered >= SUBSEQUENT_READ
-        and stream.outstanding == 1
-    )
+    return stream.returned >= FRAME_QUEUED and stream.entered >= SUBSEQUENT_READ and stream.outstanding == 1
 
 
 class _SeamBOrdinaryError(RuntimeError):
@@ -150,7 +146,7 @@ class _AcknowledgingStream:
 
         try:
             await asyncio.wait_for(_poll(), timeout=timeout)
-        except (TimeoutError, asyncio.TimeoutError):
+        except TimeoutError, asyncio.TimeoutError:
             return False
         return True
 
@@ -286,9 +282,7 @@ class _Harness:
         assert worker_returned, "cleanup left a worker thread blocked inside readline"
         assert settled, "cleanup returned with the serve task still pending; it resisted teardown"
         if expected_exception is not None:
-            assert terminal is expected_exception, (
-                f"the serve task settled with {terminal!r}, not the expected initiating exception"
-            )
+            assert terminal is expected_exception, f"the serve task settled with {terminal!r}, not the expected initiating exception"
         elif terminal is not None:
             raise terminal
 
@@ -299,14 +293,10 @@ async def _start(harness):
 
 async def _blocked_read_established(harness) -> bool:
     """The precondition every B case needs: a physical read is entered and has not returned."""
-    return await harness.stream.wait_until(
-        lambda: harness.stream.entered >= 1 and harness.stream.outstanding == 1
-    )
+    return await harness.stream.wait_until(lambda: harness.stream.entered >= 1 and harness.stream.outstanding == 1)
 
 
-async def test_seam4_b1_cancellation_completes_teardown_while_the_producer_stays_open(
-    tmp_path, monkeypatch, reader_trace
-):
+async def test_seam4_b1_cancellation_completes_teardown_while_the_producer_stays_open(tmp_path, monkeypatch, reader_trace):
     """B1: cancelling the server must complete teardown while a physical read is still blocked.
 
     On unchanged main the teardown ends with an unconditional `await reader_task`, so with the
@@ -317,9 +307,7 @@ async def test_seam4_b1_cancellation_completes_teardown_while_the_producer_stays
     harness = _Harness(tmp_path, loop, monkeypatch)
     serve_task = await _start(harness)
     try:
-        assert await _blocked_read_established(harness), (
-            "precondition not established: no physical read was entered and left outstanding"
-        )
+        assert await _blocked_read_established(harness), "precondition not established: no physical read was entered and left outstanding"
         entered_at_cancel = harness.stream.entered
 
         serve_task.cancel()
@@ -333,9 +321,7 @@ async def test_seam4_b1_cancellation_completes_teardown_while_the_producer_stays
         assert harness.producer_is_open(), "the producer must still be open at this point"
         assert harness.stream.outstanding == 1, "the physical read must still be outstanding"
 
-        assert harness.close_all_count == 1, (
-            f"applicable cleanup must run exactly once, saw {harness.close_all_count}"
-        )
+        assert harness.close_all_count == 1, f"applicable cleanup must run exactly once, saw {harness.close_all_count}"
         incomplete = _incomplete_records(reader_trace)
         assert len(incomplete) == 1, f"exactly one incomplete-reader record, saw {len(incomplete)}"
         assert incomplete[0]["data"] == READER_INCOMPLETE_DATA, incomplete[0]["data"]
@@ -350,12 +336,9 @@ async def test_seam4_b1_cancellation_completes_teardown_while_the_producer_stays
         assert await harness.stream.wait_until(lambda: harness.stream.outstanding == 0)
         await asyncio.sleep(0.2)
         assert harness.stream.entered == entered_at_cancel, (
-            "the async reader kept consuming input after teardown; entered went "
-            f"{entered_at_cancel} -> {harness.stream.entered}"
+            f"the async reader kept consuming input after teardown; entered went {entered_at_cancel} -> {harness.stream.entered}"
         )
-        assert harness.writer.response_ids() == responses_before, (
-            "a request delivered after teardown must not be dispatched"
-        )
+        assert harness.writer.response_ids() == responses_before, "a request delivered after teardown must not be dispatched"
     finally:
         await harness.aclose(serve_task)
 
@@ -365,9 +348,7 @@ async def test_seam4_b1_cancellation_completes_teardown_while_the_producer_stays
     ["reader_ack_first", "handler_first"],
     ids=["reader-ack-arrives-first", "handler-starts-first"],
 )
-async def test_seam4_b_ordinary_exception_preserves_identity_and_drops_queued_work(
-    tmp_path, monkeypatch, reader_trace, order
-):
+async def test_seam4_b_ordinary_exception_preserves_identity_and_drops_queued_work(tmp_path, monkeypatch, reader_trace, order):
     """An ordinary exception initiating teardown must survive by IDENTITY, and queued work
     must never enter the request handler.
 
@@ -384,9 +365,7 @@ async def test_seam4_b_ordinary_exception_preserves_identity_and_drops_queued_wo
     try:
         # 1. Establish that an ordinary request really dispatches, observed at handler ENTRY.
         harness.send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-        assert await harness.writer.wait_for_response(1) is not None, (
-            "the initial request must dispatch before the baseline is taken"
-        )
+        assert await harness.writer.wait_for_response(1) is not None, "the initial request must dispatch before the baseline is taken"
         assert harness.dispatch_entries == [1], harness.dispatch_entries
         entry_baseline = list(harness.dispatch_entries)
 
@@ -430,9 +409,7 @@ async def test_seam4_b_ordinary_exception_preserves_identity_and_drops_queued_wo
             proceed.set()
 
         _done, pending = await asyncio.wait({serve_task}, timeout=TEARDOWN_BOUND_SECONDS)
-        assert not pending, (
-            "teardown driven by an ordinary exception did not complete while the producer was open"
-        )
+        assert not pending, "teardown driven by an ordinary exception did not complete while the producer was open"
 
         # 3. Identity, not merely type: a replacement instance of the same class must not satisfy this.
         assert not serve_task.cancelled(), "an ordinary exception must not surface as cancellation"
@@ -446,8 +423,7 @@ async def test_seam4_b_ordinary_exception_preserves_identity_and_drops_queued_wo
 
         # 4. Dispatch is measured at handler ENTRY; settlement is a separate, weaker check.
         assert harness.dispatch_entries == entry_baseline, (
-            f"a request queued behind the failing notification entered the handler: "
-            f"{harness.dispatch_entries}"
+            f"a request queued behind the failing notification entered the handler: {harness.dispatch_entries}"
         )
         assert 2 not in harness.dispatch_entries, "the queued request id must never enter the handler"
         assert reached_phase.get("returned", 0) >= FRAME_QUEUED, (
@@ -462,9 +438,7 @@ async def test_seam4_b_ordinary_exception_preserves_identity_and_drops_queued_wo
         await harness.aclose(serve_task, expected_exception=initiating)
 
 
-async def test_seam4_b_entry_spy_detects_a_queued_dispatch_that_writes_no_response(
-    tmp_path, monkeypatch, reader_trace
-):
+async def test_seam4_b_entry_spy_detects_a_queued_dispatch_that_writes_no_response(tmp_path, monkeypatch, reader_trace):
     """Teeth for the no-dispatch guard: a queued request that ENTERS the handler and whose
     response is discarded must be visible.
 
@@ -492,9 +466,7 @@ async def test_seam4_b_entry_spy_detects_a_queued_dispatch_that_writes_no_respon
             await self.handle_client_request(queued, ownership_slot=ResponseOwnershipSlot())
             raise initiating
 
-        monkeypatch.setattr(
-            server.AcpDuplexAdapter, "handle_client_notification", notification_that_smuggles_a_dispatch
-        )
+        monkeypatch.setattr(server.AcpDuplexAdapter, "handle_client_notification", notification_that_smuggles_a_dispatch)
         harness.send({"jsonrpc": "2.0", "method": "session/cancel", "params": {}}, queued)
 
         _done, pending = await asyncio.wait({serve_task}, timeout=TEARDOWN_BOUND_SECONDS)
@@ -502,13 +474,11 @@ async def test_seam4_b_entry_spy_detects_a_queued_dispatch_that_writes_no_respon
 
         # The guard the contract test relies on: entry is observed even though nothing settled.
         assert 2 in harness.dispatch_entries, (
-            "the entry spy failed to observe a forbidden handler entry; the no-dispatch "
-            "assertion would be vacuous"
+            "the entry spy failed to observe a forbidden handler entry; the no-dispatch assertion would be vacuous"
         )
         settled_ids = [i for i in harness.writer.response_ids() if i is not None]
         assert 2 not in settled_ids, (
-            "this control requires the smuggled dispatch to write no response, so that a "
-            "response-only check would wrongly pass"
+            "this control requires the smuggled dispatch to write no response, so that a response-only check would wrongly pass"
         )
     finally:
         await harness.aclose(serve_task, expected_exception=initiating)
@@ -519,14 +489,10 @@ def test_seam4_b_exception_identity_check_rejects_a_replacement_instance():
     initiating = _SeamBOrdinaryError("ordinary teardown trigger")
     replacement = _SeamBOrdinaryError("ordinary teardown trigger")
     assert isinstance(replacement, type(initiating)), "the control needs the same class"
-    assert replacement is not initiating, (
-        "a replacement instance must fail an identity check even though isinstance passes"
-    )
+    assert replacement is not initiating, "a replacement instance must fail an identity check even though isinstance passes"
 
 
-async def test_seam4_b_cooperative_eof_still_completes_the_full_shutdown_path(
-    tmp_path, monkeypatch, reader_trace
-):
+async def test_seam4_b_cooperative_eof_still_completes_the_full_shutdown_path(tmp_path, monkeypatch, reader_trace):
     """Control: deliberate EOF is a normal return with a completed reader and NO diagnostic."""
     loop = asyncio.get_running_loop()
     harness = _Harness(tmp_path, loop, monkeypatch)
@@ -542,16 +508,12 @@ async def test_seam4_b_cooperative_eof_still_completes_the_full_shutdown_path(
 
         assert harness.stream.outstanding == 0, "the reader must have completed on the EOF path"
         assert harness.close_all_count == 1, harness.close_all_count
-        assert _incomplete_records(reader_trace) == [], (
-            "a cooperative EOF must not be reported as an incomplete reader"
-        )
+        assert _incomplete_records(reader_trace) == [], "a cooperative EOF must not be reported as an incomplete reader"
     finally:
         await harness.aclose(serve_task)
 
 
-async def test_seam4_b_trace_disabled_writes_nothing_and_does_not_change_teardown(
-    tmp_path, monkeypatch, reader_trace_off
-):
+async def test_seam4_b_trace_disabled_writes_nothing_and_does_not_change_teardown(tmp_path, monkeypatch, reader_trace_off):
     """Control: with trace off, teardown behaviour is identical and no trace file appears."""
     loop = asyncio.get_running_loop()
     harness = _Harness(tmp_path, loop, monkeypatch)
@@ -569,9 +531,7 @@ async def test_seam4_b_trace_disabled_writes_nothing_and_does_not_change_teardow
         await harness.aclose(serve_task)
 
 
-async def test_seam4_b_diagnostic_failure_cannot_mask_the_initiating_cancellation(
-    tmp_path, monkeypatch, reader_trace
-):
+async def test_seam4_b_diagnostic_failure_cannot_mask_the_initiating_cancellation(tmp_path, monkeypatch, reader_trace):
     """Control: an ordinary failure of the NEW diagnostic must not replace the outcome.
 
     The failure is injected only at the incomplete-reader boundary, after the read precondition
@@ -597,9 +557,7 @@ async def test_seam4_b_diagnostic_failure_cannot_mask_the_initiating_cancellatio
         serve_task.cancel()
         _done, pending = await asyncio.wait({serve_task}, timeout=TEARDOWN_BOUND_SECONDS)
         assert not pending, "a failing diagnostic must not stop teardown completing"
-        assert serve_task.cancelled(), (
-            "the diagnostic failure replaced the initiating cancellation as the outcome"
-        )
+        assert serve_task.cancelled(), "the diagnostic failure replaced the initiating cancellation as the outcome"
         assert attempts, "the reporter must still have been invoked at the reader boundary"
         assert harness.close_all_count == 1, harness.close_all_count
     finally:
@@ -611,7 +569,7 @@ async def test_seam4_b_diagnostic_failure_cannot_mask_the_initiating_cancellatio
 # distinct events, and this slice only establishes the first.
 # --------------------------------------------------------------------------------------
 
-_B2_CHILD_SCRIPT = '''
+_B2_CHILD_SCRIPT = """
 import asyncio, json, os, sys
 from pathlib import Path
 
@@ -681,7 +639,7 @@ async def main():
         raise AssertionError("fixture did not release its physical read")
 
 asyncio.run(main())
-'''
+"""
 
 
 def _b2_drain(stream, sink, lock):
@@ -773,8 +731,7 @@ def test_seam4_b2_teardown_completes_in_a_child_while_the_parent_holds_stdin_ope
             assert "SERVE_DIED" not in markers and "NEVER_BLOCKED" not in markers, markers
 
         assert _b2_wait_marker(markers, lock, "TEARDOWN_COMPLETE", B2_BOUND_SECONDS), (
-            "coroutine teardown never completed in the child while the parent held stdin open; "
-            f"markers={markers} stderr={errors}"
+            f"coroutine teardown never completed in the child while the parent held stdin open; markers={markers} stderr={errors}"
         )
         assert _b2_wait_marker(markers, lock, "DAEMON=True", B2_BOUND_SECONDS)
         # This fixture explicitly observes its read; this is not a product exit guarantee.

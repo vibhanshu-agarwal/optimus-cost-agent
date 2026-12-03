@@ -77,9 +77,17 @@ def _directory_lock(path: Path) -> Iterator[None]:
 
 
 class DiagnosticSegments:
-    def __init__(self, root: Path, *, segment_bytes: int = SEGMENT_BYTES, retain_days: int = RETAIN_DAYS,
-                 cap_bytes: int = CAP_BYTES, queue_lines: int = QUEUE_LINES, clock: Callable[[], datetime] = _utc_now,
-                 report: Callable[[str], None] | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        segment_bytes: int = SEGMENT_BYTES,
+        retain_days: int = RETAIN_DAYS,
+        cap_bytes: int = CAP_BYTES,
+        queue_lines: int = QUEUE_LINES,
+        clock: Callable[[], datetime] = _utc_now,
+        report: Callable[[str], None] | None = None,
+    ) -> None:
         if not MAX_RECORD_BYTES < segment_bytes < cap_bytes:
             raise ValueError("a record must fit a segment and a segment must be smaller than the total cap")
         self._root = root
@@ -90,8 +98,18 @@ class DiagnosticSegments:
         self._report = report
         self._queue: queue.Queue[tuple[int, datetime, str] | None] = queue.Queue(maxsize=queue_lines)
         self._lock = threading.Lock()  # admission, counters and shutdown
-        self._counts = dict.fromkeys(("written", "dropped_queue_full", "refused_malformed", "refused_oversized",
-                                      "refused_no_space", "write_failures", "deletion_failures"), 0)
+        self._counts = dict.fromkeys(
+            (
+                "written",
+                "dropped_queue_full",
+                "refused_malformed",
+                "refused_oversized",
+                "refused_no_space",
+                "write_failures",
+                "deletion_failures",
+            ),
+            0,
+        )
         self._last_failure: str | None = None
         self._reported: set[str] = set()
         self._offered = 0
@@ -188,7 +206,7 @@ class DiagnosticSegments:
             for raw in reversed(tail[:-1] if len(tail) > 1 else []):  # the piece after the final newline is torn or empty
                 try:
                     return int(json.loads(raw)["seq"])
-                except (ValueError, KeyError, TypeError):
+                except ValueError, KeyError, TypeError:
                     continue
         return 0
 
@@ -253,7 +271,7 @@ class DiagnosticSegments:
                 if first is None:
                     with open(path, "rb") as handle:
                         first = (day, int(json.loads(handle.readline())["seq"]))
-            except (OSError, ValueError, KeyError, TypeError):
+            except OSError, ValueError, KeyError, TypeError:
                 continue
         with self._lock:
             return DiagnosticStatus(first, self._last, len(segments), sizes, **self._counts, last_failure=self._last_failure)

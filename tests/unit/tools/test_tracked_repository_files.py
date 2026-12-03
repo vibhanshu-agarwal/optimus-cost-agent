@@ -68,9 +68,7 @@ def test_force_adding_an_ignored_file_makes_it_visible(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("pathspec", ("../outside", "/absolute", "C:/absolute"))
-def test_inventory_rejects_escaping_or_absolute_pathspecs(
-    tmp_path: Path, pathspec: str
-) -> None:
+def test_inventory_rejects_escaping_or_absolute_pathspecs(tmp_path: Path, pathspec: str) -> None:
     root = _repository(tmp_path)
 
     with pytest.raises(TrackedFileInventoryError, match="invalid_pathspec"):
@@ -93,8 +91,9 @@ def test_inventory_fails_when_a_tracked_file_is_missing(tmp_path: Path) -> None:
 def _commit_index(root: Path) -> Path:
     """A partial commit's index (what git names GIT_INDEX_FILE for `git commit -- <path>`): HEAD, nothing removed."""
     index = root / ".git" / "next-index-test.lock"
-    subprocess.run(["git", "read-tree", "HEAD"], cwd=root, check=True, capture_output=True,
-                   env={**os.environ, "GIT_INDEX_FILE": str(index)})
+    subprocess.run(
+        ["git", "read-tree", "HEAD"], cwd=root, check=True, capture_output=True, env={**os.environ, "GIT_INDEX_FILE": str(index)}
+    )
     return index
 
 
@@ -129,6 +128,7 @@ _INDEX_LISTINGS = {
     "tests/unit/docs/test_docs_index.py": _COMMIT_INDEX,
     "tests/unit/docs/test_plan_directory_hygiene.py": _COMMIT_INDEX,
     "tools/testing/run_profile.py": "the runner itself: it runs inside the commit hook, where git's own GIT_INDEX_FILE is in force",
+    "tools/check_ruff_format.py": "reads Git's effective index with GIT_OPTIONAL_LOCKS=0 and stage-0 entries; partial commits and alternate-index fixtures verify the input",
     "tools/probe_p11_zed_session_load.py": "a manually run probe digests its own checkout; no test run executes that listing",
     "tools/measure_context_engine_limits.py": "a manually run Plan 12 measurement tool; its in-suite uses list tracked file names to sample sizes and to build its measurement report, so the index it lists changes the sample or report, never a verdict about the commit",
     "tools/plan12_memory/m1_scale.py": "a manually run Plan 12.10 measurement tool; it lists the tracked files it copies into its own corpus, so the index it reads changes the sample, never a verdict about the commit",

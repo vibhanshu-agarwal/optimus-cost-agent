@@ -70,6 +70,8 @@ class _ApprovalKeyring:
 
     def delete_password(self, service: str, key: str) -> None:
         self._store.pop((service, key), None)
+
+
 FIXTURE_ZED_LINE = REPO_ROOT / "tests" / "fixtures" / "evidence" / "zed_rust_debug_line.txt"
 FIXTURE_CANARIES = REPO_ROOT / "tests" / "fixtures" / "evidence" / "redaction_canaries.json"
 
@@ -215,11 +217,7 @@ def spawn_agent_process(
     cwd: Path,
     env: Mapping[str, str],
 ) -> subprocess.Popen[str]:
-    cleaned = {
-        key: value
-        for key, value in env.items()
-        if key not in _EVIDENCE_ROOT_ENV_NAMES
-    }
+    cleaned = {key: value for key, value in env.items() if key not in _EVIDENCE_ROOT_ENV_NAMES}
     return subprocess.Popen(
         list(command),
         cwd=str(cwd),
@@ -344,7 +342,7 @@ def _promote_and_record(
                 continue
             try:
                 payload = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+            except OSError, json.JSONDecodeError:
                 continue
             raw_digest = payload.get("artifact_sha256")
             digest = raw_digest if isinstance(raw_digest, str) else None
@@ -494,11 +492,7 @@ def _drive_acpx_into_gate(
     # OPTIMUS_API_KEY / OPTIMUS_GATEWAY_URL / OPTIMUS_REDIS_URL to the child's
     # snapshot and forces SNAPSHOT_MISMATCH (diagnosis:
     # reports/task8-redaction-gate/launch-snapshot-diagnosis.json).
-    clean_env = {
-        name: value
-        for name in _SYSTEM_ENV_KEYS
-        if (value := os.environ.get(name, ""))
-    }
+    clean_env = {name: value for name in _SYSTEM_ENV_KEYS if (value := os.environ.get(name, ""))}
     snapshot = LaunchEnvironmentSnapshot.capture(clean_env)
     paths = resolve_authorized_operator_paths(
         workspace_root=workspace,
@@ -521,9 +515,7 @@ def _drive_acpx_into_gate(
     # credentials are expected when the durable approval was authored against
     # keyring/.env.gateway resolution — they appear even with a clean system-key
     # snapshot and do not imply env pollution.
-    inherited_rows = tuple(
-        row.name for row in candidate.display_rows if row.source_class == "inherited"
-    )
+    inherited_rows = tuple(row.name for row in candidate.display_rows if row.source_class == "inherited")
     if inherited_rows:
         raise LiveEvidenceError("acpx_client_env_not_clean")
     launch_session_id = f"redaction-acpx-{uuid.uuid4().hex}"
@@ -635,8 +627,7 @@ def run_verify(
     )
     runtime = replace(
         runtime,
-        path_aliases=runtime.path_aliases
-        + (PathAliasRule(source_root=str(roots.output_root), alias="<destination>"),),
+        path_aliases=runtime.path_aliases + (PathAliasRule(source_root=str(roots.output_root), alias="<destination>"),),
     )
     identities = {
         **identities,
@@ -736,11 +727,7 @@ def run_verify(
         process = spawn_agent_process(
             command=[*acpx, "--version"],
             cwd=workspace,
-            env={
-                key: value
-                for key, value in os.environ.items()
-                if key not in _EVIDENCE_ROOT_ENV_NAMES
-            },
+            env={key: value for key, value in os.environ.items() if key not in _EVIDENCE_ROOT_ENV_NAMES},
         )
         try:
             _stream_process_to_capture(
@@ -824,8 +811,7 @@ def run_drive_acp_only(
     )
     runtime = replace(
         runtime,
-        path_aliases=runtime.path_aliases
-        + (PathAliasRule(source_root=str(roots.output_root), alias="<destination>"),),
+        path_aliases=runtime.path_aliases + (PathAliasRule(source_root=str(roots.output_root), alias="<destination>"),),
     )
     identities = {
         **identities,
@@ -853,11 +839,7 @@ def run_drive_acp_only(
             prior = json.loads(summary_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             prior = {}
-    prior_artifacts = [
-        item
-        for item in prior.get("artifacts", [])
-        if isinstance(item, dict) and item.get("role") != "acpx_session_stream"
-    ]
+    prior_artifacts = [item for item in prior.get("artifacts", []) if isinstance(item, dict) and item.get("role") != "acpx_session_stream"]
     summary = {
         "schema_version": "redaction-gate-live-summary-v1",
         "created_at": datetime.now(tz=UTC).isoformat(),
@@ -886,9 +868,7 @@ def run_inspect(*, output_root: Path) -> dict[str, Any]:
     artifacts: list[dict[str, Any]] = []
     canary_hits = 0
     canary_obj = json.loads(FIXTURE_CANARIES.read_text(encoding="utf-8"))
-    probe_secrets = tuple(
-        str(canary_obj[key]) for key in ("unlabeled_api_key",) if key in canary_obj
-    )
+    probe_secrets = tuple(str(canary_obj[key]) for key in ("unlabeled_api_key",) if key in canary_obj)
     for manifest_path in sorted(root.rglob("manifest.json")):
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
         artifact_path = manifest_path.parent / "artifact"
@@ -929,22 +909,15 @@ def run_inspect(*, output_root: Path) -> dict[str, Any]:
         )
 
     summary_path = root / "run-summary.json"
-    summary = (
-        json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
-    )
+    summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
     report = {
         "artifact_count": len(artifacts),
         "canary_hits": canary_hits,
         "artifacts": artifacts,
         "acpx_version": summary.get("acpx_version"),
-        "screenshot_states": [
-            item
-            for item in summary.get("artifacts", [])
-            if item.get("kind") == "screenshot"
-        ],
+        "screenshot_states": [item for item in summary.get("artifacts", []) if item.get("kind") == "screenshot"],
         "raw_transcript_present": any(
-            path.name in {"transcript.stdout", "transcript.stderr", "raw-transcript"}
-            for path in root.rglob("*")
+            path.name in {"transcript.stdout", "transcript.stderr", "raw-transcript"} for path in root.rglob("*")
         ),
     }
     if report["canary_hits"] != 0:
@@ -990,11 +963,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 launch_approval_id=args.launch_approval_id,
             )
             stream = next(
-                (
-                    item
-                    for item in summary["artifacts"]
-                    if item.get("role") == "acpx_session_stream"
-                ),
+                (item for item in summary["artifacts"] if item.get("role") == "acpx_session_stream"),
                 None,
             )
             print(

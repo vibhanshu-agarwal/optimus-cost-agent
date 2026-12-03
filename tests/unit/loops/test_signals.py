@@ -8,9 +8,7 @@ SHA_B = "b" * 64
 
 def _read(start: int, end: int, sha: str = SHA_A, path: str = "src/a.py", returned: int | None = None) -> ReadResult:
     """`returned` is where the returned bytes end, for a range past the end of the file; by default all came back."""
-    return ReadResult(
-        path=path, start_byte=start, end_byte=end, source_sha256=sha, returned_end_byte=end if returned is None else returned
-    )
+    return ReadResult(path=path, start_byte=start, end_byte=end, source_sha256=sha, returned_end_byte=end if returned is None else returned)
 
 
 def test_a_fully_covered_re_read_of_unchanged_content_is_not_novel():
@@ -88,12 +86,13 @@ def test_an_mcp_fingerprint_separates_tools_and_arguments_on_one_server():
     two = mcp_step(operation="call", server="s", tool="t2", arguments={"a": 1}, evidence_envelope="y", results=seen)
     three = mcp_step(operation="call", server="s", tool="t1", arguments={"a": 2}, evidence_envelope="z", results=seen)
     assert len({one.fingerprint, two.fingerprint, three.fingerprint}) == 3
-    reordered = mcp_step(
-        operation="call", server="s", tool="t1", arguments={"b": 2, "a": 1}, evidence_envelope="x", results=McpResults()
+    reordered = mcp_step(operation="call", server="s", tool="t1", arguments={"b": 2, "a": 1}, evidence_envelope="x", results=McpResults())
+    assert (
+        reordered.fingerprint
+        == mcp_step(
+            operation="call", server="s", tool="t1", arguments={"a": 1, "b": 2}, evidence_envelope="x", results=McpResults()
+        ).fingerprint
     )
-    assert reordered.fingerprint == mcp_step(
-        operation="call", server="s", tool="t1", arguments={"a": 1, "b": 2}, evidence_envelope="x", results=McpResults()
-    ).fingerprint
 
 
 def test_an_mcp_result_is_novel_only_the_first_time_its_envelope_is_seen():

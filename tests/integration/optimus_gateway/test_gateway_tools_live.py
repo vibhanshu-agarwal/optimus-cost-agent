@@ -10,6 +10,7 @@ Gateway using only ``OPTIMUS_GATEWAY_URL`` and ``OPTIMUS_API_KEY``, proving
 real §9D policy denials and real package/advisory success paths. No fake
 server; no local unit-provider doubles.
 """
+
 from __future__ import annotations
 
 import json
@@ -65,17 +66,14 @@ class _DeterministicWebProvider:
 
     def search(self, request):
         return WebSearchProviderResult(
-            results=(
-                WebSearchResult(url="https://python.org/downloads", title="Python downloads", snippet="Get Python"),
-            ),
+            results=(WebSearchResult(url="https://python.org/downloads", title="Python downloads", snippet="Get Python"),),
             usage=_usage(provider_request_id="tavily-req-1"),
         )
 
     def extract(self, request):
         return WebExtractProviderResult(
             items=tuple(
-                WebExtractItem(url=url, title="Python downloads", content="Download the latest Python release.")
-                for url in request.urls
+                WebExtractItem(url=url, title="Python downloads", content="Download the latest Python release.") for url in request.urls
             ),
             usage=_usage(provider_request_id="tavily-req-2", cache_hit=True),
         )
@@ -133,9 +131,7 @@ def _tool_dependencies() -> GatewayToolDependencies:
 
 @pytest.fixture
 def local_process_gateway():
-    server = serve_gateway(
-        config=_config(), upstream_client=_DeterministicUpstreamClient(), tool_dependencies=_tool_dependencies()
-    )
+    server = serve_gateway(config=_config(), upstream_client=_DeterministicUpstreamClient(), tool_dependencies=_tool_dependencies())
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     host, port = server.server_address
@@ -215,9 +211,7 @@ def test_search_then_extract_provenance_sequence_over_real_http(local_process_ga
     assert search_status == 200
     searched_url = search_body["result"]["results"][0]["url"]
 
-    extract_status, extract_body = _post_json(
-        host, port, "/v1/tools/web/extract", body={"context": _context(), "urls": [searched_url]}
-    )
+    extract_status, extract_body = _post_json(host, port, "/v1/tools/web/extract", body={"context": _context(), "urls": [searched_url]})
 
     assert extract_status == 200
     assert extract_body["tool_class"] == "web_extract"
@@ -280,9 +274,7 @@ def test_security_advisory_route_served_over_real_http(local_process_gateway):
 def test_core_routes_remain_unaffected_alongside_tool_dependencies(local_process_gateway):
     host, port = local_process_gateway
 
-    status, body = _post_json(
-        host, port, "/v1/responses", body={"model": "claude-haiku", "input": "ping"}
-    )
+    status, body = _post_json(host, port, "/v1/responses", body={"model": "claude-haiku", "input": "ping"})
 
     assert status == 200
     assert body["output_text"] == "echo:ping"

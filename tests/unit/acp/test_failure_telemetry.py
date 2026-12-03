@@ -86,7 +86,9 @@ def _trace(tmp_path: Path, location: str) -> list[dict[str, Any]]:
 
 
 def _transport_failure() -> GatewayHttpError:
-    return GatewayHttpError(0, CANARY, failure={"kind": "transport", "class": "URLError", "cause": "ConnectionRefusedError", "errno": errno.ECONNREFUSED})
+    return GatewayHttpError(
+        0, CANARY, failure={"kind": "transport", "class": "URLError", "cause": "ConnectionRefusedError", "errno": errno.ECONNREFUSED}
+    )
 
 
 # --- C1: the trace's projections ---------------------------------------------------------------------------------
@@ -102,14 +104,25 @@ def test_the_trace_projects_correlation_ids_attempt_ids_and_stage_types(tmp_path
         ),
     )  # fmt: skip
     attempts = attempts_from_failure(refused)
-    log_provider_attempts(stage="answer", correlation=lambda: {"run_id": RUN, "session_id": SESSION, "request_id": ROUTE}, attempts=attempts, failure=refused)
-    log_provider_attempts(stage="answer", correlation=lambda: {"run_id": PROSE, "session_id": BARE_KEY, "request_id": PROSE}, attempts=attempts, failure=refused)
+    log_provider_attempts(
+        stage="answer", correlation=lambda: {"run_id": RUN, "session_id": SESSION, "request_id": ROUTE}, attempts=attempts, failure=refused
+    )
+    log_provider_attempts(
+        stage="answer",
+        correlation=lambda: {"run_id": PROSE, "session_id": BARE_KEY, "request_id": PROSE},
+        attempts=attempts,
+        failure=refused,
+    )
 
     real, hostile = _trace(tmp_path, "debug_trace.py:log_provider_attempts")
     assert (real["run_id"], real["session_id"], real["request_id"]) == (RUN, SESSION, ROUTE)
     assert (hostile["run_id"], hostile["session_id"], hostile["request_id"]) == ("unrecognized",) * 3
     first, second = real["attempts"]
-    assert (first["gateway_request_id"], first["provider_request_id"], first["router_pipeline"]) == (GW, "gen-17-Ab", ["guardrail", "unrecognized"])
+    assert (first["gateway_request_id"], first["provider_request_id"], first["router_pipeline"]) == (
+        GW,
+        "gen-17-Ab",
+        ["guardrail", "unrecognized"],
+    )
     assert (second["gateway_request_id"], second["provider_request_id"]) == ("unrecognized", "unrecognized")
     assert "router_guardrails" not in first  # added only when the Gateway reported a guardrail stage's facts
 
@@ -123,7 +136,12 @@ def test_received_guardrail_facts_are_re_bounded_in_the_trace(tmp_path) -> None:
         422, CANARY, gateway_code="EMPIRICAL_ROUTER_PIPELINE", retryable=False,
         route_attempts=(GatewayRouteAttempt(attempt=1, gateway_request_id=GW, outcome="completed", router_pipeline=("guardrail",), router_guardrails=(hostile,)),),
     )  # fmt: skip
-    log_provider_attempts(stage="answer", correlation=lambda: {"run_id": RUN, "session_id": SESSION, "request_id": ROUTE}, attempts=attempts_from_failure(refused), failure=refused)
+    log_provider_attempts(
+        stage="answer",
+        correlation=lambda: {"run_id": RUN, "session_id": SESSION, "request_id": ROUTE},
+        attempts=attempts_from_failure(refused),
+        failure=refused,
+    )
 
     [record] = _trace(tmp_path, "debug_trace.py:log_provider_attempts")
     [attempt] = record["attempts"]
@@ -146,7 +164,9 @@ def test_malformed_guardrail_diagnostics_never_drop_an_attempt_or_its_charge(tmp
     from optimus.gateway.client import _try_parse_error_correlation
     from optimus.gateway.models import parse_gateway_response, parse_route_attempts
 
-    raw = [{"attempt": 1, "gateway_request_id": GW, "outcome": "completed", "router_pipeline": ["guardrail"], "router_guardrails": malformed}]
+    raw = [
+        {"attempt": 1, "gateway_request_id": GW, "outcome": "completed", "router_pipeline": ["guardrail"], "router_guardrails": malformed}
+    ]
     [parsed] = parse_route_attempts(raw)
     assert (parsed.attempt, parsed.gateway_request_id, parsed.outcome) == (1, GW, "completed")
 
@@ -155,13 +175,24 @@ def test_malformed_guardrail_diagnostics_never_drop_an_attempt_or_its_charge(tmp
     [attempt] = attempts_from_response(response)
     assert (attempt.outcome, attempt.cost_usd) == ("completed", Decimal("0.0003"))
 
-    code, _, kept = _try_parse_error_correlation(json.dumps({"code": "EMPIRICAL_ROUTER_PIPELINE", "retryable": False, "route_attempts": raw}))
+    code, _, kept = _try_parse_error_correlation(
+        json.dumps({"code": "EMPIRICAL_ROUTER_PIPELINE", "retryable": False, "route_attempts": raw})
+    )
     assert code == "EMPIRICAL_ROUTER_PIPELINE" and [item.gateway_request_id for item in kept] == [GW]
 
     configure_debug_trace(enabled=True, log_path=tmp_path / "trace" / "debug-acp.ndjson")
-    log_provider_attempts(stage="answer", correlation=lambda: {"run_id": RUN, "session_id": SESSION, "request_id": ROUTE}, attempts=(attempt,))
+    log_provider_attempts(
+        stage="answer", correlation=lambda: {"run_id": RUN, "session_id": SESSION, "request_id": ROUTE}, attempts=(attempt,)
+    )
     [record] = _trace(tmp_path, "debug_trace.py:log_provider_attempts")
-    valid = {"flagged": True, "detected": "missing", "decision": "missing", "action": "missing", "verdict_conflict": "invalid", "guardrail_scope": "missing"}
+    valid = {
+        "flagged": True,
+        "detected": "missing",
+        "decision": "missing",
+        "action": "missing",
+        "verdict_conflict": "invalid",
+        "guardrail_scope": "missing",
+    }
     expected = traced if not isinstance(traced, list) else [valid if item == "VALID" else item for item in traced]
     assert record["attempts"][0]["router_guardrails"] == expected
 
@@ -190,15 +221,24 @@ def test_the_host_allowlists_match_the_gateways() -> None:
     ("status", "body", "envelope"),
     [
         (502, b"{not json", {"error_body_encoding": "ok", "error_body": "invalid_json", "usage_audit_code": None}),
-        (502, json.dumps({"gateway_usage": {"gateway_request_id": "", "provider": "p", "billing_units": 1, "cost_usd": "0.1"}}).encode(),
-         {"error_body_encoding": "ok", "error_body": "ok", "usage_audit_code": "GATEWAY_USAGE_INVALID"}),
+        (
+            502,
+            json.dumps({"gateway_usage": {"gateway_request_id": "", "provider": "p", "billing_units": 1, "cost_usd": "0.1"}}).encode(),
+            {"error_body_encoding": "ok", "error_body": "ok", "usage_audit_code": "GATEWAY_USAGE_INVALID"},
+        ),
         (502, b'{"error": "bad \xff byte"}', {"error_body_encoding": "invalid_utf8", "error_body": "ok", "usage_audit_code": None}),
         (502, b"[1]", {"error_body_encoding": "ok", "error_body": "non_object", "usage_audit_code": None}),
-        (422, json.dumps({"error": "x", "code": "UNKNOWN_MODEL"}).encode(), {"error_body_encoding": "ok", "error_body": "ok", "usage_audit_code": None}),
+        (
+            422,
+            json.dumps({"error": "x", "code": "UNKNOWN_MODEL"}).encode(),
+            {"error_body_encoding": "ok", "error_body": "ok", "usage_audit_code": None},
+        ),
     ],
     ids=["502-invalid-json", "502-invalid-usage", "502-invalid-utf8", "502-non-object", "422-no-usage"],
 )
-def test_an_http_error_envelope_keeps_why_it_was_unreadable_and_accounting_is_unchanged(monkeypatch, status: int, body: bytes, envelope: dict) -> None:
+def test_an_http_error_envelope_keeps_why_it_was_unreadable_and_accounting_is_unchanged(
+    monkeypatch, status: int, body: bytes, envelope: dict
+) -> None:
     def refuse(*_args, **_kwargs):
         raise HTTPError("http://127.0.0.1:9/v1/responses", status, "error", None, io.BytesIO(body))  # type: ignore[arg-type]
 
@@ -216,7 +256,9 @@ def test_an_http_error_envelope_keeps_why_it_was_unreadable_and_accounting_is_un
 def test_a_host_transport_failure_leaves_one_error_event_with_tracing_off(tmp_path) -> None:
     failure = _transport_failure()
     correlation = lambda: {"run_id": RUN, "session_id": SESSION, "settled_turn": 1, "wire_attempt": 1}  # noqa: E731
-    log_provider_attempts(stage="answer", correlation=correlation, attempts=attempts_from_failure(failure), failure=failure, telemetry=_writer(tmp_path))
+    log_provider_attempts(
+        stage="answer", correlation=correlation, attempts=attempts_from_failure(failure), failure=failure, telemetry=_writer(tmp_path)
+    )
 
     [event] = _events(tmp_path)
     assert (event["run_id"], event["session_id"], event["request_id"]) == (RUN, SESSION, RUN)
@@ -225,16 +267,24 @@ def test_a_host_transport_failure_leaves_one_error_event_with_tracing_off(tmp_pa
 
 
 def test_a_successful_request_leaves_no_error_event(tmp_path) -> None:
-    usage = GatewayUsage(gateway_request_id=GW, provider="openrouter", provider_request_id="gen-1", billing_units=3, cost_usd=Decimal("0.0003"))
+    usage = GatewayUsage(
+        gateway_request_id=GW, provider="openrouter", provider_request_id="gen-1", billing_units=3, cost_usd=Decimal("0.0003")
+    )
     response = GatewayResponse(response_id="resp-1", output_text="ok", gateway_usage=usage, raw={})
-    log_provider_attempts(stage="answer", correlation=lambda: {"run_id": RUN}, attempts=attempts_from_response(response), telemetry=_writer(tmp_path))
+    log_provider_attempts(
+        stage="answer", correlation=lambda: {"run_id": RUN}, attempts=attempts_from_response(response), telemetry=_writer(tmp_path)
+    )
     assert _events(tmp_path) == []
 
 
 def test_a_summary_failure_takes_its_run_from_the_summary_request_id(tmp_path) -> None:
     lost = ConnectionResetError(errno.ECONNRESET, CANARY)
     log_provider_attempts(
-        stage="summary", correlation=lambda: {"session_id": SESSION, "request_id": SUMMARY}, attempts=attempts_from_failure(lost), failure=lost, telemetry=_writer(tmp_path)
+        stage="summary",
+        correlation=lambda: {"session_id": SESSION, "request_id": SUMMARY},
+        attempts=attempts_from_failure(lost),
+        failure=lost,
+        telemetry=_writer(tmp_path),
     )
     [event] = _events(tmp_path)
     assert (event["run_id"], event["session_id"], event["request_id"]) == (RUN, SESSION, SUMMARY)
@@ -248,7 +298,12 @@ class _RaisingWriter:
 
 def test_a_raising_writer_changes_no_result_and_cancellation_still_propagates(tmp_path) -> None:
     failure = _transport_failure()
-    assert log_provider_attempts(stage="answer", correlation=lambda: {}, attempts=attempts_from_failure(failure), failure=failure, telemetry=_RaisingWriter()) is None
+    assert (
+        log_provider_attempts(
+            stage="answer", correlation=lambda: {}, attempts=attempts_from_failure(failure), failure=failure, telemetry=_RaisingWriter()
+        )
+        is None
+    )
 
     def cancelled() -> dict[str, Any]:
         raise asyncio.CancelledError
@@ -317,10 +372,21 @@ def test_the_bound_observer_changes_no_agent_run_event_result_or_receipt(tmp_pat
     def run(observer: Any) -> tuple[list[dict[str, Any]], dict[str, Any], list]:
         events: list[Any] = []
         receipts: list[Any] = []
-        request = AgentRunRequest(run_id=RUN, session_id=SESSION, task="Change the greeting.", workspace_root=tmp_path, execution_mode=ExecutionMode.CHAT)
-        runner = AgentRunner(gateway_client=FakeGateway(_transport_failure()), model="fake/model", event_sink=events.append, provider_attempt_observer=observer)
+        request = AgentRunRequest(
+            run_id=RUN, session_id=SESSION, task="Change the greeting.", workspace_root=tmp_path, execution_mode=ExecutionMode.CHAT
+        )
+        runner = AgentRunner(
+            gateway_client=FakeGateway(_transport_failure()),
+            model="fake/model",
+            event_sink=events.append,
+            provider_attempt_observer=observer,
+        )
         result = runner.run(request, stage_receipts=receipts.append)
-        runs = [{k: v for k, v in event.to_json_dict().items() if k not in {"event_id", "occurred_at"}} for event in events if event.kind.value == "agent_run"]
+        runs = [
+            {k: v for k, v in event.to_json_dict().items() if k not in {"event_id", "occurred_at"}}
+            for event in events
+            if event.kind.value == "agent_run"
+        ]
         outcome = result.model_dump()  # the whole result (R-13 item 3); it holds no wall-clock field
         # Each receipt as recorded, apart from its wall-clock recording time.
         return runs, outcome, [{k: v for k, v in dataclasses.asdict(receipt).items() if k != "recorded_at"} for receipt in receipts]
@@ -439,7 +505,9 @@ def test_the_harness_binds_its_attempt_observer_to_its_own_workspace_writer(monk
     monkeypatch.setattr(TelemetryFanout, "__call__", lambda self, event: fanned.append(event))
 
     failure = _transport_failure()
-    observer(stage="answer", correlation=lambda: {"run_id": RUN, "session_id": SESSION}, attempts=attempts_from_failure(failure), failure=failure)
+    observer(
+        stage="answer", correlation=lambda: {"run_id": RUN, "session_id": SESSION}, attempts=attempts_from_failure(failure), failure=failure
+    )
     assert len(_events(tmp_path)) == 1
     assert fanned == []  # nothing new reaches the Redis sink or the Gateway exporter
 
@@ -488,7 +556,10 @@ def test_the_summary_attachments_and_the_adapter_get_the_harness_observer_and_wr
 
     for call in calls:
         observer = call["attempt_observer"]
-        assert observer.func is log_provider_attempts and observer.keywords["telemetry"].path == tmp_path.resolve() / ".optimus" / "telemetry.jsonl"
+        assert (
+            observer.func is log_provider_attempts
+            and observer.keywords["telemetry"].path == tmp_path.resolve() / ".optimus" / "telemetry.jsonl"
+        )
     assert server._failure_telemetry.path == tmp_path.resolve() / ".optimus" / "telemetry.jsonl"  # noqa: SLF001
 
 
@@ -532,4 +603,9 @@ def test_a_host_transport_failure_through_the_real_client_reaches_the_bound_writ
     bound = functools.partial(log_provider_attempts, telemetry=_writer(tmp_path))
     bound(stage="answer", correlation=lambda: {"run_id": RUN}, attempts=attempts_from_failure(caught.value), failure=caught.value)
     [event] = _events(tmp_path)
-    assert _message(event)["gateway_failure"]["failure"] == {"kind": "transport", "class": "URLError", "cause": "ConnectionRefusedError", "errno": errno.ECONNREFUSED}
+    assert _message(event)["gateway_failure"]["failure"] == {
+        "kind": "transport",
+        "class": "URLError",
+        "cause": "ConnectionRefusedError",
+        "errno": errno.ECONNREFUSED,
+    }

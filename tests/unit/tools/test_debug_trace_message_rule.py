@@ -48,8 +48,7 @@ def _resolve_runner():
     """Bind the configured, already-provisioned hook. MUST run under the real environment."""
     config = load_config(str(ROOT / ".pre-commit-config.yaml"))
     [configured] = [
-        hook for repo in config["repos"] if repo["repo"] == "local"
-        for hook in repo["hooks"] if hook["id"] == "optimus-ast-grep"
+        hook for repo in config["repos"] if repo["repo"] == "local" for hook in repo["hooks"] if hook["id"] == "optimus-ast-grep"
     ]
     assert configured["language"] == "node"
     # Reuse pre-commit's version resolution, cache key and health check. Do not
@@ -144,7 +143,12 @@ def _scan(runner, source):
         command, environment = runner
         completed = subprocess.run(  # noqa: S603 - the configured hook binary with fixed arguments
             [*command, "--json=compact", "src"],
-            cwd=root, env=environment, text=True, capture_output=True, check=False, timeout=15,
+            cwd=root,
+            env=environment,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=15,
         )
     assert completed.returncode in (0, 1), completed.stderr
     matches = json.loads(completed.stdout)
@@ -210,7 +214,11 @@ def test_fresh_process_resolves_then_scans_without_shell_path(tmp_path):
     )
     completed = subprocess.run(  # noqa: S603 - this interpreter running a generated probe
         [sys.executable, str(probe)],
-        text=True, capture_output=True, check=False, timeout=120, env=child_keyring.environment(os.environ),
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=120,
+        env=child_keyring.environment(os.environ),
     )
     # Check the child's status and surface both streams BEFORE touching any report key, so a
     # real failure reads as an explicit message rather than a bare KeyError or IndexError.
@@ -243,27 +251,42 @@ def test_missing_hook_environment_fails_instead_of_skipping(monkeypatch, tmp_pat
     assert not cache.exists(), "resolving a test dependency must not provision it"
 
 
-@pytest.mark.parametrize("expression", [
-    "str(exc)", "message", 'f"error: {exc}"', '"error: " + text',
-    '"error: %s" % exc', '"error: {}".format(exc)', "None", 'b"bytes"',
-    '"literal" f"{exc}"', '("safe" if enabled else message)', 'f"literal"',
-    '((message))', '("safe" + "computed")',
-])
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "str(exc)",
+        "message",
+        'f"error: {exc}"',
+        '"error: " + text',
+        '"error: %s" % exc',
+        '"error: {}".format(exc)',
+        "None",
+        'b"bytes"',
+        '"literal" f"{exc}"',
+        '("safe" if enabled else message)',
+        'f"literal"',
+        "((message))",
+        '("safe" + "computed")',
+    ],
+)
 @pytest.mark.parametrize("callee", ["acp_debug_log", "debug_trace.acp_debug_log"])
 def test_gate_rejects_eager_or_non_string_messages(ast_grep, expression, callee):
     code, matches = _scan(ast_grep, f'{callee}(location="test", data={{}}, message={expression})')
     assert code == 1 and len(matches) == 1
 
 
-@pytest.mark.parametrize("source", [
-    'acp_debug_log(message="literal", location="test", data=lambda: expensive())',
-    "acp_debug_log(location='test', message='literal')",
-    'debug_trace.acp_debug_log(message=("two " "literals"), location="test")',
-    'acp_debug_log(message=r"raw literal", location="test")',
-    'acp_debug_log(message=((("nested literal"))), location="test")',
-    'acp_debug_log(message="escaped\\nline", location="test")',
-    'other_logger(message=str(exc))',
-])
+@pytest.mark.parametrize(
+    "source",
+    [
+        'acp_debug_log(message="literal", location="test", data=lambda: expensive())',
+        "acp_debug_log(location='test', message='literal')",
+        'debug_trace.acp_debug_log(message=("two " "literals"), location="test")',
+        'acp_debug_log(message=r"raw literal", location="test")',
+        'acp_debug_log(message=((("nested literal"))), location="test")',
+        'acp_debug_log(message="escaped\\nline", location="test")',
+        "other_logger(message=str(exc))",
+    ],
+)
 def test_gate_allows_literals_and_unrelated_functions(ast_grep, source):
     assert _scan(ast_grep, source) == (0, [])
 

@@ -264,9 +264,7 @@ def _mistyped(field: str) -> str:
 
 
 @pytest.mark.parametrize("field", ["record_hmac", "security_literals", "approval_id"])
-def test_a_well_formed_record_with_mistyped_fields_is_typed_corruption_and_revoke_removes_it(
-    tmp_path: Path, field: str
-) -> None:
+def test_a_well_formed_record_with_mistyped_fields_is_typed_corruption_and_revoke_removes_it(tmp_path: Path, field: str) -> None:
     keyring = WindowsLimitKeyring()
     legacy = _seed_legacy(keyring)
     keyring.set_password(_SERVICE, f"durable:{_CURRENT}", _mistyped(field))

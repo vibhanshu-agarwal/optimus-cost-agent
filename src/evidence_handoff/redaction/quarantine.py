@@ -134,7 +134,7 @@ def quarantine_process_dump(
     if _is_under(source_resolved, quarantine_resolved):
         try:
             verify_restrictive_permissions(source_resolved)
-        except (PrivateFileError, OSError):
+        except PrivateFileError, OSError:
             # Retention still reports hash metadata, but not as verified custody (#647).
             reason = "quarantine_permissions_unverified"
         return DumpQuarantineResult(

@@ -62,7 +62,6 @@ _PERSISTENCE: Final = (
 )
 
 
-
 _RUNBOOK = "docs/runbooks/memory-purge-pending-files.md"
 
 
@@ -73,6 +72,7 @@ def _held(why: Residue | None) -> dict[str, Any]:
         return {}
     shown = ["".join(c if c.isprintable() else "?" for c in entry)[:200] for entry in why.entries[:16]]
     return {"files": why.reason, "blocking": shown, "next": "inspect_data_files", "runbook": _RUNBOOK}
+
 
 class MemoryStoreStartupError(RuntimeError):
     """The configured Redis is not the approved durable resource. `code` is stable and carries no secret."""
@@ -189,15 +189,19 @@ class _TrackedConnection(redis.Connection):
     def read_response(self, *args: Any, **kwargs: Any) -> Any:
         link = self._optimus_link
         sock = self._sock
-        full_wait = (link.read_budget is not None and sock is not None and "timeout" not in kwargs
-                     and sock.gettimeout() == link.read_budget)
+        full_wait = link.read_budget is not None and sock is not None and "timeout" not in kwargs and sock.gettimeout() == link.read_budget
         try:
             return super().read_response(*args, **kwargs)
         except (RedisConnectionError, TimeoutError) as error:
             cause = error.__cause__ or error.__context__
             # A coincident peer reset is not proof that this watchdog ended the read.
-            cut = (link.request_bound and sock is not None and sock is link.cut_socket and isinstance(cause, OSError)
-                   and (cause.errno in (errno.EBADF, errno.ENOTSOCK) or getattr(cause, "winerror", None) == _WSAENOTSOCK))
+            cut = (
+                link.request_bound
+                and sock is not None
+                and sock is link.cut_socket
+                and isinstance(cause, OSError)
+                and (cause.errno in (errno.EBADF, errno.ENOTSOCK) or getattr(cause, "winerror", None) == _WSAENOTSOCK)
+            )
             if cut or (full_wait and isinstance(error, TimeoutError)):
                 # Preserve redis-py's exception type and cleanup, including for other callers.
                 error.__dict__["_optimus_read_budget_expired"] = True
@@ -210,11 +214,21 @@ def connect(endpoint: MemoryStoreEndpoint) -> redis.Redis:
     and one for reads, each used under its own lock."""
     link = Link()
     host = "127.0.0.1" if endpoint.host == "localhost" else endpoint.host  # one literal address: no resolver, no address fallback
-    pool = redis.BlockingConnectionPool(max_connections=1, timeout=0, retry=Retry(NoBackoff(), 0),
-                                        connection_class=_TrackedConnection, optimus_link=link,
-                                        host=host, port=endpoint.port, username=endpoint.username, password=endpoint.password,
-                                        socket_timeout=msc.DEADLINE_SECONDS, socket_connect_timeout=_CONNECT_SECONDS, protocol=2,
-                                        redis_connect_func=link.established)
+    pool = redis.BlockingConnectionPool(
+        max_connections=1,
+        timeout=0,
+        retry=Retry(NoBackoff(), 0),
+        connection_class=_TrackedConnection,
+        optimus_link=link,
+        host=host,
+        port=endpoint.port,
+        username=endpoint.username,
+        password=endpoint.password,
+        socket_timeout=msc.DEADLINE_SECONDS,
+        socket_connect_timeout=_CONNECT_SECONDS,
+        protocol=2,
+        redis_connect_func=link.established,
+    )
     client = redis.Redis(connection_pool=pool)
     client.optimus_link = link  # type: ignore[attr-defined]
     return client
@@ -299,8 +313,9 @@ def _local_count(reply: Any) -> int:
     return int(reply[0])
 
 
-def verify_resource(client: redis.Redis, resource: str, *, probe_ms: int = _WAITAOF_PROBE_MS,
-                    step: Callable[[], None] = lambda: None) -> None:
+def verify_resource(
+    client: redis.Redis, resource: str, *, probe_ms: int = _WAITAOF_PROBE_MS, step: Callable[[], None] = lambda: None
+) -> None:
     """Before serving: authentication works, persistence and eviction are as provisioned, `WAITAOF` confirms a local fsync, and
     this is the instance setup provisioned rather than whatever now holds the port. `step` runs before each command, so a caller
     can stop on its deadline and shrink the socket's budget between commands."""
@@ -350,8 +365,7 @@ def fsync_probe(client: redis.Redis, *, timeout_ms: int) -> int:
 def _split(event: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """An event's stream entry and its payload. The stream keeps only ids, state and validity: Redis XDEL leaves a stream entry's
     bytes in the snapshot, so anything a purge must destroy lives in the project's payload hash, where HDEL really removes it."""
-    return ({name: value for name, value in event.items() if name not in _PAYLOAD_FIELDS},
-            {name: event[name] for name in _PAYLOAD_FIELDS})
+    return ({name: value for name, value in event.items() if name not in _PAYLOAD_FIELDS}, {name: event[name] for name in _PAYLOAD_FIELDS})
 
 
 class _Fold:
@@ -391,7 +405,9 @@ class _Fold:
                 self.off.pop(item, None)
         else:
             # Plan 12.16: whether the checkpoint carried an episode for the archive (a flag; the summary never enters Redis)
-            self.checkpoints.append({**record["checkpoint"], "stream_id": stream_id, **({"archived": True} if record.get("archived") else {})})
+            self.checkpoints.append(
+                {**record["checkpoint"], "stream_id": stream_id, **({"archived": True} if record.get("archived") else {})}
+            )
         self.keys[record["key"]] = (digest, _result(stream_id, record))
         self.head = stream_id
 
@@ -402,8 +418,11 @@ class _Fold:
             if not entries:
                 raise RedisError("stream shorter than its head")  # never serve a fold that skipped events
             records = [(_text(raw_id), json.loads(fields[b"e"])) for raw_id, fields in entries]
-            wanted = [record["event"]["event_id"] for _, record in records
-                      if record["type"] == "event" and record["event"]["action"] != "tombstone"]
+            wanted = [
+                record["event"]["event_id"]
+                for _, record in records
+                if record["type"] == "event" and record["event"]["action"] != "tombstone"
+            ]
             on_time()
             found = dict(zip(wanted, reader.hmget(payloads, wanted), strict=True)) if wanted else {}
             for stream_id, record in records:
@@ -433,11 +452,23 @@ def _archived(fold: _Fold) -> tuple[dict[str, Any], dict[str, Any]]:
     can still list, forget or re-remember it. Returned as (stream record, payload)."""
     oldest = next(iter(fold.off))
     current = fold.items[oldest]
-    lineage = [*current["lineage"], "archived:overflow"][-msc.MAX_REFERENCES:]
-    event = {"event_id": f"archive-{oldest}-{current['version'] + 1}", "item": oldest, "version": current["version"] + 1,
-             "action": "off", "trust": "off", "status": "superseded", "kind": current["kind"], "scope": current["scope"],
-             "title": current["title"], "statement": "", "anchors": list(current["anchors"]), "lineage": lineage,
-             "valid_from_ms": current["valid_from_ms"], "valid_until_ms": current["valid_until_ms"]}
+    lineage = [*current["lineage"], "archived:overflow"][-msc.MAX_REFERENCES :]
+    event = {
+        "event_id": f"archive-{oldest}-{current['version'] + 1}",
+        "item": oldest,
+        "version": current["version"] + 1,
+        "action": "off",
+        "trust": "off",
+        "status": "superseded",
+        "kind": current["kind"],
+        "scope": current["scope"],
+        "title": current["title"],
+        "statement": "",
+        "anchors": list(current["anchors"]),
+        "lineage": lineage,
+        "valid_from_ms": current["valid_from_ms"],
+        "valid_until_ms": current["valid_until_ms"],
+    }
     entry, payload = _split(event)
     payload["digest"] = _digest([current["version"], event])
     key = hashlib.sha256(f"omem/archive/v1\0{oldest}\0{current['version']}".encode()).hexdigest()
@@ -454,11 +485,30 @@ def _exported(record: dict[str, Any]) -> dict[str, Any]:
     """One item as a recovery generation keeps it (D8): an active vouched-for item whole; any other only its payload-free
     lifecycle, with no title, statement, anchors or lineage (an off record's scanned title included)."""
     keep = record["status"] == "active" and record["trust"] != "off"
-    entry = {name: record[name] for name in ("event_id", "item", "version", "action", "trust", "status", "kind", "scope",
-                                             "valid_from_ms", "valid_until_ms", "stream_id")}
+    entry = {
+        name: record[name]
+        for name in (
+            "event_id",
+            "item",
+            "version",
+            "action",
+            "trust",
+            "status",
+            "kind",
+            "scope",
+            "valid_from_ms",
+            "valid_until_ms",
+            "stream_id",
+        )
+    }
     if keep:
-        return {**entry, "title": record["title"], "statement": record["statement"], "anchors": list(record["anchors"]),
-                "lineage": list(record["lineage"])}
+        return {
+            **entry,
+            "title": record["title"],
+            "statement": record["statement"],
+            "anchors": list(record["anchors"]),
+            "lineage": list(record["lineage"]),
+        }
     pointer = list(record["lineage"]) if record["action"] == "supersede_duplicate" else []  # Plan 12.16: only the keeper reference
     return {**entry, "title": "", "statement": "", "anchors": [], "lineage": pointer}
 
@@ -476,10 +526,13 @@ def _order(stream_id: str) -> tuple[int, int]:
 
 def _result(stream_id: str, record: dict[str, Any]) -> dict[str, Any]:
     if record["type"] == "event":
-        return {"item": record["event"]["item"], "version": record["event"]["version"], "event_id": record["event"]["event_id"],
-                "stream_id": stream_id}
+        return {
+            "item": record["event"]["item"],
+            "version": record["event"]["version"],
+            "event_id": record["event"]["event_id"],
+            "stream_id": stream_id,
+        }
     return {"session": record["checkpoint"]["session"], "sequence": record["checkpoint"]["sequence"], "stream_id": stream_id}
-
 
 
 _RESOLVED: Final = re.compile(r"[A-Za-z0-9._@/-]+(?::[A-Za-z0-9._@/-]+)*:tool:[0-9]{1,6}|(?:branch|file|check):[A-Za-z0-9._:@/-]+")
@@ -488,16 +541,25 @@ _RETAINED: Final = 16  # Plan 12.16: distinct successful runs kept per item vers
 
 def _outcome_state(raw: bytes | None, current: dict[str, Any]) -> dict[str, Any]:
     """The stored outcome evidence for the exact version and event of current, or a neutral state for anything else."""
-    neutral: dict[str, Any] = {"version": current["version"], "event": current["event_id"], "stream": current["stream_id"], "latest": None,
-                               "passed": []}
+    neutral: dict[str, Any] = {
+        "version": current["version"],
+        "event": current["event_id"],
+        "stream": current["stream_id"],
+        "latest": None,
+        "passed": [],
+    }
     if raw is None:
         return neutral
     try:
         state = json.loads(raw)
     except ValueError:
         return neutral
-    if not isinstance(state, dict) or state.get("version") != current["version"] or state.get("event") != current["event_id"] or (
-            state.get("stream") != current["stream_id"]):
+    if (
+        not isinstance(state, dict)
+        or state.get("version") != current["version"]
+        or state.get("event") != current["event_id"]
+        or (state.get("stream") != current["stream_id"])
+    ):
         return neutral
     return state
 
@@ -523,10 +585,16 @@ def _check_duplicate(fold: Any, loser: dict[str, Any] | None, event: dict[str, A
     if any(sum(ref.startswith("branch:") for ref in state["lineage"]) > 1 for state in (keeper, loser)):
         raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)  # ambiguous: serving reads only the first branch condition
 
-    if (keeper["version"] != int(version) or keeper_id >= event["item"] or loser["kind"] != event["kind"] or
-            loser["scope"] != event["scope"] or not all(_RESOLVED.fullmatch(ref) for s in (keeper, loser) for ref in s["lineage"]) or
-            any(keeper[f] != loser[f] for f in fields[:5]) or list(keeper["anchors"]) != list(loser["anchors"]) or
-            conditions(keeper) != conditions(loser)):
+    if (
+        keeper["version"] != int(version)
+        or keeper_id >= event["item"]
+        or loser["kind"] != event["kind"]
+        or loser["scope"] != event["scope"]
+        or not all(_RESOLVED.fullmatch(ref) for s in (keeper, loser) for ref in s["lineage"])
+        or any(keeper[f] != loser[f] for f in fields[:5])
+        or list(keeper["anchors"]) != list(loser["anchors"])
+        or conditions(keeper) != conditions(loser)
+    ):
         raise msc.MemoryRequestError("DUPLICATE_REFUSED", 409)
 
 
@@ -560,7 +628,7 @@ def _op_of(raw: bytes) -> Any:
     """The request's operation name before validation, to route an `episodes` page to its held path; None if unreadable."""
     try:
         body = json.loads(raw)
-    except (ValueError, RecursionError):  # a deeply nested body is refused by parse_request, never dropped here
+    except ValueError, RecursionError:  # a deeply nested body is refused by parse_request, never dropped here
         return None
     op = body.get("op") if isinstance(body, dict) else None
     return op if isinstance(op, str) else None  # an array or object here is left to parse_request, which refuses it
@@ -583,9 +651,19 @@ class MemoryStore:
     and see only the confirmed watermark. A lost or replaced connection makes the store suspect: every operation is refused until
     `verify` shows the resource is still the provisioned one."""
 
-    def __init__(self, client: redis.Redis, writer: redis.Redis, *, admission_ceiling_mb: int, cursor_key: bytes,
-                 journal: PurgeJournal | None = None, inventory: Callable[[float], Inventory] | None = None,
-                 recovery_key: bytes | None = None, strength_ranking: bool = False, archive: Any = None) -> None:
+    def __init__(
+        self,
+        client: redis.Redis,
+        writer: redis.Redis,
+        *,
+        admission_ceiling_mb: int,
+        cursor_key: bytes,
+        journal: PurgeJournal | None = None,
+        inventory: Callable[[float], Inventory] | None = None,
+        recovery_key: bytes | None = None,
+        strength_ranking: bool = False,
+        archive: Any = None,
+    ) -> None:
         self._archive = archive  # Plan 12.16: the episode archive lane (`EpisodeArchive`); None without a usage ledger
         self._purge_journal = journal
         self._strength_ranking = strength_ranking  # Plan 12.16: from this Gateway's own approved store configuration
@@ -891,12 +969,20 @@ class MemoryStore:
         and the episode is queued for the SQL archive once Redis confirmed the checkpoint. Archive refusal or absence never costs
         the checkpoint; a same-byte replay is idempotent in SQL and different bytes for a live key are refused there."""
         point = body["checkpoint"]  # host references only, never source text
-        record = {"type": "checkpoint", "key": f"checkpoint:{point['session']}:{point['sequence']}", "digest": _digest(point),
-                  "checkpoint": point, **({"archived": True} if "episode" in body else {})}
+        record = {
+            "type": "checkpoint",
+            "key": f"checkpoint:{point['session']}:{point['sequence']}",
+            "digest": _digest(point),
+            "checkpoint": point,
+            **({"archived": True} if "episode" in body else {}),
+        }
         reply = self._append(body["project"], body["token"], record, None, expected=None)
         if "episode" in body and reply.get("durable_state") == "confirmed":
-            reply["episode"] = "unavailable" if self._archive is None else self._archive.submit(
-                body["project"], point["session"], point["sequence"], body["episode"])
+            reply["episode"] = (
+                "unavailable"
+                if self._archive is None
+                else self._archive.submit(body["project"], point["session"], point["sequence"], body["episode"])
+            )
         return reply
 
     def _writer_fold(self, pipe: Any, project: str, token: int) -> tuple[_Fold, str]:
@@ -941,8 +1027,13 @@ class MemoryStore:
                         if _text(pipe.get(self._key(project, "epoch")) or b"") != body["epoch"]:
                             pipe.unwatch()
                             raise msc.MemoryRequestError("OUTCOME_STALE", 409)  # served before a restore: another stream generation
-                        if current is None or current["version"] != body["version"] or current["status"] != "active" or (
-                                current["trust"] != "agent-derived") or current["stream_id"] != body["stream_id"]:
+                        if (
+                            current is None
+                            or current["version"] != body["version"]
+                            or current["status"] != "active"
+                            or (current["trust"] != "agent-derived")
+                            or current["stream_id"] != body["stream_id"]
+                        ):
                             # only agent lessons, at the exact event the turn was served (a restore re-stamps every event)
                             pipe.unwatch()
                             raise msc.MemoryRequestError("OUTCOME_STALE", 409)
@@ -1003,7 +1094,13 @@ class MemoryStore:
                         found[item] = {"version": state["version"], "latest": state["latest"], "passed": state["passed"]}
                 # the capability rides with the evidence (Codex CP3 review, new 3): a Gateway replaced since the session's
                 # capability check is judged on this reply, so a dormant one never lets a cached "yes" rank
-                return {"status": "ok", "outcomes": found, "current": identities, "epoch": epoch, "strength_ranking": self._strength_ranking}
+                return {
+                    "status": "ok",
+                    "outcomes": found,
+                    "current": identities,
+                    "epoch": epoch,
+                    "strength_ranking": self._strength_ranking,
+                }
             raise msc.MemoryRequestError("MEMORY_CONTENDED", 409)
 
     @staticmethod
@@ -1014,8 +1111,9 @@ class MemoryStore:
         except OutOfMemoryError:  # noeviction at maxmemory refused the queued XADD; its message quotes the command, never logged
             raise msc.MemoryRequestError("MEMORY_FULL", 507) from None
 
-    def _append(self, project: str, token: int, record: dict[str, Any], payload: dict[str, Any] | None, *, expected: int | None,
-                gated: bool = False) -> dict[str, Any]:
+    def _append(
+        self, project: str, token: int, record: dict[str, Any], payload: dict[str, Any] | None, *, expected: int | None, gated: bool = False
+    ) -> dict[str, Any]:
         stream, payloads = self._key(project, "events"), self._key(project, "payloads")
         with self._writing():
             connection = int(self._writer.client_id())
@@ -1033,8 +1131,11 @@ class MemoryStore:
                             raise msc.MemoryRequestError("MEMORY_NOT_ADMITTING", 503)
                         else:
                             self._check(fold, record, expected, payload)
-                            if record.get("event", {}).get("trust") == "off" and record["event"]["action"] == "off" and (
-                                    len(fold.off) >= msc.MAX_OFF_RECORDS or sum(fold.off.values()) >= msc.MAX_OFF_BYTES):
+                            if (
+                                record.get("event", {}).get("trust") == "off"
+                                and record["event"]["action"] == "off"
+                                and (len(fold.off) >= msc.MAX_OFF_RECORDS or sum(fold.off.values()) >= msc.MAX_OFF_BYTES)
+                            ):
                                 if self._used() >= self._ceiling_bytes:  # the archive grows only below the ceiling (Fable CP2 M5)
                                     pipe.unwatch()
                                     raise msc.MemoryRequestError("OFF_RECORDS_FULL", 507)
@@ -1078,8 +1179,9 @@ class MemoryStore:
         if event["action"] == "supersede_duplicate":
             _check_duplicate(fold, current, event, (payload or {}).get("lineage") or [""])
 
-    def _replay(self, project: str, fold: _Fold, record: dict[str, Any], payload: dict[str, Any] | None, head: str,
-                connection: int) -> dict[str, Any]:
+    def _replay(
+        self, project: str, fold: _Fold, record: dict[str, Any], payload: dict[str, Any] | None, head: str, connection: int
+    ) -> dict[str, Any]:
         """A retry of the same change returns the first one's result once it is on disk; a different change under that key is a
         conflict, and a change whose item has since been purged is refused. Nothing is appended twice."""
         digest, result = fold.keys[record["key"]]
@@ -1108,7 +1210,7 @@ class MemoryStore:
             if lease_confirmation and getattr(self._local, "deadline", None) is not None and _request_wait_expired(exc):
                 raise msc.MemoryRequestError("MEMORY_TIMEOUT", 503) from None
             return False
-        except (RedisError, MemoryStoreStartupError):
+        except RedisError, MemoryStoreStartupError:
             count, same = 0, True
         if not same:
             self._connection_lost()
@@ -1136,7 +1238,7 @@ class MemoryStore:
                 self._connection_lost()
                 code = "MEMORY_TIMEOUT" if isinstance(exc, TimeoutError) or _request_wait_expired(exc) else "MEMORY_UNAVAILABLE"
                 raise msc.MemoryRequestError(code, 503) from None
-            except (RedisError, MemoryStoreStartupError):
+            except RedisError, MemoryStoreStartupError:
                 confirmed = False
             if confirmed or budget == _WAITAOF_COMMIT_MS:
                 self._fsync_failed = not confirmed
@@ -1166,7 +1268,7 @@ class MemoryStore:
                         continue
         except msc.MemoryRequestError:
             return False  # the budget ran out after the save was confirmed
-        except (RedisConnectionError, TimeoutError, OSError):
+        except RedisConnectionError, TimeoutError, OSError:
             self._connection_lost()
             return False
         return False  # shortcut: a contended watermark stays behind until the next confirmed write moves it
@@ -1263,17 +1365,27 @@ class MemoryStore:
             for entry in shown:
                 raw = found.get(entry["event_id"])
                 text = json.loads(raw) if raw is not None else None
-                versions.append({name: entry[name] for name in ("event_id", "version", "action", "status", "trust", "kind", "stream_id")}
-                                | {"title": text["title"] if text else "", "statement": text["statement"] if text else "",
-                                   "text": "kept" if text else "none"})
+                versions.append(
+                    {name: entry[name] for name in ("event_id", "version", "action", "status", "trust", "kind", "stream_id")}
+                    | {
+                        "title": text["title"] if text else "",
+                        "statement": text["statement"] if text else "",
+                        "text": "kept" if text else "none",
+                    }
+                )
             return {"status": "ok", "versions": versions, "more": len(older) > len(shown)}
 
         return self._served(project, page)
 
     def _op_checkpoints(self, body: dict[str, Any]) -> dict[str, Any]:
         def page(fold: _Fold) -> dict[str, Any]:
-            chosen = [point for point in fold.checkpoints if all(point[name] == body[name] for name in ("branch", "worktree") if name in body)]
-            return {"status": "ok", "checkpoints": [{k: v for k, v in point.items() if k != "archived"} for point in chosen[-body["limit"]:][::-1]]}
+            chosen = [
+                point for point in fold.checkpoints if all(point[name] == body[name] for name in ("branch", "worktree") if name in body)
+            ]
+            return {
+                "status": "ok",
+                "checkpoints": [{k: v for k, v in point.items() if k != "archived"} for point in chosen[-body["limit"] :][::-1]],
+            }
 
         return self._served(body["project"], page)
 
@@ -1288,7 +1400,7 @@ class MemoryStore:
         def sample(fold: _Fold) -> dict[str, Any]:
             newest = self._redis.xrevrange(self._key(project, "events"), count=1)
             head = _text(newest[0][0]) if newest else "0-0"
-            keys = [(p["session"], p["sequence"]) for p in fold.checkpoints if p.get("archived")][-msc.MAX_CHECKPOINTS:]
+            keys = [(p["session"], p["sequence"]) for p in fold.checkpoints if p.get("archived")][-msc.MAX_CHECKPOINTS :]
             return {"covered": _order(fold.head) >= _order(head), "keys": keys}
 
         sampled = self._served(project, sample)
@@ -1314,8 +1426,13 @@ class MemoryStore:
         if not self._archive.idle():  # the lane took work while SQL answered: a queued key would read as missing
             return unknown
         missing = sum(1 for key in keys if key not in found)
-        return {"status": "ok", "coverage": "partial" if missing else "recent", "checked": len(keys), "missing": missing,
-                "empty": not missing and not visible}
+        return {
+            "status": "ok",
+            "coverage": "partial" if missing else "recent",
+            "checked": len(keys),
+            "missing": missing,
+            "empty": not missing and not visible,
+        }
 
     def _deadline(self) -> float:
         """This request's deadline on `time.monotonic`, for the archive's SQL (Plan 12.16)."""
@@ -1344,18 +1461,25 @@ class MemoryStore:
                 raise msc.MemoryRequestError("CURSOR_INVALID") from None
         with contextlib.ExitStack() as held:
             try:
-                ledger, rows = held.enter_context(self._archive.page(project, after, msc.MAX_EPISODE_PAGE + 1,
-                                                                     deadline=deadline or self._deadline()))
+                ledger, rows = held.enter_context(
+                    self._archive.page(project, after, msc.MAX_EPISODE_PAGE + 1, deadline=deadline or self._deadline())
+                )
             except Exception as exc:  # noqa: BLE001 - SQL refused or unavailable: a stable code, nothing sent from it
                 raise msc.MemoryRequestError(_archive_code(exc), 503) from None
             if bound is not None and bound != ledger:
                 raise msc.MemoryRequestError("CURSOR_INVALID")
             more, rows = len(rows) > msc.MAX_EPISODE_PAGE, rows[: msc.MAX_EPISODE_PAGE]
             last = rows[-1] if rows else None
-            yield {"status": "ok", "available": True, "ledger": ledger,
-                   "episodes": [{"episode_id": e, "recorded_at_ms": int(at.timestamp() * 1000), "summary": json.loads(s), "digest": d}
-                                for at, e, s, d in rows],
-                   "next": self._seal(project, "episodes", f"{ledger}|{last[0].isoformat()}|{last[1]}") if more and last else None}
+            yield {
+                "status": "ok",
+                "available": True,
+                "ledger": ledger,
+                "episodes": [
+                    {"episode_id": e, "recorded_at_ms": int(at.timestamp() * 1000), "summary": json.loads(s), "digest": d}
+                    for at, e, s, d in rows
+                ],
+                "next": self._seal(project, "episodes", f"{ledger}|{last[0].isoformat()}|{last[1]}") if more and last else None,
+            }
 
     def _op_episodes(self, body: dict[str, Any]) -> dict[str, Any]:
         with self.episodes(body) as reply:  # no send to hold for: the locks end with the page
@@ -1371,17 +1495,26 @@ class MemoryStore:
             return
         with contextlib.ExitStack() as held:
             try:
-                ledger, row = held.enter_context(self._archive.row_held(body["project"], body["episode_id"],
-                                                                        deadline=deadline or self._deadline()))
+                ledger, row = held.enter_context(
+                    self._archive.row_held(body["project"], body["episode_id"], deadline=deadline or self._deadline())
+                )
             except Exception as exc:  # noqa: BLE001 - SQL refused or unavailable: a stable code, nothing sent from it
                 raise msc.MemoryRequestError(_archive_code(exc), 503) from None
             if row is None:
                 yield {"status": "ok", "available": True, "ledger": ledger, "episode": None}
                 return
             at, summary, digest = row
-            yield {"status": "ok", "available": True, "ledger": ledger,
-                   "episode": {"episode_id": body["episode_id"], "recorded_at_ms": int(at.timestamp() * 1000),
-                               "summary": None if summary is None else json.loads(summary), "digest": digest}}
+            yield {
+                "status": "ok",
+                "available": True,
+                "ledger": ledger,
+                "episode": {
+                    "episode_id": body["episode_id"],
+                    "recorded_at_ms": int(at.timestamp() * 1000),
+                    "summary": None if summary is None else json.loads(summary),
+                    "digest": digest,
+                },
+            }
 
     def _op_episode(self, body: dict[str, Any]) -> dict[str, Any]:
         with self.episode_held(body) as reply:  # no send to hold for: the lock ends with the reply
@@ -1392,8 +1525,9 @@ class MemoryStore:
         if self._archive is None:
             raise msc.MemoryRequestError("ARCHIVE_UNAVAILABLE", 503)
         try:
-            outcome = self._archive.purge(body["project"], body["episode_id"], body["digest"], body["ledger"], body["action"],
-                                          deadline=self._deadline())
+            outcome = self._archive.purge(
+                body["project"], body["episode_id"], body["digest"], body["ledger"], body["action"], deadline=self._deadline()
+            )
         except Exception as exc:  # noqa: BLE001 - nothing was written: SQL unavailable before the purge
             raise msc.MemoryRequestError(_archive_code(exc), 503) from None
         return {"status": "ok", **outcome}
@@ -1408,8 +1542,9 @@ class MemoryStore:
     def _entry_mac(self, key: bytes, project: str, entry: dict[str, Any]) -> str:
         return hmac.new(key, b"omem/recovery-entry/v1\0" + project.encode() + b"\0" + _json(entry).encode(), hashlib.sha256).hexdigest()
 
-    def _generation_seal(self, key: bytes, project: str, head: str, macs: list[tuple[str, str]], frontier: dict[str, Any], bind: str,
-                         journal: int) -> str:
+    def _generation_seal(
+        self, key: bytes, project: str, head: str, macs: list[tuple[str, str]], frontier: dict[str, Any], bind: str, journal: int
+    ) -> str:
         """The seal over a whole generation: its head, every entry's MAC, its deletion frontier, the host's metadata digest (format,
         registry mapping, layout files; Codex CP3 review 1) and how many deletion-journal records the project had."""
         body = _json({"project": project, "head": head, "entries": sorted(macs), "frontier": frontier, "bind": bind, "journal": journal})
@@ -1444,15 +1579,17 @@ class MemoryStore:
         journal = self._journal_count(project)  # how many deletion-journal records the seal binds, as of now
 
         def deleted(held: list[dict[str, Any]], fold: _Fold) -> bool:
-            return any(shaped["entry"]["statement"] and fold.items.get(shaped["entry"]["item"], {}).get("status") in ("withdrawn", "purged")
-                       for shaped in held)
+            return any(
+                shaped["entry"]["statement"] and fold.items.get(shaped["entry"]["item"], {}).get("status") in ("withdrawn", "purged")
+                for shaped in held
+            )
 
         def page(fold: _Fold) -> dict[str, Any]:
             pinned = self._pinned(key, project, bind, pin or fold.head, fold, journal)
             start = next((n for n, shaped in enumerate(pinned.entries) if shaped["entry"]["item"] > after), len(pinned.entries))
             entries: list[dict[str, Any]] = []
             size = _LIST_ENVELOPE_BYTES
-            for shaped in pinned.entries[start: start + body["limit"]]:
+            for shaped in pinned.entries[start : start + body["limit"]]:
                 size += len(_json(shaped)) + 1
                 if entries and size > msc.MAX_RESPONSE_BYTES - 4096:
                     break
@@ -1464,11 +1601,19 @@ class MemoryStore:
                 with self._generations_lock:
                     self._generations.pop((project, pinned.head, bind), None)
                 raise msc.MemoryRequestError("RECOVERY_DELETION_RACED", 409)
-            reply: dict[str, Any] = {"status": "ok", "head": pinned.head, "entries": entries,
-                                     "cursor": self._seal(project, f"recovery:{pinned.head}", entries[-1]["entry"]["item"]) if more else None}
+            reply: dict[str, Any] = {
+                "status": "ok",
+                "head": pinned.head,
+                "entries": entries,
+                "cursor": self._seal(project, f"recovery:{pinned.head}", entries[-1]["entry"]["item"]) if more else None,
+            }
             if not more:
-                reply |= {"frontier": pinned.frontier, "journal": pinned.journal, "bind_mac": self._bind_mac(key, project, bind),
-                          "seal": pinned.seal}
+                reply |= {
+                    "frontier": pinned.frontier,
+                    "journal": pinned.journal,
+                    "bind_mac": self._bind_mac(key, project, bind),
+                    "seal": pinned.seal,
+                }
             return reply
 
         return self._served(project, page)
@@ -1546,8 +1691,9 @@ class MemoryStore:
                 return {"status": "ok", "state": "staged", "next_batch": max(expected, batch + 1)}
             return self._publish_restore(key, body, staged, cursor_key, stream, payloads, lease, connection)
 
-    def _publish_restore(self, key: bytes, body: dict[str, Any], staged: str, cursor_key: str, stream: str, payloads: str, lease: str,
-                         connection: int) -> dict[str, Any]:
+    def _publish_restore(
+        self, key: bytes, body: dict[str, Any], staged: str, cursor_key: str, stream: str, payloads: str, lease: str, connection: int
+    ) -> dict[str, Any]:
         project = body["project"]
         source = body.get("source", project)
         raw = self._writer.hgetall(staged)
@@ -1565,8 +1711,14 @@ class MemoryStore:
         for entry in sorted(entries, key=lambda value: _order(value["stream_id"])):
             event = {name: value for name, value in entry.items() if name != "stream_id"}
             # a later deletion is the item's next version, as it was in the lost store, with nothing of its payload
-            gone = {"version": event["version"] + 1, "event_id": f"restored-{event['item']}-{event['version'] + 1}", "title": "",
-                    "statement": "", "anchors": [], "lineage": []}
+            gone = {
+                "version": event["version"] + 1,
+                "event_id": f"restored-{event['item']}-{event['version'] + 1}",
+                "title": "",
+                "statement": "",
+                "anchors": [],
+                "lineage": [],
+            }
             if event["item"] in purged and event["status"] != "purged":
                 event = {**event, **gone, "action": "tombstone", "status": "purged"}
             elif event["item"] in withdrawn and event["status"] == "active":
@@ -1603,8 +1755,13 @@ class MemoryStore:
         self._writer_folds.pop(project, None)
         self._serving_folds.pop(project, None)
         confirmed = self._confirm(project, head, connection) if records else {"durable_state": "confirmed", "projection_state": "current"}
-        return {"status": "ok", "state": "published", "restored": len(records), "purged": sorted(purged & {r[0]["event"]["item"] for r in records}),
-                **confirmed}
+        return {
+            "status": "ok",
+            "state": "published",
+            "restored": len(records),
+            "purged": sorted(purged & {r[0]["event"]["item"] for r in records}),
+            **confirmed,
+        }
 
     def _journalled_purges(self, project: str, expected: int, known: list[str]) -> set[str]:
         """Items the deletion journal says were purged in this project. An intent with no later step is uncertain: the
@@ -1613,7 +1770,9 @@ class MemoryStore:
         try:
             records = journal.project_entries(self._project_hash(project))
         except JournalError as refusal:
-            raise msc.MemoryRequestError("RESTORE_DELETION_UNKNOWN" if refusal.code == "MEMORY_JOURNAL_DAMAGED" else refusal.code, 409) from None
+            raise msc.MemoryRequestError(
+                "RESTORE_DELETION_UNKNOWN" if refusal.code == "MEMORY_JOURNAL_DAMAGED" else refusal.code, 409
+            ) from None
         if len(records) < expected:  # fewer records than when the generation was written: the journal was lost or cut
             raise msc.MemoryRequestError("RESTORE_DELETION_UNKNOWN", 409)
         phases: dict[str, set[str]] = {}
@@ -1677,8 +1836,13 @@ class MemoryStore:
                             pipe.unwatch()
                             already = current  # purged under another key: finish what it left, never refuse it
                         else:
-                            tombstone = {**{field: current[field] for field in _TOMBSTONE_KEEPS}, "event_id": f"purge-{key}",
-                                         "version": current["version"] + 1, "action": "tombstone", "status": "purged"}
+                            tombstone = {
+                                **{field: current[field] for field in _TOMBSTONE_KEEPS},
+                                "event_id": f"purge-{key}",
+                                "version": current["version"] + 1,
+                                "action": "tombstone",
+                                "status": "purged",
+                            }
                             record = {"type": "event", "key": key, "digest": digest, "event": tombstone}
                             self._journal(journal, name, item, "intent", version=tombstone["version"], key=key)
                             self._on_time()
@@ -1693,7 +1857,12 @@ class MemoryStore:
                         continue
                 if already is not None:
                     self._writer.incr(self._key(project, "sync"))
-                    result = {"item": item, "version": already["version"], "event_id": already["event_id"], "stream_id": already["stream_id"]}
+                    result = {
+                        "item": item,
+                        "version": already["version"],
+                        "event_id": already["event_id"],
+                        "stream_id": already["stream_id"],
+                    }
                     outcome = {"already_purged": True, **self._confirm(project, head, connection)}
                 elif replay_at is not None:
                     seen, result = fold.keys[key]
@@ -1961,9 +2130,15 @@ class MemoryStoreService:
             self._workers.release()
 
 
-def build_memory_store_service(config: MemoryStoreConfig, *, keyring_backend: Any, hmac_key: bytes,
-                               journal_root: Path | None = None,
-                               inventory: Callable[[float], Inventory] | None = None, archive: Any = None) -> MemoryStoreService:
+def build_memory_store_service(
+    config: MemoryStoreConfig,
+    *,
+    keyring_backend: Any,
+    hmac_key: bytes,
+    journal_root: Path | None = None,
+    inventory: Callable[[float], Inventory] | None = None,
+    archive: Any = None,
+) -> MemoryStoreService:
     """The service for the approved configuration. Nothing connects until the first request. A missing password serves a
     stable refusal, so the Agent Panel can say setup is incomplete while models keep working. The purge journal lives under
     `journal_root`, outside the Redis volume; without one (or without a password) purge is refused. A purge's disk step ends
@@ -1976,10 +2151,17 @@ def build_memory_store_service(config: MemoryStoreConfig, *, keyring_backend: An
     endpoint = MemoryStoreEndpoint(config.host, config.port, config.user, password or "", config.resource)
     cursor_key = hashlib.sha256(b"optimus-memory-store-cursor-v1\0" + hmac_key).digest()
     journal = PurgeJournal(journal_root, journal_key(password)) if journal_root is not None and password else None
-    store = MemoryStore(connect(endpoint), connect(endpoint), admission_ceiling_mb=config.admission_ceiling_mb, cursor_key=cursor_key,
-                        journal=journal, inventory=inventory or docker_inventory(config),
-                        recovery_key=recovery_key(password) if password else None,
-                        strength_ranking=config.strength_ranking_enabled, archive=archive)
+    store = MemoryStore(
+        connect(endpoint),
+        connect(endpoint),
+        admission_ceiling_mb=config.admission_ceiling_mb,
+        cursor_key=cursor_key,
+        journal=journal,
+        inventory=inventory or docker_inventory(config),
+        recovery_key=recovery_key(password) if password else None,
+        strength_ranking=config.strength_ranking_enabled,
+        archive=archive,
+    )
 
     def verify(deadline: float) -> None:
         if not password:

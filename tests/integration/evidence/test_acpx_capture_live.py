@@ -45,9 +45,7 @@ def _require_operator_roots() -> tuple[Path, Path, Path, Path]:
     )
     missing = [name for name in names if not os.environ.get(name, "").strip()]
     if missing:
-        pytest.skip(
-            "operator must set shell-local roots: " + ", ".join(missing)
-        )
+        pytest.skip("operator must set shell-local roots: " + ", ".join(missing))
     return (
         Path(os.environ["evidence_capture_root"]).resolve(),
         Path(os.environ["evidence_staging_root"]).resolve(),

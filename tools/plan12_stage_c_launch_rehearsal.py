@@ -137,7 +137,9 @@ def rehearsal_commands(schedule: dict[str, Any], *, agent_exe: Path, workspace: 
         if step["kind"] in {"acpx-launch", "acpx-close"}:
             command = step["commands"][0].replace(real_exe, str(agent_exe)).replace(real_workspace, str(workspace))
             if command != generated.get(step["title"]):
-                raise RehearsalError(f"{step['title']}: the schedule's command is not the generator's (only the executable and workspace may differ)")
+                raise RehearsalError(
+                    f"{step['title']}: the schedule's command is not the generator's (only the executable and workspace may differ)"
+                )
             commands.append((step["title"], command))
     if tuple(title for title, _ in commands) != TITLES:
         raise RehearsalError(f"the schedule's acpx steps are {[t for t, _ in commands]}, not A6 then the A7 sequence")
@@ -190,10 +192,14 @@ def _check_launch(title: str, events: list[dict[str, Any]], agent_exe: Path, wor
 _STDOUT = {NEW: ('"action":"session_ensured"', '"created":true'), MODE: ('"action":"mode_set"',), CLOSE: ('"action":"session_closed"',)}
 
 
-def check(runs: list[dict[str, Any]], records: list[dict[str, Any]], *, agent_exe: Path, workspace: Path, alive: Callable[[int], bool]) -> list[str]:
+def check(
+    runs: list[dict[str, Any]], records: list[dict[str, Any]], *, agent_exe: Path, workspace: Path, alive: Callable[[int], bool]
+) -> list[str]:
     """Every problem with a rehearsal's launches: acpx's exits and results, each double's argv, executable, working
     folder and ACP exchange, any session/load, and any double still running after the close."""
-    expected_args = schedule_tool._acpx_agent(schedule_tool.RunbookPaths(agent_exe=agent_exe, workspace=workspace, evidence=workspace))["argv"][1:]
+    expected_args = schedule_tool._acpx_agent(schedule_tool.RunbookPaths(agent_exe=agent_exe, workspace=workspace, evidence=workspace))[
+        "argv"
+    ][1:]
     events: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for record in records:
         events[record["pid"]].append(record)
@@ -258,7 +264,11 @@ def verify(receipt_path: Path, schedule_path: Path, *, now: datetime, identity: 
     schedule = json.loads(Path(schedule_path).read_text(encoding="utf-8"))
     current = identity(schedule)
     problems += client_problems(current, schedule["runbook"]["acpx"]["inspection_sha256"])
-    problems += [f"{part} changed since the rehearsal" for part in ("acpx", "node", "shell", "double_source_sha256") if receipt["identity"].get(part) != current.get(part)]
+    problems += [
+        f"{part} changed since the rehearsal"
+        for part in ("acpx", "node", "shell", "double_source_sha256")
+        if receipt["identity"].get(part) != current.get(part)
+    ]
     return problems
 
 
@@ -285,11 +295,16 @@ def resolve_client(shell: str, env: dict[str, str]) -> dict[str, Any]:
     """The acpx client exactly as `shell` would run it under `env`: what `acpx` is, the shim's path, the CLI and launch
     bundle beside that shim, and the Node runtime the shim would use. Nothing of acpx is executed."""
     # On stdin, not `-c`: a script passed on the Windows command line loses `\\` and `\"` to MSYS argument parsing.
-    proc = subprocess.run([shell, "-s"], input=_RESOLVE, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=60)
+    proc = subprocess.run(
+        [shell, "-s"], input=_RESOLVE, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=60
+    )
     fields = dict(line.split("=", 1) for line in proc.stdout.splitlines() if "=" in line)
     shim = fields.get("shim") or None
     folder = Path(shim).parent if shim else None
-    files = {name: sha256_file(folder / relative) if folder is not None and (folder / relative).is_file() else None for name, relative in ACPX_FILES.items()}
+    files = {
+        name: sha256_file(folder / relative) if folder is not None and (folder / relative).is_file() else None
+        for name, relative in ACPX_FILES.items()
+    }
     node_path = fields.get("node_exec") or None
     node_sha = sha256_file(Path(node_path)) if node_path and Path(node_path).is_file() else None
     return {
@@ -308,8 +323,16 @@ def client_problems(identity: dict[str, Any], pins: dict[str, str]) -> list[str]
         return ["acpx is not on the declared shell's PATH"]
     if acpx["type"] != "file":
         return [f"acpx resolves to a shell {acpx['type']}, not the installed shim file"]
-    problems = [f"acpx {name} is missing beside the resolved shim {acpx.get('shim')}" for name in pins if (acpx.get("files") or {}).get(name) is None]
-    problems += [f"acpx {name} is {acpx['files'][name]}, not the pinned {digest}" for name, digest in pins.items() if (acpx.get("files") or {}).get(name) not in (None, digest)]
+    problems = [
+        f"acpx {name} is missing beside the resolved shim {acpx.get('shim')}"
+        for name in pins
+        if (acpx.get("files") or {}).get(name) is None
+    ]
+    problems += [
+        f"acpx {name} is {acpx['files'][name]}, not the pinned {digest}"
+        for name, digest in pins.items()
+        if (acpx.get("files") or {}).get(name) not in (None, digest)
+    ]
     if not isinstance(node, dict) or not node.get("path") or not node.get("sha256"):
         problems.append("the Node runtime the acpx shim would use cannot be resolved")
     return problems
@@ -421,11 +444,16 @@ def run(schedule_path: Path, out: Path) -> int:
                 (scripts / f"{number:02d}.sh").write_text(command + "\n", encoding="utf-8", newline="\n")
                 result = _execute(shell, scripts / f"{number:02d}.sh", env)
                 executions += 1
-                runs.append({"title": title, "command": command, **result, "started_pids": [pid for pid in _started(record) if pid not in before]})
+                runs.append(
+                    {"title": title, "command": command, **result, "started_pids": [pid for pid in _started(record) if pid not in before]}
+                )
             records = _records(record)
             problems += check(runs, records, agent_exe=exe, workspace=workspace, alive=_alive)
             double_exe = {"path_shape": str(exe.relative_to(base)), "sha256": sha256_file(exe)}
-            substitution = {"agent_exe": [schedule["runbook"]["paths"]["agent_exe"], str(exe)], "workspace": [schedule["runbook"]["paths"]["workspace"], str(workspace)]}
+            substitution = {
+                "agent_exe": [schedule["runbook"]["paths"]["agent_exe"], str(exe)],
+                "workspace": [schedule["runbook"]["paths"]["workspace"], str(workspace)],
+            }
     receipt = {
         "schema": RECEIPT_SCHEMA,
         "created_at": datetime.now(UTC).isoformat(),
@@ -512,7 +540,9 @@ def check_zed(records: list[dict[str, Any]], *, agent_exe: Path, workspace: Path
     return problems
 
 
-def _launch_problems(events: dict[int, list[dict[str, Any]]], *, agent_exe: Path, workspace: Path) -> tuple[list[str], dict[str, list[int]]]:
+def _launch_problems(
+    events: dict[int, list[dict[str, Any]]], *, agent_exe: Path, workspace: Path
+) -> tuple[list[str], dict[str, list[int]]]:
     """Each launch's own problems (a generated executable and argv, initialize first at protocol 1, a thread opened with
     session/new in the workspace) and the launches by profile."""
     generated = _zed_generated(agent_exe, workspace)
@@ -672,7 +702,9 @@ def _t1_strategy_problems(requests: list[dict[str, Any]]) -> tuple[list[str], li
     if strategies != WALK_STRATEGIES:
         problems.append(f"T1's strategy setters were {strategies}; expected {WALK_STRATEGIES} in B-case order, each on T1")
     elif boundaries != WALK_STRATEGY_BOUNDARIES:
-        problems.append(f"T1's strategy steps came after {boundaries} prompts; expected {WALK_STRATEGY_BOUNDARIES} (their B cases' prompt boundaries)")
+        problems.append(
+            f"T1's strategy steps came after {boundaries} prompts; expected {WALK_STRATEGY_BOUNDARIES} (their B cases' prompt boundaries)"
+        )
     return problems, strategies
 
 
@@ -779,13 +811,17 @@ def _attached_dress(events: list[dict[str, Any]], sessions: list[dict[str, Any]]
     first_prompt = next((i for i, r in enumerate(t2["requests"]) if r["method"] == "session/prompt"), len(t2["requests"]))
     leading = sorted(_setting(r) or ("request", r["method"]) for r in t2["requests"][:first_prompt])
     if leading != expected:
-        problems.append(f"T2 must open with Zed applying T1's persisted mode and the driver's Hybrid {expected} before B2's prompt; it had {leading}")
+        problems.append(
+            f"T2 must open with Zed applying T1's persisted mode and the driver's Hybrid {expected} before B2's prompt; it had {leading}"
+        )
     if any(_setting(r) for r in t2["requests"][first_prompt:]):
         problems.append("a mode or strategy setter on T2 after B2's prompt: every strategy step belongs to T1")
     return problems
 
 
-def check_dress(records: list[dict[str, Any]], *, agent_exe: Path, workspace: Path, alive: Callable[[int], bool], b2_early: bool) -> list[str]:
+def check_dress(
+    records: list[dict[str, Any]], *, agent_exe: Path, workspace: Path, alive: Callable[[int], bool], b2_early: bool
+) -> list[str]:
     """Every problem with the full inert dress rehearsal (Codex's proposal 235d7b7e): three launches in order, each a
     generated launch (L1, the qualification restart drill, the attached launch); L1 is exactly S1 with A1's Chat prompt
     then A2's Agent prompt, whose permission stays pending (no approval or cancellation is ever manufactured); the drill
@@ -797,7 +833,9 @@ def check_dress(records: list[dict[str, Any]], *, agent_exe: Path, workspace: Pa
     problems, launched = _launch_problems(events, agent_exe=agent_exe, workspace=workspace)
     order = [double._profile(seen[0]["args"]) for seen in events.values() if seen[0]["event"] == "start"]
     if len(launched["qualification"]) != 2:
-        problems.append(f"{len(launched['qualification'])} qualification launches: the dress rehearsal is L1, then the restart drill (2 qualification launches)")
+        problems.append(
+            f"{len(launched['qualification'])} qualification launches: the dress rehearsal is L1, then the restart drill (2 qualification launches)"
+        )
     if len(launched["attached"]) != 1:
         problems.append(f"attached: {len(launched['attached'])} launches, expected one")
     if order != ["qualification", "qualification", "attached"]:
@@ -808,7 +846,9 @@ def check_dress(records: list[dict[str, Any]], *, agent_exe: Path, workspace: Pa
         sessions = _walk_sessions(events[first])
         steps = [[_step(r) for r in s["requests"]] for s in sessions]
         if steps != [HANDSHAKE_STEPS]:
-            problems.append(f"L1's sessions held {steps}; expected one, S1, with {HANDSHAKE_STEPS} (A1 in Chat, then A2's Agent prompt left pending)")
+            problems.append(
+                f"L1's sessions held {steps}; expected one, S1, with {HANDSHAKE_STEPS} (A1 in Chat, then A2's Agent prompt left pending)"
+            )
         else:
             l1_s1 = (first, sessions[0]["session"])
         problems += _restart_drill(_walk_sessions(events[drill]))
@@ -855,7 +895,9 @@ def zed_fixture(schedule_path: Path, root: Path) -> Path:
         "workspace": str(workspace),
         "record": str(record),
         "entries": zed_entries(schedule, agent_exe=exe, workspace=workspace, record=record),
-        "keymap": [{"bindings": {key: ["agent::SelectAgent", {"agent": name}] for key, name in zip(keys, ZED_ENTRY_NAMES.values(), strict=True)}}],
+        "keymap": [
+            {"bindings": {key: ["agent::SelectAgent", {"agent": name}] for key, name in zip(keys, ZED_ENTRY_NAMES.values(), strict=True)}}
+        ],
     }
     path = root / "zed-fixture.json"
     with path.open("x", encoding="utf-8", newline="\n") as handle:
@@ -866,7 +908,11 @@ def zed_fixture(schedule_path: Path, root: Path) -> Path:
 def _negative_control(records: list[dict[str, Any]]) -> dict[str, str]:
     """The empty-thread negative control, labelled apart from the live case: its intended result is no new session."""
     counts = [len(s["sessions"]) for s in walk_summary(records) if s["profile"] == "qualification"]
-    result = "no session/new" if counts == [WALK_SESSIONS["qualification"]] else f"qualification sessions {counts}, not {WALK_SESSIONS['qualification']}"
+    result = (
+        "no session/new"
+        if counts == [WALK_SESSIONS["qualification"]]
+        else f"qualification sessions {counts}, not {WALK_SESSIONS['qualification']}"
+    )
     return {**NEGATIVE_CONTROL, "result": result}
 
 
@@ -901,15 +947,31 @@ def zed_check(fixture_path: Path, out: Path, *, walk: bool = False, handshake: b
                 "exit_record": any(event["event"] == "exit" for event in seen),  # recorded, never required
             })  # fmt: skip
     receipt = {
-        "schema": ZED_DRESS_RECEIPT_SCHEMA if dress else ZED_HANDSHAKE_RECEIPT_SCHEMA if handshake else ZED_WALK_RECEIPT_SCHEMA if walk else ZED_RECEIPT_SCHEMA,
+        "schema": ZED_DRESS_RECEIPT_SCHEMA
+        if dress
+        else ZED_HANDSHAKE_RECEIPT_SCHEMA
+        if handshake
+        else ZED_WALK_RECEIPT_SCHEMA
+        if walk
+        else ZED_RECEIPT_SCHEMA,
         "created_at": datetime.now(UTC).isoformat(),
         "passed": not problems,
         "problems": problems,
         **({"walk": walk_summary(records), "negative_control": _negative_control(records)} if walk else {}),
-        **({"handshake": walk_summary(records), "permission_outcomes": [r.get("outcome") for r in records if r["event"] == "permission"]}
-           if handshake else {}),  # fmt: skip
-        **({"dress": walk_summary(records), "b2_early": early, "permission_outcomes": [r.get("outcome") for r in records if r["event"] == "permission"]}
-           if dress else {}),  # fmt: skip
+        **(
+            {"handshake": walk_summary(records), "permission_outcomes": [r.get("outcome") for r in records if r["event"] == "permission"]}
+            if handshake
+            else {}
+        ),  # fmt: skip
+        **(
+            {
+                "dress": walk_summary(records),
+                "b2_early": early,
+                "permission_outcomes": [r.get("outcome") for r in records if r["event"] == "permission"],
+            }
+            if dress
+            else {}
+        ),  # fmt: skip
         "fixture": {"path": str(fixture_path), "sha256": sha256_file(Path(fixture_path))},
         "schedule": fixture["schedule"],
         "zed": {"exe": str(ZED_EXE), "sha256": sha256_file(ZED_EXE) if ZED_EXE.is_file() else None},
@@ -933,11 +995,23 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--verify", type=Path, help="check a receipt is fresh, matching and passing; exit 0 only then")
     action.add_argument("--zed-fixture", type=Path, help="build the Zed check's double, workspace and entries in this new folder")
     action.add_argument("--zed-check", type=Path, help="judge the double's record for this zed-fixture.json")
-    action.add_argument("--zed-walk-check", type=Path, help="judge the double's record of the whole offline Zed walk for this zed-fixture.json")
-    action.add_argument("--zed-handshake-check", type=Path, help="judge the double's record of the focused A2 handshake rehearsal for this zed-fixture.json")
-    action.add_argument("--zed-dress-check", type=Path, help="judge the double's record of the full inert dress rehearsal for this zed-fixture.json")
+    action.add_argument(
+        "--zed-walk-check", type=Path, help="judge the double's record of the whole offline Zed walk for this zed-fixture.json"
+    )
+    action.add_argument(
+        "--zed-handshake-check", type=Path, help="judge the double's record of the focused A2 handshake rehearsal for this zed-fixture.json"
+    )
+    action.add_argument(
+        "--zed-dress-check", type=Path, help="judge the double's record of the full inert dress rehearsal for this zed-fixture.json"
+    )
     args = parser.parse_args(argv)
-    if args.zed_check is None and args.zed_walk_check is None and args.zed_handshake_check is None and args.zed_dress_check is None and args.schedule is None:
+    if (
+        args.zed_check is None
+        and args.zed_walk_check is None
+        and args.zed_handshake_check is None
+        and args.zed_dress_check is None
+        and args.schedule is None
+    ):
         parser.error("--schedule is required")
     if args.verify is not None:
         problems = verify(args.verify, args.schedule, now=datetime.now(UTC), identity=current_identity)

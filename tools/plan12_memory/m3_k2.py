@@ -58,8 +58,12 @@ def _percentile(values: Sequence[float], quantile: float) -> float | None:
 def _summary(values: Sequence[float], scale: float = 1.0) -> dict[str, Any]:
     if not values:
         return {"count": 0}
-    return {"count": len(values), "p50": round(statistics.median(values) * scale, 2), "p95": round(_percentile(values, 0.95) * scale, 2),  # type: ignore[operator]
-            "max": round(max(values) * scale, 2)}
+    return {
+        "count": len(values),
+        "p50": round(statistics.median(values) * scale, 2),
+        "p95": round(_percentile(values, 0.95) * scale, 2),  # type: ignore[operator]
+        "max": round(max(values) * scale, 2),
+    }
 
 
 def _digest(text: str) -> str:
@@ -75,8 +79,9 @@ class _Keyring:
 
 
 def _service(provisioned: Provisioned, journal: Path) -> memory_store.MemoryStoreService:
-    return memory_store.build_memory_store_service(provisioned.config, keyring_backend=_Keyring(provisioned.password), hmac_key=b"k" * 32,
-                                                   journal_root=journal)
+    return memory_store.build_memory_store_service(
+        provisioned.config, keyring_backend=_Keyring(provisioned.password), hmac_key=b"k" * 32, journal_root=journal
+    )
 
 
 def _call(service: memory_store.MemoryStoreService, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -84,9 +89,22 @@ def _call(service: memory_store.MemoryStoreService, body: dict[str, Any]) -> tup
 
 
 def _event(item: str, version: int, statement: str) -> dict[str, Any]:
-    return {"event_id": f"e-{item[-8:]}-{version}", "item": item, "version": version, "action": "admit" if version == 1 else "update",
-            "trust": "user-authored", "status": "active", "kind": "preference", "scope": "s-k2", "title": f"k2 {item[-6:]}",
-            "statement": statement, "anchors": [], "lineage": [], "valid_from_ms": 0, "valid_until_ms": 0}
+    return {
+        "event_id": f"e-{item[-8:]}-{version}",
+        "item": item,
+        "version": version,
+        "action": "admit" if version == 1 else "update",
+        "trust": "user-authored",
+        "status": "active",
+        "kind": "preference",
+        "scope": "s-k2",
+        "title": f"k2 {item[-6:]}",
+        "statement": statement,
+        "anchors": [],
+        "lineage": [],
+        "valid_from_ms": 0,
+        "valid_until_ms": 0,
+    }
 
 
 @contextmanager
@@ -122,9 +140,31 @@ def _provision(work: Path) -> Provisioned:
 def _index_redis() -> redis.Redis:
     docker("rm", "-f", INDEX_CONTAINER)
     docker("volume", "rm", "-f", INDEX_VOLUME)
-    docker("run", "-d", "--name", INDEX_CONTAINER, "--restart", "no", "-p", f"127.0.0.1:{INDEX_PORT}:6379", "--memory", "1024m",
-           "-v", f"{INDEX_VOLUME}:/data", IMAGE, "redis-server", "--appendonly", "yes", "--appendfsync", "everysec",
-           "--maxmemory", "768mb", "--maxmemory-policy", "noeviction", check=True)
+    docker(
+        "run",
+        "-d",
+        "--name",
+        INDEX_CONTAINER,
+        "--restart",
+        "no",
+        "-p",
+        f"127.0.0.1:{INDEX_PORT}:6379",
+        "--memory",
+        "1024m",
+        "-v",
+        f"{INDEX_VOLUME}:/data",
+        IMAGE,
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--appendfsync",
+        "everysec",
+        "--maxmemory",
+        "768mb",
+        "--maxmemory-policy",
+        "noeviction",
+        check=True,
+    )
     client = redis.Redis(host="127.0.0.1", port=INDEX_PORT, socket_timeout=10)
     deadline = time.monotonic() + 30
     while True:
@@ -236,15 +276,23 @@ def _write_load(provisioned: Provisioned, work: Path, *, events: int, items: int
         per_items = items // CLIENTS
         for number in range(events // CLIENTS):
             if number and number % 2000 == 0:
-                _call(service, {"op": "lease", "project": project, "owner": f"k2-{n}", "action": "renew", "ttl_ms": 300_000, "token": token})
+                _call(
+                    service, {"op": "lease", "project": project, "owner": f"k2-{n}", "action": "renew", "ttl_ms": 300_000, "token": token}
+                )
             slot = number % per_items
             item = _item(n, slot)
             version = written[n].get(item, 0) + 1  # the schedule's next version, whatever the store answered before
             written[n][item] = version
             statement = _statement(n, slot, version)
             key = hashlib.sha256(f"{project}:{item}:{version}".encode()).hexdigest()
-            body = {"op": "append", "project": project, "token": token, "expected_version": version - 1, "idempotency_key": key,
-                    "event": _event(item, version, statement)}
+            body = {
+                "op": "append",
+                "project": project,
+                "token": token,
+                "expected_version": version - 1,
+                "idempotency_key": key,
+                "event": _event(item, version, statement),
+            }
             started = time.perf_counter()
             code, reply = _call(service, body)
             retries = 0
@@ -280,13 +328,21 @@ def _write_load(provisioned: Provisioned, work: Path, *, events: int, items: int
     for thread in threads:
         thread.join()
     seconds = time.perf_counter() - started
-    return {"services": services, "projects": projects, "seconds": round(seconds, 1),
-            "ack_ms": _summary(acks, 1000), "projection_after_ack_ms": _summary(projection, 1000), "refusals": refusals,
-            "unconfirmed_after_retries": len(failed), "events_acknowledged": len(acks)}
+    return {
+        "services": services,
+        "projects": projects,
+        "seconds": round(seconds, 1),
+        "ack_ms": _summary(acks, 1000),
+        "projection_after_ack_ms": _summary(projection, 1000),
+        "refusals": refusals,
+        "unconfirmed_after_retries": len(failed),
+        "events_acknowledged": len(acks),
+    }
 
 
-def _identity_check(provisioned: Provisioned, work: Path, projects: Sequence[str], expected: Sequence[dict[str, tuple[str, int, str]]],
-                    label: str) -> dict[str, Any]:
+def _identity_check(
+    provisioned: Provisioned, work: Path, projects: Sequence[str], expected: Sequence[dict[str, tuple[str, int, str]]], label: str
+) -> dict[str, Any]:
     """A fresh Gateway lists every item and compares it, status, version and content, with the schedule. An item missing, one
     the schedule never wrote, and any difference are each counted; a purged item is expected only where this tool purged."""
     fresh = _service(provisioned, work / f"journal-check-{label}")
@@ -314,11 +370,18 @@ def _identity_check(provisioned: Provisioned, work: Path, projects: Sequence[str
                 misses += 1
             elif got != state:
                 wrong += 1
-    return {"items_expected": sum(len(w) for w in expected), "live_items": live, "missing": misses, "wrong": wrong, "unexpected": unexpected}
+    return {
+        "items_expected": sum(len(w) for w in expected),
+        "live_items": live,
+        "missing": misses,
+        "wrong": wrong,
+        "unexpected": unexpected,
+    }
 
 
-def _purges(services: Sequence[memory_store.MemoryStoreService], projects: Sequence[str],
-            expected: Sequence[dict[str, tuple[str, int, str]]]) -> dict[str, Any]:
+def _purges(
+    services: Sequence[memory_store.MemoryStoreService], projects: Sequence[str], expected: Sequence[dict[str, tuple[str, int, str]]]
+) -> dict[str, Any]:
     """One purge per project; the schedule then expects that item as a tombstone one version on, and nothing else changed."""
     logical: list[float] = []
     physical: list[float] = []
@@ -327,7 +390,9 @@ def _purges(services: Sequence[memory_store.MemoryStoreService], projects: Seque
         token = _call(service, {"op": "lease", "project": project, "owner": f"k2-{n}", "action": "acquire", "ttl_ms": 300_000})[1]["token"]
         item = _item(n, 0)
         started = time.perf_counter()
-        code, reply = _call(service, {"op": "purge", "project": project, "token": token, "item": item, "idempotency_key": "f" * 63 + str(n)})
+        code, reply = _call(
+            service, {"op": "purge", "project": project, "token": token, "item": item, "idempotency_key": "f" * 63 + str(n)}
+        )
         assert code == 200 and reply["durable_state"] == "confirmed", reply
         logical.append(time.perf_counter() - started)
         state = None
@@ -360,16 +425,24 @@ def _restart(provisioned: Provisioned, work: Path, project: str, item: str) -> f
 def run(output: Path, *, events: int, items: int, slow_events: int, slow_bps: str) -> dict[str, Any]:
     targets = json.loads(TARGETS.read_text(encoding="utf-8"))["k2"]
     work = Path(tempfile.mkdtemp(prefix="p1211-k2-", dir=Path.cwd() / "tmp"))
-    report: dict[str, Any] = {"schema": "plan12-memory-m3.capacity-k2.v1", "targets": targets, "clients": CLIENTS,
-                              "release": "operator 2026-11-17 'Release both' on #490", "loss_scope": targets["loss_scope"],
-                              "source": {"head": "git:" + _git("rev-parse", "HEAD"), "dirty": bool(_git("status", "--porcelain"))}}
+    report: dict[str, Any] = {
+        "schema": "plan12-memory-m3.capacity-k2.v1",
+        "targets": targets,
+        "clients": CLIENTS,
+        "release": "operator 2026-11-17 'Release both' on #490",
+        "loss_scope": targets["loss_scope"],
+        "source": {"head": "git:" + _git("rev-parse", "HEAD"), "dirty": bool(_git("status", "--porcelain"))},
+    }
 
     provisioned = _provision(work / "main")
     index = _index_redis()
     stop = threading.Event()
     index_out: dict[str, Any] = {}
     sample_out: dict[str, Any] = {}
-    background = [threading.Thread(target=_index_load, args=(index, stop, index_out)), threading.Thread(target=_sampler, args=(provisioned, stop, sample_out))]
+    background = [
+        threading.Thread(target=_index_load, args=(index, stop, index_out)),
+        threading.Thread(target=_sampler, args=(provisioned, stop, sample_out)),
+    ]
     for thread in background:
         thread.start()
     try:
@@ -384,8 +457,14 @@ def run(output: Path, *, events: int, items: int, slow_events: int, slow_bps: st
         for thread in background:
             thread.join()
     report["main"] = {key: value for key, value in load.items() if key not in ("services", "projects")}
-    report["main"].update(identity_after_load=after_load, identity_after_restart=after_restart, purge=purges,
-                          restart_to_usable_s=round(restart_s, 1), resources=sample_out, index_load=index_out)
+    report["main"].update(
+        identity_after_load=after_load,
+        identity_after_restart=after_restart,
+        purge=purges,
+        restart_to_usable_s=round(restart_s, 1),
+        resources=sample_out,
+        index_load=index_out,
+    )
 
     device = docker("exec", CONTAINER, "sh", "-c", "grep ' /data ' /proc/mounts | cut -d' ' -f1").stdout.strip()
     with _throttled(["--device-write-bps", f"{device}:{slow_bps}"]):
@@ -393,9 +472,12 @@ def run(output: Path, *, events: int, items: int, slow_events: int, slow_bps: st
         slow_items = min(items, slow_events // 2)
         slow_load = _write_load(slow, work / "slow-journals", events=slow_events, items=slow_items, observe_every=25)
         slow_identity = _identity_check(slow, work, slow_load["projects"], schedule(events=slow_events, items=slow_items), "slow")
-    report["slow_persistence"] = {"device_write_bps": f"{device}:{slow_bps}", "events": slow_events,
-                                  **{key: value for key, value in slow_load.items() if key not in ("services", "projects")},
-                                  "identity": slow_identity}
+    report["slow_persistence"] = {
+        "device_write_bps": f"{device}:{slow_bps}",
+        "events": slow_events,
+        **{key: value for key, value in slow_load.items() if key not in ("services", "projects")},
+        "identity": slow_identity,
+    }
 
     main = report["main"]
     report["verdicts"] = {
@@ -405,12 +487,16 @@ def run(output: Path, *, events: int, items: int, slow_events: int, slow_bps: st
         "projection_after_ack_p95": (main["projection_after_ack_ms"].get("p95") or 1e9) <= targets["projection_after_ack_p95_ms"],
         "restart_to_usable": main["restart_to_usable_s"] <= targets["restart_to_usable_s"],
         "logical_purge": (purges["logical_s"].get("max") or 1e9) <= targets["logical_purge_after_confirmed_tombstone_s"],
-        "rewrite_and_snapshot": purges["completed"] == purges["purges"] and (purges["rewrite_and_snapshot_s"].get("max") or 1e9) <= targets["rewrite_and_snapshot_s"],
-        "physical_ram": max(sample_out.get("container_ram_mib", 1e9), sample_out.get("used_memory_rss_mib", 1e9)) <= targets["physical_ram_gib"] * 1024,
+        "rewrite_and_snapshot": purges["completed"] == purges["purges"]
+        and (purges["rewrite_and_snapshot_s"].get("max") or 1e9) <= targets["rewrite_and_snapshot_s"],
+        "physical_ram": max(sample_out.get("container_ram_mib", 1e9), sample_out.get("used_memory_rss_mib", 1e9))
+        <= targets["physical_ram_gib"] * 1024,
         "peak_disk": sample_out.get("disk_kib", 1e12) <= targets["peak_persistence_disk_gib"] * 1024 * 1024,
-        "acknowledged_write_loss": sum(check[name] for check in (after_load, after_restart) for name in ("missing", "wrong", "unexpected")) == targets["acknowledged_write_loss"],
+        "acknowledged_write_loss": sum(check[name] for check in (after_load, after_restart) for name in ("missing", "wrong", "unexpected"))
+        == targets["acknowledged_write_loss"],
         "purges_exact_after_restart": after_restart["live_items"] == targets["live_items"] - purges["purges"],
-        "slow_persistence_loss": slow_identity["missing"] + slow_identity["wrong"] + slow_identity["unexpected"] == 0 and slow_load["unconfirmed_after_retries"] == 0,
+        "slow_persistence_loss": slow_identity["missing"] + slow_identity["wrong"] + slow_identity["unexpected"] == 0
+        and slow_load["unconfirmed_after_retries"] == 0,
     }
     report["passed"] = all(report["verdicts"].values())
     output.write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n", encoding="utf-8", newline="\n")

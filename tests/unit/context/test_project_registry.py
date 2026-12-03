@@ -20,18 +20,17 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs a rea
 _GIT = ("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "init.defaultBranch=main")
 
 
-def _git(*args: str) -> None:
-    subprocess.run([*_GIT, *args], check=True, capture_output=True)
+def _git(*args: str) -> bytes:
+    return subprocess.run([*_GIT, *args], check=True, capture_output=True).stdout
 
 
 @pytest.fixture(scope="module")
 def _repos_template(tmp_path_factory):
-    """Built once per module: a repository, its linked worktree, two clones. Each test copies it (see `repos`)."""
+    """Build standalone repositories once per module for each test to copy."""
     root = tmp_path_factory.mktemp("repos-template")
-    origin, worktree, clone, fork = (root / name for name in ("origin", "worktree", "clone", "fork"))
+    origin, clone, fork = (root / name for name in ("origin", "clone", "fork"))
     _git("init", "-q", str(origin))
     _git("-C", str(origin), "commit", "-q", "--allow-empty", "-m", "root")
-    _git("-C", str(origin), "worktree", "add", "-q", str(worktree), "-b", "side")
     _git("clone", "-q", str(origin), str(clone))
     _git("clone", "-q", str(origin), str(fork))
     return root
@@ -42,7 +41,7 @@ def repos(tmp_path, _repos_template):
     """A repository, its linked worktree, a clone of it, a second clone, and a folder outside Git."""
     shutil.copytree(_repos_template, tmp_path / "repos")
     origin, worktree, clone, fork = (tmp_path / "repos" / name for name in ("origin", "worktree", "clone", "fork"))
-    _git("-C", str(origin), "worktree", "repair", str(worktree))  # the copied worktree still names the template's paths
+    _git("-C", str(origin), "worktree", "add", "-q", str(worktree), "-b", "side")
     plain = tmp_path / "plain"
     plain.mkdir()
     return {"origin": origin, "worktree": worktree, "clone": clone, "fork": fork, "plain": plain}
@@ -50,6 +49,12 @@ def repos(tmp_path, _repos_template):
 
 def _registry(tmp_path: Path) -> ProjectRegistry:
     return ProjectRegistry(tmp_path / "config")
+
+
+def test_fixture_links_the_worktree_only_to_its_copied_origin(repos, _repos_template):
+    common_dir = _git("-C", str(repos["worktree"]), "rev-parse", "--path-format=absolute", "--git-common-dir")
+    assert Path(os.fsdecode(common_dir.strip())).resolve() == (repos["origin"] / ".git").resolve()
+    assert not (_repos_template / "origin" / ".git" / "worktrees").exists()
 
 
 def test_linked_worktrees_share_one_id_and_clones_and_forks_do_not(tmp_path, repos):
@@ -101,8 +106,7 @@ def test_concurrent_processes_allocate_exactly_one_id(tmp_path, repos):
     )
     targets = [repos["origin"], repos["worktree"]] * 3
     workers = [
-        subprocess.Popen([sys.executable, "-c", script, str(config), str(target)], stdout=subprocess.PIPE, text=True)
-        for target in targets
+        subprocess.Popen([sys.executable, "-c", script, str(config), str(target)], stdout=subprocess.PIPE, text=True) for target in targets
     ]
     outputs = [worker.communicate(timeout=120)[0].strip() for worker in workers]
 
@@ -132,8 +136,13 @@ def test_an_interrupted_replacement_keeps_the_previous_registry(tmp_path, repos,
 
 @pytest.mark.parametrize(
     "content",
-    [b"{not json", b'{"registry_version": 99, "projects": {}}', b'{"registry_version": 1, "projects": []}',
-     b'{"registry_version": 1, "projects": {"git:x": {"project_id": "short", "worktrees": []}}}', b"\xff\xfe"],
+    [
+        b"{not json",
+        b'{"registry_version": 99, "projects": {}}',
+        b'{"registry_version": 1, "projects": []}',
+        b'{"registry_version": 1, "projects": {"git:x": {"project_id": "short", "worktrees": []}}}',
+        b"\xff\xfe",
+    ],
 )
 def test_a_corrupt_registry_is_reported_and_never_replaced(tmp_path, repos, content):
     registry = _registry(tmp_path)

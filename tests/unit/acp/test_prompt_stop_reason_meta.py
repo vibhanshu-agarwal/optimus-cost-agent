@@ -53,30 +53,47 @@ class _Turn:
     def __init__(self, tmp_path: Path, text: str | None, *, scripted: Runner | None = None, attachment: Any = None) -> None:
         (tmp_path / "example.py").write_text("old\n", encoding="utf-8")
         self.gateway = _Gateway(text)
-        runner: Any = checked_agent_runner(scripted) if scripted is not None else AgentRunner(
-            gateway_client=self.gateway,
-            model="test-model",
-            state_store=InMemoryAgentStateStore(),
-            shell_runner=lambda command: CompletedProcess(command, 0, "ok", ""),
+        runner: Any = (
+            checked_agent_runner(scripted)
+            if scripted is not None
+            else AgentRunner(
+                gateway_client=self.gateway,
+                model="test-model",
+                state_store=InMemoryAgentStateStore(),
+                shell_runner=lambda command: CompletedProcess(command, 0, "ok", ""),
+            )
         )
         self.outbound = RecordingOutboundChannel()
         self.settlements: list[Any] = []
         self.adapter = AcpDuplexAdapter(
-            runner=runner, workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=self.outbound,
-            settlement_sink=self.settlements.append, context_attachment=attachment,
+            runner=runner,
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=self.outbound,
+            settlement_sink=self.settlements.append,
+            context_attachment=attachment,
         )
         self._cwd = str(tmp_path)
         self.session_id = ""
 
     async def open(self, mode: str | None = None) -> None:
-        created = (await self.adapter.handle_client_request(
-            {"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": {"cwd": self._cwd, "mcpServers": []}}
-        )).response
+        created = (
+            await self.adapter.handle_client_request(
+                {"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": {"cwd": self._cwd, "mcpServers": []}}
+            )
+        ).response
         self.session_id = created["result"]["sessionId"]
         if mode is not None:
-            changed = (await self.adapter.handle_client_request({
-                "jsonrpc": "2.0", "id": "mode", "method": "session/set_mode", "params": {"sessionId": self.session_id, "modeId": mode},
-            })).response
+            changed = (
+                await self.adapter.handle_client_request(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": "mode",
+                        "method": "session/set_mode",
+                        "params": {"sessionId": self.session_id, "modeId": mode},
+                    }
+                )
+            ).response
             assert "error" not in changed, changed
 
     def _prompt(self) -> asyncio.Task[Any]:
@@ -172,7 +189,12 @@ class _Scripted(Runner):
     inside which the turn accepts a cancel, exactly as a client's session/cancel arriving then would."""
 
     def __init__(
-        self, *, cancel_in: str | None = None, plan_text: str = "WRITE example.py\ncontent", hashed: bool = True, approved: dict[str, Any] | None = None
+        self,
+        *,
+        cancel_in: str | None = None,
+        plan_text: str = "WRITE example.py\ncontent",
+        hashed: bool = True,
+        approved: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(plan_text=plan_text)
         self.cancel_in = cancel_in

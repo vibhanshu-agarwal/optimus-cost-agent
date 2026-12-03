@@ -17,19 +17,12 @@ import pytest
 
 def test_schema_level_capabilities_table_lacks_per_reader_columns() -> None:
     """Documented census: 001 cannot host ReaderCapability rows as-is."""
-    sql = (
-        Path(__file__).resolve().parents[3]
-        / "migrations"
-        / "evidence_handoff"
-        / "001_ledger_v1.sql"
-    ).read_text(encoding="utf-8")
+    sql = (Path(__file__).resolve().parents[3] / "migrations" / "evidence_handoff" / "001_ledger_v1.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS evidence_handoff_capabilities" in sql
     assert "writer_active" in sql
     assert "reader_active" in sql
     # Per-reader fields must not already be on the schema-level table.
-    block = sql.split("CREATE TABLE IF NOT EXISTS evidence_handoff_capabilities")[1].split(
-        "CREATE TABLE"
-    )[0]
+    block = sql.split("CREATE TABLE IF NOT EXISTS evidence_handoff_capabilities")[1].split("CREATE TABLE")[0]
     assert "principal_id" not in block
     assert "reported_at" not in block
     assert "retired" not in block
@@ -273,6 +266,7 @@ def test_retire_principal_is_authoritative_for_retired_agent_ids_path() -> None:
         )
     assert raised.value.code == "retired_recipient"
 
+
 def test_unsupported_visible_schema_still_fails_whole_query_no_token() -> None:
     """Per-query unsupported schema remains fail-closed (Task 8 contract, Task 9 surface)."""
     from evidence_handoff_runtime.delivery import DeliveryError, DeliveryService
@@ -289,9 +283,7 @@ def test_unsupported_visible_schema_still_fails_whole_query_no_token() -> None:
     entry.entry_id = "e1"
     entry.recipient_agent_ids = ("implementer-1",)
     entry.schema_id = "handoff.v1"
-    store.verify_unfiltered_range.return_value = MagicMock(
-        entries=(entry,), start=1, watermark=1
-    )
+    store.verify_unfiltered_range.return_value = MagicMock(entries=(entry,), start=1, watermark=1)
     service = DeliveryService(store=store, now=lambda: datetime(2026, 8, 9, 12, 0, 0, tzinfo=UTC))
     with pytest.raises(DeliveryError) as raised:
         service.read_entries(

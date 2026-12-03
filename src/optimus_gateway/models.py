@@ -106,9 +106,7 @@ class GatewayServiceConfig:
         # resolves to the SAME concrete value on both sides.
         resolved_base_url = resolve_effective_base_url(provider=provider, base_url=base_url or None)
         allowed_domains = tuple(
-            domain.strip()
-            for domain in env.get(_GATEWAY_TOOL_ENV_PREFIX + "TOOL_ALLOWED_DOMAINS", "").split(",")
-            if domain.strip()
+            domain.strip() for domain in env.get(_GATEWAY_TOOL_ENV_PREFIX + "TOOL_ALLOWED_DOMAINS", "").split(",") if domain.strip()
         )
         max_calls_name = _GATEWAY_TOOL_ENV_PREFIX + "TOOL_MAX_CALLS_PER_TOOL"
         max_calls_raw = env.get(max_calls_name, "5").strip()

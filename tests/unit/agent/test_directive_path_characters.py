@@ -443,7 +443,9 @@ def test_a_lone_surrogate_in_a_refuse_reason_is_refused_not_a_crash():
     assert caught.value.code == "REFUSE_UNSAFE_TEXT"
 
 
-@pytest.mark.parametrize("reason", [f"I will not change docs/{PERSIAN}.md", f"caf{E_ACUTE} {NIHONGO} {EMOJI_ZWJ}"], ids=["zwnj", "letters-emoji"])
+@pytest.mark.parametrize(
+    "reason", [f"I will not change docs/{PERSIAN}.md", f"caf{E_ACUTE} {NIHONGO} {EMOJI_ZWJ}"], ids=["zwnj", "letters-emoji"]
+)
 def test_a_refuse_reason_in_any_script_is_still_accepted(reason):
     assert parse_planning_turn(f"REFUSE: {reason}\n").reason == reason
 
@@ -475,7 +477,13 @@ def test_a_reply_that_is_no_plan_still_gets_the_grammar_notice():
 @pytest.mark.parametrize("code", ["PLAN_PATH_UNSAFE", "READ_PATH_NOT_RELATIVE"])
 def test_both_path_notices_name_every_cause(code):
     notice = PLANNING_PARSE_FEEDBACK[code]
-    for cause in (f"at most {MAX_PATH_CHARS} characters", "control or invisible format character", "colon", "leading backslash", "reserved Windows name"):
+    for cause in (
+        f"at most {MAX_PATH_CHARS} characters",
+        "control or invisible format character",
+        "colon",
+        "leading backslash",
+        "reserved Windows name",
+    ):
         assert cause in notice, cause
 
 

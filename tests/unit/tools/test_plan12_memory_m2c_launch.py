@@ -26,6 +26,7 @@ CODEX = "https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/673#issu
 
 # --- schedule and bounds ---------------------------------------------------------------------------------------------------------
 
+
 def test_the_sealed_cases_are_the_contracts_bytes():
     assert m2b._bytes_sha((ROOT / m2c.CASES).read_bytes()) == m2c.SEALED_CASES_SHA256  # noqa: SLF001
 
@@ -33,7 +34,14 @@ def test_the_sealed_cases_are_the_contracts_bytes():
 def test_the_schedules_are_the_plans_orders_and_counts():
     assert [(c, a) for c, a, _ in m2c.schedule("g2")] == [(c, a) for c in ("QB1", "QB2", "QB3", "QB4") for a in m2c.G2_ORDERS[c]]
     assert m2c.counts(CASES, "g2") == m2c.G2_COUNTS == (12, 8, 4)
-    assert [(c, a) for c, a, _ in m2c.schedule("base")] == [("QB1", "N"), ("QB1", "U"), ("QB1", "F"), ("QB2", "F"), ("QB2", "U"), ("QB2", "N")]
+    assert [(c, a) for c, a, _ in m2c.schedule("base")] == [
+        ("QB1", "N"),
+        ("QB1", "U"),
+        ("QB1", "F"),
+        ("QB2", "F"),
+        ("QB2", "U"),
+        ("QB2", "N"),
+    ]
     assert [(c, a) for c, a, _ in m2c.schedule("optional")] == [("QB3", "F"), ("QB4", "F")]
     assert (m2c.counts(CASES, "base"), m2c.counts(CASES, "optional")) == ((6, 6, 0), (2, 2, 0))
     allowed = m2c.allowances(CASES)
@@ -57,10 +65,15 @@ def test_the_sealed_bounds_hold_and_reserve_exactly_the_release(release, attempt
         ceiling.reserve()
 
 
-@pytest.mark.parametrize("change, match", [
-    (lambda s: {**s, "sends": 7}, "sends"), (lambda s: {**s, "attempts_max": 14}, "attempts"),
-    (lambda s: {**s, "usd_max": "0.60"}, "USD bounds"), (lambda s: {**s, "per_attempt_usd": "0.04"}, "USD bounds"),
-])
+@pytest.mark.parametrize(
+    "change, match",
+    [
+        (lambda s: {**s, "sends": 7}, "sends"),
+        (lambda s: {**s, "attempts_max": 14}, "attempts"),
+        (lambda s: {**s, "usd_max": "0.60"}, "USD bounds"),
+        (lambda s: {**s, "per_attempt_usd": "0.04"}, "USD bounds"),
+    ],
+)
 def test_bounds_that_are_not_the_schedules_are_refused(change, match):
     config = json.loads(json.dumps(Q_CONFIG))
     config["releases"]["base"] = change(config["releases"]["base"])
@@ -81,6 +94,7 @@ def test_a_dearer_tariff_over_the_cap_and_another_attempt_bound_are_refused(monk
 
 
 # --- the tested source -----------------------------------------------------------------------------------------------------------
+
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout.strip()
@@ -120,15 +134,28 @@ def test_a_report_binds_while_only_records_change_and_not_after_a_source_change(
 
 # --- the release -----------------------------------------------------------------------------------------------------------------
 
+
 def _released(tmp_path: Path, monkeypatch, **changes):
     repo = _repo(tmp_path)
-    contract = {"q_launch": {"qualification": {"sha256": "hex:q"}, "g2_report": {"sha256": "hex:g"}, "q_config": {"path": "q", "sha256": "hex:c"}}}
+    contract = {
+        "q_launch": {"qualification": {"sha256": "hex:q"}, "g2_report": {"sha256": "hex:g"}, "q_config": {"path": "q", "sha256": "hex:c"}}
+    }
     _commit(repo, m2c.CONTRACT, json.dumps(contract))
     monkeypatch.setattr(m2c, "candidate", lambda snapshot=None: {"registry_hash": "hex:r", "input_target_usd": "0.012288"})
-    release = {"schema": m2c.RELEASE_SCHEMA, "head": _git(repo, "rev-parse", "HEAD"), "contract_sha256": m2b._bytes_sha((repo / m2c.CONTRACT).read_bytes()),  # noqa: SLF001
-               "reviews": {"fable": FABLE, "codex": CODEX}, "release": "base", "qualification_sha256": "hex:q", "g2_report_sha256": "hex:g",
-               "candidate": {"registry_hash": "hex:r", "input_target_usd": "0.012288"}, "tariff": m2b.tariff_record(), "release_id": "q-base-0001",
-               "output": "reports/plan12-memory-m2c/paid-attempts.json", **changes}
+    release = {
+        "schema": m2c.RELEASE_SCHEMA,
+        "head": _git(repo, "rev-parse", "HEAD"),
+        "contract_sha256": m2b._bytes_sha((repo / m2c.CONTRACT).read_bytes()),  # noqa: SLF001
+        "reviews": {"fable": FABLE, "codex": CODEX},
+        "release": "base",
+        "qualification_sha256": "hex:q",
+        "g2_report_sha256": "hex:g",
+        "candidate": {"registry_hash": "hex:r", "input_target_usd": "0.012288"},
+        "tariff": m2b.tariff_record(),
+        "release_id": "q-base-0001",
+        "output": "reports/plan12-memory-m2c/paid-attempts.json",
+        **changes,
+    }
     return repo, release
 
 
@@ -138,13 +165,21 @@ def test_a_complete_release_verifies(tmp_path, monkeypatch):
     assert kind == "base" and gate["g2_report"]["sha256"] == "hex:g"
 
 
-@pytest.mark.parametrize("changes, match", [
-    ({"schema": "plan12-memory-m2b.release.v1"}, "older contract"), ({"head": "0" * 40}, "released head"),
-    ({"contract_sha256": "hex:0"}, "contract is not"), ({"reviews": {"fable": FABLE.replace("673", "548"), "codex": CODEX}}, "review comments"),
-    ({"reviews": {"fable": FABLE, "codex": FABLE}}, "review comments"), ({"release": "everything"}, "release kind"),
-    ({"g2_report_sha256": "hex:other"}, "another g2_report"), ({"candidate": {"registry_hash": "hex:old", "input_target_usd": None}}, "candidate or tariff"),
-    ({"release_id": "x"}, "one-use id"), ({"output": "reports/other.json"}, "fresh file"),
-])
+@pytest.mark.parametrize(
+    "changes, match",
+    [
+        ({"schema": "plan12-memory-m2b.release.v1"}, "older contract"),
+        ({"head": "0" * 40}, "released head"),
+        ({"contract_sha256": "hex:0"}, "contract is not"),
+        ({"reviews": {"fable": FABLE.replace("673", "548"), "codex": CODEX}}, "review comments"),
+        ({"reviews": {"fable": FABLE, "codex": FABLE}}, "review comments"),
+        ({"release": "everything"}, "release kind"),
+        ({"g2_report_sha256": "hex:other"}, "another g2_report"),
+        ({"candidate": {"registry_hash": "hex:old", "input_target_usd": None}}, "candidate or tariff"),
+        ({"release_id": "x"}, "one-use id"),
+        ({"output": "reports/other.json"}, "fresh file"),
+    ],
+)
 def test_each_release_defect_is_refused(tmp_path, monkeypatch, changes, match):
     repo, release = _released(tmp_path, monkeypatch, **changes)
     with pytest.raises(m2c.LaunchRefused, match=match):
@@ -175,7 +210,9 @@ def test_the_paid_run_claims_its_release_before_provisioning_and_never_twice(tmp
         monkeypatch.setenv(name, value)
     for name in m2b.PROVIDER_KEY_NAMES:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(m2b, "load_artifact", lambda repository, spec: config if spec.get("path") == "q" else {"rehearsal": {"passes": True, "rows": []}})
+    monkeypatch.setattr(
+        m2b, "load_artifact", lambda repository, spec: config if spec.get("path") == "q" else {"rehearsal": {"passes": True, "rows": []}}
+    )
     monkeypatch.setattr(m2c, "_sealed", lambda *a: CASES)
     monkeypatch.setattr(m2c, "verify_qualification", lambda *a: {})
     monkeypatch.setattr(m2c, "verify_g2", lambda *a: None)
@@ -200,10 +237,13 @@ def test_the_paid_run_claims_its_release_before_provisioning_and_never_twice(tmp
         run()
     assert claimed == [True], "a used release provisions nothing"
     with pytest.raises(m2c.LaunchRefused, match="not the released one"):
-        m2c.run_paid(config, repo, {**release, "release_id": "q-base-0002", "gateway_url": "http://127.0.0.1:9999"}, repo / release["output"])
+        m2c.run_paid(
+            config, repo, {**release, "release_id": "q-base-0002", "gateway_url": "http://127.0.0.1:9999"}, repo / release["output"]
+        )
 
 
 # --- the qualification and G2 it follows -----------------------------------------------------------------------------------------
+
 
 def _qualification(repo: Path, monkeypatch, **changes) -> tuple[dict, dict]:
     from tests.unit.tools.test_plan12_memory_m2c_qualification import CONTROLS, WB_OK, _identities, _record, _sets
@@ -218,9 +258,20 @@ def _qualification(repo: Path, monkeypatch, **changes) -> tuple[dict, dict]:
     head = "git:" + _git(repo, "rev-parse", "HEAD")
     sets = _sets()
     order = list(ev.M2C_SETS)
-    report = {"schema": ev.M2C_QUALIFICATION_SCHEMA, "contract": "m2c-v1", "cases_sha256": m2c.SEALED_CASES_SHA256, "registry_hash": "hex:r",
-              "input_target_usd": "0.012288", "head": head, "tree": "git:" + _git(repo, "rev-parse", "HEAD^{tree}"), "fresh_opened": True, "sets": sets, "set_order": order,
-              "wrong_branch_control": WB_OK, "gates": ev.m2c_gates(sets, record, _identities(), WB_OK, order=order, controls=CONTROLS)}
+    report = {
+        "schema": ev.M2C_QUALIFICATION_SCHEMA,
+        "contract": "m2c-v1",
+        "cases_sha256": m2c.SEALED_CASES_SHA256,
+        "registry_hash": "hex:r",
+        "input_target_usd": "0.012288",
+        "head": head,
+        "tree": "git:" + _git(repo, "rev-parse", "HEAD^{tree}"),
+        "fresh_opened": True,
+        "sets": sets,
+        "set_order": order,
+        "wrong_branch_control": WB_OK,
+        "gates": ev.m2c_gates(sets, record, _identities(), WB_OK, order=order, controls=CONTROLS),
+    }
     report.update(changes)
     ev._write(report, repo / "reports/q.json")  # noqa: SLF001 -- the production writer, which sorts the sets' keys (Codex, #673)
     (repo / "reports/opening.json").write_text(json.dumps({"head": head, "cases_sha256": m2c.SEALED_CASES_SHA256}), encoding="utf-8")
@@ -234,12 +285,18 @@ def test_a_passing_qualification_verifies_from_its_bytes(tmp_path, monkeypatch):
     assert m2c.verify_qualification(repo, spec, want)["fresh_opened"]
 
 
-@pytest.mark.parametrize("changes, match", [
-    ({"schema": "plan12-memory-m2b.qualification.v1"}, "not an m2c-v1"), ({"cases_sha256": "hex:0"}, "other cases"),
-    ({"input_target_usd": "0.008192"}, "another candidate"), ({"fresh_opened": False}, "opening"),
-    ({"head": "git:" + "0" * 40}, "not in this checkout's history"), ({"gates": {"checks": {}, "passes": True}}, "recomputed"),
-    ({"tree": "git:" + "1" * 40}, "recorded tree"),
-])
+@pytest.mark.parametrize(
+    "changes, match",
+    [
+        ({"schema": "plan12-memory-m2b.qualification.v1"}, "not an m2c-v1"),
+        ({"cases_sha256": "hex:0"}, "other cases"),
+        ({"input_target_usd": "0.008192"}, "another candidate"),
+        ({"fresh_opened": False}, "opening"),
+        ({"head": "git:" + "0" * 40}, "not in this checkout's history"),
+        ({"gates": {"checks": {}, "passes": True}}, "recomputed"),
+        ({"tree": "git:" + "1" * 40}, "recorded tree"),
+    ],
+)
 def test_a_stale_substituted_or_inconsistent_qualification_is_refused(tmp_path, monkeypatch, changes, match):
     repo = _repo(tmp_path)
     spec, want = _qualification(repo, monkeypatch, **changes)
@@ -271,9 +328,20 @@ def test_a_partial_or_failing_set_and_malformed_or_swapped_bytes_are_refused(tmp
 
 def _g2(repo: Path, **changes) -> tuple[dict, dict]:
     pinned = {rel: f"hex:{i}" for i, rel in enumerate(m2c.PINNED_FILES)}
-    g2 = {"schema": m2c.G2_SCHEMA, "passes": True, "pinned": pinned, "cases_sha256": m2c.SEALED_CASES_SHA256, "counts": list(m2c.G2_COUNTS),
-          "registry_hash": "hex:r", "input_target_usd": "0.012288", "head": "git:" + _git(repo, "rev-parse", "HEAD"),
-          "rehearsal": {"passes": True}, "budget": {"budget_gates": {"passes": True}}, "probe": {"passes": True}, **changes}
+    g2 = {
+        "schema": m2c.G2_SCHEMA,
+        "passes": True,
+        "pinned": pinned,
+        "cases_sha256": m2c.SEALED_CASES_SHA256,
+        "counts": list(m2c.G2_COUNTS),
+        "registry_hash": "hex:r",
+        "input_target_usd": "0.012288",
+        "head": "git:" + _git(repo, "rev-parse", "HEAD"),
+        "rehearsal": {"passes": True},
+        "budget": {"budget_gates": {"passes": True}},
+        "probe": {"passes": True},
+        **changes,
+    }
     return g2, {"digests": pinned}
 
 
@@ -283,8 +351,13 @@ def test_g2_binds_the_qualifications_source_candidate_and_cases(tmp_path):
     qualification = {"head": "git:" + _git(repo, "rev-parse", "HEAD")}
     g2, gate = _g2(repo)
     m2c.verify_g2(repo, g2, gate, qualification, want)
-    for change, match in (({"passes": False}, "passing"), ({"counts": [36, 25, 11]}, "another schedule"), ({"registry_hash": "hex:old"}, "another candidate"),
-                          ({"probe": {"passes": False}}, "over-ceiling probe"), ({"pinned": {}}, "ran another")):
+    for change, match in (
+        ({"passes": False}, "passing"),
+        ({"counts": [36, 25, 11]}, "another schedule"),
+        ({"registry_hash": "hex:old"}, "another candidate"),
+        ({"probe": {"passes": False}}, "over-ceiling probe"),
+        ({"pinned": {}}, "ran another"),
+    ):
         bad, gate = _g2(repo, **change)
         with pytest.raises(m2c.LaunchRefused, match=match):
             m2c.verify_g2(repo, bad, gate, qualification, want)
@@ -298,23 +371,47 @@ def test_the_preflight_refuses_another_file_registry_or_tariff(tmp_path, monkeyp
     from optimus_model_policy.binding import trusted_snapshot
 
     digests = {rel: m2b._file_sha(ROOT / rel) for rel in m2c.PINNED_FILES}  # noqa: SLF001
-    gate = {"g2_counts": list(m2c.G2_COUNTS), "digests": digests, "registry_hash": m2b._registry(trusted_snapshot()), "tariff": m2b.tariff_record()}  # noqa: SLF001
-    assert m2c.preflight(CASES, gate=gate, snapshot=trusted_snapshot(), repository=ROOT, q_config=Q_CONFIG, release="base").attempts_max == 12
-    for change, match in (({"digests": {**digests, m2c.CASES: "hex:0"}}, "is not the gate's"), ({"registry_hash": "hex:0"}, "registry"),
-                          ({"tariff": {}}, "tariff"), ({"g2_counts": [36, 25, 11]}, "counts")):
+    gate = {
+        "g2_counts": list(m2c.G2_COUNTS),
+        "digests": digests,
+        "registry_hash": m2b._registry(trusted_snapshot()),
+        "tariff": m2b.tariff_record(),
+    }  # noqa: SLF001
+    assert (
+        m2c.preflight(CASES, gate=gate, snapshot=trusted_snapshot(), repository=ROOT, q_config=Q_CONFIG, release="base").attempts_max == 12
+    )
+    for change, match in (
+        ({"digests": {**digests, m2c.CASES: "hex:0"}}, "is not the gate's"),
+        ({"registry_hash": "hex:0"}, "registry"),
+        ({"tariff": {}}, "tariff"),
+        ({"g2_counts": [36, 25, 11]}, "counts"),
+    ):
         with pytest.raises(m2c.LaunchRefused, match=match):
             m2c.preflight(CASES, gate={**gate, **change}, snapshot=trusted_snapshot(), repository=ROOT, q_config=Q_CONFIG, release="base")
 
 
 # --- G2's own checks -------------------------------------------------------------------------------------------------------------
 
+
 def _rehearsal_row(case_id, arm, *, sent=True, pack="hex:p", terminal="settled", prefix=500):
-    return {"case_id": case_id, "arm": arm, "sent": sent, "pack_sha256": pack if arm != "N" else None, "terminal": terminal,
-            "cache_prefix_chars": prefix if sent else None}
+    return {
+        "case_id": case_id,
+        "arm": arm,
+        "sent": sent,
+        "pack_sha256": pack if arm != "N" else None,
+        "terminal": terminal,
+        "cache_prefix_chars": prefix if sent else None,
+    }
 
 
 def _budget_row(case_id, *, u_complete=True, f_complete=True):
-    return {"case_id": case_id, "arms": {"BU": {"complete": u_complete, "pack_sha256": f"hex:{case_id}-u"}, "F": {"complete": f_complete, "pack_sha256": f"hex:{case_id}-f"}}}
+    return {
+        "case_id": case_id,
+        "arms": {
+            "BU": {"complete": u_complete, "pack_sha256": f"hex:{case_id}-u"},
+            "F": {"complete": f_complete, "pack_sha256": f"hex:{case_id}-f"},
+        },
+    }
 
 
 def _good():
@@ -324,7 +421,15 @@ def _good():
         budget.append(_budget_row(case_id, u_complete=not over))
         for arm in m2c.G2_ORDERS[case_id]:
             refused = over and arm in {"N", "U"}
-            rows.append(_rehearsal_row(case_id, arm, sent=not refused, pack=f"hex:{case_id}-{arm.lower()}", terminal="expected_zero_call" if refused else "settled"))
+            rows.append(
+                _rehearsal_row(
+                    case_id,
+                    arm,
+                    sent=not refused,
+                    pack=f"hex:{case_id}-{arm.lower()}",
+                    terminal="expected_zero_call" if refused else "settled",
+                )
+            )
     return {"rows": rows}, budget, [{"revision": "git:s", "map_chars": 400}]
 
 
@@ -344,6 +449,7 @@ def test_g2_checks_the_budget_packs_the_overflow_refusals_and_the_primed_map():
 
 # --- scoring identity ------------------------------------------------------------------------------------------------------------
 
+
 def test_the_scorer_reads_the_m2c_cases_their_allowances_and_holds_on_673():
     cases = m2c.verify_cases((ROOT / m2c.CASES).read_bytes())
     assert cases.sha256 == m2c.SEALED_CASES_SHA256 and cases.allowance[("QB3", "U")] == 0 and cases.allowance[("QB1", "U")] == 1
@@ -356,10 +462,14 @@ def test_the_scorer_reads_the_m2c_cases_their_allowances_and_holds_on_673():
     m2b_hold = {**hold, "operator_hold": {**hold["operator_hold"], "authority": FABLE.replace("673", "548")}}
     assert sc.answer_verdict(sc.FAIL, m2b_hold, identity, sc.material_claims(case), cases.authority)[0] == sc.FAIL
     other = sc.audit_identity(case, "F", release="q-base-0002", answer="a", cases_sha256=cases.sha256)
-    assert sc.answer_verdict(sc.PASS, {"identity": other}, identity, sc.material_claims(case), cases.authority) == (sc.PENDING_AUDIT, "mismatched")
+    assert sc.answer_verdict(sc.PASS, {"identity": other}, identity, sc.material_claims(case), cases.authority) == (
+        sc.PENDING_AUDIT,
+        "mismatched",
+    )
 
 
 # --- dispatch --------------------------------------------------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("phase", ["gate", "paid"])
 def test_an_m2c_config_runs_the_m2c_launcher_and_a_refusal_raises(tmp_path, monkeypatch, phase):
@@ -387,7 +497,9 @@ def test_g2_refuses_without_its_release_before_anything_starts(tmp_path, monkeyp
 def test_g2_refuses_an_unclean_tree_before_anything_starts(tmp_path, monkeypatch):
     """Plan 12.15 CP2 (Fable 5.2, should-fix 2): G2's report stamps HEAD as the tested source, so uncommitted changes refuse it first."""
     real = m2b._git  # noqa: SLF001
-    monkeypatch.setattr(m2b, "_git", lambda repository, *args: " M src/optimus/a.py" if args[:1] == ("status",) else real(repository, *args))
+    monkeypatch.setattr(
+        m2b, "_git", lambda repository, *args: " M src/optimus/a.py" if args[:1] == ("status",) else real(repository, *args)
+    )
     monkeypatch.setattr(m2b, "provisioned", lambda *a, **k: pytest.fail("provisioned from an unclean tree"))
     with pytest.raises(m2c.LaunchRefused, match="clean checkout"):
         m2c.run_gate({"authorization": "operator, test"}, ROOT, tmp_path / "g2.json")

@@ -37,7 +37,9 @@ def _routed_answer(gateway_id: str) -> GatewayResponse:
         GatewayRouteAttempt(attempt=1, gateway_request_id=f"{gateway_id}-1", outcome="not_sent"),
         GatewayRouteAttempt(attempt=2, gateway_request_id=gateway_id, outcome="completed"),
     )
-    return GatewayResponse(output_text="An answer.", gateway_usage=_usage(gateway_id), raw={}, finish_reason="stop", route_attempts=attempts)
+    return GatewayResponse(
+        output_text="An answer.", gateway_usage=_usage(gateway_id), raw={}, finish_reason="stop", route_attempts=attempts
+    )
 
 
 class _TransportLost(Exception):
@@ -66,7 +68,9 @@ class OrderedGateway:
 
 
 def _chat(sid: str, tmp_path: Path) -> AgentRunRequest:
-    return AgentRunRequest(run_id=f"{sid}:1", session_id=sid, task="A question?", workspace_root=tmp_path, execution_mode=ExecutionMode.CHAT)
+    return AgentRunRequest(
+        run_id=f"{sid}:1", session_id=sid, task="A question?", workspace_root=tmp_path, execution_mode=ExecutionMode.CHAT
+    )
 
 
 def _run_two(tmp_path, behaviour, order, *, abandon: str | None = None):

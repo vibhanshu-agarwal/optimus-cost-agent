@@ -34,7 +34,9 @@ _SETTINGS = OptimusGatewaySettings.from_env({"OPTIMUS_GATEWAY_URL": "http://127.
 
 
 def _config(digest: str) -> EmbeddingConfig:
-    return EmbeddingConfig(model="test/model", source="test", revision="abc", licence="MIT", dimensions=8, max_input_tokens=16, artifact_sha256=digest)
+    return EmbeddingConfig(
+        model="test/model", source="test", revision="abc", licence="MIT", dimensions=8, max_input_tokens=16, artifact_sha256=digest
+    )
 
 
 def _artifact(root: Path) -> Path:
@@ -46,7 +48,12 @@ def _artifact(root: Path) -> Path:
 
 def test_every_input_that_changes_a_records_meaning_changes_the_scope() -> None:
     def scope(project: str = "p", worktree: str = "w", branch: str = "main", embedding: str = "e", parser: str = "1") -> str:
-        return index_scope(ProjectRegistration(project, 1, f"git:{project}", worktree, created=False), branch=branch, embedding=embedding, parser_version=parser)
+        return index_scope(
+            ProjectRegistration(project, 1, f"git:{project}", worktree, created=False),
+            branch=branch,
+            embedding=embedding,
+            parser_version=parser,
+        )
 
     variants = [scope(), scope(project="q"), scope(worktree="x"), scope(branch="other"), scope(embedding="f"), scope(parser="2")]
     assert len(set(variants)) == len(variants)
@@ -188,7 +195,11 @@ def test_a_folder_the_listing_could_not_read_is_counted(tmp_path: Path, monkeypa
     source = _source(tmp_path)
     assert [item.path for item in source.files()] == ["b.py", "locked/a.py"] and source.unreachable() == 0
     real = os.scandir
-    monkeypatch.setattr(file_policy.os, "scandir", lambda path: (_ for _ in ()).throw(PermissionError(path)) if os.path.basename(path) == "locked" else real(path))
+    monkeypatch.setattr(
+        file_policy.os,
+        "scandir",
+        lambda path: (_ for _ in ()).throw(PermissionError(path)) if os.path.basename(path) == "locked" else real(path),
+    )
     assert [item.path for item in source.files()] == ["b.py"] and source.unreachable() == 1
 
 
@@ -217,7 +228,9 @@ def test_disk_facts_count_a_file_too_large_to_index(tmp_path: Path) -> None:
 
 def _committed(root: Path) -> Path:
     def git(*args: str) -> None:
-        subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], capture_output=True, check=True)
+        subprocess.run(
+            ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], capture_output=True, check=True
+        )
 
     root.mkdir(parents=True)
     git("init", "-q")
@@ -290,7 +303,14 @@ def test_git_answers_while_the_acp_reader_is_waiting_on_stdin(tmp_path: Path) ->
     assert git is not None
     subprocess.run([git, "init", "-q", "-b", "proof", str(tmp_path)], check=True)
     env = child_keyring.environment({**os.environ, "PYTHONPATH": str(Path(memory_workspace.__file__).parents[2])})
-    child = subprocess.Popen([sys.executable, "-c", _READER_IS_WAITING, str(tmp_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    child = subprocess.Popen(
+        [sys.executable, "-c", _READER_IS_WAITING, str(tmp_path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
     try:
         assert child.stdout is not None
         line: list[str] = []

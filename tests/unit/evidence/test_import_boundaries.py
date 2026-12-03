@@ -34,11 +34,7 @@ SECURITY_ROOT = REPO_ROOT / "src" / "optimus_security"
 
 def _python_files(root: Path) -> list[Path]:
     pathspec = root.relative_to(REPO_ROOT).as_posix()
-    return [
-        path
-        for path in tracked_repository_files(REPO_ROOT, pathspecs=(pathspec,))
-        if path.suffix == ".py"
-    ]
+    return [path for path in tracked_repository_files(REPO_ROOT, pathspecs=(pathspec,)) if path.suffix == ".py"]
 
 
 def _module_root(name: str | None) -> str | None:
@@ -77,9 +73,7 @@ def _has_dynamic_import(tree: ast.AST) -> bool:
             for alias in node.names:
                 if alias.name == "importlib" or alias.name.startswith("importlib."):
                     return True
-        if isinstance(node, ast.ImportFrom) and node.module and (
-            node.module == "importlib" or node.module.startswith("importlib.")
-        ):
+        if isinstance(node, ast.ImportFrom) and node.module and (node.module == "importlib" or node.module.startswith("importlib.")):
             return True
         if isinstance(node, ast.Call):
             func = node.func
@@ -184,9 +178,7 @@ class _BlockDeployablesFinder:
 def test_isolated_import_blocks_deployables_and_loads_models() -> None:
     # Unload portable modules and temporarily unload deployables so the blocker runs.
     portable = {
-        name: sys.modules.pop(name)
-        for name in list(sys.modules)
-        if name == "evidence_handoff" or name.startswith("evidence_handoff.")
+        name: sys.modules.pop(name) for name in list(sys.modules) if name == "evidence_handoff" or name.startswith("evidence_handoff.")
     }
     deployables = {
         name: sys.modules.pop(name)

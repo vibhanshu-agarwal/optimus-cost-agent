@@ -35,9 +35,7 @@ def _write_valid_lifecycle_a_relay(relay_a: Path) -> None:
 
 
 def _write_minimal_lifecycle_b_relay(relay_b: Path) -> None:
-    (relay_b / "zed-to-agent.bin").write_bytes(
-        b'{"jsonrpc":"2.0","id":9,"method":"session/load","params":{"sessionId":"session-a"}}\n'
-    )
+    (relay_b / "zed-to-agent.bin").write_bytes(b'{"jsonrpc":"2.0","id":9,"method":"session/load","params":{"sessionId":"session-a"}}\n')
     (relay_b / "agent-to-zed.bin").write_bytes(b'{"jsonrpc":"2.0","id":9,"result":{}}\n')
 
 
@@ -142,10 +140,7 @@ def default_report(manifest: dict[str, Any]) -> str:
     finding = manifest["finding"]
     reason = manifest.get("indeterminate_reason")
     if finding == "INDETERMINATE":
-        return (
-            f"Finding: INDETERMINATE / {reason}. "
-            "No captured session/load exchange. This is not a finding about Zed.\n"
-        )
+        return f"Finding: INDETERMINATE / {reason}. No captured session/load exchange. This is not a finding about Zed.\n"
     return f"Finding: {finding}. Captured sanitized session/load exchange is recorded in the manifest.\n"
 
 
@@ -309,9 +304,7 @@ def test_report_must_not_describe_normal_non_advertisement_as_zed_finding(tmp_pa
     assert main(["--manifest", str(path)]) == 1
 
 
-def test_optional_relay_child_stderr_excerpt_is_backward_compatible_and_bounded(
-    tmp_path: Path, capsys: object
-) -> None:
+def test_optional_relay_child_stderr_excerpt_is_backward_compatible_and_bounded(tmp_path: Path, capsys: object) -> None:
     # No optional field remains accepted byte-for-byte.
     path = write_manifest(tmp_path / "no-field", valid_manifest(finding="REACHABLE"))
     assert main(["--manifest", str(path)]) == 0

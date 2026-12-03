@@ -128,8 +128,14 @@ class Slot:
         data = json.loads((root / "slot.json").read_text(encoding="utf-8"))
         if "redis_db" not in data:
             raise SlotError(f"{root / 'slot.json'} names no redis_db (prepared before #748 step 4): add one, run scripts, re-approve")
-        slot = cls(root=root, gateway_port=int(data["gateway_port"]), stub_port=int(data["stub_port"]),
-                   seed_commit=str(data["seed_commit"]), redis_db=data["redis_db"], features=tuple(sorted(data.get("features", []))))
+        slot = cls(
+            root=root,
+            gateway_port=int(data["gateway_port"]),
+            stub_port=int(data["stub_port"]),
+            seed_commit=str(data["seed_commit"]),
+            redis_db=data["redis_db"],
+            features=tuple(sorted(data.get("features", []))),
+        )
         if not re.fullmatch(r"[0-9a-f]{40}", slot.seed_commit):
             raise SlotError("slot.json seed_commit is not a full commit id")
         return slot
@@ -168,10 +174,14 @@ class Slot:
         dot_git = self.workspace / ".git"
         if dot_git.is_symlink() or os.path.isjunction(dot_git) or not dot_git.is_dir():
             raise SlotError(f"{dot_git} is not a plain folder; refusing to reset")
-        top, git_dir, common = git(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"], self.workspace).splitlines()
+        top, git_dir, common = git(
+            ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"], self.workspace
+        ).splitlines()
         if not (_same_path(Path(top), self.workspace) and _same_path(Path(git_dir), dot_git) and _same_path(Path(common), dot_git)):
             raise SlotError(f"git resolves {self.workspace} to {top} / {git_dir} / {common}; refusing to reset")
-        tracked = git(["ls-files", "-z"], self.workspace).split("\0") + git(["ls-tree", "-r", "-z", "--name-only", self.seed_commit], self.workspace).split("\0")
+        tracked = git(["ls-files", "-z"], self.workspace).split("\0") + git(
+            ["ls-tree", "-r", "-z", "--name-only", self.seed_commit], self.workspace
+        ).split("\0")
         if any(name.split("/", 1)[0].casefold() == ".optimus" for name in tracked if name):
             raise SlotError(".optimus is tracked in the slot workspace; refusing to reset (it holds the launch audit)")
 
@@ -185,7 +195,9 @@ class Slot:
 
     def _client(self, database: int) -> redis.Redis:
         """The server the launch connects to (its OPTIMUS_REDIS_URL host and port), on one database."""
-        return redis.Redis(host="127.0.0.1", port=REDIS_PORT, db=database, socket_timeout=10, socket_connect_timeout=5, decode_responses=True)
+        return redis.Redis(
+            host="127.0.0.1", port=REDIS_PORT, db=database, socket_timeout=10, socket_connect_timeout=5, decode_responses=True
+        )
 
     def verify_redis(self) -> None:
         """Before the run's custody is read: something must answer on the launch's Redis address, and it must prove it is
@@ -334,7 +346,9 @@ def main(argv: list[str] | None = None) -> int:
         write_scripts(slot, Path(sys.executable).parent)
     else:
         slot = prepare(args.root, index=args.index, scripts_dir=Path(sys.executable).parent)
-    print(f"slot ready: {slot.root}\noperator: run {slot.root / 'approve.cmd'} in an interactive terminal, then add {slot.root} to TEST_ACP_SUITE_SLOT")
+    print(
+        f"slot ready: {slot.root}\noperator: run {slot.root / 'approve.cmd'} in an interactive terminal, then add {slot.root} to TEST_ACP_SUITE_SLOT"
+    )
     return 0
 
 

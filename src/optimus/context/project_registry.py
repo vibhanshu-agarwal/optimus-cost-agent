@@ -107,7 +107,7 @@ class ProjectRegistry:
             raise ProjectRegistryError("CORRUPT", f"the registry cannot be read (errno {exc.errno})") from None
         try:
             data = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except UnicodeDecodeError, json.JSONDecodeError:
             raise ProjectRegistryError("CORRUPT", "the registry is not valid JSON; recover it before use") from None
         if not _well_formed(data):
             raise ProjectRegistryError("CORRUPT", "the registry does not match its schema; recover it before use")

@@ -71,9 +71,7 @@ class AgentToolbox:
             mcp_permission_broker=mcp_permission_broker,
         )
 
-    def read_file(
-        self, path: str | Path, *, requested: str | None = None, newline: str | None = None
-    ) -> tuple[str, AgentToolCall]:
+    def read_file(self, path: str | Path, *, requested: str | None = None, newline: str | None = None) -> tuple[str, AgentToolCall]:
         """Read one file after the guard allows it. ``requested`` is the model's workspace-relative path as given, so the
         guard judges it beside the resolved target; an unresolvable target is denied through the guard, never read.
         ``newline=""`` returns the text with its line endings untranslated (an EDIT's base, #407)."""
@@ -137,11 +135,15 @@ class AgentToolbox:
         started = time.monotonic()
         text = tools.run(request.tool, request.argument)
         milliseconds = round((time.monotonic() - started) * 1000)
-        return text, AgentToolCall(
-            tool_name=self.index_tool_name(request),
-            summary=f"{request.tool} {request.argument[:80]}: {text.count(chr(10)) + 1} lines in {milliseconds} ms",
-            authorization_outcome=result.verdict.value,
-        ), result.reason
+        return (
+            text,
+            AgentToolCall(
+                tool_name=self.index_tool_name(request),
+                summary=f"{request.tool} {request.argument[:80]}: {text.count(chr(10)) + 1} lines in {milliseconds} ms",
+                authorization_outcome=result.verdict.value,
+            ),
+            result.reason,
+        )
 
     def write_file(
         self,

@@ -50,8 +50,9 @@ def start_redis() -> Iterator[Callable[[], tuple[str, int]]]:
 
     def start() -> tuple[str, int]:
         name, port = f"optimus-test-480-{uuid.uuid4().hex[:8]}", _free_port()
-        subprocess.run([docker, "run", "-d", "--name", name, "-p", f"127.0.0.1:{port}:6379", "redis:8"],
-                       capture_output=True, check=True, timeout=60)
+        subprocess.run(
+            [docker, "run", "-d", "--name", name, "-p", f"127.0.0.1:{port}:6379", "redis:8"], capture_output=True, check=True, timeout=60
+        )
         names.append(name)
         deadline = time.monotonic() + 15
         while True:

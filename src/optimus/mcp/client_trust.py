@@ -179,18 +179,14 @@ class ClientMcpDurableStore:
     def entry_key(self, workspace_digest: str, server_name: str, identity_fingerprint: str) -> str:
         return f"client-mcp:{workspace_digest}:{server_name}:{identity_fingerprint}"
 
-    def read(
-        self, workspace_digest: str, server_name: str, identity_fingerprint: str
-    ) -> ClientMcpDurableRecord | None:
+    def read(self, workspace_digest: str, server_name: str, identity_fingerprint: str) -> ClientMcpDurableRecord | None:
         with self._key() as hmac_key:
             return self._read(workspace_digest, server_name, identity_fingerprint, hmac_key=hmac_key)
 
     def _read(
         self, workspace_digest: str, server_name: str, identity_fingerprint: str, *, hmac_key: bytes
     ) -> ClientMcpDurableRecord | None:
-        raw = self._keyring.get_password(
-            self.service_name, self.entry_key(workspace_digest, server_name, identity_fingerprint)
-        )
+        raw = self._keyring.get_password(self.service_name, self.entry_key(workspace_digest, server_name, identity_fingerprint))
         if raw is None:
             return None
         try:
@@ -253,9 +249,7 @@ class ClientMcpLeaseAuthority:
             effect_ceiling="non_mutating",
         )
 
-    def lookup_durable(
-        self, workspace_digest: str, server_name: str, identity_fingerprint: str
-    ) -> ClientMcpDurableRecord | None:
+    def lookup_durable(self, workspace_digest: str, server_name: str, identity_fingerprint: str) -> ClientMcpDurableRecord | None:
         return self._store.read(workspace_digest, server_name, identity_fingerprint)
 
 
@@ -269,9 +263,7 @@ def write_client_mcp_durable_from_fingerprint(
 ) -> ClientMcpDurableRecord:
     """CLI-only writer: bind exactly the derived fingerprint for the reviewed identity."""
     expected = compute_identity_fingerprint(identity, hmac_key=store._hmac_key)
-    if len(expected) != len(rendered_fingerprint) or not hmac.compare_digest(
-        expected, rendered_fingerprint
-    ):
+    if len(expected) != len(rendered_fingerprint) or not hmac.compare_digest(expected, rendered_fingerprint):
         raise ClientMcpTrustError("IDENTITY_MISMATCH")
     record = ClientMcpDurableRecord.build(
         workspace_digest=workspace_digest,

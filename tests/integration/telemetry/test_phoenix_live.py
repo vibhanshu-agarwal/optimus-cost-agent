@@ -80,10 +80,7 @@ def _wait_for_phoenix_health(base_url: str) -> None:
         except OSError as exc:
             last_error = exc
         time.sleep(_HEALTH_POLL_SECONDS)
-    pytest.fail(
-        f"Phoenix health endpoint at {base_url}/healthz did not become ready "
-        f"within {_HEALTH_TIMEOUT_SECONDS}s ({last_error})."
-    )
+    pytest.fail(f"Phoenix health endpoint at {base_url}/healthz did not become ready within {_HEALTH_TIMEOUT_SECONDS}s ({last_error}).")
 
 
 @pytest.fixture

@@ -120,9 +120,7 @@ def test_classify_module_exports_validate_and_classify() -> None:
         ),
     ],
 )
-def test_determinate_outcomes_and_indeterminate_fallback(
-    claims: tuple[EvidenceClaim, ...], expected: Outcome
-) -> None:
+def test_determinate_outcomes_and_indeterminate_fallback(claims: tuple[EvidenceClaim, ...], expected: Outcome) -> None:
     classification = _classification()
     result = classification.classify(
         context=_context(),

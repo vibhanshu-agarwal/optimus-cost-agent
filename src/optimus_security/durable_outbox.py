@@ -130,11 +130,20 @@ def _canonical(document: Mapping[str, Any]) -> bytes:
 
 def frame(stream_id: str, sequence: int, prev: str, payload: Mapping[str, Any], *, event_id: str | None = None) -> Record:
     body = _canonical(
-        {"stream": stream_id, "seq": sequence, "event_id": event_id or uuid.uuid4().hex, "schema": SCHEMA_VERSION, "prev": prev, "payload": payload}
+        {
+            "stream": stream_id,
+            "seq": sequence,
+            "event_id": event_id or uuid.uuid4().hex,
+            "schema": SCHEMA_VERSION,
+            "prev": prev,
+            "payload": payload,
+        }
     )
     digest = hashlib.sha256(body).hexdigest()
     document = json.loads(body)
-    return Record(stream_id, sequence, document["event_id"], prev, digest, document["payload"], digest.encode("ascii") + b" " + body + b"\n")
+    return Record(
+        stream_id, sequence, document["event_id"], prev, digest, document["payload"], digest.encode("ascii") + b" " + body + b"\n"
+    )
 
 
 def parse_line(line: bytes) -> Record:
@@ -228,8 +237,9 @@ def _base(placed: list[tuple[str, Record]]) -> tuple[int, str]:
     return (placed[-1][1].sequence, placed[-1][1].digest) if placed else (0, GENESIS)
 
 
-def _place(record: Record, stream_id: str, placed: list[tuple[str, Record]], *, opens_segment: bool, after_damage: bool,
-           ack: Ack | None) -> str:
+def _place(
+    record: Record, stream_id: str, placed: list[tuple[str, Record]], *, opens_segment: bool, after_damage: bool, ack: Ack | None
+) -> str:
     """Why ``record`` cannot follow ``placed`` (an empty string when it can). A valid gap truncates ``placed`` in
     place; an invalid one changes nothing."""
     if record.stream_id != stream_id:
@@ -275,21 +285,30 @@ def follows(record: Record, base_sequence: int, base_digest: str) -> str:
     after that prefix, never retract a committed record."""
     if record.payload.get("kind") == GAP_KIND:
         first, last = record.payload.get("unconfirmed_from"), record.payload.get("unconfirmed_to")
-        if not (type(first) is int and type(last) is int and first == base_sequence + 1 and first <= last + 1 and record.sequence == last + 1):
+        if not (
+            type(first) is int and type(last) is int and first == base_sequence + 1 and first <= last + 1 and record.sequence == last + 1
+        ):
             return "sequence"
     elif record.sequence != base_sequence + 1:
         return "sequence"
     return "" if record.prev == base_digest else "chain"
 
 
-def _scan(stream_id: str, names: list[str], placed: list[tuple[str, Record]], damage: list[Damage],
-          tail: tuple[str, Record] | None) -> StreamScan:
+def _scan(
+    stream_id: str, names: list[str], placed: list[tuple[str, Record]], damage: list[Damage], tail: tuple[str, Record] | None
+) -> StreamScan:
     segments = []
     for name in names:
         sequences = [record.sequence for segment, record in placed if segment == name]
         segments.append(SegmentScan(name, sequences[0] if sequences else None, sequences[-1] if sequences else None))
-    return StreamScan(stream_id, tuple(record for _, record in placed), tuple(segments), tuple(damage),
-                      tail[1] if tail else None, tail[0] if tail else None)
+    return StreamScan(
+        stream_id,
+        tuple(record for _, record in placed),
+        tuple(segments),
+        tuple(damage),
+        tail[1] if tail else None,
+        tail[0] if tail else None,
+    )
 
 
 def _lock(handle: BinaryIO) -> None:
@@ -582,8 +601,14 @@ class OutboxWriter:
 
     _POLL_SECONDS = 0.05
 
-    def __init__(self, root: Path, *, queue_records: int = QUEUE_RECORDS, segment_bytes: int = SEGMENT_BYTES,
-                 on_failure: Callable[[str], None] | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        queue_records: int = QUEUE_RECORDS,
+        segment_bytes: int = SEGMENT_BYTES,
+        on_failure: Callable[[str], None] | None = None,
+    ) -> None:
         self._writer = StreamWriter(root, segment_bytes=segment_bytes)
         self._queue: queue.Queue[tuple[Mapping[str, Any], str | None, Ticket]] = queue.Queue(maxsize=queue_records)
         self._stats = WriterStats()

@@ -48,6 +48,7 @@ def _host(provisioned: Provisioned, tmp_path: Path, project: str, repo: Path) ->
         recovery.written(action, item)
         if action in ("withdraw", "tombstone"):
             backups.withdrawn(item)
+
     store.guard, store.written = recovery.recovery_required, written
     commands = mc.MemoryCommands(store, trusted=True, sanitize=lambda v: v, recovery=recovery, workspace=repo, backups=backups)
     return store, recovery, backups, commands
@@ -65,8 +66,7 @@ def test_drive_independence_stays_unknown_until_the_store_is_bound(provisioned: 
     assert assessed["domain"] == "unknown" and "memory store" in assessed["reason"], assessed
 
 
-def test_restore_applies_newer_deletions(provisioned: Provisioned, tmp_path: Path,
-                                                                           backup_root: Path) -> None:
+def test_restore_applies_newer_deletions(provisioned: Provisioned, tmp_path: Path, backup_root: Path) -> None:
     repo, project = _workspace(tmp_path), _project()
     store, recovery, backups, commands = _host(provisioned, tmp_path, project, repo)
     rule = _go(commands, "/remember Never push to main.").notices[0][0]
@@ -153,8 +153,9 @@ def test_a_backup_succeeds_while_another_writer_commits_continuously(provisioned
     _go(commands, "/memory export")
     _go(commands, f"/memory backup configure {backup_root}")
     _go(commands, "/remember One more rule, so the copy is exported again.")
-    writer = mc.MemoryCommands(host(_service(provisioned, tmp_path / "journal-writer"), project, owner="host-2"), trusted=True,
-                               sanitize=lambda v: v)
+    writer = mc.MemoryCommands(
+        host(_service(provisioned, tmp_path / "journal-writer"), project, owner="host-2"), trusted=True, sanitize=lambda v: v
+    )
     stop = threading.Event()
     wrote: list[int] = []
 

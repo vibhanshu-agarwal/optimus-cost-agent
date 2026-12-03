@@ -25,9 +25,7 @@ class GoldenTaskSuiteReport:
     @property
     def failure_summary(self) -> str:
         failures = [
-            f"{evaluation.task.task_id}: {'; '.join(evaluation.failures)}"
-            for evaluation in self.evaluations
-            if not evaluation.passed
+            f"{evaluation.task.task_id}: {'; '.join(evaluation.failures)}" for evaluation in self.evaluations if not evaluation.passed
         ]
         return "all golden tasks passed" if not failures else " | ".join(failures)
 
@@ -63,6 +61,4 @@ def evaluate_golden_task_suite(
                     actual_final_state=evaluation.result.actual_final_state,
                 )
             )
-    return GoldenTaskSuiteReport(
-        evaluations=tuple(evaluations)
-    )
+    return GoldenTaskSuiteReport(evaluations=tuple(evaluations))

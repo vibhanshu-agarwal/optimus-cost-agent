@@ -28,13 +28,23 @@ from tests.unit.context.test_memory_recovery import LOCK_FAULTS, fault_platform_
 
 
 def _settings(**overrides: Any) -> dict[str, Any]:
-    return {"image": "redis@sha256:" + "a" * 64, "container": "test-memory-store", "volume": "test-memory-data", "host": "127.0.0.1",
-            "port": 6398, "user": "optimus-memory", "maxmemory_mb": 128, "admission_ceiling_mb": 96, **overrides}
+    return {
+        "image": "redis@sha256:" + "a" * 64,
+        "container": "test-memory-store",
+        "volume": "test-memory-data",
+        "host": "127.0.0.1",
+        "port": 6398,
+        "user": "optimus-memory",
+        "maxmemory_mb": 128,
+        "admission_ceiling_mb": 96,
+        **overrides,
+    }
 
 
 def _run(tmp_path: Path, keyring: Any = None, confirm: Any = lambda _d: True, **overrides: Any) -> Path:
-    return memory_setup.run_store_setup(tmp_path, keyring_backend=keyring or FakeKeyring(), confirm=confirm, defaults=_settings(**overrides),
-                                        lock_root=tmp_path)
+    return memory_setup.run_store_setup(
+        tmp_path, keyring_backend=keyring or FakeKeyring(), confirm=confirm, defaults=_settings(**overrides), lock_root=tmp_path
+    )
 
 
 def _stored_password(keyring: Any, path: Path) -> str | None:
@@ -109,7 +119,10 @@ def _unavailable_path(tmp_path: Path, backend: Any) -> None:
     _literal, config, _refusal = sc.read(_run(tmp_path / "configured").parent)
     assert config is not None
     service = memory_store.build_memory_store_service(config, keyring_backend=backend, hmac_key=b"k" * 32)
-    assert service.handle(b'{"op":"capabilities"}', deadline=time.monotonic() + 1) == (503, msc.error_body("MEMORY_STORE_CREDENTIAL_MISSING"))
+    assert service.handle(b'{"op":"capabilities"}', deadline=time.monotonic() + 1) == (
+        503,
+        msc.error_body("MEMORY_STORE_CREDENTIAL_MISSING"),
+    )
 
 
 def test_the_keyring_librarys_no_backend_configures_nothing(tmp_path: Path) -> None:
@@ -153,10 +166,30 @@ def test_the_shipped_store_defaults_are_a_valid_configuration() -> None:
 
 @pytest.mark.parametrize(
     "change",
-    [{"password": "secret"},  # pragma: allowlist secret - synthetic test fixture
-     {"host": "10.0.0.1"}, {"image": "redis:8"}, {"resource": "BAD resource"}, {"port": 0}, {"schema_version": 2},
-     {"maxmemory_mb": 1}, {"admission_ceiling_mb": 128}, {"admission_ceiling_mb": 0}, {"acl_sha256": "short"}],
-    ids=["a-password", "remote-host", "mutable-tag", "bad-resource", "bad-port", "schema", "memory", "no-reserve", "no-ceiling", "acl-digest"],
+    [
+        {"password": "secret"},  # pragma: allowlist secret - synthetic test fixture
+        {"host": "10.0.0.1"},
+        {"image": "redis:8"},
+        {"resource": "BAD resource"},
+        {"port": 0},
+        {"schema_version": 2},
+        {"maxmemory_mb": 1},
+        {"admission_ceiling_mb": 128},
+        {"admission_ceiling_mb": 0},
+        {"acl_sha256": "short"},
+    ],
+    ids=[
+        "a-password",
+        "remote-host",
+        "mutable-tag",
+        "bad-resource",
+        "bad-port",
+        "schema",
+        "memory",
+        "no-reserve",
+        "no-ceiling",
+        "acl-digest",
+    ],
 )
 def test_anything_but_the_documented_shape_is_refused(tmp_path: Path, change: dict[str, Any]) -> None:
     path = _run(tmp_path)
@@ -192,14 +225,37 @@ def test_a_swapped_acl_file_is_a_conflict_before_docker(tmp_path: Path) -> None:
 
 
 def _manifest(store: str | None, index: str | None = None) -> str:
-    return lm.serialize_gateway_child_manifest(lm.build_gateway_child_manifest(
-        workspace_digest="a" * 64, security_snapshot_digest="b" * 64, provider="openrouter", base_url="http://127.0.0.1:9/v1", bind_host="127.0.0.1",
-        bind_port=8765, provider_api_key="k", shared_secret="s", hmac_key=b"h" * 32, policy_version="P", memory_index=index, memory_store=store))
+    return lm.serialize_gateway_child_manifest(
+        lm.build_gateway_child_manifest(
+            workspace_digest="a" * 64,
+            security_snapshot_digest="b" * 64,
+            provider="openrouter",
+            base_url="http://127.0.0.1:9/v1",
+            bind_host="127.0.0.1",
+            bind_port=8765,
+            provider_api_key="k",
+            shared_secret="s",
+            hmac_key=b"h" * 32,
+            policy_version="P",
+            memory_index=index,
+            memory_store=store,
+        )
+    )
 
 
 def _verify(serialized: str, store: str | None, index: str | None = None) -> lm.GatewayChildManifest:
-    return lm.verify_gateway_child_manifest(serialized, hmac_key=b"h" * 32, provider="openrouter", base_url="http://127.0.0.1:9/v1", provider_api_key="k",
-                                            shared_secret="s", bind_host="127.0.0.1", bind_port=8765, memory_index=index, memory_store=store)
+    return lm.verify_gateway_child_manifest(
+        serialized,
+        hmac_key=b"h" * 32,
+        provider="openrouter",
+        base_url="http://127.0.0.1:9/v1",
+        provider_api_key="k",
+        shared_secret="s",
+        bind_host="127.0.0.1",
+        bind_port=8765,
+        memory_index=index,
+        memory_store=store,
+    )
 
 
 def test_the_manifest_binds_the_store_literal_both_ways() -> None:
@@ -213,7 +269,10 @@ def test_the_manifest_binds_the_store_literal_both_ways() -> None:
 def test_the_store_and_index_literals_are_bound_independently() -> None:
     both = _verify(_manifest("store", "index"), "store", "index")
     assert (both.memory_store, both.memory_index) == ("store", "index")
-    assert both.schema_version == lm.MANIFEST_SCHEMA_VERSION + lm.MANIFEST_MEMORY_INDEX_VERSION_OFFSET + lm.MANIFEST_MEMORY_STORE_VERSION_OFFSET
+    assert (
+        both.schema_version
+        == lm.MANIFEST_SCHEMA_VERSION + lm.MANIFEST_MEMORY_INDEX_VERSION_OFFSET + lm.MANIFEST_MEMORY_STORE_VERSION_OFFSET
+    )
     with pytest.raises(lm.LaunchManifestError):
         _verify(_manifest("store", "index"), "index", "store")
 
@@ -232,8 +291,19 @@ def test_a_store_field_with_the_wrong_version_is_corrupt() -> None:
 
 
 def _identity(store: str | None) -> gi.GatewayIdentity:
-    return gi.compose_identity(provider="openrouter", base_url="http://x", provider_api_key="k", shared_secret="s", composition=gi.COMPOSITION_STANDARD,
-                               model_registry=None, stage_c_envelope=None, accounting=None, tool_environ={}, hmac_key=b"h" * 32, memory_store=store)
+    return gi.compose_identity(
+        provider="openrouter",
+        base_url="http://x",
+        provider_api_key="k",
+        shared_secret="s",
+        composition=gi.COMPOSITION_STANDARD,
+        model_registry=None,
+        stage_c_envelope=None,
+        accounting=None,
+        tool_environ={},
+        hmac_key=b"h" * 32,
+        memory_store=store,
+    )
 
 
 def test_a_gateway_serving_another_store_is_not_compatible() -> None:
@@ -245,14 +315,35 @@ def test_a_gateway_serving_another_store_is_not_compatible() -> None:
 
 # Plan 12.10's identity (main at 71d1c1e) for these inputs: a launch without a store must keep it byte for byte.
 _BASELINE_DIGEST = "1fb4d21165100a912a9f6db3262bfbd542ff1bf2a5281eecb758a4cd5eb1b5e0"  # pragma: allowlist secret
-_BASELINE_FIELDS = ["accounting", "composition", "gateway_key", "memory_index", "provider", "registry", "stage_c", "tool_policy", "upstream",
-                    "upstream_credential"]
+_BASELINE_FIELDS = [
+    "accounting",
+    "composition",
+    "gateway_key",
+    "memory_index",
+    "provider",
+    "registry",
+    "stage_c",
+    "tool_policy",
+    "upstream",
+    "upstream_credential",
+]
 
 
 def _baseline_inputs(**extra: Any) -> gi.GatewayIdentity:
-    return gi.compose_identity(provider="openrouter", base_url="https://upstream.test/api/v1/", provider_api_key="upstream-key",  # pragma: allowlist secret
-                               shared_secret="gateway-key", composition="ordinary", model_registry="registry:x", stage_c_envelope=None,  # pragma: allowlist secret
-                               accounting="accounting:y", tool_environ={}, hmac_key=b"k" * 32, memory_index="index:z", **extra)
+    return gi.compose_identity(
+        provider="openrouter",
+        base_url="https://upstream.test/api/v1/",
+        provider_api_key="upstream-key",  # pragma: allowlist secret
+        shared_secret="gateway-key",
+        composition="ordinary",
+        model_registry="registry:x",
+        stage_c_envelope=None,  # pragma: allowlist secret
+        accounting="accounting:y",
+        tool_environ={},
+        hmac_key=b"k" * 32,
+        memory_index="index:z",
+        **extra,
+    )
 
 
 def test_without_a_store_the_identity_is_the_one_before_plan_12_11() -> None:
@@ -293,12 +384,28 @@ def test_a_launch_expects_what_the_gateway_it_starts_serves_with_a_store(monkeyp
     password = _stored_password(keyring, path)
     assert password
     key = b"test-memory-store-hmac-key-32-by"
-    secret, api_key, base_url = "shared-secret-value", "sk-or-test-key", "http://127.0.0.1:9/stub/v1"  # pragma: allowlist secret - synthetic test fixture
+    secret, api_key, base_url = (
+        "shared-secret-value",
+        "sk-or-test-key",
+        "http://127.0.0.1:9/stub/v1",
+    )  # pragma: allowlist secret - synthetic test fixture
     provenance = CredentialProvenance(CredentialLayer.ENVIRONMENT, "test")
-    credentials = ProviderCredentialResolution(secrets=ProviderSecrets(provider="openrouter", model_provider_api_key=api_key, base_url=base_url),
-                                               provider_provenance=provenance, api_key_provenance=provenance, base_url_provenance=provenance)
-    inputs: dict[str, Any] = {"gateway_url": "http://127.0.0.1:8765", "provider_credentials": credentials, "shared_secret": secret, "manifest_hmac_key": key,
-                              "system_env": {}, "config_root": tmp_path, "approved_memory_store": literal, "model_registry": trusted_approval_literal()}
+    credentials = ProviderCredentialResolution(
+        secrets=ProviderSecrets(provider="openrouter", model_provider_api_key=api_key, base_url=base_url),
+        provider_provenance=provenance,
+        api_key_provenance=provenance,
+        base_url_provenance=provenance,
+    )
+    inputs: dict[str, Any] = {
+        "gateway_url": "http://127.0.0.1:8765",
+        "provider_credentials": credentials,
+        "shared_secret": secret,
+        "manifest_hmac_key": key,
+        "system_env": {},
+        "config_root": tmp_path,
+        "approved_memory_store": literal,
+        "model_registry": trusted_approval_literal(),
+    }
     expected = local_infra.expected_gateway_identity(**inputs)
     assert expected is not None
     without = local_infra.expected_gateway_identity(**{**inputs, "approved_memory_store": None})
@@ -325,8 +432,14 @@ def test_a_launch_expects_what_the_gateway_it_starts_serves_with_a_store(monkeyp
     monkeypatch.setattr(local_infra.subprocess, "Popen", popen)
     monkeypatch.setattr(local_infra, "_tcp_reachable", reachable)
     monkeypatch.setattr(local_infra, "verify_local_gateway", lambda *_a, **_k: None)
-    local_infra.ensure_local_gateway(**inputs, workspace_digest="a" * 64, security_snapshot_digest="b" * 64, policy_version="P9.99-v1",
-                                     runtime_root=tmp_path / "runtime", expected_identity=expected)
+    local_infra.ensure_local_gateway(
+        **inputs,
+        workspace_digest="a" * 64,
+        security_snapshot_digest="b" * 64,
+        policy_version="P9.99-v1",
+        runtime_root=tmp_path / "runtime",
+        expected_identity=expected,
+    )
     assert "--memory-store-root" in spawned["argv"] and "--memory-index-root" not in spawned["argv"]
     assert password not in " ".join(spawned["argv"]) and password not in " ".join(spawned["env"].values())
 
@@ -358,7 +471,9 @@ def test_a_launch_expects_what_the_gateway_it_starts_serves_with_a_store(monkeyp
     assert configs[0].memory_store is not None and configs[0].memory_index is None
 
 
-def test_a_gateway_given_an_unsigned_store_root_refuses_to_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_gateway_given_an_unsigned_store_root_refuses_to_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """A store root the manifest does not bind is refused, so a swapped configuration cannot be served."""
     path = _run(tmp_path)
     key = b"test-memory-store-hmac-key-32-by"
@@ -372,10 +487,22 @@ def test_a_gateway_given_an_unsigned_store_root_refuses_to_start(monkeypatch: py
             return base64.urlsafe_b64encode(key).decode("ascii") if name == "hmac_integrity_key" else None
 
     monkeypatch.setattr(gateway_main, "_keyring_module", Keyring())
-    manifest = lm.serialize_gateway_child_manifest(lm.build_gateway_child_manifest(
-        workspace_digest="a" * 64, security_snapshot_digest="b" * 64, provider="openrouter", base_url="http://127.0.0.1:9/v1", bind_host="127.0.0.1",
-        bind_port=8765, provider_api_key="k", shared_secret="s", hmac_key=key, policy_version="P", model_registry=trusted_approval_literal()))
-    argv =["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", manifest, "--memory-store-root", str(path.parent)]
+    manifest = lm.serialize_gateway_child_manifest(
+        lm.build_gateway_child_manifest(
+            workspace_digest="a" * 64,
+            security_snapshot_digest="b" * 64,
+            provider="openrouter",
+            base_url="http://127.0.0.1:9/v1",
+            bind_host="127.0.0.1",
+            bind_port=8765,
+            provider_api_key="k",
+            shared_secret="s",
+            hmac_key=key,
+            policy_version="P",
+            model_registry=trusted_approval_literal(),
+        )
+    )
+    argv = ["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", manifest, "--memory-store-root", str(path.parent)]
     assert gateway_main.main(argv) == 2
     assert "MANIFEST_MEMORY_STORE_MISMATCH" in capsys.readouterr().err
 
@@ -388,7 +515,9 @@ def test_each_config_root_keeps_its_own_password(tmp_path: Path) -> None:
     assert first.credential_name != second.credential_name
     for name, config in (("first", first), ("second", second)):  # each root's password still matches its own ACL
         password = keyring.get_password(sc.KEYRING_SERVICE, config.credential_name)
-        assert password and hashlib.sha256(password.encode()).hexdigest() in (sc.memory_store_root(tmp_path / name) / sc.ACL_NAME).read_text("utf-8")
+        assert password and hashlib.sha256(password.encode()).hexdigest() in (
+            sc.memory_store_root(tmp_path / name) / sc.ACL_NAME
+        ).read_text("utf-8")
     kept = keyring.get_password(sc.KEYRING_SERVICE, second.credential_name)
     keyring.delete_password(sc.KEYRING_SERVICE, first.credential_name)
     assert keyring.get_password(sc.KEYRING_SERVICE, second.credential_name) == kept
@@ -480,8 +609,9 @@ def _race(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, locked: bool) -> t
     def setup(name: str) -> None:
         try:
             start.wait()
-            memory_setup.run_store_setup(tmp_path / name, keyring_backend=vault, confirm=lambda _d: True, defaults=_settings(),
-                                         lock_root=tmp_path / "runtime")
+            memory_setup.run_store_setup(
+                tmp_path / name, keyring_backend=vault, confirm=lambda _d: True, defaults=_settings(), lock_root=tmp_path / "runtime"
+            )
         except BaseException as exc:  # noqa: BLE001 - reported below, in the test's own thread
             failures.append(exc)
 
@@ -495,7 +625,9 @@ def _race(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, locked: bool) -> t
     for name in ("first", "second"):
         path = sc.memory_store_root(tmp_path / name) / sc.CONFIG_NAME
         password = _stored_password(vault, path)
-        kept.append(bool(password) and hashlib.sha256((password or "").encode()).hexdigest() in (path.parent / sc.ACL_NAME).read_text("utf-8"))
+        kept.append(
+            bool(password) and hashlib.sha256((password or "").encode()).hexdigest() in (path.parent / sc.ACL_NAME).read_text("utf-8")
+        )
     return vault, log, kept
 
 
@@ -537,8 +669,12 @@ def test_another_process_holding_the_lock_keeps_a_setup_out(monkeypatch: pytest.
     monkeypatch.setattr(memory_setup, "_SETUP_LOCK_SECONDS", 0.2)
     keyring = FakeKeyring()
     # The child inherits this environment whole, so a census run's hook reaches it (#534 review 6).
-    child = subprocess.Popen([sys.executable, "-c", _HOLD_LOCK, str(tmp_path / "locks" / memory_setup._SETUP_LOCK)], stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, text=True)
+    child = subprocess.Popen(
+        [sys.executable, "-c", _HOLD_LOCK, str(tmp_path / "locks" / memory_setup._SETUP_LOCK)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
     try:
         assert child.stdout is not None and child.stdin is not None
         ready: list[str] = []
@@ -566,7 +702,9 @@ def test_a_lock_fault_is_reported_as_itself_not_as_another_setup(monkeypatch: py
     fault_platform_lock(monkeypatch, number)
     monkeypatch.setattr(memory_setup, "_SETUP_LOCK_SECONDS", 30.0)  # a retried fault would wait this out
     keyring = FakeKeyring()
-    with pytest.raises(memory_setup.MemorySetupError, match=rf"was not stored: The lock file memory-setup\.lock could not be taken \(errno {number}\)"):
+    with pytest.raises(
+        memory_setup.MemorySetupError, match=rf"was not stored: The lock file memory-setup\.lock could not be taken \(errno {number}\)"
+    ):
         _run(tmp_path, keyring)
     assert sc.config_literal(sc.memory_store_root(tmp_path)) is None and not keyring._store
 
@@ -585,7 +723,9 @@ def test_a_failed_unlock_after_the_write_does_not_undo_the_setup(monkeypatch: py
 
 
 @pytest.mark.parametrize("store", [True, False])
-def test_memory_setup_from_the_terminal_locks_in_the_per_user_runtime_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: bool) -> None:
+def test_memory_setup_from_the_terminal_locks_in_the_per_user_runtime_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: bool
+) -> None:
     """#529: every config root's setup must take one lock, so the command passes the per-user runtime root, never the config root."""
     from types import SimpleNamespace
 
@@ -618,7 +758,14 @@ def test_a_setup_that_cannot_take_the_lock_configures_nothing(monkeypatch: pytes
 
 def _store_document(**changes: Any) -> dict[str, Any]:
     settings = memory_setup.shipped_store_defaults()
-    return {"schema_version": 1, "resource": "optimus-memory-store-test", "credential_name": "n", "acl_sha256": "0" * 64, **settings, **changes}
+    return {
+        "schema_version": 1,
+        "resource": "optimus-memory-store-test",
+        "credential_name": "n",
+        "acl_sha256": "0" * 64,
+        **settings,
+        **changes,
+    }
 
 
 def test_old_store_bytes_still_parse_and_mean_strength_ranking_off(tmp_path: Path) -> None:
@@ -635,14 +782,18 @@ def test_v2_carries_the_strength_ranking_flag(enabled: bool) -> None:
     assert sc._parse(json.dumps(document).encode()).strength_ranking_enabled is enabled
 
 
-@pytest.mark.parametrize("document", [
-    _store_document(schema_version=2, strength_ranking_enabled=1),
-    _store_document(schema_version=2, strength_ranking_enabled="true"),
-    _store_document(schema_version=2, strength_ranking_enabled=None),
-    _store_document(schema_version=2),
-    _store_document(strength_ranking_enabled=False),  # v1 never carries it
-    _store_document(schema_version=3, strength_ranking_enabled=False),
-], ids=["int", "string", "null", "v2-without", "v1-with", "v3"])
+@pytest.mark.parametrize(
+    "document",
+    [
+        _store_document(schema_version=2, strength_ranking_enabled=1),
+        _store_document(schema_version=2, strength_ranking_enabled="true"),
+        _store_document(schema_version=2, strength_ranking_enabled=None),
+        _store_document(schema_version=2),
+        _store_document(strength_ranking_enabled=False),  # v1 never carries it
+        _store_document(schema_version=3, strength_ranking_enabled=False),
+    ],
+    ids=["int", "string", "null", "v2-without", "v1-with", "v3"],
+)
 def test_a_bad_flag_or_a_mixed_shape_is_refused(document: dict[str, Any]) -> None:
     with pytest.raises(sc.MemoryStoreConfigError):
         sc._parse(json.dumps(document).encode())

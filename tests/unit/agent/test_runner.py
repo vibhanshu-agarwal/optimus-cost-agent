@@ -290,7 +290,7 @@ def test_agent_mode_with_approval_can_write_single_file(tmp_path):
     target = tmp_path / "example.py"
     target.write_text("def f():\n    return 1\n", encoding="utf-8")
     runner = AgentRunner(
-        gateway_client=FakeGatewayClient("WRITE example.py\ndef f():\n    \"\"\"Return one.\"\"\"\n    return 1\n"),
+        gateway_client=FakeGatewayClient('WRITE example.py\ndef f():\n    """Return one."""\n    return 1\n'),
         model="glm-5.2",
     )
 
@@ -322,14 +322,7 @@ def test_agent_mode_with_approval_can_write_single_file(tmp_path):
 def test_approved_agent_run_executes_write_after_read_directive(tmp_path):
     target = tmp_path / "example.py"
     target.write_text("def f():\n    return 1\n", encoding="utf-8")
-    plan_text = (
-        "READ example.py\n"
-        'WRITE example.py\n'
-        '"""Module doc."""\n\n'
-        "def f():\n"
-        '    """Return one."""\n'
-        "    return 1\n"
-    )
+    plan_text = 'READ example.py\nWRITE example.py\n"""Module doc."""\n\ndef f():\n    """Return one."""\n    return 1\n'
     runner = AgentRunner(gateway_client=FakeGatewayClient(plan_text), model="glm-5.2")
     plan_result = runner.run(
         AgentRunRequest(
@@ -358,13 +351,7 @@ def test_approved_agent_run_executes_write_after_read_directive(tmp_path):
 def test_approved_agent_run_executes_bulleted_read_and_write_directives(tmp_path):
     target = tmp_path / "example.py"
     target.write_text("def f():\n    return 1\n", encoding="utf-8")
-    plan_text = (
-        "- READ example.py\n"
-        "WRITE example.py\n"
-        "def f():\n"
-        '    """Updated."""\n'
-        "    return 1\n"
-    )
+    plan_text = '- READ example.py\nWRITE example.py\ndef f():\n    """Updated."""\n    return 1\n'
     runner = AgentRunner(gateway_client=FakeGatewayClient(plan_text), model="glm-5.2")
     plan_result = runner.run(
         AgentRunRequest(
@@ -523,7 +510,7 @@ def test_approved_agent_run_reports_expired_or_unknown_plan_without_replanning(t
 def test_agent_mode_rejects_approval_for_different_plan(tmp_path):
     target = tmp_path / "example.py"
     target.write_text("def f():\n    return 1\n", encoding="utf-8")
-    gateway = FakeGatewayClient("WRITE example.py\ndef f():\n    \"\"\"Return one.\"\"\"\n    return 1\n")
+    gateway = FakeGatewayClient('WRITE example.py\ndef f():\n    """Return one."""\n    return 1\n')
     runner = AgentRunner(
         gateway_client=gateway,
         model="glm-5.2",
@@ -1049,12 +1036,7 @@ def test_unknown_planning_cost_terminates_without_plan_or_usage_row(tmp_path):
 
 
 def test_missing_path_can_reach_gateway_for_create_task(tmp_path):
-    gateway = FakeGatewayClient(
-        "WRITE new/module.py\n"
-        '"""New module."""\n\n'
-        "def create():\n"
-        '    return "ok"\n'
-    )
+    gateway = FakeGatewayClient('WRITE new/module.py\n"""New module."""\n\ndef create():\n    return "ok"\n')
     runner = AgentRunner(gateway_client=gateway, model="glm-5.2")
 
     result = runner.run(
@@ -1068,7 +1050,6 @@ def test_missing_path_can_reach_gateway_for_create_task(tmp_path):
 
     assert len(gateway.calls) == 1
     assert result.status is AgentRunStatus.AWAITING_APPROVAL
-
 
 
 class _FlushCountingEventSink:
@@ -1181,7 +1162,7 @@ def test_run_with_telemetry_fanout_isolates_gateway_trace_failure_from_agent_res
         batch_size=100,
     )
     runner = AgentRunner(
-        gateway_client=FakeGatewayClient("WRITE example.py\ndef f():\n    \"\"\"Return one.\"\"\"\n    return 1\n"),
+        gateway_client=FakeGatewayClient('WRITE example.py\ndef f():\n    """Return one."""\n    return 1\n'),
         model="glm-5.2",
         event_sink=fanout,
     )
@@ -1275,8 +1256,13 @@ def test_run_with_telemetry_fanout_preserves_completed_result_when_jsonl_fails(t
 
         def export(self, events):
             self.batches.append(events)
-            return {"trace_batch_id": f"batch-{len(self.batches)}", "trace_ids": [],
-                    "delivery_state": "delivered", "retry_count": 0, "final_disposition": "delivered"}
+            return {
+                "trace_batch_id": f"batch-{len(self.batches)}",
+                "trace_ids": [],
+                "delivery_state": "delivered",
+                "retry_count": 0,
+                "final_disposition": "delivered",
+            }
 
     target = tmp_path / "example.py"
     target.write_text("def f():\n    return 1\n", encoding="utf-8")
@@ -1286,7 +1272,8 @@ def test_run_with_telemetry_fanout_preserves_completed_result_when_jsonl_fails(t
     fanout = TelemetryFanout(jsonl_writer=writer, redis_sink=redis_events.append, gateway_exporter=exporter, batch_size=1)
     runner = AgentRunner(
         gateway_client=FakeGatewayClient('WRITE example.py\ndef f():\n    """Return one."""\n    return 1\n'),
-        model="glm-5.2", event_sink=fanout,
+        model="glm-5.2",
+        event_sink=fanout,
     )
     common = dict(run_id="run-1", task="Add a docstring to example.py", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path)
     plan_result = runner.run(AgentRunRequest(**common))
@@ -1308,9 +1295,12 @@ def test_run_with_telemetry_fanout_preserves_completed_result_when_jsonl_fails(t
     monkeypatch.setattr(writer, "append", fail_completed_event)
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="optimus.telemetry.fanout"):
-        result = runner.run(AgentRunRequest(
-            **common, approval=AgentApproval(approved=True, approval_id="approval-1", plan_hash=plan_result.plan_hash),
-        ))
+        result = runner.run(
+            AgentRunRequest(
+                **common,
+                approval=AgentApproval(approved=True, approval_id="approval-1", plan_hash=plan_result.plan_hash),
+            )
+        )
 
     assert result.status is AgentRunStatus.COMPLETED
     assert result.mutation_count == 1
@@ -1324,7 +1314,10 @@ def test_run_with_telemetry_fanout_preserves_completed_result_when_jsonl_fails(t
     assert len(fanout.local_sink_failures) == 1
     failure = fanout.local_sink_failures[0]
     assert (failure.sink, failure.event_kind, failure.reason_code, failure.exception_type) == (
-        "jsonl", "agent_run", "telemetry_sink_raised", "OSError",
+        "jsonl",
+        "agent_run",
+        "telemetry_sink_raised",
+        "OSError",
     )
     warnings = [record for record in caplog.records if record.name == "optimus.telemetry.fanout"]
     assert len(warnings) == 1
@@ -1526,7 +1519,9 @@ def _failing_resolve(monkeypatch, error: BaseException) -> None:
     monkeypatch.setattr(Path, "resolve", resolve)
 
 
-@pytest.mark.parametrize("error", [OSError("simulated resolution failure"), RuntimeError("simulated symlink loop")], ids=["oserror", "runtimeerror"])
+@pytest.mark.parametrize(
+    "error", [OSError("simulated resolution failure"), RuntimeError("simulated symlink loop")], ids=["oserror", "runtimeerror"]
+)
 def test_an_unresolvable_plan_read_target_is_denied_through_the_audited_guard(tmp_path, monkeypatch, error):
     workspace = _runtime_workspace(tmp_path)
     (workspace / "src" / "unresolvable.py").write_text(RUNTIME_SENTINEL, encoding="utf-8")
@@ -1541,7 +1536,9 @@ def test_an_unresolvable_plan_read_target_is_denied_through_the_audited_guard(tm
     assert "path.unresolved.read" in _blocked(guard)
 
 
-@pytest.mark.parametrize("error", [OSError("simulated resolution failure"), RuntimeError("simulated symlink loop")], ids=["oserror", "runtimeerror"])
+@pytest.mark.parametrize(
+    "error", [OSError("simulated resolution failure"), RuntimeError("simulated symlink loop")], ids=["oserror", "runtimeerror"]
+)
 def test_an_unresolvable_plan_read_target_is_denied_after_approval_too(tmp_path, monkeypatch, error):
     workspace = _runtime_workspace(tmp_path)
     (workspace / "src" / "unresolvable.py").write_text(RUNTIME_SENTINEL, encoding="utf-8")
@@ -1635,7 +1632,9 @@ def test_a_planner_ranged_read_of_the_runtime_tree_stops_and_never_reaches_the_m
     assert "path.runtime.read" in _blocked(guard)
 
 
-@pytest.mark.parametrize("error", [OSError("simulated resolution failure"), RuntimeError("simulated symlink loop")], ids=["oserror", "runtimeerror"])
+@pytest.mark.parametrize(
+    "error", [OSError("simulated resolution failure"), RuntimeError("simulated symlink loop")], ids=["oserror", "runtimeerror"]
+)
 def test_an_unresolvable_planner_ranged_read_stops_through_the_audited_guard(tmp_path, monkeypatch, error):
     workspace = _runtime_workspace(tmp_path)
     (workspace / "src" / "unresolvable.py").write_text(RUNTIME_SENTINEL, encoding="utf-8")
@@ -1773,6 +1772,7 @@ def test_an_ordinary_file_symlink_into_the_runtime_tree_is_denied_by_its_resolve
 @pytest.mark.parametrize("composition", ["default", "injected_clock", "supplied_store"])
 def test_expired_fallback_approval_never_executes_or_replans(tmp_path, monkeypatch, composition):
     import optimus.agent.runner as runner_module
+
     now = [1000]
     monkeypatch.setattr(runner_module, "_epoch_ms", lambda: now[0])
     target = tmp_path / "example.py"
@@ -1788,7 +1788,9 @@ def test_expired_fallback_approval_never_executes_or_replans(tmp_path, monkeypat
     planned = runner.run(request)
     assert planned.status is AgentRunStatus.AWAITING_APPROVAL
     now[0] = 3_601_000
-    approved = request.model_copy(update={"approval": AgentApproval(approved=True, approval_id="expiry-approval", plan_hash=planned.plan_hash)})
+    approved = request.model_copy(
+        update={"approval": AgentApproval(approved=True, approval_id="expiry-approval", plan_hash=planned.plan_hash)}
+    )
     result = runner.run(approved)
     assert result.status is AgentRunStatus.FAILED
     assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED"
@@ -1800,8 +1802,13 @@ def test_explicit_falsey_store_keeps_ownership_of_the_planned_record(tmp_path):
     class SuppliedStore(InMemoryAgentStateStore):
         def __bool__(self):
             return False
+
     store = SuppliedStore(clock_ms=lambda: 1000)
-    runner = AgentRunner(gateway_client=FakeGatewayClient("WRITE example.py\nplanned\n"), model="glm-5.2", state_store=store, clock_ms=lambda: 1000)
-    result = runner.run(AgentRunRequest(run_id="supplied-run", task="plan only", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path))
+    runner = AgentRunner(
+        gateway_client=FakeGatewayClient("WRITE example.py\nplanned\n"), model="glm-5.2", state_store=store, clock_ms=lambda: 1000
+    )
+    result = runner.run(
+        AgentRunRequest(run_id="supplied-run", task="plan only", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path)
+    )
     assert result.status is AgentRunStatus.AWAITING_APPROVAL
     assert store.load_plan(run_id="supplied-run", plan_hash=result.plan_hash).plan_text == result.output_text

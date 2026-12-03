@@ -31,7 +31,9 @@ def _windows_shaped(monkeypatch):
     from tools.evidence_gather_support import plan117_current_client_collector as col
 
     if sys.platform != "win32":
-        monkeypatch.setattr(col, "_canonical_text", lambda text: c.canonicalize_windows_path("Z:\\" + "\\".join(PurePosixPath(text).parts[1:])))
+        monkeypatch.setattr(
+            col, "_canonical_text", lambda text: c.canonicalize_windows_path("Z:\\" + "\\".join(PurePosixPath(text).parts[1:]))
+        )
 
 
 @pytest.fixture
@@ -75,7 +77,17 @@ class Bundle:
 
     def run(self, capsys, *, manifest=None, attestation=None, root=None):
         capsys.readouterr()
-        code = verifier.main(["--manifest", str(manifest or self.manifest), "--attestation", str(attestation or self.attestation), "--bundle-root", str(root or self.root)], checkout_root=self.checkout)
+        code = verifier.main(
+            [
+                "--manifest",
+                str(manifest or self.manifest),
+                "--attestation",
+                str(attestation or self.attestation),
+                "--bundle-root",
+                str(root or self.root),
+            ],
+            checkout_root=self.checkout,
+        )
         out, err = capsys.readouterr()
         return code, json.loads(out) if out.strip() else None, err
 
@@ -102,8 +114,11 @@ class Bundle:
             {"locator": "manifest.json", "sha256": c.sha256_hex(manifest_bytes), "size_bytes": len(manifest_bytes)},
             {"locator": "redaction-report.json", "sha256": c.sha256_hex(report_bytes), "size_bytes": len(report_bytes)},
         ]
-        attestation["receipt"].update(sanitized_manifest_sha256=c.sha256_hex(manifest_bytes), redaction_report_sha256=c.sha256_hex(report_bytes),
-                                      derivatives=[{"locator": "manifest.json", "sha256": c.sha256_hex(manifest_bytes)}])
+        attestation["receipt"].update(
+            sanitized_manifest_sha256=c.sha256_hex(manifest_bytes),
+            redaction_report_sha256=c.sha256_hex(report_bytes),
+            derivatives=[{"locator": "manifest.json", "sha256": c.sha256_hex(manifest_bytes)}],
+        )
         attestation["receipt_sha256"] = c.sha256_hex(c.canonical_json_bytes(attestation["receipt"]))
         self.write(self.attestation, attestation)
 
@@ -113,7 +128,13 @@ def test_promoted_accepted_bundle_verifies_with_private_roots_absent(tmp_path, m
     assert not (tmp_path / "private").exists()
     code, out, _ = bundle.run(capsys)
     assert code == 0
-    assert out == {"integrity": "verified", "failures": [], "disposition": D.ACCEPTED_CURRENT_CLIENT_GATE.value, "reasons": [], "derived_reachability": "ZERO_ENTRY_UNREACHABLE"}
+    assert out == {
+        "integrity": "verified",
+        "failures": [],
+        "disposition": D.ACCEPTED_CURRENT_CLIENT_GATE.value,
+        "reasons": [],
+        "derived_reachability": "ZERO_ENTRY_UNREACHABLE",
+    }
 
 
 @pytest.mark.skipif(os.name != "nt", reason="requires native Windows sharing semantics")
@@ -130,6 +151,7 @@ def test_windows_promotion_with_a_held_attestation(tmp_path, monkeypatch, capsys
     files = {}
 
     with ExitStack() as handle:
+
         def observe(operation):
             def move(source, destination):
                 source = Path(source)
@@ -142,6 +164,7 @@ def test_windows_promotion_with_a_held_attestation(tmp_path, monkeypatch, capsys
                 assert contents == files
                 sources.append(source)
                 operation(source, destination)
+
             return move
 
         def wait(seconds):
@@ -167,9 +190,20 @@ def test_windows_promotion_with_a_held_attestation(tmp_path, monkeypatch, capsys
             assert (sources[0] / col.ATTESTATION_NAME).read_bytes() == files[col.ATTESTATION_NAME]
 
     if release:
-        assert verifier.main(["--manifest", str(final / col.SANITIZED_NAME),
-                              "--attestation", str(final / col.ATTESTATION_NAME),
-                              "--bundle-root", str(final)], checkout_root=pipeline.checkout) == 0
+        assert (
+            verifier.main(
+                [
+                    "--manifest",
+                    str(final / col.SANITIZED_NAME),
+                    "--attestation",
+                    str(final / col.ATTESTATION_NAME),
+                    "--bundle-root",
+                    str(final),
+                ],
+                checkout_root=pipeline.checkout,
+            )
+            == 0
+        )
 
 
 @pytest.mark.parametrize(
@@ -182,8 +216,9 @@ def test_windows_promotion_with_a_held_attestation(tmp_path, monkeypatch, capsys
     ],
     ids=["sharing-violation", "unrelated-denial", "destination-appears", "posix-single-attempt"],
 )
-def test_promotion_rename_refusal(tmp_path, monkeypatch, capsys, windows_shaped_paths,
-                                  platform, winerror, collision, expected_waits, expected_code):
+def test_promotion_rename_refusal(
+    tmp_path, monkeypatch, capsys, windows_shaped_paths, platform, winerror, collision, expected_waits, expected_code
+):
     pipeline = Pipeline(tmp_path, monkeypatch)
     pipeline.through_classify()
     assert pipeline.redact() == 0
@@ -212,11 +247,20 @@ def test_promotion_rename_refusal(tmp_path, monkeypatch, capsys, windows_shaped_
             final.mkdir()
             destination_id = final.stat().st_ino
 
-    monkeypatch.setattr(col, "os", SimpleNamespace(**(vars(os) | {
-        "name": platform,
-        "rename": lambda source, destination: observe("rename", source, destination),
-        "replace": lambda source, destination: observe("replace", source, destination),
-    })))
+    monkeypatch.setattr(
+        col,
+        "os",
+        SimpleNamespace(
+            **(
+                vars(os)
+                | {
+                    "name": platform,
+                    "rename": lambda source, destination: observe("rename", source, destination),
+                    "replace": lambda source, destination: observe("replace", source, destination),
+                }
+            )
+        ),
+    )
     monkeypatch.setattr(col, "time", SimpleNamespace(sleep=wait))
     capsys.readouterr()
     assert pipeline.redact(receipt) == 2
@@ -229,7 +273,6 @@ def test_promotion_rename_refusal(tmp_path, monkeypatch, capsys, windows_shaped_
         assert destination_id == final.stat().st_ino and not list(final.iterdir())
     else:
         assert not final.exists()
-
 
 
 @pytest.mark.parametrize("arm_id", [c.ARM_A_PRIME, "r_refusal"])
@@ -246,7 +289,6 @@ def test_duplicate_members_keep_positive_reopen_evidence(tmp_path, arm_id, posit
     assert result["disposition"] == D.ZERO_ENTRY_REACHABLE_STOP.value
     assert result["integrity"] == "failed"
     assert "manifest_not_strict_json" in result["failures"]
-
 
 
 def test_duplicate_members_preserve_expected_prompted_exemption(tmp_path):
@@ -281,7 +323,11 @@ def test_integrity_failure_never_masks_a_stop_signal(tmp_path, monkeypatch, caps
 
 @pytest.mark.parametrize("captured_reopen", [False, True])
 def test_attestation_decoder_refusal_preserves_manifest_disposition(
-    tmp_path, monkeypatch, capsys, windows_shaped_paths, captured_reopen,
+    tmp_path,
+    monkeypatch,
+    capsys,
+    windows_shaped_paths,
+    captured_reopen,
 ):
     bundle = Bundle(tmp_path, monkeypatch, host_mod.FakeHostOptions(reopen_load_arm="a_prime" if captured_reopen else None))
     attestation = bundle.attestation.read_text(encoding="utf-8")
@@ -302,7 +348,9 @@ def test_attestation_decoder_refusal_preserves_manifest_disposition(
 def test_altered_promoted_bytes_fail(tmp_path, monkeypatch, capsys, windows_shaped_paths, target):
     bundle = Bundle(tmp_path, monkeypatch)
     path = getattr(bundle, target)
-    path.write_bytes(path.read_bytes().replace(b'"session_load":0', b'"session_load":1', 1) if target == "manifest" else path.read_bytes() + b"\n")
+    path.write_bytes(
+        path.read_bytes().replace(b'"session_load":0', b'"session_load":1', 1) if target == "manifest" else path.read_bytes() + b"\n"
+    )
     code, out, _ = bundle.run(capsys)
     assert code == 2 and out["integrity"] == "failed"
 
@@ -311,8 +359,20 @@ def test_altered_promoted_bytes_fail(tmp_path, monkeypatch, capsys, windows_shap
     "mutation,failure",
     [
         (lambda a: a["receipt"].update(verdict="conditional"), "receipt_digest_mismatch"),
-        (lambda a: (a["receipt"].update(verdict="rejecting"), a.update(receipt_sha256=c.sha256_hex(c.canonical_json_bytes(a["receipt"])))), "receipt_not_accepting"),
-        (lambda a: (a["receipt"].update(run_id="p117v5-run-0009"), a.update(receipt_sha256=c.sha256_hex(c.canonical_json_bytes(a["receipt"])))), "receipt_binding_mismatch"),
+        (
+            lambda a: (
+                a["receipt"].update(verdict="rejecting"),
+                a.update(receipt_sha256=c.sha256_hex(c.canonical_json_bytes(a["receipt"]))),
+            ),
+            "receipt_not_accepting",
+        ),
+        (
+            lambda a: (
+                a["receipt"].update(run_id="p117v5-run-0009"),
+                a.update(receipt_sha256=c.sha256_hex(c.canonical_json_bytes(a["receipt"]))),
+            ),
+            "receipt_binding_mismatch",
+        ),
         (lambda a: a.update(mapping_sha256="0" * 64), "receipt_binding_mismatch"),
         (lambda a: a["gate"].update(disposition=D.ACCEPTED_CURRENT_CLIENT_GATE.value, reasons=[]), None),
         (lambda a: a.update(evidence_kind="acpx-restart"), "unsupported_evidence_kind"),
@@ -403,7 +463,6 @@ def test_bundle_cannot_register_itself(tmp_path, monkeypatch, capsys, windows_sh
     assert code == 2 and "run_not_registered" in out["failures"]
 
 
-
 @pytest.mark.parametrize(
     ("current_path", "historical_path"),
     [
@@ -412,7 +471,12 @@ def test_bundle_cannot_register_itself(tmp_path, monkeypatch, capsys, windows_sh
     ],
 )
 def test_one_historical_trust_input_cannot_validate_current_evidence(
-    tmp_path, monkeypatch, capsys, windows_shaped_paths, current_path, historical_path,
+    tmp_path,
+    monkeypatch,
+    capsys,
+    windows_shaped_paths,
+    current_path,
+    historical_path,
 ):
     bundle = Bundle(tmp_path, monkeypatch)
     (bundle.checkout / current_path).write_bytes((Path(__file__).resolve().parents[3] / historical_path).read_bytes())
@@ -524,7 +588,9 @@ def test_an_unreadable_derivative_cannot_hide_a_stop_manifest(tmp_path, monkeypa
     assert out["disposition"] == D.ZERO_ENTRY_REACHABLE_STOP.value
 
 
-@pytest.mark.parametrize("name", [Path(p).name for p in (col.APPROVED_RUNS_RELATIVE, col.SCENARIO_RELATIVE, col.DESCRIPTOR_FIXTURE_RELATIVE)])
+@pytest.mark.parametrize(
+    "name", [Path(p).name for p in (col.APPROVED_RUNS_RELATIVE, col.SCENARIO_RELATIVE, col.DESCRIPTOR_FIXTURE_RELATIVE)]
+)
 def test_unreadable_trust_inputs_cannot_hide_a_stop_manifest(tmp_path, monkeypatch, capsys, windows_shaped_paths, name):
     bundle = Bundle(tmp_path, monkeypatch, host_mod.FakeHostOptions(reopen_load_arm="r_cancelled"))
     _deny_reads(monkeypatch, lambda p: p.name == name)

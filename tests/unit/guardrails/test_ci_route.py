@@ -13,11 +13,22 @@ from tools import ci_route
 ROOT = Path(__file__).resolve().parents[3]
 CLOSURE = {"schema": ci_route.CLOSURE_SCHEMA, "plan": "p", "state": "open"}
 BASE_FILES = {
-    "README.md": "readme\n", "AGENTS.md": "agents\n", "docs/guide.md": "guide\n", "docs/pinned.md": "pinned\n",
-    "docs/recorded.md": "recorded\n", "docs/plan.md": "plan\n", "docs/archive/old.md": "old\n", "docs/tool.py": "x = 1\n",
-    "tests/unit/acp/test_reader.py": "NAME = 'pinned.md'\n", "tests/unit/docs/test_x.py": "NAME = 'guide.md'\n",
-    "reports/seal.json": '["recorded.md", "plan.md"]\n', "src/optimus/acp/a.py": "x = 1\n", "tests/notes.md": "n\n",
-    ".github/workflows/w.yml": "a: 1\n", "tools/ci_route.py": "# policy\n", ci_route.CLOSURE: json.dumps(CLOSURE),
+    "README.md": "readme\n",
+    "AGENTS.md": "agents\n",
+    "docs/guide.md": "guide\n",
+    "docs/pinned.md": "pinned\n",
+    "docs/recorded.md": "recorded\n",
+    "docs/plan.md": "plan\n",
+    "docs/archive/old.md": "old\n",
+    "docs/tool.py": "x = 1\n",
+    "tests/unit/acp/test_reader.py": "NAME = 'pinned.md'\n",
+    "tests/unit/docs/test_x.py": "NAME = 'guide.md'\n",
+    "reports/seal.json": '["recorded.md", "plan.md"]\n',
+    "src/optimus/acp/a.py": "x = 1\n",
+    "tests/notes.md": "n\n",
+    ".github/workflows/w.yml": "a: 1\n",
+    "tools/ci_route.py": "# policy\n",
+    ci_route.CLOSURE: json.dumps(CLOSURE),
 }
 
 
@@ -54,37 +65,47 @@ def _event(base: str, head: str, *labels: str) -> dict[str, object]:
     return {"pull_request": {"base": {"sha": base}, "head": {"sha": head}, "labels": [{"name": name} for name in labels]}}
 
 
-@pytest.mark.parametrize("files", [
-    {"docs/guide.md": "new\n"},
-    {"README.md": "new\n", "docs/new-page.md": "page\n"},
-    {"docs/plan.md": None, "docs/archive/plan.md": "plan\n", ci_route.CLOSURE: json.dumps({**CLOSURE, "state": "closed"})},  # #734's shape
-])
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"docs/guide.md": "new\n"},
+        {"README.md": "new\n", "docs/new-page.md": "page\n"},
+        {
+            "docs/plan.md": None,
+            "docs/archive/plan.md": "plan\n",
+            ci_route.CLOSURE: json.dumps({**CLOSURE, "state": "closed"}),
+        },  # #734's shape
+    ],
+)
 def test_reviewed_documentary_changes_take_the_documentary_route(repo: tuple[Path, str], files: dict[str, str | None]) -> None:
     path, base = repo
     record = ci_route.classify(path, _event(base, _commit(path, files)))
     assert record["route"] == "documentary", record
 
 
-@pytest.mark.parametrize(("files", "reason"), [
-    ({}, "empty diff"),
-    ({"docs/guide.md": "new\n", "src/optimus/acp/a.py": "x = 2\n"}, "src/optimus/acp/a.py"),  # mixed diff
-    ({".github/workflows/w.yml": "a: 2\n"}, ".github/workflows/w.yml"),
-    ({"tools/ci_route.py": "# laxer\n"}, "tools/ci_route.py"),
-    ({"AGENTS.md": "new\n"}, "AGENTS.md"),
-    ({"tests/notes.md": "new\n"}, "tests/notes.md"),
-    ({"docs/tool.py": "x = 2\n"}, "docs/tool.py"),
-    ({"reports/seal.json": "[]\n"}, "reports/seal.json"),
-    ({"docs/tool.py": None, "docs/tool.md": "x = 1\n"}, "docs/tool.py"),  # both sides of a rename
-    ({"docs/guide.md": None}, "deleted, not moved"),
-    ({"docs/archive/old.md": "edited\n"}, "a changed archived document"),
-    ({"docs/pinned.md": "new\n"}, "named by"),  # a test outside the route reads it
-    ({"docs/recorded.md": "new\n"}, "named by"),  # a record that tests may replay pins it
-    ({ci_route.CLOSURE: "{"}, "classifier error"),
-    ({ci_route.CLOSURE: json.dumps({**CLOSURE, "schema": "other"})}, "unknown schema"),
-    ({ci_route.CLOSURE: json.dumps({**CLOSURE, "extra": 1})}, "unknown schema or fields"),
-    ({ci_route.CLOSURE: '{"schema": "a", "schema": "b"}'}, "duplicate key"),
-    ({ci_route.CLOSURE: None}, "added or deleted"),
-])
+@pytest.mark.parametrize(
+    ("files", "reason"),
+    [
+        ({}, "empty diff"),
+        ({"docs/guide.md": "new\n", "src/optimus/acp/a.py": "x = 2\n"}, "src/optimus/acp/a.py"),  # mixed diff
+        ({".github/workflows/w.yml": "a: 2\n"}, ".github/workflows/w.yml"),
+        ({"tools/ci_route.py": "# laxer\n"}, "tools/ci_route.py"),
+        ({"AGENTS.md": "new\n"}, "AGENTS.md"),
+        ({"tests/notes.md": "new\n"}, "tests/notes.md"),
+        ({"docs/tool.py": "x = 2\n"}, "docs/tool.py"),
+        ({"reports/seal.json": "[]\n"}, "reports/seal.json"),
+        ({"docs/tool.py": None, "docs/tool.md": "x = 1\n"}, "docs/tool.py"),  # both sides of a rename
+        ({"docs/guide.md": None}, "deleted, not moved"),
+        ({"docs/archive/old.md": "edited\n"}, "a changed archived document"),
+        ({"docs/pinned.md": "new\n"}, "named by"),  # a test outside the route reads it
+        ({"docs/recorded.md": "new\n"}, "named by"),  # a record that tests may replay pins it
+        ({ci_route.CLOSURE: "{"}, "classifier error"),
+        ({ci_route.CLOSURE: json.dumps({**CLOSURE, "schema": "other"})}, "unknown schema"),
+        ({ci_route.CLOSURE: json.dumps({**CLOSURE, "extra": 1})}, "unknown schema or fields"),
+        ({ci_route.CLOSURE: '{"schema": "a", "schema": "b"}'}, "duplicate key"),
+        ({ci_route.CLOSURE: None}, "added or deleted"),
+    ],
+)
 def test_every_other_change_takes_the_full_route(repo: tuple[Path, str], files: dict[str, str | None], reason: str) -> None:
     path, base = repo
     record = ci_route.classify(path, _event(base, _commit(path, files)))

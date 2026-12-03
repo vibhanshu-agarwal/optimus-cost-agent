@@ -101,6 +101,7 @@ def _display_acp_mcp_idle(value: str) -> str:
         return raw + " seconds; very short delays cause frequent fresh permission prompts"
     return raw
 
+
 # --- Prefix constant ---
 
 LOCAL_GATEWAY_PREFIX = "OPTIMUS_LOCAL_GATEWAY_"
@@ -235,21 +236,21 @@ _MODEL_USERINFO_RE = re.compile(r"^[^/\s@]+:[^/\s@]+@")
 
 def _model_value_has_userinfo(value: str) -> bool:
     (
-        'Detect a userinfo/credential-shaped segment in a model value.\n'
-        '\n'
-        '    Two independent checks, because neither alone covers both shapes:\n'
-        '\n'
-        '    1. `_MODEL_USERINFO_RE` catches the SCHEMELESS leading form\n'
+        "Detect a userinfo/credential-shaped segment in a model value.\n"
+        "\n"
+        "    Two independent checks, because neither alone covers both shapes:\n"
+        "\n"
+        "    1. `_MODEL_USERINFO_RE` catches the SCHEMELESS leading form\n"
         '       ("user:pass@host", no "scheme://" prefix) — this is the shape\n'
-        '       urlparse() cannot detect at all (with no scheme, urlparse treats the\n'
-        '       whole string as an opaque path and never populates\n'
+        "       urlparse() cannot detect at all (with no scheme, urlparse treats the\n"
+        "       whole string as an opaque path and never populates\n"
         "       .username/.password), and it's exactly the shape the existing\n"
-        '       optimus_security.sanitization._URL_USERINFO_RE would miss too (that\n'
-        '       regex requires a scheme-colon-slash-slash prefix).\n'
-        '    2. `urlparse(value).username/.password` catches the SCHEMED form\n'
+        "       optimus_security.sanitization._URL_USERINFO_RE would miss too (that\n"
+        "       regex requires a scheme-colon-slash-slash prefix).\n"
+        "    2. `urlparse(value).username/.password` catches the SCHEMED form\n"
         '       ("scheme://user:pass@host") — the regex above deliberately excludes\n'  # pragma: allowlist secret - synthetic URI example, not a credential
         '       "/" from both sides of the ":", so it does not match past a "://".\n'
-        '    '
+        "    "
     )
     if _MODEL_USERINFO_RE.match(value):
         return True

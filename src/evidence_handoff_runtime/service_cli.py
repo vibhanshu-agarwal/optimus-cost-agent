@@ -21,10 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--admin-password-file",
         type=Path,
         required=False,
-        help=(
-            "Password file path only (never pass the password on argv). "
-            "Unused when --auth-bundle-file supplies store conninfo."
-        ),
+        help=("Password file path only (never pass the password on argv). Unused when --auth-bundle-file supplies store conninfo."),
     )
     parser.add_argument(
         "--auth-bundle-file",
@@ -41,9 +38,7 @@ def _serve(runtime_file: Path, auth_bundle_file: Path | None) -> int:
     from evidence_handoff_runtime.service import build_asgi_app
 
     runtime = json.loads(runtime_file.read_text(encoding="utf-8"))
-    if "conninfo" in runtime or any(
-        "password=" in str(value).lower() for value in runtime.values() if isinstance(value, str)
-    ):
+    if "conninfo" in runtime or any("password=" in str(value).lower() for value in runtime.values() if isinstance(value, str)):
         raise SystemExit("runtime_file_must_not_contain_credentials")
     if "signing_key" in runtime or "signing_key_b64" in runtime:
         raise SystemExit("runtime_file_must_not_contain_credentials")
@@ -71,9 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "serve":
         if args.admin_password_file is not None and args.auth_bundle_file is None:
-            parser.error(
-                "--admin-password-file requires store wiring; prefer --auth-bundle-file for Task 6"
-            )
+            parser.error("--admin-password-file requires store wiring; prefer --auth-bundle-file for Task 6")
         return _serve(args.runtime_file, args.auth_bundle_file)
     parser.error(f"unknown command {args.command!r}")
     return 2

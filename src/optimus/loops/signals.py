@@ -138,7 +138,13 @@ def index_step(*, requests: Sequence[tuple[str, str]], evidence_envelope: str, r
     canonical = json.dumps(list(requests), separators=(",", ":"))
     fingerprint = "INDEX:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     digest = hashlib.sha256(evidence_envelope.encode("utf-8")).hexdigest()
-    return LoopStep(kind=ActionKind.MCP, fingerprint=fingerprint, result_digest=digest, novel=results.add(fingerprint, digest), subject="the same index search")
+    return LoopStep(
+        kind=ActionKind.MCP,
+        fingerprint=fingerprint,
+        result_digest=digest,
+        novel=results.add(fingerprint, digest),
+        subject="the same index search",
+    )
 
 
 def parse_failure_step(*, code: str, message: str) -> LoopStep:

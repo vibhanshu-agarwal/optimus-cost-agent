@@ -53,9 +53,7 @@ def _scenario() -> Scenario:
 
 
 def _bindings() -> tuple[AdapterParameter, ...]:
-    return (
-        AdapterParameter(name="model", kind=BindingKind.STRING, value="operator-supplied"),
-    )
+    return (AdapterParameter(name="model", kind=BindingKind.STRING, value="operator-supplied"),)
 
 
 def _batch(run_id: str, scenario_id: str = "zed-session") -> CollectionBatch:

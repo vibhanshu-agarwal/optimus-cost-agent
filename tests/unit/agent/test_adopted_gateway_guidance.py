@@ -75,7 +75,7 @@ def test_an_adopted_mismatched_gateway_refuses_before_any_attempt_with_guidance(
     assert [(r.outcome, r.reported_cost_usd) for r in receipts] == [("rejected", Decimal("0"))]
     assert (result.stop_reason, result.total_cost_usd, result.cost_complete) == (EXPECTED_STOP[mode], Decimal("0"), True)
     assert result.output_text == gateway_registry_mismatch_text(EXPECTED_STOP[mode], request.workspace_root)
-    assert f"--workspace-root {request.workspace_root}" in result.output_text.replace('"', '')
+    assert f"--workspace-root {request.workspace_root}" in result.output_text.replace('"', "")
     for phrase in GUIDANCE:
         assert phrase in result.output_text
     assert "whole turn" not in result.output_text and "Nothing was charged" not in result.output_text

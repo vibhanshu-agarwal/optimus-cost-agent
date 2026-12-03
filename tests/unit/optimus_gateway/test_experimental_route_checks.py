@@ -82,7 +82,11 @@ def _haiku_policy():
 def _post(policy, upstream, *, request_id: str = "host-req-1") -> tuple[int, dict[str, Any]]:
     return handle_responses_request(
         authorization_header=AUTH,
-        request_body={"model": HAIKU, "input": INPUT, "route_binding": binding(policy.snapshot, model=HAIKU, input_text=INPUT, output_cap=32_768, request_id=request_id)},
+        request_body={
+            "model": HAIKU,
+            "input": INPUT,
+            "route_binding": binding(policy.snapshot, model=HAIKU, input_text=INPUT, output_cap=32_768, request_id=request_id),
+        },
         config=gateway_config(policy),
         upstream_client=upstream,
     )
@@ -94,7 +98,12 @@ def test_a_reply_that_matches_the_route_assumptions_passes_with_the_provider_fam
 
     assert status == 200, body
     [call] = upstream.calls
-    assert dict(call["provider_controls"]) == {"only": ["anthropic"], "quantizations": ["unknown"], "allow_fallbacks": False, "require_parameters": True}
+    assert dict(call["provider_controls"]) == {
+        "only": ["anthropic"],
+        "quantizations": ["unknown"],
+        "allow_fallbacks": False,
+        "require_parameters": True,
+    }
     assert (call["reasoning"], call["max_tokens"]) == ("low", 32_768)
 
 
@@ -148,7 +157,14 @@ def test_a_pipeline_refusal_keeps_the_stage_types_and_ids_in_the_attempt_and_the
 
 # --- #400 option b1 (Codex round 58; operator approval 2026-10-26): the one accepted guardrail stage -------------
 
-_ACCEPTED = {"flagged": False, "detected": "missing", "decision": "missing", "action": "missing", "verdict_conflict": False, "guardrail_scope": "missing"}
+_ACCEPTED = {
+    "flagged": False,
+    "detected": "missing",
+    "decision": "missing",
+    "action": "missing",
+    "verdict_conflict": False,
+    "guardrail_scope": "missing",
+}
 _ONE = ("guardrail",)
 
 
@@ -194,7 +210,9 @@ def test_one_unflagged_guardrail_stage_passes_and_does_not_stop_the_route(facts:
         (("plugin",), ()),
     ],
 )
-def test_any_other_pipeline_or_guardrail_fact_refuses_the_billed_reply_and_stops_the_route(pipeline: tuple[str, ...], guardrails: object) -> None:
+def test_any_other_pipeline_or_guardrail_fact_refuses_the_billed_reply_and_stops_the_route(
+    pipeline: tuple[str, ...], guardrails: object
+) -> None:
     policy = _haiku_policy()
     upstream = Replying(pipeline=pipeline, guardrails=guardrails)
 
@@ -243,7 +261,13 @@ def test_an_accepted_guardrail_stage_keeps_the_finish_check_and_the_estimate_bou
 
 
 def _routed(stages: list[Any]) -> dict[str, Any]:
-    return {"requested": HAIKU, "strategy": "direct", "attempt": 1, "endpoints": {"total": 1, "available": [{"provider": "Anthropic", "model": HAIKU, "selected": True}]}, "pipeline": stages}
+    return {
+        "requested": HAIKU,
+        "strategy": "direct",
+        "attempt": 1,
+        "endpoints": {"total": 1, "available": [{"provider": "Anthropic", "model": HAIKU, "selected": True}]},
+        "pipeline": stages,
+    }
 
 
 @pytest.mark.parametrize(
@@ -329,8 +353,29 @@ def test_an_uncertain_possibly_billed_attempt_stops_the_route() -> None:
     assert _stopped_after(policy)
 
 
-@pytest.mark.parametrize(("pipeline", "guardrails"), [((), ()), (("guardrail",), ({"flagged": False, "detected": "missing", "decision": "missing", "action": "missing", "verdict_conflict": False, "guardrail_scope": "missing"},))], ids=["no-stage", "accepted-guardrail"])
-def test_a_reply_whose_usage_cannot_be_verified_stops_the_route(monkeypatch: pytest.MonkeyPatch, pipeline: tuple[str, ...], guardrails: object) -> None:
+@pytest.mark.parametrize(
+    ("pipeline", "guardrails"),
+    [
+        ((), ()),
+        (
+            ("guardrail",),
+            (
+                {
+                    "flagged": False,
+                    "detected": "missing",
+                    "decision": "missing",
+                    "action": "missing",
+                    "verdict_conflict": False,
+                    "guardrail_scope": "missing",
+                },
+            ),
+        ),
+    ],
+    ids=["no-stage", "accepted-guardrail"],
+)
+def test_a_reply_whose_usage_cannot_be_verified_stops_the_route(
+    monkeypatch: pytest.MonkeyPatch, pipeline: tuple[str, ...], guardrails: object
+) -> None:
     """Unverifiable usage stops the route whether or not the reply carries the one accepted guardrail stage (#400 b1)."""
 
     def unverifiable(_usage: dict[str, Any]) -> None:
@@ -379,9 +424,19 @@ _AMBIGUOUS = {
     "requested": HAIKU,
     "strategy": "direct",
     "attempt": 1,
-    "endpoints": {"total": 2, "available": [{"provider": "Anthropic", "model": HAIKU, "selected": True}, {"provider": "Google", "model": HAIKU, "selected": True}]},
+    "endpoints": {
+        "total": 2,
+        "available": [
+            {"provider": "Anthropic", "model": HAIKU, "selected": True},
+            {"provider": "Google", "model": HAIKU, "selected": True},
+        ],
+    },
 }
-_STRING_PIPELINE = {**_AMBIGUOUS, "endpoints": {"total": 1, "available": [{"provider": "Anthropic", "model": HAIKU, "selected": True}]}, "pipeline": "context_compression"}
+_STRING_PIPELINE = {
+    **_AMBIGUOUS,
+    "endpoints": {"total": 1, "available": [{"provider": "Anthropic", "model": HAIKU, "selected": True}]},
+    "pipeline": "context_compression",
+}
 
 
 def _reply(model: str, metadata: dict[str, Any]) -> bytes:
@@ -443,7 +498,11 @@ _MODES = {
 
 
 @pytest.mark.parametrize("mode", sorted(_MODES))
-@pytest.mark.parametrize(("guardrails", "passes"), [((_ACCEPTED,), True), (({**_ACCEPTED, "flagged": True},), False), (({**_ACCEPTED, "action": "blocked"},), False)], ids=["accepted", "flagged", "blocked"])
+@pytest.mark.parametrize(
+    ("guardrails", "passes"),
+    [((_ACCEPTED,), True), (({**_ACCEPTED, "flagged": True},), False), (({**_ACCEPTED, "action": "blocked"},), False)],
+    ids=["accepted", "flagged", "blocked"],
+)
 def test_the_guardrail_rule_is_the_same_for_every_admission_part(mode: str, guardrails: tuple[dict[str, Any], ...], passes: bool) -> None:
     from types import MappingProxyType, SimpleNamespace
 
@@ -453,11 +512,25 @@ def test_the_guardrail_rule_is_the_same_for_every_admission_part(mode: str, guar
 
     empirical, family, name = _MODES[mode]
     admitted = AdmittedRequest(
-        model_id=HAIKU, input_text=INPUT, output_cap=256, provider_controls=MappingProxyType({}),
-        decision=CapacityDecision(allowed=True, reason=None, input_tokens=ESTIMATE, output_reserve=256, usable_input=ESTIMATE, effective_total=ESTIMATE + 256),
-        request_id="host-req-1", reasoning=None, experimental=ExperimentalRoute(HAIKU, empirical, family, name),
+        model_id=HAIKU,
+        input_text=INPUT,
+        output_cap=256,
+        provider_controls=MappingProxyType({}),
+        decision=CapacityDecision(
+            allowed=True, reason=None, input_tokens=ESTIMATE, output_reserve=256, usable_input=ESTIMATE, effective_total=ESTIMATE + 256
+        ),
+        request_id="host-req-1",
+        reasoning=None,
+        experimental=ExperimentalRoute(HAIKU, empirical, family, name),
     )
-    reply = SimpleNamespace(router_metadata_error=None, resolved_provider="Anthropic", router_attempt=1, router_pipeline=_ONE, router_guardrails=guardrails, input_tokens=ESTIMATE)
+    reply = SimpleNamespace(
+        router_metadata_error=None,
+        resolved_provider="Anthropic",
+        router_attempt=1,
+        router_pipeline=_ONE,
+        router_guardrails=guardrails,
+        input_tokens=ESTIMATE,
+    )
     if passes:
         check_experimental_reply(admitted, reply)
     else:

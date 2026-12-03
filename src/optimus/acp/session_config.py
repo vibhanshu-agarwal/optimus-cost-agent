@@ -25,19 +25,16 @@ from optimus.acp.shapes import SESSION_MODE_CHOICES, build_mode_config_options
 STRATEGY_CONFIG_ID = "context_strategy"
 STRATEGY_CATEGORY = "_context_strategy"
 SLIDING_DESCRIPTION = (
-    "Keeps only the newest complete ordinary turns that fit. Older ordinary conversation content is dropped "
-    "from model context."
+    "Keeps only the newest complete ordinary turns that fit. Older ordinary conversation content is dropped from model context."
 )
 SLIDING_ACTIVE_TEXT = (
-    "Sliding window is active. Older ordinary conversation content may be omitted; execution outcomes and "
-    "approval facts remain exact."
+    "Sliding window is active. Older ordinary conversation content may be omitted; execution outcomes and approval facts remain exact."
 )
 STRATEGY_CHOICES: tuple[tuple[str, str, str], ...] = (
     (
         "compaction",
         "Compaction",
-        "Summarizes older complete turns and keeps the newest turns exact. Execution outcomes and approval "
-        "facts remain exact.",
+        "Summarizes older complete turns and keeps the newest turns exact. Execution outcomes and approval facts remain exact.",
     ),
     (
         "hybrid",
@@ -76,10 +73,7 @@ def build_session_config_options(snapshot: SessionConfigSnapshot) -> list[dict[s
                 "category": STRATEGY_CATEGORY,
                 "type": "select",
                 "currentValue": snapshot.strategy,
-                "options": [
-                    {"value": value, "name": name, "description": description}
-                    for value, name, description in STRATEGY_CHOICES
-                ],
+                "options": [{"value": value, "name": name, "description": description} for value, name, description in STRATEGY_CHOICES],
             }
         )
     return options

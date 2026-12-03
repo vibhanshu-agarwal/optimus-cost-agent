@@ -90,7 +90,9 @@ def test_preflight_requires_gateway_credentials():
 def test_preflight_requires_redis_url(monkeypatch):
     _patch_runtime(monkeypatch, FakeAsyncRedisClient())
     with pytest.raises(PreflightFailure, match="OPTIMUS_REDIS_URL"):
-        run_preflight({"OPTIMUS_GATEWAY_URL": "https://gateway.optimus.ai", "OPTIMUS_API_KEY": "opt-test"})  # pragma: allowlist secret - synthetic test fixture, not a real credential
+        run_preflight(
+            {"OPTIMUS_GATEWAY_URL": "https://gateway.optimus.ai", "OPTIMUS_API_KEY": "opt-test"}
+        )  # pragma: allowlist secret - synthetic test fixture, not a real credential
 
 
 def test_preflight_rejects_password_redis_url():
@@ -140,17 +142,24 @@ def test_preflight_strict_gateway_probe_uses_configured_agent_model(monkeypatch)
         def create_response(self, *, model: str, input_text: str, metadata=None, route_binding=None):
             captured["model"] = model
             return GatewayResponse(
-                output_text="preflight ok", raw={}, gateway_usage=GatewayUsage(
-                    gateway_request_id="gw-preflight", provider="offline", billing_units=0, cost_usd=Decimal("0"),
+                output_text="preflight ok",
+                raw={},
+                gateway_usage=GatewayUsage(
+                    gateway_request_id="gw-preflight",
+                    provider="offline",
+                    billing_units=0,
+                    cost_usd=Decimal("0"),
                 ),
             )
 
     checked_factory = create_autospec(GatewayClient, spec_set=True)
+
     def build_client(*args, **kwargs):
         script = FakeGatewayClient(*args, **kwargs)
         checked = create_autospec(GatewayClient, instance=True, spec_set=True)
         checked.create_response.side_effect = script.create_response
         return checked
+
     checked_factory.side_effect = build_client
     monkeypatch.setattr("optimus.gateway.client.GatewayClient", checked_factory)
 
@@ -180,11 +189,13 @@ def test_preflight_strict_gateway_probe_reports_rejected_request_for_http_4xx(mo
             raise GatewayHttpError(400, "unsupported gateway model: glm-5.2")
 
     checked_factory = create_autospec(GatewayClient, spec_set=True)
+
     def build_client(*args, **kwargs):
         script = FakeGatewayClient(*args, **kwargs)
         checked = create_autospec(GatewayClient, instance=True, spec_set=True)
         checked.create_response.side_effect = script.create_response
         return checked
+
     checked_factory.side_effect = build_client
     monkeypatch.setattr("optimus.gateway.client.GatewayClient", checked_factory)
 
@@ -215,11 +226,13 @@ def test_preflight_strict_gateway_probe_reports_unreachable_for_network_failure(
             raise GatewayHttpError(0, "Connection refused")
 
     checked_factory = create_autospec(GatewayClient, spec_set=True)
+
     def build_client(*args, **kwargs):
         script = FakeGatewayClient(*args, **kwargs)
         checked = create_autospec(GatewayClient, instance=True, spec_set=True)
         checked.create_response.side_effect = script.create_response
         return checked
+
     checked_factory.side_effect = build_client
     monkeypatch.setattr("optimus.gateway.client.GatewayClient", checked_factory)
 
@@ -309,9 +322,7 @@ def test_the_timeseries_probe_runs_through_the_runtime_owner_not_the_shared_loop
 def test_a_probe_runtime_that_cannot_shut_down_fails_preflight_on_the_success_path(monkeypatch):
     from optimus.redis.runtime import RedisRuntimeShutdownIncomplete
 
-    runtime = _patch_runtime(
-        monkeypatch, FakeAsyncRedisClient(), close_error=RedisRuntimeShutdownIncomplete("still closing")
-    )
+    runtime = _patch_runtime(monkeypatch, FakeAsyncRedisClient(), close_error=RedisRuntimeShutdownIncomplete("still closing"))
     with pytest.raises(PreflightFailure, match="did not shut down") as exc_info:
         run_preflight(_ENV)
     assert exc_info.value.exit_code == 2
@@ -374,7 +385,7 @@ def test_timeseries_cleanup_failure_is_distinct_from_missing_support(monkeypatch
         assert isinstance(caught.value.__cause__, OSError)
     else:
         checks = collect_preflight_checks(_ENV, require_timeseries=True)
-        check, = [check for check in checks if check.name == "redis timeseries"]
+        (check,) = [check for check in checks if check.name == "redis timeseries"]
         assert not check.passed
         detail = check.detail
     assert "TimeSeries probe cleanup failed" in detail
@@ -386,10 +397,8 @@ def test_timeseries_cleanup_failure_is_distinct_from_missing_support(monkeypatch
     "failure, message",
     [
         (GatewayResponseError("malformed reply"), "returned an invalid auth probe response"),
-        (GatewayHttpError(0, "invalid JSON", failure={"kind": "gateway_invalid_json"}),
-         "returned an invalid auth probe response"),
-        (GatewayHttpError(0, "non-object JSON", failure={"kind": "gateway_non_object_json"}),
-         "returned an invalid auth probe response"),
+        (GatewayHttpError(0, "invalid JSON", failure={"kind": "gateway_invalid_json"}), "returned an invalid auth probe response"),
+        (GatewayHttpError(0, "non-object JSON", failure={"kind": "gateway_non_object_json"}), "returned an invalid auth probe response"),
         (RuntimeError("synthetic local diagnostic reference 401"), "Gateway auth probe could not complete"),
         (GatewayHttpError(401, "unauthorized"), "OPTIMUS_API_KEY was rejected"),
         (GatewayHttpError(0, "connection refused"), "Gateway is not reachable"),
@@ -397,8 +406,17 @@ def test_timeseries_cleanup_failure_is_distinct_from_missing_support(monkeypatch
         (RemoteDisconnected("synthetic dropped reply"), r"Gateway is not reachable.*RemoteDisconnected"),
         (UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"), "returned an invalid auth probe response"),
     ],
-    ids=["malformed-response", "invalid-json", "non-object-json", "local-failure", "auth", "transport",
-         "read-timeout", "dropped-response", "invalid-utf8"],
+    ids=[
+        "malformed-response",
+        "invalid-json",
+        "non-object-json",
+        "local-failure",
+        "auth",
+        "transport",
+        "read-timeout",
+        "dropped-response",
+        "invalid-utf8",
+    ],
 )
 def test_strict_preflight_classifies_gateway_probe_failure(monkeypatch, failure, message):
     runtime = _patch_runtime(monkeypatch, FakeAsyncRedisClient())
@@ -407,9 +425,7 @@ def test_strict_preflight_classifies_gateway_probe_failure(monkeypatch, failure,
     monkeypatch.setattr("optimus.gateway.client.GatewayClient", create_autospec(GatewayClient, return_value=checked))
 
     with pytest.raises(PreflightFailure, match=message) as caught:
-        run_preflight(
-            _ENV | {"OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765", "OPTIMUS_PRODUCTION_MODE": "false"}, strict=True
-        )
+        run_preflight(_ENV | {"OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765", "OPTIMUS_PRODUCTION_MODE": "false"}, strict=True)
 
     assert caught.value.__cause__ is failure
     assert runtime.closed == 1
@@ -428,9 +444,7 @@ def test_strict_preflight_keeps_capture_failure_separate_from_transport(monkeypa
 
     monkeypatch.setattr("optimus.usage.operation_capture.captured_operation", failed_settlement)
     with pytest.raises(PreflightFailure, match="Gateway auth probe could not complete") as caught:
-        run_preflight(
-            _ENV | {"OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765", "OPTIMUS_PRODUCTION_MODE": "false"}, strict=True
-        )
+        run_preflight(_ENV | {"OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765", "OPTIMUS_PRODUCTION_MODE": "false"}, strict=True)
 
     assert caught.value.__cause__ is failure
     assert runtime.closed == 1

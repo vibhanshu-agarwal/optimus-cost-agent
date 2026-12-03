@@ -39,9 +39,18 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_ROOT = REPO_ROOT / "migrations" / "optimus_usage"
 # Digests are pinned to LF-normalized SQL bytes; changing a migration requires a new file.
 _PINNED: tuple[tuple[str, str], ...] = (
-    ("001_durable_capture.sql", "90b54892de149c8e6b73bfbdd5ea6f59cd0523c22e0b7c8f79c446e557cded77"),  # pragma: allowlist secret - SQL migration integrity hash, not a credential
-    ("002_savings_report.sql", "3186ff75eb04a0bef1d00e746ff57f167cb0c3badffbfedf78f081c09ae2ff38"),  # pragma: allowlist secret - SQL migration integrity hash, not a credential
-    ("003_memory_episodes.sql", "1b5f2a3448314c111e6a03212ea4533b3872ba5a600ef6b3fb7bd71eebfa50f1"),  # pragma: allowlist secret - SQL migration integrity hash, not a credential
+    (
+        "001_durable_capture.sql",
+        "90b54892de149c8e6b73bfbdd5ea6f59cd0523c22e0b7c8f79c446e557cded77",
+    ),  # pragma: allowlist secret - SQL migration integrity hash, not a credential
+    (
+        "002_savings_report.sql",
+        "3186ff75eb04a0bef1d00e746ff57f167cb0c3badffbfedf78f081c09ae2ff38",
+    ),  # pragma: allowlist secret - SQL migration integrity hash, not a credential
+    (
+        "003_memory_episodes.sql",
+        "1b5f2a3448314c111e6a03212ea4533b3872ba5a600ef6b3fb7bd71eebfa50f1",
+    ),  # pragma: allowlist secret - SQL migration integrity hash, not a credential
 )
 # Plan 12.16: archive first use and ingest share `migrate`; one database-scoped transaction lock orders them before the
 # inventory table is created or read. Seeds 0-2 are ingest's per-stream, per-attempt and per-epoch locks.
@@ -191,10 +200,16 @@ class UsageStore:
                 inserted = conn.execute(
                     "INSERT INTO optimus_usage.memory_episode (project_id, session, sequence, episode_id, ledger_instance_id, summary, "
                     "summary_sha256) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING 1",
-                    (*key, episode_id, instance, summary, digest)).fetchone()
-                existing = None if inserted else conn.execute(
-                    "SELECT summary_sha256 FROM optimus_usage.memory_episode WHERE project_id = %s AND session = %s AND sequence = %s",
-                    key).fetchone()
+                    (*key, episode_id, instance, summary, digest),
+                ).fetchone()
+                existing = (
+                    None
+                    if inserted
+                    else conn.execute(
+                        "SELECT summary_sha256 FROM optimus_usage.memory_episode WHERE project_id = %s AND session = %s AND sequence = %s",
+                        key,
+                    ).fetchone()
+                )
                 conn.commit()
         except psycopg.Error:
             raise StoreError("unavailable") from None
@@ -204,8 +219,9 @@ class UsageStore:
             return "conflict"  # the episode ID is held by another key
         return "purged" if existing[0] is None else "replayed" if existing[0] == digest else "conflict"
 
-    def episode_keys(self, project: str, keys: Sequence[tuple[str, int]], *,
-                     deadline: float | None = None) -> tuple[frozenset[tuple[str, int]], bool]:
+    def episode_keys(
+        self, project: str, keys: Sequence[tuple[str, int]], *, deadline: float | None = None
+    ) -> tuple[frozenset[tuple[str, int]], bool]:
         """Plan 12.16 archive status, from one read-only repeatable-read snapshot: which of ``keys`` have a row (live, or a purge
         marker, which accounts for its key), and whether the project has any live row. Never migrates: a ledger without every
         pinned migration is ``unavailable``."""
@@ -221,10 +237,11 @@ class UsageStore:
                 rows = sql.execute(
                     "SELECT session, sequence FROM optimus_usage.memory_episode WHERE project_id = %s AND (session, sequence) IN "
                     "(SELECT * FROM unnest(%s::text[], %s::bigint[]))",
-                    (project, [k[0] for k in keys], [k[1] for k in keys])).fetchall()
+                    (project, [k[0] for k in keys], [k[1] for k in keys]),
+                ).fetchall()
                 visible = sql.execute(
-                    "SELECT EXISTS (SELECT 1 FROM optimus_usage.memory_episode WHERE project_id = %s AND summary IS NOT NULL)",
-                    (project,)).fetchone()
+                    "SELECT EXISTS (SELECT 1 FROM optimus_usage.memory_episode WHERE project_id = %s AND summary IS NOT NULL)", (project,)
+                ).fetchone()
         except psycopg.Error:
             raise StoreError("unavailable") from None
         return frozenset((str(s), int(n)) for s, n in rows), bool(visible and visible[0])
@@ -238,8 +255,9 @@ class UsageStore:
         return str(instance[0])
 
     @contextlib.contextmanager
-    def episode_page(self, project: str, after: tuple[datetime, str] | None, limit: int, *,
-                     deadline: float | None = None) -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
+    def episode_page(
+        self, project: str, after: tuple[datetime, str] | None, limit: int, *, deadline: float | None = None
+    ) -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
         """Plan 12.16 `/memory episodes`: up to ``limit`` live rows of ``project``, newest first, read `FOR SHARE` in one
         read-write repeatable-read transaction. The row locks are held while the caller stays inside the block (the Gateway
         writes the whole reply there), so a purge of a row on the page waits for the send; the transaction and connection close
@@ -256,8 +274,11 @@ class UsageStore:
                 where, params = "project_id = %s AND summary IS NOT NULL", list[Any]([project])
                 if after is not None:
                     where, params = where + " AND (recorded_at, episode_id) < (%s, %s)", [*params, *after]
-                rows = sql.execute(f"SELECT recorded_at, episode_id, summary, summary_sha256 FROM optimus_usage.memory_episode WHERE {where} "  # nosec B608 - fixed fragments; values are bound
-                                    "ORDER BY recorded_at DESC, episode_id DESC LIMIT %s FOR SHARE", [*params, limit]).fetchall()
+                rows = sql.execute(
+                    f"SELECT recorded_at, episode_id, summary, summary_sha256 FROM optimus_usage.memory_episode WHERE {where} "  # nosec B608 - fixed fragments; values are bound
+                    "ORDER BY recorded_at DESC, episode_id DESC LIMIT %s FOR SHARE",
+                    [*params, limit],
+                ).fetchall()
         except StoreError:
             _quietly(conn.close)
             raise
@@ -280,15 +301,19 @@ class UsageStore:
                 sql = _budgeted(conn, deadline)
                 self._bound(sql, deadline)
                 instance = self._require_pins(sql)
-                row = sql.execute("SELECT recorded_at, summary, summary_sha256 FROM optimus_usage.memory_episode "
-                                   "WHERE project_id = %s AND episode_id = %s", (project, episode_id)).fetchone()
+                row = sql.execute(
+                    "SELECT recorded_at, summary, summary_sha256 FROM optimus_usage.memory_episode "
+                    "WHERE project_id = %s AND episode_id = %s",
+                    (project, episode_id),
+                ).fetchone()
         except psycopg.Error:
             raise StoreError("unavailable") from None
         return instance, None if row is None else tuple(row)
 
     @contextlib.contextmanager
-    def episode_row_held(self, project: str, episode_id: str, *,
-                         deadline: float | None = None) -> Iterator[tuple[str, tuple[Any, ...] | None]]:
+    def episode_row_held(
+        self, project: str, episode_id: str, *, deadline: float | None = None
+    ) -> Iterator[tuple[str, tuple[Any, ...] | None]]:
         """Plan 12.16 (Codex CP3 review, new 2): `episode_row` for a purge confirmation, read `FOR SHARE` in one read-write
         repeatable-read transaction held while the caller stays inside the block (the Gateway writes the reply there), so a purge
         that commits meanwhile waits for the send, and a confirmation never shows text a purge already removed. ``StoreError``:
@@ -301,8 +326,11 @@ class UsageStore:
                 self._bound(sql, deadline)
                 instance = self._require_pins(sql)
                 self._bound(sql, deadline)  # re-clipped before the statement that can wait on the row lock
-                row = sql.execute("SELECT recorded_at, summary, summary_sha256 FROM optimus_usage.memory_episode "
-                                  "WHERE project_id = %s AND episode_id = %s FOR SHARE", (project, episode_id)).fetchone()
+                row = sql.execute(
+                    "SELECT recorded_at, summary, summary_sha256 FROM optimus_usage.memory_episode "
+                    "WHERE project_id = %s AND episode_id = %s FOR SHARE",
+                    (project, episode_id),
+                ).fetchone()
         except StoreError:
             _quietly(conn.close)
             raise
@@ -315,8 +343,9 @@ class UsageStore:
             _quietly(conn.rollback)
             _quietly(conn.close)
 
-    def purge_episode(self, project: str, episode_id: str, digest: str, ledger: str, action: str, *,
-                      deadline: float | None = None) -> dict[str, str]:
+    def purge_episode(
+        self, project: str, episode_id: str, digest: str, ledger: str, action: str, *, deadline: float | None = None
+    ) -> dict[str, str]:
         """Plan 12.16 direct episode purge, bound to what the user confirmed. Under the row lock, in one transaction with
         `synchronous_commit = local` on a logged table with fsync on, the live row becomes its purge marker (key and receipt
         only). ``result``: "purged" (this action, now or on an earlier lost reply), "already_purged" (another action),
@@ -332,24 +361,32 @@ class UsageStore:
                 self._bound(sql, deadline)
                 instance = self._require_pins(sql)
                 sql.execute("SET LOCAL synchronous_commit = 'local'")
-                setting = {"synchronous_commit": str(sql.execute("SHOW synchronous_commit").fetchone()[0]),  # type: ignore[index]
-                           "fsync": str(sql.execute("SHOW fsync").fetchone()[0])}  # type: ignore[index]
+                setting = {
+                    "synchronous_commit": str(sql.execute("SHOW synchronous_commit").fetchone()[0]),  # type: ignore[index]
+                    "fsync": str(sql.execute("SHOW fsync").fetchone()[0]),
+                }  # type: ignore[index]
                 logged = sql.execute("SELECT relpersistence FROM pg_class WHERE oid = 'optimus_usage.memory_episode'::regclass").fetchone()
                 if setting["fsync"] != "on" or logged != ("p",):
                     return {"result": "not_durable", **setting}
                 if instance != ledger:
                     return {"result": "wrong_ledger", **setting}
                 self._bound(sql, deadline)  # re-clipped to what is left before the statement that can wait on the row lock
-                row = sql.execute("SELECT summary_sha256, purge_action FROM optimus_usage.memory_episode WHERE project_id = %s "
-                                   "AND episode_id = %s FOR UPDATE", (project, episode_id)).fetchone()
+                row = sql.execute(
+                    "SELECT summary_sha256, purge_action FROM optimus_usage.memory_episode WHERE project_id = %s "
+                    "AND episode_id = %s FOR UPDATE",
+                    (project, episode_id),
+                ).fetchone()
                 if row is None:
                     return {"result": "not_found", **setting}
                 if row[0] is None:
                     return {"result": "purged" if row[1] == action else "already_purged", **setting}
                 if row[0] != digest:
                     return {"result": "changed", **setting}
-                sql.execute("UPDATE optimus_usage.memory_episode SET summary = NULL, summary_sha256 = NULL, purged_at = now(), "
-                             "purge_action = %s WHERE project_id = %s AND episode_id = %s", (action, project, episode_id))
+                sql.execute(
+                    "UPDATE optimus_usage.memory_episode SET summary = NULL, summary_sha256 = NULL, purged_at = now(), "
+                    "purge_action = %s WHERE project_id = %s AND episode_id = %s",
+                    (action, project, episode_id),
+                )
                 if deadline is not None and _left(deadline) <= ARCHIVE_MARGIN_S:
                     raise _Expired  # the commit never starts after the budget: rolled back, so the answer is `timeout`
                 committing = True  # leaving the block commits; a failure from here on leaves the outcome unknown
@@ -381,8 +418,16 @@ class UsageStore:
         except _UNAVAILABLE:
             raise StoreError("unavailable") from None
 
-    def report_facts(self, session_id: str, turn_id: str | None, *, frontier: Sequence[tuple[str, int]] | None,
-                     deadline: float, max_attempts: int, max_turns: int) -> ReportFacts:
+    def report_facts(
+        self,
+        session_id: str,
+        turn_id: str | None,
+        *,
+        frontier: Sequence[tuple[str, int]] | None,
+        deadline: float,
+        max_attempts: int,
+        max_turns: int,
+    ) -> ReportFacts:
         """One session's (or one turn's) facts for the usage report, from one read-only repeatable-read transaction that
         ends by ``deadline`` (`time.monotonic`): every statement is capped at the time left, none starts after it, and a
         statement still running at it is cancelled. Writes nothing and never migrates: a ledger without every pinned
@@ -410,13 +455,20 @@ class UsageStore:
                     return self._report_facts(bounded, session_id, turn_id, frontier, max_attempts, max_turns)  # type: ignore[arg-type]
                 finally:
                     canceller.cancel()
-        except (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable):
+        except psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable:
             raise StoreError("timeout") from None
         except psycopg.Error:
             raise StoreError("timeout" if _left(deadline) <= 0 else "unavailable") from None
 
-    def _report_facts(self, conn: psycopg.Connection[Any], session_id: str, turn_id: str | None,
-                      frontier: Sequence[tuple[str, int]] | None, max_attempts: int, max_turns: int) -> ReportFacts:
+    def _report_facts(
+        self,
+        conn: psycopg.Connection[Any],
+        session_id: str,
+        turn_id: str | None,
+        frontier: Sequence[tuple[str, int]] | None,
+        max_attempts: int,
+        max_turns: int,
+    ) -> ReportFacts:
         applied = dict(conn.execute("SELECT filename, sha256 FROM optimus_usage_schema_migrations").fetchall())
         if any(applied.get(filename) != pinned for filename, pinned in _PINNED):
             raise StoreError("unavailable")
@@ -456,10 +508,12 @@ class UsageStore:
         fact_streams = {r[3] for r in receipts} | {e[4] for e in events}
         uncommitted = None
         if frontier:  # an empty frontier proves nothing, like an absent one
-            committed = dict(conn.execute(
-                "SELECT stream_id, sequence FROM optimus_usage.drain_cursor WHERE ledger_instance_id = %s AND stream_id = ANY(%s)",
-                (instance_row[0], [stream for stream, _ in frontier]),
-            ).fetchall())
+            committed = dict(
+                conn.execute(
+                    "SELECT stream_id, sequence FROM optimus_usage.drain_cursor WHERE ledger_instance_id = %s AND stream_id = ANY(%s)",
+                    (instance_row[0], [stream for stream, _ in frontier]),
+                ).fetchall()
+            )
             uncommitted = sum(stream not in committed or committed[stream] < sequence for stream, sequence in frontier)
         uncovered = len(fact_streams - {stream for stream, _ in frontier or ()})
         streams = sorted(fact_streams | {stream for stream, _ in frontier or ()})
@@ -476,16 +530,21 @@ class UsageStore:
             "(SELECT count(*) FROM optimus_usage.coverage_epoch WHERE stream_id = ANY(%s) AND epoch_id LIKE 'unavailable:%%')",
             (streams, GAP_KIND, streams),
         ).fetchone()
-        states = dict(conn.execute(
-            "SELECT epoch_id, state FROM optimus_usage.coverage_epoch WHERE epoch_id = ANY(%s)",
-            (sorted({epoch for ids in epochs.values() for epoch in ids}),),
-        ).fetchall())
+        states = dict(
+            conn.execute(
+                "SELECT epoch_id, state FROM optimus_usage.coverage_epoch WHERE epoch_id = ANY(%s)",
+                (sorted({epoch for ids in epochs.values() for epoch in ids}),),
+            ).fetchall()
+        )
         return ReportFacts(
-            instance, as_of,
+            instance,
+            as_of,
             tuple((dict(payload), late, conflict) for payload, late, conflict, _ in receipts),
             {turn: tuple(sorted((states.get(epoch) for epoch in ids), key=str)) for turn, ids in epochs.items()},
             {turn: tuple(sorted(values)) for turn, values in selections.items()},
-            uncommitted_streams=uncommitted, uncovered_streams=uncovered, stream_gaps=int(gaps_row[0]) if gaps_row else 0,
+            uncommitted_streams=uncommitted,
+            uncovered_streams=uncovered,
+            stream_gaps=int(gaps_row[0]) if gaps_row else 0,
             unallocated_costs=tuple(row[0] for row in unallocated),
         )
 
@@ -533,11 +592,23 @@ class UsageStore:
         conflicts = 0
         for record in records:
             if follows(record, base[0], base[1]):
-                raise StoreError("cursor_mismatch" if record.sequence > base[0] + 1 and record.payload.get("kind") != GAP_KIND else "order", committed=base)
+                raise StoreError(
+                    "cursor_mismatch" if record.sequence > base[0] + 1 and record.payload.get("kind") != GAP_KIND else "order",
+                    committed=base,
+                )
             inserted = conn.execute(
                 "INSERT INTO optimus_usage.capture_event (stream_id, sequence, event_id, writer, kind, prev_digest, record_digest, payload) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (event_id) DO NOTHING RETURNING sequence",
-                (stream, record.sequence, record.event_id, batch.writer, record.payload["kind"], record.prev, record.digest, json.dumps(record.payload)),
+                (
+                    stream,
+                    record.sequence,
+                    record.event_id,
+                    batch.writer,
+                    record.payload["kind"],
+                    record.prev,
+                    record.digest,
+                    json.dumps(record.payload),
+                ),
             ).fetchone()
             if inserted is None:
                 raise StoreError("duplicate_event", committed=base)
@@ -558,7 +629,11 @@ class UsageStore:
         conn.execute(
             "INSERT INTO optimus_usage.coverage_epoch (epoch_id, stream_id, state, reasons) VALUES (%s, %s, 'incomplete', %s) "
             "ON CONFLICT (epoch_id) DO NOTHING",
-            (f"unavailable:{stream}:{first}-{last}", stream, [f"stream_span_unavailable:{first}-{last}", f"prior_ledger:{prior_ledger or 'unknown'}"]),
+            (
+                f"unavailable:{stream}:{first}-{last}",
+                stream,
+                [f"stream_span_unavailable:{first}-{last}", f"prior_ledger:{prior_ledger or 'unknown'}"],
+            ),
         )
 
     def _project(self, conn: psycopg.Connection[Any], stream: str, record: Record) -> int:
@@ -626,8 +701,21 @@ class UsageStore:
             if (aliased[1], aliased[2]) == (p["gateway_request_id"], p["settled_digest"]):
                 return 0  # the alias replayed: nothing new
             return self._conflict(conn, stream, record, aliased[0], "attempt_facts_differ")
-        values = (p["attempt_id"], p["gateway_request_id"], p["epoch_id"], p["turn_id"], p["stage"], p["purpose"], p["outcome"],
-                  p["reported_cost_usd"], p["facts_digest"], p["settled_digest"], p["late"], stream, record.sequence)
+        values = (
+            p["attempt_id"],
+            p["gateway_request_id"],
+            p["epoch_id"],
+            p["turn_id"],
+            p["stage"],
+            p["purpose"],
+            p["outcome"],
+            p["reported_cost_usd"],
+            p["facts_digest"],
+            p["settled_digest"],
+            p["late"],
+            stream,
+            record.sequence,
+        )
         inserted = conn.execute(
             "INSERT INTO optimus_usage.attempt_receipt (attempt_id, gateway_request_id, epoch_id, turn_id, stage, purpose, outcome, "
             "reported_cost_usd, facts_digest, settled_digest, late, stream_id, sequence) "
@@ -708,10 +796,13 @@ class UsageStore:
         settled, unknown, parts = self._identities(conn, stream, epoch_id, close_seq, close["identity_parts"])
         if parts != close["identity_parts"] or _identities_digest(epoch_id, settled, unknown) != close["identities_digest"]:
             reasons.append("identity_parts_incomplete")
-        if begin is not None and conn.execute(
-            "SELECT 1 FROM optimus_usage.capture_event WHERE stream_id = %s AND kind = %s AND sequence > %s AND sequence < %s LIMIT 1",
-            (stream, GAP_KIND, begin, close_seq),
-        ).fetchone():
+        if (
+            begin is not None
+            and conn.execute(
+                "SELECT 1 FROM optimus_usage.capture_event WHERE stream_id = %s AND kind = %s AND sequence > %s AND sequence < %s LIMIT 1",
+                (stream, GAP_KIND, begin, close_seq),
+            ).fetchone()
+        ):
             reasons.append("stream_gap")
         receipts = self._values(conn, stream, uc.ATTEMPT_RECEIPT, epoch_id, "attempt_id", late=False)
         if self._values(conn, stream, uc.ATTEMPT_RECEIPT, epoch_id, "attempt_id", late=True):
@@ -728,10 +819,13 @@ class UsageStore:
         }
         if set(receipts) - persisted:
             reasons.append("receipt_not_persisted")
-        if receipts and conn.execute(
-            "SELECT 1 FROM optimus_usage.receipt_conflict WHERE attempt_id = ANY(%s) OR existing_attempt_id = ANY(%s) LIMIT 1",
-            (receipts, receipts),
-        ).fetchone():
+        if (
+            receipts
+            and conn.execute(
+                "SELECT 1 FROM optimus_usage.receipt_conflict WHERE attempt_id = ANY(%s) OR existing_attempt_id = ANY(%s) LIMIT 1",
+                (receipts, receipts),
+            ).fetchone()
+        ):
             reasons.append("receipt_conflict")
         intents = self._values(conn, stream, uc.ATTEMPT_INTENT, epoch_id, "host_request_id")
         if any(not any(r == h or r.startswith(h + ":") for r in receipts) for h in intents):
@@ -843,7 +937,9 @@ class UsageStore:
         ).fetchone()
         return int(row[0]) if row else 0
 
-    def _values(self, conn: psycopg.Connection[Any], stream: str, kind: str, epoch_id: str, field: str, *, late: bool | None = None) -> list[str]:
+    def _values(
+        self, conn: psycopg.Connection[Any], stream: str, kind: str, epoch_id: str, field: str, *, late: bool | None = None
+    ) -> list[str]:
         if late is None:
             rows = conn.execute(
                 "SELECT payload->>%s FROM optimus_usage.capture_event WHERE stream_id = %s AND kind = %s AND payload->>'epoch_id' = %s",
@@ -857,7 +953,9 @@ class UsageStore:
             ).fetchall()
         return [r[0] for r in rows]
 
-    def _identities(self, conn: psycopg.Connection[Any], stream: str, epoch_id: str, close_seq: int, expected: int) -> tuple[list[str], list[str], int]:
+    def _identities(
+        self, conn: psycopg.Connection[Any], stream: str, epoch_id: str, close_seq: int, expected: int
+    ) -> tuple[list[str], list[str], int]:
         """The last full set of identity parts before the close (a re-close after a refused close repeats them)."""
         rows = conn.execute(
             "SELECT payload FROM optimus_usage.capture_event WHERE stream_id = %s AND kind = %s AND payload->>'epoch_id' = %s "

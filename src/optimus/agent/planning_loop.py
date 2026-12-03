@@ -107,9 +107,7 @@ _UNQUOTED_SPACED_RANGE = re.compile(r'^READ:\s+[^"\s]\S* .*#bytes=\d+:\d+\s*$')
 _REFUSE_DIRECTIVE = re.compile(r"^REFUSE:\s*(.+)$")
 _DIRECTIVE_PREFIXES = ("OBSERVE:", "READ:", "WRITE", "TEST", "REFUSE:", "ANSWER:", "PLAN:", "MCP_LIST", "MCP_CALL")
 ANSWER_MAX_BYTES = 4096  # #512: an answer's bound; within MAX_PATH_CHARS code points, so only this bound measures length
-_REFUSE_REASON_DIRECTIVE_PREFIX = re.compile(
-    r"^(?:OBSERVE:|READ:|WRITE(?:\s|$)|TEST\s|PLAN:|CONTENT:|END_CONTENT|MCP_LIST\s|MCP_CALL\s)"
-)
+_REFUSE_REASON_DIRECTIVE_PREFIX = re.compile(r"^(?:OBSERVE:|READ:|WRITE(?:\s|$)|TEST\s|PLAN:|CONTENT:|END_CONTENT|MCP_LIST\s|MCP_CALL\s)")
 
 
 class PlanningTurnKind(StrEnum):
@@ -367,20 +365,11 @@ class PlanningProgressEvent(BaseModel):
     def check_read_telemetry_alignment(self) -> "PlanningProgressEvent":
         n = self.read_request_count
         if len(self.read_identities) != n:
-            raise ValueError(
-                f"read_identities length {len(self.read_identities)} "
-                f"does not match read_request_count {n}"
-            )
+            raise ValueError(f"read_identities length {len(self.read_identities)} does not match read_request_count {n}")
         if len(self.source_sha256s) != n:
-            raise ValueError(
-                f"source_sha256s length {len(self.source_sha256s)} "
-                f"does not match read_request_count {n}"
-            )
+            raise ValueError(f"source_sha256s length {len(self.source_sha256s)} does not match read_request_count {n}")
         if len(self.read_byte_counts) != n:
-            raise ValueError(
-                f"read_byte_counts length {len(self.read_byte_counts)} "
-                f"does not match read_request_count {n}"
-            )
+            raise ValueError(f"read_byte_counts length {len(self.read_byte_counts)} does not match read_request_count {n}")
         return self
 
 
@@ -695,7 +684,11 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
     if final_decision is not None:
         # #711 Rule A: a plan with no WRITE and no EDIT whose top-level line is an unquoted spaced WRITE or EDIT would settle
         # read-only without it (Codex note review 4); with no body or block, no line can be inside one. Nothing else is refused.
-        if final_decision.directives is not None and final_decision.directives.write is None and unquoted_spaced_path_keywords(text) & {"WRITE", "EDIT"}:
+        if (
+            final_decision.directives is not None
+            and final_decision.directives.write is None
+            and unquoted_spaced_path_keywords(text) & {"WRITE", "EDIT"}
+        ):
             raise PlanningTurnParseError("PLAN_PATH_UNQUOTED", "a plan path with a space was not quoted")
         return final_decision
 
@@ -736,9 +729,7 @@ def _turn_markers_are_only_in_the_write_body(text: str, final_decision: Planning
         if WRITE_DIRECTIVE.match(_normalize_directive_surface_line(outside[-1])) is not None:
             while index < len(lines) and not is_directive_line(lines[index]):
                 index += 1
-    return not any(
-        piece.strip().startswith(_TURN_MARKERS) for part in outside for piece in split_cr_lf_keepends(part)
-    )
+    return not any(piece.strip().startswith(_TURN_MARKERS) for part in outside for piece in split_cr_lf_keepends(part))
 
 
 def _try_parse_mcp_turn(text: str) -> PlanningTurnDecision | None:
@@ -750,14 +741,10 @@ def _try_parse_mcp_turn(text: str) -> PlanningTurnDecision | None:
     if not (heads[0].startswith("MCP_LIST") or heads[0].startswith("MCP_CALL")):
         # If MCP appears mixed later with other content, reject below when surface has MCP.
         if any(head.startswith("MCP_LIST") or head.startswith("MCP_CALL") for head in heads):
-            raise PlanningTurnParseError(
-                "MCP_MIXED_DIRECTIVES", "MCP directives must be a single intermediate tool request"
-            )
+            raise PlanningTurnParseError("MCP_MIXED_DIRECTIVES", "MCP directives must be a single intermediate tool request")
         return None
     if len(lines) != 1:
-        raise PlanningTurnParseError(
-            "MCP_NOT_EXACTLY_ONE", "MCP turn must contain exactly one MCP_LIST or MCP_CALL directive"
-        )
+        raise PlanningTurnParseError("MCP_NOT_EXACTLY_ONE", "MCP turn must contain exactly one MCP_LIST or MCP_CALL directive")
 
     try:
         list_directive = parse_mcp_list_line(lines[0])
@@ -907,29 +894,21 @@ def _parse_intermediate_turn(text: str) -> PlanningTurnDecision:
             end_byte = int(read_match.group(4))
             if end_byte <= start_byte:
                 raise PlanningTurnParseError("READ_RANGE_EMPTY", "READ range end must be greater than start")
-            read_requests.append(
-                PlanningReadRequest(path=path, start_byte=start_byte, end_byte=end_byte)
-            )
+            read_requests.append(PlanningReadRequest(path=path, start_byte=start_byte, end_byte=end_byte))
             continue
 
         if _UNQUOTED_SPACED_RANGE.match(line) is not None:  # #711
             raise PlanningTurnParseError("PLAN_PATH_UNQUOTED", "a READ: path with a space was not quoted")
         if line.startswith(_DIRECTIVE_PREFIXES):
-            raise PlanningTurnParseError(
-                "INTERMEDIATE_UNSUPPORTED_DIRECTIVE", "intermediate planning turn contains unsupported directive"
-            )
+            raise PlanningTurnParseError("INTERMEDIATE_UNSUPPORTED_DIRECTIVE", "intermediate planning turn contains unsupported directive")
 
-        raise PlanningTurnParseError(
-            "INTERMEDIATE_UNRECOGNIZED_CONTENT", "intermediate planning turn contains unrecognized content"
-        )
+        raise PlanningTurnParseError("INTERMEDIATE_UNRECOGNIZED_CONTENT", "intermediate planning turn contains unrecognized content")
 
     if observation_text is None:
         raise PlanningTurnParseError("INTERMEDIATE_REQUIRES_OBSERVE", "intermediate planning turn requires OBSERVE")
 
     if not read_requests:
-        raise PlanningTurnParseError(
-            "INTERMEDIATE_REQUIRES_READ", "intermediate planning turn requires at least one ranged READ"
-        )
+        raise PlanningTurnParseError("INTERMEDIATE_REQUIRES_READ", "intermediate planning turn requires at least one ranged READ")
 
     read_request_tuple = tuple(read_requests)
     if (
@@ -1142,15 +1121,11 @@ def planning_corrective_text(
 ) -> str:
     """The user's text for `stop_reason`. ``route_stopped``: the request's failure proved its experimental route
     stopped (#400). `detail` names what repeated (Plan 12.3, Design 7)."""
-    text = _corrective_template(
-        stop_reason, refusal_reason=refusal_reason, workspace_root=workspace_root, route_stopped=route_stopped
-    )
+    text = _corrective_template(stop_reason, refusal_reason=refusal_reason, workspace_root=workspace_root, route_stopped=route_stopped)
     return text + sanitize_workspace_text(detail, workspace_root=workspace_root) if detail and text else text
 
 
-def _corrective_template(
-    stop_reason: str | None, *, refusal_reason: str | None, workspace_root: Path | None, route_stopped: bool
-) -> str:
+def _corrective_template(stop_reason: str | None, *, refusal_reason: str | None, workspace_root: Path | None, route_stopped: bool) -> str:
     # #512 (Codex review 2): an answer gets a refusal's sanitizer, so a secret it echoes is masked; shortcut: the
     # sanitizer also turns a backslash into a slash, upgrade if answers need code examples with backslashes.
     if stop_reason in ("PLANNING_MODEL_REFUSED", PLANNING_ANSWERED) and refusal_reason is not None:
@@ -1160,14 +1135,11 @@ def _corrective_template(
     templates = {
         "PLANNING_REPEATED_READ_REQUEST": "Planning stopped after repeated non-progress read requests.",
         "PLANNING_REPEATED_MCP_REQUEST": "Planning stopped after repeated MCP requests that returned the same result.",
-        "PLANNING_ACTION_CYCLE": (
-            "Planning stopped after the model alternated between the same requests with unchanged results."
-        ),
+        "PLANNING_ACTION_CYCLE": ("Planning stopped after the model alternated between the same requests with unchanged results."),
         "PLANNING_NO_PROGRESS": "Planning stopped after several steps that produced no new evidence.",
         "PLANNING_GATEWAY_FAILURE": "Planning stopped because the model gateway request failed.",
         "PLANNING_GATEWAY_COST_UNKNOWN": (
-            "Planning stopped because a gateway attempt cost could not be verified; "
-            "no further retry was dispatched."
+            "Planning stopped because a gateway attempt cost could not be verified; no further retry was dispatched."
         ),
         "PLANNING_GATEWAY_REFUSED": (
             "Planning stopped because the model gateway refused the request before sending it to any "
@@ -1179,9 +1151,7 @@ def _corrective_template(
             "Planning stopped because the required notice for this model could not be shown, so the "
             "request was not sent. Nothing was stored or changed."
         ),
-        "PLANNING_UNPARSEABLE_RESPONSE": (
-            "Planning stopped after repeated responses that did not match the required directive grammar."
-        ),
+        "PLANNING_UNPARSEABLE_RESPONSE": ("Planning stopped after repeated responses that did not match the required directive grammar."),
         "PLANNING_OUTPUT_TRUNCATED": (
             "Planning stopped because the model's reply reached its output limit before the plan was "
             "complete. Nothing was stored, offered for approval or changed."
@@ -1207,18 +1177,12 @@ def _corrective_template(
             "not sent to a model. A shorter prompt or a narrower request involving fewer workspace files may "
             "help. If earlier conversation history is the cause, start a new thread. This thread stays open."
         ),
-        "PLANNING_OBSERVATION_BUDGET_EXHAUSTED": (
-            "Planning stopped because carried observation evidence exceeds the allowed budget."
-        ),
-        "PLANNING_READ_BUDGET_EXHAUSTED": (
-            "Planning stopped because requested read evidence exceeds the allowed budget."
-        ),
+        "PLANNING_OBSERVATION_BUDGET_EXHAUSTED": ("Planning stopped because carried observation evidence exceeds the allowed budget."),
+        "PLANNING_READ_BUDGET_EXHAUSTED": ("Planning stopped because requested read evidence exceeds the allowed budget."),
         "PLANNING_READ_INVALID_RANGE": "Planning stopped because a guarded read range was invalid.",
         "PLANNING_READ_INVALID_PATH": "Planning stopped because a guarded read path was invalid.",
         "PLANNING_READ_FILE_NOT_FOUND": "Planning stopped because a guarded read target was not found.",
-        "PLANNING_READ_NOT_UTF8_ALIGNED": (
-            "Planning stopped because a guarded read range was not valid UTF-8."
-        ),
+        "PLANNING_READ_NOT_UTF8_ALIGNED": ("Planning stopped because a guarded read range was not valid UTF-8."),
         "PLANNING_READ_SOURCE_CHANGED": "Planning stopped because source content changed during planning.",
         "PLANNING_READ_GUARD_BLOCKED": "Planning stopped because a guarded read was blocked by policy.",
     }
@@ -1501,7 +1465,9 @@ class _PlanningIterationRunner:
         self._memory_context = memory_context
         self._context_packer = context_packer
         self._initial_workspace_context = initial_workspace_context
-        self._initial_workspace_fallback = initial_workspace_fallback  # Plan 12.15: the legacy pack, tried once if the first round does not fit
+        self._initial_workspace_fallback = (
+            initial_workspace_fallback  # Plan 12.15: the legacy pack, tried once if the first round does not fit
+        )
         self._initial_workspace_file_sizes = initial_workspace_file_sizes
         self._required_file_sizes = required_file_sizes or {}
         self._initial_workspace_sha256s = initial_workspace_sha256s or {}
@@ -1786,7 +1752,12 @@ class _PlanningIterationRunner:
             self._usage_callback(usage, planning_turn, wire_attempt)
 
     def _report_attempts(
-        self, planning_turn: int, wire_attempt: int, attempts: tuple[ProviderAttempt, ...], identity: Any, failure: BaseException | None = None
+        self,
+        planning_turn: int,
+        wire_attempt: int,
+        attempts: tuple[ProviderAttempt, ...],
+        identity: Any,
+        failure: BaseException | None = None,
     ) -> None:
         if self._attempt_callback is not None:
             self._attempt_callback(planning_turn, wire_attempt, attempts, identity, failure)
@@ -1888,12 +1859,12 @@ class _PlanningIterationRunner:
             if bound is not None:
                 metadata["request_id"] = bound.request_id
                 binding["route_binding"] = bound.binding
-            intent = CaptureIntent(self._run_id, f"{self._run_id}:planning:{planning_turn}:{wire_attempt}", "planning", requested_model=self._model)
+            intent = CaptureIntent(
+                self._run_id, f"{self._run_id}:planning:{planning_turn}:{wire_attempt}", "planning", requested_model=self._model
+            )
             try:
                 with capturing(intent):
-                    response = self._gateway_client.create_response(
-                        model=self._model, input_text=prompt, metadata=metadata, **binding
-                    )
+                    response = self._gateway_client.create_response(model=self._model, input_text=prompt, metadata=metadata, **binding)
             except GatewayError as exc:
                 # One classifier for every stage (Codex CP3 ruling R3): each provider attempt is
                 # reported, a proven preflight refusal costs nothing, and anything without settled
@@ -1975,9 +1946,7 @@ class _PlanningIterationRunner:
         if ended["unsent"]:
             raise _PlanningGatewayInvocationError("PLANNING_NOTICE_UNDELIVERED", reported_cost_usd=sequence_cost)
         if ended["unknown"]:
-            raise _PlanningGatewayInvocationError(
-                "PLANNING_GATEWAY_COST_UNKNOWN", reported_cost_usd=sequence_cost
-            )
+            raise _PlanningGatewayInvocationError("PLANNING_GATEWAY_COST_UNKNOWN", reported_cost_usd=sequence_cost)
         if ended["over_capacity"]:
             raise _PlanningGatewayInvocationError("PLANNING_INPUT_CAPACITY_EXCEEDED", reported_cost_usd=sequence_cost)
         if ended["registry_mismatch"]:
@@ -1985,19 +1954,19 @@ class _PlanningIterationRunner:
         if ended["refused"]:
             raise _PlanningGatewayInvocationError("PLANNING_GATEWAY_REFUSED", reported_cost_usd=sequence_cost)
         if self._cap_reached(self._total_cost_usd):
-            raise _PlanningGatewayInvocationError(
-                "PLANNING_BUDGET_EXHAUSTED", reported_cost_usd=sequence_cost
-            )
-        raise _PlanningGatewayInvocationError(
-            "PLANNING_GATEWAY_FAILURE", reported_cost_usd=sequence_cost
-        )
+            raise _PlanningGatewayInvocationError("PLANNING_BUDGET_EXHAUSTED", reported_cost_usd=sequence_cost)
+        raise _PlanningGatewayInvocationError("PLANNING_GATEWAY_FAILURE", reported_cost_usd=sequence_cost)
 
     def run_iteration(self, state: IterationState, tools: LoopToolExecutorProtocol) -> IterationOutcome:
         self._steps_run += 1
         planning_turn = self._turn_offset + state.iteration + 1
-        remaining_wall_clock = 0 if self._budgeted_step else max(
-            0,
-            self._policy.max_wall_clock_minutes - state.elapsed_minutes(now=self._now()),
+        remaining_wall_clock = (
+            0
+            if self._budgeted_step
+            else max(
+                0,
+                self._policy.max_wall_clock_minutes - state.elapsed_minutes(now=self._now()),
+            )
         )
         carried_envelope = ""
         current_envelope = ""
@@ -2042,9 +2011,7 @@ class _PlanningIterationRunner:
                 initial_workspace_context=self._initial_workspace_context if planning_turn == 1 else "",
                 # The sizes stay until the first guarded read: a turn that read nothing still needs
                 # them to size its re-read (#388). The raw context stays turn-1-only (Plan 9.87).
-                initial_workspace_file_sizes=(
-                    self._initial_workspace_file_sizes if planning_turn == 1 or not self._observations else {}
-                ),
+                initial_workspace_file_sizes=(self._initial_workspace_file_sizes if planning_turn == 1 or not self._observations else {}),
                 # Metadata of files no turn showed in full: every ranged read is sized from it.
                 required_file_sizes=self._required_file_sizes,
                 evidence_limits=evidence_limits,
@@ -2100,7 +2067,11 @@ class _PlanningIterationRunner:
         if self._nudge is not None:
             self._nudge, self._nudged = None, True  # one nudge per episode, carried by this request
         try:
-            stable_prefix = "" if self._memory is None else indexed_planner_prefix(repo_map=repo_map, tools_enabled=self._index_tools_open(), evidence_limits=evidence_limits)
+            stable_prefix = (
+                ""
+                if self._memory is None
+                else indexed_planner_prefix(repo_map=repo_map, tools_enabled=self._index_tools_open(), evidence_limits=evidence_limits)
+            )
             response, attempt_cost = self._invoke_planning_gateway(planning_turn=planning_turn, prompt=prompt, stable_prefix=stable_prefix)
         except _PlanningGatewayInvocationError as exc:
             self._last_non_progress_kind = "GATEWAY_FAILURE"
@@ -2212,9 +2183,7 @@ class _PlanningIterationRunner:
             )
             self._current_reads = tuple(read_evidence)
             if self._progress_observer is not None:
-                identities, sha256s, byte_counts = planning_read_telemetry_fields(
-                    tuple(read_evidence)
-                )
+                identities, sha256s, byte_counts = planning_read_telemetry_fields(tuple(read_evidence))
                 self._progress_observer(
                     PlanningProgressEvent(
                         run_id=self._run_id,
@@ -2239,10 +2208,7 @@ class _PlanningIterationRunner:
                     cost_usd=attempt_cost,
                 ),
                 read_step(
-                    (
-                        ReadResult(e.path, e.start_byte, e.end_byte, e.source_sha256, e.returned_end_byte)
-                        for e in read_evidence
-                    ),
+                    (ReadResult(e.path, e.start_byte, e.end_byte, e.source_sha256, e.returned_end_byte) for e in read_evidence),
                     self._coverage,
                 ),
                 planning_turn,
@@ -2304,7 +2270,15 @@ class _PlanningIterationRunner:
             self._last_non_progress_kind = "INDEX_TOOL"
             self._index_rounds += 1
             assert self._memory is not None  # this kind is only ever parsed with one
-            ran = run_index_tools(decision.index_requests, self._memory, self._mcp_toolbox, halted=self._halt_requested, event_sink=self._loop_event_sink, run_id=self._run_id, session_id=self._session_id)
+            ran = run_index_tools(
+                decision.index_requests,
+                self._memory,
+                self._mcp_toolbox,
+                halted=self._halt_requested,
+                event_sink=self._loop_event_sink,
+                run_id=self._run_id,
+                session_id=self._session_id,
+            )
             self._mcp_tool_calls.extend(ran.calls)
             self._index_results = keep_newest(self._index_results + ran.envelope)
             self._current_reads = ()  # as for MCP evidence: raw ranges are visible for the turn after they were read
@@ -2315,7 +2289,11 @@ class _PlanningIterationRunner:
                     failure_signature="INDEX:" + "|".join(f"{item.tool}:{item.argument}" for item in decision.index_requests),
                     cost_usd=attempt_cost,
                 ),
-                index_step(requests=[(item.tool, item.argument) for item in decision.index_requests], evidence_envelope=ran.envelope, results=self._mcp_results),
+                index_step(
+                    requests=[(item.tool, item.argument) for item in decision.index_requests],
+                    evidence_envelope=ran.envelope,
+                    results=self._mcp_results,
+                ),
                 planning_turn,
             )
 
@@ -2441,11 +2419,7 @@ class _PlanningIterationRunner:
                         settled_turns=settled_turns,
                     )
                 plan_text = decision.plan_text
-                plan_hash = (
-                    hashlib.sha256(plan_text.encode("utf-8")).hexdigest()
-                    if plan_text is not None
-                    else None
-                )
+                plan_hash = hashlib.sha256(plan_text.encode("utf-8")).hexdigest() if plan_text is not None else None
                 return PlanningLoopResult(
                     stop_reason=None,
                     settled_turns=settled_turns,
@@ -2525,28 +2499,32 @@ def _failure_classifier(exc: BaseException) -> Callable[[], tuple[ProviderAttemp
     return classify
 
 
-def _unknown_cost_payload(self: _PlanningIterationRunner, exc: Exception, planning_turn: int, wire_attempt: int) -> Callable[[], dict[str, object]]:
+def _unknown_cost_payload(
+    self: _PlanningIterationRunner, exc: Exception, planning_turn: int, wire_attempt: int
+) -> Callable[[], dict[str, object]]:
     def payload() -> dict[str, object]:
         return {
-        "run_id": self._run_id,
-        "session_id": self._session_id,
-        "planning_turn": planning_turn,
-        "wire_attempt": wire_attempt,
-        "error_type": type(exc).__name__,
+            "run_id": self._run_id,
+            "session_id": self._session_id,
+            "planning_turn": planning_turn,
+            "wire_attempt": wire_attempt,
+            "error_type": type(exc).__name__,
         }
 
     return payload
 
 
-def _read_rejection_payload(self: _PlanningIterationRunner, exc: PlanningReadError, request: PlanningReadRequest) -> Callable[[], dict[str, object]]:
+def _read_rejection_payload(
+    self: _PlanningIterationRunner, exc: PlanningReadError, request: PlanningReadRequest
+) -> Callable[[], dict[str, object]]:
     def payload() -> dict[str, object]:
         return {
-        "run_id": self._run_id,
-        "session_id": self._session_id,
-        "stop_reason": exc.code,
-        "rejected_path": request.path,
-        "start_byte": request.start_byte,
-        "end_byte": request.end_byte,
+            "run_id": self._run_id,
+            "session_id": self._session_id,
+            "stop_reason": exc.code,
+            "rejected_path": request.path,
+            "start_byte": request.start_byte,
+            "end_byte": request.end_byte,
         }
 
     return payload

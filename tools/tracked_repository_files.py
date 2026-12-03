@@ -30,12 +30,7 @@ class TrackedFileInventoryError(RuntimeError):
 def _normalize_pathspec(pathspec: str) -> str:
     normalized = pathspec.replace("\\", "/")
     pure = PurePosixPath(normalized)
-    if (
-        not normalized
-        or pure.is_absolute()
-        or _WINDOWS_ABSOLUTE.match(normalized)
-        or ".." in pure.parts
-    ):
+    if not normalized or pure.is_absolute() or _WINDOWS_ABSOLUTE.match(normalized) or ".." in pure.parts:
         raise TrackedFileInventoryError("invalid_pathspec", pathspec)
     return pure.as_posix()
 
@@ -57,9 +52,7 @@ def index_environment(root: Path) -> dict[str, str] | None:
     return {**os.environ, "GIT_INDEX_FILE": index}
 
 
-def tracked_repository_files(
-    project_root: Path, *, pathspecs: Sequence[str]
-) -> tuple[Path, ...]:
+def tracked_repository_files(project_root: Path, *, pathspecs: Sequence[str]) -> tuple[Path, ...]:
     """Return existing tracked files beneath validated repository pathspecs."""
     try:
         root = project_root.resolve(strict=True)
@@ -79,9 +72,7 @@ def tracked_repository_files(
     except OSError as exc:
         raise TrackedFileInventoryError("git_ls_files_failed", type(exc).__name__) from exc
     if completed.returncode != 0:
-        raise TrackedFileInventoryError(
-            "git_ls_files_failed", f"exit={completed.returncode}"
-        )
+        raise TrackedFileInventoryError("git_ls_files_failed", f"exit={completed.returncode}")
     try:
         relative_names = completed.stdout.decode("utf-8").split("\0")
     except UnicodeDecodeError as exc:

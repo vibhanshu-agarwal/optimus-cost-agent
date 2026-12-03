@@ -405,9 +405,7 @@ def _classify_probe(
 ) -> tuple[ProbeOutcome, str]:
     # Structural UIA surface is decisive when inspection of the Zed HWND succeeded.
     if uia_before.get("ok"):
-        editable = int(uia_before.get("editable_count") or 0) + int(
-            uia_before.get("document_count") or 0
-        )
+        editable = int(uia_before.get("editable_count") or 0) + int(uia_before.get("document_count") or 0)
         value_patterns = int(uia_before.get("value_pattern_count") or 0)
         text_patterns = int(uia_before.get("text_pattern_count") or 0)
         if editable == 0 and value_patterns == 0 and text_patterns == 0:

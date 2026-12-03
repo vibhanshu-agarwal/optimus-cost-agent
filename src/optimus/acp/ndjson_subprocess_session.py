@@ -64,7 +64,10 @@ class NdjsonSubprocessSession:
     :ivar transcript: The transcript writer that records inbound and outbound messages.
     :type transcript: E2eAcpTranscriptWriter
     """
-    def __init__(self, *, process: subprocess.Popen[str], transcript: E2eAcpTranscriptWriter, limits: AdmissionLimits = DEFAULT_LIMITS) -> None:
+
+    def __init__(
+        self, *, process: subprocess.Popen[str], transcript: E2eAcpTranscriptWriter, limits: AdmissionLimits = DEFAULT_LIMITS
+    ) -> None:
         self._process = process
         self._transcript = transcript
         self._limits = limits

@@ -47,12 +47,8 @@ def test_plan988_constants_pin_approved_baseline() -> None:
     assert EVIDENCE_LANE == "P9.88-FU4B"
     assert PREDICATE_ID == "P9.88-FU4B-QUALIFY-v1"
     assert BASELINE_IMPLEMENTATION_SHA == "d71b29390c7bafe57612bcc0ea3a0fcf5c06d7e9"
-    assert BASELINE_FIXTURE_MANIFEST_SHA256 == (
-        "a642d014fe0317d3bb8d76fd03ce596721a5d223129da7150ee8c5b4cad082bd"
-    )
-    assert BASELINE_TASK_SHA256 == (
-        "72ac1a176db8bbe91f8533aa1b701b36f319eeecb5860dcb03d8bfb363175252"
-    )
+    assert BASELINE_FIXTURE_MANIFEST_SHA256 == ("a642d014fe0317d3bb8d76fd03ce596721a5d223129da7150ee8c5b4cad082bd")
+    assert BASELINE_TASK_SHA256 == ("72ac1a176db8bbe91f8533aa1b701b36f319eeecb5860dcb03d8bfb363175252")
     assert BASELINE_FIXTURE_FILE_SHA256S == {
         "target.py": "96fb9c16da5fb69693ec7607d495f905f4162f40de2049a8891a3dee1643a4b8",
         "policy.txt": "dcfe98c1394d297d51cc0d82b88ecb0c1cfccf71182cd7354c5bfef992a39908",
@@ -74,9 +70,7 @@ def test_attempt_one_fixture_changes_only_cross_lane_wording(tmp_path: Path) -> 
 
 def test_attempt_two_wording_selects_new_task_preserving_fixture_bytes(tmp_path: Path) -> None:
     assert select_fu4b_task(attempt=1, changed_dimension="none") == PLAN988_REPLAN_TASK
-    assert (
-        select_fu4b_task(attempt=2, changed_dimension="wording") == PLAN988_REPLAN_TASK_ATTEMPT2
-    )
+    assert select_fu4b_task(attempt=2, changed_dimension="wording") == PLAN988_REPLAN_TASK_ATTEMPT2
     assert PLAN988_REPLAN_TASK_ATTEMPT2 != PLAN988_REPLAN_TASK
     assert "1024" in PLAN988_REPLAN_TASK_ATTEMPT2
     assert "4096" in PLAN988_REPLAN_TASK_ATTEMPT2
@@ -104,9 +98,7 @@ def test_attempt_three_model_change_preserves_attempt_two_wording_task() -> None
         )
         == PLAN988_REPLAN_TASK_ATTEMPT2
     )
-    assert (
-        select_fu4b_task(attempt=3, changed_dimension="model") == PLAN988_REPLAN_TASK
-    )
+    assert select_fu4b_task(attempt=3, changed_dimension="model") == PLAN988_REPLAN_TASK
 
 
 def test_plan988_schema_field_sets_are_pinned() -> None:

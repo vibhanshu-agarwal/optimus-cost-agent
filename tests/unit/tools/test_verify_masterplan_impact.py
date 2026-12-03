@@ -92,8 +92,7 @@ def test_event_body_is_read_as_data_without_shell_interpolation(tmp_path: Path) 
             {
                 "pull_request": {
                     "body": (
-                        "Untrusted prose: `$(echo must-not-run)`\n"
-                        "Master-plan impact: none: changes only an unrelated operator guide\n"
+                        "Untrusted prose: `$(echo must-not-run)`\nMaster-plan impact: none: changes only an unrelated operator guide\n"
                     )
                 }
             }
@@ -154,10 +153,7 @@ def test_event_body_is_read_as_data_without_shell_interpolation(tmp_path: Path) 
         ),
         (
             "Master-plan impact: none: feature state did not change\n",
-            (
-                "docs/superpowers/plans/"
-                "2026-07-23-consolidated-deferred-followups-backlog.md",
-            ),
+            ("docs/superpowers/plans/2026-07-23-consolidated-deferred-followups-backlog.md",),
             "backlog diff is required",
         ),
     ],
@@ -197,9 +193,7 @@ def test_none_accepts_backlog_change_that_touches_no_hardening_content(tmp_path:
         "+Pointer to hardening-runtime-quality-masterplan.md status.",
     ],
 )
-def test_none_rejects_backlog_change_that_touches_hardening_content(
-    tmp_path: Path, changed_line: str
-) -> None:
+def test_none_rejects_backlog_change_that_touches_hardening_content(tmp_path: Path, changed_line: str) -> None:
     result = _run_verifier(
         tmp_path,
         body="Master-plan impact: none: registry rows only\n",

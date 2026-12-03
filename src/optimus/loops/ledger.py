@@ -12,6 +12,7 @@ On completion, the controller may append both an outcome row and a stop-reason r
 for the same iteration number. Downstream consumers should treat those as related
 records rather than assuming one ledger row per iteration.
 """
+
 from __future__ import annotations
 
 import json

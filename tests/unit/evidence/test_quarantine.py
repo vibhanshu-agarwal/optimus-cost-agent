@@ -103,9 +103,7 @@ def test_already_quarantined_retained(tmp_path: Path) -> None:
     assert result.sha256 == hashlib.sha256(body).hexdigest()
 
 
-def test_already_quarantined_reports_unverified_permissions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_already_quarantined_reports_unverified_permissions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#647: a retained dump whose private-file check fails says so."""
     q = _quarantine()
     _, quarantine = _setup(tmp_path)
@@ -132,9 +130,7 @@ def test_already_quarantined_reports_unverified_permissions(
         assert result.byte_size == len(body)
 
 
-def test_cross_filesystem_refuses_without_copy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_cross_filesystem_refuses_without_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     q = _quarantine()
     capture, quarantine = _setup(tmp_path)
     source = capture / "crash.dmp"

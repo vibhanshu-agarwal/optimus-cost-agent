@@ -10,7 +10,9 @@ from tools.plan1126_runtime_audit.source import SourceTree
 def test_current_queue_discovery_includes_nowait_admission_and_consumption():
     from tools.plan1126_runtime_audit.queue_policy import discover_queue_inventory
 
-    source = SourceTree({"fixture.py": """
+    source = SourceTree(
+        {
+            "fixture.py": """
 import queue
 class Reader:
     def __init__(self):
@@ -19,10 +21,13 @@ class Reader:
         self.commands.put_nowait(None)
     def read(self):
         self.commands.get_nowait()
-"""})
+"""
+        }
+    )
     [definition] = discover_queue_inventory(source).queues
     assert definition.declared_bound == 2
     assert len(definition.producer_lines) == len(definition.consumer_lines) == 1
+
 
 _SOURCE = '''
 import asyncio
@@ -77,10 +82,7 @@ def test_discover_sites_compares_merged_and_overlay_symbols_without_expected_sit
 
 def test_derived_inventory_has_no_unclassified_sites() -> None:
     probe = discover_sites(SourceTree({"fixture.py": _SOURCE}), default_scope=BaselineScope.MERGED)
-    classifications = {
-        (site.path, site.symbol, site.line, site.kind): Classification.INTENTIONALLY_EXCEPTIONAL
-        for site in probe
-    }
+    classifications = {(site.path, site.symbol, site.line, site.kind): Classification.INTENTIONALLY_EXCEPTIONAL for site in probe}
     classified = discover_sites(
         SourceTree({"fixture.py": _SOURCE}),
         default_scope=BaselineScope.MERGED,
@@ -91,7 +93,9 @@ def test_derived_inventory_has_no_unclassified_sites() -> None:
 
 
 def test_discover_sites_finds_bare_tuple_and_qualified_broad_catches() -> None:
-    source = SourceTree({"catches.py": '''
+    source = SourceTree(
+        {
+            "catches.py": """
 import builtins
 
 def catches():
@@ -107,41 +111,59 @@ def catches():
         work()
     except builtins.BaseException:
         recover_qualified()
-'''})
+"""
+        }
+    )
     broad = [site for site in discover_sites(source) if site.kind is InventoryKind.BROAD_CATCH]
     assert len(broad) == 3
 
 
 def test_reconciliation_ignores_line_only_shifts_for_stable_symbol_site() -> None:
-    merged = SourceTree({"same.py": '''
+    merged = SourceTree(
+        {
+            "same.py": '''
 def f():
     """Invariant: publication is owned here."""
     publish_response()
-'''})
-    overlay = SourceTree({"same.py": '''
+'''
+        }
+    )
+    overlay = SourceTree(
+        {
+            "same.py": '''
 
 
 def f():
     """Invariant: publication is owned here."""
 
     publish_response()
-'''})
+'''
+        }
+    )
     publication = [site for site in discover_sites(merged, overlay=overlay) if site.kind is InventoryKind.DELIVERY_PUBLICATION]
     assert len(publication) == 1
     assert publication[0].baseline_scope is BaselineScope.BOTH_ALIGNED
 
 
 def test_reconciliation_marks_invariant_only_change_divergent() -> None:
-    merged = SourceTree({"same.py": '''
+    merged = SourceTree(
+        {
+            "same.py": '''
 def f():
     """Invariant: caller owns publication."""
     publish_response()
-'''})
-    overlay = SourceTree({"same.py": '''
+'''
+        }
+    )
+    overlay = SourceTree(
+        {
+            "same.py": '''
 def f():
     """Invariant: writer owns publication."""
     publish_response()
-'''})
+'''
+        }
+    )
     publication = [site for site in discover_sites(merged, overlay=overlay) if site.kind is InventoryKind.DELIVERY_PUBLICATION]
     assert len(publication) == 2
     assert {site.baseline_scope for site in publication} == {BaselineScope.BOTH_DIVERGENT}

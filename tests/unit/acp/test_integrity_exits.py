@@ -188,7 +188,9 @@ async def test_an_unattributable_report_after_teardown_is_kept_and_nothing_live_
     session_id = await new_session(adapter, tmp_path, mode="chat")
     session = store.get(session_id)
     ended = threading.Event()
-    session.cost_settlement.subscribe(lambda turn_id, summary: ended.set() if summary.receipt_ids and not summary.pending_invocations else None)
+    session.cost_settlement.subscribe(
+        lambda turn_id, summary: ended.set() if summary.receipt_ids and not summary.pending_invocations else None
+    )
 
     task = asyncio.create_task(rpc(adapter, prompt_request(session_id, "A question?", "p1")))
     assert await asyncio.to_thread(entered.wait, 5)
@@ -244,7 +246,11 @@ def test_every_runner_path_reports_a_ledger_refusal_to_its_turn(tmp_path, mode) 
     one ledger entry point, which tells the run's settlement of a refusal."""
     settlement = TurnSettlement()
     request = AgentRunRequest(run_id="s:1", session_id="s", task="Change it.", workspace_root=tmp_path, execution_mode=mode)
-    runner = AgentRunner(gateway_client=Gateway(_report(broken=False, text="WRITE a.py\nx")), model="fake/model", usage_accounting=_ledger_holding_other_facts())
+    runner = AgentRunner(
+        gateway_client=Gateway(_report(broken=False, text="WRITE a.py\nx")),
+        model="fake/model",
+        usage_accounting=_ledger_holding_other_facts(),
+    )
 
     with pytest.raises(DuplicateGatewayRequestError):
         runner.run(request, stage_receipts=settlement.record_attempt, integrity_failure=settlement.record_integrity_failure)
@@ -303,7 +309,11 @@ IDENTITY = MaintenanceIdentity(
     strategy="compaction", revision_digest="a" * 64,
 )  # fmt: skip
 REQUEST = MaintenanceRequest(
-    input_text="ordinary synthetic history", covered_turn_ids=(1,), max_output_tokens=100, prompt_version=PROMPT_VERSION, format_version=SUMMARY_FORMAT
+    input_text="ordinary synthetic history",
+    covered_turn_ids=(1,),
+    max_output_tokens=100,
+    prompt_version=PROMPT_VERSION,
+    format_version=SUMMARY_FORMAT,
 )
 TYPED_FAILURE = GatewayHttpError(
     422, "x", gateway_code="FINISH_STATUS_UNVERIFIED", retryable=False, gateway_usage=_usage(),
@@ -311,7 +321,9 @@ TYPED_FAILURE = GatewayHttpError(
 )  # fmt: skip
 
 
-def _summarize(gateway, *, cancelled_after: bool = False, settlement: TurnSettlement | None = None, service: UsageAccountingService | None = None):
+def _summarize(
+    gateway, *, cancelled_after: bool = False, settlement: TurnSettlement | None = None, service: UsageAccountingService | None = None
+):
     settlement = settlement if settlement is not None else TurnSettlement()
     service = service if service is not None else UsageAccountingService()
     ledger, rows, calls = UsageLedgerAdapter(service), [], {"n": 0}
@@ -387,9 +399,13 @@ def test_a_ledger_refusal_never_keeps_the_charge_out_of_the_settlement() -> None
         raise DuplicateGatewayRequestError("gw-reported")
 
     settlement = TurnSettlement()
-    call = GatewaySummarizerCall(gateway_client=Gateway(_report(broken=False, text=SUMMARY)), model_id="m", session_id="s", request_ids=lambda: "r")
+    call = GatewaySummarizerCall(
+        gateway_client=Gateway(_report(broken=False, text=SUMMARY)), model_id="m", session_id="s", request_ids=lambda: "r"
+    )
     attachment = dataclasses.replace(make_attachment(tail=10), summarizer=lambda identity, deliver: call, record_receipt=refusing_ledger)
-    records = {seq: ConversationTurn(f"q{seq} " + "w " * 200, "", "a " * 200, ConversationOutcome.COMPLETED, EffectState.NONE) for seq in (1, 2, 3)}
+    records = {
+        seq: ConversationTurn(f"q{seq} " + "w " * 200, "", "a " * 200, ConversationOutcome.COMPLETED, EffectState.NONE) for seq in (1, 2, 3)
+    }
     turn = AttachedTurn.capture(
         attachment=attachment, session_key="s", records=records, approvals={}, generation=3,
         sanitizer=ConversationSanitizer(ConversationSanitizerInputs((), ())), strategy="compaction", mode=ExecutionMode.CHAT, checkpoint=None,

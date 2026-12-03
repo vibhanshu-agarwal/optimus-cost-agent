@@ -82,14 +82,17 @@ def test_a_quoted_path_without_a_space_is_what_it_is_on_main_a_path_error(line):
         parse_agent_plan(line + LF + "x" + LF)
 
 
-@pytest.mark.parametrize("line", [
-    'READ " a.py"',  # a leading blank (Codex note review 3)
-    'READ "a.py"  # new file',  # a tail after the quotes
-    'READ "a b.py',  # unterminated
-    'READ "a b" c',
-    'READ "a b.py "',  # a trailing blank
-    'LIST "Team Docs' + chr(0xA0) + '"',  # a trailing no-break space (Codex code review 1)
-])
+@pytest.mark.parametrize(
+    "line",
+    [
+        'READ " a.py"',  # a leading blank (Codex note review 3)
+        'READ "a.py"  # new file',  # a tail after the quotes
+        'READ "a b.py',  # unterminated
+        'READ "a b" c',
+        'READ "a b.py "',  # a trailing blank
+        'LIST "Team Docs' + chr(0xA0) + '"',  # a trailing no-break space (Codex code review 1)
+    ],
+)
 def test_a_malformed_quoted_line_is_no_directive(line):
     assert not is_directive_line(line)
     with pytest.raises(AgentDirectiveParseError):
@@ -102,12 +105,15 @@ def test_the_path_rule_judges_the_quoted_path(path):
         parse_agent_plan(f'WRITE "{path}"' + LF + "x" + LF)
 
 
-@pytest.mark.parametrize("plan", [
-    "READ the docs first" + LF + "READ a.py" + LF,
-    "WRITE notes.md" + LF + "WRITE the summary here" + LF,
-    "WRITE README.md" + LF + "READ THIS FIRST" + LF,
-    f"EDIT a.py base_sha256={HEX}" + LF + "<<<<<<< OLD" + LF + "x" + LF + "======= NEW" + LF + "y" + LF + ">>>>>>> END" + LF,
-])
+@pytest.mark.parametrize(
+    "plan",
+    [
+        "READ the docs first" + LF + "READ a.py" + LF,
+        "WRITE notes.md" + LF + "WRITE the summary here" + LF,
+        "WRITE README.md" + LF + "READ THIS FIRST" + LF,
+        f"EDIT a.py base_sha256={HEX}" + LF + "<<<<<<< OLD" + LF + "x" + LF + "======= NEW" + LF + "y" + LF + ">>>>>>> END" + LF,
+    ],
+)
 def test_an_unquoted_line_keeps_main_s_meaning(plan):
     assert parse_agent_plan(plan) == parse_agent_plan(plan, quoted_paths=False)
 
@@ -159,12 +165,15 @@ def test_a_quoted_ranged_read_names_the_path():
 # --- the correction notice -----------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("reply", [
-    f"WRITE {SPACED}" + LF + "x = 1" + LF,
-    "READ a.py" + LF + f"WRITE {SPACED}" + LF + "x = 1" + LF,  # would settle read-only (Codex note review 4)
-    "READ a.py" + LF + "WRITE a.py  # new file" + LF + "x = 1" + LF,
-    "OBSERVE: the header" + LF + f"READ: {SPACED}#bytes=0:10" + LF,
-])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        f"WRITE {SPACED}" + LF + "x = 1" + LF,
+        "READ a.py" + LF + f"WRITE {SPACED}" + LF + "x = 1" + LF,  # would settle read-only (Codex note review 4)
+        "READ a.py" + LF + "WRITE a.py  # new file" + LF + "x = 1" + LF,
+        "OBSERVE: the header" + LF + f"READ: {SPACED}#bytes=0:10" + LF,
+    ],
+)
 def test_an_unquoted_spaced_path_gets_its_own_notice(reply):
     with pytest.raises(PlanningTurnParseError) as caught:
         parse_planning_turn(reply)
@@ -198,16 +207,26 @@ def test_every_planner_grammar_teaches_the_quoted_form():
     assert 'READ: "My Notes/a.md"#bytes=0:10' in prompts._MULTI_TURN_DIRECTIVE_GRAMMAR
     assert 'READ "My Notes/a.md"' in prompts._DIRECTIVE_GRAMMAR
     assert '"<relative-path with a space>"' in prompts._INDEX_TOOL_GRAMMAR
-    assert all("p711" in version for version in (
-        prompts.MULTI_TURN_PLANNER_PROMPT_VERSION, prompts.AGENT_PLANNER_PROMPT_VERSION,
-        prompts.INDEXED_PLANNER_PROMPT_VERSION, prompts.INDEXED_CHAT_PROMPT_VERSION,
-    ))
+    assert all(
+        "p711" in version
+        for version in (
+            prompts.MULTI_TURN_PLANNER_PROMPT_VERSION,
+            prompts.AGENT_PLANNER_PROMPT_VERSION,
+            prompts.INDEXED_PLANNER_PROMPT_VERSION,
+            prompts.INDEXED_CHAT_PROMPT_VERSION,
+        )
+    )
 
 
 def test_the_re_read_hint_quotes_a_spaced_path():
     sections = prompts._multi_turn_evidence(
-        initial_workspace_context="x", initial_workspace_file_sizes={SPACED: 4, "a.py": 2}, required_file_sizes=None,
-        carried_observations_envelope="", current_read_evidence_envelope="", mcp_evidence_envelope="", recovery_note="",
+        initial_workspace_context="x",
+        initial_workspace_file_sizes={SPACED: 4, "a.py": 2},
+        required_file_sizes=None,
+        carried_observations_envelope="",
+        current_read_evidence_envelope="",
+        mcp_evidence_envelope="",
+        recovery_note="",
     )
     text = "".join(sections)
     assert f'READ: "{SPACED}"#bytes=0:4' in text and "READ: a.py#bytes=0:2" in text
@@ -259,7 +278,13 @@ MARKDOWN_SPACED = "[x](https://a.example) dir [y](https://b.example), because z.
 
 def _result(stop_reason: str, output_text: str) -> AgentRunResult:
     return AgentRunResult(
-        run_id="r", session_id=None, execution_mode=ExecutionMode.AGENT, status=AgentRunStatus.FAILED, final_state="FAILED", output_text=output_text, tool_calls=(),
+        run_id="r",
+        session_id=None,
+        execution_mode=ExecutionMode.AGENT,
+        status=AgentRunStatus.FAILED,
+        final_state="FAILED",
+        output_text=output_text,
+        tool_calls=(),
         stop_reason=stop_reason,
     )
 
@@ -290,7 +315,9 @@ async def _drive(tmp_path, plan: str, *, option: str = "approve"):
     gateway = _SamePlan(plan)
     runner = _RealRunner(gateway)
     outbound = _recording_outbound()
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound)
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound
+    )
     new = {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
     session_id = (await _rpc(adapter, new))["result"]["sessionId"]
     prompt = {"sessionId": session_id, "prompt": [{"type": "text", "text": f"Change {SPACED}"}]}
@@ -372,7 +399,12 @@ class _Replies(_SamePlan):
 
 async def _session(tmp_path, gateway):
     outbound = _recording_outbound()
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(_RealRunner(gateway)), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound)
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(_RealRunner(gateway)),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+    )
     new = {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
     return adapter, outbound, (await _rpc(adapter, new))["result"]["sessionId"]
 
@@ -421,10 +453,13 @@ async def test_every_shown_surface_escapes_a_spaced_markdown_path_whole(tmp_path
     assert f"wrote {_shown(MARKDOWN_FOLDER_PATH)}" in sent
 
 
-@pytest.mark.parametrize("reply", [
-    "WRITE guide.md" + LF + "MCP_LIST is explained here" + LF + "WRITE the summary here" + LF,  # both lines are the body
-    "```" + LF + "READ a.py" + LF + "```" + LF + "WRITE the summary here" + LF,  # after the fence the parser reads
-])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "WRITE guide.md" + LF + "MCP_LIST is explained here" + LF + "WRITE the summary here" + LF,  # both lines are the body
+        "```" + LF + "READ a.py" + LF + "```" + LF + "WRITE the summary here" + LF,  # after the fence the parser reads
+    ],
+)
 def test_the_notice_never_refuses_a_plan_the_final_parser_accepts_by_its_own_boundaries(reply):
     """Codex code review 2: the notice found lines by the planning surface's rules, not the final parser's."""
     assert parse_planning_turn(reply).kind is PlanningTurnKind.FINAL_PLAN
@@ -433,18 +468,21 @@ def test_the_notice_never_refuses_a_plan_the_final_parser_accepts_by_its_own_bou
 # --- Rule A and Rule B (orchestrator, after Codex code review round 2) ----------------------------------------------------
 
 
-@pytest.mark.parametrize(("path", "named"), [
-    ("a  b.py", True),  # doubled plain spaces are kept
-    ("New folder (2)/a b.py", True),
-    ("Team Docs" + chr(0xA0) + "/a b.md", False),  # a no-break space
-    ("a" + chr(9) + "b c.py", False),  # a tab
-    ("a b.py ", False),  # a trailing space
-    (" a b.py", False),  # a leading space
-    ("a /b c.py", False),  # a part ending with a space
-    ("a/ b.py", False),  # a part beginning with a space
-    ("./    notes.md", False),  # Codex code review round 2, finding 4
-    ("a b" + chr(0x2003) + "c.py", False),  # another Unicode space
-])
+@pytest.mark.parametrize(
+    ("path", "named"),
+    [
+        ("a  b.py", True),  # doubled plain spaces are kept
+        ("New folder (2)/a b.py", True),
+        ("Team Docs" + chr(0xA0) + "/a b.md", False),  # a no-break space
+        ("a" + chr(9) + "b c.py", False),  # a tab
+        ("a b.py ", False),  # a trailing space
+        (" a b.py", False),  # a leading space
+        ("a /b c.py", False),  # a part ending with a space
+        ("a/ b.py", False),  # a part beginning with a space
+        ("./    notes.md", False),  # Codex code review round 2, finding 4
+        ("a b" + chr(0x2003) + "c.py", False),  # another Unicode space
+    ],
+)
 def test_rule_b_a_quoted_path_holds_only_plain_spaces_and_no_part_begins_or_ends_with_one(path, named):
     line = f'READ "{path}"'
     assert is_directive_line(line) is named
@@ -454,7 +492,20 @@ def test_rule_b_a_quoted_path_holds_only_plain_spaces_and_no_part_begins_or_ends
 
 def test_rule_a_a_cr_split_edit_is_accepted_as_on_main():
     """Codex code review round 2, finding 1: the exact parse finds this EDIT's OLD block after a bare CR."""
-    reply = "EDIT guide.md" + chr(13) + "<<<<<<< OLD" + LF + "WRITE the summary here" + LF + "======= NEW" + LF + "new text" + LF + ">>>>>>> END" + LF
+    reply = (
+        "EDIT guide.md"
+        + chr(13)
+        + "<<<<<<< OLD"
+        + LF
+        + "WRITE the summary here"
+        + LF
+        + "======= NEW"
+        + LF
+        + "new text"
+        + LF
+        + ">>>>>>> END"
+        + LF
+    )
     assert isinstance(parse_planning_turn(reply).directives.write, AgentEditDirective)
 
 
@@ -465,12 +516,15 @@ def test_a_tab_separated_operand_gets_no_quote_advice():
     assert caught.value.code != "PLAN_PATH_UNQUOTED"
 
 
-@pytest.mark.parametrize(("quoted", "bare"), [
-    ("Team Docs//index.md", "a//b.py"),  # an empty part (Codex verification check, item 3)
-    ("Team Docs/", "a/"),  # a trailing separator
-    ("/Team Docs/a.md", "/a.md"),  # a root: the path rule refuses both
-    ("Team Docs/../a.md", "a/../b.md"),
-])
+@pytest.mark.parametrize(
+    ("quoted", "bare"),
+    [
+        ("Team Docs//index.md", "a//b.py"),  # an empty part (Codex verification check, item 3)
+        ("Team Docs/", "a/"),  # a trailing separator
+        ("/Team Docs/a.md", "/a.md"),  # a root: the path rule refuses both
+        ("Team Docs/../a.md", "a/../b.md"),
+    ],
+)
 def test_rule_b_the_quoted_form_is_stricter_than_the_bare_one_only_about_whitespace(quoted, bare):
     def outcome(path: str) -> object:
         try:

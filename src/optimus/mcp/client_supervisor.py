@@ -79,16 +79,12 @@ class MCPAsyncSupervisor:
                         for task in pending:
                             task.cancel()
                         if pending:
-                            loop.run_until_complete(
-                                asyncio.gather(*pending, return_exceptions=True)
-                            )
+                            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
                     finally:
                         loop.close()
 
             try:
-                thread = threading.Thread(
-                    target=_run, name="optimus-client-mcp-supervisor", daemon=True
-                )
+                thread = threading.Thread(target=_run, name="optimus-client-mcp-supervisor", daemon=True)
                 thread.start()
             except BaseException:
                 # Partial-start rollback: the loop was allocated but its owning
@@ -153,13 +149,16 @@ class MCPAsyncSupervisor:
 
     def _begin_close(
         self,
-    ) -> tuple[
-        int,
-        asyncio.AbstractEventLoop | None,
-        threading.Thread | None,
-        list[concurrent.futures.Future[object]],
-        bool,
-    ] | None:
+    ) -> (
+        tuple[
+            int,
+            asyncio.AbstractEventLoop | None,
+            threading.Thread | None,
+            list[concurrent.futures.Future[object]],
+            bool,
+        ]
+        | None
+    ):
         with self._lock:
             if self._state is MCPSupervisorState.DEAD:
                 return None

@@ -320,7 +320,9 @@ class GatewaySummarizerCall:
                 response = self._client.create_response(model=self._model_id, input_text=prompt, metadata=metadata, route_binding=binding)
             else:
                 with capturing(CaptureIntent(self._turn_id, request_id, "summarization", purpose=purpose, requested_model=self._model_id)):
-                    response = self._client.create_response(model=self._model_id, input_text=prompt, metadata=metadata, route_binding=binding)
+                    response = self._client.create_response(
+                        model=self._model_id, input_text=prompt, metadata=metadata, route_binding=binding
+                    )
         except Exception as exc:  # noqa: BLE001 - every failure is classified; transport loss stays unknown
             # Evaluated first, so the integrity branch below records a proven stop too (Plan 12.4 Task 4).
             stopped = stops_experimental_route(exc, experimental=self._experimental)
@@ -330,14 +332,18 @@ class GatewaySummarizerCall:
                 provider = attempts_from_failure(exc)
             except AttemptIntegrityError as error:
                 return self._observed(request_id, error.attempts, _unattributable(request_id, error, reasoning), failure=exc)
-            failed = SummarizerResponse(text=None, finish_status=None, attempts=_attempts(request_id, provider, reasoning), route_stopped=stopped)
+            failed = SummarizerResponse(
+                text=None, finish_status=None, attempts=_attempts(request_id, provider, reasoning), route_stopped=stopped
+            )
             return self._observed(request_id, provider, failed, failure=exc)
         try:
             provider = attempts_from_response(response)
         except AttemptIntegrityError as error:
             return self._observed(request_id, error.attempts, _unattributable(request_id, error, reasoning))
         attempts = _attempts(request_id, provider, reasoning)
-        return self._observed(request_id, provider, SummarizerResponse(text=response.output_text, finish_status=response.finish_reason, attempts=attempts))
+        return self._observed(
+            request_id, provider, SummarizerResponse(text=response.output_text, finish_status=response.finish_reason, attempts=attempts)
+        )
 
     def _observed(
         self,
@@ -375,7 +381,9 @@ def _run_diagnostic(response: SummarizerResponse) -> None:
 
 def _unattributable(request_id: str, error: AttemptIntegrityError, reasoning: str | None) -> SummarizerResponse:
     """No summary from a report that cannot be attributed: only its recordable facts, and its error."""
-    return SummarizerResponse(text=None, finish_status=None, attempts=_attempts(request_id, error.attempts, reasoning), integrity_error=error)
+    return SummarizerResponse(
+        text=None, finish_status=None, attempts=_attempts(request_id, error.attempts, reasoning), integrity_error=error
+    )
 
 
 def _attempts(request_id: str, attempts: tuple[ProviderAttempt, ...], reasoning: str | None) -> tuple[SummarizerAttempt, ...]:
@@ -449,7 +457,9 @@ def gateway_summarizer_factory(
             disclosure = ContributorDisclosure(snapshot=snapshot, key=disclosure_key, deliver_notice=deliver_notice)
 
             def bind(request_id: str, input_text: str, output_cap: int, purpose: str | None) -> RouteBinding | None:
-                return disclosure.binding(model_id=route.model_id, request_id=request_id, input_text=input_text, output_cap=output_cap, purpose=purpose)
+                return disclosure.binding(
+                    model_id=route.model_id, request_id=request_id, input_text=input_text, output_cap=output_cap, purpose=purpose
+                )
 
         return GatewaySummarizerCall(
             gateway_client=gateway_client,

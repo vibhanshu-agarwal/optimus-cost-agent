@@ -304,9 +304,7 @@ async def test_concurrent_setters_are_serialized_per_session(tmp_path, first_via
 
     first = asyncio.create_task(_rpc(adapter, _set_mode_request(session_id, "chat", via=first_via, request_id="first")))
     await asyncio.wait_for(outbound.paused.wait(), timeout=2)
-    second = asyncio.create_task(
-        _rpc(adapter, _set_mode_request(session_id, "agent", via=second_via, request_id="second"))
-    )
+    second = asyncio.create_task(_rpc(adapter, _set_mode_request(session_id, "agent", via=second_via, request_id="second")))
     for _ in range(5):
         await asyncio.sleep(0)
     assert not second.done(), "the second setter must wait for the first setter's paired updates"
@@ -334,9 +332,7 @@ async def test_a_prompt_is_not_blocked_by_a_setter_mid_update(tmp_path):
     outbound = _GatedOutbound(pause=True)
     adapter, _, runner = _adapter(tmp_path, outbound=outbound)
     session_id = (await _new_session(adapter, tmp_path))["sessionId"]
-    setter = asyncio.create_task(
-        _rpc(adapter, _set_mode_request(session_id, "chat", via="set_config_option", request_id="to-chat"))
-    )
+    setter = asyncio.create_task(_rpc(adapter, _set_mode_request(session_id, "chat", via="set_config_option", request_id="to-chat")))
     await asyncio.wait_for(outbound.paused.wait(), timeout=2)
 
     response = await asyncio.wait_for(_rpc(adapter, _prompt_request(session_id, "What does calc.py do?", "p1")), timeout=5)
@@ -361,9 +357,7 @@ async def test_a_retry_resynchronizes_the_client_after_a_failed_mode_update(tmp_
     assert adapter._sessions.get(session_id).execution_mode is ExecutionMode.CHAT  # noqa: SLF001
     outbound.notifications.clear()
 
-    retry = await asyncio.wait_for(
-        _rpc(adapter, _set_mode_request(session_id, "chat", via=retry_via, request_id="retry")), timeout=2
-    )
+    retry = await asyncio.wait_for(_rpc(adapter, _set_mode_request(session_id, "chat", via=retry_via, request_id="retry")), timeout=2)
 
     assert "error" not in retry, retry
     assert [(u["sessionUpdate"], _update_mode(u)) for u in _mode_updates(outbound)] == [
@@ -406,9 +400,7 @@ class _FlushFailsOnceTransport:
             messages = list(self.messages)
         updates = [m["params"]["update"] for m in messages if m.get("method") == "session/update"]
         return [
-            (u["sessionUpdate"], _update_mode(u))
-            for u in updates
-            if u["sessionUpdate"] in {"current_mode_update", "config_option_update"}
+            (u["sessionUpdate"], _update_mode(u)) for u in updates if u["sessionUpdate"] in {"current_mode_update", "config_option_update"}
         ]
 
 
@@ -419,9 +411,7 @@ class _UnusedLineWriter:
 
 @pytest.mark.parametrize("ambiguous_update", ["current_mode_update", "config_option_update"])
 @pytest.mark.parametrize("retry_via", ["set_mode", "set_config_option"])
-async def test_an_ambiguous_mode_update_is_not_success_and_a_same_mode_retry_resends_both(
-    tmp_path, ambiguous_update, retry_via
-):
+async def test_an_ambiguous_mode_update_is_not_success_and_a_same_mode_retry_resends_both(tmp_path, ambiguous_update, retry_via):
     transport = _FlushFailsOnceTransport(fail_update=ambiguous_update)
     dedicated = DedicatedOutboundWriter(transport)
     dedicated.start()
@@ -439,9 +429,7 @@ async def test_an_ambiguous_mode_update_is_not_success_and_a_same_mode_retry_res
         assert adapter._sessions.get(session_id).execution_mode is ExecutionMode.CHAT  # noqa: SLF001
         before_retry = len(transport.mode_updates())
 
-        retry = await asyncio.wait_for(
-            _rpc(adapter, _set_mode_request(session_id, "chat", via=retry_via, request_id="retry")), timeout=5
-        )
+        retry = await asyncio.wait_for(_rpc(adapter, _set_mode_request(session_id, "chat", via=retry_via, request_id="retry")), timeout=5)
 
         assert "error" not in retry, retry
         assert transport.mode_updates()[before_retry:] == [
@@ -518,9 +506,7 @@ async def test_mode_change_during_an_agent_turn_keeps_its_permission_request(tmp
     prompt = asyncio.create_task(_rpc(adapter, _prompt_request(session_id, "Add a docstring", "p1")))
     permission = await asyncio.wait_for(outbound.wait_for_request("session/request_permission"), timeout=5)
 
-    switch = await asyncio.wait_for(
-        _rpc(adapter, _set_mode_request(session_id, "chat", via="set_mode", request_id="to-chat")), timeout=2
-    )
+    switch = await asyncio.wait_for(_rpc(adapter, _set_mode_request(session_id, "chat", via="set_mode", request_id="to-chat")), timeout=2)
     assert "error" not in switch
     assert not prompt.done(), "switching mode must not cancel the pending Agent permission request"
 
@@ -547,9 +533,7 @@ class _ScriptedRunner:
     def run(self, request, **kwargs):
         self.requests.append(request)
         if request.execution_mode is ExecutionMode.CHAT and self._chat_results:
-            return self._chat_results.pop(0).model_copy(
-                update={"run_id": request.run_id, "session_id": request.session_id}
-            )
+            return self._chat_results.pop(0).model_copy(update={"run_id": request.run_id, "session_id": request.session_id})
         return self._agent.run(request, **kwargs)
 
 
@@ -579,9 +563,7 @@ async def _prompt_and_settle(adapter, outbound, session_id, text, request_id, *,
 
 
 async def test_chat_turns_share_the_canonical_history_with_agent_turns(tmp_path):
-    runner = _ScriptedRunner(
-        chat_results=[_chat_result(output_text="First answer."), _chat_result(output_text="Second answer.")]
-    )
+    runner = _ScriptedRunner(chat_results=[_chat_result(output_text="First answer."), _chat_result(output_text="Second answer.")])
     adapter, outbound, _ = _adapter(tmp_path, runner)
     session_id = (await _new_session(adapter, tmp_path))["sessionId"]
     conversation = adapter._sessions.get(session_id).conversation  # noqa: SLF001
@@ -656,9 +638,7 @@ async def test_cancelled_chat_turn_returns_cancelled_without_a_plan_card(tmp_pat
 
     prompt = asyncio.create_task(_rpc(adapter, _prompt_request(session_id, "What does calc.py do?", "c1")))
     assert await asyncio.to_thread(runner.entered.wait, 5)
-    await adapter.handle_client_notification(
-        {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}}
-    )
+    await adapter.handle_client_notification({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}})
     release.set()
     response = await asyncio.wait_for(prompt, timeout=5)
 

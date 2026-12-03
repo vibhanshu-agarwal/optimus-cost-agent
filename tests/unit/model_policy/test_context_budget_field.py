@@ -20,7 +20,9 @@ def _override(tmp_path: Path, value: str) -> Path:
     return path
 
 
-PRE_CANDIDATE_HASH = "4d2f637e822841c23ae617d352c81a6472d11771fd7cd7011b3052c12b506338"  # pragma: allowlist secret - registry identity, not a credential
+PRE_CANDIDATE_HASH = (
+    "4d2f637e822841c23ae617d352c81a6472d11771fd7cd7011b3052c12b506338"  # pragma: allowlist secret - registry identity, not a credential
+)
 
 
 def test_the_staged_entry_carries_the_plan_12_15_target_and_the_shipped_hash():

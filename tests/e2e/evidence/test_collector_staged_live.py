@@ -49,13 +49,7 @@ _PROCESS_QUERY_INFORMATION = 0x0400
 _PROCESS_VM_OPERATION = 0x0008
 _PROCESS_VM_WRITE = 0x0020
 _PROCESS_VM_READ = 0x0010
-_INDUCE_ACCESS = (
-    _PROCESS_CREATE_THREAD
-    | _PROCESS_QUERY_INFORMATION
-    | _PROCESS_VM_OPERATION
-    | _PROCESS_VM_WRITE
-    | _PROCESS_VM_READ
-)
+_INDUCE_ACCESS = _PROCESS_CREATE_THREAD | _PROCESS_QUERY_INFORMATION | _PROCESS_VM_OPERATION | _PROCESS_VM_WRITE | _PROCESS_VM_READ
 
 
 def _resolve_agent() -> Path:
@@ -100,7 +94,7 @@ def _require_gateway_reachable(gateway_url: str) -> None:
             _ = getattr(response, "status", 200)
     except urllib_error.HTTPError:
         return
-    except (urllib_error.URLError, TimeoutError, OSError):
+    except urllib_error.URLError, TimeoutError, OSError:
         pytest.fail("gateway_unreachable")
 
 
@@ -283,8 +277,7 @@ def test_staged_collector_missing_render_stays_indeterminate(
 
     env = {
         "OPTIMUS_GATEWAY_URL": gateway,
-        "OPTIMUS_API_KEY": os.environ.get("OPTIMUS_API_KEY")
-        or _load_dotenv_values(REPO_ROOT / ".env").get("OPTIMUS_API_KEY", ""),
+        "OPTIMUS_API_KEY": os.environ.get("OPTIMUS_API_KEY") or _load_dotenv_values(REPO_ROOT / ".env").get("OPTIMUS_API_KEY", ""),
         "OPTIMUS_REDIS_URL": os.environ.get(
             "OPTIMUS_REDIS_URL",
             _load_dotenv_values(REPO_ROOT / ".env").get("OPTIMUS_REDIS_URL", "redis://127.0.0.1:6379/0"),
@@ -308,28 +301,34 @@ def test_staged_collector_missing_render_stays_indeterminate(
 
     monkeypatch.setattr(redaction_mod, "authorize_redaction_launch", authorize_live)
 
-    assert gather.main(
-        [
-            "prepare",
-            "--scenario",
-            str(FIXTURE.resolve()),
-            "--capture-root",
-            str(capture),
-            "--bind",
-            "model=operator-supplied",
-        ]
-    ) == 0
-    assert gather.main(
-        [
-            "check",
-            "--scenario",
-            str(FIXTURE.resolve()),
-            "--capture-root",
-            str(capture),
-            "--bind",
-            "model=operator-supplied",
-        ]
-    ) == 0
+    assert (
+        gather.main(
+            [
+                "prepare",
+                "--scenario",
+                str(FIXTURE.resolve()),
+                "--capture-root",
+                str(capture),
+                "--bind",
+                "model=operator-supplied",
+            ]
+        )
+        == 0
+    )
+    assert (
+        gather.main(
+            [
+                "check",
+                "--scenario",
+                str(FIXTURE.resolve()),
+                "--capture-root",
+                str(capture),
+                "--bind",
+                "model=operator-supplied",
+            ]
+        )
+        == 0
+    )
 
     # Collect through the entry point; correlation auto-discovered after real acpx.
     collect_code = gather.main(
@@ -479,8 +478,7 @@ def test_staged_collector_client_crashed_without_render(
         _record_missing(
             MISSING_CLAIMS_PATH,
             "client_crashed",
-            "set OPTIMUS_EVIDENCE_ZED_CRASH_EXERCISE=1 after confirming no unsaved "
-            "Zed work; one editor PID owns all windows",
+            "set OPTIMUS_EVIDENCE_ZED_CRASH_EXERCISE=1 after confirming no unsaved Zed work; one editor PID owns all windows",
         )
         pytest.fail(
             "client_crashed_exercise_incomplete: set OPTIMUS_EVIDENCE_ZED_CRASH_EXERCISE=1 "
@@ -523,8 +521,7 @@ def test_staged_collector_client_crashed_without_render(
 
     env = {
         "OPTIMUS_GATEWAY_URL": gateway,
-        "OPTIMUS_API_KEY": os.environ.get("OPTIMUS_API_KEY")
-        or _load_dotenv_values(REPO_ROOT / ".env").get("OPTIMUS_API_KEY", ""),
+        "OPTIMUS_API_KEY": os.environ.get("OPTIMUS_API_KEY") or _load_dotenv_values(REPO_ROOT / ".env").get("OPTIMUS_API_KEY", ""),
         "OPTIMUS_REDIS_URL": os.environ.get(
             "OPTIMUS_REDIS_URL",
             _load_dotenv_values(REPO_ROOT / ".env").get("OPTIMUS_REDIS_URL", "redis://127.0.0.1:6379/0"),
@@ -561,28 +558,34 @@ def test_staged_collector_client_crashed_without_render(
 
     monkeypatch.setattr(acp_mod, "spawn_acpx", spawn_then_induce_crash)
 
-    assert gather.main(
-        [
-            "prepare",
-            "--scenario",
-            str(FIXTURE.resolve()),
-            "--capture-root",
-            str(capture),
-            "--bind",
-            "model=operator-supplied",
-        ]
-    ) == 0
-    assert gather.main(
-        [
-            "check",
-            "--scenario",
-            str(FIXTURE.resolve()),
-            "--capture-root",
-            str(capture),
-            "--bind",
-            "model=operator-supplied",
-        ]
-    ) == 0
+    assert (
+        gather.main(
+            [
+                "prepare",
+                "--scenario",
+                str(FIXTURE.resolve()),
+                "--capture-root",
+                str(capture),
+                "--bind",
+                "model=operator-supplied",
+            ]
+        )
+        == 0
+    )
+    assert (
+        gather.main(
+            [
+                "check",
+                "--scenario",
+                str(FIXTURE.resolve()),
+                "--capture-root",
+                str(capture),
+                "--bind",
+                "model=operator-supplied",
+            ]
+        )
+        == 0
+    )
 
     collect_code = gather.main(
         [
@@ -634,9 +637,7 @@ def test_staged_collector_client_crashed_without_render(
 
     run_dir = next(path for path in capture.iterdir() if path.is_dir())
     bundle = json.loads((run_dir / "raw-bundle.json").read_text(encoding="utf-8"))
-    zed_batches = [
-        batch for batch in bundle["batches"] if batch["collector_id"] == "zed_crash_collector"
-    ]
+    zed_batches = [batch for batch in bundle["batches"] if batch["collector_id"] == "zed_crash_collector"]
     assert zed_batches, "expected zed_crash_collector batch in raw bundle"
     crash_roles = {
         obs["artifact_role"]
@@ -737,11 +738,7 @@ def test_staged_collector_client_crashed_without_render(
 
     # Drop client_crashed from missing-claims if a prior incomplete run recorded it.
     if MISSING_CLAIMS_PATH.is_file():
-        remaining = [
-            item
-            for item in json.loads(MISSING_CLAIMS_PATH.read_text(encoding="utf-8"))
-            if item.get("claim") != "client_crashed"
-        ]
+        remaining = [item for item in json.loads(MISSING_CLAIMS_PATH.read_text(encoding="utf-8")) if item.get("claim") != "client_crashed"]
         MISSING_CLAIMS_PATH.write_text(
             json.dumps(remaining, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",

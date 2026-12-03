@@ -40,7 +40,10 @@ def _git(root: Path, *arguments: str) -> bytes:
 
 def _has_commit(root: Path, revision: str) -> bool:
     completed = subprocess.run(  # noqa: S603, S607
-        ["git", "cat-file", "-e", f"{revision}^{{commit}}"], cwd=root, capture_output=True, check=False,
+        ["git", "cat-file", "-e", f"{revision}^{{commit}}"],
+        cwd=root,
+        capture_output=True,
+        check=False,
     )
     return completed.returncode == 0
 
@@ -102,9 +105,13 @@ def change_set(root: Path, profile: str, base: str | None, *, exact: bool = Fals
         uncommitted = _merged(profiles.parse_name_status(_git(root, *diff, "HEAD")), untracked)
         provisional, old_graph = _provisional(root, uncommitted), True
     else:
-        raise profiles.SelectionError(f"profile {profile!r} is not change-selected; change-selected profiles are {list(profiles.CHANGE_SELECTED)}")
+        raise profiles.SelectionError(
+            f"profile {profile!r} is not change-selected; change-selected profiles are {list(profiles.CHANGE_SELECTED)}"
+        )
     if exact and provisional:
-        raise profiles.SelectionError("exact-source acceptance refuses uncommitted divergence: " + ", ".join(path for path, _ in provisional))
+        raise profiles.SelectionError(
+            "exact-source acceptance refuses uncommitted divergence: " + ", ".join(path for path, _ in provisional)
+        )
     return profiles.ChangeSet("checkpoint" if profile == "checkpoint" else "commit", changes, provisional, old_graph)
 
 
@@ -169,7 +176,11 @@ def selection_digest(nodes: tuple[str, ...]) -> str:
 
 
 def record_validity(
-    record: dict[str, object] | None, exit_code: int | None, *, workers: int = 0, nodes: tuple[str, ...] | None = None,
+    record: dict[str, object] | None,
+    exit_code: int | None,
+    *,
+    workers: int = 0,
+    nodes: tuple[str, ...] | None = None,
     audit_depth: str | None = "full",
 ) -> tuple[str | None, tuple[str, ...]]:
     """Whether a finished subrun's own run record supports a pass: its first problem (None when there is none) and
@@ -285,8 +296,15 @@ def subrun_environment(env: dict[str, str] | None) -> dict[str, str]:
 
 
 def start_subrun(
-    root: Path, out_dir: Path, name: str, nodes: tuple[str, ...], *, env: dict[str, str] | None = None,
-    workers: int = 0, check_selection: bool = False, depth: str = "full",
+    root: Path,
+    out_dir: Path,
+    name: str,
+    nodes: tuple[str, ...],
+    *,
+    env: dict[str, str] | None = None,
+    workers: int = 0,
+    check_selection: bool = False,
+    depth: str = "full",
 ) -> tuple[SubrunResult, subprocess.Popen[bytes]]:
     """Start one pytest session of exactly `nodes` under the unchanged default selection (so ACTIVE); with
     `workers`, the reviewed core-parallel profile on that many xdist workers, never restarted."""
@@ -297,14 +315,36 @@ def start_subrun(
     # worksteal: an idle worker takes a busy one's unstarted tests (load, xdist's default, measured one worker idle for
     # most of the run behind the other's queue of slow tests; Plan 11.30 Task 5).
     parallel = ("-n", str(workers), "--dist", "worksteal", "--max-worker-restart=0", "--profile", "core-parallel") if workers else ()
-    command = (sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "--no-cov", "-q", f"--audit-depth={depth}", *parallel, f"@{argfile}")
+    command = (
+        sys.executable,
+        "-m",
+        "pytest",
+        "-p",
+        "no:cacheprovider",
+        "--no-cov",
+        "-q",
+        f"--audit-depth={depth}",
+        *parallel,
+        f"@{argfile}",
+    )
     launched, existing = time.time(), existing_runs(root)
     # Like any pytest run, the session writes to the console; its identity, mode and times come from its
     # own run records, so no raw test output is kept here.
     process = process_tree.popen(list(command), cwd=root, env=subrun_environment(env))
     _OWNED[process.pid] = process
-    return SubrunResult(name, nodes, command, argfile, pid=process.pid, launched=launched, existing=existing, process_alive=True,
-                        workers=workers, check_selection=check_selection, depth=depth), process
+    return SubrunResult(
+        name,
+        nodes,
+        command,
+        argfile,
+        pid=process.pid,
+        launched=launched,
+        existing=existing,
+        process_alive=True,
+        workers=workers,
+        check_selection=check_selection,
+        depth=depth,
+    ), process
 
 
 def existing_runs(root: Path) -> frozenset[str]:
@@ -372,7 +412,10 @@ def finish_subrun(root: Path, result: SubrunResult, process: subprocess.Popen[by
     result.process_alive = False
     located = _run_record(root, result.pid, result.existing)
     result.problem, result.qualifications = record_validity(
-        None if located is None else located[1], result.exit_code, workers=result.workers, audit_depth=result.depth,
+        None if located is None else located[1],
+        result.exit_code,
+        workers=result.workers,
+        audit_depth=result.depth,
         nodes=result.nodes if result.check_selection else None,
     )
     if located is not None:
@@ -392,8 +435,15 @@ def finish_subrun(root: Path, result: SubrunResult, process: subprocess.Popen[by
 
 
 def run_subrun(
-    root: Path, out_dir: Path, name: str, nodes: tuple[str, ...], *, env: dict[str, str] | None = None,
-    workers: int = 0, check_selection: bool = False, depth: str = "full",
+    root: Path,
+    out_dir: Path,
+    name: str,
+    nodes: tuple[str, ...],
+    *,
+    env: dict[str, str] | None = None,
+    workers: int = 0,
+    check_selection: bool = False,
+    depth: str = "full",
 ) -> SubrunResult:
     result, process = start_subrun(root, out_dir, name, nodes, env=env, workers=workers, check_selection=check_selection, depth=depth)
     try:
@@ -426,8 +476,15 @@ class OverlapOutcome:
 
 
 def overlap(
-    root: Path, out_dir: Path, load_nodes: tuple[str, ...], repeat_nodes: tuple[str, ...], *, repeats: int = 3,
-    max_attempts: int | None = None, env: dict[str, str] | None = None, progress: Callable[[str], None] | None = None,
+    root: Path,
+    out_dir: Path,
+    load_nodes: tuple[str, ...],
+    repeat_nodes: tuple[str, ...],
+    *,
+    repeats: int = 3,
+    max_attempts: int | None = None,
+    env: dict[str, str] | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> OverlapOutcome:
     """Windows checkpoint stability: run `repeat_nodes` `repeats` times, each completely inside one running
     load run of `load_nodes` (the required full-depth current audit; repeated only as needed to keep
@@ -492,7 +549,10 @@ def overlap(
             elif len(counted) >= repeats:
                 verdict, detail = "complete", f"{len(counted)} repeats each inside one load run's recorded test phases"
             else:
-                verdict, detail = "unrun", f"only {len(counted)} of {repeats} repeats were completely overlapped in {len(attempts)} attempts"
+                verdict, detail = (
+                    "unrun",
+                    f"only {len(counted)} of {repeats} repeats were completely overlapped in {len(attempts)} attempts",
+                )
     finally:
         _stop_all_owned()
     return OverlapOutcome(verdict, loads[0], tuple(loads), tuple(attempts), tuple(counted), detail)
@@ -516,7 +576,7 @@ def repository_inputs(root: Path, changes: profiles.ChangeSet) -> tuple[dict[str
         if path.endswith(".py"):
             try:
                 sources[path] = (root / path).read_bytes().decode("utf-8")
-            except (OSError, UnicodeDecodeError):
+            except OSError, UnicodeDecodeError:
                 continue  # deleted in the working tree, or not text: its edges are unknown
     return sources, tracked
 
@@ -525,7 +585,10 @@ def collect_universe(root: Path, env: dict[str, str] | None = None) -> tuple[str
     """The node IDs of the unchanged default selection, collected by pytest itself."""
     completed = subprocess.run(  # noqa: S603
         [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
-        cwd=root, env=env, capture_output=True, check=False,
+        cwd=root,
+        env=env,
+        capture_output=True,
+        check=False,
     )
     if completed.returncode != 0:
         raise profiles.SelectionError(f"collecting the default selection failed with exit {completed.returncode}")
@@ -542,8 +605,12 @@ def classification_digest(classification: profiles.Classification) -> str:
 
 
 def selection_record(
-    root: Path, changes: profiles.ChangeSet, selection: profiles.Selection, classification: profiles.Classification,
-    manifest: profiles.ProfileManifest, base: str | None,
+    root: Path,
+    changes: profiles.ChangeSet,
+    selection: profiles.Selection,
+    classification: profiles.Classification,
+    manifest: profiles.ProfileManifest,
+    base: str | None,
 ) -> dict[str, object]:
     """The additive, versioned selection record: what was selected from what, and why."""
     head = _git(root, "rev-parse", "--verify", "-q", "HEAD").decode().strip() if _has_commit(root, "HEAD") else None
@@ -551,23 +618,33 @@ def selection_record(
     for node in selection.nodes:
         grouped.setdefault(selection.reasons[node], []).append(run_context._node(node))  # noqa: SLF001
     record: dict[str, object] = {
-        "schema": SELECTION_SCHEMA, "profile": selection.profile, "label": selection.label, "view": changes.view,
-        "platform": sys.platform, "base": base, "head": head,
+        "schema": SELECTION_SCHEMA,
+        "profile": selection.profile,
+        "label": selection.label,
+        "view": changes.view,
+        "platform": sys.platform,
+        "base": base,
+        "head": head,
         "index_sha256": _digest(_git(root, "diff", "--cached", "--binary")),
         "working_sha256": _digest(_git(root, "diff", "--binary")),
-        "manifest_sha256": manifest.digest, "classification_sha256": classification_digest(classification),
+        "manifest_sha256": manifest.digest,
+        "classification_sha256": classification_digest(classification),
         "changes": [[change.status, change.path, change.old_path] for change in changes.changes],
         "old_view_available": changes.old_graph,
         "provisional": [[path, digest] for path, digest in selection.provisional],
-        "collected": len(classification.tiers), "selected": len(selection.nodes),
+        "collected": len(classification.tiers),
+        "selected": len(selection.nodes),
         "deselected": len(classification.tiers) - len(selection.nodes),
         # Node IDs are filesystem text (some carry credential-shaped test parameters): like the run-context
         # node stream, the record keeps each node's digest and a label only where the sanitizer leaves it.
         "nodes": [{"node": run_context._node(node), "label": run_context._label(node)} for node in selection.nodes],  # noqa: SLF001
         "reasons": grouped,
-        "fallback": list(selection.fallback), "domains": selection.domains,
-        "platform_triggers": list(selection.platform_triggers), "obligations": list(selection.obligations),
-        "concurrency": list(selection.concurrency), "audit_depth": selection.audit_depth,
+        "fallback": list(selection.fallback),
+        "domains": selection.domains,
+        "platform_triggers": list(selection.platform_triggers),
+        "obligations": list(selection.obligations),
+        "concurrency": list(selection.concurrency),
+        "audit_depth": selection.audit_depth,
     }
     if not records.unchanged_by_shared_sanitizer(record):
         raise profiles.SelectionError("the selection record would be changed by the shared sanitizer; nothing was run")
@@ -582,18 +659,34 @@ def _write_json(path: Path, value: dict[str, object]) -> str:
 
 def _subrun_entry(result: SubrunResult) -> dict[str, object]:
     return {
-        "name": result.name, "run_id": result.run_id, "mode": result.mode, "reason": result.reason, "exit": result.exit_code,
-        "nodes": len(result.nodes), "nodes_sha256": _digest(result.argfile.read_bytes()), "started_utc": result.started_utc,
-        "executing_utc": result.executing_utc, "executing_until_utc": result.executing_until_utc,
-        "finished_utc": result.finished_utc, "terminated": result.terminated, "load_run_id": result.load_run_id,
-        "audit_depth": result.audit_depth, "workers": result.workers,
-        "record_problem": result.problem, "qualifications": list(result.qualifications),
+        "name": result.name,
+        "run_id": result.run_id,
+        "mode": result.mode,
+        "reason": result.reason,
+        "exit": result.exit_code,
+        "nodes": len(result.nodes),
+        "nodes_sha256": _digest(result.argfile.read_bytes()),
+        "started_utc": result.started_utc,
+        "executing_utc": result.executing_utc,
+        "executing_until_utc": result.executing_until_utc,
+        "finished_utc": result.finished_utc,
+        "terminated": result.terminated,
+        "load_run_id": result.load_run_id,
+        "audit_depth": result.audit_depth,
+        "workers": result.workers,
+        "record_problem": result.problem,
+        "qualifications": list(result.qualifications),
     }
 
 
 def execute(
-    root: Path, out_dir: Path, selection: profiles.Selection, classification: profiles.Classification,
-    *, env: dict[str, str] | None = None, progress: Callable[[str], None] | None = None,
+    root: Path,
+    out_dir: Path,
+    selection: profiles.Selection,
+    classification: profiles.Classification,
+    *,
+    env: dict[str, str] | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> tuple[str, int, list[SubrunResult], OverlapOutcome | None, str]:
     """Run the selection: one serial subrun; at a checkpoint, then the full-depth current audit, under which
     Windows repeats the selected concurrency nodes three times (POSIX runs them once, serially, without load).
@@ -654,7 +747,11 @@ def core_partition(classification: profiles.Classification, *, workers: int = XD
 
 
 def execute_core(
-    root: Path, out_dir: Path, classification: profiles.Classification, *, workers: int,
+    root: Path,
+    out_dir: Path,
+    classification: profiles.Classification,
+    *,
+    workers: int,
     env: dict[str, str] | None = None,
 ) -> tuple[str, int, list[SubrunResult], dict[str, object], str]:
     """Run core: on `workers` xdist workers, the reviewed parallel set then the serial remainder, each its own ACTIVE
@@ -663,9 +760,14 @@ def execute_core(
     parallel, serial = core_partition(classification, workers=workers)
     core = tuple(sorted((*parallel, *serial)))
     partition: dict[str, object] = {
-        "workers": workers, "core": len(core), "parallel": len(parallel), "serial": len(serial),
-        "core_sha256": selection_digest(core), "parallel_sha256": selection_digest(parallel),
-        "serial_sha256": selection_digest(serial), "union_sha256": selection_digest(tuple(sorted({*parallel, *serial}))),
+        "workers": workers,
+        "core": len(core),
+        "parallel": len(parallel),
+        "serial": len(serial),
+        "core_sha256": selection_digest(core),
+        "parallel_sha256": selection_digest(parallel),
+        "serial_sha256": selection_digest(serial),
+        "union_sha256": selection_digest(tuple(sorted({*parallel, *serial}))),
         "disjoint": not set(parallel) & set(serial),
     }
     subruns: list[SubrunResult] = []
@@ -699,12 +801,21 @@ def _main_core(workers: int, dry_run: bool, out_dir: Path, invocation: str) -> i
     head = _git(ROOT, "rev-parse", "--verify", "-q", "HEAD").decode().strip() if _has_commit(ROOT, "HEAD") else None
     core = tuple(sorted((*parallel, *serial)))
     record: dict[str, object] = {
-        "schema": PARTITION_SCHEMA, "profile": "core", "platform": sys.platform, "head": head, "workers": workers,
-        "manifest_sha256": manifest.digest, "classification_sha256": classification_digest(classification),
+        "schema": PARTITION_SCHEMA,
+        "profile": "core",
+        "platform": sys.platform,
+        "head": head,
+        "workers": workers,
+        "manifest_sha256": manifest.digest,
+        "classification_sha256": classification_digest(classification),
         "working_sha256": _digest(_git(ROOT, "diff", "--binary")),
-        "core": len(core), "parallel": len(parallel), "serial": len(serial),
-        "core_sha256": selection_digest(core), "parallel_sha256": selection_digest(parallel),
-        "serial_sha256": selection_digest(serial), "union_sha256": selection_digest(tuple(sorted({*parallel, *serial}))),
+        "core": len(core),
+        "parallel": len(parallel),
+        "serial": len(serial),
+        "core_sha256": selection_digest(core),
+        "parallel_sha256": selection_digest(parallel),
+        "serial_sha256": selection_digest(serial),
+        "union_sha256": selection_digest(tuple(sorted({*parallel, *serial}))),
         "disjoint": not set(parallel) & set(serial),
         "parallel_nodes": [run_context._node(node) for node in parallel],  # noqa: SLF001 - digests, like the node stream
         "serial_nodes": [run_context._node(node) for node in serial],  # noqa: SLF001
@@ -717,9 +828,17 @@ def _main_core(workers: int, dry_run: bool, out_dir: Path, invocation: str) -> i
         return EXIT_PASS
     verdict, code, subruns, partition, detail = execute_core(ROOT, out_dir, classification, workers=workers)
     run_manifest: dict[str, object] = {
-        "schema": RUN_SCHEMA, "invocation": invocation, "profile": "core", "platform": sys.platform,
-        "verdict": verdict, "exit": code, "detail": detail, "selection_sha256": record_sha,
-        "subruns": [_subrun_entry(result) for result in subruns], "stability": None, "obligations": [],
+        "schema": RUN_SCHEMA,
+        "invocation": invocation,
+        "profile": "core",
+        "platform": sys.platform,
+        "verdict": verdict,
+        "exit": code,
+        "detail": detail,
+        "selection_sha256": record_sha,
+        "subruns": [_subrun_entry(result) for result in subruns],
+        "stability": None,
+        "obligations": [],
         "partition": partition,
     }
     if not records.unchanged_by_shared_sanitizer(run_manifest):
@@ -742,8 +861,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--exact", action="store_true", help="refuse uncommitted divergence (exact-source acceptance)")
     parser.add_argument("--dry-run", action="store_true", help="select and write the selection record; run nothing")
     parser.add_argument("--output", type=Path, default=None, help="evidence folder (default: tmp/test-profiles)")
-    parser.add_argument("--workers", type=int, choices=(0, XDIST_WORKERS), default=0,
-                        help="core: run the reviewed parallel set on this many xdist workers, then the rest serially")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        choices=(0, XDIST_WORKERS),
+        default=0,
+        help="core: run the reviewed parallel set on this many xdist workers, then the rest serially",
+    )
     arguments = parser.parse_args(argv)
     invocation = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S}-{os.getpid()}-{secrets.token_hex(3)}"
     out_dir = (arguments.output or ROOT / "tmp" / "test-profiles") / invocation
@@ -775,13 +899,24 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{summary} verdict=dry-run record={out_dir / 'selection.json'}")
         return EXIT_PASS
     verdict, code, subruns, outcome, detail = execute(
-        ROOT, out_dir, selection, classification, progress=lambda event: print(f"test-profile: {event}", flush=True))
+        ROOT, out_dir, selection, classification, progress=lambda event: print(f"test-profile: {event}", flush=True)
+    )
     run_manifest: dict[str, object] = {
-        "schema": RUN_SCHEMA, "invocation": invocation, "profile": arguments.profile, "platform": sys.platform,
-        "verdict": verdict, "exit": code, "detail": detail, "selection_sha256": record_sha,
+        "schema": RUN_SCHEMA,
+        "invocation": invocation,
+        "profile": arguments.profile,
+        "platform": sys.platform,
+        "verdict": verdict,
+        "exit": code,
+        "detail": detail,
+        "selection_sha256": record_sha,
         "subruns": [_subrun_entry(result) for result in subruns],
-        "stability": None if outcome is None else {
-            "verdict": outcome.verdict, "detail": outcome.detail, "required_load_run_id": outcome.required.run_id,
+        "stability": None
+        if outcome is None
+        else {
+            "verdict": outcome.verdict,
+            "detail": outcome.detail,
+            "required_load_run_id": outcome.required.run_id,
             "counted_repeat_run_ids": [result.run_id for result in outcome.counted],
         },
         "obligations": list(selection.obligations),

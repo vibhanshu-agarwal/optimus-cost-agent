@@ -44,7 +44,15 @@ from typing import Any
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "acp_scenarios"
 SCENARIO_DIR = FIXTURE / "scenarios"
-SCENARIOS = ("approved_failures", "core_turns", "loop_control", "memory_m6", "quoted_paths", "slash_commands", "stub_sequences")  # every tracked scenario file (tests/unit/tools/test_acp_scenario_files.py)
+SCENARIOS = (
+    "approved_failures",
+    "core_turns",
+    "loop_control",
+    "memory_m6",
+    "quoted_paths",
+    "slash_commands",
+    "stub_sequences",
+)  # every tracked scenario file (tests/unit/tools/test_acp_scenario_files.py)
 ACTIONS = ("prompt", "set_mode", "set_config")
 FEATURES = ("memory_store", "usage_ledger")  # tests/support/acp_suite_slot.FEATURES
 OPTION_KINDS = ("allow_once", "allow_always", "reject_once", "reject_always")
@@ -103,8 +111,13 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
     if not isinstance(scenario, dict) or set(scenario) - {"name", "about", "stub", "steps", "needs"} or scenario.get("name") != name:
         return ["the file must be an object with name (equal to the file name), about, stub, steps and optional needs only"]
     needs = scenario.get("needs", [])
-    if "needs" in scenario and not (isinstance(needs, list) and needs and all(isinstance(n, str) for n in needs)
-                                    and set(needs) <= set(FEATURES) and len(set(needs)) == len(needs)):
+    if "needs" in scenario and not (
+        isinstance(needs, list)
+        and needs
+        and all(isinstance(n, str) for n in needs)
+        and set(needs) <= set(FEATURES)
+        and len(set(needs)) == len(needs)
+    ):
         return [f"needs is a non-empty list of distinct features from {FEATURES}"]
     steps, stub = scenario.get("steps"), scenario.get("stub")
     if not isinstance(steps, list) or not steps or not all(isinstance(step, dict) for step in steps):
@@ -131,14 +144,18 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
                 problems.append(f"{where}: a {actions[0]} step takes only id and {actions[0]}")
             elif actions[0] == "set_mode" and not (isinstance(value, str) and value):
                 problems.append(f"{where}: set_mode is a mode id")
-            elif actions[0] == "set_config" and not (isinstance(value, dict) and set(value) == {"key", "value"} and all(isinstance(v, str) and v for v in value.values())):
+            elif actions[0] == "set_config" and not (
+                isinstance(value, dict) and set(value) == {"key", "value"} and all(isinstance(v, str) and v for v in value.values())
+            ):
                 problems.append(f"{where}: set_config is {{'key': option id, 'value': value id}}")
             continue
         problems += [f"{where}: {problem}" for problem in _prompt_problems(step, stub, called)]
         problems += [f"{where}: {problem}" for problem in _capture_problems(step, captured)]
     scripted = Counter({(case, kind): len(replies) for case, kinds in stub.items() for kind, replies in kinds.items()})
     if called != scripted:
-        problems.append(f"the expected calls must use every scripted reply exactly once: expected {dict(called)}, scripted {dict(scripted)}")
+        problems.append(
+            f"the expected calls must use every scripted reply exactly once: expected {dict(called)}, scripted {dict(scripted)}"
+        )
     return problems
 
 
@@ -152,7 +169,9 @@ def _capture_problems(step: dict[str, Any], captured: set[str]) -> list[str]:
     if used - captured:
         problems.append(f"{{{{name}}}} must name a value an earlier step captured: {sorted(used - captured)}")
     capture = step.get("capture", {})
-    if not isinstance(capture, dict) or not all(isinstance(k, str) and CAPTURE_NAME.fullmatch(k) and isinstance(v, str) for k, v in capture.items()):
+    if not isinstance(capture, dict) or not all(
+        isinstance(k, str) and CAPTURE_NAME.fullmatch(k) and isinstance(v, str) for k, v in capture.items()
+    ):
         return [*problems, "capture maps a lower-case name to a regex"]
     for key, pattern in capture.items():
         try:
@@ -170,15 +189,21 @@ def _capture_problems(step: dict[str, Any], captured: set[str]) -> list[str]:
 def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter[tuple[str, str]]) -> list[str]:
     """One prompt step's problems; counts its calls into `called` (the script positions they take)."""
     expect = step.get("expect")
-    if set(step) - {"id", "prompt", "answers", "cancel", "expect", "capture"} or not isinstance(step.get("prompt"), str) or not isinstance(expect, dict):
+    if (
+        set(step) - {"id", "prompt", "answers", "cancel", "expect", "capture"}
+        or not isinstance(step.get("prompt"), str)
+        or not isinstance(expect, dict)
+    ):
         return ["a prompt step takes id, prompt (text), answers, cancel, capture and expect (required)"]
     if set(expect) - set(EXPECT_KEYS) or not {"calls", "stop", "usage"} <= set(expect):
         return [f"expect needs calls, stop and usage, and may add the rest of {EXPECT_KEYS}"]
     problems = []
     if step.get("cancel", CANCELS[0]) not in CANCELS or ("cancel" in step and "answers" in step):
         problems.append(f"cancel is one of {CANCELS}, and a cancelled turn scripts no answers")
-    if not (isinstance(step.get("answers", []), list) and all(isinstance(a, str) and (not a.startswith("kind:") or a[5:] in OPTION_KINDS)
-                                                            for a in step.get("answers", []))):
+    if not (
+        isinstance(step.get("answers", []), list)
+        and all(isinstance(a, str) and (not a.startswith("kind:") or a[5:] in OPTION_KINDS) for a in step.get("answers", []))
+    ):
         problems.append(f"answers is a list of optionIds or 'kind:<kind>' with a kind from {OPTION_KINDS}")
     stop = expect["stop"]
     if not (isinstance(stop, list) and len(stop) == 2 and isinstance(stop[0], str) and (stop[1] is None or isinstance(stop[1], str))):
@@ -187,7 +212,8 @@ def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter
         problems.append(f"usage is one of {USAGE}")
     files = expect.get("files", {})
     if not isinstance(files, dict) or not all(
-        isinstance(path, str) and path and (text is None or (text == DIR) == path.endswith("/") and isinstance(text, str)) for path, text in files.items()
+        isinstance(path, str) and path and (text is None or (text == DIR) == path.endswith("/") and isinstance(text, str))
+        for path, text in files.items()
     ):
         problems.append(f"files maps a file path to its text, a 'name/' path to {DIR!r}, or either to null (deleted)")
     if "options" in expect and not (isinstance(expect["options"], list) and all(isinstance(o, list) for o in expect["options"])):
@@ -196,7 +222,13 @@ def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter
     if not (isinstance(text, str) or (isinstance(text, list) and text and all(isinstance(t, str) and t for t in text))):
         problems.append("text is a string or a non-empty list of strings")
     trace = expect.get("trace", [])
-    if not (isinstance(trace, list) and all(isinstance(t, dict) and set(t) == {"message", "data"} and isinstance(t["message"], str) and isinstance(t["data"], dict) for t in trace)):
+    if not (
+        isinstance(trace, list)
+        and all(
+            isinstance(t, dict) and set(t) == {"message", "data"} and isinstance(t["message"], str) and isinstance(t["data"], dict)
+            for t in trace
+        )
+    ):
         problems.append("trace is a list of {'message': text, 'data': {key: value}}")
     if "max_seconds" in expect and not (type(expect["max_seconds"]) in (int, float) and expect["max_seconds"] > 0):
         problems.append("max_seconds is a positive number")
@@ -208,12 +240,16 @@ def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter
     calls = expect["calls"]
     if not isinstance(calls, list):
         return [*problems, "calls is a list"]
-    answers_due = 1 if step.get("cancel") == "on_permission" else len(step.get("answers", [])) if isinstance(step.get("answers", []), list) else 0
+    answers_due = (
+        1 if step.get("cancel") == "on_permission" else len(step.get("answers", [])) if isinstance(step.get("answers", []), list) else 0
+    )
     if calls.count(ANSWER) != answers_due:
         problems.append(f"calls needs one {ANSWER!r} per permission answer: {answers_due} here")
     chats = sum(1 for call in calls if isinstance(call, str) and call.startswith("chat "))
     models = expect.get("chat_models")
-    if "chat_models" in expect and not (isinstance(models, list) and len(models) == chats and all(isinstance(m, str) and m for m in models)):
+    if "chat_models" in expect and not (
+        isinstance(models, list) and len(models) == chats and all(isinstance(m, str) and m for m in models)
+    ):
         problems.append(f"chat_models needs one label per chat call: {chats} here")
     delayed = 0
     for call in calls:

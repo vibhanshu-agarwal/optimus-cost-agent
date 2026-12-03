@@ -50,9 +50,15 @@ _ROLE_TO_KIND: dict[str, ArtifactKind] = {
     "zed_log": ArtifactKind.TEXT,
 }
 
-_STORE_CODES = frozenset({
-    "HMAC_KEY_INVALID", "HMAC_KEY_CHANGED", "APPROVAL_STORE_READ_FAILED", "LOCK_CONTENTION", "LOCK_FAILED",
-})
+_STORE_CODES = frozenset(
+    {
+        "HMAC_KEY_INVALID",
+        "HMAC_KEY_CHANGED",
+        "APPROVAL_STORE_READ_FAILED",
+        "LOCK_CONTENTION",
+        "LOCK_FAILED",
+    }
+)
 _LAUNCH_ERROR_MAP = {
     "SNAPSHOT_MISMATCH": "REDACTION_AUTHORIZATION_SNAPSHOT_MISMATCH",
     "NO_APPROVAL": "REDACTION_AUTHORIZATION_NO_DURABLE_APPROVAL",
@@ -222,9 +228,7 @@ def authorize_redaction_launch(
     import keyring as keyring_mod
 
     approval_backend = keyring_backend if keyring_backend is not None else keyring_mod
-    credential_backend = (
-        credential_keyring_backend if credential_keyring_backend is not None else approval_backend
-    )
+    credential_backend = credential_keyring_backend if credential_keyring_backend is not None else approval_backend
     lock_root = approval_runtime_root or resolve_trusted_operator_roots(platform_name=sys.platform).approval_runtime_root
     try:
         store = KeyringApprovalStore.open_existing(keyring_backend=approval_backend, runtime_root=lock_root)
@@ -269,15 +273,9 @@ def build_redaction_host_context(
 ) -> EvidenceRedactionHostContext:
     workspace = require_absolute_path(workspace_root).resolve()
     profile = (
-        require_absolute_path(operator_profile_root).resolve()
-        if operator_profile_root is not None
-        else resolve_operator_profile_root()
+        require_absolute_path(operator_profile_root).resolve() if operator_profile_root is not None else resolve_operator_profile_root()
     )
-    identities = (
-        tuple(operator_identity_values)
-        if operator_identity_values is not None
-        else resolve_operator_identity_values()
-    )
+    identities = tuple(operator_identity_values) if operator_identity_values is not None else resolve_operator_identity_values()
     if not identities:
         raise HostError("operator_identity_unavailable")
     user_roots = tuple(require_absolute_path(Path(path)).resolve() for path in user_data_roots)
@@ -344,11 +342,7 @@ def redact_raw_bundle(
                     screenshot_approval=approval,
                 )
             except ValueError as exc:
-                code = (
-                    exc.args[0]
-                    if exc.args and isinstance(exc.args[0], str)
-                    else "redaction_request_invalid"
-                )
+                code = exc.args[0] if exc.args and isinstance(exc.args[0], str) else "redaction_request_invalid"
                 raise HostError(code) from None
             result = run_redaction_gate(
                 source_path=source,

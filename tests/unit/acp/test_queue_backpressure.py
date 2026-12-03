@@ -35,6 +35,7 @@ def test_count_and_bytes_reserve_control_and_release_once():
 
 def test_admission_diagnostics_are_bounded_transitions(caplog):
     from optimus.acp.admission import AdmissionAccount, AdmissionClass
+
     account = AdmissionAccount(count=1, bytes=8)
     with caplog.at_level("INFO", logger="optimus.acp.admission"):
         first = account.try_reserve(1, 8, AdmissionClass.ORDINARY)
@@ -52,6 +53,7 @@ def test_admission_diagnostics_are_bounded_transitions(caplog):
 def test_cancelled_source_never_claims_a_physical_write_and_releases_once():
     from optimus.acp.lifecycle import WriterToken
     from optimus.acp.settlement import SendState
+
     transport = ControllableTransport()
     owner = EphemeralSendOwner()
     released = []
@@ -71,6 +73,7 @@ def test_cancelled_source_never_claims_a_physical_write_and_releases_once():
 
 def test_serialization_failure_releases_source_and_token_without_claiming_write():
     from optimus.acp.lifecycle import WriterToken
+
     transport = ControllableTransport()
     released = []
     owner = EphemeralSendOwner()
@@ -91,6 +94,7 @@ def test_serialization_failure_releases_source_and_token_without_claiming_write(
 async def test_real_stdio_default_frame_boundary(extra):
     from optimus.acp.admission import DEFAULT_LIMITS
     from optimus.acp.framing import FramingError
+
     size = DEFAULT_LIMITS.frame_bytes
     reader = StdioNdjsonLineReader(io.BytesIO(b"x" * (size + extra) + b"\n"))
     try:
@@ -189,6 +193,7 @@ async def test_cancel_and_correlated_reply_bypass_full_application_queue(tmp_pat
 
     configured = configured_test_agent_server(tmp_path, output_text="READ example.py\n")
     configured.server._admission_limits = replace(AdmissionLimits(), pending_items=2, active_prompts=1, active_requests=1)
+
     class YieldingWriter(MemoryLineWriter):
         async def write_line(self, message):
             if message.get("result", {}).get("stopReason") == "cancelled":
@@ -197,39 +202,50 @@ async def test_cancel_and_correlated_reply_bypass_full_application_queue(tmp_pat
                 for _ in range(3):
                     await asyncio.sleep(0)
             await super().write_line(message)
+
     reader, writer = InteractiveLineReader(), YieldingWriter()
     entered = []
     held = asyncio.Event()
     active_finished = asyncio.Event()
     cancelled = asyncio.Event()
     replied = asyncio.Event()
+
     async def handle(self, message, ownership_slot=None):
         entered.append(message["id"])
         if message["method"] == "session/prompt":
             await held.wait()
             active_finished.set()
-        return NonTurnResponseEnvelope(response={"jsonrpc": "2.0", "id": message["id"], "result": {}},
-                                       response_handle=NoticeControl().allocate_response_handle(ResponseKind.ORDINARY))
+        return NonTurnResponseEnvelope(
+            response={"jsonrpc": "2.0", "id": message["id"], "result": {}},
+            response_handle=NoticeControl().allocate_response_handle(ResponseKind.ORDINARY),
+        )
+
     async def cancel(self, message):
         cancelled.set()
+
     def reply(self, message):
         replied.set()
+
     monkeypatch.setattr(server.AcpDuplexAdapter, "handle_client_request", handle)
     monkeypatch.setattr(server.AcpDuplexAdapter, "handle_client_notification", cancel)
     monkeypatch.setattr(server.NdjsonOutboundChannel, "deliver_client_response", reply)
     serving = asyncio.create_task(configured.server.serve_ndjson(reader, writer))
+
     async def feed(message):
         await reader.send(message)
         await asyncio.sleep(0.01)
+
     try:
         for n in range(3):
             await feed({"id": n, "method": "session/prompt", "params": {"sessionId": "s"}})
         assert entered == [0]
         created = []
         create_task = asyncio.create_task
+
         def tracked_create_task(coro, **kwargs):
             created.append(coro)
             return create_task(coro, **kwargs)
+
         monkeypatch.setattr(asyncio, "create_task", tracked_create_task)
         for n in range(10):
             await feed({"id": 20 + n, "method": "session/prompt", "params": {"sessionId": "s"}})
@@ -255,14 +271,17 @@ async def test_queued_and_active_payload_share_one_byte_reservation(tmp_path, mo
     from optimus.acp import server
     from optimus.acp.admission import AdmissionLimits
     from tests.integration.acp.test_server_stream import InteractiveLineReader, MemoryLineWriter, configured_test_agent_server
+
     configured = configured_test_agent_server(tmp_path, output_text="done")
     configured.server._admission_limits = replace(AdmissionLimits(), active_prompts=1)
     reader, writer = InteractiveLineReader(), MemoryLineWriter()
     entered = asyncio.Event()
     hold = asyncio.Event()
+
     async def handle(self, message, ownership_slot=None):
         entered.set()
         await hold.wait()
+
     monkeypatch.setattr(server.AcpDuplexAdapter, "handle_client_request", handle)
     serving = asyncio.create_task(configured.server.serve_ndjson(reader, writer))
     try:
@@ -287,6 +306,7 @@ async def test_full_required_capacity_abandons_without_error_response_growth(tmp
     from optimus.acp.admission import AdmissionLimits
     from optimus.acp.process_lifecycle import ProcessLifecycle, StopReason
     from tests.integration.acp.test_server_stream import InteractiveLineReader, MemoryLineWriter, configured_test_agent_server
+
     configured = configured_test_agent_server(tmp_path, output_text="done")
     reader = InteractiveLineReader()
     transport = ControllableTransport()
@@ -297,7 +317,11 @@ async def test_full_required_capacity_abandons_without_error_response_growth(tmp
     writer.submit(_item(owner, payload={"id": 10}))
     writer.submit(_item(owner, payload={"id": 11}))
     lifecycle = ProcessLifecycle()
-    serving = asyncio.create_task(configured.server.serve_ndjson(reader, MemoryLineWriter(), dedicated_writer=writer, join_dedicated_writer=False, lifecycle=lifecycle))
+    serving = asyncio.create_task(
+        configured.server.serve_ndjson(
+            reader, MemoryLineWriter(), dedicated_writer=writer, join_dedicated_writer=False, lifecycle=lifecycle
+        )
+    )
     lifecycle.bind(asyncio.get_running_loop(), serving)
     try:
         await reader.send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}})
@@ -319,14 +343,17 @@ async def test_active_prompt_reservation_survives_cancelled_worker_observation(t
     from optimus.acp.lifecycle import NonTurnResponseEnvelope, TurnControl
     from optimus.acp.spec import AcpPromptTurn, AcpSpecSession
     from tests.integration.acp.test_server_stream import InteractiveLineReader, MemoryLineWriter, configured_test_agent_server
+
     configured = configured_test_agent_server(tmp_path, output_text="done")
     configured.server._admission_limits = replace(AdmissionLimits(), active_prompts=1)
     reader, writer = InteractiveLineReader(), MemoryLineWriter()
     physical_entered, release = threading.Event(), threading.Event()
     entries = []
+
     def worker():
         physical_entered.set()
         assert release.wait(5)
+
     async def handle(self, message, ownership_slot=None):
         entries.append(message["id"])
         if message["id"] == 1:
@@ -338,6 +365,7 @@ async def test_active_prompt_reservation_survives_cancelled_worker_observation(t
             with pytest.raises(asyncio.CancelledError):
                 await call
         return NonTurnResponseEnvelope(response={"id": message["id"], "result": {}})
+
     monkeypatch.setattr(server.AcpDuplexAdapter, "handle_client_request", handle)
     serving = asyncio.create_task(configured.server.serve_ndjson(reader, writer))
     try:
@@ -347,9 +375,11 @@ async def test_active_prompt_reservation_survives_cancelled_worker_observation(t
         await reader.send({"id": 3, "method": "session/set_mode"})
         await asyncio.wait_for(writer.wait_for_response(3), 2)
         assert entries == [1, 3]
+
         async def setter_retired():
             while configured.server._inbound_admission.count > 2:
                 await asyncio.sleep(0)
+
         await asyncio.wait_for(setter_retired(), 2)
         assert configured.server._inbound_admission.count == 2
         release.set()
@@ -364,46 +394,64 @@ async def test_active_prompt_reservation_survives_cancelled_worker_observation(t
 async def test_eight_permission_held_prompts_leave_setter_pool_usable(tmp_path, monkeypatch, permission_capture_order):
     from optimus.acp.lifecycle import TurnControl
     from tests.integration.acp.test_server_stream import InteractiveLineReader, MemoryLineWriter, configured_test_agent_server
+
     allocated = []
     initialize = TurnControl.__init__
+
     def track_turn(self, *args, **kwargs):
         initialize(self, *args, **kwargs)
         allocated.append(self)
+
     monkeypatch.setattr(TurnControl, "__init__", track_turn)
     configured = configured_test_agent_server(tmp_path, output_text="WRITE example.py\ncontent")
     reader = InteractiveLineReader()
+
     class Writer(MemoryLineWriter):
         def __init__(self):
             super().__init__()
             self.permissions = []
             self.changed = asyncio.Event()
+
         async def write_line(self, message):
             await super().write_line(message)
             if message.get("method") == "session/request_permission":
                 self.permissions.append(dict(message))
                 self.changed.set()
+
     writer = Writer()
     serving = asyncio.create_task(configured.server.serve_ndjson(reader, writer))
     sessions = []
+
     async def request(request_id, method, params):
         await reader.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
         return await asyncio.wait_for(writer.wait_for_response(request_id), 3)
+
     try:
         await request(1, "initialize", {"protocolVersion": 1})
         for n in range(9):
             response = await request(10 + n, "session/new", {"cwd": str(tmp_path), "mcpServers": []})
             sessions.append(response["result"]["sessionId"])
         for n, session_id in enumerate(sessions[:8]):
-            await reader.send({"jsonrpc": "2.0", "id": 100 + n, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Write example.py"}]}})
+            await reader.send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 100 + n,
+                    "method": "session/prompt",
+                    "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Write example.py"}]},
+                }
+            )
+
         async def permissions_ready():
             while len(writer.permissions) < 8:
                 writer.changed.clear()
                 if len(writer.permissions) < 8:
                     await writer.changed.wait()
+
         await asyncio.wait_for(permissions_ready(), 5)
         # Concurrent planning can present permission requests in either order.
-        writer.permissions.sort(key=lambda message: sessions.index(message["params"]["sessionId"]),
-                                reverse=permission_capture_order == "reverse")
+        writer.permissions.sort(
+            key=lambda message: sessions.index(message["params"]["sessionId"]), reverse=permission_capture_order == "reverse"
+        )
         assert {message["params"]["sessionId"] for message in writer.permissions} == set(sessions[:8])
         assert configured.fake_gateway_call_count == 8
         assert len(allocated) == 8
@@ -413,7 +461,14 @@ async def test_eight_permission_held_prompts_leave_setter_pool_usable(tmp_path, 
             "id": 199,
             "error": {"code": -32913, "message": "a turn is already in progress"},
         }
-        await reader.send({"jsonrpc": "2.0", "id": 200, "method": "session/prompt", "params": {"sessionId": sessions[8], "prompt": [{"type": "text", "text": "Must not run"}]}})
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 200,
+                "method": "session/prompt",
+                "params": {"sessionId": sessions[8], "prompt": [{"type": "text", "text": "Must not run"}]},
+            }
+        )
         setter = await request(201, "session/set_mode", {"sessionId": sessions[8], "modeId": "chat"})
         assert "result" in setter
         await reader.send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sessions[8]}})
@@ -422,7 +477,7 @@ async def test_eight_permission_held_prompts_leave_setter_pool_usable(tmp_path, 
         assert configured.fake_gateway_call_count == 8
         assert len(allocated) == 8
         assert not (tmp_path / "example.py").exists()
-        permission, = (message for message in writer.permissions if message["params"]["sessionId"] == sessions[0])
+        (permission,) = (message for message in writer.permissions if message["params"]["sessionId"] == sessions[0])
         await reader.send({"jsonrpc": "2.0", "id": permission["id"], "result": {"outcome": {"outcome": "cancelled"}}})
         assert (await asyncio.wait_for(writer.wait_for_response(100), 2))["result"]["stopReason"] == "cancelled"
     finally:
@@ -434,9 +489,12 @@ async def test_explicit_limited_seam_preserves_legacy_readline():
     class Legacy:
         def readline(self):
             return b"legacy\n"
+
     stream = io.BytesIO(b"limited\n")
+
     def limited(size):
         return stream.readline(size)
+
     reader = StdioNdjsonLineReader(Legacy(), limited_readline=limited)
     try:
         assert await reader.readline_limited(32) == b"limited\n"
@@ -448,6 +506,7 @@ async def test_explicit_limited_seam_preserves_legacy_readline():
 
 async def test_ignored_notification_flood_is_counted_without_admission(tmp_path):
     from tests.integration.acp.test_server_stream import InteractiveLineReader, MemoryLineWriter, configured_test_agent_server
+
     configured = configured_test_agent_server(tmp_path, output_text="done")
     reader, writer = InteractiveLineReader(), MemoryLineWriter()
     serving = asyncio.create_task(configured.server.serve_ndjson(reader, writer))
@@ -471,6 +530,7 @@ async def test_ignored_notification_flood_is_counted_without_admission(tmp_path)
 @pytest.mark.parametrize("count,size", [(2, 1), (1, 96)])
 def test_required_first_cannot_let_ordinary_consume_remaining_reserve(count, size):
     from optimus.acp.admission import AdmissionAccount, AdmissionClass
+
     account = AdmissionAccount(count=2, bytes=128, reserved_count=1, reserved_bytes=32)
     first = account.try_reserve(count, size, AdmissionClass.REQUIRED)
     assert first is not None
@@ -483,6 +543,7 @@ def test_required_first_cannot_let_ordinary_consume_remaining_reserve(count, siz
 
 def test_cancelled_required_at_capacity_does_not_signal_transport_failure():
     from optimus.acp.admission import AdmissionLimits
+
     transport = ControllableTransport()
     transport.allow_write.clear()
     writer = DedicatedOutboundWriter(transport, limits=replace(AdmissionLimits(), outbound_items=1, control_items=1))
@@ -505,11 +566,14 @@ async def test_optional_notification_uses_ordinary_capacity():
     from optimus.acp.lifecycle import SendCompletion
     from optimus.acp.server import NdjsonOutboundChannel
     from tests.integration.acp.test_server_stream import MemoryLineWriter
+
     items = []
+
     class Capture:
         def submit(self, item):
             items.append(item)
             item.source_future.set_result(SendCompletion(send_key=item.send_key, outcome=SendOutcome.FLUSHED))
+
     channel = NdjsonOutboundChannel(MemoryLineWriter(), dedicated_writer=Capture())
     await channel.notify("session/update", {"update": {"sessionUpdate": "usage_update"}})
     await channel.notify("session/update", {"update": {"sessionUpdate": "current_mode_update"}}, require_flushed=True)
@@ -520,6 +584,7 @@ async def test_ndjson_crlf_exact_limit_and_oversize_truthful_failure(tmp_path):
     from optimus.acp.admission import AdmissionLimits
     from optimus.acp.framing import FramingError
     from tests.integration.acp.test_server_stream import MemoryLineWriter, configured_test_agent_server
+
     reader = StdioNdjsonLineReader(io.BytesIO(b"x" * 32 + b"\r\n"))
     try:
         assert len(await reader.readline_limited(32)) == 34

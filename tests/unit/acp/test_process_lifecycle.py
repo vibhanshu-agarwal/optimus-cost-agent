@@ -1,4 +1,5 @@
 """Process stop owns one cleanup, independent from a bounded observation."""
+
 from __future__ import annotations
 
 import asyncio
@@ -99,6 +100,7 @@ async def test_repeated_stop_and_observers_share_one_retained_cleanup():
 async def test_expired_observation_is_reported_once_and_keeps_writer_custody(report_fails):
     module = lifecycle_module()
     reports = []
+
     def report(observation):
         reports.append(observation)
         if report_fails:

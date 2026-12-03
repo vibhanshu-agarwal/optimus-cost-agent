@@ -71,7 +71,7 @@ def pinned_acpx_command() -> list[str]:
     package = PINNED_ACPX_ROOT / "node_modules" / "acpx"
     try:
         installed = json.loads((package / "package.json").read_text(encoding="utf-8")).get("version")
-    except (OSError, ValueError):
+    except OSError, ValueError:
         installed = None
     if installed != pin:
         raise AcpxClientError(f"acpx {pin} is not installed at {package} (found {installed!r}); {_install_hint()}")
@@ -95,9 +95,7 @@ def resolve_pinned_acpx() -> tuple[list[str], str]:
     )
     reported = (completed.stdout or "").strip()
     if completed.returncode != 0 or reported != pin:
-        raise AcpxClientError(
-            f"the pinned acpx reported {reported!r} (exit {completed.returncode}), expected {pin}; {_install_hint()}"
-        )
+        raise AcpxClientError(f"the pinned acpx reported {reported!r} (exit {completed.returncode}), expected {pin}; {_install_hint()}")
     return command, reported
 
 

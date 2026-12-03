@@ -54,16 +54,31 @@ class _Upstream:
 
     def create_message(self, *, model: str, input_text: str) -> ProviderMessageResult:
         self.calls += 1
-        return ProviderMessageResult(message_id="m", output_text=input_text, input_tokens=1, output_tokens=1, total_tokens=2,
-                                     billing_units=2, cost_usd=Decimal("0.00001"), provider="openrouter", resolved_provider=None, requested_model=model,
-                                     resolved_model=model, model_version=None, cache_hit=False)
+        return ProviderMessageResult(
+            message_id="m",
+            output_text=input_text,
+            input_tokens=1,
+            output_tokens=1,
+            total_tokens=2,
+            billing_units=2,
+            cost_usd=Decimal("0.00001"),
+            provider="openrouter",
+            resolved_provider=None,
+            requested_model=model,
+            resolved_model=model,
+            model_version=None,
+            cache_hit=False,
+        )
 
 
 @pytest.fixture
 def gateway() -> Iterator[tuple[int, _Upstream]]:
     upstream = _Upstream()
     config = GatewayServiceConfig(
-        bind_host="127.0.0.1", bind_port=0, shared_secret=SHARED_SECRET, provider="openrouter",
+        bind_host="127.0.0.1",
+        bind_port=0,
+        shared_secret=SHARED_SECRET,
+        provider="openrouter",
         provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
         base_url="http://127.0.0.1:9/api/v1",
     )
@@ -214,7 +229,9 @@ def test_oversized_identity_refusal_survives_server_close(gateway, gateway_reque
 
 
 def test_oversized_identity_refusal_closes_after_bounded_wait_for_withheld_body(
-    gateway, gateway_request_closed: threading.Event, monkeypatch: pytest.MonkeyPatch,
+    gateway,
+    gateway_request_closed: threading.Event,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     port, upstream = gateway
     timed_out = threading.Event()
@@ -242,8 +259,7 @@ def test_oversized_identity_refusal_closes_after_bounded_wait_for_withheld_body(
 def test_the_real_gateway_client_stops_on_a_replaced_gateway_with_no_upstream_use(gateway) -> None:
     """The port-replacement race: the check passed against one Gateway, and another now holds the port."""
     port, upstream = gateway
-    settings = OptimusGatewaySettings(gateway_url=f"http://127.0.0.1:{port}", optimus_api_key=SHARED_SECRET,
-                                      gateway_identity="0" * 64)
+    settings = OptimusGatewaySettings(gateway_url=f"http://127.0.0.1:{port}", optimus_api_key=SHARED_SECRET, gateway_identity="0" * 64)
     with pytest.raises(GatewayHttpError) as raised:
         GatewayClient(settings=settings).create_response(model="m", input_text="x")
     assert raised.value.status_code == 409
@@ -252,8 +268,9 @@ def test_the_real_gateway_client_stops_on_a_replaced_gateway_with_no_upstream_us
 
 def test_the_real_gateway_client_bound_to_this_identity_reaches_the_upstream(gateway) -> None:
     port, upstream = gateway
-    settings = OptimusGatewaySettings(gateway_url=f"http://127.0.0.1:{port}", optimus_api_key=SHARED_SECRET,
-                                      gateway_identity=_identity().digest)
+    settings = OptimusGatewaySettings(
+        gateway_url=f"http://127.0.0.1:{port}", optimus_api_key=SHARED_SECRET, gateway_identity=_identity().digest
+    )
     GatewayClient(settings=settings).create_response(model=_MODEL, input_text="x")
     assert upstream.calls == 1
 
@@ -270,7 +287,10 @@ def test_a_request_with_no_binding_is_not_refused(gateway) -> None:
 def test_a_gateway_with_no_identity_ignores_binding_and_has_no_route() -> None:
     upstream = _Upstream()
     config = GatewayServiceConfig(
-        bind_host="127.0.0.1", bind_port=0, shared_secret=SHARED_SECRET, provider="openrouter",
+        bind_host="127.0.0.1",
+        bind_port=0,
+        shared_secret=SHARED_SECRET,
+        provider="openrouter",
         provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
         base_url="http://127.0.0.1:9/api/v1",
     )

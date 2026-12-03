@@ -58,7 +58,9 @@ def _run(tmp_path: Path, snapshot: Any, mode: ExecutionMode, error: BaseExceptio
     return stops
 
 
-@pytest.mark.parametrize("mode", [ExecutionMode.CHAT, ExecutionMode.AGENT, ExecutionMode.PLAN], ids=["chat", "planning-loop", "single-call"])
+@pytest.mark.parametrize(
+    "mode", [ExecutionMode.CHAT, ExecutionMode.AGENT, ExecutionMode.PLAN], ids=["chat", "planning-loop", "single-call"]
+)
 def test_a_proven_stop_on_any_planning_or_answer_path_is_recorded_for_the_launch(tmp_path, snapshot, mode) -> None:
     assert STANDARD in _run(tmp_path, snapshot, mode, STOPPED)
 
@@ -75,7 +77,9 @@ def test_the_stop_is_recorded_even_when_receipt_reporting_raises(tmp_path, snaps
 
 
 def _summarizer(client: Any, stops: StopSet) -> GatewaySummarizerCall:
-    return GatewaySummarizerCall(gateway_client=client, model_id=HAIKU, session_id="s", request_ids=lambda: "s:1:summary:1", model_stops=stops)
+    return GatewaySummarizerCall(
+        gateway_client=client, model_id=HAIKU, session_id="s", request_ids=lambda: "s:1:summary:1", model_stops=stops
+    )
 
 
 def test_the_summarizers_proven_stop_is_recorded_and_the_stopped_model_is_never_called_again() -> None:
@@ -90,7 +94,9 @@ def test_the_summarizers_proven_stop_is_recorded_and_the_stopped_model_is_never_
 
 
 def test_the_summarizers_integrity_branch_records_a_proven_stop_before_it_returns() -> None:
-    usage = GatewayUsage(gateway_request_id="gw-reported", provider="fake", billing_units=3, input_tokens=2, output_tokens=1, cost_usd=Decimal("0.004"))
+    usage = GatewayUsage(
+        gateway_request_id="gw-reported", provider="fake", billing_units=3, input_tokens=2, output_tokens=1, cost_usd=Decimal("0.004")
+    )
     unattributable = GatewayHttpError(
         409,
         "route stopped",

@@ -73,18 +73,15 @@ from optimus.mcp.client_supervisor import MCPSupervisorState
 class AsyncByteReader(Protocol):
     """Async byte input for ACP framing (e.g. asyncio.StreamReader on stdin)."""
 
-    async def read(self, size: int) -> bytes:
-        ...
+    async def read(self, size: int) -> bytes: ...
 
 
 class AsyncByteWriter(Protocol):
     """Async byte output for framed responses (e.g. stdout with drain())."""
 
-    def write(self, data: bytes) -> None:
-        ...
+    def write(self, data: bytes) -> None: ...
 
-    async def drain(self) -> None:
-        ...
+    async def drain(self) -> None: ...
 
 
 class SyncByteReader(Protocol):
@@ -101,7 +98,10 @@ class SyncByteWriter(Protocol):
 
 
 def _request_failure_payload(
-    exc: Exception, request_id: object, method: object, pending_permission_id: object,
+    exc: Exception,
+    request_id: object,
+    method: object,
+    pending_permission_id: object,
     format_exception: Callable[[Exception], str],
 ) -> Callable[[], dict[str, object]]:
     def payload() -> dict[str, object]:
@@ -112,6 +112,7 @@ def _request_failure_payload(
             "exception_type": type(exc).__name__,
             "exception_message": format_exception(exc),
         }
+
     return payload
 
 
@@ -122,12 +123,15 @@ def _inbound_response_payload(message: Mapping[str, object]) -> Callable[[], dic
             "has_result": "result" in message,
             "has_error": "error" in message,
         }
+
     return payload
 
 
 def _submit_dedicated(
-    writer: DedicatedOutboundWriter, item: OutboundQueueItem,
-    *, rejection: SendOutcome = SendOutcome.CONCLUSIVE_FAILURE,
+    writer: DedicatedOutboundWriter,
+    item: OutboundQueueItem,
+    *,
+    rejection: SendOutcome = SendOutcome.CONCLUSIVE_FAILURE,
 ) -> concurrent.futures.Future[SendCompletion]:
     try:
         return writer.submit(item)
@@ -161,7 +165,7 @@ class _StdinRead:
             return b""
         if self._buffer:
             result = bytes(self._buffer if size < 0 else self._buffer[:size])
-            del self._buffer[:len(result)]
+            del self._buffer[: len(result)]
             return result
         return os.read(self._descriptor, 8192 if size < 0 else size)
 
@@ -316,7 +320,9 @@ class StdioByteWriter:
         key = next_ephemeral_send_key("framed")
         owner.create_queued(key)
         source: concurrent.futures.Future[SendCompletion] = concurrent.futures.Future()
-        _submit_dedicated(self._dedicated, OutboundQueueItem(payload={}, send_key=key, owner=owner, source_future=source, encoded_payload=data))
+        _submit_dedicated(
+            self._dedicated, OutboundQueueItem(payload={}, send_key=key, owner=owner, source_future=source, encoded_payload=data)
+        )
         self._last_send = source
 
     async def drain(self) -> None:
@@ -398,13 +404,11 @@ class StdioNdjsonLineWriter:
 
 
 class NdjsonLineReader(Protocol):
-    async def readline(self) -> bytes:
-        ...
+    async def readline(self) -> bytes: ...
 
 
 class NdjsonLineWriter(Protocol):
-    async def write_line(self, message: Mapping[str, Any]) -> None:
-        ...
+    async def write_line(self, message: Mapping[str, Any]) -> None: ...
 
 
 class NdjsonOutboundChannel:
@@ -430,9 +434,7 @@ class NdjsonOutboundChannel:
         self.last_outbound_request_id: str | int | None = None
         self._ephemeral_owners: list[Any] = []
 
-    def allocate_permission_request(
-        self, method: str, params: dict[str, Any]
-    ) -> Any:
+    def allocate_permission_request(self, method: str, params: dict[str, Any]) -> Any:
         """Synchronously allocate request_id, future, and correlation (no await)."""
         from optimus.acp.lifecycle import PermissionRequestHandle
 
@@ -448,7 +450,9 @@ class NdjsonOutboundChannel:
             params=params,
         )
 
-    async def _submit_payload(self, message: Mapping[str, Any], *, kind: str, admission_class: AdmissionClass = AdmissionClass.REQUIRED) -> SendOutcome | None:
+    async def _submit_payload(
+        self, message: Mapping[str, Any], *, kind: str, admission_class: AdmissionClass = AdmissionClass.REQUIRED
+    ) -> SendOutcome | None:
         """Returns the dedicated writer's outcome; ``None`` on the direct path, which raises on failure."""
         progress = progress_submission.get()
         session_use = fork_request_session_use()
@@ -502,8 +506,9 @@ class NdjsonOutboundChannel:
         if progress is not None:
             progress.admission.physical_future = source
         try:
-            _submit_dedicated(self._dedicated_writer, item,
-                              rejection=SendOutcome.SUPPRESSED if progress is not None else SendOutcome.CONCLUSIVE_FAILURE)
+            _submit_dedicated(
+                self._dedicated_writer, item, rejection=SendOutcome.SUPPRESSED if progress is not None else SendOutcome.CONCLUSIVE_FAILURE
+            )
         except RuntimeError:
             if progress is None or item.reservation is not None or source.running():
                 raise
@@ -612,6 +617,7 @@ class NdjsonOutboundChannel:
 #: Per-call observation budget for the serving process's Redis teardown stage. Test-injectable.
 REDIS_SHUTDOWN_OBSERVATION_SECONDS = 10.0
 
+
 def redis_cleanup_payload(runtime: Any) -> dict[str, Any]:
     """The only fields the Redis diagnostic may carry: lifecycle state and stage outcomes.
 
@@ -677,6 +683,7 @@ class AcpStreamServer:
         requests and route them to the correct handling functions.
     :type dispatcher: JsonRpcDispatcher
     """
+
     def __init__(
         self,
         dispatcher: JsonRpcDispatcher | None = None,
@@ -786,8 +793,9 @@ class AcpStreamServer:
     def _remember_cleanup_failures(self, failures: list[tuple[str, BaseException]]) -> None:
         self._shutdown_failures.update(stage for stage, _exc in failures if stage != "serve")
         if self._cleanup_control_failure is None:
-            self._cleanup_control_failure = next(((stage, exc) for stage, exc in failures
-                if stage != "serve" and not isinstance(exc, Exception)), None)
+            self._cleanup_control_failure = next(
+                ((stage, exc) for stage, exc in failures if stage != "serve" and not isinstance(exc, Exception)), None
+            )
 
     @property
     def mcp_shutdown_outcome(self) -> ClientMcpShutdownOutcome | None:
@@ -834,7 +842,9 @@ class AcpStreamServer:
         if self._client_mcp_runtime is None or self._mcp_shutdown_task is not None:
             return
         self._cleanup_phase("mcp")
-        self._mcp_shutdown_task = asyncio.create_task(asyncio.to_thread(self._client_mcp_runtime.close), name="optimus-mcp-startup-shutdown")
+        self._mcp_shutdown_task = asyncio.create_task(
+            asyncio.to_thread(self._client_mcp_runtime.close), name="optimus-mcp-startup-shutdown"
+        )
         try:
             self._remember_mcp_outcome(await self._finish_cleanup_task(self._mcp_shutdown_task, stage="mcp"))
         except BaseException:
@@ -1056,8 +1066,12 @@ class AcpStreamServer:
             borrowed_gateway_check=self._borrowed_gateway_check,
         )
         limits = self._admission_limits
-        message_queue: asyncio.Queue[tuple[dict[str, Any], Reservation, SessionUseLease | None]] = asyncio.Queue(maxsize=limits.pending_items)
-        prompt_queue: asyncio.Queue[tuple[dict[str, Any], Reservation, SessionUseLease | None]] = asyncio.Queue(maxsize=limits.pending_items)
+        message_queue: asyncio.Queue[tuple[dict[str, Any], Reservation, SessionUseLease | None]] = asyncio.Queue(
+            maxsize=limits.pending_items
+        )
+        prompt_queue: asyncio.Queue[tuple[dict[str, Any], Reservation, SessionUseLease | None]] = asyncio.Queue(
+            maxsize=limits.pending_items
+        )
         pending_count = 0
         active = [0, 0]
         prompt_sessions: set[str] = set()
@@ -1072,6 +1086,7 @@ class AcpStreamServer:
         serving_loop = asyncio.get_running_loop()
         stop_requested = False
         if dedicated is not None:
+
             def apply_required_stop() -> None:
                 nonlocal stop_requested
                 if reader_done or stop_requested:
@@ -1087,10 +1102,12 @@ class AcpStreamServer:
                     serving_loop.call_soon_threadsafe(apply_required_stop)
                 except RuntimeError:
                     return  # Loop loss cannot be repaired by a writer callback.
+
             dedicated.set_admission_failure_callback(required_failed)
 
-        async def submit_via_notice(payload: Mapping[str, Any], *, handle: Any | None = None, observe: bool = True,
-                                    session_use: SessionUseLease | None = None) -> bool:
+        async def submit_via_notice(
+            payload: Mapping[str, Any], *, handle: Any | None = None, observe: bool = True, session_use: SessionUseLease | None = None
+        ) -> bool:
             source_use = session_use.fork() if session_use is not None else fork_request_session_use()
             if dedicated is None:
                 try:
@@ -1119,22 +1136,20 @@ class AcpStreamServer:
             )
             _submit_dedicated(dedicated, item)
             if not observe:
+
                 def finalize(source: concurrent.futures.Future[SendCompletion]) -> None:
                     if not source.cancelled():
                         response_handle.finalize_once(source.result())
+
                 ticket.source_future.add_done_callback(finalize)
                 return False  # The caller chose to leave physical delivery unobserved.
             try:
                 loop = asyncio.get_running_loop()
-                completion = await asyncio.shield(
-                    asyncio.wrap_future(ticket.source_future, loop=loop)
-                )
+                completion = await asyncio.shield(asyncio.wrap_future(ticket.source_future, loop=loop))
             except asyncio.CancelledError:
                 # Server-task cancellation: do not wait for the writer future.
                 response_handle.freeze_abandoned()
-                response_handle.finalize_once(
-                    SendCompletion(send_key=ticket.send_key, outcome=SendOutcome.SUPPRESSED)
-                )
+                response_handle.finalize_once(SendCompletion(send_key=ticket.send_key, outcome=SendOutcome.SUPPRESSED))
                 raise
             response_handle.finalize_once(completion)
             return completion.outcome is SendOutcome.FLUSHED
@@ -1174,8 +1189,7 @@ class AcpStreamServer:
             except asyncio.CancelledError:
                 turn_control.request_transport_teardown()
                 raise
-            return (completion.outcome is SendOutcome.FLUSHED
-                    and turn_control.rpc_response_delivery is RpcResponseDelivery.FLUSHED)
+            return completion.outcome is SendOutcome.FLUSHED and turn_control.rpc_response_delivery is RpcResponseDelivery.FLUSHED
 
         async def deliver_envelope(envelope: Any, ownership_slot: ResponseOwnershipSlot, seen: RequestObservation) -> bool:
             wire = envelope.response
@@ -1236,8 +1250,11 @@ class AcpStreamServer:
                                         prompt_queue.put_nowait((queued, reservation, queued_use))
                                 try:
                                     for request_id, _, queued_use in cancelled_messages:
-                                        await submit_via_notice({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "cancelled"}},
-                                                                observe=False, session_use=queued_use)
+                                        await submit_via_notice(
+                                            {"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "cancelled"}},
+                                            observe=False,
+                                            session_use=queued_use,
+                                        )
                                 finally:
                                     for _, reservation, queued_use in cancelled_messages:
                                         reservation.release()
@@ -1269,24 +1286,36 @@ class AcpStreamServer:
                         continue
                     params = message.get("params")
                     session_id = params.get("sessionId") if isinstance(params, dict) else None
-                    session_use = (adapter.retention.acquire(session_id)
-                                   if isinstance(session_id, str) and adapter.retention.is_active(session_id) else None)
+                    session_use = (
+                        adapter.retention.acquire(session_id)
+                        if isinstance(session_id, str) and adapter.retention.is_active(session_id)
+                        else None
+                    )
                     if message.get("method") == "session/prompt" and isinstance(session_id, str):
                         prior = adapter._active_turns.get(session_id)
                         # A response in handoff queues behind the prompt-session gate; only execution refuses.
                         if prior is not None and not prior.turn_control.protocol_response_in_handoff():
                             envelope = await adapter.handle_client_request(message)
                             assert isinstance(envelope, NonTurnResponseEnvelope)
-                            await submit_via_notice(envelope.response, handle=envelope.response_handle,
-                                                    observe=False, session_use=session_use)
+                            await submit_via_notice(
+                                envelope.response, handle=envelope.response_handle, observe=False, session_use=session_use
+                            )
                             if session_use is not None:
                                 session_use.release()
                                 session_use = None
                             continue
-                    admission_reservation = None if pending_count >= limits.pending_items else inbound.try_reserve(1, size, AdmissionClass.ORDINARY)
+                    admission_reservation = (
+                        None if pending_count >= limits.pending_items else inbound.try_reserve(1, size, AdmissionClass.ORDINARY)
+                    )
                     if admission_reservation is None:
-                        await submit_via_notice(error_response(message.get("id"), JsonRpcError(code=REQUEST_CANCELLED, message="Server busy", data={"reason": "QUEUE_FULL"})),
-                                                observe=False, session_use=session_use)
+                        await submit_via_notice(
+                            error_response(
+                                message.get("id"),
+                                JsonRpcError(code=REQUEST_CANCELLED, message="Server busy", data={"reason": "QUEUE_FULL"}),
+                            ),
+                            observe=False,
+                            session_use=session_use,
+                        )
                         if session_use is not None:
                             session_use.release()
                             session_use = None
@@ -1297,7 +1326,7 @@ class AcpStreamServer:
                         message_queue.put_nowait((message, admission_reservation, session_use))
                     session_use = None
                     message, params, session_id = {}, None, None
-                    line, stripped = b'', b''
+                    line, stripped = b"", b""
                     pending_count += 1
                     wake.set()
                     await asyncio.sleep(0)  # One scheduler gets a turn even with an always-ready injected reader.
@@ -1456,9 +1485,7 @@ class AcpStreamServer:
                             "request_id": request_id,
                             "method": method,
                             "has_error": "error" in wire,
-                            "stop_reason": wire.get("result", {}).get("stopReason")
-                            if isinstance(wire.get("result"), dict)
-                            else None,
+                            "stop_reason": wire.get("result", {}).get("stopReason") if isinstance(wire.get("result"), dict) else None,
                         },
                         hypothesis_id="H4",
                     )
@@ -1501,8 +1528,13 @@ class AcpStreamServer:
                 reason = None
                 if facts is not None and control is not None and not control.transport_abandoned():
                     reason = facts.consume(exc)
-                error = select_acp_error(reason) if reason is not None else JsonRpcError(
-                    code=INTERNAL_ERROR, message=sanitize_protocol_error_message(str(exc)),
+                error = (
+                    select_acp_error(reason)
+                    if reason is not None
+                    else JsonRpcError(
+                        code=INTERNAL_ERROR,
+                        message=sanitize_protocol_error_message(str(exc)),
+                    )
                 )
                 error_payload = error_response(request_id=request_id, error=error)
                 await deliver_recovery(error_payload)
@@ -1566,15 +1598,16 @@ class AcpStreamServer:
                             self._process_lifecycle.request_stop(StopReason.ERROR)
                         raise reader_failure
                     break
-                for index, (target, capacity) in enumerate(((message_queue, limits.active_requests), (prompt_queue, limits.active_prompts))):
+                for index, (target, capacity) in enumerate(
+                    ((message_queue, limits.active_requests), (prompt_queue, limits.active_prompts))
+                ):
                     # Complete the rotation even at capacity so deferred prompts keep FIFO order.
                     for _ in range(target.qsize()):
                         # Keep concrete receivers visible to the source-bound queue inventory.
                         message, reservation, session_use = message_queue.get_nowait() if index == 0 else prompt_queue.get_nowait()
                         params = message.get("params")
                         session_id = params.get("sessionId") if isinstance(params, dict) else None
-                        if active[index] >= capacity or (index == 1 and isinstance(session_id, str)
-                                and session_id in prompt_sessions):
+                        if active[index] >= capacity or (index == 1 and isinstance(session_id, str) and session_id in prompt_sessions):
                             if index == 0:
                                 message_queue.put_nowait((message, reservation, session_use))
                             else:
@@ -1585,13 +1618,15 @@ class AcpStreamServer:
                             prompt_sessions.add(session_id)
                         pending_count -= 1
                         active[index] += 1
+
                         def release_request(task: asyncio.Task[Any], *, reservation: Reservation = reservation, index: int = index) -> None:
                             reservation.release()
                             active[index] -= 1
                             wake.set()
-                    # Mint the operation id once here, before the task exists, so the same id
-                    # can be bound into the completion observer without a late-bound loop
-                    # variable, and threaded into process_request for its own diagnostics.
+
+                        # Mint the operation id once here, before the task exists, so the same id
+                        # can be bound into the completion observer without a late-bound loop
+                        # variable, and threaded into process_request for its own diagnostics.
                         operation_id = uuid.uuid4().hex
                         request_method = diagnostic_method(message.get("method"), "ndjson")
                         correlation = RequestCorrelation(operation_id, "ndjson", request_method)
@@ -1601,9 +1636,7 @@ class AcpStreamServer:
                         request_tasks.add(task)
                         task.add_done_callback(release_request)
                         task.add_done_callback(
-                            functools.partial(
-                                on_request_task_done, operation_id=operation_id, request_method=request_method
-                            )
+                            functools.partial(on_request_task_done, operation_id=operation_id, request_method=request_method)
                         )
         except BaseException as exc:
             primary_failure = exc
@@ -1631,6 +1664,7 @@ class AcpStreamServer:
                 task.cancel()
             mcp_outcome: Any = None
             mcp_failed = False
+
             async def shutdown_mcp() -> None:
                 nonlocal mcp_outcome, mcp_failed
                 try:
@@ -1656,6 +1690,7 @@ class AcpStreamServer:
                     failures.append(("mcp", exc))
                     self._shutdown_failures.add("mcp")
                     mcp_failed = True
+
             self._mcp_shutdown_task = asyncio.create_task(shutdown_mcp(), name="optimus-mcp-shutdown")
             teardown_cancelled: asyncio.CancelledError | None = None
             while not self._mcp_shutdown_task.done():

@@ -40,11 +40,7 @@ def _collected_target_nodeids() -> tuple[str, ...]:
         capture_output=True,
         text=True,
     )
-    return tuple(
-        line.strip()
-        for line in result.stdout.splitlines()
-        if line.startswith("tests/") and "::" in line
-    )
+    return tuple(line.strip() for line in result.stdout.splitlines() if line.startswith("tests/") and "::" in line)
 
 
 def test_scopeout_manifest_pins_exact_37_collected_nodeids() -> None:

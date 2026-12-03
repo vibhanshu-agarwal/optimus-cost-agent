@@ -68,9 +68,17 @@ class Settled:
 class Continuity:
     """One session's continuity against its project's store. `clock` is milliseconds since the epoch."""
 
-    def __init__(self, store: Any, *, workspace: Path, worktree: str, session: str,
-                 clock: Callable[[], int] = lambda: int(time.time() * 1000), git: Callable[..., str | None] = _git,
-                 sanitize: Callable[[str], str] | None = None) -> None:
+    def __init__(
+        self,
+        store: Any,
+        *,
+        workspace: Path,
+        worktree: str,
+        session: str,
+        clock: Callable[[], int] = lambda: int(time.time() * 1000),
+        git: Callable[..., str | None] = _git,
+        sanitize: Callable[[str], str] | None = None,
+    ) -> None:
         self._store, self._workspace, self._worktree, self._session = store, workspace, worktree, session
         self._clock, self._git = clock, git
         self._sanitize = sanitize  # Plan 12.16: the persistence sanitizer an episode's text must pass; None: no episodes
@@ -103,7 +111,9 @@ class Continuity:
         for scope in ({"branch": branch, "worktree": self._worktree}, {"branch": branch}, {}):
             for point in self._store.checkpoints(limit=MAX_CHECKPOINTS, **scope):
                 seen.setdefault((point.checkpoint.session, point.checkpoint.sequence), point)
-        stored = sorted(seen.values(), key=lambda s: (s.checkpoint.settled_at_ms, s.checkpoint.session, s.checkpoint.sequence), reverse=True)
+        stored = sorted(
+            seen.values(), key=lambda s: (s.checkpoint.settled_at_ms, s.checkpoint.session, s.checkpoint.sequence), reverse=True
+        )
         mine = [s for s in stored if s.checkpoint.session != self._session]
         chosen = find_predecessor([s.checkpoint for s in mine], project=self._store.project, branch=branch, worktree=self._worktree)
         found = next((s for s in mine if s.checkpoint is chosen), None) if chosen is not None else None
@@ -155,14 +165,26 @@ class Continuity:
             amendments = tuple(self._amendments)
         branch, head = self._place()
         point = ContinuationCheckpoint(
-            project=self._store.project, session=self._session, sequence=settled.sequence, branch=branch, worktree=self._worktree,
-            baseline=head, settled_at_ms=self._clock(), outcome=_opaque(settled.outcome), objective=objective,
-            provenance=settled.run_id, plan_hash=settled.plan_hash, pending=(f"{settled.run_id}:approval",) if settled.pending else (),
+            project=self._store.project,
+            session=self._session,
+            sequence=settled.sequence,
+            branch=branch,
+            worktree=self._worktree,
+            baseline=head,
+            settled_at_ms=self._clock(),
+            outcome=_opaque(settled.outcome),
+            objective=objective,
+            provenance=settled.run_id,
+            plan_hash=settled.plan_hash,
+            pending=(f"{settled.run_id}:approval",) if settled.pending else (),
             # #512: an answered turn settles completed, yet claims no completed task: it keeps its `responded` reference.
-            amendments=amendments, completion=(f"{settled.run_id}:completed",) if settled.outcome == "completed" and not settled.responded else (),
+            amendments=amendments,
+            completion=(f"{settled.run_id}:completed",) if settled.outcome == "completed" and not settled.responded else (),
             verification=tuple(settled.verification[:32]),
-            remaining=() if (settled.outcome == "completed" and not settled.responded) or settled.pending
-            else (f"{settled.run_id}:{RESPONDED if settled.responded else _opaque(settled.outcome)}",))
+            remaining=()
+            if (settled.outcome == "completed" and not settled.responded) or settled.pending
+            else (f"{settled.run_id}:{RESPONDED if settled.responded else _opaque(settled.outcome)}",),
+        )
         episode = self._episode(settled.episode)
         for attempt in range(CHECKPOINT_TRIES):
             try:
@@ -197,11 +219,9 @@ class Continuity:
             if facts.head:
                 text = (self._git(self._workspace, "log", "-1", "--format=%s", facts.head, "--") or "").strip()
                 subject = text if text and len(text.splitlines()) == 1 else None
-            envelope = memory_episode.summarize(facts, subject=subject, workspace=self._workspace, sanitize=self._sanitize,
-                                                render=_opaque)
+            envelope = memory_episode.summarize(facts, subject=subject, workspace=self._workspace, sanitize=self._sanitize, render=_opaque)
             if envelope is None:
-                _LOG.warning("Memory episode declined: its branch failed screening or could not be checked; this checkpoint has no "
-                             "episode")
+                _LOG.warning("Memory episode declined: its branch failed screening or could not be checked; this checkpoint has no episode")
             return envelope
         except Exception as exc:  # noqa: BLE001 - an episode that cannot be screened is declined, never sent unscreened
             _LOG.warning("Memory episode screening failed (%s); this checkpoint has no episode", type(exc).__name__)
@@ -222,14 +242,17 @@ class Continuity:
         (citation, what happened) for items withdrawn, purged or needing re-verification since the predecessor."""
         stored, found = self.previous()
         if found is None:
-            return ("**Welcome.** There is no earlier session to continue from in this project yet."
-                    + (f" {len(stored)} earlier checkpoints exist on other branches or worktrees." if stored else ""))
+            return "**Welcome.** There is no earlier session to continue from in this project yet." + (
+                f" {len(stored)} earlier checkpoints exist on other branches or worktrees." if stored else ""
+            )
         point = found.checkpoint
         now = self._clock()
         days = (now - point.settled_at_ms) // _DAY_MS
         when = datetime.fromtimestamp(point.settled_at_ms / 1000, UTC).strftime("%Y-%m-%d %H:%M UTC")
-        lines = [f"**Welcome back.** Last work here: {when} ({days} day{'s' if days != 1 else ''} ago), branch "
-                 f"`{escape_text(point.branch, 80)}`, turn {point.sequence}, outcome {point.outcome}."]
+        lines = [
+            f"**Welcome back.** Last work here: {when} ({days} day{'s' if days != 1 else ''} ago), branch "
+            f"`{escape_text(point.branch, 80)}`, turn {point.sequence}, outcome {point.outcome}."
+        ]
         if point.plan_hash:
             lines.append(f"- Its plan: `{point.plan_hash[:12]}` (history: an earlier approval is never a current one).")
         if point.pending:
@@ -256,9 +279,11 @@ class Continuity:
         root = self._workspace
         if not baseline:
             return ["- Its commit is not known (no Git, or nothing committed then), so changes since cannot be listed."]
-        if (self._git(root, "cat-file", "-e", f"{baseline}^{{commit}}") is None):
-            return [f"- Its commit `{baseline[:12]}` is not in this repository any more (rewritten history or another clone), so "
-                    "changes since cannot be listed."]
+        if self._git(root, "cat-file", "-e", f"{baseline}^{{commit}}") is None:
+            return [
+                f"- Its commit `{baseline[:12]}` is not in this repository any more (rewritten history or another clone), so "
+                "changes since cannot be listed."
+            ]
         shallow = (self._git(root, "rev-parse", "--is-shallow-repository") or "").strip() == "true"
         if self._git(root, "merge-base", "--is-ancestor", baseline, "HEAD") is None:
             return [f"- Its commit `{baseline[:12]}` is not an ancestor of the current one: history was rewritten or the branch moved."]
@@ -268,8 +293,11 @@ class Continuity:
             return ["- No commits since then."]
         log = self._git(root, "log", f"--max-count={MAX_COMMITS_SHOWN}", "--format=%h %s", f"{baseline}..HEAD") or ""
         shown = [line for line in log.splitlines() if line.strip()]
-        lines = [f"- {len(shown)} of {total} commit{'s' if total != 1 else ''} since then"
-                 + (" (a shallow clone: older history may be missing)" if shallow else "") + ":"]
+        lines = [
+            f"- {len(shown)} of {total} commit{'s' if total != 1 else ''} since then"
+            + (" (a shallow clone: older history may be missing)" if shallow else "")
+            + ":"
+        ]
         lines += [f"  - {escape_text(line, 120)}" for line in shown]
         return lines
 
@@ -287,8 +315,9 @@ class Continuity:
             rows, cursor = self._store.items("project", limit=100, cursor=cursor)
             for row in rows:
                 event = row.event
-                if (since is not None and event.trust != "off" and event.status in _CHANGED
-                        and int(row.stream_id.split("-")[0]) >= since):  # an off record was never memory (Zed proof: one switched on)
+                if (
+                    since is not None and event.trust != "off" and event.status in _CHANGED and int(row.stream_id.split("-")[0]) >= since
+                ):  # an off record was never memory (Zed proof: one switched on)
                     changed.append((f"{event.item}@{event.version}", _CHANGED[event.status]))
             if cursor is None:
                 break

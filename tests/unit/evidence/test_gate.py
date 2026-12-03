@@ -193,9 +193,7 @@ def test_dump_quarantines_without_destination_artifact(tmp_path: Path) -> None:
     assert result.manifest_locator is None or "<destination>" not in (result.manifest_locator or "")
 
 
-def test_atomic_rename_failure_leaves_destination_empty(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_atomic_rename_failure_leaves_destination_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     gate = _gate()
     runtime, dest = _runtime(tmp_path)
     source = runtime.temporary_capture_root / "note.txt"
@@ -219,9 +217,7 @@ def test_atomic_rename_failure_leaves_destination_empty(
     assert list(dest.iterdir()) == []
 
 
-def test_manifest_write_failure_does_not_claim_promotion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_manifest_write_failure_does_not_claim_promotion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     gate = _gate()
     runtime, dest = _runtime(tmp_path)
     source = runtime.temporary_capture_root / "note.txt"
@@ -243,9 +239,7 @@ def test_manifest_write_failure_does_not_claim_promotion(
     assert list(dest.iterdir()) == []
 
 
-def test_quarantine_unavailable_stops_without_extra_copy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_quarantine_unavailable_stops_without_extra_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     gate = _gate()
     runtime, dest = _runtime(tmp_path)
     source = runtime.temporary_capture_root / "shot.png"

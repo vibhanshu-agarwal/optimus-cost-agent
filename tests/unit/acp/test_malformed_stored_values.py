@@ -53,9 +53,14 @@ _RECORD_CASES = {
     "created-at-not-a-date": _mutated(created_at="not a date"),
     "consumed-string": _mutated(consumed="yes"),
     "provenance-list": _mutated(migration_provenance=[1]),
-    "provenance-types": _mutated(migration_provenance={
-        "disposition": 1, "source_identity_format_version": "2", "source_workspace_digest": 5, "inherited_trust": None,
-    }),
+    "provenance-types": _mutated(
+        migration_provenance={
+            "disposition": 1,
+            "source_identity_format_version": "2",
+            "source_workspace_digest": 5,
+            "inherited_trust": None,
+        }
+    ),
     "mode-int": _mutated(mode=1),
     "grant-value-int": _mutated(monotonic_grants={"A": 5}),
     "manifest-deeply-nested": '{"approval_parts":' + "[" * 50000 + "]" * 50000 + "}",
@@ -92,8 +97,12 @@ def test_a_non_ascii_part_is_typed_corruption(tmp_path: Path) -> None:
 
 
 _GRANT = {
-    "grant_id": "g", "workspace_digest": "w", "approval_id": "a", "launch_session_id": "s",
-    "expires_at": "2030-01-01T00:00:00+00:00", "record_hmac": "0" * 64,
+    "grant_id": "g",
+    "workspace_digest": "w",
+    "approval_id": "a",
+    "launch_session_id": "s",
+    "expires_at": "2030-01-01T00:00:00+00:00",
+    "record_hmac": "0" * 64,
 }
 _GRANT_CASES = {
     "list-root": "[1]",
@@ -192,8 +201,13 @@ def test_a_durable_record_with_a_naive_created_at_still_round_trips(tmp_path: Pa
     from tests.unit.acp.test_launch_approvals_multipart import _HMAC_KEY, _identity
 
     record = build_approval_record(
-        mode="durable", workspace_identity=_identity("a" * 64), security_literals={}, secret_fingerprints={},
-        monotonic_grants={}, model_observation=None, hmac_key=_HMAC_KEY,
+        mode="durable",
+        workspace_identity=_identity("a" * 64),
+        security_literals={},
+        secret_fingerprints={},
+        monotonic_grants={},
+        model_observation=None,
+        hmac_key=_HMAC_KEY,
         override_created_at=datetime(2026, 11, 29, 12, 0, 0),  # noqa: DTZ001 - the case under test
     )
     store = _store(tmp_path, FakeKeyring())

@@ -15,11 +15,27 @@ LIST = ROOT / "tests" / "ci-tool-job.txt"
 NEVER_LISTED = {
     f"tests/unit/tools/{name}.py"
     for name in (
-        "test_tool_registry", "test_tool_policy", "test_mutation_tools", "test_line_endings", "test_atomic_write",
-        "test_approval_key_tools", "test_bounded_command", "test_evidence_gather", "test_evidence_gather_plan117_v5",
-        "test_plan117_current_client_collector", "test_plan12_memory_m2b_launch", "test_plan12_memory_m6",
-        "test_plan12_stage_c_launch_rehearsal", "test_process_tree", "test_run_plan117_custody_feasibility",
+        "test_tool_registry",
+        "test_tool_policy",
+        "test_mutation_tools",
+        "test_line_endings",
+        "test_atomic_write",
+        "test_approval_key_tools",
+        "test_bounded_command",
+        "test_evidence_gather",
+        "test_evidence_gather_plan117_v5",
+        "test_plan117_current_client_collector",
+        "test_plan12_memory_m2b_launch",
+        "test_plan12_memory_m6",
+        "test_plan12_stage_c_launch_rehearsal",
+        "test_process_tree",
+        "test_run_plan117_custody_feasibility",
         "test_run_plan996_acpx_security_evidence",
+        # Named by per-test coverage after the shadow-equality job of PR 799 reported lost lines (2026-12-03).
+        "test_plan12_stage_c_schedule",
+        "test_probe_p11_zed_session_load",
+        "test_qualification_run",
+        "test_verify_plan117_v5_current_client_evidence",
     )
 }
 
@@ -57,7 +73,12 @@ def test_every_test_file_is_in_exactly_one_job() -> None:
 def test_the_four_jobs_select_every_node_exactly_once() -> None:
     nodes = ("a.py::test_x", "a.py::test_y[1]", "b.py::test_z", "c.py::test_z", "tests/unit/acp/test_b.py::test_z")
     shards = test_profiles.ci_tool_shards("# why\n[1]\na.py\n[2]\nb.py\n[3]\nc.py\n")
-    assert [test_profiles.ci_job_nodes(nodes, shards, job) for job in test_profiles.CI_JOBS] == [nodes[4:], nodes[:2], nodes[2:3], nodes[3:4]]
+    assert [test_profiles.ci_job_nodes(nodes, shards, job) for job in test_profiles.CI_JOBS] == [
+        nodes[4:],
+        nodes[:2],
+        nodes[2:3],
+        nodes[3:4],
+    ]
     with pytest.raises(test_profiles.ClassificationError):
         test_profiles.ci_job_nodes(nodes, shards, "tools")
     # An empty list, an empty, missing, unknown or repeated shard, or a file outside every shard is never read as a list.
@@ -70,6 +91,9 @@ def test_the_partition_check_refuses_each_broken_list() -> None:
     files = {"tests/unit/tools/test_a.py", "tests/unit/acp/test_b.py", *NEVER_LISTED}
     assert _problems(["tests/unit/tools/test_a.py"], files) == []
     for broken in (
-        ["tests/unit/tools/test_a.py"] * 2, ["tests/unit/tools/test_gone.py"], ["tests/unit/acp/test_b.py"], [min(NEVER_LISTED)],
+        ["tests/unit/tools/test_a.py"] * 2,
+        ["tests/unit/tools/test_gone.py"],
+        ["tests/unit/acp/test_b.py"],
+        [min(NEVER_LISTED)],
     ):
         assert _problems(broken, files), broken

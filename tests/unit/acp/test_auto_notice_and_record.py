@@ -46,8 +46,14 @@ def _decision(**changes: Any) -> AutoDecision:
     ("changes", "text"),
     [
         ({}, "Auto: medium → google/gemini-4-hydrogen"),
-        ({"routed_up_for_confidence": True, "predicted_tier": "easy"}, "Auto: medium → google/gemini-4-hydrogen (unsure, so one tier up from easy)"),
-        ({"escalations": (Escalation(from_tier="easy", reason="stopped"),)}, "Auto: medium → google/gemini-4-hydrogen (no easy model available: stopped)"),
+        (
+            {"routed_up_for_confidence": True, "predicted_tier": "easy"},
+            "Auto: medium → google/gemini-4-hydrogen (unsure, so one tier up from easy)",
+        ),
+        (
+            {"escalations": (Escalation(from_tier="easy", reason="stopped"),)},
+            "Auto: medium → google/gemini-4-hydrogen (no easy model available: stopped)",
+        ),
         ({"tier": "complex", "failure_kind": "timeout"}, "Auto: complex → google/gemini-4-hydrogen (the classifier failed: timeout)"),
         ({"default_fallback": True}, "Auto: medium → google/gemini-4-hydrogen (the default model: no tier was available)"),
         (
@@ -66,7 +72,12 @@ def test_the_record_is_content_free_and_null_where_unknown() -> None:
     outcome = ClassifierOutcome(tier="medium", confidence_band="high", predicted_tier="medium", answered_by="rules")
     record = routing_record("refused", outcome=outcome, reason="AUTO_NO_ROUTABLE_MODEL")
     assert set(record) == RECORD_KEYS
-    assert (record["disposition"], record["reason"], record["answered_by"], record["classifier_tier"]) == ("refused", "AUTO_NO_ROUTABLE_MODEL", "rules", "medium")
+    assert (record["disposition"], record["reason"], record["answered_by"], record["classifier_tier"]) == (
+        "refused",
+        "AUTO_NO_ROUTABLE_MODEL",
+        "rules",
+        "medium",
+    )
     assert record["model_id"] is None and record["escalations"] is None and record["notice_delivered"] is False
 
 
@@ -140,7 +151,12 @@ async def test_a_refused_turn_records_its_reason_and_shows_no_notice(tmp_path) -
 
     assert runner.requests == [] and not any(text.startswith("Auto:") for text in texts(outbound))
     [record] = _records(events)
-    assert (record["disposition"], record["reason"], record["classifier_tier"], record["model_id"]) == ("refused", "AUTO_NO_ROUTABLE_MODEL", "complex", None)
+    assert (record["disposition"], record["reason"], record["classifier_tier"], record["model_id"]) == (
+        "refused",
+        "AUTO_NO_ROUTABLE_MODEL",
+        "complex",
+        None,
+    )
 
 
 async def test_a_refused_lease_cancels_the_turn_and_records_it(tmp_path) -> None:

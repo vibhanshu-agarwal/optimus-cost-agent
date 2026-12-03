@@ -7,6 +7,7 @@ followed, or promoted to policy. ``gateway_usage`` is always parsed from the
 canonical :class:`~optimus.gateway.models.GatewayUsage` model; this module never
 estimates tokens, billing units, or dollars.
 """
+
 from __future__ import annotations
 
 from typing import Annotated, Any, Generic, Literal, Mapping, TypeVar, cast

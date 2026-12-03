@@ -19,8 +19,16 @@ SECTION = {"host": "127.0.0.1", "port": 56217, "database": "optimus_usage_k3", "
 def _root(tmp_path: Path, **changes: object) -> Path:
     root = tmp_path / "accounting"
     root.mkdir()
-    document = {"schema_version": 1, "host": "127.0.0.1", "port": 56217, "database": "optimus_usage_k3", "user": f"k3_boundary_{RUN}",
-                "credential_name": f"k3-boundary-{RUN}", "connect_timeout_seconds": 5, **changes}
+    document = {
+        "schema_version": 1,
+        "host": "127.0.0.1",
+        "port": 56217,
+        "database": "optimus_usage_k3",
+        "user": f"k3_boundary_{RUN}",
+        "credential_name": f"k3-boundary-{RUN}",
+        "connect_timeout_seconds": 5,
+        **changes,
+    }
     (root / ac.CONFIG_NAME).write_bytes(json.dumps(document).encode("utf-8"))
     return root
 

@@ -26,10 +26,12 @@ _OBSERVER = "optimus.acp.debug_trace.observe_operation"
 _REQUEST_SCOPE = "optimus.acp.debug_trace.observe_request"
 _DESCRIPTOR = frozenset({"builtins.classmethod", "builtins.staticmethod"})
 _INNER = frozenset({"functools.cache", "functools.lru_cache"})
-_EXPLICIT = frozenset({
-    "optimus.acp.dispatcher:JsonRpcDispatcher.dispatch",
-    "optimus.acp.server:AcpStreamServer._serve_ndjson.owned_request",
-})
+_EXPLICIT = frozenset(
+    {
+        "optimus.acp.dispatcher:JsonRpcDispatcher.dispatch",
+        "optimus.acp.server:AcpStreamServer._serve_ndjson.owned_request",
+    }
+)
 _EXCLUSIONS = {
     "JsonRpcDispatcher.audit_events": "Reads the existing audit buffer; observation would add activity to a passive inspection path.",
     "AcpStreamServer.handle_one": "Framed transport delegates request observation to JsonRpcDispatcher.dispatch.",
@@ -95,9 +97,7 @@ def audit_instrumentation(project_root: Path) -> dict[str, Disposition]:
 def classify_source(module: str, source: str) -> dict[str, Disposition]:
     tree = ast.parse(source)
     owners = _OWNERS[module]
-    builtins = {
-        name: f"builtins.{name}" for name in ("property", "staticmethod", "classmethod", "setattr", "delattr")
-    }
+    builtins = {name: f"builtins.{name}" for name in ("property", "staticmethod", "classmethod", "setattr", "delattr")}
     bindings = _bindings(tree.body, module, builtins)
     coverage: dict[str, Disposition] = {}
     for owner in owners:
@@ -108,7 +108,7 @@ def classify_source(module: str, source: str) -> dict[str, Disposition]:
         position = tree.body.index(cls)
         decoration_scope = _bindings(tree.body[:position], module, builtins)
         names = {node.name for node in cls.body if isinstance(node, _CALLABLE) and _selected(owner, node.name)}
-        _reject_method_rebinding(owner, names, cls.body, tree.body[position + 1:], bindings)
+        _reject_method_rebinding(owner, names, cls.body, tree.body[position + 1 :], bindings)
         for index, node in enumerate(cls.body):
             if not isinstance(node, _CALLABLE):
                 continue
@@ -132,7 +132,11 @@ def _selected(owner: str, name: str) -> bool:
 
 
 def _reject_method_rebinding(
-    owner: str, names: set[str], body: list[ast.stmt], after: list[ast.stmt], bindings: Mapping[str, str],
+    owner: str,
+    names: set[str],
+    body: list[ast.stmt],
+    after: list[ast.stmt],
+    bindings: Mapping[str, str],
 ) -> None:
     for node in _walk_scope(body):
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)) and node.id in names:
@@ -178,8 +182,7 @@ def _classify(
         count = sum(
             isinstance(statement, ast.With)
             and any(
-                isinstance(item.context_expr, ast.Call)
-                and _resolve(item.context_expr.func, local_bindings) == _REQUEST_SCOPE
+                isinstance(item.context_expr, ast.Call) and _resolve(item.context_expr.func, local_bindings) == _REQUEST_SCOPE
                 for item in statement.items
             )
             for statement in _walk_scope(node.body)
@@ -202,7 +205,7 @@ def _classify(
         or stack[index] != _OBSERVER
         or (index == 1 and isinstance(node.decorator_list[0], ast.Call))
         or not isinstance(node.decorator_list[index], (ast.Name, ast.Attribute))
-        or any(d not in _INNER for d in stack[index + 1:])
+        or any(d not in _INNER for d in stack[index + 1 :])
         or (isinstance(node, ast.AsyncFunctionDef) and len(stack) > index + 1)
         or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in _walk_scope(node.body))
     ):
@@ -220,7 +223,9 @@ def _resolve(node: ast.expr, bindings: Mapping[str, str]) -> str | None:
 
 
 def _function_bindings(
-    function: ast.FunctionDef | ast.AsyncFunctionDef, module: str, outer: Mapping[str, str],
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+    module: str,
+    outer: Mapping[str, str],
 ) -> dict[str, str]:
     args = function.args
     names = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]

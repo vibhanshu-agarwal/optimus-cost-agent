@@ -8,8 +8,7 @@ from optimus.acp.errors import INVALID_REQUEST, PARSE_ERROR
 
 
 class AsyncByteReader(Protocol):
-    async def read(self, size: int) -> bytes:
-        ...
+    async def read(self, size: int) -> bytes: ...
 
 
 class FramingError(ValueError):
@@ -42,7 +41,9 @@ def parse_content_length(header_bytes: bytes) -> int:
     raise FramingError("missing Content-Length")
 
 
-async def read_message(reader: AsyncByteReader, header_limit: int = 8192, *, body_limit: int = DEFAULT_LIMITS.frame_bytes) -> dict[str, Any]:
+async def read_message(
+    reader: AsyncByteReader, header_limit: int = 8192, *, body_limit: int = DEFAULT_LIMITS.frame_bytes
+) -> dict[str, Any]:
     header = bytearray()
     while b"\r\n\r\n" not in header:
         chunk = await reader.read(1)

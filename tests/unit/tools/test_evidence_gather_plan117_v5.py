@@ -31,7 +31,9 @@ D = c.GateDisposition
 @pytest.fixture
 def windows_shaped_paths(monkeypatch):
     if sys.platform != "win32":
-        monkeypatch.setattr(col, "_canonical_text", lambda text: c.canonicalize_windows_path("Z:\\" + "\\".join(PurePosixPath(text).parts[1:])))
+        monkeypatch.setattr(
+            col, "_canonical_text", lambda text: c.canonicalize_windows_path("Z:\\" + "\\".join(PurePosixPath(text).parts[1:]))
+        )
 
 
 class Pipeline:
@@ -69,29 +71,47 @@ class Pipeline:
         scenario = load_scenario(self.scenario)
         key = col.load_run_key(self.capture / RUN_ID)
         spec = {
-            "run_id": RUN_ID, "evidence_kind": c.EVIDENCE_KIND_GATE, "scenario_id": c.SCENARIO_ID,
+            "run_id": RUN_ID,
+            "evidence_kind": c.EVIDENCE_KIND_GATE,
+            "scenario_id": c.SCENARIO_ID,
             "scenario_source_sha256": hashlib.sha256(self.scenario.read_bytes()).hexdigest(),
             "scenario_sha256": scenario_sha256(scenario, resolve_bindings(scenario, (f"run_id={RUN_ID}",))),
             "descriptor_fixture_sha256": col.load_descriptor_fixture(self.checkout)[1],
             "patch_sha256s": {kind: col.patch_sha256(kind, c.default_descriptor_fixture()) for kind in c.SOURCE_KINDS},
-            "source_commit": COMMIT, "source_tree": host_mod.SOURCE_TREE, "required_modules": sorted(c.REQUIRED_MODULE_PATHS),
-            "client": {"executable_sha256": hashlib.sha256(b"fake-zed-binary").hexdigest(), "app_version": "1.27.0", "source_revision": "c84af5b99cbc366d675064e52b23664a015b6e35"},
-            "launch_config_sha256": col.LAUNCH_CONFIG_SHA256, "arm_ids": list(c.ARM_IDS), "approval_id": "approval-p117v5-0001",
-            "approval_not_before": "2026-11-20T09:00:00Z", "approval_not_after": "2026-11-20T18:00:00Z",
+            "source_commit": COMMIT,
+            "source_tree": host_mod.SOURCE_TREE,
+            "required_modules": sorted(c.REQUIRED_MODULE_PATHS),
+            "client": {
+                "executable_sha256": hashlib.sha256(b"fake-zed-binary").hexdigest(),
+                "app_version": "1.27.0",
+                "source_revision": "c84af5b99cbc366d675064e52b23664a015b6e35",
+            },
+            "launch_config_sha256": col.LAUNCH_CONFIG_SHA256,
+            "arm_ids": list(c.ARM_IDS),
+            "approval_id": "approval-p117v5-0001",
+            "approval_not_before": "2026-11-20T09:00:00Z",
+            "approval_not_after": "2026-11-20T18:00:00Z",
             "budget_policy_sha256": hashlib.sha256(b"budget").hexdigest(),
             "private_root_commitments": col.private_root_commitments(self.capture, key),
         }
         spec.update(overrides)
-        registry = {"schema": c.RUN_REGISTRY_SCHEMA, "runs": [{"run_spec": spec, "run_spec_sha256": c.sha256_hex(c.canonical_json_bytes(spec))}]}
+        registry = {
+            "schema": c.RUN_REGISTRY_SCHEMA,
+            "runs": [{"run_spec": spec, "run_spec_sha256": c.sha256_hex(c.canonical_json_bytes(spec))}],
+        }
         self.checkout.joinpath(*col.APPROVED_RUNS_RELATIVE.split("/")).write_bytes(c.canonical_json_bytes(registry))
         self.write_invocation()
 
     def write_invocation(self, **overrides) -> Path:
         record = {
-            "schema": col.INVOCATION_RECORD_SCHEMA, "run_id": RUN_ID, "checkout_commit": COMMIT,
+            "schema": col.INVOCATION_RECORD_SCHEMA,
+            "run_id": RUN_ID,
+            "checkout_commit": COMMIT,
             "scenario_blob_sha1": col.git_blob_sha1(self.scenario.read_bytes()),
             "registry_blob_sha1": col.git_blob_sha1(self.checkout.joinpath(*col.APPROVED_RUNS_RELATIVE.split("/")).read_bytes()),
-            "descriptor_fixture_blob_sha1": col.git_blob_sha1(self.checkout.joinpath(*col.DESCRIPTOR_FIXTURE_RELATIVE.split("/")).read_bytes()),
+            "descriptor_fixture_blob_sha1": col.git_blob_sha1(
+                self.checkout.joinpath(*col.DESCRIPTOR_FIXTURE_RELATIVE.split("/")).read_bytes()
+            ),
         }
         record.update(overrides)
         self.invocation = self.tmp / "reviewed" / "invocation.json"
@@ -103,17 +123,52 @@ class Pipeline:
         return self.main("prepare", "--scenario", self.scenario, "--capture-root", self.capture, *self.bind())
 
     def collect(self) -> int:
-        return self.main("collect", "--scenario", self.scenario, "--capture-root", self.capture, *self.bind(),
-                         "--invocation-record", self.invocation, "--normal-source-root", self.normal, "--scratch-parent", self.scratch)
+        return self.main(
+            "collect",
+            "--scenario",
+            self.scenario,
+            "--capture-root",
+            self.capture,
+            *self.bind(),
+            "--invocation-record",
+            self.invocation,
+            "--normal-source-root",
+            self.normal,
+            "--scratch-parent",
+            self.scratch,
+        )
 
     def classify(self) -> int:
-        return self.main("classify", "--scenario", self.scenario, "--capture-root", self.capture, *self.bind(), "--result", self.tmp / "private" / "classify.json")
+        return self.main(
+            "classify",
+            "--scenario",
+            self.scenario,
+            "--capture-root",
+            self.capture,
+            *self.bind(),
+            "--result",
+            self.tmp / "private" / "classify.json",
+        )
 
     def redact(self, receipt: Path | None = None) -> int:
         extra = () if receipt is None else ("--review-receipt", receipt)
-        return self.main("redact", "--scenario", self.scenario, "--capture-root", self.capture, *self.bind(),
-                         "--staging-root", self.staging, "--quarantine-root", self.quarantine, "--sanitized-root", self.sanitized,
-                         "--result", self.tmp / "private" / "redact.json", *extra)
+        return self.main(
+            "redact",
+            "--scenario",
+            self.scenario,
+            "--capture-root",
+            self.capture,
+            *self.bind(),
+            "--staging-root",
+            self.staging,
+            "--quarantine-root",
+            self.quarantine,
+            "--sanitized-root",
+            self.sanitized,
+            "--result",
+            self.tmp / "private" / "redact.json",
+            *extra,
+        )
 
     def through_classify(self) -> None:
         assert self.prepare() == 0
@@ -126,11 +181,19 @@ class Pipeline:
         staged = col.compute_redaction(self.context(), identity_tokens=())
         raw = staged.raw
         document = {
-            "schema": c.RECEIPT_SCHEMA, "verdict": "accepting", "reviewer_identity": "private-reviewer",
-            "reviewer_session": "review-session-1", "reviewer_model": "operator-private-review", "reviewed_at": "2026-11-21T09:00:00Z",
-            "run_id": raw.run_id, "scenario_id": raw.scenario_id, "scenario_sha256": raw.scenario_sha256,
-            "source_commit": raw.source.actual_source_commit, "raw_manifest_sha256": staged.raw_manifest_sha256,
-            "raw_bundle_sha256": raw.raw_bundle_sha256, "sanitized_manifest_sha256": c.sha256_hex(staged.sanitized_bytes),
+            "schema": c.RECEIPT_SCHEMA,
+            "verdict": "accepting",
+            "reviewer_identity": "private-reviewer",
+            "reviewer_session": "review-session-1",
+            "reviewer_model": "operator-private-review",
+            "reviewed_at": "2026-11-21T09:00:00Z",
+            "run_id": raw.run_id,
+            "scenario_id": raw.scenario_id,
+            "scenario_sha256": raw.scenario_sha256,
+            "source_commit": raw.source.actual_source_commit,
+            "raw_manifest_sha256": staged.raw_manifest_sha256,
+            "raw_bundle_sha256": raw.raw_bundle_sha256,
+            "sanitized_manifest_sha256": c.sha256_hex(staged.sanitized_bytes),
             "mapping_sha256": staged.mapping_sha256,
             "derivatives": [{"locator": "manifest.json", "sha256": c.sha256_hex(staged.sanitized_bytes)}],
             "redaction_report_sha256": c.sha256_hex(staged.report_bytes),
@@ -144,8 +207,14 @@ class Pipeline:
         from evidence_handoff.collector.models import RunContext
 
         manifest = json.loads((self.capture / RUN_ID / "run-manifest.json").read_text(encoding="utf-8"))
-        return RunContext(schema="evidence-run-v1", scenario_id=manifest["scenario_id"], run_id=RUN_ID,
-                          scenario_sha256=manifest["scenario_sha256"], capture_root=self.capture.resolve(), monotonic_origin_ns=manifest["monotonic_origin_ns"])
+        return RunContext(
+            schema="evidence-run-v1",
+            scenario_id=manifest["scenario_id"],
+            run_id=RUN_ID,
+            scenario_sha256=manifest["scenario_sha256"],
+            capture_root=self.capture.resolve(),
+            monotonic_origin_ns=manifest["monotonic_origin_ns"],
+        )
 
 
 def _out(capsys):
@@ -171,7 +240,6 @@ def test_committed_repository_scenario_is_the_registered_one(capsys):
     assert gather.main(["validate", "--scenario", str(REPO / col.SCENARIO_RELATIVE), "--bind", f"run_id={RUN_ID}"]) == 0
 
 
-
 def test_v5_scenario_cannot_be_prepared_under_the_current_v6_gate(capsys):
     historical = REPO / "tests/fixtures/evidence/scenarios/plan117-current-client-gate-v5.toml"
     with pytest.raises(HostError, match="plan117_v5_scenario_unregistered"):
@@ -195,13 +263,51 @@ def _legacy_argv(command: str, tmp_path: Path, scenario_args: tuple[str, ...], c
     workspace = tmp_path / "legacy-workspace"
     if command == "collect":
         agent = tmp_path / "legacy-agent.exe"
-        return ["collect", *scenario_args, "--capture-root", str(capture), *bind, "--workspace-root", str(workspace),
-                "--agent-executable", str(agent), "--prompt", "hi", "--timeout-seconds", "1", "--correlate-session-id", "auto",
-                "--correlate-request-id", "auto", "--correlate-run-id", "auto", "--debug-session-id", "auto"]
+        return [
+            "collect",
+            *scenario_args,
+            "--capture-root",
+            str(capture),
+            *bind,
+            "--workspace-root",
+            str(workspace),
+            "--agent-executable",
+            str(agent),
+            "--prompt",
+            "hi",
+            "--timeout-seconds",
+            "1",
+            "--correlate-session-id",
+            "auto",
+            "--correlate-request-id",
+            "auto",
+            "--correlate-run-id",
+            "auto",
+            "--debug-session-id",
+            "auto",
+        ]
     out = tmp_path / "legacy-out"
-    return ["redact", *scenario_args, "--workspace-root", str(workspace), "--user-data-root", str(tmp_path / "legacy-user-data"),
-            "--capture-root", str(capture), "--result", str(out / "result.json"), "--staging-root", str(out / "staging"),
-            "--quarantine-root", str(out / "quarantine"), "--sanitized-root", str(out / "sanitized"), "--report", str(out / "report.json"), *bind]
+    return [
+        "redact",
+        *scenario_args,
+        "--workspace-root",
+        str(workspace),
+        "--user-data-root",
+        str(tmp_path / "legacy-user-data"),
+        "--capture-root",
+        str(capture),
+        "--result",
+        str(out / "result.json"),
+        "--staging-root",
+        str(out / "staging"),
+        "--quarantine-root",
+        str(out / "quarantine"),
+        "--sanitized-root",
+        str(out / "sanitized"),
+        "--report",
+        str(out / "report.json"),
+        *bind,
+    ]
 
 
 def _legacy_inputs(tmp_path: Path) -> None:
@@ -237,7 +343,9 @@ def _abbreviated(form: str, scenario: Path) -> tuple[str, ...]:
 
 @pytest.mark.parametrize("command", ["collect", "redact"])
 @pytest.mark.parametrize("form", ["--scen", "--scenari", "--scena="])
-def test_an_abbreviated_scenario_flag_cannot_route_v5_into_the_legacy_handlers(tmp_path, monkeypatch, capsys, windows_shaped_paths, command, form):
+def test_an_abbreviated_scenario_flag_cannot_route_v5_into_the_legacy_handlers(
+    tmp_path, monkeypatch, capsys, windows_shaped_paths, command, form
+):
     pipeline = Pipeline(tmp_path, monkeypatch)
     assert pipeline.prepare() == 0
     _legacy_inputs(tmp_path)
@@ -297,7 +405,9 @@ def test_prepare_uses_the_bound_run_id_and_creates_the_private_key_once(tmp_path
 
 def test_prepare_rejects_a_malformed_run_id(tmp_path, monkeypatch, capsys):
     pipeline = Pipeline(tmp_path, monkeypatch)
-    assert pipeline.main("prepare", "--scenario", pipeline.scenario, "--capture-root", pipeline.capture, "--bind", "run_id=../escape-xx") == 2
+    assert (
+        pipeline.main("prepare", "--scenario", pipeline.scenario, "--capture-root", pipeline.capture, "--bind", "run_id=../escape-xx") == 2
+    )
     assert _out(capsys)[1].strip() == "plan117_v5_run_id_invalid"
 
 
@@ -417,7 +527,7 @@ def test_collect_refuses_to_proceed_after_precondition_write_failure(tmp_path, m
         assert not result.exists()
     else:
         assert result.read_bytes() == before
-    partial, = refused
+    (partial,) = refused
     assert not partial.exists()
     assert pipeline.host.launches == []
     assert not (run_dir / "raw-bundle.json").exists()
@@ -463,7 +573,10 @@ def test_collect_requires_a_registered_run(tmp_path, monkeypatch, capsys, window
     assert pipeline.host.launches == []
 
 
-@pytest.mark.parametrize("overrides,code", [({"registry_blob_sha1": "0" * 40}, "invocation_record_mismatch"), ({"checkout_commit": "f" * 40}, "invocation_record_mismatch")])
+@pytest.mark.parametrize(
+    "overrides,code",
+    [({"registry_blob_sha1": "0" * 40}, "invocation_record_mismatch"), ({"checkout_commit": "f" * 40}, "invocation_record_mismatch")],
+)
 def test_collect_requires_the_reviewed_invocation_record(tmp_path, monkeypatch, capsys, windows_shaped_paths, overrides, code):
     pipeline = Pipeline(tmp_path, monkeypatch)
     assert pipeline.prepare() == 0
@@ -540,7 +653,9 @@ def test_bundle_cannot_register_itself(tmp_path, monkeypatch, capsys, windows_sh
     pipeline.register_run()
     planted = pipeline.capture / RUN_ID / Path(col.APPROVED_RUNS_RELATIVE).name
     planted.write_bytes(pipeline.checkout.joinpath(*col.APPROVED_RUNS_RELATIVE.split("/")).read_bytes())
-    pipeline.checkout.joinpath(*col.APPROVED_RUNS_RELATIVE.split("/")).write_bytes(c.canonical_json_bytes({"schema": c.RUN_REGISTRY_SCHEMA, "runs": []}))
+    pipeline.checkout.joinpath(*col.APPROVED_RUNS_RELATIVE.split("/")).write_bytes(
+        c.canonical_json_bytes({"schema": c.RUN_REGISTRY_SCHEMA, "runs": []})
+    )
     pipeline.write_invocation()
     capsys.readouterr()
     assert pipeline.collect() == 2
@@ -570,7 +685,11 @@ def test_redact_stages_then_promotes_only_with_an_accepting_receipt(tmp_path, mo
     assert _out(capsys)[1].strip() == "receipt_not_accepting"
     (tmp_path / "private" / "redact.json").unlink()
     assert pipeline.redact(pipeline.receipt()) == 0
-    assert sorted(p.name for p in (pipeline.sanitized / RUN_ID).iterdir()) == ["manifest.json", "redaction-attestation.json", "redaction-report.json"]
+    assert sorted(p.name for p in (pipeline.sanitized / RUN_ID).iterdir()) == [
+        "manifest.json",
+        "redaction-attestation.json",
+        "redaction-report.json",
+    ]
 
 
 @pytest.mark.parametrize("which", ["staging", "quarantine"])
@@ -592,7 +711,6 @@ def test_redact_refuses_private_roots_inside_the_reviewed_checkout(tmp_path, mon
     assert _out(capsys)[1].strip() == "private_root_inside_checkout"
 
 
-
 @pytest.mark.parametrize("target", ["capture", "staging", "quarantine", "sanitized", "scenario", "receipt"])
 def test_redact_refuses_protected_summary_paths_before_promotion(tmp_path, monkeypatch, capsys, windows_shaped_paths, target):
     pipeline = Pipeline(tmp_path, monkeypatch)
@@ -610,13 +728,28 @@ def test_redact_refuses_protected_summary_paths_before_promotion(tmp_path, monke
 
     monkeypatch.setattr(col, "promote_with_receipt", unexpected_promotion)
     capsys.readouterr()
-    assert pipeline.main(
-        "redact", "--scenario", pipeline.scenario, "--capture-root", pipeline.capture, *pipeline.bind(),
-        "--staging-root", pipeline.staging, "--quarantine-root", pipeline.quarantine, "--sanitized-root", pipeline.sanitized,
-        "--result", destination, "--review-receipt", receipt,
-    ) == 2
+    assert (
+        pipeline.main(
+            "redact",
+            "--scenario",
+            pipeline.scenario,
+            "--capture-root",
+            pipeline.capture,
+            *pipeline.bind(),
+            "--staging-root",
+            pipeline.staging,
+            "--quarantine-root",
+            pipeline.quarantine,
+            "--sanitized-root",
+            pipeline.sanitized,
+            "--result",
+            destination,
+            "--review-receipt",
+            receipt,
+        )
+        == 2
+    )
     assert capsys.readouterr().err == "redact_result_path_overlap\n"
-
 
 
 @pytest.mark.parametrize("with_receipt", [False, True], ids=["stage", "promote"])
@@ -634,11 +767,26 @@ def test_redact_protects_checkout_result_destination(tmp_path, monkeypatch, caps
     monkeypatch.setattr(col, "stage_redaction", unexpected_redaction)
     monkeypatch.setattr(col, "promote_with_receipt", unexpected_redaction)
     capsys.readouterr()
-    assert pipeline.main(
-        "redact", "--scenario", pipeline.scenario, "--capture-root", pipeline.capture, *pipeline.bind(),
-        "--staging-root", pipeline.staging, "--quarantine-root", pipeline.quarantine, "--sanitized-root", pipeline.sanitized,
-        "--result", destination, *receipt_args,
-    ) == 2
+    assert (
+        pipeline.main(
+            "redact",
+            "--scenario",
+            pipeline.scenario,
+            "--capture-root",
+            pipeline.capture,
+            *pipeline.bind(),
+            "--staging-root",
+            pipeline.staging,
+            "--quarantine-root",
+            pipeline.quarantine,
+            "--sanitized-root",
+            pipeline.sanitized,
+            "--result",
+            destination,
+            *receipt_args,
+        )
+        == 2
+    )
     assert capsys.readouterr().err == "redact_result_path_overlap\n"
     assert destination.read_bytes() == existing
 

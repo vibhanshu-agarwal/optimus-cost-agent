@@ -14,9 +14,13 @@ from optimus.redis.runtime import CloseablePool, RedisRuntime, RuntimeClient
 @pytest.fixture
 def runtime():
     owner = RedisLoopOwner()
-    value = RedisRuntime(owner=owner, pool=create_autospec(CloseablePool, instance=True), client=create_autospec(RuntimeClient, instance=True))
+    value = RedisRuntime(
+        owner=owner, pool=create_autospec(CloseablePool, instance=True), client=create_autospec(RuntimeClient, instance=True)
+    )
+
     async def closed():
         return None
+
     value.pool.aclose.side_effect = closed
     value.client.aclose.side_effect = closed
     value.client.ping.side_effect = closed
@@ -42,6 +46,7 @@ def test_health_deadline_includes_owner_admission_lock(runtime):
 
 def test_health_deadline_includes_runtime_guard_lock(runtime):
     from optimus.redis.runtime import RedisHealthDeadlineExceeded
+
     runtime.lifecycle._lock.acquire()
     try:
         with pytest.raises(RedisHealthDeadlineExceeded):
@@ -55,9 +60,11 @@ def test_expired_scheduled_health_never_enters_factory(runtime):
     from optimus.redis.runtime import RedisHealthDeadlineExceeded
 
     entered, release = threading.Event(), threading.Event()
+
     def hold():
         entered.set()
         release.wait(2)
+
     runtime.owner._loop.call_soon_threadsafe(hold)
     assert entered.wait(2)
     try:
@@ -81,12 +88,15 @@ def test_operation_timeout_is_not_observation_expiry(runtime):
 
 def test_completed_health_observed_after_deadline_cannot_pass(runtime, monkeypatch):
     from optimus.redis.runtime import RedisHealthDeadlineExceeded
+
     submit = runtime.owner.submit
+
     def delayed_observation(*args, **kwargs):
         handle = submit(*args, **kwargs)
         handle.future.result(1)
         time.sleep(0.04)
         return handle
+
     monkeypatch.setattr(runtime.owner, "submit", delayed_observation)
     with pytest.raises(RedisHealthDeadlineExceeded):
         runtime.ping(timeout=0.02)
@@ -98,6 +108,7 @@ def test_health_retains_cancel_resistant_operation(runtime, late_failure, monkey
 
     release = threading.Event()
     cancelled = threading.Event()
+
     async def ping():
         try:
             await asyncio.sleep(5)
@@ -107,6 +118,7 @@ def test_health_retains_cancel_resistant_operation(runtime, late_failure, monkey
             await asyncio.sleep(0.001)
         if late_failure:
             raise ValueError("late failure")
+
     runtime.client.ping.side_effect = ping
     try:
         with pytest.raises(RedisHealthDeadlineExceeded):
@@ -116,10 +128,12 @@ def test_health_retains_cancel_resistant_operation(runtime, late_failure, monkey
         operation = next(iter(runtime.owner._live))
         retrieved = threading.Event()
         exception = operation.future.exception
+
         def observe_exception(*args, **kwargs):
             result = exception(*args, **kwargs)
             retrieved.set()
             return result
+
         monkeypatch.setattr(operation.future, "exception", observe_exception)
         release.set()
         assert retrieved.wait(2)

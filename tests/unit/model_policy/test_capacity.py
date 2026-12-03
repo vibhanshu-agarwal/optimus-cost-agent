@@ -151,11 +151,14 @@ def test_a_reserve_larger_than_the_whole_window_is_its_own_refusal(tmp_path: Pat
 
 
 def test_every_endpoint_in_the_allow_set_bounds_the_request(tmp_path: Path) -> None:
-    anchor = "        - {provider: alpha-cloud, quantization: fp8, context_window_tokens: 300000, max_output_tokens: 32768, verified: true}\n"
+    anchor = (
+        "        - {provider: alpha-cloud, quantization: fp8, context_window_tokens: 300000, max_output_tokens: 32768, verified: true}\n"
+    )
     assert anchor in _POLICY, "fixture edit anchor not found"
     text = _POLICY.replace(
         anchor,
-        anchor + "        - {provider: alpha-edge, quantization: fp8, context_window_tokens: 250000, max_output_tokens: 20000, verified: true}\n",
+        anchor
+        + "        - {provider: alpha-edge, quantization: fp8, context_window_tokens: 250000, max_output_tokens: 20000, verified: true}\n",
     )
     path = tmp_path / "two-endpoints.yaml"
     path.write_text(text, encoding="utf-8")

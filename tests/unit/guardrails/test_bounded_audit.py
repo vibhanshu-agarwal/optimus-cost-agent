@@ -40,9 +40,16 @@ def test_audit_sink_concurrent_append_keeps_count_and_recent_snapshot_consistent
     def append(index: int) -> None:
         sink.append(
             ToolInvocationAuditEvent(
-                run_id=f"run-{index}", session_id=None, tool_surface="shell", verdict="BLOCK",
-                layer="pre_tool", rule_id="rule", reason="blocked", failed_checks=(),
-                sanitized_subject="safe", requires_human_approval=False,
+                run_id=f"run-{index}",
+                session_id=None,
+                tool_surface="shell",
+                verdict="BLOCK",
+                layer="pre_tool",
+                rule_id="rule",
+                reason="blocked",
+                failed_checks=(),
+                sanitized_subject="safe",
+                requires_human_approval=False,
             )
         )
 
@@ -57,10 +64,20 @@ def test_audit_sink_concurrent_append_keeps_count_and_recent_snapshot_consistent
 def test_custom_audit_limit_retains_newest_decisions_and_exact_drop_count():
     sink = InMemoryAuditSink(max_events=2)
     for index in range(5):
-        sink.append(ToolInvocationAuditEvent(
-            run_id=f"run-{index}", session_id=None, tool_surface="shell", verdict="BLOCK", layer="pre_tool",
-            rule_id="rule", reason="blocked", failed_checks=(), sanitized_subject="safe", requires_human_approval=False,
-        ))
+        sink.append(
+            ToolInvocationAuditEvent(
+                run_id=f"run-{index}",
+                session_id=None,
+                tool_surface="shell",
+                verdict="BLOCK",
+                layer="pre_tool",
+                rule_id="rule",
+                reason="blocked",
+                failed_checks=(),
+                sanitized_subject="safe",
+                requires_human_approval=False,
+            )
+        )
     assert [event.run_id for event in sink.events()] == ["run-3", "run-4"]
     assert sink.dropped_count == 3
 
@@ -73,5 +90,8 @@ def test_guard_preserves_mandatory_audit_write_failure(tmp_path, monkeypatch):
 
     monkeypatch.setattr(guard._audit_sink, "append", fail_audit)
     with pytest.raises(OSError, match="mandatory audit failure"):
-        guard.check(PreToolRequest(run_id="run-1", session_id="session-1", execution_mode=ExecutionMode.PLAN,
-                                   tool_surface=ToolSurface.SHELL, action="blocked"))
+        guard.check(
+            PreToolRequest(
+                run_id="run-1", session_id="session-1", execution_mode=ExecutionMode.PLAN, tool_surface=ToolSurface.SHELL, action="blocked"
+            )
+        )

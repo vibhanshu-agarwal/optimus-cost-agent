@@ -137,18 +137,22 @@ def test_concurrent_successor_is_not_erased_by_retiring_the_previous_candidate(m
     endpoint = PendingClientMcpCandidateEndpoint(authkey=b"concurrent-candidate-owner")
     retired, publish_done = threading.Event(), threading.Event()
     real_stop = endpoint._stop_listener
+
     def held_stop():
         retired.set()
         assert publish_done.wait(1)
         real_stop()
+
     monkeypatch.setattr(endpoint, "_stop_listener", held_stop)
     prior = endpoint.publish(_candidate())
     errors = []
+
     def retire():
         try:
             assert endpoint.retire(prior, session_id="session-1")
         except BaseException as exc:
             errors.append(exc)
+
     worker = threading.Thread(target=retire)
     worker.start()
     try:

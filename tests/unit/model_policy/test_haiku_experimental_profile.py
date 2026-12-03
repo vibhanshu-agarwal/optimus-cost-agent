@@ -63,7 +63,11 @@ def _without(tmp_path: Path, *parts: str) -> RegistrySnapshot:
     for part in ("empirical_estimate", "provider_family"):
         if part in kept:
             body = block[block.index(f"      {part}:\n") :]
-            following = [index for name in ("empirical_estimate", "provider_family") if name != part and (index := body.find(f"      {name}:\n", 1)) > 0]
+            following = [
+                index
+                for name in ("empirical_estimate", "provider_family")
+                if name != part and (index := body.find(f"      {name}:\n", 1)) > 0
+            ]
             lines.append(body[: min(following)] if following else body)
         else:
             # Maps combine, so a part left out would come back from the defaults: removing one takes an explicit null.
@@ -168,7 +172,7 @@ def test_a_provider_family_admission_must_name_a_slug_the_route_uses(tmp_path: P
 
 def test_an_admission_part_without_evidence_is_rejected(tmp_path: Path) -> None:
     text = _profile_text()
-    start = text.index("        limitations:\n          - \"the base slug")
+    start = text.index('        limitations:\n          - "the base slug')
     end = text.index("    # The shipped defaults carry")
     copy = tmp_path / "empty.yaml"
     copy.write_text(text[:start] + "        limitations: []\n" + text[end:], encoding="utf-8")
@@ -252,7 +256,9 @@ def test_the_conservative_default_estimator_ships_with_haikus_values() -> None:
 
 
 def test_the_review_pins_are_the_reviewed_profile_hashes() -> None:
-    assert {HAIKU_QUALIFICATION_HASH, HAIKU_ATTACHED_HASH} == {profiles.TEST_PROFILES[name].effective_hash for name in ("qualification", "attached")}
+    assert {HAIKU_QUALIFICATION_HASH, HAIKU_ATTACHED_HASH} == {
+        profiles.TEST_PROFILES[name].effective_hash for name in ("qualification", "attached")
+    }
 
 
 def test_the_shipped_defaults_are_the_attached_pin_with_haikus_own_admission() -> None:

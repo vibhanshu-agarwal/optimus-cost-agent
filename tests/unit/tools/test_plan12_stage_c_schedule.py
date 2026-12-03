@@ -55,7 +55,9 @@ def schedule(tmp_path_factory) -> dict:
 
 
 def _reserve(input_tokens: int, output_cap: int) -> Decimal:
-    return stage_c.reservation_usd(input_tokens=input_tokens, output_tokens=output_cap, input_usd_per_million=PRICES[0], output_usd_per_million=PRICES[1])
+    return stage_c.reservation_usd(
+        input_tokens=input_tokens, output_tokens=output_cap, input_usd_per_million=PRICES[0], output_usd_per_million=PRICES[1]
+    )
 
 
 def test_every_applicable_claim_maps_to_a_case_with_steps_observations_and_artifacts(schedule) -> None:
@@ -74,7 +76,9 @@ def test_each_call_is_bounded_by_the_most_its_request_can_reserve(schedule) -> N
     widest_summary = build_summary_prompt("x" * limits.limits.maintenance_input_tokens)  # one token per byte under the profile
     per_call = schedule["bound"]["per_call"]
 
-    assert (per_call["answer"]["input_tokens"], per_call["answer"]["output_cap"]) == (limits.usable_input_tokens, 32_768) == (229_376, 32_768)
+    assert (
+        (per_call["answer"]["input_tokens"], per_call["answer"]["output_cap"]) == (limits.usable_input_tokens, 32_768) == (229_376, 32_768)
+    )
     assert (per_call["summary"]["input_tokens"], per_call["summary"]["output_cap"]) == (limits.estimate_request(widest_summary), 8_192)
     for kind in ("answer", "summary"):  # rounded up to the micro-dollar, so still a bound
         exact = _reserve(per_call[kind]["input_tokens"], per_call[kind]["output_cap"])
@@ -129,7 +133,12 @@ def test_the_r9_envelope_holds_the_accepted_complete_case_bound(schedule) -> Non
     assert (totals["calls"], totals["billed_attempt_bound_usd"], totals["physical_attempts_planned_max"]) == (69, "7.518097", [69, 138])
     assert schedule["schedule"] == "stage-c-schedule-v10"
     assert schedule["envelope"] == {"release": "plan12-2-stage-c-r9", "usd": "8", "physical_attempts": 138, "window_minutes": 60}
-    assert (totals["fits_usd"], totals["fits_attempts_planned"], totals["fits_attempts_max"], totals["usd_shortfall"]) == (True, True, True, "0")
+    assert (totals["fits_usd"], totals["fits_attempts_planned"], totals["fits_attempts_max"], totals["usd_shortfall"]) == (
+        True,
+        True,
+        True,
+        "0",
+    )
 
 
 # --- Measured allocations on fixed fake replies -----------------------------------------------------------------
@@ -173,7 +182,9 @@ def test_the_bound_dominates_every_measured_path(schedule) -> None:
             kinds = [c["kind"] for c in calls]
             assert kinds.count("summary") <= row["summary_calls"] and len(kinds) - kinds.count("summary") <= row["answer_calls"], case
             per_call = bound["per_call"]
-            assert all(c["input_tokens"] <= per_call["summary" if c["kind"] == "summary" else "answer"]["input_tokens"] for c in calls), case
+            assert all(c["input_tokens"] <= per_call["summary" if c["kind"] == "summary" else "answer"]["input_tokens"] for c in calls), (
+                case
+            )
 
 
 # --- The executable runbook -----------------------------------------------------------------------------------
@@ -190,7 +201,15 @@ def test_acpx_launches_the_reviewed_executable_directly_with_single_quoted_argum
     rehearsal proves acpx turns it into exactly that argv."""
     runbook = schedule["runbook"]
     paths, agent = runbook["paths"], runbook["acpx_agent"]
-    argv = [paths["agent_exe"], "--workspace-root", paths["workspace"], "--plan12-test-profile", "qualification", "--plan12-stage-c", "--debug-trace"]
+    argv = [
+        paths["agent_exe"],
+        "--workspace-root",
+        paths["workspace"],
+        "--plan12-test-profile",
+        "qualification",
+        "--plan12-stage-c",
+        "--debug-trace",
+    ]
     assert agent["argv"] == argv
     assert agent["value"] == " ".join(f"'{part}'" for part in argv)
     assert agent["sha256"] == hashlib.sha256(agent["value"].encode("utf-8")).hexdigest()
@@ -211,12 +230,15 @@ def test_the_runbook_pins_the_acpx_shim_cli_and_launch_bundle_the_rehearsal_chec
     """Codex's review, item 3: the pins cover the shim the declared bash runs, the cmd shim, the CLI and the bundle
     that parses and spawns the --agent command, not cli.js alone."""
     pins = schedule["runbook"]["acpx"]["inspection_sha256"]
-    assert pins == {
-        "acpx": "805200badb253f80c442dad64453fbaf761848d32de691d8048fcba7607c321d",  # pragma: allowlist secret - public file digest
-        "acpx.cmd": "212da5e557d5d621af89e5bf7f86dbe59e674ba69595c14038bbcdde39c37f79",  # pragma: allowlist secret - public file digest
-        "dist/cli.js": "7da1d8b2fe0fc19696febddb3486729ce82b04b2a64a367e16df0691776483a4",  # pragma: allowlist secret - public file digest
-        "dist/live-checkpoint-ClPCSdrW.js": "d92153086f058880623af7297a6867166068e27f9b2cc97a7b94c6a80e2b20da",  # pragma: allowlist secret - public file digest
-    }
+    assert (
+        pins
+        == {
+            "acpx": "805200badb253f80c442dad64453fbaf761848d32de691d8048fcba7607c321d",  # pragma: allowlist secret - public file digest
+            "acpx.cmd": "212da5e557d5d621af89e5bf7f86dbe59e674ba69595c14038bbcdde39c37f79",  # pragma: allowlist secret - public file digest
+            "dist/cli.js": "7da1d8b2fe0fc19696febddb3486729ce82b04b2a64a367e16df0691776483a4",  # pragma: allowlist secret - public file digest
+            "dist/live-checkpoint-ClPCSdrW.js": "d92153086f058880623af7297a6867166068e27f9b2cc97a7b94c6a80e2b20da",  # pragma: allowlist secret - public file digest
+        }
+    )
 
 
 def test_the_runbook_declares_the_shell_its_acpx_commands_run_from(schedule) -> None:
@@ -267,7 +289,9 @@ def test_every_launch_path_writes_the_debug_trace_into_the_workspace(tmp_path: P
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    runbook = tool._runbook(tool.RunbookPaths(agent_exe=tmp_path / "venv" / "optimus-agent.exe", workspace=workspace, evidence=tmp_path / "evidence"))
+    runbook = tool._runbook(
+        tool.RunbookPaths(agent_exe=tmp_path / "venv" / "optimus-agent.exe", workspace=workspace, evidence=tmp_path / "evidence")
+    )
     argvs = _launch_argvs(runbook)
     assert set(argvs) == {"acpx", "L1 Zed launch (qualification)", "L2 Zed launch (attached)"}
     expected_log = workspace.resolve() / ".optimus" / "debug-acp.ndjson"
@@ -287,13 +311,17 @@ def test_every_launch_path_writes_the_debug_trace_into_the_workspace(tmp_path: P
         try:
             default = resolve_operator_paths(workspace_root=workspace, environ=dict(os.environ)).debug_log_path
             assert acp_main._apply_debug_trace_args(args, workspace_root=workspace, default_log_path=default) == expected_log, name
-            request = AgentRunRequest(run_id="s:1", session_id="s", task="Hello.", workspace_root=workspace, execution_mode=ExecutionMode.CHAT)
+            request = AgentRunRequest(
+                run_id="s:1", session_id="s", task="Hello.", workspace_root=workspace, execution_mode=ExecutionMode.CHAT
+            )
             AgentRunner(gateway_client=Rejecting(), model="fake/model", provider_attempt_observer=log_provider_attempts).run(request)
         finally:
             reset_debug_trace_context()
         text = expected_log.read_text(encoding="utf-8")
         [record] = [r for r in map(json.loads, text.splitlines()) if r["location"] == "debug_trace.py:log_provider_attempts"]
-        assert [(a["outcome"], a["upstream_http_status"]) for a in record["data"]["attempts"]] == [("rejected", 429), ("rejected", 403)], name
+        assert [(a["outcome"], a["upstream_http_status"]) for a in record["data"]["attempts"]] == [("rejected", 429), ("rejected", 403)], (
+            name
+        )
         assert canary not in text, name
 
 
@@ -368,7 +396,9 @@ def test_the_tool_writes_a_new_folder_and_never_reuses_one(tmp_path: Path, monke
     assert written["bound"]["totals"] == json.loads(json.dumps(schedule["bound"]["totals"], default=str))
     assert (out / "capacity-prompt.txt").stat().st_size == schedule["prompt_files"]["capacity-prompt.txt"]["bytes"]
     assert not (out / "run-optimus-agent.cmd").exists()  # no wrapper: acpx launches the reviewed executable directly
-    assert (out / "workspace" / "README.md").is_file() and (out / "stage-c-schedule.md").read_text(encoding="utf-8").startswith("# Stage C executable schedule")
+    assert (out / "workspace" / "README.md").is_file() and (out / "stage-c-schedule.md").read_text(encoding="utf-8").startswith(
+        "# Stage C executable schedule"
+    )
     with pytest.raises(SystemExit):
         tool.main(["--out", str(out)])
 
@@ -383,7 +413,9 @@ def _generate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, schedule) -> Path
     return out / "workspace"
 
 
-def test_every_scheduled_file_target_has_its_parent_prepared_and_is_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, schedule) -> None:
+def test_every_scheduled_file_target_has_its_parent_prepared_and_is_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, schedule
+) -> None:
     # r2's A2 failed: the writer needs an existing parent and the workspace had no scratch/ (Codex A2 stop return,
     # 2026-10-12). Without the parent the absence checks of A6 and A7 would also pass whatever the client did.
     assert set(tool.WORKSPACE_TARGETS) == SCHEDULED_TARGETS
@@ -523,7 +555,10 @@ def test_a5_proves_persistence_with_the_non_default_mode_from_a_content_bearing_
     for phrase in ("Chat selected", "Change to Agent", "change back to Chat", "From that content-bearing thread", "never from an empty thread",
                    "Send no prompt"):  # fmt: skip
         assert phrase in steps, phrase
-    assert any("distinct session/new" in item and "session/set_config_option" in item and "Chat" in item and "new session" in item for item in a5["expected"])
+    assert any(
+        "distinct session/new" in item and "session/set_config_option" in item and "Chat" in item and "new session" in item
+        for item in a5["expected"]
+    )
     assert any("stale" in item and "Agent default" in item for item in a5["expected"])  # what cannot pass
     assert (a5["bound"]["answer_calls"], a5["bound"]["summary_calls"]) == (0, 0)
 
@@ -644,7 +679,11 @@ def test_b2s_position_follows_the_selected_branch_and_changes_no_criterion(early
     cases = tool._cases(b2_early=early)
     order = [case.case for case in cases]
     attached = [c for c in order if c.startswith("B")]
-    expected = ["B3.1", "B2", "B4.2", "B5.3", "B6.4", "B6.5", "B7.6", "B8.7"] if early else ["B3.1", "B4.2", "B5.3", "B6.4", "B6.5", "B7.6", "B8.7", "B2"]
+    expected = (
+        ["B3.1", "B2", "B4.2", "B5.3", "B6.4", "B6.5", "B7.6", "B8.7"]
+        if early
+        else ["B3.1", "B4.2", "B5.3", "B6.4", "B6.5", "B7.6", "B8.7", "B2"]
+    )
     assert attached == expected
     b2 = next(case for case in cases if case.case == "B2")
     assert b2.bound[:2] == (1, 0) and b2.after == ("B3.1",)
@@ -659,7 +698,11 @@ def test_the_selected_b2_branch_is_the_generated_order_and_the_l2_case_step(sche
     order = [row["case"] for row in schedule["cases"]]
     step = next(s for s in schedule["runbook"]["steps"] if s["title"].startswith("cases B"))
     if tool.B2_AFTER_FIRST_TURN:
-        assert order.index("B2") == order.index("B3.1") + 1 and "return to T1" in step["commands"][0] and "set Hybrid on T2" in step["commands"][0]
+        assert (
+            order.index("B2") == order.index("B3.1") + 1
+            and "return to T1" in step["commands"][0]
+            and "set Hybrid on T2" in step["commands"][0]
+        )
     else:
         assert order[-1] == "B2" and "then B2 in a second new thread" in step["commands"][0]
     path = schedule["measured"]["paths"][0]

@@ -28,7 +28,7 @@ class Foo(Base):
 def top():
     pass
 '''
-_JAVA = b'''package a.b;
+_JAVA = b"""package a.b;
 import java.util.List;
 /** JAVADOCCANARY */
 @Deprecated(since="ANNOTCANARY")
@@ -37,8 +37,18 @@ public class Widget extends Base {
   interface Inner { void go(); }
   Widget() {}
 }
-'''
-_CANARIES = ("DOCCANARY", "LITERALCANARY", "DEFAULTCANARY", "COMMENTCANARY", "BODYCANARY", "JAVADOCCANARY", "ANNOTCANARY", "STRCANARY", "SNIPPETCANARY")
+"""
+_CANARIES = (
+    "DOCCANARY",
+    "LITERALCANARY",
+    "DEFAULTCANARY",
+    "COMMENTCANARY",
+    "BODYCANARY",
+    "JAVADOCCANARY",
+    "ANNOTCANARY",
+    "STRCANARY",
+    "SNIPPETCANARY",
+)
 
 
 def _wire(path: str, data: bytes) -> str:
@@ -100,7 +110,9 @@ def test_a_syntax_error_still_indexes_what_it_can_and_says_so() -> None:
 
 
 def test_a_document_keeps_its_prose_and_only_the_names_of_its_code() -> None:
-    parsed = parse_file("docs/a.md", b'# Title\nSome prose.\n```python\ndef hidden():  # SNIPPETCANARY\n    return "SNIPPETCANARY"\n```\n## Next\nMore.\n')
+    parsed = parse_file(
+        "docs/a.md", b'# Title\nSome prose.\n```python\ndef hidden():  # SNIPPETCANARY\n    return "SNIPPETCANARY"\n```\n## Next\nMore.\n'
+    )
     sections = [record for record in parsed.records if record.kind == "section"]
     assert [(record.symbol, record.prose) for record in sections] == [("Title", "Some prose."), ("Next", "More.")]
     assert "hidden" in sections[0].terms and "with code" in (sections[0].description or "")
@@ -122,7 +134,17 @@ def test_what_cannot_be_parsed_is_listed_and_counts_no_lines(path: str, data: by
     assert "KOTLIN" not in json.dumps(parsed.records[0].wire()) and "kotlin" not in parsed.records[0].terms
 
 
-@pytest.mark.parametrize(("path", "language"), [("a.py", "python"), ("A.JAVA", "java"), ("x/y.md", "markdown"), ("r.txt", "text"), ("Makefile", "unsupported"), ("a.kt", "unsupported")])
+@pytest.mark.parametrize(
+    ("path", "language"),
+    [
+        ("a.py", "python"),
+        ("A.JAVA", "java"),
+        ("x/y.md", "markdown"),
+        ("r.txt", "text"),
+        ("Makefile", "unsupported"),
+        ("a.kt", "unsupported"),
+    ],
+)
 def test_languages(path: str, language: str) -> None:
     assert language_for(path) == language
 
@@ -181,8 +203,36 @@ def _terms_of(path: str, text: str) -> str:
         ("a.rst", ".. LEAK\n"),
         ("a.txt", "Text\n\n  LEAK = 1\n"),
     ],
-    ids=["indented", "tab", "long-backtick-fence", "long-tilde-fence", "inline", "double-backtick-inline", "stray-backtick", "pre", "code", "pre-across-a-heading", "pre-never-closed", "script", "lookalike-closing-tag", "incomplete-closing-tag", "second-block-on-a-line", "closed-and-reopened-on-a-line", "second-block-across-a-heading", "comment-across-a-heading", "comment", "textarea", "uppercase-with-attributes", "doctest", "heading-span", "unclosed-fence",
-         "rst-literal", "rst-directive", "rst-comment", "text-indented"],
+    ids=[
+        "indented",
+        "tab",
+        "long-backtick-fence",
+        "long-tilde-fence",
+        "inline",
+        "double-backtick-inline",
+        "stray-backtick",
+        "pre",
+        "code",
+        "pre-across-a-heading",
+        "pre-never-closed",
+        "script",
+        "lookalike-closing-tag",
+        "incomplete-closing-tag",
+        "second-block-on-a-line",
+        "closed-and-reopened-on-a-line",
+        "second-block-across-a-heading",
+        "comment-across-a-heading",
+        "comment",
+        "textarea",
+        "uppercase-with-attributes",
+        "doctest",
+        "heading-span",
+        "unclosed-fence",
+        "rst-literal",
+        "rst-directive",
+        "rst-comment",
+        "text-indented",
+    ],
 )
 def test_nothing_that_may_be_code_reaches_prose(path: str, text: str) -> None:
     assert "LEAK" not in _prose_of(path, text)
@@ -190,7 +240,17 @@ def test_nothing_that_may_be_code_reaches_prose(path: str, text: str) -> None:
 
 @pytest.mark.parametrize(
     "block",
-    ['x = """\nLEAK\n"""', "x = '''\nLEAK\n'''", "/* LEAK\n*/", "<!-- LEAK\n-->", 'x = "a\\"LEAK"', 'x = "LEAK', "x = 1  # LEAK", "x = 1  // LEAK", "SELECT 1 -- LEAK"],
+    [
+        'x = """\nLEAK\n"""',
+        "x = '''\nLEAK\n'''",
+        "/* LEAK\n*/",
+        "<!-- LEAK\n-->",
+        'x = "a\\"LEAK"',
+        'x = "LEAK',
+        "x = 1  # LEAK",
+        "x = 1  // LEAK",
+        "SELECT 1 -- LEAK",
+    ],
     ids=["triple-double", "triple-single", "block-comment", "html-comment", "escaped-quote", "unterminated", "hash", "slashes", "sql"],
 )
 def test_strings_and_comments_of_document_code_stay_out_of_its_terms(block: str) -> None:

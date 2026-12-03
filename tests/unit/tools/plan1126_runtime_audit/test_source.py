@@ -13,9 +13,7 @@ from tools.plan1126_runtime_audit.source import GitCommitSource, SourceTree
 
 
 def _git(repo: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", *args], cwd=repo, check=True, capture_output=True, text=True, encoding="utf-8"
-    ).stdout.strip()
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True, encoding="utf-8").stdout.strip()
 
 
 def test_git_commit_source_reads_immutable_blob_not_dirty_worktree(tmp_path: Path) -> None:
@@ -54,7 +52,8 @@ def test_git_commit_source_bounds_every_git_subprocess(monkeypatch, tmp_path: Pa
 
 
 def test_git_commit_source_reads_multiple_blobs_from_one_bounded_archive(
-    monkeypatch, tmp_path: Path,
+    monkeypatch,
+    tmp_path: Path,
 ) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -133,7 +132,8 @@ def test_a_second_reader_of_the_same_commit_reuses_the_session_export(monkeypatc
 
 
 def test_an_export_is_reused_only_for_its_own_repository_commit_tool_thread_and_session(
-    monkeypatch, tmp_path: Path,
+    monkeypatch,
+    tmp_path: Path,
 ) -> None:
     repo, commit = _repository(tmp_path)
     later = _committed(repo, {"a.py": "A = 3\n"})
@@ -274,7 +274,12 @@ def test_an_export_is_never_reused_after_a_replace_ref_changes(monkeypatch, tmp_
     assert read() == "A = 1\n" and len(exports) == 1
     original = _git(repo, "rev-parse", f"{commit}:a.py")
     replacement = subprocess.run(
-        ["git", "hash-object", "-w", "--stdin"], cwd=repo, input="A = 9\n", check=True, capture_output=True, text=True,
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=repo,
+        input="A = 9\n",
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
     _git(repo, "replace", original, replacement)
     assert read() == "A = 9\n" and len(exports) == 2  # the replaced blob, never the earlier export
@@ -345,7 +350,9 @@ def test_export_subst_in_effect_disables_reuse(monkeypatch, tmp_path: Path) -> N
 
 @pytest.mark.parametrize("case", ["nested", "nul-byte", "binary-attribute", "literal-pathspecs", "symlink"])
 def test_export_subst_is_detected_in_every_gitattributes_the_export_applies(
-    monkeypatch, tmp_path: Path, case: str,
+    monkeypatch,
+    tmp_path: Path,
+    case: str,
 ) -> None:
     """Fable C7: detection reads every .gitattributes blob of the exported tree -- at any depth, in any mode, with
     any bytes, whatever the environment or other attributes say about it -- not what `git grep` chooses to print.
@@ -358,7 +365,12 @@ def test_export_subst_is_detected_in_every_gitattributes_the_export_applies(
     _git(repo, "add", path)
     if case == "symlink":  # a symlinked .gitattributes: archive reads the link's blob as rules
         blob = subprocess.run(
-            ["git", "hash-object", "-w", "--stdin"], cwd=repo, input=rules, check=True, capture_output=True, text=True,
+            ["git", "hash-object", "-w", "--stdin"],
+            cwd=repo,
+            input=rules,
+            check=True,
+            capture_output=True,
+            text=True,
         ).stdout.strip()
         _git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},.gitattributes")
     else:
@@ -418,7 +430,11 @@ def test_a_path_that_is_not_utf8_neither_breaks_the_read_nor_the_reuse(monkeypat
     elsewhere in the exported tree neither crashes the reader nor disables reuse."""
     repo, base = _repository(tmp_path)
     blob = subprocess.run(
-        ["git", "hash-object", "-w", "--stdin"], cwd=repo, input=b"latin-1 name\n", check=True, capture_output=True,
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=repo,
+        input=b"latin-1 name\n",
+        check=True,
+        capture_output=True,
     ).stdout.strip()
     entries = subprocess.run(["git", "ls-tree", "-z", base], cwd=repo, check=True, capture_output=True).stdout
     entries += b"100644 blob " + blob + b"\tcaf\xe9.txt\0"

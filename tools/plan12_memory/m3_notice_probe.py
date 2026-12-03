@@ -29,8 +29,10 @@ _SAVED = MemoryNotice("e-z0-saved", "m-00000000000000a1", 1, "admit", "confirmed
 _UPDATED = MemoryNotice("e-z0-updated", "m-00000000000000a1", 2, "update", "confirmed", "current")
 _PENDING = MemoryNotice("e-z0-pending", "m-00000000000000a2", 1, "admit", "unconfirmed", "pending")
 _FORGOTTEN = MemoryNotice("e-z0-forgotten", "m-00000000000000a1", 3, "withdraw", "confirmed", "current")
-BRIEF = ("Welcome back. Your last session on this branch ended 8 days ago, settled, with one decision pending. "
-         f"You asked me to keep plain pytest asserts {memory_notices.citation(_SAVED)}.")
+BRIEF = (
+    "Welcome back. Your last session on this branch ended 8 days ago, settled, with one decision pending. "
+    f"You asked me to keep plain pytest asserts {memory_notices.citation(_SAVED)}."
+)
 
 
 class Probe:
@@ -60,13 +62,23 @@ class Probe:
         self.record({"direction": "in", "message": message})
         method, request_id, params = message.get("method"), message.get("id"), message.get("params") or {}
         if method == "initialize":
-            await self.send({"jsonrpc": "2.0", "id": request_id, "result": {
-                "protocolVersion": PROTOCOL_VERSION, "agentCapabilities": {"loadSession": False}, "authMethods": []}})
+            await self.send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": {"protocolVersion": PROTOCOL_VERSION, "agentCapabilities": {"loadSession": False}, "authMethods": []},
+                }
+            )
         elif method == "session/new":
             session = "z0-session"
             await self.send({"jsonrpc": "2.0", "id": request_id, "result": {"sessionId": session}})
-            await self.update(session, {"sessionUpdate": "available_commands_update", "availableCommands": [
-                {"name": "welcome", "description": "Show where you left off", "input": None}]})
+            await self.update(
+                session,
+                {
+                    "sessionUpdate": "available_commands_update",
+                    "availableCommands": [{"name": "welcome", "description": "Show where you left off", "input": None}],
+                },
+            )
             await self.text(session, f"(pre-prompt) {BRIEF}")  # optional surface: does Zed show text before any prompt?
         elif method == "session/prompt":
             await self.prompt(params.get("sessionId", ""), params.get("prompt") or [], request_id)

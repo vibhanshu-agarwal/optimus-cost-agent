@@ -152,7 +152,7 @@ def strict_json_loads(payload: bytes) -> Any:
         return json.loads(text, object_pairs_hook=_no_duplicate_pairs, parse_constant=_reject_constant, parse_float=_finite_float)
     except ContractError:
         raise
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         raise ContractError("invalid_json") from None
 
 
@@ -458,7 +458,7 @@ def scan_json_positive_signals(payload: bytes) -> tuple[GateHit, ...]:
     """Read positive signals from a non-strict manifest without discarding repeated members."""
     try:
         document = json.loads(payload.decode("utf-8", "replace"), object_pairs_hook=_preserve_members)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return ()
     return scan_positive_signals(document)
 
@@ -523,8 +523,10 @@ def scan_positive_signals(document: Any) -> tuple[GateHit, ...]:
         for arm, arm_id in zip(arms if type(arms) is list else (), ids, strict=True):
             if type(arm) is not dict:
                 continue
-            if arm_id == ARM_PROMPTED and prompted_count == 1 and all(
-                _prompted_launches(launches) for launches in _member_values(arm, "launches")
+            if (
+                arm_id == ARM_PROMPTED
+                and prompted_count == 1
+                and all(_prompted_launches(launches) for launches in _member_values(arm, "launches"))
             ):
                 continue
             _scan_reopen_arm(arm, arm_id if arm_id is not None and arm_id in ARM_IDS else "unidentified", hits)
@@ -755,18 +757,52 @@ class Plan117SanitizedManifest(_Manifest):
 
 
 _TOP_KEYS = (
-    "schema", "evidence_kind", "scenario_id", "scenario_sha256", "run_id", "approval_id", "raw_bundle_sha256",
-    "provisional_classification_sha256", "aborted", "custody_failures", "run_window", "source", "client",
-    "isolated_sources", "path_identities", "arms", "custody",
+    "schema",
+    "evidence_kind",
+    "scenario_id",
+    "scenario_sha256",
+    "run_id",
+    "approval_id",
+    "raw_bundle_sha256",
+    "provisional_classification_sha256",
+    "aborted",
+    "custody_failures",
+    "run_window",
+    "source",
+    "client",
+    "isolated_sources",
+    "path_identities",
+    "arms",
+    "custody",
 )
 _WIRE_KEYS = (
-    "index", "direction", "kind", "method", "request_id", "session_id", "response_sha256", "result_bytes_sha256",
-    "result_session_id", "stop_reason", "error_code", "update_kind", "text_sha256", "prompt_valid",
+    "index",
+    "direction",
+    "kind",
+    "method",
+    "request_id",
+    "session_id",
+    "response_sha256",
+    "result_bytes_sha256",
+    "result_session_id",
+    "stop_reason",
+    "error_code",
+    "update_kind",
+    "text_sha256",
+    "prompt_valid",
 )
 _SOURCE_KEYS = (
-    "historical_pins", "approved_source_commit", "actual_source_commit", "actual_source_tree", "tracked_diff_sha256",
-    "untracked_digest_sha256", "normal_source_sha256_before", "normal_source_sha256_after", "descriptor_fixture_sha256",
-    "launch_config_sha256", "budget_policy_sha256",
+    "historical_pins",
+    "approved_source_commit",
+    "actual_source_commit",
+    "actual_source_tree",
+    "tracked_diff_sha256",
+    "untracked_digest_sha256",
+    "normal_source_sha256_before",
+    "normal_source_sha256_after",
+    "descriptor_fixture_sha256",
+    "launch_config_sha256",
+    "budget_policy_sha256",
 )
 
 
@@ -829,7 +865,18 @@ def _parse_closure(value: Any, where: str) -> ModuleClosure | None:
 def _parse_launch(value: Any, where: str) -> Launch:
     item = _obj(
         value,
-        ("launch_id", "source_kind", "monotonic_started_ns", "monotonic_ended_ns", "module_closure", "initialize", "wire", "counts", "undecodable_bytes", "shutdown"),
+        (
+            "launch_id",
+            "source_kind",
+            "monotonic_started_ns",
+            "monotonic_ended_ns",
+            "module_closure",
+            "initialize",
+            "wire",
+            "counts",
+            "undecodable_bytes",
+            "shutdown",
+        ),
         where,
     )
     initialize_raw = item["initialize"]
@@ -853,13 +900,22 @@ def _parse_launch(value: Any, where: str) -> Launch:
         module_closure=_parse_closure(item["module_closure"], f"{where}.module_closure"),
         initialize=initialize,
         wire=tuple(_parse_wire_event(event, f"{where}.wire[{position}]", position) for position, event in enumerate(wire_raw)),
-        counts=Counts(*(_int(counts_raw[key], f"{where}.counts.{key}") for key in ("initialize", "session_new", "session_load", "session_prompt", "session_update"))),
+        counts=Counts(
+            *(
+                _int(counts_raw[key], f"{where}.counts.{key}")
+                for key in ("initialize", "session_new", "session_load", "session_prompt", "session_update")
+            )
+        ),
         undecodable_bytes=_bool(item["undecodable_bytes"], f"{where}.undecodable_bytes"),
         shutdown=Shutdown(
             _enum(shutdown_raw["mechanism"], ("clean_eof", "forced_kill", "unknown"), f"{where}.shutdown.mechanism"),
             _bool(shutdown_raw["agent_stdin_eof"], f"{where}.shutdown.agent_stdin_eof"),
-            None if shutdown_raw["child_exit_code"] is None else _signed_int(shutdown_raw["child_exit_code"], f"{where}.shutdown.child_exit_code"),
-            None if shutdown_raw["zed_exit_code"] is None else _signed_int(shutdown_raw["zed_exit_code"], f"{where}.shutdown.zed_exit_code"),
+            None
+            if shutdown_raw["child_exit_code"] is None
+            else _signed_int(shutdown_raw["child_exit_code"], f"{where}.shutdown.child_exit_code"),
+            None
+            if shutdown_raw["zed_exit_code"] is None
+            else _signed_int(shutdown_raw["zed_exit_code"], f"{where}.shutdown.zed_exit_code"),
         ),
     )
 
@@ -875,7 +931,9 @@ def _parse_checkpoint(value: Any, where: str) -> Checkpoint:
         copy_sha256 = _str(entry["copy_sha256"], f"{file_where}.copy_sha256", _HEX64)
         if (presence == "present") != (path_role is not None) or (presence == "absent" and copy_sha256 != EMPTY_BYTES_SHA256):
             raise ContractError("schema_invalid", file_where)
-        files.append(DatabaseFile(_enum(entry["file_role"], ("main", "wal", "shm"), f"{file_where}.file_role"), presence, path_role, copy_sha256))
+        files.append(
+            DatabaseFile(_enum(entry["file_role"], ("main", "wal", "shm"), f"{file_where}.file_role"), presence, path_role, copy_sha256)
+        )
     if sorted(item.file_role for item in files) != ["main", "shm", "wal"]:
         raise ContractError("schema_invalid", f"{where}.files")
     return Checkpoint(
@@ -892,7 +950,9 @@ def _parse_checkpoint(value: Any, where: str) -> Checkpoint:
 def _parse_arm(value: Any, where: str) -> Arm:
     item = _obj(value, ("arm_id", "profile_role", "workspace_role", "launches", "checkpoints"), where)
     launches = tuple(_parse_launch(raw, f"{where}.launches[{i}]") for i, raw in enumerate(_list(item["launches"], f"{where}.launches")))
-    checkpoints = tuple(_parse_checkpoint(raw, f"{where}.checkpoints[{i}]") for i, raw in enumerate(_list(item["checkpoints"], f"{where}.checkpoints")))
+    checkpoints = tuple(
+        _parse_checkpoint(raw, f"{where}.checkpoints[{i}]") for i, raw in enumerate(_list(item["checkpoints"], f"{where}.checkpoints"))
+    )
     _unique((launch.launch_id for launch in launches), f"{where}.launches")
     _unique((checkpoint.label for checkpoint in checkpoints), f"{where}.checkpoints")
     return Arm(
@@ -917,7 +977,10 @@ def _parse_path_identity(value: Any, where: str, layer: str) -> PathIdentity:
         extra: dict[str, Any] = {"raw_path": raw_path, "canonical_path": canonical}
     else:
         item = _obj(value, ("role", "alias", "commitment", "kind", "sha256", "size_bytes"), where)
-        extra = {"alias": _str(item["alias"], f"{where}.alias", _ALIAS), "commitment": _str(item["commitment"], f"{where}.commitment", _HEX64)}
+        extra = {
+            "alias": _str(item["alias"], f"{where}.alias", _ALIAS),
+            "commitment": _str(item["commitment"], f"{where}.commitment", _HEX64),
+        }
     kind = _enum(item["kind"], ("file", "directory"), f"{where}.kind")
     sha256 = _opt_str(item["sha256"], f"{where}.sha256", _HEX64)
     size_bytes = _opt_int(item["size_bytes"], f"{where}.size_bytes")
@@ -942,11 +1005,20 @@ def _parse_manifest(document: Any, layer: str, *, diagnose_unbound: bool = False
     for position, raw in enumerate(_list(cleanup["targets"], "$.custody.cleanup.targets")):
         target_where = f"$.custody.cleanup.targets[{position}]"
         target = _obj(raw, ("role", "removed", "absent_after"), target_where)
-        targets.append(CleanupTarget(_str(target["role"], f"{target_where}.role", _ROLE), _bool(target["removed"], f"{target_where}.removed"), _bool(target["absent_after"], f"{target_where}.absent_after")))
+        targets.append(
+            CleanupTarget(
+                _str(target["role"], f"{target_where}.role", _ROLE),
+                _bool(target["removed"], f"{target_where}.removed"),
+                _bool(target["absent_after"], f"{target_where}.absent_after"),
+            )
+        )
     aborted = None
     if top["aborted"] is not None:
         aborted_raw = _obj(top["aborted"], ("reason_code", "stage"), "$.aborted")
-        aborted = Aborted(_str(aborted_raw["reason_code"], "$.aborted.reason_code", _REASON_TOKEN), _str(aborted_raw["stage"], "$.aborted.stage", _REASON_TOKEN))
+        aborted = Aborted(
+            _str(aborted_raw["reason_code"], "$.aborted.reason_code", _REASON_TOKEN),
+            _str(aborted_raw["stage"], "$.aborted.stage", _REASON_TOKEN),
+        )
     sources = []
     for position, raw in enumerate(_list(top["isolated_sources"], "$.isolated_sources")):
         source_where = f"$.isolated_sources[{position}]"
@@ -961,9 +1033,14 @@ def _parse_manifest(document: Any, layer: str, *, diagnose_unbound: bool = False
                 _str(entry["patch_sha256"], f"{source_where}.patch_sha256", _HEX64),
             )
         )
-    identities = tuple(_parse_path_identity(raw, f"$.path_identities[{i}]", layer) for i, raw in enumerate(_list(top["path_identities"], "$.path_identities")))
+    identities = tuple(
+        _parse_path_identity(raw, f"$.path_identities[{i}]", layer)
+        for i, raw in enumerate(_list(top["path_identities"], "$.path_identities"))
+    )
     arms = tuple(_parse_arm(raw, f"$.arms[{i}]") for i, raw in enumerate(_list(top["arms"], "$.arms")))
-    custody_failures = tuple(_str(code, f"$.custody_failures[{i}]", _REASON_TOKEN) for i, code in enumerate(_list(top["custody_failures"], "$.custody_failures")))
+    custody_failures = tuple(
+        _str(code, f"$.custody_failures[{i}]", _REASON_TOKEN) for i, code in enumerate(_list(top["custody_failures"], "$.custody_failures"))
+    )
     _unique((item.role for item in identities), "$.path_identities")
     _unique((item.source_kind for item in sources), "$.isolated_sources")
     _unique((item.arm_id for item in arms), "$.arms")
@@ -1077,7 +1154,9 @@ def _derived_counts(launch: Launch) -> Counts:
         session_new=len(_requests(launch, "session/new")),
         session_load=len(_requests(launch, "session/load")),
         session_prompt=len(_requests(launch, "session/prompt")),
-        session_update=sum(1 for e in launch.wire if e.kind == "notification" and e.direction == "agent_to_zed" and e.method == "session/update"),
+        session_update=sum(
+            1 for e in launch.wire if e.kind == "notification" and e.direction == "agent_to_zed" and e.method == "session/update"
+        ),
     )
 
 
@@ -1207,7 +1286,9 @@ def _check_identities(manifest: _Manifest, out: _Collector) -> None:
         threads = []
         for checkpoint in arm.checkpoints:
             out.add(not checkpoint.closed_copy, GateReason.LIVE_DATABASE_INSPECTED, f"{arm.arm_id}/{checkpoint.label}")
-            out.add(not checkpoint.readable or checkpoint.thread_id is None, GateReason.DATABASE_UNREADABLE, f"{arm.arm_id}/{checkpoint.label}")
+            out.add(
+                not checkpoint.readable or checkpoint.thread_id is None, GateReason.DATABASE_UNREADABLE, f"{arm.arm_id}/{checkpoint.label}"
+            )
             main = next(item for item in checkpoint.files if item.file_role == "main")
             mains.append(None if main.path_role is None else manifest.identity(main.path_role).location_key)
             threads.append(checkpoint.thread_id)
@@ -1322,7 +1403,11 @@ def _check_prompted_arm(arm: Arm, out: _Collector) -> None:
         )
         out.add(invalid, GateReason.PROMPTED_LIFECYCLE_A_INVALID, arm.arm_id)
     pre_b = checkpoints.get("after_lifecycle_a")
-    out.add(pre_b is not None and (session_id is None or pre_b.session_binding != session_id), GateReason.PROMPTED_BINDING_BEFORE_B_MISMATCH, arm.arm_id)
+    out.add(
+        pre_b is not None and (session_id is None or pre_b.session_binding != session_id),
+        GateReason.PROMPTED_BINDING_BEFORE_B_MISMATCH,
+        arm.arm_id,
+    )
     if b is not None:
         counts = _derived_counts(b)
         loads = _requests(b, "session/load")
@@ -1337,7 +1422,11 @@ def _check_prompted_arm(arm: Arm, out: _Collector) -> None:
             GateReason.PROMPTED_LOAD_RESPONSE_NOT_EMPTY,
             arm.arm_id,
         )
-        out.add(counts.session_new != 0 or counts.session_prompt != 0 or counts.session_update != 0, GateReason.PROMPTED_SPURIOUS_ACTIVITY, arm.arm_id)
+        out.add(
+            counts.session_new != 0 or counts.session_prompt != 0 or counts.session_update != 0,
+            GateReason.PROMPTED_SPURIOUS_ACTIVITY,
+            arm.arm_id,
+        )
     post_b = checkpoints.get("after_lifecycle_b")
     out.add(post_b is not None and post_b.session_binding is not None, GateReason.PROMPTED_BINDING_RETAINED, arm.arm_id)
     for launch in arm.launches:
@@ -1380,7 +1469,9 @@ def reduce_gate(manifest: _Manifest, *, descriptors: DescriptorFixture | None = 
     for arm, launch in _launch_order(manifest):
         _check_launch_custody(manifest, arm, launch, out)
     for source in manifest.isolated_sources:
-        out.add(manifest.identity(source.launcher_role).sha256 != source.launcher_sha256, GateReason.PATCH_IDENTITY_MISMATCH, source.source_kind)
+        out.add(
+            manifest.identity(source.launcher_role).sha256 != source.launcher_sha256, GateReason.PATCH_IDENTITY_MISMATCH, source.source_kind
+        )
     _check_identities(manifest, out)
     for arm in manifest.arms:
         if arm.arm_id == ARM_PROMPTED:
@@ -1430,7 +1521,7 @@ def reduce_document(
     signals = scan_positive_signals(document)
     try:
         manifest = _parse_manifest(document, layer, diagnose_unbound=True)
-    except (ContractError, TypeError, ValueError, KeyError, AttributeError, IndexError):
+    except ContractError, TypeError, ValueError, KeyError, AttributeError, IndexError:
         # Untrusted input: any parse failure is schema invalidity, and the already-scanned STOP still wins.
         return compose_result((*signals, GateHit(GateReason.SCHEMA_INVALID), *extra_hits))
     reduced = reduce_gate(manifest, descriptors=descriptors)
@@ -1449,8 +1540,9 @@ def _alias(position: int) -> str:
 
 def _launcher_roles(raw: Plan117RawManifest) -> set[str]:
     # An incomplete source list can still have capture-time launcher identities.
-    return ({source.launcher_role for source in raw.isolated_sources}
-            | {identity.role for identity in raw.path_identities if identity.role.startswith("launcher:")})
+    return {source.launcher_role for source in raw.isolated_sources} | {
+        identity.role for identity in raw.path_identities if identity.role.startswith("launcher:")
+    }
 
 
 def derive_sanitized_manifest(raw: Plan117RawManifest) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1467,12 +1559,20 @@ def derive_sanitized_manifest(raw: Plan117RawManifest) -> tuple[dict[str, Any], 
     for position, identity in enumerate(ordered):
         assert identity.canonical_path is not None
         commitment = commit_path(identity.canonical_path, key)
-        digest, size = (PUBLIC_LAUNCHER_IDENTITY if identity.role in launchers
-                        else (identity.sha256, identity.size_bytes))
+        digest, size = PUBLIC_LAUNCHER_IDENTITY if identity.role in launchers else (identity.sha256, identity.size_bytes)
         public.append(
-            {"role": identity.role, "alias": _alias(position), "commitment": commitment, "kind": identity.kind, "sha256": digest, "size_bytes": size}
+            {
+                "role": identity.role,
+                "alias": _alias(position),
+                "commitment": commitment,
+                "kind": identity.kind,
+                "sha256": digest,
+                "size_bytes": size,
+            }
         )
-        private.append({"role": identity.role, "alias": _alias(position), "commitment": commitment, "canonical_path": identity.canonical_path})
+        private.append(
+            {"role": identity.role, "alias": _alias(position), "commitment": commitment, "canonical_path": identity.canonical_path}
+        )
     document = manifest_to_document(raw)
     document.pop("path_commitment_key_hex")
     document["schema"] = SANITIZED_SCHEMA
@@ -1494,8 +1594,22 @@ def manifest_to_document(manifest: _Manifest) -> dict[str, Any]:
 
     def identity(item: PathIdentity) -> dict[str, Any]:
         if item.canonical_path is not None:
-            return {"role": item.role, "raw_path": item.raw_path, "canonical_path": item.canonical_path, "kind": item.kind, "sha256": item.sha256, "size_bytes": item.size_bytes}
-        return {"role": item.role, "alias": item.alias, "commitment": item.commitment, "kind": item.kind, "sha256": item.sha256, "size_bytes": item.size_bytes}
+            return {
+                "role": item.role,
+                "raw_path": item.raw_path,
+                "canonical_path": item.canonical_path,
+                "kind": item.kind,
+                "sha256": item.sha256,
+                "size_bytes": item.size_bytes,
+            }
+        return {
+            "role": item.role,
+            "alias": item.alias,
+            "commitment": item.commitment,
+            "kind": item.kind,
+            "sha256": item.sha256,
+            "size_bytes": item.size_bytes,
+        }
 
     def launch(item: Launch) -> dict[str, Any]:
         closure = item.module_closure
@@ -1510,13 +1624,22 @@ def manifest_to_document(manifest: _Manifest) -> dict[str, Any]:
                 "report_monotonic_ns": closure.report_monotonic_ns,
                 "pid": closure.pid,
                 "entrypoint_module": closure.entrypoint_module,
-                "entries": [{"module_name": e.module_name, "source_relative_path": e.source_relative_path, "sha256": e.sha256} for e in closure.entries],
+                "entries": [
+                    {"module_name": e.module_name, "source_relative_path": e.source_relative_path, "sha256": e.sha256}
+                    for e in closure.entries
+                ],
             },
             "initialize": None
             if item.initialize is None
-            else {"result_sha256": item.initialize.result_sha256, "load_session": item.initialize.load_session, "has_resume": item.initialize.has_resume},
+            else {
+                "result_sha256": item.initialize.result_sha256,
+                "load_session": item.initialize.load_session,
+                "has_resume": item.initialize.has_resume,
+            },
             "wire": [{key: getattr(event, key) for key in _WIRE_KEYS} for event in item.wire],
-            "counts": {key: getattr(item.counts, key) for key in ("initialize", "session_new", "session_load", "session_prompt", "session_update")},
+            "counts": {
+                key: getattr(item.counts, key) for key in ("initialize", "session_new", "session_load", "session_prompt", "session_update")
+            },
             "undecodable_bytes": item.undecodable_bytes,
             "shutdown": {
                 "mechanism": item.shutdown.mechanism,
@@ -1530,7 +1653,10 @@ def manifest_to_document(manifest: _Manifest) -> dict[str, Any]:
         return {
             "label": item.label,
             "copied_monotonic_ns": item.copied_monotonic_ns,
-            "files": [{"file_role": f.file_role, "presence": f.presence, "path_role": f.path_role, "copy_sha256": f.copy_sha256} for f in item.files],
+            "files": [
+                {"file_role": f.file_role, "presence": f.presence, "path_role": f.path_role, "copy_sha256": f.copy_sha256}
+                for f in item.files
+            ],
             "readable": item.readable,
             "thread_id": item.thread_id,
             "session_binding": item.session_binding,
@@ -1554,10 +1680,19 @@ def manifest_to_document(manifest: _Manifest) -> dict[str, Any]:
             "monotonic_started_ns": manifest.run_window.monotonic_started_ns,
             "monotonic_ended_ns": manifest.run_window.monotonic_ended_ns,
         },
-        "source": {key: (dict(getattr(manifest.source, key)) if key == "historical_pins" else getattr(manifest.source, key)) for key in _SOURCE_KEYS},
-        "client": {key: getattr(manifest.client, key) for key in ("executable_role", "executable_sha256", "cli_version", "app_version", "source_revision")},
+        "source": {
+            key: (dict(getattr(manifest.source, key)) if key == "historical_pins" else getattr(manifest.source, key))
+            for key in _SOURCE_KEYS
+        },
+        "client": {
+            key: getattr(manifest.client, key)
+            for key in ("executable_role", "executable_sha256", "cli_version", "app_version", "source_revision")
+        },
         "isolated_sources": [
-            {key: getattr(item, key) for key in ("source_kind", "root_role", "launcher_role", "launcher_sha256", "spec_sha256", "patch_sha256")}
+            {
+                key: getattr(item, key)
+                for key in ("source_kind", "root_role", "launcher_role", "launcher_sha256", "spec_sha256", "patch_sha256")
+            }
             for item in manifest.isolated_sources
         ],
         "path_identities": [identity(item) for item in manifest.path_identities],
@@ -1576,7 +1711,9 @@ def manifest_to_document(manifest: _Manifest) -> dict[str, Any]:
             "cleanup": {
                 "started_monotonic_ns": manifest.custody.cleanup_started_monotonic_ns,
                 "ended_monotonic_ns": manifest.custody.cleanup_ended_monotonic_ns,
-                "targets": [{"role": t.role, "removed": t.removed, "absent_after": t.absent_after} for t in manifest.custody.cleanup_targets],
+                "targets": [
+                    {"role": t.role, "removed": t.removed, "absent_after": t.absent_after} for t in manifest.custody.cleanup_targets
+                ],
             },
         },
     }
@@ -1699,7 +1836,21 @@ def parse_descriptor_fixture(document: Any) -> DescriptorFixture:
     descriptors = []
     for position, raw in enumerate(_list(top["descriptors"], "$.descriptors")):
         where = f"$.descriptors[{position}]"
-        item = _obj(raw, ("descriptor_id", "wire_class", "stop_reason", "error_code_name", "error_code", "error_message", "error_data", "notice_source", "notice_text"), where)
+        item = _obj(
+            raw,
+            (
+                "descriptor_id",
+                "wire_class",
+                "stop_reason",
+                "error_code_name",
+                "error_code",
+                "error_message",
+                "error_data",
+                "notice_source",
+                "notice_text",
+            ),
+            where,
+        )
         descriptor_id = _enum(item["descriptor_id"], R_DESCRIPTOR_IDS, f"{where}.descriptor_id")
         error_data = {"reason": "mcp_cleanup_uncertain"} if descriptor_id == "r_request_cancelled" else None
         if item["error_data"] != error_data:
@@ -1716,9 +1867,15 @@ def parse_descriptor_fixture(document: Any) -> DescriptorFixture:
             _opt_str(item["notice_text"], f"{where}.notice_text"),
         )
         is_stop = descriptor.wire_class == "result_stop_reason"
-        if is_stop != (descriptor.stop_reason is not None) or is_stop == (descriptor.error_code is not None) or (is_stop and error_data is not None):
+        if (
+            is_stop != (descriptor.stop_reason is not None)
+            or is_stop == (descriptor.error_code is not None)
+            or (is_stop and error_data is not None)
+        ):
             raise ContractError("schema_invalid", where)
-        if (descriptor.error_code is None) != (descriptor.error_message is None) or (descriptor.error_code is None) != (descriptor.error_code_name is None):
+        if (descriptor.error_code is None) != (descriptor.error_message is None) or (descriptor.error_code is None) != (
+            descriptor.error_code_name is None
+        ):
             raise ContractError("schema_invalid", where)
         if (descriptor.notice_source is None) != (descriptor.notice_text is None):
             raise ContractError("schema_invalid", where)
@@ -1799,9 +1956,22 @@ def expected_notices(descriptor: Descriptor) -> tuple[tuple[str, str], ...]:
 
 
 _RECEIPT_KEYS = (
-    "schema", "verdict", "reviewer_identity", "reviewer_session", "reviewer_model", "reviewed_at", "run_id", "scenario_id",
-    "scenario_sha256", "source_commit", "raw_manifest_sha256", "raw_bundle_sha256", "sanitized_manifest_sha256",
-    "mapping_sha256", "derivatives", "redaction_report_sha256",
+    "schema",
+    "verdict",
+    "reviewer_identity",
+    "reviewer_session",
+    "reviewer_model",
+    "reviewed_at",
+    "run_id",
+    "scenario_id",
+    "scenario_sha256",
+    "source_commit",
+    "raw_manifest_sha256",
+    "raw_bundle_sha256",
+    "sanitized_manifest_sha256",
+    "mapping_sha256",
+    "derivatives",
+    "redaction_report_sha256",
 )
 
 
@@ -1833,7 +2003,12 @@ def parse_private_review_receipt(document: Any) -> PrivateReviewReceipt:
     derivatives = []
     for position, raw in enumerate(_list(item["derivatives"], "$.derivatives")):
         entry = _obj(raw, ("locator", "sha256"), f"$.derivatives[{position}]")
-        derivatives.append((_locator(entry["locator"], f"$.derivatives[{position}].locator"), _str(entry["sha256"], f"$.derivatives[{position}].sha256", _HEX64)))
+        derivatives.append(
+            (
+                _locator(entry["locator"], f"$.derivatives[{position}].locator"),
+                _str(entry["sha256"], f"$.derivatives[{position}].sha256", _HEX64),
+            )
+        )
     return PrivateReviewReceipt(
         verdict=_str(item["verdict"], "$.verdict"),
         reviewer_identity=_str(item["reviewer_identity"], "$.reviewer_identity", _TOKEN),
@@ -1916,9 +2091,23 @@ def build_redaction_report(
 
 
 _ATTESTATION_KEYS = (
-    "schema", "evidence_kind", "scenario_id", "scenario_sha256", "run_id", "approval_id", "source_commit", "raw_manifest_sha256",
-    "raw_bundle_sha256", "provisional_classification_sha256", "sanitized_manifest_sha256", "mapping_sha256",
-    "redaction_report_sha256", "derivatives", "receipt", "receipt_sha256", "gate",
+    "schema",
+    "evidence_kind",
+    "scenario_id",
+    "scenario_sha256",
+    "run_id",
+    "approval_id",
+    "source_commit",
+    "raw_manifest_sha256",
+    "raw_bundle_sha256",
+    "provisional_classification_sha256",
+    "sanitized_manifest_sha256",
+    "mapping_sha256",
+    "redaction_report_sha256",
+    "derivatives",
+    "receipt",
+    "receipt_sha256",
+    "gate",
 )
 
 
@@ -2024,9 +2213,24 @@ def parse_attestation(document: Any) -> Plan117RedactionAttestation:
 
 
 _RUN_SPEC_KEYS = (
-    "run_id", "evidence_kind", "scenario_id", "scenario_source_sha256", "scenario_sha256", "descriptor_fixture_sha256",
-    "patch_sha256s", "source_commit", "source_tree", "required_modules", "client", "launch_config_sha256", "arm_ids",
-    "approval_id", "approval_not_before", "approval_not_after", "budget_policy_sha256", "private_root_commitments",
+    "run_id",
+    "evidence_kind",
+    "scenario_id",
+    "scenario_source_sha256",
+    "scenario_sha256",
+    "descriptor_fixture_sha256",
+    "patch_sha256s",
+    "source_commit",
+    "source_tree",
+    "required_modules",
+    "client",
+    "launch_config_sha256",
+    "arm_ids",
+    "approval_id",
+    "approval_not_before",
+    "approval_not_after",
+    "budget_policy_sha256",
+    "private_root_commitments",
 )
 
 
@@ -2105,7 +2309,9 @@ def _parse_run_spec(value: Any, where: str) -> RunSpec:
         approval_not_before=not_before,
         approval_not_after=not_after,
         budget_policy_sha256=_str(item["budget_policy_sha256"], f"{where}.budget_policy_sha256", _HEX64),
-        private_root_commitments={"capture_root": _str(commitments["capture_root"], f"{where}.private_root_commitments.capture_root", _HEX64)},
+        private_root_commitments={
+            "capture_root": _str(commitments["capture_root"], f"{where}.private_root_commitments.capture_root", _HEX64)
+        },
         run_spec_sha256=sha256_hex(canonical_json_bytes(item)),
     )
 

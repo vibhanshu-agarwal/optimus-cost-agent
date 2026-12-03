@@ -57,9 +57,7 @@ def assert_transcript_payload_safe(value: object) -> None:
             raise E2eTranscriptSerializationError("refusing to serialize process environment in transcript")
         for key, nested in value.items():
             if str(key) in _FORBIDDEN_TRANSCRIPT_ROOT_KEYS and isinstance(nested, Mapping):
-                raise E2eTranscriptSerializationError(
-                    f"refusing to serialize process environment under transcript key {key!r}"
-                )
+                raise E2eTranscriptSerializationError(f"refusing to serialize process environment under transcript key {key!r}")
             assert_transcript_payload_safe(nested)
         return
     if isinstance(value, list):

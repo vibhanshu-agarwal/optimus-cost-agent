@@ -59,9 +59,20 @@ class Hit:
 
     @classmethod
     def from_wire(cls, record: Mapping[str, Any]) -> Hit:
-        return cls(id=record["id"], kind=record["kind"], path=record["path"], file_hash=record["file_hash"], language=record.get("language", "unsupported"),
-                   symbol=record.get("symbol") or None, signature=record.get("signature") or None, description=record.get("description") or None,
-                   prose=record.get("prose") or None, start_line=record.get("start_line"), end_line=record.get("end_line"), modified=record.get("modified"))
+        return cls(
+            id=record["id"],
+            kind=record["kind"],
+            path=record["path"],
+            file_hash=record["file_hash"],
+            language=record.get("language", "unsupported"),
+            symbol=record.get("symbol") or None,
+            signature=record.get("signature") or None,
+            description=record.get("description") or None,
+            prose=record.get("prose") or None,
+            start_line=record.get("start_line"),
+            end_line=record.get("end_line"),
+            modified=record.get("modified"),
+        )
 
 
 @dataclass(frozen=True)
@@ -108,7 +119,9 @@ def lexical_terms(text: str) -> list[str]:
     return [term for term in terms if term not in STOP_WORDS] or terms
 
 
-def fuse(channels: Mapping[str, Sequence[Hit]], *, named: Iterable[str] = (), weights: Mapping[str, float] = WEIGHTS, k: int = RRF_K) -> tuple[Ranked, ...]:
+def fuse(
+    channels: Mapping[str, Sequence[Hit]], *, named: Iterable[str] = (), weights: Mapping[str, float] = WEIGHTS, k: int = RRF_K
+) -> tuple[Ranked, ...]:
     """Reciprocal rank fusion, then the dense and lexical quota unless a path was named or structure answered. Ties go to a named file, then
     to symbols over sections over files, then path and line, so the same input always gives the same order. Every hit keeps its score and ranks."""
     chosen = set(named)
@@ -151,7 +164,12 @@ def read_catalogue(storage: IndexStorage, epoch: int) -> list[CatalogueFile]:
     cursor = None
     while True:
         page = storage.call("catalogue", epoch=epoch, limit=_CATALOGUE_PAGE, **({} if cursor is None else {"cursor": cursor}))
-        files.extend(CatalogueFile(item["path"], item["file_hash"], item.get("language", "unsupported"), item.get("modified"), item.get("description")) for item in page["files"])
+        files.extend(
+            CatalogueFile(
+                item["path"], item["file_hash"], item.get("language", "unsupported"), item.get("modified"), item.get("description")
+            )
+            for item in page["files"]
+        )
         cursor = page.get("cursor")
         if cursor is None:
             return files
@@ -175,21 +193,31 @@ def seed_files(storage: IndexStorage, epoch: int, catalogue: Sequence[CatalogueF
 
 
 class Retriever:
-    def __init__(self, storage: IndexStorage, embedder: Embedder | None, *, catalogue: Callable[[int, bool], Sequence[CatalogueFile] | None] | None = None,
-                 cancelled: Callable[[], bool] = lambda: False) -> None:
+    def __init__(
+        self,
+        storage: IndexStorage,
+        embedder: Embedder | None,
+        *,
+        catalogue: Callable[[int, bool], Sequence[CatalogueFile] | None] | None = None,
+        cancelled: Callable[[], bool] = lambda: False,
+    ) -> None:
         self._storage = storage
         self._embedder = embedder
         # Told whether the generation is complete. None means none is ready for it: recency and neighbours are then not suggested.
         self._catalogue = catalogue or (lambda epoch, _complete: read_catalogue(storage, epoch))
         self._cancelled = cancelled
 
-    def retrieve(self, text: str, *, named_paths: Sequence[str] = (), named_symbols: Sequence[str] = (), memory: Sequence[Hit] = ()) -> Retrieval:
+    def retrieve(
+        self, text: str, *, named_paths: Sequence[str] = (), named_symbols: Sequence[str] = (), memory: Sequence[Hit] = ()
+    ) -> Retrieval:
         for _ in range(_ATTEMPTS):
             try:
                 return self._once(text, named_paths, named_symbols, memory)
             except StorageRefusedError as exc:
                 if exc.code not in _MOVED:
-                    return Retrieval("unpublished" if exc.code == "SCOPE_UNKNOWN" else "unavailable", channels={"all": f"refused:{exc.code}"})
+                    return Retrieval(
+                        "unpublished" if exc.code == "SCOPE_UNKNOWN" else "unavailable", channels={"all": f"refused:{exc.code}"}
+                    )
             except StorageUnavailableError:
                 return Retrieval("unavailable", channels={"all": "unavailable"})
         return Retrieval("expired", channels={"all": "the generation moved during every attempt"})
@@ -210,7 +238,9 @@ class Retriever:
             if not taken:
                 taken.append(self._catalogue(epoch, complete))
                 if taken[0] is None:
-                    report["catalogue"] = "not ready: it is being read in the background, so recency and import neighbours were not suggested"
+                    report["catalogue"] = (
+                        "not ready: it is being read in the background, so recency and import neighbours were not suggested"
+                    )
             return taken[0] or ()
 
         def run(name: str, ask: Callable[[], list[Hit]]) -> None:
@@ -252,7 +282,9 @@ class Retriever:
             raise StorageUnavailableError("the embedder failed") from exc
         return self._ask(epoch, mode="dense", vector=base64.b64encode(embedded).decode("ascii"), k=CHANNEL_K)
 
-    def _structure(self, named_paths: Sequence[str], named_symbols: Sequence[str], epoch: int, catalogue: Callable[[], Sequence[CatalogueFile]]) -> list[Hit]:
+    def _structure(
+        self, named_paths: Sequence[str], named_symbols: Sequence[str], epoch: int, catalogue: Callable[[], Sequence[CatalogueFile]]
+    ) -> list[Hit]:
         """Only what was named or observed: the named files, the named symbols, then what the named files import or are imported by."""
         hits: list[Hit] = []
         for symbol in [name for name in named_symbols if len(name) <= MAX_SYMBOL_CHARS][:MAX_NAMED]:

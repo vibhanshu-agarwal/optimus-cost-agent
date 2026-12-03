@@ -35,8 +35,13 @@ def _lose_the_volume(provisioned: Provisioned) -> None:
 def _workspace(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
     subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q"], cwd=repo, env=env, check=True, stdin=subprocess.DEVNULL)
     return repo
 
@@ -127,7 +132,19 @@ def test_an_admission_landing_during_staging_aborts_publication(provisioned: Pro
     from optimus.context.authored_memory import MemoryStoreRefused
 
     with store.lease(guarded=False) as token, pytest.raises(MemoryStoreRefused) as refused:
-        store.call("restore", project=project, token=token, generation=manifest["seal"], batch=1, final=True, entries=entries[10:],
-                   head=manifest["head"], frontier=manifest["frontier"], withdrawn=[], bind=manifest["bind"], journal=manifest["journal"],
-                   purged=[])
+        store.call(
+            "restore",
+            project=project,
+            token=token,
+            generation=manifest["seal"],
+            batch=1,
+            final=True,
+            entries=entries[10:],
+            head=manifest["head"],
+            frontier=manifest["frontier"],
+            withdrawn=[],
+            bind=manifest["bind"],
+            journal=manifest["journal"],
+            purged=[],
+        )
     assert refused.value.code == "RESTORE_TARGET_NOT_EMPTY" and len(_stream(provisioned, project)) == 1

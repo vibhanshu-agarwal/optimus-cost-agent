@@ -69,7 +69,7 @@ def _create_ntfs_junction(link: Path, target: Path) -> None:
             create(str(target), str(link))
             if link.exists():
                 return
-    except (ImportError, OSError):
+    except ImportError, OSError:
         pass
     import subprocess
 
@@ -226,8 +226,13 @@ def _typing_dacl_api(monkeypatch, module, *, null):
     def free(_pointer):
         calls.append("LocalFree")
 
-    native = SimpleNamespace(GetFileSecurityW=security, GetSecurityDescriptorDacl=dacl,
-                             GetAclInformation=information, GetAce=get_ace, ConvertSidToStringSidW=convert)
+    native = SimpleNamespace(
+        GetFileSecurityW=security,
+        GetSecurityDescriptorDacl=dacl,
+        GetAclInformation=information,
+        GetAce=get_ace,
+        ConvertSidToStringSidW=convert,
+    )
     monkeypatch.setattr(ctypes, "windll", SimpleNamespace(advapi32=native, kernel32=SimpleNamespace(LocalFree=free)), raising=False)
     monkeypatch.setattr(ctypes, "cast", checked_cast)
     monkeypatch.setattr(module, "_current_user_sid_string", lambda: "S-1-5-18")

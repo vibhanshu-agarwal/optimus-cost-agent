@@ -25,8 +25,17 @@ def _adapter(service: Any, owner: str = "host-1") -> am.GatewayMemoryStore:
 
 
 def _candidate(statement: str = "New tests use plain pytest asserts.", **changes: Any) -> MemoryCandidate:
-    fields = {"project": "p-1", "scope": "s-1", "trust": "user-authored", "kind": "preference", "speech_act": "preference",
-              "statement": statement, "title": "test style", "spans": (Span("b-1", 0, 40),), "idempotency_key": "a" * 64}
+    fields = {
+        "project": "p-1",
+        "scope": "s-1",
+        "trust": "user-authored",
+        "kind": "preference",
+        "speech_act": "preference",
+        "statement": statement,
+        "title": "test style",
+        "spans": (Span("b-1", 0, 40),),
+        "idempotency_key": "a" * 64,
+    }
     return MemoryCandidate(**{**fields, **changes})
 
 
@@ -42,7 +51,10 @@ def test_a_gate_draft_is_appended_once_and_read_back_as_the_engine_s_event() -> 
     assert first.durable_state == "confirmed" and (again.event_id, again.version) == (first.event_id, first.version)
     stored = adapter.read(draft.item)
     assert stored is not None and (stored.event.statement, stored.event.trust, stored.event.anchors) == (
-        "New tests use plain pytest asserts.", "user-authored", ("b-1:0-40",))
+        "New tests use plain pytest asserts.",
+        "user-authored",
+        ("b-1:0-40",),
+    )
     assert sum(len(entries) for entries in server.streams.values()) == 1
     assert [item.item for item in adapter.user_items("s-1", limit=20)] == [draft.item]
 
@@ -62,6 +74,7 @@ def test_an_unreachable_store_is_unavailable_never_a_refusal() -> None:
     def post(_settings: Any, **_kwargs: Any) -> Any:
         def send(_body: bytes) -> Any:
             raise ReportTransportError("down")
+
         return send
 
     adapter = am.GatewayMemoryStore(object(), project="p-1", owner="h", post=post)  # type: ignore[arg-type]
@@ -82,8 +95,12 @@ def test_one_owner_s_lease_scopes_are_serialized_on_the_host(monkeypatch: pytest
     service, _server, _ = memory_service()
 
     def client() -> am.GatewayMemoryStore:
-        return am.GatewayMemoryStore(object(), project="p-1", owner="host-1",  # type: ignore[arg-type]
-                                     post=lambda *_a, **_k: (lambda body: service.handle(body, deadline=time.monotonic() + 5)))
+        return am.GatewayMemoryStore(
+            object(),
+            project="p-1",
+            owner="host-1",  # type: ignore[arg-type]
+            post=lambda *_a, **_k: lambda body: service.handle(body, deadline=time.monotonic() + 5),
+        )
 
     first, second = client(), client()
     entered, order = threading.Event(), []

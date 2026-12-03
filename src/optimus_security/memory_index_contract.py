@@ -44,8 +44,25 @@ _IDENT = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _EMBEDDING = re.compile(r"[A-Za-z0-9._:/@-]{1,128}")
 _TERM = re.compile(r"[a-z0-9_]{1,64}")
 _MAX_FIELD = {"symbol": 256, "signature": 2048, "description": 2048, "prose": 8192, "terms": 16384, "path": 1024}
-_RECORD_KEYS = frozenset({"id", "kind", "path", "path_id", "file_hash", "language", "symbol", "signature", "description", "prose",
-                          "terms", "start_line", "end_line", "modified", "vector"})
+_RECORD_KEYS = frozenset(
+    {
+        "id",
+        "kind",
+        "path",
+        "path_id",
+        "file_hash",
+        "language",
+        "symbol",
+        "signature",
+        "description",
+        "prose",
+        "terms",
+        "start_line",
+        "end_line",
+        "modified",
+        "vector",
+    }
+)
 _MAX_COUNT = 1 << 53
 
 
@@ -105,7 +122,7 @@ def decode_vector(value: Any, dimensions: int) -> bytes:
         raise _refuse()
     try:
         raw = base64.b64decode(value, validate=True)
-    except (binascii.Error, ValueError):
+    except binascii.Error, ValueError:
         raise _refuse() from None
     if len(raw) != dimensions * 4:
         raise IndexRequestError("VECTOR_DIMENSIONS_INVALID")
@@ -154,13 +171,21 @@ def parse_request(raw: bytes) -> dict[str, Any]:
     """The validated request. Vectors stay encoded here: their length depends on the scope's registered dimensions."""
     try:
         body = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except UnicodeDecodeError, json.JSONDecodeError:
         raise _refuse() from None
     if not isinstance(body, dict) or body.get("op") not in OPERATIONS:
         raise _refuse()
     _hex64(body.get("scope"))
-    {"batch": _batch, "catalogue": _catalogue, "cleanup": _cleanup, "coverage": _coverage, "cursor": _cursor,
-     "generation": _generation, "lease": _lease, "query": _query}[body["op"]](body)
+    {
+        "batch": _batch,
+        "catalogue": _catalogue,
+        "cleanup": _cleanup,
+        "coverage": _coverage,
+        "cursor": _cursor,
+        "generation": _generation,
+        "lease": _lease,
+        "query": _query,
+    }[body["op"]](body)
     return body
 
 
@@ -227,8 +252,11 @@ def _cursor(body: dict[str, Any]) -> None:
 
 
 def _coverage_report(value: Any) -> None:
-    report = _object(value, {"complete", "files_indexed", "files_total", "records", "unsupported", "excluded", "parsed_loc"},
-                     {"complete", "files_indexed", "files_total"})
+    report = _object(
+        value,
+        {"complete", "files_indexed", "files_total", "records", "unsupported", "excluded", "parsed_loc"},
+        {"complete", "files_indexed", "files_total"},
+    )
     if not isinstance(report["complete"], bool):
         raise _refuse()
     for field in ("files_indexed", "files_total", "records", "unsupported", "excluded"):
@@ -253,7 +281,11 @@ def _generation(body: dict[str, Any]) -> None:
         _operand(body, {"action", "token"}, {"action", "token"})
         _integer(body["token"], minimum=1)
     elif action == "publish":
-        _operand(body, {"action", "token", "epoch", "revision", "dirty", "coverage"}, {"action", "token", "epoch", "revision", "dirty", "coverage"})
+        _operand(
+            body,
+            {"action", "token", "epoch", "revision", "dirty", "coverage"},
+            {"action", "token", "epoch", "revision", "dirty", "coverage"},
+        )
         _integer(body["token"], minimum=1)
         _integer(body["epoch"], minimum=1)
         _hex64(body["revision"])

@@ -104,13 +104,11 @@ ALLOWED_PROBE_SEMANTICS = {
 }
 ALLOWED_PROBE_CHANGED_PATHS = ("src/optimus/acp/spec.py",)
 _INITIALIZE_NO_LOAD_SESSION = (
-    '            # session/load remains P11-FEAT-ZED-RESUME; do not advertise loadSession.\n'
-    '            "sessionCapabilities": {},\n'
+    '            # session/load remains P11-FEAT-ZED-RESUME; do not advertise loadSession.\n            "sessionCapabilities": {},\n'
 )
 _INITIALIZE_TEMPORARY_LOAD_SESSION = '            "loadSession": True,\n            "sessionCapabilities": {},\n'
 _SESSION_PROMPT_BRANCH = (
-    '        if method == "session/prompt":\n'
-    "            return await self._handle_session_prompt(request, ownership_slot=ownership_slot)\n"
+    '        if method == "session/prompt":\n            return await self._handle_session_prompt(request, ownership_slot=ownership_slot)\n'
 )
 _SESSION_LOAD_BRANCH = (
     '        if method == "session/prompt":\n'
@@ -189,8 +187,6 @@ DEFAULT_PROBE_PATCH_PLAN = ProbePatchPlan(
     capability_patch={"loadSession": True},
     load_response={},
 )
-
-
 
 
 ESTABLISHING_REPORT_MAX_AGE_SECONDS = 86_400
@@ -419,6 +415,7 @@ ESTABLISHING_EXECUTION_GIT_PATHS = (
     "uv.lock",
 )
 
+
 def git_cat_file_blob(repo_root: Path, commit: str, path: str) -> bytes:
     """Read exact Git blob bytes for ``commit:path``."""
     try:
@@ -476,7 +473,7 @@ def execution_surface_clean(repo_root: Path, paths: Sequence[str]) -> bool:
             shell=False,
             timeout=30,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return False
     return completed.returncode == 0 and not completed.stdout
 
@@ -491,7 +488,7 @@ def is_ancestor(repo_root: Path, ancestor: str, head: str) -> bool:
             shell=False,
             timeout=30,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return False
     return completed.returncode == 0
 
@@ -618,9 +615,7 @@ def compute_establishing_import_closure(
     root_modules: Sequence[str] = ESTABLISHING_ROOT_MODULES,
     allowed_py_paths: frozenset[str] | None = None,
 ) -> frozenset[str]:
-    allowed_paths = allowed_py_paths or frozenset(
-        path for path in ESTABLISHING_EXECUTION_GIT_PATHS if path.endswith(".py")
-    )
+    allowed_paths = allowed_py_paths or frozenset(path for path in ESTABLISHING_EXECUTION_GIT_PATHS if path.endswith(".py"))
     tracked_py = _tracked_py_paths(repo_root, commit)
     seen_modules: set[str] = set()
     closure_paths: set[str] = set()
@@ -805,11 +800,7 @@ def _validate_establishing_report_v2_cleanup(cleanup: Any) -> None:
 
 
 def extract_session_prompt_exchange(messages: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
-    requests = {
-        message.get("id"): dict(message)
-        for message in messages
-        if message.get("method") == "session/prompt" and "id" in message
-    }
+    requests = {message.get("id"): dict(message) for message in messages if message.get("method") == "session/prompt" and "id" in message}
     for message in messages:
         request = requests.get(message.get("id"))
         if request is not None and ("result" in message or "error" in message):
@@ -822,9 +813,7 @@ def extract_session_prompt_from_messages(
     agent_to_zed: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any] | None:
     requests = {
-        message.get("id"): dict(message)
-        for message in zed_to_agent
-        if message.get("method") == "session/prompt" and "id" in message
+        message.get("id"): dict(message) for message in zed_to_agent if message.get("method") == "session/prompt" and "id" in message
     }
     for message in agent_to_zed:
         request = requests.get(message.get("id"))
@@ -1280,8 +1269,7 @@ PLAN1124_OUTCOME_CONSEQUENCES = {
         "Zed-resume lane rather than presumed durable-store implementation."
     ),
     Finding.INDETERMINATE.value: (
-        "The named missing precondition/observation remains; no implementation or disposition "
-        "follows automatically."
+        "The named missing precondition/observation remains; no implementation or disposition follows automatically."
     ),
 }
 APPROVED_REAL_ZED_PREFIX = [
@@ -2113,12 +2101,8 @@ def _plan1124_agent_protocol_sidecar(result: Mapping[str, Any], *, alias_roots: 
         "session_new_response": result.get("session_new_response"),
         "session_load_exchange": result.get("session_load_exchange"),
         "prompt_attempt": projected_prompt,
-        "acpx": _plan1124_projected_acpx_identity(
-            result.get("acpx") if isinstance(result.get("acpx"), Mapping) else None
-        ),
-        "isolation": _plan1124_projected_isolation(
-            result.get("isolation") if isinstance(result.get("isolation"), Mapping) else None
-        ),
+        "acpx": _plan1124_projected_acpx_identity(result.get("acpx") if isinstance(result.get("acpx"), Mapping) else None),
+        "isolation": _plan1124_projected_isolation(result.get("isolation") if isinstance(result.get("isolation"), Mapping) else None),
         "failure": result.get("failure"),
     }
     sanitized = _safe_payload_with_probe_aliases(payload, *alias_roots)
@@ -2144,12 +2128,8 @@ def _plan1124_v5_manifest_projection(
         "normal_source": result.get("normal_source"),
         "isolated_source": result.get("isolated_source"),
         "isolated_build": result.get("isolated_build"),
-        "invocation": _plan1124_projected_invocation(
-            result.get("invocation") if isinstance(result.get("invocation"), Mapping) else None
-        ),
-        "isolation": _plan1124_projected_isolation(
-            result.get("isolation") if isinstance(result.get("isolation"), Mapping) else None
-        ),
+        "invocation": _plan1124_projected_invocation(result.get("invocation") if isinstance(result.get("invocation"), Mapping) else None),
+        "isolation": _plan1124_projected_isolation(result.get("isolation") if isinstance(result.get("isolation"), Mapping) else None),
         "capability_payload": result.get("capability_payload"),
         "relay": result.get("relay"),
         "captured_exchange": result.get("captured_exchange"),
@@ -2227,9 +2207,7 @@ def extract_acpx_archive_capability_payload(archive: Path) -> dict[str, Any] | N
 def classify_indeterminate_context(evidence: Mapping[str, Any]) -> dict[str, Any]:
     """Separate a missing documented dependency from an incomplete ACP observation."""
     evidence_text = json.dumps(evidence, sort_keys=True).casefold()
-    redis_unreachable = "redis" in evidence_text and (
-        "not reachable" in evidence_text or "timeout connecting" in evidence_text
-    )
+    redis_unreachable = "redis" in evidence_text and ("not reachable" in evidence_text or "timeout connecting" in evidence_text)
     if redis_unreachable:
         return {
             "indeterminate_reason": IndeterminateReason.PRECONDITION_UNMET.value,
@@ -2290,7 +2268,7 @@ def _git_head(repo_root: Path) -> str | None:
             shell=False,
             timeout=30,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return None
     value = completed.stdout.strip()
     return value if completed.returncode == 0 and value else None
@@ -2399,11 +2377,7 @@ def run_probe(parent_workspace: Path) -> dict[str, Any]:
             }
         )
         if evaluated.finding is Finding.INDETERMINATE:
-            result.update(
-                classify_indeterminate_context(
-                    {**recovery_evidence, "capability_payload": capability_payload}
-                )
-            )
+            result.update(classify_indeterminate_context({**recovery_evidence, "capability_payload": capability_payload}))
         else:
             result["indeterminate_reason"] = None
     except ProbeError as exc:
@@ -2450,7 +2424,7 @@ def _list_process_names() -> tuple[str, ...]:
             shell=False,
             timeout=30,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return ()
     names: list[str] = []
     for line in completed.stdout.splitlines():
@@ -2549,7 +2523,7 @@ def iter_acp_messages(payload: bytes) -> list[dict[str, Any]]:
             break
         try:
             decoded = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except UnicodeDecodeError, json.JSONDecodeError:
             break
         if isinstance(decoded, dict):
             framed.append(decoded)
@@ -2560,7 +2534,7 @@ def iter_acp_messages(payload: bytes) -> list[dict[str, Any]]:
     for line in payload.splitlines():
         try:
             decoded = json.loads(line.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except UnicodeDecodeError, json.JSONDecodeError:
             continue
         if isinstance(decoded, dict):
             messages.append(decoded)
@@ -2571,11 +2545,7 @@ def extract_session_load_from_messages(
     zed_to_agent: Sequence[Mapping[str, Any]],
     agent_to_zed: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any] | None:
-    requests = {
-        message.get("id"): dict(message)
-        for message in zed_to_agent
-        if message.get("method") == "session/load" and "id" in message
-    }
+    requests = {message.get("id"): dict(message) for message in zed_to_agent if message.get("method") == "session/load" and "id" in message}
     for message in agent_to_zed:
         request = requests.get(message.get("id"))
         if request is not None and ("result" in message or "error" in message):
@@ -2587,11 +2557,7 @@ def extract_session_new_from_messages(
     zed_to_agent: Sequence[Mapping[str, Any]],
     agent_to_zed: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any] | None:
-    requests = {
-        message.get("id"): dict(message)
-        for message in zed_to_agent
-        if message.get("method") == "session/new" and "id" in message
-    }
+    requests = {message.get("id"): dict(message) for message in zed_to_agent if message.get("method") == "session/new" and "id" in message}
     for message in agent_to_zed:
         request = requests.get(message.get("id"))
         if request is not None and isinstance(message.get("result"), Mapping):
@@ -2939,18 +2905,14 @@ def _require_established_agent_protocol_prerequisite(result: dict[str, Any]) -> 
     if authority.get("isolated_patched_spec_sha256") != isolated_identity["isolated_patched_spec_sha256"]:
         return _reject_establishing_prerequisite(result, detail="patched spec identity mismatch")
     expected_isolated_build = result.get("isolated_build")
-    expected_launcher_sha256 = (
-        expected_isolated_build.get("sha256") if isinstance(expected_isolated_build, Mapping) else None
-    )
+    expected_launcher_sha256 = expected_isolated_build.get("sha256") if isinstance(expected_isolated_build, Mapping) else None
     raw_launcher_sha256 = isolated_identity.get("isolated_launcher_raw_sha256")
     if not isinstance(expected_launcher_sha256, str) or not expected_launcher_sha256:
         return _reject_establishing_prerequisite(result, detail="current raw launcher digest missing")
     if raw_launcher_sha256 != expected_launcher_sha256:
         return _reject_establishing_prerequisite(result, detail="raw launcher bytes mismatch")
     result["agent_protocol_prerequisite"]["acpx_command_sha256"] = acpx_identity["command_sha256"]
-    result["agent_protocol_prerequisite"]["isolated_launcher_canonical_sha256"] = isolated_identity[
-        "isolated_launcher_canonical_sha256"
-    ]
+    result["agent_protocol_prerequisite"]["isolated_launcher_canonical_sha256"] = isolated_identity["isolated_launcher_canonical_sha256"]
     return True
 
 
@@ -3205,7 +3167,11 @@ def _launch_zed_once(
 
 
 def _wait_scoped_zed(
-    proc: subprocess.Popen[Any], ready: Callable[[bool], bool], *, timeout_s: float, drain_timeout_s: float,
+    proc: subprocess.Popen[Any],
+    ready: Callable[[bool], bool],
+    *,
+    timeout_s: float,
+    drain_timeout_s: float,
 ) -> dict[str, Any]:
     """Keep the Job reachable through normal exit, drain, and bounded forced shutdown."""
     deadline = time.monotonic() + timeout_s
@@ -3225,7 +3191,7 @@ def _wait_scoped_zed(
             stopped = process_tree.wait_for_empty(proc, deadline=time.monotonic() + drain_timeout_s)
     except KeyboardInterrupt:
         interrupted = True
-    except (OSError, ValueError):
+    except OSError, ValueError:
         pass
     finally:
         if not stopped:
@@ -3236,7 +3202,7 @@ def _wait_scoped_zed(
             except KeyboardInterrupt:
                 interrupted = True
                 stopped = False
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 stopped = False
     if stopped and not verified and not interrupted:
         try:
@@ -3244,8 +3210,12 @@ def _wait_scoped_zed(
         except KeyboardInterrupt:
             interrupted = True
     return {
-        "pid": proc.pid, "returncode": proc.poll(), "timed_out": forced, "tree_stopped": stopped,
-        "readiness_verified": verified and not interrupted, "interrupted": interrupted,
+        "pid": proc.pid,
+        "returncode": proc.poll(),
+        "timed_out": forced,
+        "tree_stopped": stopped,
+        "readiness_verified": verified and not interrupted,
+        "interrupted": interrupted,
     }
 
 
@@ -3281,6 +3251,7 @@ def _relay_child_stderr_excerpt(run_dir: Path, *, limit: int = RELAY_CHILD_STDER
     if len(sanitized_text) > limit:
         sanitized_text = sanitized_text[-limit:]
     return sanitized_text
+
 
 def _record_identities(
     result: dict[str, Any],
@@ -3330,9 +3301,7 @@ def _record_identities(
         result["capability_payload"] = _safe_payload(dict(acpx.capability_payload))
         if acpx.session_load_exchange is not None:
             result["session_load_exchange"] = _safe_payload(dict(acpx.session_load_exchange))
-        result["load_response_contract"] = _safe_payload(
-            dict(ALLOWED_PROBE_SEMANTICS["request.session/load.response.result"])
-        )
+        result["load_response_contract"] = _safe_payload(dict(ALLOWED_PROBE_SEMANTICS["request.session/load.response.result"]))
 
 
 def run_plan1119_preflight(
@@ -3388,9 +3357,7 @@ def run_plan1119_preflight(
         result.setdefault("isolation", {})
         if isinstance(result["isolation"], dict):
             result["isolation"]["cleanup_verified"] = cleaned
-            result["isolation"]["cleanup_dry_run_verified"] = (
-                preparation.cleanup_dry_run_verified if preparation else False
-            )
+            result["isolation"]["cleanup_dry_run_verified"] = preparation.cleanup_dry_run_verified if preparation else False
         if not cleaned:
             result["finding"] = Finding.INDETERMINATE.value
             result["indeterminate_reason"] = IndeterminateReason.CLEANUP_UNVERIFIED.value
@@ -3405,7 +3372,7 @@ def run_plan1119_preflight(
                 newline="\n",
             )
             result["sidecar"] = str(sidecar)
-        except (OSError, TypeError, ValueError):
+        except OSError, TypeError, ValueError:
             pass
     return result
 
@@ -3594,7 +3561,15 @@ def run_plan1124_agent_protocol_drive(parent_workspace: Path) -> dict[str, Any]:
         except OSError:
             pass
 
-        if desired_publish and sidecar_written and sequence_block is not None and source_commit and applicability_manifest and acpx_identity and preparation:
+        if (
+            desired_publish
+            and sidecar_written
+            and sequence_block is not None
+            and source_commit
+            and applicability_manifest
+            and acpx_identity
+            and preparation
+        ):
             completed_at_utc = serialize_aware_utc_timestamp(datetime.now(UTC))
             python_identity = _resolve_python_identity()
             trust_identity = _resolve_trust_executable_identity(repo_root)
@@ -3650,6 +3625,7 @@ def _classify_resume_lifecycle(create_id: str | None, load_exchange: Mapping[str
     if has_error_mapping:
         return (Finding.UNREACHABLE, None)
     return (Finding.INDETERMINATE, IndeterminateReason.OBSERVATION_INCOMPLETE.value)
+
 
 def run_plan1119_real_zed(
     parent_workspace: Path,
@@ -3789,8 +3765,7 @@ def run_plan1119_real_zed(
             if not zed_bin.is_file() or not agent_bin.is_file():
                 raise ProbeError(
                     "relay",
-                    "opaque relay capture files are missing "
-                    f"(hermetic_settings_present={settings_after} path={settings_path})",
+                    f"opaque relay capture files are missing (hermetic_settings_present={settings_after} path={settings_path})",
                 )
             zed_bytes = zed_bin.read_bytes()
             agent_bytes = agent_bin.read_bytes()
@@ -4091,9 +4066,7 @@ def run_plan1124_two_lifecycle_real_zed(
                             if isinstance(session_id, str):
                                 create_id = session_id
                 prompt_requests = [
-                    msg
-                    for msg in zed_messages
-                    if isinstance(msg.get("method"), str) and msg.get("method") == "session/prompt"
+                    msg for msg in zed_messages if isinstance(msg.get("method"), str) and msg.get("method") == "session/prompt"
                 ]
                 prompt_text_matches = 0
                 for req in prompt_requests:

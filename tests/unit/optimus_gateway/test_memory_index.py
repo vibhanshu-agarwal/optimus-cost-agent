@@ -189,7 +189,10 @@ def test_a_request_past_its_deadline_is_refused_without_reaching_the_store() -> 
     release = threading.Event()
     store = _Store(release=release)
     service = _service(store)
-    holders = [threading.Thread(target=service.handle, args=(_COVERAGE,), kwargs={"deadline": time.monotonic() + 5}) for _ in range(mic.SERVING_WORKERS)]
+    holders = [
+        threading.Thread(target=service.handle, args=(_COVERAGE,), kwargs={"deadline": time.monotonic() + 5})
+        for _ in range(mic.SERVING_WORKERS)
+    ]
     for holder in holders:
         holder.start()
     assert store.wait_for_calls(mic.SERVING_WORKERS)
@@ -222,7 +225,9 @@ def test_a_missing_password_serves_a_stable_refusal() -> None:
             return None
 
     embedding = EmbeddingConfig("m", "s", "r", "MIT", 8, 16, "0" * 64)
-    config = MemoryIndexConfig("optimus-memory-x", "redis@sha256:" + "0" * 64, "c1", "v1", "127.0.0.1", 9, "u", "n", 64, "0" * 64, embedding)
+    config = MemoryIndexConfig(
+        "optimus-memory-x", "redis@sha256:" + "0" * 64, "c1", "v1", "127.0.0.1", 9, "u", "n", 64, "0" * 64, embedding
+    )
     service = memory_index.build_index_service(config, keyring_backend=Keyring(), hmac_key=b"k" * 32)
     assert service.handle(_COVERAGE, deadline=time.monotonic() + 1) == (503, mic.error_body("INDEX_CREDENTIAL_MISSING"))
 
@@ -256,7 +261,14 @@ def test_a_non_finite_vector_is_refused() -> None:
 
 def test_an_embedding_identity_may_name_its_model_and_revision() -> None:
     """A real configured identity, which a stand-in embedder's plain name did not exercise."""
-    body = {"op": "generation", "scope": _SCOPE, "action": "open", "embedding": "BAAI/bge-small-en-v1.5@aa8f8b060edb", "dimensions": 384, "schema_version": 1}
+    body = {
+        "op": "generation",
+        "scope": _SCOPE,
+        "action": "open",
+        "embedding": "BAAI/bge-small-en-v1.5@aa8f8b060edb",
+        "dimensions": 384,
+        "schema_version": 1,
+    }
     assert mic.parse_request(json.dumps(body).encode())["embedding"] == body["embedding"]
     with pytest.raises(mic.IndexRequestError):
         mic.parse_request(json.dumps({**body, "embedding": "a b"}).encode())
@@ -270,7 +282,16 @@ def test_progress_cannot_carry_a_payload() -> None:
 
 @pytest.mark.parametrize("field", ["body", "content", "text", "raw", "source"])
 def test_a_record_cannot_carry_a_body_field(field: str) -> None:
-    record = {"id": "0" * 64, "kind": "file", "path": "a.py", "path_id": "1" * 64, "file_hash": "2" * 64, "language": "python", "terms": "a", field: "x"}
+    record = {
+        "id": "0" * 64,
+        "kind": "file",
+        "path": "a.py",
+        "path_id": "1" * 64,
+        "file_hash": "2" * 64,
+        "language": "python",
+        "terms": "a",
+        field: "x",
+    }
     body = {"op": "batch", "scope": _SCOPE, "token": 1, "epoch": 1, "records": [record]}
     with pytest.raises(mic.IndexRequestError):
         mic.parse_request(json.dumps(body).encode())

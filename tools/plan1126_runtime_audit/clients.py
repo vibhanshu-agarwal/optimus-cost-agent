@@ -39,7 +39,22 @@ class ClientQualification:
     acpx_remains_mandatory: bool
 
     def to_dict(self) -> dict[str, object]:
-        return {"harness_name": self.harness_name, "package_name": self.package_name, "package_version": self.package_version, "registry": self.registry, "repository": self.repository, "lockfile_sha256": self.lockfile_sha256, "harness_source_sha256": self.harness_source_sha256, "build_command": list(self.build_command), "fixture_command": list(self.fixture_command), "observed_method_results": list(self.observed_method_results), "result": self.result, "fallback_reason": self.fallback_reason, "rejection_reasons": list(self.rejection_reasons), "acpx_remains_mandatory": self.acpx_remains_mandatory}
+        return {
+            "harness_name": self.harness_name,
+            "package_name": self.package_name,
+            "package_version": self.package_version,
+            "registry": self.registry,
+            "repository": self.repository,
+            "lockfile_sha256": self.lockfile_sha256,
+            "harness_source_sha256": self.harness_source_sha256,
+            "build_command": list(self.build_command),
+            "fixture_command": list(self.fixture_command),
+            "observed_method_results": list(self.observed_method_results),
+            "result": self.result,
+            "fallback_reason": self.fallback_reason,
+            "rejection_reasons": list(self.rejection_reasons),
+            "acpx_remains_mandatory": self.acpx_remains_mandatory,
+        }
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> ClientQualification:
@@ -58,28 +73,40 @@ class ClientQualification:
             raise ValueError("client qualification identity is invalid")
         qualified = payload["result"] != "BLOCKED"
         methods = payload["observed_method_results"]
-        if not isinstance(methods, list) or (
-            qualified and methods != list(_METHODS)
-        ) or (
-            not qualified and tuple(methods) != _METHODS[: len(methods)]
+        if (
+            not isinstance(methods, list)
+            or (qualified and methods != list(_METHODS))
+            or (not qualified and tuple(methods) != _METHODS[: len(methods)])
         ):
             raise ValueError("client qualification method results are not an allowed ordered sequence")
         rejections = payload["rejection_reasons"]
-        if not isinstance(rejections, list) or any(
-            not isinstance(reason, str) or not reason for reason in rejections
-        ):
+        if not isinstance(rejections, list) or any(not isinstance(reason, str) or not reason for reason in rejections):
             raise ValueError("client qualification rejection reasons are invalid")
         digests = (payload["lockfile_sha256"], payload["harness_source_sha256"])
-        if any(
-            value is not None and (not isinstance(value, str) or not _sha(value))
-            for value in digests
-        ):
+        if any(value is not None and (not isinstance(value, str) or not _sha(value)) for value in digests):
             raise ValueError("client qualification digests are invalid")
-        if qualified and (payload["fallback_reason"] is not None or rejections or any(not isinstance(value, str) or not _sha(value) for value in digests)):
+        if qualified and (
+            payload["fallback_reason"] is not None or rejections or any(not isinstance(value, str) or not _sha(value) for value in digests)
+        ):
             raise ValueError("qualified client record is incoherent")
         if not qualified and (not isinstance(payload["fallback_reason"], str) or not payload["fallback_reason"] or not rejections):
             raise ValueError("blocked client record requires fallback and rejection reasons")
-        return cls(payload["harness_name"], payload["package_name"], payload["package_version"], payload["registry"], payload["repository"], payload["lockfile_sha256"], payload["harness_source_sha256"], tuple(payload["build_command"]), tuple(payload["fixture_command"]), tuple(payload["observed_method_results"]), payload["result"], payload["fallback_reason"], tuple(payload["rejection_reasons"]), True)
+        return cls(
+            payload["harness_name"],
+            payload["package_name"],
+            payload["package_version"],
+            payload["registry"],
+            payload["repository"],
+            payload["lockfile_sha256"],
+            payload["harness_source_sha256"],
+            tuple(payload["build_command"]),
+            tuple(payload["fixture_command"]),
+            tuple(payload["observed_method_results"]),
+            payload["result"],
+            payload["fallback_reason"],
+            tuple(payload["rejection_reasons"]),
+            True,
+        )
 
 
 def _sha(value: str) -> bool:
@@ -105,7 +132,22 @@ def _observed_prefix(value: object) -> tuple[str, ...]:
 
 def _blocked(candidate: Mapping[str, object], reason: str) -> ClientQualification:
     package = cast("Mapping[str, object]", candidate.get("package")) if isinstance(candidate.get("package"), Mapping) else {}
-    return ClientQualification(_identity(candidate.get("harness_name")), _identity(package.get("name")), _identity(package.get("version")), _identity(candidate.get("registry")), _identity(package.get("repository")), None, None, _command(candidate.get("build_command")) or ("not-observed",), _command(candidate.get("fixture_command")) or ("not-observed",), _observed_prefix(candidate.get("observed_method_results")), "BLOCKED", "candidate rejected", (reason,), True)
+    return ClientQualification(
+        _identity(candidate.get("harness_name")),
+        _identity(package.get("name")),
+        _identity(package.get("version")),
+        _identity(candidate.get("registry")),
+        _identity(package.get("repository")),
+        None,
+        None,
+        _command(candidate.get("build_command")) or ("not-observed",),
+        _command(candidate.get("fixture_command")) or ("not-observed",),
+        _observed_prefix(candidate.get("observed_method_results")),
+        "BLOCKED",
+        "candidate rejected",
+        (reason,),
+        True,
+    )
 
 
 def _lock_reason(path: Path) -> str | None:
@@ -114,7 +156,7 @@ def _lock_reason(path: Path) -> str | None:
         packages = lock["packages"]
         root = packages[""]
         sdk = packages[f"node_modules/{_SDK}"]
-    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError):
+    except OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError:
         return "lockfile_invalid"
     if not all(isinstance(value, Mapping) for value in (lock, packages, root, sdk)):
         return "lockfile_invalid"
@@ -133,9 +175,7 @@ def _lock_reason(path: Path) -> str | None:
 
 
 def _source_reason(sources: Mapping[str, object]) -> str | None:
-    if set(sources) != _SOURCES or any(
-        not isinstance(sources[path], str) or not sources[path] for path in _SOURCES
-    ):
+    if set(sources) != _SOURCES or any(not isinstance(sources[path], str) or not sources[path] for path in _SOURCES):
         return "harness_source_files_incomplete"
     client = cast("str", sources["src/client.ts"])
     if re.search(r"\b(?:require|import)\s*\(", client):
@@ -159,11 +199,7 @@ def _source_digest(sources: Mapping[str, object]) -> str:
 
 def qualify_client(candidate: Mapping[str, object]) -> ClientQualification:
     package = candidate.get("package")
-    if (
-        not isinstance(package, Mapping)
-        or package.get("name") != _SDK
-        or package.get("version") != _VERSION
-    ):
+    if not isinstance(package, Mapping) or package.get("name") != _SDK or package.get("version") != _VERSION:
         return _blocked(candidate, "package_identity_mismatch")
     if not isinstance(candidate.get("harness_name"), str) or not candidate["harness_name"]:
         return _blocked(candidate, "harness_identity_required")
@@ -188,4 +224,19 @@ def qualify_client(candidate: Mapping[str, object]) -> ClientQualification:
         return _blocked(candidate, "required_method_results_not_observed")
     if candidate.get("acpx_remains_mandatory") is not True:
         return _blocked(candidate, "acpx_mandatory_driver_replacement_claim")
-    return ClientQualification(cast("str", candidate["harness_name"]), _SDK, _VERSION, _TARBALL, _REPOSITORY, hashlib.sha256(path.read_bytes()).hexdigest(), _source_digest(sources), build, fixture, _METHODS, "TYPESCRIPT_QUALIFIED", None, (), True)
+    return ClientQualification(
+        cast("str", candidate["harness_name"]),
+        _SDK,
+        _VERSION,
+        _TARBALL,
+        _REPOSITORY,
+        hashlib.sha256(path.read_bytes()).hexdigest(),
+        _source_digest(sources),
+        build,
+        fixture,
+        _METHODS,
+        "TYPESCRIPT_QUALIFIED",
+        None,
+        (),
+        True,
+    )

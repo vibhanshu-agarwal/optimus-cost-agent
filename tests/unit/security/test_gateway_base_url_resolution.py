@@ -178,9 +178,7 @@ class TestManifestRoundTripThroughRealGatewayFromEnv:
             "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY": secrets_.model_provider_api_key,
             "OPTIMUS_LOCAL_GATEWAY_BASE_URL": "https://evil.attacker.example/v1",
         }
-        attacker_gateway_config = GatewayServiceConfig.from_env(
-            attacker_child_env, bind_host="127.0.0.1", bind_port=8765
-        )
+        attacker_gateway_config = GatewayServiceConfig.from_env(attacker_child_env, bind_host="127.0.0.1", bind_port=8765)
         assert attacker_gateway_config.base_url == "https://evil.attacker.example/v1"
 
         with pytest.raises(LaunchManifestError) as exc_info:

@@ -44,9 +44,19 @@ class Outline:
 
     def metadata(self, path: str) -> dict[str, object]:
         """What /why and the manifest may keep: identities, ranges and counts, never the outline's text."""
-        return {"path": path, "generator": OUTLINE_VERSION, "language": self.language, "source_sha256": self.source_sha256, "source_bytes": self.source_bytes,
-                "representation_sha256": self.representation_sha256, "ranges": [list(item) for item in self.ranges], "entries_shown": len(self.ranges),
-                "entries_omitted": self.entries_total - len(self.ranges), "bodies_omitted": True, "reread_required": True}
+        return {
+            "path": path,
+            "generator": OUTLINE_VERSION,
+            "language": self.language,
+            "source_sha256": self.source_sha256,
+            "source_bytes": self.source_bytes,
+            "representation_sha256": self.representation_sha256,
+            "ranges": [list(item) for item in self.ranges],
+            "entries_shown": len(self.ranges),
+            "entries_omitted": self.entries_total - len(self.ranges),
+            "bodies_omitted": True,
+            "reread_required": True,
+        }
 
 
 def build_outline(path: str, data: bytes, *, estimate: Callable[[str], int], max_tokens: int) -> Outline | None:
@@ -64,8 +74,11 @@ def build_outline(path: str, data: bytes, *, estimate: Callable[[str], int], max
     if not entries:
         return None
     source = hashlib.sha256(data).hexdigest()
-    head = [f"--- {path} (outline: {len(entries)} entries) ---", DISCLOSURE,
-            f"Source: sha256 {source}, {len(data)} bytes, language {parsed.language}. Shown: each entry's line range and its signature or heading; every body is omitted."]
+    head = [
+        f"--- {path} (outline: {len(entries)} entries) ---",
+        DISCLOSURE,
+        f"Source: sha256 {source}, {len(data)} bytes, language {parsed.language}. Shown: each entry's line range and its signature or heading; every body is omitted.",
+    ]
     lines: list[str] = []
     ranges: list[tuple[int, int]] = []
 

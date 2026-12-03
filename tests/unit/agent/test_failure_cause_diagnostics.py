@@ -47,7 +47,9 @@ def _record(log: Path) -> dict:
 
 
 def _usage(gateway_request_id: str) -> GatewayUsage:
-    return GatewayUsage(gateway_request_id=gateway_request_id, provider="p", provider_request_id="gen-7", billing_units=3, cost_usd=Decimal("0.0003"))
+    return GatewayUsage(
+        gateway_request_id=gateway_request_id, provider="p", provider_request_id="gen-7", billing_units=3, cost_usd=Decimal("0.0003")
+    )
 
 
 # --- Causes captured where the host's failure originates ----------------------------------------------------------
@@ -61,10 +63,17 @@ def test_a_host_transport_failure_carries_its_class_and_errno(monkeypatch) -> No
     request = GatewayRequest(method="POST", url="http://127.0.0.1:9/v1/responses", headers={}, payload={})
     with pytest.raises(GatewayHttpError) as caught:
         UrllibGatewayTransport().post_json(request)
-    assert caught.value.failure == {"kind": "transport", "class": "URLError", "cause": "ConnectionRefusedError", "errno": errno.ECONNREFUSED}
+    assert caught.value.failure == {
+        "kind": "transport",
+        "class": "URLError",
+        "cause": "ConnectionRefusedError",
+        "errno": errno.ECONNREFUSED,
+    }
 
 
-@pytest.mark.parametrize(("body", "kind"), [("{not json", "gateway_invalid_json"), ("[1]", "gateway_non_object_json")], ids=["invalid", "array"])
+@pytest.mark.parametrize(
+    ("body", "kind"), [("{not json", "gateway_invalid_json"), ("[1]", "gateway_non_object_json")], ids=["invalid", "array"]
+)
 def test_an_unreadable_gateway_reply_names_why(body: str, kind: str) -> None:
     with pytest.raises(GatewayHttpError) as caught:
         _decode_gateway_json(body)
@@ -78,13 +87,28 @@ def test_an_unreadable_gateway_reply_names_why(body: str, kind: str) -> None:
         ({"gateway_usage": {"gateway_request_id": "", "provider": "p", "billing_units": 1, "cost_usd": "0.1"}}, "GATEWAY_USAGE_INVALID"),
         ({"gateway_usage": {"gateway_request_id": GW1, "provider": "p", "billing_units": 1}}, "GATEWAY_COST_MISSING"),
         ({"gateway_usage": {"gateway_request_id": GW1, "provider": "p", "billing_units": 1, "cost_usd": "0.1"}}, "OUTPUT_TEXT_MISSING"),
-        ({"gateway_usage": {"gateway_request_id": GW1, "provider": "p", "billing_units": 1, "cost_usd": "0.1"}, "output_text": "x", "id": 5}, "RESPONSE_ID_INVALID"),
         (
-            {"gateway_usage": {"gateway_request_id": GW1, "provider": "p", "billing_units": 1, "cost_usd": "0.1"}, "output_text": "x", "finish_reason": 3},
+            {
+                "gateway_usage": {"gateway_request_id": GW1, "provider": "p", "billing_units": 1, "cost_usd": "0.1"},
+                "output_text": "x",
+                "id": 5,
+            },
+            "RESPONSE_ID_INVALID",
+        ),
+        (
+            {
+                "gateway_usage": {"gateway_request_id": GW1, "provider": "p", "billing_units": 1, "cost_usd": "0.1"},
+                "output_text": "x",
+                "finish_reason": 3,
+            },
             "FINISH_REASON_INVALID",
         ),
         (
-            {"gateway_usage": {"gateway_request_id": GW1, "provider": "p", "billing_units": 1, "cost_usd": "0.1"}, "output_text": "x", "route_attempts": [{"x": 1}]},
+            {
+                "gateway_usage": {"gateway_request_id": GW1, "provider": "p", "billing_units": 1, "cost_usd": "0.1"},
+                "output_text": "x",
+                "route_attempts": [{"x": 1}],
+            },
             "ROUTE_ATTEMPTS_MALFORMED",
         ),
     ],
@@ -109,7 +133,9 @@ def test_the_gateway_facts_carry_the_host_cause_and_the_dropped_attempts_flag() 
 def test_a_host_failure_outside_the_gateway_names_its_audit_code_or_class() -> None:
     assert host_failure_facts(GatewayResponseError(CANARY, audit_code="OUTPUT_TEXT_MISSING")) == {"audit_code": "OUTPUT_TEXT_MISSING"}
     assert host_failure_facts(GatewayResponseError(CANARY, audit_code=CANARY)) == {"audit_code": "unrecognized"}
-    assert host_failure_facts(ConnectionResetError(errno.ECONNRESET, CANARY)) == {"exception": {"class": "ConnectionResetError", "errno": errno.ECONNRESET}}
+    assert host_failure_facts(ConnectionResetError(errno.ECONNRESET, CANARY)) == {
+        "exception": {"class": "ConnectionResetError", "errno": errno.ECONNRESET}
+    }
     assert host_failure_facts(GatewayHttpError(502, CANARY)) is None  # the Gateway facts carry it
 
 
@@ -177,7 +203,11 @@ def test_a_prompt_refusal_is_traced_with_an_allowlisted_reason(tmp_path) -> None
     log = _trace(tmp_path)
     log_prompt_refusal(session_id=SESSION, request_id="p1", reason="reservation")
     log_prompt_refusal(session_id=SESSION, request_id=CANARY, reason=CANARY)
-    records = [r["data"] for r in map(json.loads, log.read_text(encoding="utf-8").splitlines()) if r["location"] == "debug_trace.py:log_prompt_refusal"]
+    records = [
+        r["data"]
+        for r in map(json.loads, log.read_text(encoding="utf-8").splitlines())
+        if r["location"] == "debug_trace.py:log_prompt_refusal"
+    ]
     assert records == [
         {"session_id": SESSION, "request_id": "p1", "reason": "reservation"},
         {"session_id": SESSION, "request_id": "unrecognized", "reason": "unrecognized"},

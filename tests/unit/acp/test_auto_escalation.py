@@ -36,7 +36,9 @@ def test_a_turn_already_on_the_escalation_model_has_no_step() -> None:
 
 def test_a_stopped_first_model_falls_back_to_the_next_routable_one_but_never_to_the_current_model(monkeypatch) -> None:
     router = _router()
-    monkeypatch.setattr(auto_composition, "select_eligible_models", lambda snapshot, role: (GEMINI, OTHER) if role.value == "escalation" else ())
+    monkeypatch.setattr(
+        auto_composition, "select_eligible_models", lambda snapshot, role: (GEMINI, OTHER) if role.value == "escalation" else ()
+    )
     monkeypatch.setattr(auto_composition, "attachment_limits", lambda snapshot, model_id: _Limits(229376))
     router.stops.add(GEMINI)
     assert router.escalation_target(LUNA) == OTHER
@@ -255,7 +257,9 @@ def _escalation_binder(snapshot):
     from optimus_model_policy.binding import disclosure_key
     from tests.unit.optimus_gateway.model_policy_support import CAP, SHARED_SECRET
 
-    policy = RoutePolicy(snapshot=snapshot, disclosure_key=disclosure_key(SHARED_SECRET), model_id="us/idle", role="escalation", output_cap=CAP)
+    policy = RoutePolicy(
+        snapshot=snapshot, disclosure_key=disclosure_key(SHARED_SECRET), model_id="us/idle", role="escalation", output_cap=CAP
+    )
     return policy.capture(session_id="s", turn_seq=1, deliver_notice=Notices())
 
 
@@ -283,12 +287,13 @@ def test_an_escalation_binding_for_another_registry_snapshot_is_refused_before_a
     other = _escalation_only_snapshot(tmp_path, "another-snapshot")
     assert other.effective_hash != snapshot.effective_hash
     gateway = InProcessGateway(snapshot, ScriptedUpstream(["Answered."]))
-    AgentRunner(gateway_client=_client(gateway), model="us/idle").run(_request(tmp_path, ExecutionMode.CHAT), route_binder=_escalation_binder(other))
+    AgentRunner(gateway_client=_client(gateway), model="us/idle").run(
+        _request(tmp_path, ExecutionMode.CHAT), route_binder=_escalation_binder(other)
+    )
 
     [(status, body)] = gateway.replies
     assert status != 200 and "REGISTRY_HASH_MISMATCH" in str(body)
     assert gateway.upstream.calls == []
-
 
 
 # --- Only an interactive Auto turn is given the escalation ------------------------------------------------------------

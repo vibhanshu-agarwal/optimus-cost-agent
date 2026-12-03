@@ -55,7 +55,8 @@ def test_build_upstream_client_constructs_only_openai_compatible_upstream_class(
 )
 @pytest.mark.parametrize("search_key", [None, "tavily-key"])  # pragma: allowlist secret - fixed unit fixture
 def test_build_tool_dependencies_fails_closed_when_required_field_missing(
-    missing_field: str, search_key: str | None,
+    missing_field: str,
+    search_key: str | None,
 ) -> None:
     config = _openrouter_config(tavily_api_key=search_key, **{missing_field: None if missing_field != "tool_allowed_domains" else ()})
 
@@ -73,7 +74,8 @@ def test_build_tool_dependencies_fails_closed_when_required_field_missing(
 @pytest.mark.parametrize("search_key", [None, "tavily-key"])  # pragma: allowlist secret - fixed unit fixture
 def test_build_tool_dependencies_fails_closed_on_whitespace_required_fields(
     field: str,
-    value: object, search_key: str | None,
+    value: object,
+    search_key: str | None,
 ) -> None:
     assert build_tool_dependencies(_openrouter_config(tavily_api_key=search_key, **{field: value})) is None
 

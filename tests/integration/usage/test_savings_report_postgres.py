@@ -49,13 +49,21 @@ PASSWORD_ENV = "P128_CAPTURE_K3_PASSWORD"  # pragma: allowlist secret - an envir
 BOUNDARY_ENV = "P128_CAPTURE_K3_ACCOUNTING_ROOT"
 RUN_ENV = "P128_CAPTURE_K3_RUN_ID"
 SECRET = "p129-report-secret"  # pragma: allowlist secret - a synthetic Gateway key for in-process routes
-REFERENCES = ReferenceSet(version=1, references=tuple(
-    Reference(id=f"ref-{n}", display=f"Reference {n}", unit="usd_per_million_tokens",
-              prices=CategoryPrices(input="1", output="4", cached_input="0.1"), reasoning_billed_as_output=True,
-              reasoning_source=RuleSource(url="https://example.test/billing", quote="Reasoning is output.", fetched_on=date(2026, 11, 1)),
-              source=Source(url="https://example.test/prices", price_as_of=date(2026, 11, 1)))
-    for n in range(5)
-))
+REFERENCES = ReferenceSet(
+    version=1,
+    references=tuple(
+        Reference(
+            id=f"ref-{n}",
+            display=f"Reference {n}",
+            unit="usd_per_million_tokens",
+            prices=CategoryPrices(input="1", output="4", cached_input="0.1"),
+            reasoning_billed_as_output=True,
+            reasoning_source=RuleSource(url="https://example.test/billing", quote="Reasoning is output.", fetched_on=date(2026, 11, 1)),
+            source=Source(url="https://example.test/prices", price_as_of=date(2026, 11, 1)),
+        )
+        for n in range(5)
+    ),
+)
 
 
 @pytest.fixture(scope="module")
@@ -85,8 +93,7 @@ def scratch_database(released):
     with psycopg.connect(released["conninfo"], autocommit=True) as admin:
         admin.execute(f"CREATE DATABASE {name}")
     try:
-        yield (f"host={section['host']} port={section['port']} dbname={name} user={section['user']} "
-               f"password={released['password']}")
+        yield (f"host={section['host']} port={section['port']} dbname={name} user={section['user']} password={released['password']}")
     finally:
         with psycopg.connect(released["conninfo"], autocommit=True) as admin:
             admin.execute(f"DROP DATABASE {name} WITH (FORCE)")
@@ -99,11 +106,31 @@ def synthetic_references(monkeypatch):
 
 def _receipt(session: str, turn: str, attempt: str, *, cost: str = "0.0012", gw: str | None = None) -> StageReceipt:
     gw = gw or f"gw-{uuid.uuid4().hex}"
-    usage = GatewayUsage(gateway_request_id=gw, provider="openrouter", billing_units=1200, cost_usd=Decimal(cost),
-                         input_tokens=1000, output_tokens=200, cached_tokens=400, reasoning_tokens=0)
-    return StageReceipt(session_id=session, turn_id=turn, stage="planning", attempt_id=attempt, gateway_request_id=gw,
-                        outcome="completed", reported_cost_usd=Decimal(cost), recorded_at=AT, gateway_usage=usage,
-                        provider="openrouter", input_tokens=1000, output_tokens=200, cached_tokens=400)
+    usage = GatewayUsage(
+        gateway_request_id=gw,
+        provider="openrouter",
+        billing_units=1200,
+        cost_usd=Decimal(cost),
+        input_tokens=1000,
+        output_tokens=200,
+        cached_tokens=400,
+        reasoning_tokens=0,
+    )
+    return StageReceipt(
+        session_id=session,
+        turn_id=turn,
+        stage="planning",
+        attempt_id=attempt,
+        gateway_request_id=gw,
+        outcome="completed",
+        reported_cost_usd=Decimal(cost),
+        recorded_at=AT,
+        gateway_usage=usage,
+        provider="openrouter",
+        input_tokens=1000,
+        output_tokens=200,
+        cached_tokens=400,
+    )
 
 
 def _turn(capture: DurableCapture, session: str, turn: str, receipts: list[StageReceipt]) -> None:
@@ -149,35 +176,83 @@ def _stream(ledger: UsageStore, directory: Path, writer: str, payloads: list[dic
 
 def _contexts(ledger: UsageStore, directory: Path, session: str, selections: dict[str, tuple[str, str]]) -> Frontier:
     """Each turn's Auto/fixed context, as the host records it in the turn's own epoch: turn -> (epoch ID, selection)."""
-    return _stream(ledger, directory, "host", [
-        {"kind": uc.TURN_REPORT_CONTEXT, "at": AT.isoformat(), "epoch_id": epoch_id, "session_id": session,
-         "turn_id": turn, "selection": selection, "registry_hash": None, "strategy": None}
-        for turn, (epoch_id, selection) in selections.items()
-    ])
+    return _stream(
+        ledger,
+        directory,
+        "host",
+        [
+            {
+                "kind": uc.TURN_REPORT_CONTEXT,
+                "at": AT.isoformat(),
+                "epoch_id": epoch_id,
+                "session_id": session,
+                "turn_id": turn,
+                "selection": selection,
+                "registry_hash": None,
+                "strategy": None,
+            }
+            for turn, (epoch_id, selection) in selections.items()
+        ],
+    )
 
 
 def _gateway_evidence(ledger: UsageStore, directory: Path, receipts: list[StageReceipt]) -> None:
-    _stream(ledger, directory, "gateway", [
-        payload for r in receipts for payload in (
-            {"kind": uc.GATEWAY_ATTEMPT_INTENT, "at": AT.isoformat(), "gateway_request_id": r.gateway_request_id,
-             "host_request_id": r.attempt_id, "attempt": 1, "route": None},
-            {"kind": uc.GATEWAY_ATTEMPT_OUTCOME, "at": AT.isoformat(), "gateway_request_id": r.gateway_request_id, "attempt": 1,
-             "outcome": "completed", "http_status": None, "cost_usd": None, "billing_units": None, "intent_confirmed": True})
-    ])
+    _stream(
+        ledger,
+        directory,
+        "gateway",
+        [
+            payload
+            for r in receipts
+            for payload in (
+                {
+                    "kind": uc.GATEWAY_ATTEMPT_INTENT,
+                    "at": AT.isoformat(),
+                    "gateway_request_id": r.gateway_request_id,
+                    "host_request_id": r.attempt_id,
+                    "attempt": 1,
+                    "route": None,
+                },
+                {
+                    "kind": uc.GATEWAY_ATTEMPT_OUTCOME,
+                    "at": AT.isoformat(),
+                    "gateway_request_id": r.gateway_request_id,
+                    "attempt": 1,
+                    "outcome": "completed",
+                    "http_status": None,
+                    "cost_usd": None,
+                    "billing_units": None,
+                    "intent_confirmed": True,
+                },
+            )
+        ],
+    )
 
 
 def _report(ledger: Any, session: str, **fields: Any) -> tuple[int, dict[str, Any]]:
-    request = urc.ReportRequest(**{"session_id": session, "turn_id": None, "reference_ids": None, "page_size": 100,
-                                   "cursor": None, "expected_turns": None, **fields})
-    return handle_usage_report_request(raw_body=urc.build_request(request), config=SimpleNamespace(usage_store=ledger, shared_secret=SECRET))
+    request = urc.ReportRequest(
+        **{
+            "session_id": session,
+            "turn_id": None,
+            "reference_ids": None,
+            "page_size": 100,
+            "cursor": None,
+            "expected_turns": None,
+            **fields,
+        }
+    )
+    return handle_usage_report_request(
+        raw_body=urc.build_request(request), config=SimpleNamespace(usage_store=ledger, shared_secret=SECRET)
+    )
 
 
 def _session() -> str:
     return f"p129-{uuid.uuid4().hex}"
 
 
-def _complete_turn(ledger: UsageStore, directory: Path, session: str, turn: str, *, selection: str = "auto",
-                   cost: str = "0.0012") -> tuple[Frontier, ...]:
+def _complete_turn(
+    ledger: UsageStore, directory: Path, session: str, turn: str, *, selection: str = "auto", cost: str = "0.0012"
+) -> tuple[Frontier, ...]:
     """A certified turn; returns the host frontiers that delivered it (its turn stream and its context stream)."""
     receipt = _receipt(session, turn, f"{uuid.uuid4().hex}:planning:1:1", cost=cost)
     capture = _capture(directory / "host")
@@ -198,8 +273,9 @@ def test_migration_002_upgrades_a_001_ledger_in_place_and_a_reader_never_migrate
         _ingest(old, capture)
 
     with pytest.raises(StoreError) as before:
-        UsageStore(scratch_database).report_facts(session, None, frontier=None, deadline=time.monotonic() + 5,
-                                                  max_attempts=10, max_turns=10)
+        UsageStore(scratch_database).report_facts(
+            session, None, frontier=None, deadline=time.monotonic() + 5, max_attempts=10, max_turns=10
+        )
     upgraded = UsageStore(scratch_database)
     instance = upgraded.migrate()
 
@@ -212,11 +288,14 @@ def test_migration_002_upgrades_a_001_ledger_in_place_and_a_reader_never_migrate
     assert status == 200 and body["session"]["attempts"] == 1 and body["session"]["known_usd"] == "0.0012"
 
 
-@pytest.mark.parametrize("statement", [
-    "UPDATE optimus_usage.price_snapshot SET body = '{}' WHERE snapshot_id = %s",
-    "DELETE FROM optimus_usage.price_snapshot WHERE snapshot_id = %s",
-    "TRUNCATE optimus_usage.price_snapshot",
-])
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE optimus_usage.price_snapshot SET body = '{}' WHERE snapshot_id = %s",
+        "DELETE FROM optimus_usage.price_snapshot WHERE snapshot_id = %s",
+        "TRUNCATE optimus_usage.price_snapshot",
+    ],
+)
 def test_snapshots_read_back_independently_keep_their_first_capture_and_are_immutable(released, store, tmp_path, statement):
     policy = SimpleNamespace(snapshot=compose_trusted_snapshot(packaged_defaults()))
     ids = []
@@ -234,8 +313,9 @@ def test_snapshots_read_back_independently_keep_their_first_capture_and_are_immu
 
     expected = {ids[0], *(r.snapshot_id for r in REFERENCES.references)}
     with psycopg.connect(released["conninfo"]) as conn:  # a new connection: durable readback only
-        rows = conn.execute("SELECT snapshot_id, kind, body FROM optimus_usage.price_snapshot WHERE snapshot_id = ANY(%s)",
-                            (sorted(expected),)).fetchall()
+        rows = conn.execute(
+            "SELECT snapshot_id, kind, body FROM optimus_usage.price_snapshot WHERE snapshot_id = ANY(%s)", (sorted(expected),)
+        ).fetchall()
         assert ids[0] == ids[1] and {row[0] for row in rows} == expected and len(rows) == len(expected)
         registry = next(row[2] for row in rows if row[1] == uc.REGISTRY_SNAPSHOT)
         routes = {m: e.route for m, e in policy.snapshot.policy.models.items()}
@@ -253,8 +333,12 @@ def test_the_report_charges_each_canonical_receipt_once_and_shows_aliases_and_co
     _turn(first, session, "t1", [original])
     _ingest(store, first)
     second = _capture(tmp_path / "b")  # another process replays the same Gateway request, and a contradiction
-    _turn(second, session, "t2", [_receipt(session, "t1", attempt + "x", gw=gw),
-                                  _receipt(session, "t1", attempt, cost="0.99", gw=f"gw-{uuid.uuid4().hex}")])
+    _turn(
+        second,
+        session,
+        "t2",
+        [_receipt(session, "t1", attempt + "x", gw=gw), _receipt(session, "t1", attempt, cost="0.99", gw=f"gw-{uuid.uuid4().hex}")],
+    )
     _ingest(store, second)
 
     status, body = _report(store, session, reference_ids=("ref-0",))  # one column group: the detail rows follow
@@ -384,8 +468,15 @@ def test_the_host_reads_a_report_over_real_http_through_the_production_transport
 
     session = _session()
     frontier = _complete_turn(store, tmp_path, session, "t1")
-    config = GatewayServiceConfig(bind_host="127.0.0.1", bind_port=0, shared_secret=SECRET, provider="openrouter",
-                                  provider_api_key="or-test", base_url="https://openrouter.ai/api/v1", usage_store=store)  # pragma: allowlist secret
+    config = GatewayServiceConfig(
+        bind_host="127.0.0.1",
+        bind_port=0,
+        shared_secret=SECRET,
+        provider="openrouter",
+        provider_api_key="or-test",
+        base_url="https://openrouter.ai/api/v1",
+        usage_store=store,
+    )  # pragma: allowlist secret
     server = serve_gateway(config=config)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -393,10 +484,14 @@ def test_the_host_reads_a_report_over_real_http_through_the_production_transport
     payload = json.loads(urc.build_request(urc.ReportRequest(session, None, None, 100, None, 1, frontier)))
     try:
         body = GatewayClient(settings=OptimusGatewaySettings(gateway_url=url, optimus_api_key=SECRET)).post_observability_json(
-            path=urc.PATH, payload=payload)
+            path=urc.PATH, payload=payload
+        )
         with pytest.raises(GatewayHttpError) as refused:
-            GatewayClient(settings=OptimusGatewaySettings(gateway_url=url, optimus_api_key="wrong")).post_observability_json(  # pragma: allowlist secret
-                path=urc.PATH, payload=payload)
+            GatewayClient(
+                settings=OptimusGatewaySettings(gateway_url=url, optimus_api_key="wrong")
+            ).post_observability_json(  # pragma: allowlist secret
+                path=urc.PATH, payload=payload
+            )
     finally:
         server.shutdown()
         server.server_close()
@@ -434,15 +529,20 @@ def test_the_host_reads_a_report_from_a_gateway_process_that_alone_holds_the_led
     section, root, run_id, literal = boundary
     key = secrets_module.token_hex(16)
     environ = {k: v for k, v in os.environ.items() if k != PASSWORD_ENV}
-    child = subprocess.Popen([sys.executable, "-c", _GATEWAY_CHILD, str(root), key, json.dumps(section), run_id, literal],
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environ)
+    child = subprocess.Popen(
+        [sys.executable, "-c", _GATEWAY_CHILD, str(root), key, json.dumps(section), run_id, literal],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=environ,
+    )
     try:
         ready = json.loads(_ready_line(child))
         client = GatewayClient(settings=OptimusGatewaySettings(gateway_url=f"http://127.0.0.1:{ready['port']}", optimus_api_key=key))
-        capabilities = urc.validate_capabilities(client.post_observability_json(
-            path=urc.PATH, payload=json.loads(urc.build_request(None))))
+        capabilities = urc.validate_capabilities(client.post_observability_json(path=urc.PATH, payload=json.loads(urc.build_request(None))))
         body = client.post_observability_json(
-            path=urc.PATH, payload=json.loads(urc.build_request(urc.ReportRequest(_session(), None, None, 10, None, None))))
+            path=urc.PATH, payload=json.loads(urc.build_request(urc.ReportRequest(_session(), None, None, 10, None, None)))
+        )
     finally:
         child.terminate()
         try:
@@ -504,10 +604,13 @@ class _Slowed:
         return self.conn.execute(sql, *args)
 
 
-@pytest.mark.parametrize(("pause", "once"), [
-    (0.9, False),  # every statement is shorter than the budget; together they outrun it
-    (30, True),  # one statement would outrun it alone
-])
+@pytest.mark.parametrize(
+    ("pause", "once"),
+    [
+        (0.9, False),  # every statement is shorter than the budget; together they outrun it
+        (30, True),  # one statement would outrun it alone
+    ],
+)
 def test_the_whole_read_ends_within_the_report_budget(store, tmp_path, monkeypatch, pause, once):
     session = _session()
     _complete_turn(store, tmp_path, session, "t1")
@@ -523,16 +626,21 @@ def test_the_whole_read_ends_within_the_report_budget(store, tmp_path, monkeypat
     assert refused == urc.error_body("REPORT_TIMEOUT") and elapsed < 1.5  # cancelled at the deadline, not after
     with psycopg.connect(store._conninfo) as conn:  # nothing of the expired read keeps running in the database
         deadline = time.monotonic() + 5
-        while conn.execute("SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep%%' AND pid <> pg_backend_pid()").fetchone()[0]:
+        while conn.execute(
+            "SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep%%' AND pid <> pg_backend_pid()"
+        ).fetchone()[0]:
             assert time.monotonic() < deadline, "an expired report statement is still running"
             time.sleep(0.1)
 
 
-@pytest.mark.parametrize("frontier", [
-    lambda host, context: (),  # empty: proves nothing
-    lambda host, context: (context,),  # the receipt's own stream is not covered
-    lambda host, context: (host, context, (uuid.uuid4().hex, 0)),  # a stream this ledger never saw, at sequence zero
-])
+@pytest.mark.parametrize(
+    "frontier",
+    [
+        lambda host, context: (),  # empty: proves nothing
+        lambda host, context: (context,),  # the receipt's own stream is not covered
+        lambda host, context: (host, context, (uuid.uuid4().hex, 0)),  # a stream this ledger never saw, at sequence zero
+    ],
+)
 def test_a_frontier_that_does_not_cover_the_scope_is_never_definitive(store, tmp_path, frontier):
     session = _session()
     host, context = _complete_turn(store, tmp_path, session, "t1")
@@ -570,8 +678,11 @@ def test_the_hosts_own_context_and_report_scope_make_a_delivered_turn_definitive
     status, body = _report(store, session, expected_turns=expected_turns, frontier=frontier)
 
     assert status == 200 and expected_turns == 1 and body["session"]["definitive"], body["session"]["reasons"]
-    assert body["attribution"] == {"auto_turns": int(selection == "auto"), "fixed_turns": int(selection == "fixed"),
-                                   "unattributed_turns": 0}
+    assert body["attribution"] == {
+        "auto_turns": int(selection == "auto"),
+        "fixed_turns": int(selection == "fixed"),
+        "unattributed_turns": 0,
+    }
     assert body["auto"]["definitive"] and body["auto"]["attempts"] == int(selection == "auto")
     columns = body["comparisons"]["columns"]
     assert all(c["complete"] is (selection == "auto") for c in columns), "only an Auto turn is compared"
@@ -595,7 +706,6 @@ def test_session_less_overhead_on_the_hosts_stream_is_unallocated_not_charged_to
 
     assert status == 200 and body["unallocated"] == {"known_usd": "0.0005", "attempts": 1, "unknown_attempts": 0}
     assert body["session"]["known_usd"] == "0.0012" and body["session"]["attempts"] == 1
-
 
 
 def test_overhead_before_a_sessions_first_turn_is_still_shown_unallocated(store, tmp_path):

@@ -12,7 +12,9 @@ from collections.abc import Iterable
 from context_engine.memory_contracts import ContinuationCheckpoint
 
 
-def predecessor(checkpoints: Iterable[ContinuationCheckpoint], *, project: str, branch: str, worktree: str) -> ContinuationCheckpoint | None:
+def predecessor(
+    checkpoints: Iterable[ContinuationCheckpoint], *, project: str, branch: str, worktree: str
+) -> ContinuationCheckpoint | None:
     eligible = [checkpoint for checkpoint in checkpoints if checkpoint.project == project]
 
     def latest(candidates: list[ContinuationCheckpoint]) -> ContinuationCheckpoint | None:

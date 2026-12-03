@@ -92,6 +92,7 @@ class IterationState(BaseModel):
     :ivar human_halt_requested: Indicates whether a halt has been requested by a human.
     :type human_halt_requested: bool
     """
+
     model_config = ConfigDict(frozen=True)
 
     run_id: str = Field(min_length=1)

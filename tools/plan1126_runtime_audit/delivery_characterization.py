@@ -95,8 +95,7 @@ _COVERAGE_FIELDS = (
 _COVERAGE_OWNER = "P11-FEAT-ACP-RUNTIME-HARDENING"
 _SCOPE_OUTS = {
     "final_delivery": (
-        "These H4 scenarios execute start_response_send and never start_terminal_message, "
-        "so terminal-message states are unreachable.",
+        "These H4 scenarios execute start_response_send and never start_terminal_message, so terminal-message states are unreachable.",
         "G5 terminal-message characterization",
     ),
     "send_state": (
@@ -104,8 +103,7 @@ _SCOPE_OUTS = {
         "G4 per-group transient-state observation review",
     ),
     "settlement": (
-        "The reviewed _placeholder_settlement two-branch producer does not emit cancelled, "
-        "failed, or rejected.",
+        "The reviewed _placeholder_settlement two-branch producer does not emit cancelled, failed, or rejected.",
         "G4 per-group settlement-producer review",
     ),
 }
@@ -224,11 +222,13 @@ class _TransitionAuthority:
         def record(phase: DeliveryPhase, operation: str, authority_name: str) -> None:
             if phase in seen:
                 return
-            operations.append(ScheduleOperation(
-                phase=phase,
-                operation=operation,
-                citation=self.definition_citations[authority_name],
-            ))
+            operations.append(
+                ScheduleOperation(
+                    phase=phase,
+                    operation=operation,
+                    citation=self.definition_citations[authority_name],
+                )
+            )
             seen.add(phase)
 
         mode = seed % 8
@@ -362,11 +362,7 @@ class _TransitionAuthority:
             send_key=lease.send_key,
             owner=turn,
             source_future=future,
-            prepare_error=(
-                RuntimeError("content-free preparation failure")
-                if scenario == "preparation-failure"
-                else None
-            ),
+            prepare_error=(RuntimeError("content-free preparation failure") if scenario == "preparation-failure" else None),
         )
         writer.submit(item)
         record(
@@ -405,11 +401,7 @@ class _TransitionAuthority:
         record(
             DeliveryPhase.PUBLICATION,
             f"primary_completion_{outcome.value}_{scenario}",
-            (
-                "DedicatedOutboundWriter._process_item"
-                if scenario == "transport-teardown"
-                else "TurnControl.publish_authoritative"
-            ),
+            ("DedicatedOutboundWriter._process_item" if scenario == "transport-teardown" else "TurnControl.publish_authoritative"),
         )
 
         if mode == 6:
@@ -431,9 +423,15 @@ class _TransitionAuthority:
         snapshot = adapter._placeholder_settlement(  # noqa: SLF001
             None, SimpleNamespace(turn_control=turn)
         )
-        conversation = ConversationState(ConversationSanitizer(ConversationSanitizerInputs(
-            known_secrets=(), path_aliases=(), known_pii=(),
-        )))
+        conversation = ConversationState(
+            ConversationSanitizer(
+                ConversationSanitizerInputs(
+                    known_secrets=(),
+                    path_aliases=(),
+                    known_pii=(),
+                )
+            )
+        )
         decision = conversation.prepare_commit(
             1,
             sanitized_user_prompt="h4-content-free-user",
@@ -443,15 +441,14 @@ class _TransitionAuthority:
             effect_state=EffectState(snapshot.effect_state.value),
         )
         should_commit = outcome is SendOutcome.FLUSHED and scenario not in {
-            "session-cancel-before-protocol-write", "transport-teardown",
+            "session-cancel-before-protocol-write",
+            "transport-teardown",
         }
         if should_commit:
             conversation.commit_after_final_flush(decision)
         primary_conversation_record_count = len(conversation.records)
         conversation_commit = (
-            ConversationCommit.COMMITTED
-            if decision.turn_seq in conversation.records
-            else ConversationCommit.NOT_COMMITTED
+            ConversationCommit.COMMITTED if decision.turn_seq in conversation.records else ConversationCommit.NOT_COMMITTED
         )
         record(
             DeliveryPhase.CONVERSATION_COMMIT,
@@ -490,9 +487,13 @@ def _pinned_settlement_annotation_variant(path: str, symbol: str, before: bytes,
     """Allow only the reviewed typing variant; historical citations remain historical."""
     if path != "src/optimus/acp/lifecycle.py" or symbol != "TurnControl.current_settlement_fields":
         return False
-    if hashlib.sha256(before).hexdigest() != "17e2528e78be770458e6c8ef40204aff4766fb8219886ca0de0e5d7e9fdbee59":  # pragma: allowlist secret - nonsecret frozen historical source-segment digest
+    if (
+        hashlib.sha256(before).hexdigest() != "17e2528e78be770458e6c8ef40204aff4766fb8219886ca0de0e5d7e9fdbee59"
+    ):  # pragma: allowlist secret - nonsecret frozen historical source-segment digest
         return False
-    if hashlib.sha256(local).hexdigest() != "7ec7a37602569310b5913b130f44bf436c84d5052015f086e824a2525106bba8":  # pragma: allowlist secret - nonsecret reviewed annotation-only source-segment digest
+    if (
+        hashlib.sha256(local).hexdigest() != "7ec7a37602569310b5913b130f44bf436c84d5052015f086e824a2525106bba8"
+    ):  # pragma: allowlist secret - nonsecret reviewed annotation-only source-segment digest
         return False
     old = b"def current_settlement_fields(self) -> dict[str, object]:"
     new = b"def current_settlement_fields(self) -> _SettlementFields:"
@@ -544,8 +545,7 @@ def derive_transition_authority(
     writer_path = "src/optimus/acp/outbound_writer.py"
     writer_text = merged.read_text(writer_path)
     if historical_writer and any(
-        hashlib.sha256(text.encode("utf-8")).hexdigest() != _H4_WRITER_DIGEST
-        for text in (writer_text, overlay.read_text(writer_path))
+        hashlib.sha256(text.encode("utf-8")).hexdigest() != _H4_WRITER_DIGEST for text in (writer_text, overlay.read_text(writer_path))
     ):
         raise ValueError(f"production transition authority bytes drifted for {writer_path}: untrusted historical H4 writer source")
 
@@ -554,10 +554,19 @@ def derive_transition_authority(
         "src/optimus/acp/lifecycle.py": {
             "DirectiveKind": None,
             "TurnControl": {
-                "__init__", "current_settlement_fields", "register_operations", "try_start",
-                "complete_directive", "request_session_cancel", "seal_final_delivery",
-                "start_terminal_message", "start_response_send", "claim_write_started",
-                "publish_authoritative", "send_slot", "request_transport_teardown",
+                "__init__",
+                "current_settlement_fields",
+                "register_operations",
+                "try_start",
+                "complete_directive",
+                "request_session_cancel",
+                "seal_final_delivery",
+                "start_terminal_message",
+                "start_response_send",
+                "claim_write_started",
+                "publish_authoritative",
+                "send_slot",
+                "request_transport_teardown",
                 "_apply_send_consequence_locked",
                 "_recompute_effect_and_cost_locked",
             },
@@ -583,12 +592,23 @@ def derive_transition_authority(
         for node in tree.body:
             if path == _SETTLEMENT_PATH and isinstance(node, ast.ClassDef) and node.name in _VOCABULARY_NAMES:
                 segments[node.name] = (segment(node), node.lineno)
-            if path == _SETTLEMENT_PATH and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in {
-                "_send_outcome_to_delivery_value", "final_delivery_for_outcome",
-                "rpc_response_delivery_for_outcome", "compute_effect_state",
-            }:
+            if (
+                path == _SETTLEMENT_PATH
+                and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name
+                in {
+                    "_send_outcome_to_delivery_value",
+                    "final_delivery_for_outcome",
+                    "rpc_response_delivery_for_outcome",
+                    "compute_effect_state",
+                }
+            ):
                 segments[node.name] = (segment(node), node.lineno)
-            if path == "src/optimus/acp/outbound_writer.py" and isinstance(node, ast.FunctionDef) and node.name == "classify_physical_outcome":
+            if (
+                path == "src/optimus/acp/outbound_writer.py"
+                and isinstance(node, ast.FunctionDef)
+                and node.name == "classify_physical_outcome"
+            ):
                 segments[node.name] = (segment(node), node.lineno)
             class_requests = selected_methods.get(path, {})
             if isinstance(node, ast.ClassDef) and node.name in class_requests:
@@ -614,13 +634,15 @@ def derive_transition_authority(
             raise ValueError(f"production transition authority bytes drifted for {path}")
         for symbol, segment in before_bytes.items():
             if local_bytes[symbol] != segment and not _pinned_settlement_annotation_variant(
-                path, symbol, segment, local_bytes[symbol],
+                path,
+                symbol,
+                segment,
+                local_bytes[symbol],
             ):
                 raise ValueError(f"production transition authority bytes drifted for {path}")
-        definition_citations.update({
-            name: f"{path}:{line}:{name}#sha256:{hashlib.sha256(segment).hexdigest()}"
-            for name, (segment, line) in before.items()
-        })
+        definition_citations.update(
+            {name: f"{path}:{line}:{name}#sha256:{hashlib.sha256(segment).hexdigest()}" for name, (segment, line) in before.items()}
+        )
 
     from optimus.acp.conversation import (
         ConversationOutcome,
@@ -646,8 +668,13 @@ def derive_transition_authority(
 
     vocabulary = derive_delivery_vocabulary(merged, overlay)
     for enum_type in (
-        SendState, SendOutcome, Settlement, FinalDelivery, RpcResponseDelivery,
-        ConversationCommit, EffectState,
+        SendState,
+        SendOutcome,
+        Settlement,
+        FinalDelivery,
+        RpcResponseDelivery,
+        ConversationCommit,
+        EffectState,
     ):
         if {member.name: member.value for member in enum_type} != vocabulary[enum_type.__name__]:
             raise ValueError(f"loaded production {enum_type.__name__} does not match immutable source")
@@ -729,8 +756,11 @@ def delivery_schedule_observations(
         raise ValueError("H4 schedules require a complete classified production-derived inventory")
     literal_observations = tuple(
         _observe(
-            seed, seed_source="frozen-literal", anchor_commit=anchor_commit,
-            vocabulary=vocabulary, transition_authority=transition_authority,
+            seed,
+            seed_source="frozen-literal",
+            anchor_commit=anchor_commit,
+            vocabulary=vocabulary,
+            transition_authority=transition_authority,
         )
         for seed in frozen
     )
@@ -761,21 +791,19 @@ def _coverage_assessments(
             raise ValueError(f"missing coverage values require an owned scope-out for {field_name}")
         if not missing_values and scope_out is not None:
             raise ValueError(f"obsolete coverage scope-out for {field_name}")
-        assessments.append(VocabularyCoverageAssessment(
-            field_name=field_name,
-            type_name=type_name,
-            vocabulary_values=vocabulary_values,
-            observed_values=observed_values,
-            missing_values=missing_values,
-            status=(
-                CoverageAssessmentStatus.SCOPED_OUT
-                if missing_values
-                else CoverageAssessmentStatus.FULLY_OBSERVED
-            ),
-            reason=scope_out[0] if scope_out else None,
-            owner=_COVERAGE_OWNER if scope_out else None,
-            next_gate=scope_out[1] if scope_out else None,
-        ))
+        assessments.append(
+            VocabularyCoverageAssessment(
+                field_name=field_name,
+                type_name=type_name,
+                vocabulary_values=vocabulary_values,
+                observed_values=observed_values,
+                missing_values=missing_values,
+                status=(CoverageAssessmentStatus.SCOPED_OUT if missing_values else CoverageAssessmentStatus.FULLY_OBSERVED),
+                reason=scope_out[0] if scope_out else None,
+                owner=_COVERAGE_OWNER if scope_out else None,
+                next_gate=scope_out[1] if scope_out else None,
+            )
+        )
     return tuple(assessments)
 
 
@@ -794,25 +822,23 @@ def _constant_metadata_notes() -> tuple[ConstantMetadataNote, ...]:
             field_name="complete",
             constant_value=True,
             claim_status=MetadataClaimStatus.NOT_A_VOCABULARY_CLAIM,
-            reason=(
-                "Complete means closed observation-record shape only; it is not a settled-vocabulary "
-                "coverage claim."
-            ),
+            reason=("Complete means closed observation-record shape only; it is not a settled-vocabulary coverage claim."),
         ),
         ConstantMetadataNote(
             field_name="contradiction",
             constant_value=None,
             claim_status=MetadataClaimStatus.NOT_A_VOCABULARY_CLAIM,
-            reason=(
-                "Contradiction belongs to the static contradiction search; no schedule row executes a "
-                "contradictory site."
-            ),
+            reason=("Contradiction belongs to the static contradiction search; no schedule row executes a contradictory site."),
         ),
     )
 
 
 def build_h4_audit_artifact(
-    *, merged: SourceTree, overlay: SourceTree, merged_commit: str, overlay_commit: str,
+    *,
+    merged: SourceTree,
+    overlay: SourceTree,
+    merged_commit: str,
+    overlay_commit: str,
     replay: "SealedObservations",
 ) -> AuditArtifact:
     """Rebuild the historical H4 record from SEALED delivery rows. Runs NO probe.
@@ -828,9 +854,7 @@ def build_h4_audit_artifact(
     sites = discover_delivery_sites(merged, overlay=overlay)
     observations = replay.delivery
     citations = tuple(sorted(_citation(site) for site in sites))
-    contradictory_citations = tuple(sorted(
-        _citation(site) for site in sites if site.classification is Classification.CONTRADICTORY
-    ))
+    contradictory_citations = tuple(sorted(_citation(site) for site in sites if site.classification is Classification.CONTRADICTORY))
     inventory_digest = _canonical_digest([site.to_dict() for site in sites])
     schedule_digest = _canonical_digest([observation.to_dict() for observation in observations])
     counts = Counter(observation.classification.value for observation in observations)
@@ -890,24 +914,25 @@ def build_h4_audit_artifact(
         {(site.classification, site.baseline_scope) for site in sites},
         key=lambda item: (item[0].value, item[1].value),
     ):
-        group = tuple(
-            site for site in sites
-            if site.classification is classification and site.baseline_scope is scope
+        group = tuple(site for site in sites if site.classification is classification and site.baseline_scope is scope)
+        findings.append(
+            Finding(
+                finding_id=f"H4-{classification.value}-{scope.value}",
+                subject=f"H4 delivery sites classified {classification.value} with {scope.value} lineage",
+                classification=classification,
+                baseline_scope=scope,
+                symbols=tuple(_citation(site) for site in group),
+                evidence=(
+                    EvidenceReference(
+                        f"H4-SITES-{classification.value}-{scope.value}",
+                        scope,
+                        _canonical_digest([site.to_dict() for site in group]),
+                    ),
+                ),
+                owner="Plan 11.26 / P11-FEAT-ZED-RESUME for baseline reconciliation",
+                ruling="Recorded as audit evidence; Plan 11.26 performs no production repair.",
+            )
         )
-        findings.append(Finding(
-            finding_id=f"H4-{classification.value}-{scope.value}",
-            subject=f"H4 delivery sites classified {classification.value} with {scope.value} lineage",
-            classification=classification,
-            baseline_scope=scope,
-            symbols=tuple(_citation(site) for site in group),
-            evidence=(EvidenceReference(
-                f"H4-SITES-{classification.value}-{scope.value}",
-                scope,
-                _canonical_digest([site.to_dict() for site in group]),
-            ),),
-            owner="Plan 11.26 / P11-FEAT-ZED-RESUME for baseline reconciliation",
-            ruling="Recorded as audit evidence; Plan 11.26 performs no production repair.",
-        ))
     return AuditArtifact(
         schema_version="plan-11-26-runtime-audit-v1",
         merged_commit=merged_commit,

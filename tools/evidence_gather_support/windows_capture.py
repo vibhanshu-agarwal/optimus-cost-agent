@@ -125,11 +125,7 @@ def enumerate_top_level_windows() -> tuple[WindowCandidate, ...]:
 
 def resolve_unique_visible_window(*, expected_pid: int) -> WindowCandidate:
     expected = int(expected_pid)
-    candidates = [
-        item
-        for item in enumerate_top_level_windows()
-        if item.visible and item.pid == expected
-    ]
+    candidates = [item for item in enumerate_top_level_windows() if item.visible and item.pid == expected]
     if not candidates:
         # Distinguish "no windows at all for PID" from "windows exist for other PIDs".
         others = [item for item in enumerate_top_level_windows() if item.visible]

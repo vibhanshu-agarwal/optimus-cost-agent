@@ -130,7 +130,12 @@ def make_turn(alphabet: str, turn_bytes: int, seq: int) -> ConversationTurn:
 
 def approval_facts(seq: int, count: int) -> tuple[ApprovalFact, ...]:
     return tuple(
-        ApprovalFact(turn_seq=seq, artifact_hash=_artifact_hash(seq * 1000 + index), decision=ApprovalDecision.GRANTED, scope=(f"src/module_{seq}.py",))
+        ApprovalFact(
+            turn_seq=seq,
+            artifact_hash=_artifact_hash(seq * 1000 + index),
+            decision=ApprovalDecision.GRANTED,
+            scope=(f"src/module_{seq}.py",),
+        )
         for index in range(count)
     )
 
@@ -151,9 +156,9 @@ def build_state(
     """An attached session holding about `target_bytes` of canonical history, built in linear time
     through the state's own commit path (a decision per record, as a finished turn commits)."""
     state = AttachedConversationState(sanitizer(), source_max_bytes=source_max_bytes, record_reservation_bytes=record_reservation_bytes)
-    per_turn = len(render_conversation_envelope({1: make_turn(alphabet, turn_bytes, 1), 2: make_turn(alphabet, turn_bytes, 2)}).encode()) - len(
-        render_conversation_envelope({1: make_turn(alphabet, turn_bytes, 1)}).encode()
-    )
+    per_turn = len(
+        render_conversation_envelope({1: make_turn(alphabet, turn_bytes, 1), 2: make_turn(alphabet, turn_bytes, 2)}).encode()
+    ) - len(render_conversation_envelope({1: make_turn(alphabet, turn_bytes, 1)}).encode())
     turns = max(1, round(target_bytes / per_turn))
     approvals: dict[int, tuple[ApprovalFact, ...]] = {}
     for seq in range(1, turns + 1):
@@ -288,7 +293,9 @@ class EngineFixture:
 
 
 def snapshot_of(state: ConversationState, approvals: Mapping[int, Sequence[ApprovalFact]]) -> HistorySnapshot:
-    return make_history_snapshot(session_key="measure", generation=state.generation, records=state.records, approvals=approvals, sanitizer=state.sanitizer)
+    return make_history_snapshot(
+        session_key="measure", generation=state.generation, records=state.records, approvals=approvals, sanitizer=state.sanitizer
+    )
 
 
 def turn_pipeline(
@@ -320,7 +327,14 @@ def turn_pipeline(
     if not view.available:
         # The host's own rule: the full history when the floor probe fits, else a refusal.
         if probe_floor(state.records, prompt) > CONVERSATION_MAX_BYTES:
-            return {"available": False, "reason": reason, "fallback": "refused", "maintenance_calls": summarizer.calls, "envelope_bytes": 0, "checkpoint": None}
+            return {
+                "available": False,
+                "reason": reason,
+                "fallback": "refused",
+                "maintenance_calls": summarizer.calls,
+                "envelope_bytes": 0,
+                "checkpoint": None,
+            }
         view, fallback = full_history_view(snapshot), True
     envelope = render_context_view(snapshot, view)
     selection = build_selection_text(prompt, snapshot, view)
@@ -348,7 +362,9 @@ def turn_pipeline(
 # --- D2: storage, memory, time and boundaries -------------------------------------------------------
 
 
-def history_scaling(alphabets: Sequence[str], sizes_kib: Sequence[int], strategies: Sequence[str], fixture: EngineFixture) -> list[dict[str, Any]]:
+def history_scaling(
+    alphabets: Sequence[str], sizes_kib: Sequence[int], strategies: Sequence[str], fixture: EngineFixture
+) -> list[dict[str, Any]]:
     """Per alphabet and size: retained memory of the history, then each strategy's whole-turn peak
     and time. `copy_factor` is the turn peak over the canonical history bytes."""
     rows = []
@@ -381,7 +397,9 @@ def history_scaling(alphabets: Sequence[str], sizes_kib: Sequence[int], strategi
     return rows
 
 
-def run_sessions_together(sessions: Sequence[tuple[AttachedConversationState, Mapping[int, Sequence[ApprovalFact]]]], fixture: EngineFixture) -> list[str]:
+def run_sessions_together(
+    sessions: Sequence[tuple[AttachedConversationState, Mapping[int, Sequence[ApprovalFact]]]], fixture: EngineFixture
+) -> list[str]:
     """One compaction turn per session, all released at once on their own threads. Returns the
     type of every failure (a turn that raised, or a thread still running after its deadline)."""
     barrier = threading.Barrier(len(sessions))
@@ -425,14 +443,18 @@ def concurrency(alphabet: str, size_kib: int, levels: Sequence[int], fixture: En
 def _attached(history: Mapping[int, ConversationTurn], *, source_max_bytes: int, reservation: int) -> AttachedConversationState:
     state = AttachedConversationState(sanitizer(), source_max_bytes=source_max_bytes, record_reservation_bytes=reservation)
     for seq, record in history.items():
-        state.commit_after_final_flush(CommitDecision(commit=True, turn_seq=seq, projected_bytes=0, closes_cap=False, crosses_warning=False, record=record))
+        state.commit_after_final_flush(
+            CommitDecision(commit=True, turn_seq=seq, projected_bytes=0, closes_cap=False, crosses_warning=False, record=record)
+        )
     return state
 
 
 def _absent(history: Mapping[int, ConversationTurn]) -> ConversationState:
     state = ConversationState(sanitizer())
     for seq, record in history.items():
-        state.commit_after_final_flush(CommitDecision(commit=True, turn_seq=seq, projected_bytes=0, closes_cap=False, crosses_warning=False, record=record))
+        state.commit_after_final_flush(
+            CommitDecision(commit=True, turn_seq=seq, projected_bytes=0, closes_cap=False, crosses_warning=False, record=record)
+        )
     return state
 
 
@@ -550,7 +572,14 @@ def protected_growth_check(facts: int, ratio: Decimal, allocation: int) -> dict[
         )  # fmt: skip
         return {"turns": turns, "available": result.available, "reason": result.reason}
 
-    return {"facts_per_turn": facts, "ratio": str(ratio), "history_tokens": allocation, "computed_most": most, "at_most": view(most), "one_more": view(most + 1)}
+    return {
+        "facts_per_turn": facts,
+        "ratio": str(ratio),
+        "history_tokens": allocation,
+        "computed_most": most,
+        "at_most": view(most),
+        "one_more": view(most + 1),
+    }
 
 
 def huge_anchor(sizes_kib: Sequence[int], fixture: EngineFixture) -> list[dict[str, Any]]:
@@ -630,7 +659,10 @@ def chunk_capacity(proposal: Mapping[str, Any], ratio: Decimal = Decimal("1")) -
     summary_bytes = summary_max_bytes_for(summary_tokens, ratio)
     header_bytes, separator_bytes = len(PRIOR_SUMMARY_HEADER.encode("utf-8")), len(_SEPARATOR.encode("utf-8"))
     return {
-        "tokens": proposal["maintenance_input_tokens"] - _ceil_tokens(PRIOR_SUMMARY_HEADER, ratio) - summary_tokens - _ceil_tokens(_SEPARATOR, ratio),
+        "tokens": proposal["maintenance_input_tokens"]
+        - _ceil_tokens(PRIOR_SUMMARY_HEADER, ratio)
+        - summary_tokens
+        - _ceil_tokens(_SEPARATOR, ratio),
         "bytes": proposal["transient_max_bytes"] - header_bytes - summary_bytes - separator_bytes,
         "summary_max_bytes": summary_bytes,
     }
@@ -711,10 +743,19 @@ def _proposed_policy_rows_at(proposal: Mapping[str, Any], ratio: Decimal) -> dic
     rows["cold_rebuild_8kib_turns"] = row(cold, reading, state)
     seq = state.generation + 1
     state.commit_after_final_flush(
-        CommitDecision(commit=True, turn_seq=seq, projected_bytes=0, closes_cap=False, crosses_warning=False, record=make_turn("ascii", TURN_BYTES, seq))
+        CommitDecision(
+            commit=True,
+            turn_seq=seq,
+            projected_bytes=0,
+            closes_cap=False,
+            crosses_warning=False,
+            record=make_turn("ascii", TURN_BYTES, seq),
+        )
     )
     approvals[seq] = approval_facts(seq, 1)
-    steady, reading = measure(lambda: turn_pipeline(state, approvals, strategy="compaction", fixture=fixture, checkpoint=cold["checkpoint"]))
+    steady, reading = measure(
+        lambda: turn_pipeline(state, approvals, strategy="compaction", fixture=fixture, checkpoint=cold["checkpoint"])
+    )
     rows["steady_state_turn"] = row(steady, reading, state)
     capacity = chunk_capacity(proposal, ratio)
     binding_bytes = min(math.floor(Fraction(capacity["tokens"]) / Fraction(ratio)), capacity["bytes"])
@@ -742,7 +783,9 @@ def write_plan(path: str, content: str) -> str:
 def record_bytes(plan: str, completion: str = "Applied the approved plan.") -> int:
     """What the plan adds to the canonical history once committed (JSON escaping included)."""
     empty = len(render_conversation_envelope({}).encode("utf-8"))
-    turn = ConversationTurn(user_prompt="", plan_text=plan, completion_text=completion, outcome=ConversationOutcome.COMPLETED, effect_state=EffectState.COMPLETE)
+    turn = ConversationTurn(
+        user_prompt="", plan_text=plan, completion_text=completion, outcome=ConversationOutcome.COMPLETED, effect_state=EffectState.COMPLETE
+    )
     return len(render_conversation_envelope({1: turn}).encode("utf-8")) - empty
 
 
@@ -796,7 +839,9 @@ class _FinishGateway:
         return GatewayResponse(output_text=self.text, gateway_usage=usage, raw={}, finish_reason=self.finish)
 
 
-def completion_status(finishes: Sequence[str | None] = ("stop", "length", "content_filter", "error", None, "unexpected")) -> list[dict[str, Any]]:
+def completion_status(
+    finishes: Sequence[str | None] = ("stop", "length", "content_filter", "error", None, "unexpected"),
+) -> list[dict[str, Any]]:
     """How the real runner treats each provider finish status for a complete-looking plan or answer,
     per mode: whether the reply is used, and the stop reason. A missing status is left to the
     verified route contract at activation (spec 9.4), and is shown as the runner treats it today."""
@@ -807,10 +852,16 @@ def completion_status(finishes: Sequence[str | None] = ("stop", "length", "conte
     with tempfile.TemporaryDirectory(prefix="p12-limits-") as scratch:
         workspace = Path(scratch)
         (workspace / "a.py").write_text("x = 1\n", encoding="utf-8")
-        for mode, text in ((ExecutionMode.CHAT, "A complete answer."), (ExecutionMode.PLAN, "WRITE a.py\nx = 2\n"), (ExecutionMode.AGENT, "WRITE a.py\nx = 2\n")):
+        for mode, text in (
+            (ExecutionMode.CHAT, "A complete answer."),
+            (ExecutionMode.PLAN, "WRITE a.py\nx = 2\n"),
+            (ExecutionMode.AGENT, "WRITE a.py\nx = 2\n"),
+        ):
             for finish in finishes:
                 gateway = _FinishGateway(finish, text)
-                request = AgentRunRequest(run_id="measure:1", session_id="measure", task="Change a.py.", workspace_root=workspace, execution_mode=mode)
+                request = AgentRunRequest(
+                    run_id="measure:1", session_id="measure", task="Change a.py.", workspace_root=workspace, execution_mode=mode
+                )
                 result = AgentRunner(gateway_client=gateway, model="synthetic/model").run(request)
                 rows.append(
                     {
@@ -889,7 +940,14 @@ def adr003_trigger(usable_input: int, tier_target: int) -> int:
     return min(usable_input * 4 // 5, tier_target)
 
 
-def allocations(policy: Any, reserves: Mapping[str, int], fixed: Mapping[str, int], ratios: Sequence[Decimal], prompt_bytes: int, tier_targets: Sequence[int]) -> list[dict[str, Any]]:
+def allocations(
+    policy: Any,
+    reserves: Mapping[str, int],
+    fixed: Mapping[str, int],
+    ratios: Sequence[Decimal],
+    prompt_bytes: int,
+    tier_targets: Sequence[int],
+) -> list[dict[str, Any]]:
     """Per role and model: the capacity-driven history space next to ADR-003's proposed trigger at
     each candidate tier target, with list-price input cost of a history that size (illustrative
     arithmetic; no call is made). Nothing is chosen here."""
@@ -917,7 +975,13 @@ def allocations(policy: Any, reserves: Mapping[str, int], fixed: Mapping[str, in
                 if cell["usable_input"] is not None:
                     for target in tier_targets:
                         trigger = adr003_trigger(cell["usable_input"], target)
-                        triggers.append({"tier_target": target, "trigger_tokens": trigger, "input_usd_at_trigger": str((price * trigger / 1_000_000).quantize(Decimal("0.0001")))})
+                        triggers.append(
+                            {
+                                "tier_target": target,
+                                "trigger_tokens": trigger,
+                                "input_usd_at_trigger": str((price * trigger / 1_000_000).quantize(Decimal("0.0001"))),
+                            }
+                        )
                 capacity = cell["history_capacity"]
                 floor_bytes = CONVERSATION_MAX_BYTES + material  # the floor already includes the current prompt
                 rows.append(
@@ -932,9 +996,15 @@ def allocations(policy: Any, reserves: Mapping[str, int], fixed: Mapping[str, in
                         # D7 (ADR-014): an engine-absent request carrying the full 524288-byte floor plus
                         # this path's maximum material must fit; the largest content ratio that allows it.
                         "absent_floor_request_bytes": floor_bytes if reserve_name == "implementer" else None,
-                        "absent_floor_fits": None if cell["usable_input"] is None or reserve_name != "implementer" else math.ceil(floor_bytes * ratio) <= cell["usable_input"],
-                        "absent_floor_max_ratio": None if cell["usable_input"] is None or reserve_name != "implementer" else round(cell["usable_input"] / floor_bytes, 4),
-                        "capacity_input_usd": None if capacity is None else str((price * max(capacity, 0) / 1_000_000).quantize(Decimal("0.0001"))),
+                        "absent_floor_fits": None
+                        if cell["usable_input"] is None or reserve_name != "implementer"
+                        else math.ceil(floor_bytes * ratio) <= cell["usable_input"],
+                        "absent_floor_max_ratio": None
+                        if cell["usable_input"] is None or reserve_name != "implementer"
+                        else round(cell["usable_input"] / floor_bytes, 4),
+                        "capacity_input_usd": None
+                        if capacity is None
+                        else str((price * max(capacity, 0) / 1_000_000).quantize(Decimal("0.0001"))),
                         "adr003_triggers": triggers,
                     }
                 )
@@ -984,7 +1054,9 @@ def _route_bounds(policy: Any, roles: Sequence[str]) -> list[dict[str, Any]]:
     return rows
 
 
-def check_proposal(proposal: Mapping[str, Any], *, policy: Any, plan_bytes: Sequence[int], record_bytes_measured: Sequence[int], fixed: Mapping[str, int]) -> dict[str, Any]:
+def check_proposal(
+    proposal: Mapping[str, Any], *, policy: Any, plan_bytes: Sequence[int], record_bytes_measured: Sequence[int], fixed: Mapping[str, int]
+) -> dict[str, Any]:
     """Every arithmetic relationship a proposed value set must satisfy, checked against the measured
     plans and the registry's recorded routes, at the byte-level bound (ratio 1) unless stated. Returns
     the violations (empty when consistent) and what the values cover. It accepts nothing."""
@@ -1005,7 +1077,10 @@ def check_proposal(proposal: Mapping[str, Any], *, policy: Any, plan_bytes: Sequ
     need(p["hybrid_tail_input_tokens"] > p["compaction_tail_input_tokens"], "hybrid's exact tail must exceed compaction's (spec 6.3)")
     need(p["implementer_output_reserve"] > 0 and p["summarizer_output_reserve"] > 0, "every output reserve must be positive (spec 9.4)")
     need(p["summary_output_tokens"] <= p["summarizer_output_reserve"], "a summary must fit the summarizer's output reserve")
-    need(p["transient_max_bytes"] >= math.ceil(p["maintenance_input_tokens"] / LOWEST_RATIO), "the transient byte bound must not bind before the token bound")
+    need(
+        p["transient_max_bytes"] >= math.ceil(p["maintenance_input_tokens"] / LOWEST_RATIO),
+        "the transient byte bound must not bind before the token bound",
+    )
     need(p["max_maintenance_calls"] >= 1, "maintenance needs at least one call")
     # A repack re-summarizes inside the same turn and draws on the same call allowance (closure V2 section 1).
     need(
@@ -1019,7 +1094,10 @@ def check_proposal(proposal: Mapping[str, Any], *, policy: Any, plan_bytes: Sequ
         p["anchor_input_tokens"] + p["hybrid_tail_input_tokens"] + p["summary_output_tokens"] <= smallest_target,
         "hybrid's anchor, tail and summary must fit the smallest history target",
     )
-    need(p["compaction_tail_input_tokens"] + p["summary_output_tokens"] <= smallest_target, "compaction's tail and summary must fit the smallest history target")
+    need(
+        p["compaction_tail_input_tokens"] + p["summary_output_tokens"] <= smallest_target,
+        "compaction's tail and summary must fit the smallest history target",
+    )
     summary_prompt_tokens = fixed["summarizer"]
     summarizers = _route_bounds(policy, ("summarizer",))
     for route in summarizers:
@@ -1027,7 +1105,10 @@ def check_proposal(proposal: Mapping[str, Any], *, policy: Any, plan_bytes: Sequ
             continue
         need(p["summarizer_output_reserve"] <= route["max_output"], f"summarizer reserve exceeds {route['model']}'s max output")
         total = min(ceiling, route["window"])
-        need(summary_prompt_tokens + p["maintenance_input_tokens"] + p["summarizer_output_reserve"] <= total, f"a maintenance call does not fit {route['model']}")
+        need(
+            summary_prompt_tokens + p["maintenance_input_tokens"] + p["summarizer_output_reserve"] <= total,
+            f"a maintenance call does not fit {route['model']}",
+        )
     implementer_roles = ("easy", "medium", "complex", "escalation")
     implementer_tiers = set()
     binding: dict[str, str] = {}
@@ -1042,7 +1123,10 @@ def check_proposal(proposal: Mapping[str, Any], *, policy: Any, plan_bytes: Sequ
         if target is not None:
             # `prompt_allowance_bytes` is an assumed current-prompt size, not a bound: nothing but
             # admission bounds an attached prompt, and an oversized one is refused by `fit()`.
-            need(target + fixed["planning"] + p["prompt_allowance_bytes"] <= usable, f"{route['tier']} history target leaves no room for planning material on {route['model']}")
+            need(
+                target + fixed["planning"] + p["prompt_allowance_bytes"] <= usable,
+                f"{route['tier']} history target leaves no room for planning material on {route['model']}",
+            )
             binding[route["tier"]] = "tier target" if target <= usable * 4 // 5 else "80% of usable input"
     for tier in p["history_input_tokens_by_tier"]:
         need(tier in implementer_tiers, f"history target for {tier} has no active implementer route to check it against")
@@ -1054,7 +1138,10 @@ def check_proposal(proposal: Mapping[str, Any], *, policy: Any, plan_bytes: Sequ
     # allowance must cover the proven whole-turn worst case in both budgets (Codex's final corrections C2).
     worst_by_ratio = {str(ratio): whole_turn_worst_calls(p, ratio) for ratio in CHECK_RATIOS}
     for ratio, worst in worst_by_ratio.items():
-        need(0 < worst["summary_max_bytes"] < p["transient_max_bytes"], f"the derived summary byte bound at ratio {ratio} must be below the transient bound")
+        need(
+            0 < worst["summary_max_bytes"] < p["transient_max_bytes"],
+            f"the derived summary byte bound at ratio {ratio} must be below the transient bound",
+        )
         need(
             worst["calls"] is not None and worst["calls"] <= p["max_maintenance_calls"],
             f"the call allowance cannot rebuild the whole source in its whole-turn worst case at ratio {ratio}",
@@ -1066,18 +1153,27 @@ def check_proposal(proposal: Mapping[str, Any], *, policy: Any, plan_bytes: Sequ
     # history plus the provisional turn), so only the path's other material is added (Fable MAJOR-2).
     floor_request = CONVERSATION_MAX_BYTES + fixed["planning"]
     coverage = {
-        "plans_within_implementer_reserve": {str(r): round(sum(1 for b in plan_bytes if math.ceil(b * r) <= p["implementer_output_reserve"]) / len(plan_bytes), 4) for r in ESTIMATOR_RATIOS},
-        "records_within_reservation": round(sum(1 for b in record_bytes_measured if b <= p["record_reservation_bytes"]) / len(record_bytes_measured), 4),
+        "plans_within_implementer_reserve": {
+            str(r): round(sum(1 for b in plan_bytes if math.ceil(b * r) <= p["implementer_output_reserve"]) / len(plan_bytes), 4)
+            for r in ESTIMATOR_RATIOS
+        },
+        "records_within_reservation": round(
+            sum(1 for b in record_bytes_measured if b <= p["record_reservation_bytes"]) / len(record_bytes_measured), 4
+        ),
         "cold_rebuild_whole_turn_worst_by_ratio": worst_by_ratio,
         "cold_rebuild_list_price_usd": _cold_rebuild_cost(p, policy, summarizers, worst_calls, summary_prompt_tokens),
         "absent_floor_max_ratio": round(usable_implementer / floor_request, 4),
-        "largest_single_turn_bytes_summarizable_by_ratio": {str(ratio): largest_summarizable_turn_bytes(p, ratio) for ratio in CHECK_RATIOS},
+        "largest_single_turn_bytes_summarizable_by_ratio": {
+            str(ratio): largest_summarizable_turn_bytes(p, ratio) for ratio in CHECK_RATIOS
+        },
         "trigger_binding_term_by_tier": binding,
     }
     return {"violations": violations, "coverage": coverage}
 
 
-def _cold_rebuild_cost(p: Mapping[str, Any], policy: Any, summarizers: Sequence[Mapping[str, Any]], calls: int | None, prompt_tokens: int) -> dict[str, str]:
+def _cold_rebuild_cost(
+    p: Mapping[str, Any], policy: Any, summarizers: Sequence[Mapping[str, Any]], calls: int | None, prompt_tokens: int
+) -> dict[str, str]:
     """Illustrative list-price cost of a worst-case cold rebuild on each summarizer route, at the
     byte-level bound: the whole source once, every later call's prior summary and header, each call's
     fixed prompt; every call's summary as output. No call is made."""
@@ -1089,7 +1185,10 @@ def _cold_rebuild_cost(p: Mapping[str, Any], policy: Any, summarizers: Sequence[
     costs = {}
     for route in summarizers:
         prices = policy.models[route["model"]].prices
-        usd = Decimal(str(prices.input_usd_per_million)) * input_tokens / 1_000_000 + Decimal(str(prices.output_usd_per_million)) * output_tokens / 1_000_000
+        usd = (
+            Decimal(str(prices.input_usd_per_million)) * input_tokens / 1_000_000
+            + Decimal(str(prices.output_usd_per_million)) * output_tokens / 1_000_000
+        )
         costs[route["model"]] = str(usd.quantize(Decimal("0.0001")))
     return costs
 
@@ -1120,11 +1219,16 @@ def run(*, quick: bool, implementer_reserve: int, summarizer_reserve: int, propo
     fixture = EngineFixture()
     tracemalloc.start()
     try:
-        report: dict[str, Any] = {"environment": environment(), "quick": quick, "fixture": dataclasses.asdict(fixture) | {"ratio": str(fixture.ratio)}}
+        report: dict[str, Any] = {
+            "environment": environment(),
+            "quick": quick,
+            "fixture": dataclasses.asdict(fixture) | {"ratio": str(fixture.ratio)},
+        }
         report["history_scaling"] = history_scaling(alphabets, sizes, ("full", "sliding_window", "compaction", "hybrid"), fixture)
         report["concurrency"] = concurrency("ascii", sizes[-2] if len(sizes) > 1 else sizes[0], levels, fixture)
         report["storage_boundaries"] = [
-            storage_boundaries(a, source_max_bytes=2 * CONVERSATION_MAX_BYTES, reservation=65_536) for a in (("ascii",) if quick else alphabets)
+            storage_boundaries(a, source_max_bytes=2 * CONVERSATION_MAX_BYTES, reservation=65_536)
+            for a in (("ascii",) if quick else alphabets)
         ]
         report["engine_source_boundary"] = [engine_source_boundary(a) for a in alphabets]
         report["protected_growth"] = protected_growth(ESTIMATOR_RATIOS, (0, 1, 4), (65_536, 131_072, 200_000))
@@ -1159,7 +1263,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--proposal", type=Path, help="a proposed value set (JSON) to check against the measurements")
     args = parser.parse_args(argv)
     proposal = json.loads(args.proposal.read_text(encoding="utf-8")) if args.proposal else None
-    report = run(quick=args.quick, implementer_reserve=args.implementer_reserve, summarizer_reserve=args.summarizer_reserve, proposal=proposal)
+    report = run(
+        quick=args.quick, implementer_reserve=args.implementer_reserve, summarizer_reserve=args.summarizer_reserve, proposal=proposal
+    )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes((json.dumps(report, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     print(f"wrote {args.out}")

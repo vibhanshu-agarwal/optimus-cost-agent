@@ -75,14 +75,17 @@ _EXPECTED_SETTLED_COVERAGE = {
         "field_name": "final_delivery",
         "type_name": "FinalDelivery",
         "vocabulary_values": [
-            "ambiguous", "conclusive_failure", "flushed", "not_attempted", "partial",
+            "ambiguous",
+            "conclusive_failure",
+            "flushed",
+            "not_attempted",
+            "partial",
         ],
         "observed_values": ["not_attempted"],
         "missing_values": ["ambiguous", "conclusive_failure", "flushed", "partial"],
         "status": "SCOPED_OUT",
         "reason": (
-            "These H4 scenarios execute start_response_send and never start_terminal_message, "
-            "so terminal-message states are unreachable."
+            "These H4 scenarios execute start_response_send and never start_terminal_message, so terminal-message states are unreachable."
         ),
         "owner": _COVERAGE_OWNER,
         "next_gate": "G5 terminal-message characterization",
@@ -113,14 +116,17 @@ _EXPECTED_SETTLED_COVERAGE = {
         "field_name": "send_state",
         "type_name": "SendState",
         "vocabulary_values": [
-            "ambiguous", "conclusive_failure", "flushed", "queued", "suppressed", "write_started",
+            "ambiguous",
+            "conclusive_failure",
+            "flushed",
+            "queued",
+            "suppressed",
+            "write_started",
         ],
         "observed_values": ["ambiguous", "conclusive_failure", "flushed", "suppressed"],
         "missing_values": ["queued", "write_started"],
         "status": "SCOPED_OUT",
-        "reason": (
-            "Queued and write_started are transient states absent from terminal observation snapshots."
-        ),
+        "reason": ("Queued and write_started are transient states absent from terminal observation snapshots."),
         "owner": _COVERAGE_OWNER,
         "next_gate": "G4 per-group transient-state observation review",
     },
@@ -131,10 +137,7 @@ _EXPECTED_SETTLED_COVERAGE = {
         "observed_values": ["completed", "transport_abandoned"],
         "missing_values": ["cancelled", "failed", "rejected"],
         "status": "SCOPED_OUT",
-        "reason": (
-            "The reviewed _placeholder_settlement two-branch producer does not emit cancelled, "
-            "failed, or rejected."
-        ),
+        "reason": ("The reviewed _placeholder_settlement two-branch producer does not emit cancelled, failed, or rejected."),
         "owner": _COVERAGE_OWNER,
         "next_gate": "G4 per-group settlement-producer review",
     },
@@ -153,24 +156,16 @@ _EXPECTED_CONSTANT_METADATA_NOTES = {
         "field_name": "complete",
         "constant_value": True,
         "claim_status": "NOT_A_VOCABULARY_CLAIM",
-        "reason": (
-            "Complete means closed observation-record shape only; it is not a settled-vocabulary "
-            "coverage claim."
-        ),
+        "reason": ("Complete means closed observation-record shape only; it is not a settled-vocabulary coverage claim."),
     },
     "contradiction": {
         "field_name": "contradiction",
         "constant_value": None,
         "claim_status": "NOT_A_VOCABULARY_CLAIM",
-        "reason": (
-            "Contradiction belongs to the static contradiction search; no schedule row executes a "
-            "contradictory site."
-        ),
+        "reason": ("Contradiction belongs to the static contradiction search; no schedule row executes a contradictory site."),
     },
 }
-_DELIVERY_VERB = re.compile(
-    r"(?:^|_)(?:send|write|enqueue|submit|notify|publish|flush|drain|deliver|commit|settle|finalize)(?:_|$)"
-)
+_DELIVERY_VERB = re.compile(r"(?:^|_)(?:send|write|enqueue|submit|notify|publish|flush|drain|deliver|commit|settle|finalize)(?:_|$)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,9 +189,7 @@ def _sealed_replay():
     from tools.plan1126_runtime_audit.replay import SealedObservations
 
     root = Path(__file__).resolve().parents[3]
-    payload = _json.loads(
-        (root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8")
-    )
+    payload = _json.loads((root / "reports" / "plan-11-26-acp-runtime-audit.json").read_text(encoding="utf-8"))
     return SealedObservations.from_sealed(payload)
 
 
@@ -210,10 +203,7 @@ def _resync_finding_counters(payload: dict[str, Any]) -> None:
     findings = payload["findings"]
     assert isinstance(findings, list)
     counts = Counter(finding["classification"] for finding in findings)
-    payload["finding_counts_by_classification"] = {
-        classification.value: counts[classification.value]
-        for classification in Classification
-    }
+    payload["finding_counts_by_classification"] = {classification.value: counts[classification.value] for classification in Classification}
     payload["unclassified_finding_count"] = counts[Classification.UNCLASSIFIED.value]
 
 
@@ -308,8 +298,10 @@ def _historical_transition_authority(merged: SourceTree, overlay: SourceTree):
 def _typing_authority_repository(root: Path) -> None:
     historical = _baseline(_MERGED)
     paths = (
-        "src/optimus/acp/settlement.py", "src/optimus/acp/lifecycle.py",
-        "src/optimus/acp/outbound_writer.py", "src/optimus/acp/spec.py",
+        "src/optimus/acp/settlement.py",
+        "src/optimus/acp/lifecycle.py",
+        "src/optimus/acp/outbound_writer.py",
+        "src/optimus/acp/spec.py",
         "src/optimus/acp/conversation.py",
     )
     for path in paths:
@@ -346,11 +338,15 @@ def _expected_conceptual_counts(merged: SourceTree, overlay: SourceTree) -> Coun
         for index in range(max(len(before), len(after))):
             merged_candidate = before[index] if index < len(before) else None
             overlay_candidate = after[index] if index < len(after) else None
-            expected[key] += 2 if (
-                merged_candidate is not None
-                and overlay_candidate is not None
-                and merged_candidate.fingerprint != overlay_candidate.fingerprint
-            ) else 1
+            expected[key] += (
+                2
+                if (
+                    merged_candidate is not None
+                    and overlay_candidate is not None
+                    and merged_candidate.fingerprint != overlay_candidate.fingerprint
+                )
+                else 1
+            )
     return expected
 
 
@@ -380,6 +376,7 @@ def test_delivery_contract_ast_covers_all_send_sites() -> None:
                     queue_fields.add(target)
                 if "Future[" in annotation:
                     future_fields.add(target)
+
             class RoleOracle(ast.NodeVisitor):
                 def __init__(self, source_path: str, queues: set[str], futures: set[str]) -> None:
                     self.source_path = source_path
@@ -398,9 +395,9 @@ def test_delivery_contract_ast_covers_all_send_sites() -> None:
                 def visit_Call(self, node: ast.Call) -> None:
                     if isinstance(node.func, ast.Attribute):
                         receiver_leaf = ast.unparse(node.func.value).rsplit(".", 1)[-1]
-                        if (
-                            node.func.attr in {"put", "put_nowait"} and receiver_leaf in self.queues
-                        ) or (node.func.attr == "set_result" and receiver_leaf in self.futures):
+                        if (node.func.attr in {"put", "put_nowait"} and receiver_leaf in self.queues) or (
+                            node.func.attr == "set_result" and receiver_leaf in self.futures
+                        ):
                             module = self.source_path.removesuffix(".py").replace("/", ".")
                             symbol = ".".join((module, *self.function_stack))
                             expected_role_calls.add((self.source_path, symbol, ast.unparse(node.func)))
@@ -411,10 +408,20 @@ def test_delivery_contract_ast_covers_all_send_sites() -> None:
     assert expected_role_calls <= observed
     assert_some_row(expected_role_calls, lambda call: call[2].endswith(".put"), "an expected role call must end with .put")
     assert_some_row(expected_role_calls, lambda call: call[2].endswith(".set_result"), "an expected role call must end with .set_result")
-    assert_no_offending_rows(observed, lambda call: "set_running_or_notify_cancel" in call[2], "observed calls must not include set_running_or_notify_cancel")
-    assert_no_offending_rows(observed, lambda call: "next_ephemeral_send_key" in call[2], "observed calls must not include next_ephemeral_send_key")
-    assert_no_offending_rows(sites, lambda site: not (site.delivery_phase is not None), 'must hold for all: site.delivery_phase is not None')
-    assert_no_offending_rows(sites, lambda site: not (site.classification is not Classification.UNCLASSIFIED), 'must hold for all: site.classification is not Classification.UNCLASSIFIED')
+    assert_no_offending_rows(
+        observed, lambda call: "set_running_or_notify_cancel" in call[2], "observed calls must not include set_running_or_notify_cancel"
+    )
+    assert_no_offending_rows(
+        observed, lambda call: "next_ephemeral_send_key" in call[2], "observed calls must not include next_ephemeral_send_key"
+    )
+    assert_no_offending_rows(
+        sites, lambda site: not (site.delivery_phase is not None), "must hold for all: site.delivery_phase is not None"
+    )
+    assert_no_offending_rows(
+        sites,
+        lambda site: not (site.classification is not Classification.UNCLASSIFIED),
+        "must hold for all: site.classification is not Classification.UNCLASSIFIED",
+    )
 
 
 def test_delivery_inventory_has_one_phase_per_conceptual_site() -> None:
@@ -441,9 +448,12 @@ def test_delivery_inventory_has_one_phase_per_conceptual_site() -> None:
 
 def test_h4_model_and_schema_reject_duplicate_conceptual_sites() -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    payload = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
-        merged=_baseline(_MERGED), overlay=_overlay_baseline(),
-        merged_commit=_MERGED, overlay_commit=_OVERLAY,
+    payload = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
+        merged=_baseline(_MERGED),
+        overlay=_overlay_baseline(),
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     ).to_dict()
     schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
 
@@ -456,16 +466,17 @@ def test_h4_model_and_schema_reject_duplicate_conceptual_sites() -> None:
     changed = copy.deepcopy(payload)
     record = changed["evidence_records"][0]
     duplicate = copy.deepcopy(record["discovered_sites"][0])
-    duplicate["delivery_phase"] = (
-        "PUBLICATION" if duplicate["delivery_phase"] != "PUBLICATION" else "CANCELLATION"
-    )
+    duplicate["delivery_phase"] = "PUBLICATION" if duplicate["delivery_phase"] != "PUBLICATION" else "CANCELLATION"
     duplicate["evidence_digest"] = "sha256:" + "1" * 64
     record["discovered_sites"].append(duplicate)
     citation = f"{duplicate['path']}:{duplicate['line']}:{duplicate['symbol']}:{duplicate['reference']}"
     record["symbol_citations"].append(citation)
     record["contradiction_search"]["searched_reference_count"] += 1
     inventory = json.dumps(
-        record["discovered_sites"], sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        record["discovered_sites"],
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
     ).encode("utf-8")
     record["content_free_evidence"][0]["digest"] = hashlib.sha256(inventory).hexdigest()
     with pytest.raises(ValueError, match="conceptual"):
@@ -478,22 +489,37 @@ def test_delivery_contract_model_1000_seed_schedule() -> None:
     merged, overlay = _baseline(_MERGED), _overlay_baseline()
     frozen = literal_seeds()
     artifact = delivery_module.build_h4_audit_artifact(
-        replay=_sealed_replay(), merged=merged, overlay=overlay,
-        merged_commit=_MERGED, overlay_commit=_OVERLAY,
+        replay=_sealed_replay(),
+        merged=merged,
+        overlay=overlay,
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     )
     record = artifact.evidence_records[0]
     discovered = record.discovered_sites
     observations = record.schedule_observations.observations
     assert len(observations) == len(frozen) + 1_000
     assert [item.seed for item in observations[: len(frozen)]] == list(frozen)
-    assert_no_offending_rows(observations[: len(frozen)], lambda item: not (item.seed_source == "frozen-literal"), 'must hold for all: item.seed_source == "frozen-literal"')
-    assert [item.seed for item in observations[len(frozen) :]] == [
-        derived_seed(_MERGED, "H4-delivery", index) for index in range(1_000)
-    ]
-    assert_no_offending_rows(observations[len(frozen) :], lambda item: not (item.seed_source == "commit-derived"), 'must hold for all: item.seed_source == "commit-derived"')
-    assert_no_offending_rows(observations, lambda item: not (item.anchor_commit == _MERGED), 'must hold for all: item.anchor_commit == _MERGED')
-    assert_no_offending_rows(observations, lambda item: not (item.complete), 'must hold for all: item.complete')
-    assert_no_offending_rows(observations, lambda item: not (item.classification is not Classification.UNCLASSIFIED), 'must hold for all: item.classification is not Classification.UNCLASSIFIED')
+    assert_no_offending_rows(
+        observations[: len(frozen)],
+        lambda item: not (item.seed_source == "frozen-literal"),
+        'must hold for all: item.seed_source == "frozen-literal"',
+    )
+    assert [item.seed for item in observations[len(frozen) :]] == [derived_seed(_MERGED, "H4-delivery", index) for index in range(1_000)]
+    assert_no_offending_rows(
+        observations[len(frozen) :],
+        lambda item: not (item.seed_source == "commit-derived"),
+        'must hold for all: item.seed_source == "commit-derived"',
+    )
+    assert_no_offending_rows(
+        observations, lambda item: not (item.anchor_commit == _MERGED), "must hold for all: item.anchor_commit == _MERGED"
+    )
+    assert_no_offending_rows(observations, lambda item: not (item.complete), "must hold for all: item.complete")
+    assert_no_offending_rows(
+        observations,
+        lambda item: not (item.classification is not Classification.UNCLASSIFIED),
+        "must hold for all: item.classification is not Classification.UNCLASSIFIED",
+    )
     assert {phase.value for item in observations for phase in item.schedule} == {
         "QUEUE_ADMISSION",
         "PUBLICATION",
@@ -505,24 +531,54 @@ def test_delivery_contract_model_1000_seed_schedule() -> None:
         "EFFECT_SETTLEMENT",
     }
     assert {item.vocabulary_names for item in observations} == {tuple(sorted(_SETTLED_VOCABULARY))}
-    assert_some_row(discovered, lambda site: site.classification is Classification.CONTRADICTORY, 'must hold for some: site.classification is Classification.CONTRADICTORY')
-    assert_no_offending_rows(observations, lambda item: item.classification is not Classification.CANONICAL, 'must hold for all: item.classification is Classification.CANONICAL')
-    assert_no_offending_rows(observations, lambda item: item.contradiction is not None, 'must hold for all: item.contradiction is None')
-    assert_no_offending_rows(observations, lambda item: not (len(item.site_citations) == len(DeliveryPhase)), 'must hold for all: len(item.site_citations) == len(DeliveryPhase)')
-    assert_no_offending_rows(observations, lambda item: item.site_citations != tuple(operation.citation for operation in item.operations), 'recorded site citations must match the ordered operations')
-    assert_no_offending_rows(observations, lambda item: not (item.send_state == item.send_outcome), 'must hold for all: item.send_state == item.send_outcome')
-    assert_no_offending_rows(observations, lambda item: not (item.conversation_commit != "committed" or item.send_outcome == "flushed"), 'must hold for all: item.conversation_commit != "committed" or item.send_outcome == "flushed"')
-    assert_no_offending_rows(observations, lambda item: not (item.send_outcome == "flushed" or item.conversation_commit == "not_committed"), 'must hold for all: item.send_outcome == "flushed" or item.conversation_commit == "not_committed"')
+    assert_some_row(
+        discovered,
+        lambda site: site.classification is Classification.CONTRADICTORY,
+        "must hold for some: site.classification is Classification.CONTRADICTORY",
+    )
+    assert_no_offending_rows(
+        observations,
+        lambda item: item.classification is not Classification.CANONICAL,
+        "must hold for all: item.classification is Classification.CANONICAL",
+    )
+    assert_no_offending_rows(observations, lambda item: item.contradiction is not None, "must hold for all: item.contradiction is None")
+    assert_no_offending_rows(
+        observations,
+        lambda item: not (len(item.site_citations) == len(DeliveryPhase)),
+        "must hold for all: len(item.site_citations) == len(DeliveryPhase)",
+    )
+    assert_no_offending_rows(
+        observations,
+        lambda item: item.site_citations != tuple(operation.citation for operation in item.operations),
+        "recorded site citations must match the ordered operations",
+    )
+    assert_no_offending_rows(
+        observations, lambda item: not (item.send_state == item.send_outcome), "must hold for all: item.send_state == item.send_outcome"
+    )
+    assert_no_offending_rows(
+        observations,
+        lambda item: not (item.conversation_commit != "committed" or item.send_outcome == "flushed"),
+        'must hold for all: item.conversation_commit != "committed" or item.send_outcome == "flushed"',
+    )
+    assert_no_offending_rows(
+        observations,
+        lambda item: not (item.send_outcome == "flushed" or item.conversation_commit == "not_committed"),
+        'must hold for all: item.send_outcome == "flushed" or item.conversation_commit == "not_committed"',
+    )
 
 
 def test_delivery_phase_and_cross_baseline_classification_follow_settled_symbols() -> None:
-    stable = SourceTree({"fixture.py": """
+    stable = SourceTree(
+        {
+            "fixture.py": """
 def settle():
     final = FinalDelivery.FLUSHED
     rpc = RpcResponseDelivery.NOT_ATTEMPTED
     commit = ConversationCommit.COMMITTED
     effect = EffectState.NONE
-"""})
+"""
+        }
+    )
     sites = inventory_module.discover_delivery_sites(stable, overlay=stable)
     assert {site.reference: site.delivery_phase for site in sites} == {
         "FinalDelivery.FLUSHED": DeliveryPhase.FINAL_RESPONSE,
@@ -530,15 +586,31 @@ def settle():
         "ConversationCommit.COMMITTED": DeliveryPhase.CONVERSATION_COMMIT,
         "EffectState.NONE": DeliveryPhase.EFFECT_SETTLEMENT,
     }
-    assert_no_offending_rows(sites, lambda site: site.baseline_scope is not BaselineScope.BOTH_ALIGNED, 'must hold for all: site.baseline_scope is BaselineScope.BOTH_ALIGNED')
-    assert_no_offending_rows(sites, lambda site: site.classification is not Classification.CANONICAL, 'must hold for all: site.classification is Classification.CANONICAL')
+    assert_no_offending_rows(
+        sites,
+        lambda site: site.baseline_scope is not BaselineScope.BOTH_ALIGNED,
+        "must hold for all: site.baseline_scope is BaselineScope.BOTH_ALIGNED",
+    )
+    assert_no_offending_rows(
+        sites,
+        lambda site: site.classification is not Classification.CANONICAL,
+        "must hold for all: site.classification is Classification.CANONICAL",
+    )
 
     merged = SourceTree({"fixture.py": "def publish():\n    FinalDelivery('flushed')\n"})
     overlay = SourceTree({"fixture.py": "def publish():\n    FinalDelivery(value)\n"})
     divergent = inventory_module.discover_delivery_sites(merged, overlay=overlay)
     assert len(divergent) == 2
-    assert_no_offending_rows(divergent, lambda site: site.baseline_scope is not BaselineScope.BOTH_DIVERGENT, 'must hold for all: site.baseline_scope is BaselineScope.BOTH_DIVERGENT')
-    assert_no_offending_rows(divergent, lambda site: site.classification is not Classification.CANONICAL, 'must hold for all: site.classification is Classification.CANONICAL')
+    assert_no_offending_rows(
+        divergent,
+        lambda site: site.baseline_scope is not BaselineScope.BOTH_DIVERGENT,
+        "must hold for all: site.baseline_scope is BaselineScope.BOTH_DIVERGENT",
+    )
+    assert_no_offending_rows(
+        divergent,
+        lambda site: site.classification is not Classification.CANONICAL,
+        "must hold for all: site.classification is Classification.CANONICAL",
+    )
 
 
 def test_h4_record_uses_canonical_evidence_template_and_separate_baseline_identities() -> None:
@@ -569,18 +641,22 @@ def test_h4_record_uses_canonical_evidence_template_and_separate_baseline_identi
     assert record["reviewer_status"] == "PENDING_G2"
     assert record["discovered_sites"]
     assert record["symbol_citations"] == sorted(
-        f"{site['path']}:{site['line']}:{site['symbol']}:{site['reference']}"
-        for site in record["discovered_sites"]
+        f"{site['path']}:{site['line']}:{site['symbol']}:{site['reference']}" for site in record["discovered_sites"]
     )
-    assert_no_offending_rows(record["discovered_sites"], lambda site: not (site["delivery_phase"] is not None), 'must hold for all: site["delivery_phase"] is not None')
-    assert_no_offending_rows(record["discovered_sites"], lambda site: not (site["classification"] != "UNCLASSIFIED"), 'must hold for all: site["classification"] != "UNCLASSIFIED"')
-    contradictions = [
-        site for site in record["discovered_sites"] if site["classification"] == "CONTRADICTORY"
-    ]
+    assert_no_offending_rows(
+        record["discovered_sites"],
+        lambda site: not (site["delivery_phase"] is not None),
+        'must hold for all: site["delivery_phase"] is not None',
+    )
+    assert_no_offending_rows(
+        record["discovered_sites"],
+        lambda site: not (site["classification"] != "UNCLASSIFIED"),
+        'must hold for all: site["classification"] != "UNCLASSIFIED"',
+    )
+    contradictions = [site for site in record["discovered_sites"] if site["classification"] == "CONTRADICTORY"]
     assert record["contradiction_search"]["contradictory_site_count"] == len(contradictions)
     assert record["contradiction_search"]["contradictory_citations"] == sorted(
-        f"{site['path']}:{site['line']}:{site['symbol']}:{site['reference']}"
-        for site in contradictions
+        f"{site['path']}:{site['line']}:{site['symbol']}:{site['reference']}" for site in contradictions
     )
     observations = record["schedule_observations"]
     assert observations["literal_seeds"] == list(literal_seeds())
@@ -598,23 +674,20 @@ def test_h4_record_uses_canonical_evidence_template_and_separate_baseline_identi
 
 def test_h4_separates_structural_closure_from_owned_settled_vocabulary_coverage() -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    payload = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
-        merged=_baseline(_MERGED), overlay=_overlay_baseline(),
-        merged_commit=_MERGED, overlay_commit=_OVERLAY,
+    payload = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
+        merged=_baseline(_MERGED),
+        overlay=_overlay_baseline(),
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     ).to_dict()
     summary = payload["evidence_records"][0]["schedule_observations"]
 
     assert summary["complete_observation_count"] == 1_004
     assert summary["observation_closure_status"] == "FULLY_STRUCTURALLY_CLOSED"
     assert summary["vocabulary_coverage_status"] == "PARTIAL_WITH_SCOPE_OUTS"
-    assert {
-        assessment["field_name"]: assessment
-        for assessment in summary["coverage_assessments"]
-    } == _EXPECTED_SETTLED_COVERAGE
-    assert {
-        note["field_name"]: note
-        for note in summary["constant_metadata_notes"]
-    } == _EXPECTED_CONSTANT_METADATA_NOTES
+    assert {assessment["field_name"]: assessment for assessment in summary["coverage_assessments"]} == _EXPECTED_SETTLED_COVERAGE
+    assert {note["field_name"]: note for note in summary["constant_metadata_notes"]} == _EXPECTED_CONSTANT_METADATA_NOTES
 
     assert AuditArtifact.from_dict(payload).to_dict() == payload
     schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -625,9 +698,12 @@ def test_h4_model_schema_and_public_verify_reject_coverage_metadata_mutations(
     tmp_path: Path,
 ) -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    payload = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
-        merged=_baseline(_MERGED), overlay=_overlay_baseline(),
-        merged_commit=_MERGED, overlay_commit=_OVERLAY,
+    payload = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
+        merged=_baseline(_MERGED),
+        overlay=_overlay_baseline(),
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     ).to_dict()
     schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema)
@@ -667,7 +743,10 @@ def test_h4_model_schema_and_public_verify_reject_coverage_metadata_mutations(
     summary = changed["evidence_records"][0]["schedule_observations"]  # type: ignore[index]
     summary["observations"][0]["final_delivery"] = "ambiguous"
     observation_bytes = json.dumps(
-        summary["observations"], sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        summary["observations"],
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
     ).encode("utf-8")
     summary["digest"] = hashlib.sha256(observation_bytes).hexdigest()
     changed["evidence_records"][0]["content_free_evidence"][1]["digest"] = summary["digest"]  # type: ignore[index]
@@ -686,7 +765,8 @@ def test_h4_model_schema_and_public_verify_reject_coverage_metadata_mutations(
 
 def test_h4_render_surfaces_worked_example_evidence_without_payload_content() -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    artifact = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
+    artifact = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
         merged=_baseline(_MERGED),
         overlay=_overlay_baseline(),
         merged_commit=_MERGED,
@@ -726,7 +806,8 @@ def test_h4_render_surfaces_worked_example_evidence_without_payload_content() ->
 
 def test_evidence_template_pins_h4_seed_count_without_pinning_later_hypotheses() -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    payload = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
+    payload = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
         merged=_baseline(_MERGED),
         overlay=_overlay_baseline(),
         merged_commit=_MERGED,
@@ -753,7 +834,9 @@ def test_evidence_template_pins_h4_seed_count_without_pinning_later_hypotheses()
 
 
 def test_delivery_scanner_uses_typed_roles_and_control_flow_not_name_tokens() -> None:
-    source = SourceTree({"fixture.py": '''
+    source = SourceTree(
+        {
+            "fixture.py": """
 import asyncio
 import concurrent.futures
 import queue
@@ -792,7 +875,9 @@ async def read(reader):
 
 def next_ephemeral_send_key():
     return 1
-'''})
+"""
+        }
+    )
     sites = inventory_module.discover_delivery_sites(source, overlay=source)
     references = {site.reference for site in sites}
 
@@ -825,11 +910,11 @@ def test_delivery_scanner_recognizes_settled_write_by_following_owner_publicatio
         and site.baseline_scope is BaselineScope.BOTH_ALIGNED
     ]
     assert settled_fallbacks
-    assert {site.classification for site in settled_fallbacks} == {
-        Classification.CANONICAL_BYPASSED
-    }
+    assert {site.classification for site in settled_fallbacks} == {Classification.CANONICAL_BYPASSED}
 
-    unrelated = SourceTree({"fixture.py": '''
+    unrelated = SourceTree(
+        {
+            "fixture.py": """
 from collections.abc import Mapping
 from typing import Protocol
 
@@ -841,7 +926,9 @@ async def send(writer: LineWriter, owner, unrelated_owner):
     if lease.granted:
         await writer.write_line({})
         unrelated_owner.publish_authoritative(lease.send_key, SendOutcome.FLUSHED)
-'''})
+"""
+        }
+    )
     unrelated_sites = inventory_module.discover_delivery_sites(unrelated, overlay=unrelated)
     writes = [site for site in unrelated_sites if site.reference == "writer.write_line"]
     assert writes
@@ -850,7 +937,8 @@ async def send(writer: LineWriter, owner, unrelated_owner):
 
 def test_h4_persists_source_derived_transition_records_not_a_seed_formatter() -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    artifact = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
+    artifact = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
         merged=_baseline(_MERGED),
         overlay=_overlay_baseline(),
         merged_commit=_MERGED,
@@ -860,20 +948,42 @@ def test_h4_persists_source_derived_transition_records_not_a_seed_formatter() ->
     observations = summary["observations"]
     assert len(observations) == len(literal_seeds()) + 1_000
     assert summary["total_observation_count"] == len(observations)
-    assert_no_offending_rows(observations, lambda item: not (len(item["operations"]) == len(DeliveryPhase)), 'must hold for all: len(item["operations"]) == len(DeliveryPhase)')
-    assert_no_offending_rows(observations, lambda item: not ([operation["phase"] for operation in item["operations"]]
-        == item["schedule"]), 'must hold for all: [operation["phase"] for operation in item["operations"]] == item["schedule"]')
-    assert_no_offending_rows(observations, lambda item: not (any(operation["phase"] == "CANCELLATION" for operation in item["operations"])), 'must hold for all: any(operation["phase"] == "CANCELLATION" for operation in item["operations"])')
+    assert_no_offending_rows(
+        observations,
+        lambda item: not (len(item["operations"]) == len(DeliveryPhase)),
+        'must hold for all: len(item["operations"]) == len(DeliveryPhase)',
+    )
+    assert_no_offending_rows(
+        observations,
+        lambda item: not ([operation["phase"] for operation in item["operations"]] == item["schedule"]),
+        'must hold for all: [operation["phase"] for operation in item["operations"]] == item["schedule"]',
+    )
+    assert_no_offending_rows(
+        observations,
+        lambda item: not (any(operation["phase"] == "CANCELLATION" for operation in item["operations"])),
+        'must hold for all: any(operation["phase"] == "CANCELLATION" for operation in item["operations"])',
+    )
     assert {item["scenario"] for item in observations} == {
-        "success-known-effect", "success-unknown-effect", "preparation-failure",
-        "write-failure", "flush-failure", "session-cancel-before-protocol-write",
-        "cancel-after-publication", "transport-teardown",
+        "success-known-effect",
+        "success-unknown-effect",
+        "preparation-failure",
+        "write-failure",
+        "flush-failure",
+        "session-cancel-before-protocol-write",
+        "cancel-after-publication",
+        "transport-teardown",
     }
-    assert_no_offending_rows(observations, lambda item: not (next(
-            operation["operation"]
-            for operation in item["operations"]
-            if operation["phase"] == "CANCELLATION"
-        ).startswith(("session_cancel_", "transport_teardown_"))), 'must hold for all: next( operation["operation"] for operation in item["operations"] if operation["phase"] == "CANCELLATION" ).startswith(("session_cancel_", "transport_teardown_"))')
+    assert_no_offending_rows(
+        observations,
+        lambda item: (
+            not (
+                next(operation["operation"] for operation in item["operations"] if operation["phase"] == "CANCELLATION").startswith(
+                    ("session_cancel_", "transport_teardown_")
+                )
+            )
+        ),
+        'must hold for all: next( operation["operation"] for operation in item["operations"] if operation["phase"] == "CANCELLATION" ).startswith(("session_cancel_", "transport_teardown_"))',
+    )
 
     settlement_tree = ast.parse(_baseline(_MERGED).read_text("src/optimus/acp/settlement.py"))
     independent_vocabulary = {
@@ -890,21 +1000,33 @@ def test_h4_persists_source_derived_transition_records_not_a_seed_formatter() ->
         if isinstance(node, ast.ClassDef) and node.name in _SETTLED_VOCABULARY
     }
     assert summary["vocabulary"] == independent_vocabulary
-    assert_no_offending_rows(observations, lambda item: not (item["send_state"] in independent_vocabulary["SendState"].values()
-        and item["send_outcome"] in independent_vocabulary["SendOutcome"].values()
-        and item["settlement"] in independent_vocabulary["Settlement"].values()
-        and item["final_delivery"] in independent_vocabulary["FinalDelivery"].values()
-        and item["rpc_response_delivery"] in independent_vocabulary["RpcResponseDelivery"].values()
-        and item["conversation_commit"] in independent_vocabulary["ConversationCommit"].values()
-        and item["effect_state"] in independent_vocabulary["EffectState"].values()), 'must hold for all: item["send_state"] in independent_vocabulary["SendState"].values() and item["send_outcome"] in independent_vocabulary["SendOutcome"].values() and item["settlement"] in independent_vocabulary["Settlement"].values() and item["final_delivery"] in independent_vocabulary["FinalDelivery"].values() and item["rpc_response_delivery"] in independent_vocabulary["RpcResponseDelivery"].values() and item["conversation_commit"] in independent_vocabulary["ConversationCommit"].values() and item["effect_state"] in independent_vocabulary["EffectState"].values()')
+    assert_no_offending_rows(
+        observations,
+        lambda item: (
+            not (
+                item["send_state"] in independent_vocabulary["SendState"].values()
+                and item["send_outcome"] in independent_vocabulary["SendOutcome"].values()
+                and item["settlement"] in independent_vocabulary["Settlement"].values()
+                and item["final_delivery"] in independent_vocabulary["FinalDelivery"].values()
+                and item["rpc_response_delivery"] in independent_vocabulary["RpcResponseDelivery"].values()
+                and item["conversation_commit"] in independent_vocabulary["ConversationCommit"].values()
+                and item["effect_state"] in independent_vocabulary["EffectState"].values()
+            )
+        ),
+        'must hold for all: item["send_state"] in independent_vocabulary["SendState"].values() and item["send_outcome"] in independent_vocabulary["SendOutcome"].values() and item["settlement"] in independent_vocabulary["Settlement"].values() and item["final_delivery"] in independent_vocabulary["FinalDelivery"].values() and item["rpc_response_delivery"] in independent_vocabulary["RpcResponseDelivery"].values() and item["conversation_commit"] in independent_vocabulary["ConversationCommit"].values() and item["effect_state"] in independent_vocabulary["EffectState"].values()',
+    )
 
 
 def test_h4_replayed_citations_match_immutable_definitions() -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
     merged = _baseline(_MERGED)
     overlay = _overlay_baseline()
-    payload = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
-        merged=merged, overlay=overlay, merged_commit=_MERGED, overlay_commit=_OVERLAY,
+    payload = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
+        merged=merged,
+        overlay=overlay,
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     ).to_dict()
     observations = payload["evidence_records"][0]["schedule_observations"]["observations"]
     assert len({tuple(item["schedule"]) for item in observations}) >= 6
@@ -932,7 +1054,9 @@ def test_h4_replayed_citations_match_immutable_definitions() -> None:
             text = source.read_text(path)
             body = ast.parse(text, filename=path).body
             for name in symbol.split("."):
-                matches = [node for node in body if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name]
+                matches = [
+                    node for node in body if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name
+                ]
                 assert len(matches) == 1, "historical definition citation names an unknown symbol"
                 node = matches[0]
                 body = node.body
@@ -943,7 +1067,8 @@ def test_h4_replayed_citations_match_immutable_definitions() -> None:
         assert (path, symbol) in primary_definitions, "historical definition citation is outside declared primary authority"
 
     citations = {
-        citation for item in observations
+        citation
+        for item in observations
         for citation in (*item["site_citations"], *(operation["citation"] for operation in item["operations"]))
     }
     assert citations
@@ -971,7 +1096,7 @@ def test_h4_replayed_citations_match_immutable_definitions() -> None:
 
 def test_h4_sealed_scenarios_preserve_primary_transition_evidence() -> None:
     observations = _sealed_replay().delivery
-    assert [item.seed for item in observations[:len(literal_seeds())]] == list(literal_seeds())
+    assert [item.seed for item in observations[: len(literal_seeds())]] == list(literal_seeds())
     expected = {
         0: ("success-known-effect", True, True, "flushed", "after-publication", "accepted", "committed", 1),
         1: ("success-unknown-effect", True, True, "flushed", "after-publication", "accepted", "committed", 1),
@@ -1006,13 +1131,9 @@ def test_h4_sealed_scenarios_preserve_primary_transition_evidence() -> None:
         assert operations[DeliveryPhase.PHYSICAL_WRITE].startswith(
             "write_attempted_" if execution.write_attempted else "write_not_attempted_"
         )
-        assert operations[DeliveryPhase.FLUSH].startswith(
-            "flush_attempted_" if execution.flush_attempted else "flush_not_attempted_"
-        )
+        assert operations[DeliveryPhase.FLUSH].startswith("flush_attempted_" if execution.flush_attempted else "flush_not_attempted_")
         assert operations[DeliveryPhase.CONVERSATION_COMMIT].startswith(
-            "commit_after_final_flush_"
-            if execution.conversation_commit == "committed"
-            else "commit_withheld_after_prepare_"
+            "commit_after_final_flush_" if execution.conversation_commit == "committed" else "commit_withheld_after_prepare_"
         )
 
 
@@ -1041,8 +1162,11 @@ def test_h4_replay_refuses_missing_or_tampered_evidence_without_execution(monkey
     monkeypatch.setattr(AcpDuplexAdapter, "__init__", refused)
 
     artifact = delivery.build_h4_audit_artifact(
-        replay=_sealed_replay(), merged=_baseline(_MERGED), overlay=_overlay_baseline(),
-        merged_commit=_MERGED, overlay_commit=_OVERLAY,
+        replay=_sealed_replay(),
+        merged=_baseline(_MERGED),
+        overlay=_overlay_baseline(),
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     )
     path = tmp_path / "h4-replay.json"
     payload = artifact.to_dict()
@@ -1065,9 +1189,14 @@ def test_h4_replay_refuses_missing_or_tampered_evidence_without_execution(monkey
     row = summary["observations"][0]
     citation = row["site_citations"][0].split("#sha256:")[0] + "#sha256:" + "0" * 64
     row["site_citations"][0] = row["operations"][0]["citation"] = citation
-    summary["digest"] = hashlib.sha256(json.dumps(
-        summary["observations"], sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-    ).encode("utf-8")).hexdigest()
+    summary["digest"] = hashlib.sha256(
+        json.dumps(
+            summary["observations"],
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+        ).encode("utf-8")
+    ).hexdigest()
     for evidence in record["content_free_evidence"]:
         if evidence["evidence_id"] == "H4-SCHEDULE-OBSERVATIONS":
             evidence["digest"] = summary["digest"]
@@ -1079,22 +1208,31 @@ def test_h4_replay_refuses_missing_or_tampered_evidence_without_execution(monkey
 
 def test_h4_persists_primary_scenario_coherence_and_rejects_tamper(tmp_path: Path) -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    payload = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
-        merged=_baseline(_MERGED), overlay=_overlay_baseline(),
-        merged_commit=_MERGED, overlay_commit=_OVERLAY,
+    payload = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
+        merged=_baseline(_MERGED),
+        overlay=_overlay_baseline(),
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     ).to_dict()
     observations = payload["evidence_records"][0]["schedule_observations"]["observations"]
     coherence_fields = {
-        "scenario", "write_attempted", "flush_attempted", "cancellation_timing",
-        "cancellation_result", "primary_conversation_record_count",
+        "scenario",
+        "write_attempted",
+        "flush_attempted",
+        "cancellation_timing",
+        "cancellation_result",
+        "primary_conversation_record_count",
     }
-    assert_no_offending_rows(observations, lambda observation: not (coherence_fields <= set(observation)), 'must hold for all: coherence_fields <= set(observation)')
+    assert_no_offending_rows(
+        observations,
+        lambda observation: not (coherence_fields <= set(observation)),
+        "must hold for all: coherence_fields <= set(observation)",
+    )
     assert_no_offending_rows(
         observations,
         lambda observation: any(
-            forbidden in operation["operation"]
-            for operation in observation["operations"]
-            for forbidden in ("control", "substitute")
+            forbidden in operation["operation"] for operation in observation["operations"] for forbidden in ("control", "substitute")
         ),
         "no observation may contain a control or substitute operation",
     )
@@ -1139,14 +1277,12 @@ def test_h4_transition_authority_rejects_immutable_byte_drift(tmp_path: Path) ->
     for path, before, after in mutations:
         original = merged.read_text(path)
         assert before in original
-        changed = SourceTree({
-            source_path: (
-                original.replace(before, after, 1)
-                if source_path == path
-                else merged.read_text(source_path)
-            )
-            for source_path in merged.paths()
-        })
+        changed = SourceTree(
+            {
+                source_path: (original.replace(before, after, 1) if source_path == path else merged.read_text(source_path))
+                for source_path in merged.paths()
+            }
+        )
         with pytest.raises(ValueError, match=f"^production transition authority bytes drifted for {re.escape(path)}$"):
             module.derive_transition_authority(changed, overlay, repository=tmp_path)
 
@@ -1155,9 +1291,12 @@ def test_h4_model_schema_and_public_verify_fail_closed_on_cross_field_mutations(
     tmp_path: Path,
 ) -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    payload = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
-        merged=_baseline(_MERGED), overlay=_overlay_baseline(),
-        merged_commit=_MERGED, overlay_commit=_OVERLAY,
+    payload = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
+        merged=_baseline(_MERGED),
+        overlay=_overlay_baseline(),
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     ).to_dict()
     schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema)
@@ -1204,33 +1343,36 @@ def test_h4_model_schema_and_public_verify_fail_closed_on_cross_field_mutations(
 
 def test_h4_global_status_and_findings_retain_truthful_partial_lineage() -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    payload = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
-        merged=_baseline(_MERGED), overlay=_overlay_baseline(),
-        merged_commit=_MERGED, overlay_commit=_OVERLAY,
+    payload = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
+        merged=_baseline(_MERGED),
+        overlay=_overlay_baseline(),
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     ).to_dict()
     assert payload["static_audit_status"] == "PARTIAL"
     assert payload["runtime_characterization_status"] == "PARTIAL"
     assert payload["gate_status"] == "INCOMPLETE"
-    site_lineages = {
-        (site["classification"], site["baseline_scope"])
-        for site in payload["evidence_records"][0]["discovered_sites"]
-    }
-    finding_lineages = {
-        (finding["classification"], finding["baseline_scope"])
-        for finding in payload["findings"]
-    }
+    site_lineages = {(site["classification"], site["baseline_scope"]) for site in payload["evidence_records"][0]["discovered_sites"]}
+    finding_lineages = {(finding["classification"], finding["baseline_scope"]) for finding in payload["findings"]}
     assert finding_lineages == site_lineages
-    assert_no_offending_rows(payload["findings"], lambda finding: not ({evidence["baseline_scope"] for evidence in finding["evidence"]}
-        == {finding["baseline_scope"]}), 'must hold for all: {evidence["baseline_scope"] for evidence in finding["evidence"]} == {finding["baseline_scope"]}')
+    assert_no_offending_rows(
+        payload["findings"],
+        lambda finding: not ({evidence["baseline_scope"] for evidence in finding["evidence"]} == {finding["baseline_scope"]}),
+        'must hold for all: {evidence["baseline_scope"] for evidence in finding["evidence"]} == {finding["baseline_scope"]}',
+    )
 
 
 def test_public_verify_allows_external_g2_acceptance_without_mechanical_evidence_drift(
     tmp_path: Path,
 ) -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    payload = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
-        merged=_baseline(_MERGED), overlay=_overlay_baseline(),
-        merged_commit=_MERGED, overlay_commit=_OVERLAY,
+    payload = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
+        merged=_baseline(_MERGED),
+        overlay=_overlay_baseline(),
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     ).to_dict()
     record = payload["evidence_records"][0]
     record["reviewer_status"] = "ACCEPTED"
@@ -1252,9 +1394,12 @@ def test_public_verify_rejects_mutable_or_secret_bearing_h4_metadata(
     tmp_path: Path,
 ) -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    payload = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
-        merged=_baseline(_MERGED), overlay=_overlay_baseline(),
-        merged_commit=_MERGED, overlay_commit=_OVERLAY,
+    payload = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
+        merged=_baseline(_MERGED),
+        overlay=_overlay_baseline(),
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     ).to_dict()
     if mutation_name == "ACCEPTED_FAKE_COMMAND":
         payload["evidence_records"][0]["commands"][0] = mutation_name
@@ -1272,9 +1417,12 @@ def test_public_verify_rejects_mutable_or_secret_bearing_h4_metadata(
 
 def test_h4_render_escapes_content_free_markdown_metadata() -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
-    payload = delivery_module.build_h4_audit_artifact(replay=_sealed_replay(),
-        merged=_baseline(_MERGED), overlay=_overlay_baseline(),
-        merged_commit=_MERGED, overlay_commit=_OVERLAY,
+    payload = delivery_module.build_h4_audit_artifact(
+        replay=_sealed_replay(),
+        merged=_baseline(_MERGED),
+        overlay=_overlay_baseline(),
+        merged_commit=_MERGED,
+        overlay_commit=_OVERLAY,
     ).to_dict()
     hostile = "unsafe | row # heading `tick` <script>x</script>"
     payload["evidence_records"][0]["subject"] = hostile
@@ -1292,13 +1440,17 @@ def test_h4_render_escapes_content_free_markdown_metadata() -> None:
 def test_h4_record_projection_excludes_only_human_review_fields() -> None:
     delivery_module = importlib.import_module("tools.plan1126_runtime_audit.delivery")
     cli = importlib.import_module("tools.run_plan1126_runtime_audit")
-    record = delivery_module.build_h4_audit_artifact(
-        replay=_sealed_replay(),
-        merged=_baseline(_MERGED),
-        overlay=_overlay_baseline(),
-        merged_commit=_MERGED,
-        overlay_commit=_OVERLAY,
-    ).evidence_records[0].to_dict()
+    record = (
+        delivery_module.build_h4_audit_artifact(
+            replay=_sealed_replay(),
+            merged=_baseline(_MERGED),
+            overlay=_overlay_baseline(),
+            merged_commit=_MERGED,
+            overlay_commit=_OVERLAY,
+        )
+        .evidence_records[0]
+        .to_dict()
+    )
 
     projected = cli._h4_mechanical_record(record)
 
@@ -1318,9 +1470,7 @@ def test_h4_verifier_preserves_record_level_human_review_fields(tmp_path: Path) 
         overlay_commit=_OVERLAY,
     ).to_dict()
     payload["evidence_records"][0]["reviewer_status"] = "ACCEPTED"
-    payload["evidence_records"][0]["ruling"] = (
-        "External G2 accepted the mechanically unchanged H4 evidence."
-    )
+    payload["evidence_records"][0]["ruling"] = "External G2 accepted the mechanically unchanged H4 evidence."
     artifact_path = tmp_path / "h4-human-review.json"
     artifact_path.write_text(json.dumps(payload), encoding="utf-8")
 
@@ -1402,9 +1552,7 @@ def test_h4_verifier_rejects_finding_population_order_and_field_drift(
 
     cli = importlib.import_module("tools.run_plan1126_runtime_audit")
     expected = (
-        "H4 findings contain duplicate finding_id"
-        if mutation == "duplicate"
-        else "H4 findings do not match immutable-source rebuild"
+        "H4 findings contain duplicate finding_id" if mutation == "duplicate" else "H4 findings do not match immutable-source rebuild"
     )
     with pytest.raises(ValueError, match=expected):
         cli._verify_artifact(str(artifact_path))
@@ -1429,7 +1577,11 @@ def test_h4_verifier_filters_unrelated_findings_symmetrically(tmp_path: Path) ->
     cli = importlib.import_module("tools.run_plan1126_runtime_audit")
     verified = cli._verify_artifact(str(artifact_path))
 
-    assert_some_row(verified.findings, lambda finding: finding.finding_id == "NON-H4-UNRELATED-CONTROL", 'must hold for some: finding.finding_id == "NON-H4-UNRELATED-CONTROL"')
+    assert_some_row(
+        verified.findings,
+        lambda finding: finding.finding_id == "NON-H4-UNRELATED-CONTROL",
+        'must hold for some: finding.finding_id == "NON-H4-UNRELATED-CONTROL"',
+    )
 
 
 @pytest.mark.parametrize("mutation", ["body", "annotation", "other-symbol", "historical-pin"])
@@ -1450,8 +1602,11 @@ def test_h4_typing_allowance_rejects_every_unapproved_variant(tmp_path: Path, mu
     elif mutation == "annotation":
         changed = text.replace(new, "def current_settlement_fields(self) -> object:", 1)
     elif mutation == "other-symbol":
-        changed = text.replace("def register_operations(self, directives: Sequence[tuple[DirectiveKind, str]]) -> None:",
-                               "def register_operations(self, directives: Sequence[tuple[DirectiveKind, str]]) -> object:", 1)
+        changed = text.replace(
+            "def register_operations(self, directives: Sequence[tuple[DirectiveKind, str]]) -> None:",
+            "def register_operations(self, directives: Sequence[tuple[DirectiveKind, str]]) -> object:",
+            1,
+        )
     else:
         historical = merged.read_text(path)
         altered = historical.replace(old, "def current_settlement_fields(self) -> object:", 1)
@@ -1473,7 +1628,9 @@ def test_h4_typing_allowance_preserves_historical_citations(tmp_path: Path) -> N
     turn = next(node for node in ast.parse(text).body if isinstance(node, ast.ClassDef) and node.name == "TurnControl")
     method = next(node for node in turn.body if isinstance(node, ast.FunctionDef) and node.name == "current_settlement_fields")
     segment = ast.get_source_segment(text, method).encode("utf-8")
-    expected = f"src/optimus/acp/lifecycle.py:{method.lineno}:TurnControl.current_settlement_fields#sha256:{hashlib.sha256(segment).hexdigest()}"
+    expected = (
+        f"src/optimus/acp/lifecycle.py:{method.lineno}:TurnControl.current_settlement_fields#sha256:{hashlib.sha256(segment).hexdigest()}"
+    )
     assert authority.definition_citations["TurnControl.current_settlement_fields"] == expected
     path = "src/optimus/acp/lifecycle.py"
     live_text = (Path(__file__).resolve().parents[3] / path).read_text(encoding="utf-8")
@@ -1499,6 +1656,7 @@ def test_h4_sealed_writer_provenance_keeps_live_types_untouched() -> None:
     assert "encoded_payload" not in item.__dataclass_fields__
     assert before == {name for name in sys.modules if name.startswith("_optimus_h4_writer_")}
     from optimus.acp import outbound_writer as live
+
     assert live.DedicatedOutboundWriter is DedicatedOutboundWriter
     assert live.OutboundQueueItem is OutboundQueueItem
 
@@ -1540,7 +1698,7 @@ def test_h4_default_mode_keeps_the_live_writer_drift_denial(tmp_path: Path) -> N
     module.derive_transition_authority(merged, overlay, repository=tmp_path)
     path = "src/optimus/acp/outbound_writer.py"
     root = Path(__file__).resolve().parents[3]
-    (tmp_path/path).write_bytes((root/path).read_bytes())
+    (tmp_path / path).write_bytes((root / path).read_bytes())
     with pytest.raises(ValueError, match="transition authority bytes drifted for src/optimus/acp/outbound_writer.py"):
         module.derive_transition_authority(merged, overlay, repository=tmp_path)
     with pytest.raises(ValueError, match="transition authority bytes drifted for src/optimus/acp/lifecycle.py"):

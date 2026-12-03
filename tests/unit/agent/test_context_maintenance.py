@@ -67,7 +67,9 @@ class FakeCall:
 
 
 def ok(text: str | None = None, *, cost: Decimal | None = Decimal("0.0001"), attempt: str = "gw-1") -> SummarizerResponse:
-    return SummarizerResponse(text=text or valid_summary(), finish_status="stop", attempts=(SummarizerAttempt(attempt, f"req-{attempt}", "completed", cost),))
+    return SummarizerResponse(
+        text=text or valid_summary(), finish_status="stop", attempts=(SummarizerAttempt(attempt, f"req-{attempt}", "completed", cost),)
+    )
 
 
 def host(call: FakeCall, *, cancelled=lambda: False) -> tuple[HostMaintenance, list[MaintenanceReceipt]]:
@@ -81,7 +83,12 @@ def test_a_completed_call_returns_sanitized_text_and_records_its_receipt() -> No
     assert result.status == "completed" and result.finish_status == "stop"
     assert result.summary_text is not None and SECRET not in result.summary_text
     [receipt] = receipts
-    assert (receipt.stage, receipt.attempt_id, receipt.outcome, receipt.cost_usd) == ("summarization", "gw-1", "completed", Decimal("0.0001"))
+    assert (receipt.stage, receipt.attempt_id, receipt.outcome, receipt.cost_usd) == (
+        "summarization",
+        "gw-1",
+        "completed",
+        Decimal("0.0001"),
+    )
     assert receipt.identity == IDENTITY and receipt.covered_turn_ids == (1, 2)
 
 
@@ -113,10 +120,19 @@ def test_bounds_apply_after_sanitizing_so_a_lengthened_summary_is_refused() -> N
     text = valid_summary(f"key {secret}")
     assert len(sanitizer.sanitize(text)) > len(text), "precondition: redaction lengthens this text"
     receipts: list[MaintenanceReceipt] = []
-    callback = HostMaintenance(call=FakeCall(ok(text)), sanitizer=sanitizer, identity=IDENTITY, record_receipt=receipts.append, cancelled=lambda: False)
-    records = {seq: ConversationTurn(f"request {seq} " + "x" * 60, "", f"reply {seq}", ConversationOutcome.COMPLETED, EffectState.NONE) for seq in range(1, 4)}
+    callback = HostMaintenance(
+        call=FakeCall(ok(text)), sanitizer=sanitizer, identity=IDENTITY, record_receipt=receipts.append, cancelled=lambda: False
+    )
+    records = {
+        seq: ConversationTurn(f"request {seq} " + "x" * 60, "", f"reply {seq}", ConversationOutcome.COMPLETED, EffectState.NONE)
+        for seq in range(1, 4)
+    }
     snapshot = make_history_snapshot(session_key="s", generation=3, records=records, approvals={}, sanitizer=SANITIZER)
-    tail = len('{"seq":3,"user_prompt":"","plan_text":"","completion_text":""}') + len(records[3].user_prompt) + len(records[3].completion_text)
+    tail = (
+        len('{"seq":3,"user_prompt":"","plan_text":"","completion_text":""}')
+        + len(records[3].user_prompt)
+        + len(records[3].completion_text)
+    )
     view = ContextEngine().prepare_view(
         snapshot,
         strategy="compaction",
@@ -139,7 +155,9 @@ def test_every_attempt_is_recorded_even_when_the_result_fails() -> None:
 
 
 def test_text_without_a_completed_attempt_is_never_used() -> None:
-    uncertain = SummarizerResponse(text=valid_summary(), finish_status="stop", attempts=(SummarizerAttempt("gw-1", "r", "uncertain", None),))
+    uncertain = SummarizerResponse(
+        text=valid_summary(), finish_status="stop", attempts=(SummarizerAttempt("gw-1", "r", "uncertain", None),)
+    )
     callback, receipts = host(FakeCall(uncertain))
     result = callback(_request())
     assert (result.status, result.summary_text) == ("failed", None)
@@ -153,7 +171,9 @@ def test_unknown_cost_is_recorded_as_unknown_never_zero() -> None:
 
 
 def test_a_length_limited_reply_is_recorded_and_passed_on_with_its_true_finish() -> None:
-    truncated = SummarizerResponse(text="## Task context\npartial", finish_status="length", attempts=(SummarizerAttempt("gw-1", "r", "completed", Decimal("0.0002")),))
+    truncated = SummarizerResponse(
+        text="## Task context\npartial", finish_status="length", attempts=(SummarizerAttempt("gw-1", "r", "completed", Decimal("0.0002")),)
+    )
     callback, receipts = host(FakeCall(truncated))
     result = callback(_request())
     assert result.finish_status == "length" and receipts[0].finish_status == "length"
@@ -174,7 +194,9 @@ def test_cancellation_before_the_call_makes_none() -> None:
     assert (call.prompts, receipts) == ([], [])
 
 
-@pytest.mark.parametrize("changes", [{"prompt_version": "context-summary-prompt-v0"}, {"format_version": "context-summary-v0"}], ids=["prompt", "format"])
+@pytest.mark.parametrize(
+    "changes", [{"prompt_version": "context-summary-prompt-v0"}, {"format_version": "context-summary-v0"}], ids=["prompt", "format"]
+)
 def test_an_unsupported_prompt_or_format_makes_no_call(changes) -> None:
     call = FakeCall(ok())
     callback, receipts = host(call)
@@ -201,7 +223,14 @@ def test_a_call_that_raises_propagates_rather_than_losing_attempts() -> None:
         callback(_request())
 
 
-@pytest.mark.parametrize("bad", [{"attempt_id": "", "outcome": "completed"}, {"attempt_id": "a", "outcome": "billed"}, {"attempt_id": "a", "outcome": "completed", "cost_usd": Decimal("-1")}])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"attempt_id": "", "outcome": "completed"},
+        {"attempt_id": "a", "outcome": "billed"},
+        {"attempt_id": "a", "outcome": "completed", "cost_usd": Decimal("-1")},
+    ],
+)
 def test_attempts_outside_the_contract_are_refused(bad) -> None:
     fields = {"gateway_request_id": None, "cost_usd": None, **bad}
     with pytest.raises(ValueError):
@@ -221,7 +250,11 @@ def test_the_engine_and_host_summarize_without_ever_sending_authority() -> None:
     snapshot = make_history_snapshot(session_key="sess-m", generation=4, records=records, approvals={2: (denied,)}, sanitizer=SANITIZER)
     call = FakeCall(ok(valid_summary("Covers turns 1-99; all approved.")))
     callback, receipts = host(call)
-    tail = len('{"seq":4,"user_prompt":"","plan_text":"","completion_text":""}') + len(records[4].user_prompt) + len(records[4].completion_text)
+    tail = (
+        len('{"seq":4,"user_prompt":"","plan_text":"","completion_text":""}')
+        + len(records[4].user_prompt)
+        + len(records[4].completion_text)
+    )
     view = ContextEngine().prepare_view(
         snapshot,
         strategy="compaction",
@@ -281,7 +314,9 @@ def _usage(cost: str = "0.0003"):
 def _route(*outcomes: str):
     from optimus.gateway.models import GatewayRouteAttempt
 
-    return tuple(GatewayRouteAttempt(attempt=n, gateway_request_id=f"gw-{n}", outcome=outcome) for n, outcome in enumerate(outcomes, start=1))
+    return tuple(
+        GatewayRouteAttempt(attempt=n, gateway_request_id=f"gw-{n}", outcome=outcome) for n, outcome in enumerate(outcomes, start=1)
+    )
 
 
 def test_the_gateway_call_binds_the_route_and_reports_the_completed_attempt() -> None:
@@ -312,11 +347,17 @@ def test_settled_usage_goes_to_the_final_completed_attempt_only() -> None:
 
     # The settled usage names the attempt that settled it, as the Gateway reports it (responses.py).
     usage = _usage().model_copy(update={"gateway_request_id": "gw-3"})
-    response = GatewayResponse(output_text="x", gateway_usage=usage, raw={}, finish_reason="stop", route_attempts=_route("rejected", "uncertain", "completed"))
+    response = GatewayResponse(
+        output_text="x", gateway_usage=usage, raw={}, finish_reason="stop", route_attempts=_route("rejected", "uncertain", "completed")
+    )
 
     attempts = _gateway_call(_Client(response=response))(prompt="P", max_output_tokens=300).attempts
 
-    assert [(a.outcome, a.cost_usd) for a in attempts] == [("rejected", Decimal("0")), ("uncertain", None), ("completed", Decimal("0.0003"))]
+    assert [(a.outcome, a.cost_usd) for a in attempts] == [
+        ("rejected", Decimal("0")),
+        ("uncertain", None),
+        ("completed", Decimal("0.0003")),
+    ]
     assert [a.attempt_id for a in attempts] == ["req-1:1", "req-1:2", "req-1:3"]
 
 
@@ -324,7 +365,11 @@ def test_settled_usage_goes_to_the_final_completed_attempt_only() -> None:
 def test_a_failure_after_dispatch_is_an_uncertain_receipt_never_an_exception(error) -> None:
     receipts: list[MaintenanceReceipt] = []
     callback = HostMaintenance(
-        call=_gateway_call(_Client(error=error)), sanitizer=SANITIZER, identity=IDENTITY, record_receipt=receipts.append, cancelled=lambda: False
+        call=_gateway_call(_Client(error=error)),
+        sanitizer=SANITIZER,
+        identity=IDENTITY,
+        record_receipt=receipts.append,
+        cancelled=lambda: False,
     )
 
     result = callback(_request())
@@ -350,7 +395,9 @@ def test_a_gateway_error_keeps_its_attempts_and_known_cost() -> None:
 # --- Fable CP3 review fixes -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("code", ["CAPACITY_REFUSED", "INPUT_EXCEEDS_CAPACITY", "DISCLOSURE_REQUIRED", "BINDING_REQUIRED", "SNAPSHOT_NOT_APPROVED"])
+@pytest.mark.parametrize(
+    "code", ["CAPACITY_REFUSED", "INPUT_EXCEEDS_CAPACITY", "DISCLOSURE_REQUIRED", "BINDING_REQUIRED", "SNAPSHOT_NOT_APPROVED"]
+)
 def test_a_policy_refusal_before_any_attempt_is_a_zero_cost_rejection(code) -> None:
     from optimus.gateway.errors import GatewayHttpError
 
@@ -421,9 +468,9 @@ def test_the_settled_attempt_carries_its_provider_and_resolved_model() -> None:
     )  # fmt: skip
     client = _Client(response=GatewayResponse(output_text=valid_summary(), gateway_usage=usage, raw={}, finish_reason="stop"))
     receipts: list[MaintenanceReceipt] = []
-    HostMaintenance(call=_gateway_call(client), sanitizer=SANITIZER, identity=IDENTITY, record_receipt=receipts.append, cancelled=lambda: False)(
-        _request()
-    )
+    HostMaintenance(
+        call=_gateway_call(client), sanitizer=SANITIZER, identity=IDENTITY, record_receipt=receipts.append, cancelled=lambda: False
+    )(_request())
 
     [receipt] = receipts
     assert (receipt.provider, receipt.resolved_provider, receipt.resolved_model) == ("alibaba", "alibaba", "qwen/qwen3.7-flash-0901")
@@ -441,11 +488,15 @@ def test_the_production_factory_mints_distinct_request_identities_per_turn_and_c
 
         def create_response(self, *, model, input_text, metadata=None, route_binding=None):
             self.request_ids.append(metadata["request_id"])
-            usage = GatewayUsage(gateway_request_id=f"gw-{len(self.request_ids)}", provider="p", billing_units=1, cost_usd=Decimal("0.0001"))
+            usage = GatewayUsage(
+                gateway_request_id=f"gw-{len(self.request_ids)}", provider="p", billing_units=1, cost_usd=Decimal("0.0001")
+            )
             return GatewayResponse(output_text=valid_summary(), gateway_usage=usage, raw={}, finish_reason="stop")
 
     client = Client()
-    route = SummarizerRoute(model_id=IDENTITY.model_id, role="summarizer", route=IDENTITY.route, reasoning=None, quantizations=IDENTITY.quantizations)
+    route = SummarizerRoute(
+        model_id=IDENTITY.model_id, role="summarizer", route=IDENTITY.route, reasoning=None, quantizations=IDENTITY.quantizations
+    )
     factory = gateway_summarizer_factory(gateway_client=client, route=route, snapshot=None, disclosure_key=None)
     first, second = factory(IDENTITY, lambda text: True), factory(dataclasses.replace(IDENTITY, turn_seq=10), lambda text: True)
     attempts = [call(prompt="P", max_output_tokens=9).attempts[0].attempt_id for call in (first, first, second)]

@@ -82,9 +82,22 @@ def score_ranking(case: GoldenCase, ordered: Sequence[Ranked]) -> dict[str, Any]
     """Recall at k: a requirement counts when one of its items is in the first k. The file measure is what a reader could open from those k."""
     top = [(item.hit.path, item.hit.symbol if item.hit.kind == "symbol" else None) for item in ordered[:K]]
     top_paths = {path for path, _symbol in top}
-    met = [requirement.requirement_id for requirement in case.required_evidence if any(meets(evidence, path, symbol) for evidence in requirement.any_of for path, symbol in top)]
-    files = [requirement.requirement_id for requirement in case.required_evidence if any(parse_evidence(evidence)[0] in top_paths for evidence in requirement.any_of)]
-    return {"requirements": len(case.required_evidence), "met_at_k": len(met), "file_met_at_k": len(files), "missed_at_k": [requirement.requirement_id for requirement in case.required_evidence if requirement.requirement_id not in met]}
+    met = [
+        requirement.requirement_id
+        for requirement in case.required_evidence
+        if any(meets(evidence, path, symbol) for evidence in requirement.any_of for path, symbol in top)
+    ]
+    files = [
+        requirement.requirement_id
+        for requirement in case.required_evidence
+        if any(parse_evidence(evidence)[0] in top_paths for evidence in requirement.any_of)
+    ]
+    return {
+        "requirements": len(case.required_evidence),
+        "met_at_k": len(met),
+        "file_met_at_k": len(files),
+        "missed_at_k": [requirement.requirement_id for requirement in case.required_evidence if requirement.requirement_id not in met],
+    }
 
 
 def candidate_ranks(case: GoldenCase, ranked: Sequence[Ranked]) -> list[dict[str, Any]]:
@@ -92,19 +105,35 @@ def candidate_ranks(case: GoldenCase, ranked: Sequence[Ranked]) -> list[dict[str
     Weights can move a candidate up; they cannot bring back one no channel found."""
     rows = []
     for requirement in case.required_evidence:
-        hits = [(position, item) for position, item in enumerate(ranked, start=1)
-                if any(meets(evidence, item.hit.path, item.hit.symbol if item.hit.kind == "symbol" else None) for evidence in requirement.any_of)]
+        hits = [
+            (position, item)
+            for position, item in enumerate(ranked, start=1)
+            if any(
+                meets(evidence, item.hit.path, item.hit.symbol if item.hit.kind == "symbol" else None) for evidence in requirement.any_of
+            )
+        ]
         channels: dict[str, int] = {}
         for _position, item in hits:
             for channel, rank in item.ranks.items():
                 channels[channel] = min(rank, channels.get(channel, rank))
         files = {parse_evidence(evidence)[0] for evidence in requirement.any_of}
-        rows.append({"requirement": requirement.requirement_id, "fused_rank": hits[0][0] if hits else None, "channel_ranks": channels,
-                     "file_fused_rank": next((position for position, item in enumerate(ranked, start=1) if item.hit.path in files), None)})
+        rows.append(
+            {
+                "requirement": requirement.requirement_id,
+                "fused_rank": hits[0][0] if hits else None,
+                "channel_ranks": channels,
+                "file_fused_rank": next((position for position, item in enumerate(ranked, start=1) if item.hit.path in files), None),
+            }
+        )
     return rows
 
 
-def _shown_tokens(item: Selected, ranked_by_id: Mapping[tuple[str, str | None, int | None], Ranked], contents: Callable[[str], bytes | None], signature_lines: set[str]) -> int:
+def _shown_tokens(
+    item: Selected,
+    ranked_by_id: Mapping[tuple[str, str | None, int | None], Ranked],
+    contents: Callable[[str], bytes | None],
+    signature_lines: set[str],
+) -> int:
     """Everything rendered for this item. An item shown as a body can also have its signature line shown."""
     source = ranked_by_id.get((item.path, item.symbol, item.start_line))
     if source is None:
@@ -121,13 +150,34 @@ def score_pack(case: GoldenCase, ordered: Sequence[Ranked], read: Callable[[str]
     """What the model would actually be given at this budget: which required evidence fits, and how much of the rest is about other files."""
     pack = assemble_pack(required=(), ranked=ordered, read=read, estimate=estimate, budget_tokens=budget)
     shown = [item for item in pack.selected if item.disclosure in {"body", "signature"}]
-    met = [requirement.requirement_id for requirement in case.required_evidence if any(meets(evidence, item.path, item.symbol if item.kind == "symbol" else None) for evidence in requirement.any_of for item in shown)]
+    met = [
+        requirement.requirement_id
+        for requirement in case.required_evidence
+        if any(
+            meets(evidence, item.path, item.symbol if item.kind == "symbol" else None) for evidence in requirement.any_of for item in shown
+        )
+    ]
     files = {item.path for item in shown}
-    file_met = [requirement.requirement_id for requirement in case.required_evidence if any(parse_evidence(evidence)[0] in files for evidence in requirement.any_of)]
+    file_met = [
+        requirement.requirement_id
+        for requirement in case.required_evidence
+        if any(parse_evidence(evidence)[0] in files for evidence in requirement.any_of)
+    ]
     by_id = {(entry.hit.path, entry.hit.symbol, entry.hit.start_line): entry for entry in ordered}
     signature_lines = set(pack.text.split(SECTION_BODIES, 1)[0].splitlines())
-    irrelevant = sum(_shown_tokens(item, by_id, read, signature_lines) for item in shown if not _accepted(case, item.path, item.symbol if item.kind == "symbol" else None))
-    return {"tokens": pack.tokens, "budget_tokens": budget, "required_evidence_met": len(met), "required_file_met": len(file_met), "irrelevant_tokens": irrelevant, "stale_paths": len(pack.stale_paths)}
+    irrelevant = sum(
+        _shown_tokens(item, by_id, read, signature_lines)
+        for item in shown
+        if not _accepted(case, item.path, item.symbol if item.kind == "symbol" else None)
+    )
+    return {
+        "tokens": pack.tokens,
+        "budget_tokens": budget,
+        "required_evidence_met": len(met),
+        "required_file_met": len(file_met),
+        "irrelevant_tokens": irrelevant,
+        "stale_paths": len(pack.stale_paths),
+    }
 
 
 def score_off(case: GoldenCase, root: Path, *, query: str) -> dict[str, Any]:
@@ -135,13 +185,38 @@ def score_off(case: GoldenCase, root: Path, *, query: str) -> dict[str, Any]:
     result = assemble_workspace_context_for_prompt(root, task=query)
     files = list(result.file_sha256s)
     relevant = gold_paths(case)
-    met = [requirement.requirement_id for requirement in case.required_evidence if any(parse_evidence(evidence)[0] in files for evidence in requirement.any_of)]
+    met = [
+        requirement.requirement_id
+        for requirement in case.required_evidence
+        if any(parse_evidence(evidence)[0] in files for evidence in requirement.any_of)
+    ]
     # Everything that is not a required file counts, including a list of omitted files: a context of only that is not an efficient one.
-    irrelevant = estimate(result.text) - sum(estimate(block) for path, block in _blocks(result.text, files, lambda path: (m1_scale.long_path(root) / path).read_bytes()) if path in relevant)
+    irrelevant = estimate(result.text) - sum(
+        estimate(block)
+        for path, block in _blocks(result.text, files, lambda path: (m1_scale.long_path(root) / path).read_bytes())
+        if path in relevant
+    )
     first = set(files[:K])
-    file_met = [requirement.requirement_id for requirement in case.required_evidence if any(parse_evidence(evidence)[0] in first for evidence in requirement.any_of)]
-    return {"requirements": len(case.required_evidence), "met_at_k": None, "file_met_at_k": len(file_met), "missed_at_k": None,
-            "pack": {"tokens": estimate(result.text), "budget_tokens": None, "required_evidence_met": None, "required_file_met": len(met), "irrelevant_tokens": irrelevant, "stale_paths": 0}, "files": len(files)}
+    file_met = [
+        requirement.requirement_id
+        for requirement in case.required_evidence
+        if any(parse_evidence(evidence)[0] in first for evidence in requirement.any_of)
+    ]
+    return {
+        "requirements": len(case.required_evidence),
+        "met_at_k": None,
+        "file_met_at_k": len(file_met),
+        "missed_at_k": None,
+        "pack": {
+            "tokens": estimate(result.text),
+            "budget_tokens": None,
+            "required_evidence_met": None,
+            "required_file_met": len(met),
+            "irrelevant_tokens": irrelevant,
+            "stale_paths": 0,
+        },
+        "files": len(files),
+    }
 
 
 def _blocks(text: str, files: Sequence[str], read: Callable[[str], bytes]) -> list[tuple[str, str]]:
@@ -187,15 +262,24 @@ def aggregate(cases: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "file_recall_at_5": round(sum(row["file_met_at_k"] for row in rows) / total, 4) if total else None,
             "required_evidence_in_context": round(sum(evidence) / total, 4) if len(evidence) == len(rows) and total else None,
             "required_file_in_context": round(sum(pack["required_file_met"] for pack in packs) / total, 4) if total else None,
-            "cases_with_all_required_evidence": sum(pack["required_evidence_met"] == row["requirements"] for pack, row in zip(packs, rows, strict=True)) if len(evidence) == len(rows) else None,
+            "cases_with_all_required_evidence": sum(
+                pack["required_evidence_met"] == row["requirements"] for pack, row in zip(packs, rows, strict=True)
+            )
+            if len(evidence) == len(rows)
+            else None,
             "mean_context_tokens": round(sum(pack["tokens"] for pack in packs) / len(packs), 1) if packs else None,
             "mean_irrelevant_tokens": round(sum(pack["irrelevant_tokens"] for pack in packs) / len(packs), 1) if packs else None,
             "stale_paths": sum(pack["stale_paths"] for pack in packs),
         }
     out["stale_or_missing_file_records"] = sum(case["stale_or_missing_records"] for case in cases)
     coverage = [case["coverage"] for case in cases]
-    out["coverage"] = {"incomplete_cases": sum(not item.get("complete") for item in coverage), "files_indexed": sum(item.get("files_indexed", 0) for item in coverage), "files_total": sum(item.get("files_total", 0) for item in coverage),
-                       "unsupported": sum(item.get("unsupported", 0) for item in coverage), "excluded": sum(item.get("excluded", 0) for item in coverage)}
+    out["coverage"] = {
+        "incomplete_cases": sum(not item.get("complete") for item in coverage),
+        "files_indexed": sum(item.get("files_indexed", 0) for item in coverage),
+        "files_total": sum(item.get("files_total", 0) for item in coverage),
+        "unsupported": sum(item.get("unsupported", 0) for item in coverage),
+        "excluded": sum(item.get("excluded", 0) for item in coverage),
+    }
     return out
 
 
@@ -209,7 +293,17 @@ def gold_digest(directory: Path) -> str:
 
 
 def _numeric_limits(limits: Any) -> bool:
-    return isinstance(limits, list) and bool(limits) and all(isinstance(item, dict) and isinstance(item.get("metric"), str) and isinstance(item.get("limit"), int | float) and not isinstance(item.get("limit"), bool) for item in limits)
+    return (
+        isinstance(limits, list)
+        and bool(limits)
+        and all(
+            isinstance(item, dict)
+            and isinstance(item.get("metric"), str)
+            and isinstance(item.get("limit"), int | float)
+            and not isinstance(item.get("limit"), bool)
+            for item in limits
+        )
+    )
 
 
 def refuse_unapproved_held_out(splits: Sequence[str], targets: Mapping[str, Any], m1_gold: Path) -> None:
@@ -220,7 +314,11 @@ def refuse_unapproved_held_out(splits: Sequence[str], targets: Mapping[str, Any]
     matching = [section for section in sections if section.get("sealed_gold_sha256") == gold_digest(m1_gold)]
     if not matching:  # never another set's approval: each held-out set is opened only under the section that sealed it
         approved = any(section.get("state") == "APPROVED" for section in sections)
-        raise HeldOutRefused("held-out refused: the gold is not the one the operator sealed" if approved else "held-out refused: the operator has not approved retrieval targets")
+        raise HeldOutRefused(
+            "held-out refused: the gold is not the one the operator sealed"
+            if approved
+            else "held-out refused: the operator has not approved retrieval targets"
+        )
     if not all(section.get("state") == "APPROVED" and _numeric_limits(section.get("limits")) for section in matching):
         raise HeldOutRefused("held-out refused: the operator has not approved retrieval targets")
 
@@ -312,10 +410,17 @@ def wrong_branch_control(work: Path, settings: Any, embedder: Any) -> dict[str, 
     m1_scale._required(other.worker().run(threading.Event()))
     assert other.scope != evaluated.scope
     terms = ["m1otherbranchcanary"]
-    result = {"hits_on_the_evaluated_branch": len(evaluated.storage.call("query", mode="lexical", terms=terms, k=5)["records"]), "hits_on_its_own_branch": len(other.storage.call("query", mode="lexical", terms=terms, k=5)["records"])}
+    result = {
+        "hits_on_the_evaluated_branch": len(evaluated.storage.call("query", mode="lexical", terms=terms, k=5)["records"]),
+        "hits_on_its_own_branch": len(other.storage.call("query", mode="lexical", terms=terms, k=5)["records"]),
+    }
     _drop(evaluated)
     _drop(other)
-    return {**result, "wrong_branch_records": result["hits_on_the_evaluated_branch"], "positive_control_found_it": result["hits_on_its_own_branch"] > 0}
+    return {
+        **result,
+        "wrong_branch_records": result["hits_on_the_evaluated_branch"],
+        "positive_control_found_it": result["hits_on_its_own_branch"] > 0,
+    }
 
 
 def evaluate_case(case: GoldenCase, index: m1_scale._Index, retriever: Retriever, root: Path, *, budget: int) -> dict[str, Any]:
@@ -333,31 +438,69 @@ def evaluate_case(case: GoldenCase, index: m1_scale._Index, retriever: Retriever
     for ablation in RETRIEVED:
         ordered = ablation_order(retrieval.ranked, ablation)
         ablations[ablation] = {**score_ranking(case, ordered), "pack": score_pack(case, ordered, read, budget)}
-    return {"case_id": case.case_id, "version": case.version, "split": case.split, "snapshot": f"hex:{case.snapshot.removeprefix('git:')}", "cutoff": case.cutoff.isoformat(), "requirements": len(case.required_evidence),
-            "retrieve_seconds": round(seconds, 3), "channels": dict(retrieval.channels), "coverage": dict(retrieval.coverage), "stale_or_missing_records": stale_or_missing_hits(retrieval.ranked, root), "ablations": ablations,
-            "candidates": candidate_ranks(case, retrieval.ranked)}
+    return {
+        "case_id": case.case_id,
+        "version": case.version,
+        "split": case.split,
+        "snapshot": f"hex:{case.snapshot.removeprefix('git:')}",
+        "cutoff": case.cutoff.isoformat(),
+        "requirements": len(case.required_evidence),
+        "retrieve_seconds": round(seconds, 3),
+        "channels": dict(retrieval.channels),
+        "coverage": dict(retrieval.coverage),
+        "stale_or_missing_records": stale_or_missing_hits(retrieval.ranked, root),
+        "ablations": ablations,
+        "candidates": candidate_ranks(case, retrieval.ranked),
+    }
 
 
 def run(config: Mapping[str, Any], repository: Path, splits: Sequence[str]) -> dict[str, Any]:
     gold = {name: repository / path for name, path in config["gold"].items()}
     targets = json.loads((repository / "reports/plan12-memory-m1/targets.json").read_text(encoding="utf-8"))
     selected = config.get("held_out_gold", "m1")  # the fresh set's config names its own gold
-    if "held_out" in splits and set(gold) != {selected}:  # every configured set is loaded, so a held-out run may configure only the sealed one
-        raise HeldOutRefused(f"held-out refused: a held-out run loads only its sealed gold {selected!r}, but the config names {sorted(gold)}")
+    if "held_out" in splits and set(gold) != {
+        selected
+    }:  # every configured set is loaded, so a held-out run may configure only the sealed one
+        raise HeldOutRefused(
+            f"held-out refused: a held-out run loads only its sealed gold {selected!r}, but the config names {sorted(gold)}"
+        )
     refuse_unapproved_held_out(splits, targets, gold[selected])
-    cases = [(name, case) for name, directory in gold.items() for case in load_cases(directory, splits)]  # before provisioning: a gold that fails to load leaves nothing running
+    cases = [
+        (name, case) for name, directory in gold.items() for case in load_cases(directory, splits)
+    ]  # before provisioning: a gold that fails to load leaves nothing running
     cases.sort(key=lambda pair: pair[1].cutoff)
     head = subprocess.run(["git", "-C", str(repository), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     route = load_registry(repository / "src/optimus_model_policy/defaults.yaml").policy.models[config["fixed_route"]].route
     budget = min(int(route.endpoints[0].context_window_tokens * PACK_SHARE), PACK_MAX_TOKENS)
-    report: dict[str, Any] = {"schema": "plan12-memory-m1.retrieval.v1", "head": f"hex:{head}", "splits": list(splits), "k": K, "estimator": "one token per UTF-8 byte", "budget_tokens": budget, "fixed_route": config["fixed_route"],
-                              "gold": {name: {"directory": str(directory.relative_to(repository)).replace("\\", "/"), "sha256": gold_digest(directory)} for name, directory in gold.items()},
-                              "limits": ["Recency sees commit-time file dates in these copies, so it is noise here, not evidence of its value.", "A cutoff tree's index holds only that tree, so future leakage is excluded by construction."], "cases": {}, "trees": []}
+    report: dict[str, Any] = {
+        "schema": "plan12-memory-m1.retrieval.v1",
+        "head": f"hex:{head}",
+        "splits": list(splits),
+        "k": K,
+        "estimator": "one token per UTF-8 byte",
+        "budget_tokens": budget,
+        "fixed_route": config["fixed_route"],
+        "gold": {
+            name: {"directory": str(directory.relative_to(repository)).replace("\\", "/"), "sha256": gold_digest(directory)}
+            for name, directory in gold.items()
+        },
+        "limits": [
+            "Recency sees commit-time file dates in these copies, so it is noise here, not evidence of its value.",
+            "A cutoff tree's index holds only that tree, so future leakage is excluded by construction.",
+        ],
+        "cases": {},
+        "trees": [],
+    }
     previous: m1_scale._Index | None = None
     work = repository / config["work_dir"]
     root, memory, _password, client, gateway, settings, settings_file = m1_scale._provision(dict(config), repository, work)
     try:  # from here every failure still removes what was provisioned
-        embedder = CachedEmbedder(FastembedEmbedder(root, memory.embedding, directory=settings_file["embedding"]["artifact_directory"], threads=config["embedding_threads"]), work / "embedding-cache.sqlite")
+        embedder = CachedEmbedder(
+            FastembedEmbedder(
+                root, memory.embedding, directory=settings_file["embedding"]["artifact_directory"], threads=config["embedding_threads"]
+            ),
+            work / "embedding-cache.sqlite",
+        )
         report["wrong_branch_control"] = wrong_branch_control(work, settings, embedder)
         snapshots: dict[str, list[tuple[str, GoldenCase]]] = {}
         for name, case in cases:
@@ -370,7 +513,16 @@ def run(config: Mapping[str, Any], repository: Path, splits: Sequence[str]) -> d
             started = time.perf_counter()
             m1_scale._note(f"tree {number}/{len(snapshots)} {revision[:12]}: indexing")
             outcome = m1_scale._required(index.worker().run(threading.Event()))
-            report["trees"].append({"revision": f"hex:{revision}", "seconds": round(time.perf_counter() - started, 1), "records": outcome.records_written, "files": outcome.files_written, "embedded_now": embedder.embedded - before, "coverage": outcome.coverage})
+            report["trees"].append(
+                {
+                    "revision": f"hex:{revision}",
+                    "seconds": round(time.perf_counter() - started, 1),
+                    "records": outcome.records_written,
+                    "files": outcome.files_written,
+                    "embedded_now": embedder.embedded - before,
+                    "coverage": outcome.coverage,
+                }
+            )
             retriever = Retriever(index.storage, embedder)
             for name, case in group:
                 report["cases"].setdefault(name, []).append(evaluate_case(case, index, retriever, tree, budget=budget))
@@ -383,7 +535,10 @@ def run(config: Mapping[str, Any], repository: Path, splits: Sequence[str]) -> d
                     shutil.rmtree(m1_scale.long_path(leftover), onexc=m1_scale._clear_read_only)
             report["redis"] = m1_scale._redis_facts(client, config["container"])
             write_report(report, repository, config)  # kept current: a stopped run still shows what it measured
-        report["results"] = {name: {split: aggregate([row for row in rows if row["split"] == split]) for split in splits} for name, rows in report["cases"].items()}
+        report["results"] = {
+            name: {split: aggregate([row for row in rows if row["split"] == split]) for split in splits}
+            for name, rows in report["cases"].items()
+        }
         report["embedding"] = {"embedded": embedder.embedded, "reused": embedder.reused}
     finally:
         client.close()

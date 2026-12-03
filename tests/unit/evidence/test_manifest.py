@@ -74,10 +74,7 @@ def test_serialized_manifest_has_no_forbidden_content() -> None:
 def test_manifest_canary_scan_detects_secret_leak() -> None:
     m = _manifest()
     secret = "Q7mV2xN9pR4tY8kL3cD6wF1hJ5sB0zUa"  # pragma: allowlist secret
-    poisoned = (
-        '{"schema_version":"evidence-redaction-manifest-v1",'
-        f'"artifact_locator":"{secret}"}}'
-    )
+    poisoned = f'{{"schema_version":"evidence-redaction-manifest-v1","artifact_locator":"{secret}"}}'
     assert m.manifest_canary_scan(poisoned, known_secrets=(secret,), known_pii=()) is False
 
 
@@ -102,7 +99,9 @@ def test_manifest_canary_scan_passes_clean_manifest() -> None:
     assert m.manifest_canary_scan(serialized, known_secrets=("nope-secret-value-xxxx",), known_pii=()) is True
 
 
-@pytest.mark.parametrize("policy_version", ["evidence-redaction-v1", "evidence-redaction-v2", "evidence-redaction-v3", "evidence-redaction-v4"])
+@pytest.mark.parametrize(
+    "policy_version", ["evidence-redaction-v1", "evidence-redaction-v2", "evidence-redaction-v3", "evidence-redaction-v4"]
+)
 def test_historical_and_current_policy_manifests_both_verify(policy_version: str) -> None:
     """#505 bumped the policy to v2, #584 to v3, #622 to v4; manifests recorded under v1 to v3 must still validate, serialize and scan clean."""
     from optimus_security.sanitization import EVIDENCE_REDACTION_POLICY

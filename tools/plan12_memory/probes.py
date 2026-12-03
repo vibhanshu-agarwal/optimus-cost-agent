@@ -63,18 +63,50 @@ _SECRET_PATTERNS = (
     ("credential-assignment", re.compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[=:]\s*\S+")),
     ("url-userinfo", re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^/@\s:]*:[^/@\s]+@")),
 )
-_TOP_KEYS = {"schema_version", "run_label", "authorization", "limits", "allowed_hosts", "allowed_licenses", "redis",
-             "postgres", "zed", "packages", "embedding", "selftest", "targets"}
+_TOP_KEYS = {
+    "schema_version",
+    "run_label",
+    "authorization",
+    "limits",
+    "allowed_hosts",
+    "allowed_licenses",
+    "redis",
+    "postgres",
+    "zed",
+    "packages",
+    "embedding",
+    "selftest",
+    "targets",
+}
 _REDIS_KEYS = {"endpoint", "container", "image", "image_id", "volume", "username", "credential_env"}
 _POSTGRES_KEYS = {"host", "port", "container", "image_id", "volume", "user", "database", "credential_env"}
-REDIS_TARGETS = ("items", "vector_dimensions", "item_bytes", "concurrency", "maxmemory_bytes", "admission_reserve_bytes",
-                 "physical_ram_bytes", "disk_bytes", "ack_latency_p95_ms", "projection_latency_p95_ms",
-                 "restart_to_usable_seconds", "logical_purge_seconds", "physical_erasure_seconds")
+REDIS_TARGETS = (
+    "items",
+    "vector_dimensions",
+    "item_bytes",
+    "concurrency",
+    "maxmemory_bytes",
+    "admission_reserve_bytes",
+    "physical_ram_bytes",
+    "disk_bytes",
+    "ack_latency_p95_ms",
+    "projection_latency_p95_ms",
+    "restart_to_usable_seconds",
+    "logical_purge_seconds",
+    "physical_erasure_seconds",
+)
 # Trove classifiers mapped to the SPDX identifiers the allowlist names.
-_CLASSIFIER_LICENSES = {"MIT License": "MIT", "Apache Software License": "Apache-2.0", "BSD License": "BSD-3-Clause",
-                        "Mozilla Public License 2.0 (MPL 2.0)": "MPL-2.0", "ISC License (ISCL)": "ISC",
-                        "Python Software Foundation License": "PSF-2.0", "The Unlicense (Unlicense)": "Unlicense",
-                        "zlib/libpng License": "Zlib", "Historical Permission Notice and Disclaimer (HPND)": "HPND"}
+_CLASSIFIER_LICENSES = {
+    "MIT License": "MIT",
+    "Apache Software License": "Apache-2.0",
+    "BSD License": "BSD-3-Clause",
+    "Mozilla Public License 2.0 (MPL 2.0)": "MPL-2.0",
+    "ISC License (ISCL)": "ISC",
+    "Python Software Foundation License": "PSF-2.0",
+    "The Unlicense (Unlicense)": "Unlicense",
+    "zlib/libpng License": "Zlib",
+    "Historical Permission Notice and Disclaimer (HPND)": "HPND",
+}
 
 
 class ConfigError(ValueError):
@@ -328,8 +360,9 @@ def admit_redis_endpoint(resource: RedisResource, *, environ: Mapping[str, str] 
     return parts.hostname, port, int(path)
 
 
-def _check_container(info: Mapping[str, Any], *, name: str, image_id: str, container_port: str, host_port: int,
-                     volume: str, destination: str) -> dict[str, Any]:
+def _check_container(
+    info: Mapping[str, Any], *, name: str, image_id: str, container_port: str, host_port: int, volume: str, destination: str
+) -> dict[str, Any]:
     actual = str(info.get("Name", "")).lstrip("/")
     if actual != name:
         raise AdmissionError(f"inspected container is {actual!r}, not the released {name!r}")
@@ -337,29 +370,42 @@ def _check_container(info: Mapping[str, Any], *, name: str, image_id: str, conta
         raise AdmissionError("container image does not match the released image id")
     if not (info.get("State") or {}).get("Running"):
         raise AdmissionError("released container is not running")
-    bindings = ((info.get("HostConfig") or {}).get("PortBindings") or {})
+    bindings = (info.get("HostConfig") or {}).get("PortBindings") or {}
     if bindings != {container_port: [{"HostIp": "127.0.0.1", "HostPort": str(host_port)}]}:
         raise AdmissionError(f"container must publish only {container_port} on 127.0.0.1:{host_port}")
     mounts = info.get("Mounts") or []
     if [(m.get("Type"), m.get("Name"), m.get("Destination")) for m in mounts] != [("volume", volume, destination)]:
         raise AdmissionError(f"container must mount exactly the released volume at {destination}")
-    return {"container": actual, "container_id": info.get("Id"), "image_id": image_id, "volume": volume,
-            "host_port": host_port}
+    return {"container": actual, "container_id": info.get("Id"), "image_id": image_id, "volume": volume, "host_port": host_port}
 
 
-def admit_redis_resource(resource: RedisResource, inspect: Callable[[str], Mapping[str, Any]], *,
-                         environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+def admit_redis_resource(
+    resource: RedisResource, inspect: Callable[[str], Mapping[str, Any]], *, environ: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     """Bind the endpoint to the released disposable container and its own volume through inspected metadata."""
     _, port, _ = admit_redis_endpoint(resource, environ=environ)
-    return _check_container(inspect(resource.container), name=resource.container, image_id=resource.image_id,
-                            container_port="6379/tcp", host_port=port, volume=resource.volume, destination="/data")
+    return _check_container(
+        inspect(resource.container),
+        name=resource.container,
+        image_id=resource.image_id,
+        container_port="6379/tcp",
+        host_port=port,
+        volume=resource.volume,
+        destination="/data",
+    )
 
 
 def admit_postgres_resource(section: Mapping[str, Any], inspect: Callable[[str], Mapping[str, Any]]) -> dict[str, Any]:
     admit_loopback(section["host"], section["port"], PROTECTED_POSTGRES_PORTS)
-    return _check_container(inspect(section["container"]), name=section["container"], image_id=section["image_id"],
-                            container_port="5432/tcp", host_port=section["port"], volume=section["volume"],
-                            destination="/var/lib/postgresql/data")
+    return _check_container(
+        inspect(section["container"]),
+        name=section["container"],
+        image_id=section["image_id"],
+        container_port="5432/tcp",
+        host_port=section["port"],
+        volume=section["volume"],
+        destination="/var/lib/postgresql/data",
+    )
 
 
 def _redact(text: str) -> tuple[str, int]:
@@ -423,10 +469,20 @@ def write_attempt(result: ProbeResult, out_dir: Path, ram_only: set[str] | None 
     try:
         payload = record_bytes(result, ram_only or set())
     except PersistenceRefused as refused:
-        stripped = ProbeResult(kind=result.kind, run_label=result.run_label, config_sha256=result.config_sha256,
-                               outcome="ERROR", disposition="open", attempt_id=result.attempt_id,
-                               started_utc=result.started_utc, ended_utc=result.ended_utc, source=result.source,
-                               environment=result.environment, limitations=[str(refused)], owner=result.owner)
+        stripped = ProbeResult(
+            kind=result.kind,
+            run_label=result.run_label,
+            config_sha256=result.config_sha256,
+            outcome="ERROR",
+            disposition="open",
+            attempt_id=result.attempt_id,
+            started_utc=result.started_utc,
+            ended_utc=result.ended_utc,
+            source=result.source,
+            environment=result.environment,
+            limitations=[str(refused)],
+            owner=result.owner,
+        )
         payload = record_bytes(stripped, set())
     out_dir.mkdir(parents=True, exist_ok=True)
     final = out_dir / f"{result.kind}-{result.started_utc[:10]}-{result.attempt_id}.json"
@@ -443,8 +499,13 @@ def write_attempt(result: ProbeResult, out_dir: Path, ram_only: set[str] | None 
 
 
 def _environment() -> dict[str, Any]:
-    return {"python": sys.version.split()[0], "implementation": platform.python_implementation(),
-            "system": platform.system(), "release": platform.release(), "machine": platform.machine()}
+    return {
+        "python": sys.version.split()[0],
+        "implementation": platform.python_implementation(),
+        "system": platform.system(),
+        "release": platform.release(),
+        "machine": platform.machine(),
+    }
 
 
 ProbeBody = Callable[[ProbeContext, ProbeResult], None]
@@ -453,8 +514,14 @@ ProbeBody = Callable[[ProbeContext, ProbeResult], None]
 def _bodies() -> dict[str, ProbeBody]:
     from tools.plan12_memory import client_probe, redis_probe
 
-    return {"packages": run_packages, "embedding": run_embedding, "redis": redis_probe.run_redis,
-            "postgres": run_postgres, "zed": client_probe.run_zed, SELFTEST: run_selftest}
+    return {
+        "packages": run_packages,
+        "embedding": run_embedding,
+        "redis": redis_probe.run_redis,
+        "postgres": run_postgres,
+        "zed": client_probe.run_zed,
+        SELFTEST: run_selftest,
+    }
 
 
 def _run_cleanups(context: ProbeContext, journal: list[dict[str, Any]]) -> None:
@@ -467,9 +534,14 @@ def _run_cleanups(context: ProbeContext, journal: list[dict[str, Any]]) -> None:
     context.cleanups.clear()
 
 
-def run_probe(kind: str, config: ProbeConfig, *, source: Mapping[str, Any] | None = None,
-              bodies: Mapping[str, ProbeBody] | None = None, grace_seconds: float | None = None,
-              ) -> tuple[ProbeResult, ProbeContext]:
+def run_probe(
+    kind: str,
+    config: ProbeConfig,
+    *,
+    source: Mapping[str, Any] | None = None,
+    bodies: Mapping[str, ProbeBody] | None = None,
+    grace_seconds: float | None = None,
+) -> tuple[ProbeResult, ProbeContext]:
     """Run one probe body under its deadline. Any failure becomes an attributable outcome, never an exception.
 
     Cleanups run only once the body has stopped, or as the last means of stopping it. A body that is
@@ -479,8 +551,14 @@ def run_probe(kind: str, config: ProbeConfig, *, source: Mapping[str, Any] | Non
         raise ConfigError(f"unknown probe kind {kind!r}")
     grace_seconds = config.grace_seconds if grace_seconds is None else grace_seconds
     started = _utc()
-    working = ProbeResult(kind=kind, run_label=config.run_label, config_sha256=config.sha256,
-                          source=dict(source or {}), environment=_environment(), started_utc=started)
+    working = ProbeResult(
+        kind=kind,
+        run_label=config.run_label,
+        config_sha256=config.sha256,
+        source=dict(source or {}),
+        environment=_environment(),
+        started_utc=started,
+    )
     context = ProbeContext(config=config, deadline=time.monotonic() + config.timeout_seconds)
     body = (bodies if bodies is not None else _bodies())[kind]
     failure: list[Exception] = []
@@ -503,9 +581,17 @@ def run_probe(kind: str, config: ProbeConfig, *, source: Mapping[str, Any] | Non
             worker.join(grace_seconds)
     stopped = not worker.is_alive()
     if not stopped:
-        result = ProbeResult(kind=kind, run_label=config.run_label, config_sha256=config.sha256,
-                             attempt_id=working.attempt_id, source=dict(source or {}), environment=working.environment,
-                             started_utc=started, outcome="INCONCLUSIVE", disposition="open")
+        result = ProbeResult(
+            kind=kind,
+            run_label=config.run_label,
+            config_sha256=config.sha256,
+            attempt_id=working.attempt_id,
+            source=dict(source or {}),
+            environment=working.environment,
+            started_utc=started,
+            outcome="INCONCLUSIVE",
+            disposition="open",
+        )
         result.limitations.append(f"timed out after {config.timeout_seconds}s and did not stop; partial observations discarded")
         result.cleanup = cleanup
         result.ended_utc = _utc()
@@ -516,8 +602,7 @@ def run_probe(kind: str, config: ProbeConfig, *, source: Mapping[str, Any] | Non
         result.limitations.append(f"timed out after {config.timeout_seconds}s; stopped after cancel")
     elif failure:
         error = failure[0]
-        result.outcome = ("INCONCLUSIVE" if isinstance(error, TimeoutError | subprocess.TimeoutExpired | MalformedEvidence)
-                          else "ERROR")
+        result.outcome = "INCONCLUSIVE" if isinstance(error, TimeoutError | subprocess.TimeoutExpired | MalformedEvidence) else "ERROR"
         result.disposition = "open"
         result.limitations.append(f"{type(error).__name__}: {error}")
     elif result.outcome not in OUTCOMES or result.disposition not in DISPOSITIONS:
@@ -544,11 +629,21 @@ Runner = Callable[..., subprocess.CompletedProcess[str]]
 Fetch = Callable[[str, float], Any]
 
 
-def run_command(argv: Sequence[str], timeout: float, env: Mapping[str, str] | None = None,
-                stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+def run_command(
+    argv: Sequence[str], timeout: float, env: Mapping[str, str] | None = None, stdin: str | None = None
+) -> subprocess.CompletedProcess[str]:
     """subprocess.run kills the child when its timeout expires, so no owned child outlives its bound."""
-    return subprocess.run(list(argv), input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=timeout, check=False, env=None if env is None else {**os.environ, **env})
+    return subprocess.run(
+        list(argv),
+        input=stdin,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        check=False,
+        env=None if env is None else {**os.environ, **env},
+    )
 
 
 def fetch_json(url: str, timeout: float) -> Any:
@@ -580,7 +675,7 @@ def child_json(completed: subprocess.CompletedProcess[str], mode: str, names: Se
     lines = [line for line in completed.stdout.splitlines() if line.strip()]
     try:
         value = json.loads(lines[-1])
-    except (IndexError, json.JSONDecodeError):
+    except IndexError, json.JSONDecodeError:
         raise MalformedEvidence(f"{mode}: no JSON result (exit {completed.returncode})") from None
     if completed.returncode or not isinstance(value, dict):
         raise MalformedEvidence(f"{mode}: child exited {completed.returncode}")
@@ -590,9 +685,14 @@ def child_json(completed: subprocess.CompletedProcess[str], mode: str, names: Se
         raise MalformedEvidence(f"{mode}: child reported {error if _TYPE_NAME.fullmatch(error) else 'an unprintable error'}")
     if mode == "smoke":
         rows = value.get("packages")
-        if not isinstance(rows, dict) or set(rows) != set(names) or not all(
+        if (
+            not isinstance(rows, dict)
+            or set(rows) != set(names)
+            or not all(
                 isinstance(row, dict) and isinstance(row.get("ok"), bool) and (not row["ok"] or isinstance(row.get("version"), str))
-                for row in rows.values()):
+                for row in rows.values()
+            )
+        ):
             raise MalformedEvidence("smoke: package rows are missing or malformed")
     elif mode == "embed":
         status = value.get("status")
@@ -605,16 +705,26 @@ def child_json(completed: subprocess.CompletedProcess[str], mode: str, names: Se
         if not isinstance(value.get("files"), list) or not value.get("revision") or not value.get("repo"):
             raise MalformedEvidence("model-info: repo, revision and file list are required")
     elif mode == "model-fetch":
-        if not isinstance(value.get("files"), dict) or not isinstance(value.get("bytes"), int) or not isinstance(
-                value.get("snapshot_path"), str):
+        if (
+            not isinstance(value.get("files"), dict)
+            or not isinstance(value.get("bytes"), int)
+            or not isinstance(value.get("snapshot_path"), str)
+        ):
             raise MalformedEvidence("model-fetch: file digests, byte count and snapshot path are required")
     return value
 
 
 _SPDX_EXPRESSION = re.compile(r"[A-Za-z0-9.+-]+(?:\s+(?:AND|OR)\s+[A-Za-z0-9.+-]+)*")
-_TEXT_LICENSES = {"MIT License": "MIT", "3-Clause BSD License": "BSD-3-Clause", "BSD 3-Clause": "BSD-3-Clause",
-                  "BSD-3-Clause License": "BSD-3-Clause", "Apache 2.0": "Apache-2.0", "Apache License 2.0": "Apache-2.0",
-                  "Apache License, Version 2.0": "Apache-2.0", "Apache Software License": "Apache-2.0"}
+_TEXT_LICENSES = {
+    "MIT License": "MIT",
+    "3-Clause BSD License": "BSD-3-Clause",
+    "BSD 3-Clause": "BSD-3-Clause",
+    "BSD-3-Clause License": "BSD-3-Clause",
+    "Apache 2.0": "Apache-2.0",
+    "Apache License 2.0": "Apache-2.0",
+    "Apache License, Version 2.0": "Apache-2.0",
+    "Apache Software License": "Apache-2.0",
+}
 
 
 def license_ids(info: Mapping[str, Any]) -> set[str]:
@@ -623,8 +733,11 @@ def license_ids(info: Mapping[str, Any]) -> set[str]:
     expression = str(info.get("license_expression") or "")
     if expression:
         return {part.strip("() ") for part in re.split(r"\s+(?:AND|OR|WITH)\s+", expression) if part.strip("() ")}
-    found = {_CLASSIFIER_LICENSES[name] for value in info.get("classifiers") or []
-             if value.startswith("License ::") and (name := value.split("::")[-1].strip()) in _CLASSIFIER_LICENSES}
+    found = {
+        _CLASSIFIER_LICENSES[name]
+        for value in info.get("classifiers") or []
+        if value.startswith("License ::") and (name := value.split("::")[-1].strip()) in _CLASSIFIER_LICENSES
+    }
     text = str(info.get("license") or "").strip()
     if not found and text and len(text) <= 80 and "\n" not in text:
         if text in _TEXT_LICENSES:
@@ -663,8 +776,7 @@ def _compatible_wheel(files: list[Mapping[str, Any]], hashes: Sequence[str]) -> 
     return None if best is None else best[1]
 
 
-def run_packages(context: ProbeContext, result: ProbeResult, runner: Runner = run_command,
-                 fetch: Fetch = fetch_json) -> None:
+def run_packages(context: ProbeContext, result: ProbeResult, runner: Runner = run_command, fetch: Fetch = fetch_json) -> None:
     """P1 in two phases. Discovery resolves each candidate alone (wheels only) and gates every pin's license.
     Admission binds one compatible wheel per pin by hash and size, refuses the set over the download
     budget, and only then installs it, by hash, into the released isolated venv and smokes it there."""
@@ -678,8 +790,7 @@ def run_packages(context: ProbeContext, result: ProbeResult, runner: Runner = ru
     inputs = dict(section.get("inputs") or {})
     result.observations["inputs"] = inputs
     python_version = f"{sys.version_info.major}.{sys.version_info.minor}"
-    common = ["--index-url", index_url, "--python-version", python_version, "--only-binary", ":all:", "--no-header",
-              "--no-annotate"]
+    common = ["--index-url", index_url, "--python-version", python_version, "--only-binary", ":all:", "--no-header", "--no-annotate"]
     metadata: dict[tuple[str, str], Mapping[str, Any]] = {}
 
     def release(name: str, version: str) -> Mapping[str, Any]:
@@ -726,8 +837,12 @@ def run_packages(context: ProbeContext, result: ProbeResult, runner: Runner = ru
         result.outcome, result.disposition = "FAIL", "concluded"
         result.limitations.append("no candidate resolved with approved licenses; nothing was installed")
         return
-    joint = runner(["uv", "pip", "compile", "-", "--generate-hashes", *common], context.timeout(300), None,
-                   "\n".join(admitted + [f"{k}=={v}" for k, v in inputs.items()]) + "\n")
+    joint = runner(
+        ["uv", "pip", "compile", "-", "--generate-hashes", *common],
+        context.timeout(300),
+        None,
+        "\n".join(admitted + [f"{k}=={v}" for k, v in inputs.items()]) + "\n",
+    )
     if joint.returncode:
         result.outcome, result.disposition = "FAIL", "concluded"
         result.limitations.append("the admitted candidates do not resolve together: " + joint.stderr.strip()[-400:])
@@ -744,23 +859,48 @@ def run_packages(context: ProbeContext, result: ProbeResult, runner: Runner = ru
         if wheel is None:
             unbound.append(pin)
             continue
-        artifacts[pin] = {"version": data["version"], "filename": wheel["filename"], "sha256": wheel["digests"]["sha256"],
-                          "bytes": int(wheel.get("size") or 0)}
+        artifacts[pin] = {
+            "version": data["version"],
+            "filename": wheel["filename"],
+            "sha256": wheel["digests"]["sha256"],
+            "bytes": int(wheel.get("size") or 0),
+        }
     total = sum(item["bytes"] for item in artifacts.values())
-    result.observations["admission"] = {"artifacts": artifacts, "download_bytes": total, "unapproved": unapproved,
-                                        "budget_bytes": config.max_download_bytes, "unbound": unbound}
+    result.observations["admission"] = {
+        "artifacts": artifacts,
+        "download_bytes": total,
+        "unapproved": unapproved,
+        "budget_bytes": config.max_download_bytes,
+        "unbound": unbound,
+    }
     if unapproved or unbound or total > config.max_download_bytes or any(not item["bytes"] for item in artifacts.values()):
         result.outcome, result.disposition = "FAIL", "concluded"
         result.limitations.append("refused before install: an artifact is unlicensed, unbound, unsized or over budget")
         return
     requirements = released_path(venv.parent / (venv.name + "-requirements.txt"))
     requirements.parent.mkdir(parents=True, exist_ok=True)
-    requirements.write_text("".join(f"{pin}=={item['version']} --hash=sha256:{item['sha256']}\n"
-                                    for pin, item in sorted(artifacts.items())), encoding="utf-8")
+    requirements.write_text(
+        "".join(f"{pin}=={item['version']} --hash=sha256:{item['sha256']}\n" for pin, item in sorted(artifacts.items())), encoding="utf-8"
+    )
     remove_released(venv)
-    for argv in (["uv", "venv", "--python", sys.executable, str(venv)],
-                 ["uv", "pip", "install", "--python", str(_venv_python(venv)), "--require-hashes", "--no-deps",
-                  "--index-url", index_url, "--only-binary", ":all:", "-r", str(requirements)]):
+    for argv in (
+        ["uv", "venv", "--python", sys.executable, str(venv)],
+        [
+            "uv",
+            "pip",
+            "install",
+            "--python",
+            str(_venv_python(venv)),
+            "--require-hashes",
+            "--no-deps",
+            "--index-url",
+            index_url,
+            "--only-binary",
+            ":all:",
+            "-r",
+            str(requirements),
+        ],
+    ):
         completed = runner(argv, context.timeout(900), None)
         if completed.returncode:
             result.outcome, result.disposition = "FAIL", "concluded"
@@ -768,8 +908,7 @@ def run_packages(context: ProbeContext, result: ProbeResult, runner: Runner = ru
             return
     result.observations["venv_bytes"] = _tree_bytes(venv)
     names = [*admitted, *inputs]
-    smoke = child_json(runner([str(_venv_python(venv)), str(_CHILD), "smoke", *names], context.timeout(600), None),
-                       "smoke", names)
+    smoke = child_json(runner([str(_venv_python(venv)), str(_CHILD), "smoke", *names], context.timeout(600), None), "smoke", names)
     result.observations["smoke"] = smoke
     failed = sorted(name for name, row in smoke["packages"].items() if not row["ok"])
     refused = sorted(set(candidates) - set(admitted))
@@ -803,24 +942,41 @@ def run_embedding(context: ProbeContext, result: ProbeResult, runner: Runner = r
         result.outcome, result.disposition = "UNRUN", "open"
         result.limitations.append("huggingface.co is not an allowed host")
         return
-    info = child_json(runner([str(python), str(_CHILD), "model-info", "--model", section["model"]], context.timeout(120), online),
-                      "model-info")
+    info = child_json(
+        runner([str(python), str(_CHILD), "model-info", "--model", section["model"]], context.timeout(120), online), "model-info"
+    )
     sizes = [item.get("size") for item in info["files"]]
     sized = bool(sizes) and all(isinstance(size, int) and not isinstance(size, bool) and size >= 0 for size in sizes)
     model_bytes = sum(sizes) if sized else None
-    gate = {"repo": info["repo"], "revision": info["revision"], "license": info.get("license"), "bytes": model_bytes,
-            "budget_bytes": budget, "license_approved": str(info.get("license") or "").upper() in
-            {name.upper() for name in config.allowed_licenses}}
+    gate = {
+        "repo": info["repo"],
+        "revision": info["revision"],
+        "license": info.get("license"),
+        "bytes": model_bytes,
+        "budget_bytes": budget,
+        "license_approved": str(info.get("license") or "").upper() in {name.upper() for name in config.allowed_licenses},
+    }
     result.observations["model_gate"] = gate
-    if (not gate["license_approved"] or not budget or model_bytes is None or model_bytes > budget
-            or not all(item.get("sha256") for item in info["files"])):
+    if (
+        not gate["license_approved"]
+        or not budget
+        or model_bytes is None
+        or model_bytes > budget
+        or not all(item.get("sha256") for item in info["files"])
+    ):
         result.outcome, result.disposition = "FAIL", "concluded"
         result.limitations.append("model refused before download: license, complete sizes or file digests not established")
         return
     try:
-        fetched = child_json(runner([str(python), str(_CHILD), "model-fetch", "--repo", info["repo"], "--revision",
-                                     info["revision"], "--cache", str(cache)], context.timeout(900), online), "model-fetch")
-    except (MalformedEvidence, TimeoutError, subprocess.TimeoutExpired):
+        fetched = child_json(
+            runner(
+                [str(python), str(_CHILD), "model-fetch", "--repo", info["repo"], "--revision", info["revision"], "--cache", str(cache)],
+                context.timeout(900),
+                online,
+            ),
+            "model-fetch",
+        )
+    except MalformedEvidence, TimeoutError, subprocess.TimeoutExpired:
         remove_released(cache)  # a failed acquisition leaves nothing unverified behind
         raise
     expected = {item["name"]: item["sha256"] for item in info["files"]}
@@ -835,8 +991,19 @@ def run_embedding(context: ProbeContext, result: ProbeResult, runner: Runner = r
     work = released_path(Path(section.get("work_dir", "tmp/plan12-probe-embedding")) / result.attempt_id[:12])
     work.mkdir(parents=True, exist_ok=True)
     offline = {"HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_OFFLINE": "1"}
-    base = [str(python), str(_CHILD), "embed", "--model", section["model"], "--model-path", str(fetched["snapshot_path"]),
-            "--items", str(items), "--batch", str(section.get("batch", 64))]
+    base = [
+        str(python),
+        str(_CHILD),
+        "embed",
+        "--model",
+        section["model"],
+        "--model-path",
+        str(fetched["snapshot_path"]),
+        "--items",
+        str(items),
+        "--batch",
+        str(section.get("batch", 64)),
+    ]
     limit = context.config.timeout_seconds
 
     def embed(cursor: str, *extra: str) -> dict[str, Any]:
@@ -851,11 +1018,13 @@ def run_embedding(context: ProbeContext, result: ProbeResult, runner: Runner = r
     result.observations["full_run"] = full
     result.observations["cancel_resume"] = {"cancelled": cancelled, "resumed": resumed}
     result.observations["owner_exit_restart"] = {"killed": killed, "restarted": restarted}
-    checks = {"full_run_complete": full["status"] == "complete",
-              "cancel_stopped_at_batch": cancelled["status"] == "stopped" and cancelled["next_batch"] == stop_after,
-              "resume_identical": resumed["status"] == "complete" and resumed["output_sha256"] == full["output_sha256"],
-              "owner_killed_mid_run": killed["killed"],
-              "restart_identical": restarted["status"] == "complete" and restarted["output_sha256"] == full["output_sha256"]}
+    checks = {
+        "full_run_complete": full["status"] == "complete",
+        "cancel_stopped_at_batch": cancelled["status"] == "stopped" and cancelled["next_batch"] == stop_after,
+        "resume_identical": resumed["status"] == "complete" and resumed["output_sha256"] == full["output_sha256"],
+        "owner_killed_mid_run": killed["killed"],
+        "restart_identical": restarted["status"] == "complete" and restarted["output_sha256"] == full["output_sha256"],
+    }
     result.observations["checks"] = checks
     result.outcome, result.disposition = verdict(checks), "concluded"
     result.limitations.append("a feasibility cursor, not the persisted-generation production indexer (M1)")
@@ -873,7 +1042,7 @@ def _owner_exit(argv: list[str], cursor: Path, after: int, env: Mapping[str, str
             context.check()
             try:
                 seen = json.loads(cursor.read_text(encoding="utf-8")).get("next_batch", 0)
-            except (OSError, json.JSONDecodeError):
+            except OSError, json.JSONDecodeError:
                 seen = 0
             if seen >= after:
                 process.kill()
@@ -886,8 +1055,9 @@ def _owner_exit(argv: list[str], cursor: Path, after: int, env: Mapping[str, str
     return {"killed": seen >= after, "batches_at_kill": seen, "returncode": process.returncode}
 
 
-def run_postgres(context: ProbeContext, result: ProbeResult, runner: Runner = run_command,
-                 connect: Callable[..., Any] | None = None) -> None:
+def run_postgres(
+    context: ProbeContext, result: ProbeResult, runner: Runner = run_command, connect: Callable[..., Any] | None = None
+) -> None:
     """P4: native driver commit/readback, rollback, constraint failure and restart/reconnect on the released server only."""
     section = context.config.sections.get("postgres")
     if not section:
@@ -902,10 +1072,15 @@ def run_postgres(context: ProbeContext, result: ProbeResult, runner: Runner = ru
     import psycopg
 
     connect = connect or psycopg.connect
-    params = {"host": section["host"], "port": section["port"], "user": section["user"], "password": credential,
-              "dbname": section["database"], "options": "-c statement_timeout=30000"}
-    observations: dict[str, Any] = {"identity": identity, "driver": {"psycopg": psycopg.__version__,
-                                                                       "libpq": psycopg.pq.version()}}
+    params = {
+        "host": section["host"],
+        "port": section["port"],
+        "user": section["user"],
+        "password": credential,
+        "dbname": section["database"],
+        "options": "-c statement_timeout=30000",
+    }
+    observations: dict[str, Any] = {"identity": identity, "driver": {"psycopg": psycopg.__version__, "libpq": psycopg.pq.version()}}
     checks: dict[str, bool | None] = {}
     token = uuid.uuid4().hex
     with connect(**params, connect_timeout=int(context.timeout(10))) as conn:
@@ -982,8 +1157,11 @@ def source_identity(runner: Runner = run_command) -> dict[str, Any]:
     diff = runner(["git", "diff", "HEAD", "--binary"], 120, None)
     if head.returncode or status.returncode or diff.returncode:
         return {"head": "UNKNOWN", "error": "git identity unavailable"}
-    return {"head": head.stdout.strip(), "dirty": bool(status.stdout.strip()),
-            "diff_sha256": hashlib.sha256(diff.stdout.encode("utf-8", "surrogateescape")).hexdigest()}
+    return {
+        "head": head.stdout.strip(),
+        "dirty": bool(status.stdout.strip()),
+        "diff_sha256": hashlib.sha256(diff.stdout.encode("utf-8", "surrogateescape")).hexdigest(),
+    }
 
 
 def bind_source(result: ProbeResult, before: Mapping[str, Any], after: Mapping[str, Any]) -> None:
@@ -999,8 +1177,7 @@ def run_selftest(context: ProbeContext, result: ProbeResult) -> None:
     """Containment self-test: ticks a released file from this process and an orphaned grandchild, ignoring cancel."""
     tick = released_path((context.config.sections.get(SELFTEST) or {})["tick_file"])
     loop = f"import time\nwhile True:\n    open({str(tick)!r}, 'a').write('g')\n    time.sleep(0.02)\n"
-    subprocess.Popen([sys.executable, "-c", loop], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL)
+    subprocess.Popen([sys.executable, "-c", loop], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     while True:
         with tick.open("a", encoding="ascii") as handle:
             handle.write("c")
@@ -1021,7 +1198,7 @@ def _stop_tree(process_tree: Any, process: subprocess.Popen[str]) -> None:
         time.sleep(0.05)
     try:
         process.communicate(timeout=10)
-    except (ValueError, OSError, subprocess.TimeoutExpired):
+    except ValueError, OSError, subprocess.TimeoutExpired:
         pass  # pipes already drained or closed; the tree is confirmed stopped
 
 
@@ -1032,10 +1209,17 @@ def run_contained(kind: str, config_path: Path, out_dir: Path = DEFAULT_OUT, *, 
 
     config = load_config(config_path)
     bound = config.timeout_seconds + 2 * config.grace_seconds + _CHILD_MARGIN_SECONDS
-    argv = [python, "-m", "tools.plan12_memory.probes", "--kind", kind, "--config", str(config_path), "--out", str(out_dir),
-            "--in-process"]
-    process = process_tree.popen(argv, cwd=REPO_ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    argv = [python, "-m", "tools.plan12_memory.probes", "--kind", kind, "--config", str(config_path), "--out", str(out_dir), "--in-process"]
+    process = process_tree.popen(
+        argv,
+        cwd=REPO_ROOT,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     out, err, timed_out = "", "", False
     try:
         out, err = process.communicate(timeout=bound)
@@ -1050,8 +1234,14 @@ def run_contained(kind: str, config_path: Path, out_dir: Path = DEFAULT_OUT, *, 
     _stop_tree(process_tree, process)  # orphans that redirected their pipes elsewhere die with the job too
     record = next((line.split(" -> ", 1)[1].strip() for line in out.splitlines() if " -> " in line), None)
     if timed_out or record is None:
-        result = ProbeResult(kind=kind, run_label=config.run_label, config_sha256=config.sha256, outcome="INCONCLUSIVE",
-                             disposition="open", started_utc=_utc())
+        result = ProbeResult(
+            kind=kind,
+            run_label=config.run_label,
+            config_sha256=config.sha256,
+            outcome="INCONCLUSIVE",
+            disposition="open",
+            started_utc=_utc(),
+        )
         result.limitations.append(f"contained child {'exceeded its bound' if timed_out else 'wrote no record'}; tree killed")
         result.observations["child"] = {"returncode": process.returncode, "stderr_tail": err[-400:]}
         result.ended_utc = _utc()

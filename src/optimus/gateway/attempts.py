@@ -358,7 +358,11 @@ def _attempts(
         # twice, never attributed by position.
         settled = None
         if usage is not None:
-            named = [item.attempt for item in route_attempts if item.outcome == "completed" and item.gateway_request_id == usage.gateway_request_id]
+            named = [
+                item.attempt
+                for item in route_attempts
+                if item.outcome == "completed" and item.gateway_request_id == usage.gateway_request_id
+            ]
             if len(named) != 1:
                 # Keep the reported charge (known, counted once) without guessing which attempt it
                 # settled; the route attempts stay as reported, unsettled.

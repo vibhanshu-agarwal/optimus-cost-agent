@@ -120,8 +120,22 @@ def _references(value: Any) -> None:
         _opaque(entry)
 
 
-_EVENT_FIELDS = {"event_id", "item", "version", "action", "trust", "status", "kind", "scope", "title", "statement", "anchors",
-                 "lineage", "valid_from_ms", "valid_until_ms"}
+_EVENT_FIELDS = {
+    "event_id",
+    "item",
+    "version",
+    "action",
+    "trust",
+    "status",
+    "kind",
+    "scope",
+    "title",
+    "statement",
+    "anchors",
+    "lineage",
+    "valid_from_ms",
+    "valid_until_ms",
+}
 
 
 def event(value: Any) -> dict[str, Any]:
@@ -149,8 +163,15 @@ def event(value: Any) -> dict[str, Any]:
     if action == "withdraw" and (title or statement):
         raise _refuse()
     # Plan 12.16: a supersession is payload-free, retires an agent lesson and carries exactly its keeper's item@version
-    if (action == "supersede_duplicate") and (title or statement or value["anchors"] or status != "superseded" or trust != "agent-derived" or
-                                              len(value["lineage"]) != 1 or not _DUPLICATE_OF.fullmatch(str(value["lineage"][0]))):
+    if (action == "supersede_duplicate") and (
+        title
+        or statement
+        or value["anchors"]
+        or status != "superseded"
+        or trust != "agent-derived"
+        or len(value["lineage"]) != 1
+        or not _DUPLICATE_OF.fullmatch(str(value["lineage"][0]))
+    ):
         raise _refuse()
     if (action == "withdraw") != (status == "withdrawn") or status == "purged":
         raise _refuse()
@@ -159,8 +180,23 @@ def event(value: Any) -> dict[str, Any]:
     return value
 
 
-_CHECKPOINT_FIELDS = {"session", "sequence", "branch", "worktree", "baseline", "settled_at_ms", "outcome", "objective", "provenance",
-                      "plan_hash", "pending", "amendments", "completion", "verification", "remaining"}
+_CHECKPOINT_FIELDS = {
+    "session",
+    "sequence",
+    "branch",
+    "worktree",
+    "baseline",
+    "settled_at_ms",
+    "outcome",
+    "objective",
+    "provenance",
+    "plan_hash",
+    "pending",
+    "amendments",
+    "completion",
+    "verification",
+    "remaining",
+}
 
 
 def checkpoint(value: Any) -> dict[str, Any]:
@@ -232,7 +268,7 @@ def parse_request(raw: bytes) -> dict[str, Any]:
     """The validated request: a JSON object naming one known operation, with exactly that operation's fields."""
     try:
         body = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except UnicodeDecodeError, json.JSONDecodeError, RecursionError:
         raise _refuse() from None
     if not isinstance(body, dict) or not isinstance(body.get("op"), str) or body["op"] not in _SHAPES:
         raise _refuse()
@@ -354,8 +390,23 @@ def _verify_bind(body: dict[str, Any]) -> None:
     _match(body["mac"], _DIGEST)
 
 
-_ENTRY_FIELDS = {"event_id", "item", "version", "action", "trust", "status", "kind", "scope", "title", "statement", "anchors",
-                 "lineage", "valid_from_ms", "valid_until_ms", "stream_id"}
+_ENTRY_FIELDS = {
+    "event_id",
+    "item",
+    "version",
+    "action",
+    "trust",
+    "status",
+    "kind",
+    "scope",
+    "title",
+    "statement",
+    "anchors",
+    "lineage",
+    "valid_from_ms",
+    "valid_until_ms",
+    "stream_id",
+}
 _STREAM = re.compile(r"[0-9]{1,20}-[0-9]{1,20}")
 
 
@@ -400,8 +451,25 @@ def _restore(body: dict[str, Any]) -> None:
     if "source" in body:
         _opaque(body["source"])
     if final is True:
-        _fields(body, {"op", "project", "token", "generation", "batch", "final", "entries", "head", "frontier", "withdrawn", "bind",
-                       "journal", "purged"}, frozenset({"source"}))
+        _fields(
+            body,
+            {
+                "op",
+                "project",
+                "token",
+                "generation",
+                "batch",
+                "final",
+                "entries",
+                "head",
+                "frontier",
+                "withdrawn",
+                "bind",
+                "journal",
+                "purged",
+            },
+            frozenset({"source"}),
+        )
         _match(body["head"], _STREAM)
         _match(body["bind"], _DIGEST)
         _integer(body["journal"], 0, MAX_VERSION)
@@ -506,11 +574,26 @@ def _episode_purge(body: dict[str, Any]) -> None:
 
 
 _SHAPES: Final[dict[str, Callable[[dict[str, Any]], None]]] = {
-    "capabilities": _capabilities, "lease": _lease, "append": _append, "read": _read, "list": _list, "history": _history,
+    "capabilities": _capabilities,
+    "lease": _lease,
+    "append": _append,
+    "read": _read,
+    "list": _list,
+    "history": _history,
     "checkpoint": _checkpoint,
-    "checkpoints": _checkpoints, "purge": _purge, "purge_status": _purge_status, "export": _export, "restore": _restore,
-    "restore_status": _restore_status, "verify_bind": _verify_bind, "record_outcome": _record_outcome, "outcomes": _outcomes,
-    "episode_status": _episode_status, "episodes": _episodes, "episode": _episode, "episode_purge": _episode_purge,
+    "checkpoints": _checkpoints,
+    "purge": _purge,
+    "purge_status": _purge_status,
+    "export": _export,
+    "restore": _restore,
+    "restore_status": _restore_status,
+    "verify_bind": _verify_bind,
+    "record_outcome": _record_outcome,
+    "outcomes": _outcomes,
+    "episode_status": _episode_status,
+    "episodes": _episodes,
+    "episode": _episode,
+    "episode_purge": _episode_purge,
 }
 OPERATIONS: Final = frozenset(_SHAPES)
 UNAVAILABLE: Final[frozenset[str]] = frozenset()  # every operation is served since Task 4

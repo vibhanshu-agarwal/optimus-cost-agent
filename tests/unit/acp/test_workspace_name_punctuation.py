@@ -68,8 +68,12 @@ async def _turns(tmp_path: Path, *texts: str, mode: str = "chat"):
     """Each text is one prompt in one session. Returns each prompt's result, what the model was sent first, and what was sent out."""
     gateway = _SamePlan("WRITE a.py" + chr(10) + "x" + chr(10))
     outbound = _recording_outbound()
-    adapter = AcpDuplexAdapter(runner=checked_agent_runner(_RealRunner(gateway)), workspace_root=tmp_path,
-                               sessions=InMemoryAcpSpecSessionStore(), outbound=outbound)
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(_RealRunner(gateway)),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+    )
     new = {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
     session_id = (await _rpc(adapter, new))["result"]["sessionId"]
     set_mode = {"jsonrpc": "2.0", "id": "m", "method": "session/set_mode", "params": {"sessionId": session_id, "modeId": mode}}
@@ -100,13 +104,17 @@ async def _turn(tmp_path: Path, text: str, mode: str = "chat"):
 
 @pytest.mark.parametrize("mode", ["chat", "agent"])
 @pytest.mark.parametrize("quote", ["", '"', "`"])
-@pytest.mark.parametrize(("named", "decoy"), [
-    ("New folder (2)/a.py", "a.py"),
-    ("docs (old)/guide.md", "guide.md"),
-    ("file (1).txt", "other/file.txt"),
-    (H1, "README.md"),
-    ("a(c)b/x.py", "b/x.py"),
-], ids=["new-folder-2", "docs-old", "file-1", "markdown-h1", "tail-decoy"])
+@pytest.mark.parametrize(
+    ("named", "decoy"),
+    [
+        ("New folder (2)/a.py", "a.py"),
+        ("docs (old)/guide.md", "guide.md"),
+        ("file (1).txt", "other/file.txt"),
+        (H1, "README.md"),
+        ("a(c)b/x.py", "b/x.py"),
+    ],
+    ids=["new-folder-2", "docs-old", "file-1", "markdown-h1", "tail-decoy"],
+)
 async def test_a_punctuated_path_is_attached_whole_and_its_tail_never_stands_in(tmp_path, named, decoy, quote, mode, required):
     _write(tmp_path, named, NAMED)
     _write(tmp_path, decoy, DECOY)
@@ -223,7 +231,9 @@ def test_a_bracketed_reference_resolves_literally_when_listed_and_is_main_s_refu
     index = workspace_context._build_eligible_file_index([tmp_path / "ab.py", tmp_path / "dir" / "a[bc].py"], tmp_path)
 
     listed = workspace_context._resolve_reference("dir/a[bc].py", policy, index)
-    unlisted = workspace_context._resolve_reference("a[bc].py", policy, workspace_context._build_eligible_file_index([tmp_path / "ab.py"], tmp_path))
+    unlisted = workspace_context._resolve_reference(
+        "a[bc].py", policy, workspace_context._build_eligible_file_index([tmp_path / "ab.py"], tmp_path)
+    )
 
     assert listed is not None and listed.status is WorkspaceReferenceStatus.RESOLVED and listed.candidates == ("dir/a[bc].py",)
     assert unlisted is None
@@ -268,59 +278,77 @@ def test_a_prompt_with_none_of_the_listed_names_characters_does_no_literal_work(
 # --- condition d: the boundary rule, table-driven ------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("text", "name", "alone"), [
-    ("x (1).py", "x (1).py", True),  # the whole text
-    ("Explain x (1).py now", "x (1).py", True),
-    ("Explain x (1).py.", "x (1).py", True),  # a sentence's full stop
-    ("Explain x (1).py, then", "x (1).py", True),
-    ('"x (1).py"', "x (1).py", True),
-    ("`x (1).py`", "x (1).py", True),
-    ("(x (1).py)", "x (1).py", True),
-    ("Explain " + BS + '"x (1).py' + BS + '"', "x (1).py", True),  # exception 1: an escaped quote in history JSON
-    ("Explain " + Q + "x (1).py" + BS + Q, "x (1).py", True),
-    ("Explain x (1).py.gz", "x (1).py", False),  # exception 2: a '.' then a name character continues the name
-    ("Explain x (1).pyc", "x (1).py", False),
-    ("Explain ax (1).py", "x (1).py", False),
-    ("Explain _x (1).py", "x (1).py", False),
-    ("Explain 9x (1).py", "x (1).py", False),
-    ("Explain docs/x (1).py", "x (1).py", False),  # a separator before: part of a longer path
-    ("Explain docs" + BS + "x (1).py", "x (1).py", False),
-    ("Explain x (1).py/more", "x (1).py", False),  # a separator after
-    ("Explain x (1).py" + BS + "more", "x (1).py", False),
-    ("Explain x (1).py_old", "x (1).py", False),
-    ("Explain x (1).py-v2", "x (1).py", False),  # "-" continues a name: the pattern takes it inside a segment
-    ("Explain a-x (1).py", "x (1).py", False),
-    ("Explain a.x (1).py", "x (1).py", False),
-    ("Explain x (1).py.md", "x (1).py", False),
-    ("Explain ./x (1).py", "x (1).py", True),  # a leading ./ names the same path
-    ("Explain ." + BS + "x (1).py", "x (1).py", True),
-    ("Explain ../x (1).py", "x (1).py", False),  # but ../ climbs out: part of a longer path
-    ("See:x (1).py", "x (1).py", True),
-    ("- x (1).py", "x (1).py", True),
-    ("=x (1).py", "x (1).py", True),
-    ("(x (1).py", "x (1).py", True),
-    ("`x (1).py", "x (1).py", True),
-    (Q + "x (1).py", "x (1).py", True),
-])
+@pytest.mark.parametrize(
+    ("text", "name", "alone"),
+    [
+        ("x (1).py", "x (1).py", True),  # the whole text
+        ("Explain x (1).py now", "x (1).py", True),
+        ("Explain x (1).py.", "x (1).py", True),  # a sentence's full stop
+        ("Explain x (1).py, then", "x (1).py", True),
+        ('"x (1).py"', "x (1).py", True),
+        ("`x (1).py`", "x (1).py", True),
+        ("(x (1).py)", "x (1).py", True),
+        ("Explain " + BS + '"x (1).py' + BS + '"', "x (1).py", True),  # exception 1: an escaped quote in history JSON
+        ("Explain " + Q + "x (1).py" + BS + Q, "x (1).py", True),
+        ("Explain x (1).py.gz", "x (1).py", False),  # exception 2: a '.' then a name character continues the name
+        ("Explain x (1).pyc", "x (1).py", False),
+        ("Explain ax (1).py", "x (1).py", False),
+        ("Explain _x (1).py", "x (1).py", False),
+        ("Explain 9x (1).py", "x (1).py", False),
+        ("Explain docs/x (1).py", "x (1).py", False),  # a separator before: part of a longer path
+        ("Explain docs" + BS + "x (1).py", "x (1).py", False),
+        ("Explain x (1).py/more", "x (1).py", False),  # a separator after
+        ("Explain x (1).py" + BS + "more", "x (1).py", False),
+        ("Explain x (1).py_old", "x (1).py", False),
+        ("Explain x (1).py-v2", "x (1).py", False),  # "-" continues a name: the pattern takes it inside a segment
+        ("Explain a-x (1).py", "x (1).py", False),
+        ("Explain a.x (1).py", "x (1).py", False),
+        ("Explain x (1).py.md", "x (1).py", False),
+        ("Explain ./x (1).py", "x (1).py", True),  # a leading ./ names the same path
+        ("Explain ." + BS + "x (1).py", "x (1).py", True),
+        ("Explain ../x (1).py", "x (1).py", False),  # but ../ climbs out: part of a longer path
+        ("See:x (1).py", "x (1).py", True),
+        ("- x (1).py", "x (1).py", True),
+        ("=x (1).py", "x (1).py", True),
+        ("(x (1).py", "x (1).py", True),
+        ("`x (1).py", "x (1).py", True),
+        (Q + "x (1).py", "x (1).py", True),
+    ],
+)
 def test_the_one_boundary_rule(text, name, alone):
     at = text.index(name)
 
     assert workspace_context._stands_alone(text, at, at + len(name)) is alone
 
 
-@pytest.mark.parametrize(("text", "expected"), [
-    ("Explain New folder (2)/a.py", ("New folder (2)/a.py",)),
-    ("Explain New folder (2)" + BS + "a.py", ("New folder (2)/a.py",)),  # either separator names the listed path
-    ("Explain new folder (2)/a.py", ()),  # case is compared exactly on every platform, as the listing compares
-    ("Explain NEW FOLDER (2)/a.py", ()),
-])
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Explain New folder (2)/a.py", ("New folder (2)/a.py",)),
+        ("Explain New folder (2)" + BS + "a.py", ("New folder (2)/a.py",)),  # either separator names the listed path
+        ("Explain new folder (2)/a.py", ()),  # case is compared exactly on every platform, as the listing compares
+        ("Explain NEW FOLDER (2)/a.py", ()),
+    ],
+)
 def test_separators_and_case(text, expected):
     assert _new(text, ["New folder (2)/a.py"]) == expected
 
 
-@pytest.mark.parametrize("text", ["New folder (2)/a.py", "./New folder (2)/a.py", "." + BS + "New folder (2)" + BS + "a.py",
-                                  "(New folder (2)/a.py)", '"New folder (2)/a.py"', "`New folder (2)/a.py`", "--file=New folder (2)/a.py",
-                                  "See:New folder (2)/a.py", "- New folder (2)/a.py", "1. New folder (2)/a.py"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "New folder (2)/a.py",
+        "./New folder (2)/a.py",
+        "." + BS + "New folder (2)" + BS + "a.py",
+        "(New folder (2)/a.py)",
+        '"New folder (2)/a.py"',
+        "`New folder (2)/a.py`",
+        "--file=New folder (2)/a.py",
+        "See:New folder (2)/a.py",
+        "- New folder (2)/a.py",
+        "1. New folder (2)/a.py",
+    ],
+)
 def test_every_ordinary_left_hand_spelling_still_hits(text):
     """Orchestrator ruling on the boundary characters: the left-hand side is where an ordinary spelling could be lost."""
     assert "New folder (2)/a.py" in _new(text, ["New folder (2)/a.py"])
@@ -383,8 +411,41 @@ def test_sweep_a_name_that_is_not_listed_reads_as_main(char, quoted):
 GOLDEN = json.loads((Path(__file__).resolve().parents[2] / "fixtures" / "acp" / "p701-main-reading.json").read_text(encoding="utf-8"))
 PUNCTUATED = GOLDEN["listings"][1][: len(GOLDEN["listings"][1]) - len(GOLDEN["listings"][0])]
 PLAIN = GOLDEN["listings"][0]
-PROSE = ["Explain", "see", "and", "then", "now", "build", "(", ")", "[", "]", ",", ".", ";", "+", "&", '"', Q, "`", "=", ":", "foo(", "x)",
-         "@", "#", "!", BS, "/", "-", "._draft", BS + '"', BS + "n", "{", "}"]
+PROSE = [
+    "Explain",
+    "see",
+    "and",
+    "then",
+    "now",
+    "build",
+    "(",
+    ")",
+    "[",
+    "]",
+    ",",
+    ".",
+    ";",
+    "+",
+    "&",
+    '"',
+    Q,
+    "`",
+    "=",
+    ":",
+    "foo(",
+    "x)",
+    "@",
+    "#",
+    "!",
+    BS,
+    "/",
+    "-",
+    "._draft",
+    BS + '"',
+    BS + "n",
+    "{",
+    "}",
+]
 
 
 def _name_char(char: str) -> bool:
@@ -393,15 +454,15 @@ def _name_char(char: str) -> bool:
 
 def _alone(text: str, start: int, end: int) -> bool:
     """The boundary rule as the table above states it."""
-    if start >= 2 and text[start - 2:start] in ("./", "." + BS) and not (start >= 3 and _name_char(text[start - 3])):
+    if start >= 2 and text[start - 2 : start] in ("./", "." + BS) and not (start >= 3 and _name_char(text[start - 3])):
         start -= 2
     if start and _name_char(text[start - 1]):
         return False
-    if text[end:end + 2] in (BS + '"', BS + Q):
+    if text[end : end + 2] in (BS + '"', BS + Q):
         return True
-    if text[end:end + 1] == ".":
-        return not _name_char(text[end + 1:end + 2])
-    return not _name_char(text[end:end + 1])
+    if text[end : end + 1] == ".":
+        return not _name_char(text[end + 1 : end + 2])
+    return not _name_char(text[end : end + 1])
 
 
 def _spellings(listed: list[str]) -> dict[str, str]:
@@ -433,9 +494,14 @@ def _assert_monotone(text: str, listed: list[str]) -> None:
     for reference in hit_names:  # and every validated hit is in the result
         assert reference in new, (text, reference)
     assert [reference for reference in new if reference not in main and reference not in hit_names] == [], text  # (ii)
-    assert [reference for reference in main if reference not in new and not any(  # a lost name lay only inside hits
-        not any(first < end and start < last for first, last, _ in hits) for start, end, name in occurrences if name == reference)] == \
-        [reference for reference in main if reference not in new], text
+    assert [
+        reference
+        for reference in main
+        if reference not in new
+        and not any(  # a lost name lay only inside hits
+            not any(first < end and start < last for first, last, _ in hits) for start, end, name in occurrences if name == reference
+        )
+    ] == [reference for reference in main if reference not in new], text
 
 
 def test_main_s_reading_is_pinned_and_the_result_is_monotone_over_it():
@@ -449,24 +515,31 @@ def test_main_s_reading_is_pinned_and_the_result_is_monotone_over_it():
 
 
 @GENERATED
-@given(st.lists(st.sampled_from(PUNCTUATED + PLAIN + PROSE + [" "] * 6), min_size=1, max_size=14),
-       st.lists(st.sampled_from(PUNCTUATED + PLAIN), max_size=6), st.text(alphabet=string.ascii_letters + "(). ", max_size=8))
+@given(
+    st.lists(st.sampled_from(PUNCTUATED + PLAIN + PROSE + [" "] * 6), min_size=1, max_size=14),
+    st.lists(st.sampled_from(PUNCTUATED + PLAIN), max_size=6),
+    st.text(alphabet=string.ascii_letters + "(). ", max_size=8),
+)
 def test_monotone_over_main_on_generated_prompts(pieces, listed, noise):
     text = "".join(pieces) + noise
     _assert_monotone(text, list(dict.fromkeys(listed)))
 
 
-@pytest.mark.parametrize(("text", "listed", "faulty"), [
-    ("Read .env and a.py!", ["a.py!"], ("a.py!",)),  # main's secret reference dropped
-    ("Read a(b).py.", ["a(b).py"], ()),  # the validated hit dropped
-    ("Read .env.local!", [".env.local!"], (".env.local!",)),  # a secret reference whose name a hit also covers, dropped
-])
+@pytest.mark.parametrize(
+    ("text", "listed", "faulty"),
+    [
+        ("Read .env and a.py!", ["a.py!"], ("a.py!",)),  # main's secret reference dropped
+        ("Read a(b).py.", ["a(b).py"], ()),  # the validated hit dropped
+        ("Read .env.local!", [".env.local!"], (".env.local!",)),  # a secret reference whose name a hit also covers, dropped
+    ],
+)
 def test_the_monotone_check_requires_secret_references_and_hits_to_survive(text, listed, faulty, monkeypatch):
     """Codex verification check, F7: the check fails a result that drops either."""
     _assert_monotone(text, listed)
     real = workspace_context.extract_file_references
-    monkeypatch.setattr(workspace_context, "extract_file_references",
-                        lambda task, exists=None, names=(): faulty if names else real(task, exists, names))
+    monkeypatch.setattr(
+        workspace_context, "extract_file_references", lambda task, exists=None, names=(): faulty if names else real(task, exists, names)
+    )
     with pytest.raises(AssertionError):
         _assert_monotone(text, listed)
 
@@ -476,11 +549,14 @@ def test_an_occurrence_outside_every_hit_is_kept_even_when_the_same_name_lies_in
     assert _new("Read a.py and a.py!", ["a.py", "a.py!"]) == ("a.py", "a.py!")
 
 
-@pytest.mark.parametrize(("text", "listed", "expected"), [
-    ("Open docs [old] v1/guide.md._draft", ["docs [old] v1/guide.md", "v1/guide.md"], None),  # F1: no hit, so exactly main
-    ("Read README.md and build the project.", ["README.md", "tools (old)/build", "scripts/build"], ("README.md",)),  # F2
-    ("Read docs/a-b.py!", ["docs/a-b.py", "b.py!"], None),  # "-" continues a name, so b.py! is no hit (orchestrator ruling)
-])
+@pytest.mark.parametrize(
+    ("text", "listed", "expected"),
+    [
+        ("Open docs [old] v1/guide.md._draft", ["docs [old] v1/guide.md", "v1/guide.md"], None),  # F1: no hit, so exactly main
+        ("Read README.md and build the project.", ["README.md", "tools (old)/build", "scripts/build"], ("README.md",)),  # F2
+        ("Read docs/a-b.py!", ["docs/a-b.py", "b.py!"], None),  # "-" continues a name, so b.py! is no hit (orchestrator ruling)
+    ],
+)
 def test_codex4_reading_matches_main_where_no_listed_name_stands_alone(text, listed, expected):
     assert _new(text, listed) == (expected if expected is not None else _main(text, listed))
 
@@ -501,8 +577,9 @@ def test_codex4_finding1_a_bracketed_spaced_name_main_does_not_read_stays_unread
     real = Path.exists
     monkeypatch.setattr(Path, "exists", lambda self, **kwargs: looked.append(self) or real(self, **kwargs))
 
-    references = workspace_context.extract_file_references("Open docs [old] v1/guide.md._draft", workspace_context.on_disk(tmp_path),
-                                                           ["docs [old] v1/guide.md", "v1/guide.md"])
+    references = workspace_context.extract_file_references(
+        "Open docs [old] v1/guide.md._draft", workspace_context.on_disk(tmp_path), ["docs [old] v1/guide.md", "v1/guide.md"]
+    )
 
     assert references == _main("Open docs [old] v1/guide.md._draft") and looked == []
 
@@ -528,20 +605,23 @@ def test_codex4_finding5_a_name_the_resolver_refuses_is_never_a_literal_candidat
 # --- ordinary prose keeps what it names --------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("task", "expected"), [
-    ("call foo(bar.py) now", ("bar.py",)),
-    ("see [the guide](docs/guide.md) for more", ("docs/guide.md",)),
-    ("see docs/guide.md).", ("docs/guide.md",)),
-    ("Compare bar.py (old) with docs/guide.md", ("bar.py", "docs/guide.md")),
-    ("check [bar.py](https://example.com/x.md) first", ("bar.py",)),
-    ("run it with --config=docs/guide.md", ("docs/guide.md",)),
-    ("look at @bar.py and **docs/guide.md**", ("bar.py", "docs/guide.md")),
-    ("files bar.py,docs/guide.md;bar.py", ("bar.py", "docs/guide.md")),
-    ("(see bar.py) and [docs/guide.md]", ("bar.py", "docs/guide.md")),
-    ("See:docs/guide.md", ("docs/guide.md",)),  # Codex review 3, finding 1
-    ('Compare "bar.py"+docs/guide.md', ("bar.py", "docs/guide.md")),
-    ("Compare bar.py+docs/guide.md", ("bar.py", "docs/guide.md")),
-])
+@pytest.mark.parametrize(
+    ("task", "expected"),
+    [
+        ("call foo(bar.py) now", ("bar.py",)),
+        ("see [the guide](docs/guide.md) for more", ("docs/guide.md",)),
+        ("see docs/guide.md).", ("docs/guide.md",)),
+        ("Compare bar.py (old) with docs/guide.md", ("bar.py", "docs/guide.md")),
+        ("check [bar.py](https://example.com/x.md) first", ("bar.py",)),
+        ("run it with --config=docs/guide.md", ("docs/guide.md",)),
+        ("look at @bar.py and **docs/guide.md**", ("bar.py", "docs/guide.md")),
+        ("files bar.py,docs/guide.md;bar.py", ("bar.py", "docs/guide.md")),
+        ("(see bar.py) and [docs/guide.md]", ("bar.py", "docs/guide.md")),
+        ("See:docs/guide.md", ("docs/guide.md",)),  # Codex review 3, finding 1
+        ('Compare "bar.py"+docs/guide.md', ("bar.py", "docs/guide.md")),
+        ("Compare bar.py+docs/guide.md", ("bar.py", "docs/guide.md")),
+    ],
+)
 def test_prose_with_brackets_and_punctuation_names_what_it_named_before(tmp_path, task, expected):
     for name in ("bar.py", "docs/guide.md", "other/x.md", "New folder (2)/a.py"):
         _write(tmp_path, name, "x")
@@ -558,8 +638,9 @@ def test_prose_around_a_spaced_name_costs_no_lookups(tmp_path, monkeypatch):
     real = Path.exists
     monkeypatch.setattr(Path, "exists", lambda self, **kwargs: looked.append(self) or real(self, **kwargs))
 
-    references = workspace_context.extract_file_references("see (old) [x](y) bar.py, file (1).txt " * 500,
-                                                           workspace_context.on_disk(tmp_path), ["file (1).txt", "bar.py"])
+    references = workspace_context.extract_file_references(
+        "see (old) [x](y) bar.py, file (1).txt " * 500, workspace_context.on_disk(tmp_path), ["file (1).txt", "bar.py"]
+    )
 
     assert references == ("bar.py", "file (1).txt") and looked == []
 
@@ -577,8 +658,23 @@ def test_names_on_both_sides_of_a_punctuation_character_are_both_named(tmp_path,
     assert result.prioritized_paths == ("a.py", "b.py")
 
 
-@pytest.mark.parametrize("text", ["a(b/x.py", "foo(b/x.py)", "a,b/x.py", "--flag=b/x.py", "a@b/x.py", "a;b/x.py", "a[b/x.py", "a{b/x.py",
-                                  "a~b/x.py", "a(c)b/x.py", "a&b/x.py", "missing.py+b/x.py"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a(b/x.py",
+        "foo(b/x.py)",
+        "a,b/x.py",
+        "--flag=b/x.py",
+        "a@b/x.py",
+        "a;b/x.py",
+        "a[b/x.py",
+        "a{b/x.py",
+        "a~b/x.py",
+        "a(c)b/x.py",
+        "a&b/x.py",
+        "missing.py+b/x.py",
+    ],
+)
 def test_known_limit_1_a_name_not_in_the_listing_reads_as_main_tail_included(tmp_path, text):
     _write(tmp_path, "b/x.py", DECOY)
 
@@ -636,14 +732,17 @@ def test_a_listed_name_an_escaped_quote_ends_in_history_json_is_read_whole(tmp_p
     assert result.prioritized_paths == ("draft (1).tar.gz", H1)
 
 
-@pytest.mark.parametrize(("files", "text", "expected"), [
-    (["guide.md!", "guide.md"], 'Read "guide.md!"then summarize it.', ("guide.md!",)),  # Codex review 3, finding 2
-    (["docs/draft (1).tar"], "Read docs/draft (1).tar.gz", ()),  # finding 4: a missing longer name never binds its prefix
-    (["pkg/a,b.py", "b.py"], 'Explain "a,b.py" now', ("pkg/a,b.py",)),  # a bare punctuated basename
-    (["a.py!", "a.py"], f"It{Q}s time to read {Q}a.py!{Q} now", ("a.py!",)),
-    (["a.py"], 'Read "C:/x is on Windows, see a.py"', ("a.py",)),
-    (["docs (old)/guide.md", "guide.md"], 'Read "docs (old)/guide.md" please', ("docs (old)/guide.md",)),
-])
+@pytest.mark.parametrize(
+    ("files", "text", "expected"),
+    [
+        (["guide.md!", "guide.md"], 'Read "guide.md!"then summarize it.', ("guide.md!",)),  # Codex review 3, finding 2
+        (["docs/draft (1).tar"], "Read docs/draft (1).tar.gz", ()),  # finding 4: a missing longer name never binds its prefix
+        (["pkg/a,b.py", "b.py"], 'Explain "a,b.py" now', ("pkg/a,b.py",)),  # a bare punctuated basename
+        (["a.py!", "a.py"], f"It{Q}s time to read {Q}a.py!{Q} now", ("a.py!",)),
+        (["a.py"], 'Read "C:/x is on Windows, see a.py"', ("a.py",)),
+        (["docs (old)/guide.md", "guide.md"], 'Read "docs (old)/guide.md" please', ("docs (old)/guide.md",)),
+    ],
+)
 def test_reviewed_forms(tmp_path, files, text, expected):
     for name in files:
         _write(tmp_path, name, name)
@@ -653,8 +752,14 @@ def test_reviewed_forms(tmp_path, files, text, expected):
     assert result.prioritized_paths == expected
 
 
-@pytest.mark.parametrize("staging", [".optimus-write-0123456789abcdef.tmp", "New folder (2)/.optimus-write-0123456789abcdef.tmp",
-                                     "a(c)b/.optimus-write-fedcba9876543210.tmp"])
+@pytest.mark.parametrize(
+    "staging",
+    [
+        ".optimus-write-0123456789abcdef.tmp",
+        "New folder (2)/.optimus-write-0123456789abcdef.tmp",
+        "a(c)b/.optimus-write-fedcba9876543210.tmp",
+    ],
+)
 def test_a_leftover_staging_file_is_never_a_literal_candidate_and_never_attached(tmp_path, staging):
     """Orchestrator ruling (#704's staging writes): the file policy denies an unfinished Optimus write (deny.staging_file), so it is never
     listed and the literal step never sees it, whatever folder it sits in. Named, it is refused by name (main's reading); never attached."""

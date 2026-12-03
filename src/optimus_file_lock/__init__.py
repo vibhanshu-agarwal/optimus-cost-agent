@@ -26,8 +26,9 @@ from typing import IO, Final, Literal
 # What each platform's non-blocking lock raises when another holder has it, and nothing else: msvcrt.locking reports a
 # held range as EACCES (EDEADLOCK when LK_LOCK gives up), flock(LOCK_NB) as EWOULDBLOCK. On POSIX, EACCES is a refusal
 # such as a security policy denying the lock, so it is a fault there (#529 review 2).
-CONTENTION_ERRNOS: Final = (frozenset({errno.EACCES, errno.EDEADLK}) if sys.platform == "win32"
-                            else frozenset({errno.EAGAIN, errno.EWOULDBLOCK}))
+CONTENTION_ERRNOS: Final = (
+    frozenset({errno.EACCES, errno.EDEADLK}) if sys.platform == "win32" else frozenset({errno.EAGAIN, errno.EWOULDBLOCK})
+)
 DEFAULT_POLL_SECONDS: Final = 0.02
 
 

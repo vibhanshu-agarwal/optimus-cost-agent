@@ -1,4 +1,5 @@
 """Opt-in, private H5 evidence capture. This module never performs a measurement."""
+
 from __future__ import annotations
 
 import json
@@ -33,9 +34,30 @@ _platform = sys.platform
 _ROOT = Path(__file__).resolve().parents[2]
 _ROW_FIELDS = {field.name for field in fields(ShutdownScheduleObservation)} | {"observation_id"}
 _RECEIPT_FIELDS = {
-    "schema", "run_id", "pid", "creation_time", "session_index", "context_started_utc", "capture_utc", "worktree", "head",
-    "mode", "native", "guard_mode", "requester_nodeid", "phase", "entry", "depth", "options", "request_window",
-    "producer_nodeid", "reuse_state", "producer_window", "binding", "record_id", "evidence",
+    "schema",
+    "run_id",
+    "pid",
+    "creation_time",
+    "session_index",
+    "context_started_utc",
+    "capture_utc",
+    "worktree",
+    "head",
+    "mode",
+    "native",
+    "guard_mode",
+    "requester_nodeid",
+    "phase",
+    "entry",
+    "depth",
+    "options",
+    "request_window",
+    "producer_nodeid",
+    "reuse_state",
+    "producer_window",
+    "binding",
+    "record_id",
+    "evidence",
 }
 
 
@@ -108,8 +130,10 @@ def _has_reference(value: Any) -> bool:
 
 def _schema_definitions() -> list[dict[str, Any]]:
     directory = _ROOT / "tests/fixtures/plan1126_runtime_audit"
-    return [json.loads((directory / name).read_text(encoding="utf-8"))["$defs"]["contentFreeText"]
-            for name in ("audit-artifact.schema.json", "audit-artifact-v2.schema.json")]
+    return [
+        json.loads((directory / name).read_text(encoding="utf-8"))["$defs"]["contentFreeText"]
+        for name in ("audit-artifact.schema.json", "audit-artifact-v2.schema.json")
+    ]
 
 
 def _validators() -> list[Draft202012Validator]:
@@ -135,7 +159,7 @@ def _error_grammar(row: dict[str, Any]) -> None:
     if row["close_outcome"] != "ERROR" and ":probe_error:" not in effect:
         return
     _require(row["close_outcome"] == "ERROR" and effect.startswith(marker))
-    parts = effect[len(marker):].split(" | ")
+    parts = effect[len(marker) :].split(" | ")
     _require(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", parts[0]) is not None)
     if len(parts) == 1:  # Legacy tokens contain no inferred flags or locations.
         return
@@ -144,7 +168,7 @@ def _error_grammar(row: dict[str, Any]) -> None:
     values = {}
     for name, part in zip(names, parts[1:], strict=True):
         _require(part.startswith(name + "="))
-        values[name] = part[len(name) + 1:]
+        values[name] = part[len(name) + 1 :]
     for name in ("errno", "winerror"):
         value = values[name]
         if value != "unknown":
@@ -152,7 +176,10 @@ def _error_grammar(row: dict[str, Any]) -> None:
             _require(-(2**63) <= int(value) < 2**63)
     for name in ("origin", "probe"):
         value = values[name]
-        _require(value == "unknown" or re.fullmatch(r"[^|\x00-\x1f\x7f-\x9f\u2028\u2029]+:[1-9][0-9]* in [^|\x00-\x1f\x7f-\x9f\u2028\u2029]+", value) is not None)
+        _require(
+            value == "unknown"
+            or re.fullmatch(r"[^|\x00-\x1f\x7f-\x9f\u2028\u2029]+:[1-9][0-9]* in [^|\x00-\x1f\x7f-\x9f\u2028\u2029]+", value) is not None
+        )
     _require(values["chain"] in {"none", "cause", "context", "both", "unknown"})
     group = values["group"]
     _require(group in {"none", "unknown"} or (re.fullmatch(r"[1-9][0-9]*", group) is not None and int(group) < 2**63))
@@ -241,13 +268,21 @@ def _read_json(path: Path) -> dict[str, Any]:
             _require(key not in result)
             result[key] = value
         return result
+
     value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
     _require(type(value) is dict)
     return value
 
 
-def _verify_bundle(directory: Path, *, expected_run_id: str, expected_head: str, expected_pid: int,
-                   expected_creation_time: int | None, expected_repository_root: Path) -> dict[str, Any]:
+def _verify_bundle(
+    directory: Path,
+    *,
+    expected_run_id: str,
+    expected_head: str,
+    expected_pid: int,
+    expected_creation_time: int | None,
+    expected_repository_root: Path,
+) -> dict[str, Any]:
     validate_capture_directory(directory)
     _safe_file(directory / "capture.json")
     receipt = _read_json(directory / "capture.json")
@@ -260,20 +295,38 @@ def _verify_bundle(directory: Path, *, expected_run_id: str, expected_head: str,
     _require(Path(receipt["worktree"]).resolve(strict=True) == expected_repository_root.resolve(strict=True))
     reference = evidence_store.RetainedEvidenceReference.from_dict(receipt["evidence"])
     _safe_file(directory / "evidence" / reference.location)
-    payload = evidence_store.verify_retained_evidence(record_id=RECORD_ID, measurement_binding=receipt["binding"],
-        observation_digest=reference.observation_digest, reference=reference, base_directory=directory / "evidence")
+    payload = evidence_store.verify_retained_evidence(
+        record_id=RECORD_ID,
+        measurement_binding=receipt["binding"],
+        observation_digest=reference.observation_digest,
+        reference=reference,
+        base_directory=directory / "evidence",
+    )
     _require(payload["entry"] == ENTRY)
     _validate_result({key: payload[key] for key in ("inventory", "inventory_identifiers", "observations")}, receipt["binding"])
     return {"receipt": receipt, "inventory": payload["inventory"], "observations": payload["observations"]}
 
 
-def verify_h5_capture_bundle(directory: Path, *, expected_run_id: str, expected_head: str, expected_pid: int,
-                             expected_creation_time: int | None, expected_repository_root: Path) -> dict[str, Any]:
+def verify_h5_capture_bundle(
+    directory: Path,
+    *,
+    expected_run_id: str,
+    expected_head: str,
+    expected_pid: int,
+    expected_creation_time: int | None,
+    expected_repository_root: Path,
+) -> dict[str, Any]:
     """Read-only integrity/identity verification; native acceptance is a separate external decision."""
     try:
         _require(directory.name == "h5" and directory.parent.name == expected_run_id)
-        return _verify_bundle(directory, expected_run_id=expected_run_id, expected_head=expected_head, expected_pid=expected_pid,
-                              expected_creation_time=expected_creation_time, expected_repository_root=expected_repository_root)
+        return _verify_bundle(
+            directory,
+            expected_run_id=expected_run_id,
+            expected_head=expected_head,
+            expected_pid=expected_pid,
+            expected_creation_time=expected_creation_time,
+            expected_repository_root=expected_repository_root,
+        )
     except ExecutingSourceMismatch:
         raise
     except Exception:
@@ -285,9 +338,20 @@ def _published_metrics(directory: Path, reference: evidence_store.RetainedEviden
     return len(paths), sum(path.stat().st_size for path in paths)
 
 
-def capture_h5_measurement(*, directory: Path, repository_root: Path, context: RunContext, binding: EnvironmentBinding,
-                           result: Mapping[str, Any], requester: str, earlier: str | None, depth: str,
-                           options: Mapping[str, Any], request_started_utc: str, request_finished_utc: str) -> CaptureStatus:
+def capture_h5_measurement(
+    *,
+    directory: Path,
+    repository_root: Path,
+    context: RunContext,
+    binding: EnvironmentBinding,
+    result: Mapping[str, Any],
+    requester: str,
+    earlier: str | None,
+    depth: str,
+    options: Mapping[str, Any],
+    request_started_utc: str,
+    request_finished_utc: str,
+) -> CaptureStatus:
     """Publish a complete no-clobber bundle from already returned data; ordinary refusal is content-free."""
     if _platform != "win32":
         return CaptureStatus("UNSUPPORTED", context.run_id, requester, "UNSUPPORTED_PLATFORM")
@@ -301,16 +365,29 @@ def capture_h5_measurement(*, directory: Path, repository_root: Path, context: R
         EnvironmentBinding.from_dict(bound)
         _validate_result(result, bound)
         receipt = {
-            "schema": "issue287-h5-capture-v1", "run_id": context.run_id, "pid": context.root.get("pid"),
-            "creation_time": context.root.get("creation_time"), "session_index": context.session_index,
-            "context_started_utc": context.started_utc, "capture_utc": datetime.now(UTC).isoformat(),
-            "worktree": str(repository_root.resolve(strict=True)), "head": context.head, "mode": context.mode,
-            "native": {key: context.native.get(key) for key in ("supported", "attempted", "valid")}, "guard_mode": context.guard_mode,
-            "requester_nodeid": requester, "phase": "call", "entry": ENTRY, "depth": depth, "options": dict(options),
-            "request_window": {"start": request_started_utc, "end": request_finished_utc}, "producer_nodeid": earlier or requester,
+            "schema": "issue287-h5-capture-v1",
+            "run_id": context.run_id,
+            "pid": context.root.get("pid"),
+            "creation_time": context.root.get("creation_time"),
+            "session_index": context.session_index,
+            "context_started_utc": context.started_utc,
+            "capture_utc": datetime.now(UTC).isoformat(),
+            "worktree": str(repository_root.resolve(strict=True)),
+            "head": context.head,
+            "mode": context.mode,
+            "native": {key: context.native.get(key) for key in ("supported", "attempted", "valid")},
+            "guard_mode": context.guard_mode,
+            "requester_nodeid": requester,
+            "phase": "call",
+            "entry": ENTRY,
+            "depth": depth,
+            "options": dict(options),
+            "request_window": {"start": request_started_utc, "end": request_finished_utc},
+            "producer_nodeid": earlier or requester,
             "reuse_state": "REUSED" if earlier is not None else "FRESH",
             "producer_window": "unknown" if earlier is not None else {"start": request_started_utc, "end": request_finished_utc},
-            "binding": bound, "record_id": RECORD_ID,
+            "binding": bound,
+            "record_id": RECORD_ID,
         }
         # Validate all bytes before creating any staging path.
         _, _, provisional = evidence_store.build_evidence_payload(record_id=RECORD_ID, entry=ENTRY, binding=bound, result=result)
@@ -324,29 +401,43 @@ def capture_h5_measurement(*, directory: Path, repository_root: Path, context: R
         _require(not os.path.lexists(final))
         stage = Path(tempfile.mkdtemp(prefix=".h5-", dir=parent))
         stage_id = validate_capture_directory(stage)
-        reference = evidence_store.write_evidence_sidecar(directory=stage / "evidence", record_id=RECORD_ID,
-                                                          entry=ENTRY, binding=bound, result=result)
+        reference = evidence_store.write_evidence_sidecar(
+            directory=stage / "evidence", record_id=RECORD_ID, entry=ENTRY, binding=bound, result=result
+        )
         _require(reference == provisional)
         with (stage / "capture.json").open("x", encoding="utf-8", newline="\n") as handle:
             json.dump(receipt, handle, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
             handle.write("\n")
         head, creation_time = context.head, context.root.get("creation_time")
         assert isinstance(head, str) and (creation_time is None or type(creation_time) is int)
-        _verify_bundle(stage, expected_run_id=context.run_id, expected_head=head, expected_pid=os.getpid(),
-                       expected_creation_time=creation_time, expected_repository_root=repository_root)
+        _verify_bundle(
+            stage,
+            expected_run_id=context.run_id,
+            expected_head=head,
+            expected_pid=os.getpid(),
+            expected_creation_time=creation_time,
+            expected_repository_root=repository_root,
+        )
         _require(validate_capture_directory(directory) == base_id and validate_capture_directory(parent) == parent_id)
         _require(validate_capture_directory(stage) == stage_id and stage.parent == final.parent == parent)
         _require(not os.path.lexists(final))
         os.rename(stage, final)  # Windows rename refuses an existing destination, including an empty directory.
-        _verify_bundle(final, expected_run_id=context.run_id, expected_head=head, expected_pid=os.getpid(),
-                       expected_creation_time=creation_time, expected_repository_root=repository_root)
+        _verify_bundle(
+            final,
+            expected_run_id=context.run_id,
+            expected_head=head,
+            expected_pid=os.getpid(),
+            expected_creation_time=creation_time,
+            expected_repository_root=repository_root,
+        )
         published_files = logical_bytes = None
         try:
             published_files, logical_bytes = _published_metrics(final, reference)
         except Exception:
             pass  # Metrics failure cannot invalidate the independently verified bundle.
-        return CaptureStatus("CAPTURED", context.run_id, requester, "VERIFIED", time.perf_counter_ns() - started,
-                             published_files, logical_bytes)
+        return CaptureStatus(
+            "CAPTURED", context.run_id, requester, "VERIFIED", time.perf_counter_ns() - started, published_files, logical_bytes
+        )
     except ExecutingSourceMismatch:
         raise
     except Exception:

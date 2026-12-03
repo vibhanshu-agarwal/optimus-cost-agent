@@ -111,7 +111,7 @@ def load(root: Path) -> AccountingConfig | None:
 def _parse(data: bytes) -> AccountingConfig:
     try:
         document = json.loads(data)
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         raise AccountingConfigError("malformed") from None
     if not isinstance(document, dict) or set(document) != _KEYS or document["schema_version"] != 1:
         raise AccountingConfigError("schema")

@@ -27,13 +27,18 @@ from optimus.acp.trusted_paths import WorkspaceIdentity, present_git_context
 _HMAC_KEY = b"test-gate-hmac-key-32-bytes!!!!"
 
 
-@pytest.mark.parametrize("raw,grant,allowed", [("1", None, True), ("3600", None, True),
-    ("3601", None, False), ("3601", "3601", True), ("3601", "4000", False)])
+@pytest.mark.parametrize(
+    "raw,grant,allowed", [("1", None, True), ("3600", None, True), ("3601", None, False), ("3601", "3601", True), ("3601", "4000", False)]
+)
 def test_idle_limit_tightening_or_exact_grant_and_agent_only_projection(tmp_path, raw, grant, allowed):
     from optimus.acp.launch_gate import _authorize_monotonic_grants
+
     candidate = resolve_launch_candidate(
         snapshot=LaunchEnvironmentSnapshot.capture({"OPTIMUS_ACP_MCP_IDLE_SECONDS": raw}),
-        workspace_identity=_sample_workspace_identity(), operator_paths=_sample_operator_paths(tmp_path), hmac_key=_HMAC_KEY)
+        workspace_identity=_sample_workspace_identity(),
+        operator_paths=_sample_operator_paths(tmp_path),
+        hmac_key=_HMAC_KEY,
+    )
     grants = {} if grant is None else {"OPTIMUS_ACP_MCP_IDLE_SECONDS": grant}
     if allowed:
         _authorize_monotonic_grants(candidate=candidate, record_monotonic_grants=grants)
@@ -222,12 +227,13 @@ class TestResolveLaunchCandidateValidatesEnvGatewayPermissions:
         )
         assert candidate.provider_credentials is not None
         assert candidate.provider_credentials.secrets is not None
-        assert candidate.provider_credentials.secrets.model_provider_api_key == "sk-or-test-value"  # pragma: allowlist secret - synthetic test fixture
+        assert (
+            candidate.provider_credentials.secrets.model_provider_api_key == "sk-or-test-value"
+        )  # pragma: allowlist secret - synthetic test fixture
 
 
 class TestCandidateResolution:
     """Resolve launch candidate from immutable snapshot."""
-
 
     def test_h5_capture_activation_is_launch_neutral(self, tmp_path: Path) -> None:
         directories = (tmp_path / "capture-a", tmp_path / "capture-b")
@@ -238,13 +244,15 @@ class TestCandidateResolution:
             env = dict(_REQUIRED_LAUNCH_ENV)
             if directory is not None:
                 env["PYTEST_OPTIMUS_H5_CAPTURE_DIRECTORY"] = str(directory)
-            candidates.append(resolve_launch_candidate(
-                snapshot=LaunchEnvironmentSnapshot.capture(env),
-                workspace_identity=_sample_workspace_identity(),
-                operator_paths=_sample_operator_paths(tmp_path),
-                hmac_key=_HMAC_KEY,
-                credential_keyring_backend=_FakeCredentialKeyring(),
-            ))
+            candidates.append(
+                resolve_launch_candidate(
+                    snapshot=LaunchEnvironmentSnapshot.capture(env),
+                    workspace_identity=_sample_workspace_identity(),
+                    operator_paths=_sample_operator_paths(tmp_path),
+                    hmac_key=_HMAC_KEY,
+                    credential_keyring_backend=_FakeCredentialKeyring(),
+                )
+            )
         for candidate in candidates:
             assert candidate.security_snapshot_digest == candidates[0].security_snapshot_digest
             assert candidate.display_rows == candidates[0].display_rows
@@ -428,7 +436,6 @@ class TestCandidateResolution:
         assert candidate.secret_inventory == tuple(sorted(["OPTIMUS_API_KEY"]))
 
 
-
 # --- Task 4 Step 2: Config-root validation tests ---
 
 
@@ -506,7 +513,6 @@ class TestConfigFilePermissions:
         with pytest.raises(LaunchGateError) as exc_info:
             validate_config_file_permissions(f, platform_name="win32", win32_security_adapter=FailingAdapter())
         assert exc_info.value.code == "CONFIG_FILE_PERMISSIONS_TOO_OPEN"
-
 
 
 # --- End-to-end authorization flow tests ---
@@ -690,7 +696,6 @@ class TestEndToEndAuthorization:
             )
 
 
-
 # --- Real Windows DACL enumeration tests (platform-guarded) ---
 # These exercise the actual Win32 security API on real Windows, not a fake.
 # Task 2's SHGetKnownFolderPath bug (wrong GUID marshaling, only failed on
@@ -798,7 +803,6 @@ class TestRealWindowsDaclEnumeration:
         validate_config_file_permissions(f, platform_name="win32")
 
 
-
 # --- Task 4 Step 3: Single-read credential resolution tests ---
 
 
@@ -825,7 +829,9 @@ class TestSingleReadCredentialResolution:
         assert candidate.provider_credentials is not None
         assert candidate.provider_credentials.secrets is not None
         assert candidate.provider_credentials.secrets.provider == "openrouter"
-        assert candidate.provider_credentials.secrets.model_provider_api_key == "sk-or-test"  # pragma: allowlist secret - synthetic test fixture
+        assert (
+            candidate.provider_credentials.secrets.model_provider_api_key == "sk-or-test"
+        )  # pragma: allowlist secret - synthetic test fixture
 
     def test_shared_secret_resolved_from_snapshot(self, tmp_path: Path) -> None:
         """Shared secret present in the snapshot is resolved onto the candidate."""
@@ -870,9 +876,7 @@ class TestSingleReadCredentialResolution:
         assert candidate.provider_credentials.secrets is None
         assert candidate.shared_secret is None
 
-    def test_credential_resolution_uses_snapshot_not_os_environ(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_credential_resolution_uses_snapshot_not_os_environ(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Credentials come from the immutable snapshot, not a later os.environ read."""
         env = {
             "OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765",
@@ -892,7 +896,6 @@ class TestSingleReadCredentialResolution:
             hmac_key=_HMAC_KEY,
         )
         assert candidate.shared_secret == "captured-secret"  # pragma: allowlist secret - synthetic test fixture
-
 
     def test_candidate_ignores_env_gateway_bytes_changed_after_resolution(self, tmp_path: Path) -> None:
         """Plan 9.96, Task 5 Step 7 (TOCTOU matrix): .env.gateway is read
@@ -942,7 +945,9 @@ class TestSingleReadCredentialResolution:
 
         # The candidate object already held is unaffected -- it never
         # rereads the file.
-        assert candidate.provider_credentials.secrets.model_provider_api_key == "sk-or-original"  # pragma: allowlist secret - synthetic test fixture
+        assert (
+            candidate.provider_credentials.secrets.model_provider_api_key == "sk-or-original"
+        )  # pragma: allowlist secret - synthetic test fixture
 
     def test_authorized_launch_ignores_durable_record_altered_after_authorize(self, tmp_path: Path) -> None:
         """Plan 9.96, Task 5 Step 7 (TOCTOU matrix), 'approval record
@@ -1107,8 +1112,12 @@ class TestSingleReadCredentialResolution:
             credential_keyring_backend=FixedKeyring(),
         )
 
-        assert candidate_alpha.provider_credentials.secrets.model_provider_api_key == "sk-SECRET-ALPHA-111"  # pragma: allowlist secret - synthetic test fixture
-        assert candidate_beta.provider_credentials.secrets.model_provider_api_key == "sk-SECRET-BETA-222"  # pragma: allowlist secret - synthetic test fixture
+        assert (
+            candidate_alpha.provider_credentials.secrets.model_provider_api_key == "sk-SECRET-ALPHA-111"
+        )  # pragma: allowlist secret - synthetic test fixture
+        assert (
+            candidate_beta.provider_credentials.secrets.model_provider_api_key == "sk-SECRET-BETA-222"
+        )  # pragma: allowlist secret - synthetic test fixture
         assert candidate_alpha.security_snapshot_digest != candidate_beta.security_snapshot_digest, (
             "Digest must change when the resolved .env.gateway credential changes — "
             "otherwise a stale durable approval remains valid after a credential swap."
@@ -1133,9 +1142,7 @@ class TestMonotonicTightenIsFreeAfterApproval:
     gating monotonic values and instead comparing them directly in
     authorize_launch()."""
 
-    def test_tightening_max_planning_turns_after_approval_does_not_require_reapproval(
-        self, tmp_path: Path
-    ) -> None:
+    def test_tightening_max_planning_turns_after_approval_does_not_require_reapproval(self, tmp_path: Path) -> None:
         from optimus.acp.launch_approvals import KeyringApprovalStore, build_approval_record
 
         class FakeKeyring:
@@ -1209,9 +1216,7 @@ class TestMonotonicLoosenRequiresExactApproval:
     test currently FAILS because authorize_launch() has no monotonic
     comparison at all yet; it only compares (now monotonic-blind) digests."""
 
-    def test_loosening_max_planning_turns_beyond_default_without_approval_is_rejected(
-        self, tmp_path: Path
-    ) -> None:
+    def test_loosening_max_planning_turns_beyond_default_without_approval_is_rejected(self, tmp_path: Path) -> None:
         from optimus.acp.launch_approvals import KeyringApprovalStore, build_approval_record
 
         class FakeKeyring:
@@ -1504,18 +1509,11 @@ class TestRegistryUriSecurityRecorder:
         assert fp_key in candidate_new.secret_fingerprints
         assert fp_key in candidate_bare.secret_fingerprints
 
-        assert (
-            candidate_old.secret_fingerprints[fp_key]
-            != candidate_new.secret_fingerprints[fp_key]
-        )
+        assert candidate_old.secret_fingerprints[fp_key] != candidate_new.secret_fingerprints[fp_key]
         assert candidate_old.security_snapshot_digest != candidate_new.security_snapshot_digest
 
-        _assert_canary_absent_from_candidate(
-            candidate_old, _URI_CANARY_OLD, _URI_CANARY_NEW
-        )
-        _assert_canary_absent_from_candidate(
-            candidate_new, _URI_CANARY_OLD, _URI_CANARY_NEW
-        )
+        _assert_canary_absent_from_candidate(candidate_old, _URI_CANARY_OLD, _URI_CANARY_NEW)
+        _assert_canary_absent_from_candidate(candidate_new, _URI_CANARY_OLD, _URI_CANARY_NEW)
 
 
 class TestResolvedBaseUrlSecurityRecorder:
@@ -1603,18 +1601,11 @@ class TestResolvedBaseUrlSecurityRecorder:
         assert candidate_new.security_literals["_resolved_base_url"] == normalized
         assert fp_key in candidate_old.secret_fingerprints
         assert fp_key in candidate_new.secret_fingerprints
-        assert (
-            candidate_old.secret_fingerprints[fp_key]
-            != candidate_new.secret_fingerprints[fp_key]
-        )
+        assert candidate_old.secret_fingerprints[fp_key] != candidate_new.secret_fingerprints[fp_key]
         assert candidate_old.security_snapshot_digest != candidate_new.security_snapshot_digest
 
-        _assert_canary_absent_from_candidate(
-            candidate_old, _URI_CANARY_OLD, _URI_CANARY_NEW
-        )
-        _assert_canary_absent_from_candidate(
-            candidate_new, _URI_CANARY_OLD, _URI_CANARY_NEW
-        )
+        _assert_canary_absent_from_candidate(candidate_old, _URI_CANARY_OLD, _URI_CANARY_NEW)
+        _assert_canary_absent_from_candidate(candidate_new, _URI_CANARY_OLD, _URI_CANARY_NEW)
 
     def test_child_propagation_retains_raw_uri(self, tmp_path: Path) -> None:
         raw_gateway = f"http://user:{_URI_CANARY_OLD}@127.0.0.1:8765/acp"
@@ -1713,15 +1704,9 @@ class TestEffectiveCredentialDisplayRows:
         )
 
         assert _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER")[-1].source_class == "config_file"
-        assert (
-            _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY")[-1].source_class
-            == "config_file"
-        )
+        assert _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY")[-1].source_class == "config_file"
         assert _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_BASE_URL")[-1].source_class == "config_file"
-        assert (
-            _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET")[-1].source_class
-            == "config_file"
-        )
+        assert _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET")[-1].source_class == "config_file"
         for row in candidate.display_rows:
             assert provider_canary not in row.display_value
             assert shared_canary not in row.display_value
@@ -1750,18 +1735,12 @@ class TestEffectiveCredentialDisplayRows:
         )
 
         assert _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER")[-1].source_class == "keyring"
-        assert (
-            _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY")[-1].source_class
-            == "keyring"
-        )
+        assert _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY")[-1].source_class == "keyring"
         # Base URL has no keyring source (Task 1 ruling): env → dotenv → DEFAULT only.
         base_rows = _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_BASE_URL")
         assert base_rows[-1].source_class == "default"
         assert base_rows[-1].display_value == "https://openrouter.ai/api/v1"
-        assert (
-            _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET")[-1].source_class
-            == "keyring"
-        )
+        assert _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET")[-1].source_class == "keyring"
         for name in (
             "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY",
             "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET",
@@ -1828,7 +1807,9 @@ class TestEffectiveCredentialDisplayRows:
             assert "env-canary-shared" not in row.display_value
 
 
-_GOLDEN_DISPLAY_DIGEST = "f7af89af0acce664b27825e5af9823c25b11579490bccc73e8f82d4ec316f248"  # pragma: allowlist secret - synthetic test fixture
+_GOLDEN_DISPLAY_DIGEST = (
+    "f7af89af0acce664b27825e5af9823c25b11579490bccc73e8f82d4ec316f248"  # pragma: allowlist secret - synthetic test fixture
+)
 _GOLDEN_SHIPPED_DISPLAY_DIGEST = "c61c4346a7317cdd651c484c6010b34ca9756fa77fcdac9197496453cc79bb39"  # 2026-11-20 merge of main (cdbed07) into CP4 design R: new registry hash  # pragma: allowlist secret - synthetic test fixture
 _GOLDEN_ENV = {
     "OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765",
@@ -1844,9 +1825,7 @@ _GOLDEN_ENV = {
 class TestMissingKeyNonDisclosureAndGoldenDigest:
     """Plan 10.2 Task 3: missing-key non-disclosure and digest byte identity."""
 
-    def test_missing_provider_api_key_row_is_provider_family_identical(
-        self, tmp_path: Path
-    ) -> None:
+    def test_missing_provider_api_key_row_is_provider_family_identical(self, tmp_path: Path) -> None:
         anthropic_root = tmp_path / "anthropic"
         openrouter_root = tmp_path / "openrouter"
         _write_owner_only_env_gateway(
@@ -1876,14 +1855,10 @@ class TestMissingKeyNonDisclosureAndGoldenDigest:
         )
 
         anthropic_missing = [
-            row
-            for row in anthropic_candidate.display_rows
-            if row.source_class == "missing" and row.name == "provider_api_key"
+            row for row in anthropic_candidate.display_rows if row.source_class == "missing" and row.name == "provider_api_key"
         ]
         openrouter_missing = [
-            row
-            for row in openrouter_candidate.display_rows
-            if row.source_class == "missing" and row.name == "provider_api_key"
+            row for row in openrouter_candidate.display_rows if row.source_class == "missing" and row.name == "provider_api_key"
         ]
 
         assert len(anthropic_missing) == 1
@@ -1893,9 +1868,7 @@ class TestMissingKeyNonDisclosureAndGoldenDigest:
         assert "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY" not in repr(anthropic_missing[0])
         assert anthropic_missing[0].display_value == "**********"
 
-    def test_golden_display_digest_unchanged_by_effective_rows(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_golden_display_digest_unchanged_by_effective_rows(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from optimus.acp import launch_approvals, launch_gate
         from optimus.acp.launch_approvals import compute_security_snapshot_digest
         from optimus_model_policy import binding
@@ -1927,38 +1900,20 @@ class TestMissingKeyNonDisclosureAndGoldenDigest:
         )
 
         assert candidate.security_snapshot_digest == _GOLDEN_DISPLAY_DIGEST
-        assert candidate.security_snapshot_digest == compute_security_snapshot_digest(
-            **captured_args
-        )
+        assert candidate.security_snapshot_digest == compute_security_snapshot_digest(**captured_args)
         assert dict(candidate.security_literals) == dict(captured_args["security_literals"])
-        assert dict(candidate.secret_fingerprints) == dict(
-            captured_args["secret_fingerprints"]
-        )
+        assert dict(candidate.secret_fingerprints) == dict(captured_args["secret_fingerprints"])
         assert any(row.source_class == "environment" for row in candidate.display_rows)
         assert _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER")
         assert _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY")
         assert _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_BASE_URL")
         assert _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET")
-        assert any(
-            row.source_class == "environment"
-            for row in _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER")
-        )
-        assert any(
-            row.source_class == "environment"
-            for row in _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY")
-        )
-        assert any(
-            row.source_class == "environment"
-            for row in _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_BASE_URL")
-        )
-        assert any(
-            row.source_class == "environment"
-            for row in _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET")
-        )
+        assert any(row.source_class == "environment" for row in _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER"))
+        assert any(row.source_class == "environment" for row in _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_PROVIDER_API_KEY"))
+        assert any(row.source_class == "environment" for row in _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_BASE_URL"))
+        assert any(row.source_class == "environment" for row in _rows(candidate, "OPTIMUS_LOCAL_GATEWAY_SHARED_SECRET"))
 
-    def test_shipped_golden_digest_adds_only_the_registry_literal(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_shipped_golden_digest_adds_only_the_registry_literal(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Plan 12.2 closure: the shipped (enforced) digest is pinned by value. It differs from the
         frozen predecessor only by the one model-registry literal, which forces a re-approval."""
         from optimus_model_policy import binding

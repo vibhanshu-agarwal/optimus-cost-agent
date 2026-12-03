@@ -1,4 +1,5 @@
 """Server-side tool provider protocols and Gateway-owned provider adapters."""
+
 from __future__ import annotations
 
 import json
@@ -118,9 +119,7 @@ class TavilyWebToolProvider:
             content = raw_result.get("raw_content", raw_result.get("content", ""))
             if not isinstance(title, str) or not isinstance(content, str):
                 raise ToolProviderError("Tavily extract returned an invalid result field")
-            items.append(
-                WebExtractItem(url=url, title=title, content=content[: request.max_chars_per_source])
-            )
+            items.append(WebExtractItem(url=url, title=title, content=content[: request.max_chars_per_source]))
         return WebExtractProviderResult(items=tuple(items), usage=_usage())
 
     def _post_json(self, path: str, payload: dict[str, object], *, operation: str) -> dict[str, object]:
@@ -293,7 +292,7 @@ class PackageRegistryToolProvider:
                 if node.text
             )
             latest = latest_node.text if latest_node is not None else (versions[-1].version if versions else None)
-        except (ElementTree.ParseError, DefusedXmlException, AttributeError):
+        except ElementTree.ParseError, DefusedXmlException, AttributeError:
             raise ToolProviderError("Maven lookup returned invalid metadata") from None
         return PackageProviderResult(
             package=request.package,
@@ -301,9 +300,7 @@ class PackageRegistryToolProvider:
             requested_version=request.version,
             latest_version=latest,
             versions=versions,
-            citations=(
-                f"https://central.sonatype.com/artifact/{quote(group, safe='')}/{quote(artifact, safe='')}",
-            ),
+            citations=(f"https://central.sonatype.com/artifact/{quote(group, safe='')}/{quote(artifact, safe='')}",),
             usage=_usage_for("maven"),
         )
 
@@ -316,6 +313,7 @@ class PackageRegistryToolProvider:
             sleep=self._sleep,
             on_retry=self._on_retry,
         )
+
 
 class OsvAdvisoryToolProvider:
     """Gateway-owned OSV advisory adapter shell."""
@@ -430,9 +428,7 @@ def _advisory_record(raw: dict[str, object]) -> AdvisoryRecord:
     if any(not isinstance(reference, dict) for reference in references):
         raise ToolProviderError("OSV lookup returned invalid advisories")
     citations = tuple(
-        reference["url"]
-        for reference in references
-        if isinstance(reference.get("url"), str) and _is_https_url(reference["url"])
+        reference["url"] for reference in references if isinstance(reference.get("url"), str) and _is_https_url(reference["url"])
     )
     severity = raw.get("severity")
     if isinstance(severity, list) and severity and isinstance(severity[0], dict):

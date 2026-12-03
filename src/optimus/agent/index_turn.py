@@ -45,11 +45,23 @@ def _parameters(request: IndexToolRequest) -> dict[str, Any]:
     """A path argument as it is. Search text can quote source, so it is told apart by digest and length, never kept."""
     if request.tool in {"OUTLINE", "LIST"}:
         return {"path": request.argument}
-    return {"argument_sha256": hashlib.sha256(request.argument.encode("utf-8")).hexdigest(), "argument_chars": len(request.argument), "literal": request.argument.startswith('"')}
+    return {
+        "argument_sha256": hashlib.sha256(request.argument.encode("utf-8")).hexdigest(),
+        "argument_chars": len(request.argument),
+        "literal": request.argument.startswith('"'),
+    }
 
 
-def run_index_tools(requests: Sequence[IndexToolRequest], memory: IndexedTurn, toolbox: AgentToolbox, *, halted: Callable[[], bool] = lambda: False,
-                    event_sink: Callable[[TelemetryEvent], None] | None = None, run_id: str = "", session_id: str | None = None) -> IndexRound:
+def run_index_tools(
+    requests: Sequence[IndexToolRequest],
+    memory: IndexedTurn,
+    toolbox: AgentToolbox,
+    *,
+    halted: Callable[[], bool] = lambda: False,
+    event_sink: Callable[[TelemetryEvent], None] | None = None,
+    run_id: str = "",
+    session_id: str | None = None,
+) -> IndexRound:
     blocks: list[str] = []
     calls: list[AgentToolCall] = []
     novel = False
@@ -58,7 +70,9 @@ def run_index_tools(requests: Sequence[IndexToolRequest], memory: IndexedTurn, t
             break
         key = (request.tool, request.argument)
         if key in memory.seen_requests:
-            blocks.append(f"INDEX_TOOL {request.tool} {request.argument}\nThis exact request was already answered earlier in this turn.\nEND_INDEX_TOOL\n")
+            blocks.append(
+                f"INDEX_TOOL {request.tool} {request.argument}\nThis exact request was already answered earlier in this turn.\nEND_INDEX_TOOL\n"
+            )
             continue
         memory.seen_requests.add(key)
         novel = True
@@ -71,14 +85,28 @@ def run_index_tools(requests: Sequence[IndexToolRequest], memory: IndexedTurn, t
         except PermissionError as refused:
             reason = str(refused)
             text = f"Refused: {refused}"
-            call = AgentToolCall(tool_name=toolbox.index_tool_name(request), summary=f"{request.tool} {request.argument[:80]}: refused", authorization_outcome="BLOCK")
+            call = AgentToolCall(
+                tool_name=toolbox.index_tool_name(request),
+                summary=f"{request.tool} {request.argument[:80]}: refused",
+                authorization_outcome="BLOCK",
+            )
         if memory.on_tool is not None:
-            memory.on_tool(call_id, "completed" if call.authorization_outcome == "ALLOW" else "failed", request.tool, request.argument, call.summary)
+            memory.on_tool(
+                call_id, "completed" if call.authorization_outcome == "ALLOW" else "failed", request.tool, request.argument, call.summary
+            )
         if event_sink is not None and not halted():  # after an abandoned transport, ordinary telemetry is denied
             event_sink(
                 TelemetryEvent.tool_call(
-                    run_id=run_id, session_id=session_id, request_id=call_id, occurred_at=datetime.now(tz=UTC), tool_name=call.tool_name, parameters=_parameters(request),
-                    result_summary="refused" if call.authorization_outcome != "ALLOW" else f"{text.count(chr(10)) + 1} lines", latency_ms=round((time.monotonic() - started) * 1000), policy_reason=reason, authorization_outcome=call.authorization_outcome,
+                    run_id=run_id,
+                    session_id=session_id,
+                    request_id=call_id,
+                    occurred_at=datetime.now(tz=UTC),
+                    tool_name=call.tool_name,
+                    parameters=_parameters(request),
+                    result_summary="refused" if call.authorization_outcome != "ALLOW" else f"{text.count(chr(10)) + 1} lines",
+                    latency_ms=round((time.monotonic() - started) * 1000),
+                    policy_reason=reason,
+                    authorization_outcome=call.authorization_outcome,
                 )
             )
         calls.append(call)

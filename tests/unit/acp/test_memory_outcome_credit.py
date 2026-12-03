@@ -49,29 +49,62 @@ class _Recording(_PurgeSource):
 class _PlanningRunner:
     """Plans `plan` (its hash is the real artifact hash), then applies `applied` (the stored bytes) with one TEST exit."""
 
-    def __init__(self, plan: str, *, code: int | None, applied: str | None = None, answer: str = "done",
-                 status: AgentRunStatus = AgentRunStatus.COMPLETED) -> None:
+    def __init__(
+        self,
+        plan: str,
+        *,
+        code: int | None,
+        applied: str | None = None,
+        answer: str = "done",
+        status: AgentRunStatus = AgentRunStatus.COMPLETED,
+    ) -> None:
         self.plan, self.applied, self.code, self.answer, self.status = plan, plan if applied is None else applied, code, answer, status
 
     def run(self, request: Any, **_kwargs: Any) -> AgentRunResult:
-        common = dict(run_id=request.run_id, session_id=request.session_id, mutation_count=0, provider_keys_resolvable=(),
-                      execution_mode=ExecutionMode.AGENT, total_cost_usd=Decimal("0.001"))
+        common = dict(
+            run_id=request.run_id,
+            session_id=request.session_id,
+            mutation_count=0,
+            provider_keys_resolvable=(),
+            execution_mode=ExecutionMode.AGENT,
+            total_cost_usd=Decimal("0.001"),
+        )
         plan_hash = hashlib.sha256(self.plan.encode("utf-8")).hexdigest()
         if not request.approval.approved:
-            return AgentRunResult(status=AgentRunStatus.AWAITING_APPROVAL, final_state="AWAITING_APPROVAL", output_text=self.plan,
-                                  plan_hash=plan_hash, candidate_plan_text=self.plan, tool_calls=(), **common)  # type: ignore[arg-type]
+            return AgentRunResult(
+                status=AgentRunStatus.AWAITING_APPROVAL,
+                final_state="AWAITING_APPROVAL",
+                output_text=self.plan,
+                plan_hash=plan_hash,
+                candidate_plan_text=self.plan,
+                tool_calls=(),
+                **common,
+            )  # type: ignore[arg-type]
         calls = (AgentToolCall(tool_name="test_runner", summary="ran pytest tests/test_lens.py", exit_code=self.code, directive_ordinal=0),)
-        return AgentRunResult(status=self.status, final_state=self.status.name, output_text=self.answer, plan_hash=plan_hash,
-                              candidate_plan_text=self.applied, tool_calls=calls, approval_id=request.approval.approval_id,
-                              **common)  # type: ignore[arg-type]
+        return AgentRunResult(
+            status=self.status,
+            final_state=self.status.name,
+            output_text=self.answer,
+            plan_hash=plan_hash,
+            candidate_plan_text=self.applied,
+            tool_calls=calls,
+            approval_id=request.approval.approval_id,
+            **common,
+        )  # type: ignore[arg-type]
 
 
 def _seeded(tmp_path: Path, *, linked: bool = True) -> Any:
     service = purge_store(tmp_path)[0]
     token = lease(service, owner="seed")
     lineage = ["s0:1:tool:0", *([ml.check_link(mx.digest, "p-1", LENS)] if linked else [])]
-    assert append(service, token, event(trust="agent-derived", kind="lesson", scope="project", statement="A felt ring stops the rattle.",
-                                        lineage=lineage))[0] == 200
+    assert (
+        append(
+            service,
+            token,
+            event(trust="agent-derived", kind="lesson", scope="project", statement="A felt ring stops the rattle.", lineage=lineage),
+        )[0]
+        == 200
+    )
     call(service, {"op": "lease", "project": "p-1", "owner": "seed", "action": "release", "token": token})
     return _adapter(service)
 
@@ -81,9 +114,14 @@ def _turn(tmp_path: Path, runner: _PlanningRunner, *, answer: str = "approve", l
 
     async def scenario() -> Any:
         outbound = RecordingOutboundChannel()
-        adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(),
-                                   outbound=outbound, context_attachment=make_attachment(),
-                                   memory_extractor_factory=lambda _workspace, **_kwargs: extractor)
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(runner),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=outbound,
+            context_attachment=make_attachment(),
+            memory_extractor_factory=lambda _workspace, **_kwargs: extractor,
+        )
         session_id = await new_session(adapter, tmp_path)
         task = asyncio.create_task(rpc(adapter, prompt_request(session_id, "Fix the rattle.", "p-1")))
         permission = await asyncio.wait_for(outbound.wait_for_request("session/request_permission"), timeout=5)
@@ -114,13 +152,17 @@ def test_an_ineligible_exit_earns_nothing(tmp_path: Path, code: int | None) -> N
     assert _outcomes(extractor) == []
 
 
-@pytest.mark.parametrize(("plan", "kwargs"), [
-    (f"The lesson [memory:{ITEM}@2] applies.\nTEST pytest tests/test_lens.py\n", {}),  # a stale citation
-    (f"The lesson [memory:{ITEM}@1] applies.\nTEST pytest tests/test_rim.py\n", {}),  # an unrelated check
-    ("TEST pytest tests/test_lens.py\n", {"answer": f"done [memory:{ITEM}@1]"}),  # cited only in the completion copy
-    (CITED, {"applied": CITED + "TEST pytest tests/test_jig.py\n"}),  # the applied bytes are not the approved artifact
-    (CITED, {"applied": CITED + "Also tidy the notes.\n"}),  # the same TESTs, but not the approved bytes
-], ids=["stale", "unrelated", "completion-only", "replaced", "replaced-same-tests"])
+@pytest.mark.parametrize(
+    ("plan", "kwargs"),
+    [
+        (f"The lesson [memory:{ITEM}@2] applies.\nTEST pytest tests/test_lens.py\n", {}),  # a stale citation
+        (f"The lesson [memory:{ITEM}@1] applies.\nTEST pytest tests/test_rim.py\n", {}),  # an unrelated check
+        ("TEST pytest tests/test_lens.py\n", {"answer": f"done [memory:{ITEM}@1]"}),  # cited only in the completion copy
+        (CITED, {"applied": CITED + "TEST pytest tests/test_jig.py\n"}),  # the applied bytes are not the approved artifact
+        (CITED, {"applied": CITED + "Also tidy the notes.\n"}),  # the same TESTs, but not the approved bytes
+    ],
+    ids=["stale", "unrelated", "completion-only", "replaced", "replaced-same-tests"],
+)
 def test_no_outcome_without_the_exact_join(tmp_path: Path, plan: str, kwargs: dict[str, Any]) -> None:
     extractor, _ = _turn(tmp_path, _PlanningRunner(plan, code=0, **kwargs))
     assert _outcomes(extractor) == []
@@ -151,17 +193,36 @@ def test_a_fresh_turn_s_passing_approved_check_reaches_admission_as_its_validati
     plan = "TEST pytest tests/test_lens.py\n"
     extractor = RecordingExtractor()
     extractor.keyed = mx.digest
-    attached = SimpleNamespace(memory_hooks=lambda: (_summarizer, lambda *args: None), memory_sources=lambda: (), memory_lineage=lambda run_id: ())
-    turn = SimpleNamespace(session_id="s", run_id="s:1", execution_mode=ExecutionMode.AGENT, attached=attached, served_memory=None,
-                           plan_citations=None, approved_plan=(hashlib.sha256(plan.encode()).hexdigest(), "approval-1"))
-    result = SimpleNamespace(run_id="s:1", plan_hash=hashlib.sha256(plan.encode()).hexdigest(), approval_id="approval-1", candidate_plan_text=plan,
-                             tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=0, directive_ordinal=0),))
+    attached = SimpleNamespace(
+        memory_hooks=lambda: (_summarizer, lambda *args: None), memory_sources=lambda: (), memory_lineage=lambda run_id: ()
+    )
+    turn = SimpleNamespace(
+        session_id="s",
+        run_id="s:1",
+        execution_mode=ExecutionMode.AGENT,
+        attached=attached,
+        served_memory=None,
+        plan_citations=None,
+        approved_plan=(hashlib.sha256(plan.encode()).hexdigest(), "approval-1"),
+    )
+    result = SimpleNamespace(
+        run_id="s:1",
+        plan_hash=hashlib.sha256(plan.encode()).hexdigest(),
+        approval_id="approval-1",
+        candidate_plan_text=plan,
+        tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=0, directive_ordinal=0),),
+    )
     host = SimpleNamespace(_sessions={"s": SimpleNamespace(memory_extractor=extractor)})
     AcpDuplexAdapter._submit_memory(host, turn, "Fix the rattle.", result, "Done.")  # type: ignore[arg-type]
     (submitted,) = extractor.submitted
     assert submitted.work is not None and [e.check for e in submitted.work.evidence] == [ml.check_link(mx.digest, "p-1", LENS)]
-    failing = SimpleNamespace(run_id="s:1", plan_hash=hashlib.sha256(plan.encode()).hexdigest(), approval_id="approval-1", candidate_plan_text=plan,
-                              tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=1, directive_ordinal=0),))
+    failing = SimpleNamespace(
+        run_id="s:1",
+        plan_hash=hashlib.sha256(plan.encode()).hexdigest(),
+        approval_id="approval-1",
+        candidate_plan_text=plan,
+        tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=1, directive_ordinal=0),),
+    )
     AcpDuplexAdapter._submit_memory(host, turn, "Fix the rattle.", failing, "Done.")  # type: ignore[arg-type]
     assert extractor.submitted[-1].work is not None and [e.check for e in extractor.submitted[-1].work.evidence] == [None]
     unapproved = SimpleNamespace(**{**vars(turn), "approved_plan": None})
@@ -181,7 +242,9 @@ def test_a_fault_in_the_join_never_costs_the_turn_its_extraction(monkeypatch: py
 
     monkeypatch.setattr(spec, "_learning", broken)
     extractor = RecordingExtractor()
-    attached = SimpleNamespace(memory_hooks=lambda: (_summarizer, lambda *args: None), memory_sources=lambda: (), memory_lineage=lambda run_id: ())
+    attached = SimpleNamespace(
+        memory_hooks=lambda: (_summarizer, lambda *args: None), memory_sources=lambda: (), memory_lineage=lambda run_id: ()
+    )
     turn = SimpleNamespace(session_id="s", run_id="s:1", execution_mode=ExecutionMode.AGENT, attached=attached)
     result = SimpleNamespace(candidate_plan_text="", tool_calls=(AgentToolCall(tool_name="test_runner", summary="ran", exit_code=0),))
     host = SimpleNamespace(_sessions={"s": SimpleNamespace(memory_extractor=extractor)})
@@ -204,18 +267,28 @@ def test_one_approval_through_stored_plan_execution_into_settlement(tmp_path: Pa
     from tests.unit.agent.test_runner import FakeGatewayClient
 
     plan = CITED
-    runner = AgentRunner(gateway_client=FakeGatewayClient(plan), model="glm-5.2", state_store=InMemoryAgentStateStore(),
-                         shell_runner=lambda command: CompletedProcess(command, 0, "1 passed", ""))
+    runner = AgentRunner(
+        gateway_client=FakeGatewayClient(plan),
+        model="glm-5.2",
+        state_store=InMemoryAgentStateStore(),
+        shell_runner=lambda command: CompletedProcess(command, 0, "1 passed", ""),
+    )
     request = AgentRunRequest(run_id="s:2", task="Fix the rattle.", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path)
     planned = runner.run(request)
-    applied = runner.run(request.model_copy(update={"approval": AgentApproval(approved=True, approval_id="approval-1",
-                                                                              plan_hash=planned.plan_hash)}))
+    applied = runner.run(
+        request.model_copy(update={"approval": AgentApproval(approved=True, approval_id="approval-1", plan_hash=planned.plan_hash)})
+    )
     assert applied.status is AgentRunStatus.COMPLETED and [c.directive_ordinal for c in applied.tool_calls] == [0]
     link = ml.check_link(mx.digest, "p-1", LENS)
     lesson = memory_serving.ServedMemory("p-1", ITEM, 1, "agent-derived", "lesson", "project", "t", "A felt ring.", ())
     served = memory_serving.ServedSet((), (lesson,), checks=((ITEM, 1, (link,), "7-0"),), epoch="")
-    turn = SimpleNamespace(run_id="s:2", execution_mode=ExecutionMode.AGENT, approved_plan=(planned.plan_hash, "approval-1"),
-                           plan_citations=(planned.plan_hash, ((ITEM, 1),)), served_memory=served)
+    turn = SimpleNamespace(
+        run_id="s:2",
+        execution_mode=ExecutionMode.AGENT,
+        approved_plan=(planned.plan_hash, "approval-1"),
+        plan_citations=(planned.plan_hash, ((ITEM, 1),)),
+        served_memory=served,
+    )
     extractor = SimpleNamespace(store=SimpleNamespace(project="p-1"), keyed=mx.digest)
     checks, (outcome,) = spec._learning(turn, applied, extractor)
     assert spec._learning(SimpleNamespace(**{**vars(turn), "run_id": "s:9"}), applied, extractor) == ({}, ())  # another run's result

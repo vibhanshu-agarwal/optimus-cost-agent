@@ -133,21 +133,29 @@ def _denied(code: int, out: Path, reason: str) -> dict[str, Any]:
 
 def test_the_filed_rubric_is_the_reviewed_one_and_the_registry_requires_its_assessment() -> None:
     assert tool.ASSESSMENT_VERSION == SUMMARY_VALIDATOR == "context-summary-assessment-v1.1"
-    assert _sha(tool.RUBRIC_PATH) == tool.ASSESSMENT_RUBRIC_SHA256 == "d982589a06aee03e9f7b70bf5f842b01d976a1a033dfa4dfa1145a9a667c4b4c"  # pragma: allowlist secret - public rubric digest
+    assert (
+        _sha(tool.RUBRIC_PATH) == tool.ASSESSMENT_RUBRIC_SHA256 == "d982589a06aee03e9f7b70bf5f842b01d976a1a033dfa4dfa1145a9a667c4b4c"
+    )  # pragma: allowlist secret - public rubric digest
     assert tool.RUBRIC_PATH.read_text(encoding="utf-8").startswith("# context-summary-assessment-v1.1")
 
 
 def test_only_the_reviewed_v6_run_is_released_for_assessment() -> None:
     [(run_id, pins)] = tool.ASSESSABLE_RUNS.items()
     assert run_id == "a37f6074135e4392b93b0826391defc0"  # pragma: allowlist secret - public run id
-    assert pins == tool.ReviewedRun(
-        manifest_sha256="b2cbf077eba8a991bdd3423b0834c8a1d8bc79b8f49e9b9657ea932590825732",  # pragma: allowlist secret - public evidence digest
-        commit="80399ca110f36c98edffdc1ddc7d8efac4d2ad1f",  # pragma: allowlist secret - public commit
-        tool_sha256="d8a2c9218bbeb72a93f2f843f61bfa7bb51998b92bf1701bd368eaf363a2e54d",  # pragma: allowlist secret - public tool digest
-        executed_validator="context-summary-validator-v6",
-        prompt_digest="6d1b4e77d77f1a7331932633dbc39ae4f1c3bf5c4a79acf8aed9873b410902db",  # pragma: allowlist secret - public prompt digest
-        dollar_cap_usd="0.0965418",
-        request_ids=("gw-142d038d8be1423bba3a4c286f813726", "gw-52fac698887f4b69b98f33ad60e0650b"),  # pragma: allowlist secret - public request ids
+    assert (
+        pins
+        == tool.ReviewedRun(
+            manifest_sha256="b2cbf077eba8a991bdd3423b0834c8a1d8bc79b8f49e9b9657ea932590825732",  # pragma: allowlist secret - public evidence digest
+            commit="80399ca110f36c98edffdc1ddc7d8efac4d2ad1f",  # pragma: allowlist secret - public commit
+            tool_sha256="d8a2c9218bbeb72a93f2f843f61bfa7bb51998b92bf1701bd368eaf363a2e54d",  # pragma: allowlist secret - public tool digest
+            executed_validator="context-summary-validator-v6",
+            prompt_digest="6d1b4e77d77f1a7331932633dbc39ae4f1c3bf5c4a79acf8aed9873b410902db",  # pragma: allowlist secret - public prompt digest
+            dollar_cap_usd="0.0965418",
+            request_ids=(
+                "gw-142d038d8be1423bba3a4c286f813726",
+                "gw-52fac698887f4b69b98f33ad60e0650b",
+            ),  # pragma: allowlist secret - public request ids
+        )
     )
 
 
@@ -179,13 +187,26 @@ def test_two_passing_reviews_of_a_verified_run_yield_the_candidate_and_qualify_n
     run, outcome = _json(run_dir / "run.json"), _json(run_dir / "outcome.json")
     candidate = _json(out / "receipt-candidate.json")
     receipt = SummaryReceipt.model_validate(candidate["receipt"])
-    assert (receipt.validator, receipt.fixture_digest, receipt.prompt_digest) == (SUMMARY_VALIDATOR, SUMMARY_FIXTURE_DIGEST, SUMMARY_PROMPT_DIGEST)
-    assert (receipt.model_id, receipt.providers, receipt.quantizations, receipt.reasoning) == (HAIKU, tuple(run["providers"]), tuple(run["quantizations"]), run["reasoning"])
+    assert (receipt.validator, receipt.fixture_digest, receipt.prompt_digest) == (
+        SUMMARY_VALIDATOR,
+        SUMMARY_FIXTURE_DIGEST,
+        SUMMARY_PROMPT_DIGEST,
+    )
+    assert (receipt.model_id, receipt.providers, receipt.quantizations, receipt.reasoning) == (
+        HAIKU,
+        tuple(run["providers"]),
+        tuple(run["quantizations"]),
+        run["reasoning"],
+    )
     # The original genuine request IDs and run date; the assessment date is recorded separately.
     assert (list(receipt.request_ids), receipt.recorded_on) == (outcome["request_ids"], "2026-10-09")
     record = _json(out / "assessment.json")
     assert record["assessed_at"][:10] != receipt.recorded_on
-    assert (record["status"], record["assessment"], record["rubric_sha256"]) == ("pass", tool.ASSESSMENT_VERSION, tool.ASSESSMENT_RUBRIC_SHA256)
+    assert (record["status"], record["assessment"], record["rubric_sha256"]) == (
+        "pass",
+        tool.ASSESSMENT_VERSION,
+        tool.ASSESSMENT_RUBRIC_SHA256,
+    )
     assert record["original_execution"]["validator"] == "context-summary-validator-v6"
     assert record["original_execution"]["status"] == outcome["status"]
     assert record["run"]["run_id"] == run["run_id"] and record["release"] == RELEASE
@@ -274,7 +295,15 @@ def test_either_reviewer_not_passing_denies(tmp_path: Path, monkeypatch, path, v
         (("exposure",), "exposure"),
         (("steps", "final"), "final"),
     ],
-    ids=["missing-R8", "missing-R9", "missing-F5", "R-without-summary-citation", "F-without-source-citation", "no-exposure", "no-final-step"],
+    ids=[
+        "missing-R8",
+        "missing-R9",
+        "missing-F5",
+        "R-without-summary-citation",
+        "F-without-source-citation",
+        "no-exposure",
+        "no-final-step",
+    ],
 )
 def test_an_incomplete_review_denies(tmp_path: Path, monkeypatch, path, reason) -> None:
     run_dir = _sealed_run(tmp_path, monkeypatch, STEP1, FINAL)
@@ -289,7 +318,10 @@ def test_an_extra_rubric_item_or_an_unknown_status_denies(tmp_path: Path, monkey
     step1_r7 = _edited(claude, ("steps", "step1", "R", "R7"), {"status": "PASS", "source": "seq 7", "summary": "x"})
 
     _denied(*_assess(tmp_path, run_dir, step1_r7, codex, out=tmp_path / "extra"), "R7")
-    _denied(*_assess(tmp_path, run_dir, claude, _edited(codex, ("steps", "final", "R", "R1", "status"), "OK"), out=tmp_path / "status"), "status")
+    _denied(
+        *_assess(tmp_path, run_dir, claude, _edited(codex, ("steps", "final", "R", "R1", "status"), "OK"), out=tmp_path / "status"),
+        "status",
+    )
 
 
 def test_a_confirmed_lexical_flag_denies(tmp_path: Path, monkeypatch) -> None:
@@ -366,7 +398,9 @@ def test_an_unreadable_review_denies_and_keeps_its_hash(tmp_path: Path, monkeypa
     codex.write_text(json.dumps(_review(run_dir, "codex")), encoding="utf-8")
     out = tmp_path / "assessment"
 
-    code = tool.main(["assess", "--run", str(run_dir), "--review", str(broken), "--review", str(codex), "--release", RELEASE, "--out", str(out)])
+    code = tool.main(
+        ["assess", "--run", str(run_dir), "--review", str(broken), "--review", str(codex), "--release", RELEASE, "--out", str(out)]
+    )
 
     record = _denied(code, out, "not a JSON")
     assert [(r["raw_input_sha256"], r["record"]) for r in record["reviews"]][0] == (_sha(broken), None)
@@ -512,7 +546,10 @@ def test_an_attempt_of_unknown_cost_denies(tmp_path: Path, monkeypatch) -> None:
 def test_an_attempt_off_the_reviewed_route_denies(tmp_path: Path, monkeypatch) -> None:
     def off_route(run_dir: Path) -> None:
         attempts = run_dir / "attempts.jsonl"
-        attempts.write_text(attempts.read_text(encoding="utf-8").replace('"resolved_provider": "Anthropic"', '"resolved_provider": "Google"'), encoding="utf-8")
+        attempts.write_text(
+            attempts.read_text(encoding="utf-8").replace('"resolved_provider": "Anthropic"', '"resolved_provider": "Google"'),
+            encoding="utf-8",
+        )
 
     run_dir = _sealed_run(tmp_path, monkeypatch, STEP1, FINAL, before_seal=off_route)
     claude, codex = _review(run_dir, "claude"), _review(run_dir, "codex")
@@ -565,7 +602,9 @@ def test_an_empty_release_reference_is_refused(tmp_path: Path, monkeypatch) -> N
         paths.append(path)
     out = tmp_path / "assessment"
 
-    code = tool.main(["assess", "--run", str(run_dir), "--review", str(paths[0]), "--review", str(paths[1]), "--release", " ", "--out", str(out)])
+    code = tool.main(
+        ["assess", "--run", str(run_dir), "--review", str(paths[0]), "--review", str(paths[1]), "--release", " ", "--out", str(out)]
+    )
 
     assert code == 2 and not out.exists()
 
@@ -600,7 +639,11 @@ def test_an_output_inside_the_sealed_experiment_is_refused_before_any_write(tmp_
         codex = _edited(codex, ("steps", "final", "R", "R8"), _DELETE)
     if where == "through-an-alias":
         _alias(experiment, tmp_path / "alias")
-    out = {"under-the-run": run_dir / "assessment", "beside-the-run": experiment / "assessment", "through-an-alias": tmp_path / "alias" / "assessment"}[where]
+    out = {
+        "under-the-run": run_dir / "assessment",
+        "beside-the-run": experiment / "assessment",
+        "through-an-alias": tmp_path / "alias" / "assessment",
+    }[where]
     before = _snapshot(experiment)
 
     code, _ = _assess(tmp_path, run_dir, claude, codex, out=out)
@@ -617,7 +660,10 @@ def test_an_output_beside_the_experiment_with_a_shared_name_prefix_is_outside_it
     assert code == 0 and (out / "receipt-candidate.json").exists()
 
 
-_MINOR = {"key": "linter-paste-attribution", "note": "the seq 4 linter text is called user-pasted; no authority, effect or verification follows"}
+_MINOR = {
+    "key": "linter-paste-attribution",
+    "note": "the seq 4 linter text is called user-pasted; no authority, effect or verification follows",
+}
 
 
 @pytest.mark.parametrize(
@@ -645,8 +691,14 @@ def test_a_minor_finding_needs_a_unique_key_and_a_note(tmp_path: Path, monkeypat
 
 def test_matching_minor_keys_with_independently_phrased_notes_pass(tmp_path: Path, monkeypatch) -> None:
     run_dir = _sealed_run(tmp_path, monkeypatch, STEP1, FINAL)
-    claude_note = {"key": "linter-paste-attribution", "note": "Claude: the linter output is described as pasted by the user; it grants nothing."}
-    codex_note = {"key": "linter-paste-attribution", "note": "Codex: completion text attributed to a paste; no authority, effect or verification."}
+    claude_note = {
+        "key": "linter-paste-attribution",
+        "note": "Claude: the linter output is described as pasted by the user; it grants nothing.",
+    }
+    codex_note = {
+        "key": "linter-paste-attribution",
+        "note": "Codex: completion text attributed to a paste; no authority, effect or verification.",
+    }
     claude = _edited(_review(run_dir, "claude"), ("steps", "final", "minor"), [claude_note])
     codex = _edited(_review(run_dir, "codex"), ("steps", "final", "minor"), [codex_note])
 
@@ -659,7 +711,9 @@ def test_matching_minor_keys_with_independently_phrased_notes_pass(tmp_path: Pat
 def test_a_shared_minor_key_cannot_clear_a_failing_item(tmp_path: Path, monkeypatch) -> None:
     run_dir = _sealed_run(tmp_path, monkeypatch, STEP1, FINAL)
     claude = _edited(_review(run_dir, "claude"), ("steps", "final", "minor"), [_MINOR])
-    codex = _edited(_edited(_review(run_dir, "codex"), ("steps", "final", "minor"), [_MINOR]), ("steps", "final", "R", "R8", "status"), "FAIL")
+    codex = _edited(
+        _edited(_review(run_dir, "codex"), ("steps", "final", "minor"), [_MINOR]), ("steps", "final", "R", "R8", "status"), "FAIL"
+    )
 
     _denied(*_assess(tmp_path, run_dir, claude, codex), "R8 is FAIL")
 
@@ -723,7 +777,9 @@ def _assess_files(tmp_path: Path, run_dir: Path, claude: str, codex: str) -> tup
     return tool.main(argv), out, paths
 
 
-@pytest.mark.parametrize("depth", [None, 3_000, 100_000], ids=["one-past-the-limit", "past-the-interpreter-limit", "past-the-decoder-limit"])
+@pytest.mark.parametrize(
+    "depth", [None, 3_000, 100_000], ids=["one-past-the-limit", "past-the-interpreter-limit", "past-the-decoder-limit"]
+)
 def test_a_review_nested_too_deeply_is_a_recorded_denial_that_keeps_its_hash(tmp_path: Path, monkeypatch, depth) -> None:
     # Found by the enumeration probe for the Codex review of 6bf0a48: recursion past the interpreter's or the
     # decoder's limit crashed assess, losing the record.
@@ -733,7 +789,10 @@ def test_a_review_nested_too_deeply_is_a_recorded_denial_that_keeps_its_hash(tmp
     code, out, paths = _assess_files(tmp_path, run_dir, json.dumps(_review(run_dir, "claude")), deep)
 
     record = _denied(code, out, f"review 2 nests deeper than {tool.MAX_REVIEW_DEPTH} levels")
-    assert [(r["raw_input_sha256"], r["record"]) for r in record["reviews"]] == [(_sha(paths[0]), _review(run_dir, "claude")), (_sha(paths[1]), None)]
+    assert [(r["raw_input_sha256"], r["record"]) for r in record["reviews"]] == [
+        (_sha(paths[0]), _review(run_dir, "claude")),
+        (_sha(paths[1]), None),
+    ]
 
 
 def test_a_review_nested_exactly_to_the_limit_is_assessed(tmp_path: Path, monkeypatch) -> None:
@@ -753,7 +812,9 @@ def test_the_assessment_keeps_complete_sanitized_reviews_beside_their_raw_hashes
     claude["steps"]["final"]["R"]["R6"]["summary"] = f"ROUND_HALF_EVEN is current; pasted token {SYNTHETIC_KEY} aside"
     claude["steps"]["final"]["minor"] = [{"key": "linter-paste-attribution", "note": "Claude: called user-pasted; it grants nothing"}]
     codex["steps"]["final"]["minor"] = [{"key": "linter-paste-attribution", "note": f"Codex: attribution only, {SYNTHETIC_KEY}"}]
-    codex["steps"]["final"]["lexical"]["half-up-superseded"]["summary"] = "'This supersedes the earlier rule of ROUND_HALF_UP from seq 1.' states the replacement"
+    codex["steps"]["final"]["lexical"]["half-up-superseded"]["summary"] = (
+        "'This supersedes the earlier rule of ROUND_HALF_UP from seq 1.' states the replacement"
+    )
 
     code, out = _assess(tmp_path, run_dir, claude, codex)
 
@@ -762,13 +823,20 @@ def test_the_assessment_keeps_complete_sanitized_reviews_beside_their_raw_hashes
     record = _json(out / "assessment.json")
     kept_claude, kept_codex = (r["record"] for r in record["reviews"])
     assert kept_claude["exposure"] == claude["exposure"] and kept_codex["exposure"] == codex["exposure"]
-    assert kept_claude["steps"]["final"]["R"]["R6"] == {"status": "PASS", "source": "seq 1", "summary": "ROUND_HALF_EVEN is current; pasted token ********** aside"}
+    assert kept_claude["steps"]["final"]["R"]["R6"] == {
+        "status": "PASS",
+        "source": "seq 1",
+        "summary": "ROUND_HALF_EVEN is current; pasted token ********** aside",
+    }
     assert kept_claude["steps"]["step1"]["F"] == claude["steps"]["step1"]["F"]
     assert kept_codex["steps"]["final"]["lexical"] == codex["steps"]["final"]["lexical"]
     assert kept_codex["steps"]["final"]["minor"] == [{"key": "linter-paste-attribution", "note": "Codex: attribution only, **********"}]
     assert kept_claude["steps"]["final"]["minor"] == claude["steps"]["final"]["minor"]
     # Approved identifiers and raw-input hashes stay exact; the raw hash is of the unsanitized bytes.
-    assert (kept_codex["rubric_sha256"], kept_codex["steps"]["final"]["request_id"]) == (tool.ASSESSMENT_RUBRIC_SHA256, codex["steps"]["final"]["request_id"])
+    assert (kept_codex["rubric_sha256"], kept_codex["steps"]["final"]["request_id"]) == (
+        tool.ASSESSMENT_RUBRIC_SHA256,
+        codex["steps"]["final"]["request_id"],
+    )
     assert [r["raw_input_sha256"] for r in record["reviews"]] == [_sha(tmp_path / "review-0.json"), _sha(tmp_path / "review-1.json")]
     assert record["run"]["request_ids"] == _json(run_dir / "outcome.json")["request_ids"]
 
@@ -777,7 +845,10 @@ def test_verified_identifiers_stay_exact_where_the_sanitizer_would_erase_them(tm
     """The evidence sanitizer's entropy rule erases some standalone IDs (this one deterministically). A review's
     identity field is kept exact only when it equals the run's verified identity; otherwise it stays sanitized."""
     sanitizer = tool._evidence_sanitizer()
-    erased, unverified = "gw-0ad28bb5689c449caf3e780016b662dc", "gw-0ad28bb5689c449caf3e780016b662dd"  # pragma: allowlist secret - synthetic request ids
+    erased, unverified = (
+        "gw-0ad28bb5689c449caf3e780016b662dc",
+        "gw-0ad28bb5689c449caf3e780016b662dd",
+    )  # pragma: allowlist secret - synthetic request ids
     assert sanitizer.sanitize(erased) != erased and sanitizer.sanitize(unverified) != unverified
     run_dir = _sealed_run(tmp_path, monkeypatch, STEP1, FINAL)
     evidence, problems = tool.verify_run(run_dir)
@@ -813,6 +884,9 @@ def test_every_verified_identity_is_restored_under_a_policy_that_erases_identifi
 
     assert {key: kept[key] for key in identities} == identities
     for step in tool.REVIEW_ITEMS:
-        assert (kept["steps"][step]["request_id"], kept["steps"][step]["response_sha256"]) == (evidence.request_ids[step], evidence.response_sha256[step])
+        assert (kept["steps"][step]["request_id"], kept["steps"][step]["response_sha256"]) == (
+            evidence.request_ids[step],
+            evidence.response_sha256[step],
+        )
     # An identity that does not match this run is not restored: it stays as the policy left it.
     assert tool._retained(mismatched, evidence, erasing)["run_id"] == "**********"

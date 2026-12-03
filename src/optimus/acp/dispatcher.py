@@ -351,9 +351,7 @@ class JsonRpcDispatcher:
                         request_id=request_id,
                         error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
                     )
-                if self._workspace_root is not None and not agent_request.workspace_root.is_relative_to(
-                    self._workspace_root
-                ):
+                if self._workspace_root is not None and not agent_request.workspace_root.is_relative_to(self._workspace_root):
                     return error_response(
                         request_id=request_id,
                         error=JsonRpcError(code=INVALID_REQUEST, message="workspace_root outside configured workspace"),
@@ -409,9 +407,7 @@ class JsonRpcDispatcher:
 def _agent_run_result_payload(result: AgentRunResult) -> dict[str, Any]:
     payload = result.model_dump(mode="json", exclude={"history_dropped"})  # #555: session/prompt's own
     payload["total_cost_usd"] = str(result.total_cost_usd)
-    payload["tool_calls"] = [
-        {**tool_call, "cost_usd": str(tool_call["cost_usd"])} for tool_call in payload.get("tool_calls", [])
-    ]
+    payload["tool_calls"] = [{**tool_call, "cost_usd": str(tool_call["cost_usd"])} for tool_call in payload.get("tool_calls", [])]
     return payload
 
 
@@ -459,10 +455,7 @@ def _evidence_search_payload(
     run_id: str,
 ) -> dict[str, Any]:
     return {
-        "results": [
-            {"title": result.title, "url": result.url_text, "snippet": result.snippet}
-            for result in response.results
-        ],
+        "results": [{"title": result.title, "url": result.url_text, "snippet": result.snippet} for result in response.results],
         "gateway_usage": _gateway_usage_payload(response.gateway_usage),
         "ledger_run_total_cost_usd": str(ledger.total_cost_usd(run_id=run_id)),
         "ledger_run_total_billing_units": ledger.total_billing_units(run_id=run_id),

@@ -23,12 +23,34 @@ def served_at(service: Any, item: str = ITEM) -> str:
     return str(call(service, {"op": "read", "project": "p-1", "item": item})[1]["item"]["stream_id"])
 
 
-def record(service: Any, token: int, run: str, at: int, verdict: str = "passed", version: int = 1, *, credit: bool | None = None,
-           stream: str | None = None, epoch: str = "") -> tuple[int, dict[str, Any]]:
-    return call(service, {"op": "record_outcome", "project": "p-1", "token": token, "item": ITEM, "version": version,
-                          "run_id": run, "verdict": verdict, "settled_at_ms": at,
-                          "stream_id": stream if stream is not None else served_at(service),
-                          "credit": verdict == "passed" if credit is None else credit, "epoch": epoch})
+def record(
+    service: Any,
+    token: int,
+    run: str,
+    at: int,
+    verdict: str = "passed",
+    version: int = 1,
+    *,
+    credit: bool | None = None,
+    stream: str | None = None,
+    epoch: str = "",
+) -> tuple[int, dict[str, Any]]:
+    return call(
+        service,
+        {
+            "op": "record_outcome",
+            "project": "p-1",
+            "token": token,
+            "item": ITEM,
+            "version": version,
+            "run_id": run,
+            "verdict": verdict,
+            "settled_at_ms": at,
+            "stream_id": stream if stream is not None else served_at(service),
+            "credit": verdict == "passed" if credit is None else credit,
+            "epoch": epoch,
+        },
+    )
 
 
 def outcomes(service: Any, *items: str) -> tuple[int, dict[str, Any]]:
@@ -118,12 +140,25 @@ def test_a_purge_clears_the_evidence(tmp_path: Path) -> None:
 
 def test_an_unknown_item_or_a_lost_lease_writes_nothing(admitted: tuple[Any, Any, int]) -> None:
     service, server, token = admitted
-    body = {"op": "record_outcome", "project": "p-1", "token": token, "item": "m-" + "f" * 16, "version": 1, "run_id": "s:2",
-            "verdict": "passed", "settled_at_ms": 0, "stream_id": "1-0", "credit": True, "epoch": ""}
+    body = {
+        "op": "record_outcome",
+        "project": "p-1",
+        "token": token,
+        "item": "m-" + "f" * 16,
+        "version": 1,
+        "run_id": "s:2",
+        "verdict": "passed",
+        "settled_at_ms": 0,
+        "stream_id": "1-0",
+        "credit": True,
+        "epoch": "",
+    }
     assert call(service, body) == (409, msc.error_body("OUTCOME_STALE"))
     assert record(service, token + 1, "s:2", 2 * DAY) == (409, msc.error_body("LEASE_LOST"))
-    assert memory_store.MemoryStore._key("p-1", "outcomes") not in server.hashes or not server.hashes[
-        memory_store.MemoryStore._key("p-1", "outcomes")]
+    assert (
+        memory_store.MemoryStore._key("p-1", "outcomes") not in server.hashes
+        or not server.hashes[memory_store.MemoryStore._key("p-1", "outcomes")]
+    )
 
 
 def test_an_unconfirmed_write_says_so_and_an_unproven_read_gives_nothing(admitted: tuple[Any, Any, int]) -> None:
@@ -167,17 +202,32 @@ def test_only_agent_lessons_are_credited() -> None:
     for trust, kind in (("user-authored", "fact"), ("legacy-import", "fact")):
         item = "m-" + ("5" if trust == "user-authored" else "6") * 16
         assert append(service, token, event(item=item, trust=trust, kind=kind))[0] == 200
-        body = {"op": "record_outcome", "project": "p-1", "token": token, "item": item, "version": 1, "run_id": "s:2",
-                "verdict": "passed", "settled_at_ms": 0, "stream_id": served_at(service, item), "credit": True, "epoch": ""}
+        body = {
+            "op": "record_outcome",
+            "project": "p-1",
+            "token": token,
+            "item": item,
+            "version": 1,
+            "run_id": "s:2",
+            "verdict": "passed",
+            "settled_at_ms": 0,
+            "stream_id": served_at(service, item),
+            "credit": True,
+            "epoch": "",
+        }
         assert call(service, body) == (409, msc.error_body("OUTCOME_STALE"))
 
 
-@pytest.mark.parametrize(("first", "second"), [
-    (("failed", False, 2), ("passed", True, 2)),  # a failed run replayed as passed at the same time
-    (("passed", True, 2), ("passed", True, 3)),  # a retained run replayed with a later time
-    (("passed", False, 2), ("passed", True, 2)),  # the newest run replayed with credit it did not earn
-    (("passed", True, 2), ("passed", False, 2)),
-], ids=["failed-then-passed", "later-time", "credit-added", "credit-removed"])
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (("failed", False, 2), ("passed", True, 2)),  # a failed run replayed as passed at the same time
+        (("passed", True, 2), ("passed", True, 3)),  # a retained run replayed with a later time
+        (("passed", False, 2), ("passed", True, 2)),  # the newest run replayed with credit it did not earn
+        (("passed", True, 2), ("passed", False, 2)),
+    ],
+    ids=["failed-then-passed", "later-time", "credit-added", "credit-removed"],
+)
 def test_conflicting_facts_for_a_known_run_change_nothing(admitted: tuple[Any, Any, int], first: tuple, second: tuple) -> None:
     """Codex CP1 finding 2."""
     service, _, token = admitted
@@ -217,7 +267,9 @@ def test_a_list_read_that_races_a_restore_is_refused(admitted: tuple[Any, Any, i
     real = memory_store.MemoryStore._whole
 
     def restored_meanwhile(record: Any) -> Any:
-        server.strings[memory_store.MemoryStore._key("p-1", "epoch")] = b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"  # another Gateway restored during the page
+        server.strings[memory_store.MemoryStore._key("p-1", "epoch")] = (
+            b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"  # another Gateway restored during the page
+        )
         return real(record)
 
     monkeypatch.setattr(memory_store.MemoryStore, "_whole", staticmethod(restored_meanwhile))

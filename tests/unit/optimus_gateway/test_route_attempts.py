@@ -276,7 +276,9 @@ _URL = "https://openrouter.ai/api/v1"
 
 
 def _once(client: UrllibOpenAICompatibleClient, *, reasoning: str | None = None) -> Any:
-    return client.create_message_once(model="cn/alpha", input_text="hi", max_tokens=8, provider_controls={"only": ["a/b"]}, reasoning=reasoning)
+    return client.create_message_once(
+        model="cn/alpha", input_text="hi", max_tokens=8, provider_controls={"only": ["a/b"]}, reasoning=reasoning
+    )
 
 
 def _client() -> UrllibOpenAICompatibleClient:
@@ -328,7 +330,10 @@ def test_any_failure_once_connected_is_uncertain_whatever_its_type(monkeypatch, 
 
 @pytest.mark.parametrize(
     ("make_wire", "outcome"),
-    [(lambda: Wire(connect=ConnectionRefusedError(10061, "refused")), "not_sent"), (lambda: Wire(send=ConnectionResetError(10054, "reset")), "uncertain")],
+    [
+        (lambda: Wire(connect=ConnectionRefusedError(10061, "refused")), "not_sent"),
+        (lambda: Wire(send=ConnectionResetError(10054, "reset")), "uncertain"),
+    ],
     ids=["refused", "reset-while-sending"],
 )
 def test_a_plain_http_base_url_is_classified_by_phase_too(monkeypatch, make_wire, outcome) -> None:
@@ -470,7 +475,9 @@ def test_a_wrapped_send_phase_tls_failure_is_one_uncertain_attempt_end_to_end(sn
     def operation() -> Any:
         try:
             return transport.post_json(
-                GatewayRequest(method="POST", url="http://127.0.0.1:8765/v1/responses", headers={}, payload={"model": "cn/alpha", "input": "hi"})
+                GatewayRequest(
+                    method="POST", url="http://127.0.0.1:8765/v1/responses", headers={}, payload={"model": "cn/alpha", "input": "hi"}
+                )
             )
         except GatewayHttpError as error:
             errors.append(error)
@@ -493,7 +500,11 @@ def test_one_client_reuses_its_opener_and_every_attempt_starts_unconnected(monke
     opener = client._attempt_opener  # noqa: SLF001
 
     outcomes = []
-    for wire in (Wire(connect=ConnectionRefusedError(10061, "refused")), Wire(send=ssl.SSLError(1, "bad record mac")), Wire(connect=socket.gaierror(11001, "getaddrinfo failed"))):
+    for wire in (
+        Wire(connect=ConnectionRefusedError(10061, "refused")),
+        Wire(send=ssl.SSLError(1, "bad record mac")),
+        Wire(connect=socket.gaierror(11001, "getaddrinfo failed")),
+    ):
         wire.install(monkeypatch)
         with pytest.raises(UpstreamAttemptFailure) as caught:
             _once(client)
@@ -510,10 +521,14 @@ def test_one_client_reuses_its_opener_and_every_attempt_starts_unconnected(monke
     ],
     ids=["recovered", "recovery-uncertain"],
 )
-def test_the_gateway_recovers_once_through_the_real_client_after_a_refused_connection(snapshot, monkeypatch, no_sleep, second, status, code, outcomes) -> None:
+def test_the_gateway_recovers_once_through_the_real_client_after_a_refused_connection(
+    snapshot, monkeypatch, no_sleep, second, status, code, outcomes
+) -> None:
     """The attempt contract's one recovery, through the real client rather than a recording fake: the
     refused first connection certainly sent nothing, so the identical payload is sent once more."""
-    wire = Wire(connect=ConnectionRefusedError(10061, "refused"), connect_failures=1, send=second, reply=http_reply(200, ok_completion_body())).install(monkeypatch)
+    wire = Wire(
+        connect=ConnectionRefusedError(10061, "refused"), connect_failures=1, send=second, reply=http_reply(200, ok_completion_body())
+    ).install(monkeypatch)
     response_status, body = _enforced(snapshot, _client())
     assert response_status == status
     attempts = body["route_attempts"]
@@ -579,7 +594,9 @@ def test_a_reply_whose_usage_fails_the_contract_is_an_uncertain_attempt(snapshot
     [(0.0, 2, 200), (UPSTREAM_ATTEMPT_TIMEOUT_SECONDS, 1, 502)],
     ids=["fast-not-sent", "connect-timeout"],
 )
-def test_a_recovery_attempt_starts_only_if_it_ends_while_the_host_still_waits(snapshot, no_sleep, monkeypatch, spent, calls, status) -> None:
+def test_a_recovery_attempt_starts_only_if_it_ends_while_the_host_still_waits(
+    snapshot, no_sleep, monkeypatch, spent, calls, status
+) -> None:
     """#397 live Z2: a not-sent first attempt that used a whole attempt timeout (a connect timeout) leaves too little of
     the host request's budget for another; a fast one leaves room for the recovery attempt."""
     clock = [0.0]

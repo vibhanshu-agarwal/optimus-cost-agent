@@ -10,10 +10,7 @@ from pathlib import Path
 
 import pytest
 
-MODULE_PATH = (
-    Path(__file__).resolve().parents[3]
-    / "docs/sources/archive/local-gateway-architecture-v3/tools/validate_publication.py"
-)
+MODULE_PATH = Path(__file__).resolve().parents[3] / "docs/sources/archive/local-gateway-architecture-v3/tools/validate_publication.py"
 # The focused inventory tests do not exercise SVG font measurement. Keep the
 # validator importable in the minimal docs-test environment without changing
 # the production dependency boundary. Prefer the real packages when installed

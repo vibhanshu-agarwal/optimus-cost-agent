@@ -16,10 +16,22 @@ _KEY = "a" * 64
 
 
 def event(**changes: Any) -> dict[str, Any]:
-    base: dict[str, Any] = {"event_id": "e-1", "item": "m-0123456789abcdef", "version": 1, "action": "admit", "trust": "user-authored",
-                            "status": "active", "kind": "preference", "scope": "s-1", "title": "pytest asserts",
-                            "statement": "Use plain pytest asserts.", "anchors": ["b-1"], "lineage": [], "valid_from_ms": 0,
-                            "valid_until_ms": 0}
+    base: dict[str, Any] = {
+        "event_id": "e-1",
+        "item": "m-0123456789abcdef",
+        "version": 1,
+        "action": "admit",
+        "trust": "user-authored",
+        "status": "active",
+        "kind": "preference",
+        "scope": "s-1",
+        "title": "pytest asserts",
+        "statement": "Use plain pytest asserts.",
+        "anchors": ["b-1"],
+        "lineage": [],
+        "valid_from_ms": 0,
+        "valid_until_ms": 0,
+    }
     return {**base, **changes}
 
 
@@ -28,13 +40,44 @@ def append(**changes: Any) -> dict[str, Any]:
     return {**body, **changes}
 
 
-_POINT = {"session": "sess-1", "sequence": 1, "branch": "main", "worktree": "wt-1", "baseline": "b" * 40, "settled_at_ms": 5,
-          "outcome": "settled", "objective": "obj-1", "provenance": "turn-1", "plan_hash": "", "pending": [], "amendments": [],
-          "completion": [], "verification": [], "remaining": []}
+_POINT = {
+    "session": "sess-1",
+    "sequence": 1,
+    "branch": "main",
+    "worktree": "wt-1",
+    "baseline": "b" * 40,
+    "settled_at_ms": 5,
+    "outcome": "settled",
+    "objective": "obj-1",
+    "provenance": "turn-1",
+    "plan_hash": "",
+    "pending": [],
+    "amendments": [],
+    "completion": [],
+    "verification": [],
+    "remaining": [],
+}
 
-_ENTRY = {"entry": {"event_id": "e-1", "item": "m-0123456789abcdef", "version": 1, "action": "admit", "trust": "user-authored",
-                    "status": "active", "kind": "fact", "scope": "s-1", "title": "t", "statement": "s", "anchors": [], "lineage": [],
-                    "valid_from_ms": 0, "valid_until_ms": 0, "stream_id": "1-1"}, "mac": "c" * 64}
+_ENTRY = {
+    "entry": {
+        "event_id": "e-1",
+        "item": "m-0123456789abcdef",
+        "version": 1,
+        "action": "admit",
+        "trust": "user-authored",
+        "status": "active",
+        "kind": "fact",
+        "scope": "s-1",
+        "title": "t",
+        "statement": "s",
+        "anchors": [],
+        "lineage": [],
+        "valid_from_ms": 0,
+        "valid_until_ms": 0,
+        "stream_id": "1-1",
+    },
+    "mac": "c" * 64,
+}
 
 VALID = [
     {"op": "capabilities"},
@@ -64,27 +107,68 @@ VALID = [
     {"op": "checkpoints", "project": "p-1", "limit": 20, "branch": "main"},
     {"op": "checkpoints", "project": "p-1", "limit": 20, "branch": "main", "worktree": "wt-1"},
     {"op": "restore", "project": "p-1", "token": 1, "generation": _KEY, "batch": 0, "final": False, "entries": [_ENTRY]},
-    {"op": "restore", "project": "p-1", "token": 1, "generation": _KEY, "batch": 1, "final": True, "entries": [],
-     "head": "1-9", "frontier": {"deletions": 0, "last": ""}, "withdrawn": ["m-0123456789abcdef"], "bind": _KEY, "journal": 0,
-     "purged": []},
+    {
+        "op": "restore",
+        "project": "p-1",
+        "token": 1,
+        "generation": _KEY,
+        "batch": 1,
+        "final": True,
+        "entries": [],
+        "head": "1-9",
+        "frontier": {"deletions": 0, "last": ""},
+        "withdrawn": ["m-0123456789abcdef"],
+        "bind": _KEY,
+        "journal": 0,
+        "purged": [],
+    },
     {"op": "restore_status", "project": "p-1", "generation": _KEY},
-    {"op": "record_outcome", "project": "p-1", "token": 1, "item": "m-0123456789abcdef", "version": 1, "run_id": "s-1:2",
-     "verdict": "passed", "settled_at_ms": 1_790_000_000_000, "stream_id": "1790000000000-0", "credit": True, "epoch": ""},
+    {
+        "op": "record_outcome",
+        "project": "p-1",
+        "token": 1,
+        "item": "m-0123456789abcdef",
+        "version": 1,
+        "run_id": "s-1:2",
+        "verdict": "passed",
+        "settled_at_ms": 1_790_000_000_000,
+        "stream_id": "1790000000000-0",
+        "credit": True,
+        "epoch": "",
+    },
     {"op": "outcomes", "project": "p-1", "items": ["m-0123456789abcdef"]},
     {"op": "episode_status", "project": "p-1"},
     {"op": "episodes", "project": "p-1"},
     {"op": "episode", "project": "p-1", "episode_id": "ep-0123456789abcdef"},
-    {"op": "episode_purge", "project": "p-1", "episode_id": "ep-0123456789abcdef", "digest": "a" * 64, "ledger": "b" * 32,
-     "action": "c" * 64},
+    {
+        "op": "episode_purge",
+        "project": "p-1",
+        "episode_id": "ep-0123456789abcdef",
+        "digest": "a" * 64,
+        "ledger": "b" * 32,
+        "action": "c" * 64,
+    },
 ]
 
 # Plan 12.16: the checked episode a checkpoint may carry to the plaintext archive
-_EPISODE = {"branch": "main", "head": "b" * 40, "outcome": "completed", "paths": ["src/a.py"],
-            "tests": [{"label": "tests/unit/test_a.py", "result": "passed"}, {"label": "TEST 2", "result": "not run"}],
-            "subject": "Validate archive pages"}
+_EPISODE = {
+    "branch": "main",
+    "head": "b" * 40,
+    "outcome": "completed",
+    "paths": ["src/a.py"],
+    "tests": [{"label": "tests/unit/test_a.py", "result": "passed"}, {"label": "TEST 2", "result": "not run"}],
+    "subject": "Validate archive pages",
+}
 VALID.append({"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT, "episode": _EPISODE})
-VALID.append({"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT,
-              "episode": {**{k: v for k, v in _EPISODE.items() if k != "subject"}, "head": "", "paths": [], "tests": []}})
+VALID.append(
+    {
+        "op": "checkpoint",
+        "project": "p-1",
+        "token": 1,
+        "checkpoint": _POINT,
+        "episode": {**{k: v for k, v in _EPISODE.items() if k != "subject"}, "head": "", "paths": [], "tests": []},
+    }
+)
 
 
 @pytest.mark.parametrize("body", VALID, ids=lambda body: f"{body['op']}-{body.get('action') or body.get('event', {}).get('action', '')}")
@@ -96,12 +180,33 @@ def test_the_operation_set_is_closed_and_complete() -> None:
     assert {body["op"] for body in VALID} == msc.OPERATIONS
 
 
-_RETIRE = {"version": 2, "action": "supersede_duplicate", "status": "superseded", "trust": "agent-derived", "kind": "lesson", "title": "",
-           "statement": "", "anchors": [], "lineage": ["duplicate-of:m-1111111111111111@1"]}
+_RETIRE = {
+    "version": 2,
+    "action": "supersede_duplicate",
+    "status": "superseded",
+    "trust": "agent-derived",
+    "kind": "lesson",
+    "title": "",
+    "statement": "",
+    "anchors": [],
+    "lineage": ["duplicate-of:m-1111111111111111@1"],
+}
 VALID.append(append(expected_version=1, event=event(**_RETIRE)))  # Plan 12.16: the payload-free supersession
 
-_OUTCOME = {"op": "record_outcome", "project": "p-1", "token": 1, "item": "m-0123456789abcdef", "version": 1, "run_id": "s-1:2",
-            "verdict": "passed", "settled_at_ms": 1_790_000_000_000, "stream_id": "1790000000000-0", "credit": True, "epoch": ""}
+_OUTCOME = {
+    "op": "record_outcome",
+    "project": "p-1",
+    "token": 1,
+    "item": "m-0123456789abcdef",
+    "version": 1,
+    "run_id": "s-1:2",
+    "verdict": "passed",
+    "settled_at_ms": 1_790_000_000_000,
+    "stream_id": "1790000000000-0",
+    "credit": True,
+    "epoch": "",
+}
+
 
 def _checkpoint_with(**changes: Any) -> dict[str, Any]:
     return {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT, "episode": {**_EPISODE, **changes}}
@@ -110,8 +215,13 @@ def _checkpoint_with(**changes: Any) -> dict[str, Any]:
 INVALID = {
     "unknown-op": {"op": "eval"},
     "episode-extra-field": _checkpoint_with(prompt="fix the bug"),
-    "episode-missing-field": {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT,
-                              "episode": {k: v for k, v in _EPISODE.items() if k != "tests"}},
+    "episode-missing-field": {
+        "op": "checkpoint",
+        "project": "p-1",
+        "token": 1,
+        "checkpoint": _POINT,
+        "episode": {k: v for k, v in _EPISODE.items() if k != "tests"},
+    },
     "episode-not-object": {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": _POINT, "episode": []},
     "episode-branch-space": _checkpoint_with(branch="main branch"),
     "episode-branch-item-id": _checkpoint_with(branch="m-0123456789abcdef"),
@@ -139,7 +249,9 @@ INVALID = {
     "supersede-status": append(expected_version=1, event=event(**{**_RETIRE, "status": "withdrawn"})),
     "supersede-user": append(expected_version=1, event=event(**{**_RETIRE, "trust": "user-authored", "kind": "fact"})),
     "supersede-no-keeper": append(expected_version=1, event=event(**{**_RETIRE, "lineage": []})),
-    "supersede-two-refs": append(expected_version=1, event=event(**{**_RETIRE, "lineage": ["duplicate-of:m-1111111111111111@1", "r:tool:0"]})),
+    "supersede-two-refs": append(
+        expected_version=1, event=event(**{**_RETIRE, "lineage": ["duplicate-of:m-1111111111111111@1", "r:tool:0"]})
+    ),
     "supersede-bad-ref": append(expected_version=1, event=event(**{**_RETIRE, "lineage": ["duplicate-of:m-1111111111111111@0"]})),
     "outcome-verdict": {**_OUTCOME, "verdict": "unknown"},
     "outcome-version-0": {**_OUTCOME, "version": 0},
@@ -188,28 +300,96 @@ INVALID = {
     "checkpoint-with-text": {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": {**_POINT, "objective": "fix the bug"}},
     "checkpoint-bad-baseline": {"op": "checkpoint", "project": "p-1", "token": 1, "checkpoint": {**_POINT, "baseline": "main"}},
     "restore-empty-batch": {"op": "restore", "project": "p-1", "token": 1, "generation": _KEY, "batch": 0, "final": False, "entries": []},
-    "restore-final-without-head": {"op": "restore", "project": "p-1", "token": 1, "generation": _KEY, "batch": 0, "final": True,
-                                   "entries": []},
-    "restore-entry-with-off-title": {"op": "restore", "project": "p-1", "token": 1, "generation": _KEY, "batch": 0, "final": False,
-                                     "entries": [{"entry": {**event(action="off", trust="off", statement="", title="t"), "stream_id": "1-1"},
-                                                  "mac": _KEY}]},
-    "restore-withdrawn-entry-with-text": {"op": "restore", "project": "p-1", "token": 1, "generation": _KEY, "batch": 0,
-                                          "final": False, "entries": [{"entry": {**event(version=2, action="withdraw",
-                                                                                          status="withdrawn", title="", statement="kept"),
-                                                                                  "stream_id": "1-1"}, "mac": _KEY}]},
-    "restore-entries-not-a-list": {"op": "restore", "project": "p-1", "token": 1, "generation": _KEY, "batch": 0, "final": True,
-                                   "entries": {}, "head": "1-9", "frontier": {"deletions": 0, "last": ""}, "withdrawn": [],
-                                   "bind": _KEY, "journal": 0, "purged": []},
+    "restore-final-without-head": {
+        "op": "restore",
+        "project": "p-1",
+        "token": 1,
+        "generation": _KEY,
+        "batch": 0,
+        "final": True,
+        "entries": [],
+    },
+    "restore-entry-with-off-title": {
+        "op": "restore",
+        "project": "p-1",
+        "token": 1,
+        "generation": _KEY,
+        "batch": 0,
+        "final": False,
+        "entries": [{"entry": {**event(action="off", trust="off", statement="", title="t"), "stream_id": "1-1"}, "mac": _KEY}],
+    },
+    "restore-withdrawn-entry-with-text": {
+        "op": "restore",
+        "project": "p-1",
+        "token": 1,
+        "generation": _KEY,
+        "batch": 0,
+        "final": False,
+        "entries": [
+            {
+                "entry": {**event(version=2, action="withdraw", status="withdrawn", title="", statement="kept"), "stream_id": "1-1"},
+                "mac": _KEY,
+            }
+        ],
+    },
+    "restore-entries-not-a-list": {
+        "op": "restore",
+        "project": "p-1",
+        "token": 1,
+        "generation": _KEY,
+        "batch": 0,
+        "final": True,
+        "entries": {},
+        "head": "1-9",
+        "frontier": {"deletions": 0, "last": ""},
+        "withdrawn": [],
+        "bind": _KEY,
+        "journal": 0,
+        "purged": [],
+    },
     "export-without-bind": {"op": "export", "project": "p-1", "limit": 100},
     "checkpoints-worktree-without-branch": {"op": "checkpoints", "project": "p-1", "limit": 20, "worktree": "wt-1"},
-    "restore-final-without-purged": {"op": "restore", "project": "p-1", "token": 1, "generation": _KEY, "batch": 0, "final": True,
-                                     "entries": [], "head": "1-9", "frontier": {"deletions": 0, "last": ""}, "withdrawn": [],
-                                     "bind": _KEY, "journal": 0},
-    "restore-too-many": {"op": "restore", "project": "p-1", "token": 1, "generation": _KEY, "batch": 0, "final": False,
-                         "events": [event()] * (msc.MAX_RESTORE_BATCH + 1)},
-    "restore-bad-event": {"op": "restore", "project": "p-1", "token": 1, "generation": _KEY, "batch": 0, "final": True,
-                          "events": [event(status="purged")]},
-    "restore-final-not-bool": {"op": "restore", "project": "p-1", "token": 1, "generation": _KEY, "batch": 0, "final": 1, "events": [event()]},
+    "restore-final-without-purged": {
+        "op": "restore",
+        "project": "p-1",
+        "token": 1,
+        "generation": _KEY,
+        "batch": 0,
+        "final": True,
+        "entries": [],
+        "head": "1-9",
+        "frontier": {"deletions": 0, "last": ""},
+        "withdrawn": [],
+        "bind": _KEY,
+        "journal": 0,
+    },
+    "restore-too-many": {
+        "op": "restore",
+        "project": "p-1",
+        "token": 1,
+        "generation": _KEY,
+        "batch": 0,
+        "final": False,
+        "events": [event()] * (msc.MAX_RESTORE_BATCH + 1),
+    },
+    "restore-bad-event": {
+        "op": "restore",
+        "project": "p-1",
+        "token": 1,
+        "generation": _KEY,
+        "batch": 0,
+        "final": True,
+        "events": [event(status="purged")],
+    },
+    "restore-final-not-bool": {
+        "op": "restore",
+        "project": "p-1",
+        "token": 1,
+        "generation": _KEY,
+        "batch": 0,
+        "final": 1,
+        "events": [event()],
+    },
     "export-path": {"op": "export", "project": "p-1", "limit": 1, "path": "C:/x"},
     "export-pin-not-a-head": {"op": "export", "project": "p-1", "limit": 1, "bind": _KEY, "pin": "latest"},
     "withdraw-first": append(event=event(action="withdraw", status="withdrawn", title="", statement="")),
@@ -228,7 +408,14 @@ def test_an_event_crosses_from_the_route_to_the_engine_and_back_unchanged() -> N
 
 
 def test_a_checkpoint_crosses_from_the_route_to_the_engine_and_back_unchanged() -> None:
-    wire = {**_POINT, "plan_hash": "c" * 64, "amendments": ["am-1"], "completion": ["done-1"], "verification": ["ver-1"], "remaining": ["todo-1"]}
+    wire = {
+        **_POINT,
+        "plan_hash": "c" * 64,
+        "amendments": ["am-1"],
+        "completion": ["done-1"],
+        "verification": ["ver-1"],
+        "remaining": ["todo-1"],
+    }
     assert msc.checkpoint(wire) == wire
     assert engine.ContinuationCheckpoint.from_record("p-1", wire).to_record() == wire
 

@@ -27,7 +27,12 @@ def test_the_product_prompt_has_left_the_frozen_lane() -> None:
 
 
 def test_a_plan987_claim_still_requires_the_current_prompt() -> None:
-    summary = {"schema_version": plan987.EVIDENCE_SCHEMA_VERSION, "session_id": "s", "run_id": "r", "prompt_version": plan988.LANE_PROMPT_VERSION}
+    summary = {
+        "schema_version": plan987.EVIDENCE_SCHEMA_VERSION,
+        "session_id": "s",
+        "run_id": "r",
+        "prompt_version": plan988.LANE_PROMPT_VERSION,
+    }
     with pytest.raises(ValueError, match="prompt_version mismatch"):
         plan987._check_common_summary(summary, "")
     with pytest.raises(ValueError, match="usage_recorded"):  # the lane's own version passes this requirement

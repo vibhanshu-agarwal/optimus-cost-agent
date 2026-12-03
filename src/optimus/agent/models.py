@@ -100,16 +100,10 @@ class AgentMcpToolOutput:
         )
 
     def __repr__(self) -> str:
-        return (
-            f"AgentMcpToolOutput(server_name={self.server_name!r}, "
-            f"tool_name={self.tool_name!r}, untrusted={self.untrusted})"
-        )
+        return f"AgentMcpToolOutput(server_name={self.server_name!r}, tool_name={self.tool_name!r}, untrusted={self.untrusted})"
 
 
-GOAL_LOOP_RETIRED = (
-    "completion_condition is not supported: goal loops were retired (Plan 12.3); send a one-shot request "
-    "without it"
-)
+GOAL_LOOP_RETIRED = "completion_condition is not supported: goal loops were retired (Plan 12.3); send a one-shot request without it"
 
 
 class WorkspaceSelection(BaseModel):

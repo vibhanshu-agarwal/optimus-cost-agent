@@ -123,14 +123,25 @@ async def test_memory_extraction_still_parses_the_raw_read_summary(tmp_path, mon
     calls = [call for result in results for call in result.tool_calls if call.tool_name == "file_reader"]
     assert calls and {call.summary for call in calls} == {f"read {shown}"}  # the planning read and the approved READ
     assert {item.kind for item in evidence_from("run", calls)} == {"document"}
-    cards = [u["content"][0]["content"]["text"] for n in outbound.notifications if (u := n["params"]["update"])["sessionUpdate"] == "tool_call"]
+    cards = [
+        u["content"][0]["content"]["text"] for n in outbound.notifications if (u := n["params"]["update"])["sessionUpdate"] == "tool_call"
+    ]
     assert f"read {shown}" not in cards and _live(cards[-1]) == [] and BS in cards[-1]
 
 
 def _result(stop_reason: str | None, output_text: str, calls: tuple[AgentToolCall, ...] = (), mutations: int = 0) -> AgentRunResult:
     return AgentRunResult(
-        run_id="r", session_id="s", execution_mode=ExecutionMode.AGENT, status=AgentRunStatus.FAILED if stop_reason else AgentRunStatus.COMPLETED, final_state="X",
-        output_text=output_text, tool_calls=calls, total_cost_usd=0, stop_reason=stop_reason, mutation_count=mutations)
+        run_id="r",
+        session_id="s",
+        execution_mode=ExecutionMode.AGENT,
+        status=AgentRunStatus.FAILED if stop_reason else AgentRunStatus.COMPLETED,
+        final_state="X",
+        output_text=output_text,
+        tool_calls=calls,
+        total_cost_usd=0,
+        stop_reason=stop_reason,
+        mutation_count=mutations,
+    )
 
 
 @pytest.mark.parametrize("token", TOKENS.values(), ids=TOKENS.keys())
@@ -138,8 +149,12 @@ def test_only_the_token_is_escaped_and_the_history_text_is_rebuilt_unchanged(tok
     """The EDIT failure, and two agent-authored texts the first sweep did not list: a stopped TEST's "Applied:" list and a
     refused WRITE's sentence. Only the token is escaped; the identity rebuilds each text byte for byte."""
     wrote = AgentToolCall(tool_name="write_file", summary=f"wrote {token}", authorization_outcome="ALLOW")
-    stopped = _result("TEST_TIMED_OUT", f"A TEST directive timed out; the later directives were not run. Applied:{chr(10)}- wrote {token}", calls=(wrote,))
-    refused = _result("WRITE_LINE_ENDINGS_MIXED", f"{token} has mixed line endings, which Optimus does not rewrite. This WRITE did not change the file.")
+    stopped = _result(
+        "TEST_TIMED_OUT", f"A TEST directive timed out; the later directives were not run. Applied:{chr(10)}- wrote {token}", calls=(wrote,)
+    )
+    refused = _result(
+        "WRITE_LINE_ENDINGS_MIXED", f"{token} has mixed line endings, which Optimus does not rewrite. This WRITE did not change the file."
+    )
     failed = _result("EDIT_NOT_APPLICABLE", edit_failure_text("EDIT_OLD_NOT_FOUND", token))
     for result in (stopped, refused, failed):
         shown = _completion_message(result, spec._shown)
@@ -190,7 +205,9 @@ async def test_a_fenced_plan_keeps_its_hash_and_its_applied_content(tmp_path):
 
     result, outbound, _runner, _records = await _drive(tmp_path, _SamePlan(plan))
 
-    [request] = [r for r in outbound.requests if r["method"] == "session/request_permission" and not r["params"]["_meta"].get("loopCheckIn")]
+    [request] = [
+        r for r in outbound.requests if r["method"] == "session/request_permission" and not r["params"]["_meta"].get("loopCheckIn")
+    ]
     assert request["params"]["options"][0]["metadata"]["planHash"] == hashlib.sha256(plan.encode("utf-8")).hexdigest()
     assert _fenced(request["params"]["toolCall"]["content"][0]["content"]["text"]) == plan
     assert (tmp_path / "a.md").read_text(encoding="utf-8") == body
@@ -208,7 +225,9 @@ async def test_a_recovery_check_in_and_its_stop_text_show_the_repeated_step_iner
     path = f"{token}/b.py"  # not a.py: the prompt names a.py, and two would be ambiguous
     (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / path).write_text("0123456789abcdef", encoding="utf-8")
-    _adapter, _gateway, outbound, session_id, prompt = await _start(tmp_path, [f"OBSERVE: need the header{chr(10)}READ: {path}#bytes=0:5{chr(10)}"] * 4)
+    _adapter, _gateway, outbound, session_id, prompt = await _start(
+        tmp_path, [f"OBSERVE: need the header{chr(10)}READ: {path}#bytes=0:5{chr(10)}"] * 4
+    )
     checkin = await asyncio.wait_for(_next_request(outbound, 0), 15)
     checkin_text = checkin["params"]["toolCall"]["content"][0]["content"]["text"]
     outbound.respond(checkin["id"], STOP)

@@ -149,9 +149,7 @@ def _artifact(tmp_path: Path, body: str, **kwargs) -> str:
     staging = tmp_path / "staging"
     staging.mkdir()
     context = {"known_secrets": (), "known_pii": (), "path_aliases": (), **kwargs}
-    result = text_mod.sanitize_text_artifact(
-        source_path=source, staging_root=staging, artifact_role="session_note", **context
-    )
+    result = text_mod.sanitize_text_artifact(source_path=source, staging_root=staging, artifact_role="session_note", **context)
     assert result.disposition is Disposition.PROMOTED
     assert result.staging_path is not None
     return result.staging_path.read_text(encoding="utf-8")

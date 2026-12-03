@@ -52,7 +52,6 @@ def test_census_is_traced_from_source_not_copied_from_the_fixture():
     assert not any(site == "stop_reason:*" for _, site, _, _ in traced)
 
 
-
 def test_selector_census_resolves_both_outcomes_from_the_gated_errors_source():
     traced = col.trace_first_prompt_census(SPEC_TEXT, errors_text=ERRORS_TEXT)
     assert ("_handle_session_prompt", "error:RESOURCE_NOT_FOUND:unknown session", False, 1) in traced
@@ -118,7 +117,9 @@ def test_new_first_prompt_response_branch_fails_structural_coverage():
 
 
 def test_removed_branch_fails_structural_coverage():
-    mutated = SPEC_TEXT.replace('JsonRpcError(code=INVALID_REQUEST, message="empty prompt")', 'JsonRpcError(code=INVALID_REQUEST, message="invalid request")', 1)
+    mutated = SPEC_TEXT.replace(
+        'JsonRpcError(code=INVALID_REQUEST, message="empty prompt")', 'JsonRpcError(code=INVALID_REQUEST, message="invalid request")', 1
+    )
     assert mutated != SPEC_TEXT
     with pytest.raises(HostError):
         col.verify_census(FIXTURE, mutated, errors_text=ERRORS_TEXT)
@@ -136,13 +137,19 @@ def test_reopen_refusal_moved_out_of_the_prior_idle_block_fails_coverage():
 
 
 def test_mcp_reopen_refused_is_only_reachable_after_prior_idle_suspension():
-    reopen_refused = [entry for entry in col.trace_first_prompt_census(SPEC_TEXT, errors_text=ERRORS_TEXT) if entry[1] == "mcp_refusal:mcp_reopen_refused"]
+    reopen_refused = [
+        entry for entry in col.trace_first_prompt_census(SPEC_TEXT, errors_text=ERRORS_TEXT) if entry[1] == "mcp_refusal:mcp_reopen_refused"
+    ]
     assert reopen_refused and all(entry[2] for entry in reopen_refused)
 
 
 def test_every_descriptor_class_is_reached_by_a_source_branch():
     traced = {(f, s, idle) for f, s, idle, _ in col.trace_first_prompt_census(SPEC_TEXT, errors_text=ERRORS_TEXT)}
-    reached = {entry.descriptor_id for entry in FIXTURE.census if entry.disposition == "descriptor" and (entry.function, entry.site, entry.prior_idle) in traced}
+    reached = {
+        entry.descriptor_id
+        for entry in FIXTURE.census
+        if entry.disposition == "descriptor" and (entry.function, entry.site, entry.prior_idle) in traced
+    }
     assert reached == set(c.R_DESCRIPTOR_IDS)
 
 
@@ -180,7 +187,9 @@ def test_patch_identities_are_distinct_stable_and_independent_of_base_bytes():
     assert shas == {kind: col.patch_sha256(kind, FIXTURE) for kind in c.SOURCE_KINDS}
 
 
-@pytest.mark.parametrize("anchor", ["if session_id in self._active_turns or session_id in self._report_cancels:", '"sessionCapabilities": {},'])
+@pytest.mark.parametrize(
+    "anchor", ["if session_id in self._active_turns or session_id in self._report_cancels:", '"sessionCapabilities": {},']
+)
 def test_patch_refuses_a_drifted_patch_surface(anchor):
     drifted = SPEC_TEXT.replace(anchor, "pass", 1).encode()
     with pytest.raises(HostError) as excinfo:
@@ -217,7 +226,9 @@ class _NeverRunner:
 
 async def _drive(module, tmp_path, *, prompts=1, load=False):
     outbound = module.RecordingOutboundChannel()
-    adapter = module.AcpDuplexAdapter(runner=_NeverRunner(), workspace_root=tmp_path, sessions=module.InMemoryAcpSpecSessionStore(), outbound=outbound)
+    adapter = module.AcpDuplexAdapter(
+        runner=_NeverRunner(), workspace_root=tmp_path, sessions=module.InMemoryAcpSpecSessionStore(), outbound=outbound
+    )
     responses = []
 
     async def rpc(request):
@@ -229,9 +240,23 @@ async def _drive(module, tmp_path, *, prompts=1, load=False):
     session_id = responses[1]["result"]["sessionId"]
     before = len(outbound.notifications)
     for number in range(prompts):
-        await rpc({"jsonrpc": "2.0", "id": 2 + number, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "hello"}]}})
+        await rpc(
+            {
+                "jsonrpc": "2.0",
+                "id": 2 + number,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "hello"}]},
+            }
+        )
     if load:
-        await rpc({"jsonrpc": "2.0", "id": 9, "method": "session/load", "params": {"sessionId": session_id, "cwd": str(tmp_path), "mcpServers": []}})
+        await rpc(
+            {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "session/load",
+                "params": {"sessionId": session_id, "cwd": str(tmp_path), "mcpServers": []},
+            }
+        )
     return responses, outbound.notifications[before:]
 
 
@@ -316,7 +341,7 @@ def test_launcher_bytes_are_deterministic_and_do_not_launch_on_import():
     first = col.render_launcher_bytes(Path("C:/x/src-root"), Path("C:/x/report.json"))
     assert first == col.render_launcher_bytes(Path("C:/x/src-root"), Path("C:/x/report.json"))
     compile(first, "launcher.py", "exec")
-    assert b"if __name__ == \"__main__\":\n    raise SystemExit(main())" in first
+    assert b'if __name__ == "__main__":\n    raise SystemExit(main())' in first
 
 
 ROOT = r"C:\p117v5\run\src\load-only-stub"
@@ -324,10 +349,24 @@ ROOT = r"C:\p117v5\run\src\load-only-stub"
 
 def _closure(**overrides):
     entries = [
-        {"module_name": name, "resolved_path": ROOT + "\\" + path.replace("/", "\\"), "source_relative_path": path, "size_bytes": 3, "sha256": "a" * 64}
+        {
+            "module_name": name,
+            "resolved_path": ROOT + "\\" + path.replace("/", "\\"),
+            "source_relative_path": path,
+            "size_bytes": 3,
+            "sha256": "a" * 64,
+        }
         for name, path in sorted(c.REQUIRED_MODULE_PATHS.items())
     ]
-    document = {"schema": col.MODULE_CLOSURE_SCHEMA, "pid": 4242, "monotonic_ns": 77, "entrypoint_module": c.ENTRYPOINT_MODULE, "source_root": ROOT, "entries": entries, "inspection_failures": []}
+    document = {
+        "schema": col.MODULE_CLOSURE_SCHEMA,
+        "pid": 4242,
+        "monotonic_ns": 77,
+        "entrypoint_module": c.ENTRYPOINT_MODULE,
+        "source_root": ROOT,
+        "entries": entries,
+        "inspection_failures": [],
+    }
     document.update(overrides)
     return c.canonical_json_bytes(document)
 
@@ -350,9 +389,33 @@ def test_closure_report_yields_contract_closure_facts():
         _closure(pid=0),
         _closure(pid=True),
         _closure(source_root=r"C:\other\root"),
-        _closure(entries=[{"module_name": "m", "resolved_path": r"C:\elsewhere\m.py", "source_relative_path": "m.py", "size_bytes": 1, "sha256": "a" * 64}]),
-        _closure(entries=[{"module_name": "m", "resolved_path": ROOT + r"\m.py", "source_relative_path": "../m.py", "size_bytes": 1, "sha256": "a" * 64}]),
-        _closure(entries=[{"module_name": "m", "resolved_path": ROOT + r"\m.py", "source_relative_path": "m.py", "size_bytes": 1, "sha256": "A" * 64}]),
+        _closure(
+            entries=[
+                {
+                    "module_name": "m",
+                    "resolved_path": r"C:\elsewhere\m.py",
+                    "source_relative_path": "m.py",
+                    "size_bytes": 1,
+                    "sha256": "a" * 64,
+                }
+            ]
+        ),
+        _closure(
+            entries=[
+                {
+                    "module_name": "m",
+                    "resolved_path": ROOT + r"\m.py",
+                    "source_relative_path": "../m.py",
+                    "size_bytes": 1,
+                    "sha256": "a" * 64,
+                }
+            ]
+        ),
+        _closure(
+            entries=[
+                {"module_name": "m", "resolved_path": ROOT + r"\m.py", "source_relative_path": "m.py", "size_bytes": 1, "sha256": "A" * 64}
+            ]
+        ),
         b'{"schema":"x","schema":"y"}',
         b"not json",
     ],
@@ -381,8 +444,17 @@ def write_relay_capture(relay_dir, messages, *, chunks=None):
         totals = recorder.totals()
     finally:
         recorder.close()
-    relay._write_summary(relay_dir, run_id="relay", child_argv=["python", "launcher.py"], child_exit_code=0, totals=totals,
-                         zed_eof=True, agent_eof=True, terminal_disposition="completed", reason_code=None)
+    relay._write_summary(
+        relay_dir,
+        run_id="relay",
+        child_argv=["python", "launcher.py"],
+        child_exit_code=0,
+        totals=totals,
+        zed_eof=True,
+        agent_eof=True,
+        terminal_disposition="completed",
+        reason_code=None,
+    )
 
 
 S1 = "session-" + "b" * 32
@@ -391,7 +463,14 @@ HANDSHAKE = [
     ("agent_to_zed", {"jsonrpc": "2.0", "id": 0, "result": {"agentCapabilities": {"loadSession": True, "sessionCapabilities": {}}}}),
     ("zed_to_agent", {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": r"C:\w"}}),
     ("agent_to_zed", {"jsonrpc": "2.0", "id": 1, "result": {"sessionId": S1}}),
-    ("agent_to_zed", {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": S1, "update": {"sessionUpdate": "available_commands_update"}}}),
+    (
+        "agent_to_zed",
+        {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {"sessionId": S1, "update": {"sessionUpdate": "available_commands_update"}},
+        },
+    ),
 ]
 
 
@@ -445,20 +524,35 @@ def test_derived_events_satisfy_the_contract_wire_schema(tmp_path):
     ],
 )
 def test_initialize_capability_facts_come_from_the_exact_result(tmp_path, capabilities, expected):
-    write_relay_capture(tmp_path, [HANDSHAKE[0], ("agent_to_zed", {"jsonrpc": "2.0", "id": 0, "result": {"agentCapabilities": capabilities}})])
+    write_relay_capture(
+        tmp_path, [HANDSHAKE[0], ("agent_to_zed", {"jsonrpc": "2.0", "id": 0, "result": {"agentCapabilities": capabilities}})]
+    )
     initialize = col.derive_wire(tmp_path).initialize
     assert (initialize["load_session"], initialize["has_resume"]) == expected
 
 
 def test_prompt_and_error_responses_carry_their_classes(tmp_path):
-    write_relay_capture(tmp_path, [
-        *HANDSHAKE,
-        ("zed_to_agent", {"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": S1}}),
-        ("agent_to_zed", {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": S1, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hi\n\n"}}}}),
-        ("agent_to_zed", {"jsonrpc": "2.0", "id": 2, "error": {"code": -32600, "message": "empty prompt"}}),
-        ("zed_to_agent", {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": S1}}),
-        ("agent_to_zed", {"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "refusal"}}),
-    ])
+    write_relay_capture(
+        tmp_path,
+        [
+            *HANDSHAKE,
+            ("zed_to_agent", {"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": S1}}),
+            (
+                "agent_to_zed",
+                {
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": S1,
+                        "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hi\n\n"}},
+                    },
+                },
+            ),
+            ("agent_to_zed", {"jsonrpc": "2.0", "id": 2, "error": {"code": -32600, "message": "empty prompt"}}),
+            ("zed_to_agent", {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": S1}}),
+            ("agent_to_zed", {"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "refusal"}}),
+        ],
+    )
     events = col.derive_wire(tmp_path).events
     assert events[5]["session_id"] == S1 and events[6]["text_sha256"] == c.sha256_hex(b"hi\n\n")
     assert (events[7]["error_code"], events[7]["result_bytes_sha256"]) == (-32600, None)
@@ -468,11 +562,14 @@ def test_prompt_and_error_responses_carry_their_classes(tmp_path):
 
 def test_message_split_across_chunks_orders_by_its_completing_chunk(tmp_path):
     first = b'{"jsonrpc":"2.0","id":0,"method":"initialize"}\n'
-    write_relay_capture(tmp_path, [
-        ("zed_to_agent", first[:10]),
-        ("agent_to_zed", {"jsonrpc": "2.0", "method": "session/update", "params": {}}),
-        ("zed_to_agent", first[10:]),
-    ])
+    write_relay_capture(
+        tmp_path,
+        [
+            ("zed_to_agent", first[:10]),
+            ("agent_to_zed", {"jsonrpc": "2.0", "method": "session/update", "params": {}}),
+            ("zed_to_agent", first[10:]),
+        ],
+    )
     kinds = [e["kind"] for e in col.derive_wire(tmp_path).events]
     assert kinds == ["notification", "request"]
 
@@ -511,7 +608,13 @@ def test_unreadable_relay_summary_does_not_drop_wire(tmp_path, monkeypatch):
 
 
 def test_unrecognized_message_shapes_are_undecodable_not_dropped_silently(tmp_path):
-    write_relay_capture(tmp_path, [("zed_to_agent", {"jsonrpc": "2.0", "id": True, "method": "initialize"}), ("agent_to_zed", {"jsonrpc": "2.0", "id": 0, "result": 1, "error": {}})])
+    write_relay_capture(
+        tmp_path,
+        [
+            ("zed_to_agent", {"jsonrpc": "2.0", "id": True, "method": "initialize"}),
+            ("agent_to_zed", {"jsonrpc": "2.0", "id": 0, "result": 1, "error": {}}),
+        ],
+    )
     derived = col.derive_wire(tmp_path)
     assert derived.undecodable is True and derived.events == []
 
@@ -552,9 +655,7 @@ def test_native_locator_selects_the_binding_database_in_a_two_file_zed_profile(t
 
     location = actions.locate_database(tmp_path)
 
-    assert location == col.DatabaseLocation(
-        stable_db, stable_db.with_name("db.sqlite-wal"), stable_db.with_name("db.sqlite-shm")
-    )
+    assert location == col.DatabaseLocation(stable_db, stable_db.with_name("db.sqlite-wal"), stable_db.with_name("db.sqlite-shm"))
     assert col.read_database_binding(location.main) == col.DatabaseBinding(True, "01" * 16, None)
     assert {path: path.read_bytes() for path in before} == before
     assert sorted(path.name for path in stable_db.parent.iterdir()) == ["db.sqlite"]
@@ -717,7 +818,9 @@ def windows_shaped_paths(monkeypatch):
     from pathlib import PurePosixPath
 
     if sys.platform != "win32":
-        monkeypatch.setattr(col, "_canonical_text", lambda text: c.canonicalize_windows_path("Z:\\" + "\\".join(PurePosixPath(text).parts[1:])))
+        monkeypatch.setattr(
+            col, "_canonical_text", lambda text: c.canonicalize_windows_path("Z:\\" + "\\".join(PurePosixPath(text).parts[1:]))
+        )
 
 
 def test_capture_strictly_resolves_an_existing_path_of_the_declared_kind(tmp_path, windows_shaped_paths):
@@ -737,7 +840,11 @@ def test_capture_strictly_resolves_an_existing_path_of_the_declared_kind(tmp_pat
 @pytest.mark.parametrize("case", ["relative", "missing", "kind"])
 def test_capture_refuses_relative_missing_or_wrong_kind_paths(tmp_path, windows_shaped_paths, case):
     (tmp_path / "file.txt").write_bytes(b"x")
-    path, kind = {"relative": (Path("relative"), "directory"), "missing": (tmp_path / "nope", "directory"), "kind": (tmp_path / "file.txt", "directory")}[case]
+    path, kind = {
+        "relative": (Path("relative"), "directory"),
+        "missing": (tmp_path / "nope", "directory"),
+        "kind": (tmp_path / "file.txt", "directory"),
+    }[case]
     with pytest.raises(HostError) as excinfo:
         col.capture_path_identity("role_x", path, kind)
     assert excinfo.value.code == {"relative": "path_not_absolute", "missing": "path_missing", "kind": "path_kind_mismatch"}[case]
@@ -774,7 +881,10 @@ def test_run_key_is_created_once_private_and_never_replaced(tmp_path):
     assert (tmp_path / col.PATH_KEY_LOCATOR).is_file()
 
 
-@pytest.mark.parametrize("payload,code", [(None, "run_key_missing"), (b"{}", "run_key_invalid"), (b'{"schema":"plan-11-7-v5-path-key-v1","key_hex":"00"}', "run_key_invalid")])
+@pytest.mark.parametrize(
+    "payload,code",
+    [(None, "run_key_missing"), (b"{}", "run_key_invalid"), (b'{"schema":"plan-11-7-v5-path-key-v1","key_hex":"00"}', "run_key_invalid")],
+)
 def test_missing_or_malformed_run_key_fails_closed(tmp_path, payload, code):
     if payload is not None:
         (tmp_path / "private").mkdir()
@@ -817,7 +927,9 @@ class Run:
         self.host = host_mod.FakeHost(tmp_path / "host", options or host_mod.FakeHostOptions())
         scenario = load_scenario(REPO / col.SCENARIO_RELATIVE)
         bindings = resolve_bindings(scenario, (f"run_id={RUN_ID}",))
-        self.context = write_run_manifest(capture_root=self.capture_root, scenario=scenario, bindings=bindings, run_id=RUN_ID, monotonic_origin_ns=self.host.clock)
+        self.context = write_run_manifest(
+            capture_root=self.capture_root, scenario=scenario, bindings=bindings, run_id=RUN_ID, monotonic_origin_ns=self.host.clock
+        )
         self.run_dir = self.capture_root / RUN_ID
         self.key = col.create_run_key(self.run_dir)
         self.row = {
@@ -831,7 +943,11 @@ class Run:
             "source_commit": host_mod.SOURCE_COMMIT,
             "source_tree": host_mod.SOURCE_TREE,
             "required_modules": sorted(c.REQUIRED_MODULE_PATHS),
-            "client": {"executable_sha256": hashlib.sha256(b"fake-zed-binary").hexdigest(), "app_version": "1.27.0", "source_revision": "c84af5b99cbc366d675064e52b23664a015b6e35"},
+            "client": {
+                "executable_sha256": hashlib.sha256(b"fake-zed-binary").hexdigest(),
+                "app_version": "1.27.0",
+                "source_revision": "c84af5b99cbc366d675064e52b23664a015b6e35",
+            },
             "launch_config_sha256": col.LAUNCH_CONFIG_SHA256,
             "arm_ids": list(c.ARM_IDS),
             "approval_id": "approval-p117v5-0001",
@@ -844,7 +960,10 @@ class Run:
 
     def registry_spec(self, **overrides):
         row = dict(self.row, **overrides)
-        registry = {"schema": c.RUN_REGISTRY_SCHEMA, "runs": [{"run_spec": row, "run_spec_sha256": c.sha256_hex(c.canonical_json_bytes(row))}]}
+        registry = {
+            "schema": c.RUN_REGISTRY_SCHEMA,
+            "runs": [{"run_spec": row, "run_spec_sha256": c.sha256_hex(c.canonical_json_bytes(row))}],
+        }
         return c.parse_approved_runs(registry).lookup(RUN_ID)
 
     def collect(self):
@@ -859,7 +978,13 @@ class Run:
         write_raw_bundle(context=self.context, batches=(batch,))
         digest = json.loads((self.run_dir / "raw-bundle.json").read_text(encoding="utf-8"))["bundle_sha256"]
         claims = detectors_mod.detect_claims(context=self.context, batches=(batch,))
-        self.provisional = classify(context=self.context, raw_bundle_sha256=digest, claims=claims, required_collectors=(batch.collector_id,), stability_interval_ns=1)
+        self.provisional = classify(
+            context=self.context,
+            raw_bundle_sha256=digest,
+            claims=claims,
+            required_collectors=(batch.collector_id,),
+            stability_interval_ns=1,
+        )
         write_provisional_result(context=self.context, result=self.provisional)
         return batch
 
@@ -895,7 +1020,9 @@ def test_clean_run_derives_an_accepted_raw_manifest_after_live_roots_are_gone(tm
     manifest = c.parse_raw_manifest(raw)
     assert c.run_spec_mismatches(manifest, run.spec) == ()
     assert raw["path_commitment_key_hex"] == run.key.hex()
-    assert batch.collector_id == col.COLLECTOR_ID and len(batch.observations) == len(batch.artifacts) - sum(1 for a in batch.artifacts if a.role.startswith(("plan117_v5_relay:", "plan117_v5_closure:", "plan117_v5_db:")))
+    assert batch.collector_id == col.COLLECTOR_ID and len(batch.observations) == len(batch.artifacts) - sum(
+        1 for a in batch.artifacts if a.role.startswith(("plan117_v5_relay:", "plan117_v5_closure:", "plan117_v5_db:"))
+    )
 
 
 def test_counts_ids_and_bindings_are_derived_from_artifacts_not_supplied(tmp_path, windows_shaped_paths):
@@ -988,7 +1115,6 @@ def test_abort_with_a_positive_signal_is_still_stop(tmp_path, windows_shaped_pat
     run = Run(tmp_path, run_options(reopen_load_arm="a_prime", abort_at=("r_end_turn", "first")))
     run.collect()
     assert run.gate().disposition is D.ZERO_ENTRY_REACHABLE_STOP
-
 
 
 @pytest.mark.parametrize("arm", ["a_prime", "r_refusal"])
@@ -1161,7 +1287,9 @@ def test_unconfirmed_reopen_preserves_captured_relay(tmp_path, windows_shaped_pa
 
 @pytest.mark.parametrize("capture_error", [KeyboardInterrupt, RuntimeError], ids=["interrupt", "unexpected-error"])
 @pytest.mark.parametrize("has_load", [True, False], ids=["stop", "no-positive"])
-def test_unconfirmed_reopen_holds_approval_recovery_when_capture_fails(tmp_path, windows_shaped_paths, monkeypatch, capture_error, has_load):
+def test_unconfirmed_reopen_holds_approval_recovery_when_capture_fails(
+    tmp_path, windows_shaped_paths, monkeypatch, capture_error, has_load
+):
     from dataclasses import replace
 
     arm_id = "a_prime"
@@ -1199,7 +1327,6 @@ def test_unconfirmed_reopen_holds_approval_recovery_when_capture_fails(tmp_path,
     else:
         assert result.disposition in (D.INDETERMINATE_CURRENT_CLIENT_GATE, D.INVALID_CURRENT_CLIENT_GATE)
         assert R.REOPEN_LOAD_OBSERVED not in _codes(result)
-
 
 
 @pytest.mark.parametrize("fault", ["write", "cleanup"])
@@ -1244,7 +1371,6 @@ def test_relay_scratch_error_preserves_wire_disposition(tmp_path, windows_shaped
         assert (redaction.gate.primary.reason, redaction.gate.primary.subject) == (R.REOPEN_LOAD_OBSERVED, "a_prime")
 
 
-
 def test_a_runtime_error_abort_after_a_positive_signal_is_still_stop(tmp_path, windows_shaped_paths, monkeypatch):
     run = Run(tmp_path, run_options(reopen_load_arm="a_prime"))
     _fail_launch_at(run, monkeypatch, ("r_end_turn", "first"), _probe_error())
@@ -1265,8 +1391,12 @@ def test_a_runtime_error_before_any_launch_leaves_no_scratch_and_a_fixed_code(tm
     assert list(run.scratch.iterdir()) == [] and run.host.launches == []
 
 
-@pytest.mark.parametrize("options,disposition", [({}, D.INVALID_CURRENT_CLIENT_GATE), ({"reopen_load_arm": "a_prime"}, D.ZERO_ENTRY_REACHABLE_STOP)])
-def test_a_restoration_check_failure_still_cleans_up_and_never_claims_restoration(tmp_path, windows_shaped_paths, monkeypatch, options, disposition):
+@pytest.mark.parametrize(
+    "options,disposition", [({}, D.INVALID_CURRENT_CLIENT_GATE), ({"reopen_load_arm": "a_prime"}, D.ZERO_ENTRY_REACHABLE_STOP)]
+)
+def test_a_restoration_check_failure_still_cleans_up_and_never_claims_restoration(
+    tmp_path, windows_shaped_paths, monkeypatch, options, disposition
+):
     run = Run(tmp_path, run_options(**options))
     original = run.host.normal_source_digest
     calls = []
@@ -1313,7 +1443,9 @@ def _fail_tail_writes(monkeypatch, names):
         ({}, _TAIL_RECORDS, D.INVALID_CURRENT_CLIENT_GATE),
     ],
 )
-def test_a_tail_record_storage_fault_still_cleans_up_and_keeps_the_captured_evidence(tmp_path, windows_shaped_paths, monkeypatch, options, names, disposition):
+def test_a_tail_record_storage_fault_still_cleans_up_and_keeps_the_captured_evidence(
+    tmp_path, windows_shaped_paths, monkeypatch, options, names, disposition
+):
     run = Run(tmp_path, run_options(**options))
     _fail_tail_writes(monkeypatch, names)
     batch = run.collect()
@@ -1381,7 +1513,11 @@ def test_collect_refuses_a_run_spec_mismatch_before_launching(tmp_path, windows_
 
 def test_collect_refuses_a_dirty_source_before_launching(tmp_path, windows_shaped_paths, monkeypatch):
     run = Run(tmp_path)
-    monkeypatch.setattr(run.host, "source_facts", lambda root: col.SourceObservation(run.host_mod.SOURCE_COMMIT, run.host_mod.SOURCE_TREE, "0" * 64, c.EMPTY_BYTES_SHA256))
+    monkeypatch.setattr(
+        run.host,
+        "source_facts",
+        lambda root: col.SourceObservation(run.host_mod.SOURCE_COMMIT, run.host_mod.SOURCE_TREE, "0" * 64, c.EMPTY_BYTES_SHA256),
+    )
     with pytest.raises(HostError) as excinfo:
         run.collect()
     assert excinfo.value.code == "source_dirty"
@@ -1399,7 +1535,6 @@ def test_collect_refuses_a_source_whose_census_drifted(tmp_path, windows_shaped_
     with pytest.raises(HostError) as excinfo:
         run.collect()
     assert excinfo.value.code == "r_census_mismatch"
-
 
 
 def test_collect_refuses_error_registry_drift_from_the_pinned_normal_source(tmp_path, windows_shaped_paths, monkeypatch):
@@ -1609,7 +1744,9 @@ def _staged(tmp_path, options=None, tokens=()):
 
 
 def _promote(run, roots, receipt, tokens=()):
-    return col.promote_with_receipt(run.context, staging_root=roots["staging"], sanitized_root=roots["sanitized"], receipt_path=receipt, identity_tokens=tokens)
+    return col.promote_with_receipt(
+        run.context, staging_root=roots["staging"], sanitized_root=roots["sanitized"], receipt_path=receipt, identity_tokens=tokens
+    )
 
 
 def test_stage_writes_only_private_records_and_staged_derivatives(tmp_path, windows_shaped_paths):
@@ -1759,8 +1896,10 @@ def test_stop_evidence_is_promotable_and_keeps_its_disposition(tmp_path, windows
 
     run, roots, staged = _staged(tmp_path, run_options(reopen_load_arm="a_prime"))
     final = _promote(run, roots, _receipt(run, staged))
-    assert json.loads((final / "redaction-attestation.json").read_text(encoding="utf-8"))["gate"]["disposition"] == D.ZERO_ENTRY_REACHABLE_STOP.value
-
+    assert (
+        json.loads((final / "redaction-attestation.json").read_text(encoding="utf-8"))["gate"]["disposition"]
+        == D.ZERO_ENTRY_REACHABLE_STOP.value
+    )
 
 
 def test_cp1_review_launcher_public_identity_is_path_independent(tmp_path, windows_shaped_paths):
@@ -1805,7 +1944,6 @@ def test_redaction_requires_the_provisional_custody_result(tmp_path, windows_sha
     with pytest.raises(HostError) as excinfo:
         col.stage_redaction(run.context, staging_root=roots["staging"], quarantine_root=roots["quarantine"], identity_tokens=())
     assert excinfo.value.code == "provisional_missing"
-
 
 
 @pytest.mark.parametrize("arm", ["a_prime", "r_refusal"])
@@ -1879,8 +2017,12 @@ def test_descriptor_fixture_loads_with_its_exact_file_hash():
 
 
 def test_git_blob_hash_matches_git_object_hashing():
-    assert col.git_blob_sha1(b"") == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"  # pragma: allowlist secret - public Git blob hash of fixed test bytes
-    assert col.git_blob_sha1(b"hello\n") == "ce013625030ba8dba906f756967f9e9ca394464a"  # pragma: allowlist secret - public Git blob hash of fixed test bytes
+    assert (
+        col.git_blob_sha1(b"") == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+    )  # pragma: allowlist secret - public Git blob hash of fixed test bytes
+    assert (
+        col.git_blob_sha1(b"hello\n") == "ce013625030ba8dba906f756967f9e9ca394464a"
+    )  # pragma: allowlist secret - public Git blob hash of fixed test bytes
 
 
 COMMIT = "6e5478a0225671ae9ed566b494f66a300562a6b5"  # pragma: allowlist secret - public Git commit pin (base commit object)
@@ -1907,8 +2049,15 @@ def test_invocation_record_pins_checkout_commit_and_trust_input_blobs(tmp_path):
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"registry_blob_sha1": "0" * 40}, {"scenario_blob_sha1": "0" * 40}, {"descriptor_fixture_blob_sha1": "0" * 40},
-     {"checkout_commit": "f" * 40}, {"run_id": "p117v5-run-0002"}, {"extra": 1}, {"schema": "other"}],
+    [
+        {"registry_blob_sha1": "0" * 40},
+        {"scenario_blob_sha1": "0" * 40},
+        {"descriptor_fixture_blob_sha1": "0" * 40},
+        {"checkout_commit": "f" * 40},
+        {"run_id": "p117v5-run-0002"},
+        {"extra": 1},
+        {"schema": "other"},
+    ],
 )
 def test_invocation_record_mismatch_is_refused(tmp_path, overrides):
     record = tmp_path / "invocation.json"
@@ -2008,13 +2157,20 @@ def _real_actions_with_recorded_git(monkeypatch, outputs):
 
     blobs = []
     monkeypatch.setattr(subprocess, "run", fake_run)
-    monkeypatch.setattr(probe, "git_cat_file_blob", lambda root, commit, path: blobs.append((Path(root), commit, path)) or SPEC_TEXT.encode())
+    monkeypatch.setattr(
+        probe, "git_cat_file_blob", lambda root, commit, path: blobs.append((Path(root), commit, path)) or SPEC_TEXT.encode()
+    )
     monkeypatch.delenv("PYTEST_CURRENT_TEST")
     return col.real_host_actions(REPO), calls, blobs
 
 
 def test_real_source_facts_inspect_the_requested_root_not_the_machinery_checkout(tmp_path, monkeypatch):
-    outputs = {("rev-parse", "HEAD"): b"a" * 40 + b"\n", ("rev-parse", "HEAD^{tree}"): b"b" * 40 + b"\n", ("diff", "HEAD", "--binary"): b"", ("ls-files", "-z", "--others", "--exclude-standard"): b""}
+    outputs = {
+        ("rev-parse", "HEAD"): b"a" * 40 + b"\n",
+        ("rev-parse", "HEAD^{tree}"): b"b" * 40 + b"\n",
+        ("diff", "HEAD", "--binary"): b"",
+        ("ls-files", "-z", "--others", "--exclude-standard"): b"",
+    }
     actions, calls, _ = _real_actions_with_recorded_git(monkeypatch, outputs)
     facts = actions.source_facts(tmp_path)
     assert calls and {cwd for _, cwd in calls} == {tmp_path}
@@ -2113,7 +2269,11 @@ def test_an_unrelated_broken_artifact_cannot_mask_a_captured_reopen_load(tmp_pat
 @pytest.mark.parametrize("filename", ["relay-summary.json", "relay-index.ndjson"])
 @pytest.mark.parametrize("captured_reopen", [False, True])
 def test_relay_metadata_decode_failure_preserves_reopen_evidence(
-    tmp_path, windows_shaped_paths, monkeypatch, filename, captured_reopen,
+    tmp_path,
+    windows_shaped_paths,
+    monkeypatch,
+    filename,
+    captured_reopen,
 ):
     from types import SimpleNamespace
 
@@ -2151,7 +2311,11 @@ def test_relay_metadata_decode_failure_preserves_reopen_evidence(
 @pytest.mark.parametrize("filename", ["relay-summary.json", "relay-index.ndjson"])
 @pytest.mark.parametrize("captured_reopen", [False, True])
 def test_relay_numeric_conversion_failure_preserves_reopen_evidence(
-    tmp_path, windows_shaped_paths, monkeypatch, filename, captured_reopen,
+    tmp_path,
+    windows_shaped_paths,
+    monkeypatch,
+    filename,
+    captured_reopen,
 ):
     from tools import plan117_custody_relay as relay
 
@@ -2240,7 +2404,9 @@ def _rewrite_json(path, mutate):
     ],
 )
 def test_prompt_validity_is_derived_from_the_captured_request_with_production_semantics(prompt, valid):
-    message = col.RelayMessage(0, 1, {"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": "session-" + "a" * 32, "prompt": prompt}}, "")
+    message = col.RelayMessage(
+        0, 1, {"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": "session-" + "a" * 32, "prompt": prompt}}, ""
+    )
     event = col.wire_event(0, "zed_to_agent", message)
     assert event["prompt_valid"] is valid
     assert "hi" not in json.dumps(event)
@@ -2264,15 +2430,26 @@ def test_refusal_stub_keeps_the_production_empty_prompt_rejection_boundary(descr
 
     name, module = _load_patched_module(f"refusal_stub:{descriptor_id}")
     try:
+
         async def drive():
             outbound = module.RecordingOutboundChannel()
-            adapter = module.AcpDuplexAdapter(runner=_NeverRunner(), workspace_root=tmp_path, sessions=module.InMemoryAcpSpecSessionStore(), outbound=outbound)
-            await adapter.handle_client_request({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": module.ACP_PROTOCOL_VERSION}})
-            new = (await adapter.handle_client_request({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})).response
+            adapter = module.AcpDuplexAdapter(
+                runner=_NeverRunner(), workspace_root=tmp_path, sessions=module.InMemoryAcpSpecSessionStore(), outbound=outbound
+            )
+            await adapter.handle_client_request(
+                {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": module.ACP_PROTOCOL_VERSION}}
+            )
+            new = (
+                await adapter.handle_client_request(
+                    {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
+                )
+            ).response
             session_id = new["result"]["sessionId"]
             replies = []
             for number, prompt in enumerate(([], [{"type": "text", "text": "hello"}], [{"type": "text", "text": "again"}])):
-                envelope = await adapter.handle_client_request({"jsonrpc": "2.0", "id": 2 + number, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": prompt}})
+                envelope = await adapter.handle_client_request(
+                    {"jsonrpc": "2.0", "id": 2 + number, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": prompt}}
+                )
                 replies.append(envelope.response)
             return replies
 
@@ -2410,7 +2587,10 @@ def test_redaction_preserves_checkpoint_result_after_cleanup_error(tmp_path, win
 def test_presence_metadata_cannot_hide_a_captured_database_binding(tmp_path, windows_shaped_paths, presence):
     run = Run(tmp_path, run_options(pre_reopen_binding_arm="r_refusal"))
     run.collect()
-    _rewrite_json(run.run_dir / "artifacts" / "plan117" / "arms" / "r_refusal" / "after_first" / "checkpoint.json", lambda d: d.update(presence=presence))
+    _rewrite_json(
+        run.run_dir / "artifacts" / "plan117" / "arms" / "r_refusal" / "after_first" / "checkpoint.json",
+        lambda d: d.update(presence=presence),
+    )
     raw = run.raw()
     result = c.reduce_document(raw, layer="raw")
     assert result.disposition is D.ZERO_ENTRY_REACHABLE_STOP
@@ -2449,7 +2629,11 @@ def test_a_strictly_invalid_reopen_load_line_is_still_a_positive_signal(tmp_path
 @pytest.mark.parametrize("fallback_failure", [False, True], ids=["strict-refusal", "fallback-refusal"])
 @pytest.mark.parametrize("captured_reopen", [False, True])
 def test_wire_decoder_failure_preserves_independent_reopen_evidence(
-    tmp_path, windows_shaped_paths, monkeypatch, fallback_failure, captured_reopen,
+    tmp_path,
+    windows_shaped_paths,
+    monkeypatch,
+    fallback_failure,
+    captured_reopen,
 ):
     from types import SimpleNamespace
 
@@ -2469,6 +2653,7 @@ def test_wire_decoder_failure_preserves_independent_reopen_evidence(
 
     monkeypatch.setattr(c, "json", SimpleNamespace(**{**vars(json), "loads": strict_decode}))
     if fallback_failure:
+
         def fallback_decode(payload, *args, **kwargs):
             if payload == marker:
                 raise RecursionError("simulated fallback decoder limit")
@@ -2729,15 +2914,23 @@ def test_a_malformed_observation_container_without_a_positive_is_invalid(tmp_pat
     "options,role,subject,reason",
     [
         pytest.param({"reopen_load_arm": "a_prime"}, _RELAY_POSITIVE, "a_prime", R.REOPEN_LOAD_OBSERVED, id="relay"),
-        pytest.param({"pre_reopen_binding_arm": "r_invalid_request"}, _DB_POSITIVE, "r_invalid_request", R.REOPEN_PRE_BINDING_NON_NULL, id="database"),
+        pytest.param(
+            {"pre_reopen_binding_arm": "r_invalid_request"}, _DB_POSITIVE, "r_invalid_request", R.REOPEN_PRE_BINDING_NON_NULL, id="database"
+        ),
     ],
 )
-def test_an_unknown_key_on_the_positive_artifact_keeps_its_binding_and_stays_invalid(tmp_path, windows_shaped_paths, options, role, subject, reason):
+def test_an_unknown_key_on_the_positive_artifact_keeps_its_binding_and_stays_invalid(
+    tmp_path, windows_shaped_paths, options, role, subject, reason
+):
     run = Run(tmp_path, run_options(**options))
     run.collect()
     _rebind_bundle(run, lambda d: _artifact(d, role).update(extra=1))
     staged = col.compute_redaction(run.context, identity_tokens=())
-    assert (staged.gate.disposition, staged.gate.primary.subject, staged.gate.primary.reason) == (D.ZERO_ENTRY_REACHABLE_STOP, subject, reason)
+    assert (staged.gate.disposition, staged.gate.primary.subject, staged.gate.primary.reason) == (
+        D.ZERO_ENTRY_REACHABLE_STOP,
+        subject,
+        reason,
+    )
     assert R.CUSTODY_ARTIFACT_FAILURE in _codes(staged.gate)
     assert "raw_bundle_ingress_invalid" in col.strict_bundle_ingress(run.context)[0]
 
@@ -2767,14 +2960,11 @@ def test_an_unknown_key_never_rescues_an_invalid_known_field_on_the_positive_art
     assert staged.gate.disposition is D.INVALID_CURRENT_CLIENT_GATE
 
 
-
 def test_collector_approves_all_arms_and_rechecks_before_every_spawn(tmp_path, windows_shaped_paths):
     run = Run(tmp_path)
     batch = run.collect()
     expected_launches = [
-        (arm, launch)
-        for arm in c.ARM_IDS
-        for launch in (c.PROMPTED_LAUNCH_IDS if arm == c.ARM_PROMPTED else c.REOPEN_LAUNCH_IDS)
+        (arm, launch) for arm in c.ARM_IDS for launch in (c.PROMPTED_LAUNCH_IDS if arm == c.ARM_PROMPTED else c.REOPEN_LAUNCH_IDS)
     ]
     assert run.host.launches == expected_launches
     assert run.host.approval_events == [
@@ -2810,9 +3000,13 @@ def test_audit_observer_excludes_stale_and_ambiguous_authorizations(tmp_path):
     session_id = "sess_" + "d" * 24
     request = SimpleNamespace(approval=approval, launch_session_id=session_id)
     event = {
-        "event_type": "authorization", "final_reason_code": "AUTHORIZED", "approval_mode": "durable",
-        "approval_migration_disposition": "none", "approval_id": approval.approval_id,
-        "workspace_digest": approval.workspace_digest, "launch_session_id": session_id,
+        "event_type": "authorization",
+        "final_reason_code": "AUTHORIZED",
+        "approval_mode": "durable",
+        "approval_migration_disposition": "none",
+        "approval_id": approval.approval_id,
+        "workspace_digest": approval.workspace_digest,
+        "launch_session_id": session_id,
     }
     row = json.dumps(event).encode() + b"\n"
     audit = tmp_path / "launch-audit.ndjson"

@@ -21,8 +21,22 @@ def _setup(tmp_path: Path) -> tuple[Any, mc.MemoryCommands]:
     service = purge_store(tmp_path)[0]
     token = lease(service, owner="seed")
     for item in (LESSON, OTHER):
-        assert append(service, token, event(item=item, trust="agent-derived", kind="lesson", scope=SCOPE, title="felt ring",
-                                            statement="A felt ring stops the rattle.", lineage=[f"{item[-4:]}:tool:0"]))[0] == 200
+        assert (
+            append(
+                service,
+                token,
+                event(
+                    item=item,
+                    trust="agent-derived",
+                    kind="lesson",
+                    scope=SCOPE,
+                    title="felt ring",
+                    statement="A felt ring stops the rattle.",
+                    lineage=[f"{item[-4:]}:tool:0"],
+                ),
+            )[0]
+            == 200
+        )
     call(service, {"op": "lease", "project": "p-1", "owner": "seed", "action": "release", "token": token})
     return service, mc.MemoryCommands(_adapter(service), trusted=True, sanitize=lambda value: value, scope=SCOPE)
 
@@ -30,8 +44,25 @@ def _setup(tmp_path: Path) -> tuple[Any, mc.MemoryCommands]:
 def _settle(service: Any, item: str, run: str, at: int, verdict: str) -> None:
     token = lease(service, owner="worker")
     at_event = str(call(service, {"op": "read", "project": "p-1", "item": item})[1]["item"]["stream_id"])
-    assert call(service, {"op": "record_outcome", "project": "p-1", "token": token, "item": item, "version": 1, "run_id": run,
-                          "verdict": verdict, "settled_at_ms": at, "stream_id": at_event, "credit": verdict == "passed", "epoch": ""})[0] == 200
+    assert (
+        call(
+            service,
+            {
+                "op": "record_outcome",
+                "project": "p-1",
+                "token": token,
+                "item": item,
+                "version": 1,
+                "run_id": run,
+                "verdict": verdict,
+                "settled_at_ms": at,
+                "stream_id": at_event,
+                "credit": verdict == "passed",
+                "epoch": "",
+            },
+        )[0]
+        == 200
+    )
     call(service, {"op": "lease", "project": "p-1", "owner": "worker", "action": "release", "token": token})
 
 
@@ -72,8 +103,18 @@ def test_an_unproven_read_suggests_nothing(tmp_path: Path) -> None:
 def test_a_superseded_duplicate_says_what_it_duplicates(tmp_path: Path) -> None:
     service, commands = _setup(tmp_path)
     token = lease(service, owner="worker")
-    retire = event(2, item=OTHER, action="supersede_duplicate", status="superseded", trust="agent-derived", kind="lesson", scope=SCOPE,
-                   title="", statement="", lineage=[f"duplicate-of:{LESSON}@1"])
+    retire = event(
+        2,
+        item=OTHER,
+        action="supersede_duplicate",
+        status="superseded",
+        trust="agent-derived",
+        kind="lesson",
+        scope=SCOPE,
+        title="",
+        statement="",
+        lineage=[f"duplicate-of:{LESSON}@1"],
+    )
     assert append(service, token, retire)[0] == 200
     call(service, {"op": "lease", "project": "p-1", "owner": "worker", "action": "release", "token": token})
     assert f"duplicate of `{LESSON}@1`, kept in its history" in _line(_run(commands, "/memory").text, OTHER)
@@ -84,8 +125,18 @@ def test_purging_a_keeper_names_the_duplicates_that_still_hold_its_text(tmp_path
     the purge report names it with the purge that deletes it, and a purge with no duplicates says nothing more."""
     service, commands = _setup(tmp_path)
     token = lease(service, owner="worker")
-    retire = event(2, item=OTHER, action="supersede_duplicate", status="superseded", trust="agent-derived", kind="lesson", scope=SCOPE,
-                   title="", statement="", lineage=[f"duplicate-of:{LESSON}@1"])
+    retire = event(
+        2,
+        item=OTHER,
+        action="supersede_duplicate",
+        status="superseded",
+        trust="agent-derived",
+        kind="lesson",
+        scope=SCOPE,
+        title="",
+        statement="",
+        lineage=[f"duplicate-of:{LESSON}@1"],
+    )
     assert append(service, token, retire)[0] == 200
     call(service, {"op": "lease", "project": "p-1", "owner": "worker", "action": "release", "token": token})
     asked = _run(commands, f"/forget {LESSON}@1 --purge")
@@ -106,17 +157,46 @@ def test_duplicates_of_duplicates_are_named_and_an_incomplete_listing_is_disclos
     service, commands = _setup(tmp_path)
     third = "m-" + "f" * 16  # the higher id retires, so a duplicate of OTHER needs a higher id than OTHER
     token = lease(service, owner="worker")
-    assert append(service, token, event(item=third, trust="agent-derived", kind="lesson", scope=SCOPE, title="felt ring",
-                                        statement="A felt ring stops the rattle.", lineage=["ffff:tool:0"]))[0] == 200
+    assert (
+        append(
+            service,
+            token,
+            event(
+                item=third,
+                trust="agent-derived",
+                kind="lesson",
+                scope=SCOPE,
+                title="felt ring",
+                statement="A felt ring stops the rattle.",
+                lineage=["ffff:tool:0"],
+            ),
+        )[0]
+        == 200
+    )
     for loser, keeper in ((third, OTHER), (OTHER, LESSON)):  # third duplicates OTHER, which later duplicates LESSON
-        retire = event(2, item=loser, action="supersede_duplicate", status="superseded", trust="agent-derived", kind="lesson",
-                       scope=SCOPE, title="", statement="", lineage=[f"duplicate-of:{keeper}@1"])
+        retire = event(
+            2,
+            item=loser,
+            action="supersede_duplicate",
+            status="superseded",
+            trust="agent-derived",
+            kind="lesson",
+            scope=SCOPE,
+            title="",
+            statement="",
+            lineage=[f"duplicate-of:{keeper}@1"],
+        )
         assert append(service, token, retire)[0] == 200
     call(service, {"op": "lease", "project": "p-1", "owner": "worker", "action": "release", "token": token})
     asked = _run(commands, f"/forget {LESSON}@1 --purge")
-    assert asked.purge is not None and f"`/forget {OTHER}@2 --purge`" in asked.purge.note and f"`/forget {third}@2 --purge`" in asked.purge.note
-    params = purge_permission_params("s", project="p-1", item=LESSON, version=1, title="t", nonce="n", option="o", cancel_option="c",
-                                     note=asked.purge.note)
+    assert (
+        asked.purge is not None
+        and f"`/forget {OTHER}@2 --purge`" in asked.purge.note
+        and f"`/forget {third}@2 --purge`" in asked.purge.note
+    )
+    params = purge_permission_params(
+        "s", project="p-1", item=LESSON, version=1, title="t", nonce="n", option="o", cancel_option="c", note=asked.purge.note
+    )
     assert params["toolCall"]["content"][0]["content"]["text"].endswith(asked.purge.note)  # shown on the card before confirming
     commands.purge(asked.purge)
     again = _run(commands, f"/forget {LESSON}@3 --purge").text  # already purged (withdraw, tombstone): the report still names them
@@ -168,4 +248,3 @@ def test_every_purge_says_unlinked_copies_are_not_checked_and_a_slow_scan_stops(
     note = commands._duplicates_note(LESSON, before=True)
     assert "could not be read in full" in note
     assert not second.wait(1.0) and len(calls) == 1
-

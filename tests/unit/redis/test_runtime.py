@@ -72,7 +72,9 @@ def _checked_resource(script, contract):
 
 
 def _runtime(owner, *, client=None, pool=None) -> RedisRuntime:
-    return RedisRuntime(pool=_checked_resource(pool or _CountingResource(), CloseablePool), client=_checked_resource(client, RuntimeClient), owner=owner)
+    return RedisRuntime(
+        pool=_checked_resource(pool or _CountingResource(), CloseablePool), client=_checked_resource(client, RuntimeClient), owner=owner
+    )
 
 
 def test_redis_runtime_shares_pool_between_state_store_and_telemetry():
@@ -144,7 +146,7 @@ def test_concurrent_close_performs_exactly_one_teardown(owner):
     for thread in threads:
         thread.join(10)
 
-    assert_threads_stopped(threads, 'threads still alive')
+    assert_threads_stopped(threads, "threads still alive")
     assert errors == []
     assert client.count == 1, f"client closed {client.count} times"
     assert pool.count == 1, f"pool closed {pool.count} times"
@@ -254,7 +256,11 @@ def test_startup_rollback_closes_the_pool_when_the_client_cannot_be_built(monkey
         async def aclose(self) -> None:
             closed.append("pool")
 
-    monkeypatch.setattr(aioredis.ConnectionPool, "from_url", create_autospec(aioredis.ConnectionPool.from_url, side_effect=lambda *a, **k: _checked_resource(_Pool(), CloseablePool)))
+    monkeypatch.setattr(
+        aioredis.ConnectionPool,
+        "from_url",
+        create_autospec(aioredis.ConnectionPool.from_url, side_effect=lambda *a, **k: _checked_resource(_Pool(), CloseablePool)),
+    )
     monkeypatch.setattr(
         aioredis,
         "Redis",
@@ -281,11 +287,7 @@ def test_startup_rollback_stops_the_owner_when_the_pool_cannot_be_built(monkeypa
     with pytest.raises(RuntimeError, match="pool construction failed"):
         RedisRuntime.from_url("redis://127.0.0.1:6379/0")
 
-    leaked = [
-        thread
-        for thread in threading.enumerate()
-        if thread.ident not in before and thread.name.startswith("optimus-redis-owner")
-    ]
+    leaked = [thread for thread in threading.enumerate() if thread.ident not in before and thread.name.startswith("optimus-redis-owner")]
     for thread in leaked:
         thread.join(5)
     assert_threads_stopped(leaked, "the owner thread leaked")
@@ -299,7 +301,11 @@ def test_startup_rollback_preserves_the_original_error_over_a_cleanup_failure(mo
         async def aclose(self) -> None:
             raise RuntimeError("pool cleanup failed")
 
-    monkeypatch.setattr(aioredis.ConnectionPool, "from_url", create_autospec(aioredis.ConnectionPool.from_url, side_effect=lambda *a, **k: _checked_resource(_AngryPool(), CloseablePool)))
+    monkeypatch.setattr(
+        aioredis.ConnectionPool,
+        "from_url",
+        create_autospec(aioredis.ConnectionPool.from_url, side_effect=lambda *a, **k: _checked_resource(_AngryPool(), CloseablePool)),
+    )
     monkeypatch.setattr(
         aioredis,
         "Redis",
@@ -444,7 +450,9 @@ def test_admitted_work_settles_before_any_resource_is_closed(owner):
         async def aclose(self) -> None:
             observations.append(done.is_set())
 
-    runtime = RedisRuntime(pool=_checked_resource(_Observer(), CloseablePool), client=_checked_resource(_Observer(), RuntimeClient), owner=owner)
+    runtime = RedisRuntime(
+        pool=_checked_resource(_Observer(), CloseablePool), client=_checked_resource(_Observer(), RuntimeClient), owner=owner
+    )
     handle = owner.submit(_operation)
     assert entered.wait(5)
 
@@ -485,7 +493,7 @@ def test_admission_and_submission_are_atomic_against_close(owner):
     for thread in threads:
         thread.join(20)
 
-    assert_threads_stopped(threads, 'threads still alive')
+    assert_threads_stopped(threads, "threads still alive")
     assert runtime.state is RedisRuntimeState.CLOSED
     # Either the submission genuinely won the race, or it was refused. What must never
     # happen is being admitted after the close transition and running afterwards.
@@ -554,9 +562,7 @@ def test_a_resource_timeout_is_not_reported_as_an_incomplete_shutdown(owner, fai
 
     assert len(observed) == 2
     for exc in observed:
-        assert not isinstance(exc, RedisRuntimeShutdownIncomplete), (
-            "a completed teardown failure was reported as an expired observation"
-        )
+        assert not isinstance(exc, RedisRuntimeShutdownIncomplete), "a completed teardown failure was reported as an expired observation"
         assert exc is failure, "the caller did not receive the original resource error"
 
     record = runtime.teardown_record
@@ -588,10 +594,14 @@ def test_concurrent_observers_both_receive_the_original_resource_timeout(owner):
     for thread in threads:
         thread.join(20)
 
-    assert_threads_stopped(threads, 'threads still alive')
+    assert_threads_stopped(threads, "threads still alive")
     assert len(seen) == 2
-    assert_no_offending_rows(seen, lambda exc: exc is not client.error, 'must hold for all: exc is client.error')
-    assert_no_offending_rows(seen, lambda exc: isinstance(exc, RedisRuntimeShutdownIncomplete), 'must hold for none: isinstance(exc, RedisRuntimeShutdownIncomplete)')
+    assert_no_offending_rows(seen, lambda exc: exc is not client.error, "must hold for all: exc is client.error")
+    assert_no_offending_rows(
+        seen,
+        lambda exc: isinstance(exc, RedisRuntimeShutdownIncomplete),
+        "must hold for none: isinstance(exc, RedisRuntimeShutdownIncomplete)",
+    )
 
 
 def test_a_genuinely_expired_observation_still_reports_incomplete_then_succeeds(owner):

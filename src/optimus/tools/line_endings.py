@@ -11,12 +11,15 @@ from typing import Literal
 WRITE_LINE_ENDINGS_MIXED = "WRITE_LINE_ENDINGS_MIXED"
 # #711: the fixed text after the refused WRITE's path; a shown copy finds a path that holds a space by its last LEAD.
 WRITE_LINE_ENDINGS_MIXED_LEAD = " has mixed line endings, which Optimus does not rewrite."
-WRITE_LINE_ENDINGS_MIXED_TAIL = f"{WRITE_LINE_ENDINGS_MIXED_LEAD} This WRITE did not change the file. No subsequent TEST directives from this plan ran."
+WRITE_LINE_ENDINGS_MIXED_TAIL = (
+    f"{WRITE_LINE_ENDINGS_MIXED_LEAD} This WRITE did not change the file. No subsequent TEST directives from this plan ran."
+)
 
 
 def write_line_endings_mixed_text(path: str) -> str:
     """The text a WRITE refused for mixed line endings shows (#410): the path first, then the fixed tail."""
     return f"{path}{WRITE_LINE_ENDINGS_MIXED_TAIL}"
+
 
 LineEndingStyle = Literal["lf", "crlf", "mixed", "none"]
 

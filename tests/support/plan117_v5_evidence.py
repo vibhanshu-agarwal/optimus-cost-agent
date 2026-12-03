@@ -159,7 +159,11 @@ def _closure(source_kind: str, report_ns: int) -> dict[str, Any]:
         "pid": 4242,
         "entrypoint_module": "optimus.acp.__main__",
         "entries": [
-            {"module_name": name, "source_relative_path": path, "sha256": spec_sha(source_kind) if name == "optimus.acp.spec" else sha(name.encode())}
+            {
+                "module_name": name,
+                "source_relative_path": path,
+                "sha256": spec_sha(source_kind) if name == "optimus.acp.spec" else sha(name.encode()),
+            }
             for name, path in sorted(contract.REQUIRED_MODULE_PATHS.items())
         ],
     }
@@ -204,7 +208,12 @@ def _checkpoint(arm_id: str, launch_id: str, ordinal: int, binding: str | None) 
         "label": f"after_{launch_id}",
         "copied_monotonic_ns": copied,
         "files": [
-            {"file_role": "main", "presence": "present", "path_role": f"database:{arm_id}:after_{launch_id}", "copy_sha256": sha(f"db/{arm_id}/{launch_id}".encode())},
+            {
+                "file_role": "main",
+                "presence": "present",
+                "path_role": f"database:{arm_id}:after_{launch_id}",
+                "copy_sha256": sha(f"db/{arm_id}/{launch_id}".encode()),
+            },
             {"file_role": "shm", "presence": "absent", "path_role": None, "copy_sha256": contract.EMPTY_BYTES_SHA256},
             {"file_role": "wal", "presence": "absent", "path_role": None, "copy_sha256": contract.EMPTY_BYTES_SHA256},
         ],
@@ -389,7 +398,9 @@ def add_reopen_load(document: dict[str, Any], arm_id: str, *, recount_after: boo
     wire = record["wire"]
     index = len(wire)
     wire.append(_event(index, "zed_to_agent", "request", method="session/load", request_id=9, session_id=_session(arm_id, "first")))
-    wire.append(_event(index + 1, "agent_to_zed", "response", request_id=9, response_sha256=_canonical_sha({}), result_bytes_sha256=sha(b"{}")))
+    wire.append(
+        _event(index + 1, "agent_to_zed", "response", request_id=9, response_sha256=_canonical_sha({}), result_bytes_sha256=sha(b"{}"))
+    )
     if recount_after:
         recount(record)
 

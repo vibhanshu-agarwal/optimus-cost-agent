@@ -203,6 +203,7 @@ def _abort(handle: object | None, staging_path: Path | None) -> None:
         with suppress(Exception):
             cleanup_private_path(staging_path)
 
+
 def _write_staging(staging_root: Path, artifact_role: str, payload: bytes) -> tuple[Path, int]:
     handle = create_private_staging_file(staging_root=staging_root, artifact_role=artifact_role)
     try:
@@ -251,7 +252,7 @@ def sanitize_json_artifact(
     )
     try:
         serialized = _dump_deterministic(sanitized.value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return _quarantine("json_serialize_failed", rule_counts=sanitized.rule_counts)
     hit, scan_counts = _serialized_scan_hit(
         serialized,
@@ -272,9 +273,7 @@ def sanitize_json_artifact(
     if path_hit:
         return _quarantine("final_scan_hit", rule_counts=counts)
     try:
-        staging_path, byte_size = _write_staging(
-            staging_root, artifact_role, serialized.encode("utf-8")
-        )
+        staging_path, byte_size = _write_staging(staging_root, artifact_role, serialized.encode("utf-8"))
     except PrivateFileError:
         return _quarantine("private_staging_failed", rule_counts=counts)
     return StructuredSanitizeResult(

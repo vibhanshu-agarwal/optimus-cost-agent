@@ -70,10 +70,22 @@ if _directory and not getattr(sys, "_main5_guard_activated", False):
             _ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
 
             class _BasicInformation(ctypes.Structure):
-                _fields_ = [("ExitStatus", ctypes.c_long), ("PebBaseAddress", ctypes.c_void_p), ("AffinityMask", ctypes.c_size_t),
-                            ("BasePriority", ctypes.c_long), ("UniqueProcessId", ctypes.c_size_t), ("InheritedFromUniqueProcessId", ctypes.c_size_t)]
+                _fields_ = [
+                    ("ExitStatus", ctypes.c_long),
+                    ("PebBaseAddress", ctypes.c_void_p),
+                    ("AffinityMask", ctypes.c_size_t),
+                    ("BasePriority", ctypes.c_long),
+                    ("UniqueProcessId", ctypes.c_size_t),
+                    ("InheritedFromUniqueProcessId", ctypes.c_size_t),
+                ]
 
-            _ntdll.NtQueryInformationProcess.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG))
+            _ntdll.NtQueryInformationProcess.argtypes = (
+                wintypes.HANDLE,
+                ctypes.c_int,
+                ctypes.c_void_p,
+                wintypes.ULONG,
+                ctypes.POINTER(wintypes.ULONG),
+            )
             _ntdll.NtQueryInformationProcess.restype = ctypes.c_long
 
             def _own_creation_time():
@@ -87,7 +99,9 @@ if _directory and not getattr(sys, "_main5_guard_activated", False):
                 try:
                     created = _creation_time(handle)
                     information, returned = _BasicInformation(), wintypes.ULONG(0)
-                    status = _ntdll.NtQueryInformationProcess(handle, 0, ctypes.byref(information), ctypes.sizeof(information), ctypes.byref(returned))
+                    status = _ntdll.NtQueryInformationProcess(
+                        handle, 0, ctypes.byref(information), ctypes.sizeof(information), ctypes.byref(returned)
+                    )
                     return created, (int(information.InheritedFromUniqueProcessId) if status == 0 else None)
                 finally:
                     _kernel32.CloseHandle(handle)
@@ -95,11 +109,12 @@ if _directory and not getattr(sys, "_main5_guard_activated", False):
             def _launched_creation_time(process):
                 return _creation_time(process._handle)  # noqa: SLF001 - the handle Popen holds on the child
         else:
+
             def _stat_fields(pid):
                 try:
                     with open(f"/proc/{pid}/stat", encoding="utf-8") as stream:
                         return stream.read().rsplit(")", 1)[1].split()
-                except (OSError, IndexError):
+                except OSError, IndexError:
                     return None
 
             def _start_ticks(pid):
@@ -107,7 +122,7 @@ if _directory and not getattr(sys, "_main5_guard_activated", False):
                 fields = _stat_fields(pid)
                 try:
                     return int(fields[19]) if fields else None
-                except (ValueError, IndexError):
+                except ValueError, IndexError:
                     return None
 
             def _own_creation_time():
@@ -117,7 +132,7 @@ if _directory and not getattr(sys, "_main5_guard_activated", False):
                 fields = _stat_fields(pid)
                 try:
                     return (int(fields[19]), int(fields[1])) if fields else (None, None)
-                except (ValueError, IndexError):
+                except ValueError, IndexError:
                     return None, None
 
             def _launched_creation_time(process):
@@ -182,7 +197,7 @@ if _directory and not getattr(sys, "_main5_guard_activated", False):
                 name = frame.f_code.co_filename.replace("\\", "/")
                 marker = name.find("/tests/")
                 if marker >= 0 and "/tests/support/child_census/" not in name:
-                    return name[marker + 1:], frame.f_code.co_name, frame.f_lineno
+                    return name[marker + 1 :], frame.f_code.co_name, frame.f_lineno
                 frame = frame.f_back
             return None, None, None
 
@@ -201,9 +216,14 @@ if _directory and not getattr(sys, "_main5_guard_activated", False):
                 file, function, line = _launch_site()
                 program = args[0] if isinstance(args, (list, tuple)) and args else args
                 fields = dict(
-                    launch=_launches[0], site_file=file, site_function=function, site_line=line,
-                    hook_env=bool(effective.get("OPTIMUS_TEST_CHILD_CENSUS_DIR")) and "child_census" in str(effective.get("PYTHONPATH", "")),
-                    program=os.path.basename(str(program))[:80], launching_test=os.environ.get("PYTEST_CURRENT_TEST", "")[:300],
+                    launch=_launches[0],
+                    site_file=file,
+                    site_function=function,
+                    site_line=line,
+                    hook_env=bool(effective.get("OPTIMUS_TEST_CHILD_CENSUS_DIR"))
+                    and "child_census" in str(effective.get("PYTHONPATH", "")),
+                    program=os.path.basename(str(program))[:80],
+                    launching_test=os.environ.get("PYTEST_CURRENT_TEST", "")[:300],
                 )
             except Exception:  # noqa: BLE001 - never change the launch
                 pass
@@ -221,11 +241,23 @@ if _directory and not getattr(sys, "_main5_guard_activated", False):
         subprocess.Popen.__init__ = _init
         sys.meta_path.insert(0, _Finder())
         _chain = _ancestors()
-        _note("start", base_interpreter=sys.prefix == sys.base_prefix, armed=True, creation_time=_own_creation_time(),
-              ppid=os.getppid(), parent_creation_time=_chain[0]["creation_time"] if _chain else None, ancestors=_chain)
-        atexit.register(lambda: _note(
-            "end", is_pytest="pytest" in sys.modules, trusted_paths_imported=_TARGET in sys.modules,
-            real_adapter_calls=_calls[0], script=os.path.basename(sys.argv[0]) if sys.argv and sys.argv[0] not in ("-c", "-m") else (sys.argv[0] if sys.argv else ""),
-        ))
+        _note(
+            "start",
+            base_interpreter=sys.prefix == sys.base_prefix,
+            armed=True,
+            creation_time=_own_creation_time(),
+            ppid=os.getppid(),
+            parent_creation_time=_chain[0]["creation_time"] if _chain else None,
+            ancestors=_chain,
+        )
+        atexit.register(
+            lambda: _note(
+                "end",
+                is_pytest="pytest" in sys.modules,
+                trusted_paths_imported=_TARGET in sys.modules,
+                real_adapter_calls=_calls[0],
+                script=os.path.basename(sys.argv[0]) if sys.argv and sys.argv[0] not in ("-c", "-m") else (sys.argv[0] if sys.argv else ""),
+            )
+        )
     except Exception:  # noqa: BLE001 - an observer must never change the observed process
         pass

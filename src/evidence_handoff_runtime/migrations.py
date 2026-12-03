@@ -138,13 +138,9 @@ def _split_sql_statements(sql: str) -> list[str]:
             continue
         if ch == ";" and not in_dollar and not in_single:
             statement = "".join(buffer).strip()
-            if statement and not all(
-                line.strip().startswith("--") or not line.strip() for line in statement.splitlines()
-            ):
+            if statement and not all(line.strip().startswith("--") or not line.strip() for line in statement.splitlines()):
                 # Drop pure-comment lines but keep SQL.
-                cleaned_lines = [
-                    line for line in statement.splitlines() if line.strip() and not line.strip().startswith("--")
-                ]
+                cleaned_lines = [line for line in statement.splitlines() if line.strip() and not line.strip().startswith("--")]
                 cleaned = "\n".join(cleaned_lines).strip()
                 if cleaned:
                     statements.append(cleaned)
@@ -155,9 +151,7 @@ def _split_sql_statements(sql: str) -> list[str]:
         i += 1
     trailing = "".join(buffer).strip()
     if trailing:
-        cleaned_lines = [
-            line for line in trailing.splitlines() if line.strip() and not line.strip().startswith("--")
-        ]
+        cleaned_lines = [line for line in trailing.splitlines() if line.strip() and not line.strip().startswith("--")]
         cleaned = "\n".join(cleaned_lines).strip()
         if cleaned:
             statements.append(cleaned)

@@ -117,8 +117,14 @@ def test_custom_diagnostic_limits_keep_recent_results_and_log_evicted_failures(c
         raise OSError("synthetic-private-sink-message")
 
     exporter = RecordingExporter()
-    fanout = TelemetryFanout(jsonl_writer=FailingWriter(), redis_sink=fail_redis, gateway_exporter=exporter,
-                             batch_size=1, delivery_result_limit=2, local_sink_failure_limit=3)
+    fanout = TelemetryFanout(
+        jsonl_writer=FailingWriter(),
+        redis_sink=fail_redis,
+        gateway_exporter=exporter,
+        batch_size=1,
+        delivery_result_limit=2,
+        local_sink_failure_limit=3,
+    )
     original_list = fanout.delivery_results
     with caplog.at_level(logging.WARNING, logger="optimus.telemetry.fanout"):
         for index in range(4):
@@ -127,7 +133,9 @@ def test_custom_diagnostic_limits_keep_recent_results_and_log_evicted_failures(c
     assert [result.trace_batch_id for result in fanout.delivery_results] == ["batch-3", "batch-4"]
     assert fanout.delivery_results_dropped == 2
     assert [(failure.sink, failure.exception_type) for failure in fanout.local_sink_failures] == [
-        ("redis", "OSError"), ("jsonl", "RuntimeError"), ("redis", "OSError"),
+        ("redis", "OSError"),
+        ("jsonl", "RuntimeError"),
+        ("redis", "OSError"),
     ]
     assert fanout.local_sink_failures_dropped == 5
     assert len(exporter.batches) == 4

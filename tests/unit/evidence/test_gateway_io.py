@@ -157,9 +157,7 @@ def test_parse_web_search_envelope_rejects_missing_gateway_usage():
 
 
 def test_parse_web_search_envelope_wraps_malformed_result_as_gateway_response_error():
-    body = _search_envelope_body(
-        result={"results": [{"title": "Bad", "url": "not-a-url", "snippet": "bad"}]}
-    )
+    body = _search_envelope_body(result={"results": [{"title": "Bad", "url": "not-a-url", "snippet": "bad"}]})
 
     with pytest.raises(GatewayResponseError, match="url") as exc_info:
         parse_web_search_envelope(body)

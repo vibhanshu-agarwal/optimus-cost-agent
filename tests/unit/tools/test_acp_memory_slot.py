@@ -32,8 +32,9 @@ class _Keyring:
 def slot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Slot:
     from optimus.acp import operator_paths
 
-    monkeypatch.setattr(operator_paths, "resolve_trusted_operator_roots",
-                        lambda **_kwargs: SimpleNamespace(approval_runtime_root=tmp_path / "locks"))
+    monkeypatch.setattr(
+        operator_paths, "resolve_trusted_operator_roots", lambda **_kwargs: SimpleNamespace(approval_runtime_root=tmp_path / "locks")
+    )
     return prepare(tmp_path / "slot3", index=3, scripts_dir=tmp_path / "scripts")
 
 
@@ -49,7 +50,12 @@ def test_add_memory_writes_the_slot_s_own_store_and_ledger_and_marks_it(slot: Sl
     services = sorted(service for service, _name in keyring.entries)
     assert services == sorted([STORE_SERVICE, LEDGER_SERVICE])  # exactly two keyring entries, one in each Gateway namespace
     assert keyring.get_password(LEDGER_SERVICE, ledger.credential_name)
-    written = [Path(report["memory_store"]), memory_store_root(slot.config_root) / "users.acl", Path(report["accounting"]), slot.root / "slot.json"]
+    written = [
+        Path(report["memory_store"]),
+        memory_store_root(slot.config_root) / "users.acl",
+        Path(report["accounting"]),
+        slot.root / "slot.json",
+    ]
     text = "".join(path.read_text(encoding="utf-8") for path in written if path.exists())
     assert not any(password in text for password in keyring.entries.values())  # no password reaches a file
     again = Slot.load(slot.root)
@@ -106,8 +112,15 @@ def test_a_container_that_is_not_the_slot_s_own_is_never_started_or_stopped(slot
     keyring.delete_password = lambda service, name: keyring.entries.pop((service, name))  # type: ignore[attr-defined]
     ms.add_memory(slot, keyring_backend=keyring)
     memory = Slot.load(slot.root)
-    foreign = json.dumps([{"Config": {"Image": "postgres:17"}, "HostConfig": {"PortBindings": {"5432/tcp": [{"HostIp": "0.0.0.0", "HostPort": "18884"}]}},
-                           "Mounts": [{"Destination": "/var/lib/postgresql/data", "Name": "other"}]}])
+    foreign = json.dumps(
+        [
+            {
+                "Config": {"Image": "postgres:17"},
+                "HostConfig": {"PortBindings": {"5432/tcp": [{"HostIp": "0.0.0.0", "HostPort": "18884"}]}},
+                "Mounts": [{"Destination": "/var/lib/postgresql/data", "Name": "other"}],
+            }
+        ]
+    )
     calls: list[tuple[str, ...]] = []
 
     def docker(*args: str, **_kw: Any) -> Any:
@@ -142,9 +155,16 @@ def test_an_inspection_failure_or_a_failed_stop_never_reads_as_success(slot: Slo
     with pytest.raises(SlotError, match="could not inspect"):
         ms.ledger_down(memory)
     assert all(a[0] == "inspect" for a in calls)
-    own = json.dumps([{"Config": {"Image": ms.LEDGER_IMAGE}, "State": {"Running": True},
-                       "HostConfig": {"PortBindings": {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18884"}]}},
-                       "Mounts": [{"Destination": "/var/lib/postgresql/data", "Name": "acp-suite-ledger-slot3-data"}]}])
+    own = json.dumps(
+        [
+            {
+                "Config": {"Image": ms.LEDGER_IMAGE},
+                "State": {"Running": True},
+                "HostConfig": {"PortBindings": {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18884"}]}},
+                "Mounts": [{"Destination": "/var/lib/postgresql/data", "Name": "acp-suite-ledger-slot3-data"}],
+            }
+        ]
+    )
 
     def stop_refused(*args: str, **_kw: Any) -> Any:
         if args[0] == "inspect":
@@ -156,13 +176,13 @@ def test_an_inspection_failure_or_a_failed_stop_never_reads_as_success(slot: Slo
         ms.ledger_down(memory)
 
 
-
 def test_a_docker_call_that_times_out_or_cannot_start_raises_slot_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """Codex CP3 resume #3, minor 2: the acpx run catches SlotError to keep its failure manifest, so a Docker timeout or a
     missing executable reaches it as one."""
     import subprocess
 
     for failure in (subprocess.TimeoutExpired(["docker"], 1), FileNotFoundError("docker")):
+
         def run(*_args: Any, _failure: BaseException = failure, **_kwargs: Any) -> Any:
             raise _failure
 

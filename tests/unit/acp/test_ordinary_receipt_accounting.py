@@ -61,7 +61,9 @@ class ScriptedTransport:
         usage = {"gateway_request_id": f"gw-s{n}", "provider": "openrouter", "billing_units": 1, "cost_usd": str(COST)}
         if behaviour == "charged-failure":
             raise GatewayHttpError(
-                502, "failed", gateway_usage=GatewayUsage(gateway_request_id=f"gw-s{n}", provider="openrouter", billing_units=1, cost_usd=COST)
+                502,
+                "failed",
+                gateway_usage=GatewayUsage(gateway_request_id=f"gw-s{n}", provider="openrouter", billing_units=1, cost_usd=COST),
             )
         if behaviour == "lost":
             raise ConnectionResetError("reset after send")
@@ -188,7 +190,9 @@ def _summarize(gateway: InProcessGateway):
 def _answer(gateway: InProcessGateway, tmp_path):
     shipped = trusted_snapshot()
     assert shipped is not None
-    binder = ordinary_route_policy(snapshot=shipped, model_id=HAIKU, shared_secret=SHARED_SECRET).capture(session_id="s", turn_seq=3, deliver_notice=lambda text: True)
+    binder = ordinary_route_policy(snapshot=shipped, model_id=HAIKU, shared_secret=SHARED_SECRET).capture(
+        session_id="s", turn_seq=3, deliver_notice=lambda text: True
+    )
     receipts: list[StageReceipt] = []
     result = AgentRunner(gateway_client=_gateway_client(gateway), model=HAIKU).run(
         _request(tmp_path, ExecutionMode.CHAT, task="A question?"), stage_receipts=receipts.append, route_binder=binder

@@ -1,4 +1,3 @@
-
 import subprocess
 
 import pytest
@@ -78,9 +77,18 @@ def test_a_guarded_write_carries_its_relative_path_outside_every_serialized_form
 
     assert call.written_path == "src/new.py" and (tmp_path / "src" / "new.py").read_text(encoding="utf-8") == "x = 1\n"
     assert "written_path" not in call.model_dump() and "written_path" not in call.model_dump_json()
-    assert toolbox.run_tests.__name__ and AgentToolbox.for_workspace(
-        workspace_root=tmp_path, context=approved_context(), run_id="run-1",
-        shell_runner=lambda command: subprocess.CompletedProcess(command, 0, "", "")).run_tests(("pytest",)).written_path is None
+    assert (
+        toolbox.run_tests.__name__
+        and AgentToolbox.for_workspace(
+            workspace_root=tmp_path,
+            context=approved_context(),
+            run_id="run-1",
+            shell_runner=lambda command: subprocess.CompletedProcess(command, 0, "", ""),
+        )
+        .run_tests(("pytest",))
+        .written_path
+        is None
+    )
 
 
 def test_toolbox_mcp_methods_exist_and_return_audit_only_tool_call(tmp_path):

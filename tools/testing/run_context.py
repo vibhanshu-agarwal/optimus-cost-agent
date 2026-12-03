@@ -37,11 +37,27 @@ LIVE = "LIVE"
 # replaced from the command line, the environment or another config file, so it is never the
 # comparator. A guardrail test keeps this list equal to the repository's pyproject.toml.
 EXCLUDED_BY_DEFAULT = (
-    "requires_redis", "requires_gateway", "requires_mcp_http", "requires_mcp_stdio", "e2e", "requires_live_gateway",
-    "requires_phoenix", "requires_os_keyring", "requires_os_keyring_write", "requires_acpx", "requires_zed",
-    "requires_windows_desktop", "evidence_investigation", "requires_evidence_handoff_postgres",
-    "requires_evidence_handoff_service", "requires_real_agents", "requires_plan12_probe_redis", "requires_plan12_capture_postgres",
-    "requires_plan12_index_redis", "requires_plan12_memory_redis", "requires_plan12_m6_stores",
+    "requires_redis",
+    "requires_gateway",
+    "requires_mcp_http",
+    "requires_mcp_stdio",
+    "e2e",
+    "requires_live_gateway",
+    "requires_phoenix",
+    "requires_os_keyring",
+    "requires_os_keyring_write",
+    "requires_acpx",
+    "requires_zed",
+    "requires_windows_desktop",
+    "evidence_investigation",
+    "requires_evidence_handoff_postgres",
+    "requires_evidence_handoff_service",
+    "requires_real_agents",
+    "requires_plan12_probe_redis",
+    "requires_plan12_capture_postgres",
+    "requires_plan12_index_redis",
+    "requires_plan12_memory_redis",
+    "requires_plan12_m6_stores",
 )
 APPROVED_DEFAULT_MARKER_EXPRESSION = " and ".join(f"not {name}" for name in EXCLUDED_BY_DEFAULT)
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -73,16 +89,26 @@ class RunContext:
     started_monotonic: float = 0.0
     started_wall: float = 0.0
     facts: dict[str, object] = field(default_factory=dict)
-    counts: dict[str, int] = field(default_factory=lambda: {
-        "nodes": 0, "phases": 0, "samples": 0, "selected": 0, "deselected": 0, "collection_errors": 0,
-        "recording_errors": 0, "deferred_appends": 0,
-    })
+    counts: dict[str, int] = field(
+        default_factory=lambda: {
+            "nodes": 0,
+            "phases": 0,
+            "samples": 0,
+            "selected": 0,
+            "deselected": 0,
+            "collection_errors": 0,
+            "recording_errors": 0,
+            "deferred_appends": 0,
+        }
+    )
     truncated: bool = False
     last_sample: float = 0.0
     ceilings: dict[str, int] = field(default_factory=lambda: dict(MAX_STREAM_RECORDS))
     pending: dict[str, list[dict[str, object]]] = field(default_factory=lambda: {"nodes": [], "phases": [], "samples": []})
     # What each stream should hold, for the terminal read-back: a digest of every entry, in order.
-    ledger: dict[str, object] = field(default_factory=lambda: {"nodes": hashlib.sha256(), "phases": hashlib.sha256(), "samples": hashlib.sha256()})
+    ledger: dict[str, object] = field(
+        default_factory=lambda: {"nodes": hashlib.sha256(), "phases": hashlib.sha256(), "samples": hashlib.sha256()}
+    )
     selection: object = field(default_factory=hashlib.sha256)
     # True once this run's own registry announcement has been removed.
     registry_withdrawn: bool = False
@@ -143,8 +169,7 @@ def classify(config: object) -> tuple[str, str]:
 
 def _identity(identity: native.ProcessIdentity) -> dict[str, object]:
     image = identity.image if identity.image is not None and records.IMAGE.fullmatch(identity.image) else None
-    return {"pid": identity.pid, "creation_time": identity.creation_time, "image": image, "error": identity.error,
-            "live": identity.live}
+    return {"pid": identity.pid, "creation_time": identity.creation_time, "image": image, "error": identity.error, "live": identity.live}
 
 
 def _bounded(value: str | None, pattern: object) -> str | None:
@@ -246,17 +271,23 @@ def start_run(config: object) -> RunContext:
         import pytest
 
         raise pytest.UsageError(
-            "test-run-context: this interpreter already started an active default run; "
-            "start this selection in a separate interpreter"
+            "test-run-context: this interpreter already started an active default run; start this selection in a separate interpreter"
         )
     _sessions_started += 1
     worktree = Path(str(config.rootpath))  # type: ignore[attr-defined]
     run_id = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S}-{os.getpid()}-{secrets.token_hex(3)}"
     branch, head = _git_identity(worktree)
     context = RunContext(
-        run_id=run_id, mode=mode, reason=reason, record_dir=worktree / "tmp" / "test-runs" / run_id,
-        started_utc=datetime.now(timezone.utc).isoformat(), worktree=str(worktree), branch=branch, head=head,
-        declared_agent=_declared_agent(branch), session_index=_sessions_started,
+        run_id=run_id,
+        mode=mode,
+        reason=reason,
+        record_dir=worktree / "tmp" / "test-runs" / run_id,
+        started_utc=datetime.now(timezone.utc).isoformat(),
+        worktree=str(worktree),
+        branch=branch,
+        head=head,
+        declared_agent=_declared_agent(branch),
+        session_index=_sessions_started,
     )
     if native.supported():
         context.root = _identity(native.current_identity())
@@ -264,8 +295,14 @@ def start_run(config: object) -> RunContext:
         context.parent_run = {"status": "same_interpreter"} if enrolled_before else _discover_parent_run(run_id)
         if mode == ACTIVE:
             owner = native.enroll(run_id)
-            context.native = {"supported": True, "attempted": True, "valid": owner.valid, "job_name": owner.name,
-                              "reused_from_earlier_session": enrolled_before, **owner.facts}
+            context.native = {
+                "supported": True,
+                "attempted": True,
+                "valid": owner.valid,
+                "job_name": owner.name,
+                "reused_from_earlier_session": enrolled_before,
+                **owner.facts,
+            }
         else:
             context.native = {"supported": True, "attempted": False, "enrolled": False}
     else:
@@ -302,9 +339,12 @@ def _session_facts(worktree: Path) -> dict[str, object]:
     import pytest
 
     return {
-        "python": ".".join(str(part) for part in sys.version_info[:3]), "pytest": _bounded_version(pytest.__version__),
-        "lock_sha256": _file_digest(worktree / "uv.lock"), "config_sha256": _file_digest(worktree / "pyproject.toml"),
-        "protected_roots": len(guard.protected_roots()), "protection": guard.protection(),
+        "python": ".".join(str(part) for part in sys.version_info[:3]),
+        "pytest": _bounded_version(pytest.__version__),
+        "lock_sha256": _file_digest(worktree / "uv.lock"),
+        "config_sha256": _file_digest(worktree / "pyproject.toml"),
+        "protected_roots": len(guard.protected_roots()),
+        "protection": guard.protection(),
     }
 
 
@@ -386,8 +426,12 @@ def _read_back(context: RunContext) -> tuple[bool, dict[str, str]]:
         digest = hashlib.sha256()
         for line in stored:
             digest.update(line)
-        matches = how == "ok" and refused == 0 and len(entries) == len(stored) == context.counts[stream] \
-            and digest.digest() == context.ledger[stream].digest()  # type: ignore[attr-defined]
+        matches = (
+            how == "ok"
+            and refused == 0
+            and len(entries) == len(stored) == context.counts[stream]
+            and digest.digest() == context.ledger[stream].digest()
+        )  # type: ignore[attr-defined]
         status[stream] = "matches" if matches else how if how != "ok" else "differs"
         reconciled = reconciled and matches
     return reconciled, status
@@ -403,7 +447,7 @@ def record_collection(context: RunContext, selected: list[str], deselected: list
     for nodeid in sorted(selected):
         context.selection.update(_node(nodeid).encode("ascii"))  # type: ignore[attr-defined]
     for start in range(0, len(entries), 2000):
-        _append(context, "nodes", entries[start:start + 2000])
+        _append(context, "nodes", entries[start : start + 2000])
 
 
 def record_collection_error(context: RunContext) -> None:
@@ -414,7 +458,9 @@ def record_phase(context: RunContext, report: object) -> None:
     """Keep one test phase, then take a sample if one is due. Runs synchronously; never raises."""
     try:
         entry: dict[str, object] = {
-            "node": _node(str(report.nodeid)), "when": str(report.when), "outcome": str(report.outcome),  # type: ignore[attr-defined]
+            "node": _node(str(report.nodeid)),
+            "when": str(report.when),
+            "outcome": str(report.outcome),  # type: ignore[attr-defined]
             "at": round(max(0.0, float(getattr(report, "start", context.started_wall)) - context.started_wall), 6),
             "seconds": round(max(0.0, float(getattr(report, "duration", 0.0))), 6),
         }
@@ -451,7 +497,7 @@ def process_end_status(pid: int, creation_time: int | None) -> tuple[str, str]:
 def _end_status(pid: int, creation_time: int | None) -> tuple[str, str, native.ProcessIdentity | None]:
     """`process_end_status` plus the identity it read, so a caller never opens the process twice."""
     if not native.supported():
-        return ((ENDED, "proc_absent", None) if not Path(f"/proc/{pid}").exists() else (UNKNOWN, "proc_present", None))
+        return (ENDED, "proc_absent", None) if not Path(f"/proc/{pid}").exists() else (UNKNOWN, "proc_present", None)
     if not _whole_number(creation_time):
         return UNKNOWN, "incomplete_identity", None
     identity = native.process_identity(pid)
@@ -503,10 +549,14 @@ def other_runs(run_id: str) -> tuple[list[dict[str, object]], int, str, int]:
         if len(listed) >= records.MAX_OTHER_RUNS:
             extra += 1
             continue
-        listed.append({
-            "run_id": entry["run_id"], "relation": relation, "declared_agent": entry.get("declared_agent"),
-            "worktree": entry.get("worktree"),
-        })
+        listed.append(
+            {
+                "run_id": entry["run_id"],
+                "relation": relation,
+                "declared_agent": entry.get("declared_agent"),
+                "worktree": entry.get("worktree"),
+            }
+        )
     return listed, extra, registry, ended
 
 
@@ -522,7 +572,10 @@ def sample_run(context: RunContext, checkpoint: str) -> None:
         entry: dict[str, object] = {
             "at": round(now - context.started_monotonic, 3),
             "gap": round(now - (context.last_sample or context.started_monotonic), 3),
-            "checkpoint": checkpoint, "others": others, "others_not_listed": extra, "others_ended": ended,
+            "checkpoint": checkpoint,
+            "others": others,
+            "others_not_listed": extra,
+            "others_ended": ended,
             "registry": registry,
         }
         if context.native.get("enrolled"):
@@ -536,17 +589,27 @@ def sample_run(context: RunContext, checkpoint: str) -> None:
 def _payload(context: RunContext, *, checkpoint: str) -> dict[str, object]:
     """The record for one checkpoint. Checkout-derived text that is not fit to persist is withheld by name."""
     text = {
-        "worktree": _bounded(context.worktree, records.WORKTREE), "branch": _bounded(context.branch, records.BRANCH),
-        "head": _bounded(context.head, records.COMMIT), "declared_agent": _bounded(context.declared_agent, records.AGENT),
+        "worktree": _bounded(context.worktree, records.WORKTREE),
+        "branch": _bounded(context.branch, records.BRANCH),
+        "head": _bounded(context.head, records.COMMIT),
+        "declared_agent": _bounded(context.declared_agent, records.AGENT),
     }
-    supplied = {"worktree": context.worktree, "branch": context.branch, "head": context.head,
-                "declared_agent": context.declared_agent}
+    supplied = {"worktree": context.worktree, "branch": context.branch, "head": context.head, "declared_agent": context.declared_agent}
     payload: dict[str, object] = {
-        "checkpoint": checkpoint, "run_id": context.run_id, "mode": context.mode, "reason": context.reason,
-        "session_index": context.session_index, "started_utc": context.started_utc, **text,
+        "checkpoint": checkpoint,
+        "run_id": context.run_id,
+        "mode": context.mode,
+        "reason": context.reason,
+        "session_index": context.session_index,
+        "started_utc": context.started_utc,
+        **text,
         "withheld": sorted(name for name, value in text.items() if value is None and supplied[name] is not None),
-        "platform": sys.platform, "root": context.root, "parent_run": context.parent_run, "native": context.native,
-        "guard_mode": context.guard_mode, **context.facts,
+        "platform": sys.platform,
+        "root": context.root,
+        "parent_run": context.parent_run,
+        "native": context.native,
+        "guard_mode": context.guard_mode,
+        **context.facts,
     }
     if context.root_parent:
         payload["root_parent"] = context.root_parent
@@ -566,20 +629,35 @@ def _audit_fields(audit: dict[str, Any]) -> dict[str, object]:
     return {
         "audit_depth": audit["depth"],
         "audit_budgets": [
-            {"entry": item["entry"], "depth": item["depth"], "repeats": item["repeats"], "full_repeats": item["full_repeats"],
-             "node": _node(str(item["nodeid"])), "label": _label(str(item["nodeid"]))}
+            {
+                "entry": item["entry"],
+                "depth": item["depth"],
+                "repeats": item["repeats"],
+                "full_repeats": item["full_repeats"],
+                "node": _node(str(item["nodeid"])),
+                "label": _label(str(item["nodeid"])),
+            }
             for item in audit["budgets"]
         ],
         "audit_reuse": [
-            {"entry": item["entry"], "node": _node(str(item["nodeid"])), "label": _label(str(item["nodeid"])),
-             "from_node": _node(str(item["from_nodeid"])), "from_label": _label(str(item["from_nodeid"]))}
+            {
+                "entry": item["entry"],
+                "node": _node(str(item["nodeid"])),
+                "label": _label(str(item["nodeid"])),
+                "from_node": _node(str(item["from_nodeid"])),
+                "from_label": _label(str(item["from_nodeid"])),
+            }
             for item in audit["reused"]
         ],
     }
 
 
 def finish_run(
-    context: RunContext, exit_status: int, *, audit: dict[str, Any] | None = None, xdist: dict[str, Any] | None = None,
+    context: RunContext,
+    exit_status: int,
+    *,
+    audit: dict[str, Any] | None = None,
+    xdist: dict[str, Any] | None = None,
 ) -> dict[str, object]:
     """Withdraw the announcement, then write the terminal record. The job handle is deliberately
     kept until the interpreter exits. `audit` is the session's effective audit depth, the budgets its tests
@@ -680,19 +758,33 @@ def _terminal(context: RunContext, exit_status: int) -> dict[str, object]:
         identities, error = native.members()
         # `complete` is True only when every listed member's identity was actually read.
         final["members"] = (
-            {"ok": True, "complete": all(identity.creation_time is not None for identity in identities),
-             "identities": [_identity(identity) for identity in identities]}
-            if identities is not None else {"ok": False, "complete": False, "error": error}
+            {
+                "ok": True,
+                "complete": all(identity.creation_time is not None for identity in identities),
+                "identities": [_identity(identity) for identity in identities],
+            }
+            if identities is not None
+            else {"ok": False, "complete": False, "error": error}
         )
     counts = context.counts
-    final.update({
-        "selected": counts["selected"], "deselected": counts["deselected"], "collection_errors": counts["collection_errors"],
-        "selection_sha256": context.selection.hexdigest(),  # type: ignore[attr-defined]
-        "streams": {"nodes": counts["nodes"], "phases": counts["phases"], "samples": counts["samples"],
-                    "truncated": context.truncated, "reconciled": reconciled, "read_back": read_back},
-        "deferred_appends": counts["deferred_appends"],
-        "last_sample_at": round(max(0.0, context.last_sample - context.started_monotonic), 3),
-    })
+    final.update(
+        {
+            "selected": counts["selected"],
+            "deselected": counts["deselected"],
+            "collection_errors": counts["collection_errors"],
+            "selection_sha256": context.selection.hexdigest(),  # type: ignore[attr-defined]
+            "streams": {
+                "nodes": counts["nodes"],
+                "phases": counts["phases"],
+                "samples": counts["samples"],
+                "truncated": context.truncated,
+                "reconciled": reconciled,
+                "read_back": read_back,
+            },
+            "deferred_appends": counts["deferred_appends"],
+            "last_sample_at": round(max(0.0, context.last_sample - context.started_monotonic), 3),
+        }
+    )
     return final
 
 
@@ -708,8 +800,11 @@ def summary_line(context: RunContext, final: dict[str, object] | None) -> str:
     if context.native.get("enrolled"):
         accounting = (final or {}).get("accounting") or {}
         processes = accounting.get("total_processes") if isinstance(accounting, dict) and accounting.get("ok") else "QUERY_FAILED"
-        parts += [f"native={'valid' if context.native.get('valid') else 'INVALID'}", f"job={context.native.get('job_name')}",
-                  f"processes={processes}"]
+        parts += [
+            f"native={'valid' if context.native.get('valid') else 'INVALID'}",
+            f"job={context.native.get('job_name')}",
+            f"processes={processes}",
+        ]
     elif context.native.get("attempted"):
         # Enrolment was tried and did not hold: no job and no process count are claimed.
         parts.append("native=INVALID")
@@ -722,8 +817,11 @@ def summary_line(context: RunContext, final: dict[str, object] | None) -> str:
         parts.append(f"protection={context.facts.get('protection')}")
     if final is not None:
         streams = final.get("streams") or {}
-        parts += [f"records={final.get('completeness')}", f"phases={streams.get('phases') if isinstance(streams, dict) else 0}",
-                  f"exit={final.get('exit_status')}"]
+        parts += [
+            f"records={final.get('completeness')}",
+            f"phases={streams.get('phases') if isinstance(streams, dict) else 0}",
+            f"exit={final.get('exit_status')}",
+        ]
         xdist = final.get("xdist")
         if isinstance(xdist, dict):
             parts.append(f"xdist={xdist.get('verdict')}:workers={xdist.get('workers')}:{xdist.get('capability')}")

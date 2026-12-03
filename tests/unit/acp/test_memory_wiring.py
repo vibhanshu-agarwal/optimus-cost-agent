@@ -73,11 +73,17 @@ class MemoryRunner(Runner):
         return super().run(request, **kwargs)
 
 
-def _adapter(tmp_path: Path, factory: Any, *, runner: MemoryRunner | None = None, attached: bool = True) -> tuple[AcpDuplexAdapter, RecordingOutboundChannel]:
+def _adapter(
+    tmp_path: Path, factory: Any, *, runner: MemoryRunner | None = None, attached: bool = True
+) -> tuple[AcpDuplexAdapter, RecordingOutboundChannel]:
     outbound = RecordingOutboundChannel()
     adapter = AcpDuplexAdapter(
-        runner=checked_agent_runner(runner or MemoryRunner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound,
-        context_attachment=make_attachment() if attached else None, memory_factory=factory,
+        runner=checked_agent_runner(runner or MemoryRunner()),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+        context_attachment=make_attachment() if attached else None,
+        memory_factory=factory,
     )
     return adapter, outbound
 
@@ -155,7 +161,11 @@ def test_the_status_line_shows_only_when_the_state_changes(tmp_path: Path) -> No
         session.state = "Context index: ready, 9 of 9 files."
         await _chat(adapter, session_id, "p4")
         shown = [text for text in _texts(outbound) if text.startswith("Context index")]
-        assert shown == ["Context index: building, nothing published yet. This turn uses today's context.\n\n", "Context index: building, 1 of 9 files.\n\n", "Context index: ready, 9 of 9 files.\n\n"]
+        assert shown == [
+            "Context index: building, nothing published yet. This turn uses today's context.\n\n",
+            "Context index: building, 1 of 9 files.\n\n",
+            "Context index: ready, 9 of 9 files.\n\n",
+        ]
 
     asyncio.run(scenario())
 
@@ -180,7 +190,9 @@ class _Blocked(FakeSession):
 
 
 @pytest.mark.parametrize("where", ["turn", "status"])
-def test_a_blocked_index_never_holds_a_turn_and_its_late_answer_is_dropped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+def test_a_blocked_index_never_holds_a_turn_and_its_late_answer_is_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
     """Two real prompts hung for 150 s with no line at all, and nothing bounded this wait."""
     monkeypatch.setattr(spec, "MEMORY_PREPARE_SECONDS", 0.05)
 
@@ -201,7 +213,9 @@ def test_a_blocked_index_never_holds_a_turn_and_its_late_answer_is_dropped(tmp_p
         await _chat(adapter, session_id, "p3")
         assert session.calls == 2 and runner.packers[2].memory is session.turns[-1]
         assert [text for text in _texts(outbound) if text.startswith("Context index")] == [
-            spec.INDEX_NOT_ANSWERING_NOTICE + "\n\n", "Context index: building, 1 of 9 files.\n\n"]
+            spec.INDEX_NOT_ANSWERING_NOTICE + "\n\n",
+            "Context index: building, 1 of 9 files.\n\n",
+        ]
 
     asyncio.run(scenario())
 
@@ -261,7 +275,11 @@ def test_a_tool_gets_a_started_card_and_its_ending_on_one_id(tmp_path: Path) -> 
         await asyncio.sleep(0)
         updates = _updates(outbound)
         started = next(update for update in updates if update.get("sessionUpdate") == "tool_call" and update["title"].startswith("SEARCH"))
-        ended = next(update for update in updates if update.get("sessionUpdate") == "tool_call_update" and update["toolCallId"] == started["toolCallId"])
+        ended = next(
+            update
+            for update in updates
+            if update.get("sessionUpdate") == "tool_call_update" and update["toolCallId"] == started["toolCallId"]
+        )
         assert started["toolCallId"] == "tool-one"  # the id its telemetry carries
         assert started["title"] == "SEARCH first\\_function" and started["status"] == "in_progress" and started["kind"] == "search"
         assert ended["status"] == "completed" and "3 lines in 4 ms" in str(ended["content"])
@@ -349,7 +367,9 @@ def test_removing_a_session_pauses_its_index(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("capabilities", [None, {}, {"fs": {}}, {"fs": {"readTextFile": False}}, {"fs": {"readTextFile": "true"}}, {"fs": True}, "fs"])
+@pytest.mark.parametrize(
+    "capabilities", [None, {}, {"fs": {}}, {"fs": {"readTextFile": False}}, {"fs": {"readTextFile": "true"}}, {"fs": True}, "fs"]
+)
 def test_a_client_that_did_not_advertise_reading_is_never_asked(tmp_path: Path, capabilities: Any) -> None:
     async def scenario() -> None:
         session = FakeSession()
@@ -402,7 +422,9 @@ def test_a_malformed_reply_means_disk(tmp_path: Path, reply: Any) -> None:
 
 
 def test_a_refusal_means_disk_and_the_turn_goes_on(tmp_path: Path) -> None:
-    results, _seen = _reader_scenario(tmp_path, lambda outbound, request: outbound._futures[request["id"]].set_exception(RuntimeError("refused")))
+    results, _seen = _reader_scenario(
+        tmp_path, lambda outbound, request: outbound._futures[request["id"]].set_exception(RuntimeError("refused"))
+    )
     assert results == [None]
 
 
@@ -475,8 +497,13 @@ def test_a_session_removed_synchronously_with_failing_cleanup_still_stops_indexi
 def _on_the_real_channel(tmp_path: Path, step: Any) -> None:
     async def scenario() -> None:
         channel = NdjsonOutboundChannel(_Writer())
-        adapter = AcpDuplexAdapter(runner=checked_agent_runner(MemoryRunner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=channel,
-                                   context_attachment=make_attachment())
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(MemoryRunner()),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=channel,
+            context_attachment=make_attachment(),
+        )
         halted = [False]
         read = adapter._buffer_reader("session-1", asyncio.get_running_loop(), lambda: halted[0])
         task = asyncio.create_task(asyncio.to_thread(read, "C:/x/a.py"))
@@ -521,8 +548,14 @@ def test_on_the_real_channel_a_cancel_clears_the_request_and_a_late_reply_finds_
 def test_a_launch_that_could_not_use_its_index_says_why_once_a_session(tmp_path: Path) -> None:
     async def scenario() -> None:
         outbound = RecordingOutboundChannel()
-        adapter = AcpDuplexAdapter(runner=checked_agent_runner(MemoryRunner()), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound,
-                                   context_attachment=make_attachment(), memory_notice="Context index: set up, but not approved.")
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(MemoryRunner()),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=outbound,
+            context_attachment=make_attachment(),
+            memory_notice="Context index: set up, but not approved.",
+        )
         session_id = await new_session(adapter, tmp_path, mode="chat")
         assert (await _chat(adapter, session_id, "p1"))["result"]["stopReason"] == "end_turn"
         await _chat(adapter, session_id, "p2")

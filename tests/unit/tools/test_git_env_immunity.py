@@ -29,7 +29,7 @@ from tests.support import child_keyring
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # Deliberately NOT isolated: this is the call shape that caused the incident.
-UNPROTECTED_GIT_TEST = '''
+UNPROTECTED_GIT_TEST = """
 import subprocess
 
 
@@ -40,7 +40,7 @@ def test_ordinary_unprotected_git_calls(tmp_path):
     subprocess.run(
         ["git", "config", "user.name", "Probe"], cwd=fixture, check=True, capture_output=True
     )
-'''
+"""
 
 
 def _clean_git_env() -> dict[str, str]:
@@ -68,9 +68,7 @@ def _run_contaminated_pytest(tmp_path: Path, *, protected: bool) -> tuple[dict[s
     """Run a fresh pytest whose GIT_* point at a disposable victim; return its before/after."""
     victim = tmp_path / "victim"
     victim.mkdir()
-    subprocess.run(
-        ["git", "init", "-q"], cwd=victim, check=True, capture_output=True, env=_clean_git_env()
-    )
+    subprocess.run(["git", "init", "-q"], cwd=victim, check=True, capture_output=True, env=_clean_git_env())
     (tmp_path / "test_contaminated_case.py").write_text(UNPROTECTED_GIT_TEST, encoding="utf-8")
 
     before = _victim_state(victim)
@@ -81,8 +79,13 @@ def _run_contaminated_pytest(tmp_path: Path, *, protected: bool) -> tuple[dict[s
 
     # `-p tests.conftest` loads the REAL central protection; omitting it disables it.
     args = [
-        sys.executable, "-m", "pytest",
-        str(tmp_path / "test_contaminated_case.py"), "-q", "-p", "no:cacheprovider",
+        sys.executable,
+        "-m",
+        "pytest",
+        str(tmp_path / "test_contaminated_case.py"),
+        "-q",
+        "-p",
+        "no:cacheprovider",
     ]
     if protected:
         args += ["-p", "tests.conftest"]

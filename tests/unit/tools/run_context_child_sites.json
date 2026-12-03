@@ -1158,6 +1158,51 @@
      "program"
     ]
    }
+  },
+  "tests/unit/tools/test_check_ruff_format.py::_invoke#1": {
+   "mechanism": "python:script_file",
+   "disposition": "census",
+   "proof": "tests/unit/tools/test_run_context_child_sites.py::test_the_census_hook_refuses_and_attributes_a_real_adapter_request",
+   "basis": "Runs the formatter script against the test repository; acceptance census binds this launch and its descendants.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
+  },
+  "tests/unit/tools/test_check_ruff_format.py::_ruff#1": {
+   "mechanism": "python:module",
+   "disposition": "census",
+   "proof": "tests/unit/tools/test_run_context_child_sites.py::test_the_census_hook_refuses_and_attributes_a_real_adapter_request",
+   "basis": "Runs the locked Ruff formatter on the test repository; acceptance census binds the module launch.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
+  },
+  "tests/unit/tools/test_check_ruff_format.py::_precommit#1": {
+   "mechanism": "python:module",
+   "disposition": "census",
+   "proof": "tests/unit/tools/test_run_context_child_sites.py::test_the_census_hook_refuses_and_attributes_a_real_adapter_request",
+   "basis": "Installs or runs the fixture formatter hook with its own environment; acceptance census binds the module launch and descendants.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
+  },
+  "tests/unit/tools/test_check_ruff_format.py::test_the_checkout_index_step_detects_an_unexpected_staged_change#1": {
+   "mechanism": "indirect",
+   "disposition": "non_python",
+   "proof": "tests/unit/tools/test_check_ruff_format.py::test_the_checkout_index_step_detects_an_unexpected_staged_change",
+   "basis": "The workflow checkout-index command is a fixed Git comparison; this call exercises the clean case.",
+   "keyring": {
+    "verdict": "non_python"
+   }
+  },
+  "tests/unit/tools/test_check_ruff_format.py::test_the_checkout_index_step_detects_an_unexpected_staged_change#2": {
+   "mechanism": "indirect",
+   "disposition": "non_python",
+   "proof": "tests/unit/tools/test_check_ruff_format.py::test_the_checkout_index_step_detects_an_unexpected_staged_change",
+   "basis": "The workflow checkout-index command is a fixed Git comparison; this call exercises the staged change case.",
+   "keyring": {
+    "verdict": "non_python"
+   }
   }
  },
  "keyring_verdicts": {

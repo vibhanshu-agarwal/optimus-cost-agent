@@ -107,18 +107,13 @@ def resolve_optimus_agent() -> str:
     """Locate the real ``optimus-agent`` executable on PATH."""
     agent = shutil.which("optimus-agent")
     if agent is None:
-        raise AcpxNotFoundError(
-            "optimus-agent not found on PATH. Install the package (editable or wheel) "
-            "before running E7 evidence."
-        )
+        raise AcpxNotFoundError("optimus-agent not found on PATH. Install the package (editable or wheel) before running E7 evidence.")
     return agent
 
 
 def _agent_child_registry_names() -> frozenset[str]:
     """Registry names authorized for AGENT_CHILD propagation (single source of truth)."""
-    return frozenset(
-        name for name, policy in LAUNCH_VARIABLE_POLICIES.items() if PropagationTarget.AGENT_CHILD in policy.propagation
-    )
+    return frozenset(name for name, policy in LAUNCH_VARIABLE_POLICIES.items() if PropagationTarget.AGENT_CHILD in policy.propagation)
 
 
 def build_agent_environment(operator_environ: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -136,9 +131,7 @@ def assert_agent_environment_is_approved(env: Mapping[str, str]) -> None:
     approved = _agent_child_registry_names() | frozenset(_SYSTEM_ENV_KEYS)
     unapproved = sorted(set(env) - approved)
     if unapproved:
-        raise SubprocessEnvConfigurationError(
-            f"agent-facing environment contains unapproved names: {unapproved}"
-        )
+        raise SubprocessEnvConfigurationError(f"agent-facing environment contains unapproved names: {unapproved}")
 
 
 def build_agent_argv(*, agent_exe: str, workspace: Path, with_local_phoenix: bool = False) -> list[str]:

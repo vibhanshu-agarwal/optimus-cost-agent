@@ -23,8 +23,12 @@ from optimus_model_policy import test_profiles as profiles
 from optimus_model_policy.binding import BindingError, packaged_defaults, trusted_snapshot
 from optimus_model_policy.registry import SUMMARY_FIXTURE_DIGEST, SUMMARY_FORMAT, SUMMARY_PROMPT_DIGEST, SUMMARY_VALIDATOR, load_registry
 
-QUALIFICATION_HASH = "6ae93a482c76ca9f09517c5a96ed52bb66699147183adda0ca684404bdfc6e43"  # pragma: allowlist secret - registry identity, not a credential
-ATTACHED_HASH = "25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"  # pragma: allowlist secret - registry identity, not a credential
+QUALIFICATION_HASH = (
+    "6ae93a482c76ca9f09517c5a96ed52bb66699147183adda0ca684404bdfc6e43"  # pragma: allowlist secret - registry identity, not a credential
+)
+ATTACHED_HASH = (
+    "25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"  # pragma: allowlist secret - registry identity, not a credential
+)
 HAIKU = "anthropic/claude-haiku-5.5"
 # The accepted Stage 2 artifacts (Codex acceptance, 2026-10-11): the receipt candidate's exact bytes and the
 # assessment it names. The candidate is rebuilt below from the filed receipt, so the filed copy is proven equal.
@@ -61,7 +65,9 @@ def test_only_a_reviewed_name_composes(name: str, code: str) -> None:
 
 def test_an_unavailable_profile_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     """Both reviewed profiles are available now; the refusal stays covered with a stand-in."""
-    stand_in = profiles.TestProfile(name="attached", override=None, effective_hash=None, model_id=None, role=None, output_cap=None, unavailable_reason="a stand-in")
+    stand_in = profiles.TestProfile(
+        name="attached", override=None, effective_hash=None, model_id=None, role=None, output_cap=None, unavailable_reason="a stand-in"
+    )
     monkeypatch.setitem(profiles.TEST_PROFILES, "attached", stand_in)
     with pytest.raises(BindingError) as caught:
         profiles.compose_test_profile_snapshot("attached")
@@ -77,7 +83,11 @@ def test_the_attached_profile_composes_its_own_pinned_reviewed_snapshot() -> Non
     assert profiles.registry_for_launch("attached").effective_hash == ATTACHED_HASH
     assert (attached.override, attached.unavailable_reason) == ("test_profile_attached.yaml", None)
     # The same model, test-agent role and output cap as the qualification profile.
-    assert (attached.model_id, attached.role, attached.output_cap) == (qualification.model_id, qualification.role, qualification.output_cap) == (HAIKU, "easy", 32_768)
+    assert (
+        (attached.model_id, attached.role, attached.output_cap)
+        == (qualification.model_id, qualification.role, qualification.output_cap)
+        == (HAIKU, "easy", 32_768)
+    )
 
 
 def test_the_attached_policy_is_the_qualification_policy_plus_one_receipt() -> None:
@@ -93,12 +103,24 @@ def test_the_attached_policy_is_the_qualification_policy_plus_one_receipt() -> N
 def test_the_filed_receipt_is_the_accepted_candidate_byte_for_byte() -> None:
     [receipt] = profiles.compose_test_profile_snapshot("attached").policy.models[HAIKU].summary_receipts
     # The candidate as `assess` wrote it (_write_json: indent 2, one trailing newline), rebuilt from the filed receipt.
-    candidate = json.dumps({"receipt": receipt.model_dump(mode="json"), "assessment_sha256": ASSESSMENT_SHA256, "note": CANDIDATE_NOTE}, indent=2) + "\n"
+    candidate = (
+        json.dumps({"receipt": receipt.model_dump(mode="json"), "assessment_sha256": ASSESSMENT_SHA256, "note": CANDIDATE_NOTE}, indent=2)
+        + "\n"
+    )
 
     assert hashlib.sha256(candidate.encode("utf-8")).hexdigest() == CANDIDATE_SHA256
-    assert (receipt.format, receipt.fixture_digest, receipt.prompt_digest, receipt.validator) == (SUMMARY_FORMAT, SUMMARY_FIXTURE_DIGEST, SUMMARY_PROMPT_DIGEST, SUMMARY_VALIDATOR)
+    assert (receipt.format, receipt.fixture_digest, receipt.prompt_digest, receipt.validator) == (
+        SUMMARY_FORMAT,
+        SUMMARY_FIXTURE_DIGEST,
+        SUMMARY_PROMPT_DIGEST,
+        SUMMARY_VALIDATOR,
+    )
     # The genuine v6 run's two requests and run date (the original v6 FAIL record is separate and unchanged).
-    assert (receipt.request_ids, receipt.recorded_on, receipt.result) == (("gw-142d038d8be1423bba3a4c286f813726", "gw-52fac698887f4b69b98f33ad60e0650b"), "2026-10-10", "pass")
+    assert (receipt.request_ids, receipt.recorded_on, receipt.result) == (
+        ("gw-142d038d8be1423bba3a4c286f813726", "gw-52fac698887f4b69b98f33ad60e0650b"),
+        "2026-10-10",
+        "pass",
+    )
 
 
 def test_the_receipt_qualifies_the_summarizer_only_in_the_attached_profile() -> None:
@@ -129,7 +151,11 @@ def test_the_qualification_profile_keeps_luna_ineligible_and_the_summarizer_unqu
     snapshot = profiles.compose_test_profile_snapshot("qualification")
     assert "openai/gpt-6-luna" not in snapshot.policy.roles[Role.EASY] + snapshot.policy.roles[Role.SUMMARIZER]
     assert select_eligible_models(snapshot, Role.SUMMARIZER) == ()
-    codes = {issue.code for issue in validate_registry(snapshot) if issue.model_id == "anthropic/claude-haiku-5.5" and issue.role is Role.SUMMARIZER}
+    codes = {
+        issue.code
+        for issue in validate_registry(snapshot)
+        if issue.model_id == "anthropic/claude-haiku-5.5" and issue.role is Role.SUMMARIZER
+    }
     assert codes == {"SUMMARIZER_UNQUALIFIED"}
     assert snapshot.policy.output_reserve_tokens == {"implementer": 32_768, "summarizer": 8_192}
 
@@ -176,7 +202,9 @@ def test_a_malformed_override_is_refused_by_code(monkeypatch: pytest.MonkeyPatch
     assert caught.value.code == "TEST_PROFILE_INVALID"
 
 
-EVALUATION_HASH = "74f391be759de06af5d94b22a14b82cf46c0d3ad7be19bb7b4557e877f752f8f"  # pragma: allowlist secret - registry identity, not a credential
+EVALUATION_HASH = (
+    "74f391be759de06af5d94b22a14b82cf46c0d3ad7be19bb7b4557e877f752f8f"  # pragma: allowlist secret - registry identity, not a credential
+)
 JEV = "typesafe/jev-1.14"
 
 

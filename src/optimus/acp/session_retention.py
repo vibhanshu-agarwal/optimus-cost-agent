@@ -21,16 +21,16 @@ if TYPE_CHECKING:
 
 
 class RetirementReason(Enum):
-    CREATE_FAILED = 'CREATE_FAILED'
-    SHUTDOWN = 'SHUTDOWN'
-    EXPLICIT_REMOVE = 'EXPLICIT_REMOVE'
+    CREATE_FAILED = "CREATE_FAILED"
+    SHUTDOWN = "SHUTDOWN"
+    EXPLICIT_REMOVE = "EXPLICIT_REMOVE"
 
 
 class RetirementStatus(Enum):
-    DEFERRED = 'DEFERRED'
-    RETIRING = 'RETIRING'
-    QUARANTINED = 'QUARANTINED'
-    RELEASED = 'RELEASED'
+    DEFERRED = "DEFERRED"
+    RETIRING = "RETIRING"
+    QUARANTINED = "QUARANTINED"
+    RELEASED = "RELEASED"
 
 
 class SessionCapacityError(RuntimeError):
@@ -43,9 +43,9 @@ class SessionRetentionPolicy:
 
     def __post_init__(self) -> None:
         if type(self.max_sessions) is not int:
-            raise TypeError('max_sessions must be an integer')
+            raise TypeError("max_sessions must be an integer")
         if self.max_sessions <= 0:
-            raise ValueError('max_sessions must be positive')
+            raise ValueError("max_sessions must be positive")
 
 
 DEFAULT_SESSION_RETENTION_POLICY = SessionRetentionPolicy()
@@ -96,7 +96,7 @@ class SessionUseLease:
         self._owner._check_loop()
         entry = self._entry
         if self._owner._entries.get(entry.session.session_id) is not entry or entry.result is not None:
-            raise RuntimeError('stale session use')
+            raise RuntimeError("stale session use")
         return self._owner._acquire_entry(entry)
 
     def release(self) -> None:
@@ -120,9 +120,14 @@ class SessionUseLease:
 
 
 class SessionRetentionOwner:
-    def __init__(self, *, policy: SessionRetentionPolicy, clock: Callable[[], float],
-                 close_session: Callable[[AcpSpecSession, tuple[ClientMcpSessionState, ...]], Awaitable[SessionCloseResult]],
-                 detach_session: Callable[[AcpSpecSession], bool]) -> None:
+    def __init__(
+        self,
+        *,
+        policy: SessionRetentionPolicy,
+        clock: Callable[[], float],
+        close_session: Callable[[AcpSpecSession, tuple[ClientMcpSessionState, ...]], Awaitable[SessionCloseResult]],
+        detach_session: Callable[[AcpSpecSession], bool],
+    ) -> None:
         self.policy = policy
         self._loop = asyncio.get_running_loop()
         self._clock = clock
@@ -136,7 +141,7 @@ class SessionRetentionOwner:
 
     def _check_loop(self) -> None:
         if asyncio.get_running_loop() is not self._loop:
-            raise RuntimeError('session retention belongs to another loop')
+            raise RuntimeError("session retention belongs to another loop")
 
     def _diagnostic_time(self) -> float | None:
         with contextlib.suppress(Exception):
@@ -155,21 +160,31 @@ class SessionRetentionOwner:
         # Diagnostics cannot affect custody, even when a custom sink fails.
         with contextlib.suppress(Exception):
             level = DiagnosticLevel.DEBUG
-            if event == 'refused':
+            if event == "refused":
                 level = DiagnosticLevel.WARNING
-            elif event == 'retired' and entry is not None and entry.result is not None and entry.result.status is RetirementStatus.QUARANTINED:
+            elif (
+                event == "retired"
+                and entry is not None
+                and entry.result is not None
+                and entry.result.status is RetirementStatus.QUARANTINED
+            ):
                 level = DiagnosticLevel.ERROR
-            acp_debug_log(location='session_retention.py:SessionRetentionOwner', message='session retention',
-                          level=level,
-                          data=lambda: {'event': event, 'session_id': host_session_id(entry.session.session_id)
-                                        if entry is not None else None,
-                                        'phase': entry.phase if entry is not None else None,
-                                        'uses': entry.uses if entry is not None else 0,
-                                        'retained_count': self.retained_count,
-                                        'reason': entry.reason.value if entry is not None and entry.reason else None,
-                                        'elapsed_seconds': self._elapsed_seconds(entry),
-                                        'failures': entry.result.close.failures if entry and entry.result else (),
-                                        'failure_fact': entry.failure_fact if entry else None})
+            acp_debug_log(
+                location="session_retention.py:SessionRetentionOwner",
+                message="session retention",
+                level=level,
+                data=lambda: {
+                    "event": event,
+                    "session_id": host_session_id(entry.session.session_id) if entry is not None else None,
+                    "phase": entry.phase if entry is not None else None,
+                    "uses": entry.uses if entry is not None else 0,
+                    "retained_count": self.retained_count,
+                    "reason": entry.reason.value if entry is not None and entry.reason else None,
+                    "elapsed_seconds": self._elapsed_seconds(entry),
+                    "failures": entry.result.close.failures if entry and entry.result else (),
+                    "failure_fact": entry.failure_fact if entry else None,
+                },
+            )
 
     @property
     def retained_count(self) -> int:
@@ -181,24 +196,24 @@ class SessionRetentionOwner:
 
     def is_active(self, session_id: str) -> bool:
         entry = self._entries.get(session_id)
-        return entry is not None and entry.phase == 'ACTIVE'
+        return entry is not None and entry.phase == "ACTIVE"
 
     @observe_operation
     def adopt(self, sessions: tuple[AcpSpecSession, ...]) -> None:
         self._check_loop()
         if self._bound or self._entries:
-            raise RuntimeError('session retention already bound')
+            raise RuntimeError("session retention already bound")
         if len(sessions) > self.policy.max_sessions:
-            raise SessionCapacityError('SESSION_CAPACITY')
+            raise SessionCapacityError("SESSION_CAPACITY")
         if len({session.session_id for session in sessions}) != len(sessions):
-            raise RuntimeError('duplicate session identity')
+            raise RuntimeError("duplicate session identity")
         entries = {session.session_id: self._entry(session, provisional=False) for session in sessions}
         self._entries.update(entries)
         self._bound = True
 
     def _entry(self, session: AcpSpecSession, *, provisional: bool) -> _SessionEntry:
         created = self._diagnostic_time()
-        entry = _SessionEntry(session, next(self._generations), 'PROVISIONAL' if provisional else 'ACTIVE', created)
+        entry = _SessionEntry(session, next(self._generations), "PROVISIONAL" if provisional else "ACTIVE", created)
         entry.quiescent.set()
         return entry
 
@@ -206,59 +221,59 @@ class SessionRetentionOwner:
     def create(self, factory: Callable[[], AcpSpecSession], *, provisional: bool = False) -> AcpSpecSession:
         self._check_loop()
         if self._admission_closed or self.retained_count >= self.policy.max_sessions:
-            self._log('refused')
-            raise SessionCapacityError('SESSION_CAPACITY')
+            self._log("refused")
+            raise SessionCapacityError("SESSION_CAPACITY")
         self._reservations += 1
         try:
             session = factory()
             if session.session_id in self._entries:
-                raise RuntimeError('duplicate session identity')
+                raise RuntimeError("duplicate session identity")
             self._entries[session.session_id] = self._entry(session, provisional=provisional)
         finally:
             self._reservations -= 1
-        self._log('created', self._entries[session.session_id])
+        self._log("created", self._entries[session.session_id])
         return session
 
     @observe_operation
     def activate(self, session_id: str) -> None:
         self._check_loop()
         entry = self._entries[session_id]
-        if entry.phase != 'PROVISIONAL':
-            raise RuntimeError('session is not provisional')
-        entry.phase = 'ACTIVE'
-        self._log('activated', entry)
+        if entry.phase != "PROVISIONAL":
+            raise RuntimeError("session is not provisional")
+        entry.phase = "ACTIVE"
+        self._log("activated", entry)
 
     def acquire(self, session_id: str) -> SessionUseLease | None:
         self._check_loop()
         entry = self._entries.get(session_id)
-        if entry is None or entry.phase not in ('PROVISIONAL', 'ACTIVE'):
+        if entry is None or entry.phase not in ("PROVISIONAL", "ACTIVE"):
             return None
         return self._acquire_entry(entry)
 
     def _acquire_entry(self, entry: _SessionEntry) -> SessionUseLease:
         entry.uses += 1
         entry.quiescent.clear()
-        self._log('acquired', entry)
+        self._log("acquired", entry)
         return SessionUseLease(self, entry)
 
     def _release_use(self, entry: _SessionEntry) -> None:
         current = self._entries.get(entry.session.session_id)
         if current is not entry or current.generation != entry.generation:
-            raise RuntimeError('stale session lease')
+            raise RuntimeError("stale session lease")
         entry.uses -= 1
         if entry.uses == 0:
             entry.quiescent.set()
-        self._log('use_released', entry)
+        self._log("use_released", entry)
 
     def retain_setup_state(self, session_id: str, state: ClientMcpSessionState) -> None:
         self._check_loop()
         entry = self._entries[session_id]
         if state.session_id != session_id:
-            raise RuntimeError('setup state belongs to another session')
+            raise RuntimeError("setup state belongs to another session")
         if any(existing is state for existing in entry.setup_states):
             return
         if len(entry.setup_states) >= 2:
-            raise RuntimeError('too many setup states')
+            raise RuntimeError("too many setup states")
         entry.setup_states.append(state)
 
     def _states(self, entry: _SessionEntry) -> tuple[ClientMcpSessionState, ...]:
@@ -277,11 +292,13 @@ class SessionRetentionOwner:
         if entry.result is not None:
             return entry.result.status
         if entry.job is None:
-            entry.phase, entry.reason = 'RETIRING', reason
+            entry.phase, entry.reason = "RETIRING", reason
             entry.job = self._loop.create_task(
-                self._retire(entry), name='optimus-session-retirement', context=detached_request_context(),
+                self._retire(entry),
+                name="optimus-session-retirement",
+                context=detached_request_context(),
             )
-            self._log('retiring', entry)
+            self._log("retiring", entry)
         return RetirementStatus.DEFERRED if entry.uses else RetirementStatus.RETIRING
 
     @observe_operation
@@ -293,15 +310,16 @@ class SessionRetentionOwner:
         self._check_loop()
         entry = self._entries[session.session_id]
         if entry.session is not session:
-            raise RuntimeError('stale session cleanup result')
+            raise RuntimeError("stale session cleanup result")
         prior = entry.observed_close
-        entry.observed_close = close if prior is None else SessionCloseResult(
-            prior.failures + close.failures, prior.pending or close.pending)
+        entry.observed_close = (
+            close if prior is None else SessionCloseResult(prior.failures + close.failures, prior.pending or close.pending)
+        )
 
     def _finish(self, entry: _SessionEntry, close: SessionCloseResult) -> RetirementResult:
         current = self._entries.get(entry.session.session_id)
         if current is not entry or current.generation != entry.generation:
-            close = SessionCloseResult(('SESSION_IDENTITY_MISMATCH',), False)
+            close = SessionCloseResult(("SESSION_IDENTITY_MISMATCH",), False)
         prior = entry.observed_close
         if prior is not None and close is not prior:
             close = SessionCloseResult(prior.failures + close.failures, prior.pending or close.pending)
@@ -313,17 +331,18 @@ class SessionRetentionOwner:
             except BaseException as exc:
                 detach_failure = exc
                 entry.failure_fact = exception_fact(exc)
-                close = SessionCloseResult(('SESSION_DETACH_FAILED',), True)
+                close = SessionCloseResult(("SESSION_DETACH_FAILED",), True)
                 clean = False
             else:
                 if not detached:
-                    close = SessionCloseResult(('SESSION_IDENTITY_MISMATCH',), False)
+                    close = SessionCloseResult(("SESSION_IDENTITY_MISMATCH",), False)
                     clean = False
-        result = RetirementResult(entry.session.session_id, entry.generation,
-                                  RetirementStatus.RELEASED if clean else RetirementStatus.QUARANTINED, close)
+        result = RetirementResult(
+            entry.session.session_id, entry.generation, RetirementStatus.RELEASED if clean else RetirementStatus.QUARANTINED, close
+        )
         entry.result = result
         entry.phase = result.status.value
-        self._log('retired', entry)
+        self._log("retired", entry)
         if clean:
             del self._entries[entry.session.session_id]
         if detach_failure is not None:
@@ -338,9 +357,9 @@ class SessionRetentionOwner:
             close = await self._close_session(entry.session, self._states(entry))
         except BaseException as exc:
             entry.failure_fact = exception_fact(exc)
-            close = entry.observed_close or SessionCloseResult(('SESSION_CLOSE_FAILED',), True)
+            close = entry.observed_close or SessionCloseResult(("SESSION_CLOSE_FAILED",), True)
             if not close.failures and not close.pending:
-                close = SessionCloseResult(('SESSION_CLOSE_FAILED',), True)
+                close = SessionCloseResult(("SESSION_CLOSE_FAILED",), True)
             self._finish(entry, close)
             raise
         return self._finish(entry, close)
@@ -393,15 +412,22 @@ class SessionRetentionOwner:
 
     def precheck_sync(self, session_id: str | None = None) -> None:
         self._check_loop()
-        entries = tuple(self._entries.values()) if session_id is None else (
-            (self._entries[session_id],) if session_id in self._entries else ())
+        entries = (
+            tuple(self._entries.values()) if session_id is None else ((self._entries[session_id],) if session_id in self._entries else ())
+        )
         for entry in entries:
             if entry.result is not None:
                 continue
-            if (entry.uses or entry.job is not None or entry.session.config_lock.locked()
-                    or any(state._suspending or (state._owned_close is not None and not state._owned_close.result.done())
-                           for state in self._states(entry))):
-                raise RuntimeError('session cleanup requires await aclose()')
+            if (
+                entry.uses
+                or entry.job is not None
+                or entry.session.config_lock.locked()
+                or any(
+                    state._suspending or (state._owned_close is not None and not state._owned_close.result.done())
+                    for state in self._states(entry)
+                )
+            ):
+                raise RuntimeError("session cleanup requires await aclose()")
 
     @observe_operation
     def remove_sync(self, session_id: str) -> None:
@@ -409,7 +435,7 @@ class SessionRetentionOwner:
         entry = self._entries.get(session_id)
         if entry is None or entry.result is not None:
             return
-        entry.phase, entry.reason = 'RETIRING', RetirementReason.EXPLICIT_REMOVE
+        entry.phase, entry.reason = "RETIRING", RetirementReason.EXPLICIT_REMOVE
         if entry.session.memory is not None:
             entry.session.memory.stop()  # as in `_retire`: before any cleanup that may fail
         failures: list[str] = []

@@ -306,8 +306,12 @@ def _diagnostic_schedule(monkeypatch, error=None, *, probe=None):
     monkeypatch.setattr(shutdown, "_probe_resource", probe or _raise_probe)
     rows = []
     shutdown._run_schedule(
-        rows, [SimpleNamespace(close_path_id="h5-0000000000000001")], 1, None,
-        ("MainThread",), Counter(thread.name for thread in threading.enumerate()),
+        rows,
+        [SimpleNamespace(close_path_id="h5-0000000000000001")],
+        1,
+        None,
+        ("MainThread",),
+        Counter(thread.name for thread in threading.enumerate()),
     )
     assert len(rows) == len(shutdown._TERMINAL_CAUSES)
     return rows
@@ -357,11 +361,22 @@ class _IntegerSubclass(int):
         raise AssertionError("REJECTED_VALUE_STRINGIFIED")
 
 
-@pytest.mark.parametrize("value,expected", [
-    (None, "unknown"), ("PRIVATE_ATTRIBUTE", "unknown"), (_Unprintable(), "unknown"),
-    (True, "unknown"), (_IntegerSubclass(3), "unknown"), (2**63, "unknown"),
-    (-(2**63)-1, "unknown"), (-(2**63), str(-(2**63))), (2**63-1, str(2**63-1)), (0, "0"),
-], ids=["missing", "string", "object", "bool", "int-subclass", "too-big", "too-small", "minimum", "maximum", "zero"])
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (None, "unknown"),
+        ("PRIVATE_ATTRIBUTE", "unknown"),
+        (_Unprintable(), "unknown"),
+        (True, "unknown"),
+        (_IntegerSubclass(3), "unknown"),
+        (2**63, "unknown"),
+        (-(2**63) - 1, "unknown"),
+        (-(2**63), str(-(2**63))),
+        (2**63 - 1, str(2**63 - 1)),
+        (0, "0"),
+    ],
+    ids=["missing", "string", "object", "bool", "int-subclass", "too-big", "too-small", "minimum", "maximum", "zero"],
+)
 def test_schedule_error_numbers_are_exact_bounded_ints(monkeypatch, value, expected):
     error = RuntimeError("PRIVATE_MESSAGE")
     error.errno = value
@@ -394,10 +409,16 @@ class _MetadataFailure(RuntimeError):
         return super().__getattribute__(name)
 
 
-@pytest.mark.parametrize("broken,unknown_fields", [
-    ("errno", ["errno"]), ("winerror", ["winerror"]),
-    ("__traceback__", ["origin", "probe"]), ("__cause__", ["chain"]), ("__context__", ["chain"]),
-])
+@pytest.mark.parametrize(
+    "broken,unknown_fields",
+    [
+        ("errno", ["errno"]),
+        ("winerror", ["winerror"]),
+        ("__traceback__", ["origin", "probe"]),
+        ("__cause__", ["chain"]),
+        ("__context__", ["chain"]),
+    ],
+)
 def test_schedule_contains_ordinary_metadata_failures(monkeypatch, broken, unknown_fields):
     error = _MetadataFailure("PRIVATE_MESSAGE")
     error.broken = broken
@@ -433,8 +454,10 @@ def test_schedule_never_contains_control_flow_or_source_refusal(monkeypatch, fai
     elif where == "metadata":
         error.broken, error.failure = "errno", failure
     else:
+
         def _refuse(*args, **kwargs):
             raise failure("PRIVATE_MESSAGE")
+
         monkeypatch.setattr(shutdown, "_locations", _refuse)
     with pytest.raises(failure):
         _diagnostic_schedule(monkeypatch, error)
@@ -460,20 +483,35 @@ def test_schedule_rejects_invalid_root_group_metadata(monkeypatch, value, expect
 
 
 def test_schedule_records_only_root_group_count(monkeypatch):
-    row = _diagnostic_schedule(monkeypatch, ExceptionGroup("PRIVATE_GROUP", [
-        ValueError("PRIVATE_MEMBER"), ExceptionGroup("PRIVATE_NESTED", [RuntimeError("PRIVATE_MEMBER")]),
-    ]))[0]
+    row = _diagnostic_schedule(
+        monkeypatch,
+        ExceptionGroup(
+            "PRIVATE_GROUP",
+            [
+                ValueError("PRIVATE_MEMBER"),
+                ExceptionGroup("PRIVATE_NESTED", [RuntimeError("PRIVATE_MEMBER")]),
+            ],
+        ),
+    )[0]
     assert _error_fields(row)["group"] == "2"
     assert "PRIVATE" not in row.cause_effect
     with pytest.raises(BaseExceptionGroup):
         _diagnostic_schedule(monkeypatch, BaseExceptionGroup("PRIVATE_GROUP", [KeyboardInterrupt()]))
 
 
-@pytest.mark.parametrize("filename", [
-    "C:/HOST_PATH_MARKER/probe.py", "//HOST_PATH_MARKER/share/probe.py",
-    "/tmp/HOST_PATH_MARKER/probe.py", "/home/HOST_PATH_MARKER/probe.py",
-    "<string>", "<frozen fixture>", "C:/HOST_PATH_MARKER/é.py", "C:/HOST_PATH_MARKER/a|b\x85c\u2028d.py",
-])
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "C:/HOST_PATH_MARKER/probe.py",
+        "//HOST_PATH_MARKER/share/probe.py",
+        "/tmp/HOST_PATH_MARKER/probe.py",
+        "/home/HOST_PATH_MARKER/probe.py",
+        "<string>",
+        "<frozen fixture>",
+        "C:/HOST_PATH_MARKER/é.py",
+        "C:/HOST_PATH_MARKER/a|b\x85c\u2028d.py",
+    ],
+)
 @pytest.mark.parametrize("kind", ["module", "lambda", "genexpr"])
 def test_schedule_uses_content_free_location_metadata(monkeypatch, filename, kind):
     original = Path.resolve
@@ -540,11 +578,17 @@ def test_successful_schedule_rows_keep_existing_fields(monkeypatch, count, outco
 
     for row in _diagnostic_schedule(monkeypatch, probe=_probe):
         assert row.to_dict() == {
-            "close_path_id": "h5-0000000000000001", "terminal_cause": row.terminal_cause,
-            "complete": True, "close_invocation_count": 3, "control_thread_names": ["MainThread"],
-            "unexpected_persistent_threads": [], "unexpected_persistent_tasks": [],
-            "repeat_latency_class": row.repeat_latency_class, "underlying_close_count": count,
-            "close_outcome": outcome, "cause_effect": f"{row.terminal_cause}:prepared",
+            "close_path_id": "h5-0000000000000001",
+            "terminal_cause": row.terminal_cause,
+            "complete": True,
+            "close_invocation_count": 3,
+            "control_thread_names": ["MainThread"],
+            "unexpected_persistent_threads": [],
+            "unexpected_persistent_tasks": [],
+            "repeat_latency_class": row.repeat_latency_class,
+            "underlying_close_count": count,
+            "close_outcome": outcome,
+            "cause_effect": f"{row.terminal_cause}:prepared",
         }
 
 

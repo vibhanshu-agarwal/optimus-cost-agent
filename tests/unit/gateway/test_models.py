@@ -23,11 +23,12 @@ def test_decision_rejects_missing_or_nonmapping_usage(fragment):
 
 
 def test_decision_accepts_valid_usage_without_optional_fields():
-    decision = parse_decision_response({
-        "answers": {"result": "yes"},
-        "gateway_usage": {"gateway_request_id": "gw-1", "provider": "glm", "cache_hit": False,
-                          "billing_units": 1, "cost_usd": "0.01"},
-    })
+    decision = parse_decision_response(
+        {
+            "answers": {"result": "yes"},
+            "gateway_usage": {"gateway_request_id": "gw-1", "provider": "glm", "cache_hit": False, "billing_units": 1, "cost_usd": "0.01"},
+        }
+    )
     assert decision.answers == {"result": "yes"}
     assert decision.route_attempts == ()
     assert decision.decision_id is None and decision.model is None

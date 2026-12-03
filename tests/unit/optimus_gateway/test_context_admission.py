@@ -61,7 +61,9 @@ def test_the_output_cap_is_counted_once_against_the_window(snapshot) -> None:
     assert upstream.calls == []
 
 
-@pytest.mark.parametrize(("cap", "code"), [(0, "OUTPUT_RESERVE_INVALID"), (-1, "OUTPUT_RESERVE_INVALID"), (20001, "OUTPUT_RESERVE_EXCEEDS_ROUTE")])
+@pytest.mark.parametrize(
+    ("cap", "code"), [(0, "OUTPUT_RESERVE_INVALID"), (-1, "OUTPUT_RESERVE_INVALID"), (20001, "OUTPUT_RESERVE_EXCEEDS_ROUTE")]
+)
 def test_output_cap_must_fit_every_endpoint_in_the_allow_set(snapshot, cap: int, code: str) -> None:
     """cn/alpha's allow-set has endpoints with max outputs 32768 and 20000: the smaller one governs."""
     status, body, upstream = _responses(snapshot, "hi", output_cap=cap)

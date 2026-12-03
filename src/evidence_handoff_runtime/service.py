@@ -65,6 +65,7 @@ def _scope_with_canonical_mcp_protocol_version(
         rewritten.append((key, value))
     return {**scope, "headers": rewritten}
 
+
 _BOUND_REQUEST: ContextVar[dict[str, Any] | None] = ContextVar("eh_bound_request", default=None)
 
 
@@ -114,9 +115,7 @@ class RunningService:
             if self.process.poll() is not None:
                 raise RuntimeError("service_process_exited")
             try:
-                with socket.create_connection(
-                    (self.config.bind_host, self.config.bind_port), timeout=0.25
-                ):
+                with socket.create_connection((self.config.bind_host, self.config.bind_port), timeout=0.25):
                     return
             except OSError:
                 time.sleep(0.1)
@@ -230,9 +229,7 @@ class LedgerService:
         ]
 
         if auth is not None:
-            instance_id = getattr(store, "ledger_instance_id", None) or getattr(
-                store, "_ledger_instance_id", None
-            )
+            instance_id = getattr(store, "ledger_instance_id", None) or getattr(store, "_ledger_instance_id", None)
             conninfo = getattr(store, "_conninfo", None)
             if not instance_id or not conninfo:
                 raise ServiceConfigError("store_runtime_missing")
@@ -262,13 +259,8 @@ class LedgerService:
                     "temporary_capture_root": str(bootstrap.temporary_capture_root),
                     "staging_root": str(bootstrap.staging_root),
                     "quarantine_root": str(bootstrap.quarantine_root),
-                    "forbidden_persistence_roots": [
-                        str(path) for path in bootstrap.forbidden_persistence_roots
-                    ],
-                    "path_aliases": [
-                        {"source_root": rule.source_root, "alias": rule.alias}
-                        for rule in bootstrap.path_aliases
-                    ],
+                    "forbidden_persistence_roots": [str(path) for path in bootstrap.forbidden_persistence_roots],
+                    "path_aliases": [{"source_root": rule.source_root, "alias": rule.alias} for rule in bootstrap.path_aliases],
                 }
             )
             argv.extend(["--auth-bundle-file", str(auth_bundle_path)])
@@ -356,13 +348,10 @@ def _load_auth_context(runtime: dict[str, Any], auth_bundle: dict[str, Any] | No
         ledger_instance_id=instance_id,
     )
     path_aliases = tuple(
-        PathAliasRule(source_root=str(item["source_root"]), alias=str(item["alias"]))
-        for item in runtime.get("path_aliases") or ()
+        PathAliasRule(source_root=str(item["source_root"]), alias=str(item["alias"])) for item in runtime.get("path_aliases") or ()
     )
     known_agent_ids = frozenset(enrollment.agent_id for enrollment in enrollments.values())
-    retired_agent_ids = frozenset(
-        str(item) for item in (runtime.get("retired_agent_ids") or ())
-    )
+    retired_agent_ids = frozenset(str(item) for item in (runtime.get("retired_agent_ids") or ()))
     return {
         "validator": validator,
         "sessions": sessions,
@@ -376,9 +365,7 @@ def _load_auth_context(runtime: dict[str, Any], auth_bundle: dict[str, Any] | No
         "temporary_capture_root": Path(str(runtime["temporary_capture_root"])),
         "staging_root": Path(str(runtime["staging_root"])),
         "quarantine_root": Path(str(runtime["quarantine_root"])),
-        "forbidden_persistence_roots": tuple(
-            Path(str(path)) for path in runtime.get("forbidden_persistence_roots") or ()
-        ),
+        "forbidden_persistence_roots": tuple(Path(str(path)) for path in runtime.get("forbidden_persistence_roots") or ()),
     }
 
 
@@ -504,17 +491,19 @@ def build_asgi_app(runtime: dict[str, Any], *, auth_bundle: dict[str, Any] | Non
                 client_fields["message"] = message
             if message_text is not None:
                 client_fields["message_text"] = message_text
-            client_fields.update({
-                key: value
-                for key, value in (
-                    ("agent_id", agent_id),
-                    ("caller_role", caller_role),
-                    ("authority", authority),
-                    ("principal_id", principal_id),
-                    ("attestation", attestation),
-                )
-                if value is not None
-            })
+            client_fields.update(
+                {
+                    key: value
+                    for key, value in (
+                        ("agent_id", agent_id),
+                        ("caller_role", caller_role),
+                        ("authority", authority),
+                        ("principal_id", principal_id),
+                        ("attestation", attestation),
+                    )
+                    if value is not None
+                }
+            )
             credential = header[7:].strip() if header.lower().startswith("bearer ") else header
             try:
                 result = attempt_review_ruling_append(
@@ -531,8 +520,7 @@ def build_asgi_app(runtime: dict[str, Any], *, auth_bundle: dict[str, Any] | Non
                     known_agent_ids=auth_ctx["known_agent_ids"],
                     # Authoritative retirement comes from ReaderCapability.retired (Task 9),
                     # unioned with any static bootstrap set from Task 8.
-                    retired_agent_ids=frozenset(auth_ctx["retired_agent_ids"])
-                    | frozenset(auth_ctx["store"].retired_agent_ids()),
+                    retired_agent_ids=frozenset(auth_ctx["retired_agent_ids"]) | frozenset(auth_ctx["store"].retired_agent_ids()),
                 )
             except PolicyError as exc:
                 raise RuntimeError(f"policy_rejected:{exc.code}") from exc
@@ -568,9 +556,7 @@ def build_asgi_app(runtime: dict[str, Any], *, auth_bundle: dict[str, Any] | Non
         delivery = DeliveryService(store=auth_ctx["store"])
         _enrollments = auth_ctx["validator"].enrollments
         _registered_readers = {
-            enrollment.principal_id: enrollment.agent_id
-            for enrollment in _enrollments.values()
-            if "ledger.read" in enrollment.scopes
+            enrollment.principal_id: enrollment.agent_id for enrollment in _enrollments.values() if "ledger.read" in enrollment.scopes
         }
         capabilities = CapabilityCoordinator(
             store=auth_ctx["store"],
@@ -714,11 +700,7 @@ def build_asgi_app(runtime: dict[str, Any], *, auth_bundle: dict[str, Any] | Non
                 )
                 now = datetime.now(tz=UTC)
                 integrity = auth_ctx["store"].global_integrity_fact()
-                warning_incident = (
-                    str(integrity["incident_id"])
-                    if integrity.get("latched") and integrity.get("incident_id")
-                    else None
-                )
+                warning_incident = str(integrity["incident_id"]) if integrity.get("latched") and integrity.get("incident_id") else None
                 auth_ctx["store"].touch_authenticated_request(
                     principal_id=principal.principal_id,
                     agent_id=principal.agent_id,
@@ -759,9 +741,7 @@ def build_asgi_app(runtime: dict[str, Any], *, auth_bundle: dict[str, Any] | Non
                     if not target:
                         raise ActivationError("principal_id_required")
                     agent = _registered_readers.get(target)
-                    result = capabilities.retire_principal(
-                        target, caller=principal, agent_id=agent
-                    )
+                    result = capabilities.retire_principal(target, caller=principal, agent_id=agent)
                     return {
                         "principal_id": result.principal_id,
                         "agent_id": result.agent_id,
@@ -770,16 +750,12 @@ def build_asgi_app(runtime: dict[str, Any], *, auth_bundle: dict[str, Any] | Non
                     }
                 # Default: content-free capability/preflight surface.
                 blockers = (
-                    capabilities.preflight_activation(str(schema_id)).stale_or_incompatible_principal_ids
-                    if schema_id
-                    else frozenset()
+                    capabilities.preflight_activation(str(schema_id)).stale_or_incompatible_principal_ids if schema_id else frozenset()
                 )
                 return {
                     "action": "status",
                     "active_writer_schemas": sorted(
-                        sid
-                        for sid in ("review-ruling.v1", "handoff.v1")
-                        if auth_ctx["store"].is_writer_active(sid)
+                        sid for sid in ("review-ruling.v1", "handoff.v1") if auth_ctx["store"].is_writer_active(sid)
                     ),
                     "activation_blockers": sorted(blockers),
                 }
@@ -809,11 +785,7 @@ def build_asgi_app(runtime: dict[str, Any], *, auth_bundle: dict[str, Any] | Non
                 )
                 now = datetime.now(tz=UTC)
                 integrity = auth_ctx["store"].global_integrity_fact()
-                warning_incident = (
-                    str(integrity["incident_id"])
-                    if integrity.get("latched") and integrity.get("incident_id")
-                    else None
-                )
+                warning_incident = str(integrity["incident_id"]) if integrity.get("latched") and integrity.get("incident_id") else None
                 auth_ctx["store"].touch_authenticated_request(
                     principal_id=principal.principal_id,
                     agent_id=principal.agent_id,
@@ -931,9 +903,7 @@ def build_asgi_app(runtime: dict[str, Any], *, auth_bundle: dict[str, Any] | Non
                     )
                     bound_session = session_header
                 else:
-                    bound_session = auth_ctx["sessions"].create(
-                        principal, protocol_version=protocol_version
-                    ).session_id
+                    bound_session = auth_ctx["sessions"].create(principal, protocol_version=protocol_version).session_id
                 auth_ctx["_bound_request"] = {
                     "authorization": headers["authorization"],
                     "session_id": bound_session,
@@ -968,9 +938,7 @@ def build_asgi_app(runtime: dict[str, Any], *, auth_bundle: dict[str, Any] | Non
                             _BOUND_REQUEST.set(auth_ctx["_bound_request"])
                         elif not session_header:
                             if not any(key.lower() == b"mcp-session-id" for key, _ in raw_headers):
-                                raw_headers.append(
-                                    (b"mcp-session-id", bound_session.encode("latin-1"))
-                                )
+                                raw_headers.append((b"mcp-session-id", bound_session.encode("latin-1")))
                                 message = {**message, "headers": raw_headers}
                     await send(message)
 

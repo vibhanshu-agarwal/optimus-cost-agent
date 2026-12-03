@@ -62,11 +62,7 @@ def _board(masterplan: Path) -> tuple[set[str], set[str]]:
 
 
 def _declaration(body: str) -> str:
-    declarations = [
-        line.strip()
-        for line in body.splitlines()
-        if line.strip().startswith(DECLARATION_PREFIX)
-    ]
+    declarations = [line.strip() for line in body.splitlines() if line.strip().startswith(DECLARATION_PREFIX)]
     if len(declarations) != 1:
         raise ValueError("PR body must contain exactly one Master-plan impact declaration")
     return declarations[0].removeprefix(DECLARATION_PREFIX).strip()
@@ -86,9 +82,7 @@ def _changed_diff_lines(diff: str) -> list[str]:
 def _reject_hardening_backlog_changes(backlog_diff: str | None) -> None:
     """A `none` declaration may edit the shared backlog only outside hardening rows."""
     if backlog_diff is None:
-        raise ValueError(
-            "backlog diff is required to verify a none declaration that changes the backlog"
-        )
+        raise ValueError("backlog diff is required to verify a none declaration that changes the backlog")
     changed_lines = _changed_diff_lines(backlog_diff)
     if not changed_lines:
         raise ValueError("backlog is listed as changed but its diff has no changed lines")
@@ -148,15 +142,9 @@ def main() -> int:
     try:
         body = _read_body(args)
         changed_files = {
-            line.strip().replace("\\", "/")
-            for line in args.changed_files_file.read_text(encoding="utf-8").splitlines()
-            if line.strip()
+            line.strip().replace("\\", "/") for line in args.changed_files_file.read_text(encoding="utf-8").splitlines() if line.strip()
         }
-        backlog_diff = (
-            args.backlog_diff_file.read_text(encoding="utf-8")
-            if args.backlog_diff_file is not None
-            else None
-        )
+        backlog_diff = args.backlog_diff_file.read_text(encoding="utf-8") if args.backlog_diff_file is not None else None
         verify(
             body=body,
             changed_files=changed_files,

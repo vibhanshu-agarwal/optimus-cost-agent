@@ -11,9 +11,7 @@ from pathlib import Path
 
 from tools.tracked_repository_files import tracked_repository_files
 
-_VALID_POLICIES = frozenset(
-    {"shared-sanitize", "safe-by-construction", "protocol-only", "frozen-nonqualifying"}
-)
+_VALID_POLICIES = frozenset({"shared-sanitize", "safe-by-construction", "protocol-only", "frozen-nonqualifying"})
 _REQUIRED_ENTRY_FIELDS = frozenset({"key", "policy", "rationale", "sanitizer", "test_node", "evidence_tier"})
 
 
@@ -54,7 +52,11 @@ def discover_surfaces(project_root: Path) -> set[str]:
     surfaces: set[str] = set()
     source_paths = tracked_repository_files(project_root, pathspecs=("src", "tools"))
     for source_path in source_paths:
-        if source_path.parent != project_root and "tools" in source_path.relative_to(project_root).parts and (source_path.name.startswith("test_") or source_path.name == "conftest.py"):
+        if (
+            source_path.parent != project_root
+            and "tools" in source_path.relative_to(project_root).parts
+            and (source_path.name.startswith("test_") or source_path.name == "conftest.py")
+        ):
             continue
         module = _module_name(project_root, source_path)
         source = source_path.read_text(encoding="utf-8")
@@ -65,9 +67,7 @@ def discover_surfaces(project_root: Path) -> set[str]:
     return surfaces
 
 
-def validate_manifest(
-    discovered: set[str], entries: Iterable[Mapping[str, str]], *, project_root: Path
-) -> None:
+def validate_manifest(discovered: set[str], entries: Iterable[Mapping[str, str]], *, project_root: Path) -> None:
     """Fail closed unless every discovered surface has one valid manifest entry."""
     entries_by_key: dict[str, Mapping[str, str]] = {}
     for entry in entries:
@@ -172,7 +172,11 @@ class _SurfaceFinder(ast.NodeVisitor):
             self._add("exception_export")
         if call_name == "JsonRpcError" and _has_exception_attribute_argument(node):
             self._add("structured_exception_export")
-        if self.module == "optimus.acp.dispatcher" and scope in {"JsonRpcDispatcher.dispatch", "JsonRpcDispatcher._dispatch"} and call_name == "str":
+        if (
+            self.module == "optimus.acp.dispatcher"
+            and scope in {"JsonRpcDispatcher.dispatch", "JsonRpcDispatcher._dispatch"}
+            and call_name == "str"
+        ):
             self._add("jsonrpc_error_response")
         if self.module == "optimus_gateway.responses" and self.function_name == "handle_responses_request" and call_name == "str":
             self._add("http_error_response")
@@ -221,8 +225,7 @@ def _has_exception_attribute_argument(node: ast.Call) -> bool:
 
 def _has_file_stderr(node: ast.Call) -> bool:
     return any(
-        keyword.arg == "file" and isinstance(keyword.value, ast.Attribute) and keyword.value.attr == "stderr"
-        for keyword in node.keywords
+        keyword.arg == "file" and isinstance(keyword.value, ast.Attribute) and keyword.value.attr == "stderr" for keyword in node.keywords
     )
 
 

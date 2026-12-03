@@ -220,9 +220,14 @@ def _assert_clean(data: bytes, where: str) -> None:
 def built(provisioned: Provisioned, tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Index, redis.Redis, Provisioned]]:
     client = provisioned.connect()
     store = memory_index.IndexStore(client, cursor_key=b"c" * 32)
-    config = GatewayServiceConfig(bind_host="127.0.0.1", bind_port=0, shared_secret=_SECRET, provider="openrouter",
-                                  provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
-                                  base_url="http://127.0.0.1:9/api/v1")
+    config = GatewayServiceConfig(
+        bind_host="127.0.0.1",
+        bind_port=0,
+        shared_secret=_SECRET,
+        provider="openrouter",
+        provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
+        base_url="http://127.0.0.1:9/api/v1",
+    )
     server = serve_gateway(config=replace(config, memory_index=memory_index.IndexService(store)), upstream_client=object())  # type: ignore[arg-type]
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
@@ -235,7 +240,9 @@ def built(provisioned: Provisioned, tmp_path_factory: pytest.TempPathFactory) ->
     (root / "guide.rst").write_text(_RST, encoding="utf-8")
     (root / "notes.txt").write_text(_TXT, encoding="utf-8")
     (root / "main.kt").write_text(_KOTLIN, encoding="utf-8")
-    settings = OptimusGatewaySettings.from_env({"OPTIMUS_GATEWAY_URL": f"http://127.0.0.1:{server.server_address[1]}", "OPTIMUS_API_KEY": _SECRET})
+    settings = OptimusGatewaySettings.from_env(
+        {"OPTIMUS_GATEWAY_URL": f"http://127.0.0.1:{server.server_address[1]}", "OPTIMUS_API_KEY": _SECRET}
+    )
     index = Index(root, settings, project="canary")
     assert index.build().state == "complete"
     yield index, client, provisioned
@@ -268,12 +275,17 @@ def test_keys_hold_no_forbidden_text_and_do_hold_the_allowed_text(built: tuple[I
 
 def test_no_query_reply_carries_forbidden_text(built: tuple[Index, redis.Redis, Provisioned]) -> None:
     index, _client, _provisioned = built
-    replies = [index.storage.call("query", mode="lexical", terms=[term], k=50) for term in (ALLOWED["identifier"], "canary", "documented", "guide", "value")]
+    replies = [
+        index.storage.call("query", mode="lexical", terms=[term], k=50)
+        for term in (ALLOWED["identifier"], "canary", "documented", "guide", "value")
+    ]
     replies.append(index.storage.call("catalogue"))
     _assert_clean(json.dumps(replies).encode(), "replies")
 
 
-def test_persisted_files_hold_no_forbidden_text_before_and_after_a_restart_and_a_rewrite(built: tuple[Index, redis.Redis, Provisioned], tmp_path: Path) -> None:
+def test_persisted_files_hold_no_forbidden_text_before_and_after_a_restart_and_a_rewrite(
+    built: tuple[Index, redis.Redis, Provisioned], tmp_path: Path
+) -> None:
     index, _client, provisioned = built
     first = _persisted_files(tmp_path / "before")
     _assert_clean(first, "AOF and RDB")
@@ -309,7 +321,13 @@ def test_the_host_side_writes_no_cache_or_journal_with_source_text(built: tuple[
     for root in (provisioned.root,):
         data = b"\n".join(path.read_bytes() for path in root.rglob("*") if path.is_file())
         _assert_clean(data, "the memory-index folder")
-    leftovers = [path for path in index.root.rglob("*") if path.is_file() and ".git" not in path.parts and path.name not in {"canary.py", "Canary.java", "guide.md", "guide.rst", "notes.txt", "main.kt"}]
+    leftovers = [
+        path
+        for path in index.root.rglob("*")
+        if path.is_file()
+        and ".git" not in path.parts
+        and path.name not in {"canary.py", "Canary.java", "guide.md", "guide.rst", "notes.txt", "main.kt"}
+    ]
     assert leftovers == [], leftovers
 
 

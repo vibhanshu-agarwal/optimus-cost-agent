@@ -61,6 +61,7 @@ async def test_unmatched_and_boolean_peer_ids_leave_the_valid_reply_pending():
     assert await handle.response_future == result
     assert handle.request_id not in channel._futures
 
+
 async def test_deliver_client_response_user_cancel_still_returns_cancelled_outcome():
     writer = FakeWriter()
     channel = NdjsonOutboundChannel(writer)
@@ -75,9 +76,7 @@ async def test_deliver_client_response_user_cancel_still_returns_cancelled_outco
 async def test_allocate_permission_request_is_synchronous_correlation():
     writer = FakeWriter()
     channel = NdjsonOutboundChannel(writer)
-    handle = channel.allocate_permission_request(
-        "session/request_permission", {"sessionId": "s1"}
-    )
+    handle = channel.allocate_permission_request("session/request_permission", {"sessionId": "s1"})
     assert handle.request_id in channel._futures
     assert not handle.response_future.done()
     handle.cancel()

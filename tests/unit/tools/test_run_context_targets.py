@@ -83,16 +83,26 @@ def test_planted_run_target() -> None:
     environment[HOLD_VARIABLE] = folder
     subprocess.Popen(  # noqa: S603 - this interpreter running this file's own nested target
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", f"{_THIS}::test_held_nested_target"],
-        cwd=_ROOT, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        cwd=_ROOT,
+        env=environment,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     assert _wait_for(Path(folder, "nested.json"), 120), "the nested pytest never reported"
     members, error = run_context_windows.members()
     assert members is not None, error
-    Path(folder, "plant.json").write_text(json.dumps({
-        "run_id": context.run_id, "root": context.root, "job_name": context.native.get("job_name"),
-        "members": [{"pid": member.pid, "creation_time": member.creation_time} for member in members],
-        "nested": json.loads(Path(folder, "nested.json").read_text(encoding="utf-8")),
-    }), encoding="utf-8")
+    Path(folder, "plant.json").write_text(
+        json.dumps(
+            {
+                "run_id": context.run_id,
+                "root": context.root,
+                "job_name": context.native.get("job_name"),
+                "members": [{"pid": member.pid, "creation_time": member.creation_time} for member in members],
+                "nested": json.loads(Path(folder, "nested.json").read_text(encoding="utf-8")),
+            }
+        ),
+        encoding="utf-8",
+    )
     # Released: return normally, leaving the sleeper and the nested pytest running. Not released:
     # the observer ends this process abruptly while it waits here.
     _wait_for(Path(folder, "release"), 300)

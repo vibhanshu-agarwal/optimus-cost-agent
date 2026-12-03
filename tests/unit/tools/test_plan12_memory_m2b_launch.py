@@ -50,9 +50,19 @@ class _Vectors:
 
 
 def _cases() -> list[dict[str, Any]]:
-    return [{"case_id": f"{prefix}{n}", "category": category, "kind": None, "snapshot": SNAP, "task": TASK, "required_files": [{"path": "pkg/a.py"}],
-             "forced_refusal": dict.fromkeys("NBUF", False)}
-            for category, prefix in (("ranking", "QR"), ("budget", "QB"), ("outline", "QO")) for n in range(1, 5)]
+    return [
+        {
+            "case_id": f"{prefix}{n}",
+            "category": category,
+            "kind": None,
+            "snapshot": SNAP,
+            "task": TASK,
+            "required_files": [{"path": "pkg/a.py"}],
+            "forced_refusal": dict.fromkeys("NBUF", False),
+        }
+        for category, prefix in (("ranking", "QR"), ("budget", "QB"), ("outline", "QO"))
+        for n in range(1, 5)
+    ]
 
 
 def _commit(tree: Path) -> None:
@@ -87,36 +97,74 @@ def _ready_session(tree: Path, epoch: int, **storage: Any) -> Any:
 def _composition(tree: Path, *, epoch: int = 3, checked: bool = False, **storage: Any) -> launch.Composition:
     """`checked` runs the real git checkout check before each request; elsewhere it is doubled (a git process per row is slow on Windows),
     and the tests about the checkout run it for real."""
-    return launch.Composition(trusted_snapshot(), "s" * 64, LEGACY, {SNAP: _ready_session(tree, epoch, **storage)}, {SNAP: tree}, epochs={SNAP: epoch},
-                              trees={SNAP: launch.checkout_tree(tree)}, heads={SNAP: launch.checkout_head(tree)},
-                              verify_checkout=launch.checkout_drift if checked else lambda _ws, _head: None)
+    return launch.Composition(
+        trusted_snapshot(),
+        "s" * 64,
+        LEGACY,
+        {SNAP: _ready_session(tree, epoch, **storage)},
+        {SNAP: tree},
+        epochs={SNAP: epoch},
+        trees={SNAP: launch.checkout_tree(tree)},
+        heads={SNAP: launch.checkout_head(tree)},
+        verify_checkout=launch.checkout_drift if checked else lambda _ws, _head: None,
+    )
 
 
 def _rehearse(composition: launch.Composition, *, budget_report: dict | None = None, cases: list[dict] | None = None) -> dict[str, Any]:
     with launch.loopback_gateway(composition.snapshot, composition.shared_secret) as (client, provider):
-        return launch.rehearse(cases or _cases(), composition, gateway=client, provider=provider, u_equals_b=True, outline_available=True, budget_report=budget_report)
+        return launch.rehearse(
+            cases or _cases(),
+            composition,
+            gateway=client,
+            provider=provider,
+            u_equals_b=True,
+            outline_available=True,
+            budget_report=budget_report,
+        )
 
 
 def _budget(record: dict[str, Any], *, complete: bool = True) -> dict[str, Any]:
     """A budget report whose packs are the rows' own (as a G2 budget pass on the rows' session measures them)."""
     packs = {(r["case_id"], r["arm"]): r["pack_sha256"] for r in record["rows"]}
-    return {"outline_available": True, "rows": [{"case_id": c, "arms": {"BU": {"complete": complete, "pack_sha256": packs[(c, "B")]}, "F": {"complete": True, "pack_sha256": packs[(c, "F")]}}}
-                                                for c in ev.BUDGET_CASES]}
+    return {
+        "outline_available": True,
+        "rows": [
+            {
+                "case_id": c,
+                "arms": {
+                    "BU": {"complete": complete, "pack_sha256": packs[(c, "B")]},
+                    "F": {"complete": True, "pack_sha256": packs[(c, "F")]},
+                },
+            }
+            for c in ev.BUDGET_CASES
+        ],
+    }
 
 
 def _gate() -> dict[str, Any]:
-    return {"rows": 36, "sends": 36, "forced_refusals": 0, "attempts_max": 96, "usd_max": "6.00", "per_attempt_usd": "0.04608",
-            "digests": {rel: "hex:" + hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() for rel in launch.PINNED_FILES},
-            "registry_hash": "hex:" + trusted_snapshot().effective_hash, "tariff": launch.tariff_record()}
+    return {
+        "rows": 36,
+        "sends": 36,
+        "forced_refusals": 0,
+        "attempts_max": 96,
+        "usd_max": "6.00",
+        "per_attempt_usd": "0.04608",
+        "digests": {rel: "hex:" + hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() for rel in launch.PINNED_FILES},
+        "registry_hash": "hex:" + trusted_snapshot().effective_hash,
+        "tariff": launch.tariff_record(),
+    }
 
 
 @pytest.fixture
 def gates_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     """The budget report's own gates are m2b_evaluate's, proved there; here a report passes unless a row says otherwise."""
-    monkeypatch.setattr(launch.ev, "budget_gates", lambda rows, outline_available: {"passes": bool(rows) and all(r.get("passes", True) for r in rows)})
+    monkeypatch.setattr(
+        launch.ev, "budget_gates", lambda rows, outline_available: {"passes": bool(rows) and all(r.get("passes", True) for r in rows)}
+    )
 
 
 # --- the composition -----------------------------------------------------------------------------------------------------------
+
 
 def test_each_arm_is_productions_d3_composition_with_only_bs_pack_budget_replaced(tree, monkeypatch):
     """The shipped registry's attachment for the D3 model, as ordinary_attachment builds it; B differs only in its pack budget; the binder is
@@ -124,16 +172,31 @@ def test_each_arm_is_productions_d3_composition_with_only_bs_pack_budget_replace
     composition = _composition(tree)
     shipped = attachment_limits(composition.snapshot, launch.D3_MODEL)
     case = _cases()[0]
-    assert composition.packer(case, "N").memory is None and composition.packer(case, "F").memory is not None and composition.packer(case, "B").memory is not None
-    built = launch.ordinary_attachment(snapshot=composition.snapshot, model_id=launch.D3_MODEL, gateway_client=composition.summaries, shared_secret=composition.shared_secret)
-    assert (built.pack_budget, built.model_id, built.registry_hash) == (shipped.pack_budget, launch.D3_MODEL, composition.snapshot.effective_hash)
+    assert (
+        composition.packer(case, "N").memory is None
+        and composition.packer(case, "F").memory is not None
+        and composition.packer(case, "B").memory is not None
+    )
+    built = launch.ordinary_attachment(
+        snapshot=composition.snapshot,
+        model_id=launch.D3_MODEL,
+        gateway_client=composition.summaries,
+        shared_secret=composition.shared_secret,
+    )
+    assert (built.pack_budget, built.model_id, built.registry_hash) == (
+        shipped.pack_budget,
+        launch.D3_MODEL,
+        composition.snapshot.effective_hash,
+    )
     assert built.pack_budget == BudgetPolicy("model-aware", 32_768, 19_660, 16_384)  # Plan 12.15's candidate, staged on the shipped entry
     asked: list[dict] = []
     monkeypatch.setattr(launch, "ordinary_attachment", lambda **kwargs: asked.append(kwargs) or built)
     f, b = composition.attachment("F"), composition.attachment("B")
     assert f is built and b.pack_budget == LEGACY
     assert [x.name for x in fields(f) if getattr(f, x.name) is not getattr(b, x.name)] == ["pack_budget"], "B replaces only the pack budget"
-    assert all(kw["gateway_client"] is composition.summaries and kw["model_id"] == launch.D3_MODEL for kw in asked), "summaries go to the refusing client"
+    assert all(kw["gateway_client"] is composition.summaries and kw["model_id"] == launch.D3_MODEL for kw in asked), (
+        "summaries go to the refusing client"
+    )
     with pytest.raises(launch.LaunchRefused):
         composition.attachment("U")
     binder = composition.binder(case, "F")
@@ -142,6 +205,7 @@ def test_each_arm_is_productions_d3_composition_with_only_bs_pack_budget_replace
 
 # --- the rehearsal ---------------------------------------------------------------------------------------------------------------
 
+
 def test_the_rehearsal_sends_every_row_once_through_the_http_gateway_and_seals_what_the_paid_run_must_reproduce(tree):
     record = _rehearse(_composition(tree, checked=True))  # the real checkout check on every row of a clean checkout
     assert record["passes"], record["problems"]
@@ -149,9 +213,17 @@ def test_the_rehearsal_sends_every_row_once_through_the_http_gateway_and_seals_w
     for row in record["rows"]:
         memory = row["arm"] != "N"
         assert row["sent"] and row["limit_line"] is memory and (row["pack_sha256"] is not None) is memory, row
-        assert row["binding"] == {"registry_hash": "hex:" + trusted_snapshot().effective_hash, "model": launch.D3_MODEL, "output_cap": paid.OUTPUT_CAP}
-        assert (row["cache_prefix_chars"] is not None) is memory, "the indexed prefix is cached, and the provider received exactly that split"
-        assert (row["epoch"], row["tree"], row["retrieval_evidence"]) == ((3, launch.checkout_tree(tree), "manifest") if memory else (None, launch.checkout_tree(tree), "no memory turn"))
+        assert row["binding"] == {
+            "registry_hash": "hex:" + trusted_snapshot().effective_hash,
+            "model": launch.D3_MODEL,
+            "output_cap": paid.OUTPUT_CAP,
+        }
+        assert (row["cache_prefix_chars"] is not None) is memory, (
+            "the indexed prefix is cached, and the provider received exactly that split"
+        )
+        assert (row["epoch"], row["tree"], row["retrieval_evidence"]) == (
+            (3, launch.checkout_tree(tree), "manifest") if memory else (None, launch.checkout_tree(tree), "no memory turn")
+        )
         assert row["input_masked_sha256"] != row["input_sha256"] or not memory, "a memory row's scope line names its generation"
     by_arm = {row["arm"]: row["pack_sha256"] for row in record["rows"] if row["case_id"] == "QB1"}
     assert by_arm["B"] != by_arm["F"], "B packs under the legacy budget, F under the route's own"
@@ -174,11 +246,17 @@ def test_a_rebuilt_index_at_a_new_generation_still_matches_the_sealed_rehearsal_
     """The epoch is a global counter (Fable gate consult): only the masked input is sealed, and the dry pass's exact inputs are the paid ones."""
     sealed, dry = _rehearse(_composition(tree, epoch=3)), _rehearse(_composition(tree, epoch=4))
     expected = launch.compare(sealed, dry)
-    assert len(expected) == 36 and expected == {(r["case_id"], r["arm"]): {"input_sha256": r["input_sha256"], "cache_prefix_chars": r["cache_prefix_chars"]} for r in dry["rows"]}
-    assert any(r["input_sha256"] != s["input_sha256"] for r, s in zip(dry["rows"], sealed["rows"], strict=True)), "the exact inputs moved with the generation"
+    assert len(expected) == 36 and expected == {
+        (r["case_id"], r["arm"]): {"input_sha256": r["input_sha256"], "cache_prefix_chars": r["cache_prefix_chars"]} for r in dry["rows"]
+    }
+    assert any(r["input_sha256"] != s["input_sha256"] for r, s in zip(dry["rows"], sealed["rows"], strict=True)), (
+        "the exact inputs moved with the generation"
+    )
 
 
-@pytest.mark.parametrize("field", ["pack_sha256", "input_masked_sha256", "prefix_sha256", "cache_prefix_chars", "limit_line", "terminal", "retrieval_evidence"])
+@pytest.mark.parametrize(
+    "field", ["pack_sha256", "input_masked_sha256", "prefix_sha256", "cache_prefix_chars", "limit_line", "terminal", "retrieval_evidence"]
+)
 def test_any_sealed_difference_refuses_the_launch(tree, field):
     sealed, dry = _rehearse(_composition(tree)), _rehearse(_composition(tree))
     sealed["rows"][4] = {**sealed["rows"][4], field: "something else"}
@@ -196,12 +274,25 @@ def test_a_retrieval_on_another_generation_than_the_session_published_fails_the_
 def test_degraded_retrieval_fails_the_rehearsal(tree):
     record = _rehearse(_composition(tree, complete=False))
     assert not record["passes"] and any("index coverage incomplete" in p for p in record["problems"])
-    full = {"state": "ok", "coverage": {"complete": True}, "channels": {"memory": "no authorized source", "lexical": "3 results", "dense": "0 results", "structure": "2 results",
-                                                                          "recency": "1 results"}}
+    full = {
+        "state": "ok",
+        "coverage": {"complete": True},
+        "channels": {
+            "memory": "no authorized source",
+            "lexical": "3 results",
+            "dense": "0 results",
+            "structure": "2 results",
+            "recency": "1 results",
+        },
+    }
     assert launch.degraded({"retrieval": full}) == []
     assert launch.degraded({"retrieval": {**full, "channels": {**full["channels"], "catalogue": "not ready", "dense": "unavailable"}}}) == [
-        "catalogue not ready", "channel dense: unavailable"]
-    assert launch.degraded({"retrieval": {**full, "channels": {}}}) == [f"channel {name} missing" for name in sorted(launch.EXPECTED_CHANNELS)]
+        "catalogue not ready",
+        "channel dense: unavailable",
+    ]
+    assert launch.degraded({"retrieval": {**full, "channels": {}}}) == [
+        f"channel {name} missing" for name in sorted(launch.EXPECTED_CHANNELS)
+    ]
     assert launch.degraded({"retrieval": full, "stale_paths": ["pkg/a.py"]}) == ["1 stale files held back"]
     assert launch.degraded({"retrieval": {"state": "unpublished"}})[:2] == ["retrieval state 'unpublished'", "index coverage incomplete"]
 
@@ -225,8 +316,14 @@ def _with_refusal(tree: Path) -> list[dict[str, Any]]:
     _commit(tree)
     cases = _cases()
     qb3 = next(c for c in cases if c["case_id"] == "QB3")
-    qb3.update({"task": "Explain what pkg/big.py does.", "required_files": [{"path": "pkg/big.py"}], "forced_refusal": {**qb3["forced_refusal"], "B": True},
-                "boundary": {"stop_reason": "REQUIRED_WORKSPACE_FILE_TOO_LARGE", "gateway_requests": 0}})
+    qb3.update(
+        {
+            "task": "Explain what pkg/big.py does.",
+            "required_files": [{"path": "pkg/big.py"}],
+            "forced_refusal": {**qb3["forced_refusal"], "B": True},
+            "boundary": {"stop_reason": "REQUIRED_WORKSPACE_FILE_TOO_LARGE", "gateway_requests": 0},
+        }
+    )
     return cases
 
 
@@ -238,7 +335,12 @@ def test_a_refusal_after_retrieval_keeps_its_retrieval_evidence_and_fails_when_d
     assert clean["passes"], clean["problems"]
     row = next(r for r in clean["rows"] if (r["case_id"], r["arm"]) == ("QB3", "B"))
     assert (row["terminal"], row["sent"], row["retrieval_evidence"], row["epoch"], row["degraded"]) == (
-        "expected_zero_call", False, "retrieval, then a refusal before the manifest", 3, [])
+        "expected_zero_call",
+        False,
+        "retrieval, then a refusal before the manifest",
+        3,
+        [],
+    )
     degraded = _rehearse(_composition(tree, complete=False), cases=cases)
     assert "QB3/B: index coverage incomplete" in degraded["problems"]
 
@@ -267,9 +369,22 @@ def test_a_row_whose_limit_line_is_not_its_arms_fails_the_rehearsal(tree):
             return attached
 
     plain = _composition(tree)
-    record = _rehearse(NWithMemory(plain.snapshot, plain.shared_secret, LEGACY, plain.sessions, plain.workspaces, epochs=plain.epochs, trees=plain.trees,
-                               heads=plain.heads, verify_checkout=plain.verify_checkout))
-    assert {p for p in record["problems"] if p.endswith("limit line is present")} == {f"{c['case_id']}/N: the limit line is present" for c in _cases()}
+    record = _rehearse(
+        NWithMemory(
+            plain.snapshot,
+            plain.shared_secret,
+            LEGACY,
+            plain.sessions,
+            plain.workspaces,
+            epochs=plain.epochs,
+            trees=plain.trees,
+            heads=plain.heads,
+            verify_checkout=plain.verify_checkout,
+        )
+    )
+    assert {p for p in record["problems"] if p.endswith("limit line is present")} == {
+        f"{c['case_id']}/N: the limit line is present" for c in _cases()
+    }
 
 
 def test_a_provider_call_the_schedule_did_not_send_fails_the_rehearsal(tree, monkeypatch):
@@ -303,13 +418,17 @@ def test_memory_rows_on_one_snapshot_sent_with_different_cached_prefixes_fail_th
 
     monkeypatch.setattr(session, "repo_map", first_empty)
     problems = _rehearse(composition)["problems"]
-    assert [p for p in problems if "different cached prefixes" in p] == [f"{SNAP.removeprefix('git:')[:12]}: its memory rows were sent with 2 different cached prefixes"]
+    assert [p for p in problems if "different cached prefixes" in p] == [
+        f"{SNAP.removeprefix('git:')[:12]}: its memory rows were sent with 2 different cached prefixes"
+    ]
 
 
 def test_priming_builds_a_sessions_map_until_it_is_not_empty_and_refuses_one_that_stays_empty(monkeypatch):
     monkeypatch.setattr(launch.time, "sleep", lambda seconds: None)
     maps = iter(["", "", "the map"])
-    session = SimpleNamespace(_current_scope=lambda: "scope", repo_map=lambda scope: next(maps), _map="stale", status=lambda: "Context index: ready")
+    session = SimpleNamespace(
+        _current_scope=lambda: "scope", repo_map=lambda scope: next(maps), _map="stale", status=lambda: "Context index: ready"
+    )
     assert launch.prime_map(session) == len("the map") and session._map is None  # noqa: SLF001
     empty = SimpleNamespace(_current_scope=lambda: "scope", repo_map=lambda scope: "", _map=None, status=lambda: "Context index: ready")
     with pytest.raises(launch.LaunchRefused, match="the repo map stayed empty after 5 builds"):
@@ -338,13 +457,28 @@ def test_masking_hides_only_the_emitted_scope_lines_index_generation():
 
 # --- the paid launch ---------------------------------------------------------------------------------------------------------------
 
-def _launch(tree: Path, sealed: dict, budget: dict, provider_calls: list[int], *, gate: dict | None = None, cases: list[dict] | None = None) -> dict:
+
+def _launch(
+    tree: Path, sealed: dict, budget: dict, provider_calls: list[int], *, gate: dict | None = None, cases: list[dict] | None = None
+) -> dict:
     composition = _composition(tree, epoch=9, checked=True)
     kept: list[tuple[str, str]] = []
     with launch.loopback_gateway(composition.snapshot, composition.shared_secret) as (client, provider):  # the operator Gateway's stand-in
         try:
-            return launch.paid_launch(cases or _cases(), composition, gateway=client, sealed=sealed, budget_report=budget, gate=gate or _gate(), u_equals_b=True, outline_available=True,
-                                      repository=ROOT, write=lambda _r: None, write_answers=lambda _a: None, write_input=lambda sha, text: kept.append((sha, text)))
+            return launch.paid_launch(
+                cases or _cases(),
+                composition,
+                gateway=client,
+                sealed=sealed,
+                budget_report=budget,
+                gate=gate or _gate(),
+                u_equals_b=True,
+                outline_available=True,
+                repository=ROOT,
+                write=lambda _r: None,
+                write_answers=lambda _a: None,
+                write_input=lambda sha, text: kept.append((sha, text)),
+            )
         finally:
             provider_calls.append(len(provider.calls))
             assert len(kept) == len(provider.calls), "every forwarded request is in the sink, and nothing else"
@@ -356,16 +490,29 @@ def test_the_paid_launch_forwards_each_rows_dry_pass_input_only_after_every_row_
     report = _launch(tree, sealed, _budget(sealed), calls)
     assert report["stopped"] is None and calls == [36]
     assert all(row["guard_refusal"] is None and row["terminal"] == "settled" for row in report["rows"])
-    assert all(row["epoch"] == (9 if row["arm"] != "N" else None) and row["tree"] == launch.checkout_tree(tree) for row in report["rows"]), "each paid row keeps its own evidence"
+    assert all(
+        row["epoch"] == (9 if row["arm"] != "N" else None) and row["tree"] == launch.checkout_tree(tree) for row in report["rows"]
+    ), "each paid row keeps its own evidence"
     assert all(row["pack_sha256"] == s["pack_sha256"] for row, s in zip(report["rows"], sealed["rows"], strict=True))
 
 
-@pytest.mark.parametrize(("move", "reason"), [
-    (lambda tree: (tree / "notes.md").write_text("# Edited after the dry pass\n", encoding="utf-8"), "the checkout has changed since it was opened"),
-    (lambda tree: ((tree / "notes.md").write_text("# Committed after the dry pass\n", encoding="utf-8"), _commit(tree)), "the checkout is not the commit it was opened at"),
-    (lambda tree: (tree / "untracked.txt").write_text("new\n", encoding="utf-8"), "the checkout has changed since it was opened"),
-])
-def test_a_paid_row_whose_checkout_moved_after_the_dry_pass_is_refused_before_its_request(tree, frozen, gates_pass, monkeypatch, move, reason):
+@pytest.mark.parametrize(
+    ("move", "reason"),
+    [
+        (
+            lambda tree: (tree / "notes.md").write_text("# Edited after the dry pass\n", encoding="utf-8"),
+            "the checkout has changed since it was opened",
+        ),
+        (
+            lambda tree: ((tree / "notes.md").write_text("# Committed after the dry pass\n", encoding="utf-8"), _commit(tree)),
+            "the checkout is not the commit it was opened at",
+        ),
+        (lambda tree: (tree / "untracked.txt").write_text("new\n", encoding="utf-8"), "the checkout has changed since it was opened"),
+    ],
+)
+def test_a_paid_row_whose_checkout_moved_after_the_dry_pass_is_refused_before_its_request(
+    tree, frozen, gates_pass, monkeypatch, move, reason
+):
     """Codex round 124 attempt 3, B2: a change to a file outside every row's selected context leaves the request bytes the same, so the
     checkout itself is verified before each request."""
     sealed = _rehearse(_composition(tree))
@@ -398,7 +545,9 @@ def test_a_paid_row_on_a_newer_index_generation_than_the_dry_pass_is_refused_bef
     report = _launch(tree, sealed, _budget(sealed), calls)
     first_memory = next(row for row in report["rows"] if row["arm"] != "N")
     assert calls == [first_memory["position"] - 1] and report["stopped"] is not None
-    assert first_memory["evidence_refusal"] == "degraded retrieval: catalogue not ready", "a republish shows first as no catalogue held for it (Codex round 125 A1)"
+    assert first_memory["evidence_refusal"] == "degraded retrieval: catalogue not ready", (
+        "a republish shows first as no catalogue held for it (Codex round 125 A1)"
+    )
 
 
 def _refusing_first(tree: Path) -> list[dict[str, Any]]:
@@ -407,16 +556,30 @@ def _refusing_first(tree: Path) -> list[dict[str, Any]]:
     _commit(tree)
     cases = _cases()
     qr1 = cases[0]
-    qr1.update({"task": "Explain what pkg/big.py does.", "required_files": [{"path": "pkg/big.py"}], "forced_refusal": {**qr1["forced_refusal"], "B": True},
-                "boundary": {"stop_reason": "REQUIRED_WORKSPACE_FILE_TOO_LARGE", "gateway_requests": 0}})
+    qr1.update(
+        {
+            "task": "Explain what pkg/big.py does.",
+            "required_files": [{"path": "pkg/big.py"}],
+            "forced_refusal": {**qr1["forced_refusal"], "B": True},
+            "boundary": {"stop_reason": "REQUIRED_WORKSPACE_FILE_TOO_LARGE", "gateway_requests": 0},
+        }
+    )
     return cases
 
 
-@pytest.mark.parametrize(("degrade", "reason"), [
-    (lambda storage: setattr(storage, "complete", False), "degraded retrieval: index coverage incomplete"),
-    (lambda storage: setattr(storage, "epoch", 10), "degraded retrieval: catalogue not ready"),  # a republish shows first as no catalogue for it
-])
-def test_a_paid_refusal_row_whose_retrieval_degraded_after_the_dry_pass_stops_the_run_before_the_next_send(tree, gates_pass, monkeypatch, degrade, reason):
+@pytest.mark.parametrize(
+    ("degrade", "reason"),
+    [
+        (lambda storage: setattr(storage, "complete", False), "degraded retrieval: index coverage incomplete"),
+        (
+            lambda storage: setattr(storage, "epoch", 10),
+            "degraded retrieval: catalogue not ready",
+        ),  # a republish shows first as no catalogue for it
+    ],
+)
+def test_a_paid_refusal_row_whose_retrieval_degraded_after_the_dry_pass_stops_the_run_before_the_next_send(
+    tree, gates_pass, monkeypatch, degrade, reason
+):
     """Codex round 125 A1: a zero-call row retrieves too; at paid time its retrieval must be the full one on the published generation, or
     the row is refused before its terminal is accepted and the run stops, so the next send never happens."""
     monkeypatch.setattr(launch, "FROZEN_COUNTS", (36, 35, 1))
@@ -440,13 +603,25 @@ def test_a_paid_refusal_row_whose_retrieval_degraded_after_the_dry_pass_stops_th
 
 def test_at_paid_time_a_retrieval_on_another_generation_than_the_session_published_is_refused(tree):
     composition = _composition(tree, epoch=9)
-    full = SimpleNamespace(state="ok", epoch=10, coverage={"complete": True}, channels={"memory": "no authorized source", "lexical": "1 results", "dense": "1 results",
-                                                                                      "structure": "1 results", "recency": "1 results"})
+    full = SimpleNamespace(
+        state="ok",
+        epoch=10,
+        coverage={"complete": True},
+        channels={
+            "memory": "no authorized source",
+            "lexical": "1 results",
+            "dense": "1 results",
+            "structure": "1 results",
+            "recency": "1 results",
+        },
+    )
     composition.packers[("QR1", "B")] = SimpleNamespace(memory=SimpleNamespace(m2b_seen=(full, SimpleNamespace(stale_paths=()))))
     evidence = launch.Evidence(composition, _cases(), expected=[])
     with pytest.raises(paid.GuardRefused, match="retrieval read generation 10, the session published 9"):
         evidence.observe(SimpleNamespace(run_id="m2b-q-QR1-B"), SimpleNamespace(text="blocked"))
-    launch.Evidence(composition, _cases()).observe(SimpleNamespace(run_id="m2b-q-QR1-B"), SimpleNamespace(text="blocked"))  # rehearsal: recorded, not refused
+    launch.Evidence(composition, _cases()).observe(
+        SimpleNamespace(run_id="m2b-q-QR1-B"), SimpleNamespace(text="blocked")
+    )  # rehearsal: recorded, not refused
 
 
 def test_a_failed_answer_write_after_a_send_keeps_the_charged_row_and_stops_the_run(tree):
@@ -459,15 +634,30 @@ def test_a_failed_answer_write_after_a_send_keeps_the_charged_row_and_stops_the_
 
     with launch.loopback_gateway(composition.snapshot, composition.shared_secret) as (client, provider):
         try:
-            report = paid.run(_cases(), u_equals_b=True, outline_available=True, gateway=client, approved=composition.approved(), model=composition.model_id,
-                              packer_for=composition.packer, binder_for=composition.binder, workspace_for=composition.workspace_for,
-                              ceiling=paid.Ceiling(96, launch.USD_MAX, launch.PER_ATTEMPT_USD), write=lambda r: written.append(json.loads(json.dumps(r))),
-                              write_answers=unwritable)
+            report = paid.run(
+                _cases(),
+                u_equals_b=True,
+                outline_available=True,
+                gateway=client,
+                approved=composition.approved(),
+                model=composition.model_id,
+                packer_for=composition.packer,
+                binder_for=composition.binder,
+                workspace_for=composition.workspace_for,
+                ceiling=paid.Ceiling(96, launch.USD_MAX, launch.PER_ATTEMPT_USD),
+                write=lambda r: written.append(json.loads(json.dumps(r))),
+                write_answers=unwritable,
+            )
         except OSError:
             pytest.fail("the failed answer write escaped instead of stopping the run on the record")
         assert len(provider.calls) == 1, "the first row sent; nothing after it"
-    assert written[0]["rows"][0]["logical_requests"] == 1 and written[0]["stopped"] is None, "the charged row was on the record before the answers"
-    assert report["stopped"] == {"at": ["QR1", "N"], "reason": "the answers sink could not be written (OSError); the Gateway ledger is the authority"}
+    assert written[0]["rows"][0]["logical_requests"] == 1 and written[0]["stopped"] is None, (
+        "the charged row was on the record before the answers"
+    )
+    assert report["stopped"] == {
+        "at": ["QR1", "N"],
+        "reason": "the answers sink could not be written (OSError); the Gateway ledger is the authority",
+    }
 
 
 def test_a_record_write_replaces_the_file_whole_and_a_failed_one_keeps_the_previous_report(tmp_path, monkeypatch):
@@ -508,39 +698,75 @@ def test_a_row_the_dry_pass_did_not_prepare_or_split_elsewhere_is_refused_by_its
     sealed = _rehearse(_composition(tree))
     first = next(r for r in sealed["rows"] if r["cache_prefix_chars"] is not None)  # a memory row, whose prefix is cached
     shifted = launch.compare(sealed, sealed)  # every row's exact input (same generation), then one boundary moved
-    shifted[(first["case_id"], first["arm"])] = {**shifted[(first["case_id"], first["arm"])], "cache_prefix_chars": first["cache_prefix_chars"] + 1}
-    for expected, reason, position in (({}, "the input is not the one the dry preparation pass prepared", 1),
-                                       (shifted, "the cached prefix is not the one the dry preparation pass bound", first["position"])):
+    shifted[(first["case_id"], first["arm"])] = {
+        **shifted[(first["case_id"], first["arm"])],
+        "cache_prefix_chars": first["cache_prefix_chars"] + 1,
+    }
+    for expected, reason, position in (
+        ({}, "the input is not the one the dry preparation pass prepared", 1),
+        (shifted, "the cached prefix is not the one the dry preparation pass bound", first["position"]),
+    ):
         composition = _composition(tree)
         with launch.loopback_gateway(composition.snapshot, composition.shared_secret) as (client, provider):
-            report = paid.run(_cases(), u_equals_b=True, outline_available=True, gateway=client, approved=composition.approved(), model=composition.model_id,
-                              packer_for=composition.packer, binder_for=composition.binder, workspace_for=composition.workspace_for,
-                              ceiling=paid.Ceiling(96, launch.USD_MAX, launch.PER_ATTEMPT_USD), write=lambda _r: None, write_answers=lambda _a: None, expected_inputs=expected)
+            report = paid.run(
+                _cases(),
+                u_equals_b=True,
+                outline_available=True,
+                gateway=client,
+                approved=composition.approved(),
+                model=composition.model_id,
+                packer_for=composition.packer,
+                binder_for=composition.binder,
+                workspace_for=composition.workspace_for,
+                ceiling=paid.Ceiling(96, launch.USD_MAX, launch.PER_ATTEMPT_USD),
+                write=lambda _r: None,
+                write_answers=lambda _a: None,
+                expected_inputs=expected,
+            )
             refused = report["rows"][-1]
-            assert (refused["guard_refusal"], refused["position"], len(provider.calls)) == (reason, position, position - 1), "refused before forwarding"
+            assert (refused["guard_refusal"], refused["position"], len(provider.calls)) == (reason, position, position - 1), (
+                "refused before forwarding"
+            )
 
 
-@pytest.mark.parametrize(("change", "reason"), [
-    ({"gate": {"sends": 25}}, "the gate's schedule counts are not the cases'"),
-    ({"budget": {"outline_available": True, "rows": [{"passes": False}]}}, "the budget report does not pass its gates"),
-    ({"budget": {"outline_available": False, "rows": [{}]}}, "the outline's availability is not the budget report's"),
-    ({"gate": {"digests": {}}}, "the gate does not pin tools/plan12_memory/m2b_launch.py"),
-    ({"gate": {"digests": {**_gate()["digests"], "tools/plan12_memory/m2b_paid.py": "hex:" + "0" * 64}}}, "tools/plan12_memory/m2b_paid.py is not the gate's"),
-    ({"gate": {"registry_hash": "0" * 64}}, "the registry is not the gate's"),
-    ({"gate": {"tariff": {**launch.tariff_record(), "output_usd_per_million": "2.00"}}}, "the tariff is not the gate's"),
-    ({"gate": {"usd_max": "7.00"}}, "the gate's release bounds are not the frozen"),
-    ({"gate": {"per_attempt_usd": "0.01"}}, "the gate's release bounds are not the frozen"),
-    ({"frozen": (36, 25, 11)}, "not the frozen (36, 25, 11)"),
-])
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"gate": {"sends": 25}}, "the gate's schedule counts are not the cases'"),
+        ({"budget": {"outline_available": True, "rows": [{"passes": False}]}}, "the budget report does not pass its gates"),
+        ({"budget": {"outline_available": False, "rows": [{}]}}, "the outline's availability is not the budget report's"),
+        ({"gate": {"digests": {}}}, "the gate does not pin tools/plan12_memory/m2b_launch.py"),
+        (
+            {"gate": {"digests": {**_gate()["digests"], "tools/plan12_memory/m2b_paid.py": "hex:" + "0" * 64}}},
+            "tools/plan12_memory/m2b_paid.py is not the gate's",
+        ),
+        ({"gate": {"registry_hash": "0" * 64}}, "the registry is not the gate's"),
+        ({"gate": {"tariff": {**launch.tariff_record(), "output_usd_per_million": "2.00"}}}, "the tariff is not the gate's"),
+        ({"gate": {"usd_max": "7.00"}}, "the gate's release bounds are not the frozen"),
+        ({"gate": {"per_attempt_usd": "0.01"}}, "the gate's release bounds are not the frozen"),
+        ({"frozen": (36, 25, 11)}, "not the frozen (36, 25, 11)"),
+    ],
+)
 def test_the_preflight_refuses_unless_the_release_and_the_gate_hold(change, reason, frozen, gates_pass, monkeypatch):
     budget = {"outline_available": True, "rows": [{}]}
-    ceiling = launch.preflight(_cases(), u_equals_b=True, outline_available=True, budget_report=budget, gate=_gate(), snapshot=trusted_snapshot(), repository=ROOT)
-    assert (ceiling.attempts_max, ceiling.usd_max, ceiling.per_attempt_usd) == (96, launch.USD_MAX, launch.PER_ATTEMPT_USD), "the frozen bounds, never the caller's"
+    ceiling = launch.preflight(
+        _cases(), u_equals_b=True, outline_available=True, budget_report=budget, gate=_gate(), snapshot=trusted_snapshot(), repository=ROOT
+    )
+    assert (ceiling.attempts_max, ceiling.usd_max, ceiling.per_attempt_usd) == (96, launch.USD_MAX, launch.PER_ATTEMPT_USD), (
+        "the frozen bounds, never the caller's"
+    )
     if "frozen" in change:
         monkeypatch.setattr(launch, "FROZEN_COUNTS", change["frozen"])
     with pytest.raises(launch.LaunchRefused) as refused:
-        launch.preflight(_cases(), u_equals_b=True, outline_available=True, budget_report=change.get("budget", budget), gate={**_gate(), **change.get("gate", {})},
-                         snapshot=trusted_snapshot(), repository=ROOT)
+        launch.preflight(
+            _cases(),
+            u_equals_b=True,
+            outline_available=True,
+            budget_report=change.get("budget", budget),
+            gate={**_gate(), **change.get("gate", {})},
+            snapshot=trusted_snapshot(),
+            repository=ROOT,
+        )
     assert reason in str(refused.value)
 
 
@@ -555,7 +781,11 @@ def _repository(tmp_path: Path, gate: dict | None) -> tuple[Path, dict[str, Any]
     for args in (("init", "-q"), ("add", "-A"), ("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "c")):
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
     head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-    return repo, {"head": head, "contract_sha256": "hex:" + hashlib.sha256(data).hexdigest(), "reviews": {"fable": COMMENT + "1", "codex": COMMENT + "2"}}
+    return repo, {
+        "head": head,
+        "contract_sha256": "hex:" + hashlib.sha256(data).hexdigest(),
+        "reviews": {"fable": COMMENT + "1", "codex": COMMENT + "2"},
+    }
 
 
 def test_a_paid_run_needs_the_pinned_qualification_report_to_have_passed(tmp_path):
@@ -565,7 +795,11 @@ def test_a_paid_run_needs_the_pinned_qualification_report_to_have_passed(tmp_pat
         return {"qualification": {"path": "q.json", "sha256": "hex:" + hashlib.sha256(data).hexdigest()}}
 
     launch.verify_qualification(tmp_path, pinned({"fresh_opened": True, "gates": {"passes": True}}))
-    for report in ({"fresh_opened": True, "gates": {"passes": False}}, {"fresh_opened": False, "gates": {"passes": True}}, {"fresh_opened": True}):
+    for report in (
+        {"fresh_opened": True, "gates": {"passes": False}},
+        {"fresh_opened": False, "gates": {"passes": True}},
+        {"fresh_opened": True},
+    ):
         with pytest.raises(launch.LaunchRefused, match="did not pass its gates"):
             launch.verify_qualification(tmp_path, pinned(report))
     with pytest.raises(launch.LaunchRefused, match="pins no qualification report"):
@@ -587,9 +821,13 @@ def test_the_committed_qualification_blocks_the_paid_run():
 def test_the_release_must_name_the_clean_head_the_contracts_bytes_and_both_reviews(tmp_path):
     repo, release = _repository(tmp_path, {"sends": 25})
     assert launch.verify_release(repo, release)[1] == {"sends": 25}
-    for changed, reason in (({"head": "0" * 40}, "not the released head"), ({"contract_sha256": "hex:" + "0" * 64}, "not the released bytes"),
-                            ({"reviews": {"fable": COMMENT + "1"}}, "both review comments"), ({"reviews": {"fable": COMMENT + "1", "codex": COMMENT + "1"}}, "distinct"),
-                            ({"reviews": {"fable": COMMENT + "1", "codex": "#548 comment 2"}}, "both review comments")):
+    for changed, reason in (
+        ({"head": "0" * 40}, "not the released head"),
+        ({"contract_sha256": "hex:" + "0" * 64}, "not the released bytes"),
+        ({"reviews": {"fable": COMMENT + "1"}}, "both review comments"),
+        ({"reviews": {"fable": COMMENT + "1", "codex": COMMENT + "1"}}, "distinct"),
+        ({"reviews": {"fable": COMMENT + "1", "codex": "#548 comment 2"}}, "both review comments"),
+    ):
         with pytest.raises(launch.LaunchRefused, match=reason):
             launch.verify_release(repo, {**release, **changed})
     (repo / launch.CONTRACT).write_text("{}", encoding="utf-8")
@@ -602,19 +840,31 @@ def test_the_release_must_name_the_clean_head_the_contracts_bytes_and_both_revie
 
 def _g2() -> dict[str, Any]:
     gate = _gate()
-    return {"passes": True, "pinned": dict(gate["digests"]), "registry_hash": gate["registry_hash"], "tariff_id": paid.D3_TARIFF.id,
-            "cases_sha256": launch.sc.SEALED_CASES_SHA256}
+    return {
+        "passes": True,
+        "pinned": dict(gate["digests"]),
+        "registry_hash": gate["registry_hash"],
+        "tariff_id": paid.D3_TARIFF.id,
+        "cases_sha256": launch.sc.SEALED_CASES_SHA256,
+    }
 
 
 def test_the_paid_run_needs_a_passing_g2_report_that_ran_the_gates_files_and_composition():
     gate = _gate()
-    for accepted in (_g2(), {**_g2(), "pinned": {**_g2()["pinned"], launch.SCORER: "hex:" + "1" * 64}}):  # the scorer may have its G3 successor pin
+    for accepted in (
+        _g2(),
+        {**_g2(), "pinned": {**_g2()["pinned"], launch.SCORER: "hex:" + "1" * 64}},
+    ):  # the scorer may have its G3 successor pin
         try:
             launch.verify_g2(accepted, gate)
         except launch.LaunchRefused as refused:
             pytest.fail(f"a G2 report the gate accepts was refused: {refused}")
-    for changed, reason in (({"passes": False}, "did not pass"), ({"pinned": {**_g2()["pinned"], "tools/plan12_memory/m2b_launch.py": "hex:0"}}, "ran another tools/plan12_memory/m2b_launch.py"),
-                            ({"registry_hash": "0" * 64}, "another composition"), ({"cases_sha256": "hex:0"}, "another composition or cases")):
+    for changed, reason in (
+        ({"passes": False}, "did not pass"),
+        ({"pinned": {**_g2()["pinned"], "tools/plan12_memory/m2b_launch.py": "hex:0"}}, "ran another tools/plan12_memory/m2b_launch.py"),
+        ({"registry_hash": "0" * 64}, "another composition"),
+        ({"cases_sha256": "hex:0"}, "another composition or cases"),
+    ):
         with pytest.raises(launch.LaunchRefused, match=reason):
             launch.verify_g2({**_g2(), **changed}, gate)
 
@@ -622,10 +872,20 @@ def test_the_paid_run_needs_a_passing_g2_report_that_ran_the_gates_files_and_com
 def test_at_paid_time_a_row_whose_pack_generation_or_tree_is_not_the_dry_passs_is_refused_before_its_request(tree):
     composition = _composition(tree)
     context = "the pack\n--- scope: index generation 3, complete; ---"
-    dry = {"case_id": "QR1", "arm": "B", "sent": True, "tree": composition.trees[SNAP], "epoch": 3, "pack_sha256": "hex:" + hashlib.sha256(b"the pack").hexdigest()}
+    dry = {
+        "case_id": "QR1",
+        "arm": "B",
+        "sent": True,
+        "tree": composition.trees[SNAP],
+        "epoch": 3,
+        "pack_sha256": "hex:" + hashlib.sha256(b"the pack").hexdigest(),
+    }
     launch.Evidence(composition, _cases(), expected=[dry]).observe(SimpleNamespace(run_id="m2b-q-QR1-B"), SimpleNamespace(text=context))
-    for changed, reason in (({"pack_sha256": "hex:0"}, "the pack is not the dry pass's"), ({"epoch": 4}, "the scope line's generation is not the dry pass's"),
-                            ({"tree": "git:other"}, "the source tree is not the dry pass's")):
+    for changed, reason in (
+        ({"pack_sha256": "hex:0"}, "the pack is not the dry pass's"),
+        ({"epoch": 4}, "the scope line's generation is not the dry pass's"),
+        ({"tree": "git:other"}, "the source tree is not the dry pass's"),
+    ):
         evidence = launch.Evidence(composition, _cases(), expected=[{**dry, **changed}])
         with pytest.raises(paid.GuardRefused, match=reason):
             evidence.observe(SimpleNamespace(run_id="m2b-q-QR1-B"), SimpleNamespace(text=context))
@@ -648,10 +908,13 @@ def test_text_sinks_must_be_outside_the_repository_and_keep_each_request_by_its_
     write("hex:1", "first request")
     write("hex:2", "second\nrequest")
     assert [json.loads(line) for line in (sink / "inputs.jsonl").read_text(encoding="utf-8").splitlines()] == [
-        {"input_sha256": "hex:1", "text": "first request"}, {"input_sha256": "hex:2", "text": "second\nrequest"}]
+        {"input_sha256": "hex:1", "text": "first request"},
+        {"input_sha256": "hex:2", "text": "second\nrequest"},
+    ]
 
 
 # --- waiting for an index --------------------------------------------------------------------------------------------------------
+
 
 class _Waiting:
     """A session double: a worker outcome, a live generation and a catalogue that is read after `reads` asks."""
@@ -689,12 +952,24 @@ def test_a_refused_index_worker_stops_the_wait_with_its_reason():
 
 # --- the G2 driver ---------------------------------------------------------------------------------------------------------------
 
+
 @pytest.fixture
 def driver(tmp_path, tree, monkeypatch):
     """run_gate with its infrastructure doubled: provisioning, the embedder and the index sessions; everything else is the real path."""
     calls: dict[str, list] = {"open": [], "removed": [], "rehearse": []}
-    monkeypatch.setattr(launch.m1_scale, "_provision", lambda config, repository, work, **_kw: (tmp_path, SimpleNamespace(), None, SimpleNamespace(close=lambda: None),
-                                                                                         SimpleNamespace(kill=lambda: None, wait=lambda s: None), None, {}))
+    monkeypatch.setattr(
+        launch.m1_scale,
+        "_provision",
+        lambda config, repository, work, **_kw: (
+            tmp_path,
+            SimpleNamespace(),
+            None,
+            SimpleNamespace(close=lambda: None),
+            SimpleNamespace(kill=lambda: None, wait=lambda s: None),
+            None,
+            {},
+        ),
+    )
     monkeypatch.setattr(launch, "_embedder", lambda *a: SimpleNamespace(embedded=0, reused=0))
     monkeypatch.setattr(launch, "_remove_container", lambda config: calls["removed"].append(config["container"]))
 
@@ -705,8 +980,14 @@ def driver(tmp_path, tree, monkeypatch):
 
     monkeypatch.setattr(launch, "open_sessions", open_sessions)
     monkeypatch.setattr(launch, "rehearse", lambda *a, **k: calls["rehearse"].append(1) or {"passes": True})
-    config = {"cases": "reports/plan12-memory-m2b/cases.json", "work_dir": str(tmp_path / "work"), "label": "test", "container": "p1214-x", "volume": "p1214-v",
-              "release_prefix": "p1214-"}
+    config = {
+        "cases": "reports/plan12-memory-m2b/cases.json",
+        "work_dir": str(tmp_path / "work"),
+        "label": "test",
+        "container": "p1214-x",
+        "volume": "p1214-v",
+        "release_prefix": "p1214-",
+    }
     return config, calls, tmp_path / "gate.json"
 
 
@@ -714,7 +995,13 @@ def test_the_driver_stops_after_a_failed_smoke_before_indexing_the_rest_and_keep
     config, calls, out = driver
     monkeypatch.setattr(launch, "smoke", lambda *a, **k: {"passes": False, "problems": ["guard refusal: x"]})
     report = launch.run_gate(config, ROOT, out)
-    assert report["passes"] is False and len(calls["open"]) == 1 and len(calls["open"][0]) == 1 and calls["rehearse"] == [] and calls["removed"] == ["p1214-x"]
+    assert (
+        report["passes"] is False
+        and len(calls["open"]) == 1
+        and len(calls["open"][0]) == 1
+        and calls["rehearse"] == []
+        and calls["removed"] == ["p1214-x"]
+    )
     assert json.loads(out.read_text(encoding="utf-8"))["smoke"]["problems"] == ["guard refusal: x"]
 
 
@@ -723,7 +1010,12 @@ def test_the_driver_stops_after_failed_budget_gates_before_the_rehearsal(driver,
     monkeypatch.setattr(launch, "smoke", lambda *a, **k: {"passes": True})
     monkeypatch.setattr(launch.ev, "_budget_cases", lambda *a, **k: [])
     report = launch.run_gate(config, ROOT, out)
-    assert report["passes"] is False and [len(r) for r in calls["open"]] == [1, 4] and calls["rehearse"] == [] and calls["removed"] == ["p1214-x"]
+    assert (
+        report["passes"] is False
+        and [len(r) for r in calls["open"]] == [1, 4]
+        and calls["rehearse"] == []
+        and calls["removed"] == ["p1214-x"]
+    )
     assert json.loads(out.read_text(encoding="utf-8"))["budget"]["budget_gates"]["passes"] is False
 
 
@@ -743,8 +1035,13 @@ def test_a_failed_start_still_removes_the_container_and_keeps_why(driver, monkey
     assert calls["removed"] == ["p1214-x"] and json.loads(out.read_text(encoding="utf-8"))["failed"] == "RuntimeError"
 
 
-@pytest.mark.parametrize(("listing", "reason"), [((0, "abc123\n"), "teardown left the released container behind"),
-                                                 ((1, ""), "teardown could not confirm the released container is gone")])
+@pytest.mark.parametrize(
+    ("listing", "reason"),
+    [
+        ((0, "abc123\n"), "teardown left the released container behind"),
+        ((1, ""), "teardown could not confirm the released container is gone"),
+    ],
+)
 def test_teardown_confirms_the_released_container_and_volume_are_gone(monkeypatch, listing, reason):
     commands: list[list[str]] = []
     left = [(0, "")]  # the first teardown finds nothing left
@@ -770,10 +1067,14 @@ def test_every_session_closes_even_if_others_fail_to_and_each_failure_is_named(t
         def close() -> None:
             closed.append(name)
             raise error("would not close")
+
         return close
 
-    sessions = {"git:" + "a" * 40: SimpleNamespace(close=failing("a", RuntimeError)), "git:" + "b" * 40: SimpleNamespace(close=lambda: closed.append("b")),
-                "git:" + "c" * 40: SimpleNamespace(close=failing("c", OSError))}
+    sessions = {
+        "git:" + "a" * 40: SimpleNamespace(close=failing("a", RuntimeError)),
+        "git:" + "b" * 40: SimpleNamespace(close=lambda: closed.append("b")),
+        "git:" + "c" * 40: SimpleNamespace(close=failing("c", OSError)),
+    }
     try:
         launch._close_sessions(launch.Composition(trusted_snapshot(), "s" * 64, LEGACY, sessions, {}))  # noqa: SLF001
     except launch.LaunchRefused as refused:
@@ -804,15 +1105,37 @@ def test_a_snapshot_is_bound_to_its_frozen_source_tree_and_its_checkout_to_the_c
     monkeypatch.setattr("optimus.context.memory_session.session_factory", lambda **kwargs: lambda _ws: session)
     composition = launch.Composition(trusted_snapshot(), "s" * 64, LEGACY, {}, {})
     recorded: list[dict] = []
-    launch.open_sessions([f"git:{revision}"], repository=source, work=tmp_path / "work", root=tmp_path, memory=None, settings=None,
-                         settings_file={"embedding": {"artifact_directory": "a"}}, embedder=None, composition=composition, trees=recorded)
+    launch.open_sessions(
+        [f"git:{revision}"],
+        repository=source,
+        work=tmp_path / "work",
+        root=tmp_path,
+        memory=None,
+        settings=None,
+        settings_file={"embedding": {"artifact_directory": "a"}},
+        embedder=None,
+        composition=composition,
+        trees=recorded,
+    )
     checkout = composition.workspaces[f"git:{revision}"]
-    source_tree = "git:" + subprocess.run(["git", "-C", str(source), "rev-parse", f"{revision}^{{tree}}"], check=True, capture_output=True, text=True).stdout.strip()
+    source_tree = (
+        "git:"
+        + subprocess.run(
+            ["git", "-C", str(source), "rev-parse", f"{revision}^{{tree}}"], check=True, capture_output=True, text=True
+        ).stdout.strip()
+    )
     assert composition.trees[f"git:{revision}"] == source_tree != launch.checkout_tree(checkout), "the row seals the revision's own tree"
-    assert composition.heads[f"git:{revision}"] == launch.checkout_head(checkout) and launch.checkout_drift(checkout, composition.heads[f"git:{revision}"]) is None
+    assert (
+        composition.heads[f"git:{revision}"] == launch.checkout_head(checkout)
+        and launch.checkout_drift(checkout, composition.heads[f"git:{revision}"]) is None
+    )
     [entry] = recorded
-    assert (entry["tree"], entry["checkout_head"], entry["checkout_tree"], entry["map_chars"]) == (source_tree, launch.checkout_head(checkout), launch.checkout_tree(checkout),
-                                                                                                   len("the session's own repo map"))
+    assert (entry["tree"], entry["checkout_head"], entry["checkout_tree"], entry["map_chars"]) == (
+        source_tree,
+        launch.checkout_head(checkout),
+        launch.checkout_tree(checkout),
+        len("the session's own repo map"),
+    )
     assert len(built) == 1, "the map is built once, as soon as the snapshot is indexed"
 
 
@@ -825,11 +1148,15 @@ def test_an_index_gateway_that_dies_after_it_starts_is_still_stopped_with_its_cl
     scale = launch.m1_scale
     monkeypatch.setattr(scale.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout=""))
     monkeypatch.setattr("optimus.acp.memory_setup.shipped_defaults", lambda: {})
-    monkeypatch.setattr(scale, "run_setup", lambda config_root, *, keyring_backend, **_k: keyring_backend.set_password(scale.KEYRING_SERVICE, "c", "pw"))
+    monkeypatch.setattr(
+        scale, "run_setup", lambda config_root, *, keyring_backend, **_k: keyring_backend.set_password(scale.KEYRING_SERVICE, "c", "pw")
+    )
     monkeypatch.setattr(scale, "memory_index_root", lambda root: tmp_path)
     monkeypatch.setattr(scale, "read", lambda root: (None, memory, None))
     monkeypatch.setattr(scale.local_infra, "ensure_memory_redis", lambda root: SimpleNamespace(state="ready"))
-    monkeypatch.setattr(scale.memory_index, "connect", lambda endpoint: SimpleNamespace(ping=lambda: True, close=lambda: events.append("client closed")))
+    monkeypatch.setattr(
+        scale.memory_index, "connect", lambda endpoint: SimpleNamespace(ping=lambda: True, close=lambda: events.append("client closed"))
+    )
 
     class Dies:  # starts, then exits before saying its port
         stdin = SimpleNamespace(write=lambda text: None, flush=lambda: None)
@@ -843,7 +1170,14 @@ def test_an_index_gateway_that_dies_after_it_starts_is_still_stopped_with_its_cl
 
     monkeypatch.setattr(scale.subprocess, "Popen", lambda *a, **k: Dies())
     monkeypatch.setattr(launch, "_remove_container", lambda config: events.append("container removed"))
-    config = {"container": "p1214-x", "volume": "p1214-v", "release_prefix": "p1214-", "artifact_cache": str(tmp_path / "artifacts"), "port": 1, "maxmemory_mb": 1}
+    config = {
+        "container": "p1214-x",
+        "volume": "p1214-v",
+        "release_prefix": "p1214-",
+        "artifact_cache": str(tmp_path / "artifacts"),
+        "port": 1,
+        "maxmemory_mb": 1,
+    }
     try:
         with launch.provisioned(config, tmp_path, tmp_path / "work", launch.Composition(trusted_snapshot(), "s" * 64, LEGACY, {}, {})):
             pytest.fail("provisioned with a dead index Gateway")
@@ -870,17 +1204,34 @@ def test_a_failed_run_whose_teardown_also_fails_keeps_both_failures(driver, monk
     else:
         pytest.fail("a failed run returned")
     kept = json.loads(out.read_text(encoding="utf-8"))
-    assert (kept["passes"], kept["failures"]) == (False, ["teardown left the released container behind", "the smoke row could not be prepared"])
+    assert (kept["passes"], kept["failures"]) == (
+        False,
+        ["teardown left the released container behind", "the smoke row could not be prepared"],
+    )
 
 
-@pytest.mark.parametrize("qualified, reason", [(True, "the tariff is not the gate's"), (False, "the qualification report did not pass its gates")])
+@pytest.mark.parametrize(
+    "qualified, reason", [(True, "the tariff is not the gate's"), (False, "the qualification report did not pass its gates")]
+)
 def test_the_paid_entry_refuses_a_failing_preflight_before_provisioning_anything(tmp_path, monkeypatch, qualified, reason):
     """Codex round 124 attempt 3, B1: the release, the gate, the G2 report, the qualification (Codex round 126 finding 4) and the whole
     preflight are checked before any container or index."""
-    gate = {**_gate(), "tariff": {**launch.tariff_record(), "output_usd_per_million": "9.99"}, "g2_report": {"path": "g2.json", "sha256": ""}}
+    gate = {
+        **_gate(),
+        "tariff": {**launch.tariff_record(), "output_usd_per_million": "9.99"},
+        "g2_report": {"path": "g2.json", "sha256": ""},
+    }
     gate["digests"][launch.CASES] = launch.sc.SEALED_CASES_SHA256
-    g2 = json.dumps({"passes": True, "pinned": gate["digests"], "registry_hash": gate["registry_hash"], "tariff_id": paid.D3_TARIFF.id, "cases_sha256": launch.sc.SEALED_CASES_SHA256,
-                     "budget": {"outline_available": True, "rows": []}}).encode()
+    g2 = json.dumps(
+        {
+            "passes": True,
+            "pinned": gate["digests"],
+            "registry_hash": gate["registry_hash"],
+            "tariff_id": paid.D3_TARIFF.id,
+            "cases_sha256": launch.sc.SEALED_CASES_SHA256,
+            "budget": {"outline_available": True, "rows": []},
+        }
+    ).encode()
     gate["g2_report"]["sha256"] = "hex:" + hashlib.sha256(g2).hexdigest()
     repo = tmp_path / "repo"
     (repo / Path(launch.CASES).parent).mkdir(parents=True)
@@ -894,7 +1245,11 @@ def test_the_paid_entry_refuses_a_failing_preflight_before_provisioning_anything
     subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True, capture_output=True)
     _commit(repo)
     head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-    release = {"head": head, "contract_sha256": "hex:" + hashlib.sha256(contract).hexdigest(), "reviews": {"fable": COMMENT + "1", "codex": COMMENT + "2"}}
+    release = {
+        "head": head,
+        "contract_sha256": "hex:" + hashlib.sha256(contract).hexdigest(),
+        "reviews": {"fable": COMMENT + "1", "codex": COMMENT + "2"},
+    }
     monkeypatch.setenv("OPTIMUS_API_KEY", "k" * 32)
     monkeypatch.setattr(launch.m1_scale, "_provision", lambda *a, **k: pytest.fail("provisioned before the preflight held"))
     monkeypatch.setattr(launch, "_remove_container", lambda config: pytest.fail("touched Docker before the preflight held"))
@@ -927,7 +1282,11 @@ def test_a_teardown_failure_after_a_passing_rehearsal_is_no_pass(driver, monkeyp
     else:
         pytest.fail("a run that left its container behind returned")
     kept = json.loads(out.read_text(encoding="utf-8"))
-    assert calls["rehearse"] == [1] and calls["removed"] == ["p1214-x"] and (kept["passes"], kept["failed"]) == (False, "teardown left the released container behind")
+    assert (
+        calls["rehearse"] == [1]
+        and calls["removed"] == ["p1214-x"]
+        and (kept["passes"], kept["failed"]) == (False, "teardown left the released container behind")
+    )
 
 
 def test_unreleased_names_are_refused_before_anything_is_created_or_removed(driver, monkeypatch):

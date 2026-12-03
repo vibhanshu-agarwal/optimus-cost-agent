@@ -67,9 +67,7 @@ def test_docstring_single_function_approved_agent_mutation(tmp_path):
     target.write_text("def f():\n    return 1\n", encoding="utf-8")
     harness = AgentGoldenTaskHarness(
         runner=AgentRunner(
-            gateway_client=ScenarioGatewayClient(
-                "WRITE example.py\ndef f():\n    \"\"\"Return one.\"\"\"\n    return 1\n"
-            ),
+            gateway_client=ScenarioGatewayClient('WRITE example.py\ndef f():\n    """Return one."""\n    return 1\n'),
             model="glm-5.2",
         ),
         workspace_root=tmp_path,
@@ -85,7 +83,7 @@ def test_plan_then_approve_agent_carries_plan_hash(tmp_path):
     target = tmp_path / "src" / "example.py"
     target.parent.mkdir()
     target.write_text("def f():\n    return 1\n", encoding="utf-8")
-    output_text = "WRITE src/example.py\ndef f():\n    \"\"\"Planned.\"\"\"\n    return 1\n"
+    output_text = 'WRITE src/example.py\ndef f():\n    """Planned."""\n    return 1\n'
     runner = RecordingRunner(
         AgentRunner(
             gateway_client=ScenarioGatewayClient(output_text),

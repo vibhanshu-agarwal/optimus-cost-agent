@@ -85,9 +85,7 @@ def test_r9_credential_issuer_issue_signature_unchanged() -> None:
     assert list(sig.parameters) == ["self", "instance_id", "enrollment"]
     assert sig.parameters["instance_id"].kind is inspect.Parameter.KEYWORD_ONLY
     assert sig.parameters["enrollment"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert (
-        str(sig) == "(self, *, instance_id: 'str', enrollment: 'Enrollment') -> 'str'"
-    )
+    assert str(sig) == "(self, *, instance_id: 'str', enrollment: 'Enrollment') -> 'str'"
 
 
 def test_r9_credential_validator_validate_signature_unchanged() -> None:
@@ -97,10 +95,7 @@ def test_r9_credential_validator_validate_signature_unchanged() -> None:
     assert list(sig.parameters) == ["self", "header", "request"]
     assert sig.parameters["header"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert sig.parameters["request"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
-    assert (
-        str(sig)
-        == "(self, header: 'str', request: 'Mapping[str, Any]') -> 'AuthenticatedPrincipal'"
-    )
+    assert str(sig) == "(self, header: 'str', request: 'Mapping[str, Any]') -> 'AuthenticatedPrincipal'"
 
 
 def test_r9_token_claim_set_stable_excluding_random_token_id() -> None:
