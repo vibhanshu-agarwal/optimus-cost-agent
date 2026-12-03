@@ -5145,9 +5145,17 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.check_product_coverage:combine_product:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: combine_product writes only coverage.py's merged data file (src file paths and executed lines and branches) for the operator-chosen report folder; no environment, credential, test output or source text is written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_check_product_coverage.py::test_the_two_shards_datasets_are_combined_and_gated_once",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.check_product_coverage:main:exception_export",
       "policy": "safe-by-construction",
-      "rationale": "Inspection: main exports only CoverageGateError text into the report and stderr; every message is built by the gate from fixed wording, src package names, src-relative file paths, group names and coverage percentages, and a groups-file read failure names only the exception type. No credential, environment value or test output is included.",
+      "rationale": "Inspection: main exports only CoverageGateError text into the report and stderr; every message is built by the gate from fixed wording, src package names, src-relative file paths, group names, coverage percentages, product shard and evidence folder names, and receipt key names and exit codes, and a groups-file read failure names only the exception type. No credential, environment value or test output is included.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/tools/test_check_product_coverage.py::test_report_mode_needs_the_identified_dataset",
       "evidence_tier": "unit"

@@ -196,9 +196,8 @@ class Continuity:
                     # a Gateway without the episode shape (or a validator drift) never costs the ordinary checkpoint
                     _LOG.warning("The Gateway refused this checkpoint's episode (REQUEST_INVALID); the checkpoint is sent without it")
                     episode = None
-                    with contextlib.suppress(MemoryStoreRefused, MemoryStoreUnavailable):
-                        with self._store.lease() as token:
-                            return bool(self._store.checkpoint(token, point).durable_state == "confirmed")
+                    with contextlib.suppress(MemoryStoreRefused, MemoryStoreUnavailable), self._store.lease() as token:
+                        return bool(self._store.checkpoint(token, point).durable_state == "confirmed")
                     return False
                 if refused.code != "LEASE_HELD" or attempt == CHECKPOINT_TRIES - 1:
                     return False

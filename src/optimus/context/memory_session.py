@@ -546,9 +546,9 @@ class MemorySession:
                     kept.append(item)
                 elif not admits(item.path):
                     changed = True
-                elif not item.symbols:
-                    kept.append(item)
-                elif (data := self._read(item.path)) is not None and hashlib.sha256(data).hexdigest() == cached.hashes.get(item.path):
+                elif not item.symbols or (
+                    (data := self._read(item.path)) is not None and hashlib.sha256(data).hexdigest() == cached.hashes.get(item.path)
+                ):
                     kept.append(item)
                 else:
                     kept.append(MapFile(item.path))

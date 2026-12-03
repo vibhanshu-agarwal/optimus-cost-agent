@@ -230,6 +230,13 @@ def test_json_object_prefix_accepts_mid_number_cuts() -> None:
     assert structured.is_valid_json_object_prefix('{"a":01') is False
 
 
+def test_json_object_prefix_accepts_mid_literal_cuts() -> None:
+    structured = _structured()
+    for cut in ("t", "fals", "n"):
+        assert structured.is_valid_json_object_prefix('{"a":' + cut) is True
+    assert structured.is_valid_json_object_prefix('{"a":tx') is False
+
+
 def test_acp_truncated_tail_mid_number_promotes(tmp_path: Path) -> None:
     structured = _structured()
     capture, staging = _setup(tmp_path)

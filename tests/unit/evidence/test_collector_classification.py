@@ -577,3 +577,9 @@ def test_provisional_result_round_trip(tmp_path: Path) -> None:
     path = bundles.write_provisional_result(context=context, result=result)
     loaded = bundles.load_provisional_result(context=context, path=path)
     assert loaded == result
+
+
+def test_custody_roots_reject_a_relative_path(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="relative_path_rejected"):
+        _bundles().validate_custody_roots(capture_root=Path("relative"), other_roots=(), forbidden_roots=())
+    _bundles().validate_custody_roots(capture_root=tmp_path, other_roots=(), forbidden_roots=())
