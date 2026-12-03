@@ -220,9 +220,7 @@ def _is_safe_scenario_id(scenario_id: str) -> bool:
         return False
     if _FEATURE_ID_RE.search(scenario_id) or _PLAN_NUMBER_RE.search(scenario_id):
         return False
-    if "/" in scenario_id or "\\" in scenario_id or ".." in scenario_id:
-        return False
-    return True
+    return "/" not in scenario_id and "\\" not in scenario_id and ".." not in scenario_id
 
 
 def _require_list(data: Mapping[str, Any], key: str) -> list[Any]:
@@ -346,10 +344,7 @@ def _coerce_binding_value(binding: RequiredBinding, raw: str) -> AdapterParamete
         _reject_executable_string(raw)
         return AdapterParameter(name=binding.name, kind=kind, value=raw)
     if kind is BindingKind.INTEGER:
-        if raw.startswith("-"):
-            body = raw[1:]
-        else:
-            body = raw
+        body = raw[1:] if raw.startswith("-") else raw
         if not body.isdigit():
             raise ValueError("invalid_binding")
         return AdapterParameter(name=binding.name, kind=kind, value=int(raw))
@@ -380,7 +375,7 @@ def _is_portable_absolute_path(value: str) -> bool:
         return True
     if value.startswith("\\\\"):
         return True
-    if len(value) >= 3 and value[0].isalpha() and value[1] == ":" and value[2] in {"/", "\\"}:
+    if len(value) >= 3 and value[0].isalpha() and value[1] == ":" and value[2] in {"/", "\\"}:  # noqa: SIM103 - the explicit branch returns a real bool whatever the operands return
         return True
     return False
 

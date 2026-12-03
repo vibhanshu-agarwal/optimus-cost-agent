@@ -82,7 +82,7 @@ def _kind_mismatch(kind: ArtifactKind, magic: bytes) -> bool:
         return not (magic.startswith(_PNG) or magic.startswith(_JPEG))
     if kind is ArtifactKind.PROCESS_DUMP:
         return False  # unknown magic still handled as dump quarantine
-    if kind in {ArtifactKind.TEXT, ArtifactKind.JSON, ArtifactKind.NDJSON, ArtifactKind.ACP_DEBUG_TRACE}:
+    if kind in {ArtifactKind.TEXT, ArtifactKind.JSON, ArtifactKind.NDJSON, ArtifactKind.ACP_DEBUG_TRACE}:  # noqa: SIM102 - the explicit branch returns a real bool whatever the operands return
         if magic.startswith(_PNG) or magic.startswith(_JPEG) or magic.startswith(_MDMP) or magic.startswith(_ELF):
             return True
     return False

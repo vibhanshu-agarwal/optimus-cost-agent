@@ -67,10 +67,11 @@ _GENERIC_SECRET_ASSIGNMENT_RE = re.compile(r"(?i)\b(token|password|secret|creden
 # The fewest closed-class English words prose puts after a keyword (#584): each one exempted is a one-word value that
 # could leave in clear, so the list holds only articles, common prepositions and conjunctions, plain copulas and
 # auxiliaries, and negation (no names, pronouns, determiners, modals or forms such as "being" or "been").
-_PROSE_FUNCTION_WORDS = (
-    "a an the of in on at to for from with by into via as than under over and or nor but if when while "
-    "is are was were has have had does did not never only also"
-).split()
+_PROSE_FUNCTION_WORDS = [
+    "a", "an", "the", "of", "in", "on", "at", "to", "for", "from", "with", "by", "into", "via", "as", "than", "under",
+    "over", "and", "or", "nor", "but", "if", "when", "while", "is", "are", "was", "were", "has", "have", "had",
+    "does", "did", "not", "never", "only", "also",
+]  # fmt: skip
 # Group 2 keeps an optional copula and/or separator ("token is X", "token = X", "token is: X") so the mask lands on the
 # value (#505). Groups 3 and 4 record a "=" or ":" separator. Only with none ("token X", "token is X") may the value be
 # exempt, and only as a lowercase function word followed directly by whitespace, so "token was not made" keeps "not"

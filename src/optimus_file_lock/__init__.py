@@ -97,7 +97,8 @@ class FileLock:
         interval = _seconds("poll", poll, positive=True)
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            handle = open(self.path, "a+b")  # appending never truncates a lock file another process holds
+            # appending never truncates a lock file another process holds
+            handle = open(self.path, "a+b")  # noqa: SIM115 - the lock lives as long as the open file; release() closes it
         except OSError as exc:
             raise LockFault(exc.errno, f"the lock file {self.path.name} could not be opened", stage="open") from exc
         try:

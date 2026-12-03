@@ -148,9 +148,7 @@ def _is_recursive_force_delete(command: tuple[str, ...], lowered: str) -> bool:
         return "r" in flags and "f" in flags
     if "remove-item" in lowered and "-recurse" in lowered and "-force" in lowered:
         return True
-    if executable in {"format", "diskpart"}:
-        return True
-    return False
+    return executable in {"format", "diskpart"}
 
 
 def _is_destructive_command(command: tuple[str, ...], lowered: str) -> bool:
@@ -159,9 +157,7 @@ def _is_destructive_command(command: tuple[str, ...], lowered: str) -> bool:
         return True
     if executable == "find" and "-delete" in lowered:
         return True
-    if tuple(token.lower() for token in command[:3]) in {("git", "reset", "--hard"), ("git", "clean", "-fdx")}:
-        return True
-    return False
+    return tuple(token.lower() for token in command[:3]) in {("git", "reset", "--hard"), ("git", "clean", "-fdx")}
 
 
 def _interpreter_payload(command: tuple[str, ...]) -> str | None:

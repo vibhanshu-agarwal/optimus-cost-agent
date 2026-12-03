@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:3a08f8c18c53175d52bd25965116ed4e79158a655236fa49923950aeeed3843d",
+  "source_sha256": "sha256:1af6127b8f1037106a4bc0d2c526e063388667134896eaab3e49059b1a66b7d8",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -33,7 +33,7 @@
       "path": "src/context_engine/retrieval.py",
       "symbol": "context_engine.retrieval.Retriever._dense",
       "kind": "except",
-      "line": 281,
+      "line": 286,
       "column": 9,
       "fingerprint": "sha256:c8b6d43c5986135b558c70fb679fe030afc764c4deb16b7de6b2a8e1393a7ed3",
       "occurrence": 1,
@@ -6531,7 +6531,7 @@
       "path": "src/optimus/context/memory_continuity.py",
       "symbol": "optimus.context.memory_continuity.Continuity._episode",
       "kind": "except",
-      "line": 226,
+      "line": 225,
       "column": 9,
       "fingerprint": "sha256:19d90f1995c2ed1f874fe4071df921a6ca3961dadfc0cbddb71abe1da5de2ca4",
       "occurrence": 1,
@@ -7108,7 +7108,7 @@
       "path": "src/optimus/mcp/client_catalog.py",
       "symbol": "optimus.mcp.client_catalog.ClientMcpSessionService.ensure_server",
       "kind": "except",
-      "line": 798,
+      "line": 797,
       "column": 9,
       "fingerprint": "sha256:71b4da7c411cb0a13390bfbaf025f5f8ca3fa4ac534f191a324776bee5839e33",
       "occurrence": 1,
@@ -8600,7 +8600,7 @@
       "path": "src/optimus_file_lock/__init__.py",
       "symbol": "optimus_file_lock.FileLock.acquire",
       "kind": "except",
-      "line": 117,
+      "line": 118,
       "column": 9,
       "fingerprint": "sha256:bc6d2a79deaaf93652247bed621d5ccc4f20ec3b6a47ff6940117f2c9ec9d97b",
       "occurrence": 1,
@@ -9390,7 +9390,7 @@
       "path": "src/optimus_gateway/upstream_client.py",
       "symbol": "optimus_gateway.upstream_client.call_with_upstream_retry",
       "kind": "except",
-      "line": 319,
+      "line": 317,
       "column": 9,
       "fingerprint": "sha256:b53d2d2ef4b438ce1d031724e23708941479d5b4e968767dac686c85f6a75244",
       "occurrence": 1,
@@ -9411,7 +9411,7 @@
       "path": "src/optimus_gateway/upstream_client.py",
       "symbol": "optimus_gateway.upstream_client._WatchesConnect.__init__.create_watched",
       "kind": "except",
-      "line": 653,
+      "line": 651,
       "column": 13,
       "fingerprint": "sha256:a0ba1d069773e1b5842de0d86569217dc0613c008a825a76e0418e5afed2b8b6",
       "occurrence": 1,
@@ -9752,15 +9752,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:df4cb478218165759be03022eb622f21802ca8c9",
-    "previous_source_pin": "git-sha1:c23650196f7e0a3f0f7a02af927d7db9e88ccd22",
-    "previous_report_sha256": "sha256:229d34c19a77cd1957f03503d9758ff1b66c5f69ff536839ec3d2f8586ff30c7",
-    "preserved_rows": 381,
-    "relocated_rows": 11,
+    "source_pin": "git-sha1:7b7055f563e54efeb9730908242dbb6e86386a5d",
+    "previous_source_pin": "git-sha1:df4cb478218165759be03022eb622f21802ca8c9",
+    "previous_report_sha256": "sha256:4a0376afc6e1e9924fc3a07d57cb285c082515d70aed569a47b7f64c08832b36",
+    "preserved_rows": 386,
+    "relocated_rows": 6,
     "reviewed_successor_rows": 0,
     "added_rows": 0,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the watchdog's cut takes the descriptor before its shutdown, on top of the source pin. 11 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    "branch_scope": "Rows describe #324's SIM tranche (agent/claude/issue324-sim-tranche) on top of the source pin: SIM is selected under src without SIM105, so no exception site changed. 6 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -10262,6 +10262,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the fsync recheck's watchdog-cut classification on top of the source pin. 0 sites moved; no site was added or retired; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:df4cb478218165759be03022eb622f21802ca8c9",
+      "previous_source_pin": "git-sha1:c23650196f7e0a3f0f7a02af927d7db9e88ccd22",
+      "previous_report_sha256": "sha256:229d34c19a77cd1957f03503d9758ff1b66c5f69ff536839ec3d2f8586ff30c7",
+      "preserved_rows": 381,
+      "relocated_rows": 11,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the watchdog's cut takes the descriptor before its shutdown, on top of the source pin. 11 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
     }
   ]
 }

@@ -281,10 +281,7 @@ def resolve_operator_paths_from_trusted(
     """
     resolved_workspace = Path(workspace_root).resolve()
 
-    if validated_config_root is not None:
-        config_root = validated_config_root.resolve()
-    else:
-        config_root = trusted_roots.default_config_root
+    config_root = validated_config_root.resolve() if validated_config_root is not None else trusted_roots.default_config_root
 
     # Containment check: config_root must not be inside the workspace.
     windows = _is_windows(platform_name)

@@ -652,12 +652,11 @@ def resolve_launch_candidate(
             continue
 
         # Internal-only variables must not be inherited.
-        if policy.tier == LaunchVariableTier.INTERNAL_ONLY:
-            if value.strip():
-                raise LaunchGateError(
-                    code="INTERNAL_ONLY_INHERITED",
-                    detail=name,
-                )
+        if policy.tier == LaunchVariableTier.INTERNAL_ONLY and value.strip():
+            raise LaunchGateError(
+                code="INTERNAL_ONLY_INHERITED",
+                detail=name,
+            )
 
         # Build display row. A credential-bearing URL is validated first, so its display and digest never see a
         # value that would echo (#671).

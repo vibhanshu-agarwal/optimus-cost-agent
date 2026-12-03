@@ -1,4 +1,11 @@
 extend = "../pyproject.toml"
 
 [lint]
-extend-select = ["C4", "PERF", "RET", "ASYNC"]
+extend-select = ["C4", "PERF", "RET", "ASYNC", "SIM"]
+# #324: contextlib.suppress also swallows groups of the named exceptions, and reports/hardening-exception-site-disposition.json tracks these narrow catches (#334).
+ignore = ["SIM105"]
+
+# #324: the sealed H4 replay (tools/plan1126_runtime_audit/delivery_characterization.py) pins source bytes in these files, so they take no edit, not even a noqa.
+[lint.per-file-ignores]
+"optimus/acp/conversation.py" = ["SIM102"]
+"optimus/acp/lifecycle.py" = ["SIM102", "SIM114"]

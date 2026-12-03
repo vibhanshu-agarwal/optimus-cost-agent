@@ -37,9 +37,14 @@ _MOVED: Final = frozenset({"EPOCH_EXPIRED", "NOT_PUBLISHED"})
 _KIND_ORDER: Final = {"symbol": 0, "section": 1, "file": 2}
 # The lexical channel ORs its terms, and "where" or "the" match nearly everything. Chosen on train and development (retrieval-tuning.json).
 STOP_WORDS: Final = frozenset(
-    "a an and are as at be but by can could do does for from had has have how if in instead into is it its may more no not of on only or should so such than that the "
-    "their them then there these they this those to was were what when where which while who why will with would you your".split()
-)
+    [
+        "a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "could", "do", "does", "for", "from", "had", "has",
+        "have", "how", "if", "in", "instead", "into", "is", "it", "its", "may", "more", "no", "not", "of", "on", "only",
+        "or", "should", "so", "such", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this",
+        "those", "to", "was", "were", "what", "when", "where", "which", "while", "who", "why", "will", "with", "would",
+        "you", "your",
+    ]
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
