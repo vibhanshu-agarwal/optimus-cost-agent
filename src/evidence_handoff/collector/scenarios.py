@@ -375,7 +375,9 @@ def _is_portable_absolute_path(value: str) -> bool:
         return True
     if value.startswith("\\\\"):
         return True
-    return len(value) >= 3 and value[0].isalpha() and value[1] == ":" and value[2] in {"/", "\\"}
+    if len(value) >= 3 and value[0].isalpha() and value[1] == ":" and value[2] in {"/", "\\"}:  # noqa: SIM103 - the explicit branch returns a real bool whatever the operands return
+        return True
+    return False
 
 
 def _reject_executable_string(value: str) -> None:
