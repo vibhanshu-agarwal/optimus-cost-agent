@@ -1526,3 +1526,45 @@ def test_a_backup_target_whose_writer_lock_cannot_be_opened_is_a_write_failure(t
     with pytest.raises(mb.BackupError) as refused:
         host.backups.backup()
     assert refused.value.code == "BACKUP_WRITE_FAILED" and _published(target) == before
+
+
+class _Under:
+    """Stands in for `Path` in the module: every absolute path lands under one test folder."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def __call__(self, text: str) -> Path:
+        return self.root / str(text).lstrip("/")
+
+    def home(self) -> Path:
+        return self.root / "home"
+
+
+@pytest.mark.parametrize(
+    ("daemon_json", "made", "expected"),
+    [
+        (None, ("var/lib/docker/volumes",), "var/lib/docker"),  # no daemon file: the default root
+        ('{"data-root": "/data/docker"}', ("data/docker/volumes", "var/lib/docker/volumes"), "data/docker"),  # a configured root wins
+        ('{"debug": true}', ("var/lib/docker/volumes",), "var/lib/docker"),  # a daemon file without a root
+        ("{not json", ("var/lib/docker/volumes",), "var/lib/docker"),  # an unreadable daemon file
+        ("[]", ("var/lib/docker/volumes",), "var/lib/docker"),  # a daemon file that is not an object
+        ('{"data-root": "/data/docker"}', ("var/lib/docker/volumes",), None),  # the configured root holds nothing: unknown
+        (None, ("var/lib/docker/volumes", "home/.local/share/docker"), None),  # a rootless engine may run the store
+    ],
+)
+def test_the_linux_docker_root_reads_every_daemon_file_shape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, daemon_json: str | None, made: tuple[str, ...], expected: str | None
+) -> None:
+    """Each branch on purpose, on a stand-in for the host's files: the only other tests that reach this read the CI runner's
+    own /etc/docker/daemon.json, so which branch they took changed between runs of the same code (issue 785)."""
+    if sys.platform == "win32":
+        pytest.skip("the Linux Docker root")
+    for entry in made:
+        (tmp_path / entry).mkdir(parents=True)
+    if daemon_json is not None:
+        (tmp_path / "etc" / "docker").mkdir(parents=True)
+        (tmp_path / "etc" / "docker" / "daemon.json").write_text(daemon_json, encoding="utf-8")
+    monkeypatch.setattr(mb, "_default_engine_selected", lambda: True)
+    monkeypatch.setattr(mb, "Path", _Under(tmp_path))
+    assert mb.docker_data_location() == (None if expected is None else tmp_path / expected)
