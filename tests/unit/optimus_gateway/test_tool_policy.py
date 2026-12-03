@@ -371,3 +371,54 @@ def test_gateway_has_no_agent_package_imports() -> None:
                 continue
             offenders.extend(f"{path.relative_to(root)}:{node.lineno}: {name}" for name in names if name.split(".", 1)[0] == "optimus")
     assert not offenders
+
+
+@pytest.mark.parametrize(
+    ("requested", "resolved", "rule_id"),
+    [
+        pytest.param(("notexample.test",), (), "EMPTY_DOMAIN_INTERSECTION", id="requested-lookalike"),
+        pytest.param(("example.test",), ("https://notexample.test/",), "URL_DOMAIN_NOT_ALLOWED", id="resolved-lookalike"),
+        pytest.param(("",), (), "EMPTY_DOMAIN_INTERSECTION", id="empty-request"),
+    ],
+)
+def test_authorize_rejects_nonmatching_domain_labels(requested: tuple[str, ...], resolved: tuple[str, ...], rule_id: str) -> None:
+    decision = _policy(allowed_domains=("example.test",)).authorize(
+        context=_context(),
+        tool_class=ToolClass.WEB_SEARCH,
+        policy_signal=ToolPolicySignal.CURRENT_OR_LATEST_FACT,
+        requested_domains=requested,
+        resolved_urls=resolved,
+    )
+    assert decision.allowed is False
+    assert decision.rule_id == rule_id
+
+
+@pytest.mark.parametrize(
+    ("configured", "requested", "resolved", "expected"),
+    [
+        pytest.param(
+            "https://EXAMPLE.test./configured",
+            "https://DOCS.EXAMPLE.test./requested",
+            "https://docs.example.test./resolved",
+            "docs.example.test",
+            id="url-case-and-trailing-dot",
+        ),
+        pytest.param(
+            "[2001:DB8::1]:443",
+            "[2001:db8::1]",
+            "https://[2001:db8::1]:443/",
+            "2001:db8::1",
+            id="bracketed-ipv6",
+        ),
+    ],
+)
+def test_authorize_normalizes_requested_and_configured_domains(configured: str, requested: str, resolved: str, expected: str) -> None:
+    decision = _policy(allowed_domains=(configured,)).authorize(
+        context=_context(),
+        tool_class=ToolClass.WEB_SEARCH,
+        policy_signal=ToolPolicySignal.CURRENT_OR_LATEST_FACT,
+        requested_domains=(requested,),
+        resolved_urls=(resolved,),
+    )
+    assert decision.allowed is True
+    assert decision.effective_domains == (expected,)

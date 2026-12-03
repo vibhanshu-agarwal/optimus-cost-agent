@@ -81,3 +81,9 @@ def test_domain_policy_preserves_label_boundaries_and_normalized_inputs() -> Non
     assert not policy.url_allowed("https://fakedocs.example.test/", effective)
     assert not policy.url_allowed("https://example.test/", effective)
     assert policy.url_allowed("https://[2001:db8::1]:443/", effective)
+
+
+def test_evidence_domain_policy_rejects_an_empty_requested_domain() -> None:
+    policy = EvidenceDomainPolicy(configured_allowed_domains=("example.test",))
+    with pytest.raises(EvidenceDomainRejected, match="allowed_domains not in configured evidence allowlist"):
+        policy.effective_allowed_domains(("",))

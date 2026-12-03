@@ -108,7 +108,7 @@
       "owning_issue": 342,
       "behavior_owner": "Private redaction staging",
       "rationale": "Aborting owned screenshot, structured, or text staging attempts close before cleanup. A secondary close fault cannot skip the cleanup or replace the caller's existing failure.",
-      "evidence": "private_files.py:308; tests/unit/evidence/test_gate.py::test_staging_io_failure_preserves_primary_result_and_owned_cleanup; tests/unit/evidence/test_gate.py::test_raw_quarantine_failure_aborts_only_the_owned_stage",
+      "evidence": "private_files.py:308; tests/unit/evidence/test_gate.py::test_staging_io_failure_preserves_primary_result_and_owned_cleanup; tests/unit/evidence/test_gate.py::test_raw_quarantine_failure_aborts_only_the_owned_stage; tests/unit/evidence/test_private_files.py::test_abort_private_staging_contains_secondary_close_fault",
       "disposition": "contain",
       "supersedes": [
         "sha256:16486b3a36e900c92e70c521efac30056e1d88fc63317598e98c4cabd2e5b6a1",

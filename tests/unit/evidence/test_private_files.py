@@ -273,3 +273,31 @@ def test_sha256_file_hashes_exact_binary_contents(tmp_path: Path, size: int) -> 
     payload = b"\x80" * size
     path.write_bytes(payload)
     assert _pf().sha256_file(path) == hashlib.sha256(payload).hexdigest()
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True], ids=["close-only", "close-and-cleanup"])
+def test_abort_private_staging_contains_secondary_close_fault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cleanup_fails: bool) -> None:
+    pf = _pf()
+    owned = pf.create_private_staging_file(staging_root=tmp_path, artifact_role="fixture")
+    events: list[str] = []
+    unlink = Path.unlink
+
+    class CloseFault:
+        def close(self) -> None:
+            events.append("close")
+            owned.close()
+            raise OSError("injected secondary close failure")
+
+    def unlink_stage(path: Path, *, missing_ok: bool = False) -> None:
+        if path == owned.path:
+            events.append("cleanup")
+            if cleanup_fails:
+                raise PermissionError("injected cleanup failure")
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink_stage)
+    pf.abort_private_staging(CloseFault(), owned.path)
+
+    assert events == ["close", "cleanup"]
+    assert owned.fileno() == -1
+    assert owned.path.is_file() is cleanup_fails
