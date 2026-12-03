@@ -321,3 +321,16 @@ def test_git_answers_while_the_acp_reader_is_waiting_on_stdin(tmp_path: Path) ->
     finally:
         child.kill()
         child.communicate()
+
+
+@pytest.mark.parametrize("failure", [OSError("gone"), subprocess.TimeoutExpired(cmd="git", timeout=10.0)])
+def test_a_git_call_that_fails_or_times_out_answers_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception) -> None:
+    """Covered on purpose: only a loaded CI runner made a real git call time out, so this changed between runs (issue 785)."""
+
+    def run(*_args: object, **_kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(memory_workspace.shutil, "which", lambda _name: "git")
+    monkeypatch.setattr(memory_workspace.subprocess, "run", run)
+
+    assert memory_workspace._git(tmp_path, "status") is None
