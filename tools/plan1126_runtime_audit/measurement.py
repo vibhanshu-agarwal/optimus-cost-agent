@@ -646,12 +646,21 @@ class ExecutionClosureRecorder:
         self._threading = threading
         self.product_files: set[str] = set()
         self.site_top_levels: set[str] = set()
+        self._classified: set[str] = set()
         self._previous: ProfileFunction | None = None
 
     def _profile(self, frame, event, arg):
         if event != "call":
             return
         filename = frame.f_code.co_filename
+        # The hook fires on every call, so each filename is classified once (#785). It is marked only
+        # afterwards: another thread must not skip a file that has not been recorded yet.
+        if filename in self._classified:
+            return
+        self._classify(filename)
+        self._classified.add(filename)
+
+    def _classify(self, filename: str) -> None:
         if not filename or filename.startswith("<"):
             return
         path = Path(filename)
