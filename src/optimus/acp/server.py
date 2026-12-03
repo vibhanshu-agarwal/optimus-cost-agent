@@ -229,7 +229,7 @@ class _OwnedStdioReader:
             pending = self._pending_read
         try:
             result = await asyncio.shield(asyncio.wrap_future(pending))
-        except BaseException:
+        except BaseException:  # noqa: TRY203 - reviewed #334 exception-site row; keeps the cancellation and cleanup structure
             raise
         else:
             with self._read_lock:
