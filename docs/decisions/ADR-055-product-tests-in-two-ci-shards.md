@@ -1,6 +1,6 @@
 # ADR-055: The Linux product tests run in two CI shards with combined coverage
 
-**Status:** Proposed. The operator commissioned the work on 2026-12-03 ("Start the product job split", in the orchestrator chat, relayed by the orchestrator session). The mechanisms and numbers are agent proposals.
+**Status:** Accepted on 2026-12-03 by the operator: "Approved - \"acceptance of ADR-055\"", in the orchestrator chat, after the first shadow run of PR 809 (both product shards, the combine job and the five-part proof passed). The operator commissioned the work the same day ("Start the product job split"). The mechanisms and numbers were agent proposals.
 
 **Date:** 2026-12-03. **Decider:** the operator.
 
