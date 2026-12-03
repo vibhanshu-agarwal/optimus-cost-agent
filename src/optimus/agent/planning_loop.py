@@ -2045,7 +2045,7 @@ class _PlanningIterationRunner:
             prepared = getattr(self._context_packer, "record_preparation", None)
             if callable(prepared):
                 prepared(planning_turn, fitted=fitted is not None)
-            if fitted is None and self._halt_requested():
+            if self._halt_requested():
                 return self._typed_planning_failure(
                     stop_reason="PLANNING_HALTED",
                     summary="planning was halted while its request was being fitted",
