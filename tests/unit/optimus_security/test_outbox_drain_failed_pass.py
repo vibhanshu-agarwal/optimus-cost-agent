@@ -9,7 +9,7 @@ from pathlib import Path
 
 from optimus_security import durable_outbox as ob
 from optimus_security import usage_capture_contract as uc
-from optimus_security.outbox_drain import OutboxDrain
+from optimus_security.outbox_drain import OutboxDrain, batches
 
 _LEDGER = "1" * 32
 _VALUE = "synthetic-" + "v" * 12  # stands in for a value an exception message might carry
@@ -86,3 +86,9 @@ def test_a_failing_pass_waits_the_ordinary_cadence_and_warns_once_per_streak(tmp
     assert len(logs) == 1 and _VALUE not in logs[0]
     assert drain.last_report.pass_failure in {"pass_failed:OSError", "pass_failed:PermissionError"}
     assert ob.read_ack(writer.directory) is None
+
+
+def test_nothing_pending_makes_no_batch() -> None:
+    """A pass over a stream with no record and no acknowledgement yet. Covered on purpose: whether a background pass met that
+    state depended on timing, so the coverage differed between CI jobs (issue 785)."""
+    assert list(batches([])) == []
