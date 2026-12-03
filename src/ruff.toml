@@ -1,9 +1,14 @@
 extend = "../pyproject.toml"
 
 [lint]
-extend-select = ["C4", "PERF", "RET", "ASYNC", "SIM"]
-# #324: contextlib.suppress also swallows groups of the named exceptions, and reports/hardening-exception-site-disposition.json tracks these narrow catches (#334).
-ignore = ["SIM105"]
+extend-select = ["C4", "PERF", "RET", "ASYNC", "SIM", "TRY"]
+# #324: SIM105: contextlib.suppress also swallows groups of the named exceptions, and reports/hardening-exception-site-disposition.json tracks these narrow catches (#334).
+# #324: TRY003 is a long-message rule, excluded by the issue.
+# #324: TRY004 would change the raised class, which changes validation contracts.
+# #324: TRY300 would move a return into else, which takes its evaluation outside the handler.
+# #324: TRY301 flags raises that are inside the try on purpose, to reach rollback or cleanup.
+# #324: TRY400 would log a traceback through logger.exception; that choice stays with the logging surface.
+ignore = ["SIM105", "TRY003", "TRY004", "TRY300", "TRY301", "TRY400"]
 
 # #324: the sealed H4 replay (tools/plan1126_runtime_audit/delivery_characterization.py) pins source bytes in these files, so they take no edit, not even a noqa.
 [lint.per-file-ignores]

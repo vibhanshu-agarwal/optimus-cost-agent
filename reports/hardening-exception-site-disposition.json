@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:9994c00db2262d06854c76a04aa9e48042617f447a3e349660919cd8d75fb904",
+  "source_sha256": "sha256:0ddbde34bcb8da315cf7459d5a0f96aaeae1264aeb70142437bcce3cd81c2a96",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -9752,15 +9752,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:7b7055f563e54efeb9730908242dbb6e86386a5d",
-    "previous_source_pin": "git-sha1:df4cb478218165759be03022eb622f21802ca8c9",
-    "previous_report_sha256": "sha256:4a0376afc6e1e9924fc3a07d57cb285c082515d70aed569a47b7f64c08832b36",
-    "preserved_rows": 386,
-    "relocated_rows": 6,
+    "source_pin": "git-sha1:f760d056d970219e9d13c6997111ba820a1e5149",
+    "previous_source_pin": "git-sha1:7b7055f563e54efeb9730908242dbb6e86386a5d",
+    "previous_report_sha256": "sha256:74fbb929aaa005b50ea7d3d326b06a6efa66ce724fbdf11ad4f89bf3688103ed",
+    "preserved_rows": 392,
+    "relocated_rows": 0,
     "reviewed_successor_rows": 0,
     "added_rows": 0,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe #324's SIM tranche (agent/claude/issue324-sim-tranche) on top of the source pin: SIM is selected under src without SIM105, so no exception site changed. 6 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    "branch_scope": "Rows describe #324's TRY tranche (agent/claude/issue324-try-tranche) on top of the source pin: TRY is selected under src without TRY003, TRY004, TRY300, TRY301 and TRY400. One re-raise handler with no row left src/optimus/gateway/models.py; the reviewed handler in src/optimus/acp/server.py stays and took a noqa. No site moved, was added or retired; the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -10273,6 +10273,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the watchdog's cut takes the descriptor before its shutdown, on top of the source pin. 11 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    },
+    {
+      "source_pin": "git-sha1:7b7055f563e54efeb9730908242dbb6e86386a5d",
+      "previous_source_pin": "git-sha1:df4cb478218165759be03022eb622f21802ca8c9",
+      "previous_report_sha256": "sha256:4a0376afc6e1e9924fc3a07d57cb285c082515d70aed569a47b7f64c08832b36",
+      "preserved_rows": 386,
+      "relocated_rows": 6,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe #324's SIM tranche (agent/claude/issue324-sim-tranche) on top of the source pin: SIM is selected under src without SIM105, so no exception site changed. 6 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
     }
   ]
 }

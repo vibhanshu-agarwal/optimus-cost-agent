@@ -208,11 +208,8 @@ def parse_gateway_response(body: dict[str, Any]) -> GatewayResponse:
     usage_body = body.get("gateway_usage")
     if not isinstance(usage_body, dict):
         raise GatewayResponseError("gateway_usage missing", audit_code="GATEWAY_USAGE_MISSING")
-    try:
-        usage = parse_gateway_usage(usage_body)
-    except GatewayResponseError:
-        # Usage itself is invalid—no partial usage to preserve.
-        raise
+    # If this raises, usage itself is invalid—no partial usage to preserve.
+    usage = parse_gateway_usage(usage_body)
 
     # Usage is valid from here. Any later failure preserves it on the exception.
     output_text = body.get("output_text")
