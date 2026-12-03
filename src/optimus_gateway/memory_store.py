@@ -743,7 +743,7 @@ class MemoryStore:
             link.expected = None if verifying else self._verified_connects[0 if client is self._writer else 1]
         set_budget(client, self._remaining())
         if isinstance(link, Link):
-            watchdog = threading.Timer(max(0.0, self._remaining()), link.cut)
+            watchdog = _DeadlineWatchdog(link)
             watchdog.daemon = True
             watchdog.start()
         try:
@@ -2172,3 +2172,23 @@ def build_memory_store_service(
             raise MemoryStoreStartupError(refusal.code) from None
 
     return MemoryStoreService(store, verify=verify)
+
+
+class _DeadlineWatchdog(threading.Thread):
+    def __init__(self, link: Link) -> None:
+        super().__init__()
+        deadline = link.deadline
+        assert deadline is not None
+        self._deadline = deadline
+        self._link = link
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def run(self) -> None:
+        # A timed wait can end early when the platform's wall clock jumps forward.
+        while not self._cancelled.wait(max(0.0, self._deadline - time.monotonic())):
+            if time.monotonic() >= self._deadline:
+                self._link.cut()
+                return
