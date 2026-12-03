@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import child_keyring
-from tools.plan1126_runtime_audit import serving_custody
+from tools.plan1126_runtime_audit import measurement, serving_custody
 from tools.plan1126_runtime_audit.current_envelope import (
     default_measurement_plan,
     entry_ruling,
@@ -530,6 +530,36 @@ def test_the_recorder_sees_work_on_threads_started_while_armed() -> None:
             owner.close(timeout=5.0)
         threading.Thread(target=lambda: None).start()
     assert "src/optimus/redis/async_bridge.py" in recorder.product_files
+
+
+def test_the_recorder_classifies_each_filename_once_and_still_records_every_new_one(monkeypatch) -> None:
+    """#785: the hook fires on every call, and a filename's classification cannot change within one recorder."""
+    from types import SimpleNamespace
+
+    classified: list[str] = []
+
+    class _CountingPath(type(ROOT)):
+        def is_absolute(self) -> bool:
+            classified.append(str(self))
+            return super().is_absolute()
+
+    recorder = ExecutionClosureRecorder(ROOT)
+    monkeypatch.setattr(measurement, "Path", _CountingPath)
+    server, spec = (str(ROOT / "src" / "optimus" / "acp" / name) for name in ("server.py", "spec.py"))
+    installed = str(recorder._site / "redis" / "client.py")
+
+    def record(recorder, filename: str) -> None:
+        recorder._profile(SimpleNamespace(f_code=SimpleNamespace(co_filename=filename)), "call", None)
+
+    for filename in (server, "relative.py", server, installed, "relative.py", installed, spec, server):
+        record(recorder, filename)
+    assert classified == [server, "relative.py", installed, spec]
+    assert recorder.product_files == {"src/optimus/acp/server.py", "src/optimus/acp/spec.py"}
+    assert recorder.site_top_levels == {"redis"}
+    # The memory belongs to one recorder: a later measurement records the same file afresh.
+    later = ExecutionClosureRecorder(ROOT)
+    record(later, server)
+    assert later.product_files == {"src/optimus/acp/server.py"}
 
 
 # --- the real measurement, through the public path -----------------------------------
