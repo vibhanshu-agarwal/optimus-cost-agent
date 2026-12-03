@@ -48,7 +48,7 @@ from pathlib import Path
 from tools import check_product_coverage as gate
 from tools.testing import run_context
 from tools.testing import run_context_records as records
-from tools.testing.test_profiles import CI_JOBS
+from tools.testing.test_profiles import CI_JOBS, PRODUCT_SHARDS
 from tools.tracked_repository_files import TrackedFileInventoryError, tracked_repository_files
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -128,7 +128,7 @@ class Side:
     label: str  # "base" or "candidate"
     report: Mapping[str, object]  # the gate's --report-json
     data: bytes  # the gate's --coverage-json export
-    record: Mapping[str, object]  # the run-context terminal record of its full session
+    records: tuple[Mapping[str, object], ...]  # the run-context terminal record of its full session, or of each product shard
     producer_offset: str  # the producer's UTC offset (+HH:MM): coverage writes naive local timestamps
     depth_proof: bool = False  # base only: its exact SHA was proven to have no audit-depth option (v5 Q-C1)
 
@@ -220,10 +220,17 @@ def _hex(value: object, width: int) -> bool:
 
 
 def receipt_problems(run: Mapping[str, object], label: str) -> list[str]:
-    """Why a gate run record cannot identify one clean, canonical full run of one exact checkout. An absent key is
-    unknown identity: retained historical evidence, unsupported for a new exact-source or comparison claim."""
+    """Why a gate run record cannot identify one clean, canonical run of one exact checkout: the full suite's, one product
+    shard's, or the combined shards' with each shard's own (ADR-055). An absent key is unknown identity: retained
+    historical evidence, unsupported for a new exact-source or comparison claim."""
     problems: list[str] = []
-    if run.get("schema") != gate.RUN_RECORD_SCHEMA:
+    combined = run.get("schema") == gate.COMBINED_RECORD_SCHEMA
+    if combined:
+        shards = run.get("shards")
+        problems += [f"{label}: {problem}" for problem in gate.shard_problems(run)]
+        for name, shard in (shards if isinstance(shards, dict) else {}).items():
+            problems += receipt_problems(shard, f"{label} {name}") if isinstance(shard, dict) else [f"{label} {name}: no run record"]
+    elif run.get("schema") != gate.RUN_RECORD_SCHEMA:
         problems.append(f"{label}: run record schema {run.get('schema')!r} is not {gate.RUN_RECORD_SCHEMA}")
     for key, width in (
         ("git_head", 40),
@@ -245,12 +252,7 @@ def receipt_problems(run: Mapping[str, object], label: str) -> list[str]:
     if run.get("groups_path") != CANONICAL_GROUPS:
         problems.append(f"{label}: floors came from groups_path {run.get('groups_path')!r}, not {CANONICAL_GROUPS}")
     command = run.get("command")
-    if not (
-        isinstance(command, list)
-        and command
-        and tuple(command[1:]) in (gate.FULL_SUITE_ARGS, gate.PRODUCT_SUITE_ARGS)
-        and str(command[0]).startswith("python")
-    ):
+    if not combined and not (gate.run_kind(run) and str(command[0]).startswith("python")):  # type: ignore[index]
         problems.append(f"{label}: command is not the canonical full selection")
     problems += [
         f"{label}: {key} unrecorded"
@@ -410,12 +412,6 @@ def source_identity(root: Path, universe: tuple[str, ...]) -> SourceIdentity:
     )
 
 
-def is_product_run(run: Mapping[str, object]) -> bool:
-    """Whether a gate run record is the CI product job's (ADR-052 Decision 1), not the full suite's."""
-    command = run.get("command")
-    return isinstance(command, list) and tuple(command[1:]) == gate.PRODUCT_SUITE_ARGS
-
-
 def ci_job_universe(root: Path, universe: tuple[str, ...], job: str) -> tuple[str, ...]:
     """The part of the default universe one CI job must select, from this checkout's tests/ci-tool-job.txt."""
     from tools.testing import test_profiles  # noqa: PLC0415
@@ -425,8 +421,10 @@ def ci_job_universe(root: Path, universe: tuple[str, ...], job: str) -> tuple[st
 
 
 def _run_universe(root: Path, gate_run: Mapping[str, object]) -> tuple[str, ...]:
-    universe = _default_universe(root)
-    return ci_job_universe(root, universe, "product") if is_product_run(gate_run) else universe
+    universe, kind = _default_universe(root), gate.run_kind(gate_run)
+    if kind == "product":
+        raise gate.CoverageGateError("a combined dataset has no session of its own: each product shard is validated where it ran")
+    return ci_job_universe(root, universe, kind) if kind in PRODUCT_SHARDS else universe
 
 
 def partition_facts(root: Path, job: str, universe: tuple[str, ...], record_paths: Iterable[Path]) -> dict[str, object]:
@@ -493,7 +491,6 @@ def validate_run(
 
 def _side_problems(side: Side, qualifications: list[str]) -> list[str]:
     """Why one side's export is not the proven full session of its own clean canonical run, and whether its gate passed."""
-    from tools.testing import run_profile  # noqa: PLC0415
 
     label = side.label
     problems: list[str] = []
@@ -510,7 +507,35 @@ def _side_problems(side: Side, qualifications: list[str]) -> list[str]:
         problems.append(f"{label}: the gate report does not name the dataset its run recorded")
     if measured.get("precision") != 0:  # type: ignore[union-attr]
         problems.append(f"{label}: the gate compared at precision {measured.get('precision')}, not the canonical 0")  # type: ignore[union-attr]
-    record = side.record
+    kind, shards = gate.run_kind(gate_run), gate_run.get("shards")  # type: ignore[arg-type, union-attr]
+    if kind in PRODUCT_SHARDS:
+        problems.append(f"{label}: {kind} alone is half a suite (ADR-055)")
+    sessions: list[Mapping[str, object]] = [gate_run]  # type: ignore[list-item]
+    if kind == "product" and isinstance(shards, dict):
+        sessions = [shard for _, shard in sorted(shards.items()) if isinstance(shard, dict)]
+    if len(side.records) != len(sessions):
+        problems.append(f"{label}: {len(side.records)} run-context records for {len(sessions)} sessions")
+    for session, record in zip(sessions, side.records, strict=False):
+        problems += _session_problems(side, session, record, producer, qualifications, combined=kind == "product")
+    if verdict.get("passed") is not True or gate_run.get("pytest_exit") != 0:  # type: ignore[union-attr]
+        failures = "; ".join(str(item) for item in verdict.get("failures") or []) or "no passing verdict"  # type: ignore[union-attr]
+        problems.append(f"{label}: the gate failed ({failures}), so its rows are not a passing full run's")
+    return problems
+
+
+def _session_problems(
+    side: Side,
+    gate_run: Mapping[str, object],
+    record: Mapping[str, object],
+    producer: timezone | None,
+    qualifications: list[str],
+    *,
+    combined: bool,
+) -> list[str]:
+    """Why one run-context record is not the proven session of this gate run (the side's own, or one shard's)."""
+    from tools.testing import run_profile  # noqa: PLC0415
+
+    label, problems = side.label, []
     depth: str | None = "full"
     if label == "base" and "audit_depth" not in record:
         depth = None  # its producer had no audit-depth option: absence is checked, never an explicit stand-in
@@ -540,11 +565,10 @@ def _side_problems(side: Side, qualifications: list[str]) -> list[str]:
             _utc(record.get("started_utc")),
             _utc(record.get("finished_utc")),
         )
-        if written is None or started is None or finished is None or not started <= written <= finished + _LATE_REPORT:
+        # A combined export is written after both sessions, in another job: only its order is bound here.
+        late = not combined and finished is not None and written is not None and written > finished + _LATE_REPORT
+        if written is None or started is None or finished is None or late or written < (finished if combined else started):
             problems.append(f"{label}: the coverage data was written at {written}, outside the run ({started} to {finished})")
-    if verdict.get("passed") is not True or gate_run.get("pytest_exit") != 0:  # type: ignore[union-attr]
-        failures = "; ".join(str(item) for item in verdict.get("failures") or []) or "no passing verdict"  # type: ignore[union-attr]
-        problems.append(f"{label}: the gate failed ({failures}), so its rows are not a passing full run's")
     return problems
 
 
@@ -559,8 +583,8 @@ def comparable_runs(base: Side, candidate: Side) -> tuple[list[str], list[str]]:
     for key in ("coverage_version", "coverage_config", "groups_sha256", "platform", "python_implementation"):
         if runs[0].get(key) != runs[1].get(key):  # type: ignore[union-attr]
             problems.append(f"the runs differ in {key} ({runs[0].get(key)!r}, {runs[1].get(key)!r})")  # type: ignore[union-attr]
-    if is_product_run(runs[0]) != is_product_run(runs[1]):  # type: ignore[arg-type]
-        problems.append("one run is the full suite and the other the CI product job's selection (ADR-052)")
+    if len({gate.run_kind(run) for run in runs}) != 1:  # type: ignore[arg-type]
+        problems.append("one run is the full suite and the other the CI product selection (ADR-052)")
     versions = [str(run.get("python_version") or "") for run in runs]  # type: ignore[union-attr]
     if [version.split(".")[:2] for version in versions] != [versions[0].split(".")[:2]] * 2:
         problems.append(f"the runs differ in Python major.minor ({versions[0]}, {versions[1]})")
@@ -634,7 +658,7 @@ def equality_problems(
 def check_equality(full: Path, product: Path, *, root: Path) -> list[str]:
     """The product job's dataset against the full job's, each bound to its own report and to this commit."""
     data, problems = [], []
-    for folder, split in ((full, False), (product, True)):
+    for folder, kind in ((full, "full"), (product, "product")):
         raw = (folder / "coverage.json").read_bytes()
         report = json.loads((folder / "product-coverage-report.json").read_bytes())
         run = report.get("run") or {}
@@ -645,8 +669,8 @@ def check_equality(full: Path, product: Path, *, root: Path) -> list[str]:
             problems.append(f"{folder.name}: measured commit {run.get('git_head')}, not this one")
         if run.get("pytest_exit") != 0:
             problems.append(f"{folder.name}: its tests did not pass")
-        if is_product_run(run) is not split:
-            problems.append(f"{folder.name}: not the {'product' if split else 'full'} run")
+        if gate.run_kind(run) != kind:
+            problems.append(f"{folder.name}: not the {kind} run")
         data.append(json.loads(raw))
     return problems or equality_problems(data[0], data[1], package_files(root), root)
 
@@ -683,7 +707,7 @@ def main(argv: list[str] | None = None) -> int:
     for side in ("base", "candidate"):
         compared.add_argument(f"--{side}", type=Path, required=True)
         compared.add_argument(f"--{side}-report", type=Path, required=True)
-        compared.add_argument(f"--{side}-run-record", type=Path, required=True)
+        compared.add_argument(f"--{side}-run-record", type=Path, required=True, nargs="+", help="its session's; or product-1's product-2's")
         compared.add_argument(f"--{side}-producer-utc-offset", required=True, help="the producer's UTC offset, e.g. +00:00")
     compared.add_argument(
         "--base-audit-depth-proven-absent",
@@ -718,8 +742,9 @@ def main(argv: list[str] | None = None) -> int:
                 # Name the exact files compared, for the evidence that binds them to their CI runs.
                 print(f"coverage-products: compared {name} sha256 {hashlib.sha256(data).hexdigest()}")
                 # The run-context reader, as `validate` uses: a record it refuses identifies no run (Fable I4 S1).
-                record = records.read_record(getattr(arguments, f"{name}_run_record"))
-                if record is None:
+                found = tuple(records.read_record(path) for path in getattr(arguments, f"{name}_run_record"))
+                read = tuple(record for record in found if record is not None)
+                if len(read) != len(found):
                     unread.append(
                         f"{name}: the run-context record is missing, unreadable, oversized, malformed or outside the "
                         "run-record field table, so the run cannot be identified"
@@ -730,7 +755,7 @@ def main(argv: list[str] | None = None) -> int:
                         label=name,
                         report=json.loads(getattr(arguments, f"{name}_report").read_bytes()),
                         data=data,
-                        record=record,
+                        records=read,
                         producer_offset=getattr(arguments, f"{name}_producer_utc_offset"),
                         depth_proof=name == "base" and arguments.base_audit_depth_proven_absent,
                     )

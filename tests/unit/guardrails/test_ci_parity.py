@@ -136,7 +136,7 @@ def test_ci_runs_the_full_default_suite_with_every_product_measured_and_gated() 
     assert "run_profile" not in text and not any("--profile" in str(step.get("run", "")) for step in steps)
 
 
-_SHADOW_JOBS = ("shadow-product", "shadow-tools", "shadow-documentary")
+_SHADOW_JOBS = ("shadow-product", "shadow-combine", "shadow-tools", "shadow-documentary")
 
 
 def _workflow_jobs() -> dict:
@@ -147,20 +147,20 @@ def test_the_shadow_split_never_changes_the_required_full_job() -> None:
     """ADR-052 condition 2: the split and the routes run beside the full job, which needs nothing and is skipped by nothing."""
     jobs = _workflow_jobs()
     assert set(jobs) == {"clean-environment-recheck", "route", *_SHADOW_JOBS, "shadow-aggregate", "shadow-equality"}
-    assert jobs["shadow-equality"]["needs"] == ["clean-environment-recheck", "shadow-product"] and "if" not in jobs["shadow-equality"]
+    assert jobs["shadow-equality"]["needs"] == ["clean-environment-recheck", "shadow-combine"] and "if" not in jobs["shadow-equality"]
     assert not {"needs", "if", "continue-on-error"} & jobs["clean-environment-recheck"].keys()
     assert {name: jobs[name]["if"] for name in _SHADOW_JOBS} == {
-        "shadow-product": "needs.route.outputs.route == 'full'",
-        "shadow-tools": "needs.route.outputs.route == 'full'",
+        **dict.fromkeys(_SHADOW_JOBS, "needs.route.outputs.route == 'full'"),
         "shadow-documentary": "needs.route.outputs.route == 'documentary'",
     }
-    assert all(jobs[name]["needs"] == "route" for name in _SHADOW_JOBS)
+    needs = {**dict.fromkeys(_SHADOW_JOBS, "route"), "shadow-combine": ["route", "shadow-product"]}
+    assert {name: jobs[name]["needs"] for name in _SHADOW_JOBS} == needs
     assert jobs["shadow-aggregate"]["needs"] == ["route", *_SHADOW_JOBS] and jobs["shadow-aggregate"]["if"] == "always()"
     for name in ("route", *_SHADOW_JOBS, "shadow-aggregate", "shadow-equality"):
         assert "continue-on-error" not in jobs[name] and not any("continue-on-error" in step for step in jobs[name]["steps"]), name
     runs = {name: "\n".join(str(step.get("run", "")) for step in jobs[name]["steps"]) for name in _SHADOW_JOBS}
-    assert "--run-product-suite --groups tools/product-coverage-groups.json" in runs["shadow-product"]
-    assert "coverage_products validate" in runs["shadow-product"] and "partition --job product" in runs["shadow-product"]
+    assert '--run-product-suite "product-${SHARD}" --groups tools/product-coverage-groups.json' in runs["shadow-product"]
+    assert "coverage_products validate" in runs["shadow-product"] and 'partition --job "product-${SHARD}"' in runs["shadow-product"]
     assert (
         'pytest --no-cov -q --ci-job="tools-${SHARD}" --durations=0' in runs["shadow-tools"]
         and 'partition --job "tools-${SHARD}"' in runs["shadow-tools"]
@@ -178,15 +178,14 @@ def test_the_route_is_judged_by_the_base_commit_s_rules() -> None:
 
 
 _FULL = {
-    "ROUTE_RESULT": "success",
+    **dict.fromkeys(("ROUTE_RESULT", "PRODUCT", "COMBINE", "TOOLS"), "success"),
     "ROUTE": "full",
-    "PRODUCT": "success",
-    "TOOLS": "success",
     "DOCUMENTARY": "skipped",
-    "PRODUCT_UNIVERSE": "10",
-    "PRODUCT_SHA": "a",
+    **dict.fromkeys(("UNIVERSE", "UNIVERSE_2"), "10"),
+    **dict.fromkeys(("SHA", "SHA_2"), "a"),
     "TOOLS_SHAS": "a a a",
-    "PRODUCT_SELECTED": "4",
+    "PRODUCT_1": "3",
+    "PRODUCT_2": "1",
     "TOOLS_1": "3",
     "TOOLS_2": "2",
     "TOOLS_3": "1",
@@ -195,8 +194,7 @@ _DOCUMENTARY = {
     **dict.fromkeys(_FULL, ""),
     "ROUTE_RESULT": "success",
     "ROUTE": "documentary",
-    "PRODUCT": "skipped",
-    "TOOLS": "skipped",
+    **dict.fromkeys(("PRODUCT", "COMBINE", "TOOLS"), "skipped"),
     "DOCUMENTARY": "success",
 }
 
@@ -208,7 +206,7 @@ _DOCUMENTARY = {
         (_DOCUMENTARY, True),
         *(
             ({**_FULL, job: result}, False)
-            for job in ("ROUTE_RESULT", "PRODUCT", "TOOLS")
+            for job in ("ROUTE_RESULT", "PRODUCT", "COMBINE", "TOOLS")
             for result in ("failure", "cancelled", "skipped")
         ),
         ({**_FULL, "DOCUMENTARY": "success"}, False),  # a job the route omits must be skipped
@@ -216,10 +214,12 @@ _DOCUMENTARY = {
         ({**_FULL, "TOOLS_2": "1"}, False),  # a node missing from every job
         ({**_FULL, "TOOLS_2": ""}, False),
         ({**_FULL, "TOOLS_2": "0", "TOOLS_1": "5"}, False),
-        ({**_FULL, "PRODUCT_SELECTED": "0", "TOOLS_1": "7"}, False),
+        *(({**_FULL, **change}, False) for change in ({"PRODUCT_1": "0", "TOOLS_1": "6"}, {"PRODUCT_2": "0", "TOOLS_1": "4"})),
+        *(({**_FULL, "PRODUCT_2": count}, False) for count in ("", "2")),  # unknown; a node in two jobs
+        *(({**_FULL, **change}, False) for change in ({"UNIVERSE_2": "11"}, {"SHA_2": "b"})),
         ({**_FULL, "TOOLS_SHAS": "a b a"}, False),
         ({**_FULL, "TOOLS_SHAS": "a  a"}, False),
-        ({**_FULL, "PRODUCT_SHA": "", "TOOLS_SHAS": "  "}, False),
+        ({**_FULL, "SHA": "", "SHA_2": "", "TOOLS_SHAS": "  "}, False),
         *(({**_DOCUMENTARY, "DOCUMENTARY": result}, False) for result in ("failure", "cancelled", "skipped")),
         ({**_DOCUMENTARY, "PRODUCT": "success"}, False),
         ({**_DOCUMENTARY, "ROUTE": "full"}, False),
