@@ -1271,3 +1271,15 @@ def test_on_windows_a_case_mismatched_whole_path_is_never_replaced_by_a_competit
     result = assemble_workspace_context_for_prompt(tmp_path, task="Summarize docs/ops guide.md")
 
     assert "other/guide.md" not in result.prioritized_paths and [item.reference for item in result.diagnostics] == ["docs/ops guide.md"]
+
+
+def test_the_only_file_vanishing_before_packing_leaves_an_empty_context(tmp_path, monkeypatch):
+    """Nothing named, and the one listed file gone by the time it is read: no text and nothing omitted. Covered on purpose:
+    other tests reached this only by chance, so its coverage changed between runs of the same code (issue 785)."""
+    only = _source(tmp_path, "app.py")
+    _vanish_before_packing(monkeypatch, only)
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task="Explain this project")
+
+    assert result.text == "" and result.blocking_stop_reason is None
+    assert result.excluded_counts.get("excluded.not_found") == 1
