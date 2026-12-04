@@ -56,3 +56,13 @@ def test_every_job_that_runs_the_ast_grep_rule_test_provisions_the_hook_first() 
         runs = [str(step.get("run", "")) for step in jobs[name]["steps"]]
         provision = runs.index("uv run pre-commit run optimus-ast-grep --all-files")
         assert all(provision < position for position, run in enumerate(runs) if "pytest" in run), name
+
+
+def test_each_product_shard_uploads_its_per_test_durations() -> None:
+    """ADR-052 condition 6: the shard's run prints every duration and writes them to a report inside its uploaded folder."""
+    product = {step["name"]: step for step in _workflow_jobs()["product-tests"]["steps"]}
+    run = product["Product tests with coverage"]
+    report = run["env"]["PYTEST_ADDOPTS"].removeprefix("--junitxml=")
+    assert run["env"] == {"PYTEST_ADDOPTS": f"--junitxml={report}"} and report.endswith(".xml")
+    assert Path(report).parent.as_posix() == product["Upload product test evidence"]["with"]["path"].rstrip("/")
+    assert gate.product_suite_args("product-1")[-1] == "--durations=0"
