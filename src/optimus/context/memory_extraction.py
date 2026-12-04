@@ -1371,6 +1371,7 @@ def extractor_factory(*, config_root: Any, settings: Any, post: Callable[..., An
                     backups.withdrawn(item)  # older backups owe cleanup until a clean one is published (Plan 12.12 Task 1)
 
         store.guard, store.written = recovery.recovery_required, written  # Q3: nothing is written before a restore
+        store.duplicate_retired = recovery.retire_confirmed
         extractor = MemoryExtractor(
             store=store, settlement=settlement, sanitize=sanitize, report=report, keyed=keyed, worktree=worktree_id(registration.worktree)
         )

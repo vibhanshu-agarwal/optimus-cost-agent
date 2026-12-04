@@ -59,6 +59,24 @@ def test_a_gate_draft_is_appended_once_and_read_back_as_the_engine_s_event() -> 
     assert [item.item for item in adapter.user_items("s-1", limit=20)] == [draft.item]
 
 
+def test_supersession_without_recovery_still_reports_a_confirmed_write() -> None:
+    from optimus.context.memory_extraction import _state
+    from tests.unit.optimus_gateway.test_memory_store_commit import append
+    from tests.unit.optimus_gateway.test_memory_store_supersession import KEEPER, LOSER, lesson
+
+    service, _server, _journal = store()
+    adapter = _adapter(service)
+    written = []
+    adapter.written = lambda action, item: written.append((action, item))
+    with adapter.lease() as token:
+        assert append(service, token, lesson(KEEPER))[0] == 200
+        assert append(service, token, lesson(LOSER))[0] == 200
+        draft = memory_gate.supersede_duplicate(_state(adapter.read(LOSER)), _state(adapter.read(KEEPER)), user_items_in_scope=False).draft
+        assert draft is not None
+        assert adapter.supersede(token, draft).durable_state == "confirmed"
+    assert written == [("supersede_duplicate", LOSER)]
+
+
 def test_the_lease_is_released_after_the_job_and_another_holder_is_a_refusal() -> None:
     service, _server, _ = store()
     first, second = _adapter(service, "host-1"), _adapter(service, "host-2")
