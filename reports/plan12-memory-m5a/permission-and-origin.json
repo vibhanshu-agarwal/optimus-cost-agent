@@ -21,9 +21,11 @@
       "tests/unit/context/test_dependency_client.py::test_a_guard_denial_stops_before_any_dependency_request"
     ],
     "host_origin_decision": [
-      "tests/unit/context/test_dependency_client.py::test_an_identity_needs_its_origin_before_any_request",
-      "tests/unit/context/test_dependency_client.py::test_a_direct_coordinate_is_looked_up_only_when_the_policy_allows_it",
-      "Task 2 admits by typed origin in DependencyRun.call; Task 4 supplies listed/verified_central at its call sites, Task 5 direct for /deps."
+      "tests/unit/context/test_dependency_client.py::test_an_identity_needs_its_origin_before_any_request (host grammar of the whole selector, private deny, OSV admission)",
+      "tests/unit/context/test_dependency_client.py::test_verified_central_is_exactly_what_the_registered_closure_needs_next",
+      "tests/unit/context/test_dependency_client.py::test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector",
+      "reports/plan12-memory-m5a/cp1-capacity.json: every read of all nine cold replays admitted by the real decision (local, listed, direct grant, verified_central)",
+      "Task 4 calls register_closure and uses listed/verified_central; Task 5 issues grant_direct for the strict /deps command."
     ],
     "policy_parsing": [
       "tests/unit/security/test_dependency_policy.py::test_a_complete_policy_parses_and_none_means_no_private_groups",
@@ -48,13 +50,29 @@
       "CP1 P6 sends dropped from a run denial",
       "CP1 P7 probe-only hosts accepted as destinations",
       "CP1 P8 RedisError not mapped to 503",
-      "CP1 P11 damaged cached body not replaced"
+      "CP1 P11 damaged cached body not replaced",
+      "Codex CP1-1 verified_central admits any model (exact target removed)",
+      "Codex CP1-1 direct grant reusable",
+      "Codex CP1-1 direct grant not bound to its action and selector",
+      "Codex CP1-1 host grammar of the version removed",
+      "Codex CP1-1 OSV identity admitted without closure provenance",
+      "Codex CP1-2 deadline beyond the run accepted (in-memory script double)",
+      "Codex CP1-2 watchdog never cuts the socket",
+      "Codex CP1-3 replayed fact stamped with replay time",
+      "Codex CP1-3 Initializr capabilities shape unchecked",
+      "Codex CP1-3 Initializr Boot version unchecked",
+      "Codex CP1-3 OSV reply with an invalid slot cached",
+      "Codex CP1-6 malformed policy refuses the launch"
     ],
     "found_redundant_and_removed": [
       "dependency_client first cancelled check (the post-slot check covers it)"
+    ],
+    "not_revert_checked": [
+      "the per-run wall-clock anchor: undoing it changes the signed time by real elapsed milliseconds only, which no unit test can tell apart from jitter; the Gateway's deadline_beyond_run refusal (checked) is what holds the bound",
+      "the Lua deadline_beyond_run line: the unit tests run the in-memory double; the real script runs only under requires_plan12_m5a_redis"
     ]
   },
   "schema": "plan12-memory-m5a.permission-and-origin.v1",
-  "source": "git:4219674d523317c198c62b5c99d44f85ad7d5498",
-  "test_run": "Targeted: 790 passed, 10 deselected (requires_plan12_m5a_redis); 466 passed gateway_post callers; 11/11 CP1 revert checks caught; earlier broad touched-dirs run 8637 passed with 18 inventory failures, all fixed and re-run"
+  "source": "git:5229bde0783fe7742529ee3f6501a1a91f639e29",
+  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine): 941 passed at 5229bde, Windows"
 }
