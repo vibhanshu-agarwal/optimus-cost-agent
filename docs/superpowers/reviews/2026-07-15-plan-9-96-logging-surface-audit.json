@@ -81,14 +81,6 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "evidence_handoff.redaction.gate:_sha256_file:file_open",
-      "policy": "safe-by-construction",
-      "rationale": "Inspection: streaming digest of already-staged sanitized bytes; no raw body export.",
-      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/evidence/test_gate.py::test_promoted_text_writes_bundle_atomically",
-      "evidence_tier": "unit"
-    },
-    {
       "key": "evidence_handoff.redaction.gate:_write_promoted_bundle:file_open",
       "policy": "shared-sanitize",
       "rationale": "Shared sanitizer and manifest canary protect promoted artifact bytes before destination rename.",
@@ -102,14 +94,6 @@
       "rationale": "Manifest serialization is canary-scanned content-free JSON before promotion.",
       "sanitizer": "optimus_security.sanitization.sanitize_for_persistence",
       "test_node": "tests/unit/evidence/test_gate.py::test_promoted_text_writes_bundle_atomically",
-      "evidence_tier": "unit"
-    },
-    {
-      "key": "evidence_handoff.redaction.images:_sha256_file:file_open",
-      "policy": "safe-by-construction",
-      "rationale": "Inspection: streaming digest of canonical PNG bytes only.",
-      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/evidence/test_image_redaction.py::test_canonical_png_strips_metadata_and_uses_role_name",
       "evidence_tier": "unit"
     },
     {
@@ -158,6 +142,14 @@
       "rationale": "Inspection: creates empty/private staging file with restrictive permissions.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/evidence/test_private_files.py::test_create_private_staging_file_uses_role_based_name",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "evidence_handoff.redaction.private_files:sha256_file:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: read-only streaming hash of bytes already in private text, structured, or screenshot staging. Callers keep only the digest and retain their own failure disposition.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/evidence/test_private_files.py::test_sha256_file_hashes_exact_binary_contents",
       "evidence_tier": "unit"
     },
     {

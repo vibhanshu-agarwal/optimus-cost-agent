@@ -11,6 +11,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from evidence_handoff.ledger.models import (
     ArtifactRef,
     EntryDraft,
@@ -347,3 +349,18 @@ def test_entropy_canary_in_in_reply_to_is_rejected(tmp_path: Path) -> None:
     assert isinstance(result, IngressRejection)
     assert result.reason_code == "final_scan_hit"
     assert entropy_token not in repr(result)
+
+
+def test_count_owners_preserve_order_and_distinct_coercion() -> None:
+    from evidence_handoff.redaction import ingress, structured
+
+    for merge in (ingress._merge_counts, structured._merge_counts):
+        assert merge() == {}
+        assert list(merge({"second": 2, "first": 1}, {"second": 3, "third": 4}).items()) == [
+            ("second", 5),
+            ("first", 1),
+            ("third", 4),
+        ]
+    assert ingress._merge_counts({"count": "2"}) == {"count": 2}
+    with pytest.raises(TypeError):
+        structured._merge_counts({"count": "2"})

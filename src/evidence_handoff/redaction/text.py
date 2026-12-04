@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,7 +17,7 @@ from .bounds import MAX_ARTIFACT_BYTES, STREAM_READ_BYTES
 from .models import Disposition
 from .private_files import (
     PrivateFileError,
-    cleanup_private_path,
+    abort_private_staging,
     create_private_staging_file,
 )
 
@@ -115,19 +114,8 @@ def sanitize_text_artifact(
             byte_size=len(data),
         )
     except PrivateFileError:
-        _abort_staging(handle, staging_path)
+        abort_private_staging(handle, staging_path)
         return _quarantine("private_staging_failed")
     except OSError:
-        _abort_staging(handle, staging_path)
+        abort_private_staging(handle, staging_path)
         return _quarantine("text_io_failed")
-
-
-def _abort_staging(handle: object | None, staging_path: Path | None) -> None:
-    if handle is not None:
-        close = getattr(handle, "close", None)
-        if close is not None:
-            with suppress(Exception):
-                close()
-    if staging_path is not None:
-        with suppress(Exception):
-            cleanup_private_path(staging_path)

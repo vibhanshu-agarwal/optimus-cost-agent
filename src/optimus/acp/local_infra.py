@@ -29,7 +29,7 @@ from redis.retry import Retry
 from optimus.acp.local_gateway_secrets import ProviderCredentialResolution
 from optimus.acp.process_lifecycle import cleanup_failure, raise_preserving_failure
 from optimus.agent.defaults import default_agent_model
-from optimus.config.gateway import _LOOPBACK_HOSTS, LOCAL_PROVIDER_KEY_NAMES, OptimusGatewaySettings
+from optimus.config.gateway import _DEFAULT_GATEWAY_URL, _LOOPBACK_HOSTS, LOCAL_PROVIDER_KEY_NAMES, OptimusGatewaySettings
 from optimus.runtime.frozen_exception import frozen_exception
 from optimus.usage.savings_report import ReportTransportError, gateway_post
 from optimus_model_policy.binding import operator_override, trusted_snapshot
@@ -90,7 +90,6 @@ _DEFAULT_REDIS_URL = "redis://127.0.0.1:6379/0"
 _MEMORY_RESOURCE_LABEL = "optimus.memory.resource"
 _MEMORY_HEADROOM_MB = 512  # room above maxmemory for persistence rewrites (agent-selected)
 DEFAULT_REDIS_URL = _DEFAULT_REDIS_URL
-_DEFAULT_GATEWAY_URL = "http://127.0.0.1:8765"
 _PHOENIX_CONTAINER_NAME = "optimus-phoenix"
 _PHOENIX_IMAGE = "arizephoenix/phoenix:latest"
 _PHOENIX_PORT = 6006

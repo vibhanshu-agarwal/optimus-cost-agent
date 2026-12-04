@@ -71,3 +71,19 @@ def test_a_url_with_an_out_of_range_port_is_not_an_allowed_url():
 def test_a_malformed_configured_domain_counts_as_no_domain():
     with pytest.raises(ValueError, match="configured_allowed_domains must not be empty"):
         EvidenceDomainPolicy(configured_allowed_domains=("https://[",))
+
+
+def test_domain_policy_preserves_label_boundaries_and_normalized_inputs() -> None:
+    policy = EvidenceDomainPolicy(configured_allowed_domains=("https://EXAMPLE.test./", "[2001:DB8::1]:443"))
+    effective = policy.effective_allowed_domains(("https://DOCS.Example.test./", "[2001:db8::1]", "fakeexample.test"))
+    assert effective == ("docs.example.test", "2001:db8::1")
+    assert policy.url_allowed("https://child.docs.example.test/", effective)
+    assert not policy.url_allowed("https://fakedocs.example.test/", effective)
+    assert not policy.url_allowed("https://example.test/", effective)
+    assert policy.url_allowed("https://[2001:db8::1]:443/", effective)
+
+
+def test_evidence_domain_policy_rejects_an_empty_requested_domain() -> None:
+    policy = EvidenceDomainPolicy(configured_allowed_domains=("example.test",))
+    with pytest.raises(EvidenceDomainRejected, match="allowed_domains not in configured evidence allowlist"):
+        policy.effective_allowed_domains(("",))
