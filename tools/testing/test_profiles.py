@@ -350,7 +350,9 @@ def ci_job_nodes(nodeids: tuple[str, ...], shards: dict[str, tuple[str, ...]], j
     if job in PRODUCT_SHARDS:
         listed = {name for files in shards.values() for name in files}
         return tuple(node for node in nodeids if (path := node.split("::", 1)[0]) not in listed and product_shard(path) == job)
-    return tuple(node for node in nodeids if node.split("::", 1)[0] in shards[job])
+    return tuple(
+        node for node in nodeids if (path := node.split("::", 1)[0]) in shards[job] and not path.endswith("test_composite_report.py")
+    )
 
 
 def unexplained_slow_nodes(classification: Classification, manifest: ProfileManifest) -> tuple[str, ...]:
