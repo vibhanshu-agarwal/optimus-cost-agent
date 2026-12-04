@@ -317,3 +317,19 @@ def test_redaction_gate_result_frozen_shape() -> None:
     )
     assert result.disposition is models.Disposition.REJECTED
     assert result.reason_code == "relative_path_rejected"
+
+
+def test_resolved_containment_repels_a_symlink_escape(tmp_path: Path) -> None:
+    parent = _abs(tmp_path, "parent")
+    sibling = _abs(tmp_path, "parent-other")
+    child = _abs(parent, "child")
+    is_under = _models()._is_under
+    assert is_under(parent, parent)
+    assert is_under(child, parent)
+    assert not is_under(sibling, parent)
+    escape = parent / "escape"
+    try:
+        escape.symlink_to(sibling, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"directory symlink unavailable: {exc}")
+    assert not is_under(escape, parent)

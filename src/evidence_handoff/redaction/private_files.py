@@ -6,12 +6,14 @@ Errors expose stable snake_case codes only (never raw paths or secret material).
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import stat
 import sys
 import uuid
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Never
@@ -296,6 +298,30 @@ def cleanup_private_path(path: Path) -> None:
             target.rmdir()
     except OSError:
         _raise("private_cleanup_failed")
+
+
+def abort_private_staging(handle: object | None, staging_path: Path | None) -> None:
+    """Best-effort close and cleanup of a failed producer's owned stage."""
+    if handle is not None:
+        close = getattr(handle, "close", None)
+        if close is not None:
+            with suppress(Exception):
+                close()
+    if staging_path is not None:
+        with suppress(Exception):
+            cleanup_private_path(staging_path)
+
+
+def sha256_file(path: Path) -> str:
+    """Hash a staged file's bytes without loading the full artifact into memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def quarantine_partial_staging(path: Path, *, quarantine_root: Path) -> Path:

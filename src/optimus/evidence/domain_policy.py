@@ -34,9 +34,7 @@ class EvidenceDomainPolicy:
     def effective_allowed_domains(self, requested_domains: tuple[str, ...]) -> tuple[str, ...]:
         normalized = tuple(domain for domain in (_normalize_domain(value) for value in requested_domains) if domain)
         effective = tuple(
-            domain
-            for domain in normalized
-            if any(_domain_matches_configured(domain, configured) for configured in self._configured_domains)
+            domain for domain in normalized if any(_matches_domain(domain, configured) for configured in self._configured_domains)
         )
         if not effective:
             raise EvidenceDomainRejected("allowed_domains not in configured evidence allowlist")
@@ -44,19 +42,15 @@ class EvidenceDomainPolicy:
 
     def url_allowed(self, url: str, effective_allowed_domains: tuple[str, ...]) -> bool:
         host = https_hostname(url) or ""
-        return bool(host) and any(_host_matches_domain(host, domain) for domain in effective_allowed_domains)
+        return bool(host) and any(_matches_domain(host, domain) for domain in effective_allowed_domains)
 
     def assert_url_allowed(self, url: str, effective_allowed_domains: tuple[str, ...]) -> None:
         if not self.url_allowed(url, effective_allowed_domains):
             raise EvidenceDomainRejected("URL host not in effective allowed domains")
 
 
-def _domain_matches_configured(domain: str, configured: str) -> bool:
-    return domain == configured or domain.endswith(f".{configured}")
-
-
-def _host_matches_domain(host: str, domain: str) -> bool:
-    return host == domain or host.endswith(f".{domain}")
+def _matches_domain(host: str, allowed_domain: str) -> bool:
+    return host == allowed_domain or host.endswith(f".{allowed_domain}")
 
 
 def _normalize_domain(value: str) -> str:

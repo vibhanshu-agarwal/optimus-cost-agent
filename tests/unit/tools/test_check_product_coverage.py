@@ -696,17 +696,18 @@ def test_a_groups_policy_outside_the_repository_is_named_by_its_absolute_path(tm
     assert (record["groups_path"], record["groups_sha256"]) == (outside.resolve().as_posix(), gate._sha256(outside))
 
 
-def test_ci_keeps_the_one_full_run_and_uploads_its_evidence_even_when_it_fails() -> None:
-    steps = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8"))["jobs"][
-        "clean-environment-recheck"
-    ]["steps"]
-    names = [step.get("name") for step in steps]
-    position = names.index("optimus-check: pytest-coverage")
-    gate_step, validity, copy, upload = steps[position : position + 4]
-    assert (validity["name"], copy["name"], upload["name"]) == (
-        "Validate the product coverage run",
-        "Keep the full run's run-context records",
-        "Upload product coverage evidence",
+def test_ci_gates_the_combined_shards_once_and_uploads_its_evidence_even_when_it_fails() -> None:
+    jobs = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8"))["jobs"]
+    steps = [*jobs["product-tests"]["steps"], *jobs["product-coverage"]["steps"]]
+    by_name = {step["name"]: step for step in steps}
+    gate_step, validity, copy, upload = (
+        by_name[name]
+        for name in (
+            "optimus-check: pytest-coverage",
+            "Validate the product coverage run",
+            "Keep the run-context records",
+            "Upload product coverage evidence",
+        )
     )
     # Plan 11.30 v5 I2: the same dataset's full-run validity, kept with the evidence; bash keeps its exit through tee.
     assert (validity["if"], validity["shell"]) == ("${{ !cancelled() }}", "bash")
@@ -719,7 +720,8 @@ def test_ci_keeps_the_one_full_run_and_uploads_its_evidence_even_when_it_fails()
         "run",
         "python",
         "tools/check_product_coverage.py",
-        "--run-full-suite",
+        "--combine-product",
+        "${RUNNER_TEMP}/shards",
         "--groups",
         "tools/product-coverage-groups.json",
         "--report-json",
@@ -727,10 +729,8 @@ def test_ci_keeps_the_one_full_run_and_uploads_its_evidence_even_when_it_fails()
         "--coverage-json",
         "${RUNNER_TEMP}/product-coverage/coverage.json",
     ]
-    # No second suite exports the JSON: the one other pytest step (#620's live tier) runs after the upload, coverage off.
-    pytest_steps = [step for step in steps if "pytest" in str(step.get("run", ""))]
-    assert [step["name"] for step in pytest_steps] == ["Live tier: requires_redis"] and steps[-1] is pytest_steps[0]
-    assert "--no-cov" in shlex.split(pytest_steps[0]["run"])
+    # No second suite exports the JSON: no step of either job runs pytest itself.
+    assert [step for step in steps if "pytest" in str(step.get("run", ""))] == []
     assert copy["if"] == upload["if"] == "${{ !cancelled() }}"
     assert (
         copy["run"]

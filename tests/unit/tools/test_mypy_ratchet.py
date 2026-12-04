@@ -484,7 +484,7 @@ def _assert_audit_gate_wiring(hooks_config: dict, workflow: dict) -> None:
     triggers = workflow.get("on", workflow.get(True))  # PyYAML interprets the unquoted on key as True.
     for event in ("pull_request", "push"):
         assert not {"paths", "paths-ignore"} & (triggers[event] or {}).keys(), "Audit Mypy must run for all paths"
-    job = workflow["jobs"]["clean-environment-recheck"]
+    job = workflow["jobs"]["static-checks"]
     assert not {"if", "continue-on-error"} & job.keys(), "Audit Mypy job must run and fail normally"
     for scope in (workflow, job):
         assert scope.get("defaults", {}).get("run", {}).get("working-directory", ".") == ".", "Audit Mypy must run from the repository root"
@@ -530,7 +530,7 @@ def test_mypy_gate_wiring():
         assert len(matched) == 1 and matched[0]["tier"] == "gates"
     workflow = yaml.safe_load((ROOT / ".github/workflows/guardrails.yml").read_text(encoding="utf-8"))
     _assert_audit_gate_wiring(hooks_config, workflow)
-    steps = workflow["jobs"]["clean-environment-recheck"]["steps"]
+    steps = workflow["jobs"]["static-checks"]["steps"]
     checkouts = [step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@")]
     assert len(checkouts) == 1 and checkouts[0]["with"]["fetch-depth"] == 0
     command = ["uv", "run", "--no-sync", "python", "-m", "mypy", "--config-file", "pyproject.toml"]
@@ -544,7 +544,7 @@ def test_audit_gate_rejects_miswiring(mutation):
     hooks_config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
     workflow = yaml.safe_load((ROOT / ".github/workflows/guardrails.yml").read_text(encoding="utf-8"))
     _assert_audit_gate_wiring(hooks_config, workflow)
-    steps = workflow["jobs"]["clean-environment-recheck"]["steps"]
+    steps = workflow["jobs"]["static-checks"]["steps"]
     native = next(step for step in steps if step["name"] == "optimus-check: mypy-audit")
     win32 = next(step for step in steps if step["name"] == "optimus-check: mypy-audit-win32")
     if mutation == "missing_target":

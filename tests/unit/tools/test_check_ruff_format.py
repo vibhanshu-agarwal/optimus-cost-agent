@@ -407,9 +407,7 @@ def test_non_pr_event_and_duplicate_members_fail_closed(repo: Path) -> None:
 
 def test_the_checkout_index_step_detects_an_unexpected_staged_change(repo: Path) -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/guardrails.yml").read_text(encoding="utf-8"))
-    step = next(
-        step for step in workflow["jobs"]["clean-environment-recheck"]["steps"] if step["name"] == "Verify formatter checkout index"
-    )
+    step = next(step for step in workflow["jobs"]["static-checks"]["steps"] if step["name"] == "Verify formatter checkout index")
     command = shlex.split(step["run"].splitlines()[-1])
     clean = subprocess.run(command, cwd=repo, check=False, capture_output=True, timeout=30)
     assert clean.returncode == 0
