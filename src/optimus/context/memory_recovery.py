@@ -177,32 +177,6 @@ def _durable_json(path: Path, value: Any) -> None:
         raise
 
 
-def _pending_retired(
-    retiring: Sequence[Any], entries: Sequence[Mapping[str, Any]], removed: set[str] | frozenset[str] = frozenset()
-) -> set[str]:
-    """Plan 12.16: the duplicates whose supersession was sent but never decided, to withdraw at restore. `removed` is what the
-    restore withdraws or purges anyway. An attempt is withdrawn only when, in the restored state, the copy holds the duplicate at
-    the attempt's version and its keeper at the named version survives (nothing the copy says is lost). When the copy holds the
-    duplicate otherwise (another version, or without a surviving keeper), whether the merge happened is unknown and the restore
-    is refused."""
-    live = {(entry["item"], entry["version"]) for entry in entries if entry.get("status") == "active" and entry["item"] not in removed}
-    found: set[str] = set()
-    for attempt in retiring:
-        if not isinstance(attempt, list) or len(attempt) != 3:
-            continue
-        item, version, keeper = attempt
-        keeper_id, _, keeper_version = str(keeper).removeprefix("duplicate-of:").partition("@")
-        if (item, version) in live and keeper_version.isdigit() and (keeper_id, int(keeper_version)) in live:
-            found.add(item)
-        elif any(live_item == item for live_item, _v in live):
-            raise RecoveryError(
-                "RECOVERY_RETIREMENT_UNRESOLVED",
-                "Not restored: a duplicate lesson in that copy was being merged "
-                "into one the copy does not hold, and whether that merge happened is unknown. Nothing was changed.",
-            )
-    return found
-
-
 @dataclass
 class RecoveryState:
     project: str
@@ -210,24 +184,85 @@ class RecoveryState:
     sync_consent: str | None = None  # the location consented to although it is in a sync root
     held_memory: bool = False  # the project once held memory (Q3)
     exported: dict[str, Any] | None = None  # the newest published generation: name, head, count, at_ms
-    withdrawn: list[str] = field(default_factory=list)  # items withdrawn or purged through this host, newest last
+    withdrawn: list[str] = field(default_factory=list)  # items explicitly withdrawn or purged through this host, newest last
+    legacy_withdrawn: list[str] = field(default_factory=list)  # v2 ids without proof of a withdrawal or a keeper reference
     purged: list[str] = field(default_factory=list)  # items purged through this host: the journal must still show each one
     cleanup_pending: list[str] = field(default_factory=list)  # withdrawn items older generations may still hold
-    # Plan 12.16: supersessions sent and not yet decided, each [item, its version, "duplicate-of:<keeper>@<version>"]
-    retiring: list[list[Any]] = field(default_factory=list)
+    # Plan 12.16: [item, its active version, "duplicate-of:<keeper>@<version>"]
+    retiring: list[list[Any]] = field(default_factory=list)  # sent, outcome unknown
+    retired: list[list[Any]] = field(default_factory=list)  # confirmed
     prior: list[str] = field(default_factory=list)  # earlier locations that may still hold managed copies
     revision: int = 0  # moves with every confirmed change, so an export knows whether it saw the latest
     mapped_from: str | None = None  # the earlier project id a confirmed mapping restored this project from (M21)
     dirty: bool = True
     failure: str | None = None
 
+    def withdrawal_inventory(self) -> list[str]:
+        """Preserve the older reader's suppression list without treating supersessions as explicit forgets in v3."""
+        return list(dict.fromkeys([*self.legacy_withdrawn, *(attempt[0] for attempt in self.retired), *self.withdrawn]))
+
     def to_json(self) -> dict[str, Any]:
-        return {"version": 2, **self.__dict__}
+        return {
+            "version": 3,
+            **self.__dict__,
+            "withdrawn": self.withdrawal_inventory(),
+            "explicit_withdrawn": self.withdrawn,
+        }
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> RecoveryState:
         fields = set(cls.__dataclass_fields__)
-        return cls(**{name: value for name, value in data.items() if name in fields})
+        state = cls(**{name: value for name, value in data.items() if name in fields})
+        if data.get("version") == 2:
+            # v2 stored both explicit forgets and confirmed supersessions in the same list.
+            known = set(state.cleanup_pending)  # only confirmed withdrawals mark copies for cleanup
+            state.legacy_withdrawn = [item for item in state.withdrawn if item not in known]
+            state.withdrawn = [item for item in state.withdrawn if item in known]
+        elif data.get("version") == 3:
+            explicit = data.get("explicit_withdrawn")
+            if not isinstance(explicit, list) or not all(isinstance(item, str) for item in explicit):
+                raise RecoveryError("RECOVERY_STATE_CORRUPT", "The recovery state's withdrawal records cannot be read.")
+            state.withdrawn = explicit
+        return state
+
+
+def _restore_withdrawals(state: RecoveryState, entries: Sequence[Mapping[str, Any]]) -> set[str]:
+    """Re-retire an exact duplicate only when its keeper is present at the named version or has been explicitly forgotten."""
+    withdrawn = set(state.withdrawn)
+    removed = withdrawn | set(state.purged)  # the Gateway must prove every recorded purge before publishing
+    live = {
+        entry["item"]: entry["version"]
+        for shaped in entries
+        if (entry := shaped["entry"])["status"] == "active" and entry["item"] not in removed
+    }
+    if live.keys() & set(state.legacy_withdrawn):
+        raise RecoveryError(
+            "RECOVERY_LEGACY_WITHDRAWAL_AMBIGUOUS",
+            "The copy holds a lesson whose old recovery record could mean either a forget or a duplicate merge. "
+            "Nothing was restored. Choose a copy where that lesson is absent or already inactive.",
+        )
+    for attempt in (*state.retiring, *state.retired):
+        if not isinstance(attempt, list) or len(attempt) != 3:
+            continue
+        item, version, keeper = attempt
+        if item not in live:
+            continue
+        keeper_id, _, keeper_version = str(keeper).removeprefix("duplicate-of:").partition("@")
+        # Each merge points to a lower id. If its keeper is also retiring, that record must pass this check too.
+        if (
+            live[item] == version
+            and keeper_id < item
+            and keeper_version.isdigit()
+            and (keeper_id in removed or str(live.get(keeper_id)) == keeper_version)
+        ):
+            withdrawn.add(item)
+        else:
+            raise RecoveryError(
+                "RECOVERY_RETIREMENT_UNRESOLVED",
+                "This copy cannot establish the version of a duplicate lesson or its keeper. "
+                "Nothing was restored. Choose a copy that contains the matching lesson and keeper.",
+            )
+    return withdrawn
 
 
 _SHARED: dict[Path, Any] = {}
@@ -670,26 +705,33 @@ class Recovery:
                         target.append(item)
                 del state.withdrawn[:-10_000]
                 del state.purged[:-10_000]
-            elif action == "supersede_duplicate":
-                # Plan 12.16: a restore from an older copy re-retires the duplicate; its text equals the keeper's, so nothing in an
-                # older generation needs cleaning up
-                if item not in state.withdrawn:
-                    state.withdrawn.append(item)
-                    del state.withdrawn[:-10_000]
-                state.retiring[:] = [entry for entry in state.retiring if entry[0] != item]  # decided: it is retired
 
         self._state.update(change)
 
     def retiring(self, item: str, version: int, keeper: str) -> None:
-        """Plan 12.16 (Codex CP1, on Fable finding 2): before a duplicate's supersession is dispatched, the host durably journals
-        it as pending. A confirmed reply moves it to the withdrawn list (`written`); a definite refusal clears it (`retire_refused`);
-        an unresolved one stays pending, and a restore withdraws it, so a lost reply never lets an older copy serve it again."""
+        """Durably record a supersession before dispatch, so a lost reply still leaves the pair available at restore."""
         attempt = [item, version, keeper]
 
         def change(state: RecoveryState) -> None:
             if attempt not in state.retiring:
                 state.retiring.append(attempt)
                 del state.retiring[:-10_000]
+
+        self._state.update(change)
+
+    def retire_confirmed(self, item: str, version: int, keeper: str) -> None:
+        """Atomically move the exact attempt to confirmed. A failed local write leaves its pending record intact."""
+        attempt = [item, version, keeper]
+
+        def change(state: RecoveryState) -> None:
+            if attempt in state.retiring:
+                state.retiring.remove(attempt)
+            if attempt not in state.retired:
+                state.retired.append(attempt)
+                del state.retired[:-10_000]
+                state.held_memory = True
+                state.dirty = True
+                state.revision += 1
 
         self._state.update(change)
 
@@ -813,7 +855,7 @@ class Recovery:
             "project": self._store.project,
             "created_ms": created,
             "layout": list(LAYOUT),
-            "excluded": sorted(set(state.withdrawn)),
+            "excluded": sorted(state.withdrawal_inventory()),
             "registry": self._registry() if self._registry is not None else None,
         }
         # `registry` is the whole registry snapshot: a lost registry is repaired from it, every project's mapping intact
@@ -1006,7 +1048,14 @@ class Recovery:
         return chosen.project
 
     def restore(
-        self, name: str, *, seal: str, directory: Path | None = None, source: str | None = None, workspace: Path | None = None
+        self,
+        name: str,
+        *,
+        seal: str,
+        directory: Path | None = None,
+        source: str | None = None,
+        workspace: Path | None = None,
+        before_restore: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Restore exactly the generation the user confirmed (its seal must match: Codex CP3 review 1, finding 3) into the empty
         store, after checking its registry mapping is this project's current one. Then, before anything is written, each restored
@@ -1014,7 +1063,8 @@ class Recovery:
         the reply's `anchors` says which hold and which need re-verification. An item whose pin no longer holds is still restored:
         serving keeps it out until the user edits it. The Gateway verifies every entry, the seal over the entries and the
         metadata, refuses a project holding anything, applies the deletion journal and this host's later deletions, and publishes
-        only on the last batch."""
+        only on the last batch. Registry repair uses `before_restore` for its local writes after the withdrawal preflight
+        has passed under the lease."""
         if source is not None and (directory is None or self.mapping_source(name, directory.parent) != source):  # rechecked now
             raise RecoveryError(
                 "RECOVERY_MAPPING_REJECTED", "Not restored: the mapping you confirmed no longer holds. Nothing was changed."
@@ -1037,14 +1087,19 @@ class Recovery:
                 "RECOVERY_MAPPING_MISMATCH", "That copy was written for another workspace's registration; nothing was restored."
             )
         known = self._state.load()
-        removed = set(known.withdrawn) | set(known.purged)
-        withdrawn, purged = sorted(set(known.withdrawn) | _pending_retired(known.retiring, entries, removed)), sorted(set(known.purged))
-        held, changed = check_anchors(entries, workspace, excluded=set(withdrawn) | set(purged))
+        withdrawn = _restore_withdrawals(known, entries)
+        held, changed = check_anchors(entries, workspace, excluded=withdrawn | set(known.purged))
         batches = [entries[n : n + BATCH] for n in range(0, len(entries), BATCH)] or [[]]
         if len(batches[-1]) == BATCH:
             batches.append([])
         mapping = {"source": source} if source is not None else {}
         with self._store.lease(guarded=False) as token:
+            current_state = self._state.load()
+            if current_state != known:  # a forget or supersession could have landed while we were taking the lease
+                withdrawn = _restore_withdrawals(current_state, entries)
+                held, changed = check_anchors(entries, workspace, excluded=withdrawn | set(current_state.purged))
+            if before_restore is not None:
+                before_restore()
             for number, batch in enumerate(batches[:-1]):
                 self._store.call(
                     "restore",
@@ -1066,10 +1121,10 @@ class Recovery:
                 entries=batches[-1],
                 head=manifest["head"],
                 frontier=manifest["frontier"],
-                withdrawn=withdrawn,
+                withdrawn=sorted(withdrawn),
                 bind=manifest["bind"],
                 journal=manifest["journal"],
-                purged=purged,
+                purged=sorted(set(current_state.purged)),
                 **mapping,
             )
         self._required = None
@@ -1165,15 +1220,21 @@ class RegistryRecovery:
             raise RecoveryError(
                 "RECOVERY_GENERATION_UNAUTHENTIC", "The memory store did not write that copy's manifest; nothing was restored."
             )
-        # the whole authenticated snapshot, so every other project keeps its identity too (Codex CP3 review 2, finding 3)
-        self._restore_registry(snapshot)
         rows, _cursor = store.items("project", limit=1)
         if rows:
+            self._restore_registry(snapshot)
             return f"Restored the project registry from `{name}`; the memory store already holds this project's memory."
         state = self._state_for(project)
-        state.update(lambda s: setattr(s, "held_memory", True))
+
+        def prepare() -> None:
+            # The whole authenticated snapshot preserves the other projects' identities too.
+            self._restore_registry(snapshot)
+            state.update(lambda s: setattr(s, "held_memory", True))
+
         recovery = Recovery(store, state, registry=lambda: snapshot)
-        reply = recovery.restore(name, seal=seal, directory=location(self.workspace) / name, workspace=self.workspace)
+        reply = recovery.restore(
+            name, seal=seal, directory=location(self.workspace) / name, workspace=self.workspace, before_restore=prepare
+        )
         return f"Restored the project registry and {reply.get('restored', 0)} items from `{name}`."
 
 
