@@ -5,7 +5,8 @@
       "tests/unit/security/test_dependency_policy.py::test_a_private_deny_wins_over_a_public_group",
       "tests/unit/security/test_dependency_policy.py::test_the_gateway_deny_does_not_require_a_listed_group",
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_the_gateway_does_not_require_a_listed_group_but_repeats_the_private_deny",
-      "tests/unit/context/test_dependency_client.py::test_a_gateway_refusal_is_a_fixed_code_and_never_echoes_the_key"
+      "tests/unit/context/test_dependency_client.py::test_a_gateway_refusal_is_a_fixed_code_and_never_echoes_the_key",
+      "tests/unit/context/test_dependency_client.py::test_a_workspace_declaration_never_confers_public_provenance (host side: a workspace parent, dependency, version or module never makes an identity verified_central or an OSV identity)"
     ],
     "P1_public_metadata_permission": [
       "tests/unit/guardrails/test_public_metadata_permission.py::test_a_fixed_route_is_allowed_in_chat_and_agent_at_medium_impact_without_a_first_use_hold",
@@ -23,8 +24,9 @@
     "host_origin_decision": [
       "tests/unit/context/test_dependency_client.py::test_an_identity_needs_its_origin_before_any_request (host grammar of the whole selector, private deny, OSV admission)",
       "tests/unit/context/test_dependency_client.py::test_verified_central_is_exactly_what_the_registered_closure_needs_next",
-      "tests/unit/context/test_dependency_client.py::test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector",
-      "reports/plan12-memory-m5a/cp1-capacity.json: every read of all nine cold replays admitted by the real decision (local, listed, direct grant, verified_central)",
+      "tests/unit/context/test_dependency_client.py::test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector (the cache switch is part of the selector)",
+      "tests/unit/context/test_dependency_client.py::test_a_workspace_declaration_never_confers_public_provenance",
+      "reports/plan12-memory-m5a/cp1-capacity.json: every read of all nine cold replays admitted by the real decision: the host's own DependencyRun.model_origin for every non-root read (local, listed, direct grant, verified_central); OSV counts only admissible identities",
       "Task 4 calls register_closure and uses listed/verified_central; Task 5 issues grant_direct for the strict /deps command."
     ],
     "policy_parsing": [
@@ -62,17 +64,25 @@
       "Codex CP1-3 Initializr capabilities shape unchecked",
       "Codex CP1-3 Initializr Boot version unchecked",
       "Codex CP1-3 OSV reply with an invalid slot cached",
-      "Codex CP1-6 malformed policy refuses the launch"
+      "Codex CP1-6 malformed policy refuses the launch",
+      "Fable CP1-fixes 1 verified_central without a verified public model naming the identity",
+      "Fable CP1-fixes 1 OSV identity without a verified public model naming it",
+      "Fable CP1-fixes 1 workspace identities not excluded",
+      "Fable CP1-fixes 3 malformed policy reported as disabled",
+      "Fable CP1-fixes 5 stale flag removed",
+      "Fable CP1-fixes 6 cache switch dropped from the direct-grant selector"
     ],
     "found_redundant_and_removed": [
       "dependency_client first cancelled check (the post-slot check covers it)"
     ],
     "not_revert_checked": [
       "the per-run wall-clock anchor: undoing it changes the signed time by real elapsed milliseconds only, which no unit test can tell apart from jitter; the Gateway's deadline_beyond_run refusal (checked) is what holds the bound",
-      "the Lua deadline_beyond_run line: the unit tests run the in-memory double; the real script runs only under requires_plan12_m5a_redis"
+      "the Lua deadline_beyond_run line: the unit tests run the in-memory double; its real-script test (test_a_request_deadline_beyond_the_run_deadline_is_refused_by_the_script) is written but UNRUN until the operator releases a Redis container",
+      "the gateway_post log and proof-header redaction asserts: test-only checks of existing behaviour, no product line to undo",
+      "the public walk's verified-only reader: a ClosureSession over all models gives the same names unless a verified public model inherits from a workspace model, which Maven Central publication rules out"
     ]
   },
   "schema": "plan12-memory-m5a.permission-and-origin.v1",
-  "source": "git:5229bde0783fe7742529ee3f6501a1a91f639e29",
-  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine): 941 passed at 5229bde, Windows"
+  "source": "git:e92ea879909dcbf7f46d8205b9676d0c7ee1308f",
+  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine): 943 passed, 11 real-Redis tests deselected (no container released) at e92ea87, Windows"
 }

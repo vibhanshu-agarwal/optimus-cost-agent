@@ -56,13 +56,13 @@
         "sends": 371
       },
       "cold_total_singleton_osv": {
-        "operations": 235,
-        "sends": 418
+        "operations": 234,
+        "sends": 417
       },
       "complete_replay": true,
       "derived": {
         "osv": {
-          "admissible_identities": 50,
+          "admissible_identities": 49,
           "operations": 3,
           "sends": 3
         },
@@ -79,10 +79,11 @@
         "models_read": 183,
         "operations": 184,
         "origins": {
+          "listed": 2,
           "local": 1,
-          "verified_central": 182
+          "verified_central": 180
         },
-        "seconds": 1.81,
+        "seconds": 2.11,
         "sends": 367,
         "spring_and_publication_observed": true
       },
@@ -95,13 +96,13 @@
         "sends": 238
       },
       "cold_total_singleton_osv": {
-        "operations": 159,
-        "sends": 276
+        "operations": 158,
+        "sends": 275
       },
       "complete_replay": true,
       "derived": {
         "osv": {
-          "admissible_identities": 40,
+          "admissible_identities": 39,
           "operations": 2,
           "sends": 2
         },
@@ -118,10 +119,11 @@
         "models_read": 117,
         "operations": 118,
         "origins": {
+          "listed": 1,
           "local": 1,
-          "verified_central": 116
+          "verified_central": 115
         },
-        "seconds": 1.15,
+        "seconds": 1.17,
         "sends": 235,
         "spring_and_publication_observed": true
       },
@@ -160,7 +162,7 @@
           "listed": 1,
           "verified_central": 58
         },
-        "seconds": 0.64,
+        "seconds": 0.76,
         "sends": 121,
         "spring_and_publication_observed": true
       },
@@ -199,7 +201,7 @@
           "listed": 1,
           "verified_central": 57
         },
-        "seconds": 0.64,
+        "seconds": 0.67,
         "sends": 119,
         "spring_and_publication_observed": true
       },
@@ -240,7 +242,7 @@
           "listed": 1,
           "verified_central": 62
         },
-        "seconds": 0.47,
+        "seconds": 0.48,
         "sends": 129,
         "spring_and_publication_observed": true
       },
@@ -281,7 +283,7 @@
           "listed": 1,
           "verified_central": 62
         },
-        "seconds": 0.47,
+        "seconds": 0.48,
         "sends": 129,
         "spring_and_publication_observed": true
       },
@@ -320,7 +322,7 @@
           "listed": 1,
           "verified_central": 23
         },
-        "seconds": 0.17,
+        "seconds": 0.15,
         "sends": 51,
         "spring_and_publication_observed": true
       },
@@ -359,7 +361,7 @@
           "listed": 1,
           "verified_central": 120
         },
-        "seconds": 1.18,
+        "seconds": 1.56,
         "sends": 245,
         "spring_and_publication_observed": true
       },
@@ -398,7 +400,7 @@
           "direct": 1,
           "verified_central": 48
         },
-        "seconds": 0.41,
+        "seconds": 0.36,
         "sends": 101,
         "spring_and_publication_observed": true
       },
@@ -409,12 +411,13 @@
   "schema": "plan12-memory-m5a.cp1-capacity.v1",
   "singleton_osv": {
     "largest_complete_cold": {
-      "operations": 235,
-      "sends": 418
+      "operations": 234,
+      "sends": 417
     },
     "proposed_caps": {
-      "operations": 294,
-      "sends": 523
+      "operations": 293,
+      "sends": 522
     }
-  }
+  },
+  "source": "git:e92ea879909dcbf7f46d8205b9676d0c7ee1308f"
 }

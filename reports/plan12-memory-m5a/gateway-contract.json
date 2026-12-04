@@ -34,6 +34,7 @@
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_missing_or_malformed_deadline_is_refused_before_any_reservation",
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_past_deadline_is_refused_before_any_reservation",
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_request_deadline_beyond_the_run_deadline_is_refused_before_any_send",
+      "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_request_deadline_beyond_the_run_deadline_is_refused_by_the_script UNRUN: requires_plan12_m5a_redis needs an operator container release (P1217_DEPENDENCY_REDIS_URL)",
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_an_open_lost_after_its_commit_keeps_its_reservation_and_no_fresh_open_renews_it",
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_cancel_during_a_started_request_stops_every_later_send",
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_at_the_last_operation_eight_concurrent_reads_charge_it_once",
@@ -102,17 +103,25 @@
       "Codex CP1-3 Initializr capabilities shape unchecked",
       "Codex CP1-3 Initializr Boot version unchecked",
       "Codex CP1-3 OSV reply with an invalid slot cached",
-      "Codex CP1-6 malformed policy refuses the launch"
+      "Codex CP1-6 malformed policy refuses the launch",
+      "Fable CP1-fixes 1 verified_central without a verified public model naming the identity",
+      "Fable CP1-fixes 1 OSV identity without a verified public model naming it",
+      "Fable CP1-fixes 1 workspace identities not excluded",
+      "Fable CP1-fixes 3 malformed policy reported as disabled",
+      "Fable CP1-fixes 5 stale flag removed",
+      "Fable CP1-fixes 6 cache switch dropped from the direct-grant selector"
     ],
     "found_redundant_and_removed": [
       "dependency_client first cancelled check (the post-slot check covers it)"
     ],
     "not_revert_checked": [
       "the per-run wall-clock anchor: undoing it changes the signed time by real elapsed milliseconds only, which no unit test can tell apart from jitter; the Gateway's deadline_beyond_run refusal (checked) is what holds the bound",
-      "the Lua deadline_beyond_run line: the unit tests run the in-memory double; the real script runs only under requires_plan12_m5a_redis"
+      "the Lua deadline_beyond_run line: the unit tests run the in-memory double; its real-script test (test_a_request_deadline_beyond_the_run_deadline_is_refused_by_the_script) is written but UNRUN until the operator releases a Redis container",
+      "the gateway_post log and proof-header redaction asserts: test-only checks of existing behaviour, no product line to undo",
+      "the public walk's verified-only reader: a ClosureSession over all models gives the same names unless a verified public model inherits from a workspace model, which Maven Central publication rules out"
     ]
   },
   "schema": "plan12-memory-m5a.gateway-contract.v1",
-  "source": "git:5229bde0783fe7742529ee3f6501a1a91f639e29",
-  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine): 941 passed at 5229bde, Windows"
+  "source": "git:e92ea879909dcbf7f46d8205b9676d0c7ee1308f",
+  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine): 943 passed, 11 real-Redis tests deselected (no container released) at e92ea87, Windows"
 }
