@@ -244,7 +244,7 @@ why = "Synthetic in-memory tool tests inside a file whose default tier is not co
 tier = "gates"
 nodes = [
   "tests/unit/guardrails/test_ci_parity.py::test_ci_dependency_sync_is_locked",
-  "tests/unit/guardrails/test_ci_parity.py::test_ci_runs_the_full_default_suite_with_every_product_measured_and_gated",
+  "tests/unit/guardrails/test_ci_parity.py::test_ci_gates_every_product_on_the_combined_shards",
   "tests/unit/guardrails/test_ci_parity.py::test_ci_uses_guardrail_rule_set",
   "tests/unit/guardrails/test_ci_parity.py::test_detect_secrets_baseline_matches_the_approved_exception_set",
   "tests/unit/guardrails/test_ci_parity.py::test_frozen_v9_document_digest_is_unchanged",
@@ -472,7 +472,7 @@ nodes = [
   "tests/unit/release/test_defaults.py::test_phase1_release_gate_script_exists_and_uses_default_builder",
   "tests/unit/telemetry/test_serialization.py::test_sanitize_workspace_text_delegates_whitespace_rule_to_shared_engine",
   "tests/unit/tools/test_check_product_coverage.py::test_a_run_record_names_the_checkout_it_measured",
-  "tests/unit/tools/test_check_product_coverage.py::test_ci_keeps_the_one_full_run_and_uploads_its_evidence_even_when_it_fails",
+  "tests/unit/tools/test_check_product_coverage.py::test_ci_gates_the_combined_shards_once_and_uploads_its_evidence_even_when_it_fails",
   "tests/unit/tools/test_check_product_coverage.py::test_the_repository_coverage_configuration_resolves_to_precision_zero",
   "tests/unit/tools/test_check_product_coverage.py::test_the_repository_groups_cover_the_real_src_packages_exactly",
   "tests/unit/tools/test_coverage_products.py::test_every_current_source_package_belongs_to_exactly_one_product",

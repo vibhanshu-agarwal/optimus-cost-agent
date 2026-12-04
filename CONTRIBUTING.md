@@ -247,6 +247,31 @@ Use `pytest`, `pytest-asyncio`, and `pytest-cov` as defined in `pyproject.toml` 
 - Ensure CI-relevant tests pass locally for affected areas before requesting review.
 - Do not merge your own PR without review when another maintainer is available.
 
+### What CI runs on a pull request
+
+The required check is `clean-environment-recheck` in the Guardrails workflow
+([ADR-052](docs/decisions/ADR-052-parallel-ci-jobs-and-documentary-route.md)). It is an aggregate:
+it passes only when every job its route requires has succeeded.
+
+`static-checks` runs on every pull request. The `route` job chooses one of two routes with the
+rules in the base commit's `tools/ci_route.py`, so a pull request cannot change the rules it is
+judged by. Anything the rules do not positively admit, and any classifier error, is the full route.
+
+| Route | When | Test jobs |
+|---|---|---|
+| Documentary | Every changed file is a document the rules admit: a modified `README.md` or `CONTRIBUTING.md`, one of the other standing documents the rules list, or a Markdown file under `docs/` or `reports/` that no tracked non-Markdown file outside the documentary tests names | `documentary-tests`: the document tests and the `gates` profile |
+| Full | Everything else, including any change under `src/`, `tests/`, `tools/` or `.github/` | `product-tests` (two shards, with coverage), `product-coverage` (decides the coverage floors once, on the combined shards) and `tool-tests` (three shards, no coverage) |
+
+A push to `main` always takes the full route.
+
+To run locally what a job runs:
+
+```bash
+python tools/ci_route.py tests                          # the documentary route's test arguments
+uv run python -m pytest --no-cov -q --profile gates     # the gates profile
+uv run python -m pytest --no-cov -q --ci-job=tools-1    # one tool shard
+```
+
 ## Commit Messages
 
 Use clear, imperative subjects focused on **why**:

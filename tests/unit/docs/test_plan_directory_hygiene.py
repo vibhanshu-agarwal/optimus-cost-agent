@@ -222,6 +222,7 @@ def test_hardening_masterplan_owns_exactly_fifteen_child_plan_statuses() -> None
     assert {row["track"] for row in complete_rows} == {
         "HARDENING-TRACK-ANALYSIS-ORACLE",
         "HARDENING-TRACK-AUDIT-TOOLING",
+        "HARDENING-TRACK-DUPLICATION",
         "HARDENING-TRACK-PUBLIC-API-DOCS",
         "HARDENING-TRACK-STATIC-TYPING",
         "HARDENING-TRACK-TEST-DOUBLES",
@@ -230,7 +231,7 @@ def test_hardening_masterplan_owns_exactly_fifteen_child_plan_statuses() -> None
     ready_rows = [row for row in rows if row["status"] == "Ready"]
     assert ready_rows == []
     not_drafted_rows = [row for row in rows if row["status"] == "Not drafted"]
-    assert len(not_drafted_rows) == 9
+    assert len(not_drafted_rows) == 8
     assert all(row["link_target"] is None for row in not_drafted_rows)
 
     text = HARDENING_MASTERPLAN.read_text(encoding="utf-8")
