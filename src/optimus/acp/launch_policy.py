@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 from optimus.config.gateway import LOCAL_PROVIDER_KEY_NAMES
 from optimus.runtime.frozen_exception import frozen_exception
+from optimus_security import dependency_policy
 from optimus_security.sanitization import mask_uri_userinfo
 
 # --- Enumerations ---
@@ -495,16 +496,39 @@ _register(
 )
 
 
+# Plan 12.17 Task 2 (control L1): the dependency metadata policy. Gateway-only, exact approval; the launch gate also binds
+# the whole normalized projection as one literal, and both launchers sign its keyed fingerprint into the manifest. Kept
+# out of ``GATEWAY_TOOL_CHILD_ENV_NAMES`` so the legacy identity's tool-policy fingerprint is unchanged.
+GATEWAY_DEPENDENCY_CHILD_ENV_NAMES: frozenset[str] = frozenset(dependency_policy.POLICY_NAMES)
+
+
+def _parse_dependency_value(value: str) -> str:
+    """The value as written; `dependency_policy.parse_policy` decides whether the set of values is valid."""
+    return value.strip()
+
+
+for _dependency_name in sorted(GATEWAY_DEPENDENCY_CHILD_ENV_NAMES):
+    _register(
+        _dependency_name,
+        tier=LaunchVariableTier.SECURITY,
+        propagation=frozenset({PropagationTarget.GATEWAY_CHILD}),
+        parser=_parse_dependency_value,
+        display=_display_literal,
+        approval="exact_literal",
+        uri_userinfo=False,
+    )
+
+
 def project_gateway_tool_child_env(values: Mapping[str, str]) -> dict[str, str]:
     """Project Gateway tool-provider env vars for a Gateway child process.
 
-    Only names in ``GATEWAY_TOOL_CHILD_ENV_NAMES`` that carry ``GATEWAY_CHILD``
+    Only names in ``GATEWAY_TOOL_CHILD_ENV_NAMES`` or ``GATEWAY_DEPENDENCY_CHILD_ENV_NAMES`` that carry ``GATEWAY_CHILD``
     propagation and a non-empty value are forwarded. CORE
     ``OPTIMUS_LOCAL_GATEWAY_*`` / model-provider keys are excluded — callers
     overlay those from the resolved credential objects.
     """
     child: dict[str, str] = {}
-    for name in sorted(GATEWAY_TOOL_CHILD_ENV_NAMES):
+    for name in sorted(GATEWAY_TOOL_CHILD_ENV_NAMES | GATEWAY_DEPENDENCY_CHILD_ENV_NAMES):
         policy = LAUNCH_VARIABLE_POLICIES.get(name)
         if policy is None or PropagationTarget.GATEWAY_CHILD not in policy.propagation:
             continue

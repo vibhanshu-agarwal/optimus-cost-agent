@@ -15,6 +15,7 @@ from optimus.guardrails.permissions import PermissionPolicy, PermissionRequest, 
 from optimus.guardrails.validation import ValidationVerdict
 from optimus.runtime.modes import ExecutionMode, GenerationScope
 from optimus.telemetry.subjects import sanitize_workspace_text
+from optimus_security.dependency_policy import is_closed_route
 
 McpAuthority = Literal["legacy_manifest", "client_session"]
 
@@ -49,6 +50,8 @@ class PreToolRequest:
     # resolved ``target_path``; and whether the caller could not resolve the target (it is then never read or written).
     requested_relative_path: str | None = None
     target_unresolved: bool = False
+    # Plan 12.17: (route, operation) for PUBLIC_METADATA. The Gateway owns the destination; a caller never names one.
+    public_metadata_route: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -122,9 +125,10 @@ class PreToolGuard:
         allowed_network_hosts: tuple[str, ...],
         mcp_trust_registry: MCPTrustRegistry | None = None,
         client_mcp_authorizer: ClientMcpAuthorizerProtocol | None = None,
+        public_metadata_enabled: bool = False,
     ) -> "PreToolGuard":
         return cls(
-            permission_policy=PermissionPolicy(),
+            permission_policy=PermissionPolicy(public_metadata_enabled=public_metadata_enabled),
             command_validator=CommandSafetyValidator(workspace_root=workspace_root, allowed_network_hosts=allowed_network_hosts),
             path_validator=PathSafetyValidator(workspace_root=workspace_root),
             network_validator=NetworkSafetyValidator(allowed_hosts=allowed_network_hosts),
@@ -149,6 +153,7 @@ class PreToolGuard:
                 generation_scope=request.generation_scope,
                 approval_granted=request.approval_granted,
                 first_time_tool=request.first_time_tool,
+                public_metadata_route=request.public_metadata_route,
             )
         )
         if permission.verdict is PermissionVerdict.DENY:
@@ -272,6 +277,8 @@ class PreToolGuard:
         if request.tool_surface is ToolSurface.WEB and request.target_path is not None:
             validation = self._network_validator.validate_url(request.target_path)
             return _pre_tool_result(validation.verdict, validation.rule_id, validation.reason)
+        if request.tool_surface is ToolSurface.PUBLIC_METADATA:
+            return _public_metadata_validation(request)
         if request.tool_surface is ToolSurface.MCP:
             if self._mcp_trust_registry is None:
                 return PreToolResult(
@@ -318,6 +325,23 @@ class PreToolGuard:
                 approver=request.approver,
             )
         )
+
+
+def _public_metadata_validation(request: PreToolRequest) -> PreToolResult | None:
+    """Plan 12.17, independent of the permission policy: a closed (route, operation) pair and no caller-chosen destination."""
+    if not is_closed_route(request.public_metadata_route):
+        return PreToolResult(PreToolVerdict.BLOCK, "pre_tool.public_metadata.route", "not a fixed dependency metadata route")
+    caller_destination = (
+        request.target_path is not None
+        or request.requested_relative_path is not None
+        or bool(request.command)
+        or request.mcp_server_id is not None
+        or request.mcp_manifest is not None
+        or request.mcp_arguments is not None
+    )
+    if caller_destination:
+        return PreToolResult(PreToolVerdict.BLOCK, "pre_tool.public_metadata.caller_destination", "the caller cannot choose a destination")
+    return None
 
 
 def _pre_tool_result(verdict: ValidationVerdict, rule_id: str, reason: str) -> PreToolResult | None:

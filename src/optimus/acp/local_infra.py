@@ -35,6 +35,7 @@ from optimus.usage.savings_report import ReportTransportError, gateway_post
 from optimus_model_policy.binding import operator_override, trusted_snapshot
 from optimus_security import gateway_identity
 from optimus_security.accounting_config import AccountingConfigError, accounting_literal, accounting_root, config_literal
+from optimus_security.dependency_attestation import manifest_literal as dependency_manifest_literal
 from optimus_security.launch_manifest import build_gateway_child_manifest, serialize_gateway_child_manifest
 from optimus_security.memory_index_config import ACL_NAME as MEMORY_INDEX_ACL_NAME
 from optimus_security.memory_index_config import MemoryIndexConfig, MemoryIndexConfigError, memory_index_literal, memory_index_root
@@ -1139,6 +1140,8 @@ def ensure_local_gateway(
         accounting=accounting,
         memory_index=memory_index,
         memory_store=memory_store,
+        # Plan 12.17 Task 2: an enabled Gateway refuses to start unless the launch signed its dependency policy.
+        dependency_policy=dependency_manifest_literal(tool_environ, manifest_hmac_key),
     )
     serialized_manifest = serialize_gateway_child_manifest(manifest)
 

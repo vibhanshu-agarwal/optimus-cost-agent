@@ -8063,6 +8063,110 @@
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/guardrails/test_ci_route.py::test_the_command_records_the_route_and_an_unreadable_event_is_the_full_route",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_client:DependencyClient.open_run:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: str(exc) of an IdentityReplyError only selects between fixed codes (dependency.identity_mismatch, dependency.policy_mismatch, dependency.attestation_unsupported); the exception text itself is never raised, logged or stored.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_client.py::test_another_policy_another_key_or_an_old_gateway_is_refused_at_attestation",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_client:DependencyClient.open_run:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: AST overmatch. run.open() sends the signed open action to this launch's Gateway over loopback; no file is opened.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_client.py::test_a_run_attests_pins_signs_and_reads_through_the_gateway",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_client:DependencyRun._send:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the closed request body (fixed action fields, run id and deadline) to sign and send it to this launch's Gateway; nothing is persisted or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_client.py::test_a_run_attests_pins_signs_and_reads_through_the_gateway",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_cache:DependencyCache.fill_pom:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes only SHA-1-verified public Central POM bytes under their own SHA-256 key and a pointer to that digest in tool-state Redis; no request, credential or diagnostic text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_verified_model_is_fetched_once_then_served_from_cache_uncharged",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_cache:DependencyCache.record_observation:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the observed time and the validated public reply body (publication list, Initializr metadata, OSV ids) for its fixed-ceiling observation key.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_osv_replies_keep_only_validated_ids_and_continuations",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_cache:DependencyCache.record_observation:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes only the validated public observation record under a SHA-256 query key with a fixed per-kind expiry; no request, credential or diagnostic text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_publication_list_is_recorded_only_when_it_is_metadata_for_that_artifact",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_routes:_open:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: AST overmatch. _open reserves the run in the replay fence and opens the run hash through the run-state Lua script; no file is opened.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_an_open_is_never_replayed_and_a_fresh_open_id_cannot_renew_a_run",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_routes:_osv:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the typed OSV query (package names and versions from checked public coordinates) sent to the closed OSV host; nothing is persisted from it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_osv_replies_keep_only_validated_ids_and_continuations",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_security.dependency_attestation:build_request:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the fixed versioned identity challenge (version and nonce) sent to this launch's Gateway.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/security/test_dependency_attestation.py::test_the_legacy_request_is_not_a_versioned_request_and_vice_versa",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_security.dependency_policy:DependencyPolicy.projection:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the normalized dependency policy (hosts, group lists, flags and caps) to form its approval literal and keyed fingerprint; no secret is part of the policy.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/security/test_dependency_policy.py::test_the_projection_keeps_the_literal_none_and_is_canonical",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_capacity:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: a fixture replay's counts per run (operations, sends, stop codes and coordinates) written to the named evidence file; no POM body, key or response text is written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a_capacity.py::test_the_rule_is_the_ceiling_of_125_percent_of_the_largest_run_bounded_by_the_hard_ceiling",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_capacity:main:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: a fixture replay's counts per run (operations, sends, stop codes and coordinates) written to the named evidence file; no POM body, key or response text is written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a_capacity.py::test_the_rule_is_the_ceiling_of_125_percent_of_the_largest_run_bounded_by_the_hard_ceiling",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_capacity:main:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: a fixture replay's counts per run (operations, sends, stop codes and coordinates) written to the named evidence file; no POM body, key or response text is written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a_capacity.py::test_the_rule_is_the_ceiling_of_125_percent_of_the_largest_run_bounded_by_the_hard_ceiling",
+      "evidence_tier": "unit"
     }
   ]
 }

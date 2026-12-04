@@ -6,6 +6,7 @@ from enum import StrEnum
 
 from optimus.guardrails.secret_paths import is_secret_path
 from optimus.runtime.modes import ExecutionMode, GenerationScope
+from optimus_security.dependency_policy import is_closed_route
 
 
 class ToolSurface(StrEnum):
@@ -15,6 +16,8 @@ class ToolSurface(StrEnum):
     SHADOW_APPLY = "shadow_apply"
     WEB = "web"
     MCP = "mcp"
+    # Plan 12.17: the fixed dependency metadata routes. Read-only toward the workspace; never generic WEB.
+    PUBLIC_METADATA = "public_metadata"
 
 
 class PermissionVerdict(StrEnum):
@@ -54,6 +57,8 @@ class PermissionRequest:
     first_time_tool: bool = False
     network_host: str | None = None
     metadata: dict[str, str] | None = None
+    # Plan 12.17: (route, operation) for PUBLIC_METADATA, from the closed set in `optimus_security.dependency_policy`.
+    public_metadata_route: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -71,11 +76,13 @@ class PermissionDecision:
 
 
 class PermissionPolicy:
-    def __init__(self, *, borderline_classifier: BorderlineClassifier | None = None) -> None:
+    def __init__(self, *, borderline_classifier: BorderlineClassifier | None = None, public_metadata_enabled: bool = False) -> None:
         self._borderline_classifier = borderline_classifier
+        # Plan 12.17: set once from the launch-captured dependency policy; no request can turn the surface on.
+        self._public_metadata_enabled = public_metadata_enabled
 
     def decide(self, request: PermissionRequest) -> PermissionDecision:
-        mode_decision = _mode_decision(request)
+        mode_decision = _mode_decision(request, public_metadata_enabled=self._public_metadata_enabled)
         if mode_decision is not None:
             return mode_decision
 
@@ -124,6 +131,8 @@ class PermissionPolicy:
 
 
 def classify_impact(request: PermissionRequest) -> ImpactClass:
+    if request.tool_surface is ToolSurface.PUBLIC_METADATA:
+        return ImpactClass.MEDIUM  # a fixed read-only route: no generic first-use hold
     if request.first_time_tool:
         return ImpactClass.HIGH
     if request.generation_scope is GenerationScope.MULTI_FILE_CHANGESET:
@@ -135,7 +144,9 @@ def classify_impact(request: PermissionRequest) -> ImpactClass:
     return ImpactClass.LOW
 
 
-def _mode_decision(request: PermissionRequest) -> PermissionDecision | None:
+def _mode_decision(request: PermissionRequest, *, public_metadata_enabled: bool = False) -> PermissionDecision | None:
+    if request.tool_surface is ToolSurface.PUBLIC_METADATA:
+        return _public_metadata_decision(request, enabled=public_metadata_enabled)
     if request.execution_mode in {ExecutionMode.PLAN, ExecutionMode.CHAT}:
         if request.tool_surface is ToolSurface.SHELL:
             return _deny("mode.plan_chat.no_shell", "Plan/Chat mode cannot execute shell commands", PermissionLayer.MODE)
@@ -145,6 +156,19 @@ def _mode_decision(request: PermissionRequest) -> PermissionDecision | None:
             return None
     if request.execution_mode is not ExecutionMode.AGENT:
         return _deny("mode.unknown", f"unknown execution mode: {request.execution_mode}", PermissionLayer.MODE)
+    return None
+
+
+def _public_metadata_decision(request: PermissionRequest, *, enabled: bool) -> PermissionDecision | None:
+    """Plan 12.17: Plan mode never; Chat and Agent only when the launch enabled the surface and the route is a closed pair."""
+    if request.execution_mode is ExecutionMode.PLAN:
+        return _deny("mode.plan.no_public_metadata", "Plan mode cannot look up dependency metadata", PermissionLayer.MODE)
+    if request.execution_mode not in {ExecutionMode.CHAT, ExecutionMode.AGENT}:
+        return _deny("mode.unknown", f"unknown execution mode: {request.execution_mode}", PermissionLayer.MODE)
+    if not enabled:
+        return _deny("deny.public_metadata.disabled", "dependency metadata lookups are not enabled for this launch", PermissionLayer.MODE)
+    if not is_closed_route(request.public_metadata_route):
+        return _deny("deny.public_metadata.malformed_route", "not a fixed dependency metadata route", PermissionLayer.MODE)
     return None
 
 
@@ -241,6 +265,14 @@ def _project_allow_decision(request: PermissionRequest, impact: ImpactClass) -> 
             PermissionLayer.PROJECT_ALLOW,
             "allow.web.approved_pre_tool_validation",
             "approved web call may proceed to deterministic pre-tool validation",
+            impact,
+        )
+    if request.tool_surface is ToolSurface.PUBLIC_METADATA:
+        return PermissionDecision(
+            PermissionVerdict.ALLOW,
+            PermissionLayer.PROJECT_ALLOW,
+            "allow.public_metadata.fixed_route",
+            "a fixed dependency metadata route may proceed to deterministic pre-tool validation",
             impact,
         )
     if request.tool_surface is ToolSurface.MCP:

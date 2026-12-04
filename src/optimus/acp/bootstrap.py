@@ -19,6 +19,7 @@ from optimus.acp.subprocess_env import system_environ_view
 from optimus.agent.defaults import resolve_agent_model
 from optimus.agent.runner import AgentRunner
 from optimus.config.gateway import OptimusGatewaySettings
+from optimus.context.dependency_client import DependencyClient
 from optimus.gateway.client import GatewayClient
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.redis.runtime import RedisRuntime
@@ -28,6 +29,7 @@ from optimus.telemetry.jsonl import JsonlTelemetryWriter
 from optimus.telemetry.observability import GatewayObservabilityExporter
 from optimus.telemetry.redis_sink import RedisTelemetryEventSink
 from optimus_model_policy.binding import trusted_snapshot
+from optimus_security.dependency_attestation import LaunchBinding
 
 if TYPE_CHECKING:
     from optimus.acp.auto_composition import AutoComposition
@@ -103,6 +105,7 @@ def build_agent_harness_runtime(
     test_composition: TestComposition | None = None,
     auto_composition: AutoComposition | None = None,
     durable_capture: DurableCapture | None = None,
+    dependency_binding: LaunchBinding | str = "dependency.disabled",
 ) -> AgentHarnessRuntime:
     """
     Builds an AgentRunner and the Redis runtime it runs on, as ONE owned lifetime.
@@ -141,7 +144,13 @@ def build_agent_harness_runtime(
     try:
         settings = OptimusGatewaySettings.from_env(environ)
         resolved_workspace = workspace_root.resolve()
-        guard = PreToolGuard.for_workspace(workspace_root=resolved_workspace, allowed_network_hosts=())
+        # Plan 12.17 Task 2 (P1): public metadata is enabled only by this launch's own binding, never by a request.
+        guard = PreToolGuard.for_workspace(
+            workspace_root=resolved_workspace,
+            allowed_network_hosts=(),
+            public_metadata_enabled=isinstance(dependency_binding, LaunchBinding),
+        )
+        dependency_client = DependencyClient(binding=dependency_binding, settings=settings, guard=guard)
         gateway_client = _build_gateway_client(settings=settings, timeout_seconds=gateway_timeout_seconds, durable_capture=durable_capture)
         state_store = redis_runtime.sync_state_store()
         # Plan 11.5, Task 5: one fanout writes every telemetry event to the local
@@ -187,7 +196,11 @@ def build_agent_harness_runtime(
         _rollback_redis_runtime(redis_runtime, exc)
         raise
     return AgentHarnessRuntime(
-        agent_runner=agent_runner, redis_runtime=redis_runtime, telemetry_writer=telemetry_writer, attempt_observer=attempt_observer
+        agent_runner=agent_runner,
+        redis_runtime=redis_runtime,
+        telemetry_writer=telemetry_writer,
+        attempt_observer=attempt_observer,
+        dependency_client=dependency_client,
     )
 
 
@@ -207,6 +220,7 @@ def build_configured_server(
     memory_store: Path | None = None,
     memory_notice: str | None = None,
     borrowed_gateway_check: Callable[[], bool] | None = None,
+    dependency_binding: LaunchBinding | str = "dependency.disabled",
 ) -> AcpStreamServer:
     """
     Builds and configures an `AcpStreamServer` instance with the specified environment
@@ -250,6 +264,7 @@ def build_configured_server(
         test_composition=test_composition,
         auto_composition=auto_composition,
         durable_capture=durable_capture,
+        dependency_binding=dependency_binding,
     )
     client_mcp_runtime = None
     try:

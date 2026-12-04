@@ -1,0 +1,606 @@
+"""Plan 12.17 Task 2, over real HTTP: the Gateway's dependency routes (L1 Gateway side, E1, R1 unit, K1, D1 Gateway repeat)."""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import socket
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
+
+import pytest
+from redis.exceptions import RedisError
+
+from optimus_gateway import dependency_routes as dr
+from optimus_gateway.dependency_cache import DependencyCache, InMemoryCacheClient
+from optimus_gateway.dependency_fetch import Destination, FetchStop, Reply
+from optimus_gateway.dependency_fixture import FixtureTransport
+from optimus_gateway.dependency_state import DependencyRunState, InMemoryRunScripts, ReplayFence, RunDenied
+from optimus_gateway.models import GatewayServiceConfig
+from optimus_gateway.server import serve_gateway
+from optimus_security import dependency_attestation as da
+from optimus_security import gateway_identity as gi
+from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, DependencyPolicy, parse_policy
+
+SHARED_SECRET = "dep-route-secret"  # pragma: allowlist secret - synthetic test fixture
+KEY = b"k" * 32
+NOW_MS = 1_800_000_000_000
+POLICY = parse_policy(
+    {
+        "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "10",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_SENDS_PER_RUN": "20",
+    }
+)
+assert isinstance(POLICY, DependencyPolicy)
+
+
+def _pom(group: str, artifact: str, version: str) -> bytes:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+        f"<groupId>{group}</groupId><artifactId>{artifact}</artifactId><version>{version}</version></project>"
+    ).encode()
+
+
+def _central(group: str, artifact: str, version: str) -> str:
+    return f"https://repo1.maven.org/maven2/{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.pom"
+
+
+BOOT = _pom("org.springframework.boot", "spring-boot", "4.1.3")
+JACKSON = _pom("com.fasterxml.jackson.core", "jackson-core", "2.20.0")
+WRONG = _pom("org.springframework.boot", "spring-boot", "4.1.3")  # served under another artifact's path
+
+
+def _sha1(data: bytes) -> bytes:
+    return hashlib.sha1(data, usedforsecurity=False).hexdigest().encode() + b"\n"
+
+
+def _metadata(group: str, artifact: str) -> bytes:
+    return f"<metadata><groupId>{group}</groupId><artifactId>{artifact}</artifactId></metadata>".encode()
+
+
+def _listing(artifact: str) -> str:
+    return f"https://repo1.maven.org/maven2/org/springframework/boot/{artifact}/maven-metadata.xml"
+
+
+CONTROLS = [
+    ("GET", _central("org.springframework.boot", "spring-boot", "4.1.3"), None, 200, BOOT),
+    ("GET", _central("org.springframework.boot", "spring-boot", "4.1.3") + ".sha1", None, 200, _sha1(BOOT)),
+    ("GET", _central("com.fasterxml.jackson.core", "jackson-core", "2.20.0"), None, 200, JACKSON),
+    ("GET", _central("com.fasterxml.jackson.core", "jackson-core", "2.20.0") + ".sha1", None, 200, _sha1(JACKSON)),
+    ("GET", _central("org.springframework.boot", "bad-sum", "1.0"), None, 200, _pom("org.springframework.boot", "bad-sum", "1.0")),
+    ("GET", _central("org.springframework.boot", "bad-sum", "1.0") + ".sha1", None, 200, b"0" * 40),
+    ("GET", _central("org.springframework.boot", "spring-boot-other", "4.1.3"), None, 200, WRONG),
+    ("GET", _central("org.springframework.boot", "spring-boot-other", "4.1.3") + ".sha1", None, 200, _sha1(WRONG)),
+    ("GET", _central("org.springframework.boot", "moved", "1.0"), None, 302, b""),
+    ("GET", _listing("spring-boot"), None, 200, _metadata("org.springframework.boot", "spring-boot")),
+    ("GET", _listing("bad-sum"), None, 200, b"<html>not found</html>"),
+    ("GET", _listing("spring-boot-other"), None, 200, _metadata("org.springframework.boot", "spring-boot")),
+]
+
+
+@dataclass
+class _Counting:
+    inner: FixtureTransport
+    calls: list[str] = field(default_factory=list)
+
+    def exchange(self, destination: Destination, *, deadline: float) -> Reply:
+        self.calls.append(destination.url)
+        return self.inner.exchange(destination, deadline=deadline)
+
+
+@dataclass
+class Rig:
+    port: int
+    routes: dr.DependencyRoutes
+    transport: _Counting
+    scripts: InMemoryRunScripts
+    clock: list[int]
+
+    def post(self, path: str, body: dict[str, object], *, tamper: bytes | None = None, headers: dict[str, str] | None = None):
+        raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        attestation = self.routes.attestation
+        proof = da.sign_request(
+            key=da.request_key(KEY),
+            policy=attestation.dependency_policy,
+            digest=attestation.digest,
+            incarnation=attestation.incarnation,
+            route=path,
+            raw_body=raw,
+        )
+        sent = {
+            "Authorization": f"Bearer {SHARED_SECRET}",
+            "Content-Type": "application/json",
+            gi.HEADER: attestation.digest,
+            da.INCARNATION_HEADER: attestation.incarnation,
+            da.PROOF_HEADER: proof,
+            **(headers or {}),
+        }
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request(
+                "POST", path, body=raw if tamper is None else tamper, headers={k: v for k, v in sent.items() if v is not None}
+            )
+            reply = connection.getresponse()
+            return reply.status, json.loads(reply.read())
+        finally:
+            connection.close()
+
+    def open(self, run_id: str = "a" * 32, open_id: str = "b" * 32, **extra: object):
+        body = {
+            "action": "open",
+            "run_id": run_id,
+            "open_id": open_id,
+            "deadline_utc": dr.format_utc(self.clock[0] + 5_000),
+            "run_deadline_utc": dr.format_utc(self.clock[0] + 600_000),
+            **extra,
+        }
+        return self.post(MAVEN_ROUTE, body)
+
+    def model(self, group: str, artifact: str, version: str, *, run_id: str = "a" * 32, cache_only: bool = False, **extra: object):
+        body = {
+            "action": "model",
+            "run_id": run_id,
+            "deadline_utc": dr.format_utc(self.clock[0] + 5_000),
+            "group": group,
+            "artifact": artifact,
+            "version": version,
+            "cache_only": cache_only,
+            **extra,
+        }
+        return self.post(MAVEN_ROUTE, body)
+
+
+def _identity() -> gi.GatewayIdentity:
+    return gi.compose_identity(
+        provider="openrouter",
+        base_url="http://127.0.0.1:9/api/v1",
+        provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
+        shared_secret=SHARED_SECRET,
+        composition=gi.COMPOSITION_STANDARD,
+        model_registry=None,
+        stage_c_envelope=None,
+        accounting=None,
+        tool_environ={},
+        hmac_key=KEY,
+    )
+
+
+def _serve(routes: dr.DependencyRoutes | None, config: GatewayServiceConfig):
+    server = serve_gateway(config=config, upstream_client=object(), dependency_routes=routes)  # type: ignore[arg-type]
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def _config() -> GatewayServiceConfig:
+    identity = _identity()
+    return GatewayServiceConfig(
+        bind_host="127.0.0.1",
+        bind_port=0,
+        shared_secret=SHARED_SECRET,
+        provider="openrouter",
+        provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
+        base_url="http://127.0.0.1:9/api/v1",
+        dependency_policy=POLICY,
+        local_identity=gi.ServedIdentity(identity, gi.proof_key(KEY)),
+        dependency_attestation=da.ServedAttestation.compose(digest=identity.digest, projection=POLICY.projection(), hmac_key=KEY),
+    )
+
+
+@pytest.fixture
+def rig() -> Iterator[Rig]:
+    clock = [NOW_MS]
+    config = _config()
+    assert config.dependency_attestation is not None
+    scripts = InMemoryRunScripts()
+    transport = _Counting(FixtureTransport.controls(CONTROLS, label="test controls"))
+    routes = dr.DependencyRoutes(
+        policy=POLICY,
+        attestation=config.dependency_attestation,
+        state=DependencyRunState(client=scripts, wall_ms=lambda: clock[0]),
+        cache=DependencyCache(client=InMemoryCacheClient(), wall_ms=lambda: clock[0]),
+        transport=transport,
+        fence=ReplayFence(),
+    )
+    server, thread = _serve(routes, config)
+    try:
+        yield Rig(server.server_address[1], routes, transport, scripts, clock)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def _run(rig: Rig, run_id: str = "a" * 32) -> dict[str, str]:
+    return rig.scripts.hashes[f"gateway:dependency:run:{run_id}"]
+
+
+def test_a_verified_model_is_fetched_once_then_served_from_cache_uncharged(rig: Rig) -> None:
+    assert rig.open()[0] == 200
+    status, reply = rig.model("org.springframework.boot", "spring-boot", "4.1.3")
+    assert (status, reply["status"], reply["source"], reply["sends"]) == (200, "verified", "central", 2)
+    assert reply["sha256"] == hashlib.sha256(BOOT).hexdigest()
+    assert (_run(rig)["ops"], _run(rig)["sends"]) == ("1", "2")
+    status, again = rig.model("org.springframework.boot", "spring-boot", "4.1.3")
+    assert (again["source"], again["sends"]) == ("cache", 0)
+    assert (_run(rig)["ops"], _run(rig)["sends"]) == ("1", "2")  # an immutable hit charges neither cap
+    assert len(rig.transport.calls) == 2
+
+
+def test_the_gateway_does_not_require_a_listed_group_but_repeats_the_private_deny(rig: Rig) -> None:
+    rig.open()
+    assert rig.model("com.fasterxml.jackson.core", "jackson-core", "2.20.0")[1]["status"] == "verified"
+    status, reply = rig.model("com.acme.billing", "core", "1.0")
+    assert (status, reply["rule_id"]) == (403, "private_group")
+    status, reply = rig.model("org.springframework.boot", "a/../b", "1.0")
+    assert (status, reply["rule_id"]) == (400, "coordinate_rejected")
+    assert all("acme" not in url for url in rig.transport.calls)
+
+
+def test_a_body_changed_after_signing_is_refused_before_dispatch(rig: Rig) -> None:
+    rig.open()
+    calls = len(rig.transport.calls)
+    body = {
+        "action": "model",
+        "run_id": "a" * 32,
+        "deadline_utc": dr.format_utc(NOW_MS + 5_000),
+        "group": "org.springframework.boot",
+        "artifact": "spring-boot",
+        "version": "4.1.3",
+        "cache_only": False,
+    }
+    tampered = json.dumps({**body, "version": "4.1.2"}, sort_keys=True, separators=(",", ":")).encode()
+    status, reply = rig.post(MAVEN_ROUTE, body, tamper=tampered)
+    assert (status, reply) == (401, {"error": "dependency_proof_invalid"})
+    assert len(rig.transport.calls) == calls and _run(rig)["ops"] == "0"
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        ({gi.HEADER: None}, 409),
+        ({da.INCARNATION_HEADER: None}, 409),
+        ({da.INCARNATION_HEADER: "c" * 32}, 409),  # a replacement with the same configuration has another incarnation
+        ({da.PROOF_HEADER: None}, 401),
+        ({"Authorization": "Bearer wrong"}, 401),
+    ],
+)
+def test_a_request_without_the_pinned_identity_incarnation_proof_or_key_sends_nothing(rig: Rig, headers, expected: int) -> None:
+    rig.open()
+    status, _ = rig.post(
+        MAVEN_ROUTE,
+        {
+            "action": "model",
+            "run_id": "a" * 32,
+            "deadline_utc": dr.format_utc(NOW_MS + 5_000),
+            "group": "org.springframework.boot",
+            "artifact": "spring-boot",
+            "version": "4.1.3",
+            "cache_only": True,
+        },
+        headers=headers,
+    )
+    assert status == expected
+    assert rig.transport.calls == []
+
+
+def test_a_replacement_gateway_cannot_serve_a_request_pinned_to_the_old_process(rig: Rig) -> None:
+    config = _config()  # identical configuration, fresh incarnation
+    assert config.dependency_attestation is not None
+    assert config.dependency_attestation.incarnation != rig.routes.attestation.incarnation
+    routes = replace(rig.routes, attestation=config.dependency_attestation)
+    server, thread = _serve(routes, config)
+    try:
+        replacement = Rig(server.server_address[1], rig.routes, rig.transport, rig.scripts, rig.clock)  # signs for the old one
+        status, reply = replacement.open()
+        assert (status, reply) == (409, {"error": "dependency_attestation_mismatch"})
+        later = Rig(server.server_address[1], routes, rig.transport, rig.scripts, rig.clock)  # a later invocation re-attests
+        assert later.open(run_id="c" * 32, open_id="d" * 32)[0] == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+    assert rig.transport.calls == []
+
+
+def test_cache_only_needs_a_valid_run_and_never_sends(rig: Rig) -> None:
+    status, reply = rig.model("org.springframework.boot", "spring-boot", "4.1.3", cache_only=True)
+    assert (status, reply["rule_id"]) == (403, "absent")
+    rig.open()
+    status, reply = rig.model("org.springframework.boot", "spring-boot", "4.1.3", cache_only=True)
+    assert (status, reply["status"], reply["sends"]) == (200, "not_cached", 0)
+    assert rig.transport.calls == [] and _run(rig)["ops"] == "0"
+
+
+@pytest.mark.parametrize("deadline", ["", "2027-01-15T08:00:00Z", "2027-01-15 08:00:00.000Z", 1_800_000_000_000, None])
+def test_a_missing_or_malformed_deadline_is_refused_before_any_reservation(rig: Rig, deadline) -> None:
+    status, reply = rig.open(deadline_utc=deadline)
+    assert (status, reply["rule_id"]) == (400, "deadline_malformed")
+    assert rig.open()[0] == 200  # nothing was reserved by the refused open
+
+
+def test_a_past_deadline_is_refused_before_any_reservation(rig: Rig) -> None:
+    status, reply = rig.open(deadline_utc=dr.format_utc(NOW_MS - 1))
+    assert (status, reply["rule_id"]) == (403, "deadline")
+    assert rig.open()[0] == 200
+
+
+def test_an_open_is_never_replayed_and_a_fresh_open_id_cannot_renew_a_run(rig: Rig) -> None:
+    assert rig.open()[0] == 200
+    assert rig.open()[1]["rule_id"] == "replayed"
+    assert rig.open(open_id="d" * 32)[1]["rule_id"] == "replayed"
+    assert rig.open(run_id="e" * 32)[1]["rule_id"] == "replayed"  # the open id is fenced too
+
+
+def test_an_open_that_fails_in_redis_keeps_its_reservation_and_fails_the_run(rig: Rig) -> None:
+    rig.scripts.unavailable = True
+    status, reply = rig.open()
+    assert (status, reply["rule_id"]) == (503, "STATE_UNAVAILABLE")
+    rig.scripts.unavailable = False
+    assert rig.open(open_id="d" * 32)[1]["rule_id"] == "replayed"  # no fresh open recreates the run
+    assert rig.model("org.springframework.boot", "spring-boot", "4.1.3")[1]["rule_id"] == "absent"
+
+
+def test_a_deleted_counter_denies_and_is_never_recreated(rig: Rig) -> None:
+    rig.open()
+    del _run(rig)["sends"]
+    status, reply = rig.model("org.springframework.boot", "spring-boot", "4.1.3")
+    assert (status, reply["rule_id"]) == (403, "malformed")
+    assert "sends" not in _run(rig) and rig.transport.calls == []
+
+
+@pytest.mark.parametrize("value", ["-1", "01", "1.0", "x", "9" * 16])
+def test_a_noncanonical_counter_denies(rig: Rig, value: str) -> None:
+    rig.open()
+    _run(rig)["ops"] = value
+    assert rig.model("org.springframework.boot", "spring-boot", "4.1.3")[1]["rule_id"] == "malformed"
+    assert rig.transport.calls == []
+
+
+def test_the_send_cap_spans_actions_and_stops_before_the_socket(rig: Rig) -> None:
+    rig.routes = replace(rig.routes, policy=replace(POLICY, max_sends_per_run=3))
+    server_routes = rig.routes
+    config = replace(_config(), dependency_attestation=server_routes.attestation)
+    server, thread = _serve(server_routes, config)
+    try:
+        capped = Rig(server.server_address[1], server_routes, rig.transport, rig.scripts, rig.clock)
+        capped.open()
+        assert capped.model("org.springframework.boot", "spring-boot", "4.1.3")[1]["sends"] == 2
+        status, reply = capped.model("com.fasterxml.jackson.core", "jackson-core", "2.20.0")
+        assert (status, reply["rule_id"]) == (429, "sends_cap")
+        assert len(rig.transport.calls) == 3  # the POM was sent, its sidecar was not
+        assert _run(rig)["sends"] == "3"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def test_after_cancel_nothing_more_starts(rig: Rig) -> None:
+    rig.open()
+    cancel = {"action": "cancel", "run_id": "a" * 32, "deadline_utc": dr.format_utc(NOW_MS + 5_000)}
+    assert rig.post(MAVEN_ROUTE, cancel)[1]["status"] == "cancelled"
+    status, reply = rig.model("org.springframework.boot", "spring-boot", "4.1.3")
+    assert (status, reply["rule_id"]) == (403, "cancelled")
+    assert rig.transport.calls == []
+
+
+def test_the_run_deadline_and_the_one_hour_lifetime_bound_the_run(rig: Rig) -> None:
+    status, reply = rig.open(run_deadline_utc=dr.format_utc(NOW_MS + 3_600_001))
+    assert (status, reply["rule_id"]) == (403, "run_deadline")
+    rig.open(run_id="f" * 32, open_id="9" * 32)
+    rig.clock[0] = NOW_MS + 600_000
+    assert rig.model("org.springframework.boot", "spring-boot", "4.1.3", run_id="f" * 32)[1]["rule_id"] == "run_deadline"
+
+
+@pytest.mark.parametrize(
+    ("artifact", "reason"),
+    [("bad-sum", "sidecar_mismatch"), ("spring-boot-other", "wrong_identity"), ("moved", "http_302"), ("absent", "fixture_unmatched")],
+)
+def test_unverified_bodies_are_unknown_and_never_cached(rig: Rig, artifact: str, reason: str) -> None:
+    rig.open()
+    version = "4.1.3" if artifact == "spring-boot-other" else "1.0"
+    group = "org.springframework.boot"
+    status, reply = rig.model(group, artifact if artifact != "spring-boot-other" else "spring-boot-other", version)
+    if reason == "fixture_unmatched":
+        assert (status, reply["rule_id"]) == (502, "fixture_unmatched")  # no network fallback
+    else:
+        assert (status, reply["status"], reply["reason"]) == (200, "unknown", reason)
+    assert rig.routes.cache.immutable_pom(group, artifact, version) is None
+    if artifact == "moved":
+        assert len(rig.transport.calls) == 1  # the redirect was not followed
+
+
+def test_a_request_with_an_unknown_field_or_action_is_refused(rig: Rig) -> None:
+    rig.open()
+    assert rig.model("org.springframework.boot", "spring-boot", "4.1.3", url="https://evil.test/")[1]["rule_id"] == "action_malformed"
+    body = {"action": "osv_batch", "run_id": "a" * 32, "deadline_utc": dr.format_utc(NOW_MS + 5_000), "identities": []}
+    assert rig.post(MAVEN_ROUTE, body)[1]["rule_id"] == "action_malformed"  # osv_batch is not a Maven-route action
+    assert rig.post(ADVISORY_ROUTE, body)[1]["rule_id"] == "batch_malformed"
+
+
+def test_osv_replies_keep_only_validated_ids_and_continuations() -> None:
+    assert dr._osv_slot({"vulns": [{"id": "GHSA-abcd-1234-wxyz", "references": [{"url": "https://evil.test"}]}]}) == {
+        "ids": ["GHSA-abcd-1234-wxyz"],
+        "vulns_present": True,
+        "continuation": False,
+    }
+    assert dr._osv_slot({}) == {"ids": [], "vulns_present": False, "continuation": False}
+    assert dr._osv_slot({"vulns": [], "next_page_token": "t"})["continuation"] is True
+    for bad in ([], {"vulns": [{"id": "../x"}]}, {"vulns": "x"}, {"vulns": [{"id": 3}]}, {"next_page_token": 5}):
+        assert dr._osv_slot(bad) == {"invalid": True}
+
+
+def test_no_action_names_a_probe_only_host() -> None:
+    assert {dr.CENTRAL, dr.INITIALIZR, dr.OSV}.isdisjoint({"spring.io", "docs.spring.io"})
+    assert set(dr._ACTIONS) == {"open", "cancel", "publication", "model", "spring", "osv_batch", "osv_query"}
+
+
+def test_composition_is_independent_of_the_legacy_allowlist() -> None:
+    config = replace(_config(), tool_redis_url="redis://127.0.0.1:1/0")
+    assert config.tool_allowed_domains == ()
+    assert dr.build_dependency_routes(config) is not None  # no legacy domain needed
+    assert dr.build_dependency_routes(replace(config, tool_redis_url=None)) is None
+    assert dr.build_dependency_routes(replace(config, dependency_attestation=None)) is None
+    off = parse_policy({})
+    assert dr.build_dependency_routes(replace(config, dependency_policy=off)) is None
+
+
+def test_uncomposed_dependency_routes_are_the_bounded_404_and_legacy_routes_stay_off() -> None:
+    config = _config()
+    server, thread = _serve(None, config)
+    try:
+        port = server.server_address[1]
+        for path in (MAVEN_ROUTE, "/v1/tools/package/lookup"):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            connection.request("POST", path, body=b"{}", headers={"Content-Type": "application/json"})
+            assert connection.getresponse().status == 404
+            connection.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def test_an_ordinary_entrypoint_never_selects_the_fixture_transport() -> None:
+    import inspect
+
+    from optimus_gateway import __main__ as entry
+
+    source = inspect.getsource(entry)
+    assert "dependency_transport" not in source and "FixtureTransport" not in source
+    assert isinstance(dr.build_dependency_routes(replace(_config(), tool_redis_url="redis://127.0.0.1:1/0")).transport, dr.HttpsTransport)  # type: ignore[union-attr]
+
+
+def test_the_fixture_refuses_unmatched_requests_without_any_network() -> None:
+    fixture = FixtureTransport.controls([], label="empty")
+    with pytest.raises(FetchStop, match="fixture_unmatched"):
+        fixture.exchange(Destination(method="GET", host="repo1.maven.org", path="/x", body=None, accept="*/*", limit=10), deadline=0.0)
+
+
+def _identity_post(port: int, raw: bytes) -> tuple[int, dict[str, object]]:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request(
+            "POST", gi.PATH, body=raw, headers={"Authorization": f"Bearer {SHARED_SECRET}", "Content-Type": "application/json"}
+        )
+        reply = connection.getresponse()
+        return reply.status, json.loads(reply.read())
+    finally:
+        connection.close()
+
+
+def test_the_identity_route_answers_both_forms_and_the_legacy_reply_is_unchanged(rig: Rig) -> None:
+    nonce = gi.new_nonce()
+    status, legacy = _identity_post(rig.port, gi.build_request(nonce))
+    assert status == 200 and set(legacy) == {"schema", "fields", "digest", "nonce", "proof"}
+    assert gi.read_reply(legacy, nonce=nonce, hmac_key=KEY).digest == rig.routes.attestation.digest
+    status, versioned = _identity_post(rig.port, da.build_request(nonce))
+    attested = da.read_reply(versioned, nonce=nonce, hmac_key=KEY)
+    assert (status, attested.incarnation, attested.dependency_policy) == (
+        200,
+        rig.routes.attestation.incarnation,
+        da.policy_fingerprint(POLICY.projection(), KEY),
+    )
+
+
+def test_a_gateway_without_the_attestation_refuses_the_versioned_challenge_like_an_old_one() -> None:
+    config = replace(_config(), dependency_attestation=None)
+    server, thread = _serve(None, config)
+    try:
+        status, reply = _identity_post(server.server_address[1], da.build_request(gi.new_nonce()))
+        assert (status, reply) == (400, {"error": "invalid identity request"})
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def _publication(rig: Rig, group: str, artifact: str):
+    return rig.post(
+        MAVEN_ROUTE,
+        {
+            "action": "publication",
+            "run_id": "a" * 32,
+            "deadline_utc": dr.format_utc(rig.clock[0] + 5_000),
+            "group": group,
+            "artifact": artifact,
+        },
+    )
+
+
+def test_a_publication_list_is_recorded_only_when_it_is_metadata_for_that_artifact(rig: Rig) -> None:
+    rig.open()
+    status, reply = _publication(rig, "org.springframework.boot", "spring-boot")
+    assert (status, reply["status"], reply["source"]) == (200, "observed", "upstream")
+    for artifact in ("bad-sum", "spring-boot-other"):  # an error page, and metadata naming another artifact
+        status, reply = _publication(rig, "org.springframework.boot", artifact)
+        assert (status, reply["status"], reply["reason"]) == (200, "unknown", "invalid_reply")
+    assert _publication(rig, "org.springframework.boot", "bad-sum")[1]["status"] == "unknown"  # never cached
+
+
+def test_a_redis_error_is_the_fixed_503_and_a_refusal_reports_the_sends_it_reserved(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.open()
+    status, reply = rig.model("com.acme.billing", "core", "1.0")
+    assert (status, reply["rule_id"], reply["sends"]) == (403, "private_group", 0)
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise RedisError("connection reset")
+
+    monkeypatch.setattr(rig.routes.cache, "observation", broken)
+    status, reply = _publication(rig, "org.springframework.boot", "spring-boot")
+    assert (status, reply["rule_id"]) == (503, "STATE_UNAVAILABLE") and "sends" in reply
+    rig.post(MAVEN_ROUTE, {"action": "cancel", "run_id": "a" * 32, "deadline_utc": dr.format_utc(NOW_MS + 5_000)})
+    status, reply = rig.model("org.springframework.boot", "spring-boot", "4.1.3")
+    assert (status, reply["rule_id"], reply["sends"]) == (403, "cancelled", 0)  # a run denial reports them too
+
+
+def test_a_full_fence_refuses_a_new_run_until_a_window_ends() -> None:
+    now = [0.0]
+    fence = ReplayFence(capacity=2, clock=lambda: now[0])
+    fence.reserve(run_id="a" * 32, open_id="b" * 32, lifetime_seconds=10)
+    with pytest.raises(RunDenied) as denied:
+        fence.reserve(run_id="c" * 32, open_id="d" * 32, lifetime_seconds=10)
+    assert denied.value.reason == "fence_full"
+    now[0] = 10.0
+    fence.reserve(run_id="c" * 32, open_id="d" * 32, lifetime_seconds=10)  # the first window ended
+
+
+@pytest.mark.parametrize(
+    ("framing", "status"),
+    [
+        ("Content-Length: 2\r\nContent-Length: 2", 400),
+        ("Content-Length: 2\r\nContent-Length: 3", 400),
+        ("Content-Length: 0", 400),
+        ("Content-Length: 99999999", 413),
+        ("Transfer-Encoding: chunked", 501),
+        ("Content-Length: 2\r\nTransfer-Encoding: chunked", 400),
+    ],
+)
+def test_a_composed_route_refuses_any_request_framing_but_one_bounded_length(rig: Rig, framing: str, status: int) -> None:
+    rig.open()
+    attestation = rig.routes.attestation
+    head = (
+        f"POST {MAVEN_ROUTE} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {SHARED_SECRET}\r\n"
+        f"{gi.HEADER}: {attestation.digest}\r\n{da.INCARNATION_HEADER}: {attestation.incarnation}\r\n{framing}\r\n\r\n{{}}"
+    )
+    with socket.create_connection(("127.0.0.1", rig.port), timeout=5) as connection:
+        connection.sendall(head.encode())
+        assert int(connection.recv(65536).split(b" ", 2)[1]) == status
+    assert rig.transport.calls == [] and _run(rig)["ops"] == "0"
+
+
+def test_a_stored_body_that_no_longer_hashes_to_its_key_is_replaced_on_the_next_fill() -> None:
+    client = InMemoryCacheClient()
+    cache = DependencyCache(client=client, wall_ms=lambda: NOW_MS)
+    digest = hashlib.sha256(BOOT).hexdigest()
+    client.set(f"odeps:v1:pom:{digest}", "not base64!")  # damaged before the first fill
+    assert cache.fill_pom("org.springframework.boot", "spring-boot", "4.1.3", BOOT) == "filled"
+    assert cache.immutable_pom("org.springframework.boot", "spring-boot", "4.1.3") == BOOT

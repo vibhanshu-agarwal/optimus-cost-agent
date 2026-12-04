@@ -126,23 +126,32 @@ class ReportTransportError(Exception):
     """The Gateway could not be reached, or its reply was not a report this contract knows."""
 
 
-Post = Callable[[bytes], tuple[int, Any]]
+Post = Callable[..., tuple[int, Any]]  # post(body, *, headers=None, deadline=None)
 
 
-def gateway_post(settings: OptimusGatewaySettings, *, timeout: float = READ_SECONDS, path: str = urc.PATH) -> Post:
+def gateway_post(
+    settings: OptimusGatewaySettings,
+    *,
+    timeout: float = READ_SECONDS,
+    path: str = urc.PATH,
+    max_reply_bytes: int = urc.MAX_RESPONSE_BYTES,
+) -> Post:
     """POST to the report route (or ``path``) with the host's Gateway URL and key, reading at most the contract's response bound.
 
     One deadline covers the whole exchange, enforced on the socket this function owns: the connection, the send and
     every receive each get exactly the time left, so slow headers, late headers then a stalled body, or a body that
     drips in all end at the deadline and the calling thread returns (`ReportTransportError`). A watchdog cannot give
     that bound: shutting a socket down from another thread does not wake a receive already blocked on it everywhere.
-    The request asks the Gateway to close the connection, and its reply carries a Content-Length."""
+    The request asks the Gateway to close the connection, and its reply must carry exactly one Content-Length.
+
+    A call may add ``headers`` (never one of the fixed ones) and an earlier monotonic ``deadline`` (Plan 12.17 Task 2: the
+    dependency client signs each body and bounds each exchange by its operation deadline)."""
     settings.validate_trusted_gateway()
     parts = urlsplit(settings.gateway_url.rstrip("/") + path)
     host, port = parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)
 
-    def post(body: bytes) -> tuple[int, Any]:
-        deadline = time.monotonic() + timeout
+    def post(body: bytes, *, headers: Mapping[str, str] | None = None, deadline: float | None = None) -> tuple[int, Any]:
+        deadline = min(time.monotonic() + timeout, deadline if deadline is not None else float("inf"))
 
         def left() -> float:
             remaining = deadline - time.monotonic()
@@ -150,7 +159,7 @@ def gateway_post(settings: OptimusGatewaySettings, *, timeout: float = READ_SECO
                 raise ReportTransportError("timeout")
             return remaining
 
-        headers = {
+        fixed = {
             **settings.auth_headers(),
             "Host": f"{host}:{port}",
             "Content-Type": "application/json",
@@ -158,7 +167,13 @@ def gateway_post(settings: OptimusGatewaySettings, *, timeout: float = READ_SECO
             "Content-Length": str(len(body)),
             "Connection": "close",
         }
-        head = f"POST {parts.path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in headers.items()) + "\r\n"
+        extra = dict(headers or {})
+        if {name.lower() for name in extra} & {name.lower() for name in fixed} or any(
+            _HEADER_FIELD.fullmatch(f"{name}: {value}") is None for name, value in extra.items()
+        ):
+            raise ValueError("extra headers must be new, single-line header fields")
+        sent = {**fixed, **extra}
+        head = f"POST {parts.path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in sent.items()) + "\r\n"
         sock = _connect(host, port, left)
         try:
             if parts.scheme == "https":
@@ -166,7 +181,7 @@ def gateway_post(settings: OptimusGatewaySettings, *, timeout: float = READ_SECO
                 sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
             sock.settimeout(left())
             sock.sendall(head.encode("latin-1") + body)
-            return _bounded_reply(sock, left)
+            return _bounded_reply(sock, left, max_reply_bytes)
         except TimeoutError:
             raise ReportTransportError("timeout") from None
         except OSError:
@@ -214,9 +229,10 @@ def _connect(host: str, port: int, left: Callable[[], float]) -> socket.socket:
 
 
 _HEAD_BYTES = 64 * 1024  # status line and headers
+_HEADER_FIELD = re.compile(r"[A-Za-z0-9-]{1,64}: [\x21-\x7e]{1,512}")
 
 
-def _bounded_reply(sock: socket.socket, left: Callable[[], float]) -> tuple[int, Any]:
+def _bounded_reply(sock: socket.socket, left: Callable[[], float], limit: int = urc.MAX_RESPONSE_BYTES) -> tuple[int, Any]:
     """The reply's status and JSON body, read within the deadline and the contract's response bound."""
     raw = bytearray()
     length: int | None = None
@@ -236,15 +252,15 @@ def _bounded_reply(sock: socket.socket, left: Callable[[], float]) -> tuple[int,
             body_start += 4
             if body_start > _HEAD_BYTES:
                 raise ReportTransportError("malformed")  # the cap holds however the head was split across receives
-            status, length = _head(bytes(raw[:body_start]))
-        if len(raw) - body_start > urc.MAX_RESPONSE_BYTES:
+            status, length = _head(bytes(raw[:body_start]), limit)
+        if len(raw) - body_start > limit:
             raise ReportTransportError("too_large")
         if length is not None and len(raw) - body_start >= length:
             break
-    if body_start < 0:
+    if body_start < 0 or length is None:
         raise ReportTransportError("malformed")
-    payload = bytes(raw[body_start:]) if length is None else bytes(raw[body_start : body_start + length])
-    if length is not None and len(payload) < length:
+    payload = bytes(raw[body_start : body_start + length])
+    if len(payload) < length:
         raise ReportTransportError("malformed")  # the connection closed before the declared body arrived
     try:
         return status, json.loads(payload)
@@ -256,21 +272,22 @@ _STATUS = re.compile(r"HTTP/1\.[01] ([0-9]{3})(?: .*)?")
 _LENGTH = re.compile(r"[0-9]{1,10}")
 
 
-def _head(head: bytes) -> tuple[int, int | None]:
-    """The status and declared length, from ASCII digits only (`str.isdigit` also admits digits `int` refuses)."""
+def _head(head: bytes, limit: int = urc.MAX_RESPONSE_BYTES) -> tuple[int, int]:
+    """The status and the one declared length, from ASCII digits only (`str.isdigit` also admits digits `int` refuses).
+
+    The Gateway always sends exactly one Content-Length and never a Transfer-Encoding (Plan 12.17 Task 2, F5), so a
+    missing, repeated or conflicting length, or any Transfer-Encoding, is malformed rather than read from the last field."""
     lines = head.decode("latin-1").split("\r\n")
     status = _STATUS.fullmatch(lines[0])
     if status is None:
         raise ReportTransportError("malformed")
-    fields = {name.strip().lower(): value.strip() for name, _, value in (line.partition(":") for line in lines[1:] if line)}
-    if "chunked" in fields.get("transfer-encoding", "").lower():
-        raise ReportTransportError("malformed")  # the Gateway always sends a Content-Length
-    declared = fields.get("content-length")
-    if declared is not None and _LENGTH.fullmatch(declared) is None:
+    fields = [(name.strip().lower(), value.strip()) for name, _, value in (line.partition(":") for line in lines[1:] if line)]
+    lengths = [value for name, value in fields if name == "content-length"]
+    if any(name == "transfer-encoding" for name, _ in fields) or len(lengths) != 1 or _LENGTH.fullmatch(lengths[0]) is None:
         raise ReportTransportError("malformed")
-    if declared is not None and int(declared) > urc.MAX_RESPONSE_BYTES:
+    if int(lengths[0]) > limit:
         raise ReportTransportError("too_large")
-    return int(status.group(1)), None if declared is None else int(declared)
+    return int(status.group(1)), int(lengths[0])
 
 
 Scope = Callable[[str], tuple[int, tuple[tuple[str, int], ...]]]

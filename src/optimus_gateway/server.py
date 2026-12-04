@@ -13,6 +13,9 @@ from typing import Any
 from optimus_gateway import request_diagnostics, usage_capture
 from optimus_gateway.chat_completions import handle_chat_completions_request
 from optimus_gateway.decisions import DECISIONS_PATH, handle_decision_request
+from optimus_gateway.dependency_fetch import DependencyTransport
+from optimus_gateway.dependency_routes import MAX_REQUEST_BYTES as MAX_DEPENDENCY_BYTES
+from optimus_gateway.dependency_routes import DependencyRoutes, build_dependency_routes, handle_dependency_request
 from optimus_gateway.models import GatewayServiceConfig, authorize_bearer
 from optimus_gateway.observability import (
     OpenTelemetryTraceExporter,
@@ -25,7 +28,8 @@ from optimus_gateway.tool_handlers import TOOL_ROUTE_PATHS, GatewayToolDependenc
 from optimus_gateway.upstream_client import UpstreamClient, begin_request_budget, end_request_budget
 from optimus_gateway.usage_capture import handle_usage_capture_request
 from optimus_gateway.usage_report import handle_usage_report_request
-from optimus_security import gateway_identity, memory_index_contract, memory_store_contract, usage_report_contract
+from optimus_security import dependency_attestation, gateway_identity, memory_index_contract, memory_store_contract, usage_report_contract
+from optimus_security.dependency_policy import ROUTE_PATHS as DEPENDENCY_ROUTE_PATHS
 from optimus_security.usage_capture_contract import CAPTURE_REQUEST_HEADER
 from optimus_security.usage_capture_contract import MAX_BODY_BYTES as MAX_CAPTURE_BODY_BYTES
 from optimus_security.usage_capture_contract import PATH as CAPTURE_PATH
@@ -65,6 +69,9 @@ _INDEX_PATH = memory_index_contract.PATH
 _MEMORY_BODY_SECONDS = 5.0
 _MEMORY_WRITE_SECONDS = 5.0
 _MEMORY_PATH = memory_store_contract.PATH
+# Plan 12.17: the dependency routes' body and write bounds (agent-selected), inside the host's per-action deadline.
+_DEPENDENCY_BODY_SECONDS = 5.0
+_DEPENDENCY_WRITE_SECONDS = 5.0
 
 
 class _RejectedPostError(Exception):
@@ -128,6 +135,8 @@ def _discard_rejected_post_body(stream: Any, connection: Any, length: int, deadl
 
 
 _MODEL_ROUTES = frozenset({"/v1/responses", "/v1/chat/completions", DECISIONS_PATH})
+# Routes a log line may name; any other request target is the client's text and may carry a secret.
+_KNOWN_ROUTES = _CORE_ROUTES | TOOL_ROUTE_PATHS | DEPENDENCY_ROUTE_PATHS
 
 
 def _serves_tool_path(path: str, dependencies: GatewayToolDependencies | None) -> bool:
@@ -140,6 +149,7 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
     config: GatewayServiceConfig
     upstream_client: UpstreamClient
     tool_dependencies: GatewayToolDependencies | None = None
+    dependency_routes: DependencyRoutes | None = None
     trace_exporter: TraceExporter
 
     def log_message(self, format: str, *args: object) -> None:
@@ -150,7 +160,9 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
         tool_dependencies = self.tool_dependencies
         serves_index = path == _INDEX_PATH and self.config.memory_index is not None
         serves_memory = path == _MEMORY_PATH and self.config.memory_store is not None
-        if path not in _CORE_ROUTES and not serves_index and not serves_memory and not _serves_tool_path(path, tool_dependencies):
+        serves_dependency = path in DEPENDENCY_ROUTE_PATHS and self.dependency_routes is not None
+        known = serves_index or serves_memory or serves_dependency
+        if path not in _CORE_ROUTES and not known and not _serves_tool_path(path, tool_dependencies):
             self._reject_unhandled_post()
             return
         if path == _IDENTITY_PATH:
@@ -164,6 +176,9 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
             return
         if serves_memory:
             self._handle_memory()
+            return
+        if serves_dependency:
+            self._handle_dependency(path)
             return
 
         # Correction plan v4, C9: one request-scoped diagnostic context per model request, read by `_finish` into the
@@ -377,14 +392,70 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
             length = _rejected_post_length(self.headers, gateway_identity.MAX_REQUEST_BYTES)
             kept: list[bytes] = []
             _discard_rejected_post_body(self.rfile, self.connection, length, deadline, kept)
-            nonce = gateway_identity.parse_request(b"".join(kept))
-            if nonce is None:
-                raise _RejectedPostError(HTTPStatus.BAD_REQUEST, "invalid identity request")
+            raw = b"".join(kept)
+            nonce = gateway_identity.parse_request(raw)
+            attestation = self.config.dependency_attestation
+            if nonce is not None:
+                reply = served.reply(nonce)
+            else:
+                # Plan 12.17: the versioned challenge, answered only with the attestation composed at startup.
+                versioned = None if attestation is None else dependency_attestation.parse_request(raw)
+                if attestation is None or versioned is None:
+                    raise _RejectedPostError(HTTPStatus.BAD_REQUEST, "invalid identity request")
+                reply = attestation.reply(versioned)
         except _RejectedPostError as rejection:
             status, body = int(rejection.status), {"error": rejection.error}
         else:
-            status, body = int(HTTPStatus.OK), served.reply(nonce)
+            status, body = int(HTTPStatus.OK), reply
         self._send_json(status, body, write_deadline=_monotonic() + _IDENTITY_WRITE_SECONDS)
+
+    def _handle_dependency(self, path: str) -> None:
+        """Plan 12.17: the pinned identity and incarnation, then the bearer key, all before any body byte is read; then
+        strict framing (one nonzero Content-Length, bounded) under one body deadline; then the authenticator over exactly
+        those bytes, recomputed from what this Gateway serves. Only then is the body parsed and the action run."""
+        self.close_connection = True
+        routes = self.dependency_routes
+        if routes is None:
+            self._reject_unhandled_post()
+            return
+        deadline = _monotonic() + _DEPENDENCY_BODY_SECONDS
+        consumed = False
+        try:
+            pinned = routes.attestation.pinned(
+                identity_header=self.headers.get(gateway_identity.HEADER),
+                incarnation_header=self.headers.get(dependency_attestation.INCARNATION_HEADER),
+            )
+            if not pinned:
+                raise _RejectedPostError(HTTPStatus.CONFLICT, "dependency_attestation_mismatch")
+            if not authorize_bearer(authorization_header=self.headers.get("Authorization"), shared_secret=self.config.shared_secret):
+                raise _RejectedPostError(HTTPStatus.UNAUTHORIZED, "unauthorized")
+            length = _rejected_post_length(self.headers, MAX_DEPENDENCY_BYTES)
+            if length == 0:
+                raise _RejectedPostError(HTTPStatus.BAD_REQUEST, "invalid request framing")
+            kept: list[bytes] = []
+            consumed = True
+            _discard_rejected_post_body(self.rfile, self.connection, length, deadline, kept)
+            raw = b"".join(kept)
+            if not routes.attestation.authentic(
+                route=path, raw_body=raw, proof_header=self.headers.get(dependency_attestation.PROOF_HEADER)
+            ):
+                raise _RejectedPostError(HTTPStatus.UNAUTHORIZED, "dependency_proof_invalid")
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except UnicodeDecodeError, json.JSONDecodeError:
+                raise _RejectedPostError(HTTPStatus.BAD_REQUEST, "invalid JSON") from None
+            if not isinstance(body, dict):
+                raise _RejectedPostError(HTTPStatus.BAD_REQUEST, "request body must be a JSON object")
+        except _RejectedPostError as rejection:
+            status, reply = int(rejection.status), {"error": rejection.error}
+            if not consumed:
+                with contextlib.suppress(_RejectedPostError):  # a refused request's body is drained, bounded, never read
+                    remaining = _rejected_post_length(self.headers)
+                    if remaining:
+                        _discard_rejected_post_body(self.rfile, self.connection, remaining, _monotonic() + _REJECTED_POST_BODY_SECONDS)
+        else:
+            status, reply = handle_dependency_request(routes=routes, path=path, body=body)
+        self._send_json(status, reply, write_deadline=_monotonic() + _DEPENDENCY_WRITE_SECONDS)
 
     def _bound_to_another_identity(self) -> bool:
         """#465: a request that names the identity it expects reaches nothing here unless it is this one. A request that
@@ -408,7 +479,7 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
                 _discard_rejected_post_body(self.rfile, self.connection, length, deadline)
         except _RejectedPostError as rejection:
             oversized = rejection.status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE
-        route = path if path in _CORE_ROUTES or path in TOOL_ROUTE_PATHS else "unrecognized"
+        route = path if path in _KNOWN_ROUTES else "unrecognized"
         with contextlib.suppress(Exception):  # noqa: BLE001 - a diagnostic never stops the refusal it describes
             request_diagnostics.write_log_line(json.dumps({"event": "gateway_identity_mismatch", "path": route}))
         self._send_json(
@@ -460,7 +531,7 @@ class OptimusGatewayHandler(BaseHTTPRequestHandler):
             # lost reply instead of an unhandled traceback (#397 live Z2).
             self.close_connection = True
             # Only a known route is named: any other request target is the client's text and may carry a secret.
-            route = self.path if self.path in _CORE_ROUTES or self.path in TOOL_ROUTE_PATHS else "unrecognized"
+            route = self.path if self.path in _KNOWN_ROUTES else "unrecognized"
             request_diagnostics.write_log_line(json.dumps({"event": "reply_undeliverable", "path": route, "status": code}))
 
 
@@ -470,6 +541,8 @@ def serve_gateway(
     upstream_client: UpstreamClient | None = None,
     tool_dependencies: GatewayToolDependencies | None = None,
     trace_exporter: TraceExporter | None = None,
+    dependency_routes: DependencyRoutes | None = None,
+    dependency_transport: DependencyTransport | None = None,
 ) -> ThreadingHTTPServer:
     client = upstream_client or build_upstream_client(config)
     resolved_tool_dependencies = tool_dependencies if tool_dependencies is not None else build_tool_dependencies(config)
@@ -489,4 +562,8 @@ def serve_gateway(
     _BoundHandler.upstream_client = client
     _BoundHandler.tool_dependencies = resolved_tool_dependencies
     _BoundHandler.trace_exporter = resolved_trace_exporter
+    # Plan 12.17: composed on their own rule (never the legacy allowlist). The transport seam is in-process only.
+    _BoundHandler.dependency_routes = (
+        dependency_routes if dependency_routes is not None else build_dependency_routes(config, transport=dependency_transport)
+    )
     return ThreadingHTTPServer((config.bind_host, config.bind_port), _BoundHandler)
