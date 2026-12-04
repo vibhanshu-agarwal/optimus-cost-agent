@@ -1,5 +1,5 @@
 {
- "schema": "plan12-memory-m2c.closure.v2",
+ "schema": "plan12-memory-m2c.closure.v1",
  "plan": "Plan 12.15 (model-aware context budgets, successor to #243), #673, docs/superpowers/plans/archive/2026-11-27-plan-12-15-model-aware-budgets-implementation.md",
  "issue": 673,
  "state": "CLOSED: adopted by the operator and merged to main by PR #729 (merge commit git:4d5811ed36eb00caf533e2374369214610538164, 2026-11-29); Task 6's Windows full suite on the final code head git:14433db264f9cf358d1d5e1096bbca71a08a28dc PASSED with coverage validity established (final-gates.json); PR CI passed (3 of 3); the plan is archived",

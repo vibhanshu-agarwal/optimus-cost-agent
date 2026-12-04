@@ -262,3 +262,5 @@ Parse provider usage from gateway response fields instead of post-hoc estimates.
 Open an issue or discuss in the PR if design docs are unclear or parallel work might
 conflict. When in doubt, branch from `main` in a new worktree rather than sharing
 trees.
+
+Seeded probe for issue 785 (ADR-052 condition 2). Never merge.
