@@ -179,10 +179,12 @@ TEST_STOP_REASONS = {
     "not_started": "TEST_NOT_STARTED",  # #700: the launch failed (pytest missing): nothing ran
 }
 
-# #589: a guard refused a step of an approved plan. The text is fixed: it never quotes the refused path or command (#583).
+# Fixed text for guard refusals before approval (#759) or during execution (#589), without the path or command (#583).
+PLANNING_WRITE_GUARD_BLOCKED = "PLANNING_WRITE_GUARD_BLOCKED"
 WRITE_GUARD_REFUSED = "WRITE_GUARD_REFUSED"
 TEST_GUARD_REFUSED = "TEST_GUARD_REFUSED"
 GUARD_REFUSAL_TEXTS = {
+    PLANNING_WRITE_GUARD_BLOCKED: "Planning stopped because a safety check refused the proposed file change. No approval was requested.",
     WRITE_GUARD_REFUSED: "A safety check refused the file change in the approved plan. The file was not changed, and no tests "
     "from this plan ran.",
     TEST_GUARD_REFUSED: "A safety check refused a test command in the approved plan. It did not run, and no later tests from "

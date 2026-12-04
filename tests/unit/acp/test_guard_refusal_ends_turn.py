@@ -1,7 +1,6 @@
-"""#589: a guard that refuses a step of an approved plan ends the turn normally. The person approved the plan; the guard
-then refused its WRITE (or the read before it, or an EDIT) or a TEST. The refusal used to leave the prompt handler as an
-exception. Now the turn ends with a fixed text that names neither the refused path nor the command (#583), the
-conversation outcome is FAILED, nothing is written or run after the refusal, and the cause is in the debug trace.
+"""Guard refusals before approval (#759) and during execution (#589) end the turn normally. The turn ends with
+fixed text that names neither the refused path nor the command (#583), the conversation outcome is FAILED, and
+nothing is written or run after the refusal. Refusals report their cause in the debug trace.
 
 Driven through the real AcpDuplexAdapter and the real AgentRunner; only the gateway and the shell are doubles. Every
 non-ASCII character and every backslash is built with chr()."""
@@ -20,12 +19,13 @@ import pytest
 from optimus.acp import debug_trace
 from optimus.acp.conversation import ConversationOutcome
 from optimus.acp.spec import AcpDuplexAdapter, InMemoryAcpSpecSessionStore
-from optimus.agent.models import GUARD_REFUSAL_TEXTS, TEST_GUARD_REFUSED, WRITE_GUARD_REFUSED
+from optimus.agent.models import GUARD_REFUSAL_TEXTS, PLANNING_WRITE_GUARD_BLOCKED, TEST_GUARD_REFUSED, WRITE_GUARD_REFUSED
 from optimus.agent.runner import AgentRunner
 from optimus.agent.state_store import InMemoryAgentStateStore
 from tests.support.contract_doubles import checked_agent_runner
 from tests.unit.acp.test_spec_protocol import _recording_outbound, _rpc
 from tests.unit.agent.test_directive_path_characters import _SamePlan, _strings
+from tests.unit.agent.test_runner import directory_alias as directory_alias
 
 BS = chr(92)
 NIHONGO = chr(0x65E5) + chr(0x672C) + chr(0x8A9E)
@@ -61,10 +61,14 @@ async def _drive(tmp_path: Path, plan: str, *, shell: Any = None, before_approve
     session_id = (await _rpc(adapter, new))["result"]["sessionId"]
     prompt = {"sessionId": session_id, "prompt": [{"type": "text", "text": "Change small.py"}]}
     task = asyncio.create_task(_rpc(adapter, {"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": prompt}))
-    permission = await asyncio.wait_for(outbound.wait_for_request("session/request_permission"), timeout=10)
-    if before_approve is not None:
-        before_approve()
-    outbound.respond(permission["id"], {"outcome": {"outcome": "selected", "optionId": "approve"}})
+    permission = asyncio.create_task(outbound.wait_for_request("session/request_permission"))
+    await asyncio.wait({task, permission}, timeout=10, return_when=asyncio.FIRST_COMPLETED)
+    if permission.done():
+        if before_approve is not None:
+            before_approve()
+        outbound.respond(permission.result()["id"], {"outcome": {"outcome": "selected", "optionId": "approve"}})
+    else:
+        permission.cancel()
     response = await asyncio.wait_for(task, timeout=10)
     records = adapter._sessions.get(session_id).conversation.records
     return response, outbound, runner, records
@@ -110,7 +114,7 @@ WRITE_ROWS = {
 
 
 @pytest.mark.parametrize(("path", "secret"), WRITE_ROWS.values(), ids=WRITE_ROWS)
-async def test_a_guard_refused_write_ends_the_turn_with_fixed_text(path, secret, tmp_path):
+async def test_a_guard_refused_write_ends_planning_with_fixed_text(path, secret, tmp_path):
     (tmp_path / "small.py").write_text("old\n")
     if secret is not None:
         (tmp_path / secret).write_text("KEY=value\n")
@@ -118,19 +122,20 @@ async def test_a_guard_refused_write_ends_the_turn_with_fixed_text(path, secret,
 
     response, outbound, runner, records = await _drive(tmp_path, f"WRITE {path}\nnew\nTEST pytest -q\n")
 
-    _assert_ended_normally(response, outbound, runner, records, code=WRITE_GUARD_REFUSED, token=path)
+    _assert_ended_normally(response, outbound, runner, records, code=PLANNING_WRITE_GUARD_BLOCKED, token=path)
+    assert not outbound.requests
     assert _files(tmp_path) == before
     assert not (tmp_path / ".optimus" / "state.txt").exists()
 
 
-async def test_a_guard_refused_read_before_write_ends_the_turn_with_fixed_text(tmp_path):
-    """The WRITE target exists, so the WRITE first reads it; the secret rule refuses that read."""
+async def test_a_write_to_an_existing_secret_is_refused_before_approval(tmp_path):
     (tmp_path / ".env").write_text("KEY=value\n")
     before = _files(tmp_path)
 
     response, outbound, runner, records = await _drive(tmp_path, "WRITE .env\nnew\nTEST pytest -q\n")
 
-    _assert_ended_normally(response, outbound, runner, records, code=WRITE_GUARD_REFUSED, token=".env")
+    _assert_ended_normally(response, outbound, runner, records, code=PLANNING_WRITE_GUARD_BLOCKED, token=".env")
+    assert not outbound.requests
     assert _files(tmp_path) == before
 
 
@@ -178,11 +183,11 @@ async def test_a_guard_refused_test_after_an_applied_write_keeps_the_write(tmp_p
     assert (tmp_path / "small.py").read_text() == "new\n"
 
 
-async def test_the_refusal_cause_is_in_the_debug_trace_without_the_path(tmp_path, monkeypatch):
+async def test_the_refusal_cause_is_in_the_debug_trace_without_the_path(tmp_path, monkeypatch, directory_alias):
     logged: list[dict[str, Any]] = []
 
     def record(*, location, data=None, **_):
-        if location == "runner.py:guard_refusal":
+        if location in {"runner.py:guard_refusal", "runner.py:planning_write_refusal"}:
             logged.append(data())
         return True
 
@@ -190,13 +195,19 @@ async def test_the_refusal_cause_is_in_the_debug_trace_without_the_path(tmp_path
     (tmp_path / "small.py").write_text("old\n")
 
     await _drive(tmp_path, f"TEST pytest tests/{LOOKALIKE}.py\n")
-    await _drive(tmp_path, "WRITE .optimus/state.txt\nnew\n")
+    reserved = tmp_path / ".optimus"
+    reserved.mkdir(exist_ok=True)
+    await _drive(tmp_path, "WRITE .optimus/missing-state.txt\nnew\n")
+    await _drive(tmp_path, "WRITE node_modules/new-component.py\nnew\n")
+    await _drive(tmp_path, "WRITE alias/state.txt\nnew\n", before_approve=lambda: directory_alias(tmp_path / "alias", reserved))
 
     assert logged == [
         {"directive": "TEST", "error_type": "MutationForbidden", "cause_type": None, "reason": "Unicode confusable detected"},
+        {"reason": "runtime tree writes are denied"},
+        {"reason": "a folder this write needs is not allowed"},
         {"directive": "WRITE", "error_type": "GuardDenied", "cause_type": "MutationForbidden", "reason": "runtime tree writes are denied"},
     ]
-    assert not [s for s in _strings(logged) if LOOKALIKE in s or "state.txt" in s]
+    assert not [s for s in _strings(logged) if LOOKALIKE in s or "state.txt" in s or "new-component.py" in s]
 
 
 async def test_an_approved_test_with_a_plain_non_latin_file_name_reaches_the_runner(tmp_path):

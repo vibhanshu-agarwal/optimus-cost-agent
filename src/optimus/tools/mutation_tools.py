@@ -360,11 +360,11 @@ def _absent(path: Path) -> bool:
 _NETWORK_GONE = (53, 67)
 
 
-def _create_missing_folders(parent: Path, workspace_root: Path, created: list[Path], attempted: list[Path] | None = None) -> None:
-    """#689: create a WRITE's missing folders, outermost first, after the guard accepted the resolved target. Every folder
-    is judged before any is made: inside the root, and nothing the file policy refuses by its spelling (a skipped,
-    runtime or secret folder, a Windows device name); a refusal there has had no effect. Each one made must resolve to
-    itself, so no link raced in; that failure comes after an effect, so it is an OSError, not a guard refusal."""
+WRITE_FOLDER_POLICY_REFUSAL = "a folder this write needs is not allowed"
+
+
+def permitted_missing_write_folders(parent: Path, workspace_root: Path) -> list[Path] | None:
+    """Return the missing parent folders, or None if policy refuses to create one."""
     root = workspace_root.resolve()
     missing: list[Path] = []
     folder = parent
@@ -374,7 +374,15 @@ def _create_missing_folders(parent: Path, workspace_root: Path, created: list[Pa
     policy = FilePolicy(root)
     for folder in missing:
         if not folder.is_relative_to(root) or policy.path_denial(folder.relative_to(root).as_posix()) is not None:
-            raise MutationForbidden("a folder this write needs is not allowed")
+            return None
+    return missing
+
+
+def _create_missing_folders(parent: Path, workspace_root: Path, created: list[Path], attempted: list[Path] | None = None) -> None:
+    """Check all missing folders before creating any; confirm each newly created folder did not become a link."""
+    missing = permitted_missing_write_folders(parent, workspace_root)
+    if missing is None:
+        raise MutationForbidden(WRITE_FOLDER_POLICY_REFUSAL)
     for folder in reversed(missing):
         if attempted is not None:
             attempted.append(folder)  # before the mkdir: one that fails may still have made it (a lost reply on a share)

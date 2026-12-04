@@ -138,7 +138,7 @@ async def test_a_new_folder_the_file_policy_refuses_is_never_created(folder, tmp
         tmp_path, _SamePlan(f"WRITE {folder}/new_pkg/module.py\nVALUE = 1\nTEST pytest -q\n")
     )
 
-    assert result["_meta"]["runStopReason"] == "WRITE_GUARD_REFUSED"
+    assert result["_meta"]["runStopReason"] == "PLANNING_WRITE_GUARD_BLOCKED"
     assert list(tmp_path.iterdir()) == []
     assert runner.commands == []
 
@@ -161,7 +161,7 @@ async def test_a_parent_that_links_out_of_the_workspace_is_refused_and_nothing_i
 
     result, _outbound, runner, _records = await _drive(workspace, _SamePlan("WRITE link/new_pkg/module.py\nVALUE = 1\n"))
 
-    assert result["_meta"]["runStopReason"] == "WRITE_GUARD_REFUSED"
+    assert result["_meta"]["runStopReason"] == "PLANNING_WRITE_GUARD_BLOCKED"
     assert list(outside.iterdir()) == []
     assert runner.commands == []
 

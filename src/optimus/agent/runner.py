@@ -30,6 +30,7 @@ from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
     PLAN_STORE_UNAVAILABLE,
     PLANNING_ANSWERED,
+    PLANNING_WRITE_GUARD_BLOCKED,
     TEST_GUARD_REFUSED,
     TEST_STOP_REASONS,
     WRITE_GUARD_REFUSED,
@@ -342,6 +343,19 @@ def _guard_refused(gate: _DirectiveGate, code: str, exc: BaseException, *, suppr
         },
         hypothesis_id="P589-GUARD",
         run_id=gate.run_id,
+        level=DiagnosticLevel.WARNING,
+    )
+
+
+def _log_planning_write_refusal(run_id: str, reason: str) -> None:
+    from optimus.acp.debug_trace import DiagnosticLevel, acp_debug_log
+
+    acp_debug_log(
+        location="runner.py:planning_write_refusal",
+        message="guard refused a planned file change",
+        data=lambda: {"reason": reason},
+        hypothesis_id="P759-PLANNING-WRITE-GUARD",
+        run_id=run_id,
         level=DiagnosticLevel.WARNING,
     )
 
@@ -934,6 +948,24 @@ class AgentRunner:
                     cost_complete=cost_complete,
                     unknown_cost_attempt_count=unknown_cost_attempt_count,
                     candidate_plan_text=None,
+                )
+            write = directives.write
+            refusal_reason = (
+                None
+                if write is None
+                else toolbox.planned_write_refusal(write.path, may_create_folders=not isinstance(write, AgentEditDirective))
+            )
+            if refusal_reason is not None:
+                _log_planning_write_refusal(request.run_id, refusal_reason)
+                return self._guard_refused_result(
+                    request=request,
+                    code=PLANNING_WRITE_GUARD_BLOCKED,
+                    tool_calls=tool_calls,
+                    mutation_count=0,
+                    total_cost_usd=total_cost_usd,
+                    plan_hash=None,
+                    cost_complete=cost_complete,
+                    unknown_cost_attempt_count=unknown_cost_attempt_count,
                 )
             if isinstance(directives.write, AgentEditDirective):
                 # Bound before the plan is hashed, so approval, the stored record and replay all carry the base.
@@ -1579,7 +1611,7 @@ class AgentRunner:
         plan_hash: str | None,
         **cost: Any,
     ) -> AgentRunResult:
-        """#589: a guard refused an approved WRITE or TEST; the plan stops with a fixed text that quotes nothing."""
+        """A refused file change or TEST gets fixed text that never quotes the target."""
         return self._build_result(
             request=request,
             status=AgentRunStatus.FAILED,

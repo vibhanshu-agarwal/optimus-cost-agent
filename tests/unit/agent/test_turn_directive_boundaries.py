@@ -27,6 +27,7 @@ from optimus.guardrails.permissions import ToolSurface
 from optimus.guardrails.pre_tool import PreToolRequest, PreToolResult, PreToolVerdict
 from optimus.runtime.modes import ExecutionMode
 from optimus.runtime.state import AgentState, RuntimeContext
+from tests.unit.agent.test_runner import directory_alias as directory_alias
 
 WRITE_THEN_TEST = "WRITE example.py\nnew\nTEST pytest -q"
 
@@ -103,7 +104,7 @@ class _BlockWrites:
     """A real pre-tool guard verdict: file writes are blocked, everything else is allowed."""
 
     def check(self, request: PreToolRequest) -> PreToolResult:
-        if request.tool_surface is ToolSurface.FILE_WRITE:
+        if request.tool_surface is ToolSurface.FILE_WRITE and request.approval_granted:
             return PreToolResult(verdict=PreToolVerdict.BLOCK, rule_id="test.block-writes", reason="writes are blocked")
         return PreToolResult(verdict=PreToolVerdict.ALLOW, rule_id="test.allow", reason="allowed")
 
@@ -287,16 +288,19 @@ def test_a_guard_refused_test_after_an_applied_write_counts_the_write(tmp_path: 
     assert control.refresh_effect_state() is EffectState.PARTIAL
 
 
-def test_a_guard_refused_read_before_write_suppresses_the_write_and_tests(tmp_path: Path) -> None:
-    (tmp_path / ".env").write_text("KEY=value\n", encoding="utf-8")
+def test_a_guard_refused_read_before_write_suppresses_the_write_and_tests(tmp_path: Path, directory_alias) -> None:
+    (tmp_path / "secrets").mkdir()
+    credential = tmp_path / "secrets" / "example.py"
+    credential.write_text("KEY=value\n", encoding="utf-8")
     control = _RecordingControl()
     shell = _Shell(control)
-    runner, request = _approved(tmp_path, "WRITE .env\nnew\nTEST pytest -q", shell)
+    runner, request = _approved(tmp_path, "WRITE alias/example.py\nnew\nTEST pytest -q", shell)
+    directory_alias(tmp_path / "alias", tmp_path / "secrets")
 
     result = runner.run(request, operation_control=control)
 
     assert (result.status, result.stop_reason) == (AgentRunStatus.FAILED, "WRITE_GUARD_REFUSED")
-    assert (tmp_path / ".env").read_text(encoding="utf-8") == "KEY=value\n"
+    assert credential.read_text(encoding="utf-8") == "KEY=value\n"
     assert shell.commands == []
     [read_id] = control.ids("start", DirectiveKind.READ)
     assert control.terminal(DirectiveKind.READ, read_id) == "failed_no_effect"
