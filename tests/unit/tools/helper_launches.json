@@ -666,6 +666,13 @@
     "git"
    ]
   },
+  "tools/plan12_memory/m5a_probe.py::git": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
+  },
   "tools/plan12_memory/m6_evaluate.py::_git": {
    "launches": 1,
    "verdict": "non_python",

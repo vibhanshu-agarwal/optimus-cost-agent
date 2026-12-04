@@ -1,0 +1,461 @@
+"""Plan 12.17 Task 1: the opening probe and crawl driver (guard, transport, receipts, checksum admission, verdicts, rehearsal)."""
+
+from __future__ import annotations
+
+import http.server
+import json
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from context_engine.maven_model import parse_coordinate
+from tools.plan12_memory import m5a_probe as probe
+
+CONTRACT = Path(__file__).resolve().parents[2] / "fixtures" / "plan12_memory_m5a" / "probe-contract.json"
+SOURCE = {"head": "git:" + "a" * 40, "dirty": False, "files": {"x": "hex:" + "b" * 64}}
+
+
+@pytest.fixture(autouse=True)
+def _pinned_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(probe, "source_identity", lambda root=None: dict(SOURCE))  # records compare before and after
+
+
+@pytest.fixture
+def contract() -> probe.Contract:
+    return probe.load_contract(CONTRACT)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.slept: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def ok_transport(method: str, url: str, headers: Any, body: bytes | None, deadline: float, limit: int) -> probe.Reply:
+    return probe.Reply(200, "text/plain", b"ok")
+
+
+def guard(
+    tmp_path: Path,
+    *,
+    hosts: tuple[str, ...] = probe.PROBE_HOSTS,
+    sends: int = 3,
+    seconds: float = 10.0,
+    interval: float = 0.0,
+    clock: Clock | None = None,
+) -> probe.Guard:
+    (tmp_path / "bodies").mkdir(parents=True, exist_ok=True)
+    clock = clock or Clock()
+    return probe.Guard(ok_transport, hosts, sends, seconds, interval, tmp_path / "bodies", clock=clock, sleep=clock.sleep)
+
+
+# --- the guard and the HTTP transport ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://repo1.maven.org/maven2/x",
+        "https://evil.repo1.maven.org/x",
+        "https://repo1.maven.org.evil.example/x",
+        "https://repo1.maven.org:8443/x",
+        "https://user@repo1.maven.org/x",
+        "https://example.org/x",
+    ],
+)
+def test_guard_refuses_any_destination_outside_the_exact_released_hosts(tmp_path: Path, url: str) -> None:
+    g = guard(tmp_path)
+    with pytest.raises(probe.Stop, match="destination_refused"):
+        g.send("GET", url, accept="*/*", purpose="t")
+    assert g.sends == 0 and g.exchanges == []
+
+
+def test_capture_guard_admits_central_only(tmp_path: Path) -> None:
+    g = guard(tmp_path, hosts=probe.CAPTURE_HOSTS)
+    with pytest.raises(probe.Stop):
+        g.send("GET", "https://start.spring.io/", accept="*/*", purpose="t")
+    assert g.send("GET", "https://repo1.maven.org/maven2/a", accept="*/*", purpose="t").status == 200
+
+
+def test_guard_enforces_the_send_cap_the_deadline_the_start_rate_and_the_byte_limit(tmp_path: Path) -> None:
+    clock = Clock()
+    g = guard(tmp_path, sends=2, seconds=5.0, interval=0.25, clock=clock)
+    g.send("GET", "https://repo1.maven.org/a", accept="*/*", purpose="t")
+    g.send("GET", "https://repo1.maven.org/b", accept="*/*", purpose="t")
+    assert clock.slept == [0.25]
+    with pytest.raises(probe.Stop, match="send_cap"):
+        g.send("GET", "https://repo1.maven.org/c", accept="*/*", purpose="t")
+    late = guard(tmp_path / "late", sends=5, seconds=5.0, clock=(slow := Clock()))
+    late.send("GET", "https://repo1.maven.org/a", accept="*/*", purpose="t")
+    slow.now = 5.0
+    with pytest.raises(probe.Stop, match="deadline"):
+        late.send("GET", "https://repo1.maven.org/b", accept="*/*", purpose="t")
+    assert late.sends == 1
+    with pytest.raises(probe.Stop, match="body_too_large"):
+        guard(tmp_path / "big").send("GET", "https://repo1.maven.org/a", accept="*/*", purpose="t", limit=1)
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args: Any) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:1/elsewhere")
+            self.end_headers()
+        elif self.path == "/slow":
+            self.send_response(200)
+            self.send_header("Content-Length", "400000")
+            self.end_headers()
+            for _ in range(40):
+                self.wfile.write(b"x" * 10000)
+                self.wfile.flush()
+                time.sleep(0.05)
+        elif self.path == "/drip":  # smaller than one read: a blocking read would wait for the whole body
+            self.send_response(200)
+            self.send_header("Content-Length", "3000")
+            self.end_headers()
+            for _ in range(30):
+                self.wfile.write(b"x" * 100)
+                self.wfile.flush()
+                time.sleep(0.2)
+        elif self.path == "/cut":
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"x" * 10)
+        else:
+            self.send_response(404)
+            self.end_headers()
+            self.wfile.write(b"missing")
+
+
+@pytest.fixture
+def server() -> Iterator[str]:
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd.shutdown()
+
+
+def test_http_transport_returns_redirects_and_errors_as_replies_ignores_proxies_and_bounds_reading(
+    server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # a dead proxy: ignoring it is the only way these succeed
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    send = probe.http_transport()
+    far = time.monotonic() + 30
+    redirect = send("GET", f"{server}/redirect", {}, None, far, 1000)
+    assert (redirect.status, redirect.location) == (302, "http://127.0.0.1:1/elsewhere")
+    assert send("GET", f"{server}/nowhere", {}, None, far, 1000).body == b"missing"
+    with pytest.raises(probe.Stop, match="deadline"):
+        send("GET", f"{server}/slow", {}, None, time.monotonic() + 0.5, 10_000_000)
+    with pytest.raises(probe.Stop, match="body_too_large"):
+        send("GET", f"{server}/slow", {}, None, far, 15000)
+    started = time.monotonic()
+    with pytest.raises(probe.Stop, match="deadline"):
+        send("GET", f"{server}/drip", {}, None, started + 1.0, 10_000)
+    assert time.monotonic() - started < 3.0  # the 6-second drip is cut near its deadline
+    with pytest.raises(probe.Stop, match="transport_IncompleteRead"):
+        send("GET", f"{server}/cut", {}, None, far, 10000)
+    with pytest.raises(probe.Stop, match="transport_"):
+        send("GET", "http://127.0.0.1:1/refused", {}, None, far, 1000)
+
+
+def test_needles_match_on_a_version_boundary_only() -> None:
+    assert probe.needle_present("<td>4.1.x</td>", "4.1")
+    assert not probe.needle_present("<td>3.4.1</td>", "4.1")
+    assert not probe.needle_present("<td>4.10</td>", "4.1")
+    assert probe.needle_present("requires Java 17 or later", "Java 17")
+
+
+# --- rehearsal and probe verdicts -------------------------------------------------------------------------------------------
+
+
+def test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal(tmp_path: Path) -> None:
+    assert probe.main(["--phase", "rehearsal", "--contract", str(CONTRACT), "--output", str(tmp_path / "out")]) == 0
+    record = json.loads((tmp_path / "out" / "probe" / "initializr-probe.json").read_bytes())
+    assert record["mode"] == "rehearsal" and record["aborted"] is None
+    assert set(record["verdicts"].values()) == {"PASS"}
+    assert record["sends"] <= probe.PROBE_CAPS["max_sends"]
+    assert {probe.urlsplit(item["url"]).hostname for item in record["exchanges"]} == set(probe.PROBE_HOSTS)
+    assert "org.springframework.boot:spring-boot-starter-webmvc:4.1.0" in record["facts"]["pinned_roots"]
+    capture = json.loads((tmp_path / "out" / "capture" / "capture.json").read_bytes())
+    assert capture["mode"] == "rehearsal" and capture["verdict"] == "PASS" and capture["frontier"] == []
+    assert all(probe.urlsplit(item["url"]).hostname == "repo1.maven.org" for item in capture["exchanges"])
+    for model in capture["models"]:
+        assert (tmp_path / "out" / "capture" / "bodies" / model["pom_sha256"].removeprefix("hex:")).is_file()
+
+
+def test_output_must_be_fresh(tmp_path: Path) -> None:
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "x").write_text("")
+    with pytest.raises(probe.Refused):
+        probe.main(["--phase", "rehearsal", "--contract", str(CONTRACT), "--output", str(tmp_path / "out")])
+
+
+def _wrap(contract: probe.Contract, change: Callable[[str, probe.Reply], probe.Reply | None]) -> probe.Transport:
+    inner = probe.rehearsal_transport(contract)
+
+    def send(method: str, url: str, headers: Any, body: bytes | None, deadline: float, limit: int) -> probe.Reply:
+        reply = inner(method, url, headers, body, deadline, limit)
+        return change(url, reply) or reply
+
+    return send
+
+
+def _probe(tmp_path: Path, contract: probe.Contract, transport: probe.Transport | None = None) -> tuple[Path, dict[str, Any]]:
+    out = probe.fresh(tmp_path / "probe")
+    record = probe.phase_probe(contract, out, transport or probe.rehearsal_transport(contract), None, SOURCE, "rehearsal")
+    return out, record
+
+
+def test_a_descriptor_that_differs_from_the_source_table_fails_initializr(tmp_path: Path, contract: probe.Contract) -> None:
+    def old_starter(url: str, reply: probe.Reply) -> probe.Reply | None:
+        if "/pom.xml" in url and reply.status == 200:
+            return probe.Reply(200, reply.content_type, reply.body.replace(b"spring-boot-starter-webmvc<", b"spring-boot-starter-web<"))
+        return None
+
+    _, record = _probe(tmp_path, contract, _wrap(contract, old_starter))
+    assert record["checks"]["initializr"]["web_descriptor"]["result"] == "FAIL"
+    assert record["verdicts"]["initializr"] == "UNKNOWN"
+
+
+def test_a_check_skipped_for_a_missing_prerequisite_is_an_unrun_row_and_blocks_pass(tmp_path: Path, contract: probe.Contract) -> None:
+    def no_metadata(url: str, reply: probe.Reply) -> probe.Reply | None:
+        return probe.Reply(503, "text/plain", b"") if "/dependencies?" in url else None
+
+    _, record = _probe(tmp_path, contract, _wrap(contract, no_metadata))
+    assert record["checks"]["spring"]["cloud_support_page"]["result"] == "UNRUN"
+    assert record["checks"]["central"]["boms_and_sidecars"]["result"] == "UNRUN"
+    assert record["verdicts"] == {"initializr": "UNKNOWN", "central": "UNRUN", "spring": "UNKNOWN", "osv": "PASS"}
+    assert "pinned_roots" not in record["facts"]
+
+
+def test_a_transport_failure_is_recorded_and_an_abort_still_writes_the_record(tmp_path: Path, contract: probe.Contract) -> None:
+    def cut(url: str, reply: probe.Reply) -> probe.Reply | None:
+        if "querybatch" in url:
+            raise probe.Stop("transport_IncompleteRead")
+        if "/v1/query" in url:
+            raise KeyboardInterrupt
+        return None
+
+    out = probe.fresh(tmp_path / "probe")
+    with pytest.raises(KeyboardInterrupt):
+        probe.phase_probe(contract, out, _wrap(contract, cut), None, SOURCE, "rehearsal")
+    record = json.loads((out / "initializr-probe.json").read_bytes())
+    assert record["aborted"] == "KeyboardInterrupt" and record["sends"] == 14
+    assert record["exchanges"][-2]["outcome"] == "transport_IncompleteRead"
+
+
+# --- the capture ------------------------------------------------------------------------------------------------------------
+
+
+def _capture(tmp_path: Path, contract: probe.Contract, transport: probe.Transport, *, sends: int = 800) -> dict[str, Any]:
+    probe_dir, record = _probe(tmp_path, contract)
+    roots = probe.proposed_roots(record)
+    _, workspace = probe.prepare_capture(contract, probe_dir, roots, "rehearsal")
+    out = probe.fresh(tmp_path / "capture")
+    g = probe.Guard(transport, probe.CAPTURE_HOSTS, sends, 900.0, 0.0, out / "bodies")
+    return probe.run_capture(roots, workspace, g) | {"sends": g.sends}
+
+
+def test_checksum_failure_admits_nothing_and_stops_only_that_frontier(tmp_path: Path, contract: probe.Contract) -> None:
+    def corrupt(url: str, reply: probe.Reply) -> probe.Reply | None:
+        return probe.Reply(200, "text/plain", b"0" * 40) if url.endswith("spring-boot-starter-web-4.1.0.pom.sha1") else None
+
+    result = _capture(tmp_path, contract, _wrap(contract, corrupt))
+    assert "org.springframework.boot:spring-boot-starter-web:4.1.0" not in {model["coordinate"] for model in result["models"]}
+    assert {stop["reason"] for stop in result["frontier"]} == {"checksum"}
+    assert result["verdict"] == "PARTIAL" and result["faults"] == ["checksum"]
+    assert "org.apache.logging.log4j:log4j-core:2.14.1" in {model["coordinate"] for model in result["models"]}
+
+
+@pytest.mark.parametrize(("status", "reason"), [(429, "status_429"), (403, "status_403"), (503, "status_503")])
+def test_a_rate_limit_refusal_or_server_error_stops_the_whole_crawl(
+    tmp_path: Path, contract: probe.Contract, status: int, reason: str
+) -> None:
+    result = _capture(tmp_path, contract, _wrap(contract, lambda url, reply: probe.Reply(status, "text/plain", b"")))
+    assert result["stopped"] == reason and result["verdict"] == "PARTIAL" and result["sends"] == 1
+
+
+def test_a_missing_pinned_root_fails_the_capture(tmp_path: Path, contract: probe.Contract) -> None:
+    def gone(url: str, reply: probe.Reply) -> probe.Reply | None:
+        return probe.Reply(404, "text/plain", b"") if "log4j-core-2.14.1.pom" in url else None
+
+    result = _capture(tmp_path, contract, _wrap(contract, gone))
+    assert result["verdict"] == "PARTIAL" and "org.apache.logging.log4j:log4j-core:2.14.1" in result["root_faults"]
+
+
+def test_a_rejected_pom_is_fetched_once(tmp_path: Path, contract: probe.Contract) -> None:
+    calls: list[str] = []
+    body = b"<project><modelVersion>3.0.0</modelVersion><artifactId>x</artifactId></project>"
+
+    def bad(url: str, reply: probe.Reply) -> probe.Reply | None:
+        calls.append(url)
+        if url.endswith("spring-boot-dependencies-4.1.0.pom"):
+            return probe.Reply(200, "text/xml", body)
+        if url.endswith("spring-boot-dependencies-4.1.0.pom.sha1"):
+            return probe.Reply(200, "text/plain", probe.hashlib.sha1(body, usedforsecurity=False).hexdigest().encode())
+        return None
+
+    result = _capture(tmp_path, contract, _wrap(contract, bad))
+    assert sum(url.endswith("spring-boot-dependencies-4.1.0.pom") for url in calls) == 1
+    assert result["verdict"] == "PARTIAL"
+
+
+def test_send_cap_mid_crawl_preserves_partial_evidence(tmp_path: Path, contract: probe.Contract) -> None:
+    result = _capture(tmp_path, contract, probe.rehearsal_transport(contract), sends=5)
+    assert result["sends"] == 5 and result["stopped"] == "send_cap" and result["verdict"] == "PARTIAL"
+    assert len(result["models"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            b"<artifactId>spring-boot-starter-webmvc</artifactId>",
+            b"<artifactId>spring-boot-starter-webmvc</artifactId><version>9</version>",
+        ),
+        (b"<java.version>", b"<other.version>1</other.version><java.version>"),
+        (b"<artifactId>spring-boot-starter-webmvc</artifactId>", b"<artifactId>unpinned-starter</artifactId>"),
+    ],
+    ids=["explicit-version", "extra-property", "unpinned-starter"],
+)
+def test_generated_descriptors_add_no_crawl_authority(tmp_path: Path, contract: probe.Contract, old: bytes, new: bytes) -> None:
+    probe_dir, record = _probe(tmp_path, contract)
+    roots = probe.proposed_roots(record)
+    path = probe_dir / "bodies" / record["facts"]["web_descriptor"]["body_sha256"].removeprefix("hex:")
+    body = path.read_bytes().replace(old, new, 1)
+    record["facts"]["web_descriptor"]["body_sha256"] = f"hex:{probe.sha256(body)}"
+    (probe_dir / "bodies" / probe.sha256(body)).write_bytes(body)
+    with pytest.raises(probe.Refused, match="no crawl authority"):
+        probe.workspace_roots(record, probe_dir / "bodies", roots)
+    with pytest.raises(probe.Refused, match="pin each required root"):
+        probe.check_roots(tuple(root for root in roots if root.artifact != "spring-cloud-starter-config"))
+
+
+def test_a_live_capture_refuses_a_rehearsal_probe_record_and_other_roots(tmp_path: Path, contract: probe.Contract) -> None:
+    probe_dir, record = _probe(tmp_path, contract)
+    roots = probe.proposed_roots(record)
+    with pytest.raises(probe.Refused, match="needs a live probe record"):
+        probe.prepare_capture(contract, probe_dir, roots, "live")
+    with pytest.raises(probe.Refused, match="differ from the roots"):
+        probe.prepare_capture(contract, probe_dir, roots[:-1], "rehearsal")
+    path = probe_dir / "initializr-probe.json"
+    for change in ({"aborted": "KeyboardInterrupt"}, {"source_stable": False}):
+        path.write_text(json.dumps({**record, **change}), encoding="utf-8")
+        with pytest.raises(probe.Refused, match="aborted or its source changed"):
+            probe.prepare_capture(contract, probe_dir, roots, "rehearsal")
+
+
+# --- receipts ---------------------------------------------------------------------------------------------------------------
+
+
+def _receipt(tmp_path: Path, contract: probe.Contract, out: Path, **changes: Any) -> Path:
+    data = {
+        "schema": probe.RECEIPT_SCHEMA,
+        "phase": "probe",
+        "contract_sha256": f"hex:{contract.digest}",
+        "source_head": SOURCE["head"],
+        "source_files": SOURCE["files"],
+        "hosts": list(probe.PROBE_HOSTS),
+        "max_sends": 16,
+        "max_seconds": 90.0,
+        "min_interval_seconds": 0.0,
+        "output": out.resolve().as_posix(),
+        "receipt_id": "r-1",
+        "released_by": "operator",
+        "release_quote": "Start + release both (Recommended)",
+        "released_utc": "2026-12-04T00:00:00Z",
+        **changes,
+    }
+    path = tmp_path / "receipt.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_receipt_binds_phase_contract_source_caps_and_output_and_is_single_use_by_id(tmp_path: Path, contract: probe.Contract) -> None:
+    out = tmp_path / "out"
+    for change in (
+        {"phase": "capture"},
+        {"contract_sha256": "hex:" + "c" * 64},
+        {"source_head": "git:" + "d" * 40},
+        {"max_sends": 17},
+        {"hosts": ["example.org"]},
+        {"output": (tmp_path / "elsewhere").as_posix()},
+    ):
+        with pytest.raises(probe.Refused, match="does not bind"):
+            probe.check_receipt(_receipt(tmp_path, contract, out, **change), "probe", contract, SOURCE, out, {})
+    with pytest.raises(probe.Refused, match="clean checkout"):
+        probe.check_receipt(_receipt(tmp_path, contract, out), "probe", contract, {**SOURCE, "dirty": True}, out, {})
+    path = _receipt(tmp_path, contract, out)
+    assert probe.check_receipt(path, "probe", contract, SOURCE, out, {})["receipt_id"] == "r-1"
+    copy = tmp_path / "copy.json"
+    copy.write_bytes(path.read_bytes())
+    with pytest.raises(probe.Refused, match="already consumed"):
+        probe.check_receipt(copy, "probe", contract, SOURCE, out, {})
+
+
+def test_capture_gates_run_before_its_receipt_is_consumed(tmp_path: Path, contract: probe.Contract) -> None:
+    probe_dir, record = _probe(tmp_path, contract)
+    out = tmp_path / "capture"
+    receipt = _receipt(tmp_path, contract, out, phase="capture", roots=record["facts"]["pinned_roots"])
+    with pytest.raises(probe.Refused, match="needs a live probe record"):
+        probe.main(
+            [
+                "--phase",
+                "capture",
+                "--contract",
+                str(CONTRACT),
+                "--receipt",
+                str(receipt),
+                "--probe-output",
+                str(probe_dir),
+                "--output",
+                str(out),
+            ]
+        )
+    assert not (tmp_path / "r-1.consumed").exists()
+
+
+def test_the_capture_receipt_binds_the_workspace_roots_that_enter(tmp_path: Path, contract: probe.Contract) -> None:
+    probe_dir, record = _probe(tmp_path, contract)
+    roots = probe.proposed_roots(record)
+    _, workspace = probe.prepare_capture(contract, probe_dir, roots, "rehearsal")
+    assert len(workspace) == 2
+    out = tmp_path / "capture"
+    extra = {"probe_sha256": "hex:" + "c" * 64, "roots": [str(r) for r in roots]}
+    bound = {**extra, "workspace_roots": probe.workspace_digests(workspace)}
+    caps = {"hosts": list(probe.CAPTURE_HOSTS), "max_sends": 800, "max_seconds": 900.0, "min_interval_seconds": 0.25}
+    unbound = _receipt(tmp_path, contract, out, phase="capture", **caps, **extra, workspace_roots={})
+    with pytest.raises(probe.Refused, match="workspace_roots"):
+        probe.check_receipt(unbound, "capture", contract, SOURCE, out, bound)
+    exact = _receipt(tmp_path, contract, out, phase="capture", receipt_id="r-2", **caps, **bound)
+    assert probe.check_receipt(exact, "capture", contract, SOURCE, out, bound)["receipt_id"] == "r-2"
+
+
+def test_bom_version_resolution_refuses_anything_but_literal_project_version_or_own_property() -> None:
+    model = probe.project_pom(
+        b'<project xmlns="http://maven.apache.org/POM/4.0.0"><groupId>g</groupId><artifactId>a</artifactId><version>1.2.3</version>'
+        b"<properties><x.version>4.5.6</x.version></properties></project>"
+    )
+    identity = parse_coordinate("g:a:1.2.3")
+    assert probe._resolve("${project.version}", model, identity) == "1.2.3"
+    assert probe._resolve("${x.version}", model, identity) == "4.5.6"
+    assert probe._resolve("7.8.9", model, identity) == "7.8.9"
+    with pytest.raises(probe.CoordinateRejected):
+        probe._resolve("${env.HOME}", model, identity)

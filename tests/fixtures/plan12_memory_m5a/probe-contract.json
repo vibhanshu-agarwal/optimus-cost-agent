@@ -1,0 +1,19 @@
+{
+  "boot_line": "4.1",
+  "boot_rule": "newest-stable-patch-on-line",
+  "cloud_capabilities": [
+    "cloud-config-client"
+  ],
+  "control_roots": [
+    "org.apache.logging.log4j:log4j-core:2.14.1"
+  ],
+  "java": "17",
+  "notes": "Plan 12.17 Task 1 probe contract. The Boot line and Java selector are fixed; boot_rule resolves the newest stable patch Initializr offers on that line, recorded in the probe and shown in the case contract the operator approves. The capture receipt pins the exact releases the probe's verified evidence names, including each capability's starter from Initializr's own dependency metadata. The OSV empty query is a synthetic coordinate with no published records; the positive and the control root is the public log4j-core 2.14.1 release.",
+  "osv_empty": "com.example:m5a-probe-empty:1.0.0",
+  "osv_positive": "org.apache.logging.log4j:log4j-core:2.14.1",
+  "schema": "plan12-memory-m5a.probe-contract.v1",
+  "unknown_capability": "m5a-unknown-capability",
+  "web_capabilities": [
+    "web"
+  ]
+}

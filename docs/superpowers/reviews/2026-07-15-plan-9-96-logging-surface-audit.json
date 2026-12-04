@@ -7817,6 +7817,78 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a_probe:canonical:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes an evidence record (probe, capture or receipt-bound summary) with sorted keys for hashing and write-back; records hold fixed-schema check results, URLs of the released hosts, status codes, content types, SHA-256 digests and Maven coordinates, never credentials (the probe sends none) or request secrets.",
+      "sanitizer": "fixed evidence-record schema; digests, coordinates and statuses only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:check_receipt:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: creates the one-use '.consumed' marker next to the release receipt in exclusive mode ('x'), so a second use fails with FileExistsError.",
+      "sanitizer": "exclusive create of a fixed-name marker beside the operator's receipt",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_receipt_binds_phase_contract_source_caps_and_output_and_is_single_use_by_id",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:check_receipt:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the receipt id and a UTC timestamp into the consumed marker described for check_receipt:file_open; no credentials or bodies.",
+      "sanitizer": "receipt id and timestamp only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_receipt_binds_phase_contract_source_caps_and_output_and_is_single_use_by_id",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes the one-line phase summary: verdict strings, send counts, the Boot line and Cloud train names, and model and frontier counts.",
+      "sanitizer": "fixed summary schema of verdicts and counts",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the summary line described for main:json_serialization to the operator's stdout; no response bodies, headers or credentials.",
+      "sanitizer": "fixed status line",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:osv_batch:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: builds the OSV querybatch request body from the contract's two pinned Maven coordinates (ecosystem, group:artifact, version); no workspace data and no credentials leave the process.",
+      "sanitizer": "request body from released contract coordinates only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:osv_single:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: builds the OSV single-query request body from one of the contract's pinned Maven coordinates; no workspace data and no credentials leave the process.",
+      "sanitizer": "request body from released contract coordinates only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:send:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: urllib opener.open() in the live transport: one HTTPS request to a host the send guard already admitted (exact released host, no redirects, no proxies, send cap, deadline); it is a network call, not a file open, and the response body is read in chunks under the per-send byte limit and deadline; a body shorter than its Content-Length is a transport stop.",
+      "sanitizer": "send guard admits only exact released hosts; no redirects or proxies",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_http_transport_returns_redirects_and_errors_as_replies_ignores_proxies_and_bounds_reading",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:send:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the rehearsal transport's synthetic replies: fixed JSON built from the contract's selectors in place of the network; nothing is written and nothing leaves the process.",
+      "sanitizer": "synthetic replies built from the released contract",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m6_evaluate:Rig._register:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Inspection: rewrites the throwaway evaluation config's project registry so the synthetic workspace carries the sealed set's synthetic project id; only that registry's own fields are serialized, and nothing is logged.",
