@@ -372,6 +372,7 @@ def build_configured_server(
             client_mcp_runtime=client_mcp_runtime,
             mcp_idle_seconds=mcp_idle_seconds,
             conversation_sanitizer_inputs=conversation_sanitizer_inputs,
+            redis_runtime=harness.redis_runtime,
             route_policy=route_policy,
             context_attachment=context_attachment,
             session_seeder=session_seeder,

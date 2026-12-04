@@ -144,7 +144,6 @@ def _workflow_jobs() -> dict:
 
 
 def test_the_shadow_split_never_changes_the_required_full_job() -> None:
-    """ADR-052 condition 2: the split and the routes run beside the full job, which needs nothing and is skipped by nothing."""
     jobs = _workflow_jobs()
     assert set(jobs) == {"clean-environment-recheck", "route", *_SHADOW_JOBS, "shadow-aggregate", "shadow-equality"}
     assert jobs["shadow-equality"]["needs"] == ["clean-environment-recheck", "shadow-combine"] and "if" not in jobs["shadow-equality"]
@@ -152,6 +151,7 @@ def test_the_shadow_split_never_changes_the_required_full_job() -> None:
     assert {name: jobs[name]["if"] for name in _SHADOW_JOBS} == {
         **dict.fromkeys(_SHADOW_JOBS, "needs.route.outputs.route == 'full'"),
         "shadow-documentary": "needs.route.outputs.route == 'documentary'",
+        "shadow-tools": "needs.route.outputs.route == 'full' && github.event_name == 'push'",
     }
     needs = {**dict.fromkeys(_SHADOW_JOBS, "route"), "shadow-combine": ["route", "shadow-product"]}
     assert {name: jobs[name]["needs"] for name in _SHADOW_JOBS} == needs

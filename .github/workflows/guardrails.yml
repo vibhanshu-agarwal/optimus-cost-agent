@@ -353,7 +353,7 @@ jobs:
 
   shadow-tools:
     needs: route
-    if: needs.route.outputs.route == 'full'
+    if: needs.route.outputs.route == 'full' && github.event_name == 'push'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
