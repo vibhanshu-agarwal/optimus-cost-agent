@@ -34,7 +34,7 @@ from defusedxml.common import DefusedXmlException
 from redis.exceptions import RedisError
 
 from context_engine.maven_model import CoordinateRejected, PomRejected, check_artifact, check_group, check_version, coordinate, project_pom
-from optimus_gateway.dependency_cache import DependencyCache
+from optimus_gateway.dependency_cache import CEILINGS_MS, DependencyCache
 from optimus_gateway.dependency_fetch import (
     MAX_DOCUMENT_BYTES,
     MAX_SIDECAR_BYTES,
@@ -270,12 +270,15 @@ def _observed(
     observed_ms = reply.observed_ms if reply.observed_ms is not None else run.routes.state.now_ms()
     if cacheable(reply.body):
         run.routes.cache.record_observation(kind, query, reply.body, observed_ms)  # records nothing once past its ceiling
-    return {
+    answer: dict[str, Any] = {
         "status": "observed",
         "source": "upstream",
         "observed_utc": format_utc(observed_ms),
         "body_b64": base64.b64encode(reply.body).decode("ascii"),
     }
+    if run.routes.state.now_ms() - observed_ms >= CEILINGS_MS[kind]:
+        answer["stale"] = True  # a replayed fact older than its ceiling: the caller must not treat it as current
+    return answer
 
 
 def _publication(run: _Run, body: dict[str, Any]) -> dict[str, Any]:

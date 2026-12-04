@@ -53,6 +53,12 @@ def _central(group: str, artifact: str, version: str) -> str:
 
 
 BOOT = _pom("org.springframework.boot", "spring-boot", "4.1.3")
+BOM = (
+    '<?xml version="1.0" encoding="UTF-8"?><project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+    "<groupId>org.springframework.boot</groupId><artifactId>spring-boot-dependencies</artifactId><version>4.1.3</version>"
+    "<packaging>pom</packaging><dependencyManagement><dependencies><dependency><groupId>com.fasterxml.jackson.core</groupId>"
+    "<artifactId>jackson-core</artifactId><version>2.20.0</version></dependency></dependencies></dependencyManagement></project>"
+).encode()
 JACKSON = _pom("com.fasterxml.jackson.core", "jackson-core", "2.20.0")
 WRONG = _pom("org.springframework.boot", "spring-boot", "4.1.3")  # served under another artifact's path
 
@@ -73,6 +79,8 @@ CONTROLS = [
     ("GET", _central("org.springframework.boot", "spring-boot", "4.1.3"), None, 200, BOOT),
     ("GET", _central("org.springframework.boot", "spring-boot", "4.1.3") + ".sha1", None, 200, _sha1(BOOT)),
     ("GET", _central("com.fasterxml.jackson.core", "jackson-core", "2.20.0"), None, 200, JACKSON),
+    ("GET", _central("org.springframework.boot", "spring-boot-dependencies", "4.1.3"), None, 200, BOM),
+    ("GET", _central("org.springframework.boot", "spring-boot-dependencies", "4.1.3") + ".sha1", None, 200, _sha1(BOM)),
     ("GET", _central("com.fasterxml.jackson.core", "jackson-core", "2.20.0") + ".sha1", None, 200, _sha1(JACKSON)),
     ("GET", _central("org.springframework.boot", "bad-sum", "1.0"), None, 200, _pom("org.springframework.boot", "bad-sum", "1.0")),
     ("GET", _central("org.springframework.boot", "bad-sum", "1.0") + ".sha1", None, 200, b"0" * 40),
@@ -691,6 +699,7 @@ def test_a_replayed_fact_keeps_its_capture_time_and_expires_from_it(rig: Rig, tm
     assert rig.open()[0] == 200
     replies = _spring(rig)
     assert {reply["observed_utc"] for reply in replies.values()} == {captured}  # the capture's time, not the replay's
+    assert {reply.get("stale", False) for reply in replies.values()} == {not cached}  # past its ceiling, it says so
     _spring(rig)
     assert len(rig.transport.calls) == (2 if cached else 4)  # a fact older than its 24 h ceiling is never recorded
 

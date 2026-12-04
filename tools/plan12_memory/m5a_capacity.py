@@ -9,7 +9,9 @@ plan's hard ceilings, so a run that reaches one is reported as cut and its count
 Every model read passes the host's real origin decision under the recommended first opt-in policy (Boot and Cloud
 public, no private group, direct coordinates allowed for `/deps`): a workspace descriptor is local and never fetched; a
 pinned root is ``listed`` when its group is public and otherwise a one-use ``direct`` grant (the `/deps` path); every
-other model is ``verified_central``, admitted only because the run's registered closure needs exactly it next.
+other model takes the host's own choice (`DependencyRun.model_origin`): ``verified_central`` when the closure needs it
+next and verified public bytes name it, else ``listed``. OSV counts only admissible identities (never a workspace one),
+plus a direct-granted root, which `/deps` would query with its own grant.
 
 Replayed through the routes as well: the Spring operation (both Initializr replies) and the one publication list the
 corpus holds (Spring Cloud's). Derived, and stated as such in the output: the second publication list (the corpus has
@@ -151,7 +153,7 @@ class _Replay:
             thread.join(5)
         [record] = scripts.hashes.values()
         operations, sends = int(record["ops"]), int(record["sends"])
-        components = len(admissible)
+        components = len(admissible) + (origins.get("direct", 0) and 1)  # a /deps root is queried with its own grant
         osv = math.ceil(components / OSV_BATCH)
         cut = any(reason.endswith("_cap") for reason in stops)
         observed = all(reply["status"] == "observed" for reply in spring["replies"].values()) and publication["status"] == "observed"
@@ -212,9 +214,12 @@ def _read(
         return project_pom(workspace[identity])  # a generated workspace descriptor is local, never fetched
     fields = {"group": identity.group, "artifact": identity.artifact, "version": identity.version, "cache_only": False}
     grant = None
-    origin: Origin
+    origin: Origin | None
     if identity != root:
-        origin = "verified_central"  # the registered closure needs exactly this model next
+        origin = run.model_origin(fields)  # what Task 4's call sites use
+        if origin is None:
+            stops.append("origin_unknown")
+            raise ModelUnavailable("dependency.origin_unknown")
     elif run._binding.policy.publicly_listed(identity.group):
         origin = "listed"
     else:
@@ -243,7 +248,7 @@ def _workspace(index: Mapping[str, Any], kit: Path) -> dict[Coordinate, bytes]:
     return found
 
 
-def measure(index_path: Path, kit: Path) -> dict[str, Any]:
+def measure(index_path: Path, kit: Path, source: str) -> dict[str, Any]:
     index = json.loads(index_path.read_text(encoding="utf-8"))
     replay = _Replay(FixtureTransport.from_corpus(index_path, kit))
     workspace = _workspace(index, kit)
@@ -252,6 +257,7 @@ def measure(index_path: Path, kit: Path) -> dict[str, Any]:
     complete = [run for run in runs if run["complete_replay"]]
     return {
         "schema": SCHEMA,
+        "source": f"git:{source}",
         "corpus_index_sha256": "hex:" + hashlib.sha256(index_path.read_bytes()).hexdigest(),
         "mode": "gateway_routes_loopback_unindexed_fixture_replay",
         "modes_not_qualified": ["indexed (Task 4)", "host /deps and DEPS: paths (Tasks 4-5)", "live upstream"],
@@ -283,8 +289,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kit", type=Path, required=True, help="the round-145 kit holding corpus bodies under live/")
     parser.add_argument("--index", type=Path, default=Path("reports/plan12-memory-m5a/corpus-index.json"))
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--source", required=True, help="the full commit the replay ran on")
     args = parser.parse_args(argv)
-    result = measure(args.index, args.kit)
+    result = measure(args.index, args.kit, args.source)
     args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     sys.stdout.write(json.dumps({"batched_osv": result["batched_osv"], "singleton_osv": result["singleton_osv"]}) + "\n")
     return 0

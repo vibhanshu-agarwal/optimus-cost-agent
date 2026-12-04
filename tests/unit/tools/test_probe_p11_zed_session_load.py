@@ -4277,6 +4277,15 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
     if not frozen_exception_committed:
         expected -= {frozen_exception_path}
     assert (frozen_exception_path in closure) is frozen_exception_committed
+    dependency_paths = {  # Plan 12.17 Task 2: the public dependency client and its launch binding
+        "src/optimus/context/dependency_client.py",
+        "src/optimus_security/dependency_attestation.py",
+        "src/optimus_security/dependency_policy.py",
+    }
+    dependency_committed = b"from optimus.context.dependency_client import" in head_bootstrap
+    if not dependency_committed:
+        expected -= dependency_paths
+    assert (dependency_paths <= closure) is dependency_committed
     assert (file_lock_path in closure) is file_lock_committed
     assert (backups_path in closure) is backups_committed
     assert (import_path in closure) is import_committed
@@ -4381,6 +4390,7 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
         + budget_committed
         + correlation_committed
         + (frozen_exception_committed)
+        + (3 if dependency_committed else 0)
     )
 
 

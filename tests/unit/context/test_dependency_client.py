@@ -4,6 +4,7 @@ P1, R1 host side), and the stricter `gateway_post` framing it relies on."""
 from __future__ import annotations
 
 import json
+import logging
 import socket
 import threading
 import time
@@ -14,7 +15,7 @@ from datetime import datetime, timezone
 import pytest
 from pydantic import SecretStr
 
-from context_engine.maven_model import coordinate
+from context_engine.maven_model import coordinate, project_pom
 from optimus.config.gateway import OptimusGatewaySettings
 from optimus.context import dependency_client as dc
 from optimus.guardrails.permissions import ExecutionMode
@@ -80,6 +81,15 @@ def test_after_cancel_nothing_starts_and_the_gateway_run_is_cancelled(rig: Rig) 
     ("kwargs", "reason"),
     [
         ({"expected_identity": "d" * 64, "tool_environ": {}, "hmac_key": KEY, "ephemeral_hmac": False}, "dependency.disabled"),
+        (
+            {
+                "expected_identity": "d" * 64,
+                "tool_environ": {"OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true"},
+                "hmac_key": KEY,
+                "ephemeral_hmac": False,
+            },
+            "dependency.policy_malformed",
+        ),
         ({"expected_identity": None, "hmac_key": KEY, "ephemeral_hmac": False}, "dependency.launch_identity_unavailable"),
         ({"expected_identity": "d" * 64, "hmac_key": None, "ephemeral_hmac": False}, "dependency.launch_identity_unavailable"),
         ({"expected_identity": "d" * 64, "hmac_key": KEY, "ephemeral_hmac": True}, "dependency.launch_identity_unavailable"),
@@ -324,13 +334,25 @@ def test_overlapping_explicit_reads_spend_the_allowance_once(rig: Rig) -> None:
 
 
 JACKSON = {"group": "com.fasterxml.jackson.core", "artifact": "jackson-core", "version": "2.20.0", "cache_only": False}
-APP = coordinate("com.acme.app", "app", "1.0.0")
-APP_POM = (
-    '<?xml version="1.0" encoding="UTF-8"?><project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
-    "<groupId>com.acme.app</groupId><artifactId>app</artifactId><version>1.0.0</version><dependencies><dependency>"
-    "<groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-core</artifactId><version>2.20.0</version>"
-    "</dependency></dependencies></project>"
-).encode()
+APP = coordinate("com.example.app", "app", "1.0.0")
+_HEAD = '<?xml version="1.0" encoding="UTF-8"?><project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+
+
+def _app(parent: tuple[str, str, str], body: str = "") -> bytes:
+    group, artifact, version = parent
+    return (
+        f"{_HEAD}<parent><groupId>{group}</groupId><artifactId>{artifact}</artifactId><version>{version}</version></parent>"
+        f"<groupId>com.example.app</groupId><artifactId>app</artifactId><version>1.0.0</version>{body}</project>"
+    ).encode()
+
+
+BOM_PARENT = ("org.springframework.boot", "spring-boot-dependencies", "4.1.3")
+BOM_FIELDS = {"group": BOM_PARENT[0], "artifact": BOM_PARENT[1], "version": BOM_PARENT[2], "cache_only": False}
+JACKSON_UNVERSIONED = (
+    "<dependencies><dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-core</artifactId>"
+    "</dependency></dependencies>"
+)
+APP_POM = _app(BOM_PARENT, JACKSON_UNVERSIONED)  # the version comes from the verified BOM's management
 OSV_JACKSON = {"identities": [{"group": "com.fasterxml.jackson.core", "artifact": "jackson-core", "version": "2.20.0"}]}
 
 
@@ -357,7 +379,18 @@ def test_an_identity_needs_its_origin_before_any_request(rig: Rig) -> None:
 def test_verified_central_is_exactly_what_the_registered_closure_needs_next(rig: Rig) -> None:
     run = _open(_client(rig))
     run.register_closure((APP,), {APP: APP_POM})
-    assert run.osv_admissible([]) == [] and run._provenance.resolved(APP)
+    with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):  # named only by the local parent reference
+        run.call(
+            MAVEN_ROUTE,
+            "model",
+            BOM_FIELDS,
+            phase="explicit",
+            origin="verified_central",
+        )
+    assert run.model_origin(BOM_FIELDS) == "listed" and run.model_origin(JACKSON) is None  # jackson: not needed yet
+    assert run.call(MAVEN_ROUTE, "model", BOM_FIELDS, phase="explicit", origin="listed")["status"] == "verified"
+    assert run.model_origin(JACKSON) == "verified_central"  # the verified BOM's management names exactly 2.20.0
+    assert run.osv_admissible([{"group": "com.example.app", "artifact": "app", "version": "1.0.0"}]) == []  # a root never
     for fields in (
         {**JACKSON, "version": "2.19.0"},  # a changed version is not what the closure needs
         {**BOOT, "cache_only": False},  # an unrelated model: verified here, but nothing in the closure needs it
@@ -365,7 +398,7 @@ def test_verified_central_is_exactly_what_the_registered_closure_needs_next(rig:
     ):
         with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
             run.call(MAVEN_ROUTE, "model", fields, phase="explicit", origin="verified_central")
-    assert rig.transport.calls == []
+    assert len(rig.transport.calls) == 2  # only the listed BOM and its sidecar
     assert run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="verified_central")["status"] == "verified"
     assert (
         run.osv_admissible([*OSV_JACKSON["identities"], {"group": "com.acme.billing", "artifact": "x", "version": "1"}])
@@ -387,7 +420,10 @@ def test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector(rig: Rig)
             run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="direct", grant=grant)
     with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
         run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="direct")
-    grant = run.grant_direct("model", {**JACKSON, "cache_only": True})  # the cache switch is not part of the selector
+    peek = run.grant_direct("model", {**JACKSON, "cache_only": True})
+    with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):  # a grant for a cache peek never fetches
+        run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="direct", grant=peek)
+    grant = run.grant_direct("model", JACKSON)
     assert run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="direct", grant=grant)["status"] == "verified"
     with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):  # spent
         run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="direct", grant=grant)
@@ -423,7 +459,8 @@ def test_an_open_lost_after_its_commit_stops_the_run_before_any_read(rig: Rig) -
     assert rig.transport.calls == []
 
 
-def test_gateway_post_follows_no_redirect_ignores_proxies_and_keeps_secrets_out_of_errors(raw_server, monkeypatch) -> None:
+def test_gateway_post_follows_no_redirect_ignores_proxies_and_keeps_secrets_out_of_errors(raw_server, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.DEBUG)
     for name in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
         monkeypatch.setenv(name, "http://127.0.0.1:9" if name != "NO_PROXY" else "")
     redirect = b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/elsewhere\r\nContent-Length: 2\r\n\r\n{}"
@@ -436,8 +473,67 @@ def test_gateway_post_follows_no_redirect_ignores_proxies_and_keeps_secrets_out_
     dead = closed.getsockname()[1]
     closed.close()
     settings = OptimusGatewaySettings(gateway_url=f"http://127.0.0.1:{dead}", optimus_api_key=SecretStr(key))
+    proof = "proof-p1217-never-echoed"
     with pytest.raises(ReportTransportError) as failed:
-        gateway_post(settings, timeout=1)(b"{}")
+        gateway_post(settings, timeout=1)(b"{}", headers={da.PROOF_HEADER: proof})
+    assert key not in caplog.text and proof not in caplog.text  # no diagnostic output carries the bearer or the proof
+    assert proof not in repr(failed.value) and proof not in str(failed.value.__context__ or "")
     assert (
         key not in repr(failed.value) and str(dead) not in str(failed.value) and str(failed.value) in {"unreachable", "timeout"}
     )  # a fixed code only
+
+
+def _provenance(local: bytes, *verified: bytes) -> dc._Provenance:
+    provenance = dc._Provenance()
+    provenance.register((APP,), {APP: project_pom(local)})
+    for data in verified:
+        model = project_pom(data)
+        provenance.add(coordinate(model.group or "", model.artifact, model.version or ""), model)
+    return provenance
+
+
+def test_a_workspace_declaration_never_confers_public_provenance() -> None:
+    """Fable CP1-fixes 1 / plan D1: a local parent, a local dependency and a local version stay out of the request."""
+    corp = _provenance(_app(("com.example.build", "corp-parent", "9")))
+    assert not corp.awaited(coordinate("com.example.build", "corp-parent", "9"))  # named only by the local parent
+    secret = _provenance(
+        _app(
+            BOM_PARENT,
+            "<dependencies><dependency><groupId>com.example.internal</groupId><artifactId>secret-sdk</artifactId>"
+            "<version>3.1</version></dependency></dependencies>",
+        ),
+        routes_test.BOM,
+    )
+    assert not secret.awaited(coordinate("com.example.internal", "secret-sdk", "3.1"))  # named only by the local POM
+    override = _provenance(
+        _app(
+            BOM_PARENT,
+            "<dependencyManagement><dependencies><dependency><groupId>com.fasterxml.jackson.core</groupId>"
+            "<artifactId>jackson-core</artifactId><version>2.20.0-acme7</version></dependency></dependencies>"
+            "</dependencyManagement>" + JACKSON_UNVERSIONED,
+        ),
+        routes_test.BOM,
+    )
+    assert not override.awaited(coordinate("com.fasterxml.jackson.core", "jackson-core", "2.20.0-acme7"))  # a local version
+    assert not override.awaited(coordinate("com.fasterxml.jackson.core", "jackson-core", "2.20.0"))  # and not what it replaced
+    managed = _provenance(APP_POM, routes_test.BOM)
+    assert managed.awaited(coordinate("com.fasterxml.jackson.core", "jackson-core", "2.20.0"))  # a verified BOM's version
+    for provenance in (corp, secret, override, managed):
+        assert not provenance.resolved(APP)  # the workspace's own identity is never an OSV identity
+    assert not secret.resolved(coordinate("com.example.internal", "secret-sdk", "3.1"))  # a closure node only local bytes name
+    assert not override.resolved(coordinate("com.fasterxml.jackson.core", "jackson-core", "2.20.0-acme7"))
+    jackson = coordinate("com.fasterxml.jackson.core", "jackson-core", "2.20.0")
+    assert managed.resolved(jackson)  # a node a verified BOM names is an OSV identity
+    shadow = dc._Provenance()  # the workspace builds its own copy of that exact identity as a module
+    shadow.register(
+        (APP,),
+        {
+            APP: project_pom(APP_POM),
+            jackson: project_pom(
+                f"{_HEAD}<groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-core</artifactId>"
+                "<version>2.20.0</version></project>".encode()
+            ),
+        },
+    )
+    shadow.add(coordinate(*BOM_PARENT), project_pom(routes_test.BOM))
+    assert not shadow.resolved(jackson) and not shadow.awaited(jackson)  # a workspace identity never counts

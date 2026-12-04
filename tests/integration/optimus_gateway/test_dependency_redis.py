@@ -144,3 +144,14 @@ def test_an_observation_expires_at_its_ceiling_from_when_it_was_observed(client)
     ttl = client.pttl(f"{PREFIX}obs:osv:" + hashlib.sha256(b"q").hexdigest())
     assert 0 < ttl <= 3_600_000
     assert cache.observation("osv", b"q") == (NOW_MS - 5 * 3_600_000, b"body")
+
+
+def test_a_request_deadline_beyond_the_run_deadline_is_refused_by_the_script(client) -> None:
+    clock = [NOW_MS]
+    state, run_id, incarnation = _opened(client, clock)  # the run ends at NOW_MS + 600 s
+    with pytest.raises(RunDenied, match="^deadline_beyond_run$"):
+        state.check(run_id=run_id, incarnation=incarnation, deadline_ms=NOW_MS + 600_001)
+    with pytest.raises(RunDenied, match="^deadline_beyond_run$"):
+        state.charge_operation(run_id=run_id, incarnation=incarnation, deadline_ms=NOW_MS + 600_001, cap=10)
+    assert client.hget(f"gateway:dependency:run:{run_id}", "ops") == "0"
+    state.check(run_id=run_id, incarnation=incarnation, deadline_ms=NOW_MS + 600_000)

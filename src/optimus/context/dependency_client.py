@@ -82,7 +82,8 @@ def launch_binding(
     """The binding for a launch that composed its own Gateway with the policy on, or the reason the surface is off."""
     policy = parse_policy(tool_environ)
     if isinstance(policy, PolicyOff):
-        return "dependency.disabled"
+        # a set but malformed policy is off too (the plan), with its own code so /deps and the notice can say why
+        return "dependency.policy_malformed" if policy.reason.startswith("malformed") else "dependency.disabled"
     if expected_identity is None or hmac_key is None or ephemeral_hmac:
         return "dependency.launch_identity_unavailable"
     return LaunchBinding.compose(identity_digest=expected_identity, policy=policy, hmac_key=hmac_key)
@@ -206,8 +207,9 @@ class DependencyRun:
 
         - ``listed``: the group is publicly listed;
         - ``verified_central``: walking this run's registered roots (`register_closure`) over the models it received
-          verified needs exactly this model next, so the parents, imported BOMs, management and workspace overrides
-          decide the identity and version, never the caller (Codex CP1 1);
+          verified needs exactly this model next, and a verified public model's own bytes name exactly this identity
+          (a parent, an imported BOM, a managed or a declared version). A workspace declaration, version, management
+          entry or property never confers it: those identities need ``listed`` (Codex CP1 1, Fable CP1-fixes 1);
         - ``direct``: a one-use ``grant`` from `grant_direct` for exactly this action and selector, issued by the strict
           `/deps` command when the policy allows direct coordinates.
 
@@ -254,6 +256,17 @@ class DependencyRun:
         with self._lock:
             self._grants[token] = (action, _selector(action, fields))
         return token
+
+    def model_origin(self, fields: Mapping[str, Any]) -> Origin | None:
+        """The origin a closure read of this model may use now (Task 4's call sites): ``verified_central`` when the rule
+        above admits it, else ``listed`` when its group is public, else None: it is not looked up."""
+        if not self._selector_ok("model", fields):
+            return None
+        target = coordinate(fields["group"], fields["artifact"], fields["version"])
+        with self._lock:
+            if self._provenance.awaited(target):
+                return "verified_central"
+        return "listed" if self._binding.policy.publicly_listed(fields["group"]) else None
 
     def osv_admissible(self, identities: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
         """The identities of a prospective OSV batch this run may send: well-formed, not private, and listed or resolved."""
@@ -414,28 +427,41 @@ class DependencyRun:
 
 
 def _selector(action: str, fields: Mapping[str, Any]) -> str:
-    """The canonical selector a direct grant names: the action's fields without the cache switch."""
-    return json.dumps({k: v for k, v in fields.items() if k != "cache_only"}, sort_keys=True, separators=(",", ":"), default=str)
+    """The canonical selector a direct grant names: every field of the action, the cache switch included, so a grant
+    for a cache peek never authorizes a fetch."""
+    return json.dumps(dict(fields), sort_keys=True, separators=(",", ":"), default=str)
 
 
 class _Provenance:
     """Which models this run's closure needs next (``verified_central``) and which identities it has resolved (OSV).
 
-    The answer is Task 1's walker over the registered roots, reading only the host's workspace descriptors and the models
-    this run received verified; a model it cannot read yet is a frontier stop with `_AWAITED`. One `ClosureSession` per
-    run keeps the work proportional to what changed. Callers hold the run's lock."""
+    Two walks. The closure walk runs Task 1's walker over the registered roots, reading the host's workspace descriptors
+    and the models this run received verified; a model it cannot read yet is a frontier stop with `_AWAITED`. The public
+    walk reads only the verified models and records the exact identities their own bytes name (`ClosureSession.named`).
+    An identity counts only when both agree: the closure needs it and public bytes name it, so a workspace parent
+    reference, dependency, version, management entry or property override never confers public provenance (plan D1).
+    Roots and workspace identities never count. Callers hold the run's lock."""
 
     def __init__(self) -> None:
         self._roots: tuple[Coordinate, ...] = ()
         self._local: dict[Coordinate, PomModel] = {}
         self._verified: dict[Coordinate, PomModel] = {}
         self._session = ClosureSession(self._read)
+        self._public = ClosureSession(self._read_verified)  # local bytes are invisible here, so they name nothing
+        self._named: set[Coordinate] = set()
+        self._pending: set[Coordinate] = set()
         self._stale = False
         self._awaited: frozenset[Coordinate] = frozenset()
         self._resolved: frozenset[Coordinate] = frozenset()
 
     def _read(self, identity: Coordinate) -> PomModel:
         model = self._local.get(identity) or self._verified.get(identity)
+        if model is None:
+            raise ModelUnavailable(_AWAITED)
+        return model
+
+    def _read_verified(self, identity: Coordinate) -> PomModel:
+        model = self._verified.get(identity)
         if model is None:
             raise ModelUnavailable(_AWAITED)
         return model
@@ -449,11 +475,17 @@ class _Provenance:
     def add(self, identity: Coordinate, model: PomModel) -> None:
         if identity not in self._verified:
             self._verified[identity] = model
+            self._pending.add(identity)
             self._stale = True
 
     def _refresh(self) -> None:
         if not self._stale:
             return
+        for identity in sorted(self._pending):
+            names, complete = self._public.named(identity)
+            self._named |= names
+            if complete:
+                self._pending.discard(identity)
         result = self._session.walk(self._roots)
         awaited = set()
         for stop in result.frontier:
@@ -462,8 +494,9 @@ class _Provenance:
                     awaited.add(coordinate(*stop.subject.split(":")))
                 except CoordinateRejected, TypeError:
                     continue
-        self._awaited = frozenset(awaited - set(self._roots))
-        self._resolved = frozenset(result.nodes)
+        excluded = {*self._roots, *self._local}
+        self._awaited = frozenset(identity for identity in awaited if identity not in excluded and identity in self._named)
+        self._resolved = frozenset(identity for identity in result.nodes if identity not in excluded and identity in self._named)
         self._stale = False
 
     def awaited(self, identity: Coordinate) -> bool:

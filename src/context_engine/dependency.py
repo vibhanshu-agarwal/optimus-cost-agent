@@ -28,6 +28,7 @@ from context_engine.maven_model import (
     PomModel,
     PomRejected,
     coordinate,
+    parse_coordinate,
 )
 
 MAX_NODES, MAX_EDGES, MAX_DEPTH = 512, 1024, 24
@@ -358,6 +359,40 @@ class ClosureSession:
 
     def __init__(self, read_model: ModelReader) -> None:
         self._walker = _Walker(read_model)
+
+    def named(self, identity: Coordinate) -> tuple[frozenset[Coordinate], bool]:
+        """The exact identities ``identity``'s own effective view names: its parents and imported BOMs, its managed
+        versions and its declared dependency versions, each interpolated with that view's properties. The flag is False
+        while a model the view needs cannot be read yet; the result then names that model, which the view's own bytes
+        asked for. With a reader that serves only verified public models, nothing local can be named here."""
+        try:
+            effective = self._walker.effective(identity)
+        except _Stop as stop:
+            try:
+                return frozenset({parse_coordinate(stop.subject)}), False
+            except CoordinateRejected:
+                return frozenset(), False
+        found: set[Coordinate] = set(effective.models)
+        candidates = [(key[0], key[1], managed.version) for key, managed in effective.management.items()]
+        for dependency in effective.dependencies:
+            try:
+                candidates.append(
+                    (
+                        interpolate(dependency.group, effective.properties),
+                        interpolate(dependency.artifact, effective.properties),
+                        _Walker._value(dependency.version, effective.properties),
+                    )
+                )
+            except _Stop:
+                continue
+        for group, artifact, version in candidates:
+            if version is None:
+                continue
+            try:
+                found.add(_Walker.coordinate(group, artifact, version))
+            except _Stop, CoordinateRejected:
+                continue
+        return frozenset(found), True
 
     def walk(self, roots: tuple[Coordinate, ...], *, active_profiles: frozenset[str] = frozenset()) -> ClosureResult:
         walker = self._walker
