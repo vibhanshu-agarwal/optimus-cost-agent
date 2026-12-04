@@ -10,8 +10,121 @@ source registration, as `/memory` help explains. Those rows are an **orphaned sc
 back through the project registry's authenticated recovery. If that is not possible, the local database operator can erase the
 scope with this procedure. Optimus has no ACP command that deletes a whole scope, and none should be added.
 
-Everything here runs in `psql`, connected to the ledger database as its owner role. The inventory only reads. The purge changes
-rows only from live to purged: the table's guard trigger refuses deletes, truncation and any other change.
+The orphan inventory and purge below run in `psql`, connected as the archive table owner role. The inventory only reads.
+The purge changes rows only from live to purged: the table's guard trigger refuses deletes, truncation and any other change.
+
+## Before first launch: check the ledger role
+
+Run this preflight on the intended ledger database **as the configured Gateway accounting user**, with the same
+connection settings and search path the Gateway uses. Normally use `psql -X` with `PGOPTIONS` unset to match the
+Gateway role and database defaults; if the Gateway sets connection options, match those instead. Check `current_user` and `current_database()` against that
+configuration. Do not use a superuser to stand in for the Gateway role. It reads catalog and ledger metadata, not
+episode text. Any SQL error, unexpected identity, missing object, or inaccessible table is a stop, not a pass.
+
+```sql
+SELECT current_user, current_database(), current_schema(), current_setting('search_path'),
+       (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS superuser,
+       to_regclass('optimus_usage_schema_migrations') AS inventory,
+       (SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE c.oid = to_regclass('optimus_usage_schema_migrations')) AS inventory_schema;
+```
+
+Confirm `superuser` matches the configured role; do not substitute a superuser. The inventory must exist and
+`inventory_schema` must equal `current_schema()` before continuing.
+If it is missing, in another schema, or the schema is missing, stop and arrange initial ledger setup; this procedure
+covers an existing 001/002 ledger. The unqualified inventory name and search path must resolve the same way for
+the Gateway. Then run:
+
+<!-- runbook-sql: migration-preflight -->
+```sql
+SELECT has_schema_privilege(current_user, current_schema(), 'CREATE') AS inventory_schema_create,
+       has_table_privilege(current_user, 'optimus_usage_schema_migrations', 'SELECT') AS inventory_select,
+       has_table_privilege(current_user, 'optimus_usage_schema_migrations', 'INSERT') AS inventory_insert,
+       has_schema_privilege(current_user, 'optimus_usage', 'USAGE') AS usage_schema_usage,
+       has_schema_privilege(current_user, 'optimus_usage', 'CREATE') AS usage_schema_create,
+       has_language_privilege(current_user, 'plpgsql', 'USAGE') AS plpgsql_usage,
+       has_table_privilege(current_user, 'optimus_usage.ledger_instance', 'SELECT') AS ledger_select,
+       has_table_privilege(current_user, 'optimus_usage.ledger_instance', 'INSERT') AS ledger_insert;
+```
+
+First check `inventory_select`, `usage_schema_usage`, and `ledger_select`. If any is false, do not launch: have
+the database owner grant the missing access using the examples below, then rerun. Next, run:
+
+<!-- runbook-sql: migration-status -->
+```sql
+WITH expected(filename, sha256) AS (VALUES
+    ('001_durable_capture.sql', '90b54892de149c8e6b73bfbdd5ea6f59cd0523c22e0b7c8f79c446e557cded77'), -- pragma: allowlist secret - migration integrity hash
+    ('002_savings_report.sql', '3186ff75eb04a0bef1d00e746ff57f167cb0c3badffbfedf78f081c09ae2ff38'), -- pragma: allowlist secret - migration integrity hash
+    ('003_memory_episodes.sql', '1b5f2a3448314c111e6a03212ea4533b3872ba5a600ef6b3fb7bd71eebfa50f1') -- pragma: allowlist secret - migration integrity hash
+)
+SELECT e.filename, CASE WHEN m.filename IS NULL THEN 'missing'
+                        WHEN m.sha256 = e.sha256 THEN 'matched' ELSE 'mismatch' END AS status
+  FROM expected e LEFT JOIN optimus_usage_schema_migrations m ON m.filename = e.filename
+ ORDER BY e.filename;
+SELECT count(*) AS ledger_instances FROM optimus_usage.ledger_instance;
+```
+
+This query uses the pins of this version. Before use, verify they match the deployed version's
+`src/optimus_gateway/usage_store.py`; a different deployed version requires its own preflight. 001 and 002
+must report `matched`. A mismatched digest, an inaccessible inventory, or a missing 001/002
+is a stop for the database operator. If 003 reports `matched`, it is already applied. If it reports `missing`,
+003 is pending. A `mismatch` for any migration is a stop; never change the inventory to make it pass.
+
+In both cases `inventory_schema_create`, `inventory_select`, `usage_schema_usage`, and `ledger_select` must be
+true. The runner executes `CREATE TABLE IF NOT EXISTS` even when the inventory exists, so it still needs CREATE on
+that schema. If the ledger instance count is zero, `ledger_insert` must also be true. For pending 003,
+`inventory_insert`, `usage_schema_create`, and `plpgsql_usage` must be true as well. These are effective privileges of the login,
+including role membership. If any required value is false, have the database owner grant the configured role the
+corresponding schema CREATE or USAGE, language USAGE, or table SELECT or INSERT; grant on the actual inventory schema/table and
+`optimus_usage.ledger_instance`, not on an assumed search path. For pending 003, CREATE on `optimus_usage` lets
+the role create the table, function, its triggers and indexes. Use quoted identifiers when issuing GRANTs for role or
+schema names that require them. Do not grant superuser.
+
+When 003 is pending, inspect these object names before launch. Each must be null; a non-null result is an
+unrecorded conflict, so stop and have the database operator investigate rather than dropping or recording it:
+
+<!-- runbook-sql: migration-conflicts -->
+```sql
+SELECT to_regclass('optimus_usage.memory_episode') AS episode_table,
+       to_regclass('optimus_usage.memory_episode_recent') AS episode_index,
+       to_regtype('optimus_usage.memory_episode') AS episode_type,
+       to_regprocedure('optimus_usage.memory_episode_guard()') AS episode_guard;
+```
+
+When 003 is already applied, migration readiness alone does not prove archive access: the migration may have been
+applied by a different role. Check archive permissions separately and have the table owner grant missing SELECT,
+INSERT or UPDATE to the Gateway role. If the table is absent or this query errors, stop and investigate.
+
+<!-- runbook-sql: archive-permissions -->
+```sql
+SELECT has_table_privilege(current_user, 'optimus_usage.memory_episode', 'SELECT') AS archive_select,
+       has_table_privilege(current_user, 'optimus_usage.memory_episode', 'INSERT') AS archive_insert,
+       has_table_privilege(current_user, 'optimus_usage.memory_episode', 'UPDATE') AS archive_update;
+```
+
+For example, the relevant object or language owner can use these statements, substituting the verified schema and configured role
+identifiers and issuing only the grants indicated by the results:
+
+```sql
+GRANT CREATE ON SCHEMA <inventory_schema> TO <gateway_role>;
+GRANT SELECT ON TABLE <inventory_schema>.optimus_usage_schema_migrations TO <gateway_role>;
+GRANT INSERT ON TABLE <inventory_schema>.optimus_usage_schema_migrations TO <gateway_role>;
+GRANT USAGE ON SCHEMA optimus_usage TO <gateway_role>;
+GRANT CREATE ON SCHEMA optimus_usage TO <gateway_role>;
+GRANT USAGE ON LANGUAGE plpgsql TO <gateway_role>;
+GRANT SELECT ON TABLE optimus_usage.ledger_instance TO <gateway_role>;
+GRANT INSERT ON TABLE optimus_usage.ledger_instance TO <gateway_role>;
+GRANT SELECT ON TABLE optimus_usage.memory_episode TO <gateway_role>;
+GRANT INSERT ON TABLE optimus_usage.memory_episode TO <gateway_role>;
+GRANT UPDATE ON TABLE optimus_usage.memory_episode TO <gateway_role>;
+```
+
+Do not issue a statement when its privilege is not required by the conditions above; these
+examples are not a complete set of runtime accounting or archive grants. Rerun the preflight after any change.
+This is a grants preflight, not a migration or a guarantee of successful launch. Unrecorded conflicting objects,
+changed search paths, unavailable files, concurrent changes, other missing privileges, and digest mismatch can still
+stop migration. It does not check all runtime accounting permissions or production role grants unless run against that
+actual role and database. Correct the cause before launch; do not alter the migration record or objects to bypass it.
 
 ## 1. Inventory: metadata only
 
