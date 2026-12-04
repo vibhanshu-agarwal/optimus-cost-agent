@@ -48,3 +48,13 @@ def test_the_combined_floors_read_exactly_the_two_shards_own_evidence() -> None:
         assert {jobs["shadow-product"]["outputs"][f"{key}_{n}"] for n in (1, 2)} == {
             f"${{{{ steps.partition.outputs.{key}_{n} }}}}" for n in (1, 2)
         }
+
+
+def test_every_job_that_runs_the_ast_grep_rule_test_provisions_the_hook_first() -> None:
+    """tests/unit/tools/test_debug_trace_message_rule.py errors without the hook environment. The tool shards run it, and so
+    does the documentary job's gates tier (found by the route's first real run, issue 785)."""
+    jobs = _workflow_jobs()
+    for name in ("shadow-tools", "shadow-documentary"):
+        runs = [str(step.get("run", "")) for step in jobs[name]["steps"]]
+        provision = runs.index("uv run pre-commit run optimus-ast-grep --all-files")
+        assert all(provision < position for position, run in enumerate(runs) if "pytest" in run), name

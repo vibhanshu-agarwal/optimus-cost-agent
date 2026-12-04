@@ -74,7 +74,7 @@ def test_every_test_file_is_in_exactly_one_job() -> None:
 def test_every_test_file_belongs_to_exactly_one_ci_job_and_no_job_is_empty() -> None:
     files = tuple(sorted(_test_files()))
     jobs = {job: test_profiles.ci_job_nodes(files, _shards(), job) for job in test_profiles.CI_JOBS}
-    assert all(jobs.values())
+    assert all(jobs.values()) and sorted(name for names in jobs.values() for name in names) == list(files)
 
 
 def test_a_product_file_s_shard_is_the_hash_of_its_posix_path() -> None:

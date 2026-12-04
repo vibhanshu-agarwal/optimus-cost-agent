@@ -416,7 +416,7 @@ jobs:
 
   shadow-documentary:
     needs: route
-    if: needs.route.outputs.route == 'documentary'
+    if: needs.route.outputs.route == 'full'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -438,6 +438,11 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --locked --all-extras
+
+      # The gates tier runs tests/unit/tools/test_debug_trace_message_rule.py, which needs the hook environment this
+      # installs (about 6 s).
+      - name: Provision the ast-grep hook
+        run: uv run pre-commit run optimus-ast-grep --all-files
 
       - name: Documentary tests
         shell: bash

@@ -151,7 +151,7 @@ def test_the_shadow_split_never_changes_the_required_full_job() -> None:
     assert not {"needs", "if", "continue-on-error"} & jobs["clean-environment-recheck"].keys()
     assert {name: jobs[name]["if"] for name in _SHADOW_JOBS} == {
         **dict.fromkeys(_SHADOW_JOBS, "needs.route.outputs.route == 'full'"),
-        "shadow-documentary": "needs.route.outputs.route == 'documentary'",
+        "shadow-documentary": "needs.route.outputs.route == 'full'",
     }
     needs = {**dict.fromkeys(_SHADOW_JOBS, "route"), "shadow-combine": ["route", "shadow-product"]}
     assert {name: jobs[name]["needs"] for name in _SHADOW_JOBS} == needs
