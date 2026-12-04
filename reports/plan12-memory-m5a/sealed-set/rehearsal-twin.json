@@ -1,0 +1,99 @@
+{
+  "cases": {
+    "control-jackson-yaml-public-subtree": {
+      "coordinates": [
+        "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.12.2",
+        "com.fasterxml.jackson.core:jackson-annotations:2.12.2",
+        "com.fasterxml.jackson.core:jackson-core:2.12.2",
+        "com.fasterxml.jackson.core:jackson-databind:2.12.2",
+        "org.yaml:snakeyaml:1.27"
+      ],
+      "coverage": "incomplete",
+      "edges": [
+        [
+          0,
+          2,
+          "compile"
+        ],
+        [
+          0,
+          3,
+          "compile"
+        ],
+        [
+          0,
+          4,
+          "compile"
+        ],
+        [
+          3,
+          1,
+          "compile"
+        ],
+        [
+          3,
+          2,
+          "compile"
+        ]
+      ],
+      "encoding": "Coordinates are indexed from zero with the root at index 0. Edges are source index, target index and effective declaration scope after management. Paths are coordinate indices.",
+      "evidence": "captured_public_models",
+      "frontier": [],
+      "input_pom_sha256": [
+        "hex:025b868ded9578325c88fd185378393442f28b264be266211dbad3ed512bcdab",
+        "hex:13812506ab35e79bdea275945367d437eb29ef1aea9a0cb8480ef46dbec86b01",
+        "hex:49a20b0dadb2761e51b104edfd02d3403a29d9c031dfeac00b1dca9fb70ad11c",
+        "hex:55997b986dcf7745a1a7f74f5720b0140bafb0e9cf10ee111868595e928d8bbd",
+        "hex:62aa1c1679ade09f173dbf1b6c32d35c55e75800238fd5e48f13aa4337c0875b",
+        "hex:6a216cfb43990b394d72633d78604a9133592a2e3ce6a3a984bd6d8ab305c8cd",
+        "hex:af650fa4dd400bc5769320bcef08ed93813f349cabe8213d469acafbbd945d8a",
+        "hex:b495c4ed5a8d05513c1d881246dc50d5e15977c3cf6aaf9ad4283e06ac40477a",
+        "hex:c5a105accd8dea2abac2f5ea14ebed92a728d9c3fe6fbf91049750f51a5dea68",
+        "hex:eae4af34f7cef620faf0779e2d3779d9f5104a397f0d349abe20269a9d2ab2d4"
+      ],
+      "note_subjects": {
+        "non_explicit_profiles": [
+          "com.fasterxml.jackson.core:jackson-databind:2.12.2",
+          "com.fasterxml.jackson:jackson-base:2.12.2",
+          "com.fasterxml:oss-parent:41",
+          "org.yaml:snakeyaml:1.27"
+        ],
+        "repositories": [
+          "com.fasterxml.jackson.core:jackson-annotations:2.12.2",
+          "com.fasterxml.jackson.core:jackson-core:2.12.2",
+          "com.fasterxml.jackson.core:jackson-databind:2.12.2",
+          "com.fasterxml.jackson.dataformat:jackson-dataformats-text:2.12.2",
+          "com.fasterxml.jackson:jackson-bom:2.12.2",
+          "com.fasterxml.jackson:jackson-parent:2.12",
+          "com.fasterxml:oss-parent:41"
+        ]
+      },
+      "paths": {
+        "all_for_target": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            3,
+            2
+          ]
+        ],
+        "direct": [
+          0,
+          2
+        ],
+        "multi_hop": [
+          0,
+          3,
+          2
+        ]
+      },
+      "root": "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.12.2",
+      "runtime_dependency_count": 4,
+      "runtime_scope_on_compile_edges": []
+    }
+  },
+  "schema": "plan12-memory-m5a.gold.v1.twin"
+}
