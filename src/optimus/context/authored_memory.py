@@ -76,6 +76,7 @@ class GatewayMemoryStore:
         # confirmed change, so the recovery copy knows it is dirty and what a withdrawal retires.
         self.guard: Callable[..., bool] | None = None
         self.written: Callable[[str, str], None] | None = None
+        self.duplicate_retired: Callable[[str, int, str], None] | None = None
 
     def call(self, op: str, **fields: Any) -> dict[str, Any]:
         body = json.dumps({"op": op, **fields}, ensure_ascii=True, separators=(",", ":")).encode("ascii")
@@ -169,12 +170,16 @@ class GatewayMemoryStore:
             "append", project=self.project, token=token, expected_version=draft.expected_version, idempotency_key=key, event=event
         )
         result = MemoryCommitResult(reply["event_id"], reply["item"], reply["version"], reply["durable_state"], reply["projection_state"])
-        self._heard(draft.action, result.item, result.durable_state)
+        self._heard(draft.action, result.item, result.durable_state, supersession=draft)
         return result
 
-    def _heard(self, action: str, item: str, durable_state: str) -> None:
-        if durable_state == "confirmed" and self.written is not None:
-            with contextlib.suppress(Exception):  # the copy's bookkeeping never fails a confirmed change
+    def _heard(self, action: str, item: str, durable_state: str, *, supersession: EventDraft | None = None) -> None:
+        if durable_state != "confirmed":
+            return
+        with contextlib.suppress(Exception):  # the copy's bookkeeping never fails a confirmed change
+            if supersession is not None and self.duplicate_retired is not None:
+                self.duplicate_retired(item, supersession.expected_version, supersession.lineage[0])
+            elif self.written is not None:
                 self.written(action, item)
 
     def read(self, item: str) -> StoredEvent | None:
