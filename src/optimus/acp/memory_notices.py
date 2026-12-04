@@ -47,19 +47,26 @@ def escape_label(text: str) -> str:
     return escape_text(text, MAX_LABEL_CHARS)
 
 
-def escape_text(text: str, limit: int) -> str:
-    """One line of plain text that renders as itself: no controls, bidi overrides or zero-width marks, Markdown escaped,
-    at most `limit` characters before escaping."""
+def _one_line(text: str) -> str:
+    """Remove unsafe invisible characters and collapse whitespace."""
     kept = "".join(
         " " if unicodedata.category(c).startswith("Z") or unicodedata.category(c) == "Cc" else c
         for c in text
         if c not in _INVISIBLE and unicodedata.category(c) not in ("Cf", "Co", "Cs", "Cn")
     )
-    kept = " ".join(kept.split())
+    return " ".join(kept.split())
+
+
+def _bounded(text: str, limit: int) -> str:
+    return text[: limit - 1].rstrip() + "\u2026" if len(text) > limit else text
+
+
+def escape_text(text: str, limit: int) -> str:
+    """One safe line, bounded and escaped for Markdown."""
+    kept = _one_line(text)
     # Zed auto-links bare addresses even when Markdown is escaped (Z0, Zed 1.28.1): show them inert, as `http[:]//x`
     kept = _WWW.sub(r"\1[.]", _SCHEME.sub(r"\1[:]", kept))
-    if len(kept) > limit:
-        kept = kept[: limit - 1].rstrip() + "\u2026"
+    kept = _bounded(kept, limit)
     return _MARKDOWN.sub(r"\\\1", kept)
 
 
@@ -106,7 +113,7 @@ def confirm_permission_params(
         "sessionId": session_id,
         "toolCall": {
             "toolCallId": f"{CARD_PREFIX}{kind}-{nonce}",
-            "title": escape_label(title),
+            "title": _bounded(_one_line(title), MAX_LABEL_CHARS),
             "kind": "edit",
             "status": "pending",
             "content": [tool_call_text_content(text)],
@@ -135,7 +142,7 @@ def purge_permission_params(
         "sessionId": session_id,
         "toolCall": {
             "toolCallId": f"{CARD_PREFIX}purge-{nonce}",
-            "title": f"Delete memory {item}@{version}?",
+            "title": _bounded(_one_line(f"Delete memory {item}@{version}?"), MAX_LABEL_CHARS),
             "kind": "delete",
             "status": "pending",
             "content": [tool_call_text_content(text)],
