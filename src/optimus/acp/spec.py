@@ -125,6 +125,7 @@ from optimus.acp.shapes import (
 from optimus.agent.edits import EDIT_FAILURE_HEAD, edit_failure_path
 from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
+    PLAN_STORE_UNAVAILABLE,
     PLANNING_ANSWERED,
     TEST_STOP_REASONS,
     AgentApproval,
@@ -4546,7 +4547,7 @@ def _completion_message(result: AgentRunResult, shown: Callable[[str], str] = st
         text = result.output_text
         at = text.rfind(WRITE_LINE_ENDINGS_MIXED_LEAD)
         return f"{shown(text[:at])}{text[at:]}" if at > 0 else shown(text)
-    if result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED":
+    if result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", PLAN_STORE_UNAVAILABLE):
         return result.output_text  # the replan instruction; it no longer reaches the person as a plan entry (#570)
     if result.stop_reason in _VISIBLE_WORKSPACE_CONTEXT_FAILURES:
         # The reference and the workspace file names it lists can be Markdown (#688); the rest of the line is fixed text,
@@ -4777,7 +4778,10 @@ def _stop_reason(result: AgentRunResult) -> str:
         return "cancelled"
     if result.stop_reason in _PLANNING_TERMINAL_STOP_REASONS or result.stop_reason in TEST_STOP_REASONS.values():
         return "end_turn"
-    if result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", WRITE_LINE_ENDINGS_MIXED) or result.stop_reason in _UNAPPLIED_PLAN_STOP_REASONS:
+    if (
+        result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", PLAN_STORE_UNAVAILABLE, WRITE_LINE_ENDINGS_MIXED)
+        or result.stop_reason in _UNAPPLIED_PLAN_STOP_REASONS
+    ):
         return "end_turn"
     if result.stop_reason in _VISIBLE_WORKSPACE_CONTEXT_FAILURES:
         return "end_turn"  # Zed hides a refused turn's text, and the person must read these candidates (Plan 12.13 Task 4)

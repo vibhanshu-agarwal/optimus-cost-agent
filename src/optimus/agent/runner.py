@@ -5,12 +5,16 @@ import hashlib
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import CancelledError
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from optimus.agent.directives import (
     AgentDirectiveParseError,
@@ -24,6 +28,7 @@ from optimus.agent.edits import EditNotApplicable, apply_edit_blocks, edit_failu
 from optimus.agent.index_turn import LIMIT_NOTICE, LIMIT_OBSERVATION, MAX_INDEX_ROUNDS, keep_newest, run_index_tools
 from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
+    PLAN_STORE_UNAVAILABLE,
     PLANNING_ANSWERED,
     TEST_GUARD_REFUSED,
     TEST_STOP_REASONS,
@@ -66,6 +71,7 @@ from optimus.gateway.errors import GatewayFailureFacts
 from optimus.gateway.models import GatewayUsage
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.guardrails.runtime_tree import has_runtime_component, resolve_target, target_reserved
+from optimus.redis.async_bridge import RedisLoopOwnerClosed
 from optimus.runtime.modes import ExecutionMode
 from optimus.runtime.mutation import MutationForbidden
 from optimus.runtime.process_tree import CommandStopped
@@ -1363,6 +1369,29 @@ class AgentRunner:
             record = self._state_store.load_plan(run_id=request.run_id, plan_hash=request.approval.plan_hash or "")
         except KeyError:
             return self._missing_plan_result(request)
+        except (ConnectionError, TimeoutError, RedisConnectionError, RedisTimeoutError, RedisLoopOwnerClosed, CancelledError) as exc:
+            # A closing Redis owner can cancel its read future. Both this and a failed read precede any directive.
+            from optimus.acp.debug_trace import DiagnosticLevel, acp_debug_log
+
+            acp_debug_log(
+                location="runner.py:_run_approved_from_store",
+                message="approved plan store unavailable",
+                data={"error_type": type(exc).__name__},
+                run_id=request.run_id,
+                level=DiagnosticLevel.WARNING,
+            )
+            return self._build_result(
+                request=request,
+                status=AgentRunStatus.FAILED,
+                final_state="FAILED",
+                output_text=(
+                    "The plan store is unavailable. No file changes or tests from the approved plan were attempted. "
+                    "When the store is available, run planning again and approve the new plan."
+                ),
+                tool_calls=(),
+                total_cost_usd=Decimal("0"),
+                stop_reason=PLAN_STORE_UNAVAILABLE,
+            )
 
         if not _record_matches_request(record, request):
             return self._missing_plan_result(request)
