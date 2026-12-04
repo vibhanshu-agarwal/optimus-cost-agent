@@ -314,3 +314,93 @@ def test_more_than_twenty_episodes_are_kept(archive: tuple[str, UsageStore]) -> 
     assert [_record(store, n) for n in range(1, 26)] == ["inserted"] * 25
     with psycopg.connect(info) as conn:
         assert conn.execute("SELECT count(*) FROM optimus_usage.memory_episode WHERE project_id = 'p-1'").fetchone() == (25,)
+
+
+def test_runbook_preflight_tracks_restricted_role_migration(limited: tuple[str, str]) -> None:
+    """The published query predicts the missing grants and the already-applied path on real Postgres."""
+    import re
+
+    from psycopg import sql
+
+    owner, restricted = limited
+    runbook = (Path(__file__).resolve().parents[3] / "docs/runbooks/memory-episode-archive.md").read_text(encoding="utf-8")
+    match = re.search(r"<!-- runbook-sql: migration-preflight -->\s*```sql\s*(.*?)\s*```", runbook, re.DOTALL)
+    assert match is not None
+    query = match.group(1)
+    status_match = re.search(r"<!-- runbook-sql: migration-status -->\s*```sql\s*(.*?)\s*```", runbook, re.DOTALL)
+    assert status_match is not None
+    status_query = status_match.group(1).split(";")[0]
+    assert dict(re.findall(r"\('(\d{3}_[^']+)', '([0-9a-f]{64})'\)", status_query)) == dict(usage_store._PINNED)
+
+    def migration_status() -> dict[str, str]:
+        with psycopg.connect(restricted) as conn:
+            return dict(conn.execute(status_query).fetchall())
+
+    def grants() -> dict[str, bool]:
+        with psycopg.connect(restricted) as conn:
+            cursor = conn.execute(query)
+            assert cursor.description is not None
+            row = cursor.fetchone()
+            assert row is not None
+            return dict(zip((column.name for column in cursor.description), row, strict=True))
+
+    assert list(migration_status().values()) == ["matched", "matched", "missing"]
+    conflict_match = re.search(r"<!-- runbook-sql: migration-conflicts -->\s*```sql\s*(.*?)\s*```", runbook, re.DOTALL)
+    assert conflict_match is not None
+    with psycopg.connect(restricted) as conn:
+        assert conn.execute(conflict_match.group(1)).fetchone() == (None, None, None, None)
+    before = grants()
+    assert not before["inventory_schema_create"] and not before["usage_schema_create"]
+    with pytest.raises(StoreError, match="migration_denied"):
+        UsageStore(restricted).migrate()
+    with psycopg.connect(restricted) as conn:
+        role = conn.execute("SELECT current_user").fetchone()[0]
+    with psycopg.connect(owner, autocommit=True) as conn:
+        for schema in ("public", "optimus_usage"):
+            conn.execute(sql.SQL("GRANT CREATE ON SCHEMA {} TO {}").format(sql.Identifier(schema), sql.Identifier(role)))
+    ready = grants()
+    assert all(
+        ready[name]
+        for name in (
+            "inventory_schema_create",
+            "inventory_select",
+            "inventory_insert",
+            "usage_schema_usage",
+            "usage_schema_create",
+            "plpgsql_usage",
+            "ledger_select",
+        )
+    )
+    UsageStore(restricted).migrate()
+    assert _applied(owner)[-1] == "003_memory_episodes.sql"
+    assert list(migration_status().values()) == ["matched", "matched", "matched"]
+    with psycopg.connect(owner, autocommit=True) as conn:
+        conn.execute(sql.SQL("REVOKE CREATE ON SCHEMA optimus_usage FROM {}").format(sql.Identifier(role)))
+        conn.execute(sql.SQL("REVOKE INSERT ON optimus_usage_schema_migrations FROM {}").format(sql.Identifier(role)))
+    applied = grants()
+    assert not applied["usage_schema_create"] and not applied["inventory_insert"]
+    assert applied["inventory_schema_create"] and applied["inventory_select"]
+    UsageStore(restricted).migrate()
+
+
+def test_runbook_checks_archive_grants_when_another_role_applied_003(limited: tuple[str, str]) -> None:
+    import re
+
+    from psycopg import sql
+
+    owner, restricted = limited
+    UsageStore(owner).migrate()
+    runbook = (Path(__file__).resolve().parents[3] / "docs/runbooks/memory-episode-archive.md").read_text(encoding="utf-8")
+    match = re.search(r"<!-- runbook-sql: archive-permissions -->\s*```sql\s*(.*?)\s*```", runbook, re.DOTALL)
+    assert match is not None
+    with psycopg.connect(restricted) as conn:
+        role = conn.execute("SELECT current_user").fetchone()[0]
+        assert conn.execute(match.group(1)).fetchone() == (False, False, False)
+    with psycopg.connect(owner, autocommit=True) as conn:
+        conn.execute(sql.SQL("GRANT CREATE ON SCHEMA public TO {}").format(sql.Identifier(role)))
+        with pytest.raises(StoreError, match="unavailable"):
+            _record(UsageStore(restricted))
+        conn.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON optimus_usage.memory_episode TO {}").format(sql.Identifier(role)))
+    with psycopg.connect(restricted) as conn:
+        assert conn.execute(match.group(1)).fetchone() == (True, True, True)
+    assert _record(UsageStore(restricted)) == "inserted"
