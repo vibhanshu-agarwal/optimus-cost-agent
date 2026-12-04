@@ -89,7 +89,7 @@ class _Shell:
 
 class _BlockWrites:
     def check(self, request: PreToolRequest) -> PreToolResult:
-        if request.tool_surface is ToolSurface.FILE_WRITE:
+        if request.tool_surface is ToolSurface.FILE_WRITE and request.approval_granted:
             return PreToolResult(verdict=PreToolVerdict.BLOCK, rule_id="test.block-writes", reason="writes are blocked")
         return PreToolResult(verdict=PreToolVerdict.ALLOW, rule_id="test.allow", reason="allowed")
 
