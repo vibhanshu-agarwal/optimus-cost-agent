@@ -234,10 +234,22 @@ jobs:
     needs: route
     if: needs.route.outputs.route == 'full'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      SHARD: ${{ matrix.shard }}
+    # One output name per shard: a matrix job's outputs share one namespace.
     outputs:
-      universe: ${{ steps.partition.outputs.universe }}
-      universe_sha256: ${{ steps.partition.outputs.universe_sha256 }}
-      selected: ${{ steps.partition.outputs.selected }}
+      universe_1: ${{ steps.partition.outputs.universe_1 }}
+      universe_2: ${{ steps.partition.outputs.universe_2 }}
+      universe_sha256_1: ${{ steps.partition.outputs.universe_sha256_1 }}
+      universe_sha256_2: ${{ steps.partition.outputs.universe_sha256_2 }}
+      selected_1: ${{ steps.partition.outputs.selected_1 }}
+      selected_2: ${{ steps.partition.outputs.selected_2 }}
+      artifact_1: ${{ steps.partition.outputs.artifact_1 }}
+      artifact_2: ${{ steps.partition.outputs.artifact_2 }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -259,8 +271,14 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --all-extras
 
+      # ADR-055: half the suite, so the floors inform here and the combine job decides them. A failing test fails here.
       - name: Product tests with coverage
-        run: uv run python tools/check_product_coverage.py --run-product-suite --groups tools/product-coverage-groups.json --report-json "${RUNNER_TEMP}/product-coverage/product-coverage-report.json" --coverage-json "${RUNNER_TEMP}/product-coverage/coverage.json"
+        run: uv run python tools/check_product_coverage.py --run-product-suite "product-${SHARD}" --groups tools/product-coverage-groups.json --report-json "${RUNNER_TEMP}/product-coverage/product-coverage-report.json" --coverage-json "${RUNNER_TEMP}/product-coverage/coverage.json"
+
+      # The upload skips hidden files, so the dataset gets a plain name; its run record names its digest.
+      - name: Keep the shard's coverage data
+        if: ${{ !cancelled() }}
+        run: cp .coverage "${RUNNER_TEMP}/product-coverage/coverage.data"
 
       - name: Validate the product coverage run
         if: ${{ !cancelled() }}
@@ -270,7 +288,11 @@ jobs:
       - name: Record the partition facts
         id: partition
         shell: bash
-        run: uv run python -m tools.testing.coverage_products partition --job product | tee "${RUNNER_TEMP}/product-coverage/partition.txt" >> "$GITHUB_OUTPUT"
+        env:
+          ARTIFACT: shadow-product-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_attempt }}
+        run: |
+          uv run python -m tools.testing.coverage_products partition --job "product-${SHARD}" | sed "s/=/_${SHARD}=/" | tee "${RUNNER_TEMP}/product-coverage/partition.txt" >> "$GITHUB_OUTPUT"
+          echo "artifact_${SHARD}=${ARTIFACT}" >> "$GITHUB_OUTPUT"
 
       - name: Keep the run-context records
         if: ${{ !cancelled() }}
@@ -280,7 +302,52 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: shadow-product-${{ github.sha }}-${{ github.run_attempt }}
+          name: shadow-product-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/product-coverage/
+          if-no-files-found: error
+
+  # ADR-055: the floors are decided here, once, on the two shards' combined data. Each shard names its own artifact, so a
+  # re-run of one failed shard still combines with the other's earlier evidence of the same commit.
+  shadow-combine:
+    needs: [route, shadow-product]
+    if: needs.route.outputs.route == 'full'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+
+      - name: Install Python
+        run: uv python install 3.14
+
+      - name: Install dependencies
+        run: uv sync --locked --all-extras
+
+      - name: Download shard 1's evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.shadow-product.outputs.artifact_1 }}
+          path: ${{ runner.temp }}/shards/product-1
+
+      - name: Download shard 2's evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.shadow-product.outputs.artifact_2 }}
+          path: ${{ runner.temp }}/shards/product-2
+
+      - name: Combine the shards and check the floors
+        run: uv run python tools/check_product_coverage.py --combine-product "${RUNNER_TEMP}/shards" --groups tools/product-coverage-groups.json --report-json "${RUNNER_TEMP}/product-coverage/product-coverage-report.json" --coverage-json "${RUNNER_TEMP}/product-coverage/coverage.json"
+
+      - name: Upload the combined product evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shadow-combine-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/product-coverage/
           if-no-files-found: error
 
@@ -385,7 +452,7 @@ jobs:
   # Passes only when every job the recorded route requires succeeded, every other one was skipped, and the test jobs
   # together ran the whole collected universe. Each job proved its own part against that universe's digest.
   shadow-aggregate:
-    needs: [route, shadow-product, shadow-tools, shadow-documentary]
+    needs: [route, shadow-product, shadow-combine, shadow-tools, shadow-documentary]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -395,31 +462,35 @@ jobs:
           ROUTE_RESULT: ${{ needs.route.result }}
           ROUTE: ${{ needs.route.outputs.route }}
           PRODUCT: ${{ needs.shadow-product.result }}
+          COMBINE: ${{ needs.shadow-combine.result }}
           TOOLS: ${{ needs.shadow-tools.result }}
           DOCUMENTARY: ${{ needs.shadow-documentary.result }}
-          PRODUCT_UNIVERSE: ${{ needs.shadow-product.outputs.universe }}
-          PRODUCT_SHA: ${{ needs.shadow-product.outputs.universe_sha256 }}
+          UNIVERSE: ${{ needs.shadow-product.outputs.universe_1 }}
+          UNIVERSE_2: ${{ needs.shadow-product.outputs.universe_2 }}
+          SHA: ${{ needs.shadow-product.outputs.universe_sha256_1 }}
+          SHA_2: ${{ needs.shadow-product.outputs.universe_sha256_2 }}
           TOOLS_SHAS: ${{ needs.shadow-tools.outputs.universe_sha256_1 }} ${{ needs.shadow-tools.outputs.universe_sha256_2 }} ${{ needs.shadow-tools.outputs.universe_sha256_3 }}
-          PRODUCT_SELECTED: ${{ needs.shadow-product.outputs.selected }}
+          PRODUCT_1: ${{ needs.shadow-product.outputs.selected_1 }}
+          PRODUCT_2: ${{ needs.shadow-product.outputs.selected_2 }}
           TOOLS_1: ${{ needs.shadow-tools.outputs.selected_1 }}
           TOOLS_2: ${{ needs.shadow-tools.outputs.selected_2 }}
           TOOLS_3: ${{ needs.shadow-tools.outputs.selected_3 }}
         run: |
-          echo "route=$ROUTE_RESULT/$ROUTE product=$PRODUCT tools=$TOOLS documentary=$DOCUMENTARY"
+          echo "route=$ROUTE_RESULT/$ROUTE product=$PRODUCT combine=$COMBINE tools=$TOOLS documentary=$DOCUMENTARY"
           [[ "$ROUTE_RESULT" == success ]] || exit 1
-          case "$ROUTE/$PRODUCT/$TOOLS/$DOCUMENTARY" in
-            documentary/skipped/skipped/success) ;;
-            full/success/success/skipped)
-              [[ -n "$PRODUCT_SHA" && "$TOOLS_SHAS" == "$PRODUCT_SHA $PRODUCT_SHA $PRODUCT_SHA" ]] || exit 1
-              (( PRODUCT_SELECTED > 0 && TOOLS_1 > 0 && TOOLS_2 > 0 && TOOLS_3 > 0 )) || exit 1
-              (( PRODUCT_SELECTED + TOOLS_1 + TOOLS_2 + TOOLS_3 == PRODUCT_UNIVERSE )) || exit 1
+          case "$ROUTE/$PRODUCT/$COMBINE/$TOOLS/$DOCUMENTARY" in
+            documentary/skipped/skipped/skipped/success) ;;
+            full/success/success/success/skipped)
+              [[ -n "$SHA" && "$SHA_2 $TOOLS_SHAS" == "$SHA $SHA $SHA $SHA" && "$UNIVERSE" == "$UNIVERSE_2" ]] || exit 1
+              (( PRODUCT_1 > 0 && PRODUCT_2 > 0 && TOOLS_1 > 0 && TOOLS_2 > 0 && TOOLS_3 > 0 )) || exit 1
+              (( PRODUCT_1 + PRODUCT_2 + TOOLS_1 + TOOLS_2 + TOOLS_3 == UNIVERSE )) || exit 1
               ;;
             *) exit 1 ;;
           esac
 
   # ADR-052 condition 1: the required check is not switched until this reports no loss. Both datasets are of this commit.
   shadow-equality:
-    needs: [clean-environment-recheck, shadow-product]
+    needs: [clean-environment-recheck, shadow-combine]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -443,13 +514,13 @@ jobs:
           name: product-coverage-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/full
 
-      - name: Download the product job's evidence
+      - name: Download the combined product evidence
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: shadow-product-${{ github.sha }}-${{ github.run_attempt }}
+          name: shadow-combine-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/product
 
-      - name: Compare the product job's coverage with the full job's
+      - name: Compare the combined product coverage with the full job's
         shell: bash
         run: |
           mkdir -p "${RUNNER_TEMP}/equality"

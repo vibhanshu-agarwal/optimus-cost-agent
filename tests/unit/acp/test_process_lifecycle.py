@@ -250,6 +250,47 @@ async def test_cancelled_stdio_read_retains_one_daemon_owner_until_pipe_returns(
 
 
 @pytest.mark.asyncio
+async def test_a_read_closed_before_its_owner_thread_takes_it_never_touches_the_input(monkeypatch):
+    from optimus.acp.server import StdioNdjsonLineReader
+
+    reads = []
+
+    class Input:
+        def readline(self):
+            reads.append("read")
+            return b"late"
+
+    reader = StdioNdjsonLineReader(Input())
+    commands = reader._owner._commands
+    get, taking = commands.get, threading.Event()
+
+    def held_get():
+        assert taking.wait(5)
+        return get()
+
+    monkeypatch.setattr(commands, "get", held_get)
+    task = asyncio.create_task(reader.readline())
+    try:
+        await asyncio.sleep(0)
+        pending = reader.pending_read
+        assert pending is not None and not pending.running()
+        reader.request_close()
+        assert pending.cancelled()
+        taking.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+        assert await asyncio.to_thread(reader.observe_closed, 2)
+        assert reads == []
+        assert commands.empty(), "the owner must take the close marker after skipping the cancelled read"
+    finally:
+        taking.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        reader.request_close()
+        await asyncio.to_thread(reader.observe_closed, 2)
+
+
+@pytest.mark.asyncio
 async def test_retired_reader_does_not_leak_an_idle_daemon_thread():
     from optimus.acp.server import StdioNdjsonLineReader
 

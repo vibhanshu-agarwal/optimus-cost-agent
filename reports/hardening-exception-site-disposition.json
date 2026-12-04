@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:7cd14f5a729c93bed7e1eea7ec693753135d0130db8a9583e8dbcc58b4b2cea7",
+  "source_sha256": "sha256:32a6c49001d75281e2b8db4213919b5286ee4f185f092854149c412d79b9b903",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -90,56 +90,6 @@
       "rationale": "A failure during artifact move, manifest write/permission checks or promotion triggers private bundle cleanup and re-raises. The outer gate converts supported I/O/manifest faults to quarantine and never marks this path promoted.",
       "evidence": "gate.py:151\u2013175,241\u2013253,346\u2013351",
       "disposition": "re-raise"
-    },
-    {
-      "key": "sha256:c2925a16dece4624fc60e4ba607286a352ee1c26140b16f37f5e28cbff99ecc6",
-      "path": "src/evidence_handoff/redaction/private_files.py",
-      "symbol": "evidence_handoff.redaction.private_files.abort_private_staging",
-      "kind": "suppress",
-      "line": 308,
-      "column": 18,
-      "fingerprint": "sha256:1b704b6a0f879d436743c8c9effe0bccb97c83008fff337f52e3013208cb04c3",
-      "occurrence": 1,
-      "caught": "Exception",
-      "unresolved": false,
-      "lint": [],
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 342,
-      "behavior_owner": "Private redaction staging",
-      "rationale": "Aborting owned screenshot, structured, or text staging attempts close before cleanup. A secondary close fault cannot skip the cleanup or replace the caller's existing failure.",
-      "evidence": "private_files.py:308; tests/unit/evidence/test_gate.py::test_staging_io_failure_preserves_primary_result_and_owned_cleanup; tests/unit/evidence/test_gate.py::test_raw_quarantine_failure_aborts_only_the_owned_stage; tests/unit/evidence/test_private_files.py::test_abort_private_staging_contains_secondary_close_fault",
-      "disposition": "contain",
-      "supersedes": [
-        "sha256:16486b3a36e900c92e70c521efac30056e1d88fc63317598e98c4cabd2e5b6a1",
-        "sha256:65501b3e63892a6cff67967f4b491633627a62f981188a608bc62cdf1c556643",
-        "sha256:478b717940afe49a09b13bcb1d33621128ff80cf5ee14c7ecc8330af0f9d209b"
-      ]
-    },
-    {
-      "key": "sha256:f4c2b83d1fa452e4275a4f5136289fcaaab346f6215dd6f507081413c7616b7b",
-      "path": "src/evidence_handoff/redaction/private_files.py",
-      "symbol": "evidence_handoff.redaction.private_files.abort_private_staging",
-      "kind": "suppress",
-      "line": 311,
-      "column": 14,
-      "fingerprint": "sha256:7d32a3a0f232db492e4b638d3b1f22d898ea16877b2968c73a87f3fecacfe70c",
-      "occurrence": 1,
-      "caught": "Exception",
-      "unresolved": false,
-      "lint": [],
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 342,
-      "behavior_owner": "Private redaction staging",
-      "rationale": "Aborting owned staging attempts removal without replacing the primary error. Callers preserve their dispositions and cannot promote the partial artifact. A cleanup fault does not establish stage removal.",
-      "evidence": "private_files.py:311; tests/unit/evidence/test_gate.py::test_staging_io_failure_preserves_primary_result_and_owned_cleanup; tests/unit/evidence/test_gate.py::test_raw_quarantine_failure_aborts_only_the_owned_stage",
-      "disposition": "contain",
-      "supersedes": [
-        "sha256:4be0c9d3d3a18d2b986bc433d125fc48b3449a5244fb528c1b03d08683ffcd93",
-        "sha256:7cc9f9b68f115adffcfb9d3b1432f6e7454ce71c5fbf15907a38bb9a916cb180",
-        "sha256:dba2185bcfc173207fc25ee7a37001563bcf1b0eb3ade7d01bd1f63006523c01"
-      ]
     },
     {
       "key": "sha256:e74b79ae06120c86e60c5b732d5c936f60ec7b050973b9ae9c7d3916c2c0c28e",
@@ -239,30 +189,6 @@
       "rationale": "After fchmod fails, this unlink is best-effort cleanup of the empty 0600-created file. `private_file_permission_failed` is still raised before any content writer receives a handle.",
       "evidence": "private_files.py:224\u2013237",
       "disposition": "contain"
-    },
-    {
-      "key": "sha256:516568f560d20572f2ffa13c04175fb606a273a5bdbaeb206f499a29012249ed",
-      "path": "src/evidence_handoff/redaction/structured.py",
-      "symbol": "evidence_handoff.redaction.structured._write_staging",
-      "kind": "except",
-      "line": 203,
-      "column": 5,
-      "fingerprint": "sha256:865f8f651905db922f38b5fd558a238a6daaf112ddacc44dc053ce0cefa75b3f",
-      "occurrence": 1,
-      "caught": "Exception",
-      "unresolved": false,
-      "lint": [],
-      "prior_inventory_key": "sha256:1d50048979af626707d130875458f211e7a99b429dcbed3b5a144f04144778cf",
-      "review_state": "source_reviewed",
-      "source_review_status": "source_review",
-      "owning_issue": 334,
-      "behavior_owner": "Structured artifact staging",
-      "rationale": "Write, flush and close are one staging transaction. An ordinary failure aborts the private staged file and re-raises into the sanitizer/gate error boundary instead of returning a path and byte length.",
-      "evidence": "structured.py:203; tests/unit/evidence/test_gate.py::test_staging_io_failure_preserves_primary_result_and_owned_cleanup",
-      "disposition": "re-raise",
-      "supersedes": [
-        "sha256:e9eb02365e86e3428e09a3a284e86fca6f300c5801bcf9e6ed9a37f857e54899"
-      ]
     },
     {
       "key": "sha256:d97c67cf3ac66d54db803fe85fe5d55c03e98c6c3ef4185bd35dffcdb9f1b606",
@@ -9576,6 +9502,80 @@
       "disposition": "report",
       "implementation_state": "follow_up",
       "follow_up_delivery": "in_review"
+    },
+    {
+      "key": "sha256:c2925a16dece4624fc60e4ba607286a352ee1c26140b16f37f5e28cbff99ecc6",
+      "path": "src/evidence_handoff/redaction/private_files.py",
+      "symbol": "evidence_handoff.redaction.private_files.abort_private_staging",
+      "kind": "suppress",
+      "line": 308,
+      "column": 18,
+      "fingerprint": "sha256:1b704b6a0f879d436743c8c9effe0bccb97c83008fff337f52e3013208cb04c3",
+      "occurrence": 1,
+      "caught": "Exception",
+      "unresolved": false,
+      "lint": [],
+      "review_state": "source_reviewed",
+      "source_review_status": "source_review",
+      "owning_issue": 342,
+      "behavior_owner": "Private redaction staging",
+      "rationale": "Aborting owned screenshot, structured, or text staging attempts close before cleanup. A secondary close fault cannot skip the cleanup or replace the caller's existing failure.",
+      "evidence": "private_files.py:308; tests/unit/evidence/test_gate.py::test_staging_io_failure_preserves_primary_result_and_owned_cleanup; tests/unit/evidence/test_gate.py::test_raw_quarantine_failure_aborts_only_the_owned_stage; tests/unit/evidence/test_private_files.py::test_abort_private_staging_contains_secondary_close_fault",
+      "disposition": "contain",
+      "supersedes": [
+        "sha256:16486b3a36e900c92e70c521efac30056e1d88fc63317598e98c4cabd2e5b6a1",
+        "sha256:65501b3e63892a6cff67967f4b491633627a62f981188a608bc62cdf1c556643",
+        "sha256:478b717940afe49a09b13bcb1d33621128ff80cf5ee14c7ecc8330af0f9d209b"
+      ]
+    },
+    {
+      "key": "sha256:516568f560d20572f2ffa13c04175fb606a273a5bdbaeb206f499a29012249ed",
+      "path": "src/evidence_handoff/redaction/structured.py",
+      "symbol": "evidence_handoff.redaction.structured._write_staging",
+      "kind": "except",
+      "line": 203,
+      "column": 5,
+      "fingerprint": "sha256:865f8f651905db922f38b5fd558a238a6daaf112ddacc44dc053ce0cefa75b3f",
+      "occurrence": 1,
+      "caught": "Exception",
+      "unresolved": false,
+      "lint": [],
+      "prior_inventory_key": "sha256:1d50048979af626707d130875458f211e7a99b429dcbed3b5a144f04144778cf",
+      "review_state": "source_reviewed",
+      "source_review_status": "source_review",
+      "owning_issue": 334,
+      "behavior_owner": "Structured artifact staging",
+      "rationale": "Write, flush and close are one staging transaction. An ordinary failure aborts the private staged file and re-raises into the sanitizer/gate error boundary instead of returning a path and byte length.",
+      "evidence": "structured.py:203; tests/unit/evidence/test_gate.py::test_staging_io_failure_preserves_primary_result_and_owned_cleanup",
+      "disposition": "re-raise",
+      "supersedes": [
+        "sha256:e9eb02365e86e3428e09a3a284e86fca6f300c5801bcf9e6ed9a37f857e54899"
+      ]
+    },
+    {
+      "key": "sha256:f4c2b83d1fa452e4275a4f5136289fcaaab346f6215dd6f507081413c7616b7b",
+      "path": "src/evidence_handoff/redaction/private_files.py",
+      "symbol": "evidence_handoff.redaction.private_files.abort_private_staging",
+      "kind": "suppress",
+      "line": 311,
+      "column": 14,
+      "fingerprint": "sha256:7d32a3a0f232db492e4b638d3b1f22d898ea16877b2968c73a87f3fecacfe70c",
+      "occurrence": 1,
+      "caught": "Exception",
+      "unresolved": false,
+      "lint": [],
+      "review_state": "source_reviewed",
+      "source_review_status": "source_review",
+      "owning_issue": 342,
+      "behavior_owner": "Private redaction staging",
+      "rationale": "Aborting owned staging attempts removal without replacing the primary error. Callers preserve their dispositions and cannot promote the partial artifact. A cleanup fault does not establish stage removal.",
+      "evidence": "private_files.py:311; tests/unit/evidence/test_gate.py::test_staging_io_failure_preserves_primary_result_and_owned_cleanup; tests/unit/evidence/test_gate.py::test_raw_quarantine_failure_aborts_only_the_owned_stage",
+      "disposition": "contain",
+      "supersedes": [
+        "sha256:4be0c9d3d3a18d2b986bc433d125fc48b3449a5244fb528c1b03d08683ffcd93",
+        "sha256:7cc9f9b68f115adffcfb9d3b1432f6e7454ce71c5fbf15907a38bb9a916cb180",
+        "sha256:dba2185bcfc173207fc25ee7a37001563bcf1b0eb3ade7d01bd1f63006523c01"
+      ]
     }
   ],
   "config_sha256": "sha256:a6394afee6691f845b63e143747a6f346c4a1a2b47a9b913eed8f9819b2c98d3",
@@ -9679,15 +9679,15 @@
     }
   ],
   "inventory_refresh": {
-    "source_pin": "git-sha1:7b7055f563e54efeb9730908242dbb6e86386a5d",
-    "previous_source_pin": "git-sha1:df4cb478218165759be03022eb622f21802ca8c9",
-    "previous_report_sha256": "sha256:4a0376afc6e1e9924fc3a07d57cb285c082515d70aed569a47b7f64c08832b36",
-    "preserved_rows": 386,
-    "relocated_rows": 6,
+    "source_pin": "git-sha1:f760d056d970219e9d13c6997111ba820a1e5149",
+    "previous_source_pin": "git-sha1:7b7055f563e54efeb9730908242dbb6e86386a5d",
+    "previous_report_sha256": "sha256:74fbb929aaa005b50ea7d3d326b06a6efa66ce724fbdf11ad4f89bf3688103ed",
+    "preserved_rows": 392,
+    "relocated_rows": 0,
     "reviewed_successor_rows": 0,
     "added_rows": 0,
     "retired_with_no_successor": 0,
-    "branch_scope": "Rows describe #324's SIM tranche (agent/claude/issue324-sim-tranche) on top of the source pin: SIM is selected under src without SIM105, so no exception site changed. 6 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    "branch_scope": "Rows describe #324's TRY tranche (agent/claude/issue324-try-tranche) on top of the source pin: TRY is selected under src without TRY003, TRY004, TRY300, TRY301 and TRY400. One re-raise handler with no row left src/optimus/gateway/models.py; the reviewed handler in src/optimus/acp/server.py stays and took a noqa. No site moved, was added or retired; the config digest is unchanged."
   },
   "inventory_refresh_history": [
     {
@@ -10202,6 +10202,17 @@
       "branch_scope": "Rows describe #614's branch (agent/claude/issue614-fsync-recheck-watchdog-cut): the watchdog's cut takes the descriptor before its shutdown, on top of the source pin. 11 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
     },
     {
+      "source_pin": "git-sha1:7b7055f563e54efeb9730908242dbb6e86386a5d",
+      "previous_source_pin": "git-sha1:df4cb478218165759be03022eb622f21802ca8c9",
+      "previous_report_sha256": "sha256:4a0376afc6e1e9924fc3a07d57cb285c082515d70aed569a47b7f64c08832b36",
+      "preserved_rows": 386,
+      "relocated_rows": 6,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Rows describe #324's SIM tranche (agent/claude/issue324-sim-tranche) on top of the source pin: SIM is selected under src without SIM105, so no exception site changed. 6 sites moved and took fresh source fields only; no site was added or retired; the config digest is unchanged."
+    },
+    {
       "checkpoint": "CP4 #340",
       "previous_report_sha256": "sha256:74fbb929aaa005b50ea7d3d326b06a6efa66ce724fbdf11ad4f89bf3688103ed",
       "preserved_rows": 387,
@@ -10229,6 +10240,17 @@
         "sha256:dba2185bcfc173207fc25ee7a37001563bcf1b0eb3ade7d01bd1f63006523c01": "sha256:f4c2b83d1fa452e4275a4f5136289fcaaab346f6215dd6f507081413c7616b7b",
         "sha256:e9eb02365e86e3428e09a3a284e86fca6f300c5801bcf9e6ed9a37f857e54899": "sha256:516568f560d20572f2ffa13c04175fb606a273a5bdbaeb206f499a29012249ed"
       }
+    },
+    {
+      "checkpoint": "CP4 publication refresh",
+      "source_pin": "git-sha1:b87aec207d47012435e9177f1e3199b8992ffa09",
+      "previous_report_sha256": "sha256:6c135abc1e9c91878e7a16989504679795ca044fae759b4f99edb7b8a828f89f",
+      "preserved_rows": 374,
+      "relocated_rows": 11,
+      "reviewed_successor_rows": 3,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Composes current main's dispositions with the seven previously reviewed CP4 predecessor keys and their three reviewed successors. All other review fields are carried forward from main."
     }
   ]
 }

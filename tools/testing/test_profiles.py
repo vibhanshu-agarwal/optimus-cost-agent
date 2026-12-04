@@ -312,7 +312,9 @@ def profile_members(classification: Classification, profile: str) -> frozenset[s
     return frozenset(node for node, tags in classification.tags.items() if wanted in tags)
 
 
-CI_JOBS = ("product", "tools-1", "tools-2", "tools-3")
+PRODUCT_SHARDS = ("product-1", "product-2")
+TOOL_SHARDS = ("tools-1", "tools-2", "tools-3")
+CI_JOBS = (*PRODUCT_SHARDS, *TOOL_SHARDS)
 
 
 def ci_tool_shards(text: str) -> dict[str, tuple[str, ...]]:
@@ -331,18 +333,23 @@ def ci_tool_shards(text: str) -> dict[str, tuple[str, ...]]:
             raise ClassificationError(f"CI tool list: {line} is outside every shard")
         else:
             current.append(line)
-    if tuple(shards) != CI_JOBS[1:] or not all(shards.values()):
-        raise ClassificationError(f"CI tool list: expected the non-empty shards {CI_JOBS[1:]}, found {tuple(shards)}")
+    if tuple(shards) != TOOL_SHARDS or not all(shards.values()):
+        raise ClassificationError(f"CI tool list: expected the non-empty shards {TOOL_SHARDS}, found {tuple(shards)}")
     return {name: tuple(files) for name, files in shards.items()}
 
 
+def product_shard(path: str) -> str:
+    """The product shard of a test file (ADR-055): the hash of its POSIX path, so a new file needs no list entry."""
+    return PRODUCT_SHARDS[int(hashlib.sha256(path.encode("utf-8")).hexdigest(), 16) % len(PRODUCT_SHARDS)]
+
+
 def ci_job_nodes(nodeids: tuple[str, ...], shards: dict[str, tuple[str, ...]], job: str) -> tuple[str, ...]:
-    """The nodes one CI job runs: a tool shard exactly its listed files' nodes, `product` every unlisted node."""
+    """The nodes one CI job runs: a tool shard its listed files' nodes, a product shard its hash's unlisted files'."""
     if job not in CI_JOBS:
         raise ClassificationError(f"CI job {job!r} is unknown")
-    if job == "product":
+    if job in PRODUCT_SHARDS:
         listed = {name for files in shards.values() for name in files}
-        return tuple(node for node in nodeids if node.split("::", 1)[0] not in listed)
+        return tuple(node for node in nodeids if (path := node.split("::", 1)[0]) not in listed and product_shard(path) == job)
     return tuple(node for node in nodeids if node.split("::", 1)[0] in shards[job])
 
 
