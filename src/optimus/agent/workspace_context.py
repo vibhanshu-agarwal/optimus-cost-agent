@@ -302,6 +302,7 @@ def assemble_workspace_context_for_prompt(
 
         file_sha256s: dict[str, str] = {}
         refused: dict[str, str] = {}
+        oversized: set[str] = set()
         text, used_bytes, omitted_paths, pack_blocking = _pack_workspace_context(
             policy,
             candidate_paths,
@@ -309,6 +310,7 @@ def assemble_workspace_context_for_prompt(
             priority_relative=tuple(prioritized_paths),
             file_sha256s=file_sha256s,
             refused=refused,
+            oversized=oversized,
         )
         for reason in refused.values():
             counts[reason] = counts.get(reason, 0) + 1
@@ -329,8 +331,11 @@ def assemble_workspace_context_for_prompt(
                 excluded_counts=counts,
             )
         if pack_blocking:
-            too_large_diagnostics = _mark_first_resolved_too_large(diagnostic_tuple)
+            too_large_diagnostics = _mark_first_resolved_too_large(diagnostic_tuple, oversized)
             blocking_stop_reason, blocking_message = _blocking_from_diagnostics(too_large_diagnostics)
+            if not oversized:
+                blocking_stop_reason = "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
+                blocking_message = "The required workspace files together exceed the available context budget. Retry with a smaller scope."
             return WorkspaceContextResult(
                 text="",
                 max_total_bytes=max_total_bytes,
@@ -810,11 +815,12 @@ def _mark_resolved_refused(
 
 def _mark_first_resolved_too_large(
     diagnostics: tuple[WorkspaceReferenceDiagnostic, ...],
+    oversized: set[str],
 ) -> tuple[WorkspaceReferenceDiagnostic, ...]:
     updated: list[WorkspaceReferenceDiagnostic] = []
     marked = False
     for diagnostic in diagnostics:
-        if not marked and diagnostic.status is WorkspaceReferenceStatus.RESOLVED:
+        if not marked and diagnostic.status is WorkspaceReferenceStatus.RESOLVED and diagnostic.candidates[0] in oversized:
             updated.append(
                 WorkspaceReferenceDiagnostic(
                     reference=diagnostic.reference,
@@ -856,6 +862,7 @@ def _pack_workspace_context(
     priority_relative: tuple[str, ...],
     file_sha256s: dict[str, str],
     refused: dict[str, str],
+    oversized: set[str] | None = None,
 ) -> tuple[str, int, tuple[str, ...], bool]:
     """``file_sha256s`` receives the digest of every file whose bytes the text shows (#407). Each file is read
     through the policy, which rechecks its identity; ``refused`` receives the rule for any file that became
@@ -880,7 +887,10 @@ def _pack_workspace_context(
         block = f"--- {relative_posix} ---\n{data.decode('utf-8')}"
         if priority_blocks:
             priority_bytes += 1
-        priority_bytes += len(block.encode("utf-8"))
+        block_bytes = len(block.encode("utf-8"))
+        if oversized is not None and block_bytes > max_total_bytes:
+            oversized.add(relative_posix)
+        priority_bytes += block_bytes
         priority_blocks.append(block)
         file_sha256s[relative_posix] = hashlib.sha256(data).hexdigest()
 

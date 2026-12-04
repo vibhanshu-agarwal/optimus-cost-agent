@@ -231,7 +231,22 @@ def test_combined_priority_files_over_budget_blocks_instead_of_partial_pack(tmp_
 
     assert result.text == ""
     assert result.blocking_stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
-    assert result.diagnostics[0].status is WorkspaceReferenceStatus.TOO_LARGE
+    assert all(item.status is WorkspaceReferenceStatus.RESOLVED for item in result.diagnostics)
+    assert "together" in result.blocking_message
+
+
+@pytest.mark.parametrize("task", ["Edit small.py and large.py", "Edit large.py and small.py"])
+def test_oversized_file_is_identified_independent_of_reference_order(tmp_path, task):
+    (tmp_path / "small.py").write_text("x", encoding="utf-8")
+    (tmp_path / "large.py").write_text("é" * 300, encoding="utf-8")
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task=task, max_total_bytes=600)
+
+    assert result.blocking_stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
+    assert [(item.reference, item.status) for item in result.diagnostics if item.status is WorkspaceReferenceStatus.TOO_LARGE] == [
+        ("large.py", WorkspaceReferenceStatus.TOO_LARGE)
+    ]
+    assert "large.py" in result.blocking_message and "small.py" not in result.blocking_message
 
 
 def test_filler_remains_alphabetical_after_priority_files(tmp_path):
