@@ -55,6 +55,9 @@ class Pack:
     )
     legacy_selected: tuple[Selected, ...] | None = None  # Plan 12.15: that selection's own manifest rows, recorded when it is the one sent
     legacy_file_sha256s: Mapping[str, str] | None = None  # and its own files
+    required_overflow: bool = False
+    oversized_required: tuple[str, ...] = ()
+    unreadable_required: tuple[str, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -166,7 +169,20 @@ def assemble_pack(
         else:
             outline = None
     if used > budget_tokens:
-        return Pack("", 0, budget_tokens, tuple(selected), {}, tuple(required))
+        oversized = tuple(
+            item.path for item, block in zip(selected, blocks, strict=True) if estimate(f"{SECTION_REQUIRED}\n{block}") > budget_tokens
+        )
+        return Pack(
+            "",
+            0,
+            budget_tokens,
+            tuple(selected),
+            {},
+            tuple(required),
+            required_overflow=True,
+            oversized_required=oversized,
+            unreadable_required=tuple(missing),
+        )
     if missing:
         return Pack(required_text, used, budget_tokens, tuple(selected), hashes, tuple(missing))
     ceiling = budget_tokens

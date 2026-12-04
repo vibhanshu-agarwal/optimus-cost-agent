@@ -239,7 +239,11 @@ jobs:
         run: uv sync --locked --all-extras
 
       # ADR-055: half the suite, so the floors inform here and the combine job decides them. A failing test fails here.
+      # ADR-052 condition 6: the per-test durations go into the shard's artifact. Through the environment, because the run
+      # record's command must stay the fixed shard selection; a report file changes neither the selection nor the data.
       - name: Product tests with coverage
+        env:
+          PYTEST_ADDOPTS: --junitxml=${{ runner.temp }}/product-coverage/durations.xml
         run: uv run python tools/check_product_coverage.py --run-product-suite "product-${SHARD}" --groups tools/product-coverage-groups.json --report-json "${RUNNER_TEMP}/product-coverage/product-coverage-report.json" --coverage-json "${RUNNER_TEMP}/product-coverage/coverage.json"
 
       # The upload skips hidden files, so the dataset gets a plain name; its run record names its digest.

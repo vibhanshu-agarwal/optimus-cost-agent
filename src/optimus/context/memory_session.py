@@ -974,10 +974,21 @@ class MemoryTurn:
         )
 
     def _incomplete(self, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...], pack: Pack) -> WorkspaceContextResult:
-        """Required evidence missing: an unreadable file is reported as one; otherwise the first is too large, which Agent turns into ranged reads."""
+        """Report unreadable evidence or an accurately attributed required-file budget overflow."""
         unreadable = pack.text != "" or not any(item.disclosure == "required" for item in pack.selected)
         marked = []
         pending = set(pack.missing_required)
+        if pack.required_overflow and pack.unreadable_required:
+            pending = set(pack.unreadable_required)
+            unreadable = True
+        elif pack.required_overflow and not pack.oversized_required:
+            return self._blocked(
+                diagnostics,
+                "REQUIRED_WORKSPACE_FILE_TOO_LARGE",
+                "The required workspace files together exceed the available context budget. Retry with a smaller scope.",
+            )
+        elif pack.required_overflow:
+            pending = set(pack.oversized_required)
         first_large = True
         for item in diagnostics:
             path = item.candidates[0] if item.status is WorkspaceReferenceStatus.RESOLVED else None
