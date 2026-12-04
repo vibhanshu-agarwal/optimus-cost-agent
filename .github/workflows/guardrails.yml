@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  clean-environment-recheck:
+  static-checks:
     runs-on: ubuntu-latest
     # #620: a real TimeSeries-capable Redis for the requires_redis step at the end. Host port 16379, not the
     # default 6379, so the default suite's assumptions about the default port are untouched.
@@ -147,41 +147,8 @@ jobs:
           uv run --no-sync python -m mypy --config-file tools/mypy_audit.ini
           tools/plan1126_runtime_audit/ tools/run_plan1126_runtime_audit.py --platform win32
 
-      # Plan 12.2 closure: one full default run, then separate floors on that dataset (Optimus product
-      # group, context_engine and optimus_model_policy at 80% each; Evidence Handoff and the aggregate
-      # informational). The commit hook runs the coverage-free commit profile (Plan 11.30); coverage is decided
-      # here. The same dataset is also exported as coverage JSON (per-file rows for the safety comparison).
-      - name: "optimus-check: pytest-coverage"
-        run: uv run python tools/check_product_coverage.py --run-full-suite --groups tools/product-coverage-groups.json --report-json "${RUNNER_TEMP}/product-coverage/product-coverage-report.json" --coverage-json "${RUNNER_TEMP}/product-coverage/coverage.json"
-
-      # Plan 11.30 v5 I2: the full-run validity of that same dataset, never a second suite or floor. The export
-      # and report must bind to exactly one eligible full session of this clean checkout; the output is kept
-      # with the evidence (bash: pipefail keeps the validity exit through tee).
-      - name: Validate the product coverage run
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: uv run python -m tools.testing.coverage_products validate --coverage-json "${RUNNER_TEMP}/product-coverage/coverage.json" --gate-report "${RUNNER_TEMP}/product-coverage/product-coverage-report.json" | tee "${RUNNER_TEMP}/product-coverage/validity.txt"
-
-      # Keep the gate's report, run record, coverage JSON and the run-context terminal records (the full
-      # session is verified from them) for every run, failed runs included: the report keeps its real
-      # verdict. A gate that stopped before pytest leaves no full-session record; the validity step's own
-      # collection can still leave collection-only records, which are copied and uploaded but are never
-      # eligible full evidence, so that run is no comparison evidence. A run that left nothing to upload
-      # fails at the upload.
-      - name: Keep the full run's run-context records
-        if: ${{ !cancelled() }}
-        run: mkdir -p "${RUNNER_TEMP}/product-coverage/test-runs" && cp --parents tmp/test-runs/*/run.json "${RUNNER_TEMP}/product-coverage/test-runs/"
-
-      - name: Upload product coverage evidence
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: product-coverage-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/product-coverage/
-          if-no-files-found: error
-
       # #620: the requires_redis live tier against the job's Redis service. The URL is set on this step only, so
-      # the full default run above is unchanged. The ignored file starts its own redis:8 containers and reads the
+      # no other step sees it. The ignored file starts its own redis:8 containers and reads the
       # operator's optimus-redis; here it would only skip, so it stays a local-only check. The live fixtures' preflight
       # also needs Gateway settings to be present (not contacted): synthetic loopback values, no credential.
       - name: "Live tier: requires_redis"
@@ -191,7 +158,7 @@ jobs:
           OPTIMUS_API_KEY: opt-live-test # pragma: allowlist secret - synthetic test value, not a credential
         run: uv run python -m pytest -m requires_redis -q -p no:cacheprovider --no-cov --ignore=tests/integration/acp/test_local_redis_attach_live.py
 
-  # ADR-052 Decisions 1, 3 and 6, in shadow: these jobs run beside the full job above, which stays the required check.
+  # ADR-052 Decisions 1 and 3: the base commit's rules choose the route; static-checks above runs on every route.
   route:
     runs-on: ubuntu-latest
     outputs:
@@ -230,7 +197,7 @@ jobs:
           path: ${{ runner.temp }}/route/
           if-no-files-found: error
 
-  shadow-product:
+  product-tests:
     needs: route
     if: needs.route.outputs.route == 'full'
     runs-on: ubuntu-latest
@@ -289,7 +256,7 @@ jobs:
         id: partition
         shell: bash
         env:
-          ARTIFACT: shadow-product-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_attempt }}
+          ARTIFACT: product-tests-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_attempt }}
         run: |
           uv run python -m tools.testing.coverage_products partition --job "product-${SHARD}" | sed "s/=/_${SHARD}=/" | tee "${RUNNER_TEMP}/product-coverage/partition.txt" >> "$GITHUB_OUTPUT"
           echo "artifact_${SHARD}=${ARTIFACT}" >> "$GITHUB_OUTPUT"
@@ -298,18 +265,18 @@ jobs:
         if: ${{ !cancelled() }}
         run: mkdir -p "${RUNNER_TEMP}/product-coverage/test-runs" && cp --parents tmp/test-runs/*/run.json "${RUNNER_TEMP}/product-coverage/test-runs/"
 
-      - name: Upload the shadow product evidence
+      - name: Upload product test evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: shadow-product-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_attempt }}
+          name: product-tests-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/product-coverage/
           if-no-files-found: error
 
   # ADR-055: the floors are decided here, once, on the two shards' combined data. Each shard names its own artifact, so a
   # re-run of one failed shard still combines with the other's earlier evidence of the same commit.
-  shadow-combine:
-    needs: [route, shadow-product]
+  product-coverage:
+    needs: [route, product-tests]
     if: needs.route.outputs.route == 'full'
     runs-on: ubuntu-latest
     steps:
@@ -331,27 +298,31 @@ jobs:
       - name: Download shard 1's evidence
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.shadow-product.outputs.artifact_1 }}
+          name: ${{ needs.product-tests.outputs.artifact_1 }}
           path: ${{ runner.temp }}/shards/product-1
 
       - name: Download shard 2's evidence
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.shadow-product.outputs.artifact_2 }}
+          name: ${{ needs.product-tests.outputs.artifact_2 }}
           path: ${{ runner.temp }}/shards/product-2
 
-      - name: Combine the shards and check the floors
+      # Plan 12.2 closure: both product shards' data, then separate floors on that dataset (Optimus product
+      # group, context_engine and optimus_model_policy at 80% each; Evidence Handoff and the aggregate
+      # informational). The commit hook runs the coverage-free commit profile (Plan 11.30); coverage is decided
+      # here. The same dataset is also exported as coverage JSON (per-file rows for the safety comparison).
+      - name: "optimus-check: pytest-coverage"
         run: uv run python tools/check_product_coverage.py --combine-product "${RUNNER_TEMP}/shards" --groups tools/product-coverage-groups.json --report-json "${RUNNER_TEMP}/product-coverage/product-coverage-report.json" --coverage-json "${RUNNER_TEMP}/product-coverage/coverage.json"
 
-      - name: Upload the combined product evidence
+      - name: Upload product coverage evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: shadow-combine-${{ github.sha }}-${{ github.run_attempt }}
+          name: product-coverage-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/product-coverage/
           if-no-files-found: error
 
-  shadow-tools:
+  tool-tests:
     needs: route
     if: needs.route.outputs.route == 'full'
     runs-on: ubuntu-latest
@@ -406,15 +377,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: mkdir -p "${RUNNER_TEMP}/tool-tests/test-runs" && cp --parents tmp/test-runs/*/run.json "${RUNNER_TEMP}/tool-tests/test-runs/"
 
-      - name: Upload the shadow tool evidence
+      - name: Upload tool test evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: shadow-tools-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_attempt }}
+          name: tool-tests-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/tool-tests/
           if-no-files-found: error
 
-  shadow-documentary:
+  documentary-tests:
     needs: route
     if: needs.route.outputs.route == 'documentary'
     runs-on: ubuntu-latest
@@ -454,87 +425,46 @@ jobs:
       - name: Gates tier
         run: uv run python -m pytest --no-cov -q --profile gates
 
-  # Passes only when every job the recorded route requires succeeded, every other one was skipped, and the test jobs
-  # together ran the whole collected universe. Each job proved its own part against that universe's digest.
-  shadow-aggregate:
-    needs: [route, shadow-product, shadow-combine, shadow-tools, shadow-documentary]
+  # The required check (ADR-052 Decision 5). Passes only when every job the recorded route requires succeeded, every
+  # other one was skipped, and the test jobs together ran the whole collected universe. Each job proved its own part
+  # against that universe's digest.
+  clean-environment-recheck:
+    needs: [static-checks, route, product-tests, product-coverage, tool-tests, documentary-tests]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Decide the route's result
         shell: bash
         env:
+          STATIC: ${{ needs.static-checks.result }}
           ROUTE_RESULT: ${{ needs.route.result }}
           ROUTE: ${{ needs.route.outputs.route }}
-          PRODUCT: ${{ needs.shadow-product.result }}
-          COMBINE: ${{ needs.shadow-combine.result }}
-          TOOLS: ${{ needs.shadow-tools.result }}
-          DOCUMENTARY: ${{ needs.shadow-documentary.result }}
-          UNIVERSE: ${{ needs.shadow-product.outputs.universe_1 }}
-          UNIVERSE_2: ${{ needs.shadow-product.outputs.universe_2 }}
-          SHA: ${{ needs.shadow-product.outputs.universe_sha256_1 }}
-          SHA_2: ${{ needs.shadow-product.outputs.universe_sha256_2 }}
-          TOOLS_SHAS: ${{ needs.shadow-tools.outputs.universe_sha256_1 }} ${{ needs.shadow-tools.outputs.universe_sha256_2 }} ${{ needs.shadow-tools.outputs.universe_sha256_3 }}
-          PRODUCT_1: ${{ needs.shadow-product.outputs.selected_1 }}
-          PRODUCT_2: ${{ needs.shadow-product.outputs.selected_2 }}
-          TOOLS_1: ${{ needs.shadow-tools.outputs.selected_1 }}
-          TOOLS_2: ${{ needs.shadow-tools.outputs.selected_2 }}
-          TOOLS_3: ${{ needs.shadow-tools.outputs.selected_3 }}
+          PRODUCT: ${{ needs.product-tests.result }}
+          COMBINE: ${{ needs.product-coverage.result }}
+          TOOLS: ${{ needs.tool-tests.result }}
+          DOCUMENTARY: ${{ needs.documentary-tests.result }}
+          UNIVERSE: ${{ needs.product-tests.outputs.universe_1 }}
+          UNIVERSE_2: ${{ needs.product-tests.outputs.universe_2 }}
+          SHA: ${{ needs.product-tests.outputs.universe_sha256_1 }}
+          SHA_2: ${{ needs.product-tests.outputs.universe_sha256_2 }}
+          TOOLS_SHAS: ${{ needs.tool-tests.outputs.universe_sha256_1 }} ${{ needs.tool-tests.outputs.universe_sha256_2 }} ${{ needs.tool-tests.outputs.universe_sha256_3 }}
+          PRODUCT_1: ${{ needs.product-tests.outputs.selected_1 }}
+          PRODUCT_2: ${{ needs.product-tests.outputs.selected_2 }}
+          TOOLS_1: ${{ needs.tool-tests.outputs.selected_1 }}
+          TOOLS_2: ${{ needs.tool-tests.outputs.selected_2 }}
+          TOOLS_3: ${{ needs.tool-tests.outputs.selected_3 }}
         run: |
-          echo "route=$ROUTE_RESULT/$ROUTE product=$PRODUCT combine=$COMBINE tools=$TOOLS documentary=$DOCUMENTARY"
-          [[ "$ROUTE_RESULT" == success ]] || exit 1
+          fail() { echo "::error::$1"; exit 1; }
+          echo "static=$STATIC route=$ROUTE_RESULT/$ROUTE product=$PRODUCT combine=$COMBINE tools=$TOOLS documentary=$DOCUMENTARY"
+          [[ "$STATIC" == success && "$ROUTE_RESULT" == success ]] || fail "static or route result: static=$STATIC route=$ROUTE_RESULT"
           case "$ROUTE/$PRODUCT/$COMBINE/$TOOLS/$DOCUMENTARY" in
             documentary/skipped/skipped/skipped/success) ;;
             full/success/success/success/skipped)
-              [[ -n "$SHA" && "$SHA_2 $TOOLS_SHAS" == "$SHA $SHA $SHA $SHA" && "$UNIVERSE" == "$UNIVERSE_2" ]] || exit 1
-              (( PRODUCT_1 > 0 && PRODUCT_2 > 0 && TOOLS_1 > 0 && TOOLS_2 > 0 && TOOLS_3 > 0 )) || exit 1
-              (( PRODUCT_1 + PRODUCT_2 + TOOLS_1 + TOOLS_2 + TOOLS_3 == UNIVERSE )) || exit 1
+              [[ -n "$SHA" && "$SHA_2 $TOOLS_SHAS" == "$SHA $SHA $SHA $SHA" && "$UNIVERSE" == "$UNIVERSE_2" ]] ||
+                fail "digest check: the test jobs did not all collect the same universe"
+              (( PRODUCT_1 > 0 && PRODUCT_2 > 0 && TOOLS_1 > 0 && TOOLS_2 > 0 && TOOLS_3 > 0 )) || fail "empty-part check: a test job selected no tests"
+              (( PRODUCT_1 + PRODUCT_2 + TOOLS_1 + TOOLS_2 + TOOLS_3 == UNIVERSE )) ||
+                fail "count check: the jobs' selections do not add up to the universe of $UNIVERSE"
               ;;
-            *) exit 1 ;;
+            *) fail "route/job case: $ROUTE/$PRODUCT/$COMBINE/$TOOLS/$DOCUMENTARY is not an accepted result" ;;
           esac
-
-  # ADR-052 condition 1: the required check is not switched until this reports no loss. Both datasets are of this commit.
-  shadow-equality:
-    needs: [clean-environment-recheck, shadow-combine]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
-
-      - name: Install Python
-        run: uv python install 3.14
-
-      - name: Install dependencies
-        run: uv sync --locked --all-extras
-
-      - name: Download the full job's evidence
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: product-coverage-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/full
-
-      - name: Download the combined product evidence
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: shadow-combine-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/product
-
-      - name: Compare the combined product coverage with the full job's
-        shell: bash
-        run: |
-          mkdir -p "${RUNNER_TEMP}/equality"
-          uv run python -m tools.testing.coverage_products equality --full "${RUNNER_TEMP}/full" --product "${RUNNER_TEMP}/product" | tee "${RUNNER_TEMP}/equality/equality.txt"
-
-      - name: Upload the comparison
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: shadow-equality-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/equality/
-          if-no-files-found: error

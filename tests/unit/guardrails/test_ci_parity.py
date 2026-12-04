@@ -55,7 +55,7 @@ def test_pre_commit_and_ci_name_the_same_guardrail_checks():
 def test_ci_requires_workflow_security_checks() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/guardrails.yml").read_text(encoding="utf-8"))
     assert workflow["permissions"] == {"contents": "read"}
-    steps = workflow["jobs"]["clean-environment-recheck"]["steps"]
+    steps = workflow["jobs"]["static-checks"]["steps"]
     (step,) = [step for step in steps if step.get("name") == "optimus-check: workflow-security"]
     assert "continue-on-error" not in step and "if" not in step
     assert step["shell"] == "bash"
@@ -83,7 +83,7 @@ def test_a_main_run_never_cancels_or_shares_a_group_but_a_pull_request_run_still
 
 def test_ci_dependency_sync_is_locked() -> None:
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["clean-environment-recheck"]["steps"]
+    steps = workflow["jobs"]["static-checks"]["steps"]
     named_steps = [step for step in steps if step.get("name") == "Install dependencies"]
     sync_steps = [step for step in steps if shlex.split(str(step.get("run", "")))[:2] == ["uv", "sync"]]
 
@@ -109,12 +109,11 @@ def test_the_commit_hook_runs_the_commit_profile_coverage_free_on_every_commit()
     assert "stages" not in hook and "files" not in hook and "--cov" not in hook["entry"]
 
 
-def test_ci_runs_the_full_default_suite_with_every_product_measured_and_gated() -> None:
-    """CI keeps its check label and runs the one full default selection through the canonical product-coverage gate
-    (Plan 12.2, Test Strategy 8A), which applies the floors to that dataset; the validity layer then checks the same
-    export (Plan 11.30 v5 I2). CI never selects a profile."""
+def test_ci_gates_every_product_on_the_combined_shards() -> None:
+    """CI keeps its check label on the one gate that applies the floors (Plan 12.2, Test Strategy 8A) to the combined product
+    shards (ADR-055); each shard's own validity (Plan 11.30 v5 I2) is checked where it ran. CI never selects a profile."""
     text = (ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8")
-    steps = yaml.safe_load(text)["jobs"]["clean-environment-recheck"]["steps"]
+    steps = yaml.safe_load(text)["jobs"]["product-coverage"]["steps"]
     step = next(step for step in steps if step.get("name") == "optimus-check: pytest-coverage")
     assert [shlex.split(line) for line in step["run"].strip().splitlines()] == [
         [
@@ -122,7 +121,8 @@ def test_ci_runs_the_full_default_suite_with_every_product_measured_and_gated() 
             "run",
             "python",
             "tools/check_product_coverage.py",
-            "--run-full-suite",
+            "--combine-product",
+            "${RUNNER_TEMP}/shards",
             "--groups",
             "tools/product-coverage-groups.json",
             "--report-json",
@@ -131,43 +131,43 @@ def test_ci_runs_the_full_default_suite_with_every_product_measured_and_gated() 
             "${RUNNER_TEMP}/product-coverage/coverage.json",
         ],
     ]
-    validity = steps[steps.index(step) + 1]
-    assert validity["name"] == "Validate the product coverage run" and "coverage_products validate" in validity["run"]
+    shard_runs = [str(step.get("run", "")) for step in yaml.safe_load(text)["jobs"]["product-tests"]["steps"]]
+    assert any("coverage_products validate" in run for run in shard_runs)
     assert "run_profile" not in text and not any("--profile" in str(step.get("run", "")) for step in steps)
 
 
-_SHADOW_JOBS = ("shadow-product", "shadow-combine", "shadow-tools", "shadow-documentary")
+_ROUTED_JOBS = ("product-tests", "product-coverage", "tool-tests", "documentary-tests")
 
 
 def _workflow_jobs() -> dict:
     return yaml.safe_load((ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8"))["jobs"]
 
 
-def test_the_shadow_split_never_changes_the_required_full_job() -> None:
-    """ADR-052 condition 2: the split and the routes run beside the full job, which needs nothing and is skipped by nothing."""
+def test_the_required_check_is_the_aggregate_of_every_other_job() -> None:
+    """ADR-052 Decision 5: the static job runs on every route and needs nothing; the aggregate keeps the required name."""
     jobs = _workflow_jobs()
-    assert set(jobs) == {"clean-environment-recheck", "route", *_SHADOW_JOBS, "shadow-aggregate", "shadow-equality"}
-    assert jobs["shadow-equality"]["needs"] == ["clean-environment-recheck", "shadow-combine"] and "if" not in jobs["shadow-equality"]
-    assert not {"needs", "if", "continue-on-error"} & jobs["clean-environment-recheck"].keys()
-    assert {name: jobs[name]["if"] for name in _SHADOW_JOBS} == {
-        **dict.fromkeys(_SHADOW_JOBS, "needs.route.outputs.route == 'full'"),
-        "shadow-documentary": "needs.route.outputs.route == 'documentary'",
+    assert set(jobs) == {"static-checks", "route", *_ROUTED_JOBS, "clean-environment-recheck"}
+    assert not {"needs", "if", "continue-on-error"} & jobs["static-checks"].keys()
+    assert {name: jobs[name]["if"] for name in _ROUTED_JOBS} == {
+        **dict.fromkeys(_ROUTED_JOBS, "needs.route.outputs.route == 'full'"),
+        "documentary-tests": "needs.route.outputs.route == 'documentary'",
     }
-    needs = {**dict.fromkeys(_SHADOW_JOBS, "route"), "shadow-combine": ["route", "shadow-product"]}
-    assert {name: jobs[name]["needs"] for name in _SHADOW_JOBS} == needs
-    assert jobs["shadow-aggregate"]["needs"] == ["route", *_SHADOW_JOBS] and jobs["shadow-aggregate"]["if"] == "always()"
-    for name in ("route", *_SHADOW_JOBS, "shadow-aggregate", "shadow-equality"):
+    needs = {**dict.fromkeys(_ROUTED_JOBS, "route"), "product-coverage": ["route", "product-tests"]}
+    assert {name: jobs[name]["needs"] for name in _ROUTED_JOBS} == needs
+    aggregate = jobs["clean-environment-recheck"]
+    assert aggregate["needs"] == ["static-checks", "route", *_ROUTED_JOBS] and aggregate["if"] == "always()"
+    for name in ("route", *_ROUTED_JOBS, "clean-environment-recheck"):
         assert "continue-on-error" not in jobs[name] and not any("continue-on-error" in step for step in jobs[name]["steps"]), name
-    runs = {name: "\n".join(str(step.get("run", "")) for step in jobs[name]["steps"]) for name in _SHADOW_JOBS}
-    assert '--run-product-suite "product-${SHARD}" --groups tools/product-coverage-groups.json' in runs["shadow-product"]
-    assert "coverage_products validate" in runs["shadow-product"] and 'partition --job "product-${SHARD}"' in runs["shadow-product"]
+    runs = {name: "\n".join(str(step.get("run", "")) for step in jobs[name]["steps"]) for name in _ROUTED_JOBS}
+    assert '--run-product-suite "product-${SHARD}" --groups tools/product-coverage-groups.json' in runs["product-tests"]
+    assert "coverage_products validate" in runs["product-tests"] and 'partition --job "product-${SHARD}"' in runs["product-tests"]
     assert (
-        'pytest --no-cov -q --ci-job="tools-${SHARD}" --durations=0' in runs["shadow-tools"]
-        and 'partition --job "tools-${SHARD}"' in runs["shadow-tools"]
+        'pytest --no-cov -q --ci-job="tools-${SHARD}" --durations=0' in runs["tool-tests"]
+        and 'partition --job "tools-${SHARD}"' in runs["tool-tests"]
     )
-    assert jobs["shadow-tools"]["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2, 3]}}
-    assert jobs["shadow-tools"]["env"] == {"SHARD": "${{ matrix.shard }}"}
-    assert "tools/ci_route.py tests" in runs["shadow-documentary"] and "--profile gates" in runs["shadow-documentary"]
+    assert jobs["tool-tests"]["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2, 3]}}
+    assert jobs["tool-tests"]["env"] == {"SHARD": "${{ matrix.shard }}"}
+    assert "tools/ci_route.py tests" in runs["documentary-tests"] and "--profile gates" in runs["documentary-tests"]
 
 
 def test_the_route_is_judged_by_the_base_commit_s_rules() -> None:
@@ -178,7 +178,7 @@ def test_the_route_is_judged_by_the_base_commit_s_rules() -> None:
 
 
 _FULL = {
-    **dict.fromkeys(("ROUTE_RESULT", "PRODUCT", "COMBINE", "TOOLS"), "success"),
+    **dict.fromkeys(("STATIC", "ROUTE_RESULT", "PRODUCT", "COMBINE", "TOOLS"), "success"),
     "ROUTE": "full",
     "DOCUMENTARY": "skipped",
     **dict.fromkeys(("UNIVERSE", "UNIVERSE_2"), "10"),
@@ -192,7 +192,7 @@ _FULL = {
 }
 _DOCUMENTARY = {
     **dict.fromkeys(_FULL, ""),
-    "ROUTE_RESULT": "success",
+    **dict.fromkeys(("STATIC", "ROUTE_RESULT"), "success"),
     "ROUTE": "documentary",
     **dict.fromkeys(("PRODUCT", "COMBINE", "TOOLS"), "skipped"),
     "DOCUMENTARY": "success",
@@ -206,7 +206,7 @@ _DOCUMENTARY = {
         (_DOCUMENTARY, True),
         *(
             ({**_FULL, job: result}, False)
-            for job in ("ROUTE_RESULT", "PRODUCT", "COMBINE", "TOOLS")
+            for job in ("STATIC", "ROUTE_RESULT", "PRODUCT", "COMBINE", "TOOLS")
             for result in ("failure", "cancelled", "skipped")
         ),
         ({**_FULL, "DOCUMENTARY": "success"}, False),  # a job the route omits must be skipped
@@ -220,30 +220,30 @@ _DOCUMENTARY = {
         ({**_FULL, "TOOLS_SHAS": "a b a"}, False),
         ({**_FULL, "TOOLS_SHAS": "a  a"}, False),
         ({**_FULL, "SHA": "", "SHA_2": "", "TOOLS_SHAS": "  "}, False),
-        *(({**_DOCUMENTARY, "DOCUMENTARY": result}, False) for result in ("failure", "cancelled", "skipped")),
+        *(({**_DOCUMENTARY, job: result}, False) for job in ("STATIC", "DOCUMENTARY") for result in ("failure", "cancelled", "skipped")),
         ({**_DOCUMENTARY, "PRODUCT": "success"}, False),
         ({**_DOCUMENTARY, "ROUTE": "full"}, False),
     ],
 )
 def test_the_aggregate_passes_only_the_recorded_route_s_complete_result(tmp_path: Path, env: dict[str, str], passes: bool) -> None:
-    (step,) = _workflow_jobs()["shadow-aggregate"]["steps"]
+    (step,) = _workflow_jobs()["clean-environment-recheck"]["steps"]
     assert set(step["env"]) == set(env)
     script = tmp_path / "aggregate.sh"
     script.write_bytes(("".join(f"export {key}='{value}'\n" for key, value in env.items()) + step["run"]).encode("utf-8"))
     result = _run([_bash(), "--noprofile", "--norc", "-eo", "pipefail", str(script)], tmp_path)
-    assert (result.returncode == 0) is passes, result.stdout + result.stderr
+    assert (result.returncode == 0) is passes and result.stdout.count("::error::") == (not passes), result.stdout + result.stderr
 
 
 def test_ci_runs_the_requires_redis_tier_last_against_a_real_redis_service() -> None:
     """#620: the job's Redis 8 service (TimeSeries built in) on a non-default host port, health-checked, and one step
     after the coverage evidence selecting the tier. The URL lives on that step only, so the default run never sees it."""
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "guardrails.yml").read_text(encoding="utf-8"))
-    job = workflow["jobs"]["clean-environment-recheck"]
+    job = workflow["jobs"]["static-checks"]
     service = job["services"]["redis"]
     assert service["image"].startswith("redis:8.") and "@sha256:" in service["image"]
     assert service["ports"] == ["16379:6379"] and '--health-cmd "redis-cli ping"' in service["options"]
     names = [step.get("name") for step in job["steps"]]
-    assert names[-2:] == ["Upload product coverage evidence", "Live tier: requires_redis"]
+    assert names[-1] == "Live tier: requires_redis"
     step = job["steps"][-1]
     assert step["env"] == {  # the Gateway values are synthetic: preflight checks presence, nothing contacts them
         "OPTIMUS_REDIS_URL": "redis://127.0.0.1:16379/0",
@@ -1211,7 +1211,7 @@ def test_baseline_policy_rejects_each_independent_mutant(mutant_name: str):
 # assertion below mutates the real checkout.
 # ---------------------------------------------------------------------------
 
-RECHECK_JOB = "clean-environment-recheck"
+RECHECK_JOB = "static-checks"
 SECRET_SCAN_STEP = "optimus-check: secret-scan"  # pragma: allowlist secret - workflow step label, not a credential
 PRODUCTION_HOOK_ID = "optimus-secret-scan-ci-production"
 # The complete approved entry. Pinned whole: substring checks would accept a
@@ -2525,7 +2525,7 @@ def test_ci_formats_pr_head_and_preserves_the_checkout_for_guardrails() -> None:
     path = ROOT / ".github/workflows/guardrails.yml"
     workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     assert workflow["on"] == {"pull_request": "", "push": {"branches": ["main"]}}
-    steps = workflow["jobs"]["clean-environment-recheck"]["steps"]
+    steps = workflow["jobs"]["static-checks"]["steps"]
     checkout = steps[0]
     assert checkout["uses"].startswith("actions/checkout@")
     assert checkout["with"] == {"fetch-depth": "0", "persist-credentials": "false"}
