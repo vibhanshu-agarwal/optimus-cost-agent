@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +26,7 @@ from .private_files import (
     PrivateFileError,
     abort_private_staging,
     create_private_staging_file,
+    write_private_staging_payload,
 )
 
 # Re-export for monkeypatchable bounds in unit tests.
@@ -195,7 +195,7 @@ def _serialized_scan_hit(
 def _write_staging(staging_root: Path, artifact_role: str, payload: bytes) -> tuple[Path, int]:
     handle = create_private_staging_file(staging_root=staging_root, artifact_role=artifact_role)
     try:
-        os.write(handle.fileno(), payload)
+        write_private_staging_payload(handle, payload)
         handle.flush()
         path = handle.path
         handle.close()

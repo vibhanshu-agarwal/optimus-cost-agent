@@ -76,6 +76,16 @@ class PrivateFileHandle:
             self._fd = -1
 
 
+def write_private_staging_payload(handle: PrivateFileHandle, payload: bytes) -> None:
+    """Write the entire payload to an open private stage or raise OSError."""
+    remaining = memoryview(payload)
+    while remaining:
+        written = os.write(handle.fileno(), remaining)
+        if not 0 < written <= len(remaining):
+            raise OSError("staging_write_no_progress_or_invalid_count")
+        remaining = remaining[written:]
+
+
 def _filesystem_device_id(path: Path) -> int:
     return path.stat().st_dev
 
