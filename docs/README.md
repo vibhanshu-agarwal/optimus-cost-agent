@@ -98,6 +98,7 @@ relevant records before proposing a change in their area.
 | [ADR-053: Memory slice order after M6](decisions/ADR-053-memory-slice-order-after-m6.md) | M5a, M5b, M7, then M3 part 3 (encryption, #491) last; completes ADR-050 open item 1 and settles the order it left open |
 | [ADR-054: Tool tests in three CI shards](decisions/ADR-054-tool-tests-in-three-ci-shards.md) | Amends only ADR-052's job count and 12-minute full-PR target: one product job plus three tool shards (#785) |
 | [ADR-055: Product tests in two CI shards](decisions/ADR-055-product-tests-in-two-ci-shards.md) | Two product shards by path hash with combined coverage; supersedes only ADR-054's whole product job (#785) |
+| [ADR-056: Memory M5a split and dependency policy](decisions/ADR-056-memory-m5a-split-and-dependency-policy.md) | Splits M5a into Plan 12.17 (M5a-1, Maven and Spring, #836) and an unnumbered M5a-2 (Gradle, uv, C1, #258); sets the platform-baseline and read-only dependency-tool policy, with C3 and C4 confirmed by the operator |
 | [Memory Store timed waits that expire before the request clock](decisions/2026-11-25-memory-store-timed-wait-classification.md) | Clarifies ADR-042 and records the operator's approved early `MEMORY_TIMEOUT` classification at five #614 boundaries |
 | [Ordering/lifecycle/signals and queue decision](decisions/2026-10-27-ordering-lifecycle-signals-queue-contract.md) | Exact operator authority, accepted proposals, alternatives and scoped ADR-027 supersession |
 | [Evidence, 2026-09-30](decisions/2026-09-30-industry-context-cost-and-model-evidence.md) | Industry practice, OpenRouter controls, model catalog snapshot |
@@ -143,6 +144,7 @@ Live plans (each listed in the backlog's live plan registry):
 
 | Plan | What it is |
 |---|---|
+| [Plan 12.17: Memory M5a-1, dependency intelligence for Maven and Spring](superpowers/plans/2026-12-04-plan-12-17-memory-dependency-intelligence-implementation.md) | #836; Maven and Spring end to end: the Initializr probe, Gateway POM/BOM/compatibility routes, the dependency module, eight read-only deps.* tools, context inclusion, DEPS: directives, bounded read-only Chat rounds and /deps; M5a-2 (Gradle, uv, C1, #258) is unnumbered; scheduled by ADR-053, policy by ADR-056 |
 | [Idle client-MCP lifetime v3](superpowers/plans/2026-10-26-idle-mcp-suspension-main-port_v3.md) | #427; A-derived lifetime owner and idle renewal on main |
 | [Plan 11.7 v6: Zed resume](superpowers/plans/2026-07-29-plan-11-7-p11-feat-zed-resume-implementation_v6.md) | #240; durable ACP sessions, Zed resume and the offline #304 compatibility checkpoint. The v5 plan is archived. Its [adoption record](superpowers/reviews/2026-11-16-plan-11-7-v5-adoption-record.md) records the predecessor custody. |
 | [Plan 11.23: client-MCP runtime composition](superpowers/plans/2026-08-18-plan-11-23-p11-fu-20-client-mcp-runtime-composition.md) | Client-supplied MCP servers at runtime |
