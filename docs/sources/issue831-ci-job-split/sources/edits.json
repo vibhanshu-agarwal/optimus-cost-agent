@@ -1,0 +1,80 @@
+[
+  {
+    "file": "page-updates.json",
+    "document": "test",
+    "page": "7",
+    "old": "Use one identified full-suite dataset, including unloaded tracked production files from every top-level src/ package, regular or namespace. Focused datasets cannot substitute.",
+    "new": "Use one identified dataset, including unloaded tracked production files from every top-level src/ package, regular or namespace: a full-suite dataset locally, or in CI the combined dataset of the two product shards (ADR-052, ADR-055). Focused datasets cannot substitute, and one shard alone never decides a floor."
+  },
+  {
+    "file": "page-updates.json",
+    "document": "test",
+    "page": "7",
+    "old": "Implemented interface (cf9bb9d; present unchanged in purpose at 91fd64a):",
+    "new": "Implemented interface (the full-suite and report modes at cf9bb9d; the two CI modes at main `231563c`):"
+  },
+  {
+    "file": "page-updates.json",
+    "document": "test",
+    "page": "7",
+    "old": "--run-record <report.run.json> --groups tools/product-coverage-groups.json --report-json <report.json>\n```",
+    "new": "--run-record <report.run.json> --groups tools/product-coverage-groups.json --report-json <report.json>\ntools/check_product_coverage.py --run-product-suite product-1|product-2 --groups tools/product-coverage-groups.json --report-json <report.json>\ntools/check_product_coverage.py --combine-product <shard-evidence-folder> --groups tools/product-coverage-groups.json --report-json <report.json>\n```"
+  },
+  {
+    "file": "page-updates.json",
+    "document": "test",
+    "page": "7",
+    "old": "Exactly one mode is required. Run mode invokes",
+    "new": "Exactly one mode is required; the two CI modes are described below. Run mode (`--run-full-suite`, still the local full-suite command; ADR-020's serial full Windows run per delivered candidate stands) invokes"
+  },
+  {
+    "file": "page-updates.json",
+    "document": "test",
+    "page": "7",
+    "old": "CI (`.github/workflows/guardrails.yml`) runs `tools/check_product_coverage.py --run-full-suite` and then `tools.testing.coverage_products validate` against that export. ",
+    "new": ""
+  },
+  {
+    "file": "page-updates.json",
+    "document": "test",
+    "page": "7",
+    "old": "CI’s rows survive in the step log. JSON report upload is not implemented and is not a claimed retained artifact. No new Evidence Handoff tests are required for informational coverage.",
+    "new": "**CI at main `231563c` (ADR-052, ADR-054, ADR-055).** The required check `clean-environment-recheck` in `.github/workflows/guardrails.yml` is an aggregate over `static-checks`, `route`, `product-tests`, `product-coverage`, `tool-tests` and `documentary-tests`. `static-checks` runs on every route. `route` runs the base commit's `tools/ci_route.py`: a pull request is `documentary` only when every change is positively admitted; anything else, any classifier error and every push to main take the `full` route.\n\n- Full route: two `product-tests` shards each run `--run-product-suite product-N` with coverage, where the floors only inform, then `tools.testing.coverage_products validate` on their own run. `product-coverage` runs `--combine-product` on both shards' evidence and applies the floors once; it refuses anything but exactly the two shards, each passed on the combining commit and a clean checkout, with the dataset its record names. Three `tool-tests` shards run `pytest --no-cov --ci-job=tools-N` on the files `tests/ci-tool-job.txt` lists. In CI only the 80% group floors watch coverage.\n- Documentary route: `documentary-tests` runs the tests `tools/ci_route.py` lists for it and the `gates` profile. Coverage is not recomputed.\n- Aggregate: it passes only if every job the route requires succeeded and every job of the other route was skipped. On the full route it also checks that all five test jobs collected the same universe, that none selected nothing and that their selections add up to it.\n\nEach product and tool shard uploads per-test durations in its artifact. `product-coverage` uploads the combined gate report and coverage JSON. No new Evidence Handoff tests are required for informational coverage."
+  },
+  {
+    "file": "test-15-context-evidence.md",
+    "old": "Section 8A defines one complete coverage dataset,",
+    "new": "Section 8A defines one identified coverage dataset,"
+  },
+  {
+    "file": "test-15-context-evidence.md",
+    "old": "Coverage gates use full-suite data.",
+    "new": "Local coverage gates use full-suite data; CI decides the floors on the two product shards' combined data (§8A)."
+  },
+  {
+    "file": "test-16-capability-status.md",
+    "old": "does not close #248 or declare the Phase 1 agent generally working.",
+    "new": "does not close #248 or declare the Phase 1 agent generally working.\n\n## 16.2 CI job split evidence (2026-12-04)\n\nPR #830 (merge `bdffb61`) switched the required Linux check from one full-suite job to the split in §8A (#785; ADR-052, ADR-054, ADR-055). The figures below are reported from the #785 comment of 2026-12-04 (https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/785#issuecomment-7416820177); this successor did not measure them again.\n\n**How they were taken.** Before: the 22 most recent successful first-attempt `guardrails` runs created before PR #787 merged (2026-12-02T13:43:06Z), 12 on pull requests and 10 on pushes to main, run start to last update, queue time included. After: PR #830, main `bdffb61`, PR #834, and main `3a33594`, `9927ef5` and `65d14db`. Documentary: PR #833.\n\n| Case | Before #785 | After #785 | Saved per run |\n|---|---|---|---|\n| Pull request, full route | median 39 min (32 to 45; 12 runs) | median 10 min 48 s (10 min 07 s to 11 min 15 s; 6 runs, run start to finish) | about 28 min, 72% less |\n| Pull request, documents only | same 39 min | 3 min 39 s (1 run) | about 35 min, 91% less |\n| Push to main | median 41 min (32 to 45; 10 runs) | about 11 min (the same 6 runs, 4 of them on main) | about 30 min |\n\n**What the figures mean.** The test and audit fixes (PR #787 and its follow-ups) brought the single job down to 27 to 37 minutes; splitting it into parallel jobs (PR #830) took it from there to about 11 minutes. A pull request run plus its main run used to take about 80 minutes of CI clock time and now takes about 22. Three merges 29 seconds apart all finished within 11 minutes, none queued or cancelled. Runner time on the full route is roughly unchanged: the jobs of one run (PR #834) add up to about 41 runner-minutes, close to the old single job's 39 to 41, so the saving comes from running in parallel. A documents-only pull request uses about 6 runner-minutes.\n\n**Limits.** The slowest full run was 45 s under the 12-minute target. The documentary figure is one sample. Runner-minutes were added up for one full run only. The six after-runs include only two pull-request runs, so the first row's after figure is not a pull-request-only sample. These are run times, not test results or coverage values. ADR-020's serial full Windows run per delivered candidate still stands."
+  },
+  {
+    "file": "page-updates.json",
+    "document": "hld",
+    "page": "12",
+    "old": "Implemented and enforced in CI at 91fd64a: `tools/check_product_coverage.py --run-full-suite` with `tools/product-coverage-groups.json` (Optimus group, context_engine and optimus_model_policy at 80%; Evidence Handoff and the aggregate informational) followed by `tools.testing.coverage_products validate`. The commit hook",
+    "new": "Implemented and enforced in CI (checked at main `231563c`; ADR-052, ADR-054, ADR-055). `clean-environment-recheck` aggregates the jobs. The base commit's `tools/ci_route.py` gives a pull request the documentary or the full route; a push to main is full. Full route: two product shards with coverage, one combine job that applies the floors once (`tools/product-coverage-groups.json`: Optimus group, context_engine and optimus_model_policy at 80%; Evidence Handoff and the aggregate informational), and three tool shards without coverage. In CI only those 80% floors watch coverage. `--run-full-suite` stays the local full-suite command. The commit hook"
+  },
+  {
+    "file": "page-updates.json",
+    "document": "hld",
+    "page": "12",
+    "old": "Test Strategy v1.10 §8A governs; its retained coverage policy is unchanged.",
+    "new": "Test Strategy v1.12 §8A governs; the floors are unchanged."
+  },
+  {
+    "file": "page-updates.json",
+    "document": "hld",
+    "page": "13",
+    "old": "Coverage policy is authoritative in Test Strategy v1.10 §8A:",
+    "new": "Coverage policy is authoritative in Test Strategy v1.12 §8A:"
+  }
+]
