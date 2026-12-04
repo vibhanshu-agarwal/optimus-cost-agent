@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import http.client
+import socket
 import threading
 import time
 from collections.abc import Iterator
@@ -151,6 +151,11 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "100")
             self.end_headers()
             self.wfile.write(b"cut")
+        elif self.mode == "drip_head":
+            for byte in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"y" * 40:  # each receive returns quickly; the head never ends
+                self.wfile.write(bytes([byte]))
+                self.wfile.flush()
+                time.sleep(0.05)
         elif self.mode == "drip":
             self.send_response(200)
             self.send_header("Content-Length", "50")
@@ -177,11 +182,12 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[_Handler]]:
     port = httpd.server_address[1]
     asked: list[str] = []
 
-    def connect(host: str, _port: int, timeout: float) -> http.client.HTTPConnection:
+    def connect(host: str, timeout: float) -> socket.socket:
         asked.append(host)
-        return http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        return socket.create_connection(("127.0.0.1", port), timeout=timeout)
 
-    monkeypatch.setattr(df, "_connection", connect)
+    monkeypatch.setattr(df, "_connect", connect)
+    monkeypatch.setattr(df, "_TLS", False)
     Handler.asked = asked  # type: ignore[attr-defined]
     try:
         yield Handler
@@ -224,6 +230,14 @@ def test_a_drip_stops_at_the_deadline(server) -> None:
     with pytest.raises(df.FetchStop, match="deadline"):
         df.HttpsTransport().exchange(_get(), deadline=time.monotonic() + 0.6)
     assert time.monotonic() - started < 2.0
+
+
+def test_a_dripped_reply_head_stops_at_the_deadline(server) -> None:
+    server.mode = "drip_head"
+    started = time.monotonic()
+    with pytest.raises(df.FetchStop, match="deadline"):
+        df.HttpsTransport().exchange(_get(), deadline=time.monotonic() + 0.6)
+    assert time.monotonic() - started < 1.5  # the head alone would take about 2.8 s
 
 
 def test_central_paths_and_sidecars() -> None:

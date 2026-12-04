@@ -71,7 +71,7 @@ unchanged, to [Archived moved plans](#archived-moved-plans).
 
 | Plan | State | Backlog owner | Next gate |
 |---|---|---|---|
-| [Plan 12.17 memory M5a-1, dependency intelligence for Maven and Spring](2026-12-04-plan-12-17-memory-dependency-intelligence-implementation.md) | — | — | [#836](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/836) |
+| [Plan 12.17 memory M5a-1, dependency intelligence for Maven and Spring](2026-12-04-plan-12-17-memory-dependency-intelligence-implementation_v2.md) | — | — | [#836](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/836) |
 | [Plan 11.32 — work-status Bugs table](2026-11-03-plan-11-32-work-status-bugs.md) | — | — | [#354](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/354) |
 | [Idle client-MCP lifetime v3](2026-10-26-idle-mcp-suspension-main-port_v3.md) | — | — | [#427](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/427) |
 | [Ordering/lifecycle/signals and queue](2026-10-27-ordering-lifecycle-signals-queue-plan.md) | — | — | [#302](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/302) |

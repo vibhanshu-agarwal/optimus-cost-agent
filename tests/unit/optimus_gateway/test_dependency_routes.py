@@ -332,6 +332,16 @@ def test_a_past_deadline_is_refused_before_any_reservation(rig: Rig) -> None:
     assert rig.open()[0] == 200
 
 
+def test_a_request_deadline_beyond_the_run_deadline_is_refused_before_any_send(rig: Rig) -> None:
+    assert rig.open()[0] == 200  # the run ends at clock + 600 s
+    late = dr.format_utc(rig.clock[0] + 600_001)
+    status, reply = rig.model("com.fasterxml.jackson.core", "jackson-core", "2.20.0", deadline_utc=late)
+    assert (status, reply["rule_id"]) == (403, "deadline_beyond_run")
+    assert rig.transport.calls == [] and _run(rig)["ops"] == "0"
+    on_time = dr.format_utc(rig.clock[0] + 600_000)
+    assert rig.model("com.fasterxml.jackson.core", "jackson-core", "2.20.0", deadline_utc=on_time)[1]["status"] == "verified"
+
+
 def test_an_open_is_never_replayed_and_a_fresh_open_id_cannot_renew_a_run(rig: Rig) -> None:
     assert rig.open()[0] == 200
     assert rig.open()[1]["rule_id"] == "replayed"
@@ -604,3 +614,130 @@ def test_a_stored_body_that_no_longer_hashes_to_its_key_is_replaced_on_the_next_
     client.set(f"odeps:v1:pom:{digest}", "not base64!")  # damaged before the first fill
     assert cache.fill_pom("org.springframework.boot", "spring-boot", "4.1.3", BOOT) == "filled"
     assert cache.immutable_pom("org.springframework.boot", "spring-boot", "4.1.3") == BOOT
+
+
+CAPABILITIES = json.dumps({"bootVersion": {"values": [{"id": "4.1.3"}]}, "dependencies": {"values": []}}).encode()
+DEPENDENCIES = json.dumps({"bootVersion": "4.1.3", "dependencies": {}}).encode()
+SPRING_ROOT, SPRING_DEPS = "https://start.spring.io/", "https://start.spring.io/dependencies?bootVersion=4.1.3"
+
+
+def _spring(rig: Rig) -> dict:
+    body = {"action": "spring", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "boot_version": "4.1.3"}
+    status, reply = rig.post(MAVEN_ROUTE, body)
+    assert status == 200
+    return reply["replies"]
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "dependencies"),
+    [
+        (b'{"error": "maintenance"}', DEPENDENCIES),  # a JSON object, but not the metadata
+        (CAPABILITIES, json.dumps({"bootVersion": "3.5.0", "dependencies": {}}).encode()),  # another Boot version
+        (CAPABILITIES, b'{"bootVersion": "4.1.3", "dependencies": []}'),
+    ],
+)
+def test_a_spring_reply_of_the_wrong_shape_is_unknown_and_never_cached(rig: Rig, capabilities: bytes, dependencies: bytes) -> None:
+    rig.transport.inner = FixtureTransport.controls(
+        [("GET", SPRING_ROOT, None, 200, capabilities), ("GET", SPRING_DEPS, None, 200, dependencies)], label="spring shapes"
+    )
+    assert rig.open()[0] == 200
+    replies = _spring(rig)
+    assert {name: reply["status"] for name, reply in replies.items()} != {"capabilities": "observed", "dependencies": "observed"}
+    assert all(reply.get("reason") == "invalid_reply" for reply in replies.values() if reply["status"] == "unknown")
+    _spring(rig)
+    assert len(rig.transport.calls) == 3  # the valid one came from the cache; the invalid one was sent again
+
+
+def test_an_osv_batch_with_an_invalid_slot_is_answered_but_never_cached(rig: Rig) -> None:
+    request = json.dumps(
+        {"queries": [dr._osv_package("org.springframework.boot", "spring-boot", "4.1.3")]}, sort_keys=True, separators=(",", ":")
+    ).encode("ascii")
+    reply = json.dumps({"results": [{"vulns": [{"id": "bad id with spaces"}]}]}).encode()
+    rig.transport.inner = FixtureTransport.controls([("POST", "https://api.osv.dev/v1/querybatch", request, 200, reply)], label="osv")
+    assert rig.open()[0] == 200
+    body = {
+        "action": "osv_batch",
+        "run_id": "a" * 32,
+        "deadline_utc": dr.format_utc(rig.clock[0] + 5_000),
+        "identities": [{"group": "org.springframework.boot", "artifact": "spring-boot", "version": "4.1.3"}],
+    }
+    for _ in range(2):
+        status, answer = rig.post(ADVISORY_ROUTE, body)
+        assert (status, answer["status"], answer["results"]) == (200, "observed", [{"invalid": True}])
+    assert len(rig.transport.calls) == 2
+
+
+@pytest.mark.parametrize(("age_ms", "cached"), [(25 * 3_600_000, False), (1_000, True)])
+def test_a_replayed_fact_keeps_its_capture_time_and_expires_from_it(rig: Rig, tmp_path, age_ms: int, cached: bool) -> None:
+    captured = dr.format_utc(rig.clock[0] - age_ms)
+    rows = []
+    for n, (url, data) in enumerate(((SPRING_ROOT, CAPABILITIES), (SPRING_DEPS, DEPENDENCIES)), start=1):
+        digest = hashlib.sha256(data).hexdigest()
+        (tmp_path / digest).write_bytes(data)
+        rows.append(
+            {
+                "method": "GET",
+                "url": url,
+                "status": 200,
+                "body_path": digest,
+                "body_sha256": "hex:" + digest,
+                "n": n,
+                "started_utc": captured[:-1] + "000Z",
+            }
+        )
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({"schema": "plan12-memory-m5a.corpus-index.v1", "exchanges": rows}), encoding="utf-8")
+    rig.transport.inner = FixtureTransport.from_corpus(index, tmp_path)
+    assert rig.open()[0] == 200
+    replies = _spring(rig)
+    assert {reply["observed_utc"] for reply in replies.values()} == {captured}  # the capture's time, not the replay's
+    _spring(rig)
+    assert len(rig.transport.calls) == (2 if cached else 4)  # a fact older than its 24 h ceiling is never recorded
+
+
+def test_an_open_lost_after_its_commit_keeps_its_reservation_and_no_fresh_open_renews_it(rig: Rig) -> None:
+    rig.scripts.fail_after_commit = True
+    status, reply = rig.open()
+    assert (status, reply["rule_id"]) == (503, "STATE_UNAVAILABLE")
+    rig.scripts.fail_after_commit = False
+    assert rig.open()[1]["rule_id"] == "replayed"
+    assert rig.open(open_id="d" * 32)[1]["rule_id"] == "replayed"
+    assert rig.transport.calls == []
+
+
+def test_a_cancel_during_a_started_request_stops_every_later_send(rig: Rig) -> None:
+    assert rig.open()[0] == 200
+    inner = rig.transport.inner
+
+    class Cancelling:
+        def exchange(self, destination: Destination, *, deadline: float) -> Reply:
+            _run(rig)["cancelled"] = "1"  # the cancel commits while the POM request is on the wire
+            return inner.exchange(destination, deadline=deadline)
+
+    rig.transport.inner = Cancelling()  # type: ignore[assignment]
+    status, reply = rig.model("com.fasterxml.jackson.core", "jackson-core", "2.20.0")
+    assert (status, reply["rule_id"], reply["sends"]) == (403, "cancelled", 1)  # the admitted attempt settles once
+    assert len(rig.transport.calls) == 1  # the sidecar, a later send, never starts
+    assert rig.routes.cache.immutable_pom("com.fasterxml.jackson.core", "jackson-core", "2.20.0") is None
+
+
+def test_at_the_last_operation_eight_concurrent_reads_charge_it_once(rig: Rig) -> None:
+    assert rig.open()[0] == 200
+    cap = POLICY.max_calls_per_run
+    _run(rig)["ops"] = str(cap - 1)
+    results: list[tuple[int, dict]] = []
+    start = threading.Barrier(8)
+
+    def read() -> None:
+        start.wait()
+        results.append(rig.model("com.fasterxml.jackson.core", "jackson-core", "2.20.0"))
+
+    threads = [threading.Thread(target=read) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert len(results) == 8 and _run(rig)["ops"] == str(cap)
+    assert sum(status == 200 and reply["source"] == "central" for status, reply in results) == 1
+    assert {reply.get("rule_id") for status, reply in results if status != 200} <= {"ops_cap"}
+    assert len(rig.transport.calls) == 2  # one POM and its sidecar

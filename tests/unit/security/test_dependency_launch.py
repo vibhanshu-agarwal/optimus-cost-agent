@@ -42,9 +42,9 @@ def test_the_launchers_sign_the_keyed_fingerprint_only_when_the_policy_is_on() -
 
 
 @pytest.mark.usefixtures("isolated_windows_known_folders")
-def test_the_launch_gate_binds_the_projection_and_refuses_a_malformed_policy(tmp_path, tmp_path_factory) -> None:
+def test_the_launch_gate_binds_the_projection_and_turns_a_malformed_policy_off_visibly(tmp_path, tmp_path_factory) -> None:
     from optimus.acp.launch_approvals import KeyringApprovalStore
-    from optimus.acp.launch_gate import LaunchGateError, resolve_launch_candidate
+    from optimus.acp.launch_gate import resolve_launch_candidate
     from optimus.acp.launch_policy import LaunchEnvironmentSnapshot
     from optimus.acp.operator_paths import resolve_authorized_operator_paths
     from optimus.acp.trusted_paths import resolve_workspace_security_state
@@ -79,7 +79,8 @@ def test_the_launch_gate_binds_the_projection_and_refuses_a_malformed_policy(tmp
     [row] = [row for row in bound.display_rows if row.name == dp.SECURITY_LITERAL_NAME]
     assert row.decision == "requires exact approval"
 
-    with pytest.raises(LaunchGateError) as refused:
-        candidate({**POLICY, dp.MAX_CALLS_PER_RUN: "321"})
-    assert refused.value.code == "DEPENDENCY_POLICY_INVALID"
-    assert "321" not in str(refused.value)  # the reason names the setting, never its value
+    malformed = candidate({**POLICY, dp.MAX_CALLS_PER_RUN: "321"})  # the plan: malformed means off, and the launch goes on
+    assert dp.SECURITY_LITERAL_NAME not in malformed.security_literals
+    [row] = [row for row in malformed.display_rows if row.name == dp.SECURITY_LITERAL_NAME]
+    assert row.display_value.startswith("off (malformed") and row.decision == "off: the dependency policy is malformed"
+    assert "321" not in row.display_value + row.decision  # the reason names the setting, never its value

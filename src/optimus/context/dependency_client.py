@@ -17,6 +17,7 @@ Errors carry fixed codes only; the bearer and proof never reach a message or a r
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import secrets
@@ -25,6 +26,17 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
+from context_engine.dependency import ClosureSession, ModelUnavailable
+from context_engine.maven_model import (
+    Coordinate,
+    CoordinateRejected,
+    PomModel,
+    PomRejected,
+    check_artifact,
+    check_group,
+    coordinate,
+    project_pom,
+)
 from optimus.config.gateway import OptimusGatewaySettings
 from optimus.guardrails.permissions import ExecutionMode, ToolSurface
 from optimus.guardrails.pre_tool import PreToolGuard, PreToolRequest
@@ -47,6 +59,7 @@ CONCURRENT_REQUESTS = 8
 MAX_REPLY_BYTES = 4 * 1024 * 1024  # a spring reply carries two documents of up to 1 MiB each, base64-encoded in JSON
 Origin = Literal["listed", "verified_central", "direct"]
 _IDENTITY_ACTIONS = frozenset({"model", "publication", "osv_batch", "osv_query"})
+_AWAITED = "dependency.awaiting_verified_model"
 Phase = Literal["automatic", "explicit"]
 _RULE = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
@@ -155,7 +168,9 @@ class DependencyRun:
         self._explicit_left = EXPLICIT_SECONDS
         self._explicit_in_flight = 0
         self._explicit_since = 0.0
-        self._verified: set[tuple[str, str, str]] = set()
+        self._provenance = _Provenance()
+        self._grants: dict[str, tuple[str, str]] = {}
+        self._anchor = (client._wall_ms(), client._monotonic())
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(CONCURRENT_REQUESTS)
         self._cancelled = False
@@ -166,7 +181,8 @@ class DependencyRun:
         return self._cancelled
 
     def _wall(self, deadline: float) -> str:
-        return format_utc(self._client._wall_ms() + int((deadline - self._client._monotonic()) * 1000))
+        wall, mono = self._anchor
+        return format_utc(wall + int((deadline - mono) * 1000))
 
     def open(self) -> None:
         deadline = min(self._run_deadline, self._client._monotonic() + OPEN_SECONDS)
@@ -181,17 +197,25 @@ class DependencyRun:
         *,
         phase: Phase,
         origin: Origin | None = None,
-        via: tuple[str, str, str] | None = None,
+        grant: str | None = None,
     ) -> dict[str, Any]:
         """One dependency action (not ``open``) under ``phase``'s allowance. Raises `DependencyStop` to refuse or discard.
 
-        An identity-bearing action needs the host's origin decision (design F1), checked here before any request:
-        ``listed`` (every group publicly listed), ``verified_central`` (``via`` names a model this run received verified,
-        whose bytes declared the identity) or ``direct`` (the strict `/deps` command, when the policy allows it). OSV
-        identities must each be listed or verified in this run. Anything else is not looked up."""
+        An identity-bearing action needs the host's origin decision (design F1), checked here before any request, after
+        the host's own grammar check of the whole selector and the private deny:
+
+        - ``listed``: the group is publicly listed;
+        - ``verified_central``: walking this run's registered roots (`register_closure`) over the models it received
+          verified needs exactly this model next, so the parents, imported BOMs, management and workspace overrides
+          decide the identity and version, never the caller (Codex CP1 1);
+        - ``direct``: a one-use ``grant`` from `grant_direct` for exactly this action and selector, issued by the strict
+          `/deps` command when the policy allows direct coordinates.
+
+        OSV identities must each be listed or resolved in this run's closure (or carry a direct grant); `osv_admissible`
+        filters a batch before it is formed. Anything else is not looked up."""
         if action in {"open", "cancel"}:
             raise DependencyStop("dependency.action_reserved")
-        self._admit(action, fields, origin, via)
+        self._admit(action, fields, origin, grant)
         if phase == "automatic":
             return self._remember(action, fields, self._send(route, action, fields, self._automatic_deadline))
         # The explicit allowance is spent by the union of explicit work in flight: reads that overlap share one window.
@@ -210,40 +234,110 @@ class DependencyRun:
                     spent = self._client._monotonic() - self._explicit_since
                     self._explicit_left = max(0.0, self._explicit_left - spent)
 
-    def _admit(self, action: str, fields: Mapping[str, Any], origin: Origin | None, via: tuple[str, str, str] | None) -> None:
+    def register_closure(self, roots: tuple[Coordinate, ...], workspace: Mapping[Coordinate, bytes] | None = None) -> None:
+        """Register the roots this run resolves, with the host's own local workspace descriptors (never fetched). Only
+        what the walk from these roots needs next is ``verified_central``; a root itself never is."""
+        local = {}
+        for identity, data in (workspace or {}).items():
+            try:
+                local[identity] = project_pom(data)
+            except PomRejected:
+                raise DependencyStop("dependency.workspace_rejected") from None
+        with self._lock:
+            self._provenance.register(roots, local)
+
+    def grant_direct(self, action: str, fields: Mapping[str, Any]) -> str:
+        """A one-use grant for the strict `/deps` command's one parsed action and selector (Task 5 issues it)."""
+        if not self._binding.policy.allow_direct_coordinate:
+            raise DependencyStop("dependency.direct_disabled")
+        token = secrets.token_hex(16)
+        with self._lock:
+            self._grants[token] = (action, _selector(action, fields))
+        return token
+
+    def osv_admissible(self, identities: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+        """The identities of a prospective OSV batch this run may send: well-formed, not private, and listed or resolved."""
+        return [item for item in identities if self._osv_known(item)]
+
+    def _admit(self, action: str, fields: Mapping[str, Any], origin: Origin | None, grant: str | None) -> None:
         if action not in _IDENTITY_ACTIONS:
             return
-        policy = self._binding.policy
+        if grant is not None or origin == "direct":
+            self._spend_grant(action, fields, grant)  # refuses unless this grant names exactly this action and selector
+            if action in {"osv_batch", "osv_query"} or self._selector_ok(action, fields):
+                return
+            raise DependencyStop("dependency.origin_unknown")
         if action in {"osv_batch", "osv_query"}:
             items = fields.get("identities") if action == "osv_batch" else [fields.get("identity")]
-            if not isinstance(items, list) or not all(self._known(item) for item in items):
+            if not isinstance(items, list) or not items or not all(self._osv_known(item) for item in items):
                 raise DependencyStop("dependency.origin_unknown")
             return
-        group = fields.get("group")
-        if not isinstance(group, str) or policy.private_denies(group):
+        if not self._selector_ok(action, fields):
             raise DependencyStop("dependency.origin_unknown")
-        if origin == "listed" and policy.publicly_listed(group):
+        policy = self._binding.policy
+        if origin == "listed" and policy.publicly_listed(fields["group"]):
             return
-        if origin == "direct" and policy.allow_direct_coordinate:
-            return
-        with self._lock:
-            verified = via is not None and via in self._verified
-        if origin == "verified_central" and verified:
-            return
+        if origin == "verified_central" and action == "model":
+            target = coordinate(fields["group"], fields["artifact"], fields["version"])
+            with self._lock:
+                if self._provenance.awaited(target):
+                    return
         raise DependencyStop("dependency.origin_unknown")
 
-    def _known(self, item: object) -> bool:
-        if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in ("group", "artifact", "version")):
+    def _selector_ok(self, action: str, fields: Mapping[str, Any]) -> bool:
+        """The host's own grammar check of the whole selector, and the private deny, before any origin."""
+        try:
+            group = check_group(fields.get("group"))  # type: ignore[arg-type]
+            check_artifact(fields.get("artifact"))  # type: ignore[arg-type]
+            if action == "model":
+                coordinate(group, fields["artifact"], fields.get("version"))  # type: ignore[arg-type]
+        except CoordinateRejected, TypeError:
             return False
-        if self._binding.policy.publicly_listed(item["group"]):
+        return not self._binding.policy.private_denies(group)
+
+    def _osv_known(self, item: object) -> bool:
+        if not isinstance(item, dict) or set(item) != {"group", "artifact", "version"}:
+            return False
+        try:
+            identity = coordinate(item["group"], item["artifact"], item["version"])
+        except CoordinateRejected, TypeError:
+            return False
+        policy = self._binding.policy
+        if policy.private_denies(identity.group):
+            return False
+        if policy.publicly_listed(identity.group):
             return True
         with self._lock:
-            return (item["group"], item["artifact"], item["version"]) in self._verified
+            return self._provenance.resolved(identity)
+
+    def _spend_grant(self, action: str, fields: Mapping[str, Any], grant: str | None) -> None:
+        with self._lock:
+            granted = self._grants.pop(grant, None) if grant is not None else None  # spent even when it does not match
+        if granted is None or granted != (action, _selector(action, fields)):
+            raise DependencyStop("dependency.origin_unknown")
+        if action in {"osv_batch", "osv_query"}:
+            items = fields.get("identities") if action == "osv_batch" else [fields.get("identity")]
+            if not isinstance(items, list) or not items or not all(self._osv_grammar(item) for item in items):
+                raise DependencyStop("dependency.origin_unknown")
+
+    def _osv_grammar(self, item: object) -> bool:
+        if not isinstance(item, dict) or set(item) != {"group", "artifact", "version"}:
+            return False
+        try:
+            identity = coordinate(item["group"], item["artifact"], item["version"])
+        except CoordinateRejected, TypeError:
+            return False
+        return not self._binding.policy.private_denies(identity.group)
 
     def _remember(self, action: str, fields: Mapping[str, Any], reply: dict[str, Any]) -> dict[str, Any]:
-        if action == "model" and reply.get("status") == "verified":
+        if action == "model" and reply.get("status") == "verified" and isinstance(reply.get("body_b64"), str):
+            try:
+                identity = coordinate(fields["group"], fields["artifact"], fields["version"])
+                model = project_pom(base64.b64decode(reply["body_b64"], validate=True))
+            except CoordinateRejected, PomRejected, ValueError:
+                return reply  # not usable as provenance; the reply itself stands
             with self._lock:
-                self._verified.add((str(fields["group"]), str(fields["artifact"]), str(fields["version"])))
+                self._provenance.add(identity, model)
         return reply
 
     def cancel(self) -> None:
@@ -317,6 +411,68 @@ class DependencyRun:
                 post = self._client._post_factory(self._client._settings, timeout=RUN_SECONDS, path=route, max_reply_bytes=MAX_REPLY_BYTES)
                 self._posts[route] = post
         return post
+
+
+def _selector(action: str, fields: Mapping[str, Any]) -> str:
+    """The canonical selector a direct grant names: the action's fields without the cache switch."""
+    return json.dumps({k: v for k, v in fields.items() if k != "cache_only"}, sort_keys=True, separators=(",", ":"), default=str)
+
+
+class _Provenance:
+    """Which models this run's closure needs next (``verified_central``) and which identities it has resolved (OSV).
+
+    The answer is Task 1's walker over the registered roots, reading only the host's workspace descriptors and the models
+    this run received verified; a model it cannot read yet is a frontier stop with `_AWAITED`. One `ClosureSession` per
+    run keeps the work proportional to what changed. Callers hold the run's lock."""
+
+    def __init__(self) -> None:
+        self._roots: tuple[Coordinate, ...] = ()
+        self._local: dict[Coordinate, PomModel] = {}
+        self._verified: dict[Coordinate, PomModel] = {}
+        self._session = ClosureSession(self._read)
+        self._stale = False
+        self._awaited: frozenset[Coordinate] = frozenset()
+        self._resolved: frozenset[Coordinate] = frozenset()
+
+    def _read(self, identity: Coordinate) -> PomModel:
+        model = self._local.get(identity) or self._verified.get(identity)
+        if model is None:
+            raise ModelUnavailable(_AWAITED)
+        return model
+
+    def register(self, roots: tuple[Coordinate, ...], local: Mapping[Coordinate, PomModel]) -> None:
+        self._roots = tuple(dict.fromkeys((*self._roots, *roots)))
+        self._local.update(local)
+        self._session = ClosureSession(self._read)  # local descriptors changed what earlier reads would have returned
+        self._stale = True
+
+    def add(self, identity: Coordinate, model: PomModel) -> None:
+        if identity not in self._verified:
+            self._verified[identity] = model
+            self._stale = True
+
+    def _refresh(self) -> None:
+        if not self._stale:
+            return
+        result = self._session.walk(self._roots)
+        awaited = set()
+        for stop in result.frontier:
+            if stop.reason == _AWAITED:
+                try:
+                    awaited.add(coordinate(*stop.subject.split(":")))
+                except CoordinateRejected, TypeError:
+                    continue
+        self._awaited = frozenset(awaited - set(self._roots))
+        self._resolved = frozenset(result.nodes)
+        self._stale = False
+
+    def awaited(self, identity: Coordinate) -> bool:
+        self._refresh()
+        return identity in self._awaited
+
+    def resolved(self, identity: Coordinate) -> bool:
+        self._refresh()
+        return identity in self._resolved
 
 
 __all__ = ["DependencyClient", "DependencyRun", "DependencyStop", "launch_binding"]

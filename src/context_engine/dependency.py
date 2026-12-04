@@ -348,31 +348,43 @@ def walk_maven_closure(
 
     Roots are independent projects that share only the reader's verified models: conflicts are judged per root.
     """
-    walker = _Walker(read_model)
-    nodes: dict[Coordinate, None] = {}
-    edges: dict[Edge, None] = {}
-    conflicts: list[Conflict] = []
-    frontier: list[FrontierStop] = []
-    notes: list[str] = []
-    pruned: dict[Coordinate, None] = {}
-    for root in roots:
-        part = _walk_root(walker, root, active_profiles)
-        nodes.update(dict.fromkeys(part.nodes))
-        edges.update(dict.fromkeys(part.edges))
-        conflicts += part.conflicts
-        frontier += part.frontier
-        notes += part.notes
-        pruned.update(dict.fromkeys(part.pruned))
-    return ClosureResult(
-        roots=roots,
-        nodes=tuple(nodes),
-        edges=tuple(edges),
-        conflicts=tuple(conflicts),
-        frontier=tuple(dict.fromkeys(frontier)),
-        models_read=tuple(walker.order),
-        notes=tuple(dict.fromkeys(notes)),
-        pruned=tuple(identity for identity in pruned if identity not in nodes),
-    )
+    return ClosureSession(read_model).walk(roots, active_profiles=active_profiles)
+
+
+class ClosureSession:
+    """Repeated walks over a growing set of verified models. Each walk reuses the models and effective views already
+    computed: only successes are kept, and a verified model never changes, so a later walk sees exactly what a fresh
+    one would. A read the reader cannot serve yet stops that branch, as in a single walk."""
+
+    def __init__(self, read_model: ModelReader) -> None:
+        self._walker = _Walker(read_model)
+
+    def walk(self, roots: tuple[Coordinate, ...], *, active_profiles: frozenset[str] = frozenset()) -> ClosureResult:
+        walker = self._walker
+        nodes: dict[Coordinate, None] = {}
+        edges: dict[Edge, None] = {}
+        conflicts: list[Conflict] = []
+        frontier: list[FrontierStop] = []
+        notes: list[str] = []
+        pruned: dict[Coordinate, None] = {}
+        for root in roots:
+            part = _walk_root(walker, root, active_profiles)
+            nodes.update(dict.fromkeys(part.nodes))
+            edges.update(dict.fromkeys(part.edges))
+            conflicts += part.conflicts
+            frontier += part.frontier
+            notes += part.notes
+            pruned.update(dict.fromkeys(part.pruned))
+        return ClosureResult(
+            roots=roots,
+            nodes=tuple(nodes),
+            edges=tuple(edges),
+            conflicts=tuple(conflicts),
+            frontier=tuple(dict.fromkeys(frontier)),
+            models_read=tuple(walker.order),
+            notes=tuple(dict.fromkeys(notes)),
+            pruned=tuple(identity for identity in pruned if identity not in nodes),
+        )
 
 
 def _walk_root(walker: _Walker, root: Coordinate, active_profiles: frozenset[str]) -> ClosureResult:

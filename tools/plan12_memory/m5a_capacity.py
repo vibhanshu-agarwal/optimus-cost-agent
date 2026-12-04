@@ -6,8 +6,15 @@ cache, sidecar check), and the captured corpus as the only transport (`FixtureTr
 refused, never fetched). The Gateway's own run record supplies the charged operations and physical sends. Runs use the
 plan's hard ceilings, so a run that reaches one is reported as cut and its counts are only lower bounds.
 
-Not replayed, and stated as such in the output: OSV (the corpus holds no POST bodies), publication lists and Initializr
-replies (the cases' host does not exist until Tasks 4-5). Their charge is added from the plan's operation shapes.
+Every model read passes the host's real origin decision under the recommended first opt-in policy (Boot and Cloud
+public, no private group, direct coordinates allowed for `/deps`): a workspace descriptor is local and never fetched; a
+pinned root is ``listed`` when its group is public and otherwise a one-use ``direct`` grant (the `/deps` path); every
+other model is ``verified_central``, admitted only because the run's registered closure needs exactly it next.
+
+Replayed through the routes as well: the Spring operation (both Initializr replies) and the one publication list the
+corpus holds (Spring Cloud's). Derived, and stated as such in the output: the second publication list (the corpus has
+no second one) and OSV (the corpus holds no POST request bodies, so OSV comes from the admissible component count).
+Retries and OSV continuation pages are excluded: a complete cold replay has neither.
 
 The proposed caps are ``min(ceiling, ceil(1.25 × the largest complete cold run))`` per counter; the operator approves
 them at CP1. No live send and no gold file is involved.
@@ -31,10 +38,10 @@ from typing import Any
 
 from pydantic import SecretStr
 
-from context_engine.dependency import ModelUnavailable, walk_maven_closure
+from context_engine.dependency import ClosureSession, ModelUnavailable
 from context_engine.maven_model import Coordinate, PomModel, parse_coordinate, project_pom
 from optimus.config.gateway import OptimusGatewaySettings
-from optimus.context.dependency_client import DependencyClient, DependencyRun, DependencyStop
+from optimus.context.dependency_client import DependencyClient, DependencyRun, DependencyStop, Origin
 from optimus.guardrails.permissions import ExecutionMode
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus_gateway import dependency_routes as dr
@@ -56,7 +63,7 @@ _POLICY = parse_policy(
     {
         "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
         "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev",
-        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework,org.springframework.boot,org.springframework.cloud",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,org.springframework.cloud",  # .env.gateway.example
         "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "none",
         "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "true",
         "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": str(MAX_CALLS_CEILING),
@@ -64,9 +71,10 @@ _POLICY = parse_policy(
     }
 )
 # Per project, beyond its models (plan §sizing): two publication lists, one Spring operation (two Initializr replies), and
-# OSV in batches of at most 24 identities, one operation and one send each.
-_PUBLICATION = {"operations": 2, "sends": 2}
-_SPRING = {"operations": 1, "sends": 2}
+# OSV in batches of at most 24 identities, one operation and one send each. Spring and the first list are replayed.
+_PUBLICATION_REPLAYED = ("org.springframework.cloud", "spring-cloud-dependencies")
+_PUBLICATION_DERIVED = {"operations": 1, "sends": 1}
+_BOOT = "4.1.3"
 
 
 class _Replay:
@@ -125,46 +133,58 @@ class _Replay:
             started = time.monotonic()
             run = client.open_run(session_id="capacity", mode=ExecutionMode.AGENT)
             run._explicit_left = math.inf  # measurement only: counts, not the 30 s allowance, decide this run
+            run.register_closure((root,), workspace)
             stops: list[str] = []
-            result = walk_maven_closure((root,), lambda identity: _read(run, workspace, identity, stops))
+            origins: dict[str, int] = {}
+            result = ClosureSession(lambda identity: _read(run, root, workspace, identity, stops, origins)).walk((root,))
+            after_models = dict(scripts.hashes[next(iter(scripts.hashes))])
+            spring = run.call(MAVEN_ROUTE, "spring", {"boot_version": _BOOT}, phase="explicit")
+            group, artifact = _PUBLICATION_REPLAYED
+            publication = run.call(MAVEN_ROUTE, "publication", {"group": group, "artifact": artifact}, phase="explicit", origin="listed")
+            admissible = run.osv_admissible(
+                [{"group": node.group, "artifact": node.artifact, "version": node.version} for node in result.nodes]
+            )
             seconds = time.monotonic() - started
         finally:
             server.shutdown()
             server.server_close()
             thread.join(5)
         [record] = scripts.hashes.values()
-        models = int(record["ops"])
-        sends = int(record["sends"])
-        components = len(result.nodes)
+        operations, sends = int(record["ops"]), int(record["sends"])
+        components = len(admissible)
         osv = math.ceil(components / OSV_BATCH)
         cut = any(reason.endswith("_cap") for reason in stops)
+        observed = all(reply["status"] == "observed" for reply in spring["replies"].values()) and publication["status"] == "observed"
         return {
             "root": str(root),
             "replayed": {
-                "model_operations": models,
-                "model_sends": sends,
+                "model_operations": int(after_models["ops"]),
+                "model_sends": int(after_models["sends"]),
+                "operations": operations,  # models, the Spring operation and the replayed publication list
+                "sends": sends,
                 "models_read": len(result.models_read),
+                "origins": dict(sorted(origins.items())),
+                "spring_and_publication_observed": observed,
                 "seconds": round(seconds, 2),
             },
-            "nodes": components,
+            "nodes": len(result.nodes),
             "frontier": sorted({f.reason for f in result.frontier}),
-            "complete_replay": not cut and not stops,
+            "complete_replay": not cut and not stops and observed,
             "stops": sorted(set(stops)),
             "derived": {
-                "publication": _PUBLICATION,
-                "spring": _SPRING,
-                "osv": {"operations": osv, "sends": osv, "identities": components},
+                "publication": _PUBLICATION_DERIVED,
+                "osv": {"operations": osv, "sends": osv, "admissible_identities": components},
             },
-            # OSV in batches of 24 (the primary shape), and one query per component (the per-identity fallback).
-            "cold_total": _total(models, sends, osv),
-            "cold_total_singleton_osv": _total(models, sends, components),
+            # OSV in batches of 24 (the primary shape), and one query per admissible component (the per-identity fallback).
+            "cold_total": _total(operations, sends, osv),
+            "cold_total_singleton_osv": _total(operations, sends, components),
         }
 
 
-def _total(models: int, sends: int, osv: int) -> dict[str, int]:
+def _total(operations: int, sends: int, osv: int) -> dict[str, int]:
     return {
-        "operations": models + _PUBLICATION["operations"] + _SPRING["operations"] + osv,
-        "sends": sends + _PUBLICATION["sends"] + _SPRING["sends"] + osv,
+        "operations": operations + _PUBLICATION_DERIVED["operations"] + osv,
+        "sends": sends + _PUBLICATION_DERIVED["sends"] + osv,
     }
 
 
@@ -179,13 +199,29 @@ def _caps(runs: list[dict[str, Any]], shape: str) -> dict[str, dict[str, int]]:
     }
 
 
-def _read(run: DependencyRun, workspace: Mapping[Coordinate, bytes], identity: Coordinate, stops: list[str]) -> PomModel:
+def _read(
+    run: DependencyRun,
+    root: Coordinate,
+    workspace: Mapping[Coordinate, bytes],
+    identity: Coordinate,
+    stops: list[str],
+    origins: dict[str, int],
+) -> PomModel:
     if identity in workspace:
+        origins["local"] = origins.get("local", 0) + 1
         return project_pom(workspace[identity])  # a generated workspace descriptor is local, never fetched
     fields = {"group": identity.group, "artifact": identity.artifact, "version": identity.version, "cache_only": False}
+    grant = None
+    origin: Origin
+    if identity != root:
+        origin = "verified_central"  # the registered closure needs exactly this model next
+    elif run._binding.policy.publicly_listed(identity.group):
+        origin = "listed"
+    else:
+        origin, grant = "direct", run.grant_direct("model", fields)  # the strict `/deps` command's one exact lookup
+    origins[origin] = origins.get(origin, 0) + 1
     try:
-        origin = "listed" if run._binding.policy.publicly_listed(identity.group) else "direct"
-        reply = run.call(MAVEN_ROUTE, "model", fields, phase="explicit", origin=origin)
+        reply = run.call(MAVEN_ROUTE, "model", fields, phase="explicit", origin=origin, grant=grant)
     except DependencyStop as stop:
         stops.append(stop.reason)
         raise ModelUnavailable(stop.reason) from None
@@ -225,8 +261,20 @@ def measure(index_path: Path, kit: Path) -> dict[str, Any]:
         "batched_osv": _caps(complete, "cold_total"),
         "singleton_osv": _caps(complete, "cold_total_singleton_osv"),
         "incomplete_runs": [run["root"] for run in runs if not run["complete_replay"]],
-        # Counted from the corpus, not sent through the routes in this replay (design N10).
-        "not_replayed": {"publication": _PUBLICATION, "spring": _SPRING, "osv": "ceil(components / 24) batched, or one per component"},
+        "policy": {"public_groups": sorted(_POLICY.public_groups), "private_groups": [], "allow_direct_coordinate": True},  # type: ignore[union-attr]
+        "replayed_beyond_models": {
+            "spring": f"boot {_BOOT}: capabilities and dependencies",
+            "publication": ":".join(_PUBLICATION_REPLAYED),
+        },
+        # Counted, not sent through the routes in this replay: stated so the operator sees which numbers are derived.
+        "not_replayed": {
+            "publication": {**_PUBLICATION_DERIVED, "why": "the corpus holds one publication list; the plan's shape has two"},
+            "osv": {
+                "rule": "ceil(admissible components / 24) batched, or one per admissible component",
+                "why": "the corpus holds no OSV request bodies, so OSV replies cannot be matched",
+            },
+            "excluded": ["retries", "OSV continuation pages"],
+        },
     }
 
 
@@ -237,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     result = measure(args.index, args.kit)
-    args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     sys.stdout.write(json.dumps({"batched_osv": result["batched_osv"], "singleton_osv": result["singleton_osv"]}) + "\n")
     return 0
 

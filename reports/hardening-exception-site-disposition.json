@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:00d5cedcfe11687366efd4cd1b9bc1677509947d981b33495ac35251052f6184",
+  "source_sha256": "sha256:da3ca59f0e9db291864bf437157cd003b6f5ce51abdbcc3e9a380282414f150b",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6280,7 +6280,7 @@
       "path": "src/optimus/context/dependency_client.py",
       "symbol": "optimus.context.dependency_client.DependencyRun.cancel",
       "kind": "except",
-      "line": 258,
+      "line": 352,
       "column": 9,
       "fingerprint": "sha256:7a41765699bf9f0e98e0d2358e7a83e8de3e294da453d9bb7f56d429353c0f15",
       "occurrence": 1,
@@ -8570,6 +8570,32 @@
       "disposition": "re-raise"
     },
     {
+      "key": "sha256:edfac23ad50ebf9ddd54ef23afeebbc532efc55cf498840922fee4a67fd1dd2a",
+      "path": "src/optimus_gateway/dependency_fetch.py",
+      "symbol": "optimus_gateway.dependency_fetch._Watchdog._cut",
+      "kind": "except",
+      "line": 135,
+      "column": 17,
+      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
+      "occurrence": 1,
+      "caught": "OSError",
+      "unresolved": false,
+      "lint": [
+        {
+          "code": "SIM105",
+          "effective": true
+        }
+      ],
+      "review_state": "source_reviewed",
+      "source_review_status": "source-reviewed",
+      "owning_issue": 836,
+      "behavior_owner": "Plan 12.17 dependency fetch deadline",
+      "rationale": "The watchdog's shutdown at the attempt deadline is best effort: when it fails the socket is already closed or reset, so the exchange has ended anyway, and the exchange still maps the deadline to FetchStop. Only OSError is contained; a closed descriptor is never reused because stop() marks the watchdog done before the socket is closed.",
+      "evidence": "optimus_gateway/dependency_fetch.py _Watchdog; tests/unit/optimus_gateway/test_dependency_fetch.py::test_a_dripped_reply_head_stops_at_the_deadline and ::test_a_drip_stops_at_the_deadline",
+      "disposition": "contain",
+      "test_scope": "Unit tests over a loopback HTTP server that drips the reply head and body."
+    },
+    {
       "key": "sha256:09eb57766d821b4bf5626fae639b5a7db699029c13d748e22cef8de65a89dd72",
       "path": "src/optimus_gateway/diagnostic_segments.py",
       "symbol": "optimus_gateway.diagnostic_segments.DiagnosticSegments._failed_locked",
@@ -10310,6 +10336,17 @@
       "added_rows": 1,
       "retired_with_no_successor": 0,
       "branch_scope": "Task 2 (guarded dependency routes and host client) on top of the source pin. Rows moved by line only; one new contained site (DependencyRun.cancel). The config digest follows the requires_plan12_m5a_redis marker added to pyproject.toml."
+    },
+    {
+      "checkpoint": "Plan 12.17 CP1 Codex fixes refresh",
+      "source_pin": "git-sha1:59a8f4e28445c63272ffb71769aee7bcc7d0cdd6",
+      "previous_report_sha256": "sha256:04796f257923df656978fd0c6ba274633c0d4b7a47c786efa47ce03b09b4a850",
+      "preserved_rows": 388,
+      "relocated_rows": 1,
+      "reviewed_successor_rows": 0,
+      "added_rows": 1,
+      "retired_with_no_successor": 0,
+      "branch_scope": "CP1 Codex fixes on top of the source pin: exact-target provenance, the request deadline watchdog, replay source time and the malformed-policy display. Rows moved by line only; one new contained site (_Watchdog._cut)."
     }
   ]
 }

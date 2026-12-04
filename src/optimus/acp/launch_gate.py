@@ -903,13 +903,14 @@ def resolve_launch_candidate(
         security_literals[MEMORY_STORE_LITERAL_NAME] = memory_store_literal
 
     # 2i. Plan 12.17 Task 2 (control L1): the dependency metadata policy, normalized, from the same tool configuration the
-    # Gateway receives (.env.gateway over the environment). Off adds nothing, so existing approvals stay valid; a set but
-    # malformed policy refuses the launch rather than start a Gateway with the surface silently off.
+    # Gateway receives (.env.gateway over the environment). Off adds nothing, so existing approvals stay valid. A set but
+    # malformed policy is off too, as the plan requires; it is never silent: the display shows a value-free reason row.
     dependency_policy_value = dependency_policy.parse_policy(gateway_tool_environ)
     dependency_literal: str | None = None
+    dependency_off_reason: str | None = None
     if isinstance(dependency_policy_value, dependency_policy.PolicyOff):
         if dependency_policy_value.reason.startswith("malformed"):
-            raise LaunchGateError(code="DEPENDENCY_POLICY_INVALID", detail=dependency_policy_value.reason)
+            dependency_off_reason = dependency_policy_value.reason  # names the setting, never its value
     else:
         dependency_literal = dependency_policy_value.projection()
         security_literals[dependency_policy.SECURITY_LITERAL_NAME] = dependency_literal
@@ -988,6 +989,16 @@ def resolve_launch_candidate(
                 source_class="dependency-policy",
                 display_value=dependency_literal,
                 decision="requires exact approval",
+            )
+        )
+    if dependency_off_reason is not None:
+        display_rows.append(
+            LaunchDisplayRow(
+                name=dependency_policy.SECURITY_LITERAL_NAME,
+                tier=LaunchVariableTier.SECURITY,
+                source_class="dependency-policy",
+                display_value=f"off ({dependency_off_reason})",
+                decision="off: the dependency policy is malformed",
             )
         )
     if stage_c_literal is not None and stage_c_release is not None:

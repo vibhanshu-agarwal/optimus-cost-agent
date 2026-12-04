@@ -3,15 +3,18 @@ P1, R1 host side), and the stricter `gateway_post` framing it relies on."""
 
 from __future__ import annotations
 
+import json
 import socket
 import threading
 import time
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import datetime, timezone
 
 import pytest
 from pydantic import SecretStr
 
+from context_engine.maven_model import coordinate
 from optimus.config.gateway import OptimusGatewaySettings
 from optimus.context import dependency_client as dc
 from optimus.guardrails.permissions import ExecutionMode
@@ -293,6 +296,7 @@ def test_a_result_that_arrives_after_cancel_is_discarded(rig: Rig) -> None:
 
 
 def test_overlapping_explicit_reads_spend_the_allowance_once(rig: Rig) -> None:
+    signed: list[bytes] = []
     offset = [0.0]
     nested = [False]
     holder: dict[str, dc.DependencyRun] = {}
@@ -301,6 +305,7 @@ def test_overlapping_explicit_reads_spend_the_allowance_once(rig: Rig) -> None:
         post = gateway_post(settings, **kwargs)
 
         def slow(raw: bytes, **call):
+            signed.append(raw)
             if b'"action":"model"' in raw:
                 offset[0] += 10.0  # each read takes ten seconds
                 if not nested[0]:
@@ -313,38 +318,82 @@ def test_overlapping_explicit_reads_spend_the_allowance_once(rig: Rig) -> None:
     holder["run"] = run = _open(_client(rig, offset=offset, post_factory=factory))
     run.call(MAVEN_ROUTE, "model", BOOT, phase="explicit", origin="listed")
     assert run._explicit_left == pytest.approx(dc.EXPLICIT_SECONDS - 20.0, abs=1.0)  # 20 s of union, not 30 s of sums
+    first, second = (json.loads(raw)["deadline_utc"] for raw in signed if b'"action":"model"' in raw)
+    assert first == second  # the overlapping read, started 10 s later, signs the same end: t0 + 30 s, not t0 + 40 s
+    assert abs(_epoch_ms(first) - (rig.clock[0] + 30_000)) < 1_000
+
+
+JACKSON = {"group": "com.fasterxml.jackson.core", "artifact": "jackson-core", "version": "2.20.0", "cache_only": False}
+APP = coordinate("com.acme.app", "app", "1.0.0")
+APP_POM = (
+    '<?xml version="1.0" encoding="UTF-8"?><project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+    "<groupId>com.acme.app</groupId><artifactId>app</artifactId><version>1.0.0</version><dependencies><dependency>"
+    "<groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-core</artifactId><version>2.20.0</version>"
+    "</dependency></dependencies></project>"
+).encode()
+OSV_JACKSON = {"identities": [{"group": "com.fasterxml.jackson.core", "artifact": "jackson-core", "version": "2.20.0"}]}
 
 
 def test_an_identity_needs_its_origin_before_any_request(rig: Rig) -> None:
     run = _open(_client(rig))
-    jackson = {"group": "com.fasterxml.jackson.core", "artifact": "jackson-core", "version": "2.20.0", "cache_only": False}
-    boot = ("org.springframework.boot", "spring-boot", "4.1.3")
-    for fields, origin, via in (
-        (jackson, None, None),
-        (jackson, "listed", None),  # not a publicly listed group
-        (jackson, "direct", None),  # this policy does not allow a direct coordinate
-        (jackson, "verified_central", boot),  # nothing verified it yet in this run
-        ({**BOOT, "group": "com.acme.billing"}, "direct", None),  # a private group is never looked up
+    for fields, origin in (
+        (JACKSON, None),
+        (JACKSON, "listed"),  # not a publicly listed group
+        (JACKSON, "direct"),  # no grant: the policy does not allow a direct coordinate
+        (JACKSON, "verified_central"),  # no registered closure needs it
+        ({**BOOT, "group": "com.acme.billing"}, "listed"),  # a private group is never looked up
+        ({**BOOT, "version": "[4.0,)"}, "listed"),  # the host checks the whole selector, not only the group
+        ({**BOOT, "artifact": "../x"}, "listed"),
     ):
         with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
-            run.call(MAVEN_ROUTE, "model", fields, phase="explicit", origin=origin, via=via)
-    for identities in ([{"group": "com.fasterxml.jackson.core", "artifact": "jackson-core", "version": "2.20.0"}], "x", [3]):
+            run.call(MAVEN_ROUTE, "model", fields, phase="explicit", origin=origin)
+    for identities in (OSV_JACKSON["identities"], "x", [3], []):
         with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
             run.call(ADVISORY_ROUTE, "osv_batch", {"identities": identities}, phase="explicit")
     assert rig.transport.calls == [] and _run(rig, run.run_id)["ops"] == "0"
     assert run.call(MAVEN_ROUTE, "model", BOOT, phase="explicit", origin="listed")["status"] == "verified"
-    reply = run.call(MAVEN_ROUTE, "model", jackson, phase="explicit", origin="verified_central", via=boot)
-    assert reply["status"] == "verified"
-    run._admit(
-        "osv_batch", {"identities": [{"group": "com.fasterxml.jackson.core", "artifact": "jackson-core", "version": "2.20.0"}]}, None, None
-    )
 
 
-def test_a_direct_coordinate_is_looked_up_only_when_the_policy_allows_it(rig: Rig) -> None:
+def test_verified_central_is_exactly_what_the_registered_closure_needs_next(rig: Rig) -> None:
     run = _open(_client(rig))
-    jackson = {"group": "com.fasterxml.jackson.core", "artifact": "jackson-core", "version": "2.20.0", "cache_only": False}
+    run.register_closure((APP,), {APP: APP_POM})
+    assert run.osv_admissible([]) == [] and run._provenance.resolved(APP)
+    for fields in (
+        {**JACKSON, "version": "2.19.0"},  # a changed version is not what the closure needs
+        {**BOOT, "cache_only": False},  # an unrelated model: verified here, but nothing in the closure needs it
+        {"group": "com.acme.app", "artifact": "app", "version": "1.0.0", "cache_only": False},  # the root is never fetched
+    ):
+        with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
+            run.call(MAVEN_ROUTE, "model", fields, phase="explicit", origin="verified_central")
+    assert rig.transport.calls == []
+    assert run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="verified_central")["status"] == "verified"
+    assert (
+        run.osv_admissible([*OSV_JACKSON["identities"], {"group": "com.acme.billing", "artifact": "x", "version": "1"}])
+        == (OSV_JACKSON["identities"])
+    )
+    run._admit("osv_batch", OSV_JACKSON, None, None)  # a node of this run's closure, declared by bytes the host holds
+
+
+def test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector(rig: Rig) -> None:
+    run = _open(_client(rig))
+    with pytest.raises(dc.DependencyStop, match="dependency.direct_disabled"):
+        run.grant_direct("model", JACKSON)
     run._binding = replace(run._binding, policy=replace(POLICY, allow_direct_coordinate=True))  # the signed literal is unchanged
-    assert run.call(MAVEN_ROUTE, "model", jackson, phase="explicit", origin="direct")["status"] == "verified"
+    for action, fields in (("model", {**JACKSON, "version": "2.19.0"}), ("publication", JACKSON)):
+        grant = run.grant_direct("model", JACKSON)
+        with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
+            run.call(MAVEN_ROUTE, action, fields, phase="explicit", origin="direct", grant=grant)
+        with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):  # a mismatch spends it
+            run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="direct", grant=grant)
+    with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
+        run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="direct")
+    grant = run.grant_direct("model", {**JACKSON, "cache_only": True})  # the cache switch is not part of the selector
+    assert run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="direct", grant=grant)["status"] == "verified"
+    with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):  # spent
+        run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="direct", grant=grant)
+    private = {**BOOT, "group": "com.acme.billing"}
+    with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):  # a grant never reaches a private group
+        run.call(MAVEN_ROUTE, "model", private, phase="explicit", origin="direct", grant=run.grant_direct("model", private))
 
 
 def test_gateway_post_ends_at_the_callers_deadline_against_a_stalling_server() -> None:
@@ -361,3 +410,34 @@ def test_gateway_post_ends_at_the_callers_deadline_against_a_stalling_server() -
         for connection in held:
             connection.close()
         listener.close()
+
+
+def _epoch_ms(value: str) -> int:
+    return int(datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def test_an_open_lost_after_its_commit_stops_the_run_before_any_read(rig: Rig) -> None:
+    rig.scripts.fail_after_commit = True
+    with pytest.raises(dc.DependencyStop):
+        _open(_client(rig))
+    assert rig.transport.calls == []
+
+
+def test_gateway_post_follows_no_redirect_ignores_proxies_and_keeps_secrets_out_of_errors(raw_server, monkeypatch) -> None:
+    for name in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9" if name != "NO_PROXY" else "")
+    redirect = b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/elsewhere\r\nContent-Length: 2\r\n\r\n{}"
+    port = raw_server(redirect)  # one connection is served; a followed redirect or a proxy would never reach it
+    key = "sk-p1217-never-echoed"  # pragma: allowlist secret - a test value
+    settings = OptimusGatewaySettings(gateway_url=f"http://127.0.0.1:{port}", optimus_api_key=SecretStr(key))
+    status, _ = gateway_post(settings, timeout=5)(b"{}")
+    assert status == 302
+    closed = socket.create_server(("127.0.0.1", 0))
+    dead = closed.getsockname()[1]
+    closed.close()
+    settings = OptimusGatewaySettings(gateway_url=f"http://127.0.0.1:{dead}", optimus_api_key=SecretStr(key))
+    with pytest.raises(ReportTransportError) as failed:
+        gateway_post(settings, timeout=1)(b"{}")
+    assert (
+        key not in repr(failed.value) and str(dead) not in str(failed.value) and str(failed.value) in {"unreachable", "timeout"}
+    )  # a fixed code only

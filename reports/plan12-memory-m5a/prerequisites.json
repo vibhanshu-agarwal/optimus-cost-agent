@@ -1,0 +1,113 @@
+{
+  "base_commit": "git:b671e2acdec3a95f87ab0627608b740ac40d86d0",
+  "draft_sha256": "hex:4d944bb9545652f927f60e1624d4460f17123c6a9280fd6fa2a98e1660faa94f",
+  "plan": "12.17",
+  "registry_obligations": [
+    {
+      "detail": "Only the redis marker was declared; the initializr marker is the separate entry below.",
+      "file": "pyproject.toml",
+      "status": "landed",
+      "where": "pyproject.toml:66 (addopts -m expression) and :89 (marker requires_plan12_m5a_redis)"
+    },
+    {
+      "file": "tools/testing/run_context.py",
+      "status": "landed",
+      "where": "tools/testing/run_context.py:61 (EXCLUDED_BY_DEFAULT, requires_plan12_m5a_redis)"
+    },
+    {
+      "file": "tests/support/child_launch_inventory.py",
+      "status": "landed",
+      "where": "tests/support/child_launch_inventory.py:57 (_EXCLUDED_MARKERS)"
+    },
+    {
+      "file": "tests/unit/tools/test_run_context.py",
+      "status": "landed",
+      "where": "tests/unit/tools/test_run_context.py:217 (non_default_selection, exit 5, requires_plan12_m5a_redis)"
+    },
+    {
+      "detail": "New test files carry no tier rule and stay in the default core tier; the redis integration file is excluded by its marker. Not checked by running tests/unit/tools/test_test_profiles.py.",
+      "file": "tests/profiles.toml",
+      "status": "not_needed",
+      "where": "tests/profiles.toml has no m5a rule"
+    },
+    {
+      "detail": "Unlisted files run in the product job (ADR-052 Decision 1, ADR-054); no tool-job placement was chosen. Not checked by running the partition test.",
+      "file": "tests/ci-tool-job.txt",
+      "status": "not_needed",
+      "where": "tests/ci-tool-job.txt has no m5a entry"
+    },
+    {
+      "detail": "Tasks 1-2 add no acpx or container launch site; the probe's git launch is inventoried in tests/unit/tools/helper_launches.json:669. Re-open when a later task adds a child-launching site.",
+      "file": "tests/unit/tools/run_context_child_sites.json",
+      "status": "not_needed",
+      "where": "tests/unit/tools/run_context_child_sites.json has no m5a site"
+    },
+    {
+      "detail": "tests/unit/tools/test_test_profiles.py _REVIEWED_CHEAP_LAUNCHERS needs no new entry.",
+      "file": "tests/unit/tools/test_test_profiles.py",
+      "status": "not_needed",
+      "where": "No new test file with a subprocess, Popen or docker launch site (grep of the m5a, dependency and maven_model tests)"
+    },
+    {
+      "detail": "Import-closure and file-policy suites were not run for this record.",
+      "file": "tests/unit/context_engine, tests/unit/guardrails (import closure tests)",
+      "status": "landed",
+      "where": "src/context_engine/maven_model.py:13-17 imports re, dataclasses, defusedxml only"
+    },
+    {
+      "detail": "Redis-only selection is classified non_default_selection and runs passive. Activation, branch folding and cleanup stay HELD per #239; no lock or queue added.",
+      "file": "docs/superpowers/plans/2026-10-02-plan-11-28-parallel-local-test-context-implementation.md",
+      "status": "landed",
+      "where": "tests/unit/tools/test_run_context.py:217 plus tools/testing/run_context.py:61"
+    },
+    {
+      "detail": "The Initializr probe is a released script run (tools/plan12_memory/m5a_probe.py), not a pytest selection. Declare the marker in all four files in the same order if a test ever needs it.",
+      "file": "pyproject.toml, tools/testing/run_context.py, tests/support/child_launch_inventory.py, tests/unit/tools/test_run_context.py",
+      "status": "not_needed",
+      "where": "grep for requires_plan12_m5a_initializr finds no declaration and no test using it"
+    }
+  ],
+  "rows": [
+    {
+      "row": "M1, model-aware budgets, /why and tool-state seams",
+      "status": "yes (draft finding, not re-verified)"
+    },
+    {
+      "row": "Hardened POM projection, guarded routes, run state, indexed reads and approval receipt",
+      "status": "landed in part at HEAD",
+      "where": "src/context_engine/maven_model.py, src/context_engine/dependency.py, src/optimus_gateway/dependency_routes.py, dependency_cache.py, dependency_fetch.py, src/optimus/context/dependency_client.py"
+    },
+    {
+      "detail": "Comparable Linux coverage baseline is fixed at Task 7/8.",
+      "row": "Applicable HLD, LLD, Test Strategy, Plan 11.28 registry and comparable Linux baseline",
+      "status": "unknown"
+    },
+    {
+      "row": "Exact roots, public source contract, independent oracle and rehearsal twin",
+      "status": "landed",
+      "where": "reports/plan12-memory-m5a/sealed-set/ and corpus-index.json; case contract approved"
+    },
+    {
+      "detail": "Operator approval of launch policies not re-verified here.",
+      "row": "Approved launch proof, explicit dependency policy, host subset, both cap keys and tool-state Redis topology",
+      "status": "landed in part",
+      "where": ".env.gateway.example:47-55 (commented keys), src/optimus_security/dependency_policy.py"
+    },
+    {
+      "detail": "As in the draft; not verified.",
+      "row": "Frozen Python and uv, pinned Redis and acpx, Windows slot, fixture path and optional trusted Zed setup",
+      "status": "unknown"
+    },
+    {
+      "row": "Probe, capture, each container, acpx, optional Zed and paid check, and any non-isolated keyring write",
+      "status": "probe and crawl released and executed 2026-12-04 (receipts p1217-probe-1, p1217-capture-1); containers, acpx, Zed, paid case not released"
+    },
+    {
+      "row": "Both hashes, open decisions, issue and docs-only filing",
+      "status": "landed",
+      "where": "PR #838 merged as 1c29aac; hashes in cp1-task1-evidence.json"
+    }
+  ],
+  "source": "git:59a8f4e28445c63272ffb71769aee7bcc7d0cdd6",
+  "task": 1
+}

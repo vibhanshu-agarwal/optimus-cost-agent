@@ -8167,6 +8167,14 @@
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/tools/test_plan12_memory_m5a_capacity.py::test_the_rule_is_the_ceiling_of_125_percent_of_the_largest_run_bounded_by_the_hard_ceiling",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_client:_selector:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only a direct grant's action fields (group, artifact, version) to compare a one-use grant with the lookup it is spent on, in process memory; nothing is sent, persisted or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_client.py::test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector",
+      "evidence_tier": "unit"
     }
   ]
 }

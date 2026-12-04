@@ -22,15 +22,31 @@
     "live upstream"
   ],
   "not_replayed": {
-    "osv": "ceil(components / 24) batched, or one per component",
-    "publication": {
-      "operations": 2,
-      "sends": 2
+    "excluded": [
+      "retries",
+      "OSV continuation pages"
+    ],
+    "osv": {
+      "rule": "ceil(admissible components / 24) batched, or one per admissible component",
+      "why": "the corpus holds no OSV request bodies, so OSV replies cannot be matched"
     },
-    "spring": {
+    "publication": {
       "operations": 1,
-      "sends": 2
+      "sends": 1,
+      "why": "the corpus holds one publication list; the plan's shape has two"
     }
+  },
+  "policy": {
+    "allow_direct_coordinate": true,
+    "private_groups": [],
+    "public_groups": [
+      "org.springframework.boot",
+      "org.springframework.cloud"
+    ]
+  },
+  "replayed_beyond_models": {
+    "publication": "org.springframework.cloud:spring-cloud-dependencies",
+    "spring": "boot 4.1.3: capabilities and dependencies"
   },
   "rule": "min(ceiling, ceil(1.25 x largest complete cold run)) per counter",
   "runs": [
@@ -46,17 +62,13 @@
       "complete_replay": true,
       "derived": {
         "osv": {
-          "identities": 50,
+          "admissible_identities": 50,
           "operations": 3,
           "sends": 3
         },
         "publication": {
-          "operations": 2,
-          "sends": 2
-        },
-        "spring": {
           "operations": 1,
-          "sends": 2
+          "sends": 1
         }
       },
       "frontier": [],
@@ -65,7 +77,14 @@
         "model_operations": 182,
         "model_sends": 364,
         "models_read": 183,
-        "seconds": 1.3
+        "operations": 184,
+        "origins": {
+          "local": 1,
+          "verified_central": 182
+        },
+        "seconds": 1.81,
+        "sends": 367,
+        "spring_and_publication_observed": true
       },
       "root": "com.example:cloud-fixture:0.0.1-SNAPSHOT",
       "stops": []
@@ -82,17 +101,13 @@
       "complete_replay": true,
       "derived": {
         "osv": {
-          "identities": 40,
+          "admissible_identities": 40,
           "operations": 2,
           "sends": 2
         },
         "publication": {
-          "operations": 2,
-          "sends": 2
-        },
-        "spring": {
           "operations": 1,
-          "sends": 2
+          "sends": 1
         }
       },
       "frontier": [],
@@ -101,7 +116,14 @@
         "model_operations": 116,
         "model_sends": 232,
         "models_read": 117,
-        "seconds": 0.8
+        "operations": 118,
+        "origins": {
+          "local": 1,
+          "verified_central": 116
+        },
+        "seconds": 1.15,
+        "sends": 235,
+        "spring_and_publication_observed": true
       },
       "root": "com.example:web-fixture:0.0.1-SNAPSHOT",
       "stops": []
@@ -118,17 +140,13 @@
       "complete_replay": true,
       "derived": {
         "osv": {
-          "identities": 1,
+          "admissible_identities": 1,
           "operations": 1,
           "sends": 1
         },
         "publication": {
-          "operations": 2,
-          "sends": 2
-        },
-        "spring": {
           "operations": 1,
-          "sends": 2
+          "sends": 1
         }
       },
       "frontier": [],
@@ -137,7 +155,14 @@
         "model_operations": 59,
         "model_sends": 118,
         "models_read": 59,
-        "seconds": 0.46
+        "operations": 61,
+        "origins": {
+          "listed": 1,
+          "verified_central": 58
+        },
+        "seconds": 0.64,
+        "sends": 121,
+        "spring_and_publication_observed": true
       },
       "root": "org.springframework.boot:spring-boot-starter-parent:4.1.3",
       "stops": []
@@ -154,17 +179,13 @@
       "complete_replay": true,
       "derived": {
         "osv": {
-          "identities": 1,
+          "admissible_identities": 1,
           "operations": 1,
           "sends": 1
         },
         "publication": {
-          "operations": 2,
-          "sends": 2
-        },
-        "spring": {
           "operations": 1,
-          "sends": 2
+          "sends": 1
         }
       },
       "frontier": [],
@@ -173,7 +194,14 @@
         "model_operations": 58,
         "model_sends": 116,
         "models_read": 58,
-        "seconds": 0.45
+        "operations": 60,
+        "origins": {
+          "listed": 1,
+          "verified_central": 57
+        },
+        "seconds": 0.64,
+        "sends": 119,
+        "spring_and_publication_observed": true
       },
       "root": "org.springframework.boot:spring-boot-dependencies:4.1.3",
       "stops": []
@@ -190,17 +218,13 @@
       "complete_replay": true,
       "derived": {
         "osv": {
-          "identities": 40,
+          "admissible_identities": 40,
           "operations": 2,
           "sends": 2
         },
         "publication": {
-          "operations": 2,
-          "sends": 2
-        },
-        "spring": {
           "operations": 1,
-          "sends": 2
+          "sends": 1
         }
       },
       "frontier": [
@@ -211,7 +235,14 @@
         "model_operations": 63,
         "model_sends": 126,
         "models_read": 63,
-        "seconds": 0.38
+        "operations": 65,
+        "origins": {
+          "listed": 1,
+          "verified_central": 62
+        },
+        "seconds": 0.47,
+        "sends": 129,
+        "spring_and_publication_observed": true
       },
       "root": "org.springframework.boot:spring-boot-starter-web:4.1.3",
       "stops": []
@@ -228,17 +259,13 @@
       "complete_replay": true,
       "derived": {
         "osv": {
-          "identities": 40,
+          "admissible_identities": 40,
           "operations": 2,
           "sends": 2
         },
         "publication": {
-          "operations": 2,
-          "sends": 2
-        },
-        "spring": {
           "operations": 1,
-          "sends": 2
+          "sends": 1
         }
       },
       "frontier": [
@@ -249,7 +276,14 @@
         "model_operations": 63,
         "model_sends": 126,
         "models_read": 63,
-        "seconds": 0.39
+        "operations": 65,
+        "origins": {
+          "listed": 1,
+          "verified_central": 62
+        },
+        "seconds": 0.47,
+        "sends": 129,
+        "spring_and_publication_observed": true
       },
       "root": "org.springframework.boot:spring-boot-starter-webmvc:4.1.3",
       "stops": []
@@ -266,17 +300,13 @@
       "complete_replay": true,
       "derived": {
         "osv": {
-          "identities": 1,
+          "admissible_identities": 1,
           "operations": 1,
           "sends": 1
         },
         "publication": {
-          "operations": 2,
-          "sends": 2
-        },
-        "spring": {
           "operations": 1,
-          "sends": 2
+          "sends": 1
         }
       },
       "frontier": [],
@@ -285,7 +315,14 @@
         "model_operations": 24,
         "model_sends": 48,
         "models_read": 24,
-        "seconds": 0.2
+        "operations": 26,
+        "origins": {
+          "listed": 1,
+          "verified_central": 23
+        },
+        "seconds": 0.17,
+        "sends": 51,
+        "spring_and_publication_observed": true
       },
       "root": "org.springframework.cloud:spring-cloud-dependencies:2025.1.5",
       "stops": []
@@ -302,17 +339,13 @@
       "complete_replay": true,
       "derived": {
         "osv": {
-          "identities": 35,
+          "admissible_identities": 35,
           "operations": 2,
           "sends": 2
         },
         "publication": {
-          "operations": 2,
-          "sends": 2
-        },
-        "spring": {
           "operations": 1,
-          "sends": 2
+          "sends": 1
         }
       },
       "frontier": [],
@@ -321,7 +354,14 @@
         "model_operations": 121,
         "model_sends": 242,
         "models_read": 121,
-        "seconds": 0.91
+        "operations": 123,
+        "origins": {
+          "listed": 1,
+          "verified_central": 120
+        },
+        "seconds": 1.18,
+        "sends": 245,
+        "spring_and_publication_observed": true
       },
       "root": "org.springframework.cloud:spring-cloud-starter-config:5.0.7",
       "stops": []
@@ -338,17 +378,13 @@
       "complete_replay": true,
       "derived": {
         "osv": {
-          "identities": 27,
+          "admissible_identities": 27,
           "operations": 2,
           "sends": 2
         },
         "publication": {
-          "operations": 2,
-          "sends": 2
-        },
-        "spring": {
           "operations": 1,
-          "sends": 2
+          "sends": 1
         }
       },
       "frontier": [],
@@ -357,7 +393,14 @@
         "model_operations": 49,
         "model_sends": 98,
         "models_read": 49,
-        "seconds": 0.32
+        "operations": 51,
+        "origins": {
+          "direct": 1,
+          "verified_central": 48
+        },
+        "seconds": 0.41,
+        "sends": 101,
+        "spring_and_publication_observed": true
       },
       "root": "org.apache.logging.log4j:log4j-core:2.14.1",
       "stops": []

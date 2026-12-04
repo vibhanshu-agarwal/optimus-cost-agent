@@ -245,8 +245,16 @@ def _verified(group: str, artifact: str, version: str, data: bytes, *, source: s
     }
 
 
-def _observed(run: _Run, kind: str, query: bytes, send: Callable[[], Reply], valid: Callable[[bytes], bool]) -> dict[str, Any]:
-    """A refreshable fact from the cache or one fetch. Only a 200 the caller's check accepts is recorded."""
+def _observed(
+    run: _Run,
+    kind: str,
+    query: bytes,
+    send: Callable[[], Reply],
+    valid: Callable[[bytes], bool],
+    cacheable: Callable[[bytes], bool] = lambda data: True,
+) -> dict[str, Any]:
+    """A refreshable fact from the cache or one fetch. Only a 200 the caller's check accepts is returned, and it is
+    recorded only when ``cacheable`` also holds. A replayed reply keeps its source time, so it expires as it would have."""
     hit = run.routes.cache.observation(kind, query)
     if hit is not None:
         observed_ms, data = hit
@@ -259,8 +267,9 @@ def _observed(run: _Run, kind: str, query: bytes, send: Callable[[], Reply], val
     reply = send()
     if reply.status != 200 or not valid(reply.body):
         return {"status": "unknown", "reason": f"http_{reply.status}" if reply.status != 200 else "invalid_reply"}
-    observed_ms = run.routes.state.now_ms()
-    run.routes.cache.record_observation(kind, query, reply.body, observed_ms)
+    observed_ms = reply.observed_ms if reply.observed_ms is not None else run.routes.state.now_ms()
+    if cacheable(reply.body):
+        run.routes.cache.record_observation(kind, query, reply.body, observed_ms)  # records nothing once past its ceiling
     return {
         "status": "observed",
         "source": "upstream",
@@ -296,11 +305,33 @@ def _maven_metadata(data: bytes, group: str, artifact: str) -> bool:
     return root.tag == "metadata" and root.findtext("groupId") == group and root.findtext("artifactId") == artifact
 
 
-def _json_object(data: bytes) -> bool:
+def _json_object(data: bytes) -> dict[str, Any] | None:
     try:
-        return isinstance(json.loads(data), dict)
+        parsed = json.loads(data)
     except ValueError, UnicodeDecodeError:
-        return False
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _values(parsed: dict[str, Any], name: str) -> bool:
+    entry = parsed.get(name)
+    return isinstance(entry, dict) and isinstance(entry.get("values"), list)
+
+
+def _capabilities(data: bytes) -> bool:
+    """The Initializr metadata: Boot versions and dependency groups, each a ``values`` list (an error page is not)."""
+    parsed = _json_object(data)
+    return parsed is not None and _values(parsed, "bootVersion") and _values(parsed, "dependencies")
+
+
+def _boot_dependencies(boot: str) -> Callable[[bytes], bool]:
+    """The dependency map for exactly the requested Boot version."""
+
+    def valid(data: bytes) -> bool:
+        parsed = _json_object(data)
+        return parsed is not None and parsed.get("bootVersion") == boot and isinstance(parsed.get("dependencies"), dict)
+
+    return valid
 
 
 def _spring(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
@@ -311,13 +342,16 @@ def _spring(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
     run.check()
     run.charge()
     replies = {}
-    for name, path, query in (("capabilities", "/", ()), ("dependencies", "/dependencies", (("bootVersion", boot),))):
+    for name, path, query, valid in (
+        ("capabilities", "/", (), _capabilities),
+        ("dependencies", "/dependencies", (("bootVersion", boot),), _boot_dependencies(boot)),
+    ):
         key = (path + "?" + "&".join(f"{k}={v}" for k, v in query)).encode("ascii")
 
         def send(path: str = path, query: tuple[tuple[str, str], ...] = query) -> Reply:
             return run.fetch(method="GET", host=INITIALIZR, path=path, accept=INITIALIZR_JSON, query=query)
 
-        replies[name] = _observed(run, "spring", key, send, _json_object)
+        replies[name] = _observed(run, "spring", key, send, valid)
     return {"status": "observed", "replies": replies}
 
 
@@ -354,17 +388,21 @@ def _osv(run: _Run, kind_path: str, payload: dict[str, Any], count: int | None) 
             return isinstance(parsed, dict)
         return isinstance(parsed, dict) and isinstance(parsed.get("results"), list) and len(parsed["results"]) == count
 
+    def slots(data: bytes) -> list[dict[str, Any]]:
+        parsed = json.loads(data)
+        return [_osv_slot(slot) for slot in parsed["results"]] if count is not None else [_osv_slot(parsed)]
+
     observed = _observed(
         run,
         "osv",
         kind_path.encode("ascii") + b"\x00" + request,
         lambda: run.fetch(method="POST", host=OSV, path=kind_path, accept="application/json", body=request),
         valid,
+        lambda data: not any(slot.get("invalid") for slot in slots(data)),  # an invalid slot is answered, never cached
     )
     if observed["status"] != "observed":
         return observed
-    parsed = json.loads(base64.b64decode(observed.pop("body_b64")))
-    observed["results"] = [_osv_slot(slot) for slot in parsed["results"]] if count is not None else [_osv_slot(parsed)]
+    observed["results"] = slots(base64.b64decode(observed.pop("body_b64")))
     return observed
 
 

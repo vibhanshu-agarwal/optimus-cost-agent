@@ -71,6 +71,7 @@ class ReplayFence:
 
 
 # The shared load-and-check, inlined in each script. ARGV[1] incarnation, ARGV[2] now (ms), ARGV[3] operation deadline (ms).
+# A signed operation deadline later than the run's own is refused: the run deadline bounds every request (Codex CP1 2).
 _LOAD = """
 local v = redis.call('HMGET', KEYS[1], 'incarnation', 'run_deadline', 'ops', 'sends', 'cancelled')
 if not v[1] and not v[2] and not v[3] and not v[4] and not v[5] then return 'absent' end
@@ -82,6 +83,7 @@ if v[5] ~= '0' and v[5] ~= '1' then return 'malformed' end
 if v[1] ~= ARGV[1] then return 'incarnation' end
 local now = tonumber(ARGV[2])
 if now >= tonumber(v[2]) then return 'run_deadline' end
+if tonumber(ARGV[3]) > tonumber(v[2]) then return 'deadline_beyond_run' end
 if now >= tonumber(ARGV[3]) then return 'deadline' end
 """
 _OPEN = """
@@ -170,6 +172,7 @@ class InMemoryRunScripts:
         self.hashes: dict[str, dict[str, str]] = {}
         self.expiry_ms: dict[str, int] = {}
         self.unavailable = False
+        self.fail_after_commit = False  # an open that commits, then the reply is lost (R1 commit-then-timeout)
         self._lock = threading.Lock()
 
     def eval(self, script: str, numkeys: int, /, *keys_and_args: Any) -> str:
@@ -182,6 +185,8 @@ class InMemoryRunScripts:
                     return "exists"
                 self.hashes[key] = {"incarnation": args[0], "run_deadline": args[1], "ops": "0", "sends": "0", "cancelled": "0"}
                 self.expiry_ms[key] = int(args[2])
+                if self.fail_after_commit:
+                    raise ConnectionError("lost after commit")
                 return "ok"
             fields = self.hashes.get(key, {})
             names = ("incarnation", "run_deadline", "ops", "sends", "cancelled")
@@ -200,6 +205,8 @@ class InMemoryRunScripts:
             now = int(args[1])
             if now >= int(fields["run_deadline"]):
                 return "run_deadline"
+            if int(args[2]) > int(fields["run_deadline"]):
+                return "deadline_beyond_run"
             if now >= int(args[2]):
                 return "deadline"
             if script == _CANCEL:

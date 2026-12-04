@@ -18,6 +18,7 @@ import http.client
 import re
 import socket
 import ssl
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -67,6 +68,7 @@ class Destination:
 class Reply:
     status: int
     body: bytes
+    observed_ms: int | None = None  # a replayed reply's source time; a live reply is observed when it arrives
 
 
 def destination(
@@ -102,9 +104,41 @@ class DependencyTransport(Protocol):
     def exchange(self, destination: Destination, *, deadline: float) -> Reply: ...
 
 
-# A seam for the transport tests, which serve plain HTTP on loopback; production is always HTTPS on port 443.
-_connection: Callable[..., http.client.HTTPConnection] = http.client.HTTPSConnection
 _port = 443
+
+
+def _connect(host: str, timeout: float) -> socket.socket:
+    """The socket-start seam. The transport tests replace it (and `_TLS`) to serve plain HTTP on loopback."""
+    return socket.create_connection((host, _port), timeout=timeout)
+
+
+_TLS = True
+
+
+class _Watchdog:
+    """Shuts the socket down at the attempt deadline, so a host that drips the handshake or the reply head cannot hold
+    the attempt past it: each blocked receive then returns at once (Codex CP1 2)."""
+
+    def __init__(self, sock: socket.socket, seconds: float) -> None:
+        self._sock = sock
+        self._lock = threading.Lock()
+        self._done = False
+        self._timer = threading.Timer(seconds, self._cut)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _cut(self) -> None:
+        with self._lock:
+            if not self._done:
+                try:
+                    socket.socket.shutdown(self._sock, socket.SHUT_RDWR)  # the raw socket, under any TLS layer
+                except OSError:
+                    pass
+
+    def stop(self) -> None:
+        self._timer.cancel()
+        with self._lock:
+            self._done = True  # the socket is closed only after this, so a late cut never reaches a reused descriptor
 
 
 class HttpsTransport:
@@ -121,30 +155,41 @@ class HttpsTransport:
         return remaining
 
     def exchange(self, destination: Destination, *, deadline: float) -> Reply:
-        kwargs = {"context": self._context} if _connection is http.client.HTTPSConnection else {}
-        # shortcut: name resolution inside connect is not bounded by the socket timeout; the operation deadline and the
-        # attempt limit still bound the work. Upgrade with a resolver deadline if a slow resolver is ever observed.
-        connection = _connection(destination.host, _port, timeout=self._left(deadline), **kwargs)
         headers = {"Accept": destination.accept, "User-Agent": _USER_AGENT, "Connection": "close"}
         if destination.body is not None:
             headers["Content-Type"] = "application/json"
+        sock: socket.socket | None = None
+        watchdog: _Watchdog | None = None
+        connection: http.client.HTTPConnection | None = None
         try:
+            # shortcut: name resolution inside connect is not bounded by the socket timeout; the operation deadline and the
+            # attempt limit still bound the work. Upgrade with a resolver deadline if a slow resolver is ever observed.
+            sock = _connect(destination.host, self._left(deadline))
+            if _TLS:
+                sock = self._context.wrap_socket(sock, server_hostname=destination.host, do_handshake_on_connect=False)
+            watchdog = _Watchdog(sock, self._left(deadline))
+            if isinstance(sock, ssl.SSLSocket):
+                sock.settimeout(self._left(deadline))
+                sock.do_handshake()
+            connection = http.client.HTTPSConnection(destination.host, _port, context=self._context)
+            connection.sock = sock  # already connected: `request` never opens another socket
             connection.request(destination.method, destination.path, body=destination.body, headers=headers)
-            # Kept here: `getresponse` drops `connection.sock` when the reply will close, but reads still use this socket.
-            sock = connection.sock
             sock.settimeout(self._left(deadline))
-            # shortcut: the TLS handshake and the reply head are bounded per receive (the socket timeout), not as one total;
-            # a host that drips them stays within the attempt limit and the run deadline. Add a head deadline if observed.
-            response = connection.getresponse()
+            response = connection.getresponse()  # drops `connection.sock` when the reply will close; reads still use `sock`
             return Reply(response.status, self._read(sock, response, destination.limit, deadline))
         except FetchStop:
             raise
-        except TimeoutError:
-            raise FetchStop("deadline", transient=True) from None
         except (OSError, http.client.HTTPException) as error:
+            if isinstance(error, TimeoutError) or self._clock() >= deadline:
+                raise FetchStop("deadline", transient=True) from None  # includes the watchdog's cut
             raise FetchStop(f"transport_{type(error).__name__}", transient=True) from None
         finally:
-            connection.close()
+            if watchdog is not None:
+                watchdog.stop()
+            if connection is not None:
+                connection.close()
+            if sock is not None:
+                sock.close()
 
     def _read(self, sock: socket.socket, response: http.client.HTTPResponse, limit: int, deadline: float) -> bytes:
         declared = response.getheader("Content-Length")

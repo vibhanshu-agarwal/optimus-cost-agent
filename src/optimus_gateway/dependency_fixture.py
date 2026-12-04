@@ -16,6 +16,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from optimus_gateway.dependency_fetch import Destination, FetchStop, Reply
@@ -53,10 +54,18 @@ class FixtureTransport:
             body = (bodies_root / row["body_path"]).read_bytes()
             if "hex:" + hashlib.sha256(body).hexdigest() != row["body_sha256"]:
                 raise ValueError("a corpus body does not match its digest")
-            exchanges.setdefault((row["method"], row["url"], ""), Reply(int(row["status"]), body))
+            observed = _epoch_ms(row["started_utc"])  # a replayed fact is as old as its capture, never fresh
+            exchanges.setdefault((row["method"], row["url"], ""), Reply(int(row["status"]), body, observed))
         return cls(exchanges=exchanges, label=label)
 
     @classmethod
     def controls(cls, rows: list[tuple[str, str, bytes | None, int, bytes]], *, label: str) -> FixtureTransport:
         """Labelled control exchanges: (method, url, request body, status, reply body)."""
         return cls(exchanges={(m, u, _request_digest(b)): Reply(s, r) for m, u, b, s, r in rows}, label=label)
+
+
+def _epoch_ms(value: object) -> int:
+    """A capture time (``YYYY-MM-DDTHH:MM:SS.ffffffZ``) in epoch milliseconds; anything else is not a corpus row."""
+    if not isinstance(value, str):
+        raise ValueError("a corpus row has no capture time")
+    return int(datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc).timestamp() * 1000)
