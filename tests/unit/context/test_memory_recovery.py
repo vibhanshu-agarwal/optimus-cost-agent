@@ -90,6 +90,7 @@ class _Host:
             self.store, mr.StateFile(tmp_path / config, project), registry=snapshot if callable(snapshot) else (lambda: snapshot)
         )
         self.store.guard, self.store.written = self.recovery.recovery_required, self.recovery.written
+        self.store.duplicate_retired = self.recovery.retire_confirmed
         self.commands = mc.MemoryCommands(self.store, trusted=True, sanitize=lambda v: v, recovery=self.recovery, workspace=workspace)
 
     def run(self, text: str) -> mc.MemoryAnswer:
@@ -718,12 +719,13 @@ def test_concurrent_exports_never_leave_withdrawn_text_behind(tmp_path: Path, re
     assert b"zebra-quartz" not in _files(mr.location(repo)) and not host.recovery.state().cleanup_pending
 
 
-def test_a_repaired_registry_keeps_every_other_project_s_identity(tmp_path: Path, repo: Path) -> None:
-    """Finding 3: a generation carries the whole registry snapshot, and the repair restores all of it."""
+@pytest.mark.parametrize("ambiguous", [False, True], ids=["restore-registry", "ambiguous-refusal"])
+def test_registry_repair_refuses_an_ambiguous_restore_before_writing(tmp_path: Path, repo: Path, ambiguous: bool) -> None:
     import subprocess as sp
 
     from optimus.acp.trusted_paths import resolve_workspace_identity
     from optimus.context.project_registry import ProjectRegistry, project_key
+    from tests.unit.optimus_gateway.test_memory_store_commit import call
 
     second = tmp_path / "second"
     second.mkdir()
@@ -733,11 +735,18 @@ def test_a_repaired_registry_keeps_every_other_project_s_identity(tmp_path: Path
     project = registry.resolve(identity, create=True).project_id
     other_project = registry.resolve(resolve_workspace_identity(second), create=True).project_id
     host = _Host(tmp_path, repo, project=project, registry=registry.snapshot)
-    host.remember("Never push to main.")
+    item, _version = host.remember("Never push to main.")
     host.run("/memory export")
     (generation,) = mr.generations(mr.location(repo))
+    state_file = mr.StateFile(tmp_path / "config", project)
+    if ambiguous:
+        state_file.path.write_text(json.dumps({"version": 2, "project": project, "withdrawn": [item]}), encoding="ascii")
+    recorded = state_file.path.read_bytes()
     registry.path.unlink()
-    fresh = purge_store(tmp_path, Server())[0]
+    fresh, server, _journal = purge_store(tmp_path, Server())
+    status, _reply = call(fresh, {"op": "list", "project": project, "scope": "project", "limit": 1})
+    assert status == 200
+    initial_strings = server.strings.copy()
     repair = mc.MemoryCommands(
         None,
         trusted=True,
@@ -756,8 +765,16 @@ def test_a_repaired_registry_keeps_every_other_project_s_identity(tmp_path: Path
         ),
     )
     question = repair.run(mc.MemoryCommand("restore", generation=generation.name), block="command:1").confirm
-    assert question is not None and "Restored the project registry" in repair.confirmed(question).text
-    assert registry.resolve(resolve_workspace_identity(second), create=True).project_id == other_project
+    assert question is not None
+    answer = repair.confirmed(question).text
+    if ambiguous:
+        assert not registry.path.exists()
+        assert state_file.path.read_bytes() == recorded
+        assert not server.streams and not server.hashes and server.strings == initial_strings
+        assert "Nothing was restored." in answer
+    else:
+        assert "Restored the project registry" in answer
+        assert registry.resolve(resolve_workspace_identity(second), create=True).project_id == other_project
 
 
 def test_the_notice_backlog_keeps_every_undelivered_notice(tmp_path: Path) -> None:
@@ -1249,9 +1266,11 @@ def test_a_lock_file_that_cannot_be_opened_stays_the_callers_own_filesystem_erro
     assert not isinstance(failed.value, (mr.RecoveryError, optimus_file_lock.LockFault)) and failed.value.errno is not None
 
 
-def test_a_duplicate_retired_after_the_copy_stays_retired_and_restore_starts_with_no_outcome_evidence(tmp_path: Path, repo: Path) -> None:
-    """Plan 12.16 CP1 (Fable 5.2 findings 2 and 10): the copy holds the duplicate active; it is merged after the copy and its keeper
-    is then forgotten. A restore must not serve the duplicate again, and leftover outcome evidence never survives a restore."""
+@pytest.mark.parametrize("confirmed", [False, True], ids=["pending", "confirmed"])
+@pytest.mark.parametrize("keeper_disposition", ["missing", "survives", "forgotten"])
+def test_restore_requires_the_duplicate_keeper_to_survive_or_have_been_forgotten(
+    tmp_path: Path, repo: Path, confirmed: bool, keeper_disposition: str
+) -> None:
     from context_engine import memory_gate
     from optimus.context.memory_extraction import _state
     from optimus_gateway.memory_store import MemoryStore
@@ -1281,23 +1300,169 @@ def test_a_duplicate_retired_after_the_copy_stays_retired_and_restore_starts_wit
 
     host = _Host(tmp_path, repo)
     seed(host.service, duplicate)
+    if keeper_disposition == "survives":
+        seed(host.service, keeper)
     host.run("/memory export")
-    seed(host.service, keeper)
+    (generation,) = mr.generations(mr.location(repo))
+    if keeper_disposition != "survives":
+        seed(host.service, keeper)
     with host.store.lease() as token:
         draft = memory_gate.supersede_duplicate(
             _state(host.store.read(duplicate)), _state(host.store.read(keeper)), user_items_in_scope=False
         ).draft
-        assert draft is not None and host.store.supersede(token, draft).durable_state == "confirmed"
-    host.run(f"/forget {keeper}@1")
-    (generation,) = [g for g in mr.generations(mr.location(repo))]
+        assert draft is not None
+        host.recovery.retiring(draft.item, draft.expected_version, draft.lineage[0])
+        if confirmed:
+            assert host.store.supersede(token, draft).durable_state == "confirmed"
+    state = host.recovery.state()
+    attempt = [duplicate, 1, f"duplicate-of:{keeper}@1"]
+    assert state.retiring == ([] if confirmed else [attempt])
+    assert state.retired == ([attempt] if confirmed else [])
+    if keeper_disposition == "forgotten":
+        ((notice, _),) = host.run(f"/forget {keeper}@1").notices
+        assert notice.saved
+
     server = Server()
     lost = _Host(tmp_path, repo, server)
-    assert lost.items() == {}  # the empty store verifies itself first
+    assert lost.items() == {}
     outcomes = MemoryStore._key("p-1", "outcomes")
-    server.hashes[outcomes] = {duplicate: b'{"version": 1}'}  # left behind by a lost store; restore keeps event ids and versions
-    lost.run(f"/memory restore {generation.name}")
-    assert lost.items()[duplicate][2] != "active"  # re-retired, never served again
+    server.hashes[outcomes] = {duplicate: b'{"version": 1}'}
+    if keeper_disposition == "missing":
+        with pytest.raises(mr.RecoveryError) as refused:
+            lost.recovery.restore(generation.name, seal=generation.seal)
+        assert refused.value.code == "RECOVERY_RETIREMENT_UNRESOLVED"
+        assert lost.items() == {}
+        return
+
+    lost.recovery.restore(generation.name, seal=generation.seal)
+    items = lost.items()
+    assert items[duplicate][2:] == ("withdrawn", "")
+    if keeper_disposition == "survives":
+        assert items[keeper][2:] == ("active", "A felt ring stops the rattle.")
+    else:
+        assert keeper not in items
     assert duplicate not in server.hashes.get(outcomes, {})
+
+
+@pytest.mark.parametrize(
+    ("state_version", "proof", "should_restore"),
+    [
+        pytest.param(1, "", True, id="before-supersession"),
+        pytest.param(2, "withdrawal", True, id="known-forget"),
+        pytest.param(2, "", False, id="ambiguous"),
+        pytest.param(2, "purge-intent", False, id="refused-purge-does-not-prove-forget"),
+    ],
+)
+def test_legacy_withdrawal_requires_evidence_when_the_copy_holds_the_item(
+    tmp_path: Path, repo: Path, state_version: int, proof: str, should_restore: bool
+) -> None:
+    host = _Host(tmp_path, repo)
+    item, _version = host.remember(CANARY)
+    host.run("/memory export")
+    (generation,) = mr.generations(mr.location(repo))
+    state_file = mr.StateFile(tmp_path / "config", "p-1")
+    state_file.path.write_text(
+        json.dumps(
+            {
+                "version": state_version,
+                "project": "p-1",
+                "destination": str(mr.location(repo)),
+                "held_memory": True,
+                "withdrawn": [item],
+                "cleanup_pending": [item] if proof == "withdrawal" else [],
+                "purged": [item] if proof == "purge-intent" else [],
+            }
+        ),
+        encoding="ascii",
+    )
+    # An unrelated state write must preserve the distinction for the next process.
+    host.recovery.written("admit", "m-" + "1" * 16)
+    if proof == "purge-intent":
+        host.recovery.purge_refused(item)
+    lost = _Host(tmp_path, repo, Server())
+    if should_restore:
+        lost.recovery.restore(generation.name, seal=generation.seal)
+        assert lost.items()[item][2:] == ("withdrawn", "")
+        return
+
+    before = state_file.path.read_bytes()
+    with pytest.raises(mr.RecoveryError) as refused:
+        lost.recovery.restore(generation.name, seal=generation.seal)
+    assert refused.value.code == "RECOVERY_LEGACY_WITHDRAWAL_AMBIGUOUS"
+    assert state_file.path.read_bytes() == before
+    assert not lost.server.hashes and not lost.server.streams and not lost.server.strings
+
+
+def test_the_host_factory_records_the_confirmed_keeper(tmp_path: Path, repo: Path) -> None:
+    from types import SimpleNamespace
+
+    from pydantic import SecretStr
+
+    from optimus.context.memory_extraction import extractor_factory
+    from tests.unit.optimus_gateway.test_memory_store_supersession import KEEPER, LOSER, lesson
+
+    service, _server, _journal = purge_store(tmp_path)
+    factory = extractor_factory(
+        config_root=tmp_path / "factory",
+        settings=SimpleNamespace(optimus_api_key=SecretStr("synthetic")),
+        post=lambda *_a, **_k: lambda body: service.handle(body, deadline=_deadline()),
+    )
+    extractor = factory(repo, settlement=None, sanitize=str, session_id="session", report=lambda _outcome: None)
+    assert extractor is not None
+    try:
+        with extractor.store.lease() as token:
+            for item in (KEEPER, LOSER):
+                extractor.store.call(
+                    "append",
+                    project=extractor.store.project,
+                    token=token,
+                    event=lesson(item),
+                    expected_version=0,
+                    idempotency_key=item[-1] * 64,
+                )
+            notices, refusals = extractor._consolidate(token, "project", [LOSER])
+        assert len(notices) == 1 and not refusals
+        state = extractor.recovery.state()
+        assert state.retired == [[LOSER, 1, f"duplicate-of:{KEEPER}@1"]]
+        assert state.retiring == []
+    finally:
+        extractor.close()
+
+
+def test_v3_state_preserves_withdrawal_suppression_for_v2_readers(tmp_path: Path) -> None:
+    state_file = mr.StateFile(tmp_path, "p-1")
+    duplicate, legacy, forgotten, keeper = ("m-" + digit * 16 for digit in "9751")
+
+    def update(state: mr.RecoveryState) -> None:
+        state.withdrawn.append(forgotten)
+        state.legacy_withdrawn.append(legacy)
+        state.retired.append([duplicate, 1, f"duplicate-of:{keeper}@1"])
+
+    state_file.update(update)
+    on_disk = json.loads(state_file.path.read_text(encoding="ascii"))
+    assert set(on_disk["withdrawn"]) == {duplicate, legacy, forgotten}  # v2 reads only this field
+    current = state_file.load()
+    assert current.withdrawn == [forgotten]
+    assert current.legacy_withdrawn == [legacy]
+    assert current.retired == [[duplicate, 1, f"duplicate-of:{keeper}@1"]]
+
+
+def test_restore_recaptures_host_withdrawals_after_acquiring_its_lease(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    host = _Host(tmp_path, repo)
+    item, version = host.remember(CANARY)
+    host.run("/memory export")
+    (generation,) = mr.generations(mr.location(repo))
+    lost = _Host(tmp_path, repo, Server())
+    lease = lost.store.lease
+
+    def acquire(*, guarded: bool = True) -> Any:
+        ((notice, _),) = host.run(f"/forget {item}@{version}").notices
+        assert notice.saved
+        return lease(guarded=guarded)
+
+    monkeypatch.setattr(lost.store, "lease", acquire)
+    lost.recovery.restore(generation.name, seal=generation.seal)
+    assert lost.items()[item][2:] == ("withdrawn", "")
 
 
 def test_an_outcome_queued_before_a_restore_is_refused_after_it(tmp_path: Path, repo: Path) -> None:
@@ -1354,32 +1519,59 @@ def test_a_refusal_clears_only_its_own_attempt(tmp_path: Path, repo: Path) -> No
     assert state.retiring == [["m-" + "9" * 16, 1, "duplicate-of:m-" + "1" * 16 + "@1"]] and "m-" + "9" * 16 not in state.withdrawn
 
 
-def test_an_unresolved_retirement_withdraws_only_when_the_copy_holds_its_keeper(tmp_path: Path, repo: Path) -> None:
-    """Codex CP1 (third answer): restore withdraws a pending duplicate only when its keeper is in the chosen copy; with the
-    duplicate but not its keeper in the copy, whether the merge happened is unknown, so the restore is refused."""
-    duplicate, keeper = "m-" + "9" * 16, "m-" + "1" * 16
-    copy_with_keeper = [{"item": keeper, "version": 1, "status": "active"}, {"item": duplicate, "version": 1, "status": "active"}]
-    pending = [[duplicate, 1, f"duplicate-of:{keeper}@1"]]
-    assert mr._pending_retired(pending, copy_with_keeper) == {duplicate}
-    with pytest.raises(mr.RecoveryError) as refused:
-        mr._pending_retired(pending, [{"item": duplicate, "version": 1, "status": "active"}])
-    assert refused.value.code == "RECOVERY_RETIREMENT_UNRESOLVED"
-    assert mr._pending_retired(pending, [{"item": "m-" + "5" * 16, "version": 1, "status": "active"}]) == set()
-    assert mr._pending_retired(["m-" + "9" * 16], copy_with_keeper) == set()  # an older journal shape is ignored
+def test_failed_confirmation_preserves_the_pending_attempt_until_a_retry(
+    tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = _Host(tmp_path, repo)
+    duplicate, keeper = "m-" + "9" * 16, "duplicate-of:m-" + "1" * 16 + "@1"
+    host.recovery.retiring(duplicate, 1, keeper)
+    host.recovery.retiring(duplicate, 2, keeper)
 
+    def full(_path: Path, _value: Any) -> None:
+        raise OSError(errno.ENOSPC, "disk full")
 
-def test_a_pending_retirement_needs_the_exact_pair_in_the_restored_state() -> None:
-    """Codex CP1 (fourth answer): the keeper must survive the restore's own withdrawals and purges, and the copy must hold the
-    duplicate at the attempt's version; otherwise the restore is refused."""
-    duplicate, keeper = "m-" + "9" * 16, "m-" + "1" * 16
-    copy = [{"item": keeper, "version": 1, "status": "active"}, {"item": duplicate, "version": 1, "status": "active"}]
-    pending = [[duplicate, 1, f"duplicate-of:{keeper}@1"]]
-    assert mr._pending_retired(pending, copy, {"m-" + "5" * 16}) == {duplicate}
-    for removed, attempt in (({keeper}, pending), (set(), [[duplicate, 2, f"duplicate-of:{keeper}@1"]])):
+    with monkeypatch.context() as patch:
+        patch.setattr(mr, "_durable_json", full)
         with pytest.raises(mr.RecoveryError) as refused:
-            mr._pending_retired(attempt, copy, removed)  # a keeper the restore withdraws, or another version of the duplicate
+            host.recovery.retire_confirmed(duplicate, 1, keeper)
+        assert refused.value.code == "RECOVERY_STATE_UNWRITABLE"
+    pending = host.recovery.state()
+    assert pending.retired == []
+    assert pending.retiring == [[duplicate, 1, keeper], [duplicate, 2, keeper]]
+
+    host.recovery.retire_confirmed(duplicate, 1, keeper)
+    first = host.recovery.state()
+    assert first.retired == [[duplicate, 1, keeper]]
+    assert first.retiring == [[duplicate, 2, keeper]]
+    host.recovery.retire_confirmed(duplicate, 1, keeper)
+    assert host.recovery.state() == first
+
+
+def test_retirement_needs_exact_versions_in_the_copy() -> None:
+    duplicate, keeper = "m-" + "9" * 16, "m-" + "1" * 16
+    state = mr.RecoveryState("p-1", retiring=[[duplicate, 1, f"duplicate-of:{keeper}@1"]])
+    for duplicate_version, keeper_version in ((1, 2), (2, 1)):
+        entries = [
+            {"entry": {"item": keeper, "version": keeper_version, "status": "active"}},
+            {"entry": {"item": duplicate, "version": duplicate_version, "status": "active"}},
+        ]
+        with pytest.raises(mr.RecoveryError) as refused:
+            mr._restore_withdrawals(state, entries)
         assert refused.value.code == "RECOVERY_RETIREMENT_UNRESOLVED"
-    assert mr._pending_retired(pending, copy, {duplicate}) == set()  # withdrawn anyway: nothing to decide
+
+
+def test_a_retirement_chain_needs_its_final_keeper() -> None:
+    duplicate, intermediate, keeper = ("m-" + digit * 16 for digit in "951")
+    state = mr.RecoveryState(
+        "p-1",
+        retiring=[[intermediate, 1, f"duplicate-of:{keeper}@1"]],
+        retired=[[duplicate, 1, f"duplicate-of:{intermediate}@1"]],
+    )
+    entries = [{"entry": {"item": item, "version": 1, "status": "active"}} for item in (duplicate, intermediate, keeper)]
+    assert mr._restore_withdrawals(state, entries) == {duplicate, intermediate}
+    with pytest.raises(mr.RecoveryError) as refused:
+        mr._restore_withdrawals(state, entries[:-1])
+    assert refused.value.code == "RECOVERY_RETIREMENT_UNRESOLVED"
 
 
 def test_a_mapped_restore_leaves_the_task_history_with_its_source_registration(tmp_path: Path, repo: Path) -> None:
