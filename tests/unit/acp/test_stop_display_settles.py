@@ -126,12 +126,13 @@ async def test_a_write_that_was_not_executed_clears_the_plan(tmp_path):
     assert [status for _, status in _cards(updates)] == ["completed"] * len(_cards(updates))  # only READs ran
 
 
-async def test_a_guard_refused_write_clears_the_plan(tmp_path):
+async def test_a_guard_refused_write_sends_no_plan_or_permission_request(tmp_path):
     result, outbound, _runner, _records = await _drive(tmp_path, _SamePlan("WRITE .optimus/state.txt\nnew\nTEST pytest -q\n"))
 
     updates = _updates(outbound)
-    _assert_pins(result, updates, "WRITE_GUARD_REFUSED")
-    assert _plans(updates) == [["pending"] * 3, []]
+    _assert_pins(result, updates, "PLANNING_WRITE_GUARD_BLOCKED")
+    assert _plans(updates) == []
+    assert not outbound.requests
     assert _cards(updates) == []
 
 

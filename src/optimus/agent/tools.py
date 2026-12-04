@@ -14,7 +14,7 @@ from optimus.guardrails.runtime_tree import resolve_target
 from optimus.runtime.modes import GenerationScope
 from optimus.runtime.mutation import MutationForbidden
 from optimus.runtime.state import RuntimeContext
-from optimus.tools.mutation_tools import WriteSourceChanged, shell_exec
+from optimus.tools.mutation_tools import WRITE_FOLDER_POLICY_REFUSAL, WriteSourceChanged, permitted_missing_write_folders, shell_exec
 from optimus.tools.mutation_tools import write_file as exact_write_file
 from optimus.tools.mutation_tools import write_file_keeping_line_endings as guarded_write_file  # #410: a WRITE
 
@@ -144,6 +144,31 @@ class AgentToolbox:
             ),
             result.reason,
         )
+
+    def planned_write_refusal(self, requested: str, *, may_create_folders: bool) -> str | None:
+        """The fixed refusal reason, if any, without granting approval or opening the file."""
+        path = self._workspace_root / requested
+        resolved = resolve_target(path)
+        result = self._guard.check(
+            PreToolRequest(
+                run_id=self._run_id,
+                session_id=self._session_id,
+                execution_mode=self._context.execution_mode,
+                tool_surface=ToolSurface.FILE_WRITE,
+                action="write_file",
+                target_path=str(path if resolved is None else resolved),
+                generation_scope=GenerationScope.FILE_MUTATION,
+                requested_relative_path=requested,
+                target_unresolved=resolved is None,
+            )
+        )
+        if result.verdict is PreToolVerdict.BLOCK:
+            return result.reason
+        if resolved is None:
+            return "an unresolvable write target is denied"
+        if may_create_folders and permitted_missing_write_folders(resolved.parent, self._workspace_root) is None:
+            return WRITE_FOLDER_POLICY_REFUSAL
+        return None
 
     def write_file(
         self,

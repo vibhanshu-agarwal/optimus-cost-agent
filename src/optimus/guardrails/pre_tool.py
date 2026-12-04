@@ -155,16 +155,20 @@ class PreToolGuard:
             result = PreToolResult(PreToolVerdict.BLOCK, permission.rule_id, permission.reason)
             self._audit(request, result, permission.layer.value, (permission.rule_id,))
             return result
+        # Approval cannot override a write-path denial, so check that surface even before approval.
+        if permission.verdict is not PermissionVerdict.HOLD or request.tool_surface is ToolSurface.FILE_WRITE:
+            validation_result = self._validate_surface(request)
+            if validation_result is not None and (
+                permission.verdict is not PermissionVerdict.HOLD or validation_result.verdict is PreToolVerdict.BLOCK
+            ):
+                failed_checks = () if validation_result.verdict is PreToolVerdict.ALLOW else (validation_result.rule_id,)
+                self._audit(request, validation_result, "pre_tool", failed_checks)
+                return validation_result
+
         if permission.verdict is PermissionVerdict.HOLD:
             result = PreToolResult(PreToolVerdict.HOLD, permission.rule_id, permission.reason, True)
             self._audit(request, result, permission.layer.value, (permission.rule_id,))
             return result
-
-        validation_result = self._validate_surface(request)
-        if validation_result is not None:
-            failed_checks = () if validation_result.verdict is PreToolVerdict.ALLOW else (validation_result.rule_id,)
-            self._audit(request, validation_result, "pre_tool", failed_checks)
-            return validation_result
 
         result = PreToolResult(PreToolVerdict.ALLOW, permission.rule_id, permission.reason)
         self._audit(request, result, permission.layer.value, ())
