@@ -7,15 +7,9 @@ deliberately omitted: on main EVERY `acp_debug_log(message=...)` must be literal
 Resolves the configured hook's existing pre-commit Node environment read-only. Missing
 tooling fails explicitly: no skips, downloads or cache provisioning.
 
-Resolution must run under the REAL environment. pre-commit picks the Node environment by
-asking `node.get_default_version()`, which answers `system` when node and npm are on PATH
-and `default` otherwise, and memoises that answer process-wide in an `lru_cache(maxsize=1)`.
-The environment directory name embeds the answer (`node_env-system` vs `node_env-default`),
-so resolving while PATH is stripped looks for an environment that was never provisioned and
-poisons the cache for every later test in the same process. That is exactly what happened on
-Linux CI: one failure became 35 fixture errors. Windows always answers `default`, which is
-why the fault was invisible there. Every PATH mutation below therefore goes through
-`_stripped_shell_path`, and `_pristine_node_version_cache` proves none of them leaks.
+The hook pins its Node version, so its environment is independent of PATH. Keep PATH
+mutations and pre-commit's memoized default-version lookup isolated, since other callers
+may still use the default resolution in the same test process.
 """
 
 from __future__ import annotations
@@ -70,7 +64,7 @@ def _resolve_runner():
         pytest.fail(
             "ast-grep hook environment not provisioned or unhealthy "
             f"(language_version={hook.language_version!r}, prefix={row[0]!r}); "
-            "resolving under a stripped PATH selects a version that was never provisioned",
+            "run the configured ast-grep pre-commit hook to provision this environment",
             pytrace=False,
         )
     # Same activation and entry-command normalization as pre-commit. Capture the
@@ -181,7 +175,9 @@ from pre_commit.languages import node
 assert node.get_default_version.cache_info().currsize == 0, "cache was not empty in a fresh process"
 
 command, environment = harness._resolve_runner()
-resolved_version = node.get_default_version()
+config = harness.load_config(str(harness.ROOT / ".pre-commit-config.yaml"))
+configured = next(h for repo in config["repos"] if repo["repo"] == "local" for h in repo["hooks"] if h["id"] == "optimus-ast-grep")
+resolved_version = harness._hook(configured, root_config=config)["language_version"]
 
 # Only now remove PATH, and scan with the binding made under the real environment.
 os.environ["PATH"] = os.defpath
@@ -227,8 +223,9 @@ def test_fresh_process_resolves_then_scans_without_shell_path(tmp_path):
     report = json.loads(completed.stdout.strip().splitlines()[-1])
     assert report["code"] == 1 and report["matches"] == 1
     assert Path(report["binary"]).is_absolute()
-    # The child chose the version itself, under the real environment.
-    assert report["resolved_version"] in {"system", "default"}
+    # The configured hook uses an explicit, supported Node version, not latest.
+    assert report["resolved_version"] == "22.23.5"
+    assert "node_env-22.23.5" in Path(report["binary"]).parts
 
 
 def test_stripping_path_does_not_leak_a_cached_node_version(monkeypatch):
