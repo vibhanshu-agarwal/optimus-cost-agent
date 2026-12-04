@@ -517,6 +517,7 @@ def test_a_required_file_over_the_budget_is_too_large_so_agent_can_read_ranges(w
     result = _assemble(_session(workspace, _Storage()).turn(), task="explain pkg/a.py", usable=100)
     assert result.blocking_stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
     assert result.diagnostics[0].candidates == ("pkg/a.py",)
+    assert result.diagnostics[0].status.value == "too_large"
 
 
 def test_without_a_generation_it_is_todays_context_with_a_line_saying_so(workspace):
@@ -2308,3 +2309,70 @@ def test_grounding_never_reports_a_name_resolution_refuses_by_name(workspace, mo
     report = session.turn().ground("I read docs(old)/aux.py and pkg/a.py.")
 
     assert "docs(old)/aux.py" not in report.resolved and "pkg/a.py" in report.resolved
+
+
+def test_required_overflow_names_the_file_that_alone_exceeds_the_budget(workspace):
+    (workspace / "big.txt").write_text("x" * 200, encoding="utf-8")
+    result = _assemble(_session(workspace, _Storage()).turn(), task="explain notes.md and big.txt", usable=400)
+    assert result.blocking_stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
+    assert "big.txt" in result.blocking_message
+    assert "notes.md" not in result.blocking_message
+    assert [(item.reference, item.status.value) for item in result.diagnostics] == [("notes.md", "resolved"), ("big.txt", "too_large")]
+
+
+def test_required_overflow_reports_when_files_only_exceed_budget_together(workspace):
+    (workspace / "one.txt").write_text("x" * 30, encoding="utf-8")
+    (workspace / "two.txt").write_text("y" * 30, encoding="utf-8")
+    result = _assemble(_session(workspace, _Storage()).turn(), task="explain one.txt and two.txt", usable=400)
+    assert result.blocking_stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
+    assert "together" in result.blocking_message
+    assert all(item.status.value != "too_large" for item in result.diagnostics)
+
+
+def test_required_overflow_uses_full_individual_framing_with_nonadditive_estimator():
+    from context_engine.context_pack import assemble_pack
+
+    def estimate(text):
+        assert text.startswith("--- required files ---\n")
+        return 101 if "--- big.txt ---" in text else 1
+
+    pack = assemble_pack(
+        required=("small.txt", "big.txt"),
+        ranked=(),
+        read=lambda path: b"body",
+        estimate=estimate,
+        budget_tokens=100,
+    )
+    assert pack.required_overflow
+    assert pack.oversized_required == ("big.txt",)
+
+
+def test_unreadable_required_file_is_not_misreported_as_budget_overflow(workspace):
+    (workspace / "bad.txt").write_bytes(b"\xff")
+    (workspace / "big.txt").write_text("x" * 200, encoding="utf-8")
+    result = _assemble(_session(workspace, _Storage()).turn(), task="explain bad.txt and big.txt", usable=400)
+    assert result.blocking_stop_reason == "WORKSPACE_REFERENCE_NOT_READABLE"
+    assert "bad.txt" in result.blocking_message
+
+
+def test_required_overflow_names_first_individually_oversized_file(workspace):
+    (workspace / "one.txt").write_text("x" * 200, encoding="utf-8")
+    (workspace / "two.txt").write_text("y" * 210, encoding="utf-8")
+    result = _assemble(_session(workspace, _Storage()).turn(), task="explain one.txt and two.txt", usable=400)
+    assert "one.txt" in result.blocking_message
+    assert [(item.reference, item.status.value) for item in result.diagnostics] == [("one.txt", "too_large"), ("two.txt", "resolved")]
+
+
+def test_agent_receives_both_sizes_when_required_files_only_overflow_together(workspace):
+    (workspace / "one.txt").write_text("x" * 30, encoding="utf-8")
+    (workspace / "two.txt").write_text("y" * 30, encoding="utf-8")
+    gateway = _Gateway(["REFUSE: cannot proceed"])
+    packer = _Packer(_session(workspace, _Storage()).turn())
+    packer.usable_input_tokens = 400
+    request = AgentRunRequest(
+        run_id="run-1", session_id="s", task="explain one.txt and two.txt", execution_mode=ExecutionMode.AGENT, workspace_root=workspace
+    )
+    AgentRunner(gateway_client=gateway, model="m").run(request, context_packer=packer)
+    assert len(gateway.inputs) == 1
+    assert "one.txt: size 30 bytes" in gateway.inputs[0]
+    assert "two.txt: size 30 bytes" in gateway.inputs[0]
