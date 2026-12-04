@@ -114,3 +114,30 @@ def test_the_probe_answers_without_a_network_and_emits_the_real_cards(tmp_path: 
     assert texts[1].startswith("Welcome back.") and texts[-1].startswith("Welcome back.")  # first response and /welcome
     assert all("\u202e" not in card["title"] for card in cards)
     assert log.read_text(encoding="utf-8").count('"direction": "in"') == 4
+
+
+def test_confirmation_title_is_plain_screened_and_bounded() -> None:
+    params = memory_notices.confirm_permission_params(
+        "s",
+        kind="episodes",
+        title="Delete ep-a_b*`\u202e\u200b\x07 now?",
+        text=r"Keep \*Markdown\*",
+        meta={},
+        nonce="n",
+        option="yes",
+        cancel_option="no",
+    )
+    assert params["toolCall"]["title"] == "Delete ep-a_b*` now?"
+    assert params["toolCall"]["content"][0]["content"]["text"] == r"Keep \*Markdown\*"
+    params = memory_notices.confirm_permission_params(
+        "s", kind="restore", title="x" * 100, text="", meta={}, nonce="n", option="yes", cancel_option="no"
+    )
+    assert params["toolCall"]["title"] == "x" * 59 + "\u2026"
+
+
+def test_purge_card_title_is_plain_and_screened() -> None:
+    params = memory_notices.purge_permission_params(
+        "s", project="p", item="m-a_b*`\u202e\u200b\x07", version=1, title="*label*", nonce="n", option="yes", cancel_option="no"
+    )
+    assert params["toolCall"]["title"] == "Delete memory m-a_b*` @1?"
+    assert r"\*label\*" in params["toolCall"]["content"][0]["content"]["text"]
