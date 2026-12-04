@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import shutil
 import uuid
@@ -34,6 +33,7 @@ from .private_files import (
     atomic_replace_same_filesystem,
     cleanup_private_path,
     create_private_directory,
+    sha256_file,
 )
 
 _PNG = b"\x89PNG\r\n\x1a\n"
@@ -86,17 +86,6 @@ def _kind_mismatch(kind: ArtifactKind, magic: bytes) -> bool:
         if magic.startswith(_PNG) or magic.startswith(_JPEG) or magic.startswith(_MDMP) or magic.startswith(_ELF):
             return True
     return False
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while True:
-            chunk = handle.read(1024 * 1024)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _cleanup_tree(path: Path | None) -> None:
@@ -221,7 +210,7 @@ def run_redaction_gate(
                     Disposition.QUARANTINED,
                     reason_code=text_outcome.reason_code or "text_sanitize_failed",
                 )
-            digest = _sha256_file(text_outcome.staging_path)
+            digest = sha256_file(text_outcome.staging_path)
             fields = {
                 "schema_version": MANIFEST_SCHEMA_VERSION,
                 "sanitizer_policy_version": EVIDENCE_REDACTION_POLICY.version,
@@ -358,7 +347,7 @@ def _promote_structured(
             Disposition.QUARANTINED,
             reason_code=outcome.reason_code or "structured_sanitize_failed",
         )
-    digest = _sha256_file(outcome.staging_path)
+    digest = sha256_file(outcome.staging_path)
     fields: dict[str, object] = {
         "schema_version": MANIFEST_SCHEMA_VERSION,
         "sanitizer_policy_version": EVIDENCE_REDACTION_POLICY.version,

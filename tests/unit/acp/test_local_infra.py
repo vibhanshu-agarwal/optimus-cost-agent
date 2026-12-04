@@ -1289,3 +1289,13 @@ def test_phoenix_approved_scheme_rejects_before_the_opener(monkeypatch):
 
     monkeypatch.setattr(url_schemes, "_http_opener", lambda: MagicMock(open=unexpected_open))
     assert local_infra._phoenix_health_ready("policy-test://fixture.invalid") is False  # noqa: SLF001
+
+
+@pytest.mark.parametrize("blank", ["", " \t"])
+def test_explicit_blank_gateway_url_defaults_only_in_local_infra(tmp_path, blank: str) -> None:
+    result = local_infra.apply_local_defaults({"OPTIMUS_GATEWAY_URL": blank}, config_root=tmp_path, resolved_shared_secret="fixture")
+    assert result["OPTIMUS_GATEWAY_URL"] == "http://127.0.0.1:8765"
+
+    result["OPTIMUS_GATEWAY_URL"] = blank
+    with pytest.raises(ValueError, match="gateway_url"):
+        local_infra.OptimusGatewaySettings.from_env(result)

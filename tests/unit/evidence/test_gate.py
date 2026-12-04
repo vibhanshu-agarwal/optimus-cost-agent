@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
+from evidence_handoff.redaction import images, structured, text
 from evidence_handoff.redaction.models import (
     ArtifactKind,
     Disposition,
@@ -16,6 +19,7 @@ from evidence_handoff.redaction.models import (
     RedactionRuntimeInputs,
     ScreenshotApproval,
 )
+from evidence_handoff.redaction.private_files import PrivateFileError, PrivateFileHandle
 from optimus_security.sanitization import PathAliasRule
 from optimus_security.sensitive_values import SensitiveValueInventory, SensitiveValueSourceClass
 
@@ -272,3 +276,222 @@ def test_quarantine_unavailable_stops_without_extra_copy(tmp_path: Path, monkeyp
     assert result.reason_code == "raw_source_quarantine_failed"
     assert source.exists()  # no silent second copy/promotion
     assert list(dest.iterdir()) == []
+
+
+def _staging_test_source(runtime: RedactionRuntimeInputs, kind: ArtifactKind) -> Path:
+    source = runtime.temporary_capture_root / "input"
+    if kind is ArtifactKind.SCREENSHOT:
+        Image.new("RGB", (6, 6), color=(1, 2, 3)).save(source, format="PNG")
+    else:
+        source.write_bytes(b'{"message": "sample"}\n')
+    return source
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [
+        (ArtifactKind.TEXT, "text_io_failed"),
+        (ArtifactKind.JSON, "gate_io_failed"),
+        (ArtifactKind.SCREENSHOT, "image_io_failed"),
+    ],
+)
+@pytest.mark.parametrize("operation", ["write", "fsync", "close", "cleanup"])
+def test_staging_io_failure_preserves_primary_result_and_owned_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: ArtifactKind, reason: str, operation: str
+) -> None:
+    runtime, dest = _runtime(tmp_path)
+    owner = {ArtifactKind.TEXT: text, ArtifactKind.JSON: structured, ArtifactKind.SCREENSHOT: images}[kind]
+    source = _staging_test_source(runtime, kind)
+    existing_output = dest / "existing"
+    existing_output.write_bytes(b"retain")
+    handle: PrivateFileHandle | None = None
+    create = owner.create_private_staging_file
+
+    def track_stage(*, staging_root: Path, artifact_role: str) -> PrivateFileHandle:
+        nonlocal handle
+        handle = create(staging_root=staging_root, artifact_role=artifact_role)
+        return handle
+
+    faulted = False
+    fd_operation = "write" if operation == "cleanup" else operation
+    os_call = getattr(os, fd_operation)
+    close_attempts = 0
+    real_close = os.close
+    attempted_cleanup = False
+    real_unlink = Path.unlink
+
+    def fail_stage_operation(fd: int, *args: object) -> object:
+        nonlocal faulted, close_attempts
+        if handle is not None and fd == handle.fileno():
+            if operation == "close":
+                close_attempts += 1
+            if not faulted:
+                faulted = True
+                raise OSError("injected staging failure")
+        return os_call(fd, *args)
+
+    def fail_cleanup(path: Path, *args: object, **kwargs: object) -> None:
+        nonlocal attempted_cleanup
+        if handle is not None and path == handle.path:
+            attempted_cleanup = True
+            assert handle.fileno() == -1
+            raise PermissionError("injected cleanup failure")
+        real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(owner, "create_private_staging_file", track_stage)
+    monkeypatch.setattr(os, fd_operation, fail_stage_operation)
+    if operation == "cleanup":
+        monkeypatch.setattr(Path, "unlink", fail_cleanup)
+    try:
+        result = _gate().run_redaction_gate(
+            source_path=source,
+            destination_root=dest,
+            artifact_kind=kind,
+            artifact_role="fixture",
+            runtime=runtime,
+        )
+        assert handle is not None
+        assert faulted
+        assert result.disposition is Disposition.QUARANTINED
+        assert result.reason_code == reason
+        assert result.artifact_locator is None
+        assert result.manifest_locator is None
+        assert existing_output.read_bytes() == b"retain"
+        assert list(dest.iterdir()) == [existing_output]
+        assert handle.fileno() == -1
+        assert handle.path.exists() is (operation == "cleanup")
+        if operation == "close":
+            assert close_attempts == 2
+        if operation == "cleanup":
+            assert attempted_cleanup
+    finally:
+        if handle is not None and handle.fileno() >= 0:
+            real_close(handle.fileno())
+
+
+def _fail_staging_hash_read(monkeypatch: pytest.MonkeyPatch, staging_root: Path) -> list:
+    opened = []
+    real_open = Path.open
+
+    class BrokenReader:
+        def read(self, _size: int) -> bytes:
+            raise OSError("injected hash read failure")
+
+    @contextmanager
+    def broken_read(path: Path, *args: object, **kwargs: object):
+        with real_open(path, *args, **kwargs) as handle:
+            opened.append(handle)
+            yield BrokenReader()
+
+    def open_file(path: Path, mode: str = "r", *args: object, **kwargs: object):
+        if mode == "rb" and path.suffix == ".partial" and path.is_relative_to(staging_root):
+            return broken_read(path, mode, *args, **kwargs)
+        return real_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_file)
+    return opened
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason", "retains_stage"),
+    [
+        (ArtifactKind.TEXT, "gate_io_failed", True),
+        (ArtifactKind.JSON, "gate_io_failed", True),
+        (ArtifactKind.SCREENSHOT, "image_io_failed", False),
+    ],
+)
+def test_hash_read_failure_keeps_the_callers_staging_disposition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: ArtifactKind, reason: str, retains_stage: bool
+) -> None:
+    runtime, dest = _runtime(tmp_path)
+    source = _staging_test_source(runtime, kind)
+    opened = _fail_staging_hash_read(monkeypatch, runtime.staging_root)
+    result = _gate().run_redaction_gate(
+        source_path=source, destination_root=dest, artifact_kind=kind, artifact_role="fixture", runtime=runtime
+    )
+    assert result.disposition is Disposition.QUARANTINED
+    assert result.reason_code == reason
+    assert len(opened) == 1 and opened[0].closed
+    assert Path(opened[0].name).is_file() is retains_stage
+    assert list(dest.iterdir()) == []
+
+
+@pytest.mark.parametrize("unreadable", [False, True], ids=["digest-mismatch", "read-error"])
+def test_screenshot_approval_failure_keeps_stage_and_refuses_promotion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unreadable: bool
+) -> None:
+    gate = _gate()
+    runtime, dest = _runtime(tmp_path)
+    source = _staging_test_source(runtime, ArtifactKind.SCREENSHOT)
+    pending = gate.run_redaction_gate(
+        source_path=source, destination_root=dest, artifact_kind=ArtifactKind.SCREENSHOT, artifact_role="fixture", runtime=runtime
+    )
+    assert pending.disposition is Disposition.AWAITING_HUMAN_APPROVAL
+    assert pending.artifact_locator is not None
+    assert pending.artifact_locator.startswith("<staging>/")
+    stage = runtime.staging_root / pending.artifact_locator.removeprefix("<staging>/")
+    approval = ScreenshotApproval(
+        staged_sha256="0" * 64,
+        approver_id="operator-a",
+        collector_id="collector-b",
+        approved_at=datetime(2026, 7, 31, 12, 0, tzinfo=UTC),
+        rationale="reviewed",
+    )
+    if unreadable:
+        opened = _fail_staging_hash_read(monkeypatch, runtime.staging_root)
+    result = gate.promote_approved_screenshot(
+        staging_path=stage, destination_root=dest, artifact_role="fixture", runtime=runtime, approval=approval
+    )
+    assert result.disposition is Disposition.QUARANTINED
+    assert result.reason_code == ("staged_image_unreadable" if unreadable else "approval_digest_mismatch")
+    if unreadable:
+        assert len(opened) == 1 and opened[0].closed
+    assert stage.is_file()
+    assert list(dest.iterdir()) == []
+
+
+@pytest.mark.parametrize("after_move", [False, True], ids=["before-move", "after-move"])
+def test_raw_quarantine_failure_aborts_only_the_owned_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, after_move: bool) -> None:
+    runtime, dest = _runtime(tmp_path)
+    source = _staging_test_source(runtime, ArtifactKind.SCREENSHOT)
+    original = source.read_bytes()
+    existing = runtime.staging_root / "existing.partial"
+    existing.write_bytes(b"retain")
+
+    real_replace = os.replace
+    real_verify = images.verify_restrictive_permissions
+
+    def fail_move(src: Path, dst: Path) -> None:
+        if src == source and dst.parent == runtime.quarantine_root:
+            raise OSError("injected quarantine move failure")
+        real_replace(src, dst)
+
+    def fail_quarantine_verification(path: Path) -> None:
+        if path.parent == runtime.quarantine_root:
+            raise PrivateFileError("injected_quarantine_permission_failure")
+        real_verify(path)
+
+    if after_move:
+        monkeypatch.setattr(images, "verify_restrictive_permissions", fail_quarantine_verification)
+    else:
+        monkeypatch.setattr(os, "replace", fail_move)
+    result = _gate().run_redaction_gate(
+        source_path=source,
+        destination_root=dest,
+        artifact_kind=ArtifactKind.SCREENSHOT,
+        artifact_role="fixture",
+        runtime=runtime,
+    )
+    assert result.disposition is Disposition.QUARANTINED
+    assert result.reason_code == "raw_source_quarantine_failed"
+    assert result.artifact_locator is None
+    assert list(runtime.staging_root.iterdir()) == [existing]
+    assert existing.read_bytes() == b"retain"
+    assert list(dest.iterdir()) == []
+    if after_move:
+        assert not source.exists()
+        (quarantined,) = runtime.quarantine_root.iterdir()
+        assert quarantined.read_bytes() == original
+    else:
+        assert source.read_bytes() == original
+        assert list(runtime.quarantine_root.iterdir()) == []

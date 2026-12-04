@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import os
 import warnings
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,9 +26,10 @@ from .models import Disposition, ScreenshotApproval
 from .private_files import (
     PrivateFileError,
     PrivateFileHandle,
-    cleanup_private_path,
+    abort_private_staging,
     create_private_staging_file,
     quarantine_partial_staging,
+    sha256_file,
     verify_restrictive_permissions,
 )
 
@@ -85,28 +84,6 @@ def _detect_image_magic(header: bytes) -> str | None:
     if header.startswith(_JPEG_MAGIC):
         return "JPEG"
     return None
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while True:
-            chunk = handle.read(1024 * 1024)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _abort_staging(handle: object | None, staging_path: Path | None) -> None:
-    if handle is not None:
-        close = getattr(handle, "close", None)
-        if close is not None:
-            with suppress(Exception):
-                close()
-    if staging_path is not None:
-        with suppress(Exception):
-            cleanup_private_path(staging_path)
 
 
 def sanitize_screenshot_artifact(
@@ -182,13 +159,13 @@ def sanitize_screenshot_artifact(
         handle.close()
         handle = None
         verify_restrictive_permissions(staging_path)
-        digest = _sha256_file(staging_path)
+        digest = sha256_file(staging_path)
 
         try:
             quarantined = quarantine_partial_staging(source_path, quarantine_root=quarantine_root)
             verify_restrictive_permissions(quarantined)
         except PrivateFileError:
-            _abort_staging(None, staging_path)
+            abort_private_staging(None, staging_path)
             return _quarantine_result("raw_source_quarantine_failed")
 
         return ImageSanitizeResult(
@@ -200,10 +177,10 @@ def sanitize_screenshot_artifact(
             byte_size=len(payload),
         )
     except PrivateFileError:
-        _abort_staging(handle, staging_path)
+        abort_private_staging(handle, staging_path)
         return _quarantine_result("private_staging_failed")
     except OSError:
-        _abort_staging(handle, staging_path)
+        abort_private_staging(handle, staging_path)
         return _quarantine_result("image_io_failed")
 
 
@@ -217,7 +194,7 @@ def apply_screenshot_approval(
 ) -> ImageSanitizeResult:
     """Recompute staged digest and bind an independent human approval record."""
     try:
-        digest = _sha256_file(staging_path)
+        digest = sha256_file(staging_path)
     except OSError:
         return _quarantine_result("staged_image_unreadable")
     if digest != approval.staged_sha256:

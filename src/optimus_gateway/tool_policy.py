@@ -7,11 +7,9 @@ never trusts caller-supplied ``approved_urls``/allowlists as authoritative;
 the effective allowlist is always the intersection of the requested domains
 with the Gateway's own configured policy.
 
-The HTTPS-hostname and domain-matching helpers below intentionally mirror
-``optimus.net.https`` and ``optimus.evidence.domain_policy`` byte-for-byte in
-behavior. They are reimplemented here (not imported) so that
-``optimus_gateway`` keeps its zero-``optimus.*``-import, independently
-deployable boundary.
+Gateway domain matching follows the agent's dotted-suffix policy. Gateway
+HTTPS parsing also applies its wire-contract byte limit. Keeping these checks
+Gateway-owned preserves standalone deployment and server-side revalidation.
 """
 
 from __future__ import annotations
@@ -21,6 +19,7 @@ from typing import Any, Mapping
 from urllib.parse import urlparse
 
 from optimus_gateway.models import GatewayToolContext, ToolClass, ToolPolicySignal
+from optimus_gateway.tool_models import _bounded_https_hostname
 
 _SUPPORTED_EXECUTION_MODES = frozenset({"plan", "chat", "agent"})
 
@@ -129,7 +128,7 @@ class GatewayToolPolicy:
         effective_domains = tuple(
             domain
             for domain in (_normalize_domain(value) for value in requested_domains)
-            if domain and any(_domain_matches_configured(domain, configured) for configured in self._allowed_domains)
+            if domain and any(_matches_domain(domain, configured) for configured in self._allowed_domains)
         )
         if requested_domains and not effective_domains:
             return GatewayToolDecision(
@@ -148,7 +147,7 @@ class GatewayToolPolicy:
                     effective_domains=effective_domains,
                 )
             allowlist = effective_domains or self._allowed_domains
-            if not any(_host_matches_domain(host, domain) for domain in allowlist):
+            if not any(_matches_domain(host, domain) for domain in allowlist):
                 return GatewayToolDecision(
                     allowed=False,
                     rule_id="URL_DOMAIN_NOT_ALLOWED",
@@ -210,22 +209,9 @@ def _optional_string(metadata: Mapping[str, Any], key: str) -> str | None:
     return value
 
 
-# #610: the agent reads these URLs with pydantic's HttpUrl, which refuses more than 2083 UTF-8 bytes.
-_MAX_URL_BYTES = 2083
-
-
 def _https_hostname(url: str) -> str | None:
-    try:
-        if len(url) > _MAX_URL_BYTES or len(url.encode()) > _MAX_URL_BYTES:
-            return None
-        parsed = urlparse(url)
-        parsed.port  # noqa: B018
-    except ValueError:  # #603: a host or port the parser rejects (an unclosed bracket, port 65536) is no host;
-        # #610: so is a URL that is too long or does not encode (a lone surrogate)
-        return None
-    if parsed.scheme != "https" or parsed.hostname is None:
-        return None
-    return parsed.hostname.lower().rstrip(".")
+    host = _bounded_https_hostname(url)
+    return host.lower().rstrip(".") if host is not None else None
 
 
 def _normalize_domain(value: str) -> str:
@@ -247,9 +233,5 @@ def _normalize_domain(value: str) -> str:
     return host.lower().strip().rstrip(".")
 
 
-def _domain_matches_configured(domain: str, configured: str) -> bool:
-    return domain == configured or domain.endswith(f".{configured}")
-
-
-def _host_matches_domain(host: str, domain: str) -> bool:
-    return host == domain or host.endswith(f".{domain}")
+def _matches_domain(host: str, allowed_domain: str) -> bool:
+    return host == allowed_domain or host.endswith(f".{allowed_domain}")
