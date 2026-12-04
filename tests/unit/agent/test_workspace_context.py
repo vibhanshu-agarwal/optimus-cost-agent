@@ -1283,3 +1283,7 @@ def test_the_only_file_vanishing_before_packing_leaves_an_empty_context(tmp_path
 
     assert result.text == "" and result.blocking_stop_reason is None
     assert result.excluded_counts.get("excluded.not_found") == 1
+
+
+def test_seeded_product_failure_for_issue_785() -> None:
+    raise AssertionError("seeded product failure (issue 785)")

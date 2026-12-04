@@ -85,3 +85,7 @@ def test_the_loaded_host_bound_reaches_git_and_leaves_production_at_ten_seconds(
     audit_support.loaded_host_git_timeout(monkeypatch)
     GitCommitSource("HEAD", repository=_ROOT)
     assert bounds == [120.0]
+
+
+def test_seeded_tool_failure_for_issue_785() -> None:
+    raise AssertionError("seeded tool failure (issue 785)")

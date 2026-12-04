@@ -70,7 +70,7 @@ def changes(repo: Path, base: str, head: str) -> list[tuple[str, str]]:
 
 
 def _is_document(path: str) -> bool:
-    if path:
+    if path in ("README.md", "CONTRIBUTING.md"):
         return True
     return path.startswith(("docs/", "reports/")) and path.endswith(".md") and not path.startswith("reports/plan-11-26")
 
