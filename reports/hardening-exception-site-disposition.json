@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:62130e0005abfe14895cd15886da992972be32b2da2cdf6938b3c46ea3ee7b3f",
+  "source_sha256": "sha256:9a6a8cacd1e55fc8d1a6e48858766f8a7dd188e35999cc343883aa3b3a3e26fc",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -10262,6 +10262,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Preserves the 21 CP4 row changes and the nine disjoint upstream row changes. Recomputed inventory against the combined tree."
+    },
+    {
+      "checkpoint": "CP4 draft #823 #825 refresh",
+      "source_pin": "git-sha1:6cbabb56f22a316685d9b0a33a41f135c8e29317",
+      "previous_report_sha256": "sha256:631497cc1c65142c2af987347fe0c8f7db691d9cff1896049e590edd134b855f",
+      "preserved_rows": 388,
+      "relocated_rows": 0,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Recomputed the combined source digest after #825 and preserved all 388 previously reviewed rows."
     }
   ]
 }
