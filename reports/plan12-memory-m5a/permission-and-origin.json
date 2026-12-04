@@ -1,0 +1,60 @@
+{
+  "controls": {
+    "D1_request_side_gateway_repeat": [
+      "tests/unit/security/test_dependency_policy.py::test_public_groups_match_exactly_or_by_dot_descendant",
+      "tests/unit/security/test_dependency_policy.py::test_a_private_deny_wins_over_a_public_group",
+      "tests/unit/security/test_dependency_policy.py::test_the_gateway_deny_does_not_require_a_listed_group",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_the_gateway_does_not_require_a_listed_group_but_repeats_the_private_deny",
+      "tests/unit/context/test_dependency_client.py::test_a_gateway_refusal_is_a_fixed_code_and_never_echoes_the_key"
+    ],
+    "P1_public_metadata_permission": [
+      "tests/unit/guardrails/test_public_metadata_permission.py::test_a_fixed_route_is_allowed_in_chat_and_agent_at_medium_impact_without_a_first_use_hold",
+      "tests/unit/guardrails/test_public_metadata_permission.py::test_plan_mode_is_denied_even_when_enabled",
+      "tests/unit/guardrails/test_public_metadata_permission.py::test_an_unenabled_policy_denies",
+      "tests/unit/guardrails/test_public_metadata_permission.py::test_a_missing_or_malformed_route_is_denied_before_any_fallback",
+      "tests/unit/guardrails/test_public_metadata_permission.py::test_enabling_the_surface_leaves_chat_denying_everything_else",
+      "tests/unit/guardrails/test_public_metadata_permission.py::test_the_guard_built_for_a_workspace_is_off_by_default",
+      "tests/unit/guardrails/test_public_metadata_permission.py::test_the_request_has_no_way_to_carry_enablement",
+      "tests/unit/guardrails/test_public_metadata_permission.py::test_validation_refuses_a_caller_destination_even_when_permission_allows",
+      "tests/unit/guardrails/test_public_metadata_permission.py::test_validation_rechecks_the_route_independently_of_the_policy",
+      "tests/unit/context/test_dependency_client.py::test_without_a_binding_or_a_guard_nothing_is_sent",
+      "tests/unit/context/test_dependency_client.py::test_a_guard_denial_stops_before_any_dependency_request"
+    ],
+    "host_origin_decision": [
+      "tests/unit/context/test_dependency_client.py::test_an_identity_needs_its_origin_before_any_request",
+      "tests/unit/context/test_dependency_client.py::test_a_direct_coordinate_is_looked_up_only_when_the_policy_allows_it",
+      "Task 2 admits by typed origin in DependencyRun.call; Task 4 supplies listed/verified_central at its call sites, Task 5 direct for /deps."
+    ],
+    "policy_parsing": [
+      "tests/unit/security/test_dependency_policy.py::test_a_complete_policy_parses_and_none_means_no_private_groups",
+      "tests/unit/security/test_dependency_policy.py::test_unset_and_disabled_are_off",
+      "tests/unit/security/test_dependency_policy.py::test_any_malformed_or_missing_field_turns_the_surface_off_naming_only_the_setting",
+      "tests/unit/security/test_dependency_policy.py::test_the_policy_module_imports_only_the_shared_projection_leaf"
+    ]
+  },
+  "revert_checks": {
+    "caught": [
+      "dependency_client._guarded call removed",
+      "dependency_client phase-deadline check removed",
+      "launch_gate dependency literal removed",
+      "savings_report single Content-Length rule removed",
+      "CP1 P1 cancel takes a fetch slot",
+      "CP1 P2 explicit allowance charged per call instead of by union",
+      "CP1 P3 origin admission removed",
+      "late result after cancel used",
+      "gateway_post per-call deadline ignored",
+      "CP1 P5 publication validation replaced by any body",
+      "CP1 P6 sends dropped from a refusal",
+      "CP1 P6 sends dropped from a run denial",
+      "CP1 P7 probe-only hosts accepted as destinations",
+      "CP1 P8 RedisError not mapped to 503",
+      "CP1 P11 damaged cached body not replaced"
+    ],
+    "found_redundant_and_removed": [
+      "dependency_client first cancelled check (the post-slot check covers it)"
+    ]
+  },
+  "schema": "plan12-memory-m5a.permission-and-origin.v1",
+  "source": "git:4219674d523317c198c62b5c99d44f85ad7d5498",
+  "test_run": "Targeted: 790 passed, 10 deselected (requires_plan12_m5a_redis); 466 passed gateway_post callers; 11/11 CP1 revert checks caught; earlier broad touched-dirs run 8637 passed with 18 inventory failures, all fixed and re-run"
+}

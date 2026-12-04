@@ -1,0 +1,43 @@
+{
+  "controls": {
+    "K1_cache": [
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_verified_model_is_fetched_once_then_served_from_cache_uncharged",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_cache_only_needs_a_valid_run_and_never_sends",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_unverified_bodies_are_unknown_and_never_cached",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_osv_replies_keep_only_validated_ids_and_continuations",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_publication_list_is_recorded_only_when_it_is_metadata_for_that_artifact",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_stored_body_that_no_longer_hashes_to_its_key_is_replaced_on_the_next_fill",
+      "tests/integration/optimus_gateway/test_dependency_redis.py::test_the_cache_pointer_never_moves_and_a_poisoned_value_is_a_miss UNRUN: requires_plan12_m5a_redis needs an operator container release (P1217_DEPENDENCY_REDIS_URL)",
+      "tests/integration/optimus_gateway/test_dependency_redis.py::test_an_observation_expires_at_its_ceiling_from_when_it_was_observed UNRUN: requires_plan12_m5a_redis needs an operator container release (P1217_DEPENDENCY_REDIS_URL)"
+    ],
+    "K1_fixture_transport": [
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_the_fixture_refuses_unmatched_requests_without_any_network",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_an_ordinary_entrypoint_never_selects_the_fixture_transport"
+    ]
+  },
+  "revert_checks": {
+    "caught": [
+      "dependency_client._guarded call removed",
+      "dependency_client phase-deadline check removed",
+      "launch_gate dependency literal removed",
+      "savings_report single Content-Length rule removed",
+      "CP1 P1 cancel takes a fetch slot",
+      "CP1 P2 explicit allowance charged per call instead of by union",
+      "CP1 P3 origin admission removed",
+      "late result after cancel used",
+      "gateway_post per-call deadline ignored",
+      "CP1 P5 publication validation replaced by any body",
+      "CP1 P6 sends dropped from a refusal",
+      "CP1 P6 sends dropped from a run denial",
+      "CP1 P7 probe-only hosts accepted as destinations",
+      "CP1 P8 RedisError not mapped to 503",
+      "CP1 P11 damaged cached body not replaced"
+    ],
+    "found_redundant_and_removed": [
+      "dependency_client first cancelled check (the post-slot check covers it)"
+    ]
+  },
+  "schema": "plan12-memory-m5a.cache-controls.v1",
+  "source": "git:4219674d523317c198c62b5c99d44f85ad7d5498",
+  "test_run": "Targeted: 790 passed, 10 deselected (requires_plan12_m5a_redis); 466 passed gateway_post callers; 11/11 CP1 revert checks caught; earlier broad touched-dirs run 8637 passed with 18 inventory failures, all fixed and re-run"
+}

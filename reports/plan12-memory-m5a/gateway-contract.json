@@ -1,0 +1,95 @@
+{
+  "controls": {
+    "E1_independent_composition_and_closed_egress": [
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_composition_is_independent_of_the_legacy_allowlist",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_uncomposed_dependency_routes_are_the_bounded_404_and_legacy_routes_stay_off",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_no_action_names_a_probe_only_host",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_a_probe_only_host_is_never_a_destination_even_when_configured",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_only_a_closed_configured_host_and_a_plain_path_make_a_destination",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_the_transport_connects_only_to_the_destination_host_and_ignores_proxy_settings",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_a_redirect_is_a_status_and_is_never_followed",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_a_streamed_reply_over_its_limit_stops",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_a_cut_body_is_never_a_reply",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_a_drip_stops_at_the_deadline"
+    ],
+    "L1_launch_proof_and_identity": [
+      "tests/unit/security/test_dependency_attestation.py::test_the_legacy_request_is_not_a_versioned_request_and_vice_versa",
+      "tests/unit/security/test_dependency_attestation.py::test_a_versioned_reply_proves_the_policy_and_incarnation_for_this_nonce",
+      "tests/unit/security/test_dependency_attestation.py::test_a_changed_reply_field_fails_its_proof",
+      "tests/unit/security/test_dependency_attestation.py::test_a_replayed_reply_or_another_key_fails",
+      "tests/unit/security/test_dependency_attestation.py::test_each_gateway_process_has_its_own_incarnation",
+      "tests/unit/security/test_dependency_attestation.py::test_the_literal_is_signed_versioned_and_must_match_exactly",
+      "tests/unit/security/test_dependency_attestation.py::test_a_manifest_without_the_literal_keeps_its_version_and_field_set",
+      "tests/unit/security/test_dependency_launch.py::test_the_launch_gate_binds_the_projection_and_refuses_a_malformed_policy",
+      "tests/unit/security/test_dependency_launch.py::test_the_launchers_sign_the_keyed_fingerprint_only_when_the_policy_is_on",
+      "tests/unit/security/test_dependency_launch.py::test_the_names_reach_only_the_gateway_and_stay_out_of_the_legacy_tool_policy",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_the_identity_route_answers_both_forms_and_the_legacy_reply_is_unchanged",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_gateway_without_the_attestation_refuses_the_versioned_challenge_like_an_old_one",
+      "tests/unit/context/test_dependency_client.py::test_another_policy_another_key_or_an_old_gateway_is_refused_at_attestation",
+      "tests/unit/context/test_dependency_client.py::test_a_gateway_without_the_versioned_identity_is_unsupported",
+      "tests/unit/context/test_dependency_client.py::test_a_launch_that_did_not_compose_its_gateway_keeps_the_surface_off"
+    ],
+    "R1_run_deadlines_and_quota": [
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_missing_or_malformed_deadline_is_refused_before_any_reservation",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_past_deadline_is_refused_before_any_reservation",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_an_open_is_never_replayed_and_a_fresh_open_id_cannot_renew_a_run",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_an_open_that_fails_in_redis_keeps_its_reservation_and_fails_the_run",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_deleted_counter_denies_and_is_never_recreated",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_noncanonical_counter_denies",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_the_send_cap_spans_actions_and_stops_before_the_socket",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_after_cancel_nothing_more_starts",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_full_fence_refuses_a_new_run_until_a_window_ends",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_redis_error_is_the_fixed_503_and_a_refusal_reports_the_sends_it_reserved",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_the_run_deadline_and_the_one_hour_lifetime_bound_the_run",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_every_attempt_is_reserved_before_it_starts_and_a_denial_is_not_retried",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_transient_failures_429_and_5xx_retry_at_most_three_times",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_a_denial_status_or_an_integrity_stop_is_never_retried",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_a_past_deadline_starts_nothing",
+      "tests/unit/context/test_dependency_client.py::test_after_cancel_nothing_starts_and_the_gateway_run_is_cancelled",
+      "tests/unit/context/test_dependency_client.py::test_a_cancel_never_waits_behind_the_fetch_slots",
+      "tests/unit/context/test_dependency_client.py::test_a_result_that_arrives_after_cancel_is_discarded",
+      "tests/unit/context/test_dependency_client.py::test_the_automatic_phase_ends_five_seconds_after_the_run_starts_and_sends_nothing_after",
+      "tests/unit/context/test_dependency_client.py::test_the_explicit_allowance_is_spent_across_reads",
+      "tests/unit/context/test_dependency_client.py::test_overlapping_explicit_reads_spend_the_allowance_once",
+      "tests/integration/optimus_gateway/test_dependency_redis.py::(all cases; real Redis Lua) UNRUN: requires_plan12_m5a_redis needs an operator container release (P1217_DEPENDENCY_REDIS_URL)"
+    ],
+    "T1_signed_loopback_transport_and_framing": [
+      "tests/unit/security/test_dependency_attestation.py::test_the_authenticator_binds_every_input",
+      "tests/unit/security/test_dependency_attestation.py::test_pinning_needs_both_the_identity_and_this_incarnation",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_body_changed_after_signing_is_refused_before_dispatch",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_request_without_the_pinned_identity_incarnation_proof_or_key_sends_nothing (exact 409/401 per header)",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_composed_route_refuses_any_request_framing_but_one_bounded_length",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_replacement_gateway_cannot_serve_a_request_pinned_to_the_old_process (and a later invocation re-attests)",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_request_with_an_unknown_field_or_action_is_refused",
+      "tests/unit/context/test_dependency_client.py::test_gateway_post_refuses_any_reply_framing_but_one_content_length",
+      "tests/unit/context/test_dependency_client.py::test_gateway_post_refuses_extra_headers_that_replace_or_inject",
+      "tests/unit/context/test_dependency_client.py::test_gateway_post_ends_at_the_callers_deadline_against_a_stalling_server",
+      "tests/unit/optimus_gateway/test_request_body_rejection.py (dependency paths in REJECTED_PATHS)"
+    ]
+  },
+  "revert_checks": {
+    "caught": [
+      "dependency_client._guarded call removed",
+      "dependency_client phase-deadline check removed",
+      "launch_gate dependency literal removed",
+      "savings_report single Content-Length rule removed",
+      "CP1 P1 cancel takes a fetch slot",
+      "CP1 P2 explicit allowance charged per call instead of by union",
+      "CP1 P3 origin admission removed",
+      "late result after cancel used",
+      "gateway_post per-call deadline ignored",
+      "CP1 P5 publication validation replaced by any body",
+      "CP1 P6 sends dropped from a refusal",
+      "CP1 P6 sends dropped from a run denial",
+      "CP1 P7 probe-only hosts accepted as destinations",
+      "CP1 P8 RedisError not mapped to 503",
+      "CP1 P11 damaged cached body not replaced"
+    ],
+    "found_redundant_and_removed": [
+      "dependency_client first cancelled check (the post-slot check covers it)"
+    ]
+  },
+  "schema": "plan12-memory-m5a.gateway-contract.v1",
+  "source": "git:4219674d523317c198c62b5c99d44f85ad7d5498",
+  "test_run": "Targeted: 790 passed, 10 deselected (requires_plan12_m5a_redis); 466 passed gateway_post callers; 11/11 CP1 revert checks caught; earlier broad touched-dirs run 8637 passed with 18 inventory failures, all fixed and re-run"
+}
