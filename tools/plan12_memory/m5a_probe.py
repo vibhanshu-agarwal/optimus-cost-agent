@@ -619,7 +619,7 @@ def run_probe(contract: Contract, guard: Guard) -> dict[str, Any]:
     check(
         "spring",
         "cloud_support_page",
-        lambda: page("https://spring.io/projects/spring-cloud", (train_line, contract.boot_line), "spring cloud support"),
+        lambda: page("https://spring.io/projects/spring-cloud/", (train_line, contract.boot_line), "spring cloud support"),
         needs=(("dependency_metadata", meta),),
     )
     check(
