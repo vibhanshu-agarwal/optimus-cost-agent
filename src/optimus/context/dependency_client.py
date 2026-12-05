@@ -217,7 +217,8 @@ class DependencyRun:
 
         OSV identities must each be listed or resolved in this run's closure (or carry a direct grant); `osv_admissible`
         filters a batch before it is formed. A registered workspace identity is never looked up by ``listed`` or
-        ``verified_central``, and never enters an OSV batch without a direct grant. Initializr's ``boot_version`` is a
+        ``verified_central`` (a pinned public root is not a workspace module), and no root or workspace module enters an
+        OSV batch without a direct grant. Initializr's ``boot_version`` is a
         Boot identity: ``listed`` when the Boot group is public, ``verified_central`` when this run verified a Boot model
         at exactly that version, or ``direct``. Anything else is not looked up.
 
@@ -276,7 +277,7 @@ class DependencyRun:
             return None
         target = coordinate(fields["group"], fields["artifact"], fields["version"])
         with self._lock:
-            if self._provenance.workspace(target):
+            if self._provenance.local(target):
                 return None  # the host reads its own descriptor; it never asks Central for it
             if self._provenance.awaited(target):
                 return "verified_central"
@@ -308,7 +309,7 @@ class DependencyRun:
         if action == "model":
             target = coordinate(fields["group"], fields["artifact"], fields["version"])
             with self._lock:
-                if self._provenance.workspace(target):
+                if self._provenance.local(target):
                     raise DependencyStop("dependency.origin_unknown")  # a workspace module is never looked up publicly
         if origin == "listed" and policy.publicly_listed(fields["group"]):
             return
@@ -544,6 +545,11 @@ class _Provenance:
     def workspace(self, identity: Coordinate) -> bool:
         """A registered root or local workspace module."""
         return identity in self._local or identity in self._roots
+
+    def local(self, identity: Coordinate) -> bool:
+        """A local workspace module: the host reads its descriptor and never asks Central for it. A pinned public root
+        is not local, and its own lookup stays ``listed`` or ``direct``."""
+        return identity in self._local
 
     def verified_version(self, group: str, version: str) -> bool:
         """Whether this run received a verified model in ``group`` at exactly ``version``."""

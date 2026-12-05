@@ -564,6 +564,12 @@ def test_a_workspace_module_under_a_public_group_is_never_looked_up_or_batched(r
         run.call(ADVISORY_ROUTE, "osv_batch", {"identities": [fork]}, phase="explicit")
     assert rig.transport.calls == []
     assert run.call(MAVEN_ROUTE, "model", BOOT, phase="explicit", origin="listed")["status"] == "verified"  # a public one is
+    pinned = _open(_client(rig))  # a pinned public root is no workspace module: its own lookup stays listed
+    boot = coordinate("org.springframework.boot", "spring-boot", "4.1.3")
+    pinned.register_closure((boot,))
+    assert pinned.model_origin(BOOT) == "listed"
+    assert pinned.call(MAVEN_ROUTE, "model", BOOT, phase="explicit", origin="listed")["status"] == "verified"
+    assert pinned.osv_admissible([{"group": boot.group, "artifact": boot.artifact, "version": boot.version}]) == []
 
 
 def test_a_selector_changed_while_its_request_waits_is_not_what_is_sent(rig: Rig) -> None:
