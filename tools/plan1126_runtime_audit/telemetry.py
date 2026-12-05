@@ -1153,22 +1153,40 @@ def _invoke_fanout(fanout: TelemetryFanout, event: TelemetryEvent, *, settlement
         fanout(event)
 
 
-def _invoke_stderr(stream: object, workspace: Path) -> None:
+# The malformed input drives completion. Allow for host scheduling and use the
+# watchdog only to abort a stalled audit probe, never as a product latency limit.
+_STDERR_PROBE_WATCHDOG_SECONDS = 5.0
+
+
+class _StderrProbeTimeout(TimeoutError):
+    """The audit watchdog expired before a stderr observation could complete."""
+
+
+async def _serve_stderr_probe(workspace: Path) -> None:
     from optimus.acp.dispatcher import JsonRpcDispatcher
     from optimus.acp.server import AcpStreamServer
 
     server = AcpStreamServer(
         dispatcher=JsonRpcDispatcher(agent_runner=_MinimalRunner(), workspace_root=workspace),  # type: ignore[arg-type]
     )
+    watchdog = asyncio.timeout(_STDERR_PROBE_WATCHDOG_SECONDS)
+    try:
+        async with watchdog:
+            await server.serve_ndjson(_InvalidNdjsonReader(), _NoopNdjsonWriter())
+    except Exception as exc:
+        if watchdog.expired():
+            cause = exc.__cause__ if isinstance(exc, TimeoutError) and isinstance(exc.__cause__, asyncio.CancelledError) else exc
+            raise _StderrProbeTimeout("stderr probe watchdog expired") from cause
+        raise
+    if watchdog.expired():
+        raise _StderrProbeTimeout("stderr probe watchdog expired")
+
+
+def _invoke_stderr(stream: object, workspace: Path) -> None:
     previous = sys.stderr
     sys.stderr = stream  # type: ignore[assignment]
     try:
-        asyncio.run(
-            asyncio.wait_for(
-                server.serve_ndjson(_InvalidNdjsonReader(), _NoopNdjsonWriter()),
-                timeout=0.1,
-            )
-        )
+        asyncio.run(_serve_stderr_probe(workspace))
     finally:
         sys.stderr = previous
 
@@ -1194,9 +1212,7 @@ def telemetry_sink_failure_observations(
         for repeat_index in range(repeats):
             settlement = repeat_index % 2 == 1 and sink_id in {"jsonl", "redis", "gateway_export"}
             event = _settlement_event(repeat_index) if settlement else _ordinary_event(repeat_index)
-            control_state = "returned"
-            control_error: Exception | None = None
-            failure_state = "returned"
+            iteration = f"repeat_index={repeat_index}, repeats={repeats}"
             try:
                 if sink_id in {"jsonl", "redis", "gateway_export"}:
                     control = TelemetryFanout(
@@ -1214,13 +1230,15 @@ def telemetry_sink_failure_observations(
                         os.unlink(control_path)
                     except FileNotFoundError:
                         pass
-                    debug_trace.reset_debug_trace_context()
                 else:
                     _invoke_stderr(io.StringIO(), root)
-            except Exception as exc:  # pragma: no cover - a control failure is itself a failed predicate
-                control_state = f"raised:{type(exc).__name__}"
-                control_error = exc
+            except Exception as exc:
+                error_type = "TimeoutError" if isinstance(exc, _StderrProbeTimeout) else type(exc).__name__
+                raise ValueError(f"sink control failed for {sink_id}: raised:{error_type} ({iteration})") from exc
+            finally:
+                debug_trace.reset_debug_trace_context()
 
+            failure_state = "returned"
             try:
                 if sink_id == "jsonl":
                     failed = TelemetryFanout(
@@ -1249,18 +1267,15 @@ def telemetry_sink_failure_observations(
                 elif sink_id == "debug_trace":
                     debug_trace.configure_debug_trace(enabled=True, log_path=root, provenance_root=root)
                     debug_trace.acp_debug_log(location="task8:failure", message="failure")
-                    debug_trace.reset_debug_trace_context()
                 else:
                     _invoke_stderr(_RaisingTextStream(), root)
+            except _StderrProbeTimeout as exc:
+                raise ValueError(f"sink failure probe timed out for {sink_id} ({iteration})") from exc
             except Exception as exc:
                 failure_state = f"raised:{type(exc).__name__}"
             finally:
                 debug_trace.reset_debug_trace_context()
 
-            if control_state != "returned":
-                raise ValueError(
-                    f"sink control failed for {sink_id}: {control_state} (repeat_index={repeat_index}, repeats={repeats})"
-                ) from control_error
             result = SinkFailureResult.PROPAGATED if failure_state.startswith("raised:") else SinkFailureResult.CONTAINED
             rows.append(
                 RuntimeSinkFailureObservation(
@@ -1268,7 +1283,7 @@ def telemetry_sink_failure_observations(
                     repeat_index=repeat_index,
                     event_kind=event.kind.value,
                     failure_result=result,
-                    control_digest=_digest({"sink_id": sink_id, "state": control_state, "repeat": repeat_index}),
+                    control_digest=_digest({"sink_id": sink_id, "state": "returned", "repeat": repeat_index}),
                     failure_digest=_digest({"sink_id": sink_id, "state": failure_state, "repeat": repeat_index}),
                 )
             )
