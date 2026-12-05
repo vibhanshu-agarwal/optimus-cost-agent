@@ -11,7 +11,8 @@ public, no private group, direct coordinates allowed for `/deps`): a workspace d
 pinned root is ``listed`` when its group is public and otherwise a one-use ``direct`` grant (the `/deps` path); every
 other model takes the host's own choice (`DependencyRun.model_origin`): ``verified_central`` when the closure needs it
 next and verified public bytes name it, else ``listed``. OSV counts only admissible identities (never a root or workspace
-one), plus a public pinned root, which an explicit lookup queries on its own.
+one), plus a public pinned root, which an explicit lookup queries on its own: a direct grant, so the count
+assumes direct coordinates are allowed, as in the recommended policy, and is an upper bound otherwise.
 
 Replayed through the routes as well: the Spring operation (both Initializr replies) and the one publication list the
 corpus holds (Spring Cloud's). Derived, and stated as such in the output: the second publication list (the corpus has
