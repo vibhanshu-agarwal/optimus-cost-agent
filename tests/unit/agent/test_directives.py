@@ -77,3 +77,51 @@ def test_parse_agent_plan_rejects_unsafe_test_directive():
 def test_test_directive_rejects_non_pytest_or_unsafe_tokens(plan_text):
     with pytest.raises(AgentDirectiveParseError, match="unsafe TEST directive"):
         parse_agent_plan(plan_text)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        ('"New folder/test_a.py"', ("New folder/test_a.py",)),
+        ('-- "New  folder/test_a.py::test_a[param]"', ("--", "New  folder/test_a.py::test_a[param]")),
+        ('--rootdir "New folder" tests/test_a.py', ("--rootdir", "New folder", "tests/test_a.py")),
+        ('-qc "New folder/pytest.ini"', ("-qc", "New folder/pytest.ini")),
+    ],
+)
+def test_test_directive_reads_a_quoted_spaced_path_as_one_argument(arguments, expected):
+    assert parse_agent_plan(f"TEST pytest {arguments}").tests == (("pytest", *expected),)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        '"New folder/test_a.py',
+        '"New folder/test_a.py"extra.py',
+        '"New folder/test_a.py""Other folder/test_b.py"',
+        '"New folder /test_a.py"',
+        '"New folder/test_a.py "',
+        '"New \tfolder/test_a.py"',
+        '-k "one or two""New folder/test_a.py"',
+        '"-New folder/test_a.py"',
+        '"tests\\..\\New folder\\test_a.py"',
+        '"tests/test_a.py"',
+    ],
+)
+def test_test_directive_rejects_malformed_quoted_paths(arguments):
+    with pytest.raises(AgentDirectiveParseError, match="unsafe TEST directive"):
+        parse_agent_plan(f"TEST pytest {arguments}")
+
+
+def test_test_directive_preserves_single_quotes_as_literal_characters():
+    assert parse_agent_plan("TEST pytest 'New folder/test_a.py'").tests == (("pytest", "'New folder/test_a.py'"),)
+
+
+def test_test_directive_preserves_a_quoted_non_path_option_value():
+    assert parse_agent_plan('TEST pytest -k "feature or smoke" tests/test_a.py').tests == (
+        ("pytest", "-k", '"feature or smoke"', "tests/test_a.py"),
+    )
+
+
+def test_legacy_grammar_does_not_read_a_quoted_test_path():
+    with pytest.raises(AgentDirectiveParseError, match="unsafe TEST directive"):
+        parse_agent_plan('TEST pytest "New folder/test_a.py"', quoted_paths=False)

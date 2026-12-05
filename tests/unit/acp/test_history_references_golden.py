@@ -1,6 +1,7 @@
 """#555: turns that already succeed are unchanged. Every model input of these sequences equals main's byte for byte (sha256 after
-replacing the workspace root and session id), in both modes and on both history shapes. The fixture was made on main fd51fae by
-the kit's `capture_inputs.py` (this module's capture half); regenerate it only if main's model inputs change."""
+replacing the workspace root and session id), in both modes and on both history shapes. The original fixture is the #711 capture
+on 42170bd. The v2 fixture captures that same source with #721's planner versions and TEST example applied. Both captures hash
+the prompts as sent; the closed set of #555 exceptions and their per-turn facts use the historical behavior table."""
 
 from __future__ import annotations
 
@@ -206,13 +207,19 @@ async def run_case(tmp_path: Path, shape: str, mode: str, texts: list[str], setu
 
 PARAMS = [(name, shape, mode) for name in CASES for shape in SHAPES_FOR.get(name, t.SHAPES) for mode in t.MODES]
 TABLE_PARAMS = [(name, shape, mode) for name, case in TABLE.items() for shape, mode in case["cells"]]
-MAIN = json.loads((Path(__file__).parents[2] / "fixtures" / "acp" / "p555-main-inputs.json").read_text(encoding="utf-8"))
-MAIN_FACTS = json.loads((Path(__file__).parents[2] / "fixtures" / "acp" / "p555-main-facts.json").read_text(encoding="utf-8"))
+FIXTURES = Path(__file__).parents[2] / "fixtures" / "acp"
+HISTORICAL_MAIN = json.loads((FIXTURES / "p555-main-inputs.json").read_text(encoding="utf-8"))
+MAIN = json.loads((FIXTURES / "p555-main-inputs_v2.json").read_text(encoding="utf-8"))
+MAIN_FACTS = json.loads((FIXTURES / "p555-main-facts.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.skipif(bool(os.environ.get("P555_CAPTURE")), reason="capturing")
 def test_the_fixture_covers_every_case():
     assert sorted(MAIN) == sorted(f"{name}|{shape}|{mode}" for name, shape, mode in (*PARAMS, *TABLE_PARAMS))
+    assert MAIN.keys() == HISTORICAL_MAIN.keys()
+    assert {key for key in MAIN if MAIN[key] != HISTORICAL_MAIN[key]} == {
+        key for key, calls in HISTORICAL_MAIN.items() if calls and key.endswith("|agent")
+    }  # #721 only changes Agent planner inputs.
     assert set(EXCEPTIONS) <= set(TABLE_PARAMS)  # every exception is a compared cell of the table
     assert sorted(MAIN_FACTS) == sorted(f"{name}|{shape}|{mode}" for name, shape, mode in TABLE_PARAMS)
 

@@ -56,7 +56,13 @@ class _LaunchingRunner(_RealRunner):
         self._runner = AgentRunner(gateway_client=gateway, model="glm-5.2", state_store=InMemoryAgentStateStore())
 
 
-async def test_a_test_that_cannot_be_launched_stops_with_a_reason_and_keeps_the_applied_write(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("argument", "expected_argv"),
+    [("-q", "-q"), ('"New folder/test_a.py"', "New folder/test_a.py")],
+)
+async def test_a_test_that_cannot_be_launched_stops_with_a_reason_and_keeps_the_applied_write(
+    tmp_path, monkeypatch, argument, expected_argv
+):
     launches: list[list[str]] = []
 
     def missing(args, *pargs, **kwargs):
@@ -69,15 +75,17 @@ async def test_a_test_that_cannot_be_launched_stops_with_a_reason_and_keeps_the_
     monkeypatch.setattr(debug_trace, "acp_debug_log", lambda **kwargs: logged.append({**kwargs, "data": kwargs["data"]()}))
     monkeypatch.setattr(drive_module, "_RealRunner", _LaunchingRunner)
     monkeypatch.setattr(subprocess, "Popen", missing)
-    result, outbound, _runner, records = await _drive(tmp_path, _SamePlan("WRITE a.py\nA = 1\nTEST pytest -q\nTEST pytest -q tests\n"))
+    result, outbound, _runner, records = await _drive(
+        tmp_path, _SamePlan(f"WRITE a.py\nA = 1\nTEST pytest {argument}\nTEST pytest -q tests\n")
+    )
 
     assert result["_meta"]["runStopReason"] == "TEST_NOT_STARTED" and result["stopReason"] == "end_turn"
     assert (tmp_path / "a.py").read_bytes() == b"A = 1\n"  # the WRITE that succeeded is kept
-    assert launches == [["pytest", "-q"]]  # the later TEST was not tried
+    assert launches == [["pytest", expected_argv]]  # the later TEST was not tried
     tool_calls = [
         n["params"]["update"] for n in outbound.notifications if n["params"].get("update", {}).get("sessionUpdate") == "tool_call"
     ]
-    assert any(_shown("did not start pytest -q") in text for text in _strings(tool_calls))  # Codex r1 L9: not "ran"
+    assert any(_shown(f"did not start pytest {argument}") in text for text in _strings(tool_calls))  # Codex r1 L9: not "ran"
     final = _final_text(outbound)
     assert "could not be started" in final and "Applied:" + chr(10) + "- " + _shown("wrote a.py") in final  # escaped as #688 does
     assert _effect(records) is EffectState.PARTIAL  # the WRITE happened; neither TEST ran

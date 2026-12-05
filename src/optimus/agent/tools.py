@@ -19,6 +19,15 @@ from optimus.tools.mutation_tools import write_file as exact_write_file
 from optimus.tools.mutation_tools import write_file_keeping_line_endings as guarded_write_file  # #410: a WRITE
 
 
+def format_test_command(command: tuple[str, ...]) -> str:
+    """Show spaces within TEST arguments and retain quoting present in legacy token text."""
+    shown: list[str] = []
+    for argument in command:
+        already_quoted = argument.startswith(("'", '"')) and argument.endswith(argument[:1])
+        shown.append(f'"{argument}"' if " " in argument and not already_quoted else argument)
+    return " ".join(shown)
+
+
 class GuardDenied(PermissionError):
     """The guard or the mutation gate refused a file read or write before any effect (#589). Its text is the guard's fixed
     reason; a write keeps the MutationForbidden as its cause."""
@@ -226,7 +235,7 @@ class AgentToolbox:
             deadline=deadline,
             cancelled=cancelled,
         )
-        command_text = " ".join(command)
+        command_text = format_test_command(command)
         return AgentToolCall(
             tool_name="test_runner",
             summary=f"ran {command_text} exit={result.returncode}",

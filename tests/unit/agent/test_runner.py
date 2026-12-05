@@ -260,8 +260,15 @@ def test_read_directive_on_directory_skips_without_aborting_agent_turn(tmp_path)
     assert result.tool_calls[0].summary == "read README.md"
 
 
-def test_agent_runner_executes_test_directive_after_approval(tmp_path):
-    gateway = FakeGatewayClient("TEST pytest tests/unit/agent -q")
+@pytest.mark.parametrize(
+    ("argument", "expected_path", "shown_path"),
+    [
+        ("tests/unit/agent", "tests/unit/agent", "tests/unit/agent"),
+        ('"New folder/test_a.py"', "New folder/test_a.py", '"New folder/test_a.py"'),
+    ],
+)
+def test_agent_runner_executes_test_directive_after_approval(tmp_path, argument, expected_path, shown_path):
+    gateway = FakeGatewayClient(f"TEST pytest {argument} -q")
     store = InMemoryAgentStateStore()
     shell_calls = []
     runner = AgentRunner(
@@ -271,6 +278,8 @@ def test_agent_runner_executes_test_directive_after_approval(tmp_path):
         shell_runner=lambda command: shell_calls.append(command) or CompletedProcess(command, 0, "ok", ""),
     )
     plan_result = runner.run(AgentRunRequest(run_id="run-1", task="Run tests", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path))
+    assert plan_result.status is AgentRunStatus.AWAITING_APPROVAL, plan_result.stop_reason
+    assert shell_calls == []
 
     result = runner.run(
         AgentRunRequest(
@@ -282,8 +291,10 @@ def test_agent_runner_executes_test_directive_after_approval(tmp_path):
         )
     )
 
-    assert shell_calls == [["pytest", "tests/unit/agent", "-q"]]
+    assert result.status is AgentRunStatus.COMPLETED, result.stop_reason
+    assert shell_calls == [["pytest", expected_path, "-q"]]
     assert tuple(call.tool_name for call in result.tool_calls) == ("test_runner",)
+    assert result.tool_calls[0].summary == f"ran pytest {shown_path} -q exit=0"
 
 
 def test_agent_mode_with_approval_can_write_single_file(tmp_path):

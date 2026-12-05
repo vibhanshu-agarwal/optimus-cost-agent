@@ -7,7 +7,7 @@ import re
 import shlex
 import unicodedata
 from dataclasses import dataclass, replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Literal
 
 from optimus.mcp.client_config import MCP_NAME_RE
@@ -22,6 +22,7 @@ from optimus.mcp.client_config import MCP_NAME_RE
 # A part may be empty (a//b), as in a bare path: the quoted form is stricter than the bare one only about whitespace.
 _QUOTED_PART = r'[^"\s/\\]+(?: +[^"\s/\\]+)*'
 QUOTED_PATH = rf'"(?=[^"]* )((?:{_QUOTED_PART})?(?:[/\\](?:{_QUOTED_PART})?)*)"'
+_QUOTED_PATH_PATTERN = re.compile(QUOTED_PATH)
 _NO_QUOTED_PATH = r"(?!)()"
 
 
@@ -321,7 +322,7 @@ def _parse_plan_lines(lines: list[str], *, edit_base: EditBase, keepends: bool, 
 
         test_match = TEST_DIRECTIVE.match(line)
         if test_match is not None:
-            command = _parse_test_command(test_match.group(1))
+            command = _parse_test_command(test_match.group(1), quoted_paths=grammar is _GRAMMAR)
             tests.append(command)
             index += 1
             continue
@@ -536,7 +537,7 @@ _PYTEST_BARE_FLAGS = re.compile(r"-[qvxsl]+")
 _PYTEST_GROUPED_CONFIG = re.compile(r"-[qvxsl]+c")  # -qc NUL
 
 
-def _parse_test_command(command_text: str) -> tuple[str, ...]:
+def _parse_test_command(command_text: str, *, quoted_paths: bool) -> tuple[str, ...]:
     if _SHELL_METACHARACTERS.search(command_text):
         raise AgentDirectiveParseError(f"unsafe TEST directive: {command_text}")
     try:
@@ -546,13 +547,32 @@ def _parse_test_command(command_text: str) -> tuple[str, ...]:
     if not tokens or tokens[0] != "pytest":
         raise AgentDirectiveParseError(f"unsafe TEST directive: {command_text}")
     operands_only = False  # after a bare --, pytest reads every token as a file argument
+    command = [tokens[0]]
+    end = command_text.index(tokens[0]) + len(tokens[0])
     for previous, token in zip(tokens, tokens[1:], strict=False):
+        start = command_text.index(token, end)
+        end = start + len(token)
+        path_option_value = not operands_only and (previous in _PYTEST_PATH_OPTIONS or _PYTEST_GROUPED_CONFIG.fullmatch(previous))
+        file_argument = operands_only or not previous.startswith("-") or "=" in previous or _PYTEST_BARE_FLAGS.fullmatch(previous)
+        if quoted_paths and token.startswith('"') and (path_option_value or file_argument):
+            value = token[1:-1]
+            path = value if path_option_value else value.split("::", 1)[0]
+            if _QUOTED_PATH_PATTERN.fullmatch(f'"{path}"'):
+                # Non-POSIX shlex can end a quoted token without a separator. Require one for the new syntax.
+                if (
+                    command_text[start - 1] not in " \t\r\n"
+                    or (end < len(command_text) and command_text[end] not in " \t\r\n")
+                    or (not operands_only and value.startswith("-"))
+                    or ".." in PureWindowsPath(path).parts
+                ):
+                    raise AgentDirectiveParseError("unsafe TEST directive")
+                token = value
+        command.append(token)
         if _SHELL_METACHARACTERS.search(token):
             raise AgentDirectiveParseError(f"unsafe TEST directive: {command_text}")
         if ".." in Path(token).parts or _ABSOLUTE_PATH.match(token):
             raise AgentDirectiveParseError(f"unsafe TEST directive: {command_text}")
-        # #583: fixed text, the token is never quoted. No joiner exemption here: the shell guard refuses every
-        # format character. No blank space character either, which would read as two arguments.
+        # #583: fixed text. No joiner exemption here: the shell guard refuses every format character.
         if unsafe_path_text(token) or any(c != " " and unicodedata.category(c) in ("Cf", "Zs") for c in token):
             raise AgentDirectiveParseError("unsafe TEST directive")
         # #590: a file argument (the part before a node id's ::) and the value of a path option follow the plan path
@@ -562,11 +582,10 @@ def _parse_test_command(command_text: str) -> tuple[str, ...]:
         if token == "--" and not operands_only:
             operands_only = True
             continue
-        # The token is judged as pytest receives it: the split keeps quotes, so a quoted path is a path with quotes.
         if operands_only or not token.startswith("-"):
-            if not operands_only and (previous in _PYTEST_PATH_OPTIONS or _PYTEST_GROUPED_CONFIG.fullmatch(previous)):
+            if path_option_value:
                 shaped = windows_path_shape(token)
-            elif operands_only or not previous.startswith("-") or "=" in previous or _PYTEST_BARE_FLAGS.fullmatch(previous):
+            elif file_argument:
                 shaped = windows_path_shape(token.split("::", 1)[0])
             else:
                 shaped = False  # the value of an option this rule does not know
@@ -575,7 +594,7 @@ def _parse_test_command(command_text: str) -> tuple[str, ...]:
             shaped = option in _PYTEST_PATH_OPTIONS and windows_path_shape(value)
         if token.startswith("@") or shaped:
             raise AgentDirectiveParseError("unsafe TEST directive")
-    return tokens
+    return tuple(command)
 
 
 def approved_tests(plan_text: str | None, approved_hash: str | None) -> tuple[tuple[str, ...], ...] | None:
