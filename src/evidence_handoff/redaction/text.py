@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +18,7 @@ from .private_files import (
     PrivateFileError,
     abort_private_staging,
     create_private_staging_file,
+    write_private_staging_payload,
 )
 
 # Re-export for tests that monkeypatch handler-local bounds.
@@ -100,9 +100,7 @@ def sanitize_text_artifact(
         data = str(result.value).encode("utf-8")
         handle = create_private_staging_file(staging_root=staging_root, artifact_role=artifact_role)
         staging_path = handle.path
-        view = memoryview(data)
-        while view:
-            view = view[os.write(handle.fileno(), view) :]
+        write_private_staging_payload(handle, data)
         handle.flush()
         handle.close()
         handle = None
