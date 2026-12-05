@@ -369,9 +369,9 @@ def _osv_slot(slot: object) -> dict[str, Any]:
     ):
         return {"invalid": True}
     token = slot.get("next_page_token")
-    if token is not None and not isinstance(token, str):
-        return {"invalid": True}
-    return {"ids": sorted({v["id"] for v in vulns}), "vulns_present": "vulns" in slot, "continuation": bool(token)}
+    if "next_page_token" in slot and not (isinstance(token, str) and token):
+        return {"invalid": True}  # an empty or null token is not the qualified empty slot `{}` (Codex CP1 re-review 12)
+    return {"ids": sorted({v["id"] for v in vulns}), "vulns_present": "vulns" in slot, "continuation": "next_page_token" in slot}
 
 
 def _osv_package(group: str, artifact: str, version: str) -> dict[str, Any]:

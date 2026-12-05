@@ -279,6 +279,8 @@ class DependencyRun:
         with self._lock:
             if self._provenance.local(target):
                 return None  # the host reads its own descriptor; it never asks Central for it
+            if self._provenance.private_artifact(target.group, target.artifact):
+                return None  # another version of a local-only artifact name (Codex CP1 re-review 10)
             if self._provenance.awaited(target):
                 return "verified_central"
         return "listed" if self._binding.policy.publicly_listed(fields["group"]) else None
@@ -311,10 +313,9 @@ class DependencyRun:
             with self._lock:
                 if self._provenance.local(target):
                     raise DependencyStop("dependency.origin_unknown")  # a workspace module is never looked up publicly
-        if action == "publication":
-            with self._lock:
-                if self._provenance.local_artifact(fields["group"], fields["artifact"]):
-                    raise DependencyStop("dependency.origin_unknown")  # its artifact name is private too (Fable)
+        with self._lock:  # a local-only artifact name is private at every version (Fable; Codex CP1 re-review 10)
+            if self._provenance.private_artifact(fields["group"], fields["artifact"]):
+                raise DependencyStop("dependency.origin_unknown")
         if origin == "listed" and policy.publicly_listed(fields["group"]):
             return
         if origin == "verified_central" and action == "model":
@@ -339,10 +340,10 @@ class DependencyRun:
             raise DependencyStop("dependency.origin_unknown")
         if direct:
             return
+        with self._lock:  # a local Boot module's version, under either origin (Fable; Codex CP1 re-review 11)
+            if self._provenance.local_version(BOOT_GROUP, version):  # type: ignore[arg-type]
+                raise DependencyStop("dependency.origin_unknown")
         if origin == "listed" and policy.publicly_listed(BOOT_GROUP):
-            with self._lock:
-                if self._provenance.local_version(BOOT_GROUP, version):  # type: ignore[arg-type]
-                    raise DependencyStop("dependency.origin_unknown")  # a local Boot module's version (Fable)
             return
         if origin == "verified_central":
             with self._lock:
@@ -374,6 +375,8 @@ class DependencyRun:
         with self._lock:
             if self._provenance.workspace(identity):
                 return False  # a root or workspace module never enters an automatic batch, listed group or not
+            if self._provenance.private_artifact(identity.group, identity.artifact):
+                return False  # nor another version of a local-only artifact name (Codex CP1 re-review 10)
             return policy.publicly_listed(identity.group) or self._provenance.resolved(identity)
 
     def _spend_grant(self, action: str, fields: Mapping[str, Any], grant: str | None) -> None:
@@ -564,6 +567,14 @@ class _Provenance:
     def local_artifact(self, group: str, artifact: str) -> bool:
         """Whether a local workspace module has this group and artifact, at any version."""
         return any(identity.group == group and identity.artifact == artifact for identity in self._local)
+
+    def private_artifact(self, group: str, artifact: str) -> bool:
+        """A local module's group and artifact that no verified public bytes name: private at every version. When public
+        bytes name it (a fork of a public library), the name is already public and another version may be looked up."""
+        if not self.local_artifact(group, artifact):
+            return False
+        self._refresh()
+        return not any(identity.group == group and identity.artifact == artifact for identity in self._named)
 
     def local_version(self, group: str, version: str) -> bool:
         """Whether a local workspace module in ``group`` has exactly ``version``."""

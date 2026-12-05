@@ -452,7 +452,8 @@ def test_osv_replies_keep_only_validated_ids_and_continuations() -> None:
     }
     assert dr._osv_slot({}) == {"ids": [], "vulns_present": False, "continuation": False}
     assert dr._osv_slot({"vulns": [], "next_page_token": "t"})["continuation"] is True
-    for bad in ([], {"vulns": [{"id": "../x"}]}, {"vulns": "x"}, {"vulns": [{"id": 3}]}, {"next_page_token": 5}):
+    bad_tokens = ({"next_page_token": ""}, {"next_page_token": None}, {"vulns": [], "next_page_token": ""})
+    for bad in ([], {"vulns": [{"id": "../x"}]}, {"vulns": "x"}, {"vulns": [{"id": 3}]}, {"next_page_token": 5}, *bad_tokens):
         assert dr._osv_slot(bad) == {"invalid": True}
 
 
@@ -761,16 +762,18 @@ def test_the_gateway_repeats_the_boot_private_deny_for_initializr(rig: Rig, monk
     assert (status, reply["rule_id"]) == (403, "private_group") and rig.transport.calls == []
 
 
+@pytest.mark.parametrize("slot", [{"error": "temporary"}, {"next_page_token": ""}, {"next_page_token": None}])
 @pytest.mark.parametrize("kind", ["batch", "single"])
-def test_an_osv_error_object_is_not_the_empty_slot_and_is_never_cached(rig: Rig, kind: str) -> None:
-    """Codex CP1 re-review 3: only `{}`, a valid `vulns` list or a continuation is a result; an error object is invalid."""
+def test_an_osv_error_object_is_not_the_empty_slot_and_is_never_cached(rig: Rig, kind: str, slot: dict[str, object]) -> None:
+    """Codex CP1 re-reviews 3 and 12: only `{}`, a valid `vulns` list or a nonempty continuation token is a result; an
+    error object, an empty token and a null token are invalid."""
     package = dr._osv_package("org.springframework.boot", "spring-boot", "4.1.3")
     identity = {"group": "org.springframework.boot", "artifact": "spring-boot", "version": "4.1.3"}
     if kind == "batch":
-        path, payload, upstream = "/v1/querybatch", {"queries": [package]}, {"results": [{"error": "temporary"}]}
+        path, payload, upstream = "/v1/querybatch", {"queries": [package]}, {"results": [slot]}
         body: dict[str, object] = {"action": "osv_batch", "identities": [identity]}
     else:
-        path, payload, upstream = "/v1/query", package, {"error": "temporary"}
+        path, payload, upstream = "/v1/query", package, slot
         body = {"action": "osv_query", "identity": identity}
     request = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("ascii")
     controls = [("POST", "https://api.osv.dev" + path, request, 200, json.dumps(upstream).encode())]
