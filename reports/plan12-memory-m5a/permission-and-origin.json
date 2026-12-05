@@ -27,9 +27,11 @@
       "tests/unit/context/test_dependency_client.py::test_verified_central_is_exactly_what_the_registered_closure_needs_next",
       "tests/unit/context/test_dependency_client.py::test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector (the cache switch is part of the selector)",
       "tests/unit/context/test_dependency_client.py::test_a_workspace_declaration_never_confers_public_provenance",
-      "tests/unit/context/test_dependency_client.py::test_a_workspace_module_under_a_public_group_is_never_looked_up_or_batched (a pinned public root stays listed)",
+      "tests/unit/context/test_dependency_client.py::test_a_workspace_module_under_a_public_group_is_never_looked_up_or_batched (no model, publication, OSV or local Boot version on the wire; a pinned public root stays listed)",
+      "tests/unit/context/test_dependency_client.py::test_a_nested_selector_changed_while_queued_is_not_what_is_sent",
+      "tests/unit/context/test_dependency_client.py::test_a_selector_that_is_not_json_is_refused_before_any_send",
       "tests/unit/context/test_dependency_client.py::test_a_selector_changed_while_its_request_waits_is_not_what_is_sent",
-      "tests/unit/context/test_dependency_client.py::test_initializr_needs_an_origin_for_its_boot_version",
+      "tests/unit/context/test_dependency_client.py::test_initializr_needs_an_origin_for_its_boot_version (listed, verified Boot model, one-use direct grant)",
       "reports/plan12-memory-m5a/cp1-capacity.json: every read of all nine cold replays admitted by the real decision: the host's own DependencyRun.model_origin for every non-root read (local, listed, direct grant, verified_central); OSV counts only admissible identities",
       "Task 4 calls register_closure and uses listed/verified_central; Task 5 issues grant_direct for the strict /deps command."
     ],
@@ -82,7 +84,14 @@
       "Codex re-review 9 Initializr Boot version without a host origin",
       "Codex re-review 9 Gateway Boot private deny removed",
       "Codex re-review 3 OSV error object treated as the empty slot",
-      "Codex re-review 2 name resolution unbounded"
+      "Codex re-review 2 name resolution unbounded",
+      "Fable re-review-fixes 1 publication of a workspace module admitted",
+      "Fable re-review-fixes 2 local Boot module version sent to Initializr",
+      "Fable re-review-fixes 4 first address takes the whole connect time",
+      "Fable re-review-fixes 6 NaN accepted by the snapshot",
+      "Fable re-review-fixes 6 recursion error escapes the fixed code",
+      "Fable re-review-fixes 6 shallow snapshot",
+      "Fable re-review-fixes 7 Spring direct grant not checked"
     ],
     "found_redundant_and_removed": [
       "dependency_client first cancelled check (the post-slot check covers it)"
@@ -95,6 +104,6 @@
     ]
   },
   "schema": "plan12-memory-m5a.permission-and-origin.v1",
-  "source": "git:e954eec38f86132593db6aa4c86347d480105b61",
-  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine, plus the logging-surface and exception-site inventories): 967 passed, 11 real-Redis tests deselected (no container released) at e954eec, Windows"
+  "source": "git:54ae3182904fdeb74ad5d63db5ec3acf3f48b3f0",
+  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine, plus the logging-surface and exception-site inventories): 970 passed, 11 real-Redis tests deselected (no container released) at 54ae318, Windows"
 }
