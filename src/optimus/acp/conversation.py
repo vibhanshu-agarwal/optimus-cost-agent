@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
@@ -69,7 +69,7 @@ class ConversationTurn:
 
 @dataclass(frozen=True, slots=True)
 class ConversationSanitizerInputs:
-    known_secrets: tuple[str, ...]
+    known_secrets: tuple[str, ...] = field(repr=False)
     path_aliases: tuple[PathAliasRule, ...]
     known_pii: tuple[str, ...] = ()
 

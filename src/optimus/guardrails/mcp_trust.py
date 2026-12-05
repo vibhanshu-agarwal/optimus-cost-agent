@@ -58,7 +58,7 @@ class MCPServerManifest:
     tools: tuple[MCPToolDescriptor, ...]
     launch_args: tuple[str, ...] = ()
     cwd: str | None = None
-    env: dict[str, str] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict, repr=False)
 
     def manifest_hash(self) -> str:
         payload = {
