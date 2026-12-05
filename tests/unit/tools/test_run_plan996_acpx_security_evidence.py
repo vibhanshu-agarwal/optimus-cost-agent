@@ -346,7 +346,8 @@ def test_capture_stops_when_real_audit_runtime_root_is_a_regular_file(tmp_path: 
     assert runtime_root.read_text(encoding="utf-8") == "not a directory"
 
 
-def test_capture_acpx_blocks_child_when_composed_audit_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("runtime_damage", ["root_is_file", "torn_tail"])
+def test_capture_acpx_blocks_child_when_composed_audit_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime_damage: str) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     config_root = tmp_path / "config"
@@ -361,14 +362,19 @@ def test_capture_acpx_blocks_child_when_composed_audit_fails(tmp_path: Path, mon
         approval_runtime_root=approval_runtime_root,
     )
 
-    def replace_runtime_root_with_file(runtime_root: Path) -> None:
-        runtime_root.rmdir()
-        runtime_root.write_text("not a directory", encoding="utf-8")
+    torn = b'{"final_reason_code":"AUTHORIZED"}'
+
+    def damage_runtime_root(runtime_root: Path) -> None:
+        if runtime_damage == "root_is_file":
+            runtime_root.rmdir()
+            runtime_root.write_text("not a directory", encoding="utf-8")
+        else:
+            (runtime_root / "launch-audit.ndjson").write_bytes(torn)
 
     _patch_authorize_capture_after_real_authorization(
         monkeypatch,
         workspace=workspace,
-        mutate=replace_runtime_root_with_file,
+        mutate=damage_runtime_root,
     )
 
     def child_must_not_start(*_args: object, **_kwargs: object) -> None:
@@ -376,7 +382,8 @@ def test_capture_acpx_blocks_child_when_composed_audit_fails(tmp_path: Path, mon
 
     monkeypatch.setattr(capture_tool, "spawn_authorized_capture", child_must_not_start)
 
-    with pytest.raises(LaunchAuditError, match="AUDIT_DIR_UNAVAILABLE"):
+    code = "AUDIT_DIR_UNAVAILABLE" if runtime_damage == "root_is_file" else "AUDIT_TAIL_INCOMPLETE"
+    with pytest.raises(LaunchAuditError, match=code):
         capture_acpx(
             workspace=workspace,
             environment=environment,
@@ -386,7 +393,10 @@ def test_capture_acpx_blocks_child_when_composed_audit_fails(tmp_path: Path, mon
             command=[sys.executable, "-c", "raise SystemExit(0)"],
         )
 
-    assert (workspace / ".optimus").is_file()
+    if runtime_damage == "root_is_file":
+        assert (workspace / ".optimus").is_file()
+    else:
+        assert (workspace / ".optimus" / "launch-audit.ndjson").read_bytes() == torn
 
 
 def test_capture_acpx_missing_approved_runtime_root_never_spawns_or_recreates_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3440,3 +3450,15 @@ def test_996_artifact_names_are_not_rejected_as_legacy(tmp_path: Path, capsys: p
     assert _is_legacy_locator(Path("output/transcript.stdout")) is None
     assert _is_legacy_locator(Path("output/transcript.stderr")) is None
     assert _is_legacy_locator(Path("output/sanitizer-manifest.json")) is None
+
+
+def test_launch_audit_suffix_refuses_an_offset_inside_a_row(tmp_path: Path) -> None:
+    from tools.run_plan996_acpx_security_evidence import _read_log_suffix
+
+    audit = tmp_path / "launch-audit.ndjson"
+    earlier = b'{"earlier":true}\r\n'
+    later = b'{"later":true}\n'
+    audit.write_bytes(earlier + later)
+    assert _read_log_suffix(audit, offset=len(earlier), require_record_boundary=True) == later.decode()
+    with pytest.raises(ValueError, match="record boundary"):
+        _read_log_suffix(audit, offset=len(earlier) - 1, require_record_boundary=True)

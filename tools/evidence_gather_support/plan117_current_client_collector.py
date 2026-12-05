@@ -26,6 +26,7 @@ from typing import Any, Protocol
 from evidence_handoff.collector.bundles import RAW_BUNDLE_SCHEMA, _payload_sha256, load_verified_raw_bundle
 from evidence_handoff.collector.models import CapturedArtifact, CollectionBatch, Observation, RunContext
 from evidence_handoff.collector.pipeline import _OBSERVATION_SCHEMA as OBSERVATION_SCHEMA
+from optimus.acp.launch_audit import seek_to_audit_record_boundary
 from tools.evidence_gather_support import plan117_current_client_contract as contract
 from tools.evidence_gather_support.common import HostError
 from tools.evidence_gather_support.plan117_launcher import MODULE_CLOSURE_SCHEMA, render_launcher_bytes
@@ -2187,10 +2188,12 @@ _REVISION = re.compile(r"\b([0-9a-f]{40})\b")
 def _read_scoped_launch_audit(path: Path, offset: int, request: LaunchRequest) -> dict[str, Any] | None:
     try:
         with path.open("rb") as stream:
-            stream.seek(offset)
+            seek_to_audit_record_boundary(stream, offset=offset)
             payload = stream.read(1024 * 1024 + 1)
     except OSError:
         return None
+    except ValueError as exc:
+        raise HostError("launch_audit_offset_invalid") from exc
     if len(payload) > 1024 * 1024:
         return None
     matches = []

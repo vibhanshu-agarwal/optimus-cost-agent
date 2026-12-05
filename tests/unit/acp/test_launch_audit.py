@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import stat
+import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,6 +25,8 @@ from optimus.acp.launch_audit import (
     LaunchAuditEvent,
     append_launch_audit_event,
 )
+from optimus_file_lock import FileLock
+from tests.support import child_keyring
 
 
 def _sample_event(**overrides: object) -> LaunchAuditEvent:
@@ -384,3 +389,363 @@ class TestAuditSelfConsistency:
         parsed = json.loads((runtime_root / "launch-audit.ndjson").read_text(encoding="utf-8").strip())
         assert parsed["event_type"] == "authorization"
         assert parsed["workspace_identity_disposition"] == "equal"
+
+
+def test_positive_short_append_writes_the_complete_lf_terminated_event(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    audit = tmp_path / "launch-audit.ndjson"
+    original_write = launch_audit.os.write
+
+    def short_write(fd: int, payload: bytes | memoryview) -> int:
+        return original_write(fd, payload[:17])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(launch_audit.os, "write", short_write)
+        append_launch_audit_event(_sample_event(launch_session_id="short-progress"), runtime_root=tmp_path)
+
+    data = audit.read_bytes()
+    assert data.endswith(b"\n")
+    assert data.count(b"\n") == 1
+    assert json.loads(data)["launch_session_id"] == "short-progress"
+
+
+@pytest.mark.parametrize("failure", ["zero", "disk", "interrupted"])
+def test_failed_write_rolls_back_only_its_partial_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    audit = tmp_path / "launch-audit.ndjson"
+    earlier = b'{"launch_session_id":"earlier"}\r\n'
+    audit.write_bytes(earlier)
+    original_write = launch_audit.os.write
+    calls = 0
+
+    def fail_after_progress(fd: int, payload: bytes | memoryview) -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return original_write(fd, payload[:17])
+        if failure == "zero":
+            return 0
+        if failure == "interrupted":
+            raise InterruptedError("synthetic interrupted write")
+        raise OSError("synthetic disk failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(launch_audit.os, "write", fail_after_progress)
+        with pytest.raises(LaunchAuditError, match="AUDIT_APPEND_FAILED"):
+            append_launch_audit_event(_sample_event(launch_session_id="rejected"), runtime_root=tmp_path)
+
+    assert calls == 2
+    assert audit.read_bytes() == earlier
+    append_launch_audit_event(_sample_event(launch_session_id="later"), runtime_root=tmp_path)
+    assert audit.read_bytes().startswith(earlier)
+    assert [json.loads(row)["launch_session_id"] for row in audit.read_bytes().splitlines()] == ["earlier", "later"]
+
+
+def test_zero_progress_on_empty_audit_allows_later_append(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(launch_audit.os, "write", lambda _fd, _payload: 0)
+        with pytest.raises(LaunchAuditError, match="AUDIT_APPEND_FAILED"):
+            append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+
+    assert (tmp_path / "launch-audit.ndjson").read_bytes() == b""
+    append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+
+
+@pytest.mark.parametrize("fragment", [b'{"launch_session_id":"torn"}', b'{"launch_session_id":"torn"}\r', b'{"partial'])
+def test_leftover_tail_blocks_later_append_until_offline_move_aside(tmp_path: Path, fragment: bytes) -> None:
+    audit = tmp_path / "launch-audit.ndjson"
+    earlier = b'{"launch_session_id":"earlier"}\r\n'
+    torn = earlier + fragment
+    audit.write_bytes(torn)
+
+    with pytest.raises(LaunchAuditError, match="AUDIT_TAIL_INCOMPLETE"):
+        append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+    assert audit.read_bytes() == torn
+
+    # This fixture is quiescent. Move the original whole while holding the actual writer lock.
+    saved = tmp_path / "launch-audit.ndjson.incomplete-test"
+    lock = FileLock(audit.with_suffix(".ndjson.lock"))
+    lock.acquire(wait=0)
+    try:
+        assert not saved.exists()
+        audit.rename(saved)
+    finally:
+        lock.release()
+    assert saved.read_bytes() == torn
+
+    append_launch_audit_event(_sample_event(launch_session_id="later"), runtime_root=tmp_path)
+    fresh = audit.read_bytes()
+    assert fresh.endswith(b"\n")
+    assert json.loads(fresh)["launch_session_id"] == "later"
+    if sys.platform != "win32":
+        assert stat.S_IMODE(audit.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("failure", ["abort", "truncate", "unproven", "committed"])
+def test_unproven_or_unremovable_bytes_are_preserved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    audit = tmp_path / "launch-audit.ndjson"
+    original_write = launch_audit.os.write
+    observed: list[bytes] = []
+
+    def partial_failure(fd: int, payload: bytes | memoryview) -> int:
+        if not observed:
+            cut = bytes(payload) if failure == "committed" else b"foreign" if failure == "unproven" else bytes(payload[:17])
+            original_write(fd, cut)
+            observed.append(cut)
+            if failure != "committed":
+                return len(cut)
+        if failure == "abort":
+            raise KeyboardInterrupt
+        raise OSError("synthetic write failure")
+
+    def fail_truncate(_fd: int, _length: int) -> None:
+        pytest.fail("truncation attempted for a committed or unproven record")
+
+    def refuse_truncate(_fd: int, _length: int) -> None:
+        raise OSError("synthetic truncate failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(launch_audit.os, "write", partial_failure)
+        patch.setattr(launch_audit.os, "ftruncate", refuse_truncate if failure == "truncate" else fail_truncate)
+        with pytest.raises(KeyboardInterrupt if failure == "abort" else LaunchAuditError):
+            append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+
+    assert audit.read_bytes() == observed[0]
+    if failure == "committed":
+        append_launch_audit_event(_sample_event(launch_session_id="later"), runtime_root=tmp_path)
+        assert audit.read_bytes().startswith(observed[0])
+    else:
+        with pytest.raises(LaunchAuditError, match="AUDIT_TAIL_INCOMPLETE"):
+            append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+        assert audit.read_bytes() == observed[0]
+
+
+@pytest.mark.parametrize("filename", ["launch-audit.ndjson", "launch-audit.ndjson.lock"])
+@pytest.mark.parametrize("link_kind", ["hardlink", "symlink"])
+def test_redirected_audit_or_lock_fails_without_changing_target(tmp_path: Path, filename: str, link_kind: str) -> None:
+    target = tmp_path / "target.txt"
+    target.write_bytes(b"untouched\n")
+    try:
+        link = tmp_path / filename
+        if link_kind == "hardlink":
+            link.hardlink_to(target)
+        else:
+            link.symlink_to(target)
+    except OSError:
+        pytest.skip(f"{link_kind} creation unavailable")
+
+    with pytest.raises(LaunchAuditError, match="AUDIT_APPEND_FAILED"):
+        append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+    assert target.read_bytes() == b"untouched\n"
+
+
+def test_close_failure_preserves_a_complete_event_and_releases_the_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original_close = launch_audit.os.close
+
+    def close_then_fail(fd: int) -> None:
+        original_close(fd)
+        raise OSError("synthetic audit close failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(launch_audit.os, "close", close_then_fail)
+        with pytest.raises(LaunchAuditError, match="AUDIT_APPEND_FAILED"):
+            append_launch_audit_event(_sample_event(launch_session_id="complete-before-close"), runtime_root=tmp_path)
+
+    audit = tmp_path / "launch-audit.ndjson"
+    complete = audit.read_bytes()
+    assert complete.endswith(b"\n")
+    append_launch_audit_event(_sample_event(launch_session_id="later"), runtime_root=tmp_path)
+    assert audit.read_bytes().startswith(complete)
+    assert [json.loads(row)["launch_session_id"] for row in audit.read_bytes().splitlines()] == ["complete-before-close", "later"]
+
+
+def test_audit_and_sidecar_use_restrictive_creation(tmp_path: Path) -> None:
+    control = tmp_path / "ordinary-file"
+    control.touch()
+    append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+    paths = [tmp_path / "launch-audit.ndjson", tmp_path / "launch-audit.ndjson.lock"]
+
+    if sys.platform == "win32":
+        import win32security as security
+
+        def dacl(path: Path) -> str:
+            info = security.GetNamedSecurityInfo(str(path), security.SE_FILE_OBJECT, security.DACL_SECURITY_INFORMATION)
+            return security.ConvertSecurityDescriptorToStringSecurityDescriptor(
+                info, security.SDDL_REVISION_1, security.DACL_SECURITY_INFORMATION
+            )
+
+        # Both files inherit the same ACL as a control created in this test-owned runtime root.
+        assert all(dacl(path) == dacl(control) for path in paths)
+    else:
+        assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in paths)
+
+
+_AUDIT_WRITER = r"""
+import json
+import sys
+import time
+from pathlib import Path
+
+from optimus.acp import launch_audit
+
+root = Path(sys.argv[1])
+writer = sys.argv[2]
+write = launch_audit.os.write
+ready = root / f"{writer}.ready"
+
+def wait_for_start():
+    end = time.monotonic() + 20
+    while not (root / "start").exists():
+        if time.monotonic() >= end:
+            raise TimeoutError("synthetic writer never released")
+        time.sleep(0.02)
+
+def short_write(fd, payload):
+    count = write(fd, payload[:17])
+    if writer == "holder" and not ready.exists():
+        ready.touch()
+        wait_for_start()
+    return count
+
+launch_audit.os.write = short_write
+if writer != "holder":
+    ready.touch()
+    wait_for_start()
+for index in range(5):
+    payload = json.dumps({"writer": writer, "index": index}) + "\n"
+    launch_audit._append_with_restrictive_permissions(root / "launch-audit.ndjson", payload)
+"""
+
+
+def _start_audit_writer(root: Path, writer: str) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        [sys.executable, "-c", _AUDIT_WRITER, str(root), writer],
+        cwd=root,
+        env=child_keyring.environment(os.environ),
+    )
+
+
+def _wait_for_audit_writer(root: Path, writer: str, child: subprocess.Popen[bytes]) -> None:
+    deadline = time.monotonic() + 15
+    while not (root / f"{writer}.ready").exists():
+        assert child.poll() is None, f"synthetic {writer} exited before reaching the barrier"
+        assert time.monotonic() < deadline, f"synthetic {writer} missed the barrier"
+        time.sleep(0.02)
+
+
+def _stop_test_writer(child: subprocess.Popen[bytes]) -> None:
+    if child.poll() is None:
+        child.kill()
+    child.wait(timeout=10)
+
+
+def test_independent_writers_serialize_short_events(tmp_path: Path) -> None:
+    audit = tmp_path / "launch-audit.ndjson"
+    earlier = b'{"writer":"earlier","index":0}\r\n'
+    audit.write_bytes(earlier)
+    workers = []
+    try:
+        for writer in ("first", "second"):
+            child = _start_audit_writer(tmp_path, writer)
+            workers.append(child)
+            _wait_for_audit_writer(tmp_path, writer, child)
+        (tmp_path / "start").touch()
+        for child in workers:
+            assert child.wait(timeout=20) == 0
+    finally:
+        for child in workers:
+            _stop_test_writer(child)
+
+    data = audit.read_bytes()
+    assert data.startswith(earlier)
+    rows = data[len(earlier) :].split(b"\n")
+    assert rows.pop() == b""
+    records = [json.loads(raw) for raw in rows]
+    assert len(records) == 10
+    assert {(record["writer"], record["index"]) for record in records} == {
+        (writer, index) for writer in ("first", "second") for index in range(5)
+    }
+
+
+def test_waiter_times_out_during_short_write_and_refuses_tail_after_holder_death(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    audit = tmp_path / "launch-audit.ndjson"
+    earlier = b'{"writer":"earlier","index":0}\n'
+    audit.write_bytes(earlier)
+    holder = _start_audit_writer(tmp_path, "holder")
+
+    try:
+        _wait_for_audit_writer(tmp_path, "holder", holder)
+        torn = audit.read_bytes()
+        assert torn.startswith(earlier) and len(torn) > len(earlier)
+        assert not torn.endswith(b"\n")
+        monkeypatch.setattr(launch_audit, "_LOCK_WAIT_SECONDS", 0.15)
+        start = time.monotonic()
+        with pytest.raises(LaunchAuditError, match="AUDIT_APPEND_FAILED") as error:
+            append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+        assert time.monotonic() - start >= 0.14
+        assert "holds the audit lock" in error.value.operator_hint
+        assert audit.read_bytes() == torn
+    finally:
+        _stop_test_writer(holder)
+
+    with pytest.raises(LaunchAuditError, match="AUDIT_TAIL_INCOMPLETE"):
+        append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+    assert audit.read_bytes() == torn
+
+
+def test_failed_open_identity_check_closes_the_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original_close = launch_audit.os.close
+    closed: list[int] = []
+
+    def record_close(fd: int) -> None:
+        original_close(fd)
+        closed.append(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(launch_audit.os.path, "samestat", lambda _left, _right: False)
+        patch.setattr(launch_audit.os, "close", record_close)
+        with pytest.raises(LaunchAuditError, match="AUDIT_APPEND_FAILED"):
+            append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+
+    assert len(closed) == 1
+    assert not (tmp_path / "launch-audit.ndjson").exists()
+    append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows junctions")
+def test_junction_runtime_root_does_not_write_target(tmp_path: Path) -> None:
+    import _winapi
+
+    target = tmp_path / "target"
+    target.mkdir()
+    runtime = tmp_path / ".optimus"
+    _winapi.CreateJunction(str(target), str(runtime))
+
+    assert runtime.is_junction()
+    with pytest.raises(LaunchAuditError, match="AUDIT_DIR_UNAVAILABLE"):
+        append_launch_audit_event(_sample_event(), runtime_root=runtime)
+    assert not list(target.iterdir())
+
+
+@pytest.mark.parametrize("resource", ["descriptor", "lock"])
+def test_cleanup_failure_preserves_torn_tail_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resource: str) -> None:
+    audit = tmp_path / "launch-audit.ndjson"
+    torn = b'{"launch_session_id":"incomplete"}'
+    audit.write_bytes(torn)
+    original_close = launch_audit.os.close
+    original_release = FileLock.release
+
+    def close_then_fail(fd: int) -> None:
+        original_close(fd)
+        raise OSError("synthetic descriptor cleanup failure")
+
+    def release_then_fail(lock: FileLock) -> None:
+        original_release(lock)
+        raise OSError("synthetic sidecar cleanup failure")
+
+    with monkeypatch.context() as patch:
+        if resource == "descriptor":
+            patch.setattr(launch_audit.os, "close", close_then_fail)
+        else:
+            patch.setattr(FileLock, "release", release_then_fail)
+        with pytest.raises(LaunchAuditError, match="AUDIT_TAIL_INCOMPLETE"):
+            append_launch_audit_event(_sample_event(), runtime_root=tmp_path)
+    assert audit.read_bytes() == torn

@@ -3029,6 +3029,12 @@ def test_audit_observer_excludes_stale_and_ambiguous_authorizations(tmp_path):
     audit = tmp_path / "launch-audit.ndjson"
     audit.write_bytes(row)
     assert col._read_scoped_launch_audit(audit, len(row), request) is None
+    with pytest.raises(col.HostError, match="launch_audit_offset_invalid"):
+        col._read_scoped_launch_audit(audit, len(row) - 1, request)
+    with pytest.raises(col.HostError, match="launch_audit_offset_invalid"):
+        col._read_scoped_launch_audit(audit, len(row) + 1, request)
+    audit.write_bytes(row + row[:-1])
+    assert col._read_scoped_launch_audit(audit, len(row), request) is None
     audit.write_bytes(row * 2)
     assert col._read_scoped_launch_audit(audit, len(row), request) == event
     migration = {**event, "event_type": "approval_migration"}

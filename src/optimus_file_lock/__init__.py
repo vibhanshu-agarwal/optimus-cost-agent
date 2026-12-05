@@ -19,7 +19,7 @@ import errno
 import math
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import IO, Final, Literal
 
@@ -79,8 +79,10 @@ def _seconds(name: str, value: float, *, positive: bool) -> float:
 class FileLock:
     """The lock on one file. `acquire` takes it or raises; `release` gives it back and always closes the file."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, create_parent: bool = True, opener: Callable[[str, int], int] | None = None) -> None:
         self.path = Path(path)
+        self._create_parent = create_parent
+        self._opener = opener
         self._handle: IO[bytes] | None = None
 
     @property
@@ -96,9 +98,10 @@ class FileLock:
         deadline = time.monotonic() + _seconds("wait", wait, positive=False)
         interval = _seconds("poll", poll, positive=True)
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            # appending never truncates a lock file another process holds
-            handle = open(self.path, "a+b")  # noqa: SIM115 - the lock lives as long as the open file; release() closes it
+            if self._create_parent:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+            # Appending never truncates a held lock. Its handle stays open until release().
+            handle = open(self.path, "a+b", opener=self._opener)  # noqa: SIM115
         except OSError as exc:
             raise LockFault(exc.errno, f"the lock file {self.path.name} could not be opened", stage="open") from exc
         try:

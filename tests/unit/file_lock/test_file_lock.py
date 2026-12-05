@@ -304,3 +304,12 @@ def test_a_wait_or_poll_that_is_not_a_finite_duration_is_refused(tmp_path: Path,
     with pytest.raises(ValueError):
         fl.FileLock(tmp_path / "x.lock").acquire(wait=wait, poll=poll)
     assert not (tmp_path / "x.lock").exists()  # refused before anything is opened
+
+
+def test_existing_parent_lock_does_not_create_a_missing_parent(tmp_path: Path) -> None:
+    parent = tmp_path / "missing"
+    lock = fl.FileLock(parent / "x.lock", create_parent=False)
+    with pytest.raises(fl.LockFault) as fault:
+        lock.acquire(wait=0)
+    assert fault.value.stage == "open"
+    assert not parent.exists()

@@ -15,15 +15,20 @@ from __future__ import annotations
 import json
 import os
 import stat
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, Mapping
+from typing import Any, BinaryIO, Literal, Mapping
 
 from optimus.acp.operator_paths import WorkspaceRuntimeRootError, require_workspace_runtime_root
+from optimus_file_lock import FileLock, LockBusy
 from optimus_security.sanitization import sanitize_for_persistence
 
 _AUDIT_FILENAME = "launch-audit.ndjson"
+_LOCK_WAIT_SECONDS = 2.0
+_LOCK_BUSY_DETAIL = "another launch holds the audit lock"
 _ATTEMPT_SUMMARY_KEYS = (
     "phase",
     "probe",
@@ -45,6 +50,14 @@ class LaunchAuditError(ValueError):
         self.code = code
         self.detail = detail
         super().__init__(f"{code}: {detail}" if detail else code)
+
+    @property
+    def operator_hint(self) -> str:
+        if self.code == "AUDIT_TAIL_INCOMPLETE":
+            return " Have the operator authorize offline launch-audit recovery."
+        if self.code == "AUDIT_APPEND_FAILED" and self.detail == _LOCK_BUSY_DETAIL:
+            return " Another launch holds the audit lock."
+        return ""
 
 
 @dataclass(frozen=True)
@@ -89,6 +102,8 @@ def append_launch_audit_event(event: LaunchAuditEvent, *, runtime_root: Path) ->
     """
     try:
         require_workspace_runtime_root(runtime_root)
+        if runtime_root.is_junction():
+            raise WorkspaceRuntimeRootError(code="RUNTIME_ROOT_UNSAFE")
     except WorkspaceRuntimeRootError as exc:
         raise LaunchAuditError(code="AUDIT_DIR_UNAVAILABLE", detail="runtime root is unavailable") from exc
 
@@ -175,22 +190,97 @@ def _serialize_event(event: LaunchAuditEvent) -> dict[str, Any]:
     }
 
 
-def _append_with_restrictive_permissions(path: Path, text: str) -> None:
-    """Open with append semantics and restrictive current-user permissions.
-
-    On POSIX, creates the file (if new) with mode 0600 via os.open's `mode`
-    argument combined with O_CREAT — os.open respects `mode` only at creation
-    time, so an existing world-readable file is not silently tightened here;
-    that is a pre-existing-file condition operators should not hit under
-    normal use since this file lives under the trusted runtime root.
-    On Windows, os.open's mode argument has no ACL effect; the trusted
-    runtime root's own directory permissions (LocalAppData, current-user
-    owned by OS default) are the actual boundary there.
-    """
-    flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY
-    file_mode = stat.S_IRUSR | stat.S_IWUSR  # 0600
-    fd = os.open(path, flags, file_mode)
+def _open_private_append(path: str | Path, flags: int) -> int:
+    path = Path(path)
     try:
-        os.write(fd, text.encode("utf-8"))
-    finally:
+        existing = path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        _require_regular_file(existing)
+
+    # Windows inherits the workspace ACL. The mode applies to new POSIX files.
+    flags |= getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, stat.S_IRUSR | stat.S_IWUSR)
+    try:
+        opened = os.fstat(fd)
+        _require_regular_file(opened)
+        if not os.path.samestat(opened, path.lstat()):
+            raise OSError("audit path changed during open")
+    except BaseException:
         os.close(fd)
+        raise
+    return fd
+
+
+def _require_regular_file(metadata: os.stat_result) -> None:
+    reparse_point = getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    if not stat.S_ISREG(metadata.st_mode) or reparse_point or metadata.st_nlink != 1:
+        raise OSError("audit path is not a regular, unredirected file")
+
+
+def _rollback_incomplete_event(fd: int, start: int, event: bytes) -> None:
+    # The sidecar lock covers the original EOF, the write and the read-back proof.
+    end = os.lseek(fd, 0, os.SEEK_END)
+    appended_size = end - start
+    if 0 < appended_size < len(event):
+        os.lseek(fd, start, os.SEEK_SET)
+        if os.read(fd, appended_size) == event[:appended_size]:
+            os.ftruncate(fd, start)
+
+
+@contextmanager
+def _release_after_use(release: Callable[[], None]) -> Iterator[None]:
+    """Preserve a primary failure while still reporting cleanup failures on success."""
+    try:
+        yield
+    except BaseException:
+        with suppress(OSError):
+            release()
+        raise
+    else:
+        release()
+
+
+def _append_with_restrictive_permissions(path: Path, text: str) -> None:
+    """Append one complete event under the persistent per-workspace sidecar lock."""
+    event = text.encode("utf-8")
+    lock = FileLock(path.with_name(f"{path.name}.lock"), create_parent=False, opener=_open_private_append)
+    try:
+        lock.acquire(wait=_LOCK_WAIT_SECONDS)
+    except LockBusy as exc:
+        raise LaunchAuditError(code="AUDIT_APPEND_FAILED", detail=_LOCK_BUSY_DETAIL) from exc
+
+    with _release_after_use(lock.release):
+        fd = _open_private_append(path, os.O_RDWR | os.O_APPEND | os.O_CREAT)
+        with _release_after_use(lambda: os.close(fd)):
+            start = os.lseek(fd, 0, os.SEEK_END)
+            if start:
+                os.lseek(fd, -1, os.SEEK_END)
+                if os.read(fd, 1) != b"\n":
+                    raise LaunchAuditError(code="AUDIT_TAIL_INCOMPLETE")
+            remaining = memoryview(event)
+            try:
+                while remaining:
+                    written = os.write(fd, remaining)
+                    if not 0 < written <= len(remaining):
+                        raise OSError("invalid audit write progress")
+                    remaining = remaining[written:]
+            except OSError:
+                # An unproven tail or a failed repair must survive for offline recovery.
+                with suppress(OSError):
+                    _rollback_incomplete_event(fd, start, event)
+                raise
+
+
+def seek_to_audit_record_boundary(stream: BinaryIO, *, offset: int) -> None:
+    """Position an open audit stream at a valid capture boundary."""
+    end = stream.seek(0, os.SEEK_END)
+    if not 0 <= offset <= end:
+        raise ValueError("launch audit offset outside the file")
+    if offset == 0:
+        stream.seek(0)
+        return
+    stream.seek(offset - 1)
+    if stream.read(1) != b"\n":
+        raise ValueError("launch audit offset is not at a record boundary")
