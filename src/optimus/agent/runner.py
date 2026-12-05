@@ -48,7 +48,7 @@ from optimus.agent.state_store import (
     AgentStateStore,
     InMemoryAgentStateStore,
 )
-from optimus.agent.tools import AgentToolbox, GuardDenied
+from optimus.agent.tools import AgentToolbox, GuardDenied, format_test_command
 from optimus.agent.workspace_context import (
     WorkspaceContextResult,
     WorkspaceReferenceStatus,
@@ -1945,7 +1945,7 @@ class AgentRunner:
                 calls.append(
                     AgentToolCall(
                         tool_name="test_runner",
-                        summary=f"{'did not start' if stop.outcome == 'not_started' else 'ran'} {' '.join(command)}: {stop}",
+                        summary=f"{'did not start' if stop.outcome == 'not_started' else 'ran'} {format_test_command(command)}: {stop}",
                         authorization_outcome="ALLOW",
                         status="failed",  # it did not run, or did not finish: never a completed card (#707)
                         directive_ordinal=ordinal,
