@@ -276,7 +276,7 @@ _REPEAT = f"{_THIS}::test_profile_probe_repeat"
 
 def test_profile_probe_load() -> None:
     """Synthetic load target for the overlap controls; a no-op in an ordinary run."""
-    time.sleep(float(os.environ.get("OPTIMUS_TEST_PROFILE_PROBE_LOAD_SECONDS", "0")))
+    _profile_probe_load()
 
 
 def test_profile_probe_repeat() -> None:
@@ -311,13 +311,13 @@ def test_a_subrun_is_an_active_recorded_run_of_exactly_its_nodes(tmp_path: Path)
 
 @pytest.mark.skipif(sys.platform != "win32", reason="load-overlap repeats are Windows-only")
 def test_every_counted_repeat_is_completely_overlapped_by_one_load_run(tmp_path: Path) -> None:
-    env = _env(tmp_path, OPTIMUS_TEST_PROFILE_PROBE_LOAD_SECONDS="25", OPTIMUS_TEST_PROFILE_PROBE_REPEAT_SECONDS="0.2")
-    outcome = run_profile.overlap(run_profile.ROOT, tmp_path / "out", (_LOAD,), (_REPEAT,), repeats=3, env=env)
+    env = _overlap_positive_env(tmp_path)
+    outcome = _overlap_positive(tmp_path, env)
     assert outcome.verdict == "complete", outcome
-    assert outcome.required.exit_code == 0 and len(outcome.counted) == 3
+    assert (outcome.required.exit_code, len(outcome.counted), len(outcome.loads), len(outcome.attempts)) == (0, 3, 1, 3)
     for repeat in outcome.counted:
         load = next(run for run in outcome.loads if run.run_id == repeat.load_run_id)
-        assert load.started_utc <= repeat.started_utc and repeat.finished_utc <= load.finished_utc, (load, repeat)
+        assert load.executing_utc <= repeat.started_utc and repeat.finished_utc <= load.executing_until_utc, (load, repeat)
     assert len({run.run_id for run in (*outcome.loads, *outcome.attempts)}) == len(outcome.loads) + len(outcome.attempts)
 
 
@@ -863,3 +863,40 @@ def test_a_subrun_s_record_prefers_its_own_root_and_never_guesses_between_two(tm
     assert found is not None and found[0].name == "launched"
     record("twin", 4242)
     assert run_profile._run_record(tmp_path, 4242, existing) is None  # noqa: SLF001 - ambiguous: no guess
+
+
+def _profile_probe_load() -> None:
+    release = os.environ.get("OPTIMUS_TEST_PROFILE_PROBE_LOAD_RELEASE")
+    if release:
+        # Bound a lost release while leaving time for three nested runs on a busy host.
+        deadline = time.monotonic() + 120
+        while not Path(release).exists():
+            if time.monotonic() >= deadline:
+                pytest.fail("timed out waiting for the overlap control to release its load")
+            time.sleep(0.05)
+    else:
+        time.sleep(float(os.environ.get("OPTIMUS_TEST_PROFILE_PROBE_LOAD_SECONDS", "0")))
+
+
+def _overlap_positive_env(tmp_path: Path) -> dict[str, str]:
+    return _env(
+        tmp_path,
+        OPTIMUS_TEST_PROFILE_PROBE_LOAD_RELEASE=str(tmp_path / "release-load"),
+        OPTIMUS_TEST_PROFILE_PROBE_REPEAT_SECONDS="0.2",
+    )
+
+
+def _overlap_positive(tmp_path: Path, env: dict[str, str]) -> run_profile.OverlapOutcome:
+    finished = 0
+
+    def release_after_repeats(event: str) -> None:
+        nonlocal finished
+        if event.startswith("repeat-") and event.endswith(" finished exit=0"):
+            finished += 1
+            if finished == 3:
+                (tmp_path / "release-load").touch()
+
+    outcome = run_profile.overlap(
+        run_profile.ROOT, tmp_path / "out", (_LOAD,), (_REPEAT,), repeats=3, env=env, progress=release_after_repeats
+    )
+    return outcome
