@@ -2045,3 +2045,16 @@ def test_authorize_launch_refuses_a_legacy_v1_approval_and_leaves_it(tmp_path: P
     assert refused.value.code == "NO_APPROVAL"
     assert store.read_durable(state.identity.digest) is None
     assert fake_keyring.get_password("optimus-cost-agent-approvals", f"durable:{state.legacy_v2_digest}") is not None
+
+
+def test_resolved_secret_inventory_keeps_names_not_values(tmp_path: Path) -> None:
+    secret = "test-key-normal-length"  # pragma: allowlist secret - synthetic test value
+    candidate = resolve_launch_candidate(
+        snapshot=LaunchEnvironmentSnapshot.capture({"OPTIMUS_API_KEY": secret}),
+        workspace_identity=_sample_workspace_identity(),
+        operator_paths=_sample_operator_paths(tmp_path),
+        hmac_key=_HMAC_KEY,
+    )
+    assert candidate.secret_inventory == ("OPTIMUS_API_KEY",)
+    assert "OPTIMUS_API_KEY" in repr(candidate)
+    assert secret not in repr(candidate)
