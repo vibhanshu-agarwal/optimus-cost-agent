@@ -767,6 +767,38 @@ def test_oversized_chat_mode_fails_before_gateway(tmp_path):
     assert gateway.calls == []
 
 
+@pytest.mark.parametrize("large_size", [17000, 9000], ids=["one-oversized", "combined-overflow"])
+def test_required_overflow_agent_plans_with_both_file_sizes(tmp_path, large_size):
+    (tmp_path / "small.py").write_text("s" * 8000, encoding="utf-8")
+    (tmp_path / "large.py").write_text("x" * large_size, encoding="utf-8")
+    gateway = ScriptingGateway([("READ large.py\nWRITE large.py\nupdated\n", Decimal("0.002"), "gw-1")])
+    runner = AgentRunner(gateway_client=gateway, model="glm-5.2", state_store=InMemoryAgentStateStore())
+
+    result = runner.run(
+        AgentRunRequest(run_id="run-1", task="Edit small.py and large.py", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path)
+    )
+
+    assert result.status is AgentRunStatus.AWAITING_APPROVAL
+    assert len(gateway.calls) == 1
+    assert "- small.py: size 8000 bytes;" in gateway.calls[0]["input_text"]
+    assert f"- large.py: size {large_size} bytes;" in gateway.calls[0]["input_text"]
+
+
+@pytest.mark.parametrize("mode", [ExecutionMode.PLAN, ExecutionMode.CHAT])
+def test_combined_overflow_stops_without_gateway_in_non_agent_modes(tmp_path, mode):
+    (tmp_path / "a.py").write_text("a" * 9000, encoding="utf-8")
+    (tmp_path / "b.py").write_text("b" * 9000, encoding="utf-8")
+    gateway = FakeGatewayClient("unused")
+    runner = AgentRunner(gateway_client=gateway, model="glm-5.2")
+
+    result = runner.run(AgentRunRequest(run_id="run-1", task="Explain a.py and b.py", execution_mode=mode, workspace_root=tmp_path))
+
+    assert result.status is AgentRunStatus.FAILED
+    assert result.stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
+    assert "together" in result.output_text
+    assert gateway.calls == []
+
+
 def test_oversized_required_file_triggers_multi_turn_planning(tmp_path):
     (tmp_path / "large.py").write_text("x" * (17 * 1024), encoding="utf-8")
     final_plan = "READ large.py\nWRITE large.py\nupdated header\n"
