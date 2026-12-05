@@ -693,6 +693,7 @@ def test_another_version_of_a_local_only_artifact_is_never_sent(rig: Rig) -> Non
     assert run.osv_admissible([other]) == [] and run.model_origin({**other, "cache_only": False}) is None
     for route, action, fields, origin in (
         (MAVEN_ROUTE, "model", {**other, "cache_only": False}, "listed"),
+        (MAVEN_ROUTE, "model", {**other, "cache_only": False}, "verified_central"),
         (ADVISORY_ROUTE, "osv_batch", {"identities": [other]}, None),
         (ADVISORY_ROUTE, "osv_query", {"identity": other}, None),
     ):
