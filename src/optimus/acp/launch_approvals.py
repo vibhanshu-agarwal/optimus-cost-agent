@@ -21,7 +21,7 @@ import secrets
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -145,7 +145,7 @@ class ApprovalRecord:
     expires_at: datetime | None
     creator_identity: str
     ceremony_cli_version: str
-    security_literals: Mapping[str, str]
+    security_literals: Mapping[str, str] = field(repr=False)
     secret_fingerprints: Mapping[str, str]
     monotonic_grants: Mapping[str, str]
     model_observation: str | None
