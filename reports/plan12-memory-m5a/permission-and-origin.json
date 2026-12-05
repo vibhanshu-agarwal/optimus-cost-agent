@@ -6,6 +6,7 @@
       "tests/unit/security/test_dependency_policy.py::test_the_gateway_deny_does_not_require_a_listed_group",
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_the_gateway_does_not_require_a_listed_group_but_repeats_the_private_deny",
       "tests/unit/context/test_dependency_client.py::test_a_gateway_refusal_is_a_fixed_code_and_never_echoes_the_key",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_the_gateway_repeats_the_boot_private_deny_for_initializr",
       "tests/unit/context/test_dependency_client.py::test_a_workspace_declaration_never_confers_public_provenance (host side: a workspace parent, dependency, version or module never makes an identity verified_central or an OSV identity)"
     ],
     "P1_public_metadata_permission": [
@@ -26,6 +27,9 @@
       "tests/unit/context/test_dependency_client.py::test_verified_central_is_exactly_what_the_registered_closure_needs_next",
       "tests/unit/context/test_dependency_client.py::test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector (the cache switch is part of the selector)",
       "tests/unit/context/test_dependency_client.py::test_a_workspace_declaration_never_confers_public_provenance",
+      "tests/unit/context/test_dependency_client.py::test_a_workspace_module_under_a_public_group_is_never_looked_up_or_batched (a pinned public root stays listed)",
+      "tests/unit/context/test_dependency_client.py::test_a_selector_changed_while_its_request_waits_is_not_what_is_sent",
+      "tests/unit/context/test_dependency_client.py::test_initializr_needs_an_origin_for_its_boot_version",
       "reports/plan12-memory-m5a/cp1-capacity.json: every read of all nine cold replays admitted by the real decision: the host's own DependencyRun.model_origin for every non-root read (local, listed, direct grant, verified_central); OSV counts only admissible identities",
       "Task 4 calls register_closure and uses listed/verified_central; Task 5 issues grant_direct for the strict /deps command."
     ],
@@ -70,7 +74,15 @@
       "Fable CP1-fixes 1 workspace identities not excluded",
       "Fable CP1-fixes 3 malformed policy reported as disabled",
       "Fable CP1-fixes 5 stale flag removed",
-      "Fable CP1-fixes 6 cache switch dropped from the direct-grant selector"
+      "Fable CP1-fixes 6 cache switch dropped from the direct-grant selector",
+      "Codex re-review 1 workspace module admitted to an automatic OSV batch",
+      "Codex re-review 1 workspace module fetched as a listed model",
+      "Codex re-review 1 pinned public root refused as a listed lookup",
+      "Codex re-review 8 caller mapping signed instead of the snapshot",
+      "Codex re-review 9 Initializr Boot version without a host origin",
+      "Codex re-review 9 Gateway Boot private deny removed",
+      "Codex re-review 3 OSV error object treated as the empty slot",
+      "Codex re-review 2 name resolution unbounded"
     ],
     "found_redundant_and_removed": [
       "dependency_client first cancelled check (the post-slot check covers it)"
@@ -83,6 +95,6 @@
     ]
   },
   "schema": "plan12-memory-m5a.permission-and-origin.v1",
-  "source": "git:e92ea879909dcbf7f46d8205b9676d0c7ee1308f",
-  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine): 943 passed, 11 real-Redis tests deselected (no container released) at e92ea87, Windows"
+  "source": "git:e954eec38f86132593db6aa4c86347d480105b61",
+  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine, plus the logging-surface and exception-site inventories): 967 passed, 11 real-Redis tests deselected (no container released) at e954eec, Windows"
 }

@@ -35,6 +35,7 @@
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_past_deadline_is_refused_before_any_reservation",
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_request_deadline_beyond_the_run_deadline_is_refused_before_any_send",
       "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_request_deadline_beyond_the_run_deadline_is_refused_by_the_script UNRUN: requires_plan12_m5a_redis needs an operator container release (P1217_DEPENDENCY_REDIS_URL)",
+      "tests/unit/optimus_gateway/test_dependency_fetch.py::test_name_resolution_and_every_address_attempt_stay_inside_the_deadline",
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_an_open_lost_after_its_commit_keeps_its_reservation_and_no_fresh_open_renews_it",
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_cancel_during_a_started_request_stops_every_later_send",
       "tests/unit/optimus_gateway/test_dependency_routes.py::test_at_the_last_operation_eight_concurrent_reads_charge_it_once",
@@ -109,7 +110,15 @@
       "Fable CP1-fixes 1 workspace identities not excluded",
       "Fable CP1-fixes 3 malformed policy reported as disabled",
       "Fable CP1-fixes 5 stale flag removed",
-      "Fable CP1-fixes 6 cache switch dropped from the direct-grant selector"
+      "Fable CP1-fixes 6 cache switch dropped from the direct-grant selector",
+      "Codex re-review 1 workspace module admitted to an automatic OSV batch",
+      "Codex re-review 1 workspace module fetched as a listed model",
+      "Codex re-review 1 pinned public root refused as a listed lookup",
+      "Codex re-review 8 caller mapping signed instead of the snapshot",
+      "Codex re-review 9 Initializr Boot version without a host origin",
+      "Codex re-review 9 Gateway Boot private deny removed",
+      "Codex re-review 3 OSV error object treated as the empty slot",
+      "Codex re-review 2 name resolution unbounded"
     ],
     "found_redundant_and_removed": [
       "dependency_client first cancelled check (the post-slot check covers it)"
@@ -122,6 +131,6 @@
     ]
   },
   "schema": "plan12-memory-m5a.gateway-contract.v1",
-  "source": "git:e92ea879909dcbf7f46d8205b9676d0c7ee1308f",
-  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine): 943 passed, 11 real-Redis tests deselected (no container released) at e92ea87, Windows"
+  "source": "git:e954eec38f86132593db6aa4c86347d480105b61",
+  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine, plus the logging-surface and exception-site inventories): 967 passed, 11 real-Redis tests deselected (no container released) at e954eec, Windows"
 }
