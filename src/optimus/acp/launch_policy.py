@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from types import MappingProxyType
@@ -733,7 +733,7 @@ class LaunchEnvironmentSnapshot:
     Gated code receives this snapshot and performs no later os.environ reads.
     """
 
-    values: Mapping[str, str]
+    values: Mapping[str, str] = field(repr=False)
 
     @classmethod
     def capture(cls, environ: Mapping[str, str]) -> LaunchEnvironmentSnapshot:

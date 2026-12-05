@@ -30,7 +30,7 @@ _ENV_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 class ProviderSecrets:
     provider: str
     model_provider_api_key: str = field(repr=False)
-    base_url: str | None = None
+    base_url: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if self.provider != _DEFAULT_PROVIDER:
