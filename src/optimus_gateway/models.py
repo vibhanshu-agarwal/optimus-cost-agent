@@ -25,16 +25,16 @@ _GATEWAY_TOOL_ENV_PREFIX = "OPTIMUS_GATEWAY_"
 class GatewayServiceConfig:
     bind_host: str
     bind_port: int
-    shared_secret: str
+    shared_secret: str = field(repr=False)
     provider: str
-    provider_api_key: str
+    provider_api_key: str = field(repr=False)
     base_url: str | None = None
-    tavily_api_key: str | None = None
+    tavily_api_key: str | None = field(default=None, repr=False)
     tavily_base_url: str | None = None
     tool_allowed_domains: tuple[str, ...] = ()
     tool_redis_url: str | None = None
     osv_base_url: str | None = None
-    osv_api_key: str | None = None
+    osv_api_key: str | None = field(default=None, repr=False)
     pypi_base_url: str | None = None
     npm_base_url: str | None = None
     maven_base_url: str | None = None
