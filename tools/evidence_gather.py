@@ -118,8 +118,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def build_plan117_v5_collect_parser() -> argparse.ArgumentParser:
-    """Separate parser for the v6 gate; the legacy collect subparser is untouched."""
-    parser = argparse.ArgumentParser(prog="evidence_gather collect (plan117-v6)")
+    """Separate parser for the v7 gate; the legacy collect subparser is untouched."""
+    parser = argparse.ArgumentParser(prog="evidence_gather collect (plan117-v7)")
     parser.add_argument("--scenario", type=Path, required=True)
     parser.add_argument("--capture-root", type=Path, required=True)
     parser.add_argument("--bind", action="append", default=[])
@@ -130,8 +130,8 @@ def build_plan117_v5_collect_parser() -> argparse.ArgumentParser:
 
 
 def build_plan117_v5_redact_parser() -> argparse.ArgumentParser:
-    """Separate parser for the v6 two-phase redaction; the legacy redact subparser is untouched."""
-    parser = argparse.ArgumentParser(prog="evidence_gather redact (plan117-v6)")
+    """Separate parser for the v7 two-phase redaction; the legacy redact subparser is untouched."""
+    parser = argparse.ArgumentParser(prog="evidence_gather redact (plan117-v7)")
     parser.add_argument("--scenario", type=Path, required=True)
     parser.add_argument("--capture-root", type=Path, required=True)
     parser.add_argument("--bind", action="append", default=[])
@@ -175,7 +175,7 @@ def _plan117_v5_selected(scenario_path: str | Path) -> bool:
         scenario = load_scenario(resolved)
     except Exception:  # noqa: BLE001 - unreadable input falls through to the ordinary handler's own error
         return False
-    reserved_ids = {plan117_contract.SCENARIO_ID, "plan117-current-client-gate-v5"}
+    reserved_ids = {plan117_contract.SCENARIO_ID, "plan117-current-client-gate-v5", "plan117-current-client-gate-v6"}
     return scenario.scenario_id in reserved_ids or any(item.adapter_id == plan117_mod.COLLECTOR_ID for item in scenario.collection)
 
 

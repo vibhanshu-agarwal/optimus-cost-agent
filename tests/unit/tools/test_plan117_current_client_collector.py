@@ -32,16 +32,16 @@ def test_current_source_census_matches_the_frozen_fixture():
     col.verify_census(FIXTURE, SPEC_TEXT, errors_text=ERRORS_TEXT)
 
 
-def test_only_malformed_or_unknown_session_requests_are_negative_controls():
-    """Plan 11.7 v5: every well-formed pre-admission branch maps to its wire class's descriptor (one per class, whatever its
-    message); malformed or unknown-session requests are the only negative controls."""
-    controls = {e.site for e in FIXTURE.census if e.disposition == "negative_control"}
-    assert controls == {"error:INVALID_REQUEST:invalid request", "error:RESOURCE_NOT_FOUND:unknown session", "error:METHOD_NOT_FOUND:*"}
+def test_negative_controls_cover_invalid_requests_params_unknown_sessions_and_methods():
+    invalid_inputs = {"error:INVALID_REQUEST:invalid request", "error:INVALID_PARAMS:invalid request"}
+    unknown_routes = {"error:RESOURCE_NOT_FOUND:unknown session", "error:METHOD_NOT_FOUND:*"}
+    controls = {entry.site for entry in FIXTURE.census if entry.disposition == "negative_control"}
+    assert controls == invalid_inputs | unknown_routes
 
 
 def test_census_is_traced_from_source_not_copied_from_the_fixture():
     traced = col.trace_first_prompt_census(SPEC_TEXT, errors_text=ERRORS_TEXT)
-    assert ("_handle_session_prompt", "error:INVALID_REQUEST:empty prompt", False, 1) in traced
+    assert ("_handle_session_prompt", "error:INVALID_PARAMS:empty prompt", False, 1) in traced
     assert ("_refuse_prompt", "stop_reason:refusal", False, 1) in traced
     assert ("_handle_savings", "stop_reason:cancelled", False, 3) in traced
     # the host's shared local answer is counted at each caller with that caller's own message (Plan 12.11 CP3)
@@ -118,7 +118,7 @@ def test_new_first_prompt_response_branch_fails_structural_coverage():
 
 def test_removed_branch_fails_structural_coverage():
     mutated = SPEC_TEXT.replace(
-        'JsonRpcError(code=INVALID_REQUEST, message="empty prompt")', 'JsonRpcError(code=INVALID_REQUEST, message="invalid request")', 1
+        'JsonRpcError(code=INVALID_PARAMS, message="empty prompt")', 'JsonRpcError(code=INVALID_PARAMS, message="invalid request")', 1
     )
     assert mutated != SPEC_TEXT
     with pytest.raises(HostError):
@@ -548,15 +548,15 @@ def test_prompt_and_error_responses_carry_their_classes(tmp_path):
                     },
                 },
             ),
-            ("agent_to_zed", {"jsonrpc": "2.0", "id": 2, "error": {"code": -32600, "message": "empty prompt"}}),
+            ("agent_to_zed", {"jsonrpc": "2.0", "id": 2, "error": {"code": -32602, "message": "empty prompt"}}),
             ("zed_to_agent", {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": S1}}),
             ("agent_to_zed", {"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "refusal"}}),
         ],
     )
     events = col.derive_wire(tmp_path).events
     assert events[5]["session_id"] == S1 and events[6]["text_sha256"] == c.sha256_hex(b"hi\n\n")
-    assert (events[7]["error_code"], events[7]["result_bytes_sha256"]) == (-32600, None)
-    assert events[7]["response_sha256"] == c.sha256_hex(b'{"code":-32600,"message":"empty prompt"}')
+    assert (events[7]["error_code"], events[7]["result_bytes_sha256"]) == (-32602, None)
+    assert events[7]["response_sha256"] == c.sha256_hex(b'{"code":-32602,"message":"empty prompt"}')
     assert events[9]["stop_reason"] == "refusal"
 
 
@@ -1062,7 +1062,7 @@ def test_reopen_load_in_any_reopen_arm_latches_stop_through_the_pipeline(tmp_pat
 
 
 def test_pre_reopen_database_binding_latches_stop(tmp_path, windows_shaped_paths):
-    run = Run(tmp_path, run_options(pre_reopen_binding_arm="r_invalid_request"))
+    run = Run(tmp_path, run_options(pre_reopen_binding_arm="r_invalid_params"))
     run.collect()
     result = run.gate()
     assert (result.disposition, result.primary.reason) == (D.ZERO_ENTRY_REACHABLE_STOP, R.REOPEN_PRE_BINDING_NON_NULL)
@@ -2057,6 +2057,8 @@ def test_invocation_record_pins_checkout_commit_and_trust_input_blobs(tmp_path):
         {"run_id": "p117v5-run-0002"},
         {"extra": 1},
         {"schema": "other"},
+        {"schema": "plan-11-7-v5-invocation-record-v1"},
+        {"schema": "plan-11-7-v6-invocation-record-v1"},
     ],
 )
 def test_invocation_record_mismatch_is_refused(tmp_path, overrides):
@@ -2423,6 +2425,19 @@ def test_non_prompt_events_carry_no_prompt_validity():
     assert col.wire_event(0, "zed_to_agent", message)["prompt_valid"] is None
 
 
+def test_census_distinguishes_invalid_envelope_from_invalid_prompt_inputs():
+    traced = col.trace_first_prompt_census(SPEC_TEXT, errors_text=ERRORS_TEXT)
+    assert ("_handle_client_request", "error:INVALID_REQUEST:invalid request", False, 1) in traced
+    assert ("_handle_session_prompt", "error:INVALID_PARAMS:invalid request", False, 2) in traced
+
+
+def test_census_rejects_invalid_params_wire_constant_drift():
+    mutated = ERRORS_TEXT.replace("INVALID_PARAMS = -32602", "INVALID_PARAMS = -32604", 1)
+    assert mutated != ERRORS_TEXT
+    with pytest.raises(HostError, match="r_census_mismatch"):
+        col.verify_census(FIXTURE, SPEC_TEXT, errors_text=mutated)
+
+
 @pytest.mark.parametrize("descriptor_id", c.R_DESCRIPTOR_IDS)
 def test_refusal_stub_keeps_the_production_empty_prompt_rejection_boundary(descriptor_id, tmp_path):
     import asyncio
@@ -2457,10 +2472,12 @@ def test_refusal_stub_keeps_the_production_empty_prompt_rejection_boundary(descr
     finally:
         sys.modules.pop(name, None)
     descriptor = {d.descriptor_id: d for d in FIXTURE.descriptors}[descriptor_id]
-    assert empty["error"] == {"code": -32600, "message": "empty prompt"}  # production rejection, before the stub
+    assert empty["error"] == {"code": -32602, "message": "empty prompt"}  # production rejection, before the stub
     body = valid["result"] if "result" in valid else valid["error"]
     assert c.sha256_hex(c.canonical_json_bytes(body)) == c.expected_response_sha256(descriptor)
-    assert second["error"]["message"] == "plan117-v5 stub allows one prompt"
+    if descriptor_id == "r_invalid_params":
+        assert body == {"code": -32602, "message": "empty prompt"}
+    assert second["error"] == {"code": -32600, "message": "plan117-v5 stub allows one prompt"}
 
 
 @pytest.mark.parametrize("arm_id", c.R_DESCRIPTOR_IDS)
@@ -2877,7 +2894,7 @@ def _artifact(d, role):
 
 
 _RELAY_POSITIVE = "plan117_v5_relay:a_prime:reopen:zed-to-agent.bin"
-_DB_POSITIVE = "plan117_v5_db:r_invalid_request:after_first:main"
+_DB_POSITIVE = "plan117_v5_db:r_invalid_params:after_first:main"
 
 _SHAPES = [
     pytest.param(lambda d: d["batches"][0].update(observations=None), id="observations-null"),
@@ -2915,7 +2932,7 @@ def test_a_malformed_observation_container_without_a_positive_is_invalid(tmp_pat
     [
         pytest.param({"reopen_load_arm": "a_prime"}, _RELAY_POSITIVE, "a_prime", R.REOPEN_LOAD_OBSERVED, id="relay"),
         pytest.param(
-            {"pre_reopen_binding_arm": "r_invalid_request"}, _DB_POSITIVE, "r_invalid_request", R.REOPEN_PRE_BINDING_NON_NULL, id="database"
+            {"pre_reopen_binding_arm": "r_invalid_params"}, _DB_POSITIVE, "r_invalid_params", R.REOPEN_PRE_BINDING_NON_NULL, id="database"
         ),
     ],
 )

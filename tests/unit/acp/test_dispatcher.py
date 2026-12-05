@@ -53,7 +53,7 @@ def test_dispatcher_rejects_agent_run_outside_configured_workspace(tmp_path):
         }
     )
 
-    assert response["error"]["message"] == "workspace_root outside configured workspace"
+    assert response["error"] == {"code": -32602, "message": "workspace_root outside configured workspace"}
     assert agent_runner.requests == []
 
 
@@ -77,6 +77,7 @@ def test_dispatcher_rejects_a_goal_loop_request_instead_of_running_it_once(tmp_p
         }
     )
 
+    assert response["error"]["code"] == -32602
     assert "goal loops were retired" in response["error"]["message"]
     assert agent_runner.requests == []
 
@@ -106,6 +107,38 @@ def test_dispatcher_handles_ping():
     response = dispatcher.dispatch({"jsonrpc": "2.0", "id": 1, "method": "optimus.ping"})
 
     assert response == {"jsonrpc": "2.0", "id": 1, "result": {"message": "pong"}}
+
+
+@pytest.mark.parametrize("envelope", [{"method": "optimus.ping"}, {"jsonrpc": "2.0"}])
+def test_dispatcher_reserves_invalid_request_for_malformed_envelopes(envelope):
+    response = JsonRpcDispatcher().dispatch({"id": 1, **envelope})
+    assert response["error"] == {"code": -32600, "message": "invalid request"}
+
+
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [
+        ("optimus.agent.run", []),
+        ("optimus.agent.run", {"workspace_selection": {}}),
+        ("optimus.mutation.writeFile", {"path": 42}),
+        ("optimus.evidence.extract", {"run_id": "run-1", "urls": 42}),
+        ("optimus.gateway.responses", {"model": "glm-5.2", "input": "hello", "metadata": []}),
+    ],
+    ids=["agent-shape", "agent-workspace-selection", "write-path", "extract-shape", "gateway-metadata"],
+)
+def test_dispatcher_rejects_invalid_method_parameters_before_effects(tmp_path, method, params, inactive_registry):
+    runner = FakeAgentRunner()
+    evidence = FakeEvidenceService()
+    gateway = FakeGatewayClient()
+    dispatcher = JsonRpcDispatcher(
+        agent_runner=checked_agent_runner(runner), workspace_root=tmp_path, evidence_service=evidence, gateway_client=gateway
+    )
+    response = dispatcher.dispatch({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+    assert response["error"] == {"code": -32602, "message": "invalid request"}
+    assert runner.requests == []
+    assert evidence.extract_calls == []
+    assert gateway.calls == []
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_dispatcher_rejects_unknown_method():
@@ -337,7 +370,7 @@ def test_dispatcher_rejects_gateway_responses_messages_shape(inactive_registry):
         }
     )
 
-    assert response["error"]["code"] == -32600
+    assert response["error"]["code"] == -32602
     assert response["error"]["message"] == "invalid request"
 
 
@@ -486,7 +519,7 @@ def test_dispatcher_rejects_malformed_evidence_search_request():
         }
     )
 
-    assert response["error"]["code"] == -32600
+    assert response["error"]["code"] == -32602
     assert response["error"]["message"] == "invalid request"
 
 
@@ -795,7 +828,7 @@ def test_dispatcher_rejects_malformed_evidence_package_lookup_request():
         }
     )
 
-    assert response["error"]["code"] == -32600
+    assert response["error"]["code"] == -32602
     assert response["error"]["message"] == "invalid request"
 
 
@@ -818,7 +851,7 @@ def test_dispatcher_rejects_malformed_evidence_security_advisory_request():
         }
     )
 
-    assert response["error"]["code"] == -32600
+    assert response["error"]["code"] == -32602
     assert response["error"]["message"] == "invalid request"
 
 
@@ -840,7 +873,7 @@ def test_dispatcher_rejects_evidence_package_lookup_with_mismatched_signal_reaso
         }
     )
 
-    assert response["error"]["code"] == -32600
+    assert response["error"]["code"] == -32602
     assert response["error"]["message"] == "invalid request"
 
 
@@ -861,7 +894,7 @@ def test_dispatcher_rejects_evidence_security_advisory_with_mismatched_signal_re
         }
     )
 
-    assert response["error"]["code"] == -32600
+    assert response["error"]["code"] == -32602
     assert response["error"]["message"] == "invalid request"
 
 

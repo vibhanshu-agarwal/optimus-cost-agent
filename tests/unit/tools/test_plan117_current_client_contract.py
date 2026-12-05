@@ -164,31 +164,31 @@ def test_missing_registered_case_invalidates_coverage():
 # --------------------------------------------------------------------------- custody / identity closure
 
 
+@pytest.mark.parametrize("arm_id", ["r_turn_busy", "r_invalid_params"])
 @pytest.mark.parametrize("fault", ["omitted", "duplicate", "reordered", "wrong-body"])
-def test_required_busy_arm_faults_block_the_gate(fault):
+def test_required_error_arm_faults_block_the_gate(arm_id, fault):
     document = ev.valid_raw_document()
-    busy = ev.arm(document, "r_turn_busy")
+    arm = ev.arm(document, arm_id)
     if fault == "omitted":
-        document["arms"].remove(busy)
+        document["arms"].remove(arm)
     elif fault == "duplicate":
-        document["arms"].append(copy.deepcopy(busy))
+        document["arms"].append(copy.deepcopy(arm))
     elif fault == "reordered":
-        document["arms"].remove(busy)
-        document["arms"].insert(0, busy)
+        document["arms"].remove(arm)
+        document["arms"].insert(0, arm)
     else:
-        reply = next(event for event in ev.launch(document, "r_turn_busy", "first")["wire"] if event["error_code"] is not None)
-        reply["response_sha256"] = ev.sha(b'{"code":-32913,"message":"wrong"}')
-    result = _reduce(document)
-    assert result.disposition is D.INVALID_CURRENT_CLIENT_GATE
+        reply = next(event for event in ev.launch(document, arm_id, "first")["wire"] if event["error_code"] is not None)
+        reply["response_sha256"] = ev.sha(c.canonical_json_bytes({"code": reply["error_code"], "message": "wrong"}))
+    assert _reduce(document).disposition is D.INVALID_CURRENT_CLIENT_GATE
 
 
-def test_busy_reopen_load_remains_stop_when_another_arm_is_missing():
-    document = ev.valid_raw_document()
-    document["arms"].remove(ev.arm(document, "r_internal_error"))
-    ev.launch(document, "r_turn_busy", "reopen")["counts"]["session_load"] = 1
+@pytest.mark.parametrize("arm_id", ["r_turn_busy", "r_invalid_params"])
+def test_error_arm_reopen_load_remains_stop_when_another_arm_is_missing(arm_id):
+    document = ev.mutated(lambda d: d["arms"].remove(ev.arm(d, "r_internal_error")))
+    ev.launch(document, arm_id, "reopen")["counts"]["session_load"] = 1
     result = _reduce(document)
     assert result.disposition is D.ZERO_ENTRY_REACHABLE_STOP
-    assert result.primary.subject == "r_turn_busy"
+    assert result.primary.subject == arm_id
     assert R.ARM_SET_INVALID in _codes(result)
 
 
@@ -512,7 +512,7 @@ def test_r_case_with_wrong_stop_reason_is_invalid(arm_id, replacement):
     assert R.R_PROMPT_RESPONSE_MISMATCH in _codes(result)
 
 
-@pytest.mark.parametrize("arm_id", ["r_invalid_request", "r_request_cancelled", "r_turn_busy", "r_internal_error"])
+@pytest.mark.parametrize("arm_id", ["r_invalid_params", "r_request_cancelled", "r_turn_busy", "r_internal_error"])
 def test_r_case_with_wrong_error_payload_is_invalid(arm_id):
     def mutation(d):
         response = ev.launch(d, arm_id, "first")["wire"][-1]
@@ -963,17 +963,18 @@ def _registry(*specs):
     }
 
 
+@pytest.mark.parametrize("arm_id", ["r_turn_busy", "r_invalid_params"])
 @pytest.mark.parametrize("fault", ["omitted", "duplicate", "reordered"])
-def test_approved_run_must_bind_the_exact_busy_arm_position(fault):
+def test_approved_run_must_bind_the_exact_error_arm_position(arm_id, fault):
     spec = _run_spec()
     arms = spec["arm_ids"]
-    assert "r_turn_busy" in arms
+    assert arm_id in arms
     if fault == "duplicate":
-        arms.append("r_turn_busy")
+        arms.append(arm_id)
     else:
-        arms.remove("r_turn_busy")
+        arms.remove(arm_id)
         if fault == "reordered":
-            arms.insert(0, "r_turn_busy")
+            arms.insert(0, arm_id)
     with pytest.raises(c.ContractError):
         c.parse_approved_runs(_registry(spec))
 
@@ -1079,10 +1080,23 @@ def test_descriptor_fixture_registers_the_current_classes():
     assert covered == set(c.R_DESCRIPTOR_IDS)
 
 
-def test_v6_fixture_pins_exact_busy_and_cancellation_bodies():
+def test_invalid_params_arm_refuses_historical_error_code_even_with_the_correct_message():
+    document = ev.valid_raw_document()
+    reply = next(event for event in ev.launch(document, "r_invalid_params", "first")["wire"] if event["error_code"] is not None)
+    reply["error_code"] = -32600
+    reply["response_sha256"] = ev.sha(b'{"code":-32600,"message":"empty prompt"}')
+    result = _reduce(document)
+    assert result.disposition is D.INVALID_CURRENT_CLIENT_GATE
+    assert R.R_PROMPT_RESPONSE_MISMATCH in _codes(result)
+
+
+def test_v7_fixture_pins_exact_error_bodies():
     fixture = c.parse_descriptor_fixture(ev.descriptor_fixture())
     by_id = {descriptor.descriptor_id: descriptor for descriptor in fixture.descriptors}
     assert len(by_id) == 7
+    invalid_params = by_id["r_invalid_params"]
+    assert invalid_params.error_code_name == "INVALID_PARAMS"
+    assert c.descriptor_response_body(invalid_params) == {"code": -32602, "message": "empty prompt"}
     assert c.expected_response_sha256(by_id["r_turn_busy"]) == ev.sha(b'{"code":-32913,"message":"a turn is already in progress"}')
     assert c.expected_response_sha256(by_id["r_request_cancelled"]) == ev.sha(
         b'{"code":-32800,"data":{"reason":"mcp_cleanup_uncertain"},"message":"session unavailable"}'
@@ -1093,13 +1107,14 @@ def test_v6_fixture_pins_exact_busy_and_cancellation_bodies():
     ("case", "data"),
     [
         ("r_turn_busy", {}),
+        ("r_invalid_params", {"reason": "unexpected-data"}),
         ("r_turn_busy", {"reason": "mcp_cleanup_uncertain"}),
         ("r_request_cancelled", None),
         ("r_request_cancelled", {"reason": "mcp_closing"}),
         ("r_request_cancelled", {"reason": "mcp_cleanup_uncertain", "extra": True}),
     ],
 )
-def test_v6_fixture_refuses_altered_error_data(case, data):
+def test_fixture_refuses_altered_error_data(case, data):
     document = ev.descriptor_fixture()
     descriptor = next(item for item in document["descriptors"] if item["descriptor_id"] == case)
     descriptor["error_data"] = data
@@ -1145,7 +1160,7 @@ def test_expected_prompt_response_hash_follows_descriptor():
     fixture = c.parse_descriptor_fixture(ev.descriptor_fixture())
     by_id = {d.descriptor_id: d for d in fixture.descriptors}
     assert c.expected_response_sha256(by_id["r_refusal"]) == ev.sha(b'{"stopReason":"refusal"}')
-    assert c.expected_response_sha256(by_id["r_invalid_request"]) == ev.sha(b'{"code":-32600,"message":"empty prompt"}')
+    assert c.expected_response_sha256(by_id["r_invalid_params"]) == ev.sha(b'{"code":-32602,"message":"empty prompt"}')
     assert c.expected_notices(by_id["r_cancelled"]) == ()
     # production appends AGENT_MESSAGE_BLOCK_SEPARATOR to every agent chunk (optimus.acp.shapes)
     assert c.expected_notices(by_id["r_refusal"]) == (("agent_message_chunk", ev.sha(b"This prompt was refused.\n\n")),)
@@ -1368,7 +1383,7 @@ def _prompt_event(document, arm_id, launch_id):
 
 
 @pytest.mark.parametrize("arm_id", c.R_DESCRIPTOR_IDS)
-def test_r_first_prompt_must_be_a_valid_prompt_not_an_empty_or_invalid_request(arm_id):
+def test_r_first_prompt_must_be_a_valid_prompt_not_an_empty_or_invalid_params(arm_id):
     result = _reduce(ev.mutated(lambda d: _prompt_event(d, arm_id, "first").update(prompt_valid=False)))
     assert result.disposition is D.INVALID_CURRENT_CLIENT_GATE
     assert R.R_PROMPT_INVALID in _codes(result)

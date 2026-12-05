@@ -203,7 +203,7 @@ def test_package_lookup_rejects_mismatched_signal_before_any_gateway_call(monkey
         }
     )
 
-    assert response["error"]["code"] == -32600
+    assert response["error"]["code"] == -32602
     assert transport.requests == []
     assert service.ledger.entries == ()
 

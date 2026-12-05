@@ -238,10 +238,12 @@ def test_validate_accepts_only_the_registered_checkout_scenario(tmp_path, monkey
 
 def test_committed_repository_scenario_is_the_registered_one(capsys):
     assert gather.main(["validate", "--scenario", str(REPO / col.SCENARIO_RELATIVE), "--bind", f"run_id={RUN_ID}"]) == 0
+    assert json.loads(capsys.readouterr().out)["scenario_id"] == "plan117-current-client-gate-v7"
 
 
-def test_v5_scenario_cannot_be_prepared_under_the_current_v6_gate(capsys):
-    historical = REPO / "tests/fixtures/evidence/scenarios/plan117-current-client-gate-v5.toml"
+@pytest.mark.parametrize("version", ["v5", "v6"])
+def test_historical_scenario_cannot_be_prepared_under_the_current_gate(capsys, version):
+    historical = REPO / f"tests/fixtures/evidence/scenarios/plan117-current-client-gate-{version}.toml"
     with pytest.raises(HostError, match="plan117_v5_scenario_unregistered"):
         col.require_registered_scenario(historical, REPO)
     assert gather.main(["validate", "--scenario", str(historical), "--bind", f"run_id={RUN_ID}"]) == 2
@@ -371,6 +373,29 @@ def test_an_abbreviated_copied_v5_scenario_still_fails_closed(tmp_path, monkeypa
     assert gather.main(_legacy_argv(command, tmp_path, ("--scen", str(copy)), pipeline.capture, pipeline.bind())) == 2
     assert _out(capsys)[1].strip() == "plan117_v5_scenario_unregistered"
     assert calls == [] and _tree(tmp_path, pipeline.capture) == before
+
+
+@pytest.mark.parametrize("command", ["collect", "redact"])
+@pytest.mark.parametrize("form", ["--scenario", "--scen"])
+def test_v6_id_stays_reserved_without_the_current_collector(tmp_path, monkeypatch, capsys, windows_shaped_paths, command, form):
+    pipeline = Pipeline(tmp_path, monkeypatch)
+    assert pipeline.prepare() == 0
+    pipeline.write_invocation()
+    _legacy_inputs(tmp_path)
+    historical = REPO / "tests/fixtures/evidence/scenarios/plan117-current-client-gate-v6.toml"
+    copy = tmp_path / "old-gate-with-generic-collector.toml"
+    copy.write_text(historical.read_text(encoding="utf-8").replace(col.COLLECTOR_ID, "acp_stream_collector"), encoding="utf-8")
+    calls = _forbid_spawn(monkeypatch)
+    before = _tree(tmp_path, pipeline.capture)
+    capsys.readouterr()
+    if form == "--scenario":
+        pipeline.scenario = copy
+        code = getattr(pipeline, command)()
+    else:
+        code = gather.main(_legacy_argv(command, tmp_path, (form, str(copy)), pipeline.capture, pipeline.bind()))
+    assert code == 2
+    assert _out(capsys)[1].strip() == "plan117_v5_scenario_unregistered"
+    assert calls == [] and _tree(tmp_path, pipeline.capture) == before and pipeline.host.launches == []
 
 
 @pytest.mark.parametrize("command,code", [("collect", "run_dir_missing"), ("redact", "run_dir_missing")])
