@@ -295,6 +295,44 @@ async def test_unknown_session_is_jsonrpc_error_not_refusal(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "expected_code", "message"),
+    [
+        ("numeric-session", -32602, "invalid request"),
+        ("empty-prompt", -32602, "empty prompt"),
+        ("bad-envelope", -32600, "invalid request"),
+    ],
+)
+async def test_ndjson_distinguishes_bad_prompt_parameters_and_envelope(tmp_path: Path, kind, expected_code, message) -> None:
+    runner = CompletingRunner()
+    server = _server_for_runner(tmp_path, runner)
+    reader = InteractiveLineReader()
+    writer = PhysicalCapturingWriter()
+    writer.bind_loop(asyncio.get_running_loop())
+    serve_task = asyncio.create_task(server.serve_ndjson(reader, writer))
+    try:
+        await reader.send({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}})
+        session_id = (await writer.wait_for_response(1))["result"]["sessionId"]
+        request = _prompt(session_id, "hello", request_id=2)
+        if kind == "numeric-session":
+            request["params"]["sessionId"] = 12345
+        elif kind == "empty-prompt":
+            request["params"]["prompt"] = []
+        else:
+            request["jsonrpc"] = "1.0"
+        await reader.send(request)
+        assert await writer.wait_for_response(2) == {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "error": {"code": expected_code, "message": message},
+        }
+        assert runner.tasks == []
+    finally:
+        reader.close()
+        await asyncio.wait_for(serve_task, timeout=5)
+
+
+@pytest.mark.asyncio
 async def test_cap_closed_refusal_is_explanatory_success(tmp_path: Path) -> None:
     from optimus.acp.spec import AcpDuplexAdapter, InMemoryAcpSpecSessionStore, RecordingOutboundChannel
 

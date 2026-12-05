@@ -462,6 +462,41 @@ async def test_session_prompt_never_lets_optimus_live_max_cost_usd_override_agen
     assert runner.requests[0].max_cost_usd is None
 
 
+@pytest.mark.parametrize(
+    ("request_fields", "expected_code", "message"),
+    [
+        ({}, -32600, "invalid request"),
+        ({"method": "initialize"}, -32602, "invalid request"),
+        ({"method": "initialize", "params": {"protocolVersion": "1"}}, -32602, "invalid request"),
+        ({"method": "session/new"}, -32602, "invalid request"),
+        ({"method": "session/new", "params": {"cwd": 1}}, -32602, "invalid request"),
+        ({"method": "session/new", "params": {"cwd": "inside", "mcpServers": {}}}, -32602, "invalid request"),
+        ({"method": "session/new", "params": {"cwd": "outside"}}, -32602, "session cwd outside configured workspace"),
+    ],
+)
+async def test_duplex_request_rejects_invalid_envelope_or_method_parameters(tmp_path, request_fields, expected_code, message):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outbound = _recording_outbound()
+    sessions = InMemoryAcpSpecSessionStore()
+    runner = FakeRunner()
+    adapter = AcpDuplexAdapter(runner=checked_agent_runner(runner), workspace_root=workspace, sessions=sessions, outbound=outbound)
+    request = {"jsonrpc": "2.0", "id": 1, **request_fields}
+    params = request.get("params", {})
+    if params.get("cwd") == "inside":
+        request["params"] = {**params, "cwd": str(workspace)}
+    elif params.get("cwd") == "outside":
+        request["params"] = {**params, "cwd": str(tmp_path)}
+
+    try:
+        assert await _rpc(adapter, request) == {"jsonrpc": "2.0", "id": 1, "error": {"code": expected_code, "message": message}}
+        assert sessions._sessions == {}
+        assert outbound.requests == []
+        assert runner.requests == []
+    finally:
+        await adapter.aclose()
+
+
 async def test_initialize_returns_spec_capabilities(tmp_path):
     outbound = _recording_outbound()
     adapter = AcpDuplexAdapter(
@@ -1541,7 +1576,7 @@ async def test_session_new_malformed_mcp_servers_removes_provisional_session(tmp
         },
     )
     assert "error" in response
-    assert response["error"]["code"] == -32600
+    assert response["error"]["code"] == -32602
     assert sessions._sessions == {}
     assert outbound.requests == []
 
@@ -1558,7 +1593,7 @@ async def test_session_new_malformed_mcp_servers_removes_provisional_session(tmp
         "https://host/?q=" + chr(0xD800),
     ],
 )
-async def test_session_new_endpoint_the_url_parser_rejects_is_an_invalid_request(tmp_path, url):
+async def test_session_new_endpoint_the_url_parser_rejects_is_an_invalid_param(tmp_path, url):
     """Issue #603 row 5: the fixed response, no session kept, no permission asked."""
     outbound = _recording_outbound()
     sessions = InMemoryAcpSpecSessionStore()
@@ -1578,7 +1613,7 @@ async def test_session_new_endpoint_the_url_parser_rejects_is_an_invalid_request
             "params": {"cwd": str(tmp_path), "mcpServers": [{"type": "http", "name": "tools", "url": url}]},
         },
     )
-    assert response["error"] == {"code": -32600, "message": "invalid request"}
+    assert response["error"] == {"code": -32602, "message": "invalid request"}
     assert sessions._sessions == {}
     assert outbound.requests == []
 
@@ -2191,7 +2226,7 @@ async def test_session_new_failure_releases_closed_state_id(tmp_path, monkeypatc
                 "params": {"cwd": str(tmp_path), "mcpServers": servers},
             },
         )
-        assert response["error"]["code"] == -32600
+        assert response["error"]["code"] == (-32602 if failure == "configuration" else -32600)
         expected_message = "client MCP runtime not configured" if failure == "runtime-missing" else "invalid request"
         assert response["error"]["message"] == expected_message
         assert outbound.requests == []

@@ -32,7 +32,7 @@ from typing import Any
 
 from tools.evidence_gather_support.plan117_launcher import PUBLIC_LAUNCHER_IDENTITY
 
-SCENARIO_ID = "plan117-current-client-gate-v6"
+SCENARIO_ID = "plan117-current-client-gate-v7"
 EVIDENCE_KIND_GATE = "current-client-gate"
 EVIDENCE_KINDS = (EVIDENCE_KIND_GATE, "acpx-restart", "zed-resume")
 
@@ -42,9 +42,9 @@ ATTESTATION_SCHEMA = "plan-11-7-v5-current-client-redaction-attestation-v1"
 REDACTION_REPORT_SCHEMA = "plan-11-7-v5-current-client-redaction-report-v1"
 RECEIPT_SCHEMA = "plan-11-7-v5-private-review-receipt-v1"
 PRIVATE_MAPPING_SCHEMA = "plan-11-7-v5-private-path-mapping-v1"
-RUN_REGISTRY_SCHEMA = "plan-11-7-v6-approved-runs-v1"
-DESCRIPTOR_FIXTURE_SCHEMA = "plan-11-7-v6-first-refusal-descriptors-v1"
-DESCRIPTOR_FIXTURE_RELATIVE = "tests/fixtures/evidence/plan117-v6-first-refusal-descriptors.json"
+RUN_REGISTRY_SCHEMA = "plan-11-7-v7-approved-runs-v1"
+DESCRIPTOR_FIXTURE_SCHEMA = "plan-11-7-v7-first-refusal-descriptors-v1"
+DESCRIPTOR_FIXTURE_RELATIVE = "tests/fixtures/evidence/plan117-v7-first-refusal-descriptors.json"
 
 PATH_IDENTITY_SCHEME = "windows-path-v1"
 PATH_COMMITMENT_DOMAIN = b"plan-11-7-v5:path:v1\x00"
@@ -55,7 +55,7 @@ R_DESCRIPTOR_IDS = (
     "r_end_turn",
     "r_refusal",
     "r_cancelled",
-    "r_invalid_request",
+    "r_invalid_params",
     "r_request_cancelled",
     "r_turn_busy",
     "r_internal_error",

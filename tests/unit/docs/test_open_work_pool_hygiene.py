@@ -213,7 +213,7 @@ PLAN_11_SUMMARY_EVIDENCE = {
     "Plan 11.7": (
         "[Issue #240](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/240)",
         "owns status and the next gate",
-        "Plan 11.7 v6",
+        "Plan 11.7 v7",
     ),
     "Plan 11.8": ("Historical", "Plan 11.12"),
     "Plan 11.9": ("Closed", "PR #123", "PR #124"),

@@ -463,11 +463,13 @@ def test_bundle_cannot_register_itself(tmp_path, monkeypatch, capsys, windows_sh
     assert code == 2 and "run_not_registered" in out["failures"]
 
 
+@pytest.mark.parametrize("version", ["v5", "v6"])
 @pytest.mark.parametrize(
-    ("current_path", "historical_path"),
+    ("current_path", "historical_template"),
     [
-        (col.APPROVED_RUNS_RELATIVE, "reports/plan-11-7-v5-approved-runs.json"),
-        (col.DESCRIPTOR_FIXTURE_RELATIVE, "tests/fixtures/evidence/plan117-v5-first-refusal-descriptors.json"),
+        (col.SCENARIO_RELATIVE, "tests/fixtures/evidence/scenarios/plan117-current-client-gate-{version}.toml"),
+        (col.APPROVED_RUNS_RELATIVE, "reports/plan-11-7-{version}-approved-runs.json"),
+        (col.DESCRIPTOR_FIXTURE_RELATIVE, "tests/fixtures/evidence/plan117-{version}-first-refusal-descriptors.json"),
     ],
 )
 def test_one_historical_trust_input_cannot_validate_current_evidence(
@@ -476,10 +478,12 @@ def test_one_historical_trust_input_cannot_validate_current_evidence(
     capsys,
     windows_shaped_paths,
     current_path,
-    historical_path,
+    historical_template,
+    version,
 ):
     bundle = Bundle(tmp_path, monkeypatch)
-    (bundle.checkout / current_path).write_bytes((Path(__file__).resolve().parents[3] / historical_path).read_bytes())
+    historical = Path(__file__).resolve().parents[3] / historical_template.format(version=version)
+    (bundle.checkout / current_path).write_bytes(historical.read_bytes())
     code, out, _ = bundle.run(capsys)
     assert code == 2
     assert out["integrity"] == "failed"
