@@ -8175,6 +8175,14 @@
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/context/test_dependency_client.py::test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_client:DependencyRun.call:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: a JSON round trip makes a private copy of the caller's action fields (coordinates, a Boot version, OSV identities) so admission, signing and reply attribution see one snapshot, in process memory; the copy is the request body the existing signed path already sends, and nothing is persisted or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_client.py::test_a_selector_changed_while_its_request_waits_is_not_what_is_sent",
+      "evidence_tier": "unit"
     }
   ]
 }

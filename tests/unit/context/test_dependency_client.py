@@ -537,3 +537,71 @@ def test_a_workspace_declaration_never_confers_public_provenance() -> None:
     )
     shadow.add(coordinate(*BOM_PARENT), project_pom(routes_test.BOM))
     assert not shadow.resolved(jackson) and not shadow.awaited(jackson)  # a workspace identity never counts
+    explicit = _provenance(
+        _app(
+            BOM_PARENT,
+            "<dependencies><dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-core</artifactId>"
+            "<version>2.20.0</version></dependency></dependencies>",
+        ),
+        routes_test.BOM,
+    )
+    assert explicit.awaited(jackson)  # an explicit workspace version counts only because verified bytes name the same identity
+
+
+def test_a_workspace_module_under_a_public_group_is_never_looked_up_or_batched(rig: Rig) -> None:
+    """Codex CP1 re-review 1: a listed group does not make a registered root or workspace module an automatic lookup."""
+    run = _open(_client(rig))
+    module = coordinate("org.springframework.boot", "boot-fork", "1.0.0")
+    descriptor = f"{_HEAD}<groupId>org.springframework.boot</groupId><artifactId>boot-fork</artifactId><version>1.0.0</version></project>"
+    run.register_closure((APP,), {APP: APP_POM, module: descriptor.encode()})
+    fork = {"group": "org.springframework.boot", "artifact": "boot-fork", "version": "1.0.0"}
+    root = {"group": "com.example.app", "artifact": "app", "version": "1.0.0"}
+    assert run.osv_admissible([fork, root]) == []
+    assert run.model_origin({**fork, "cache_only": False}) is None
+    with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
+        run.call(MAVEN_ROUTE, "model", {**fork, "cache_only": False}, phase="explicit", origin="listed")
+    with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
+        run.call(ADVISORY_ROUTE, "osv_batch", {"identities": [fork]}, phase="explicit")
+    assert rig.transport.calls == []
+    assert run.call(MAVEN_ROUTE, "model", BOOT, phase="explicit", origin="listed")["status"] == "verified"  # a public one is
+
+
+def test_a_selector_changed_while_its_request_waits_is_not_what_is_sent(rig: Rig) -> None:
+    """Codex CP1 re-review 8: admission, signing and the wire all see one private snapshot of the fields."""
+    run = _open(_client(rig))
+    for _ in range(dc.CONCURRENT_REQUESTS):
+        assert run._slots.acquire(timeout=0)
+    fields = dict(BOOT)
+    result: dict[str, object] = {}
+    worker = threading.Thread(target=lambda: result.update(reply=run.call(MAVEN_ROUTE, "model", fields, phase="explicit", origin="listed")))
+    worker.start()
+    time.sleep(0.3)  # admitted, and waiting for a fetch slot
+    fields.update(group="com.acme.billing", version="9.9.9")
+    for _ in range(dc.CONCURRENT_REQUESTS):
+        run._slots.release()
+    worker.join(10)
+    assert result["reply"]["status"] == "verified"  # type: ignore[index]
+    assert rig.transport.calls and all("acme" not in url and "9.9.9" not in url for url in rig.transport.calls)
+
+
+def test_initializr_needs_an_origin_for_its_boot_version(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP1 re-review 9: the Boot version is a Boot identity, with the private deny first and zero sends on refusal."""
+    initializr = [
+        ("GET", routes_test.SPRING_ROOT, None, 200, routes_test.CAPABILITIES),
+        ("GET", routes_test.SPRING_DEPS, None, 200, routes_test.DEPENDENCIES),
+    ]
+    rig.transport.inner = routes_test.FixtureTransport.controls([*routes_test.CONTROLS, *initializr], label="initializr")
+    run = _open(_client(rig))
+    for fields, origin in (({"boot_version": "4.1.3"}, None), ({"boot_version": "4.1.3-acme1"}, "verified_central")):
+        with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
+            run.call(MAVEN_ROUTE, "spring", fields, phase="explicit", origin=origin)
+    assert rig.transport.calls == []
+    with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):  # no verified Boot model at 4.1.3 yet
+        run.call(MAVEN_ROUTE, "spring", {"boot_version": "4.1.3"}, phase="explicit", origin="verified_central")
+    assert run.call(MAVEN_ROUTE, "model", BOOT, phase="explicit", origin="listed")["status"] == "verified"
+    assert run.call(MAVEN_ROUTE, "spring", {"boot_version": "4.1.3"}, phase="explicit", origin="verified_central")["status"] == "observed"
+    monkeypatch.setattr(type(POLICY), "private_denies", lambda self, group: group == dc.BOOT_GROUP)
+    sent = len(rig.transport.calls)
+    with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
+        run.call(MAVEN_ROUTE, "spring", {"boot_version": "4.1.3"}, phase="explicit", origin="listed")
+    assert len(rig.transport.calls) == sent

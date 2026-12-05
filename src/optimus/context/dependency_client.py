@@ -34,6 +34,7 @@ from context_engine.maven_model import (
     PomRejected,
     check_artifact,
     check_group,
+    check_version,
     coordinate,
     project_pom,
 )
@@ -59,6 +60,7 @@ CONCURRENT_REQUESTS = 8
 MAX_REPLY_BYTES = 4 * 1024 * 1024  # a spring reply carries two documents of up to 1 MiB each, base64-encoded in JSON
 Origin = Literal["listed", "verified_central", "direct"]
 _IDENTITY_ACTIONS = frozenset({"model", "publication", "osv_batch", "osv_query"})
+BOOT_GROUP = "org.springframework.boot"  # the implicit group of Initializr's boot_version
 _AWAITED = "dependency.awaiting_verified_model"
 Phase = Literal["automatic", "explicit"]
 _RULE = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
@@ -214,9 +216,19 @@ class DependencyRun:
           `/deps` command when the policy allows direct coordinates.
 
         OSV identities must each be listed or resolved in this run's closure (or carry a direct grant); `osv_admissible`
-        filters a batch before it is formed. Anything else is not looked up."""
+        filters a batch before it is formed. A registered workspace identity is never looked up by ``listed`` or
+        ``verified_central``, and never enters an OSV batch without a direct grant. Initializr's ``boot_version`` is a
+        Boot identity: ``listed`` when the Boot group is public, ``verified_central`` when this run verified a Boot model
+        at exactly that version, or ``direct``. Anything else is not looked up.
+
+        The fields are copied once, here: admission, signing and reply attribution all see that one private snapshot,
+        so a caller that changes its mapping while the request waits for a slot cannot change what is sent."""
         if action in {"open", "cancel"}:
             raise DependencyStop("dependency.action_reserved")
+        try:
+            fields = json.loads(json.dumps(dict(fields)))  # Codex CP1 re-review 8
+        except TypeError, ValueError:
+            raise DependencyStop("dependency.selector_malformed") from None
         self._admit(action, fields, origin, grant)
         if phase == "automatic":
             return self._remember(action, fields, self._send(route, action, fields, self._automatic_deadline))
@@ -264,6 +276,8 @@ class DependencyRun:
             return None
         target = coordinate(fields["group"], fields["artifact"], fields["version"])
         with self._lock:
+            if self._provenance.workspace(target):
+                return None  # the host reads its own descriptor; it never asks Central for it
             if self._provenance.awaited(target):
                 return "verified_central"
         return "listed" if self._binding.policy.publicly_listed(fields["group"]) else None
@@ -273,6 +287,9 @@ class DependencyRun:
         return [item for item in identities if self._osv_known(item)]
 
     def _admit(self, action: str, fields: Mapping[str, Any], origin: Origin | None, grant: str | None) -> None:
+        if action == "spring":
+            self._admit_spring(fields, origin, grant)
+            return
         if action not in _IDENTITY_ACTIONS:
             return
         if grant is not None or origin == "direct":
@@ -288,12 +305,37 @@ class DependencyRun:
         if not self._selector_ok(action, fields):
             raise DependencyStop("dependency.origin_unknown")
         policy = self._binding.policy
+        if action == "model":
+            target = coordinate(fields["group"], fields["artifact"], fields["version"])
+            with self._lock:
+                if self._provenance.workspace(target):
+                    raise DependencyStop("dependency.origin_unknown")  # a workspace module is never looked up publicly
         if origin == "listed" and policy.publicly_listed(fields["group"]):
             return
         if origin == "verified_central" and action == "model":
-            target = coordinate(fields["group"], fields["artifact"], fields["version"])
             with self._lock:
                 if self._provenance.awaited(target):
+                    return
+        raise DependencyStop("dependency.origin_unknown")
+
+    def _admit_spring(self, fields: Mapping[str, Any], origin: Origin | None, grant: str | None) -> None:
+        """Initializr's Boot version (Codex CP1 re-review 9): the grammar and the Boot private deny first, then an origin."""
+        version = fields.get("boot_version")
+        try:
+            check_version(version)  # type: ignore[arg-type]
+        except CoordinateRejected, TypeError:
+            raise DependencyStop("dependency.origin_unknown") from None
+        policy = self._binding.policy
+        if policy.private_denies(BOOT_GROUP):
+            raise DependencyStop("dependency.origin_unknown")
+        if grant is not None or origin == "direct":
+            self._spend_grant("spring", fields, grant)
+            return
+        if origin == "listed" and policy.publicly_listed(BOOT_GROUP):
+            return
+        if origin == "verified_central":
+            with self._lock:
+                if self._provenance.verified_version(BOOT_GROUP, version):  # type: ignore[arg-type]
                     return
         raise DependencyStop("dependency.origin_unknown")
 
@@ -318,10 +360,10 @@ class DependencyRun:
         policy = self._binding.policy
         if policy.private_denies(identity.group):
             return False
-        if policy.publicly_listed(identity.group):
-            return True
         with self._lock:
-            return self._provenance.resolved(identity)
+            if self._provenance.workspace(identity):
+                return False  # a root or workspace module never enters an automatic batch, listed group or not
+            return policy.publicly_listed(identity.group) or self._provenance.resolved(identity)
 
     def _spend_grant(self, action: str, fields: Mapping[str, Any], grant: str | None) -> None:
         with self._lock:
@@ -498,6 +540,14 @@ class _Provenance:
         self._awaited = frozenset(identity for identity in awaited if identity not in excluded and identity in self._named)
         self._resolved = frozenset(identity for identity in result.nodes if identity not in excluded and identity in self._named)
         self._stale = False
+
+    def workspace(self, identity: Coordinate) -> bool:
+        """A registered root or local workspace module."""
+        return identity in self._local or identity in self._roots
+
+    def verified_version(self, group: str, version: str) -> bool:
+        """Whether this run received a verified model in ``group`` at exactly ``version``."""
+        return any(identity.group == group and identity.version == version for identity in self._verified)
 
     def awaited(self, identity: Coordinate) -> bool:
         self._refresh()

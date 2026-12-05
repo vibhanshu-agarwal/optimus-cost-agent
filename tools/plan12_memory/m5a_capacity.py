@@ -10,8 +10,8 @@ Every model read passes the host's real origin decision under the recommended fi
 public, no private group, direct coordinates allowed for `/deps`): a workspace descriptor is local and never fetched; a
 pinned root is ``listed`` when its group is public and otherwise a one-use ``direct`` grant (the `/deps` path); every
 other model takes the host's own choice (`DependencyRun.model_origin`): ``verified_central`` when the closure needs it
-next and verified public bytes name it, else ``listed``. OSV counts only admissible identities (never a workspace one),
-plus a direct-granted root, which `/deps` would query with its own grant.
+next and verified public bytes name it, else ``listed``. OSV counts only admissible identities (never a root or workspace
+one), plus a public pinned root, which an explicit lookup queries on its own.
 
 Replayed through the routes as well: the Spring operation (both Initializr replies) and the one publication list the
 corpus holds (Spring Cloud's). Derived, and stated as such in the output: the second publication list (the corpus has
@@ -140,7 +140,7 @@ class _Replay:
             origins: dict[str, int] = {}
             result = ClosureSession(lambda identity: _read(run, root, workspace, identity, stops, origins)).walk((root,))
             after_models = dict(scripts.hashes[next(iter(scripts.hashes))])
-            spring = run.call(MAVEN_ROUTE, "spring", {"boot_version": _BOOT}, phase="explicit")
+            spring = run.call(MAVEN_ROUTE, "spring", {"boot_version": _BOOT}, phase="explicit", origin="listed")
             group, artifact = _PUBLICATION_REPLAYED
             publication = run.call(MAVEN_ROUTE, "publication", {"group": group, "artifact": artifact}, phase="explicit", origin="listed")
             admissible = run.osv_admissible(
@@ -153,7 +153,7 @@ class _Replay:
             thread.join(5)
         [record] = scripts.hashes.values()
         operations, sends = int(record["ops"]), int(record["sends"])
-        components = len(admissible) + (origins.get("direct", 0) and 1)  # a /deps root is queried with its own grant
+        components = len(admissible) + (root not in workspace)  # a public root is queried by its own explicit lookup
         osv = math.ceil(components / OSV_BATCH)
         cut = any(reason.endswith("_cap") for reason in stops)
         observed = all(reply["status"] == "observed" for reply in spring["replies"].values()) and publication["status"] == "observed"

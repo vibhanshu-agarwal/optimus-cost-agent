@@ -342,6 +342,7 @@ def _spring(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
         boot = check_version(body["boot_version"])
     except CoordinateRejected:
         raise _Refused(400, "invalid_request", "coordinate_rejected") from None
+    _private(run, "org.springframework.boot")  # the Boot version is a Boot identity (Codex CP1 re-review 9)
     run.check()
     run.charge()
     replies = {}
@@ -360,8 +361,8 @@ def _spring(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
 
 def _osv_slot(slot: object) -> dict[str, Any]:
     """Only validated identifiers and whether more pages exist. Everything else in the slot is dropped."""
-    if not isinstance(slot, dict):
-        return {"invalid": True}
+    if not isinstance(slot, dict) or not set(slot) <= {"vulns", "next_page_token"}:
+        return {"invalid": True}  # an error object is not the qualified empty slot `{}` (Codex CP1 re-review 3)
     vulns = slot.get("vulns", [])
     if not isinstance(vulns, list) or any(
         not isinstance(v, dict) or not isinstance(v.get("id"), str) or not _OSV_ID.fullmatch(v["id"]) for v in vulns

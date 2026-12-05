@@ -256,3 +256,35 @@ def test_central_paths_and_sidecars() -> None:
 def test_a_probe_only_host_is_never_a_destination_even_when_configured(host: str) -> None:
     with pytest.raises(df.FetchStop, match="destination_refused"):
         df.destination(method="GET", host=host, path="/x", allowed_hosts=CLOSED_HOSTS, accept="*/*", limit=df.MAX_DOCUMENT_BYTES)
+
+
+def test_name_resolution_and_every_address_attempt_stay_inside_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP1 re-review 2: a stalled resolver ends at the deadline; a refused address leaves the rest of it to the next."""
+    release = threading.Event()
+
+    def stalled(*args: object, **kwargs: object) -> list[object]:
+        release.wait(5)
+        raise OSError("late")
+
+    monkeypatch.setattr(df.socket, "getaddrinfo", stalled)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        df._connect("repo1.maven.org", 0.3)
+    assert time.monotonic() - started < 1.0
+    release.set()
+    closed = socket.create_server(("127.0.0.1", 0))
+    dead = closed.getsockname()[1]
+    closed.close()
+    live = socket.create_server(("127.0.0.1", 0))
+    port = live.getsockname()[1]
+    infos = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", dead)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port)),
+    ]
+    monkeypatch.setattr(df.socket, "getaddrinfo", lambda *args, **kwargs: infos)
+    try:
+        sock = df._connect("repo1.maven.org", 8.0)  # Windows takes about 2 s to report a refused connection
+        assert sock.getpeername()[1] == port
+        sock.close()
+    finally:
+        live.close()

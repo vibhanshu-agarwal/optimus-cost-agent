@@ -22,7 +22,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from optimus_security.dependency_policy import CLOSED_HOSTS
 
@@ -107,9 +107,47 @@ class DependencyTransport(Protocol):
 _port = 443
 
 
+def _resolve(host: str, timeout: float) -> list[tuple[Any, ...]]:
+    """Name resolution bounded by ``timeout`` (Codex CP1 re-review 2). shortcut: a resolver that never returns keeps its
+    daemon thread until the system resolver gives up; the attempt itself ends at the deadline. Upgrade to an async
+    resolver if leaked resolver threads are ever observed."""
+    box: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box["infos"] = socket.getaddrinfo(host, _port, type=socket.SOCK_STREAM)
+        except OSError as error:
+            box["error"] = error  # re-raised on the calling thread below
+
+    thread = threading.Thread(target=run, name="dependency-resolve", daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        raise TimeoutError
+    if "error" in box:
+        raise box["error"]
+    return box["infos"]
+
+
 def _connect(host: str, timeout: float) -> socket.socket:
-    """The socket-start seam. The transport tests replace it (and `_TLS`) to serve plain HTTP on loopback."""
-    return socket.create_connection((host, _port), timeout=timeout)
+    """The socket-start seam: resolution and every address attempt share ``timeout``. The transport tests replace it
+    (and `_TLS`) to serve plain HTTP on loopback."""
+    end = time.monotonic() + timeout
+    infos = _resolve(host, timeout)
+    failure: OSError = OSError("no address")
+    for family, kind, protocol, _, address in infos:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        sock = socket.socket(family, kind, protocol)
+        try:
+            sock.settimeout(left)
+            sock.connect(address)
+            return sock
+        except OSError as error:
+            sock.close()
+            failure = error  # the next address gets only the time that is left
+    raise failure
 
 
 _TLS = True
@@ -162,8 +200,6 @@ class HttpsTransport:
         watchdog: _Watchdog | None = None
         connection: http.client.HTTPConnection | None = None
         try:
-            # shortcut: name resolution inside connect is not bounded by the socket timeout; the operation deadline and the
-            # attempt limit still bound the work. Upgrade with a resolver deadline if a slow resolver is ever observed.
             sock = _connect(destination.host, self._left(deadline))
             if _TLS:
                 sock = self._context.wrap_socket(sock, server_hostname=destination.host, do_handshake_on_connect=False)

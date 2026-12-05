@@ -750,3 +750,34 @@ def test_at_the_last_operation_eight_concurrent_reads_charge_it_once(rig: Rig) -
     assert sum(status == 200 and reply["source"] == "central" for status, reply in results) == 1
     assert {reply.get("rule_id") for status, reply in results if status != 200} <= {"ops_cap"}
     assert len(rig.transport.calls) == 2  # one POM and its sidecar
+
+
+def test_the_gateway_repeats_the_boot_private_deny_for_initializr(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP1 re-review 9: Initializr's Boot version is refused when the Boot group is private, before any send."""
+    monkeypatch.setattr(DependencyPolicy, "private_denies", lambda self, group: group == "org.springframework.boot")
+    assert rig.open()[0] == 200
+    body = {"action": "spring", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "boot_version": "4.1.3"}
+    status, reply = rig.post(MAVEN_ROUTE, body)
+    assert (status, reply["rule_id"]) == (403, "private_group") and rig.transport.calls == []
+
+
+@pytest.mark.parametrize("kind", ["batch", "single"])
+def test_an_osv_error_object_is_not_the_empty_slot_and_is_never_cached(rig: Rig, kind: str) -> None:
+    """Codex CP1 re-review 3: only `{}`, a valid `vulns` list or a continuation is a result; an error object is invalid."""
+    package = dr._osv_package("org.springframework.boot", "spring-boot", "4.1.3")
+    identity = {"group": "org.springframework.boot", "artifact": "spring-boot", "version": "4.1.3"}
+    if kind == "batch":
+        path, payload, upstream = "/v1/querybatch", {"queries": [package]}, {"results": [{"error": "temporary"}]}
+        body: dict[str, object] = {"action": "osv_batch", "identities": [identity]}
+    else:
+        path, payload, upstream = "/v1/query", package, {"error": "temporary"}
+        body = {"action": "osv_query", "identity": identity}
+    request = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("ascii")
+    controls = [("POST", "https://api.osv.dev" + path, request, 200, json.dumps(upstream).encode())]
+    rig.transport.inner = FixtureTransport.controls(controls, label="osv error")
+    assert rig.open()[0] == 200
+    body |= {"run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000)}
+    for _ in range(2):
+        status, answer = rig.post(ADVISORY_ROUTE, body)
+        assert (status, answer["status"], answer["results"]) == (200, "observed", [{"invalid": True}])
+    assert len(rig.transport.calls) == 2  # sent again: never cached
