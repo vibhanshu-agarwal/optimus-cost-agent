@@ -961,9 +961,9 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "optimus.acp.launch_audit:_append_with_restrictive_permissions:file_open",
+      "key": "optimus.acp.launch_audit:_open_private_append:file_open",
       "policy": "shared-sanitize",
-      "rationale": "Launch-audit append opens the trusted runtime audit file only after append_launch_audit_event has sanitized rejected_names, setting_decisions, and non-integer rule counts; this file boundary is covered by that shared sanitizer path.",
+      "rationale": "The private opener protects the workspace-local sidecar and audit file. The sidecar carries no payload, and audit content passes through the shared sanitizer before any append.",
       "sanitizer": "optimus_security.sanitization.sanitize_for_persistence",
       "test_node": "tests/unit/acp/test_launch_audit.py::test_canary_in_rejected_name_is_sanitized",
       "evidence_tier": "unit"

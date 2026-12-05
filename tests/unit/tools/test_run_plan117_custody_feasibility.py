@@ -3464,3 +3464,23 @@ def test_origin_a_prompt_retry_ineligible_ledger_skips_live_proof(
     assert exc.value.field_path == "prompt_ordinal_2"
     assert not (custody_roots["capture_root"] / "reservations" / "origin-a-3-prompt-3.json").exists()
     endpoint.close()
+
+
+@pytest.mark.parametrize("tail", [b'{"final_reason_code":"AUTHORIZED"}', b'{"final_reason_code":"AUTHORIZED"}\r', b"\xff\n", b"\n"])
+def test_custody_reader_rejects_incomplete_or_malformed_audit(tmp_path: Path, tail: bytes) -> None:
+    runner = _import_runner()
+    audit = tmp_path / "launch-audit.ndjson"
+    audit.write_bytes(b'{"final_reason_code":"AUTHORIZED","launch_session_id":"earlier"}\r\n' + tail)
+    with pytest.raises(runner.CustodyRunnerError, match="launch_audit_invalid_json"):
+        runner.read_launch_audit_suffix(runtime_root=tmp_path, launch_session_id="earlier")
+
+
+def test_custody_reader_accepts_mixed_crlf_and_lf_complete_rows(tmp_path: Path) -> None:
+    runner = _import_runner()
+    audit = tmp_path / "launch-audit.ndjson"
+    audit.write_bytes(
+        b'{"final_reason_code":"AUTHORIZED","launch_session_id":"earlier"}\r\n'
+        b'{"final_reason_code":"AUTHORIZED","launch_session_id":"requested"}\n'
+    )
+    event = runner.read_launch_audit_suffix(runtime_root=tmp_path, launch_session_id="requested")
+    assert event["launch_session_id"] == "requested"

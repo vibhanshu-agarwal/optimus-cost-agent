@@ -871,13 +871,17 @@ def read_launch_audit_suffix(
 
     matches: list[dict[str, Any]] = []
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = path.read_bytes()
     except OSError as exc:
         raise CustodyRunnerError("launch_audit_unreadable", "launch-audit.ndjson") from exc
+    if raw and not raw.endswith(b"\n"):
+        raise CustodyRunnerError("launch_audit_invalid_json", "unterminated record")
+    try:
+        lines = raw.decode("utf-8").split("\n")[:-1]
+    except UnicodeDecodeError as exc:
+        raise CustodyRunnerError("launch_audit_invalid_json", "invalid UTF-8") from exc
 
-    for line_no, line in enumerate(raw.splitlines(), start=1):
-        if not line.strip():
-            continue
+    for line_no, line in enumerate(lines, start=1):
         try:
             event = json.loads(line)
         except json.JSONDecodeError as exc:
