@@ -135,18 +135,18 @@ def _connect(host: str, timeout: float) -> socket.socket:
     end = time.monotonic() + timeout
     infos = _resolve(host, timeout)
     failure: OSError = OSError("no address")
-    for family, kind, protocol, _, address in infos:
+    for index, (family, kind, protocol, _, address) in enumerate(infos):
         left = end - time.monotonic()
         if left <= 0:
             raise TimeoutError
         sock = socket.socket(family, kind, protocol)
         try:
-            sock.settimeout(left)
+            sock.settimeout(left / (len(infos) - index))  # a blackholed first address cannot starve the rest (Fable)
             sock.connect(address)
             return sock
         except OSError as error:
             sock.close()
-            failure = error  # the next address gets only the time that is left
+            failure = error
     raise failure
 
 

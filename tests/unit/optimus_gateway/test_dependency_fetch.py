@@ -288,3 +288,35 @@ def test_name_resolution_and_every_address_attempt_stay_inside_the_deadline(monk
         sock.close()
     finally:
         live.close()
+
+
+def test_each_address_gets_its_share_and_the_attempt_ends_with_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable: consecutive connect timeouts cannot exceed the attempt, and a blackholed first address cannot starve the next."""
+    infos = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.1", 443)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.2", 443)),
+    ]
+    monkeypatch.setattr(df.socket, "getaddrinfo", lambda *args, **kwargs: infos)
+    clock = [100.0]
+    monkeypatch.setattr(df.time, "monotonic", lambda: clock[0])
+    timeouts: list[float] = []
+
+    class Blackhole:
+        def __init__(self, *args: object) -> None:
+            self._timeout = 0.0
+
+        def settimeout(self, timeout: float) -> None:
+            self._timeout = timeout
+
+        def connect(self, address: object) -> None:
+            timeouts.append(self._timeout)
+            clock[0] += self._timeout  # each attempt waits out its own timeout
+            raise TimeoutError
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(df.socket, "socket", Blackhole)
+    with pytest.raises(TimeoutError):
+        df._connect("repo1.maven.org", 4.0)
+    assert timeouts == [2.0, 2.0] and clock[0] == 104.0

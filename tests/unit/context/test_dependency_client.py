@@ -553,7 +553,11 @@ def test_a_workspace_module_under_a_public_group_is_never_looked_up_or_batched(r
     run = _open(_client(rig))
     module = coordinate("org.springframework.boot", "boot-fork", "1.0.0")
     descriptor = f"{_HEAD}<groupId>org.springframework.boot</groupId><artifactId>boot-fork</artifactId><version>1.0.0</version></project>"
-    run.register_closure((APP,), {APP: APP_POM, module: descriptor.encode()})
+    acme_boot = coordinate("org.springframework.boot", "spring-boot", "4.1.3-acme1")
+    acme_descriptor = (
+        f"{_HEAD}<groupId>org.springframework.boot</groupId><artifactId>spring-boot</artifactId><version>4.1.3-acme1</version></project>"
+    )
+    run.register_closure((APP,), {APP: APP_POM, module: descriptor.encode(), acme_boot: acme_descriptor.encode()})
     fork = {"group": "org.springframework.boot", "artifact": "boot-fork", "version": "1.0.0"}
     root = {"group": "com.example.app", "artifact": "app", "version": "1.0.0"}
     assert run.osv_admissible([fork, root]) == []
@@ -562,6 +566,10 @@ def test_a_workspace_module_under_a_public_group_is_never_looked_up_or_batched(r
         run.call(MAVEN_ROUTE, "model", {**fork, "cache_only": False}, phase="explicit", origin="listed")
     with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
         run.call(ADVISORY_ROUTE, "osv_batch", {"identities": [fork]}, phase="explicit")
+    with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):  # its artifact name is private too
+        run.call(MAVEN_ROUTE, "publication", {"group": fork["group"], "artifact": fork["artifact"]}, phase="explicit", origin="listed")
+    with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):  # a local Boot module's version never reaches Initializr
+        run.call(MAVEN_ROUTE, "spring", {"boot_version": "4.1.3-acme1"}, phase="explicit", origin="listed")
     assert rig.transport.calls == []
     assert run.call(MAVEN_ROUTE, "model", BOOT, phase="explicit", origin="listed")["status"] == "verified"  # a public one is
     pinned = _open(_client(rig))  # a pinned public root is no workspace module: its own lookup stays listed
@@ -606,8 +614,63 @@ def test_initializr_needs_an_origin_for_its_boot_version(rig: Rig, monkeypatch: 
         run.call(MAVEN_ROUTE, "spring", {"boot_version": "4.1.3"}, phase="explicit", origin="verified_central")
     assert run.call(MAVEN_ROUTE, "model", BOOT, phase="explicit", origin="listed")["status"] == "verified"
     assert run.call(MAVEN_ROUTE, "spring", {"boot_version": "4.1.3"}, phase="explicit", origin="verified_central")["status"] == "observed"
+    run._binding = replace(run._binding, policy=replace(POLICY, allow_direct_coordinate=True))  # the signed literal is unchanged
+    grant = run.grant_direct("spring", {"boot_version": "4.1.3"})
+    for version in ("4.1.4", "4.1.3"):  # another version is refused, and the mismatch spent the grant
+        with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
+            run.call(MAVEN_ROUTE, "spring", {"boot_version": version}, phase="explicit", origin="direct", grant=grant)
+    grant = run.grant_direct("spring", {"boot_version": "4.1.3"})
+    assert (
+        run.call(MAVEN_ROUTE, "spring", {"boot_version": "4.1.3"}, phase="explicit", origin="direct", grant=grant)["status"] == "observed"
+    )
     monkeypatch.setattr(type(POLICY), "private_denies", lambda self, group: group == dc.BOOT_GROUP)
     sent = len(rig.transport.calls)
     with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
         run.call(MAVEN_ROUTE, "spring", {"boot_version": "4.1.3"}, phase="explicit", origin="listed")
     assert len(rig.transport.calls) == sent
+
+
+def test_a_selector_that_is_not_json_is_refused_before_any_send(rig: Rig) -> None:
+    """Fable: NaN, a non-JSON value and a value nested past the recursion limit all stop with the fixed code."""
+    run = _open(_client(rig))
+    deep: list[object] = []
+    for _ in range(100_000):
+        deep = [deep]
+    for value in (float("nan"), object(), deep):
+        with pytest.raises(dc.DependencyStop, match="dependency.selector_malformed"):
+            run.call(MAVEN_ROUTE, "model", {**BOOT, "extra": value}, phase="explicit", origin="listed")
+    assert rig.transport.calls == []
+
+
+def test_a_nested_selector_changed_while_queued_is_not_what_is_sent(rig: Rig) -> None:
+    """Fable: the snapshot is deep; changing an OSV identity inside a queued batch changes nothing on the wire."""
+    sent: list[bytes] = []
+
+    def factory(settings, **kwargs):
+        post = gateway_post(settings, **kwargs)
+
+        def capture(raw: bytes, **call):
+            sent.append(raw)
+            return post(raw, **call)
+
+        return capture
+
+    run = _open(_client(rig, post_factory=factory))
+    for _ in range(dc.CONCURRENT_REQUESTS):
+        assert run._slots.acquire(timeout=0)
+    identities = [{"group": "org.springframework.boot", "artifact": "spring-boot", "version": "4.1.3"}]
+
+    def batch() -> None:
+        try:
+            run.call(ADVISORY_ROUTE, "osv_batch", {"identities": identities}, phase="explicit")
+        except dc.DependencyStop:
+            pass  # the rig has no OSV control; only what was sent matters here
+
+    worker = threading.Thread(target=batch)
+    worker.start()
+    time.sleep(0.3)  # admitted, and waiting for a fetch slot
+    identities[0]["group"] = "com.acme.billing"
+    for _ in range(dc.CONCURRENT_REQUESTS):
+        run._slots.release()
+    worker.join(10)
+    assert any(b'"osv_batch"' in raw for raw in sent) and all(b"acme" not in raw for raw in sent)

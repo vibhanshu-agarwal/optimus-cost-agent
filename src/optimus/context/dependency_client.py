@@ -227,8 +227,8 @@ class DependencyRun:
         if action in {"open", "cancel"}:
             raise DependencyStop("dependency.action_reserved")
         try:
-            fields = json.loads(json.dumps(dict(fields)))  # Codex CP1 re-review 8
-        except TypeError, ValueError:
+            fields = json.loads(json.dumps(dict(fields), allow_nan=False))  # Codex CP1 re-review 8
+        except TypeError, ValueError, RecursionError:
             raise DependencyStop("dependency.selector_malformed") from None
         self._admit(action, fields, origin, grant)
         if phase == "automatic":
@@ -311,6 +311,10 @@ class DependencyRun:
             with self._lock:
                 if self._provenance.local(target):
                     raise DependencyStop("dependency.origin_unknown")  # a workspace module is never looked up publicly
+        if action == "publication":
+            with self._lock:
+                if self._provenance.local_artifact(fields["group"], fields["artifact"]):
+                    raise DependencyStop("dependency.origin_unknown")  # its artifact name is private too (Fable)
         if origin == "listed" and policy.publicly_listed(fields["group"]):
             return
         if origin == "verified_central" and action == "model":
@@ -320,7 +324,11 @@ class DependencyRun:
         raise DependencyStop("dependency.origin_unknown")
 
     def _admit_spring(self, fields: Mapping[str, Any], origin: Origin | None, grant: str | None) -> None:
-        """Initializr's Boot version (Codex CP1 re-review 9): the grammar and the Boot private deny first, then an origin."""
+        """Initializr's Boot version (Codex CP1 re-review 9). As in `_admit`, a grant is spent first, even when it does not
+        match; then the grammar and the Boot private deny; then the origin."""
+        direct = grant is not None or origin == "direct"
+        if direct:
+            self._spend_grant("spring", fields, grant)
         version = fields.get("boot_version")
         try:
             check_version(version)  # type: ignore[arg-type]
@@ -329,10 +337,12 @@ class DependencyRun:
         policy = self._binding.policy
         if policy.private_denies(BOOT_GROUP):
             raise DependencyStop("dependency.origin_unknown")
-        if grant is not None or origin == "direct":
-            self._spend_grant("spring", fields, grant)
+        if direct:
             return
         if origin == "listed" and policy.publicly_listed(BOOT_GROUP):
+            with self._lock:
+                if self._provenance.local_version(BOOT_GROUP, version):  # type: ignore[arg-type]
+                    raise DependencyStop("dependency.origin_unknown")  # a local Boot module's version (Fable)
             return
         if origin == "verified_central":
             with self._lock:
@@ -550,6 +560,14 @@ class _Provenance:
         """A local workspace module: the host reads its descriptor and never asks Central for it. A pinned public root
         is not local, and its own lookup stays ``listed`` or ``direct``."""
         return identity in self._local
+
+    def local_artifact(self, group: str, artifact: str) -> bool:
+        """Whether a local workspace module has this group and artifact, at any version."""
+        return any(identity.group == group and identity.artifact == artifact for identity in self._local)
+
+    def local_version(self, group: str, version: str) -> bool:
+        """Whether a local workspace module in ``group`` has exactly ``version``."""
+        return any(identity.group == group and identity.version == version for identity in self._local)
 
     def verified_version(self, group: str, version: str) -> bool:
         """Whether this run received a verified model in ``group`` at exactly ``version``."""
