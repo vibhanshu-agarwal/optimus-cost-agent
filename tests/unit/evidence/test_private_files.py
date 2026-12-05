@@ -29,6 +29,41 @@ def test_create_private_staging_file_uses_role_based_name(tmp_path: Path) -> Non
     handle.close()
 
 
+def test_empty_staging_payload_does_not_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pf = _pf()
+    handle = pf.create_private_staging_file(staging_root=tmp_path.resolve(), artifact_role="session_note")
+    real_write = os.write
+
+    def reject_stage_write(fd: int, payload: memoryview) -> int:
+        assert fd != handle.fileno(), "empty payload attempted a write"
+        return real_write(fd, payload)
+
+    monkeypatch.setattr(os, "write", reject_stage_write)
+    try:
+        pf.write_private_staging_payload(handle, b"")
+    finally:
+        handle.close()
+    assert handle.path.read_bytes() == b""
+
+
+def test_staging_rejects_an_oversized_write_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pf = _pf()
+    handle = pf.create_private_staging_file(staging_root=tmp_path.resolve(), artifact_role="session_note")
+    real_write = os.write
+
+    def invalid_write_count(fd: int, payload: memoryview) -> int:
+        if fd == handle.fileno():
+            return len(payload) + 1
+        return real_write(fd, payload)
+
+    monkeypatch.setattr(os, "write", invalid_write_count)
+    try:
+        with pytest.raises(OSError, match="staging_write_no_progress_or_invalid_count"):
+            pf.write_private_staging_payload(handle, b"example")
+    finally:
+        handle.close()
+
+
 def test_rejects_symlink_parent_escape(tmp_path: Path) -> None:
     pf = _pf()
     real = tmp_path / "real"

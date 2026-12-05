@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import os
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -31,6 +30,7 @@ from .private_files import (
     quarantine_partial_staging,
     sha256_file,
     verify_restrictive_permissions,
+    write_private_staging_payload,
 )
 
 # Re-export for monkeypatchable bounds.
@@ -154,7 +154,7 @@ def sanitize_screenshot_artifact(
 
         handle = create_private_staging_file(staging_root=staging_root, artifact_role=artifact_role)
         staging_path = handle.path
-        os.write(handle.fileno(), payload)
+        write_private_staging_payload(handle, payload)
         handle.flush()
         handle.close()
         handle = None

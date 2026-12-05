@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import os
 from contextlib import contextmanager
@@ -82,11 +84,12 @@ def test_reject_invalid_request_before_open(tmp_path: Path) -> None:
     assert result.artifact_locator is None
 
 
-def test_promoted_text_writes_bundle_atomically(tmp_path: Path) -> None:
+@pytest.mark.parametrize("payload", ["hello safe text\n", ""])
+def test_promoted_text_writes_bundle_atomically(tmp_path: Path, payload: str) -> None:
     gate = _gate()
     runtime, dest = _runtime(tmp_path)
     source = runtime.temporary_capture_root / "note.txt"
-    source.write_text("hello safe text\n", encoding="utf-8")
+    source.write_bytes(payload.encode())
     result = gate.run_redaction_gate(
         source_path=source,
         destination_root=dest,
@@ -101,7 +104,7 @@ def test_promoted_text_writes_bundle_atomically(tmp_path: Path) -> None:
     # Destination exposes both files after rename.
     bundles = [p for p in dest.iterdir() if p.is_dir()]
     assert len(bundles) == 1
-    assert (bundles[0] / "artifact").exists()
+    assert (bundles[0] / "artifact").read_bytes() == payload.encode()
     assert (bundles[0] / "manifest.json").exists()
     manifest = json.loads((bundles[0] / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["disposition"] == "promoted"
@@ -367,6 +370,120 @@ def test_staging_io_failure_preserves_primary_result_and_owned_cleanup(
     finally:
         if handle is not None and handle.fileno() >= 0:
             real_close(handle.fileno())
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [
+        (ArtifactKind.TEXT, "text_io_failed"),
+        (ArtifactKind.JSON, "gate_io_failed"),
+        (ArtifactKind.NDJSON, "gate_io_failed"),
+        (ArtifactKind.ACP_DEBUG_TRACE, "gate_io_failed"),
+        (ArtifactKind.SCREENSHOT, "image_io_failed"),
+    ],
+)
+@pytest.mark.parametrize("remaining_write", ["complete", "zero", InterruptedError, OSError])
+def test_gate_requires_complete_staging_payload(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: ArtifactKind,
+    reason: str,
+    remaining_write: str | type[OSError],
+) -> None:
+    runtime, dest = _runtime(tmp_path)
+    source = _staging_test_source(runtime, kind)
+    if kind is not ArtifactKind.SCREENSHOT:
+        source.write_bytes('{"message": "caf\u00e9"}\n'.encode())
+    original = source.read_bytes()
+    expected = original if kind is ArtifactKind.TEXT else '{"message":"caf\u00e9"}'.encode()
+    if kind in {ArtifactKind.NDJSON, ArtifactKind.ACP_DEBUG_TRACE}:
+        expected += b"\n"
+    existing = dest / "existing"
+    existing.write_bytes(b"retain")
+
+    handle: PrivateFileHandle | None = None
+    owner = {ArtifactKind.TEXT: text, ArtifactKind.SCREENSHOT: images}.get(kind, structured)
+    create = owner.create_private_staging_file
+    real_write = os.write
+    calls = 0
+
+    def track_stage(*, staging_root: Path, artifact_role: str) -> PrivateFileHandle:
+        nonlocal handle
+        handle = create(staging_root=staging_root, artifact_role=artifact_role)
+        return handle
+
+    def write_stage(fd: int, payload: memoryview) -> int:
+        nonlocal calls
+        if handle is None or fd != handle.fileno():
+            return real_write(fd, payload)
+        calls += 1
+        if calls == 1:
+            assert len(payload) > 4
+            return real_write(fd, payload[:4])
+        assert calls == 2, "staging retried without progress"
+        if remaining_write == "complete":
+            return real_write(fd, payload)
+        if isinstance(remaining_write, str):
+            return 0
+        raise remaining_write("injected staging error after partial progress")
+
+    monkeypatch.setattr(owner, "create_private_staging_file", track_stage)
+    monkeypatch.setattr(os, "write", write_stage)
+    try:
+        result = _gate().run_redaction_gate(
+            source_path=source,
+            destination_root=dest,
+            artifact_kind=kind,
+            artifact_role="fixture",
+            runtime=runtime,
+        )
+        assert handle is not None
+        assert handle.fileno() == -1
+        assert existing.read_bytes() == b"retain"
+        if remaining_write != "complete":
+            assert result.disposition is Disposition.QUARANTINED
+            assert result.reason_code == reason
+            assert result.artifact_locator is None
+            assert result.manifest_locator is None
+            assert source.read_bytes() == original
+            assert list(runtime.quarantine_root.iterdir()) == []
+            assert list(runtime.staging_root.iterdir()) == []
+            assert list(dest.iterdir()) == [existing]
+        else:
+            if kind is ArtifactKind.SCREENSHOT:
+                assert result.disposition is Disposition.AWAITING_HUMAN_APPROVAL
+                assert result.manifest_locator is None
+                assert not source.exists()
+                assert [path.read_bytes() for path in runtime.quarantine_root.iterdir()] == [original]
+                assert list(dest.iterdir()) == [existing]
+
+                png = io.BytesIO()
+                Image.new("RGB", (6, 6), color=(1, 2, 3)).save(png, format="PNG", optimize=False, compress_level=9)
+                expected = png.getvalue()
+                assert handle.path.read_bytes() == expected
+                result = _gate().promote_approved_screenshot(
+                    staging_path=handle.path,
+                    destination_root=dest,
+                    artifact_role="fixture",
+                    runtime=runtime,
+                    approval=ScreenshotApproval(
+                        staged_sha256=hashlib.sha256(expected).hexdigest(),
+                        approver_id="operator-a",
+                        collector_id="collector-b",
+                        approved_at=datetime(2026, 7, 31, 12, 0, tzinfo=UTC),
+                        rationale="clear",
+                    ),
+                )
+            assert result.disposition is Disposition.PROMOTED
+            bundle = next(path for path in dest.iterdir() if path.is_dir())
+            assert (bundle / "artifact").read_bytes() == expected
+            manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+            assert manifest["artifact_byte_size"] == len(expected)
+            assert manifest["artifact_sha256"] == hashlib.sha256(expected).hexdigest()
+        assert calls == 2
+    finally:
+        if handle is not None and handle.fileno() >= 0:
+            handle.close()
 
 
 def _fail_staging_hash_read(monkeypatch: pytest.MonkeyPatch, staging_root: Path) -> list:
