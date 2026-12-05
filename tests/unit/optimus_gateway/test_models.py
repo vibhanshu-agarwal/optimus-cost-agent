@@ -33,6 +33,24 @@ def test_is_plausible_passthrough_rejects_non_openrouter_provider():
     assert is_plausible_passthrough("anthropic", "claude-haiku-4-5-20251001") is False
 
 
+def test_gateway_service_config_repr_hides_credentials():
+    values = ("dummy-shared-value", "dummy-provider-value", "dummy-tavily-value", "dummy-osv-value")
+    config = GatewayServiceConfig(
+        bind_host="127.0.0.1",
+        bind_port=8765,
+        shared_secret=values[0],
+        provider="openrouter",
+        provider_api_key=values[1],
+        base_url="https://example.test",
+        tavily_api_key=values[2],
+        osv_api_key=values[3],
+    )
+    rendered = repr(config)
+    for value in values:
+        assert value not in rendered
+    assert "bind_port=8765" in rendered
+
+
 def test_gateway_service_config_rejects_non_loopback_bind():
     with pytest.raises(ValueError, match="bind host must be loopback"):
         GatewayServiceConfig(
