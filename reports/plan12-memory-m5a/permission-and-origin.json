@@ -27,7 +27,9 @@
       "tests/unit/context/test_dependency_client.py::test_verified_central_is_exactly_what_the_registered_closure_needs_next",
       "tests/unit/context/test_dependency_client.py::test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector (the cache switch is part of the selector)",
       "tests/unit/context/test_dependency_client.py::test_a_workspace_declaration_never_confers_public_provenance",
-      "tests/unit/context/test_dependency_client.py::test_a_workspace_module_under_a_public_group_is_never_looked_up_or_batched (no model, publication, OSV or local Boot version on the wire; a pinned public root stays listed)",
+      "tests/unit/context/test_dependency_client.py::test_a_workspace_module_under_a_public_group_is_never_looked_up_or_batched (no model, publication, OSV or local Boot version on the wire; an exact local module stays refused when public bytes name it; a pinned public root stays listed)",
+      "tests/unit/context/test_dependency_client.py::test_another_version_of_a_local_only_artifact_is_never_sent (model, OSV batch and single, zero sends; public bytes free the name)",
+      "tests/unit/context/test_dependency_client.py::test_a_local_boot_version_is_refused_under_either_origin",
       "tests/unit/context/test_dependency_client.py::test_a_nested_selector_changed_while_queued_is_not_what_is_sent",
       "tests/unit/context/test_dependency_client.py::test_a_selector_that_is_not_json_is_refused_before_any_send",
       "tests/unit/context/test_dependency_client.py::test_a_selector_changed_while_its_request_waits_is_not_what_is_sent",
@@ -91,7 +93,14 @@
       "Fable re-review-fixes 6 NaN accepted by the snapshot",
       "Fable re-review-fixes 6 recursion error escapes the fixed code",
       "Fable re-review-fixes 6 shallow snapshot",
-      "Fable re-review-fixes 7 Spring direct grant not checked"
+      "Fable re-review-fixes 7 Spring direct grant not checked",
+      "Codex re-review 2 finding 10 another version of a local-only artifact sent as a listed model",
+      "Codex re-review 2 finding 10 model_origin offers an origin for another version of a local-only artifact",
+      "Codex re-review 2 finding 10 another version of a local-only artifact admitted to OSV",
+      "Codex re-review 2 finding 10 public bytes naming the artifact do not free it",
+      "Codex re-review 2 finding 11 local Boot version admitted under verified_central",
+      "Codex re-review 2 finding 12 empty OSV page token treated as the empty slot",
+      "Codex re-review 2 finding 12 null OSV page token treated as the empty slot"
     ],
     "found_redundant_and_removed": [
       "dependency_client first cancelled check (the post-slot check covers it)"
@@ -104,6 +113,6 @@
     ]
   },
   "schema": "plan12-memory-m5a.permission-and-origin.v1",
-  "source": "git:54ae3182904fdeb74ad5d63db5ec3acf3f48b3f0",
-  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine, plus the logging-surface and exception-site inventories): 970 passed, 11 real-Redis tests deselected (no container released) at 54ae318, Windows"
+  "source": "git:65b04a0faf79ea20b75e328998331c47f9b5d4e5",
+  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine, plus the logging-surface and exception-site inventories): 976 passed, 10 real-Redis tests skipped (no container released) at 65b04a0, Windows; 51 of 51 revert checks caught"
 }

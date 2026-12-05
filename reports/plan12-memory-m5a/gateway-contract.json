@@ -126,7 +126,14 @@
       "Fable re-review-fixes 6 NaN accepted by the snapshot",
       "Fable re-review-fixes 6 recursion error escapes the fixed code",
       "Fable re-review-fixes 6 shallow snapshot",
-      "Fable re-review-fixes 7 Spring direct grant not checked"
+      "Fable re-review-fixes 7 Spring direct grant not checked",
+      "Codex re-review 2 finding 10 another version of a local-only artifact sent as a listed model",
+      "Codex re-review 2 finding 10 model_origin offers an origin for another version of a local-only artifact",
+      "Codex re-review 2 finding 10 another version of a local-only artifact admitted to OSV",
+      "Codex re-review 2 finding 10 public bytes naming the artifact do not free it",
+      "Codex re-review 2 finding 11 local Boot version admitted under verified_central",
+      "Codex re-review 2 finding 12 empty OSV page token treated as the empty slot",
+      "Codex re-review 2 finding 12 null OSV page token treated as the empty slot"
     ],
     "found_redundant_and_removed": [
       "dependency_client first cancelled check (the post-slot check covers it)"
@@ -139,6 +146,6 @@
     ]
   },
   "schema": "plan12-memory-m5a.gateway-contract.v1",
-  "source": "git:54ae3182904fdeb74ad5d63db5ec3acf3f48b3f0",
-  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine, plus the logging-surface and exception-site inventories): 970 passed, 11 real-Redis tests deselected (no container released) at 54ae318, Windows"
+  "source": "git:65b04a0faf79ea20b75e328998331c47f9b5d4e5",
+  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine, plus the logging-surface and exception-site inventories): 976 passed, 10 real-Redis tests skipped (no container released) at 65b04a0, Windows; 51 of 51 revert checks caught"
 }

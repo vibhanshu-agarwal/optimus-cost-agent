@@ -83,7 +83,7 @@
           "local": 1,
           "verified_central": 180
         },
-        "seconds": 2.09,
+        "seconds": 2.13,
         "sends": 367,
         "spring_and_publication_observed": true
       },
@@ -123,7 +123,7 @@
           "local": 1,
           "verified_central": 115
         },
-        "seconds": 1.19,
+        "seconds": 1.25,
         "sends": 235,
         "spring_and_publication_observed": true
       },
@@ -162,7 +162,7 @@
           "listed": 1,
           "verified_central": 58
         },
-        "seconds": 0.81,
+        "seconds": 0.78,
         "sends": 121,
         "spring_and_publication_observed": true
       },
@@ -201,7 +201,7 @@
           "listed": 1,
           "verified_central": 57
         },
-        "seconds": 0.69,
+        "seconds": 0.65,
         "sends": 119,
         "spring_and_publication_observed": true
       },
@@ -242,7 +242,7 @@
           "listed": 1,
           "verified_central": 62
         },
-        "seconds": 0.42,
+        "seconds": 0.43,
         "sends": 129,
         "spring_and_publication_observed": true
       },
@@ -361,7 +361,7 @@
           "listed": 1,
           "verified_central": 120
         },
-        "seconds": 1.58,
+        "seconds": 1.55,
         "sends": 245,
         "spring_and_publication_observed": true
       },
@@ -400,7 +400,7 @@
           "direct": 1,
           "verified_central": 48
         },
-        "seconds": 0.34,
+        "seconds": 0.35,
         "sends": 101,
         "spring_and_publication_observed": true
       },
@@ -419,5 +419,5 @@
       "sends": 522
     }
   },
-  "source": "git:54ae3182904fdeb74ad5d63db5ec3acf3f48b3f0"
+  "source": "git:65b04a0faf79ea20b75e328998331c47f9b5d4e5"
 }
