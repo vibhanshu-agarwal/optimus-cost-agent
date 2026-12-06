@@ -44,6 +44,13 @@ ONE_LINE: Final = "`/deps` works only as one line. Nothing was sent."
 _NOTHING_SENT: Final = " Nothing was sent. `/deps help` lists the commands."
 
 
+def unavailable(reason: str | None) -> str:
+    """The answer when the surface is off: the fixed disabled text when it was never enabled, else its typed reason."""
+    if reason is None or reason == "dependency.disabled":
+        return DISABLED
+    return f"`/deps` is unavailable here ({reason}).{_NOTHING_SENT}"
+
+
 @dataclass(frozen=True)
 class DepsCommand:
     operation: str
@@ -77,15 +84,22 @@ class DepsRun:
 
     def __init__(self, service: Any, *, session_id: str, mode: Any, command: DepsCommand) -> None:
         self._service, self._session_id, self._mode, self._command = service, session_id, mode, command
+        # One absolute deadline, fixed before the work is queued: a late worker cannot extend the signed run (Codex Task 5 review 3)
+        self.deadline = service.clock() + WAIT_SECONDS
         self._lock = threading.Lock()
         self._session: Any = None
         self._cancelled = False
 
     def execute(self) -> str:
         try:
-            started = self._service.start(session_id=self._session_id, mode=self._mode)
-            if isinstance(started, str):  # attestation, identity, mode or host refused: nothing was sent
-                return f"`/deps` is unavailable here ({started}).{_NOTHING_SENT}"
+            with self._lock:
+                if self._cancelled:  # cancelled while it waited for a worker: nothing starts
+                    return ""
+            started = self._service.start(
+                session_id=self._session_id, mode=self._mode, outer_deadline=self.deadline, stop_requested=lambda: self._cancelled
+            )
+            if isinstance(started, str):  # attestation, identity, mode, host, deadline or cancel refused: nothing more was sent
+                return "" if self._cancelled else unavailable(started)
             with self._lock:
                 self._session = started
                 if self._cancelled:
@@ -113,7 +127,8 @@ class DepsRun:
             self._cancelled = True
             session = self._session
         if session is not None:
+            session.run.stop()  # nothing queued leaves after this returns (Codex Task 5 review 2); the Gateway is told off-thread
             threading.Thread(target=session.run.cancel, name="deps-cancel", daemon=True).start()
 
 
-__all__ = ["COMMAND", "DESCRIPTION", "DISABLED", "HINT", "WAIT_SECONDS", "DepsCommand", "DepsRun", "parse"]
+__all__ = ["COMMAND", "DESCRIPTION", "DISABLED", "HINT", "WAIT_SECONDS", "DepsCommand", "DepsRun", "parse", "unavailable"]

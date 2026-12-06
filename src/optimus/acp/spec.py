@@ -942,10 +942,13 @@ class AcpDuplexAdapter:
         usage_reports: SavingsReports | None = None,
         borrowed_gateway_check: Callable[[], bool] | None = None,
         dependency_service: Any | None = None,
+        dependency_off_reason: str | None = None,
     ) -> None:
         self._borrowed_gateway_check = borrowed_gateway_check
         # Plan 12.17 Task 4: the launch's DependencyService; None (surface off) gives no dependency section, DEPS: grammar or receipt
         self._dependency_service = dependency_service
+        # Plan 12.17 Task 5: why the launch left it off (`/deps` answers with it); None when bound or never configured
+        self._dependency_off_reason = dependency_off_reason
         # Plan 12.9 (ADR-034, D1): the `/savings` source; None leaves the command unadvertised and `/savings` an ordinary prompt.
         self._usage_reports = usage_reports
         self._report_cancels: dict[str, asyncio.Event] = {}  # a report in progress, by session: it holds the prompt slot
@@ -2276,7 +2279,7 @@ class AcpDuplexAdapter:
         deps = deps_command.parse(task, attachments=len(prompt) != 1 or not _is_text_block(prompt[0]))
         if deps is not None:  # Plan 12.17: the strict `/deps` command, also before admission; it uses no model, index or plan
             if self._dependency_service is None:
-                deps = deps_command.DISABLED
+                deps = deps_command.unavailable(self._dependency_off_reason)
             return await self._handle_deps(request, session_id, deps, session.execution_mode, ownership_slot, cancelled=cancelled)
         if self._usage_reports is not None:
             command = parse_savings_command(

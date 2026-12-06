@@ -160,13 +160,24 @@ class DependencyService:
     ) -> None:
         self._client, self._policy, self._support, self._today, self._now = client, policy, support, today, now
 
-    def start(self, *, session_id: str | None, mode: ExecutionMode, outer_deadline: float | None = None) -> DependencySession | str:
+    def start(
+        self,
+        *,
+        session_id: str | None,
+        mode: ExecutionMode,
+        outer_deadline: float | None = None,
+        stop_requested: Callable[[], bool] | None = None,
+    ) -> DependencySession | str:
         """Open one run (a turn or a `/deps` command), or the fixed reason the surface is off; nothing is sent then."""
         try:
-            run = self._client.open_run(session_id=session_id, mode=mode, outer_deadline=outer_deadline)
+            run = self._client.open_run(session_id=session_id, mode=mode, outer_deadline=outer_deadline, stop_requested=stop_requested)
         except DependencyStop as stop:
             return stop.reason
         return DependencySession(run, workspace_reader(self._policy), self._support, self._today(), self._client)
+
+    def clock(self) -> float:
+        """The monotonic clock run deadlines use: a `/deps` command fixes its deadline on it before it is queued."""
+        return self._client.clock()
 
     @property
     def policy_digest(self) -> str:

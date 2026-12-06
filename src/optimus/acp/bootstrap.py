@@ -411,6 +411,7 @@ def build_configured_server(
             usage_reports=_usage_reports(settings, durable_capture),
             borrowed_gateway_check=borrowed_gateway_check,
             dependency_service=harness.dependency_service,
+            dependency_off_reason=getattr(getattr(harness, "dependency_client", None), "off_reason", None),
         )
     except BaseException as exc:
         # Composition failed after the harness (and possibly the client-MCP runtime)

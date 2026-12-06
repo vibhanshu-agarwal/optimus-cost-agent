@@ -828,6 +828,8 @@ def advisories_result(coverage: AdvisoryCoverage) -> OperationResult:
 
 def lookup_result(identity: tuple[str, str], observed: Observed, *, allow_prerelease: bool = False) -> OperationResult:
     group, artifact = identity
+    if observed.status == "not_looked_up":  # D1: an identity with no admissible origin is not looked up, never "unknown"
+        return failed("lookup", f"not looked up ({observed.reason or observed.status})")
     if observed.status != "observed" or observed.body is None:
         return failed("lookup", f"publication unknown ({observed.reason or observed.status})")
     try:

@@ -33,6 +33,7 @@ from context_engine.dependency_evidence import (
     failed,
     render,
 )
+from context_engine.maven_model import CoordinateRejected, coordinate
 from context_engine.maven_workspace import WorkspaceUnavailable
 
 SECTION_MAX_BYTES: Final = 8 * 1024
@@ -217,6 +218,7 @@ class DependencyTurn:
             self._closed = True
             session = self._session
         if session is not None:
+            session.run.stop()  # nothing queued leaves after this returns; the Gateway is told off this thread
             threading.Thread(target=session.run.cancel, name="dependency-cancel", daemon=True).start()
 
     # --- the automatic section --------------------------------------------------------------------------------------
@@ -423,6 +425,10 @@ def parse_operation(argument: str) -> tuple[str, dict[str, Any], str | None] | s
     if operation == "diff":
         if _VERSION.fullmatch(positional[1]) is None or len(positional[1]) > 48:
             return "the version is outside the coordinate grammar"
+        try:  # the whole coordinate too, before any run opens (Codex Task 5 review 6)
+            coordinate(kwargs["group"], kwargs["artifact"], positional[1])
+        except CoordinateRejected:
+            return "the coordinate is outside the coordinate grammar"
         kwargs["version"] = positional[1]
     if flags - {"prerelease", "unsupported"} or (flags and operation not in {"advice", "lookup"}):
         return f"deps {operation} takes no flags"

@@ -112,6 +112,15 @@ class DependencyClient:
     def policy(self) -> DependencyPolicy | None:
         return self._binding.policy if isinstance(self._binding, LaunchBinding) else None
 
+    @property
+    def off_reason(self) -> str | None:
+        """The launch's typed reason the surface is off (`dependency.disabled` when it was never enabled), or None when bound."""
+        return None if isinstance(self._binding, LaunchBinding) else self._binding
+
+    def clock(self) -> float:
+        """The monotonic clock every run deadline is measured on."""
+        return self._monotonic()
+
     def _binding_or_stop(self) -> LaunchBinding:
         if not isinstance(self._binding, LaunchBinding):
             raise DependencyStop(self._binding)
@@ -121,13 +130,26 @@ class DependencyClient:
             raise DependencyStop("dependency.launch_identity_unavailable")
         return self._binding
 
-    def open_run(self, *, session_id: str | None, mode: ExecutionMode, outer_deadline: float | None = None) -> DependencyRun:
+    def open_run(
+        self,
+        *,
+        session_id: str | None,
+        mode: ExecutionMode,
+        outer_deadline: float | None = None,
+        stop_requested: Callable[[], bool] | None = None,
+    ) -> DependencyRun:
         """Attest the Gateway, pin its incarnation and open a run, or raise `DependencyStop` having sent no dependency request.
 
-        ``outer_deadline`` is the enclosing monotonic deadline, if tighter than the one-hour run lifetime."""
+        ``outer_deadline`` is the enclosing monotonic deadline, if tighter than the one-hour run lifetime; one already past
+        sends nothing. ``stop_requested`` is checked before the attestation and again before the signed open, so a command
+        cancelled while it waited to start sends nothing more (Codex Task 5 review 2 and 3)."""
         binding = self._binding_or_stop()
         started = self._monotonic()
         run_deadline = min(started + RUN_SECONDS, outer_deadline if outer_deadline is not None else float("inf"))
+        if run_deadline - started <= 0:
+            raise DependencyStop("dependency.deadline")
+        if stop_requested is not None and stop_requested():
+            raise DependencyStop("dependency.cancelled")
         nonce = gateway_identity.new_nonce()
         identity_post = self._post_factory(self._settings, timeout=gateway_identity.READ_SECONDS, path=gateway_identity.PATH)
         setup_deadline = min(run_deadline, started + AUTOMATIC_SECONDS)  # attestation and open together (Codex CP2 4th re-review 2)
@@ -144,6 +166,8 @@ class DependencyClient:
             raise DependencyStop(
                 f"dependency.{reason}_mismatch" if reason in {"identity", "policy"} else "dependency.attestation_unsupported"
             ) from None
+        if stop_requested is not None and stop_requested():
+            raise DependencyStop("dependency.cancelled")
         run = DependencyRun(
             self, binding, attested.incarnation, session_id=session_id, mode=mode, started=started, run_deadline=run_deadline
         )
@@ -179,6 +203,7 @@ class DependencyRun:
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(CONCURRENT_REQUESTS)
         self._cancelled = False
+        self._cancel_sent = False
         self._posts: dict[str, Post] = {}
 
     @property
@@ -442,12 +467,18 @@ class DependencyRun:
                 self._provenance.add(identity, model)
         return reply
 
+    def stop(self) -> None:
+        """Withdraw every unsent request now, on the caller's thread and with no I/O: the state `_send` checks last is set
+        before this returns, so nothing queued leaves after it (Codex Task 5 review 2). `cancel` tells the Gateway."""
+        with self._lock:
+            self._cancelled = True
+
     def cancel(self) -> None:
         """Stop the run: no request starts after this, and a result still in flight is discarded. Best effort upstream."""
         with self._lock:
-            if self._cancelled:
+            if self._cancel_sent:
                 return
-            self._cancelled = True
+            self._cancel_sent = self._cancelled = True
         deadline = min(self._run_deadline, self._client._monotonic() + OPEN_SECONDS)
         try:
             self._send(MAVEN_ROUTE, "cancel", {}, deadline, after_cancel=True)

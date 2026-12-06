@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -11,8 +12,10 @@ from typing import Any
 import pytest
 
 from optimus.context import deps_command as dc
-from optimus.context.dependency_service import DependencySession
+from optimus.context.dependency_client import DependencyRun
+from optimus.context.dependency_service import DependencyService, DependencySession
 from optimus.guardrails.permissions import ExecutionMode
+from optimus_security import gateway_identity as gi
 from tests.unit.context.test_dependency_service import World, controls, workspace, world
 from tests.unit.context.test_dependency_turn import service
 
@@ -111,7 +114,7 @@ def test_a_direct_grant_is_issued_for_the_typed_lookup_and_spent_once(
 def test_without_the_opt_in_the_typed_lookup_is_an_ordinary_listed_one(online: World, tmp_path: Path) -> None:
     root = workspace(tmp_path)
     _run_, text = _run(online, root, "/deps lookup org.y:named")
-    assert "deps.lookup: failed" in text and "origin_unknown" in text, text
+    assert "deps.lookup: failed" in text and "not looked up (dependency.origin_unknown)" in text, text  # D1 wording
     assert NAMED_URL not in online.sent()
 
 
@@ -150,6 +153,9 @@ def test_a_fault_inside_the_service_is_answered_and_logged(caplog: pytest.LogCap
     naming the operation and the type, never the message or a traceback; nothing escapes into the prompt handler."""
 
     class Faulting:
+        def clock(self) -> float:
+            return 0.0
+
         def start(self, **_: Any) -> Any:
             raise RuntimeError("secret detail")
 
@@ -161,3 +167,128 @@ def test_a_fault_inside_the_service_is_answered_and_logged(caplog: pytest.LogCap
     assert "secret detail" not in text
     assert [record.getMessage() for record in caplog.records] == ["/deps inventory failed (RuntimeError)"]
     assert not any(record.exc_info for record in caplog.records)
+
+
+# --- Codex Task 5 review 2 and 3: cancellation withdraws unsent work at once; one deadline bounds the signed run --------
+
+
+def _record_posts(online: World, after: Any = None) -> list[tuple[str | None, str | None]]:
+    """Every request the host makes to the Gateway, as (path, action); ``after(path, action)`` runs once each returns."""
+    posts: list[tuple[str | None, str | None]] = []
+    real = online.client._post_factory  # noqa: SLF001
+
+    def factory(settings: Any, **kw: Any) -> Any:
+        post = real(settings, **kw)
+
+        def recorded(raw: bytes, **kwargs: Any) -> Any:
+            action = json.loads(raw).get("action") if kw.get("path") != gi.PATH else None
+            posts.append((kw.get("path"), action))
+            reply = post(raw, **kwargs)
+            if after is not None:
+                after(kw.get("path"), action)
+            return reply
+
+        return recorded
+
+    online.client._post_factory = factory  # noqa: SLF001
+    return posts
+
+
+def _deps(online: World, root: Path, text: str) -> dc.DepsRun:
+    command = dc.parse(text, attachments=False)
+    assert isinstance(command, dc.DepsCommand)
+    return dc.DepsRun(service(online, root), session_id="s", mode=ExecutionMode.AGENT, command=command)
+
+
+def test_a_cancel_withdraws_a_read_poised_to_send_before_it_returns(online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The publication has its transport and is at its last checks when the command is cancelled. The Gateway is never told
+    here (its cancel is replaced by a recorder, as if that send were held), so only the stop `cancel` sets before it returns
+    can keep the read from leaving."""
+    allow_direct(online)
+    run = _deps(online, workspace(tmp_path), "/deps lookup org.y:named")
+    told: list[str] = []
+    monkeypatch.setattr(DependencyRun, "cancel", lambda self: told.append(self.run_id))
+    real_post, fired = DependencyRun._post, []  # noqa: SLF001
+
+    def poised(self: DependencyRun, route: str) -> Any:
+        post = real_post(self, route)
+        if run._session is not None and not fired:  # noqa: SLF001 - the run is open: this is the lookup's transport
+            fired.append(route)
+            run.cancel()
+        return post
+
+    monkeypatch.setattr(DependencyRun, "_post", poised)
+    text = run.execute()
+    assert fired and "dependency.cancelled" in text, text
+    assert NAMED_URL not in online.sent(), online.sent()
+
+
+def test_a_command_cancelled_while_it_waited_for_a_worker_sends_nothing(online: World, tmp_path: Path) -> None:
+    posts = _record_posts(online)
+    run = _deps(online, workspace(tmp_path), "/deps inventory")
+    run.cancel()
+    assert run.execute() == ""
+    assert posts == [] and online.sent() == []  # not even the attestation
+
+
+def test_a_cancel_after_the_attestation_stops_before_the_signed_open(online: World, tmp_path: Path) -> None:
+    run: list[dc.DepsRun] = []
+    posts = _record_posts(online, after=lambda path, action: run[0].cancel() if path == gi.PATH else None)
+    run.append(_deps(online, workspace(tmp_path), "/deps inventory"))
+    assert run[0].execute() == ""
+    assert posts == [(gi.PATH, None)], posts  # attested, then nothing: no open
+    assert online.sent() == []
+
+
+def test_the_signed_run_ends_by_the_deadline_fixed_before_the_command_was_queued(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[Any] = []
+    bodies: list[dict[str, Any]] = []
+    real_start = DependencyService.start
+    monkeypatch.setattr(DependencyService, "start", lambda self, **kw: (opened.append(real_start(self, **kw)), opened[-1])[1])
+    real = online.client._post_factory  # noqa: SLF001
+    online.client._post_factory = lambda settings, **kw: (  # noqa: SLF001
+        lambda post: lambda raw, **kwargs: (bodies.append(json.loads(raw)), post(raw, **kwargs))[1]
+    )(real(settings, **kw))
+    run = _deps(online, workspace(tmp_path), "/deps inventory")
+    assert "deps.inventory" in run.execute()
+    [session] = opened
+    assert session.run._run_deadline == run.deadline  # noqa: SLF001
+    [signed_open] = [body for body in bodies if body.get("action") == "open"]
+    assert signed_open["run_deadline_utc"] == session.run._wall(run.deadline)  # noqa: SLF001
+
+
+def test_a_worker_that_starts_after_the_command_deadline_sends_nothing(online: World, tmp_path: Path) -> None:
+    posts = _record_posts(online)
+    run = _deps(online, workspace(tmp_path), "/deps inventory")
+    real = online.client._monotonic  # noqa: SLF001
+    online.client._monotonic = lambda: real() + dc.WAIT_SECONDS + 1.0  # type: ignore[method-assign]  # noqa: SLF001
+    text = run.execute()
+    assert "dependency.deadline" in text and posts == [] and online.sent() == [], (text, posts)
+
+
+# --- Codex Task 5 review 1, 5 and 6 -----------------------------------------------------------------------------------
+
+
+def test_the_off_answer_names_the_launchs_typed_reason() -> None:
+    assert dc.unavailable(None) == dc.DISABLED and dc.unavailable("dependency.disabled") == dc.DISABLED
+    text = dc.unavailable("dependency.launch_identity_unavailable")
+    assert "dependency.launch_identity_unavailable" in text and "Nothing was sent" in text
+
+
+def test_an_overlength_diff_coordinate_is_refused_before_any_run(online: World, tmp_path: Path) -> None:
+    group, artifact, version = "g" * 120, "a" * 64, "1" * 20  # each part within its own bound, the whole past 200 bytes
+    text = dc.parse(f"/deps diff {group}:{artifact} {version}", attachments=False)
+    assert isinstance(text, str) and "outside the coordinate grammar" in text, text
+
+
+def test_a_cancel_during_the_signed_open_stops_the_run_before_its_operation(online: World, tmp_path: Path) -> None:
+    """The cancel arrives while the open is in flight, after the last pre-open check: the opened run is cancelled at once and
+    the operation never starts."""
+    run: list[dc.DepsRun] = []
+    posts = _record_posts(online, after=lambda path, action: run[0].cancel() if action == "open" else None)
+    run.append(_deps(online, workspace(tmp_path), "/deps inventory"))
+    assert run[0].execute() == ""
+    assert [action for _path, action in posts] == [None, "open", "cancel"], posts
+    assert online.sent() == []
