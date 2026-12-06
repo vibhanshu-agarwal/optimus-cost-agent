@@ -141,19 +141,20 @@ class DependencyClient:
         """Attest the Gateway, pin its incarnation and open a run, or raise `DependencyStop` having sent no dependency request.
 
         ``outer_deadline`` is the enclosing monotonic deadline, if tighter than the one-hour run lifetime; one already past
-        sends nothing. ``stop_requested`` is checked before the attestation, before the signed open and at every request's
-        last check, so a command cancelled before its run is handed over sends nothing more (Codex Task 5 review 2 and 3;
+        sends nothing. ``stop_requested`` is the last check before the attestation's transport, before the signed open and at
+        every request's last check, so a command cancelled before its run is handed over sends nothing more. A request that
+        passed its last check before the cancel is already in its transport: its reply is discarded and the Gateway is told (Codex Task 5 review 2 and 3;
         Fable Task 5 review 2)."""
         binding = self._binding_or_stop()
         started = self._monotonic()
         run_deadline = min(started + RUN_SECONDS, outer_deadline if outer_deadline is not None else float("inf"))
         if run_deadline - started <= 0:
             raise DependencyStop("dependency.deadline")
-        if stop_requested is not None and stop_requested():
-            raise DependencyStop("dependency.cancelled")
         nonce = gateway_identity.new_nonce()
         identity_post = self._post_factory(self._settings, timeout=gateway_identity.READ_SECONDS, path=gateway_identity.PATH)
         setup_deadline = min(run_deadline, started + AUTOMATIC_SECONDS)  # attestation and open together (Codex CP2 4th re-review 2)
+        if stop_requested is not None and stop_requested():  # the last check before the attestation's transport (Codex re-review 1)
+            raise DependencyStop("dependency.cancelled")
         try:
             status, reply = identity_post(build_request(nonce), deadline=setup_deadline)
         except ReportTransportError as exc:

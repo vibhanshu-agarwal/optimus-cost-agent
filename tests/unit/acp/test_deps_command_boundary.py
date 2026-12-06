@@ -216,6 +216,33 @@ async def test_a_gateway_that_serves_no_dependency_attestation_is_refused_with_i
     assert rig.transport.calls == [] and bare.gateway.inputs == [] and not rig.scripts.hashes
 
 
+async def test_a_valid_attestation_under_a_non_200_status_is_refused_before_any_open(boundary: Callable[..., Boundary], root: Path) -> None:
+    """The status check on its own (Codex re-review 2): a freshly signed, valid reply that arrives under a non-200 status
+    is refused with the typed reason, and no signed open is built."""
+    rig = boundary()
+    world = rig.world()
+    real = world.client._post_factory  # noqa: SLF001
+
+    def factory(settings: OptimusGatewaySettings, **kw: Any) -> Post:
+        post = real(settings, **kw)
+        if kw.get("path") != gi.PATH:
+            return post
+
+        def degraded(raw: bytes, **extra: Any) -> tuple[int, Any]:
+            _status, reply = post(raw, **extra)
+            return 503, reply
+
+        return degraded
+
+    world.client._post_factory = factory  # noqa: SLF001
+    bare = _Bare(world, root)
+    session_id = await bare.session()
+    await bare.say(session_id, "/deps inventory")
+    assert "dependency.attestation_unsupported" in bare.texts(), bare.texts()
+    assert [p for p in bare.posts if p] == [gi.PATH] and MAVEN_ROUTE not in bare.posts
+    assert rig.transport.calls == [] and bare.gateway.inputs == [] and not rig.scripts.hashes
+
+
 @pytest.mark.parametrize("open_too", [True, False])
 async def test_a_request_changed_after_signing_is_refused_by_the_gateway_before_any_handler(
     boundary: Callable[..., Boundary], root: Path, open_too: bool

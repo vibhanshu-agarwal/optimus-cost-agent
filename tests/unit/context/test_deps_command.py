@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -359,3 +360,51 @@ def test_the_clients_off_reason_is_its_refused_binding(online: World) -> None:
     assert online.client.off_reason is None
     refused = DependencyClient(binding="dependency.launch_identity_unavailable", settings=online.client._settings, guard=None)  # noqa: SLF001
     assert refused.off_reason == "dependency.launch_identity_unavailable"
+
+
+# --- Codex re-review of c6592dd: the attestation's last check; a request already in its transport ---------------------
+
+
+def test_a_cancel_while_the_attestation_is_set_up_sends_nothing(online: World, tmp_path: Path) -> None:
+    posts = _record_posts(online)
+    run = _deps(online, workspace(tmp_path), "/deps inventory")
+    inner = online.client._post_factory  # noqa: SLF001
+
+    def factory(settings: Any, **kw: Any) -> Any:
+        post = inner(settings, **kw)
+        if kw.get("path") == gi.PATH:  # the nonce and the transport are built: the cancel lands before the send
+            run.cancel()
+        return post
+
+    online.client._post_factory = factory  # noqa: SLF001
+    assert run.execute() == ""
+    assert posts == [] and online.sent() == [], posts
+
+
+def test_a_read_that_passed_its_last_check_before_the_cancel_is_discarded_and_the_gateway_told(online: World, tmp_path: Path) -> None:
+    """The contract's one exception: a request whose last check passed before the cancel is already in its transport. It
+    leaves, its reply is never used, and the authenticated cancel still follows."""
+    allow_direct(online)
+    run = _deps(online, workspace(tmp_path), "/deps lookup org.y:named")
+    inner, fired = online.client._post_factory, []  # noqa: SLF001
+
+    def factory(settings: Any, **kw: Any) -> Any:
+        post = inner(settings, **kw)
+
+        def in_transport(raw: bytes, **kwargs: Any) -> Any:
+            if kw.get("path") != gi.PATH and json.loads(raw).get("action") not in ("open", "cancel") and not fired:
+                fired.append(True)
+                run.cancel()  # after the last check, before the bytes leave
+            return post(raw, **kwargs)
+
+        return in_transport
+
+    online.client._post_factory = factory  # noqa: SLF001
+    posts = _record_posts(online)
+    text = run.execute()
+    assert "dependency.cancelled" in text and "version" not in text, text  # the reply is discarded
+    assert fired and any(action not in (None, "open", "cancel") for _path, action in posts), posts  # the read left the host
+    give_up = time.monotonic() + 5
+    while "cancel" not in [action for _path, action in posts] and time.monotonic() < give_up:
+        time.sleep(0.01)  # the authenticated cancel goes off-thread
+    assert [action for _path, action in posts][-1] == "cancel", posts
