@@ -10,6 +10,7 @@ cost already charged is not charged again.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from decimal import Decimal
 from pathlib import Path
 
@@ -71,6 +72,14 @@ def _plan(tmp_path: Path, digest: str | None = "a" * 64):
 
 def _approval(planned) -> AgentApproval:
     return AgentApproval(approved=True, approval_id="approval-1", plan_hash=planned.plan_hash)
+
+
+def _stored_earlier(store, planned, plan_text: str) -> AgentApproval:
+    """A plan stored before a rule tightened: its text is genuine, so it is stored and approved under that text's own hash."""
+    record = store.load_plan(run_id="session-1:3", plan_hash=planned.plan_hash)
+    plan_hash = hashlib.sha256(plan_text.encode("utf-8")).hexdigest()
+    store.save_plan(record.model_copy(update={"plan_text": plan_text, "plan_hash": plan_hash}))
+    return AgentApproval(approved=True, approval_id="approval-1", plan_hash=plan_hash)
 
 
 def test_the_stored_plan_records_the_admitted_context_digest(tmp_path):
@@ -203,10 +212,9 @@ async def test_a_mode_or_strategy_change_while_waiting_cannot_alter_application(
 def test_a_stored_plan_that_no_longer_parses_asks_for_a_new_plan(tmp_path):
     """#590: a plan stored before a path rule tightened (here a colon path) raised out of the run when approved."""
     runner, gateway, store, _, planned = _plan(tmp_path)
-    record = store.load_plan(run_id="session-1:3", plan_hash=planned.plan_hash)
-    store.save_plan(record.model_copy(update={"plan_text": "WRITE example.py:stream" + chr(10) + "x" + chr(10)}))
+    approval = _stored_earlier(store, planned, "WRITE example.py:stream" + chr(10) + "x" + chr(10))
 
-    result = runner.run(_request(tmp_path, digest="a" * 64, approval=_approval(planned)))
+    result = runner.run(_request(tmp_path, digest="a" * 64, approval=approval))
 
     assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED"
     assert result.mutation_count == 0 and len(gateway.calls) == 1
@@ -216,11 +224,9 @@ def test_a_stored_plan_with_a_test_command_that_no_longer_parses_writes_nothing(
     """#590: the whole stored plan is parsed first, so its valid WRITE does not run ahead of the refused TEST."""
     runner, _, store, _, planned = _plan(tmp_path)
     before = (tmp_path / "example.py").read_text(encoding="utf-8")
-    record = store.load_plan(run_id="session-1:3", plan_hash=planned.plan_hash)
-    plan_text = chr(10).join(["WRITE example.py", "x = 1", "TEST pytest tests/aux.py", ""])
-    store.save_plan(record.model_copy(update={"plan_text": plan_text}))
+    approval = _stored_earlier(store, planned, chr(10).join(["WRITE example.py", "x = 1", "TEST pytest tests/aux.py", ""]))
 
-    result = runner.run(_request(tmp_path, digest="a" * 64, approval=_approval(planned)))
+    result = runner.run(_request(tmp_path, digest="a" * 64, approval=approval))
 
     assert result.stop_reason == "UNSAFE_TEST_DIRECTIVE" and result.mutation_count == 0
     assert (tmp_path / "example.py").read_text(encoding="utf-8") == before

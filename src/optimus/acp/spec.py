@@ -550,7 +550,7 @@ class AcpPromptTurn:
     # Plan 12.17 Task 4: an indexed Chat or Agent turn's dependency evidence, and the binding the host holds for its permission call:
     # (final context digest, receipt id, plan hash, record version, run id, session id). The client's response never chooses it.
     dependencies: Any = None
-    permission_binding: tuple[str | None, str | None, str | None, int | None, str, str] | None = None
+    permission_binding: tuple[str | None, str | None, str | None, int | None, str, str | None] | None = None
     # Codex CP3 ruling R4: the turn's request binder for the trusted planning/answer route, captured
     # before any await. None while no route policy is configured (registry enforcement inactive).
     route_binder: TurnRouteBinder | None = None
@@ -2753,21 +2753,23 @@ class AcpDuplexAdapter:
                 hypothesis_id="GAP1",
             )
             # endregion
+            binding = turn.permission_binding
+            # Plan 12.17 (Codex CP2 4): a binding held for another run or session approves nothing; the plan is rejected unapplied
+            foreign = (
+                binding is not None
+                and binding[3] is not None
+                and (binding[4], binding[5]) != (planning_request.run_id, planning_request.session_id)
+            )
             if attached_turn is not None:
-                # The host's exact decision for this artifact, decided as the application below is.
+                # The host's exact decision for this artifact, decided as the application below is (a foreign binding cancels).
                 session.context_approvals[turn_seq] = (
                     approval_fact_from_permission(
                         turn_seq=turn_seq,
                         artifact_hash=planning_result.plan_hash,
                         permission_result=permission_result,
-                        halted=turn.turn_control.halt_requested(),
+                        halted=turn.turn_control.halt_requested() or foreign,
                     ),
                 )
-            binding = turn.permission_binding
-            # Plan 12.17 (Codex CP2 4): a binding held for another run or session approves nothing; the plan is rejected unapplied
-            foreign = (
-                binding is not None and binding[3] is not None and (binding[4], binding[5]) != (planning_request.run_id, turn.session_id)
-            )
             if turn.turn_control.halt_requested() or not _permission_approved(permission_result) or foreign:
                 await self._commit_turn(
                     conversation=conversation,
@@ -4101,7 +4103,7 @@ class AcpDuplexAdapter:
             result.plan_hash,
             result.record_version,
             result.run_id,
-            turn.session_id,
+            result.session_id,
         )
         params = build_request_permission_params(
             session_id=turn.session_id,

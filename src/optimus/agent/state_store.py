@@ -606,7 +606,7 @@ def _record_version(mapping: dict[str, str]) -> int:
     raw = mapping.get("record_version")
     if any(name in mapping for name in _DEPENDENCY_FIELDS):
         flag = mapping.get("dependency_bound")
-        if raw is None or not (raw.isascii() and raw.isdigit()) or str(int(raw)) != raw or flag not in {"True", "False"}:
+        if raw is None or not (raw.isascii() and raw.isdigit() and len(raw) <= 9) or str(int(raw)) != raw or flag not in {"True", "False"}:
             return 0
         return int(raw)
     return int(raw if raw is not None else "1")

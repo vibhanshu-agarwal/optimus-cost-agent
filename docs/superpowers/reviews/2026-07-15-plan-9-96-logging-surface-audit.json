@@ -8089,6 +8089,22 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.context.dependency_turn:EvidenceBlock.digest:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes a block's receipt entry with the sha256 of its rendered text, only to hash it into the block's receipt identity; the string is never stored, sent or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_turn.py::test_identical_results_from_different_inputs_are_two_receipt_entries",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_turn:DependencyTurn.binding:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes the turn's dependency receipt (schema, policy digest, dispatch rounds, and per block its operation, phase, selector, module, scope, profiles, input and model digests and source citations; never a rendered body) into the plan record that binds the approval; nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_turn.py::test_the_receipt_holds_only_dispatched_blocks_and_is_verified_offline",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus_gateway.dependency_cache:DependencyCache.fill_pom:redis_hash_write",
       "policy": "safe-by-construction",
       "rationale": "Inspection: writes only SHA-1-verified public Central POM bytes under their own SHA-256 key and a pointer to that digest in tool-state Redis; no request, credential or diagnostic text.",

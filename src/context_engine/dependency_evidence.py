@@ -71,6 +71,18 @@ class Citation:
         return f"{self.label}: {self.source}{when}"
 
 
+def merged_citations(citations: Iterable[Citation]) -> tuple[Citation, ...]:
+    """One citation per source, time and state, in first-seen order, keeping the earliest stated end any of them carries
+    (Plan 12.17 CP2): a receipt never outlives the shortest claim it supports."""
+    merged: dict[tuple[str, str, str, bool, bool], Citation] = {}
+    for citation in citations:
+        key = (citation.label, citation.source, citation.observed_utc, citation.stale, citation.immutable)
+        kept = merged.setdefault(key, citation)
+        if citation.expires_utc is not None and (kept.expires_utc is None or citation.expires_utc < kept.expires_utc):
+            merged[key] = replace(kept, expires_utc=citation.expires_utc)
+    return tuple(merged.values())
+
+
 def stability(version: str) -> Literal["stable", "prerelease", "unknown"]:
     """Recognized stable qualifiers make the stable subset; anything unrecognized is not offered by default."""
     match = _NUMERIC.fullmatch(version)
@@ -766,7 +778,7 @@ def facts_result(operation: Literal["compatibility", "advice"], advice: Advice) 
         rows += [f"declare: {text}" for text in advice.declarations]
     if advice.status != "recommended" and advice.alternates:
         rows.append(f"official trains for Boot {line(base.boot or '') or '?'}: {', '.join(advice.alternates)}")
-    citations = tuple(dict.fromkeys(c for _, fact in advice.facts for c in fact.citations))
+    citations = merged_citations(c for _, fact in advice.facts for c in fact.citations)
     status: Literal["ok", "partial"] = "ok" if advice.status == "recommended" else "partial"
     return OperationResult(operation, status, tuple(rows), citations=citations, labels=advice.labels)
 

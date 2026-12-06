@@ -160,10 +160,27 @@ def select_module(read: WorkspaceReader, selector: str | None = None) -> Workspa
     return replace(_select(scan, selector), reads=scan.digests())
 
 
-def _select(scan: _Scan, selector: str | None) -> WorkspaceSelection:
+def workspace_names(read: WorkspaceReader) -> tuple[dict[Coordinate, bytes], tuple[tuple[str, str], ...], str | None]:
+    """Every workspace module and every module's local parents, with no module selected: the names a public lookup must
+    never send. Returns (descriptors, stops, root reason); the root reason is set when the root POM could not be read."""
+    scan = _Scan(read)
     root = scan.load(ROOT_POM)
     if isinstance(root, str):
-        return WorkspaceSelection("unavailable", f"root_{root}", None, (), {}, (), ((ROOT_POM, root),))
+        return {}, ((ROOT_POM, root),), f"root_{root}"
+    modules, descriptors, stops = _scan_modules(scan)
+    for module in modules.values():
+        loaded = scan.load(module.path)
+        assert not isinstance(loaded, str)  # the module was readable when it was listed
+        chain, stop = scan.local_parents(module.path, loaded[1])
+        for identity, data in chain:
+            descriptors.setdefault(identity, data)
+        if stop is not None:
+            stops.append((module.path, stop))
+    return descriptors, tuple(stops), None
+
+
+def _scan_modules(scan: _Scan) -> tuple[dict[str, Module], dict[Coordinate, bytes], list[tuple[str, str]]]:
+    """The root POM and its declared modules, breadth first: the modules by path, their descriptors and any stops."""
     stops: list[tuple[str, str]] = []
     modules: dict[str, Module] = {}
     descriptors: dict[Coordinate, bytes] = {}
@@ -198,6 +215,14 @@ def _select(scan: _Scan, selector: str | None) -> WorkspaceSelection:
                 stops.append((f"{directory}/{entry}".lstrip("/"), "denied_path"))
                 continue
             pending.append((posixpath.dirname(child), child))
+    return modules, descriptors, stops
+
+
+def _select(scan: _Scan, selector: str | None) -> WorkspaceSelection:
+    root = scan.load(ROOT_POM)
+    if isinstance(root, str):
+        return WorkspaceSelection("unavailable", f"root_{root}", None, (), {}, (), ((ROOT_POM, root),))
+    modules, descriptors, stops = _scan_modules(scan)
     eligible = {module.selector: module for module in modules.values() if module.packaging != "pom"}
     options = tuple(sorted(eligible))
     chosen: Module | None = None
@@ -225,4 +250,12 @@ def _select(scan: _Scan, selector: str | None) -> WorkspaceSelection:
     return WorkspaceSelection("selected", None, chosen, parents, descriptors, options, tuple(stops))
 
 
-__all__ = ["Module", "WorkspaceReader", "WorkspaceSelection", "WorkspaceUnavailable", "normalize_selector", "select_module"]
+__all__ = [
+    "Module",
+    "WorkspaceReader",
+    "WorkspaceSelection",
+    "WorkspaceUnavailable",
+    "normalize_selector",
+    "select_module",
+    "workspace_names",
+]

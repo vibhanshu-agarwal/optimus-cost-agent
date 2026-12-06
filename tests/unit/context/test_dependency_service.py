@@ -391,6 +391,50 @@ def test_a_standalone_lookup_never_sends_a_local_only_artifact_name(online: Worl
     unreadable = {"pom.xml": pom("com.acme:parent:1", packaging="pom", modules="<module>gone</module>")}
     other = online.session(workspace(tmp_path / "other", unreadable))
     assert "dependency.workspace_names_unknown" in (other.lookup("org.x", "a", phase="explicit").reason or "")
+    # CP2 Fable 1: an aggregator with two modules selects none, and the modules' shared local parent is still a local name
+    aggregator = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>mods/a</module><module>mods/b</module>"),
+        "mods/pom.xml": pom("org.x:secret-parent:1", packaging="pom"),
+        "mods/a/pom.xml": pom("com.acme:a:1", parent="org.x:secret-parent:1"),
+        "mods/b/pom.xml": pom("com.acme:b:1", parent="org.x:secret-parent:1"),
+    }
+    agg = online.session(workspace(tmp_path / "agg", aggregator))
+    found = agg.lookup("org.x", "secret-parent", phase="explicit")
+    assert found.status == "failed" and "dependency.origin_unknown" in (found.reason or "")
+    assert not any("org/x/secret-parent" in sent for sent in online.sent())
+    broken = online.session(workspace(tmp_path / "broken", {**aggregator, "mods/pom.xml": b"<project"}))
+    assert "dependency.workspace_names_unknown" in (broken.lookup("org.x", "a", phase="explicit").reason or "")
+
+
+def _stale(session: Any, monkeypatch: pytest.MonkeyPatch, *, spring: bool, listing: bool) -> None:
+    """Marks the Gateway's Initializr answer, the Cloud BOM listing, or both, as stale."""
+    real = session.run.call
+
+    def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
+        reply = real(route, action, fields, **kwargs)
+        if spring and action == "spring" and isinstance(reply.get("replies"), dict):
+            dependencies = reply["replies"].get("dependencies")
+            if isinstance(dependencies, dict):
+                return {**reply, "replies": {**reply["replies"], "dependencies": {**dependencies, "stale": True}}}
+        if listing and action == "publication" and fields.get("artifact") == "spring-cloud-dependencies":
+            return {**reply, "stale": True}
+        return reply
+
+    monkeypatch.setattr(session.run, "call", call)
+
+
+@pytest.mark.parametrize("initializr", [True, False], ids=["stale-initializr", "initializr-down"])
+def test_stale_initializr_or_listing_evidence_never_picks_or_fetches_a_cloud_bom(
+    initializr: bool, request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CP2 Fable 7: with no current Initializr mapping and no current Central listing, no release POM is chosen or fetched,
+    and the advice is never `recommended`."""
+    used: World = request.getfixturevalue("online" if initializr else "initializr_down")
+    session = used.session(workspace(tmp_path))
+    _stale(session, monkeypatch, spring=initializr, listing=True)
+    result = session.advice(phase="explicit", starters=("cloud-config-client",))
+    assert not any(row.startswith("advice: recommended") for row in result.rows), result.rows
+    assert not any("spring-cloud-dependencies/2025.1.5" in sent for sent in used.sent()), used.sent()
 
 
 def test_diff_reads_the_candidate_version_and_keeps_the_current_estimate(online: World, tmp_path: Path) -> None:

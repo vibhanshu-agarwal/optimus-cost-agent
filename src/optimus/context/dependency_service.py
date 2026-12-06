@@ -66,7 +66,7 @@ from context_engine.maven_model import (
     coordinate,
     project_pom,
 )
-from context_engine.maven_workspace import WorkspaceSelection, WorkspaceUnavailable, select_module
+from context_engine.maven_workspace import WorkspaceSelection, WorkspaceUnavailable, select_module, workspace_names
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
 from optimus.context.dependency_turn import DependencyTurn, verify_receipt
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose
@@ -432,14 +432,14 @@ class DependencySession:
         """Register the workspace's local descriptors with the run, without fetching a graph. None once every local module name is
         known; otherwise the reason it is not, and nothing is looked up."""
         if self._names is None:
-            selection = select_module(self._read_file, None)
-            if selection.reason == "root_missing":
+            descriptors, stops, root = workspace_names(self._read_file)
+            if root == "root_missing":
                 self._names = "ok"  # no workspace POM: no local name to protect
-            elif selection.stops:
+            elif stops:
                 self._names = "dependency.workspace_names_unknown"  # a file that could not be used may hold a local-only name
             else:
                 try:
-                    self.run.register_closure((), dict(selection.descriptors))
+                    self.run.register_closure((), descriptors)
                     self._names = "ok"
                 except DependencyStop as stop:
                     self._names = stop.reason

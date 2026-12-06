@@ -219,6 +219,7 @@ def test_a_legacy_plan_still_applies(online: World, root: Path) -> None:
         lambda m: m.update(record_version="4x"),
         lambda m: m.update(record_version="04"),
         lambda m: m.update(record_version="\u00b2"),  # Codex CP2 7: a digit that is not ASCII reads as 0, never raises
+        lambda m: m.update(record_version="4" * 5000),  # CP2 Fable 5: an overlong number reads as 0, never raises
         lambda m: m.pop("dependency_bound"),
         lambda m: m.update(dependency_bound="yes"),
     ],

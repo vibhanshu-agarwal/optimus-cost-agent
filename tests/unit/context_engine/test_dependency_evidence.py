@@ -13,9 +13,12 @@ from context_engine.dependency import ClosureResult, Conflict, Edge, FrontierSto
 from context_engine.dependency_evidence import (
     FALLBACK_LABEL,
     STATIC_LABEL,
+    Advice,
     AdvisoryCoverage,
     Baseline,
+    Citation,
     EvidenceInvalid,
+    Fact,
     Observed,
     Publication,
     advise_cloud,
@@ -322,6 +325,15 @@ def test_slots_map_to_attributable_outcomes() -> None:
     assert outcome_from_slot("a:b:1", empty, observed_utc=at, empty_qualified=False).reason == "empty_shape_unqualified"
     assert outcome_from_slot("a:b:1", {"invalid": True}, observed_utc=at, empty_qualified=True).status == "failed"
     assert outcome_from_slot("a:b:1", {"ids": ["bad id"]}, observed_utc=at, empty_qualified=True).reason == "invalid_id"
+
+
+def test_one_source_cited_twice_keeps_its_earliest_stated_end() -> None:
+    """CP2 Fable 3: two facts citing the same snapshot row time are one citation, valid only until the earlier claim ends."""
+    later = Citation("official snapshot", "https://spring.io/projects", "2026-12-06T00:00:00Z", expires_utc="2027-08-01T00:00:00Z")
+    sooner = replace(later, expires_utc="2027-01-01T00:00:00Z")
+    facts = (("boot", Fact("supported", "x", (later,))), ("cloud", Fact("supported", "y", (sooner,))))
+    result = facts_result("compatibility", Advice("unknown", BASE, None, facts, (), ()))
+    assert result.citations == (sooner,)
 
 
 def test_a_stale_or_undated_answer_is_never_current_coverage() -> None:
