@@ -45,14 +45,14 @@
       "tests/unit/context_engine/test_dependency_evidence.py::test_a_current_support_claim_expires_at_its_stated_end (Codex CP2 5)",
       "tests/unit/context_engine/test_dependency_evidence.py::test_a_stale_or_undated_answer_is_never_current_coverage (Codex CP2 6)",
       "tests/unit/context/test_dependency_service.py::test_a_stale_or_undated_osv_answer_is_never_current_coverage (Codex CP2 6: the Gateway's stale flag and a missing time reach the coverage and notice)",
-      "tests/unit/context/test_dependency_service.py::test_stale_initializr_or_listing_evidence_never_picks_or_fetches_a_cloud_bom (CP2 Fable 7: the service-side stale checks)",
+      "tests/unit/context/test_dependency_service.py::test_stale_initializr_or_listing_evidence_never_picks_or_fetches_a_cloud_bom (CP2 Fable 7: the service-side stale checks; a current Initializr map with a stale list is never recommended, Codex CP2 re-review 5; an undated list, Fable review of 4a3a9bb, 3)",
       "tests/unit/context_engine/test_dependency_evidence.py::test_one_source_cited_twice_keeps_its_earliest_stated_end (CP2 Fable 3)"
     ]
   },
   "plan": "12.17",
-  "revert_checks": "78 of 78 caught (revert-checks-6.log)",
+  "revert_checks": "92 of 93 caught; the miss is an equivalent mutant (revert-checks-8.log, revert-checks-notes.md)",
   "schema": "optimus.plan12_memory.m5a.task4_evidence/1",
-  "source": "git:95b6bce7aa1c3a6dee7423814b0fc18d2da6a4ef",
+  "source": "git:1a159be8bc269337870f3b8a0f41486ad546899b",
   "task": 4,
-  "tests": "7841 passed, 50 skipped (task4-suite-95b6bce.log)"
+  "tests": "7848 passed, 50 skipped (task4-suite-1a159be.log)"
 }
