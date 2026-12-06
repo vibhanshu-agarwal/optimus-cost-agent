@@ -379,7 +379,8 @@ def test_a_stale_or_undated_osv_answer_is_never_current_coverage(
 
 def test_a_standalone_lookup_never_sends_a_local_only_artifact_name(online: World, tmp_path: Path) -> None:
     """Codex CP2 2: the first operation of a turn may be a lookup; it registers every local module name first, without
-    fetching a graph, so a local module under a listed group is never looked up. An unreadable module stops the lookup."""
+    fetching a graph, so a local module under a listed group is never looked up. An unusable module stops the lookup; a
+    declared module with no POM holds no name and does not."""
     files = {
         "pom.xml": pom("com.acme:parent:1", packaging="pom", modules="<module>fork</module>"),
         "fork/pom.xml": pom("org.x:fork:1"),
@@ -388,9 +389,12 @@ def test_a_standalone_lookup_never_sends_a_local_only_artifact_name(online: Worl
     result = session.lookup("org.x", "fork", phase="explicit")
     assert result.status == "failed" and "dependency.origin_unknown" in (result.reason or "")
     assert not any("org/x/fork" in sent for sent in online.sent())
-    unreadable = {"pom.xml": pom("com.acme:parent:1", packaging="pom", modules="<module>gone</module>")}
-    other = online.session(workspace(tmp_path / "other", unreadable))
+    unusable = {"pom.xml": pom("com.acme:parent:1", packaging="pom", modules="<module>bad</module>"), "bad/pom.xml": b"<project"}
+    other = online.session(workspace(tmp_path / "other", unusable))
     assert "dependency.workspace_names_unknown" in (other.lookup("org.x", "a", phase="explicit").reason or "")
+    missing = {"pom.xml": pom("com.acme:parent:1", packaging="pom", modules="<module>gone</module>")}
+    gone = online.session(workspace(tmp_path / "gone", missing))
+    assert "workspace_names_unknown" not in (gone.lookup("org.x", "a", phase="explicit").reason or "")
     # CP2 Fable 1: an aggregator with two modules selects none, and the modules' shared local parent is still a local name
     aggregator = {
         "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>mods/a</module><module>mods/b</module>"),
@@ -423,18 +427,37 @@ def _stale(session: Any, monkeypatch: pytest.MonkeyPatch, *, spring: bool, listi
     monkeypatch.setattr(session.run, "call", call)
 
 
-@pytest.mark.parametrize("initializr", [True, False], ids=["stale-initializr", "initializr-down"])
+@pytest.mark.parametrize(
+    ("fixture", "spring", "fetched"),
+    [("online", True, False), ("initializr_down", False, False), ("online", False, True)],
+    ids=["stale-initializr", "initializr-down", "current-initializr"],
+)
 def test_stale_initializr_or_listing_evidence_never_picks_or_fetches_a_cloud_bom(
-    initializr: bool, request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    fixture: str, spring: bool, fetched: bool, request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CP2 Fable 7: with no current Initializr mapping and no current Central listing, no release POM is chosen or fetched,
-    and the advice is never `recommended`."""
-    used: World = request.getfixturevalue("online" if initializr else "initializr_down")
+    """CP2 Fable 7: with no current Initializr mapping and no current Central listing, no release POM is chosen or fetched.
+    With a stale listing the advice is never `recommended`, even when a current Initializr map picks and verifies the BOM
+    (Codex CP2 re-review 5)."""
+    used: World = request.getfixturevalue(fixture)
     session = used.session(workspace(tmp_path))
-    _stale(session, monkeypatch, spring=initializr, listing=True)
+    _stale(session, monkeypatch, spring=spring, listing=True)
     result = session.advice(phase="explicit", starters=("cloud-config-client",))
     assert not any(row.startswith("advice: recommended") for row in result.rows), result.rows
-    assert not any("spring-cloud-dependencies/2025.1.5" in sent for sent in used.sent()), used.sent()
+    assert any("spring-cloud-dependencies/2025.1.5" in sent for sent in used.sent()) is fetched, used.sent()
+
+
+def test_a_graph_walk_never_sends_another_modules_local_parent(online: World, tmp_path: Path) -> None:
+    """Codex CP2 re-review 2: module A depends on a listed coordinate that is only module B's local parent, outside the declared
+    modules. A's first estimate, before any standalone lookup, sends nothing for it."""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>mods/a</module><module>mods/b</module>"),
+        "mods/pom.xml": pom("org.x:secret-parent:1", packaging="pom"),
+        "mods/a/pom.xml": pom("com.acme:a:1", deps=dep("org.x:secret-parent:1")),
+        "mods/b/pom.xml": pom("com.acme:b:1", parent="org.x:secret-parent:1"),
+    }
+    session = online.session(workspace(tmp_path, files))
+    session.estimate("mods/a", phase="explicit")
+    assert not any("org/x/secret-parent" in sent for sent in online.sent()), online.sent()
 
 
 def test_diff_reads_the_candidate_version_and_keeps_the_current_estimate(online: World, tmp_path: Path) -> None:

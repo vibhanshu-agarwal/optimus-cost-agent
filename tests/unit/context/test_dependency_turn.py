@@ -3,6 +3,7 @@ A1's automatic section and `DEPS:` grammar, A2's latch, receipt and offline veri
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -121,6 +122,7 @@ def test_the_receipt_holds_only_dispatched_blocks_and_is_verified_offline(online
     assert final == bind_dependency_digest(CONTEXT, rid) and final != CONTEXT
     data = json.loads(receipt)
     assert set(data["blocks"]) == {why.digest} and data["dispatches"] == [{"round": 1, "attempt": 1, "blocks": [why.digest]}]
+    assert data["blocks"][why.digest]["text_sha256"] == hashlib.sha256(why.text.encode("utf-8")).hexdigest()  # Codex CP2 re-review 1
     assert data["policy"] == svc.policy_digest
     sent = len(online.sent())
     turn.cancel()
@@ -276,6 +278,8 @@ def test_a_failed_or_faulting_automatic_inventory_is_left_out_and_binds_nothing(
         lambda r: json.dumps({**json.loads(r), "dispatches": [{"blocks": ["f" * 64]}]}),
         lambda r: json.dumps({**json.loads(r), "blocks": []}),
         lambda r: json.dumps({**json.loads(r), "blocks": {d: {} for d in json.loads(r)["blocks"]}}),
+        # Codex CP2 re-review 1: an entry edited after it was bound no longer matches its key
+        lambda r: json.dumps({**json.loads(r), "blocks": {d: {**e, "inputs": {}} for d, e in json.loads(r)["blocks"].items()}}),
     ],
 )
 def test_a_damaged_receipt_needs_fresh_planning(damage: Any, online: World, tmp_path: Path) -> None:

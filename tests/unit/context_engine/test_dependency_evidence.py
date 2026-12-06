@@ -295,6 +295,12 @@ def test_cloud_advice_needs_the_java_baseline_and_current_evidence() -> None:
     assert dict(fallback.facts)["initializr"].status == "unknown" and FALLBACK_LABEL in fallback.labels
     assert fallback.status == "recommended" and fallback.candidate is not None and fallback.candidate.version == "2025.1.5"
     assert advice(initializr=stale_map, publication=publication("2025.1.5", stale=True)).candidate is None  # no current source
+    # Codex CP2 re-review 5: a current Initializr map with a stale or undated Central list makes no current publication claim
+    stale_list = advice(publication=publication("2025.1.5", stale=True))
+    undated = publication("2025.1.5")
+    undated_list = advice(publication=replace(undated, versions=replace(undated.versions, observed_utc=None)))
+    for result in (stale_list, undated_list):
+        assert dict(result.facts)["publication"].status == "unknown" and result.status == "unknown", result.facts
 
 
 def test_a_current_support_claim_expires_at_its_stated_end() -> None:
@@ -354,6 +360,13 @@ def test_a_stale_or_undated_answer_is_never_current_coverage() -> None:
     )
     result = advisories_result(coverage)
     assert result.status == "partial" and result.citations and all(citation.stale for citation in result.citations)
+    # Codex CP2 re-review 6: the observation time is checked before either kind of slot is classified
+    undated_hit = outcome_from_slot("a:b:1", hit, observed_utc=None, empty_qualified=True)
+    assert undated_hit.status == "matched" and undated_hit.undated
+    assert outcome_from_slot("a:b:1", empty, observed_utc="yesterday", empty_qualified=True).reason == "undated_answer"
+    assert outcome_from_slot("a:b:1", hit, observed_utc="yesterday", empty_qualified=True).undated
+    undated_coverage = AdvisoryCoverage((undated_hit,))
+    assert not undated_coverage.complete and undated_coverage.notice().endswith("1 matched only in an undated answer.")
 
 
 def test_coverage_counts_and_the_fixed_notice() -> None:
@@ -376,6 +389,7 @@ def test_coverage_counts_and_the_fixed_notice() -> None:
         "not_queried": 1,
         "incomplete": 0,
         "stale": 0,
+        "undated": 0,
     }
     assert not coverage.complete and "INCOMPLETE: 2 not covered" in coverage.notice()
     result = advisories_result(coverage)

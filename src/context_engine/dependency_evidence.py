@@ -127,6 +127,15 @@ def _utc(value: object, reason: str) -> datetime:
         raise EvidenceInvalid(reason) from None
 
 
+def _dated(value: object) -> bool:
+    """A well-formed UTC observation time: an answer without one is never current evidence."""
+    try:
+        _utc(value, "undated")
+    except EvidenceInvalid:
+        return False
+    return True
+
+
 # --- the official support snapshot ------------------------------------------------------------------------------------
 
 
@@ -429,13 +438,16 @@ def _publication_fact(publication: Publication | None, identity: Coordinate, *, 
     )
     verified = publication.verified.get(identity.version)
     citations = (listing, verified) if verified else (listing,)
+    current = not publication.versions.stale and _dated(publication.versions.observed_utc)
     if identity.version not in versions:
-        if publication.versions.stale:
-            return Fact("unknown", f"{identity.version} not in a stale publication list", citations)
+        if not current:
+            return Fact("unknown", f"{identity.version} not in a stale or undated publication list", citations)
         return Fact("unpublished", f"{identity.version} is not listed for {identity.artifact}", citations)
     kind = stability(identity.version)
     if kind != "stable" and not allow_prerelease:
         return Fact("prerelease", f"{identity.version} is {kind}: offered only on explicit request", citations)
+    if not current:  # a current publication claim needs a current, dated list (Codex CP2 re-review 5)
+        return Fact("unknown", f"{identity.version} is listed only in a stale or undated publication list", citations)
     if verified is None:
         return Fact("listed", f"{identity.version} is listed; its release POM was not verified", citations)
     return Fact("published", f"{identity.version} is listed and its release POM verified", citations)
@@ -553,6 +565,7 @@ class AdvisoryOutcome:
     observed_utc: str | None = None
     reason: str | None = None
     stale: bool = False  # from a replay past its ceiling: historical, never current coverage
+    undated: bool = False  # the answer had no well-formed observation time: never current coverage
 
     @property
     def citations(self) -> tuple[str, ...]:
@@ -570,11 +583,12 @@ def outcome_from_slot(
     if len(ids) != len(slot["ids"]):
         return AdvisoryOutcome(identity, "failed", observed_utc=observed_utc, stale=stale, reason="invalid_id")
     continuation = bool(slot.get("continuation"))
+    dated = _dated(observed_utc)  # Codex CP2 re-review 6: checked before either kind of slot is classified
     if ids:
-        return AdvisoryOutcome(identity, "matched", tuple(sorted(ids)), continuation, observed_utc, stale=stale)
+        return AdvisoryOutcome(identity, "matched", tuple(sorted(ids)), continuation, observed_utc, stale=stale, undated=not dated)
     if continuation:
         return AdvisoryOutcome(identity, "failed", observed_utc=observed_utc, stale=stale, reason="continuation_only")  # token-only
-    if stale or not observed_utc:
+    if stale or not dated:
         return AdvisoryOutcome(
             identity, "failed", observed_utc=observed_utc, stale=stale, reason="stale_answer" if stale else "undated_answer"
         )
@@ -593,20 +607,25 @@ class AdvisoryCoverage:
             counts[outcome.status] += 1
         counts["incomplete"] = sum(1 for outcome in self.outcomes if outcome.incomplete)
         counts["stale"] = sum(1 for outcome in self.outcomes if outcome.stale and outcome.status == "matched")
+        counts["undated"] = sum(1 for outcome in self.outcomes if outcome.undated and outcome.status == "matched")
         return counts
 
     @property
     def complete(self) -> bool:
-        return all(outcome.status in ("matched", "no_match") and not outcome.incomplete and not outcome.stale for outcome in self.outcomes)
+        return all(
+            outcome.status in ("matched", "no_match") and not (outcome.incomplete or outcome.stale or outcome.undated)
+            for outcome in self.outcomes
+        )
 
     def notice(self) -> str:
         """The fixed host notice, appended whenever advisory evidence is sent, even if the model omits it."""
         c = self.counts()
         text = f"Advisories (OSV): {c['matched']} matched, {c['no_match']} no match"
         gaps = c["failed"] + c["not_queried"] + c["unsupported_identity"]
-        if gaps or c["incomplete"] or c["stale"]:
+        if gaps or c["incomplete"] or c["stale"] or c["undated"]:
             text += f"; INCOMPLETE: {gaps} not covered, {c['incomplete']} with more pages not read"
             text += f", {c['stale']} matched only in a stale answer" if c["stale"] else ""
+            text += f", {c['undated']} matched only in an undated answer" if c["undated"] else ""
         return text + "."
 
 

@@ -122,6 +122,11 @@ def _source(citation: Citation) -> dict[str, Any]:
     return entry
 
 
+def _entry_key(entry: Mapping[str, Any]) -> str:
+    """A receipt entry's key: the sha256 of its canonical JSON, so the offline check can recompute it."""
+    return hashlib.sha256(json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")).hexdigest()
+
+
 @dataclass(frozen=True)
 class EvidenceBlock:
     """One rendered operation result exactly as the model may see it, with what it was computed from."""
@@ -144,11 +149,11 @@ class EvidenceBlock:
     def digest(self) -> str:
         """The block's identity in the receipt: its rendered text and everything it was computed from, so two identical renders
         from different modules or inputs stay two entries (Codex CP2 1)."""
-        entry = {"text": hashlib.sha256(self.text.encode("utf-8")).hexdigest(), **self.receipt_entry()}
-        return hashlib.sha256(json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")).hexdigest()
+        return _entry_key(self.receipt_entry())
 
     def receipt_entry(self) -> dict[str, Any]:
         return {
+            "text_sha256": hashlib.sha256(self.text.encode("utf-8")).hexdigest(),
             "operation": self.operation,
             "phase": self.phase,
             "selector": self.selector,
@@ -444,6 +449,8 @@ def verify_receipt(receipt: str, *, read: Callable[[str], bytes], policy_digest:
             return "dependency.receipt_invalid"
         for digest in sorted(bound):
             entry = blocks[digest]
+            if _entry_key(entry) != digest:
+                return "dependency.receipt_invalid"  # an entry edited after it was bound
             for path, expected in entry["inputs"].items():
                 try:
                     current = hashlib.sha256(read(path)).hexdigest()

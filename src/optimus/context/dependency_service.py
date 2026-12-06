@@ -201,6 +201,8 @@ class DependencySession:
                 "inventory", selection.reason or "module_unavailable", options=selection.options if selection.status == "ambiguous" else ()
             )
         root = selection.module.identity
+        if (reason := self._register_names()) is not None:
+            return failed("inventory", reason)  # another module's local parent may hold a local-only name (Codex CP2 re-review 2)
         if root not in self._registered:
             try:
                 self.run.register_closure((root,), dict(selection.descriptors))
@@ -435,8 +437,9 @@ class DependencySession:
             descriptors, stops, root = workspace_names(self._read_file)
             if root == "root_missing":
                 self._names = "ok"  # no workspace POM: no local name to protect
-            elif stops:
-                self._names = "dependency.workspace_names_unknown"  # a file that could not be used may hold a local-only name
+            elif any(reason != "missing" for _, reason in stops):
+                # a file that could not be used may hold a local-only name; a declared module with no POM holds none
+                self._names = "dependency.workspace_names_unknown"
             else:
                 try:
                     self.run.register_closure((), descriptors)

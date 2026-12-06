@@ -8089,9 +8089,9 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "optimus.context.dependency_turn:EvidenceBlock.digest:json_serialization",
+      "key": "optimus.context.dependency_turn:_entry_key:json_serialization",
       "policy": "safe-by-construction",
-      "rationale": "Inspection: serializes a block's receipt entry with the sha256 of its rendered text, only to hash it into the block's receipt identity; the string is never stored, sent or logged.",
+      "rationale": "Inspection: serializes a receipt entry (which holds the sha256 of the rendered text, never the text) only to hash it into the entry's key, when a block is bound and again when the offline check verifies it; the string is never stored, sent or logged.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/context/test_dependency_turn.py::test_identical_results_from_different_inputs_are_two_receipt_entries",
       "evidence_tier": "unit"
