@@ -125,8 +125,17 @@ def test_a_dispatched_automatic_section_is_bound_too(online: World, root: Path) 
 
 def test_a_change_to_an_input_no_bound_result_read_never_refuses(online: World, root: Path) -> None:
     planned = _Planned(online, root, ["DEPS: lookup org.x:a", PLAN])
-    (root / "pom.xml").write_bytes(pom("com.acme:app:1"))
+    (root / "notes").mkdir()
+    (root / "notes" / "pom.xml").write_bytes(pom("com.acme:notes:1"))  # no module, no parent: no bound result read it
     assert planned.apply().status is AgentRunStatus.COMPLETED and planned.written()
+
+
+def test_a_lookup_plan_is_refused_when_a_workspace_name_file_changes(online: World, root: Path) -> None:
+    """CP2 Fable review of 4a3a9bb, 2: a lookup's result depends on which names are local, so the files that decided it are
+    bound."""
+    planned = _Planned(online, root, ["DEPS: lookup org.x:a", PLAN])
+    (root / "pom.xml").write_bytes(pom("com.acme:app:1"))
+    assert planned.apply().stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
 
 
 def test_a_plan_with_no_dependency_evidence_is_version_4_unbound_and_applies(online: World, root: Path) -> None:

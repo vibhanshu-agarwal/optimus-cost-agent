@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:ea7ee004aad58464406993705270c49f92312603b6157a2e59459fc65ef15ab9",
+  "source_sha256": "sha256:9a218e8121250b0e626aca01eb13aca104ce2eebac214da2b56d41e49975e1ed",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6358,7 +6358,7 @@
       "path": "src/optimus/context/dependency_turn.py",
       "symbol": "optimus.context.dependency_turn.DependencyTurn.dispatched",
       "kind": "except",
-      "line": 331,
+      "line": 333,
       "column": 9,
       "fingerprint": "sha256:c4a8e20552a9243181d5983871edf7f341c98a7274e91f78a9efc2e24750ed5b",
       "occurrence": 1,
@@ -6384,7 +6384,7 @@
       "path": "src/optimus/context/dependency_turn.py",
       "symbol": "optimus.context.dependency_turn.DependencyTurn.binding",
       "kind": "except",
-      "line": 355,
+      "line": 357,
       "column": 9,
       "fingerprint": "sha256:6dbe4cdb94deb7993611796fd62022a271a5b5ce15a7235f5d94ce19f51a177d",
       "occurrence": 1,
@@ -10506,6 +10506,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Fixes for the CP2 Codex re-review, on top of the source pin. Rows moved by line only; no new site."
+    },
+    {
+      "checkpoint": "Plan 12.17 Task 4 CP2 Fable review of 4a3a9bb fixes refresh",
+      "source_pin": "git-sha1:4a3a9bbcae9ae3c30b42623c7874835f7d421e56",
+      "previous_report_sha256": "sha256:854a49e49bb18fcbcf91fa9fb2570fad45923112f369130e2cc78f20eb1c22f4",
+      "preserved_rows": 392,
+      "relocated_rows": 2,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Fixes for the CP2 Fable review of 4a3a9bb, on top of the source pin. Rows moved by line only; no new site."
     }
   ]
 }

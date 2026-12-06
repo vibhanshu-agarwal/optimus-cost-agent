@@ -289,8 +289,10 @@ class DependencyTurn:
         models: Mapping[str, str] = {}
         module = None
         profiles: tuple[str, ...] = ()
+        # every block depends on the workspace names that decided what could be looked up (CP2 Fable review of 4a3a9bb, 2)
+        inputs = dict(getattr(session, "name_reads", {}))
         if result.operation != "lookup":
-            inputs = dict(getattr(session, "selection_reads", {}).get(selector, {}))
+            inputs.update(getattr(session, "selection_reads", {}).get(selector, {}))
             estimate = session.estimate(selector, phase=phase)
             if hasattr(estimate, "models"):
                 models = {str(identity): sha for identity, sha in estimate.models.items()}

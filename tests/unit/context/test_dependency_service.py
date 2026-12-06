@@ -11,13 +11,15 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pydantic import SecretStr
 
-from context_engine.dependency_evidence import FALLBACK_LABEL, STATIC_LABEL, load_support, render
+from context_engine.dependency_evidence import FALLBACK_LABEL, STATIC_LABEL, OperationResult, load_support, render
 from context_engine.maven_model import parse_coordinate
+from context_engine.maven_workspace import WorkspaceUnavailable
 from optimus.config.gateway import OptimusGatewaySettings
 from optimus.context.dependency_client import DependencyClient
 from optimus.context.dependency_service import (
@@ -410,8 +412,8 @@ def test_a_standalone_lookup_never_sends_a_local_only_artifact_name(online: Worl
     assert "dependency.workspace_names_unknown" in (broken.lookup("org.x", "a", phase="explicit").reason or "")
 
 
-def _stale(session: Any, monkeypatch: pytest.MonkeyPatch, *, spring: bool, listing: bool) -> None:
-    """Marks the Gateway's Initializr answer, the Cloud BOM listing, or both, as stale."""
+def _stale(session: Any, monkeypatch: pytest.MonkeyPatch, *, spring: bool, listing: bool, undated: bool = False) -> None:
+    """Marks the Gateway's Initializr answer, the Cloud BOM listing, or both, as stale (or the listing as undated)."""
     real = session.run.call
 
     def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
@@ -421,29 +423,70 @@ def _stale(session: Any, monkeypatch: pytest.MonkeyPatch, *, spring: bool, listi
             if isinstance(dependencies, dict):
                 return {**reply, "replies": {**reply["replies"], "dependencies": {**dependencies, "stale": True}}}
         if listing and action == "publication" and fields.get("artifact") == "spring-cloud-dependencies":
-            return {**reply, "stale": True}
+            return {**reply, "observed_utc": None} if undated else {**reply, "stale": True}
         return reply
 
     monkeypatch.setattr(session.run, "call", call)
 
 
 @pytest.mark.parametrize(
-    ("fixture", "spring", "fetched"),
-    [("online", True, False), ("initializr_down", False, False), ("online", False, True)],
-    ids=["stale-initializr", "initializr-down", "current-initializr"],
+    ("fixture", "spring", "fetched", "undated"),
+    [
+        ("online", True, False, False),
+        ("initializr_down", False, False, False),
+        ("online", False, True, False),
+        ("initializr_down", False, False, True),  # CP2 Fable review of 4a3a9bb, 3: an undated list is no current list
+    ],
+    ids=["stale-initializr", "initializr-down", "current-initializr", "undated-listing"],
 )
 def test_stale_initializr_or_listing_evidence_never_picks_or_fetches_a_cloud_bom(
-    fixture: str, spring: bool, fetched: bool, request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    fixture: str,
+    spring: bool,
+    fetched: bool,
+    undated: bool,
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """CP2 Fable 7: with no current Initializr mapping and no current Central listing, no release POM is chosen or fetched.
     With a stale listing the advice is never `recommended`, even when a current Initializr map picks and verifies the BOM
     (Codex CP2 re-review 5)."""
     used: World = request.getfixturevalue(fixture)
     session = used.session(workspace(tmp_path))
-    _stale(session, monkeypatch, spring=spring, listing=True)
+    _stale(session, monkeypatch, spring=spring, listing=True, undated=undated)
     result = session.advice(phase="explicit", starters=("cloud-config-client",))
     assert not any(row.startswith("advice: recommended") for row in result.rows), result.rows
     assert any("spring-cloud-dependencies/2025.1.5" in sent for sent in used.sent()) is fetched, used.sent()
+
+
+def test_a_module_pom_that_exists_but_cannot_be_read_sends_nothing(online: World, tmp_path: Path) -> None:
+    """CP2 Fable review of 4a3a9bb, 1 and 5: a POM that exists but cannot be read may hold a name, so neither path sends
+    anything, and the estimate names the file. (A directory stands in for a locked or permission-denied file: the file
+    policy says "not found" for both.)"""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1", deps=dep("org.x:secret:1")),
+    }
+    root = workspace(tmp_path, files)
+    (root / "b" / "pom.xml").mkdir(parents=True)
+    session = online.session(root)
+    estimate = session.estimate("a", phase="explicit")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.workspace_names_unknown"
+    assert "workspace b/pom.xml: unreadable" in estimate.frontier
+    assert "dependency.workspace_names_unknown" in (session.lookup("org.x", "secret", phase="explicit").reason or "")
+    assert not any("org/x/secret" in sent for sent in online.sent()), online.sent()
+
+
+def test_the_reader_says_missing_only_for_an_absent_path(tmp_path: Path) -> None:
+    """CP2 Fable review of 4a3a9bb, 1: the policy's "not found" for a file that exists (here a refused open) is unreadable."""
+    (tmp_path / "pom.xml").write_bytes(b"<project/>")
+    refused = SimpleNamespace(root=tmp_path, read=lambda path, purpose: (SimpleNamespace(allowed=False, reason="excluded.not_found"), None))
+    read = workspace_reader(refused)  # type: ignore[arg-type]
+    with pytest.raises(WorkspaceUnavailable) as present:
+        read("pom.xml")
+    with pytest.raises(WorkspaceUnavailable) as absent:
+        read("gone/pom.xml")
+    assert (present.value.reason, absent.value.reason) == ("unreadable", "missing")
 
 
 def test_a_graph_walk_never_sends_another_modules_local_parent(online: World, tmp_path: Path) -> None:

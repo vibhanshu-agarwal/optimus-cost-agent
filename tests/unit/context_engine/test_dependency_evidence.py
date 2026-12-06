@@ -301,6 +301,14 @@ def test_cloud_advice_needs_the_java_baseline_and_current_evidence() -> None:
     undated_list = advice(publication=replace(undated, versions=replace(undated.versions, observed_utc=None)))
     for result in (stale_list, undated_list):
         assert dict(result.facts)["publication"].status == "unknown" and result.status == "unknown", result.facts
+    # CP2 Fable review of 4a3a9bb, 4: an unlisted version on an undated list is unknown, never unpublished
+    unlisted = Observed("observed", None, metadata("org.springframework.cloud", "spring-cloud-dependencies", "2025.1.4"))
+    gap = advice(publication=Publication(unlisted, {}))
+    assert dict(gap.facts)["publication"].status == "unknown" and gap.status == "unknown", gap.facts
+    # CP2 Fable review of 4a3a9bb, 6: an undated Initializr answer or Central list is not current either
+    assert dict(advice(initializr=replace(initializr("4.1.3"), observed_utc=None)).facts)["initializr"].status == "unknown"
+    listed = Observed("observed", None, metadata("org.x", "lib", "2", "1"))
+    assert lookup_result(("org.x", "lib"), listed, allow_prerelease=False).status == "partial"
 
 
 def test_a_current_support_claim_expires_at_its_stated_end() -> None:

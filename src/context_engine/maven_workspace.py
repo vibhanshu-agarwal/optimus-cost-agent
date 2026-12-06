@@ -160,13 +160,16 @@ def select_module(read: WorkspaceReader, selector: str | None = None) -> Workspa
     return replace(_select(scan, selector), reads=scan.digests())
 
 
-def workspace_names(read: WorkspaceReader) -> tuple[dict[Coordinate, bytes], tuple[tuple[str, str], ...], str | None]:
+def workspace_names(
+    read: WorkspaceReader,
+) -> tuple[dict[Coordinate, bytes], tuple[tuple[str, str], ...], str | None, dict[str, str]]:
     """Every workspace module and every module's local parents, with no module selected: the names a public lookup must
-    never send. Returns (descriptors, stops, root reason); the root reason is set when the root POM could not be read."""
+    never send. Returns (descriptors, stops, root reason, reads); the root reason is set when the root POM could not be read,
+    and reads are every file read, as in ``WorkspaceSelection.reads``."""
     scan = _Scan(read)
     root = scan.load(ROOT_POM)
     if isinstance(root, str):
-        return {}, ((ROOT_POM, root),), f"root_{root}"
+        return {}, ((ROOT_POM, root),), f"root_{root}", scan.digests()
     modules, descriptors, stops = _scan_modules(scan)
     for module in modules.values():
         loaded = scan.load(module.path)
@@ -176,7 +179,7 @@ def workspace_names(read: WorkspaceReader) -> tuple[dict[Coordinate, bytes], tup
             descriptors.setdefault(identity, data)
         if stop is not None:
             stops.append((module.path, stop))
-    return descriptors, tuple(stops), None
+    return descriptors, tuple(stops), None, scan.digests()
 
 
 def _scan_modules(scan: _Scan) -> tuple[dict[str, Module], dict[Coordinate, bytes], list[tuple[str, str]]]:

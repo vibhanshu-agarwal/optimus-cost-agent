@@ -296,6 +296,11 @@ class Observed:
     reason: str | None = None
     stale: bool = False
 
+    @property
+    def current(self) -> bool:
+        """Current evidence: not replayed past its ceiling, and with a well-formed observation time."""
+        return not self.stale and _dated(self.observed_utc)
+
 
 def parse_capabilities(body: bytes) -> tuple[str, ...]:
     """Initializr's offered Boot versions, in its order."""
@@ -438,7 +443,7 @@ def _publication_fact(publication: Publication | None, identity: Coordinate, *, 
     )
     verified = publication.verified.get(identity.version)
     citations = (listing, verified) if verified else (listing,)
-    current = not publication.versions.stale and _dated(publication.versions.observed_utc)
+    current = publication.versions.current
     if identity.version not in versions:
         if not current:
             return Fact("unknown", f"{identity.version} not in a stale or undated publication list", citations)
@@ -476,8 +481,8 @@ def advise_cloud(
     citation = Citation(
         "Initializr", f"https://start.spring.io/dependencies?bootVersion={base.boot}", initializr.observed_utc or "", initializr.stale
     )
-    if initializr.status == "observed" and initializr.body is not None and initializr.stale:
-        facts.append(("initializr", Fact("unknown", "the Initializr mapping is stale; not treated as current", (citation,))))
+    if initializr.status == "observed" and initializr.body is not None and not initializr.current:
+        facts.append(("initializr", Fact("unknown", "the Initializr mapping is stale or undated; not treated as current", (citation,))))
     elif initializr.status == "observed" and initializr.body is not None:
         try:
             mapping = parse_boot_dependencies(initializr.body, base.boot)
@@ -498,7 +503,7 @@ def advise_cloud(
         and publication is not None
         and publication.versions.status == "observed"
         and publication.versions.body
-        and not publication.versions.stale
+        and publication.versions.current
     ):
         candidate = _fallback_candidate(publication, trains, allow_prerelease)  # official snapshot plus Central proof
         if candidate is not None:
@@ -836,7 +841,12 @@ def lookup_result(identity: tuple[str, str], observed: Observed, *, allow_prerel
     ]
     citation = Citation("Central", f"{CENTRAL_SITE}/{group}/{artifact}", observed.observed_utc or "", observed.stale)
     return OperationResult(
-        "lookup", "partial" if observed.stale else "ok", tuple(rows), citations=(citation,), labels=(), coverage={"versions": len(versions)}
+        "lookup",
+        "ok" if observed.current else "partial",
+        tuple(rows),
+        citations=(citation,),
+        labels=(),
+        coverage={"versions": len(versions)},
     )
 
 

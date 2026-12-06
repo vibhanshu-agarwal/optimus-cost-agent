@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import os
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -86,7 +87,11 @@ def workspace_reader(policy: FilePolicy) -> Callable[[str], bytes]:
     def read(path: str) -> bytes:
         decision, data = policy.read(path, purpose=FilePurpose.INDEX)
         if not decision.allowed or data is None:
-            raise WorkspaceUnavailable("missing" if decision.reason == "excluded.not_found" else decision.reason)
+            if decision.reason != "excluded.not_found":
+                raise WorkspaceUnavailable(decision.reason)
+            # the policy also says "not found" when a file that exists could not be opened (a lock, a permission error):
+            # only an absent path is "missing", which can hold no name (CP2 Fable review of 4a3a9bb, 1)
+            raise WorkspaceUnavailable("unreadable" if os.path.lexists(policy.root / path) else "missing")
         return data
 
     return read
@@ -182,6 +187,9 @@ class DependencySession:
         self._estimates: dict[tuple[str | None, frozenset[str]], Estimate | OperationResult] = {}
         self._registered: set[Coordinate] = set()
         self._names: str | None = None  # whether every local module name is registered: "ok", or why it could not be
+        self._name_stops: tuple[tuple[str, str], ...] = ()  # the files the name inventory could not use
+        # every workspace file the name inventory read: content sha256 or "reason:<code>", bound into every block (Task 4, A2)
+        self.name_reads: Mapping[str, str] = {}
         # every module selection's file reads, by selector, for the approval receipt (Task 4); kept even when nothing is selected
         self.selection_reads: dict[str | None, Mapping[str, str]] = {}
 
@@ -202,7 +210,8 @@ class DependencySession:
             )
         root = selection.module.identity
         if (reason := self._register_names()) is not None:
-            return failed("inventory", reason)  # another module's local parent may hold a local-only name (Codex CP2 re-review 2)
+            # another module's local parent may hold a local-only name (Codex CP2 re-review 2); the files are named
+            return replace(failed("inventory", reason), frontier=tuple(f"workspace {path}: {why}" for path, why in self._name_stops))
         if root not in self._registered:
             try:
                 self.run.register_closure((root,), dict(selection.descriptors))
@@ -434,7 +443,8 @@ class DependencySession:
         """Register the workspace's local descriptors with the run, without fetching a graph. None once every local module name is
         known; otherwise the reason it is not, and nothing is looked up."""
         if self._names is None:
-            descriptors, stops, root = workspace_names(self._read_file)
+            descriptors, stops, root, self.name_reads = workspace_names(self._read_file)
+            self._name_stops = tuple(stop for stop in stops if stop[1] != "missing")
             if root == "root_missing":
                 self._names = "ok"  # no workspace POM: no local name to protect
             elif any(reason != "missing" for _, reason in stops):
@@ -487,7 +497,7 @@ class DependencySession:
 
 
 def _mapped_cloud(initializr: Observed, boot: str | None) -> tuple[str, ...]:
-    if boot is None or initializr.status != "observed" or initializr.body is None or initializr.stale:
+    if boot is None or initializr.status != "observed" or initializr.body is None or not initializr.current:
         return ()
     try:
         mapping = parse_boot_dependencies(initializr.body, boot)
@@ -499,7 +509,7 @@ def _mapped_cloud(initializr: Observed, boot: str | None) -> tuple[str, ...]:
 
 def _fallback_versions(listing: Observed, support: tuple[SupportRow, ...], boot: str | None, today: date) -> tuple[str, ...]:
     """Without a current Initializr mapping: the newest stable listed version of each still-current official train."""
-    if boot is None or listing.status != "observed" or listing.body is None or listing.stale:
+    if boot is None or listing.status != "observed" or listing.body is None or not listing.current:
         return ()
     try:
         versions = parse_publication(listing.body, CLOUD_GROUP, CLOUD_BOM)

@@ -98,7 +98,8 @@ def test_the_automatic_section_fits_its_caps_once_and_a_tight_allowance_leaves_i
 def test_deps_lines_return_typed_blocks_and_a_refused_line_sends_nothing(online: World, tmp_path: Path) -> None:
     turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
     text, lookup = turn.run("lookup org.x:a")
-    assert lookup is not None and lookup.operation == "lookup" and lookup.inputs == {} and lookup.text == text
+    # a lookup binds the workspace files that decided which names are local (CP2 Fable review of 4a3a9bb, 2)
+    assert lookup is not None and lookup.operation == "lookup" and set(lookup.inputs) == {"pom.xml"} and lookup.text == text
     _, why = turn.run("why org.x:a")
     assert why is not None and why.phase == "explicit" and set(why.inputs) == {"pom.xml"} and why.module == "com.acme:app:1"
     sent = len(online.sent())
@@ -143,8 +144,11 @@ def test_an_input_no_dispatched_block_read_never_refuses(online: World, tmp_path
     turn.dispatched(planning_round=1, attempt=1, blocks=[lookup])
     _, receipt, _, _ = turn.seal(CONTEXT)
     assert receipt is not None
-    (root / "pom.xml").write_bytes(pom("com.acme:app:1"))
+    (root / "notes").mkdir()
+    (root / "notes" / "pom.xml").write_bytes(pom("com.acme:notes:1"))  # no module, no parent: no block read it
     assert svc.verify(receipt) is None
+    (root / "pom.xml").write_bytes(pom("com.acme:app:1"))  # the lookup's name inventory read this one
+    assert svc.verify(receipt) == "dependency.input_changed"
 
 
 def test_evidence_past_its_validity_limit_or_under_another_policy_needs_fresh_planning(online: World, tmp_path: Path) -> None:
