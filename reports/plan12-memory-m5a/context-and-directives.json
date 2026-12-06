@@ -53,9 +53,9 @@
     ]
   },
   "plan": "12.17",
-  "revert_checks": "113 of 114 caught; the miss is an equivalent mutant (revert-checks-12.log, revert-checks-12b.log, revert-checks-notes.md)",
+  "revert_checks": "120 of 121 caught; the miss is an equivalent mutant (revert-checks-13.log, revert-checks-13b.log, revert-checks-notes.md)",
   "schema": "optimus.plan12_memory.m5a.task4_evidence/1",
-  "source": "git:cbd911258375c31aeac6f695eaec56e3c3e539e5",
+  "source": "git:43b108a800a75510a6696992980308a8512543d0",
   "task": 4,
-  "tests": "7860 passed, 51 skipped (task4-suite-cbd9112.log)"
+  "tests": "7865 passed, 51 skipped on 7d00004 (task4-suite-7d00004.log); 43b108a adds one test (service tests alone: 37 passed, 1 skipped)"
 }
