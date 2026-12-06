@@ -547,6 +547,10 @@ class AcpPromptTurn:
     attached: AttachedTurn | None = None
     served_memory: Any = None  # Plan 12.11 Task 4: the memory this turn was served (`memory_serving.ServedSet`)
     brief: str | None = None  # the welcome-back brief this turn showed; its every planning and answer request carries it
+    # Plan 12.17 Task 4: an indexed Chat or Agent turn's dependency evidence, and the binding the host holds for its permission call:
+    # (final context digest, receipt id, plan hash, record version, run id, session id). The client's response never chooses it.
+    dependencies: Any = None
+    permission_binding: tuple[str | None, str | None, str | None, int | None, str, str] | None = None
     # Codex CP3 ruling R4: the turn's request binder for the trusted planning/answer route, captured
     # before any await. None while no route policy is configured (registry enforcement inactive).
     route_binder: TurnRouteBinder | None = None
@@ -937,8 +941,11 @@ class AcpDuplexAdapter:
         session_retention_policy: SessionRetentionPolicy = DEFAULT_SESSION_RETENTION_POLICY,
         usage_reports: SavingsReports | None = None,
         borrowed_gateway_check: Callable[[], bool] | None = None,
+        dependency_service: Any | None = None,
     ) -> None:
         self._borrowed_gateway_check = borrowed_gateway_check
+        # Plan 12.17 Task 4: the launch's DependencyService; None (surface off) gives no dependency section, DEPS: grammar or receipt
+        self._dependency_service = dependency_service
         # Plan 12.9 (ADR-034, D1): the `/savings` source; None leaves the command unadvertised and `/savings` an ordinary prompt.
         self._usage_reports = usage_reports
         self._report_cancels: dict[str, asyncio.Event] = {}  # a report in progress, by session: it holds the prompt slot
@@ -2551,6 +2558,9 @@ class AcpDuplexAdapter:
                     if block:
                         planning_fields["memory_context"] = block
                         planning_fields["context_digest"] = memory_serving.bind_digest(admitted.digest, block)
+                if turn.dependencies is not None:
+                    # Plan 12.17 Task 4: the automatic phase, for an explicit dependency question only (bounded by its own deadline)
+                    await asyncio.to_thread(turn.dependencies.prepare, admitted.current_prompt)
             if self._max_planning_turns is not None:
                 planning_fields["max_planning_turns"] = self._max_planning_turns
             planning_request = AgentRunRequest(**planning_fields)
@@ -2608,9 +2618,12 @@ class AcpDuplexAdapter:
                 progress.cancel()
                 raise
             finally:
+                if turn.dependencies is not None:
+                    turn.dependencies.cancel()  # planning is over: no dependency operation starts after this
                 await progress.settle()
             turn.result_stop = planning_result.stop_reason
             await self._emit_history_notice(session, turn, planning_result)
+            await self._emit_dependency_notice(turn, planning_result)
             self._apply_turn_cost(
                 session,
                 turn,
@@ -2764,15 +2777,31 @@ class AcpDuplexAdapter:
                     ownership_slot,
                 )
 
-            approved_request = planning_request.model_copy(
-                update={
-                    "approval": AgentApproval(
-                        approved=True,
-                        approval_id=new_approval_id(),
-                        plan_hash=planning_result.plan_hash or "",
-                    )
-                }
-            )
+            binding = turn.permission_binding
+            if binding is not None and binding[3] is not None and binding[2] == planning_result.plan_hash and binding[4] == run_id:
+                # Plan 12.17 Task 4: the binding the host held for the permission call, never the pre-planning digest
+                approved_request = planning_request.model_copy(
+                    update={
+                        "context_digest": binding[0],
+                        "approval": AgentApproval(
+                            approved=True,
+                            approval_id=new_approval_id(),
+                            plan_hash=planning_result.plan_hash or "",
+                            record_version=binding[3],
+                            dependency_receipt_id=binding[1],
+                        ),
+                    }
+                )
+            else:
+                approved_request = planning_request.model_copy(
+                    update={
+                        "approval": AgentApproval(
+                            approved=True,
+                            approval_id=new_approval_id(),
+                            plan_hash=planning_result.plan_hash or "",
+                        )
+                    }
+                )
             turn.approved_plan = (
                 planning_result.plan_hash,
                 approved_request.approval.approval_id or "",
@@ -2891,6 +2920,7 @@ class AcpDuplexAdapter:
                 manifest=getattr(memory, "manifest", None),
                 served=turn.served_memory or memory_serving.EMPTY,
                 memory_read=turn.memory_read or ("not read" if session.memory_commands is not None else None),
+                dependencies=None if turn.dependencies is None else turn.dependencies.why_facts(),
             )
         except Exception:  # noqa: BLE001 - an explanation never changes how a turn ends; a stale one must not stand in for it
             _LOG.warning("context explanation not recorded for this turn")
@@ -3173,6 +3203,9 @@ class AcpDuplexAdapter:
             return
         prepared, status = probe.result()
         attached_turn.memory = prepared
+        if self._dependency_service is not None and turn.execution_mode in (ExecutionMode.CHAT, ExecutionMode.AGENT):
+            # Plan 12.17 Task 4: indexed Chat and Agent only; Plan mode denies the surface, an unindexed turn never gets here
+            turn.dependencies = prepared.dependencies = self._dependency_service.turn(session_id=turn.session_id, mode=turn.execution_mode)
         prepared.on_tool = self._index_tool_cards(turn.session_id, asyncio.get_running_loop())
         if self._client_reads_files:
             prepared.read_buffer = self._buffer_reader(turn.session_id, asyncio.get_running_loop(), turn.turn_control.halt_requested)
@@ -3374,6 +3407,28 @@ class AcpDuplexAdapter:
         except Exception:  # noqa: BLE001 - informational: an undelivered sentence is told on a later turn
             return
         session.history_told = True
+
+    async def _emit_dependency_notice(self, turn: AcpPromptTurn, result: AgentRunResult) -> None:
+        """Plan 12.17 Task 4: an Agent plan made on dependency evidence is followed by the host's fixed labels, observation dates and
+        advisory coverage, whatever its prose says. Chat carries the same lines in its answer."""
+        if (
+            turn.dependencies is None
+            or turn.execution_mode is not ExecutionMode.AGENT
+            or result.status not in (AgentRunStatus.AWAITING_APPROVAL, AgentRunStatus.COMPLETED)
+            or turn.turn_control.transport_abandoned()
+        ):
+            return
+        lines = turn.dependencies.notices()
+        if not lines:
+            return
+        try:
+            await self._outbound.notify(
+                "session/update",
+                build_agent_message_chunk_notification(session_id=turn.session_id, text="\n".join(lines)),
+                require_flushed=True,
+            )
+        except Exception:  # noqa: BLE001 - informational: /why keeps what was sent
+            return
 
     async def _emit_auto_notice(self, turn: AcpPromptTurn, decision: AutoDecision) -> bool:
         """The turn's one Auto line (Plan 12.4 Task 5): live-only, never stored in the canonical history. True only once
@@ -4034,6 +4089,15 @@ class AcpDuplexAdapter:
     async def _request_permission(self, *, turn: AcpPromptTurn, result: AgentRunResult) -> dict[str, Any]:
         tool_call_id = new_tool_call_id()
         turn.permission_tool_call_id = tool_call_id
+        # Plan 12.17 Task 4: held before the request goes out, from the plan's own result
+        turn.permission_binding = (
+            result.context_digest,
+            result.dependency_receipt_id,
+            result.plan_hash,
+            result.record_version,
+            result.run_id,
+            turn.session_id,
+        )
         params = build_request_permission_params(
             session_id=turn.session_id,
             tool_call_id=tool_call_id,

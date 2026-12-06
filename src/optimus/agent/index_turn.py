@@ -35,10 +35,28 @@ class IndexedTurn(Protocol):
 
 
 @dataclass(frozen=True)
+class IndexBlock:
+    """One result exactly as the model will see it. ``evidence`` is the host's typed dependency block for a `DEPS:` result, which the
+    host binds at dispatch (Plan 12.17 Task 4); None for an index result. Retention keeps or drops whole blocks by their encoded
+    length, never by finding marker text in what a tool returned."""
+
+    text: str
+    evidence: object | None = None
+
+    @property
+    def size(self) -> int:
+        return len(self.text.encode("utf-8"))
+
+
+@dataclass(frozen=True)
 class IndexRound:
-    envelope: str
+    blocks: tuple[IndexBlock, ...]
     calls: tuple[AgentToolCall, ...]
     novel: bool
+
+    @property
+    def envelope(self) -> str:
+        return render_blocks(self.blocks)
 
 
 def _parameters(request: IndexToolRequest) -> dict[str, Any]:
@@ -62,7 +80,7 @@ def run_index_tools(
     run_id: str = "",
     session_id: str | None = None,
 ) -> IndexRound:
-    blocks: list[str] = []
+    blocks: list[IndexBlock] = []
     calls: list[AgentToolCall] = []
     novel = False
     for request in requests:
@@ -71,7 +89,9 @@ def run_index_tools(
         key = (request.tool, request.argument)
         if key in memory.seen_requests:
             blocks.append(
-                f"INDEX_TOOL {request.tool} {request.argument}\nThis exact request was already answered earlier in this turn.\nEND_INDEX_TOOL\n"
+                IndexBlock(
+                    f"INDEX_TOOL {request.tool} {request.argument}\nThis exact request was already answered earlier in this turn.\nEND_INDEX_TOOL\n"
+                )
             )
             continue
         memory.seen_requests.add(key)
@@ -80,8 +100,12 @@ def run_index_tools(
         if memory.on_tool is not None:
             memory.on_tool(call_id, "started", request.tool, request.argument, "")
         started = time.monotonic()
+        evidence: object | None = None
         try:
-            text, call, reason = toolbox.index_tool(request, memory.tools)
+            if request.tool == "DEPS":
+                text, call, reason, evidence = _dependency_tool(request, memory, toolbox)
+            else:
+                text, call, reason = toolbox.index_tool(request, memory.tools)
         except PermissionError as refused:
             reason = str(refused)
             text = f"Refused: {refused}"
@@ -110,15 +134,44 @@ def run_index_tools(
                 )
             )
         calls.append(call)
-        blocks.append(f"INDEX_TOOL {request.tool} {request.argument}\n{text}\nEND_INDEX_TOOL\n")
-    return IndexRound("".join(blocks), tuple(calls), novel)
+        blocks.append(IndexBlock(f"INDEX_TOOL {request.tool} {request.argument}\n{text}\nEND_INDEX_TOOL\n", evidence))
+    return IndexRound(tuple(blocks), tuple(calls), novel)
 
 
-def keep_newest(envelope: str) -> str:
-    """Earlier results give way to later ones, as whole blocks, so the evidence stays bounded."""
-    data = envelope.encode("utf-8")
-    if len(data) <= MAX_INDEX_EVIDENCE_BYTES:
-        return envelope
-    tail = data[-MAX_INDEX_EVIDENCE_BYTES:].decode("utf-8", errors="ignore")
-    start = tail.find("INDEX_TOOL ")
-    return tail[start:] if start >= 0 else ""
+def _dependency_tool(
+    request: IndexToolRequest, memory: IndexedTurn, toolbox: AgentToolbox
+) -> tuple[str, AgentToolCall, str, object | None]:
+    """A `DEPS:` line runs on the turn's dependency evidence (Plan 12.17 Task 4): read-only, through the dependency client's own
+    PUBLIC_METADATA guard and the file policy; an unindexed or disabled turn has none, and the line is refused."""
+    dependencies = getattr(memory, "dependencies", None)
+    if dependencies is None:
+        raise PermissionError("dependency evidence is not available in this session")
+    text, evidence = dependencies.run(request.argument)
+    allowed = evidence is not None
+    call = AgentToolCall(
+        tool_name=toolbox.index_tool_name(request),
+        summary=f"DEPS {request.argument[:80]}: " + ("ok" if allowed else "refused"),
+        authorization_outcome="ALLOW" if allowed else "BLOCK",
+    )
+    return text, call, "allow.public_metadata.fixed_route" if allowed else "dependency.refused", evidence
+
+
+def render_blocks(blocks: Sequence[IndexBlock]) -> str:
+    return "".join(block.text for block in blocks)
+
+
+def keep_newest(blocks: Sequence[IndexBlock]) -> tuple[IndexBlock, ...]:
+    """Earlier results give way to later ones, as whole blocks counted by their encoded length, so the evidence stays bounded."""
+    kept: list[IndexBlock] = []
+    total = 0
+    for block in reversed(blocks):
+        if total + block.size > MAX_INDEX_EVIDENCE_BYTES:
+            break
+        kept.append(block)
+        total += block.size
+    return tuple(reversed(kept))
+
+
+def dependency_evidence(blocks: Sequence[IndexBlock]) -> list[object]:
+    """The typed dependency blocks among the retained results, in order: what a dispatch of these results sends."""
+    return [block.evidence for block in blocks if block.evidence is not None]

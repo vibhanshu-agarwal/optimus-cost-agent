@@ -20,7 +20,8 @@ import hashlib
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import UTC, date, datetime
+from importlib import resources
 from typing import Any
 
 from context_engine.dependency import ClosureResult, ClosureSession, FrontierStop, Inventory, ModelUnavailable
@@ -46,6 +47,7 @@ from context_engine.dependency_evidence import (
     facts_result,
     failed,
     inventory_result,
+    load_support,
     lookup_result,
     official_trains,
     outcome_from_slot,
@@ -66,6 +68,7 @@ from context_engine.maven_model import (
 )
 from context_engine.maven_workspace import WorkspaceSelection, WorkspaceUnavailable, select_module
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
+from optimus.context.dependency_turn import DependencyTurn, verify_receipt
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose
 from optimus.guardrails.permissions import ExecutionMode
 from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE
@@ -113,6 +116,17 @@ class _Reads:
     failed: dict[Coordinate, str] = field(default_factory=dict)
 
 
+def packaged_support() -> tuple[SupportRow, ...] | str:
+    """The packaged official Spring support snapshot, loaded strictly; a damaged one is its stable reason, and advice says so."""
+    try:
+        data = resources.files("optimus_gateway").joinpath("dependency_sources/spring_support.json").read_bytes()
+        return load_support(data)
+    except EvidenceInvalid as error:
+        return error.reason
+    except OSError:
+        return "support_snapshot_missing"
+
+
 class DependencyService:
     """One launch's service: built beside the authenticated client and the workspace's file policy."""
 
@@ -123,8 +137,9 @@ class DependencyService:
         policy: FilePolicy,
         support: tuple[SupportRow, ...] | str,
         today: Callable[[], date],
+        now: Callable[[], datetime] = lambda: datetime.now(tz=UTC),
     ) -> None:
-        self._client, self._policy, self._support, self._today = client, policy, support, today
+        self._client, self._policy, self._support, self._today, self._now = client, policy, support, today, now
 
     def start(self, *, session_id: str | None, mode: ExecutionMode, outer_deadline: float | None = None) -> DependencySession | str:
         """Open one run (a turn or a `/deps` command), or the fixed reason the surface is off; nothing is sent then."""
@@ -133,6 +148,21 @@ class DependencyService:
         except DependencyStop as stop:
             return stop.reason
         return DependencySession(run, workspace_reader(self._policy), self._support, self._today(), self._client)
+
+    @property
+    def policy_digest(self) -> str:
+        """The launch's normalized dependency policy, as a receipt binds it: a changed policy means fresh planning."""
+        policy = self._client.policy
+        projection = policy.projection() if policy is not None else "off"
+        return hashlib.sha256(projection.encode("utf-8")).hexdigest()
+
+    def turn(self, *, session_id: str | None, mode: ExecutionMode) -> DependencyTurn:
+        """One indexed turn's dependency evidence; its run opens only when the turn needs one (Task 4)."""
+        return DependencyTurn(start=lambda: self.start(session_id=session_id, mode=mode), policy_digest=self.policy_digest, now=self._now)
+
+    def verify(self, receipt: str) -> str | None:
+        """The offline approval check of a stored plan's receipt: no Gateway call (Task 4, A2)."""
+        return verify_receipt(receipt, read=workspace_reader(self._policy), policy_digest=self.policy_digest, now=self._now())
 
 
 class DependencySession:
@@ -151,6 +181,8 @@ class DependencySession:
         self._reads = _Reads()
         self._estimates: dict[tuple[str | None, frozenset[str]], Estimate | OperationResult] = {}
         self._registered: set[Coordinate] = set()
+        # every module selection's file reads, by selector, for the approval receipt (Task 4); kept even when nothing is selected
+        self.selection_reads: dict[str | None, Mapping[str, str]] = {}
 
     # --- the estimate -----------------------------------------------------------------------------------------------
 
@@ -162,6 +194,7 @@ class DependencySession:
 
     def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:
         selection = select_module(self._read_file, selector)
+        self.selection_reads[selector] = selection.reads
         if selection.status != "selected" or selection.module is None:
             return failed(
                 "inventory", selection.reason or "module_unavailable", options=selection.options if selection.status == "ambiguous" else ()

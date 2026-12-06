@@ -217,6 +217,7 @@ async def test_a_lost_gateway_refuses_a_prompt_through_configured_ndjson(listene
             redis_runtime=None,
             telemetry_writer=None,
             attempt_observer=None,
+            dependency_service=None,
         ),
     )
     monkeypatch.setattr(bootstrap, "build_client_mcp_runtime", lambda **_: None)

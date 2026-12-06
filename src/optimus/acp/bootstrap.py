@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -20,7 +21,9 @@ from optimus.agent.defaults import resolve_agent_model
 from optimus.agent.runner import AgentRunner
 from optimus.config.gateway import OptimusGatewaySettings
 from optimus.context.dependency_client import DependencyClient
+from optimus.context.dependency_service import DependencyService, packaged_support
 from optimus.gateway.client import GatewayClient
+from optimus.guardrails.file_policy import FilePolicy
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.redis.runtime import RedisRuntime
 from optimus.runtime.frozen_exception import frozen_exception
@@ -151,6 +154,12 @@ def build_agent_harness_runtime(
             public_metadata_enabled=isinstance(dependency_binding, LaunchBinding),
         )
         dependency_client = DependencyClient(binding=dependency_binding, settings=settings, guard=guard)
+        # Plan 12.17 Task 4: one service per launch, beside the authenticated client and this workspace's file policy
+        dependency_service = (
+            DependencyService(client=dependency_client, policy=FilePolicy(resolved_workspace), support=packaged_support(), today=date.today)
+            if isinstance(dependency_binding, LaunchBinding)
+            else None
+        )
         gateway_client = _build_gateway_client(settings=settings, timeout_seconds=gateway_timeout_seconds, durable_capture=durable_capture)
         state_store = redis_runtime.sync_state_store()
         # Plan 11.5, Task 5: one fanout writes every telemetry event to the local
@@ -191,6 +200,7 @@ def build_agent_harness_runtime(
             workspace_context_observer=log_workspace_context_result,
             planning_progress_observer=log_planning_replan_event,
             provider_attempt_observer=attempt_observer,
+            dependency_verifier=None if dependency_service is None else dependency_service.verify,
         )
     except BaseException as exc:
         _rollback_redis_runtime(redis_runtime, exc)
@@ -201,6 +211,7 @@ def build_agent_harness_runtime(
         telemetry_writer=telemetry_writer,
         attempt_observer=attempt_observer,
         dependency_client=dependency_client,
+        dependency_service=dependency_service,
     )
 
 
@@ -399,6 +410,7 @@ def build_configured_server(
             durable_capture=durable_capture,
             usage_reports=_usage_reports(settings, durable_capture),
             borrowed_gateway_check=borrowed_gateway_check,
+            dependency_service=harness.dependency_service,
         )
     except BaseException as exc:
         # Composition failed after the harness (and possibly the client-MCP runtime)

@@ -158,7 +158,7 @@ def test_the_stored_plan_keeps_its_cost_completeness_and_attempts(tmp_path):
 
     record = store.load_plan(run_id="s:1", plan_hash=planned.plan_hash)
 
-    assert record.record_version == 3  # #711: stored with quoted directive paths
+    assert record.record_version == 4  # #711 quoted directive paths, and Plan 12.17's dependency fields
     assert record.cost_complete is True and record.gateway_request_ids == ("gw-1",)
 
 
@@ -191,7 +191,8 @@ def test_a_legacy_record_without_completeness_is_unverified_never_complete():
 def test_applying_a_legacy_plan_reports_its_cost_as_unverified(tmp_path):
     runner, _, store, planned, approval = _plan_and_apply(tmp_path)
     record = store.load_plan(run_id="s:1", plan_hash=planned.plan_hash)
-    store.save_plan(record.model_copy(update={"cost_complete": None, "record_version": 1}))
+    legacy = {"cost_complete": None, "record_version": 1, "dependency_bound": None, "dependency_receipt": None}
+    store.save_plan(record.model_copy(update=legacy))
 
     applied = runner.run(_request(tmp_path, ExecutionMode.AGENT, approval=approval))
 

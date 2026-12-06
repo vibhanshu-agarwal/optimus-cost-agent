@@ -1,0 +1,251 @@
+"""Plan 12.17 Task 4: dependency evidence through the real runner, the real memory turn and the real service over the loopback
+Gateway. A1: indexed Chat and Agent get the `DEPS:` grammar and, for a dependency question, the automatic section. A2: a plan made on
+dependency evidence is stored as version 4 with its receipt and applied only through ordinary stored-plan approval, after an offline
+check. O1: the host's notices follow a Chat answer whatever it says."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus
+from optimus.agent.runner import AgentRunner
+from optimus.agent.state_store import (
+    DEPENDENCY_RECEIPT_RECORD_VERSION,
+    NO_DEPENDENCY_RECEIPT,
+    InMemoryAgentStateStore,
+    _record_from_mapping,
+    _record_to_mapping,
+)
+from optimus.runtime.modes import ExecutionMode
+from tests.unit.context import test_memory_tools_and_turns as mt
+from tests.unit.context.test_dependency_service import APP, World, controls, dep, pom, world
+from tests.unit.context.test_dependency_turn import CONTEXT, service
+
+PLAN = "WRITE pkg/a.py\nVALUE = 2\n"
+TASK = "Bump org.x:a and set VALUE"  # names no dependency intent: only DEPS lines bind
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_text("VALUE = 1\n", encoding="utf-8", newline="\n")
+    (tmp_path / "pom.xml").write_bytes(APP)
+    return tmp_path
+
+
+class _Planned:
+    def __init__(self, world: World, root: Path, replies: list[str], *, task: str = TASK, mode: ExecutionMode = ExecutionMode.AGENT):
+        self.world, self.root = world, root
+        self.service = service(world, root)
+        self.turn = mt._session(root, mt._Storage()).turn()
+        self.turn.dependencies = self.service.turn(session_id="s", mode=mode)
+        self.turn.dependencies.prepare(task)  # the host's automatic phase, before planning
+        self.gateway = mt._Gateway(replies)
+        self.store = InMemoryAgentStateStore()
+        self.runner = AgentRunner(gateway_client=self.gateway, model="m", state_store=self.store, dependency_verifier=self.service.verify)
+        self.request = AgentRunRequest(
+            run_id="run-1", session_id="s", task=task, execution_mode=mode, workspace_root=root, context_digest=CONTEXT
+        )
+        self.result = self.runner.run(self.request, context_packer=mt._Packer(self.turn))
+        self.turn.dependencies.cancel()  # the turn's run is over before the person answers
+
+    def record(self) -> Any:
+        return self.store.load_plan(run_id="run-1", plan_hash=self.result.plan_hash)
+
+    def approval(self, **changes: Any) -> AgentApproval:
+        fields = dict(
+            approved=True,
+            approval_id="approval-1",
+            plan_hash=self.result.plan_hash,
+            record_version=self.result.record_version,
+            dependency_receipt_id=self.result.dependency_receipt_id,
+        )
+        return AgentApproval(**{**fields, **changes})
+
+    def apply(self, *, digest: str | None = None, **approval: Any) -> Any:
+        update = {"context_digest": self.result.context_digest if digest is None else digest, "approval": self.approval(**approval)}
+        return self.runner.run(self.request.model_copy(update=update))
+
+    def written(self) -> bool:
+        return (self.root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+
+
+@pytest.fixture
+def online() -> Iterator[World]:
+    yield from world(controls())
+
+
+def test_a_bound_plan_is_stored_as_version_4_with_its_receipt_and_final_digest(online: World, root: Path) -> None:
+    planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    assert planned.result.status is AgentRunStatus.AWAITING_APPROVAL
+    record = planned.record()
+    assert record.record_version == DEPENDENCY_RECEIPT_RECORD_VERSION and record.dependency_bound is True
+    receipt = json.loads(record.dependency_receipt)
+    assert [entry["operation"] for entry in receipt["blocks"].values()] == ["why"]
+    assert record.context_digest == planned.result.context_digest != CONTEXT
+    assert [call.tool_name for call in planned.result.tool_calls] == ["index_deps"]
+    assert planned.result.tool_calls[0].summary == "DEPS why org.x:a: ok"
+    # A1: the planner saw the grammar, then the result in its next request
+    assert "DEPS: " in planned.gateway.inputs[0] and "dep org.x:a:1" not in planned.gateway.inputs[0]
+    assert "org.x:a:1" in planned.gateway.inputs[1]
+    # the same record survives the Redis mapping
+    assert _record_from_mapping(_record_to_mapping(record)) == record
+
+
+def test_an_unchanged_plan_applies_after_the_run_ended_with_no_gateway_call(online: World, root: Path) -> None:
+    planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    sent, calls = len(online.sent()), len(planned.gateway.inputs)
+    result = planned.apply()
+    assert result.status is AgentRunStatus.COMPLETED and planned.written()
+    assert len(online.sent()) == sent and len(planned.gateway.inputs) == calls
+
+
+def test_a_late_deps_result_is_bound_and_a_change_to_its_input_while_permission_is_pending_refuses(online: World, root: Path) -> None:
+    planned = _Planned(online, root, ["LIST .", "DEPS: why org.x:a", PLAN])
+    assert len(json.loads(planned.record().dependency_receipt)["blocks"]) == 1
+    (root / "pom.xml").write_bytes(pom("com.acme:app:1", deps=dep("org.x:a:2")))
+    result = planned.apply()
+    assert result.stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and "dependency.input_changed" in result.output_text
+    assert result.mutation_count == 0 and not planned.written()
+
+
+def test_a_dispatched_automatic_section_is_bound_too(online: World, root: Path) -> None:
+    planned = _Planned(online, root, [PLAN], task="Which dependencies does the app need bumped? Then set VALUE")
+    assert planned.turn.dependencies.section_text and planned.turn.dependencies.section_text in planned.gateway.inputs[0]
+    assert [entry["phase"] for entry in json.loads(planned.record().dependency_receipt)["blocks"].values()] == ["automatic"]
+    (root / "pom.xml").write_bytes(pom("com.acme:app:1"))
+    assert planned.apply().stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
+
+
+def test_an_input_only_an_unsent_result_read_never_refuses(online: World, root: Path) -> None:
+    planned = _Planned(online, root, ["DEPS: lookup org.x:a", PLAN])
+    (root / "pom.xml").write_bytes(pom("com.acme:app:1"))
+    assert planned.apply().status is AgentRunStatus.COMPLETED and planned.written()
+
+
+def test_a_plan_with_no_dependency_evidence_is_version_4_unbound_and_applies(online: World, root: Path) -> None:
+    planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
+    record = planned.record()
+    assert (record.record_version, record.dependency_bound, record.dependency_receipt) == (4, False, NO_DEPENDENCY_RECEIPT)
+    assert planned.result.dependency_receipt_id is None and planned.result.context_digest == CONTEXT
+    assert online.sent() == []
+    assert planned.apply().status is AgentRunStatus.COMPLETED and planned.written()
+
+
+def test_a_receipt_that_could_not_be_produced_stops_application(online: World, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from optimus.context import dependency_turn
+
+    def fault(self: Any) -> dict[str, Any]:
+        raise RuntimeError("producer fault")
+
+    monkeypatch.setattr(dependency_turn.EvidenceBlock, "receipt_entry", fault)
+    planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    record = planned.record()
+    assert record.dependency_bound is True and record.dependency_receipt is None  # bound, and no receipt could be made
+    result = planned.apply()
+    assert "dependency.receipt_missing" in result.output_text and not planned.written()
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"record_version": 0}, "dependency.record_version"),
+        ({"record_version": 3}, "dependency.record_version"),
+        ({"dependency_bound": None}, "dependency.flag_missing"),
+        ({"dependency_receipt": None}, "dependency.receipt_missing"),
+        ({"dependency_receipt": NO_DEPENDENCY_RECEIPT}, "dependency.receipt_missing"),
+        ({"dependency_bound": False}, "dependency.receipt_invalid"),
+    ],
+)
+def test_a_damaged_stored_record_stops_application(online: World, root: Path, change: dict[str, Any], reason: str) -> None:
+    planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    planned.store.save_plan(planned.record().model_copy(update=change))
+    result = planned.apply()
+    assert result.stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and reason in result.output_text and not planned.written()
+
+
+@pytest.mark.parametrize(
+    ("approval", "reason"),
+    [
+        ({"dependency_receipt_id": "0" * 64}, "dependency.receipt_mismatch"),
+        ({"dependency_receipt_id": None}, "dependency.receipt_mismatch"),
+        ({"record_version": 3}, "dependency.record_version"),
+    ],
+)
+def test_an_approval_that_does_not_carry_the_held_binding_stops(online: World, root: Path, approval: dict[str, Any], reason: str) -> None:
+    planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    result = planned.apply(**approval)
+    assert reason in result.output_text and not planned.written()
+
+
+def test_the_pre_planning_digest_never_matches_a_bound_plan(online: World, root: Path) -> None:
+    planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    assert planned.apply(digest=CONTEXT).stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED" and not planned.written()
+
+
+def test_a_bound_plan_without_a_verifier_never_applies(online: World, root: Path) -> None:
+    planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    planned.runner._dependency_verifier = None  # noqa: SLF001 - a launch that bound no dependency service
+    assert "dependency.verifier_unavailable" in planned.apply().output_text and not planned.written()
+
+
+def test_the_bound_inputs_are_checked_again_at_mutation_admission(online: World, root: Path) -> None:
+    planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    answers = iter([None, "dependency.input_changed"])
+    planned.runner._dependency_verifier = lambda receipt: next(answers)  # noqa: SLF001 - the second check sees a change
+    result = planned.apply()
+    assert result.stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
+
+
+def test_a_legacy_plan_still_applies(online: World, root: Path) -> None:
+    planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
+    legacy = planned.record().model_copy(update={"record_version": 3, "dependency_bound": None, "dependency_receipt": None})
+    planned.store.save_plan(legacy)
+    mapping = _record_to_mapping(legacy)
+    assert "dependency_bound" not in mapping and _record_from_mapping(mapping).record_version == 3
+    assert planned.apply(record_version=None).status is AgentRunStatus.COMPLETED and planned.written()
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda m: m.pop("record_version"),
+        lambda m: m.update(record_version="4x"),
+        lambda m: m.update(record_version="04"),
+        lambda m: m.pop("dependency_bound"),
+        lambda m: m.update(dependency_bound="yes"),
+    ],
+)
+def test_a_dependency_era_mapping_with_a_missing_or_malformed_version_or_flag_reads_as_version_0(
+    online: World, root: Path, damage: Any
+) -> None:
+    planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    mapping = _record_to_mapping(planned.record())
+    damage(mapping)
+    record = _record_from_mapping(mapping)
+    assert record.record_version == 0
+    planned.store.save_plan(record)
+    assert planned.apply().stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
+
+
+def test_chat_shows_the_host_notices_whatever_the_answer_says(online: World, root: Path) -> None:
+    planned = _Planned(online, root, ["DEPS: advisories", "Nothing to worry about."], task="Any advisories?", mode=ExecutionMode.CHAT)
+    answer = planned.result.output_text
+    assert answer.startswith("Nothing to worry about.\n\n")
+    notes = planned.turn.dependencies.notices()
+    assert notes and answer.endswith("\n".join(notes))
+    assert [call.tool_name for call in planned.result.tool_calls] == ["index_deps"]
+
+
+def test_without_the_surface_neither_prompt_offers_deps(root: Path) -> None:
+    turn = mt._session(root, mt._Storage()).turn()
+    for mode in (ExecutionMode.CHAT, ExecutionMode.AGENT):
+        gateway = mt._Gateway(["REFUSE: no"] if mode is ExecutionMode.AGENT else ["Fine."])
+        request = AgentRunRequest(run_id="run-1", session_id="s", task="Which dependencies?", execution_mode=mode, workspace_root=root)
+        AgentRunner(gateway_client=gateway, model="m").run(request, context_packer=mt._Packer(turn))
+        assert "DEPS: " not in gateway.inputs[0]

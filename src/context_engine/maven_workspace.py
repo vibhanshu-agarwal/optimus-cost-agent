@@ -14,10 +14,11 @@ relationship is a frontier stop with its own reason.
 
 from __future__ import annotations
 
+import hashlib
 import posixpath
 from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from context_engine.maven_model import Coordinate, CoordinateRejected, PomModel, PomRejected, coordinate, project_pom
@@ -53,6 +54,9 @@ class WorkspaceSelection:
     descriptors: Mapping[Coordinate, bytes]  # every readable workspace module and local parent: never looked up publicly
     options: tuple[str, ...]  # eligible selectors, when the caller must choose or chose one that is not admitted
     stops: tuple[tuple[str, str], ...]  # (relative path, reason) for each workspace file that could not be used
+    # every workspace file the selection read: its content sha256, or "reason:<code>" (missing, denied...). The same bytes give the
+    # same selection, so an approval receipt binds these and nothing else (Plan 12.17 Task 4, A2)
+    reads: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def reactor(self) -> frozenset[Coordinate]:
@@ -99,6 +103,12 @@ class _Scan:
         self.read = read
         self.files: dict[str, tuple[bytes, PomModel] | str] = {}  # path -> (bytes, model) or reason
 
+    def digests(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for path, entry in self.files.items():
+            out[path] = f"reason:{entry}" if isinstance(entry, str) else hashlib.sha256(entry[0]).hexdigest()
+        return out
+
     def load(self, path: str) -> tuple[bytes, PomModel] | str:
         if path not in self.files:
             try:
@@ -143,6 +153,10 @@ class _Scan:
 def select_module(read: WorkspaceReader, selector: str | None = None) -> WorkspaceSelection:
     """Read the workspace's root POM and declared modules and select one module, or say why none is selected."""
     scan = _Scan(read)
+    return replace(_select(scan, selector), reads=scan.digests())
+
+
+def _select(scan: _Scan, selector: str | None) -> WorkspaceSelection:
     root = scan.load(ROOT_POM)
     if isinstance(root, str):
         return WorkspaceSelection("unavailable", f"root_{root}", None, (), {}, (), ((ROOT_POM, root),))

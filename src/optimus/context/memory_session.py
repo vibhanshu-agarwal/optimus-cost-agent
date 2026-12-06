@@ -667,6 +667,7 @@ class MemoryTurn:
         self.on_tool: Callable[[str, str, str, str], None] | None = None  # the host's live tool cards
         self.read_buffer: Callable[[str], str | None] | None = None  # set only when the client advertised it can read its own buffers
         self.seen_requests: set[tuple[str, str]] = set()
+        self.dependencies: Any = None  # Plan 12.17 Task 4: the host's DependencyTurn, on an indexed Chat or Agent turn with the surface on
 
     def repo_map(self) -> str:
         return self._session.repo_map(self._scope)
@@ -695,6 +696,13 @@ class MemoryTurn:
         policy = self._session.policy
         policy.forget_ignore_files()
         budget, target, legacy = pack_limits(pack_budget, usable_input_tokens)
+        if self.dependencies is not None:
+            # Plan 12.17 Task 4: the automatic dependency section is rendered once, within the smaller of its own caps and this
+            # allowance, and charged once here; the whole-request guard then sees it in every request it fits.
+            charge = self.dependencies.fit_section(estimate, budget)
+            budget = max(budget - charge, 0)
+            target = None if target is None else max(target - charge, 0)
+            legacy = None if legacy is None else max(legacy - charge, 0)
         chosen = pack_budget or BudgetPolicy("legacy", budget, None)  # the policy this turn was prepared with, recorded on every manifest
         with self._session.foreground():
             named = extract_file_references(

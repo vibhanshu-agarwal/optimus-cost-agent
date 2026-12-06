@@ -82,8 +82,10 @@ TEST_DIRECTIVE = re.compile(r"^TEST[ \t]+(.+)$")
 _MCP_LIST_DIRECTIVE = re.compile(r"^MCP_LIST[ \t]+(\S+)[ \t]*$")
 _MCP_CALL_DIRECTIVE = re.compile(r"^MCP_CALL[ \t]+(\S+)[ \t]+(\S+)[ \t]+(\{.*\})[ \t]*$")
 _INDEX_TOOL_LINE = re.compile(
-    rf"^(?:(SEARCH)[ \t]+(\S.*?)|(OUTLINE|SYMBOLS|LIST)[ \t]+(\S+)|(OUTLINE|LIST)[ \t]+{QUOTED_PATH})[ \t]*$"  # #711
+    rf"^(?:(SEARCH)[ \t]+(\S.*?)|(OUTLINE|SYMBOLS|LIST)[ \t]+(\S+)|(OUTLINE|LIST)[ \t]+{QUOTED_PATH}"  # #711
+    r"|(DEPS):[ \t]+(\S.*?))[ \t]*$"  # Plan 12.17 Task 4: a read-only dependency operation, in the same four-line batch
 )
+MAX_DEPS_LINE_BYTES = 512
 MAX_INDEX_TOOL_LINES = 4
 _SHELL_METACHARACTERS = re.compile(r"[;|&`$<>]|&&|\|\||\$\(")
 _ABSOLUTE_PATH = re.compile(r"^[A-Za-z]:[\\/]|^/")
@@ -164,8 +166,13 @@ def parse_index_tool_reply(text: str) -> tuple[IndexToolRequest, ...] | None:
         match = _INDEX_TOOL_LINE.match(line)
         if match is None:
             return None
+        if match.group(7) and len(line.encode("utf-8")) > MAX_DEPS_LINE_BYTES:
+            return None  # an over-long dependency line is not a request
         requests.append(
-            IndexToolRequest(match.group(1) or match.group(3) or match.group(5), match.group(2) or match.group(4) or match.group(6))
+            IndexToolRequest(
+                match.group(1) or match.group(3) or match.group(5) or match.group(7),
+                match.group(2) or match.group(4) or match.group(6) or match.group(8),
+            )
         )
     # #583: the argument reaches the tool card, the call summary and the model's next request, so the path rule
     # applies to it, raised only once the whole reply is tool lines.

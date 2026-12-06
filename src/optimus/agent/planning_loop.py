@@ -44,7 +44,7 @@ from optimus.agent.directives import (
     unsafe_path_text,
     windows_path_shape,
 )
-from optimus.agent.index_turn import MAX_INDEX_ROUNDS, keep_newest, run_index_tools
+from optimus.agent.index_turn import MAX_INDEX_ROUNDS, IndexBlock, dependency_evidence, keep_newest, render_blocks, run_index_tools
 from optimus.agent.models import PLANNING_ANSWERED, AgentMcpToolOutput, AgentToolCall, ContextPacker
 from optimus.agent.operation_control import TurnOperationControl
 from optimus.agent.prompts import build_multi_turn_planner_input, format_mcp_evidence_envelope, indexed_planner_prefix
@@ -1491,7 +1491,10 @@ class _PlanningIterationRunner:
         self._mcp_tool_calls: list[AgentToolCall] = []
         self._memory = getattr(context_packer, "memory", None)  # Plan 12.10: the turn's context index, when it has one
         self._index_rounds = 0
+        self._index_blocks: tuple[IndexBlock, ...] = ()
         self._index_results = ""
+        # Plan 12.17 Task 4: the turn's dependency evidence (automatic section, DEPS: results, dispatch latch), when it has any
+        self._dependencies = getattr(self._memory, "dependencies", None)
         self._gateway_request_ids: list[str] = []
         self._total_cost_usd = Decimal("0")
         self._cost_complete = True
@@ -1849,6 +1852,11 @@ class _PlanningIterationRunner:
             elif self._route_binder is not None:
                 # Release supplement V1: without an engine, the request meter reads the bound route's capacity.
                 self._route_binder.record_dispatch(prompt, planning_round=planning_turn, attempt=wire_attempt)
+            if self._dependencies is not None:
+                # Plan 12.17 Task 4: the typed dependency blocks this request carries are bound now, whatever follows
+                self._dependencies.dispatched(
+                    planning_round=planning_turn, attempt=wire_attempt, blocks=dependency_evidence(self._index_blocks)
+                )
             metadata: dict[str, Any] = {
                 "run_id": self._run_id,
                 "session_id": self._session_id,
@@ -2008,6 +2016,8 @@ class _PlanningIterationRunner:
                 index_results=self._index_results,
                 index_tools_enabled=self._index_tools_open(),
                 memory_context=self._memory_context,
+                dependency_context="" if self._dependencies is None else self._dependencies.section_text,
+                deps_enabled=self._dependencies is not None,
                 initial_workspace_context=self._initial_workspace_context if planning_turn == 1 else "",
                 # The sizes stay until the first guarded read: a turn that read nothing still needs
                 # them to size its re-read (#388). The raw context stays turn-1-only (Plan 9.87).
@@ -2070,7 +2080,12 @@ class _PlanningIterationRunner:
             stable_prefix = (
                 ""
                 if self._memory is None
-                else indexed_planner_prefix(repo_map=repo_map, tools_enabled=self._index_tools_open(), evidence_limits=evidence_limits)
+                else indexed_planner_prefix(
+                    repo_map=repo_map,
+                    tools_enabled=self._index_tools_open(),
+                    evidence_limits=evidence_limits,
+                    deps_enabled=self._dependencies is not None,
+                )
             )
             response, attempt_cost = self._invoke_planning_gateway(planning_turn=planning_turn, prompt=prompt, stable_prefix=stable_prefix)
         except _PlanningGatewayInvocationError as exc:
@@ -2280,7 +2295,8 @@ class _PlanningIterationRunner:
                 session_id=self._session_id,
             )
             self._mcp_tool_calls.extend(ran.calls)
-            self._index_results = keep_newest(self._index_results + ran.envelope)
+            self._index_blocks = keep_newest(self._index_blocks + ran.blocks)
+            self._index_results = render_blocks(self._index_blocks)
             self._current_reads = ()  # as for MCP evidence: raw ranges are visible for the turn after they were read
             return self._observed(
                 IterationOutcome(

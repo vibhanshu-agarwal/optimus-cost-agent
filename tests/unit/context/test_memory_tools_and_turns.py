@@ -21,7 +21,7 @@ from context_engine.index_worker import StorageRefusedError, StorageUnavailableE
 from context_engine.retrieval import CatalogueFile, Hit, Retriever
 from optimus.acp.trusted_paths import TrustedPathError
 from optimus.agent.directives import AgentDirectivePathError, IndexToolRequest, parse_index_tool_reply
-from optimus.agent.index_turn import MAX_INDEX_ROUNDS, keep_newest, run_index_tools
+from optimus.agent.index_turn import MAX_INDEX_ROUNDS, IndexBlock, keep_newest, render_blocks, run_index_tools
 from optimus.agent.models import AgentRunRequest, AgentRunStatus
 from optimus.agent.prompts import (
     build_agent_planner_input,
@@ -370,10 +370,13 @@ def test_a_cancel_stops_further_tools(workspace):
 
 
 def test_evidence_keeps_the_newest_whole_blocks():
-    blocks = "".join(f"INDEX_TOOL LIST {i}\n{'x' * 4000}\nEND_INDEX_TOOL\n" for i in range(20))
+    # Plan 12.17 Task 4: retention is structural, so a kept block keeps its typed evidence with it
+    blocks = tuple(IndexBlock(f"INDEX_TOOL LIST {i}\n{'x' * 4000}\nEND_INDEX_TOOL\n", evidence=i) for i in range(20))
     kept = keep_newest(blocks)
-    assert len(kept.encode("utf-8")) <= 32 * 1024
-    assert kept.startswith("INDEX_TOOL LIST ") and kept.rstrip().endswith("END_INDEX_TOOL") and "LIST 19" in kept and "LIST 0\n" not in kept
+    text = render_blocks(kept)
+    assert len(text.encode("utf-8")) <= 32 * 1024
+    assert text.startswith("INDEX_TOOL LIST ") and text.rstrip().endswith("END_INDEX_TOOL") and "LIST 19" in text and "LIST 0\n" not in text
+    assert kept == blocks[-len(kept) :] and [block.evidence for block in kept] == list(range(20 - len(kept), 20))
 
 
 # --- a turn's context -----------------------------------------------------------------------------

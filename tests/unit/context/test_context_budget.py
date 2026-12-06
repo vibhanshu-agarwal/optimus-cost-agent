@@ -243,6 +243,7 @@ def test_the_memory_turns_assemble_passes_the_target_to_retrieval(monkeypatch, t
         },
     )()
     turn._scope = None  # noqa: SLF001
+    turn.dependencies = None  # Plan 12.17 Task 4: no dependency surface on this turn
     turn._capture_buffers = lambda _r: None  # noqa: SLF001
 
     def retrieve(text, required, estimate, budget, task, target=None, overview_path=None, legacy=None):

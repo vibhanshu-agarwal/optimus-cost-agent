@@ -708,8 +708,10 @@ class AcpStreamServer:
         durable_capture: Any | None = None,
         usage_reports: Any | None = None,
         borrowed_gateway_check: Callable[[], bool] | None = None,
+        dependency_service: Any | None = None,
     ) -> None:
         self._borrowed_gateway_check = borrowed_gateway_check
+        self._dependency_service = dependency_service  # Plan 12.17 Task 4: handed to every session adapter
         self._dispatcher = dispatcher or JsonRpcDispatcher()
         self._durable_capture = durable_capture  # Plan 12.8: each session's settlement appends to it
         self._usage_reports = usage_reports  # Plan 12.9: the `/savings` source; None leaves it unadvertised
@@ -1064,6 +1066,7 @@ class AcpStreamServer:
             session_retention_policy=self._session_retention_policy,
             usage_reports=self._usage_reports,
             borrowed_gateway_check=self._borrowed_gateway_check,
+            dependency_service=self._dependency_service,
         )
         limits = self._admission_limits
         message_queue: asyncio.Queue[tuple[dict[str, Any], Reservation, SessionUseLease | None]] = asyncio.Queue(

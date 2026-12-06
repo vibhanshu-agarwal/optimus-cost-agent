@@ -1,0 +1,270 @@
+"""Plan 12.17 Task 4: one turn's dependency evidence through the real service, client and Gateway handler over loopback (controls
+A1's automatic section and `DEPS:` grammar, A2's latch, receipt and offline verifier, D1 and O1)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from context_engine.dependency_evidence import load_support
+from optimus.context.dependency_service import DependencyService, workspace_reader
+from optimus.context.dependency_turn import (
+    SECTION_MAX_BYTES,
+    SECTION_MAX_TOKENS,
+    DependencyTurn,
+    bind_dependency_digest,
+    receipt_id,
+    verify_receipt,
+    wants_dependencies,
+)
+from optimus.guardrails.file_policy import FilePolicy
+from optimus.guardrails.permissions import ExecutionMode
+from optimus_gateway import dependency_routes as dr
+from tests.unit.context.test_dependency_service import TODAY, World, controls, dep, pom, workspace, world
+from tests.unit.optimus_gateway.test_dependency_routes import NOW_MS
+
+NOW = datetime.fromtimestamp(NOW_MS / 1000, tz=UTC)  # the fixture Gateway's wall clock: every observation carries it
+CONTEXT = "c" * 64
+
+
+@pytest.fixture
+def online() -> Iterator[World]:
+    yield from world(controls())
+
+
+def service(world: World, root: Path) -> DependencyService:
+    support = load_support((Path(dr.__file__).parent / "dependency_sources" / "spring_support.json").read_bytes())
+    return DependencyService(client=world.client, policy=FilePolicy(root), support=support, today=lambda: TODAY, now=lambda: NOW)
+
+
+def tokens(text: str) -> int:
+    return len(text) // 4
+
+
+@pytest.mark.parametrize(
+    ("prompt", "wanted"),
+    [
+        ("Which dependencies does the app module have?", True),
+        ("Is Spring Boot 4 supported by the cloud BOM?", True),
+        ("Are there CVEs in the pom?", True),
+        ("deps of this module", True),
+        ("How does dependency injection work in this service?", False),
+        ("Refactor the injected repository", False),
+        ("Rename the helper in pkg/a.py", False),
+    ],
+)
+def test_only_an_explicit_dependency_question_asks_for_metadata(prompt: str, wanted: bool) -> None:
+    assert wants_dependencies(prompt) is wanted
+
+
+def test_a_question_without_dependency_intent_opens_no_run_and_sends_nothing(online: World, tmp_path: Path) -> None:
+    turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
+    turn.prepare("How does dependency injection work here?")
+    assert not turn.started and online.sent() == []
+    assert turn.fit_section(tokens, 10_000) == 0 and turn.section_text == ""
+    assert turn.why_facts()["omitted"] == ("automatic: no_dependency_intent",)
+
+
+def test_the_automatic_section_fits_its_caps_once_and_a_tight_allowance_leaves_it_out(online: World, tmp_path: Path) -> None:
+    svc = service(online, workspace(tmp_path))
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    turn.prepare("Which dependencies does the app have?")
+    charged = turn.fit_section(tokens, 100_000)
+    assert 0 < charged <= SECTION_MAX_TOKENS and charged == tokens(turn.section_text)
+    assert len(turn.section_text.encode("utf-8")) <= SECTION_MAX_BYTES
+    assert "dep org.x:a:1 [compile]" in turn.section_text
+    sent = len(online.sent())
+    assert turn.fit_section(tokens, 100_000) == charged and len(online.sent()) == sent  # rendered once, charged once
+    tight = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    tight.prepare("Which dependencies does the app have?")
+    assert tight.fit_section(tokens, 0) == 0 and tight.section_text == ""
+    assert "automatic: section_does_not_fit" in tight.why_facts()["omitted"]
+
+
+def test_deps_lines_return_typed_blocks_and_a_refused_line_sends_nothing(online: World, tmp_path: Path) -> None:
+    turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
+    text, lookup = turn.run("lookup org.x:a")
+    assert lookup is not None and lookup.operation == "lookup" and lookup.inputs == {} and lookup.text == text
+    _, why = turn.run("why org.x:a")
+    assert why is not None and why.phase == "explicit" and set(why.inputs) == {"pom.xml"} and why.module == "com.acme:app:1"
+    sent = len(online.sent())
+    for argument in ("install org.x:a", "lookup ../etc/passwd", "why org.x:a extra", "diff org.x:a", "why org.x:a prerelease",
+                     "lookup org.x:a module=app", "lookup " + "g" * 121 + ":a", "diff org.x:a " + "1" * 49):  # fmt: skip
+        refused, block = turn.run(argument)
+        assert refused.startswith("Refused: ") and block is None, argument
+    assert len(online.sent()) == sent
+
+
+def test_the_receipt_holds_only_dispatched_blocks_and_is_verified_offline(online: World, tmp_path: Path) -> None:
+    root = workspace(tmp_path)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    _, why = turn.run("why org.x:a")
+    _, lookup = turn.run("lookup org.x:b")  # produced, never sent to a model
+    assert why is not None and lookup is not None
+    turn.dispatched(planning_round=1, attempt=1, blocks=[why])
+    bound, receipt, rid, final = turn.seal(CONTEXT)
+    assert bound and receipt is not None and rid == receipt_id(receipt)
+    assert final == bind_dependency_digest(CONTEXT, rid) and final != CONTEXT
+    data = json.loads(receipt)
+    assert set(data["blocks"]) == {why.digest} and data["dispatches"] == [{"round": 1, "attempt": 1, "blocks": [why.digest]}]
+    assert data["policy"] == svc.policy_digest
+    sent = len(online.sent())
+    turn.cancel()
+    assert svc.verify(receipt) is None and len(online.sent()) == sent  # after the run ended, with no Gateway call
+    (root / "pom.xml").write_bytes(pom("com.acme:app:1", deps=dep("org.x:a:2")))
+    assert svc.verify(receipt) == "dependency.input_changed"
+
+
+def test_an_input_no_dispatched_block_read_never_refuses(online: World, tmp_path: Path) -> None:
+    """The automatic section was left out, so a change to the build file it would have read does not need fresh planning."""
+    root = workspace(tmp_path)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    turn.prepare("Which dependencies does the app have?")
+    assert turn.fit_section(tokens, 0) == 0
+    _, lookup = turn.run("lookup org.x:a")
+    assert lookup is not None
+    turn.dispatched(planning_round=1, attempt=1, blocks=[lookup])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None
+    (root / "pom.xml").write_bytes(pom("com.acme:app:1"))
+    assert svc.verify(receipt) is None
+
+
+def test_evidence_past_its_validity_limit_or_under_another_policy_needs_fresh_planning(online: World, tmp_path: Path) -> None:
+    root = workspace(tmp_path)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    _, advisories = turn.run("advisories")
+    assert advisories is not None
+    turn.dispatched(planning_round=1, attempt=1, blocks=[advisories])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None
+    limits = [s["valid_until"] for b in json.loads(receipt)["blocks"].values() for s in b["sources"]]
+    assert limits == [(NOW + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")]  # OSV's ceiling from when it was observed
+    read = workspace_reader(FilePolicy(root))
+    check = lambda now, policy=svc.policy_digest: verify_receipt(receipt, read=read, policy_digest=policy, now=now)  # noqa: E731
+    assert check(NOW + timedelta(hours=5)) is None
+    assert check(NOW + timedelta(hours=6)) == "dependency.evidence_expired"
+    assert check(NOW, "0" * 64) == "dependency.policy_changed"
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda r: r[:-1],
+        lambda r: json.dumps({**json.loads(r), "schema": "other/1"}),
+        lambda r: json.dumps({**json.loads(r), "dispatches": []}),
+        lambda r: json.dumps({**json.loads(r), "dispatches": [{"blocks": ["f" * 64]}]}),
+        lambda r: json.dumps({**json.loads(r), "blocks": []}),
+        lambda r: json.dumps({**json.loads(r), "blocks": {d: {} for d in json.loads(r)["blocks"]}}),
+    ],
+)
+def test_a_damaged_receipt_needs_fresh_planning(damage: Any, online: World, tmp_path: Path) -> None:
+    root = workspace(tmp_path)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    _, why = turn.run("why org.x:a")
+    assert why is not None
+    turn.dispatched(planning_round=1, attempt=1, blocks=[why])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None
+    assert verify_receipt(damage(receipt), read=workspace_reader(FilePolicy(root)), policy_digest=svc.policy_digest, now=NOW) == (
+        "dependency.receipt_invalid"
+    )
+
+
+class _Unrecordable:
+    @property
+    def digest(self) -> str:
+        raise RuntimeError("producer fault")
+
+
+class _Unserializable:
+    digest = "e" * 64
+
+    def receipt_entry(self) -> dict[str, Any]:
+        raise RuntimeError("producer fault")
+
+
+@pytest.mark.parametrize("block", [_Unrecordable(), _Unserializable()])
+def test_the_latch_holds_when_the_receipt_cannot_be_produced(block: Any) -> None:
+    turn = DependencyTurn(start=lambda: "dependency.disabled", policy_digest="p")
+    turn.dispatched(planning_round=1, attempt=1, blocks=[block])
+    assert turn.bound
+    assert turn.seal(CONTEXT) == (True, None, None, CONTEXT)  # bound, no receipt: application refuses on the missing receipt
+
+
+def test_nothing_sent_leaves_the_turn_unbound() -> None:
+    turn = DependencyTurn(start=lambda: "dependency.disabled", policy_digest="p")
+    turn.dispatched(planning_round=1, attempt=1, blocks=[])
+    assert turn.seal(CONTEXT) == (False, None, None, CONTEXT)
+    assert turn.run("lookup org.x:a") == ("Refused: dependency.disabled", None)
+
+
+def test_notices_carry_the_fixed_labels_dates_and_coverage_of_what_was_sent(online: World, tmp_path: Path) -> None:
+    turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
+    _, advisories = turn.run("advisories")
+    _, unsent = turn.run("lookup org.x:b")
+    assert advisories is not None and advisories.notice is not None and unsent is not None
+    assert turn.notices() == ()  # nothing was sent yet
+    turn.dispatched(planning_round=1, attempt=1, blocks=[advisories])
+    notes = turn.notices()
+    assert advisories.notice in notes
+    assert "Dependency evidence: OSV observed 2027-01-15T08:00:00.000Z." in notes
+    facts = turn.why_facts()
+    assert facts["bound"] and facts["dispatches"] == 1 and len(facts["sent"]) == 1
+    assert facts["sent"][0].startswith(f"advisories {advisories.digest[:12]} rows ") and "org.x" not in facts["sent"][0]
+
+
+def test_after_cancel_no_operation_starts(online: World, tmp_path: Path) -> None:
+    turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
+    turn.cancel()
+    assert turn.run("lookup org.x:a") == ("Refused: dependency.turn_closed", None)
+    assert online.sent() == []
+
+
+def test_why_shows_what_dependency_evidence_was_sent_and_left_out_body_free(online: World, tmp_path: Path) -> None:
+    from tests.unit.context.test_context_why import _raw, _snapshot
+
+    turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
+    turn.prepare("Rename the helper")
+    _, why = turn.run("why org.x:a")
+    assert why is not None
+    turn.dispatched(planning_round=1, attempt=1, blocks=[why])
+    text = _raw(_snapshot(dependencies=turn.why_facts()))
+    assert "**Dependency evidence**" in text and f"why {why.digest[:12]} rows " in text and "sent in 1 model request(s)" in text
+    assert "left out: automatic: no\\_dependency\\_intent" in text  # escaped as every /why value is
+    assert "org.x:a:1" not in text and "**Dependency evidence**" not in _raw(_snapshot())
+
+
+async def test_an_agent_plan_on_dependency_evidence_is_followed_by_the_host_notice() -> None:
+    from types import SimpleNamespace
+
+    from optimus.acp.spec import AcpDuplexAdapter
+    from optimus.agent.models import AgentRunResult, AgentRunStatus
+    from tests.unit.acp.test_history_references import _Outbound
+
+    async def emit(mode: ExecutionMode, status: AgentRunStatus, notes: tuple[str, ...]) -> list[str]:
+        adapter = SimpleNamespace(_outbound=_Outbound(False))
+        turn = SimpleNamespace(
+            session_id="s",
+            execution_mode=mode,
+            dependencies=SimpleNamespace(notices=lambda: notes),
+            turn_control=SimpleNamespace(transport_abandoned=lambda: False),
+        )
+        await AcpDuplexAdapter._emit_dependency_notice(adapter, turn, AgentRunResult.model_construct(status=status))  # type: ignore[arg-type]
+        return adapter._outbound.sent
+
+    notes = ("Dependency evidence: OSV observed 2027-01-15T08:00:00.000Z.", "Advisories (OSV): 1 matched")
+    [sent] = await emit(ExecutionMode.AGENT, AgentRunStatus.AWAITING_APPROVAL, notes)
+    assert json.loads(sent)["update"]["content"]["text"].startswith("\n".join(notes))
+    assert await emit(ExecutionMode.CHAT, AgentRunStatus.COMPLETED, notes) == []  # Chat carries them in its answer
+    assert await emit(ExecutionMode.AGENT, AgentRunStatus.FAILED, notes) == []
+    assert await emit(ExecutionMode.AGENT, AgentRunStatus.COMPLETED, ()) == []

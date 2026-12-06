@@ -111,6 +111,12 @@ def _attempt_result(completed: tuple[str, ...], *, uncertain: bool) -> PlanPersi
 # #711: a version 3 record was stored with quoted directive paths; an older one is replayed only where main's grammar
 # reads its text the same way.
 QUOTED_PATHS_RECORD_VERSION = 3
+# Plan 12.17 Task 4: a version 4 record always says whether dependency evidence was bound and carries its receipt, or the explicit
+# no-dependency value. Version 0 is what the reader gives a record that names dependency fields with a missing or malformed version
+# or flag: it never falls back to a legacy default, and application refuses it.
+DEPENDENCY_RECEIPT_RECORD_VERSION = 4
+NO_DEPENDENCY_RECEIPT = "none"
+_DEPENDENCY_FIELDS = ("dependency_bound", "dependency_receipt")
 
 
 class AgentPlanRecord(BaseModel):
@@ -137,8 +143,10 @@ class AgentPlanRecord(BaseModel):
     # Plan 12.2 Task 11: version 2 records keep whether the planning cost is complete; with
     # `gateway_request_ids` they are the plan's attempt references. A version 1 (legacy) record has
     # no completeness: None means unverified, never complete.
-    record_version: int = Field(default=2, ge=1)
+    record_version: int = Field(default=2, ge=0)
     cost_complete: bool | None = None
+    dependency_bound: bool | None = None
+    dependency_receipt: str | None = None
 
     @field_serializer("cost_usd")
     def serialize_cost_usd(self, value: Decimal) -> str:
@@ -585,9 +593,28 @@ def _record_from_mapping(mapping: dict[str, str]) -> AgentPlanRecord:
         created_at_ms=int(mapping["created_at_ms"]),
         expires_at_ms=int(mapping["expires_at_ms"]),
         context_digest=mapping.get("context_digest"),
-        record_version=int(mapping.get("record_version", "1")),
+        record_version=_record_version(mapping),
         cost_complete=_optional_bool(mapping.get("cost_complete")),
+        dependency_bound=_dependency_flag(mapping),
+        dependency_receipt=mapping.get("dependency_receipt"),
     )
+
+
+def _record_version(mapping: dict[str, str]) -> int:
+    """The stored version as written. A record that names dependency fields keeps that era: a missing or malformed version or flag
+    reads as 0, never as the legacy default."""
+    raw = mapping.get("record_version")
+    if any(name in mapping for name in _DEPENDENCY_FIELDS):
+        flag = mapping.get("dependency_bound")
+        if raw is None or not raw.isdigit() or str(int(raw)) != raw or flag not in {"True", "False"}:
+            return 0
+        return int(raw)
+    return int(raw if raw is not None else "1")
+
+
+def _dependency_flag(mapping: dict[str, str]) -> bool | None:
+    value = mapping.get("dependency_bound")
+    return None if value not in {"True", "False"} else value == "True"
 
 
 def _optional_bool(value: str | None) -> bool | None:

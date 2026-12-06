@@ -25,6 +25,7 @@ from optimus.agent.directives import (
 from optimus.agent.edits import edit_failure_text
 from optimus.agent.models import AgentApproval, AgentRunResult, AgentRunStatus
 from optimus.agent.planning_loop import PLANNING_PARSE_FEEDBACK, PlanningTurnKind, PlanningTurnParseError, parse_planning_turn
+from optimus.agent.state_store import QUOTED_PATHS_RECORD_VERSION
 from optimus.runtime.modes import ExecutionMode
 from optimus.tools.line_endings import WRITE_LINE_ENDINGS_MIXED, write_line_endings_mixed_text
 from tests.support.contract_doubles import checked_agent_runner
@@ -207,15 +208,9 @@ def test_every_planner_grammar_teaches_the_quoted_form():
     assert 'READ: "My Notes/a.md"#bytes=0:10' in prompts._MULTI_TURN_DIRECTIVE_GRAMMAR
     assert 'READ "My Notes/a.md"' in prompts._DIRECTIVE_GRAMMAR
     assert '"<relative-path with a space>"' in prompts._INDEX_TOOL_GRAMMAR
-    assert all(
-        "p711" in version
-        for version in (
-            prompts.MULTI_TURN_PLANNER_PROMPT_VERSION,
-            prompts.AGENT_PLANNER_PROMPT_VERSION,
-            prompts.INDEXED_PLANNER_PROMPT_VERSION,
-            prompts.INDEXED_CHAT_PROMPT_VERSION,
-        )
-    )
+    assert all("p711" in version for version in (prompts.MULTI_TURN_PLANNER_PROMPT_VERSION, prompts.AGENT_PLANNER_PROMPT_VERSION))
+    # Plan 12.17 Task 4 moved both indexed prompts on again (the DEPS grammar); they still teach the quoted form
+    assert all("p1217" in version for version in (prompts.INDEXED_PLANNER_PROMPT_VERSION, prompts.INDEXED_CHAT_PROMPT_VERSION))
 
 
 def test_the_re_read_hint_quotes_a_spaced_path():
@@ -240,13 +235,22 @@ def _stored(tmp_path, plan_text: str, version: int):
     runner, gateway, store, _, planned = _plan(tmp_path)
     record = store.load_plan(run_id="session-1:3", plan_hash=planned.plan_hash)
     plan_hash = hashlib.sha256(plan_text.encode("utf-8")).hexdigest()
-    store.save_plan(record.model_copy(update={"plan_text": plan_text, "plan_hash": plan_hash, "record_version": version}))
+    # a record of an older version has no dependency fields (Plan 12.17 Task 4)
+    update = {
+        "plan_text": plan_text,
+        "plan_hash": plan_hash,
+        "record_version": version,
+        "dependency_bound": None,
+        "dependency_receipt": None,
+    }
+    store.save_plan(record.model_copy(update=update))
     return runner, gateway, AgentApproval(approved=True, approval_id="approval-1", plan_hash=plan_hash)
 
 
-def test_a_new_record_is_version_three(tmp_path):
+def test_a_new_record_is_at_least_version_three(tmp_path):
     _, _, store, _, planned = _plan(tmp_path)
-    assert store.load_plan(run_id="session-1:3", plan_hash=planned.plan_hash).record_version == 3
+    # Plan 12.17 Task 4: new records are version 4, which keeps quoted paths
+    assert store.load_plan(run_id="session-1:3", plan_hash=planned.plan_hash).record_version == 4 > QUOTED_PATHS_RECORD_VERSION
 
 
 def test_a_legacy_record_whose_meaning_changed_asks_for_a_new_plan(tmp_path):
