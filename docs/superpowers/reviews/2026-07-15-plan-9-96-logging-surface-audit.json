@@ -8199,6 +8199,14 @@
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/context/test_dependency_client.py::test_a_selector_changed_while_its_request_waits_is_not_what_is_sent",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.deps_command:DepsRun.execute:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: one fixed warning when a /deps command faults inside the dependency service, naming only the operation (from the fixed operation set) and the exception class; never the message, a traceback, a coordinate or a path.",
+      "sanitizer": "constant diagnostic",
+      "test_node": "tests/unit/context/test_deps_command.py::test_a_fault_inside_the_service_is_answered_and_logged",
+      "evidence_tier": "unit"
     }
   ]
 }

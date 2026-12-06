@@ -149,7 +149,7 @@ from optimus.agent.planning_loop import (
     PlanningEscalationCallback,
     PlanningProgressEvent,
 )
-from optimus.context import context_why, memory_serving
+from optimus.context import context_why, deps_command, memory_serving
 from optimus.context.adapter import ApprovalFact, approval_fact_from_permission
 from optimus.context.assembly import AttachedTurn, ContextAttachment, records_selection_text
 from optimus.context.memory_backups import Scheduler as BackupScheduler
@@ -1643,6 +1643,39 @@ class AcpDuplexAdapter:
             request, session_id, compute, ownership_slot, "the explanation could not be delivered", cancelled=cancelled
         )
 
+    @observe_operation
+    async def _handle_deps(
+        self,
+        request: dict[str, Any],
+        session_id: str,
+        command: deps_command.DepsCommand | str,
+        mode: ExecutionMode,
+        ownership_slot: ResponseOwnershipSlot | None,
+        *,
+        cancelled: bool = False,
+    ) -> ResponseEnvelope:
+        """Plan 12.17 `/deps`: one dependency operation on its own host-issued run, answered locally like `/savings`. It enters no
+        conversation, uses no index or model, and leaves the session's `/why` snapshot as it was. A cancel cancels the run."""
+
+        async def compute(wait: _LocalWait) -> _LocalAnswer | None:
+            if isinstance(command, str):
+                text = command
+            else:
+                run = deps_command.DepsRun(self._dependency_service, session_id=session_id, mode=mode, command=command)
+                work = asyncio.create_task(asyncio.to_thread(run.execute))
+                try:
+                    if not await wait(work, deps_command.WAIT_SECONDS):
+                        return None
+                    text = work.result() if work.done() else "`/deps` took too long and was stopped."
+                finally:
+                    if not (work.done() and not work.cancelled()):  # cancelled, timed out or torn down: stop the run itself
+                        run.cancel()
+            return [build_agent_message_chunk_notification(session_id=session_id, text=text)], lambda: None
+
+        return await self._answer_locally(
+            request, session_id, compute, ownership_slot, "the dependency answer could not be delivered", cancelled=cancelled
+        )
+
     async def _ask_once(self, params: dict[str, Any], option: str, wait: _LocalWait) -> bool | None:
         """One host-generated `session/request_permission`: True only for its own response choosing `option`; False for cancel,
         another option, an error or expiry; None when the command itself was cancelled."""
@@ -1832,11 +1865,13 @@ class AcpDuplexAdapter:
             )
 
     def _available_commands(self) -> list[dict[str, Any]]:
-        """The host's own commands: `/why` always (Plan 12.13), `/savings` with durable capture (Plan 12.9), the memory commands
-        with a memory store (Plan 12.11), each independently of the others."""
+        """The host's own commands: `/why` always (Plan 12.13), `/deps` with the dependency service (Plan 12.17), `/savings` with
+        durable capture (Plan 12.9), the memory commands with a memory store (Plan 12.11), each independently of the others."""
         commands: list[dict[str, Any]] = [
             {"name": context_why.COMMAND, "description": context_why.DESCRIPTION, "input": {"hint": context_why.HINT}}
         ]
+        if self._dependency_service is not None:
+            commands.append({"name": deps_command.COMMAND, "description": deps_command.DESCRIPTION, "input": {"hint": deps_command.HINT}})
         if self._usage_reports is not None:
             commands.append({"name": SAVINGS_COMMAND, "description": SAVINGS_DESCRIPTION, "input": {"hint": SAVINGS_HINT}})
         if self._memory_extractor_factory is not None:
@@ -2238,6 +2273,11 @@ class AcpDuplexAdapter:
         why = context_why.parse(task, attachments=any(not (isinstance(block, dict) and block.get("type") == "text") for block in prompt))
         if why is not None:  # Plan 12.13: answered from RAM, before admission, classification or any model call
             return await self._handle_why(request, session_id, why, ownership_slot, cancelled=cancelled)
+        deps = deps_command.parse(task, attachments=len(prompt) != 1 or not _is_text_block(prompt[0]))
+        if deps is not None:  # Plan 12.17: the strict `/deps` command, also before admission; it uses no model, index or plan
+            if self._dependency_service is None:
+                deps = deps_command.DISABLED
+            return await self._handle_deps(request, session_id, deps, session.execution_mode, ownership_slot, cancelled=cancelled)
         if self._usage_reports is not None:
             command = parse_savings_command(
                 task, attachments=any(not (isinstance(block, dict) and block.get("type") == "text") for block in prompt)
@@ -4788,6 +4828,10 @@ def _permission_approved(permission_result: dict[str, Any]) -> bool:
     if outcome.get("outcome") != "selected":
         return False
     return outcome.get("optionId") == "approve"
+
+
+def _is_text_block(block: Any) -> bool:
+    return isinstance(block, dict) and block.get("type") == "text"
 
 
 def _text_from_content_blocks(blocks: list[Any]) -> str:

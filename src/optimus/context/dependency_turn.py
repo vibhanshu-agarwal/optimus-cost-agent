@@ -273,7 +273,7 @@ class DependencyTurn:
 
     def run(self, argument: str) -> tuple[str, EvidenceBlock | None]:
         """One `DEPS:` line: the rendered result and its typed block, or a refusal text and None."""
-        parsed = _parse(argument)
+        parsed = parse_operation(argument)
         if isinstance(parsed, str):
             return f"Refused: {parsed}", None
         session = self._open()
@@ -395,7 +395,8 @@ class DependencyTurn:
         }
 
 
-def _parse(argument: str) -> tuple[str, dict[str, Any], str | None] | str:
+def parse_operation(argument: str) -> tuple[str, dict[str, Any], str | None] | str:
+    """The operation grammar shared by `DEPS:` lines and the `/deps` command: ``(operation, kwargs, selector)``, or the refusal text."""
     tokens = argument.split()
     if not tokens or tokens[0].lower() not in OPERATIONS:
         return "unknown dependency operation; use one of " + ", ".join(OPERATIONS)
@@ -476,6 +477,7 @@ __all__ = [
     "DependencyTurn",
     "EvidenceBlock",
     "bind_dependency_digest",
+    "parse_operation",
     "receipt_id",
     "verify_receipt",
     "wants_dependencies",
