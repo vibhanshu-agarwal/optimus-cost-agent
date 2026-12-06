@@ -3,6 +3,7 @@ the labelled fixture transport (controls M1, D1 and O1 on actual projected input
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import time
@@ -15,9 +16,17 @@ import pytest
 from pydantic import SecretStr
 
 from context_engine.dependency_evidence import FALLBACK_LABEL, STATIC_LABEL, load_support, render
+from context_engine.maven_model import parse_coordinate
 from optimus.config.gateway import OptimusGatewaySettings
 from optimus.context.dependency_client import DependencyClient
-from optimus.context.dependency_service import NOT_LOOKED_UP, REACTOR, DependencyService, DependencySession, workspace_reader
+from optimus.context.dependency_service import (
+    NOT_LOOKED_UP,
+    REACTOR,
+    DependencyService,
+    DependencySession,
+    _verified_model,
+    workspace_reader,
+)
 from optimus.guardrails.file_policy import FilePolicy
 from optimus.guardrails.permissions import ExecutionMode
 from optimus.guardrails.pre_tool import PreToolGuard
@@ -99,6 +108,7 @@ PUBLIC = {
     "org.x:lib:3": pom("org.x:lib:3"),
     "org.y:named:1": pom("org.y:named:1"),
     "org.y:unnamed:1": pom("org.y:unnamed:1"),
+    "org.x:liar:1": pom("org.x:other:1"),  # served at org.x:liar:1, but its bytes say another identity
     "org.springframework.cloud:spring-cloud-dependencies:2025.1.5": pom(
         "org.springframework.cloud:spring-cloud-dependencies:2025.1.5", packaging="pom"
     ),
@@ -275,6 +285,26 @@ def test_the_estimate_reads_public_models_in_waves_and_never_sends_a_workspace_o
     assert "dep com.acme:internal:1 [compile] declared" in inventory  # a local fact, shown; never sent
     assert "dep org.x:a:1 [compile] managed by org.springframework.boot:spring-boot-dependencies:4.1.3" in inventory
     assert "dep org.x:t:1 [test] declared" in inventory and STATIC_LABEL in inventory
+
+
+def test_an_unproven_identity_is_asked_again_and_bytes_of_another_identity_are_refused(online: World, tmp_path: Path) -> None:
+    files = {"pom.xml": pom("com.acme:app:1", deps=dep("org.y:named:1") + dep("org.x:a:1") + dep("org.x:liar:1"))}
+    estimate = online.session(workspace(tmp_path, files)).estimate(phase="explicit")
+    # org.y:named:1 is unproven on the first wave; once org.x:a:1's verified bytes name it, the next wave reads it
+    assert "org/y/named/1/named-1.pom" in " ".join(online.sent())
+    stops = {(stop.reason, stop.subject) for stop in estimate.closure.frontier}  # type: ignore[union-attr]
+    assert stops == {("dependency.unknown:wrong_identity", "org.x:liar:1")}  # the gateway refuses another identity's bytes
+
+
+def test_the_host_refuses_a_verified_reply_for_another_identity_or_digest() -> None:
+    # a second guard at the gateway-to-host boundary: the host never trusts a "verified" label alone
+    asked = parse_coordinate("org.x:liar:1")
+    for data, digest in ((pom("org.x:other:1"), None), (pom("org.x:liar:1"), "0" * 64)):
+        reply = {"status": "verified", "body_b64": base64.b64encode(data).decode(), "sha256": digest or hashlib.sha256(data).hexdigest()}
+        assert _verified_model(asked, reply) == "dependency.reply_unusable"
+    good = pom("org.x:liar:1")
+    reply = {"status": "verified", "body_b64": base64.b64encode(good).decode(), "sha256": hashlib.sha256(good).hexdigest(), "source": "s"}
+    assert not isinstance(_verified_model(asked, reply), str)
 
 
 def test_why_and_conflicts_come_from_the_same_estimate(online: World, tmp_path: Path) -> None:

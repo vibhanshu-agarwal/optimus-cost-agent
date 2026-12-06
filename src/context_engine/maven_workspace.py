@@ -64,9 +64,9 @@ class WorkspaceSelection:
 def _identity(model: PomModel) -> Coordinate:
     group = model.group or (model.parent.group if model.parent else None)
     version = model.version or (model.parent.version if model.parent else None)
-    if group is None or version is None or "${" in group + model.artifact + version:
+    if group is None or version is None:
         raise CoordinateRejected("unresolved_identity")
-    return coordinate(group, model.artifact, version)
+    return coordinate(group, model.artifact, version)  # rejects a ${...} placeholder by grammar
 
 
 def _inside(path: str) -> str | None:

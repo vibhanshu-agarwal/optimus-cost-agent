@@ -227,6 +227,8 @@ def test_outage_leaves_unknown_and_an_official_fallback_is_labelled() -> None:
     assert fallback.status == "recommended" and FALLBACK_LABEL in fallback.labels
     assert fallback.candidate is not None and fallback.candidate.version == "2025.1.5"  # newest stable verified in the train
     assert fallback.declarations[1:] == ()  # no Initializr map: no starter coordinates are invented
+    older = advice(initializr=down, publication=publication("2025.1.4"))
+    assert older.candidate is not None and older.candidate.version == "2025.1.4"  # a newer listed-only version is skipped
 
 
 def test_publication_unknown_and_stale_never_become_none() -> None:
