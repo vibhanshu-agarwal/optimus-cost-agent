@@ -950,6 +950,28 @@ def test_diff_reads_the_candidate_version_and_keeps_the_current_estimate(online:
     assert session.diff("org.x", "lib", "../3", phase="explicit").reason == "change_outside_the_coordinate_grammar"
 
 
+def test_a_diff_on_a_kept_estimate_parses_nothing_and_stops_when_the_allowance_is_spent(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex CP2 fifth re-review 1: `diff` reuses the estimate's parsed descriptors, and its candidate walk is charged, so a
+    kept estimate with the explicit allowance spent starts no walk and sends nothing."""
+    session = online.session(workspace(tmp_path))
+    assert not isinstance(session.estimate(phase="explicit"), OperationResult)  # kept for the turn
+    sent = list(online.sent())
+
+    def parsed_again(data: bytes) -> Any:
+        raise AssertionError("diff parsed a descriptor again")
+
+    def walked(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("diff started its walk with no allowance left")
+
+    monkeypatch.setattr(dependency_service, "project_pom", parsed_again)
+    monkeypatch.setattr(session, "_walk", walked)
+    session.run._explicit_left = 0.0
+    assert session.diff("org.x", "lib", "3", phase="explicit").reason == "dependency.deadline"
+    assert online.sent() == sent, online.sent()
+
+
 def test_a_reactor_sibling_is_a_stop_and_an_aggregator_needs_a_selector(online: World, tmp_path: Path) -> None:
     files = {
         "pom.xml": pom(

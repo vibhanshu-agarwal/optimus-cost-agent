@@ -119,6 +119,7 @@ class Estimate:
     closure: ClosureResult
     models: Mapping[Coordinate, str]  # every model read: its content sha256, or "local:<sha256>" for a workspace descriptor
     profiles: frozenset[str]
+    local: Mapping[Coordinate, PomModel]  # the selected descriptors, parsed once inside the allowance (reused by `diff`)
 
     @property
     def root(self) -> Coordinate:
@@ -263,7 +264,7 @@ class DependencySession:
             if identity not in selection.reactor
         }
         models.update({identity: self._reads.verified[identity][1] for identity in closure.models_read if identity in self._reads.verified})
-        return Estimate(selection, inventory, closure, models, profiles)
+        return Estimate(selection, inventory, closure, models, profiles, local)
 
     def _walk(
         self,
@@ -368,12 +369,15 @@ class DependencySession:
             coordinate(group, artifact, version)
         except CoordinateRejected:
             return failed("diff", "change_outside_the_coordinate_grammar")
-        root = estimate.root
-        local = {identity: project_pom(data) for identity, data in estimate.selection.descriptors.items()}
+        root, local = estimate.root, estimate.local  # parsed by the estimate: nothing is parsed again here
         model = local[root]
         change = Dependency(group, artifact, version, "jar", None, None, None, (), False)
         candidate = replace(model, dependency_management=(*model.dependency_management, change))  # last entry wins in a model
-        _, after = self._walk(root, local, estimate.selection.reactor, phase, estimate.profiles, override=candidate)
+        try:
+            with self.run.charged(phase):  # the candidate walk spends the allowance; none left, none started (Codex CP2 5th 1)
+                _, after = self._walk(root, local, estimate.selection.reactor, phase, estimate.profiles, override=candidate)
+        except DependencyStop as stop:
+            return failed("diff", stop.reason)
         return diff_result(estimate.closure, after, f"manage {group}:{artifact} at {version} in {root}")
 
     def compatibility(
