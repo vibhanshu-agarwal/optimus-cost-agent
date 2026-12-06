@@ -408,3 +408,68 @@ def test_a_read_that_passed_its_last_check_before_the_cancel_is_discarded_and_th
     while "cancel" not in [action for _path, action in posts] and time.monotonic() < give_up:
         time.sleep(0.01)  # the authenticated cancel goes off-thread
     assert [action for _path, action in posts][-1] == "cancel", posts
+
+
+# --- Codex second re-review: the transport-start claim; the run's own stop discards a reply in flight ---------------
+
+
+@pytest.mark.parametrize("which", ["open", "read"])
+def test_a_cancel_while_the_deadline_clock_is_held_sends_nothing(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, which: str
+) -> None:
+    """The cancel lands inside the last clock read, after every stop check of the old order: the claim, taken after the
+    deadline check under the lock cancellation takes, sees it. Before the run is handed over (the open) and after (a read)."""
+    allow_direct(online)
+    posts = _record_posts(online)
+    run = _deps(online, workspace(tmp_path), "/deps lookup org.y:named")
+    monkeypatch.setattr(DependencyRun, "cancel", lambda self: None)  # the Gateway is never told: only the claim can stop it
+    real_post, real_clock, armed = DependencyRun._post, online.client._monotonic, []  # noqa: SLF001
+
+    def poised(self: DependencyRun, route: str) -> Any:
+        post = real_post(self, route)
+        opening = run._session is None  # noqa: SLF001 - not handed over yet: this is the open
+        if not armed and opening == (which == "open"):
+            armed.append(True)
+        return post
+
+    def clock() -> float:
+        if armed == [True]:
+            armed.append(False)
+            run.cancel()
+        return real_clock()
+
+    monkeypatch.setattr(DependencyRun, "_post", poised)
+    online.client._monotonic = clock  # type: ignore[method-assign]  # noqa: SLF001
+    text = run.execute()
+    assert armed == [True, False], armed
+    sent = [action for _path, action in posts]
+    if which == "open":
+        assert text == "" and sent == [None], sent  # attested; the open never left
+    else:
+        assert sent == [None, "open"] and "dependency.cancelled" in text, (sent, text)  # the read never left
+    assert online.sent() == []
+
+
+def test_the_runs_own_stop_discards_a_reply_in_flight(online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The read claimed its transport before the cancel; the Gateway's cancel is held, so only the stop `cancel` sets on the
+    run before it returns makes the late reply unusable (Codex second re-review 2, mutation C3)."""
+    allow_direct(online)
+    run = _deps(online, workspace(tmp_path), "/deps lookup org.y:named")
+    monkeypatch.setattr(DependencyRun, "cancel", lambda self: None)
+    inner, fired = online.client._post_factory, []  # noqa: SLF001
+
+    def factory(settings: Any, **kw: Any) -> Any:
+        post = inner(settings, **kw)
+
+        def in_transport(raw: bytes, **kwargs: Any) -> Any:
+            if kw.get("path") != gi.PATH and json.loads(raw).get("action") not in ("open", "cancel") and not fired:
+                fired.append(True)
+                run.cancel()
+            return post(raw, **kwargs)
+
+        return in_transport
+
+    online.client._post_factory = factory  # noqa: SLF001
+    text = run.execute()
+    assert fired and NAMED_URL in online.sent()  # the Gateway was never told: the read reached upstream
+    assert "dependency.cancelled" in text and "version" not in text, text

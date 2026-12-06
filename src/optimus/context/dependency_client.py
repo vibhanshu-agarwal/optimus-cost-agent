@@ -543,10 +543,15 @@ class DependencyRun:
             # The last checks, after every wait: nothing between them and the transport can block.
             if ready is not None:
                 ready()
-            if (self._cancelled or self._stop_requested()) and not after_cancel:
-                raise DependencyStop("dependency.cancelled")
-            if not after_cancel and deadline - self._client._monotonic() <= 0:
-                raise DependencyStop("dependency.deadline")
+            if not after_cancel:
+                if deadline - self._client._monotonic() <= 0:
+                    raise DependencyStop("dependency.deadline")
+                # The transport-start claim, under the lock `stop` takes (the command's stop is read under its own lock):
+                # a cancel that has returned is seen here; a request that claimed first may leave, its reply then discarded
+                # (Codex Task 5 second re-review 1).
+                with self._lock:
+                    if self._cancelled or self._stop_requested():
+                        raise DependencyStop("dependency.cancelled")
             try:
                 status, reply = post(raw, headers=headers, deadline=deadline)
             except ReportTransportError as exc:

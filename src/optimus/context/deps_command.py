@@ -96,19 +96,26 @@ class DepsRun:
                 if self._cancelled:  # cancelled while it waited for a worker: nothing starts
                     return ""
             started = self._service.start(
-                session_id=self._session_id, mode=self._mode, outer_deadline=self.deadline, stop_requested=lambda: self._cancelled
+                session_id=self._session_id, mode=self._mode, outer_deadline=self.deadline, stop_requested=self._stop_requested
             )
             if isinstance(started, str):  # attestation, identity, mode, host, deadline or cancel refused: nothing more was sent
                 return "" if self._cancelled else unavailable(started)
             with self._lock:
                 self._session = started
-                if self._cancelled:
-                    started.run.cancel()
-                    return ""
+                cancelled = self._cancelled
+            if cancelled:  # the Gateway is told outside the lock: a run's transport claim reads this lock
+                started.run.cancel()
+                return ""
             return render(self._operate(started), RESULT_MAX_BYTES)
         except Exception as error:  # noqa: BLE001 - a local command answers, whatever went wrong inside the service
             _LOG.warning("/deps %s failed (%s)", self._command.operation, type(error).__name__)  # never the message or a path
             return f"`/deps {self._command.operation}` could not be completed ({type(error).__name__})."
+
+    def _stop_requested(self) -> bool:
+        """The command's stop, read under the lock `cancel` sets it under, so a run's transport-start claim is ordered against
+        it before the run is handed over. Lock order: the run's lock, then this one; never the reverse."""
+        with self._lock:
+            return self._cancelled
 
     def _operate(self, session: Any) -> Any:
         kwargs = dict(self._command.kwargs)

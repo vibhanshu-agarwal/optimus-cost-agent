@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:6eb0ec956f78ddda0ae912752b7fb970457324c30cd7c63960d9f55d5170c279",
+  "source_sha256": "sha256:2c1963521cbd0fc3cedf2ee477b9fa8ac9b9ddeadbc0af70b175c049c8c25d29",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6410,7 +6410,7 @@
       "path": "src/optimus/context/deps_command.py",
       "symbol": "optimus.context.deps_command.DepsRun.execute",
       "kind": "except",
-      "line": 109,
+      "line": 110,
       "column": 9,
       "fingerprint": "sha256:9a59bdfae229a58dda5cc624e5bed722f1c7e02b832958e340b33f6fa333b34c",
       "occurrence": 1,
@@ -10614,6 +10614,17 @@
       "checkpoint": "Plan 12.17 Task 5 Codex re-review fixes refresh",
       "source_pin": "git-sha1:c6592ddf5795525be9589ce383f119e68caf58f1",
       "previous_report_sha256": "sha256:9821cbb0468dfac178b7bdb2caca05136c60bd57dd082ecb4a0a80e968547696",
+      "preserved_rows": 394,
+      "relocated_rows": 1,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Fixes for the Codex review of Task 5 (/deps) on top of the source pin. Rows moved by line only; no new site."
+    },
+    {
+      "checkpoint": "Plan 12.17 Task 5 Codex second re-review fixes refresh",
+      "source_pin": "git-sha1:9684e37620a70924a422b60490fcd6f234bc7df9",
+      "previous_report_sha256": "sha256:26dd0ba040f6d60f0793cce21384a0e981a6a1d4c974998bb4a47470cb962fde",
       "preserved_rows": 394,
       "relocated_rows": 1,
       "reviewed_successor_rows": 0,
