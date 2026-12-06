@@ -86,13 +86,19 @@ def _stamp(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+_EXPIRED = "1970-01-01T00:00:00Z"
+
+
 def _source(citation: Citation) -> dict[str, Any]:
     """A citation as the receipt keeps it. A stale citation already says it is not current, so it backs no current claim and has
-    no validity limit; an immutable release has no observation time and none either."""
+    no validity limit; an immutable release has none either. A refreshable source without a readable observation time cannot show
+    it is current, so it is already expired."""
     entry: dict[str, Any] = {"label": citation.label, "source": citation.source, "observed_utc": citation.observed_utc}
     observed = _utc(citation.observed_utc) if citation.observed_utc else None
-    if citation.stale or observed is None:
+    if citation.stale or citation.immutable:
         entry["valid_until"] = None
+    elif observed is None:
+        entry["valid_until"] = _EXPIRED
     else:
         span = _SNAPSHOT_VALIDITY if citation.label == "official snapshot" else _VALIDITY.get(citation.label, timedelta(hours=6))
         entry["valid_until"] = _stamp(observed + span)
@@ -201,6 +207,12 @@ class DependencyTurn:
             result = session.inventory(phase="automatic")
         except WorkspaceUnavailable as error:  # pragma: no cover - the service maps reader failures itself
             result = failed("inventory", error.reason)
+        except Exception as error:  # noqa: BLE001 - the automatic phase is optional: a fault leaves the section out, never the turn
+            self.omitted.append(("automatic", f"fault:{type(error).__name__}"))
+            return
+        if result.status == "failed":
+            self.omitted.append(("automatic", result.reason or "failed"))  # nothing to say and nothing to bind
+            return
         self._auto = (result, session)
 
     def fit_section(self, estimate: Callable[[str], int], allowance_tokens: int) -> int:

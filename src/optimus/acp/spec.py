@@ -2778,7 +2778,7 @@ class AcpDuplexAdapter:
                 )
 
             binding = turn.permission_binding
-            if binding is not None and binding[3] is not None and binding[2] == planning_result.plan_hash and binding[4] == run_id:
+            if binding is not None and binding[3] is not None:
                 # Plan 12.17 Task 4: the binding the host held for the permission call, never the pre-planning digest
                 approved_request = planning_request.model_copy(
                     update={
@@ -4610,8 +4610,10 @@ def _completion_message(result: AgentRunResult, shown: Callable[[str], str] = st
         text = result.output_text
         at = text.rfind(WRITE_LINE_ENDINGS_MIXED_LEAD)
         return f"{shown(text[:at])}{text[at:]}" if at > 0 else shown(text)
-    if result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED":
-        return result.output_text  # the replan instruction; it no longer reaches the person as a plan entry (#570)
+    if result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", "DEPENDENCY_EVIDENCE_CHANGED"):
+        # the replan instruction; it no longer reaches the person as a plan entry (#570). Plan 12.17 Task 4: with the reason the
+        # dependency evidence no longer holds.
+        return result.output_text
     if result.stop_reason in _VISIBLE_WORKSPACE_CONTEXT_FAILURES:
         # The reference and the workspace file names it lists can be Markdown (#688); the rest of the line is fixed text,
         # which escaping leaves rendering as before.
@@ -4841,7 +4843,10 @@ def _stop_reason(result: AgentRunResult) -> str:
         return "cancelled"
     if result.stop_reason in _PLANNING_TERMINAL_STOP_REASONS or result.stop_reason in TEST_STOP_REASONS.values():
         return "end_turn"
-    if result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", WRITE_LINE_ENDINGS_MIXED) or result.stop_reason in _UNAPPLIED_PLAN_STOP_REASONS:
+    if (
+        result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", "DEPENDENCY_EVIDENCE_CHANGED", WRITE_LINE_ENDINGS_MIXED)
+        or result.stop_reason in _UNAPPLIED_PLAN_STOP_REASONS
+    ):
         return "end_turn"
     if result.stop_reason in _VISIBLE_WORKSPACE_CONTEXT_FAILURES:
         return "end_turn"  # Zed hides a refused turn's text, and the person must read these candidates (Plan 12.13 Task 4)

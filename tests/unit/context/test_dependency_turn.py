@@ -146,8 +146,8 @@ def test_evidence_past_its_validity_limit_or_under_another_policy_needs_fresh_pl
     turn.dispatched(planning_round=1, attempt=1, blocks=[advisories])
     _, receipt, _, _ = turn.seal(CONTEXT)
     assert receipt is not None
-    limits = [s["valid_until"] for b in json.loads(receipt)["blocks"].values() for s in b["sources"]]
-    assert limits == [(NOW + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")]  # OSV's ceiling from when it was observed
+    limits = {s["valid_until"] for b in json.loads(receipt)["blocks"].values() for s in b["sources"]}
+    assert limits == {(NOW + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")}  # OSV's ceiling from when it was observed
     read = workspace_reader(FilePolicy(root))
     check = lambda now, policy=svc.policy_digest: verify_receipt(receipt, read=read, policy_digest=policy, now=now)  # noqa: E731
     assert check(NOW + timedelta(hours=5)) is None
@@ -158,7 +158,8 @@ def test_evidence_past_its_validity_limit_or_under_another_policy_needs_fresh_pl
 def test_each_source_is_limited_from_its_own_observation_and_stale_or_undated_evidence_has_no_limit() -> None:
     """A stale citation already says it is not current, so it backs no current claim and never expires a plan; an immutable
     release has no observation time and none either."""
-    from context_engine.dependency_evidence import Citation
+    from context_engine.dependency_evidence import Citation, central_citation
+    from context_engine.maven_model import coordinate
     from optimus.context.dependency_turn import _source
 
     observed = "2027-01-15T08:00:00.000Z"
@@ -173,7 +174,77 @@ def test_each_source_is_limited_from_its_own_observation_and_stale_or_undated_ev
         "official snapshot": "2027-02-14T08:00:00Z",
     }
     assert _source(Citation("OSV", "https://x.test", observed, stale=True))["valid_until"] is None
-    assert _source(Citation("Central", "https://x.test", ""))["valid_until"] is None
+    assert _source(Citation("Central", "https://x.test/g/a/1", "", immutable=True))["valid_until"] is None
+    # the service cites a verified release POM through central_citation with no observation time: it must stay undated
+    release = central_citation(coordinate("org.x", "a", "1"), "")
+    assert release.immutable and _source(release)["valid_until"] is None
+    # CP2 (Fable 1): a refreshable source that cannot say when it was observed cannot show it is current
+    for unreadable in ("", "yesterday"):
+        assert _source(Citation("Central", "https://x.test/g/a", unreadable))["valid_until"] == "1970-01-01T00:00:00Z"
+        assert _source(Citation("OSV", "https://x.test", unreadable))["valid_until"] == "1970-01-01T00:00:00Z"
+
+
+def test_an_all_clear_advisory_answer_is_cited_with_its_time_so_it_expires() -> None:
+    """CP2 (Fable 1): a plan that rests on "no advisory matched" must expire like one that rests on a match."""
+    from context_engine.dependency_evidence import OSV_QUERY, AdvisoryCoverage, AdvisoryOutcome, advisories_result
+
+    observed = "2027-01-15T08:00:00.000Z"
+    coverage = AdvisoryCoverage(
+        (AdvisoryOutcome("g:a:1", "no_match", observed_utc=observed), AdvisoryOutcome("g:b:1", "no_match", observed_utc=observed))
+    )
+    result = advisories_result(coverage)
+    assert result.status == "ok" and [(c.label, c.source, c.observed_utc) for c in result.citations] == [("OSV", OSV_QUERY, observed)]
+    turn = DependencyTurn(start=lambda: "dependency.disabled", policy_digest="p")
+    from types import SimpleNamespace
+
+    session = SimpleNamespace(selection_reads={}, estimate=lambda selector, phase: None)
+    turn.dispatched(planning_round=1, attempt=1, blocks=[turn._block("x", result, session, "explicit", None)])  # noqa: SLF001
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None
+    check = lambda now: verify_receipt(receipt, read=lambda path: b"", policy_digest="p", now=now)  # noqa: E731
+    assert check(NOW + timedelta(hours=5)) is None and check(NOW + timedelta(hours=6)) == "dependency.evidence_expired"
+    assert "Dependency evidence: OSV observed 2027-01-15T08:00:00.000Z." in turn.notices()
+
+
+def test_an_unusable_module_pom_is_bound_by_its_content_so_an_unchanged_workspace_verifies(online: World, tmp_path: Path) -> None:
+    """CP2 (Fable 2): a module POM that was read but could not be parsed no longer makes every bound plan refuse."""
+    files = {
+        "pom.xml": pom("com.acme:parent:1", packaging="pom", modules="<module>app</module><module>broken</module>"),
+        "app/pom.xml": pom("com.acme:app:1", parent="com.acme:parent:1", deps=dep("org.x:a:1")),
+        "broken/pom.xml": b"<project>not a pom",
+    }
+    root = workspace(tmp_path, files)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    _, why = turn.run("why org.x:a module=app")
+    assert why is not None and why.inputs.get("broken/pom.xml", "").isalnum(), why.inputs
+    turn.dispatched(planning_round=1, attempt=1, blocks=[why])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None and svc.verify(receipt) is None
+    (root / "broken" / "pom.xml").write_bytes(b"<project>still not a pom")
+    assert svc.verify(receipt) == "dependency.input_changed"
+
+
+class _FaultySession:
+    def __init__(self, fault: Exception | None) -> None:
+        self.fault = fault
+
+    def inventory(self, *, phase: str) -> object:
+        from context_engine.dependency_evidence import failed
+
+        if self.fault is not None:
+            raise self.fault
+        return failed("inventory", "root_missing")
+
+
+@pytest.mark.parametrize(("fault", "reason"), [(None, "root_missing"), (RuntimeError("boom"), "fault:RuntimeError")])
+def test_a_failed_or_faulting_automatic_inventory_is_left_out_and_binds_nothing(fault: Exception | None, reason: str) -> None:
+    """CP2 (Fable 4): no Maven root (or a fault) puts nothing in the prompt, binds nothing and never fails the turn."""
+    turn = DependencyTurn(start=lambda: _FaultySession(fault), policy_digest="p")
+    turn.prepare("Which dependencies does this need?")
+    assert turn.fit_section(tokens, 10_000) == 0 and turn.section_text == ""
+    turn.dispatched(planning_round=1, attempt=1, blocks=[])
+    assert not turn.bound and ("automatic: " + reason) in turn.why_facts()["omitted"]
 
 
 @pytest.mark.parametrize(

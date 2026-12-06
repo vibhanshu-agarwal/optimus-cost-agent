@@ -348,7 +348,8 @@ def test_advisories_count_matched_no_match_and_incomplete_separately(online: Wor
     assert result.rows[0] == "Advisories (OSV): 1 matched, 2 no match; INCOMPLETE: 4 not covered, 0 with more pages not read."
     assert "com.acme:internal:1: not_queried dependency.not_looked_up" in result.rows
     assert "org.x:a:1: matched GHSA-test-0001" in result.rows and "org.x:lib:2: failed continuation_only" in result.rows
-    assert [c.source for c in result.citations] == ["https://osv.dev/vulnerability/GHSA-test-0001"]
+    # the matched advisory, then the batch query itself with its time (CP2: a no-match answer is cited too)
+    assert [c.source for c in result.citations] == ["https://osv.dev/vulnerability/GHSA-test-0001", "https://osv.dev (batch query)"]
     assert "evil.test" not in render(result, 8192)  # upstream references never reach the result
     assert result.coverage["failed"] == 1 and result.coverage["matched"] == 1
 

@@ -35,6 +35,7 @@ FALLBACK_LABEL = "Initializr unavailable: official snapshot and Central fallback
 MAX_PATHS = 16
 CENTRAL_SITE = "https://central.sonatype.com/artifact"
 OSV_SITE = "https://osv.dev/vulnerability"
+OSV_QUERY = "https://osv.dev (batch query)"
 Operation = Literal["inventory", "why", "conflicts", "compatibility", "advice", "diff", "advisories", "lookup"]
 OPERATIONS: tuple[Operation, ...] = ("inventory", "why", "conflicts", "compatibility", "advice", "diff", "advisories", "lookup")
 
@@ -61,6 +62,7 @@ class Citation:
     source: str  # the citable URL; a citation never authorizes a fetch
     observed_utc: str
     stale: bool = False
+    immutable: bool = False  # a verified release POM: it never changes, so it has no observation time and no validity limit
 
     def text(self) -> str:
         """An immutable verified release has no observation time: it is cited without one, never with an invented date."""
@@ -387,7 +389,7 @@ class Advice:
 
 
 def central_citation(identity: Coordinate, observed_utc: str) -> Citation:
-    return Citation("Central", f"{CENTRAL_SITE}/{identity.group}/{identity.artifact}/{identity.version}", observed_utc)
+    return Citation("Central", f"{CENTRAL_SITE}/{identity.group}/{identity.artifact}/{identity.version}", observed_utc, immutable=True)
 
 
 def _publication_fact(publication: Publication | None, identity: Coordinate, *, allow_prerelease: bool) -> Fact:
@@ -749,6 +751,9 @@ def advisories_result(coverage: AdvisoryCoverage) -> OperationResult:
             + (" (more pages not read)" if outcome.incomplete else "")
         )
     citations = tuple(Citation("OSV", url, outcome.observed_utc or "") for outcome in coverage.outcomes for url in outcome.citations)
+    # CP2 (Fable 1): a no-match answer is evidence too, so each observed query is cited with its time even when nothing matched
+    queried = dict.fromkeys(outcome.observed_utc for outcome in coverage.outcomes if outcome.observed_utc)
+    citations += tuple(Citation("OSV", OSV_QUERY, when) for when in queried)
     status: Literal["ok", "partial"] = "ok" if coverage.complete else "partial"
     return OperationResult("advisories", status, (coverage.notice(), *rows), citations=citations, labels=(), coverage=coverage.counts())
 

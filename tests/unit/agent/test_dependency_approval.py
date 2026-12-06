@@ -122,7 +122,7 @@ def test_a_dispatched_automatic_section_is_bound_too(online: World, root: Path) 
     assert planned.apply().stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
 
 
-def test_an_input_only_an_unsent_result_read_never_refuses(online: World, root: Path) -> None:
+def test_a_change_to_an_input_no_bound_result_read_never_refuses(online: World, root: Path) -> None:
     planned = _Planned(online, root, ["DEPS: lookup org.x:a", PLAN])
     (root / "pom.xml").write_bytes(pom("com.acme:app:1"))
     assert planned.apply().status is AgentRunStatus.COMPLETED and planned.written()
@@ -145,10 +145,10 @@ def test_a_receipt_that_could_not_be_produced_stops_application(online: World, r
 
     monkeypatch.setattr(dependency_turn.EvidenceBlock, "receipt_entry", fault)
     planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
-    record = planned.record()
-    assert record.dependency_bound is True and record.dependency_receipt is None  # bound, and no receipt could be made
-    result = planned.apply()
-    assert "dependency.receipt_missing" in result.output_text and not planned.written()
+    # CP2 (Fable 3): bound with no receipt is never stored or offered for approval
+    assert planned.result.status is AgentRunStatus.FAILED and planned.result.stop_reason == "DEPENDENCY_EVIDENCE_CHANGED"
+    assert "dependency.receipt_missing" in planned.result.output_text and planned.result.plan_hash is None
+    assert planned.store.latest_plan_for_run(run_id="run-1") is None and not planned.written()
 
 
 @pytest.mark.parametrize(

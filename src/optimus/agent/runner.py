@@ -1017,6 +1017,9 @@ class AgentRunner:
             bound, receipt, receipt_id, final_digest = (
                 dependencies.seal(request.context_digest) if dependencies is not None else (False, None, None, request.context_digest)
             )
+            if request.execution_mode is ExecutionMode.AGENT and bound and receipt is None:
+                # CP2 (Fable 3): the plan was made on dependency evidence it cannot show, so it is not offered for approval
+                return self._dependency_evidence_result(request, "dependency.receipt_missing", total_cost_usd=total_cost_usd)
             if request.execution_mode is ExecutionMode.AGENT:
                 from optimus.acp.lifecycle import DirectiveKind
 
@@ -1633,7 +1636,12 @@ class AgentRunner:
         return self._dependency_verifier(record.dependency_receipt)
 
     def _dependency_evidence_result(
-        self, request: AgentRunRequest, reason: str, *, tool_calls: tuple[AgentToolCall, ...] = ()
+        self,
+        request: AgentRunRequest,
+        reason: str,
+        *,
+        tool_calls: tuple[AgentToolCall, ...] = (),
+        total_cost_usd: Decimal = Decimal("0"),
     ) -> AgentRunResult:
         return self._build_result(
             request=request,
@@ -1644,7 +1652,7 @@ class AgentRunner:
                 f"({reason}), so nothing was changed. Plan again to use current evidence."
             ),
             tool_calls=tool_calls,
-            total_cost_usd=Decimal("0"),
+            total_cost_usd=total_cost_usd,
             stop_reason="DEPENDENCY_EVIDENCE_CHANGED",
         )
 

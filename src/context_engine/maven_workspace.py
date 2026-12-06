@@ -102,17 +102,21 @@ class _Scan:
     def __init__(self, read: WorkspaceReader) -> None:
         self.read = read
         self.files: dict[str, tuple[bytes, PomModel] | str] = {}  # path -> (bytes, model) or reason
+        self.read_digests: dict[str, str] = {}  # path -> sha256 of the bytes read, parsed or not
 
     def digests(self) -> dict[str, str]:
         out: dict[str, str] = {}
         for path, entry in self.files.items():
-            out[path] = f"reason:{entry}" if isinstance(entry, str) else hashlib.sha256(entry[0]).hexdigest()
+            out[path] = (
+                (self.read_digests.get(path) or f"reason:{entry}") if isinstance(entry, str) else hashlib.sha256(entry[0]).hexdigest()
+            )
         return out
 
     def load(self, path: str) -> tuple[bytes, PomModel] | str:
         if path not in self.files:
             try:
                 data = self.read(path)
+                self.read_digests[path] = hashlib.sha256(data).hexdigest()
                 self.files[path] = (data, project_pom(data))
             except WorkspaceUnavailable as error:
                 self.files[path] = error.reason
