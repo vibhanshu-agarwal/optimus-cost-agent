@@ -242,6 +242,15 @@ def test_chat_shows_the_host_notices_whatever_the_answer_says(online: World, roo
     assert [call.tool_name for call in planned.result.tool_calls] == ["index_deps"]
 
 
+def test_a_deps_line_over_its_byte_limit_is_not_a_tool_request() -> None:
+    from optimus.agent.directives import MAX_DEPS_LINE_BYTES, parse_index_tool_reply
+
+    fits = "DEPS: lookup org.x:" + "a" * (MAX_DEPS_LINE_BYTES - len("DEPS: lookup org.x:"))
+    assert parse_index_tool_reply(fits) is not None
+    assert parse_index_tool_reply(fits + "a") is None
+    assert parse_index_tool_reply("LIST .\n" + fits + "a") is None  # the whole reply stops being a request
+
+
 def test_without_the_surface_neither_prompt_offers_deps(root: Path) -> None:
     turn = mt._session(root, mt._Storage()).turn()
     for mode in (ExecutionMode.CHAT, ExecutionMode.AGENT):

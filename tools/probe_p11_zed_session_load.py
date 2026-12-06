@@ -273,6 +273,8 @@ ESTABLISHING_EXECUTION_GIT_PATHS = (
     "src/optimus/context/authored_memory.py",
     "src/optimus/context/context_budget.py",
     "src/optimus/context/dependency_client.py",
+    "src/optimus/context/dependency_service.py",
+    "src/optimus/context/dependency_turn.py",
     "src/optimus/context/context_why.py",
     "src/optimus/context/index_tools.py",
     "src/optimus/context/maintenance.py",

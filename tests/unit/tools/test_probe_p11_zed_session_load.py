@@ -4286,6 +4286,14 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
     if not dependency_committed:
         expected -= dependency_paths
     assert (dependency_paths <= closure) is dependency_committed
+    service_paths = {  # Plan 12.17 Task 4: the per-launch dependency service and its per-turn evidence
+        "src/optimus/context/dependency_service.py",
+        "src/optimus/context/dependency_turn.py",
+    }
+    service_committed = b"from optimus.context.dependency_service import" in head_bootstrap
+    if not service_committed:
+        expected -= service_paths
+    assert (service_paths <= closure) is service_committed
     assert (file_lock_path in closure) is file_lock_committed
     assert (backups_path in closure) is backups_committed
     assert (import_path in closure) is import_committed
@@ -4391,6 +4399,7 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
         + correlation_committed
         + (frozen_exception_committed)
         + (3 if dependency_committed else 0)
+        + (2 if service_committed else 0)
     )
 
 

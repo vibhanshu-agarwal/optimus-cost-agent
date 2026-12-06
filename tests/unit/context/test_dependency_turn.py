@@ -155,6 +155,27 @@ def test_evidence_past_its_validity_limit_or_under_another_policy_needs_fresh_pl
     assert check(NOW, "0" * 64) == "dependency.policy_changed"
 
 
+def test_each_source_is_limited_from_its_own_observation_and_stale_or_undated_evidence_has_no_limit() -> None:
+    """A stale citation already says it is not current, so it backs no current claim and never expires a plan; an immutable
+    release has no observation time and none either."""
+    from context_engine.dependency_evidence import Citation
+    from optimus.context.dependency_turn import _source
+
+    observed = "2027-01-15T08:00:00.000Z"
+    limits = {
+        label: _source(Citation(label, "https://x.test", observed))["valid_until"]
+        for label in ("OSV", "Initializr", "Central", "official snapshot")
+    }
+    assert limits == {
+        "OSV": "2027-01-15T14:00:00Z",
+        "Initializr": "2027-01-16T08:00:00Z",
+        "Central": "2027-01-16T08:00:00Z",
+        "official snapshot": "2027-02-14T08:00:00Z",
+    }
+    assert _source(Citation("OSV", "https://x.test", observed, stale=True))["valid_until"] is None
+    assert _source(Citation("Central", "https://x.test", ""))["valid_until"] is None
+
+
 @pytest.mark.parametrize(
     "damage",
     [

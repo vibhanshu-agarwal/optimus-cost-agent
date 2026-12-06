@@ -230,6 +230,8 @@ _S1_PROBE_EXECUTES = (
     "src/optimus/context/assembly.py",
     "src/optimus/context/context_budget.py",
     "src/optimus/context/dependency_client.py",
+    "src/optimus/context/dependency_service.py",
+    "src/optimus/context/dependency_turn.py",
     "src/optimus/context/maintenance.py",
     "src/optimus/context/shipped_policy.py",
     "src/optimus/gateway/client.py",
