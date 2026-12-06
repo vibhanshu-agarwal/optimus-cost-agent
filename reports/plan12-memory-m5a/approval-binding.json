@@ -67,6 +67,10 @@
       "tests/unit/context/test_dependency_service.py::test_the_run_setup_fits_the_automatic_five_seconds (Codex CP2 fourth re-review 2: attestation and open share one deadline)",
       "tests/unit/context/test_dependency_service.py::test_an_estimate_stops_between_descriptor_parses_when_its_time_is_spent (Codex CP2 fourth re-review 3)",
       "tests/unit/context/test_dependency_service.py::test_a_first_estimate_stops_between_registration_parses_when_its_time_is_spent (Fable review of 7d00004, 1)",
+      "tests/unit/context/test_dependency_service.py::test_a_diff_on_a_kept_estimate_parses_nothing_and_stops_when_the_allowance_is_spent (Codex CP2 fifth re-review 1)",
+      "tests/unit/context/test_dependency_service.py::test_a_candidate_read_out_of_time_leaves_a_partial_diff_and_the_next_diff_starts_nothing (Fable review of 5f2fae7, 2 and 3)",
+      "tests/unit/context/test_dependency_service.py::test_an_estimate_whose_last_parse_spends_the_allowance_starts_no_walk (Fable review of 5f2fae7, 1)",
+      "tests/unit/context/test_dependency_client.py::test_overlapping_explicit_reads_spend_the_allowance_once (nested and overlapping explicit work spends the allowance once; Codex CP2 sixth re-review 1)",
       "tests/unit/context/test_dependency_service.py::test_a_selection_that_saw_another_workspace_than_the_names_is_refused (Codex CP2 second re-review 2; stopped for the rest of the turn, Fable review of 1f45a35, 4)",
       "tests/unit/context/test_dependency_service.py::test_a_locked_pom_on_a_long_windows_path_is_never_absent (Fable review of 1f45a35, 1: Windows only, a real lock over 260 characters)",
       "tests/unit/context/test_dependency_service.py::test_a_module_folder_that_cannot_be_searched_is_never_absent (Fable review of 1f45a35, 3: POSIX only, a real chmod 0 folder; Windows checked by hand with an icacls deny rule)",
@@ -78,9 +82,9 @@
     ]
   },
   "plan": "12.17",
-  "revert_checks": "120 of 121 caught; the miss is an equivalent mutant (revert-checks-13.log, revert-checks-13b.log, revert-checks-notes.md)",
+  "revert_checks": "124 of 125 caught; the miss is an equivalent mutant (revert-checks-13.log, revert-checks-13b.log, revert-checks-14.log, revert-checks-15.log, revert-checks-notes.md)",
   "schema": "optimus.plan12_memory.m5a.task4_evidence/1",
-  "source": "git:43b108a800a75510a6696992980308a8512543d0",
+  "source": "git:36ba50b9fed7b1087a3e4c2cfed4e80277d927d1",
   "task": 4,
-  "tests": "7865 passed, 51 skipped on 7d00004 (task4-suite-7d00004.log); 43b108a adds one test (service tests alone: 37 passed, 1 skipped)"
+  "tests": "7869 passed, 51 skipped on 36ba50b (task4-suite-36ba50b.log)"
 }
