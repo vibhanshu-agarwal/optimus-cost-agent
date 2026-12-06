@@ -1,0 +1,54 @@
+{
+  "controls": {
+    "A2_latch_and_receipt": [
+      "tests/unit/context/test_dependency_turn.py::test_the_receipt_holds_only_dispatched_blocks_and_is_verified_offline",
+      "tests/unit/context/test_dependency_turn.py::test_the_latch_holds_when_the_receipt_cannot_be_produced (unrecordable and unserializable blocks)",
+      "tests/unit/context/test_dependency_turn.py::test_nothing_sent_leaves_the_turn_unbound",
+      "tests/unit/agent/test_dependency_approval.py::test_a_receipt_that_could_not_be_produced_stops_application (Agent: refused before any permission call, CP2 Fable 3)"
+    ],
+    "A2_offline_verifier": [
+      "tests/unit/agent/test_dependency_approval.py::test_an_unchanged_plan_applies_after_the_run_ended_with_no_gateway_call",
+      "tests/unit/agent/test_dependency_approval.py::test_a_late_deps_result_is_bound_and_a_change_to_its_input_while_permission_is_pending_refuses",
+      "tests/unit/agent/test_dependency_approval.py::test_a_change_to_an_input_no_bound_result_read_never_refuses",
+      "tests/unit/context/test_dependency_turn.py::test_an_unusable_module_pom_is_bound_by_its_content_so_an_unchanged_workspace_verifies (CP2 Fable 2)",
+      "tests/unit/context/test_dependency_turn.py::test_each_source_is_limited_from_its_own_observation_and_stale_or_undated_evidence_has_no_limit (unreadable time expires; only an immutable release POM is undated)",
+      "tests/unit/context/test_dependency_turn.py::test_an_all_clear_advisory_answer_is_cited_with_its_time_so_it_expires (CP2 Fable 1)",
+      "tests/unit/acp/test_dependency_acp.py::test_a_build_file_change_while_permission_is_pending_refuses (shown, end_turn)",
+      "tests/unit/acp/test_dependency_acp.py::test_a_stored_record_stripped_of_its_version_and_dependency_fields_refuses",
+      "tests/unit/context/test_dependency_turn.py::test_an_input_no_dispatched_block_read_never_refuses (an omitted section's input)",
+      "tests/unit/context/test_dependency_turn.py::test_evidence_past_its_validity_limit_or_under_another_policy_needs_fresh_planning",
+      "tests/unit/context/test_dependency_turn.py::test_a_damaged_receipt_needs_fresh_planning",
+      "tests/unit/agent/test_dependency_approval.py::test_a_bound_plan_without_a_verifier_never_applies",
+      "tests/unit/agent/test_dependency_approval.py::test_the_bound_inputs_are_checked_again_at_mutation_admission"
+    ],
+    "A2_permission_binding": [
+      "tests/unit/acp/test_dependency_permission_binding.py::test_the_approved_request_carries_the_binding_held_for_the_permission_call (client response fields ignored)",
+      "tests/unit/acp/test_dependency_permission_binding.py::test_an_unbound_version_4_plan_is_approved_with_its_version_and_no_receipt",
+      "tests/unit/acp/test_dependency_permission_binding.py::test_a_plan_with_no_record_version_is_approved_as_before",
+      "tests/unit/agent/test_dependency_approval.py::test_an_approval_that_does_not_carry_the_held_binding_stops",
+      "tests/unit/agent/test_dependency_approval.py::test_the_pre_planning_digest_never_matches_a_bound_plan"
+    ],
+    "A2_versioned_record": [
+      "tests/unit/agent/test_dependency_approval.py::test_a_bound_plan_is_stored_as_version_4_with_its_receipt_and_final_digest (survives the Redis mapping)",
+      "tests/unit/agent/test_dependency_approval.py::test_a_plan_with_no_dependency_evidence_is_version_4_unbound_and_applies",
+      "tests/unit/agent/test_dependency_approval.py::test_a_dependency_era_mapping_with_a_missing_or_malformed_version_or_flag_reads_as_version_0",
+      "tests/unit/agent/test_dependency_approval.py::test_a_damaged_stored_record_stops_application",
+      "tests/unit/agent/test_dependency_approval.py::test_a_legacy_plan_still_applies"
+    ],
+    "honest_limits": [
+      "A stored record stripped of its version and both dependency fields reads as a legacy record; the ACP approval binding (record_version 4) still refuses it (proven through the real adapter), but an approval without a binding cannot tell it from a genuine legacy plan.",
+      "A stale citation carries no validity limit (it is already marked stale and the notice says so).",
+      "Bound without a receipt keeps the pre-receipt digest; application refuses on the missing receipt, not the digest."
+    ],
+    "not_covered_here": [
+      "acpx approval through a real ACP client (Task 7)",
+      "Redis store boundary under the released container (Task 7)"
+    ]
+  },
+  "plan": "12.17",
+  "revert_checks": "46 of 46 Task 4 controls caught on cfe5fe5 (runs 3 and 4; run 1-2 on 84947b5 33 of 33); logs and notes in sandbox-review-kit round-148-p1217-task4",
+  "schema": "optimus.plan12_memory.m5a.task4_evidence/1",
+  "source": "git:cfe5fe57ef0902bb3225ee03c0a72618ff3b9f35",
+  "task": 4,
+  "tests": "Plan Task 4 suite (tests/unit/agent, context, context_engine, acp) on cfe5fe5: 7817 passed, 50 skipped, 0 failed (24 min); ruff and mypy clean; exception-site report verified (394 dispositions)"
+}
