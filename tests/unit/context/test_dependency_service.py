@@ -24,7 +24,7 @@ from context_engine.dependency_evidence import FALLBACK_LABEL, STATIC_LABEL, Ope
 from context_engine.maven_model import parse_coordinate
 from context_engine.maven_workspace import WorkspaceUnavailable
 from optimus.config.gateway import OptimusGatewaySettings
-from optimus.context import dependency_service
+from optimus.context import dependency_client, dependency_service
 from optimus.context.dependency_client import DependencyClient
 from optimus.context.dependency_service import (
     NOT_LOOKED_UP,
@@ -873,6 +873,26 @@ def test_an_estimate_stops_between_descriptor_parses_when_its_time_is_spent(
     assert offset[0] == 6.0  # one parse, then the time check stopped it
     monkeypatch.setattr(dependency_service, "project_pom", real)
     assert not isinstance(session.estimate("a", phase="explicit", profiles=profiles), OperationResult)
+
+
+def test_a_first_estimate_stops_between_registration_parses_when_its_time_is_spent(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fable review of 7d00004, 1: the clock runs out between two parses inside the root's registration (not on a read):
+    the registration stops after one parse, and the estimate is refused for time."""
+    files = {**THREE_POMS, "a/pom.xml": pom("com.acme:a:1", parent="com.acme:agg:1")}  # a and its local parent: two parses
+    session = online.session(workspace(tmp_path, files))
+    session.lookup("org.x", "x", phase="explicit")  # the names are registered first, outside the slow clock
+    offset, real = _late_clock(session), dependency_client.project_pom
+
+    def slow(data: bytes) -> Any:
+        offset[0] += 6.0
+        return real(data)
+
+    monkeypatch.setattr(dependency_client, "project_pom", slow)
+    estimate = session.estimate("a", phase="automatic")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline", estimate
+    assert offset[0] == 6.0  # one registration parse, then the time check stopped it
 
 
 def test_a_direct_request_past_its_deadline_after_the_transport_wait_never_leaves(online: World, tmp_path: Path) -> None:
