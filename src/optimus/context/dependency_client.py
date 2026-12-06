@@ -483,10 +483,10 @@ class DependencyRun:
         if slotted and not self._slots.acquire(timeout=deadline - self._client._monotonic()):
             raise DependencyStop("dependency.deadline")
         try:
-            if self._cancelled and not after_cancel:
-                raise DependencyStop("dependency.cancelled")
             if ready is not None:
                 ready()  # after any wait for a slot: what the host checks here is what holds when the request leaves
+            if self._cancelled and not after_cancel:  # after `ready`, which may scan: a cancel during it still stops the post
+                raise DependencyStop("dependency.cancelled")
             body = {**fields, "action": action, "run_id": self.run_id, "deadline_utc": self._wall(deadline)}
             raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
             headers = {

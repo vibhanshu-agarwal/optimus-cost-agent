@@ -215,12 +215,24 @@ class DependencySession:
 
     def estimate(self, selector: str | None = None, *, phase: Phase, profiles: frozenset[str] = frozenset()) -> Estimate | OperationResult:
         key = (selector, profiles)
-        if key not in self._estimates:
-            self._estimates[key] = self._estimate(selector, phase, profiles)
-        return self._estimates[key]
+        if key in self._estimates:
+            return self._estimates[key]
+        estimate = self._estimate(selector, phase, profiles)
+        if not (isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline"):
+            self._estimates[key] = estimate  # a phase that ran out of time leaves a later phase its own attempt (Fable 4)
+        return estimate
 
     def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:
-        selection = select_module(self._read_file, selector)
+        try:
+            with self.run.charged(phase) as check:  # the selection reads as many files as a name scan (Fable 2)
+
+                def read(path: str) -> bytes:
+                    check()
+                    return self._read_file(path)
+
+                selection = select_module(read, selector)
+        except DependencyStop as stop:
+            return failed("inventory", stop.reason)
         self.selection_reads[selector] = selection.reads
         if (reason := self._names_now(phase)) is None and _conflicting(selection.reads, self.name_reads):
             reason = self._names = "dependency.workspace_changed"  # the selection saw another workspace than the names did
@@ -517,6 +529,7 @@ class DependencySession:
                         # a file that could not be used may hold a local-only name; a declared module with no POM holds none
                         self._names = "dependency.workspace_names_unknown"
                     else:
+                        check()  # the parse below costs as much as the reads: start it only inside the allowance
                         self.run.register_closure((), descriptors)
                         self._names = "ok"
         except DependencyStop as stop:

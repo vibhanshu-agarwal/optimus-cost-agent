@@ -695,6 +695,84 @@ def test_a_name_scan_spends_the_phase_allowance_and_stops_when_it_is_spent(onlin
     assert session.run._explicit_left <= left - 10.0
 
 
+THREE_POMS = {
+    "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+    "a/pom.xml": pom("com.acme:a:1"),
+    "b/pom.xml": pom("com.acme:b:1"),
+}
+
+
+def _late_clock(session: DependencySession) -> list[float]:
+    """The run's clock, pushed forward by the returned offset (seconds)."""
+    client, offset = session.run._client, [0.0]
+    real = client._monotonic
+    client._monotonic = lambda: real() + offset[0]  # type: ignore[method-assign]
+    return offset
+
+
+def test_an_estimate_cut_short_by_the_automatic_deadline_is_charged_and_not_kept(online: World, tmp_path: Path) -> None:
+    """Fable review of d7d4e83, 2 and 4: the module selection is charged to its phase, and an estimate refused for time is
+    not kept, so the turn's explicit phase gets its own attempt."""
+    session = online.session(workspace(tmp_path, THREE_POMS))
+    offset, read = _late_clock(session), session._read_file
+
+    def slow(path: str) -> bytes:
+        offset[0] += 6.0
+        return read(path)
+
+    session._read_file = slow
+    estimate = session.estimate("a", phase="automatic")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline"
+    assert offset[0] == 6.0  # the selection stopped before its second read
+    session._read_file = read
+    assert not isinstance(session.estimate("a", phase="explicit"), OperationResult)
+
+
+def test_the_closure_parse_starts_only_inside_the_allowance(online: World, tmp_path: Path) -> None:
+    """Fable review of d7d4e83, 3: a first scan whose last read ends past the deadline does not go on to parse and register
+    every descriptor; it caches nothing."""
+    session = online.session(workspace(tmp_path, THREE_POMS))
+    offset, read = _late_clock(session), session._read_file
+
+    def late_last(path: str) -> bytes:
+        if path.endswith("b/pom.xml"):
+            offset[0] += 6.0
+        return read(path)
+
+    session._read_file = late_last
+    assert "dependency.deadline" in (session.lookup("org.x", "a", phase="automatic").reason or "")
+    assert session._names is None and online.sent() == []
+
+
+def test_a_cancel_while_the_names_are_checked_stops_the_request(online: World, tmp_path: Path) -> None:
+    """Fable review of d7d4e83, 1: `ready` may scan; a cancel during it is seen before the post, so nothing leaves."""
+    session = online.session(workspace(tmp_path))
+    session.lookup("org.x", "a", phase="explicit")  # the names are registered; later checks rescan inside `ready`
+    read = session._read_file
+
+    def cancelling(path: str) -> bytes:
+        session.run.cancel()
+        return read(path)
+
+    posted: list[str] = []
+    real_post = session.run._post
+
+    def post(route: str) -> Any:
+        send = real_post(route)
+
+        def recorded(raw: bytes, **kwargs: Any) -> Any:
+            posted.append(json.loads(raw)["action"])
+            return send(raw, **kwargs)
+
+        return recorded
+
+    session.run._post = post  # type: ignore[method-assign]
+    session._read_file = cancelling
+    assert "dependency.cancelled" in (session.lookup("org.x", "b", phase="explicit").reason or "")
+    assert posted == ["cancel"], posted  # the lookup never left the host, not even to the Gateway
+    assert not any("org/x/b" in sent for sent in online.sent()), online.sent()
+
+
 def test_a_selection_that_saw_another_workspace_than_the_names_is_refused(
     online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
