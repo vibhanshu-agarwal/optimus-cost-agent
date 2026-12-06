@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:dbf453e43e6209f0448810794050af6617db6e4f63ea1cde24bc4507c48ee73e",
+  "source_sha256": "sha256:45208bc772967229e640b1f1500e4033785168deb1120ca1e82e8647120b5a86",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6306,7 +6306,7 @@
       "path": "src/optimus/context/dependency_client.py",
       "symbol": "optimus.context.dependency_client.DependencyRun.cancel",
       "kind": "except",
-      "line": 485,
+      "line": 495,
       "column": 9,
       "fingerprint": "sha256:7a41765699bf9f0e98e0d2358e7a83e8de3e294da453d9bb7f56d429353c0f15",
       "occurrence": 1,
@@ -10594,6 +10594,17 @@
       "previous_report_sha256": "sha256:4e22e822bd8b7ee25b39811b57b66200bbe7b651d902ac2f02d2318c6082c501",
       "preserved_rows": 297,
       "relocated_rows": 98,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Fixes for the Codex review of Task 5 (/deps) on top of the source pin. Rows moved by line only; no new site."
+    },
+    {
+      "checkpoint": "Plan 12.17 Task 5 Fable review fixes refresh",
+      "source_pin": "git-sha1:92bbf2bc3fff0ff6f127b134578f7e478fcaa7e2",
+      "previous_report_sha256": "sha256:f2e1b1ab31037b2bce6b2fb4c8305c9ef712f15020466e1962bbc2d780283bb8",
+      "preserved_rows": 394,
+      "relocated_rows": 1,
       "reviewed_successor_rows": 0,
       "added_rows": 0,
       "retired_with_no_successor": 0,

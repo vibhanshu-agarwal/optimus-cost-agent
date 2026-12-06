@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from optimus.context import deps_command as dc
-from optimus.context.dependency_client import DependencyRun
+from optimus.context.dependency_client import DependencyClient, DependencyRun
 from optimus.context.dependency_service import DependencyService, DependencySession
 from optimus.guardrails.permissions import ExecutionMode
 from optimus_security import gateway_identity as gi
@@ -67,7 +67,15 @@ def test_help(text: str) -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["/deps frobnicate", "/deps why", "/deps lookup org.y:na/me", "/deps lookup org.y:named module=a", "/deps inventory prerelease"],
+    [
+        "/deps frobnicate",
+        "/deps why",
+        "/deps lookup org.y:na/me",
+        "/deps lookup org.y:named module=a",
+        "/deps inventory prerelease",
+        "/deps lookup org.x:a..b",  # the artifact grammar, not only its characters (Fable Task 5 review 3)
+        "/deps why org.x:a..b",
+    ],
 )
 def test_a_grammar_refusal_is_the_answer_and_nothing_is_a_command(text: str) -> None:
     refusal = dc.parse(text, attachments=False)
@@ -292,3 +300,62 @@ def test_a_cancel_during_the_signed_open_stops_the_run_before_its_operation(onli
     assert run[0].execute() == ""
     assert [action for _path, action in posts] == [None, "open", "cancel"], posts
     assert online.sent() == []
+
+
+# --- Fable's review of the fixes: the Gateway is still told after a stop; a cancel before the run is handed over ----------
+
+
+def test_a_stopped_run_still_tells_the_gateway_once(online: World, tmp_path: Path) -> None:
+    posts = _record_posts(online)
+    session = service(online, workspace(tmp_path)).start(session_id="s", mode=ExecutionMode.AGENT)
+    assert isinstance(session, DependencySession)
+    session.run.stop()
+    session.run.cancel()
+    session.run.cancel()
+    assert [action for _path, action in posts] == [None, "open", "cancel"], posts
+
+
+def test_a_cancel_at_the_opens_last_checks_withdraws_the_open(online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run is not yet handed to the command, so only the command's own stop, read at the open's last check, can keep the
+    signed open from leaving after `cancel` returns."""
+    posts = _record_posts(online)
+    run = _deps(online, workspace(tmp_path), "/deps inventory")
+    real_post, fired = DependencyRun._post, []  # noqa: SLF001
+
+    def poised(self: DependencyRun, route: str) -> Any:
+        post = real_post(self, route)
+        if not fired:  # the first request on a new run is its open
+            fired.append(route)
+            run.cancel()
+        return post
+
+    monkeypatch.setattr(DependencyRun, "_post", poised)
+    assert run.execute() == ""
+    assert fired and posts == [(gi.PATH, None)], posts  # attested; the open never left
+    assert online.sent() == []
+
+
+def test_the_indexed_turns_cancel_withdraws_a_read_poised_to_send(online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """As for `/deps`: the Gateway is never told here, so only the stop the turn's cancel sets before it returns keeps the
+    lookup's read from leaving."""
+    turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
+    monkeypatch.setattr(DependencyRun, "cancel", lambda self: None)
+    real_post, fired = DependencyRun._post, []  # noqa: SLF001
+
+    def poised(self: DependencyRun, route: str) -> Any:
+        post = real_post(self, route)
+        if turn.started and not fired:  # the run is open: this is the lookup's transport
+            fired.append(route)
+            turn.cancel()
+        return post
+
+    monkeypatch.setattr(DependencyRun, "_post", poised)
+    text, _ = turn.run("lookup org.x:a")
+    assert fired and "dependency.cancelled" in text, text
+    assert online.sent() == [], online.sent()
+
+
+def test_the_clients_off_reason_is_its_refused_binding(online: World) -> None:
+    assert online.client.off_reason is None
+    refused = DependencyClient(binding="dependency.launch_identity_unavailable", settings=online.client._settings, guard=None)  # noqa: SLF001
+    assert refused.off_reason == "dependency.launch_identity_unavailable"

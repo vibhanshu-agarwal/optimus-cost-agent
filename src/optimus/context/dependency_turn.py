@@ -33,7 +33,7 @@ from context_engine.dependency_evidence import (
     failed,
     render,
 )
-from context_engine.maven_model import CoordinateRejected, coordinate
+from context_engine.maven_model import CoordinateRejected, check_artifact, check_group, coordinate
 from context_engine.maven_workspace import WorkspaceUnavailable
 
 SECTION_MAX_BYTES: Final = 8 * 1024
@@ -420,6 +420,11 @@ def parse_operation(argument: str) -> tuple[str, dict[str, Any], str | None] | s
     if needs:
         match = _GA.fullmatch(positional[0])
         if match is None or len(match.group(1)) > 120 or len(match.group(2)) > 64:
+            return "the coordinate is outside the group:artifact grammar"
+        try:  # the whole grammar (an artifact never holds ".."): a name that can never match sends nothing (Fable Task 5 review 3)
+            check_group(match.group(1))
+            check_artifact(match.group(2))
+        except CoordinateRejected:
             return "the coordinate is outside the group:artifact grammar"
         kwargs["group"], kwargs["artifact"] = match.group(1), match.group(2)
     if operation == "diff":

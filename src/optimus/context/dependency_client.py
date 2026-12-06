@@ -141,8 +141,9 @@ class DependencyClient:
         """Attest the Gateway, pin its incarnation and open a run, or raise `DependencyStop` having sent no dependency request.
 
         ``outer_deadline`` is the enclosing monotonic deadline, if tighter than the one-hour run lifetime; one already past
-        sends nothing. ``stop_requested`` is checked before the attestation and again before the signed open, so a command
-        cancelled while it waited to start sends nothing more (Codex Task 5 review 2 and 3)."""
+        sends nothing. ``stop_requested`` is checked before the attestation, before the signed open and at every request's
+        last check, so a command cancelled before its run is handed over sends nothing more (Codex Task 5 review 2 and 3;
+        Fable Task 5 review 2)."""
         binding = self._binding_or_stop()
         started = self._monotonic()
         run_deadline = min(started + RUN_SECONDS, outer_deadline if outer_deadline is not None else float("inf"))
@@ -169,7 +170,14 @@ class DependencyClient:
         if stop_requested is not None and stop_requested():
             raise DependencyStop("dependency.cancelled")
         run = DependencyRun(
-            self, binding, attested.incarnation, session_id=session_id, mode=mode, started=started, run_deadline=run_deadline
+            self,
+            binding,
+            attested.incarnation,
+            session_id=session_id,
+            mode=mode,
+            started=started,
+            run_deadline=run_deadline,
+            stop_requested=stop_requested,
         )
         run.open()
         return run
@@ -188,8 +196,10 @@ class DependencyRun:
         mode: ExecutionMode,
         started: float,
         run_deadline: float,
+        stop_requested: Callable[[], bool] | None = None,
     ) -> None:
         self._client, self._binding, self._incarnation = client, binding, incarnation
+        self._stop_requested = stop_requested or (lambda: False)  # the enclosing command's cancel, before it holds this run
         self._session_id, self._mode = session_id, mode
         self.run_id = secrets.token_hex(16)
         self._run_deadline = run_deadline
@@ -532,7 +542,7 @@ class DependencyRun:
             # The last checks, after every wait: nothing between them and the transport can block.
             if ready is not None:
                 ready()
-            if self._cancelled and not after_cancel:
+            if (self._cancelled or self._stop_requested()) and not after_cancel:
                 raise DependencyStop("dependency.cancelled")
             if not after_cancel and deadline - self._client._monotonic() <= 0:
                 raise DependencyStop("dependency.deadline")
