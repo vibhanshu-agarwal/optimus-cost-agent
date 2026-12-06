@@ -56,6 +56,11 @@
       "tests/unit/context/test_dependency_service.py::test_a_name_that_becomes_local_during_the_turn_is_never_sent (Codex CP2 second re-review 2: the names are read again before every non-direct egress; a direct /deps grant still goes out, Fable review of 1f45a35, 4)",
       "tests/unit/context/test_dependency_service.py::test_a_workspace_change_after_the_estimate_stops_every_later_egress (Codex CP2 second re-review 2)",
       "tests/unit/context/test_dependency_service.py::test_a_workspace_change_during_the_walk_stops_the_next_wave (Codex CP2 second re-review 2)",
+      "tests/unit/context/test_dependency_service.py::test_a_request_queued_behind_a_full_wave_checks_the_names_when_it_leaves (Codex CP2 third re-review 1: the check runs after the wait for a slot, just before transport)",
+      "tests/unit/context/test_dependency_service.py::test_a_name_scan_spends_the_phase_allowance_and_stops_when_it_is_spent (Codex CP2 third re-review 2: a scan cut short caches nothing and sends nothing; an explicit scan spends the explicit allowance)",
+      "tests/unit/context/test_dependency_service.py::test_an_estimate_cut_short_by_the_automatic_deadline_is_charged_and_not_kept (Fable review of d7d4e83, 2 and 4: the module selection is charged; a refusal for time is not kept for the explicit phase)",
+      "tests/unit/context/test_dependency_service.py::test_the_closure_parse_starts_only_inside_the_allowance (Fable review of d7d4e83, 3)",
+      "tests/unit/context/test_dependency_service.py::test_a_cancel_while_the_names_are_checked_stops_the_request (Fable review of d7d4e83, 1: cancel is tested after the check, zero sends)",
       "tests/unit/context/test_dependency_service.py::test_a_selection_that_saw_another_workspace_than_the_names_is_refused (Codex CP2 second re-review 2; stopped for the rest of the turn, Fable review of 1f45a35, 4)",
       "tests/unit/context/test_dependency_service.py::test_a_locked_pom_on_a_long_windows_path_is_never_absent (Fable review of 1f45a35, 1: Windows only, a real lock over 260 characters)",
       "tests/unit/context/test_dependency_service.py::test_a_module_folder_that_cannot_be_searched_is_never_absent (Fable review of 1f45a35, 3: POSIX only, a real chmod 0 folder; Windows checked by hand with an icacls deny rule)",
@@ -67,9 +72,9 @@
     ]
   },
   "plan": "12.17",
-  "revert_checks": "103 of 103 caught (revert-checks-10.log, revert-checks-notes.md)",
+  "revert_checks": "113 of 114 caught; the miss is an equivalent mutant (revert-checks-12.log, revert-checks-12b.log, revert-checks-notes.md)",
   "schema": "optimus.plan12_memory.m5a.task4_evidence/1",
-  "source": "git:8660f4923c01cc7e23e3009d29bc100140605466",
+  "source": "git:cbd911258375c31aeac6f695eaec56e3c3e539e5",
   "task": 4,
-  "tests": "7855 passed, 51 skipped (task4-suite-8660f49.log)"
+  "tests": "7860 passed, 51 skipped (task4-suite-cbd9112.log)"
 }

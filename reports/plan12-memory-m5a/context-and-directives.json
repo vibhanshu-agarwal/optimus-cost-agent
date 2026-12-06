@@ -33,7 +33,7 @@
       "tests/unit/acp/test_dependency_acp.py::test_the_host_notice_follows_the_plan_and_a_dependency_question_gets_the_automatic_section (real AcpDuplexAdapter)"
     ],
     "honest_limits": [
-      "Each name check reads every workspace POM through the file policy again (Fable review of 1f45a35, 2): measured at about 35 ms for a workspace under 20 POMs and 0.44 s at the 256-module limit, on a host under full-suite load; a turn with 30 to 100 checks at the limit spends 13 to 44 s. No cheaper sound check was found: stat signatures bypass the file policy and miss an edit that keeps size and time."
+      "Each name check reads every workspace POM through the file policy again (Fable review of 1f45a35, 2): measured at about 35 ms for a workspace under 20 POMs and 0.44 s at the 256-module limit, on a host under full-suite load; a turn with 30 to 100 checks at the limit spends 13 to 44 s. No cheaper sound check was found: stat signatures bypass the file policy and miss an edit that keeps size and time. Each scan is charged to its phase (the automatic five seconds, the explicit thirty) and stops reading when that allowance is spent (Codex CP2 third re-review 2)."
     ],
     "not_covered_here": [
       "acpx scripted turns through a real ACP client (Task 7); the ACP tests above drive the real adapter over the in-process JSON-RPC channel",
@@ -53,9 +53,9 @@
     ]
   },
   "plan": "12.17",
-  "revert_checks": "103 of 103 caught (revert-checks-10.log, revert-checks-notes.md)",
+  "revert_checks": "113 of 114 caught; the miss is an equivalent mutant (revert-checks-12.log, revert-checks-12b.log, revert-checks-notes.md)",
   "schema": "optimus.plan12_memory.m5a.task4_evidence/1",
-  "source": "git:8660f4923c01cc7e23e3009d29bc100140605466",
+  "source": "git:cbd911258375c31aeac6f695eaec56e3c3e539e5",
   "task": 4,
-  "tests": "7855 passed, 51 skipped (task4-suite-8660f49.log)"
+  "tests": "7860 passed, 51 skipped (task4-suite-cbd9112.log)"
 }
