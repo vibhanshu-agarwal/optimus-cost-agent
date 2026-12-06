@@ -18,6 +18,7 @@ import base64
 import binascii
 import hashlib
 import os
+import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -202,6 +203,11 @@ class DependencySession:
         self._name_stops: tuple[tuple[str, str], ...] = ()  # the files the name inventory could not use
         # every workspace file the name inventory read: content sha256 or "reason:<code>", bound into every block (Task 4, A2)
         self.name_reads: Mapping[str, str] = {}
+        # name checks run on the wave's worker threads too: one scan at a time, reused by every check asked before it began
+        self._scan_lock = threading.Lock()
+        self._scans_started = 0
+        self._scan_finished = 0
+        self._scan_reason: str | None = None
         # every module selection's file reads, by selector, for the approval receipt (Task 4); kept even when nothing is selected
         self.selection_reads: dict[str | None, Mapping[str, str]] = {}
 
@@ -216,7 +222,7 @@ class DependencySession:
     def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:
         selection = select_module(self._read_file, selector)
         self.selection_reads[selector] = selection.reads
-        if (reason := self._register_names()) is None and _conflicting(selection.reads, self.name_reads):
+        if (reason := self._names_now(phase)) is None and _conflicting(selection.reads, self.name_reads):
             reason = self._names = "dependency.workspace_changed"  # the selection saw another workspace than the names did
         if selection.status != "selected" or selection.module is None:
             return failed(
@@ -287,14 +293,18 @@ class DependencySession:
         return session, _without_pending(result)
 
     def _fetch_wave(self, wave: Mapping[Coordinate, str], phase: Phase) -> bool:
-        names = self._register_names()  # once per wave, on this thread: the workspace has not changed since the names
+        names = self._names_now(phase) if self._names is None else None  # the first scan registers names before admission
+
+        def ready() -> None:
+            self._check_names(phase)
 
         def one(item: tuple[Coordinate, str]) -> tuple[Coordinate, tuple[PomModel, str, str] | str]:
             identity, origin = item
             if names is not None:
                 return identity, names
             try:
-                reply = self.run.call(MAVEN_ROUTE, "model", _fields(identity), phase=phase, origin=origin)  # type: ignore[arg-type]
+                # each request checks the names once it holds a slot, so one queued behind the others never uses an old scan
+                reply = self.run.call(MAVEN_ROUTE, "model", _fields(identity), phase=phase, origin=origin, ready=ready)  # type: ignore[arg-type]
             except DependencyStop as stop:
                 return identity, stop.reason
             return identity, _verified_model(identity, reply)
@@ -430,8 +440,8 @@ class DependencySession:
             batch = queue[start : start + OSV_BATCH]
             fields = {"identities": [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in batch]}
             try:
-                self._check_names()
-                reply = self.run.call(ADVISORY_ROUTE, "osv_batch", fields, phase=phase)
+                self._register_first(phase)
+                reply = self.run.call(ADVISORY_ROUTE, "osv_batch", fields, phase=phase, ready=lambda: self._check_names(phase))
             except DependencyStop as stop:
                 outcomes += [AdvisoryOutcome(str(n), "failed", reason=stop.reason) for n in batch]
                 continue
@@ -456,32 +466,63 @@ class DependencySession:
         observed = self._publication(group, artifact, phase, grant)
         return lookup_result((group, artifact), observed, allow_prerelease=allow_prerelease)
 
-    def _check_names(self) -> None:
-        """Before any non-direct egress: the workspace names are still known and unchanged, or nothing is sent."""
-        if (reason := self._register_names()) is not None:
+    def _register_first(self, phase: Phase) -> None:
+        """Before admission: the first scan registers every local module name, so the client's own origin rule refuses a
+        local one. Later scans run in each request's ``ready``, just before transport."""
+        if self._names is None:
+            self._check_names(phase)
+
+    def _check_names(self, phase: Phase) -> None:
+        """Just before any non-direct egress (the request's ``ready``): the workspace names are still known and unchanged,
+        or nothing is sent."""
+        if (reason := self._names_now(phase)) is not None:
             raise DependencyStop(reason)
 
-    def _register_names(self) -> str | None:
+    def _names_now(self, phase: Phase) -> str | None:
+        """`_register_names` as of now, safe on the wave's worker threads. A check reuses a scan that began after it was
+        asked, so a burst of requests costs at most two scans (Codex CP2 third re-review 1)."""
+        asked = self._scans_started
+        with self._scan_lock:
+            if self._scan_finished <= asked:  # no scan began after this check was asked: run one
+                self._scans_started += 1
+                number = self._scans_started
+                self._scan_reason = self._register_names(phase)
+                self._scan_finished = number
+            return self._scan_reason
+
+    def _register_names(self, phase: Phase) -> str | None:
         """Register the workspace's local descriptors with the run, without fetching a graph. None while every local module name
         is known and the workspace still reads as it did; otherwise the reason, and nothing is looked up. A changed workspace
-        is a stop for the rest of the session: a name that became local would otherwise be sent (Codex CP2 second re-review 2)."""
-        if self._names == "ok":
-            if workspace_names(self._read_file)[3] != self.name_reads:
-                self._names = "dependency.workspace_changed"
-        elif self._names is None:
-            descriptors, stops, root, self.name_reads = workspace_names(self._read_file)
-            self._name_stops = tuple(stop for stop in stops if stop[1] != "missing")
-            if root == "root_missing":
-                self._names = "ok"  # no workspace POM: no local name to protect
-            elif any(reason != "missing" for _, reason in stops):
-                # a file that could not be used may hold a local-only name; a declared module with no POM holds none
-                self._names = "dependency.workspace_names_unknown"
-            else:
-                try:
-                    self.run.register_closure((), descriptors)
-                    self._names = "ok"
-                except DependencyStop as stop:
-                    self._names = stop.reason
+        is a stop for the rest of the session: a name that became local would otherwise be sent (Codex CP2 second re-review 2).
+        Each scan spends ``phase``'s allowance and stops reading when it is spent (Codex CP2 third re-review 2); a scan cut
+        short caches nothing, and its caller sends nothing."""
+        if self._names not in (None, "ok"):
+            return self._names
+        try:
+            with self.run.charged(phase) as check:
+
+                def read(path: str) -> bytes:
+                    check()
+                    return self._read_file(path)
+
+                if self._names == "ok":
+                    if workspace_names(read)[3] != self.name_reads:
+                        self._names = "dependency.workspace_changed"
+                else:
+                    descriptors, stops, root, self.name_reads = workspace_names(read)
+                    self._name_stops = tuple(stop for stop in stops if stop[1] != "missing")
+                    if root == "root_missing":
+                        self._names = "ok"  # no workspace POM: no local name to protect
+                    elif any(reason != "missing" for _, reason in stops):
+                        # a file that could not be used may hold a local-only name; a declared module with no POM holds none
+                        self._names = "dependency.workspace_names_unknown"
+                    else:
+                        self.run.register_closure((), descriptors)
+                        self._names = "ok"
+        except DependencyStop as stop:
+            if stop.reason == "dependency.deadline":
+                return stop.reason  # the phase's time ran out: nothing is cached, nothing is sent
+            self._names = stop.reason
         return None if self._names == "ok" else self._names
 
     # --- refreshable facts ------------------------------------------------------------------------------------------
@@ -489,19 +530,24 @@ class DependencySession:
     def _publication(self, group: str, artifact: str, phase: Phase, grant: str | None = None) -> Observed:
         fields = {"group": group, "artifact": artifact}
         origin = "direct" if grant is not None else "listed"
+        ready = None if grant is not None else (lambda: self._check_names(phase))  # a direct grant names its own coordinate
         try:
             if grant is None:
-                self._check_names()
-            reply = self.run.call(MAVEN_ROUTE, "publication", fields, phase=phase, origin=origin, grant=grant)  # type: ignore[arg-type]
+                self._register_first(phase)
+            reply = self.run.call(MAVEN_ROUTE, "publication", fields, phase=phase, origin=origin, grant=grant, ready=ready)  # type: ignore[arg-type]
         except DependencyStop as stop:
             return Observed("not_looked_up" if stop.reason == "dependency.origin_unknown" else "unknown", reason=stop.reason)
         return _observed(reply)
 
     def _spring(self, boot: str, phase: Phase) -> Observed:
         origin = "listed" if self._public_groups(BOOT_GROUP) else "verified_central"
+
+        def ready() -> None:
+            self._check_names(phase)
+
         try:
-            self._check_names()
-            reply = self.run.call(MAVEN_ROUTE, "spring", {"boot_version": boot}, phase=phase, origin=origin)  # type: ignore[arg-type]
+            self._register_first(phase)
+            reply = self.run.call(MAVEN_ROUTE, "spring", {"boot_version": boot}, phase=phase, origin=origin, ready=ready)  # type: ignore[arg-type]
         except DependencyStop as stop:
             return Observed("not_looked_up" if stop.reason == "dependency.origin_unknown" else "unknown", reason=stop.reason)
         replies = reply.get("replies")

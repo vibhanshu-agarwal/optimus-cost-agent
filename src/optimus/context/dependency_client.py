@@ -23,7 +23,8 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any, Literal
 
 from context_engine.dependency import ClosureSession, ModelUnavailable
@@ -201,8 +202,11 @@ class DependencyRun:
         phase: Phase,
         origin: Origin | None = None,
         grant: str | None = None,
+        ready: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """One dependency action (not ``open``) under ``phase``'s allowance. Raises `DependencyStop` to refuse or discard.
+        ``ready`` is the host's last check, run after any wait for a request slot and just before transport; it raises
+        `DependencyStop` to send nothing (Codex CP2 third re-review 1).
 
         An identity-bearing action needs the host's origin decision (design F1), checked here before any request, after
         the host's own grammar check of the whole selector and the private deny:
@@ -231,9 +235,30 @@ class DependencyRun:
         except TypeError, ValueError, RecursionError:
             raise DependencyStop("dependency.selector_malformed") from None
         self._admit(action, fields, origin, grant)
+        with self._window(phase) as deadline:
+            return self._remember(action, fields, self._send(route, action, fields, deadline, ready=ready))
+
+    @contextmanager
+    def charged(self, phase: Phase) -> Iterator[Callable[[], None]]:
+        """Host work that belongs to ``phase`` (the workspace name checks): it spends the phase's allowance as a request
+        does, and the ``check`` it yields raises `DependencyStop("dependency.deadline")` once that allowance is spent, so
+        the work stops where it is (Codex CP2 third re-review 2)."""
+        with self._window(phase) as deadline:
+
+            def check() -> None:
+                if deadline - self._client._monotonic() <= 0:
+                    raise DependencyStop("dependency.deadline")
+
+            check()
+            yield check
+
+    @contextmanager
+    def _window(self, phase: Phase) -> Iterator[float]:
+        """The deadline for work under ``phase``. The explicit allowance is spent by the union of explicit work in flight
+        (requests and the host's charged checks): work that overlaps, or nests, shares one window."""
         if phase == "automatic":
-            return self._remember(action, fields, self._send(route, action, fields, self._automatic_deadline))
-        # The explicit allowance is spent by the union of explicit work in flight: reads that overlap share one window.
+            yield self._automatic_deadline
+            return
         with self._lock:
             now = self._client._monotonic()
             if self._explicit_in_flight == 0:
@@ -241,7 +266,7 @@ class DependencyRun:
             self._explicit_in_flight += 1
             deadline = min(self._run_deadline, self._explicit_since + self._explicit_left)
         try:
-            return self._remember(action, fields, self._send(route, action, fields, deadline))
+            yield deadline
         finally:
             with self._lock:
                 self._explicit_in_flight -= 1
@@ -438,7 +463,16 @@ class DependencyRun:
         if not result.allowed:
             raise DependencyStop(f"dependency.denied:{result.rule_id}")
 
-    def _send(self, route: str, action: str, fields: Mapping[str, Any], deadline: float, *, after_cancel: bool = False) -> dict[str, Any]:
+    def _send(
+        self,
+        route: str,
+        action: str,
+        fields: Mapping[str, Any],
+        deadline: float,
+        *,
+        after_cancel: bool = False,
+        ready: Callable[[], None] | None = None,
+    ) -> dict[str, Any]:
         if not is_closed_route((route, action)):
             raise DependencyStop("dependency.route_malformed")
         self._guarded(route, action)
@@ -451,6 +485,8 @@ class DependencyRun:
         try:
             if self._cancelled and not after_cancel:
                 raise DependencyStop("dependency.cancelled")
+            if ready is not None:
+                ready()  # after any wait for a slot: what the host checks here is what holds when the request leaves
             body = {**fields, "action": action, "run_id": self.run_id, "deadline_utc": self._wall(deadline)}
             raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
             headers = {

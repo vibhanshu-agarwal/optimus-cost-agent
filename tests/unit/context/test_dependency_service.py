@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -624,6 +625,74 @@ def test_a_workspace_change_during_the_walk_stops_the_next_wave(online: World, t
     assert not isinstance(estimate, OperationResult)
     assert models == ["spring-boot-starter-parent"]  # the first wave only
     assert {stop.reason for stop in estimate.closure.frontier} == {"dependency.workspace_changed"}
+
+
+def test_a_request_queued_behind_a_full_wave_checks_the_names_when_it_leaves(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex CP2 third re-review 1: a wave of nine models runs eight at a time. The ninth starts only after one of the first
+    eight returns; a module POM naming it appears before that, so it is never sent on the wave's first scan."""
+    deps = "".join(dep(f"org.x:m{i}:1") for i in range(1, 10))
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1", deps=deps),
+    }
+    root = workspace(tmp_path, files)
+    session = online.session(root)
+    real = session.run.call
+    changed = threading.Lock()
+
+    def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
+        try:
+            return real(route, action, fields, **kwargs)
+        finally:
+            if action == "model" and changed.acquire(blocking=False):  # the first request to return: before the ninth starts
+                (root / "b").mkdir()
+                (root / "b" / "pom.xml").write_bytes(pom("org.x:m9:1"))
+
+    monkeypatch.setattr(session.run, "call", call)
+    session.estimate("a", phase="explicit")
+    assert changed.locked() and any("org/x/m" in sent for sent in online.sent()), online.sent()
+    assert not any("org/x/m9" in sent for sent in online.sent()), online.sent()
+
+
+def test_a_name_scan_spends_the_phase_allowance_and_stops_when_it_is_spent(online: World, tmp_path: Path) -> None:
+    """Codex CP2 third re-review 2: a scan is charged to its phase. Past the automatic deadline it stops reading, caches
+    nothing and sends nothing; an explicit scan spends the explicit allowance."""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1"),
+        "b/pom.xml": pom("com.acme:b:1"),
+    }
+    session = online.session(workspace(tmp_path, files))  # three files: a scan cut short reads only the first
+    client, read = session.run._client, session._read_file
+    real, offset = client._monotonic, [0.0]
+    client._monotonic = lambda: real() + offset[0]  # type: ignore[method-assign]
+
+    def slow(step: float) -> Any:
+        def read_slowly(path: str) -> bytes:
+            offset[0] += step
+            return read(path)
+
+        return read_slowly
+
+    session._read_file = slow(6.0)  # the first file read ends past the five-second automatic deadline
+    assert "dependency.deadline" in (session.lookup("org.x", "a", phase="automatic").reason or "")
+    assert online.sent() == []
+    first, session._read_file = offset[0], read
+    assert first == 6.0  # the scan stopped before its second read
+    assert session._names is None  # and cached nothing
+    left = session.run._explicit_left
+
+    def once(path: str) -> bytes:
+        session._read_file = read
+        offset[0] += 10.0
+        return read(path)
+
+    session._read_file = once  # nothing was cached: the explicit lookup scans again, ten seconds long
+    session.lookup("org.x", "a", phase="explicit")
+    assert any("org/x/a" in sent for sent in online.sent()), online.sent()
+    assert session.run._explicit_left <= left - 10.0
 
 
 def test_a_selection_that_saw_another_workspace_than_the_names_is_refused(
