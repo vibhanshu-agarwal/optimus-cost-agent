@@ -1,0 +1,361 @@
+"""Plan 12.17 Task 3: the host dependency service through the real client, the real Gateway handler over loopback and
+the labelled fixture transport (controls M1, D1 and O1 on actual projected inputs)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+import pytest
+from pydantic import SecretStr
+
+from context_engine.dependency_evidence import FALLBACK_LABEL, STATIC_LABEL, load_support, render
+from optimus.config.gateway import OptimusGatewaySettings
+from optimus.context.dependency_client import DependencyClient
+from optimus.context.dependency_service import NOT_LOOKED_UP, REACTOR, DependencyService, DependencySession, workspace_reader
+from optimus.guardrails.file_policy import FilePolicy
+from optimus.guardrails.permissions import ExecutionMode
+from optimus.guardrails.pre_tool import PreToolGuard
+from optimus_gateway import dependency_routes as dr
+from optimus_gateway.dependency_cache import DependencyCache, InMemoryCacheClient
+from optimus_gateway.dependency_fixture import FixtureTransport
+from optimus_gateway.dependency_state import DependencyRunState, InMemoryRunScripts, ReplayFence
+from optimus_gateway.models import GatewayServiceConfig
+from optimus_security import dependency_attestation as da
+from optimus_security import gateway_identity as gi
+from optimus_security.dependency_policy import DependencyPolicy, parse_policy
+from tests.unit.optimus_gateway import test_dependency_routes as routes_test
+from tests.unit.optimus_gateway.test_dependency_routes import KEY, NOW_MS, SHARED_SECRET, _Counting
+
+POLICY = parse_policy(
+    {
+        "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,org.springframework.cloud,org.x",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "200",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_SENDS_PER_RUN": "400",
+    }
+)
+assert isinstance(POLICY, DependencyPolicy)
+TODAY = date(2026, 12, 5)
+HEAD = '<?xml version="1.0" encoding="UTF-8"?><project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+
+
+def dep(gav: str, scope: str = "") -> str:
+    group, artifact, *version = gav.split(":")
+    out = f"<dependency><groupId>{group}</groupId><artifactId>{artifact}</artifactId>"
+    out += f"<version>{version[0]}</version>" if version and version[0] else ""
+    return out + (f"<scope>{scope}</scope>" if scope else "") + "</dependency>"
+
+
+def pom(gav: str, *, parent: str = "", packaging: str = "", props: str = "", managed: str = "", deps: str = "", modules: str = "") -> bytes:
+    group, artifact, version = gav.split(":")
+    body = HEAD
+    if parent:
+        pg, pa, pv = parent.split(":")
+        body += f"<parent><groupId>{pg}</groupId><artifactId>{pa}</artifactId><version>{pv}</version></parent>"
+    body += (
+        (f"<groupId>{group}</groupId>" if group else "")
+        + f"<artifactId>{artifact}</artifactId>"
+        + (f"<version>{version}</version>" if version else "")
+    )
+    body += f"<packaging>{packaging}</packaging>" if packaging else ""
+    body += f"<properties>{props}</properties>" if props else ""
+    body += f"<modules>{modules}</modules>" if modules else ""
+    body += f"<dependencyManagement><dependencies>{managed}</dependencies></dependencyManagement>" if managed else ""
+    body += f"<dependencies>{deps}</dependencies>" if deps else ""
+    return (body + "</project>").encode()
+
+
+def central(gav: str) -> str:
+    group, artifact, version = gav.split(":")
+    return f"https://repo1.maven.org/maven2/{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.pom"
+
+
+def sha1(data: bytes) -> bytes:
+    return hashlib.sha1(data, usedforsecurity=False).hexdigest().encode() + b"\n"
+
+
+PUBLIC = {
+    "org.springframework.boot:spring-boot-starter-parent:4.1.3": pom(
+        "org.springframework.boot:spring-boot-starter-parent:4.1.3",
+        parent="org.springframework.boot:spring-boot-dependencies:4.1.3",
+        packaging="pom",
+        props="<java.version>17</java.version>",
+    ),
+    "org.springframework.boot:spring-boot-dependencies:4.1.3": pom(
+        "org.springframework.boot:spring-boot-dependencies:4.1.3", packaging="pom", managed=dep("org.x:a:1") + dep("org.x:lib:2")
+    ),
+    "org.x:a:1": pom("org.x:a:1", deps=dep("org.x:lib:2") + dep("org.y:named:1")),  # public bytes name org.y:named:1
+    "org.x:b:1": pom("org.x:b:1", deps=dep("org.x:lib:2")),
+    "org.x:lib:2": pom("org.x:lib:2"),
+    "org.x:lib:3": pom("org.x:lib:3"),
+    "org.y:named:1": pom("org.y:named:1"),
+    "org.y:unnamed:1": pom("org.y:unnamed:1"),
+    "org.springframework.cloud:spring-cloud-dependencies:2025.1.5": pom(
+        "org.springframework.cloud:spring-cloud-dependencies:2025.1.5", packaging="pom"
+    ),
+}
+METADATA = (
+    b"<metadata><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-dependencies</artifactId><versioning><versions>"
+    b"<version>2025.1.4</version><version>2025.1.5</version><version>2026.0.0-RC1</version></versions></versioning></metadata>"
+)
+INITIALIZR = json.dumps(
+    {
+        "bootVersion": "4.1.3",
+        "dependencies": {
+            "cloud-config-client": {
+                "groupId": "org.springframework.cloud",
+                "artifactId": "spring-cloud-starter-config",
+                "scope": "compile",
+                "bom": "spring-cloud",
+            }
+        },
+        "boms": {
+            "spring-cloud": {"groupId": "org.springframework.cloud", "artifactId": "spring-cloud-dependencies", "version": "2025.1.5"}
+        },
+        "repositories": {},
+    }
+).encode()
+CAPABILITIES = json.dumps({"bootVersion": {"values": [{"id": "4.1.3"}]}, "dependencies": {"values": []}}).encode()
+
+
+def osv_request(*gavs: str) -> bytes:
+    return json.dumps({"queries": [dr._osv_package(*gav.split(":")) for gav in gavs]}, sort_keys=True, separators=(",", ":")).encode(
+        "ascii"
+    )
+
+
+def controls(*, initializr: bool = True) -> list[tuple[str, str, bytes | None, int, bytes]]:
+    rows: list[tuple[str, str, bytes | None, int, bytes]] = []
+    for gav, data in PUBLIC.items():
+        rows += [("GET", central(gav), None, 200, data), ("GET", central(gav) + ".sha1", None, 200, sha1(data))]
+    rows.append(
+        (
+            "GET",
+            "https://repo1.maven.org/maven2/org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml",
+            None,
+            200,
+            METADATA,
+        )
+    )
+    rows.append(("GET", "https://start.spring.io/", None, 200 if initializr else 503, CAPABILITIES))
+    rows.append(("GET", "https://start.spring.io/dependencies?bootVersion=4.1.3", None, 200 if initializr else 503, INITIALIZR))
+    reply = {
+        "results": [{"vulns": [{"id": "GHSA-test-0001", "references": [{"url": "https://evil.test"}]}]}, {}, {"next_page_token": "t"}, {}]
+    }
+    rows.append(
+        (
+            "POST",
+            "https://api.osv.dev/v1/querybatch",
+            osv_request("org.x:a:1", "org.x:b:1", "org.x:lib:2", "org.y:named:1"),
+            200,
+            json.dumps(reply).encode(),
+        )
+    )
+    return rows
+
+
+@dataclass
+class World:
+    transport: _Counting
+    client: DependencyClient
+
+    def session(self, workspace: Path) -> DependencySession:
+        support = load_support((Path(dr.__file__).parent / "dependency_sources" / "spring_support.json").read_bytes())
+        service = DependencyService(client=self.client, policy=FilePolicy(workspace), support=support, today=lambda: TODAY)
+        session = service.start(session_id="s", mode=ExecutionMode.AGENT)
+        assert isinstance(session, DependencySession), session
+        return session
+
+    def sent(self) -> list[str]:
+        return list(self.transport.calls)
+
+
+def world(rows: list[tuple[str, str, bytes | None, int, bytes]]) -> Iterator[World]:
+    clock = [NOW_MS]
+    identity = routes_test._identity()
+    config = GatewayServiceConfig(
+        bind_host="127.0.0.1",
+        bind_port=0,
+        shared_secret=SHARED_SECRET,
+        provider="openrouter",
+        provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
+        base_url="http://127.0.0.1:9/api/v1",
+        dependency_policy=POLICY,
+        local_identity=gi.ServedIdentity(identity, gi.proof_key(KEY)),
+        dependency_attestation=da.ServedAttestation.compose(digest=identity.digest, projection=POLICY.projection(), hmac_key=KEY),
+    )
+    assert config.dependency_attestation is not None
+    transport = _Counting(FixtureTransport.controls(rows, label="service controls"))
+    routes = dr.DependencyRoutes(
+        policy=POLICY,
+        attestation=config.dependency_attestation,
+        state=DependencyRunState(client=InMemoryRunScripts(), wall_ms=lambda: clock[0]),
+        cache=DependencyCache(client=InMemoryCacheClient(), wall_ms=lambda: clock[0]),
+        transport=transport,
+        fence=ReplayFence(),
+    )
+    server, thread = routes_test._serve(routes, config)
+    try:
+        client = DependencyClient(
+            binding=da.LaunchBinding.compose(identity_digest=routes.attestation.digest, policy=POLICY, hmac_key=KEY),
+            settings=OptimusGatewaySettings(
+                gateway_url=f"http://127.0.0.1:{server.server_address[1]}",
+                optimus_api_key=SecretStr(SHARED_SECRET),
+                gateway_identity=routes.attestation.digest,
+            ),
+            guard=PreToolGuard.for_workspace(workspace_root=".", allowed_network_hosts=(), public_metadata_enabled=True),
+            monotonic=time.monotonic,
+            wall_ms=lambda: clock[0],
+        )
+        yield World(transport, client)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+@pytest.fixture
+def online() -> Iterator[World]:
+    yield from world(controls())
+
+
+@pytest.fixture
+def initializr_down() -> Iterator[World]:
+    yield from world(controls(initializr=False))
+
+
+APP = pom(
+    "com.acme:app:1",
+    parent="org.springframework.boot:spring-boot-starter-parent:4.1.3",
+    deps=dep("org.x:a")
+    + dep("org.x:b:1", "runtime")
+    + dep("com.acme:internal:1")
+    + dep("org.springframework.bootx:look:1")
+    + dep("org.y:unnamed:1")
+    + dep("org.x:t:1", "test"),
+)
+
+
+def workspace(tmp_path: Path, files: dict[str, bytes] | None = None) -> Path:
+    for name, data in (files or {"pom.xml": APP}).items():
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    return tmp_path
+
+
+def test_the_estimate_reads_public_models_in_waves_and_never_sends_a_workspace_or_unproven_identity(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path))
+    estimate = session.estimate(phase="explicit")
+    nodes = {str(node) for node in estimate.closure.nodes}  # type: ignore[union-attr]
+    # a requested identity is a node even when its model is not read; its stop says why
+    read = {"com.acme:app:1", "org.x:a:1", "org.x:b:1", "org.x:lib:2", "org.y:named:1"}
+    assert nodes == read | {"com.acme:internal:1", "org.springframework.bootx:look:1", "org.y:unnamed:1"}
+    stops = {(stop.reason, stop.subject) for stop in estimate.closure.frontier}  # type: ignore[union-attr]
+    assert stops == {
+        (NOT_LOOKED_UP, "com.acme:internal:1"),  # private deny
+        (NOT_LOOKED_UP, "org.springframework.bootx:look:1"),  # a lookalike of a public group
+        (NOT_LOOKED_UP, "org.y:unnamed:1"),  # declared only by the workspace: no public bytes name it
+    }
+    sent = " ".join(online.sent())
+    for absent in ("com/acme", "bootx", "org/y/unnamed"):
+        assert absent not in sent
+    assert "org/y/named/1/named-1.pom" in sent  # admitted later, once org.x:a:1's verified bytes named it
+    assert estimate.models[estimate.root].startswith("local:")  # type: ignore[union-attr]
+    inventory = render(session.inventory(phase="explicit"), 8192)
+    assert "dep com.acme:internal:1 [compile] declared" in inventory  # a local fact, shown; never sent
+    assert "dep org.x:a:1 [compile] managed by org.springframework.boot:spring-boot-dependencies:4.1.3" in inventory
+    assert "dep org.x:t:1 [test] declared" in inventory and STATIC_LABEL in inventory
+
+
+def test_why_and_conflicts_come_from_the_same_estimate(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path))
+    why = session.why("org.x", "lib", phase="explicit")
+    assert why.rows[:2] == (
+        "2 hops: com.acme:app:1 > org.x:a:1 [compile] > org.x:lib:2 [compile]",
+        "2 hops: com.acme:app:1 > org.x:b:1 [runtime] > org.x:lib:2 [runtime]",
+    )
+    sends = len(online.sent())
+    assert session.conflicts(phase="explicit").rows == ("no unmanaged version conflict in the estimate",)
+    assert len(online.sent()) == sends  # one estimate per run
+
+
+def test_advice_recommends_the_cloud_bom_with_its_sources(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path))
+    result = session.advice(phase="explicit", starters=("cloud-config-client",))
+    text = render(result, 8192)
+    assert result.status == "ok", text
+    assert "advice: recommended org.springframework.cloud:spring-cloud-dependencies:2025.1.5" in text
+    assert "baseline: Boot 4.1.3 (from org.springframework.boot:spring-boot-starter-parent:4.1.3), Java 17 (java.version)" in text
+    assert "<artifactId>spring-cloud-starter-config</artifactId></dependency>" in text
+    assert "source: Initializr: https://start.spring.io/dependencies?bootVersion=4.1.3 (observed 2027-01-15T08:00:00.000Z)" in text
+    assert "source: official snapshot: https://api.spring.io/projects/spring-cloud/generations" in text
+
+
+def test_an_initializr_outage_falls_back_to_the_snapshot_and_central_and_says_so(initializr_down: World, tmp_path: Path) -> None:
+    session = initializr_down.session(workspace(tmp_path))
+    result = session.advice(phase="explicit", starters=("cloud-config-client",))
+    assert (
+        FALLBACK_LABEL in result.labels
+        and "advice: recommended org.springframework.cloud:spring-cloud-dependencies:2025.1.5" in result.rows
+    )
+    assert not any("spring-cloud-starter-config" in row for row in result.rows)  # no Initializr map: nothing invented
+
+
+def test_advisories_count_matched_no_match_and_incomplete_separately(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path))
+    result = session.advisories(phase="explicit")
+    # the three components that were not looked up stay visible as not queried (the coverage gap)
+    assert result.rows[0] == "Advisories (OSV): 1 matched, 2 no match; INCOMPLETE: 4 not covered, 0 with more pages not read."
+    assert "com.acme:internal:1: not_queried dependency.not_looked_up" in result.rows
+    assert "org.x:a:1: matched GHSA-test-0001" in result.rows and "org.x:lib:2: failed continuation_only" in result.rows
+    assert [c.source for c in result.citations] == ["https://osv.dev/vulnerability/GHSA-test-0001"]
+    assert "evil.test" not in render(result, 8192)  # upstream references never reach the result
+    assert result.coverage["failed"] == 1 and result.coverage["matched"] == 1
+
+
+def test_diff_reads_the_candidate_version_and_keeps_the_current_estimate(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path))
+    result = session.diff("org.x", "lib", "3", phase="explicit")
+    assert "changed org.x:lib: 2 -> 3" in result.rows
+    assert session.diff("org.x", "lib", "../3", phase="explicit").reason == "change_outside_the_coordinate_grammar"
+
+
+def test_a_reactor_sibling_is_a_stop_and_an_aggregator_needs_a_selector(online: World, tmp_path: Path) -> None:
+    files = {
+        "pom.xml": pom(
+            "com.acme:parent:1",
+            parent="org.springframework.boot:spring-boot-starter-parent:4.1.3",
+            packaging="pom",
+            modules="<module>api</module><module>core</module>",
+        ),
+        "api/pom.xml": pom(":api:", parent="com.acme:parent:1", deps=dep("com.acme:core:1") + dep("org.x:b:1")),
+        "core/pom.xml": pom(":core:", parent="com.acme:parent:1"),
+    }
+    session = online.session(workspace(tmp_path, files))
+    ambiguous = session.inventory(phase="explicit")
+    assert ambiguous.status == "ambiguous" and ambiguous.options == ("api", "core")
+    estimate = session.estimate("api", phase="explicit")
+    assert (REACTOR, "com.acme:core:1") in {(s.reason, s.subject) for s in estimate.closure.frontier}  # type: ignore[union-attr]
+    assert "org.x:b:1" in {str(n) for n in estimate.closure.nodes}  # type: ignore[union-attr]
+    assert "com/acme" not in " ".join(online.sent())
+
+
+def test_the_workspace_reader_keeps_the_file_policy_reasons(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text("SECRET=x")
+    read = workspace_reader(FilePolicy(tmp_path))
+    with pytest.raises(Exception) as missing:
+        read("pom.xml")
+    assert getattr(missing.value, "reason", None) == "missing"
+    with pytest.raises(Exception) as denied:
+        read(".env")
+    assert getattr(denied.value, "reason", "").startswith("deny.")

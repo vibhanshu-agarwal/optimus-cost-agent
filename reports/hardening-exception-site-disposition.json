@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:04d3f701191adf6b3e044dddb1a282df916a64d2af528863c860e660354884aa",
+  "source_sha256": "sha256:88dd6297ba16f3a07ae0e200b4b9f0a927cb27922bf076f0e5d9947f6817bba0",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -9630,7 +9630,7 @@
       "follow_up_delivery": "in_review"
     }
   ],
-  "config_sha256": "sha256:000fe0c0b125a033ef0656a1c255ec676cf108204b01144b8bed66b5b23d0a12",
+  "config_sha256": "sha256:f54aa6a2a98d83777e561d24f498337d60c58f0de5f00b01b65137ce5521f06b",
   "ruff": "ruff 0.15.20",
   "issue": 334,
   "checkpoint": 3,

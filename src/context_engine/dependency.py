@@ -116,6 +116,45 @@ class ClosureResult:
         return not self.frontier and not self.conflicts and not self.notes
 
 
+@dataclass(frozen=True)
+class Declaration:
+    """One effective direct declaration of the selected module, in any scope (Plan 12.17 Task 3, C3 inventory)."""
+
+    group: str
+    artifact: str
+    type: str
+    classifier: str
+    scope: str
+    optional: bool
+    version: str | None  # what governs the build: the declared version, else the managed one
+    declared_version: str | None  # as the module (or an ancestor) wrote it, interpolated
+    managed_version: str | None
+    managed_by: str | None  # the model or imported BOM whose management names this key
+    stop: str | None = None  # the stable reason this declaration could not be read; its other fields are raw
+
+    @property
+    def override(self) -> bool:
+        """A deliberate override: the declaration states a version that differs from the managed one."""
+        return self.declared_version is not None and self.managed_version is not None and self.declared_version != self.managed_version
+
+    @property
+    def omits_managed_version(self) -> bool:
+        return self.declared_version is None and self.managed_version is not None
+
+
+@dataclass(frozen=True)
+class Inventory:
+    """The selected module's effective build inputs: parents, imported BOMs, declarations and its baseline properties."""
+
+    root: Coordinate
+    parents: tuple[Coordinate, ...]  # nearest first
+    boms: tuple[Coordinate, ...]  # imported BOMs, in read order
+    declarations: tuple[Declaration, ...]
+    managed_count: int
+    properties: Mapping[str, str]
+    notes: tuple[str, ...]
+
+
 def interpolate(value: str, properties: Mapping[str, str]) -> str:
     """Resolve `${name}` from known properties only; raise `_Stop` on anything unresolved or cyclic."""
     current = value
@@ -393,6 +432,63 @@ class ClosureSession:
             except _Stop, CoordinateRejected:
                 continue
         return frozenset(found), True
+
+    def inventory(self, root: Coordinate, *, active_profiles: frozenset[str] = frozenset()) -> Inventory | FrontierStop:
+        """``root``'s effective direct declarations in every scope, under the same inheritance, management and BOM rules
+        as the walk, or the stop that prevents reading its effective model."""
+        try:
+            effective = self._walker.effective(root, active_profiles)
+            parents = tuple(identity for identity, _ in self._walker._chain(root))[1:]
+        except _Stop as stop:
+            return FrontierStop(stop.reason, stop.subject, (str(root),))
+        declarations = []
+        for dependency in effective.dependencies:
+            try:
+                key = self._walker._interpolated_key(dependency.management_key, effective.properties)
+                managed = effective.management.get(key)
+                declared = _Walker._value(dependency.version, effective.properties)
+                scope = _Walker._value(dependency.scope, effective.properties) or (managed.scope if managed else None) or "compile"
+                optional = (_Walker._value(dependency.optional, effective.properties) or "false") == "true"
+            except _Stop as stop:
+                declarations.append(
+                    Declaration(
+                        dependency.group,
+                        dependency.artifact,
+                        dependency.type,
+                        dependency.classifier or "",
+                        dependency.scope or "",
+                        False,
+                        None,
+                        dependency.version,
+                        None,
+                        None,
+                        stop.reason,
+                    )
+                )
+                continue
+            declarations.append(
+                Declaration(
+                    group=key[0],
+                    artifact=key[1],
+                    type=key[2],
+                    classifier=key[3],
+                    scope=scope,
+                    optional=optional,
+                    version=declared if declared is not None else (managed.version if managed else None),
+                    declared_version=declared,
+                    managed_version=managed.version if managed else None,
+                    managed_by=managed.source if managed else None,
+                )
+            )
+        return Inventory(
+            root=root,
+            parents=parents,
+            boms=tuple(identity for identity in effective.models if identity != root and identity not in parents),
+            declarations=tuple(declarations),
+            managed_count=len(effective.management),
+            properties=dict(effective.properties),
+            notes=effective.notes,
+        )
 
     def walk(self, roots: tuple[Coordinate, ...], *, active_profiles: frozenset[str] = frozenset()) -> ClosureResult:
         walker = self._walker

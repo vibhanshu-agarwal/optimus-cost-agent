@@ -104,6 +104,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "optimus.context" = ["memory_index_defaults.json", "memory_store_defaults.json"]
+optimus_gateway = ["dependency_sources/spring_support.json"]
 optimus_model_policy = ["defaults.yaml", "savings_references.yaml", "test_profile_qualification.yaml", "test_profile_attached.yaml", "test_profile_evaluation.yaml", "auto_overlay.yaml"]
 
 [tool.ruff]

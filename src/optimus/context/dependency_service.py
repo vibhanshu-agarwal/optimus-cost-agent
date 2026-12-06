@@ -1,0 +1,504 @@
+"""The host's dependency service: one module's static Maven estimate and the eight `deps.*` operations (Plan 12.17
+Task 3; controls M1, D1, O1; ADR-056 C3 and C4).
+
+The service owns the I/O the Context Engine leaves out. It reads the workspace's POMs through the file policy (the
+INDEX purpose, its 1 MiB bound, ignore, secret and alias checks and the identity recheck), selects one module, and walks
+its runtime classpath with Task 1's walker through the production reader: workspace descriptors are read locally and
+never looked up; a reactor sibling is a frontier stop; every other model is one ``model`` action on this run, asked with
+the origin `DependencyRun.model_origin` gives at that moment. ``None`` is never cached: the walk is repeated in waves, so
+an identity public bytes name later is asked again, and each wave's reads go out together under the run's eight
+concurrent slots. A refused, failed or cut read stays a frontier stop with its fixed reason.
+
+Results are `OperationResult`s with their sources and observation times; the estimate is never called resolved.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
+from datetime import date
+from typing import Any
+
+from context_engine.dependency import ClosureResult, ClosureSession, FrontierStop, Inventory, ModelUnavailable
+from context_engine.dependency_evidence import (
+    BOOT_GROUP,
+    CLOUD_BOM,
+    CLOUD_GROUP,
+    AdvisoryCoverage,
+    AdvisoryOutcome,
+    Baseline,
+    Citation,
+    EvidenceInvalid,
+    Observed,
+    OperationResult,
+    Publication,
+    SupportRow,
+    advise_cloud,
+    advisories_result,
+    baseline,
+    central_citation,
+    conflicts_result,
+    diff_result,
+    facts_result,
+    failed,
+    inventory_result,
+    lookup_result,
+    official_trains,
+    outcome_from_slot,
+    parse_boot_dependencies,
+    parse_publication,
+    stability,
+    why_result,
+)
+from context_engine.maven_model import (
+    Coordinate,
+    CoordinateRejected,
+    Dependency,
+    PomModel,
+    PomRejected,
+    check_version,
+    coordinate,
+    project_pom,
+)
+from context_engine.maven_workspace import WorkspaceSelection, WorkspaceUnavailable, select_module
+from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
+from optimus.guardrails.file_policy import FilePolicy, FilePurpose
+from optimus.guardrails.permissions import ExecutionMode
+from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE
+
+MAX_WAVES = 64
+OSV_BATCH = 24
+NOT_LOOKED_UP = "dependency.not_looked_up"
+REACTOR = "reactor_module"
+_PENDING = "dependency.pending"
+
+
+def workspace_reader(policy: FilePolicy) -> Callable[[str], bytes]:
+    """The engine's workspace reader over the file policy: allowed bytes, or the policy's own reason."""
+
+    def read(path: str) -> bytes:
+        decision, data = policy.read(path, purpose=FilePurpose.INDEX)
+        if not decision.allowed or data is None:
+            raise WorkspaceUnavailable("missing" if decision.reason == "excluded.not_found" else decision.reason)
+        return data
+
+    return read
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """One module's static estimate and the exact inputs it used, for evidence and the approval receipt."""
+
+    selection: WorkspaceSelection
+    inventory: Inventory | FrontierStop
+    closure: ClosureResult
+    models: Mapping[Coordinate, str]  # every model read: its content sha256, or "local:<sha256>" for a workspace descriptor
+    profiles: frozenset[str]
+
+    @property
+    def root(self) -> Coordinate:
+        assert self.selection.module is not None
+        return self.selection.module.identity
+
+
+@dataclass
+class _Reads:
+    """What this session's reader has learned: verified models and definitive failures. Never an unasked-for None."""
+
+    verified: dict[Coordinate, tuple[PomModel, str, str]] = field(default_factory=dict)  # model, sha256, source
+    failed: dict[Coordinate, str] = field(default_factory=dict)
+
+
+class DependencyService:
+    """One launch's service: built beside the authenticated client and the workspace's file policy."""
+
+    def __init__(
+        self,
+        *,
+        client: DependencyClient,
+        policy: FilePolicy,
+        support: tuple[SupportRow, ...] | str,
+        today: Callable[[], date],
+    ) -> None:
+        self._client, self._policy, self._support, self._today = client, policy, support, today
+
+    def start(self, *, session_id: str | None, mode: ExecutionMode, outer_deadline: float | None = None) -> DependencySession | str:
+        """Open one run (a turn or a `/deps` command), or the fixed reason the surface is off; nothing is sent then."""
+        try:
+            run = self._client.open_run(session_id=session_id, mode=mode, outer_deadline=outer_deadline)
+        except DependencyStop as stop:
+            return stop.reason
+        return DependencySession(run, workspace_reader(self._policy), self._support, self._today(), self._client)
+
+
+class DependencySession:
+    """One run's operations. Estimates are kept per module selector and profile set for the run's lifetime."""
+
+    def __init__(
+        self,
+        run: DependencyRun,
+        read_file: Callable[[str], bytes],
+        support: tuple[SupportRow, ...] | str,
+        today: date,
+        client: DependencyClient | None = None,
+    ) -> None:
+        self.run, self._read_file, self._support, self._today = run, read_file, support, today
+        self._public_groups = client.policy.publicly_listed if client is not None and client.policy is not None else (lambda group: False)
+        self._reads = _Reads()
+        self._estimates: dict[tuple[str | None, frozenset[str]], Estimate | OperationResult] = {}
+        self._registered: set[Coordinate] = set()
+
+    # --- the estimate -----------------------------------------------------------------------------------------------
+
+    def estimate(self, selector: str | None = None, *, phase: Phase, profiles: frozenset[str] = frozenset()) -> Estimate | OperationResult:
+        key = (selector, profiles)
+        if key not in self._estimates:
+            self._estimates[key] = self._estimate(selector, phase, profiles)
+        return self._estimates[key]
+
+    def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:
+        selection = select_module(self._read_file, selector)
+        if selection.status != "selected" or selection.module is None:
+            return failed(
+                "inventory", selection.reason or "module_unavailable", options=selection.options if selection.status == "ambiguous" else ()
+            )
+        root = selection.module.identity
+        if root not in self._registered:
+            try:
+                self.run.register_closure((root,), dict(selection.descriptors))
+            except DependencyStop as stop:
+                return failed("inventory", stop.reason)
+            self._registered.add(root)
+        local = {identity: project_pom(data) for identity, data in selection.descriptors.items()}
+        session, closure = self._walk(root, local, selection.reactor, phase, profiles)
+        inventory = session.inventory(root, active_profiles=profiles)
+        models = {
+            identity: f"local:{hashlib.sha256(selection.descriptors[identity]).hexdigest()}"
+            for identity in local
+            if identity not in selection.reactor
+        }
+        models.update({identity: self._reads.verified[identity][1] for identity in closure.models_read if identity in self._reads.verified})
+        return Estimate(selection, inventory, closure, models, profiles)
+
+    def _walk(
+        self,
+        root: Coordinate,
+        local: Mapping[Coordinate, PomModel],
+        reactor: frozenset[Coordinate],
+        phase: Phase,
+        profiles: frozenset[str],
+        override: PomModel | None = None,
+    ) -> tuple[ClosureSession, ClosureResult]:
+        """Walk in waves until no new model can be asked for; each wave's reads go out together."""
+        pending: dict[Coordinate, str] = {}
+
+        def read(identity: Coordinate) -> PomModel:
+            if identity == root and override is not None:
+                return override
+            if identity in reactor:
+                raise ModelUnavailable(REACTOR)
+            if identity in local:
+                return local[identity]
+            if identity in self._reads.verified:
+                return self._reads.verified[identity][0]
+            if identity in self._reads.failed:
+                raise ModelUnavailable(self._reads.failed[identity])
+            origin = self.run.model_origin(_fields(identity))
+            if origin is None:
+                raise ModelUnavailable(NOT_LOOKED_UP)  # asked again on the next wave, never cached
+            pending[identity] = origin
+            raise ModelUnavailable(_PENDING)
+
+        session = ClosureSession(read)
+        result = session.walk((root,), active_profiles=profiles)
+        for _ in range(MAX_WAVES):
+            if not pending:
+                break
+            wave = dict(pending)
+            pending.clear()
+            learned = self._fetch_wave(wave, phase)
+            session = ClosureSession(read)  # stops are not cached by the walker, but a fresh session keeps the walk exact
+            result = session.walk((root,), active_profiles=profiles)
+            if not learned and not pending:
+                break
+        return session, _without_pending(result)
+
+    def _fetch_wave(self, wave: Mapping[Coordinate, str], phase: Phase) -> bool:
+        def one(item: tuple[Coordinate, str]) -> tuple[Coordinate, tuple[PomModel, str, str] | str]:
+            identity, origin = item
+            try:
+                reply = self.run.call(MAVEN_ROUTE, "model", _fields(identity), phase=phase, origin=origin)  # type: ignore[arg-type]
+            except DependencyStop as stop:
+                return identity, stop.reason
+            return identity, _verified_model(identity, reply)
+
+        learned = False
+        with ThreadPoolExecutor(max_workers=CONCURRENT_REQUESTS) as pool:
+            for identity, outcome in pool.map(one, sorted(wave.items())):
+                if isinstance(outcome, str):
+                    self._reads.failed[identity] = outcome
+                else:
+                    self._reads.verified[identity] = outcome
+                    learned = True
+        return learned
+
+    # --- the eight operations ---------------------------------------------------------------------------------------
+
+    def inventory(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return estimate
+        if isinstance(estimate.inventory, FrontierStop):
+            return failed("inventory", estimate.inventory.reason)
+        assert estimate.selection.module is not None
+        return _with_stops(inventory_result(estimate.inventory, estimate.selection.module.selector), estimate.selection)
+
+    def why(self, group: str, artifact: str, selector: str | None = None, *, phase: Phase) -> OperationResult:
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return replace(estimate, operation="why")
+        return why_result(estimate.closure, group, artifact)
+
+    def conflicts(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return replace(estimate, operation="conflicts")
+        return conflicts_result(estimate.closure)
+
+    def diff(self, group: str, artifact: str, version: str, selector: str | None = None, *, phase: Phase) -> OperationResult:
+        """The estimate with ``group:artifact`` managed at ``version`` in the selected module, against the current one."""
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return replace(estimate, operation="diff")
+        try:
+            check_version(version)
+            coordinate(group, artifact, version)
+        except CoordinateRejected:
+            return failed("diff", "change_outside_the_coordinate_grammar")
+        root = estimate.root
+        local = {identity: project_pom(data) for identity, data in estimate.selection.descriptors.items()}
+        model = local[root]
+        change = Dependency(group, artifact, version, "jar", None, None, None, (), False)
+        candidate = replace(model, dependency_management=(*model.dependency_management, change))  # last entry wins in a model
+        _, after = self._walk(root, local, estimate.selection.reactor, phase, estimate.profiles, override=candidate)
+        return diff_result(estimate.closure, after, f"manage {group}:{artifact} at {version} in {root}")
+
+    def compatibility(
+        self, selector: str | None = None, *, phase: Phase, boot: str | None = None, starters: tuple[str, ...] = ()
+    ) -> OperationResult:
+        return self._advice("compatibility", selector, phase, boot, starters, False, False)
+
+    def advice(
+        self,
+        selector: str | None = None,
+        *,
+        phase: Phase,
+        boot: str | None = None,
+        starters: tuple[str, ...] = (),
+        allow_prerelease: bool = False,
+        allow_unsupported: bool = False,
+    ) -> OperationResult:
+        return self._advice("advice", selector, phase, boot, starters, allow_prerelease, allow_unsupported)
+
+    def _advice(
+        self,
+        operation: Any,
+        selector: str | None,
+        phase: Phase,
+        boot: str | None,
+        starters: tuple[str, ...],
+        prerelease: bool,
+        unsupported: bool,
+    ) -> OperationResult:
+        if isinstance(self._support, str):
+            support: tuple[SupportRow, ...] = ()
+        else:
+            support = self._support
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return replace(estimate, operation=operation)
+        if isinstance(estimate.inventory, FrontierStop):
+            return failed(operation, estimate.inventory.reason)
+        base = baseline(estimate.inventory)
+        if boot is not None and boot != base.boot:
+            try:
+                base = Baseline(base.java, base.java_property, check_version(boot), None, base.cloud, alternate=True)
+            except CoordinateRejected:
+                return failed(operation, "boot_outside_the_coordinate_grammar")
+        initializr = self._spring(base.boot, phase) if base.boot else Observed("not_looked_up", reason="no_boot_baseline")
+        publication = self._cloud_publication(phase, initializr, base.boot, support)
+        result = advise_cloud(
+            base,
+            starters=starters,
+            initializr=initializr,
+            publication=publication,
+            rows=support,
+            today=self._today,
+            allow_prerelease=prerelease,
+            allow_unsupported=unsupported,
+        )
+        out = facts_result(operation, result)
+        if isinstance(self._support, str):
+            out = replace(out, frontier=(*out.frontier, f"support snapshot unavailable ({self._support})"))
+        return out
+
+    def advisories(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
+        """OSV coverage for the estimate's runtime components: admitted identities in batches of 24; every other
+        component is counted as not queried, so the coverage gap stays visible."""
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return replace(estimate, operation="advisories")
+        workspace = set(estimate.selection.descriptors)
+        components = [node for node in estimate.closure.nodes if node not in workspace]
+        items: list[Mapping[str, Any]] = [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in components]
+        admitted = {(i["group"], i["artifact"], i["version"]) for i in self.run.osv_admissible(items)}
+        outcomes: list[AdvisoryOutcome] = []
+        queue = [n for n in components if (n.group, n.artifact, n.version) in admitted]
+        outcomes += [
+            AdvisoryOutcome(str(n), "not_queried", reason=NOT_LOOKED_UP)
+            for n in components
+            if (n.group, n.artifact, n.version) not in admitted
+        ]
+        for start in range(0, len(queue), OSV_BATCH):
+            batch = queue[start : start + OSV_BATCH]
+            fields = {"identities": [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in batch]}
+            try:
+                reply = self.run.call(ADVISORY_ROUTE, "osv_batch", fields, phase=phase)
+            except DependencyStop as stop:
+                outcomes += [AdvisoryOutcome(str(n), "failed", reason=stop.reason) for n in batch]
+                continue
+            slots = reply.get("results") if reply.get("status") == "observed" else None
+            if not isinstance(slots, list) or len(slots) != len(batch):
+                reason = str(reply.get("reason") or "osv_reply_malformed")
+                outcomes += [AdvisoryOutcome(str(n), "failed", reason=reason) for n in batch]
+                continue
+            observed = reply.get("observed_utc") if isinstance(reply.get("observed_utc"), str) else None
+            outcomes += [
+                outcome_from_slot(str(n), slot, observed_utc=observed, empty_qualified=True) for n, slot in zip(batch, slots, strict=True)
+            ]
+        return advisories_result(AdvisoryCoverage(tuple(outcomes)))
+
+    def lookup(
+        self, group: str, artifact: str, *, phase: Phase, grant: str | None = None, allow_prerelease: bool = False
+    ) -> OperationResult:
+        """A publication list: ``listed`` for a public group, or a direct grant from the strict `/deps` command."""
+        observed = self._publication(group, artifact, phase, grant)
+        return lookup_result((group, artifact), observed, allow_prerelease=allow_prerelease)
+
+    # --- refreshable facts ------------------------------------------------------------------------------------------
+
+    def _publication(self, group: str, artifact: str, phase: Phase, grant: str | None = None) -> Observed:
+        fields = {"group": group, "artifact": artifact}
+        origin = "direct" if grant is not None else "listed"
+        try:
+            reply = self.run.call(MAVEN_ROUTE, "publication", fields, phase=phase, origin=origin, grant=grant)  # type: ignore[arg-type]
+        except DependencyStop as stop:
+            return Observed("not_looked_up" if stop.reason == "dependency.origin_unknown" else "unknown", reason=stop.reason)
+        return _observed(reply)
+
+    def _spring(self, boot: str, phase: Phase) -> Observed:
+        origin = "listed" if self._public_groups(BOOT_GROUP) else "verified_central"
+        try:
+            reply = self.run.call(MAVEN_ROUTE, "spring", {"boot_version": boot}, phase=phase, origin=origin)  # type: ignore[arg-type]
+        except DependencyStop as stop:
+            return Observed("not_looked_up" if stop.reason == "dependency.origin_unknown" else "unknown", reason=stop.reason)
+        replies = reply.get("replies")
+        dependencies = replies.get("dependencies") if isinstance(replies, dict) else None
+        return _observed(dependencies if isinstance(dependencies, dict) else {})
+
+    def _cloud_publication(self, phase: Phase, initializr: Observed, boot: str | None, support: tuple[SupportRow, ...]) -> Publication:
+        """The Cloud BOM's publication list and whether exact release POMs verify: the version Initializr maps, or, when
+        Initializr gives none, the newest stable listed version of each official train for the Boot line (the fallback)."""
+        listing = self._publication(CLOUD_GROUP, CLOUD_BOM, phase)
+        verified: dict[str, Citation] = {}
+        wanted = _mapped_cloud(initializr, boot) or _fallback_versions(listing, support, boot)
+        for version in wanted:
+            identity = coordinate(CLOUD_GROUP, CLOUD_BOM, version)
+            if identity not in self._reads.verified and identity not in self._reads.failed:
+                origin = self.run.model_origin(_fields(identity))
+                if origin is not None:
+                    self._fetch_wave({identity: origin}, phase)
+            if identity in self._reads.verified:
+                verified[version] = central_citation(identity, "")
+        return Publication(listing, verified)
+
+
+def _mapped_cloud(initializr: Observed, boot: str | None) -> tuple[str, ...]:
+    if boot is None or initializr.status != "observed" or initializr.body is None:
+        return ()
+    try:
+        mapping = parse_boot_dependencies(initializr.body, boot)
+    except EvidenceInvalid:
+        return ()
+    bom = mapping.boms.get("spring-cloud")
+    return (bom.version,) if bom is not None else ()
+
+
+def _fallback_versions(listing: Observed, support: tuple[SupportRow, ...], boot: str | None) -> tuple[str, ...]:
+    if boot is None or listing.status != "observed" or listing.body is None:
+        return ()
+    try:
+        versions = parse_publication(listing.body, CLOUD_GROUP, CLOUD_BOM)
+    except EvidenceInvalid:
+        return ()
+    trains = official_trains(support, boot)
+    newest = {}
+    for version in versions:  # newest first
+        train = next((t for t in trains if version.startswith(t + ".")), None)
+        if train is not None and train not in newest and stability(version) == "stable":
+            newest[train] = version
+    return tuple(newest.values())
+
+
+def _fields(identity: Coordinate) -> dict[str, Any]:
+    return {"group": identity.group, "artifact": identity.artifact, "version": identity.version, "cache_only": False}
+
+
+def _verified_model(identity: Coordinate, reply: Mapping[str, Any]) -> tuple[PomModel, str, str] | str:
+    """A verified reply's model, after the host checks that its bytes are exactly the identity asked for."""
+    if reply.get("status") != "verified" or not isinstance(reply.get("body_b64"), str):
+        reason = reply.get("reason") if isinstance(reply.get("reason"), str) else reply.get("status")
+        return f"dependency.{reply.get('status')}" + (f":{reason}" if reason and reason != reply.get("status") else "")
+    try:
+        data = base64.b64decode(reply["body_b64"], validate=True)
+        model = project_pom(data)
+    except binascii.Error, PomRejected, ValueError:
+        return "dependency.reply_unusable"
+    group = model.group or (model.parent.group if model.parent else None)
+    version = model.version or (model.parent.version if model.parent else None)
+    sha256 = hashlib.sha256(data).hexdigest()
+    if (group, model.artifact, version) != (identity.group, identity.artifact, identity.version) or reply.get("sha256") != sha256:
+        return "dependency.reply_unusable"
+    return model, sha256, str(reply.get("source"))
+
+
+def _observed(reply: Mapping[str, Any]) -> Observed:
+    if reply.get("status") != "observed" or not isinstance(reply.get("body_b64"), str):
+        reason = reply.get("reason") if isinstance(reply.get("reason"), str) else "not_observed"
+        return Observed("unknown", reason=reason)
+    try:
+        body = base64.b64decode(reply["body_b64"], validate=True)
+    except binascii.Error, ValueError:
+        return Observed("unknown", reason="reply_unusable")
+    observed = reply.get("observed_utc") if isinstance(reply.get("observed_utc"), str) else None
+    return Observed("observed", observed, body, stale=reply.get("stale") is True)
+
+
+def _without_pending(result: ClosureResult) -> ClosureResult:
+    """A wave limit leaves pending reads: they are reported as not looked up, never as a hidden internal state."""
+    frontier = tuple(replace(stop, reason=NOT_LOOKED_UP) if stop.reason == _PENDING else stop for stop in result.frontier)
+    return replace(result, frontier=tuple(dict.fromkeys(frontier)))
+
+
+def _with_stops(result: OperationResult, selection: WorkspaceSelection) -> OperationResult:
+    stops = tuple(f"workspace {path}: {reason}" for path, reason in selection.stops)
+    if not stops:
+        return result
+    return replace(result, status="partial", frontier=(*result.frontier, *stops))
+
+
+__all__ = ["DependencyService", "DependencySession", "Estimate", "workspace_reader"]
