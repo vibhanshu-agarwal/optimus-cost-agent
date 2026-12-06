@@ -1,0 +1,23 @@
+{
+  "controls": {
+    "O1_coverage_and_notice": [
+      "tests/unit/context_engine/test_dependency_evidence.py::test_coverage_counts_and_the_fixed_notice",
+      "tests/unit/context/test_dependency_service.py::test_advisories_count_matched_no_match_and_incomplete_separately (mixed matched / no match / continuation / not queried through the real routes; canonical citation; no upstream reference reaches the result)"
+    ],
+    "O1_slot_interpretation": [
+      "tests/unit/context_engine/test_dependency_evidence.py::test_slots_map_to_attributable_outcomes",
+      "tests/unit/optimus_gateway/test_dependency_routes.py (Task 2: validated ids only, off-list references dropped, invalid slots never cached)"
+    ],
+    "not_covered_here": [
+      "acpx scripted prose omitting the label (Task 6/7)",
+      "singleton live shape (osv_query): the service uses batch; singleton stays as qualified by the Task 1 probe"
+    ]
+  },
+  "label": "static estimate from declared POMs; never a resolved build",
+  "plan": "12.17",
+  "revert_checks": "28 of 29 caught on 7f960b5; the one miss (explicit empty relativePath) is an equivalent mutation, because the loop guard stops at the module's own pom; log and notes in sandbox-review-kit round-147-p1217-task3",
+  "schema": "optimus.plan12_memory.m5a.task3_evidence/1",
+  "source": "git:7f960b52006c06b3c473c1bb5da34ce7a5630e6e",
+  "task": 3,
+  "tests": "Plan Task 3 suite (context_engine, context, guardrails) 2338 passed / 17 skipped on the Task 3 slice; after the revert-check fixes, context_engine + context + exception-site report gate 1710 passed / 13 skipped on 7f960b5; mypy clean"
+}

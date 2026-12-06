@@ -1,0 +1,87 @@
+{
+  "controls": {
+    "D1_final_identity_on_projected_inputs": [
+      "tests/unit/context/test_dependency_service.py::test_the_estimate_reads_public_models_in_waves_and_never_sends_a_workspace_or_unproven_identity (private deny, lookalike group, workspace-only identity: zero sends; a public-bytes-named identity admitted on a later wave; the private row shown locally, never sent)",
+      "tests/unit/context/test_dependency_service.py::test_a_reactor_sibling_is_a_stop_and_an_aggregator_needs_a_selector",
+      "tests/unit/context/test_dependency_service.py::test_an_unproven_identity_is_asked_again_and_bytes_of_another_identity_are_refused (an unproven identity is never cached; the gateway refuses another identity's bytes)",
+      "tests/unit/context/test_dependency_service.py::test_the_host_refuses_a_verified_reply_for_another_identity_or_digest (second guard at the gateway-to-host boundary)",
+      "tests/unit/context/test_dependency_client.py (Task 2 request-side D1, unchanged)"
+    ],
+    "M1_C3_policy": {
+      "authoritative_negative": [
+        "tests/unit/context_engine/test_dependency_evidence.py::test_java_and_cloud_compatibility_need_official_coverage_for_a_negative",
+        "tests/unit/context_engine/test_dependency_evidence.py::test_case_2_an_unsupported_pairing_is_not_recommended_and_names_the_official_alternate"
+      ],
+      "dates_and_citations": [
+        "tests/unit/context/test_dependency_service.py::test_advice_recommends_the_cloud_bom_with_its_sources",
+        "tests/unit/context_engine/test_dependency_evidence.py::test_case_1_recommends_the_mapped_train_with_a_managed_starter_and_keeps_the_baseline"
+      ],
+      "explicit_alternate_baseline": [
+        "tests/unit/context_engine/test_dependency_evidence.py::test_an_alternate_baseline_is_a_labelled_separate_proposal"
+      ],
+      "explicit_prerelease_or_out_of_support": [
+        "tests/unit/context_engine/test_dependency_evidence.py::test_prerelease_and_out_of_support_only_on_explicit_request"
+      ],
+      "managed_omissions": [
+        "tests/unit/context_engine/test_dependency_evidence.py::test_case_1_recommends_the_mapped_train_with_a_managed_starter_and_keeps_the_baseline",
+        "tests/unit/context_engine/test_maven_workspace.py::test_inventory_shows_management_omissions_overrides_and_every_scope"
+      ],
+      "outage": [
+        "tests/unit/context_engine/test_dependency_evidence.py::test_outage_leaves_unknown_and_an_official_fallback_is_labelled",
+        "tests/unit/context/test_dependency_service.py::test_an_initializr_outage_falls_back_to_the_snapshot_and_central_and_says_so"
+      ],
+      "overrides": [
+        "tests/unit/context_engine/test_maven_workspace.py::test_inventory_shows_management_omissions_overrides_and_every_scope"
+      ],
+      "stable_only_default": [
+        "tests/unit/context_engine/test_dependency_evidence.py::test_stable_subset",
+        "tests/unit/context_engine/test_dependency_evidence.py::test_prerelease_and_out_of_support_only_on_explicit_request"
+      ],
+      "stale_evidence": [
+        "tests/unit/context_engine/test_dependency_evidence.py::test_support_honors_a_stated_end_and_expires_an_undated_row",
+        "tests/unit/context_engine/test_dependency_evidence.py::test_publication_unknown_and_stale_never_become_none"
+      ],
+      "support_snapshot": [
+        "tests/unit/context_engine/test_dependency_evidence.py::test_the_packaged_snapshot_loads_strictly"
+      ],
+      "unchanged_baseline": [
+        "tests/unit/context_engine/test_dependency_evidence.py::test_case_1_recommends_the_mapped_train_with_a_managed_starter_and_keeps_the_baseline"
+      ]
+    },
+    "M1_effective_declarations_and_graph": [
+      "tests/unit/context_engine/test_maven_workspace.py::test_inventory_shows_management_omissions_overrides_and_every_scope",
+      "tests/unit/context_engine/test_dependency_closure.py (Task 1 walker: inheritance, management order, interpolation, profiles, optional, exclusions, scope, frontier)",
+      "tests/unit/context/test_dependency_service.py::test_the_estimate_reads_public_models_in_waves_and_never_sends_a_workspace_or_unproven_identity",
+      "tests/unit/context/test_dependency_service.py::test_why_and_conflicts_come_from_the_same_estimate",
+      "tests/unit/context/test_dependency_service.py::test_diff_reads_the_candidate_version_and_keeps_the_current_estimate",
+      "tests/unit/context_engine/test_dependency_evidence.py::test_why_reports_direct_multi_hop_and_multiple_paths",
+      "tests/unit/context_engine/test_dependency_evidence.py::test_conflicts_keep_paths_and_an_unknown_winner",
+      "tests/unit/context_engine/test_dependency_evidence.py::test_diff_marks_changes_and_carries_both_frontiers"
+    ],
+    "M1_module_selection_and_local_parents": [
+      "tests/unit/context_engine/test_maven_workspace.py::test_an_ordinary_root_is_selected_and_its_outside_parent_is_a_repository_parent",
+      "tests/unit/context_engine/test_maven_workspace.py::test_an_aggregator_with_several_modules_needs_an_exact_selector",
+      "tests/unit/context_engine/test_maven_workspace.py::test_a_single_eligible_module_is_selected",
+      "tests/unit/context_engine/test_maven_workspace.py::test_unusable_modules_get_attributable_reasons",
+      "tests/unit/context_engine/test_maven_workspace.py::test_an_unreadable_root_and_an_aggregator_without_modules",
+      "tests/unit/context_engine/test_maven_workspace.py::test_local_parent_rules_follow_relative_path_and_identity",
+      "tests/unit/context_engine/test_maven_workspace.py::test_selector_normalization",
+      "tests/unit/context/test_dependency_service.py::test_a_reactor_sibling_is_a_stop_and_an_aggregator_needs_a_selector",
+      "tests/unit/context/test_dependency_service.py::test_the_workspace_reader_keeps_the_file_policy_reasons"
+    ],
+    "not_covered_here": [
+      "Task 4: model-facing trace digest/length telemetry for DEPS: arguments, context assembly fit, receipt",
+      "Sealed-case scoring (cases 1, 2, 4-6): Task 8 qualification against the gold; rehearsal against the twin"
+    ],
+    "rendering": [
+      "tests/unit/context_engine/test_dependency_evidence.py::test_render_keeps_whole_rows_and_says_what_it_cut"
+    ]
+  },
+  "label": "static estimate from declared POMs; never a resolved build",
+  "plan": "12.17",
+  "revert_checks": "28 of 29 caught on 7f960b5; the one miss (explicit empty relativePath) is an equivalent mutation, because the loop guard stops at the module's own pom; log and notes in sandbox-review-kit round-147-p1217-task3",
+  "schema": "optimus.plan12_memory.m5a.task3_evidence/1",
+  "source": "git:7f960b52006c06b3c473c1bb5da34ce7a5630e6e",
+  "task": 3,
+  "tests": "Plan Task 3 suite (context_engine, context, guardrails) 2338 passed / 17 skipped on the Task 3 slice; after the revert-check fixes, context_engine + context + exception-site report gate 1710 passed / 13 skipped on 7f960b5; mypy clean"
+}
