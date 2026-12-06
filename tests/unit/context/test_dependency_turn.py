@@ -300,6 +300,16 @@ def test_a_damaged_receipt_needs_fresh_planning(damage: Any, online: World, tmp_
     )
 
 
+def test_two_scans_that_disagree_on_a_file_bind_a_value_no_read_matches(online: World, tmp_path: Path) -> None:
+    """Codex CP2 second re-review 2: a selection read never overwrites a differing name-inventory read of the same file."""
+    turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
+    _, first = turn.run("why org.x:a")
+    assert first is not None and first.inputs["pom.xml"].startswith("reason:") is False
+    turn._session.name_reads = {"pom.xml": "0" * 64}  # the inventory saw other bytes than the selection
+    _, second = turn.run("why org.x:b")
+    assert second is not None and second.inputs["pom.xml"] == "reason:conflicting_reads"
+
+
 def test_identical_results_from_different_inputs_are_two_receipt_entries(online: World, tmp_path: Path) -> None:
     """Codex CP2 1: a block's receipt identity covers what it was computed from, not only its text, so a second module's inputs
     are never dropped because its result rendered the same. Codex 7: the receipt states the scope and profiles."""

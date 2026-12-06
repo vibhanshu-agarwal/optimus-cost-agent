@@ -91,10 +91,22 @@ def workspace_reader(policy: FilePolicy) -> Callable[[str], bytes]:
                 raise WorkspaceUnavailable(decision.reason)
             # the policy also says "not found" when a file that exists could not be opened (a lock, a permission error):
             # only an absent path is "missing", which can hold no name (CP2 Fable review of 4a3a9bb, 1)
-            raise WorkspaceUnavailable("unreadable" if os.path.lexists(policy.root / path) else "missing")
+            raise WorkspaceUnavailable("missing" if _absent(policy.root / path) else "unreadable")
         return data
 
     return read
+
+
+def _absent(path: os.PathLike[str]) -> bool:
+    """True only when the platform confirms nothing is there. `os.path.lexists` also says False when a folder on the way
+    cannot be searched, so it cannot prove absence (Codex CP2 second re-review 1)."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError, NotADirectoryError:
+        return True
+    except OSError:
+        return False  # denied or otherwise unknown: something may be there
+    return False
 
 
 @dataclass(frozen=True)
@@ -204,12 +216,14 @@ class DependencySession:
     def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:
         selection = select_module(self._read_file, selector)
         self.selection_reads[selector] = selection.reads
+        if (reason := self._register_names()) is None and _conflicting(selection.reads, self.name_reads):
+            reason = self._names = "dependency.workspace_changed"  # the selection saw another workspace than the names did
         if selection.status != "selected" or selection.module is None:
             return failed(
                 "inventory", selection.reason or "module_unavailable", options=selection.options if selection.status == "ambiguous" else ()
             )
         root = selection.module.identity
-        if (reason := self._register_names()) is not None:
+        if reason is not None:
             # another module's local parent may hold a local-only name (Codex CP2 re-review 2); the files are named
             return replace(failed("inventory", reason), frontier=tuple(f"workspace {path}: {why}" for path, why in self._name_stops))
         if root not in self._registered:
@@ -273,8 +287,12 @@ class DependencySession:
         return session, _without_pending(result)
 
     def _fetch_wave(self, wave: Mapping[Coordinate, str], phase: Phase) -> bool:
+        names = self._register_names()  # once per wave, on this thread: the workspace has not changed since the names
+
         def one(item: tuple[Coordinate, str]) -> tuple[Coordinate, tuple[PomModel, str, str] | str]:
             identity, origin = item
+            if names is not None:
+                return identity, names
             try:
                 reply = self.run.call(MAVEN_ROUTE, "model", _fields(identity), phase=phase, origin=origin)  # type: ignore[arg-type]
             except DependencyStop as stop:
@@ -412,6 +430,7 @@ class DependencySession:
             batch = queue[start : start + OSV_BATCH]
             fields = {"identities": [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in batch]}
             try:
+                self._check_names()
                 reply = self.run.call(ADVISORY_ROUTE, "osv_batch", fields, phase=phase)
             except DependencyStop as stop:
                 outcomes += [AdvisoryOutcome(str(n), "failed", reason=stop.reason) for n in batch]
@@ -433,16 +452,23 @@ class DependencySession:
         self, group: str, artifact: str, *, phase: Phase, grant: str | None = None, allow_prerelease: bool = False
     ) -> OperationResult:
         """A publication list: ``listed`` for a public group, or a direct grant from the strict `/deps` command. A listed lookup
-        first registers every local module name, so a local-only artifact name never reaches Central (Codex CP2 2)."""
-        if grant is None and (reason := self._register_names()) is not None:
-            return lookup_result((group, artifact), Observed("not_looked_up", reason=reason), allow_prerelease=allow_prerelease)
+        first checks every local module name (`_publication`), so a local-only artifact name never reaches Central (Codex CP2 2)."""
         observed = self._publication(group, artifact, phase, grant)
         return lookup_result((group, artifact), observed, allow_prerelease=allow_prerelease)
 
+    def _check_names(self) -> None:
+        """Before any non-direct egress: the workspace names are still known and unchanged, or nothing is sent."""
+        if (reason := self._register_names()) is not None:
+            raise DependencyStop(reason)
+
     def _register_names(self) -> str | None:
-        """Register the workspace's local descriptors with the run, without fetching a graph. None once every local module name is
-        known; otherwise the reason it is not, and nothing is looked up."""
-        if self._names is None:
+        """Register the workspace's local descriptors with the run, without fetching a graph. None while every local module name
+        is known and the workspace still reads as it did; otherwise the reason, and nothing is looked up. A changed workspace
+        is a stop for the rest of the session: a name that became local would otherwise be sent (Codex CP2 second re-review 2)."""
+        if self._names == "ok":
+            if workspace_names(self._read_file)[3] != self.name_reads:
+                self._names = "dependency.workspace_changed"
+        elif self._names is None:
             descriptors, stops, root, self.name_reads = workspace_names(self._read_file)
             self._name_stops = tuple(stop for stop in stops if stop[1] != "missing")
             if root == "root_missing":
@@ -464,6 +490,8 @@ class DependencySession:
         fields = {"group": group, "artifact": artifact}
         origin = "direct" if grant is not None else "listed"
         try:
+            if grant is None:
+                self._check_names()
             reply = self.run.call(MAVEN_ROUTE, "publication", fields, phase=phase, origin=origin, grant=grant)  # type: ignore[arg-type]
         except DependencyStop as stop:
             return Observed("not_looked_up" if stop.reason == "dependency.origin_unknown" else "unknown", reason=stop.reason)
@@ -472,6 +500,7 @@ class DependencySession:
     def _spring(self, boot: str, phase: Phase) -> Observed:
         origin = "listed" if self._public_groups(BOOT_GROUP) else "verified_central"
         try:
+            self._check_names()
             reply = self.run.call(MAVEN_ROUTE, "spring", {"boot_version": boot}, phase=phase, origin=origin)  # type: ignore[arg-type]
         except DependencyStop as stop:
             return Observed("not_looked_up" if stop.reason == "dependency.origin_unknown" else "unknown", reason=stop.reason)
@@ -562,6 +591,11 @@ def _without_pending(result: ClosureResult) -> ClosureResult:
     """A wave limit leaves pending reads: they are reported as not looked up, never as a hidden internal state."""
     frontier = tuple(replace(stop, reason=NOT_LOOKED_UP) if stop.reason == _PENDING else stop for stop in result.frontier)
     return replace(result, frontier=tuple(dict.fromkeys(frontier)))
+
+
+def _conflicting(first: Mapping[str, str], second: Mapping[str, str]) -> bool:
+    """Two reads of the same workspace file that disagree: the two scans saw different workspaces."""
+    return any(path in second and second[path] != value for path, value in first.items())
 
 
 def _with_stops(result: OperationResult, selection: WorkspaceSelection) -> OperationResult:

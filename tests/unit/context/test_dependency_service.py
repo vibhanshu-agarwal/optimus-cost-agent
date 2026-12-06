@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from context_engine.dependency_evidence import FALLBACK_LABEL, STATIC_LABEL, Ope
 from context_engine.maven_model import parse_coordinate
 from context_engine.maven_workspace import WorkspaceUnavailable
 from optimus.config.gateway import OptimusGatewaySettings
+from optimus.context import dependency_service
 from optimus.context.dependency_client import DependencyClient
 from optimus.context.dependency_service import (
     NOT_LOOKED_UP,
@@ -487,6 +489,100 @@ def test_the_reader_says_missing_only_for_an_absent_path(tmp_path: Path) -> None
     with pytest.raises(WorkspaceUnavailable) as absent:
         read("gone/pom.xml")
     assert (present.value.reason, absent.value.reason) == ("unreadable", "missing")
+
+
+def _denied(monkeypatch: pytest.MonkeyPatch, suffix: str) -> None:
+    """The platform refuses to say whether anything is at a path ending in ``suffix`` (a folder that cannot be searched)."""
+    real = os.lstat
+
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if str(path).replace("\\", "/").endswith(suffix):
+            raise PermissionError(13, "denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+
+def test_a_path_the_platform_will_not_describe_is_never_absent(online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP2 second re-review 1: `lexists` says False when a folder on the way cannot be searched, so absence needs a
+    confirmed not-found. A declared module whose POM cannot be described stops both paths, and nothing is sent."""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1", deps=dep("org.x:secret:1")),
+    }
+    session = online.session(workspace(tmp_path, files))
+    _denied(monkeypatch, "b/pom.xml")
+    estimate = session.estimate("a", phase="explicit")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.workspace_names_unknown"
+    assert "dependency.workspace_names_unknown" in (session.lookup("org.x", "secret", phase="explicit").reason or "")
+    assert not any("org/x/secret" in sent for sent in online.sent()), online.sent()
+
+
+def test_a_name_that_becomes_local_during_the_turn_is_never_sent(online: World, tmp_path: Path) -> None:
+    """Codex CP2 second re-review 2: the names are checked again before every non-direct egress. A module POM that appears
+    after the first lookup makes the workspace changed for the rest of the turn, and its name is never sent."""
+    files = {"pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>")}
+    root = workspace(tmp_path, files)
+    (root / "a").mkdir()
+    (root / "a" / "pom.xml").write_bytes(pom("com.acme:a:1"))
+    session = online.session(root)
+    session.lookup("org.x", "a", phase="explicit")  # names known: b has no POM yet
+    (root / "b").mkdir()
+    (root / "b" / "pom.xml").write_bytes(pom("org.x:fresh:1"))
+    assert "dependency.workspace_changed" in (session.lookup("org.x", "fresh", phase="explicit").reason or "")
+    assert session.estimate("a", phase="explicit").reason == "dependency.workspace_changed"  # type: ignore[union-attr]
+    assert not any("org/x/fresh" in sent for sent in online.sent()), online.sent()
+
+
+def test_a_workspace_change_after_the_estimate_stops_every_later_egress(online: World, tmp_path: Path) -> None:
+    """Codex CP2 second re-review 2: an estimate made before the workspace changed is cached, but the advisory batch,
+    Spring and the Central listing each check the names again first, so nothing more is sent."""
+    root = workspace(tmp_path)
+    session = online.session(root)
+    assert not isinstance(session.estimate(phase="explicit"), OperationResult)
+    sent = len(online.sent())
+    (root / "pom.xml").write_bytes(APP + b"<!-- edited -->")
+    advisories = session.advisories(phase="explicit")
+    assert "dependency.workspace_changed" in " ".join(advisories.rows), advisories.rows
+    session.advice(phase="explicit", starters=("cloud-config-client",))
+    assert online.sent()[sent:] == []
+
+
+def test_a_workspace_change_during_the_walk_stops_the_next_wave(online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP2 second re-review 2: each wave of model reads checks the names again, so an edit during the walk stops it."""
+    root = workspace(tmp_path)
+    session = online.session(root)
+    real = session.run.call
+    models: list[str] = []
+
+    def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
+        if action == "model":
+            models.append(fields["artifact"])
+            (root / "pom.xml").write_bytes(APP + b"<!-- edited during the walk -->")
+        return real(route, action, fields, **kwargs)
+
+    monkeypatch.setattr(session.run, "call", call)
+    estimate = session.estimate(phase="explicit")
+    assert not isinstance(estimate, OperationResult)
+    assert models == ["spring-boot-starter-parent"]  # the first wave only
+    assert {stop.reason for stop in estimate.closure.frontier} == {"dependency.workspace_changed"}
+
+
+def test_a_selection_that_saw_another_workspace_than_the_names_is_refused(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex CP2 second re-review 2: the module selection and the name inventory must describe one workspace."""
+    real = dependency_service.workspace_names
+
+    def other_bytes(read: Any) -> Any:
+        descriptors, stops, root, reads = real(read)
+        return descriptors, stops, root, {**reads, "pom.xml": "0" * 64}
+
+    monkeypatch.setattr(dependency_service, "workspace_names", other_bytes)
+    session = online.session(workspace(tmp_path))
+    estimate = session.estimate(phase="explicit")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.workspace_changed"
+    assert online.sent() == []
 
 
 def test_a_graph_walk_never_sends_another_modules_local_parent(online: World, tmp_path: Path) -> None:

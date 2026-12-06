@@ -292,7 +292,9 @@ class DependencyTurn:
         # every block depends on the workspace names that decided what could be looked up (CP2 Fable review of 4a3a9bb, 2)
         inputs = dict(getattr(session, "name_reads", {}))
         if result.operation != "lookup":
-            inputs.update(getattr(session, "selection_reads", {}).get(selector, {}))
+            for path, value in getattr(session, "selection_reads", {}).get(selector, {}).items():
+                # two scans that disagree on a file bind a value no read can match (Codex CP2 second re-review 2)
+                inputs[path] = value if inputs.get(path, value) == value else "reason:conflicting_reads"
             estimate = session.estimate(selector, phase=phase)
             if hasattr(estimate, "models"):
                 models = {str(identity): sha for identity, sha in estimate.models.items()}
