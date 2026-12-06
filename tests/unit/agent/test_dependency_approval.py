@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -217,6 +218,7 @@ def test_a_legacy_plan_still_applies(online: World, root: Path) -> None:
         lambda m: m.pop("record_version"),
         lambda m: m.update(record_version="4x"),
         lambda m: m.update(record_version="04"),
+        lambda m: m.update(record_version="\u00b2"),  # Codex CP2 7: a digit that is not ASCII reads as 0, never raises
         lambda m: m.pop("dependency_bound"),
         lambda m: m.update(dependency_bound="yes"),
     ],
@@ -231,6 +233,46 @@ def test_a_dependency_era_mapping_with_a_missing_or_malformed_version_or_flag_re
     assert record.record_version == 0
     planned.store.save_plan(record)
     assert planned.apply().stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
+
+
+def test_a_stored_record_whose_plan_text_is_not_the_approved_text_never_applies(online: World, root: Path) -> None:
+    """Codex CP2 4: the approved hash names the text that executes, not only the key the record is stored under."""
+    planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
+    planned.store.save_plan(planned.record().model_copy(update={"plan_text": "WRITE pkg/a.py\nVALUE = 3\n"}))
+    result = planned.apply()
+    assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED" and (root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+
+
+@pytest.mark.parametrize("strip", [True, False], ids=["stripped", "intact"])
+def test_the_golden_harness_carries_the_plan_era_so_a_stripped_record_never_reads_as_legacy(root: Path, strip: bool) -> None:
+    """Codex CP2 3: the alternate approval caller carries the plan's record version and receipt, as the ACP host does."""
+    from optimus.agent.golden import AgentGoldenTaskHarness
+    from optimus.golden.tasks import GoldenTask
+
+    store = InMemoryAgentStateStore()
+    runner = AgentRunner(gateway_client=mt._Gateway([PLAN]), model="m", state_store=store)
+
+    class _Stripping:
+        def run(self, request: Any, **kwargs: Any) -> Any:
+            if request.approval.approved and strip:
+                for key, record in list(store._plans.items()):  # noqa: SLF001 - fields lost between planning and approval
+                    store._plans[key] = record.model_copy(
+                        update={"record_version": 1, "dependency_bound": None, "dependency_receipt": None}
+                    )  # noqa: SLF001
+            return runner.run(request, **kwargs)
+
+    task = GoldenTask(
+        task_id="t",
+        description="Set VALUE in pkg/a.py",
+        expected_mode="agent",
+        expected_tools=("write_file",),
+        max_cost_usd=Decimal("1"),
+        expected_final_state="completed",
+        mutation_expected=True,
+        release_gate=False,
+    )
+    AgentGoldenTaskHarness(runner=_Stripping(), workspace_root=root).run(task)  # type: ignore[arg-type]
+    assert ((root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 2\n") is not strip
 
 
 def test_chat_shows_the_host_notices_whatever_the_answer_says(online: World, root: Path) -> None:

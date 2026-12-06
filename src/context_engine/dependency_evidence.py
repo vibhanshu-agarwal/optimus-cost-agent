@@ -16,7 +16,7 @@ import json
 import re
 from collections import deque
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
@@ -63,6 +63,7 @@ class Citation:
     observed_utc: str
     stale: bool = False
     immutable: bool = False  # a verified release POM: it never changes, so it has no observation time and no validity limit
+    expires_utc: str | None = None  # a current claim's own end (a stated support end), before its observation ceiling
 
     def text(self) -> str:
         """An immutable verified release has no observation time: it is cited without one, never with an invented date."""
@@ -219,7 +220,8 @@ def support_fact(rows: Iterable[SupportRow], kind: Literal["boot_support", "clou
         return Fact("unknown", f"the official source states no support end for {row.subject}", (citation,))
     if today > row.support_end:
         return Fact("ended", f"{row.subject} OSS support ended {row.support_end.isoformat()}", (citation,))
-    return Fact("supported", f"{row.subject} OSS support until {row.support_end.isoformat()}", (citation,))
+    until = f"{(row.support_end + timedelta(days=1)).isoformat()}T00:00:00Z"  # supported through the stated end day (Codex CP2 5)
+    return Fact("supported", f"{row.subject} OSS support until {row.support_end.isoformat()}", (replace(citation, expires_utc=until),))
 
 
 def java_fact(rows: Iterable[SupportRow], boot: str, java: int | None, today: date) -> Fact:
@@ -243,14 +245,21 @@ def cloud_compatibility(rows: Iterable[SupportRow], train: str, boot: str, today
     if row is None:
         return Fact("unknown", f"no official compatibility row covers Spring Cloud {line(train) or train}")
     citation = row.citation(today)
+    if citation.stale:
+        return Fact("unknown", f"the Spring Cloud {row.subject} compatibility row is stale", (citation,))
     if line(boot) in row.boot_generations:
         return Fact("compatible", f"Spring Cloud {row.subject} supports Boot {line(boot)}", (citation,))
     supported = ", ".join(row.boot_generations) or "no listed Boot line"
     return Fact("incompatible", f"Spring Cloud {row.subject} supports Boot {supported}, not {line(boot)}", (citation,))
 
 
-def official_trains(rows: Iterable[SupportRow], boot: str) -> tuple[str, ...]:
-    return tuple(row.subject for row in rows if row.kind == "cloud_train" and line(boot) in row.boot_generations)
+def official_trains(rows: Iterable[SupportRow], boot: str, today: date | None = None) -> tuple[str, ...]:
+    """The official trains for a Boot line; given ``today``, only rows still current (a recommendation's independent source)."""
+    return tuple(
+        row.subject
+        for row in rows
+        if row.kind == "cloud_train" and line(boot) in row.boot_generations and (today is None or not row.stale(today))
+    )
 
 
 # --- replied documents ------------------------------------------------------------------------------------------------
@@ -443,7 +452,9 @@ def advise_cloud(
     citation = Citation(
         "Initializr", f"https://start.spring.io/dependencies?bootVersion={base.boot}", initializr.observed_utc or "", initializr.stale
     )
-    if initializr.status == "observed" and initializr.body is not None:
+    if initializr.status == "observed" and initializr.body is not None and initializr.stale:
+        facts.append(("initializr", Fact("unknown", "the Initializr mapping is stale; not treated as current", (citation,))))
+    elif initializr.status == "observed" and initializr.body is not None:
         try:
             mapping = parse_boot_dependencies(initializr.body, base.boot)
         except EvidenceInvalid as error:
@@ -453,12 +464,18 @@ def advise_cloud(
     candidate = mapping.boms.get("spring-cloud") if mapping else None
     if mapping is not None and candidate is None:
         facts.append(("initializr", Fact("unknown", f"Initializr maps no Spring Cloud BOM for Boot {base.boot}", (citation,))))
-    trains = official_trains(rows, base.boot)
+    trains = official_trains(rows, base.boot, today)
     if candidate is not None:
         facts.append(("initializr", Fact("observed", f"Boot {base.boot} maps to {candidate}", (citation,))))
         if trains and line(candidate.version) not in trains:
             facts.append(("disagreement", Fact("disagreement", f"official rows map Boot {line(base.boot)} to {', '.join(trains)}")))
-    elif trains and publication is not None and publication.versions.status == "observed" and publication.versions.body:
+    elif (
+        trains
+        and publication is not None
+        and publication.versions.status == "observed"
+        and publication.versions.body
+        and not publication.versions.stale
+    ):
         candidate = _fallback_candidate(publication, trains, allow_prerelease)  # official snapshot plus Central proof
         if candidate is not None:
             labels.append(FALLBACK_LABEL)
@@ -471,12 +488,15 @@ def advise_cloud(
     support = support_fact(rows, "cloud_train", candidate.version, today)
     facts.append(("cloud support", support))
     declarations = _cloud_declarations(candidate, starters, mapping)
-    if compatibility.status == "incompatible" or published.status in ("unpublished", "prerelease"):
+    java = next(fact for name, fact in facts if name == "java")
+    if compatibility.status == "incompatible" or published.status in ("unpublished", "prerelease") or java.status == "incompatible":
         return Advice("not_recommended", base, candidate, tuple(facts), (), tuple(labels), trains)
     if support.status == "ended" and not allow_unsupported:
         return Advice("not_recommended", base, candidate, tuple(facts), (), tuple(labels), trains)
     status: Literal["recommended", "unknown"] = (
-        "recommended" if compatibility.status == "compatible" and published.status == "published" else "unknown"
+        "recommended"
+        if compatibility.status == "compatible" and published.status == "published" and java.status == "compatible"
+        else "unknown"
     )
     return Advice(status, base, candidate, tuple(facts), declarations, tuple(labels), trains)
 
@@ -520,27 +540,35 @@ class AdvisoryOutcome:
     incomplete: bool = False  # a continuation the static slice does not follow: more advisories may exist
     observed_utc: str | None = None
     reason: str | None = None
+    stale: bool = False  # from a replay past its ceiling: historical, never current coverage
 
     @property
     def citations(self) -> tuple[str, ...]:
         return tuple(f"{OSV_SITE}/{identifier}" for identifier in self.ids)
 
 
-def outcome_from_slot(identity: str, slot: object, *, observed_utc: str | None, empty_qualified: bool) -> AdvisoryOutcome:
-    """One submitted identity's slot as the Gateway returned it (only validated ids and the continuation flag)."""
+def outcome_from_slot(
+    identity: str, slot: object, *, observed_utc: str | None, empty_qualified: bool, stale: bool = False
+) -> AdvisoryOutcome:
+    """One submitted identity's slot as the Gateway returned it (only validated ids and the continuation flag). A match from a
+    stale replay stays a match, marked stale; a no-match needs a current, dated answer (Codex CP2 6)."""
     if not isinstance(slot, dict) or slot.get("invalid") or not isinstance(slot.get("ids"), list):
-        return AdvisoryOutcome(identity, "failed", observed_utc=observed_utc, reason="invalid_slot")
+        return AdvisoryOutcome(identity, "failed", observed_utc=observed_utc, stale=stale, reason="invalid_slot")
     ids = tuple(i for i in slot["ids"] if isinstance(i, str) and _OSV_ID.fullmatch(i))
     if len(ids) != len(slot["ids"]):
-        return AdvisoryOutcome(identity, "failed", observed_utc=observed_utc, reason="invalid_id")
+        return AdvisoryOutcome(identity, "failed", observed_utc=observed_utc, stale=stale, reason="invalid_id")
     continuation = bool(slot.get("continuation"))
     if ids:
-        return AdvisoryOutcome(identity, "matched", tuple(sorted(ids)), continuation, observed_utc)
+        return AdvisoryOutcome(identity, "matched", tuple(sorted(ids)), continuation, observed_utc, stale=stale)
     if continuation:
-        return AdvisoryOutcome(identity, "failed", observed_utc=observed_utc, reason="continuation_only")  # token-only
+        return AdvisoryOutcome(identity, "failed", observed_utc=observed_utc, stale=stale, reason="continuation_only")  # token-only
+    if stale or not observed_utc:
+        return AdvisoryOutcome(
+            identity, "failed", observed_utc=observed_utc, stale=stale, reason="stale_answer" if stale else "undated_answer"
+        )
     if slot.get("vulns_present") or empty_qualified:
-        return AdvisoryOutcome(identity, "no_match", observed_utc=observed_utc)
-    return AdvisoryOutcome(identity, "failed", observed_utc=observed_utc, reason="empty_shape_unqualified")
+        return AdvisoryOutcome(identity, "no_match", observed_utc=observed_utc, stale=stale)
+    return AdvisoryOutcome(identity, "failed", observed_utc=observed_utc, stale=stale, reason="empty_shape_unqualified")
 
 
 @dataclass(frozen=True)
@@ -552,19 +580,21 @@ class AdvisoryCoverage:
         for outcome in self.outcomes:
             counts[outcome.status] += 1
         counts["incomplete"] = sum(1 for outcome in self.outcomes if outcome.incomplete)
+        counts["stale"] = sum(1 for outcome in self.outcomes if outcome.stale and outcome.status == "matched")
         return counts
 
     @property
     def complete(self) -> bool:
-        return all(outcome.status in ("matched", "no_match") and not outcome.incomplete for outcome in self.outcomes)
+        return all(outcome.status in ("matched", "no_match") and not outcome.incomplete and not outcome.stale for outcome in self.outcomes)
 
     def notice(self) -> str:
         """The fixed host notice, appended whenever advisory evidence is sent, even if the model omits it."""
         c = self.counts()
         text = f"Advisories (OSV): {c['matched']} matched, {c['no_match']} no match"
         gaps = c["failed"] + c["not_queried"] + c["unsupported_identity"]
-        if gaps or c["incomplete"]:
+        if gaps or c["incomplete"] or c["stale"]:
             text += f"; INCOMPLETE: {gaps} not covered, {c['incomplete']} with more pages not read"
+            text += f", {c['stale']} matched only in a stale answer" if c["stale"] else ""
         return text + "."
 
 
@@ -750,10 +780,12 @@ def advisories_result(coverage: AdvisoryCoverage) -> OperationResult:
             + (f" {detail}" if detail else "")
             + (" (more pages not read)" if outcome.incomplete else "")
         )
-    citations = tuple(Citation("OSV", url, outcome.observed_utc or "") for outcome in coverage.outcomes for url in outcome.citations)
+    citations = tuple(
+        Citation("OSV", url, outcome.observed_utc or "", outcome.stale) for outcome in coverage.outcomes for url in outcome.citations
+    )
     # CP2 (Fable 1): a no-match answer is evidence too, so each observed query is cited with its time even when nothing matched
-    queried = dict.fromkeys(outcome.observed_utc for outcome in coverage.outcomes if outcome.observed_utc)
-    citations += tuple(Citation("OSV", OSV_QUERY, when) for when in queried)
+    queried = dict.fromkeys((outcome.observed_utc, outcome.stale) for outcome in coverage.outcomes if outcome.observed_utc)
+    citations += tuple(Citation("OSV", OSV_QUERY, when, stale) for when, stale in queried)
     status: Literal["ok", "partial"] = "ok" if coverage.complete else "partial"
     return OperationResult("advisories", status, (coverage.notice(), *rows), citations=citations, labels=(), coverage=coverage.counts())
 

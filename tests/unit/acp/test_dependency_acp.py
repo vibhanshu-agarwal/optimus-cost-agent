@@ -116,3 +116,39 @@ def test_a_stored_record_stripped_of_its_version_and_dependency_fields_refuses(o
     run = _Run(online, root, ["DEPS: why org.x:a", PLAN])
     asyncio.run(run.turn("Bump org.x:a and set VALUE", while_pending=strip))
     assert not run.written()
+
+
+def _parented(gav: str, parent: str) -> bytes:
+    return pom(gav, parent=parent).replace(b"</version></parent>", b"</version><relativePath>parent/pom.xml</relativePath></parent>", 1)
+
+
+def _twins(root: Path) -> None:
+    """Two modules whose `why` for an absent dependency renders identically, each computed from its own local parent."""
+    (root / "pom.xml").write_bytes(pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"))
+    for name in ("a", "b"):
+        (root / name / "parent").mkdir(parents=True)
+        (root / name / "pom.xml").write_bytes(_parented(f"com.acme:{name}:1", f"com.acme:p{name}:1"))
+        (root / name / "parent" / "pom.xml").write_bytes(pom(f"com.acme:p{name}:1", packaging="pom"))
+
+
+def test_identical_results_from_two_modules_bind_both_modules_inputs(online: World, root: Path) -> None:
+    """Codex CP2 1: both results reach the model with their own selectors; a change to the second module's parent while
+    permission is pending refuses, although its result rendered exactly like the first."""
+    _twins(root)
+    run = _Run(online, root, ["DEPS: why org.zzz:none module=a\nDEPS: why org.zzz:none module=b", PLAN])
+    changed = lambda r: (r.root / "b" / "parent" / "pom.xml").write_bytes(pom("com.acme:pb:1", packaging="pom", props="<x>2</x>"))  # noqa: E731
+    asyncio.run(run.turn("Bump org.x:a and set VALUE", while_pending=changed))
+    assert run.gateway.inputs[1].count("deps.why: failed (not_in_estimate)") == 2  # the same text, sent twice
+    assert not run.written() and "dependency.input_changed" in run.texts()
+
+
+def test_a_lookup_as_the_first_tool_request_never_sends_a_local_only_name(online: World, root: Path) -> None:
+    """Codex CP2 2: in a turn without dependency intent, the first `DEPS:` line is a lookup of a local module under a listed
+    group; the workspace names are registered first and the name never reaches Central."""
+    (root / "pom.xml").write_bytes(pom("com.acme:agg:1", packaging="pom", modules="<module>fork</module>"))
+    (root / "fork").mkdir()
+    (root / "fork" / "pom.xml").write_bytes(pom("org.x:fork:1"))
+    run = _Run(online, root, ["DEPS: lookup org.x:fork", PLAN])
+    asyncio.run(run.turn("Set VALUE in pkg/a.py"))
+    assert "deps.lookup: failed" in run.gateway.inputs[1]
+    assert not any("org/x/fork" in sent for sent in online.sent())

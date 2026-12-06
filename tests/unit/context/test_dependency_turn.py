@@ -14,6 +14,8 @@ import pytest
 from context_engine.dependency_evidence import load_support
 from optimus.context.dependency_service import DependencyService, workspace_reader
 from optimus.context.dependency_turn import (
+    SECTION_FOOTER,
+    SECTION_HEADER,
     SECTION_MAX_BYTES,
     SECTION_MAX_TOKENS,
     DependencyTurn,
@@ -56,6 +58,10 @@ def tokens(text: str) -> int:
         ("How does dependency injection work in this service?", False),
         ("Refactor the injected repository", False),
         ("Rename the helper in pkg/a.py", False),
+        ("Find the CI artifacts from the last build", False),  # Codex CP2 8: "artifacts" alone is not a dependency question
+        ("List the starters in the onboarding doc", False),
+        ("Upgrade the Spring starters", True),
+        ("Which artifacts does this library pull in?", True),
     ],
 )
 def test_only_an_explicit_dependency_question_asks_for_metadata(prompt: str, wanted: bool) -> None:
@@ -77,6 +83,8 @@ def test_the_automatic_section_fits_its_caps_once_and_a_tight_allowance_leaves_i
     charged = turn.fit_section(tokens, 100_000)
     assert 0 < charged <= SECTION_MAX_TOKENS and charged == tokens(turn.section_text)
     assert len(turn.section_text.encode("utf-8")) <= SECTION_MAX_BYTES
+    # Codex CP2 8: the section is measured and charged with its frame, exactly as the prompt carries it
+    assert turn.section_text.startswith(SECTION_HEADER) and turn.section_text.rstrip().endswith(SECTION_FOOTER)
     assert "dep org.x:a:1 [compile]" in turn.section_text
     sent = len(online.sent())
     assert turn.fit_section(tokens, 100_000) == charged and len(online.sent()) == sent  # rendered once, charged once
@@ -178,6 +186,10 @@ def test_each_source_is_limited_from_its_own_observation_and_stale_or_undated_ev
     # the service cites a verified release POM through central_citation with no observation time: it must stay undated
     release = central_citation(coordinate("org.x", "a", "1"), "")
     assert release.immutable and _source(release)["valid_until"] is None
+    # Codex CP2 5: a current support claim stops at its stated end when that comes before its observation ceiling
+    ending = Citation("official snapshot", "https://x.test", observed, expires_utc="2027-01-20T00:00:00Z")
+    assert _source(ending)["valid_until"] == "2027-01-20T00:00:00Z"
+    assert _source(Citation("official snapshot", "https://x.test", observed, expires_utc="never"))["valid_until"] == "1970-01-01T00:00:00Z"
     # CP2 (Fable 1): a refreshable source that cannot say when it was observed cannot show it is current
     for unreadable in ("", "yesterday"):
         assert _source(Citation("Central", "https://x.test/g/a", unreadable))["valid_until"] == "1970-01-01T00:00:00Z"
@@ -237,10 +249,18 @@ class _FaultySession:
         return failed("inventory", "root_missing")
 
 
-@pytest.mark.parametrize(("fault", "reason"), [(None, "root_missing"), (RuntimeError("boom"), "fault:RuntimeError")])
-def test_a_failed_or_faulting_automatic_inventory_is_left_out_and_binds_nothing(fault: Exception | None, reason: str) -> None:
-    """CP2 (Fable 4): no Maven root (or a fault) puts nothing in the prompt, binds nothing and never fails the turn."""
-    turn = DependencyTurn(start=lambda: _FaultySession(fault), policy_digest="p")
+def _faulty_start() -> object:
+    raise OSError("run could not start")
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"), [(None, "root_missing"), (RuntimeError("boom"), "fault:RuntimeError"), ("start", "fault:OSError")]
+)
+def test_a_failed_or_faulting_automatic_inventory_is_left_out_and_binds_nothing(fault: Any, reason: str) -> None:
+    """CP2 (Fable 4; Codex 8 for a fault while the run starts): no Maven root, or a fault, puts nothing in the prompt, binds
+    nothing and never fails the turn."""
+    start = _faulty_start if fault == "start" else (lambda: _FaultySession(fault))
+    turn = DependencyTurn(start=start, policy_digest="p")
     turn.prepare("Which dependencies does this need?")
     assert turn.fit_section(tokens, 10_000) == 0 and turn.section_text == ""
     turn.dispatched(planning_round=1, attempt=1, blocks=[])
@@ -270,6 +290,28 @@ def test_a_damaged_receipt_needs_fresh_planning(damage: Any, online: World, tmp_
     assert verify_receipt(damage(receipt), read=workspace_reader(FilePolicy(root)), policy_digest=svc.policy_digest, now=NOW) == (
         "dependency.receipt_invalid"
     )
+
+
+def test_identical_results_from_different_inputs_are_two_receipt_entries(online: World, tmp_path: Path) -> None:
+    """Codex CP2 1: a block's receipt identity covers what it was computed from, not only its text, so a second module's inputs
+    are never dropped because its result rendered the same. Codex 7: the receipt states the scope and profiles."""
+    import dataclasses
+
+    root = workspace(tmp_path)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    _, why = turn.run("why org.x:a")
+    assert why is not None
+    twin = dataclasses.replace(why, selector="b", inputs={**why.inputs, "b/parent/pom.xml": "0" * 64})
+    assert twin.text == why.text and twin.digest != why.digest
+    turn.dispatched(planning_round=1, attempt=1, blocks=[why, twin])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None
+    blocks = json.loads(receipt)["blocks"]
+    assert len(blocks) == 2 and {entry["scope"] for entry in blocks.values()} == {"runtime"}
+    assert all(entry["profiles"] == [] for entry in blocks.values())
+    read = workspace_reader(FilePolicy(root))
+    assert verify_receipt(receipt, read=read, policy_digest=svc.policy_digest, now=NOW) == "dependency.input_changed"  # the twin's
 
 
 class _Unrecordable:

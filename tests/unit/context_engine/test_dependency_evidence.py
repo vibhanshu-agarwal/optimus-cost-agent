@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date
 from importlib import resources
 
@@ -245,7 +246,12 @@ def test_prerelease_and_out_of_support_only_on_explicit_request() -> None:
     assert advice(initializr=rc, publication=publication("2026.0.0-RC1")).status == "not_recommended"
     explicit = advice(initializr=rc, publication=publication("2026.0.0-RC1"), allow_prerelease=True)
     assert dict(explicit.facts)["publication"].status == "published"
-    ended_rows = load_support(snapshot(row("cloud_train", "2025.1", boot_generations=["4.1"], support_end="2026-01-31")))
+    ended_rows = load_support(
+        snapshot(
+            row("cloud_train", "2025.1", boot_generations=["4.1"], support_end="2026-01-31"),
+            row("boot_requirements", "4.1", java_min=17, java_max=27),
+        )
+    )
     assert advice(rows=ended_rows).status == "not_recommended"
     assert advice(rows=ended_rows, allow_unsupported=True).status == "recommended"
 
@@ -263,6 +269,35 @@ def test_capabilities_list_offered_boot_versions() -> None:
     assert parse_capabilities(body) == ("4.2.1-SNAPSHOT", "4.1.3")
     with pytest.raises(EvidenceInvalid):
         parse_capabilities(b"[]")
+
+
+def test_cloud_advice_needs_the_java_baseline_and_current_evidence() -> None:
+    """Codex CP2 5: a Java release outside the Boot line's range is never recommended, an unknown one is not recommended
+    either, a stale train row decides no compatibility, and stale Initializr data never picks the train."""
+    java_11 = advice(base=Baseline(11, "java.version", "4.1.3", BASE.boot_source, None))
+    assert java_11.status == "not_recommended" and dict(java_11.facts)["java"].status == "incompatible"
+    no_java = advice(base=Baseline(None, None, "4.1.3", BASE.boot_source, None))
+    assert no_java.status == "unknown" and dict(no_java.facts)["java"].status == "unknown"
+    stale_train = load_support(
+        snapshot(
+            row("boot_requirements", "4.1", java_min=17, java_max=27),
+            row("cloud_train", "2025.1", boot_generations=["4.1"], observed_utc="2026-09-01T00:00:00Z"),  # undated, past 30 days
+        )
+    )
+    old = advice(rows=stale_train)
+    assert dict(old.facts)["compatibility"].status == "unknown" and old.status == "unknown"
+    assert old.alternates == ()  # a stale row is no current official train
+    stale_map = replace(initializr("4.1.3"), stale=True)
+    fallback = advice(initializr=stale_map, publication=publication("2025.1.5", "2025.1.4"))
+    assert dict(fallback.facts)["initializr"].status == "unknown" and FALLBACK_LABEL in fallback.labels
+    assert fallback.status == "recommended" and fallback.candidate is not None and fallback.candidate.version == "2025.1.5"
+    assert advice(initializr=stale_map, publication=publication("2025.1.5", stale=True)).candidate is None  # no current source
+
+
+def test_a_current_support_claim_expires_at_its_stated_end() -> None:
+    supported = support_fact(ROWS, "cloud_train", "2025.1.5", TODAY)  # 2025.1 support ends 2027-07-31
+    assert supported.status == "supported" and supported.citations[0].expires_utc == "2027-08-01T00:00:00Z"
+    assert support_fact(ROWS, "boot_support", "3.4.1", TODAY).citations[0].expires_utc is None  # an ended claim states no expiry
 
 
 # --- O1 ---------------------------------------------------------------------------------------------------------------
@@ -289,6 +324,26 @@ def test_slots_map_to_attributable_outcomes() -> None:
     assert outcome_from_slot("a:b:1", {"ids": ["bad id"]}, observed_utc=at, empty_qualified=True).reason == "invalid_id"
 
 
+def test_a_stale_or_undated_answer_is_never_current_coverage() -> None:
+    """Codex CP2 6: a match from a stale replay stays a match, marked stale and cited stale; a stale or undated no-match is
+    not coverage at all; either leaves the notice INCOMPLETE."""
+    at = "2026-12-04T18:58:00Z"
+    hit = {"ids": ["GHSA-x"], "vulns_present": True, "continuation": False}
+    empty = {"ids": [], "vulns_present": False, "continuation": False}
+    stale_hit = outcome_from_slot("a:b:1", hit, observed_utc=at, empty_qualified=True, stale=True)
+    assert stale_hit.status == "matched" and stale_hit.stale
+    assert outcome_from_slot("a:b:1", empty, observed_utc=at, empty_qualified=True, stale=True).reason == "stale_answer"
+    assert outcome_from_slot("a:b:1", empty, observed_utc=None, empty_qualified=True).reason == "undated_answer"
+    coverage = AdvisoryCoverage((stale_hit,))
+    assert not coverage.complete and coverage.counts()["stale"] == 1
+    assert (
+        coverage.notice()
+        == "Advisories (OSV): 1 matched, 0 no match; INCOMPLETE: 0 not covered, 0 with more pages not read, 1 matched only in a stale answer."
+    )
+    result = advisories_result(coverage)
+    assert result.status == "partial" and result.citations and all(citation.stale for citation in result.citations)
+
+
 def test_coverage_counts_and_the_fixed_notice() -> None:
     at = "2026-12-04T18:58:00Z"
     coverage = AdvisoryCoverage(
@@ -301,7 +356,15 @@ def test_coverage_counts_and_the_fixed_notice() -> None:
     from context_engine.dependency_evidence import AdvisoryOutcome
 
     coverage = AdvisoryCoverage((*coverage.outcomes, AdvisoryOutcome("com.acme:private:1", "not_queried", reason="private")))
-    assert coverage.counts() == {"matched": 1, "no_match": 1, "unsupported_identity": 0, "failed": 1, "not_queried": 1, "incomplete": 0}
+    assert coverage.counts() == {
+        "matched": 1,
+        "no_match": 1,
+        "unsupported_identity": 0,
+        "failed": 1,
+        "not_queried": 1,
+        "incomplete": 0,
+        "stale": 0,
+    }
     assert not coverage.complete and "INCOMPLETE: 2 not covered" in coverage.notice()
     result = advisories_result(coverage)
     assert result.status == "partial" and result.rows[0] == coverage.notice() and result.citations[0].observed_utc == at

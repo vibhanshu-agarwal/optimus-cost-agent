@@ -181,6 +181,7 @@ class DependencySession:
         self._reads = _Reads()
         self._estimates: dict[tuple[str | None, frozenset[str]], Estimate | OperationResult] = {}
         self._registered: set[Coordinate] = set()
+        self._names: str | None = None  # whether every local module name is registered: "ok", or why it could not be
         # every module selection's file reads, by selector, for the approval receipt (Task 4); kept even when nothing is selected
         self.selection_reads: dict[str | None, Mapping[str, str]] = {}
 
@@ -410,17 +411,39 @@ class DependencySession:
                 outcomes += [AdvisoryOutcome(str(n), "failed", reason=reason) for n in batch]
                 continue
             observed = reply.get("observed_utc") if isinstance(reply.get("observed_utc"), str) else None
+            stale = reply.get("stale") is True  # a replay past its ceiling: never current coverage (Codex CP2 6)
             outcomes += [
-                outcome_from_slot(str(n), slot, observed_utc=observed, empty_qualified=True) for n, slot in zip(batch, slots, strict=True)
+                outcome_from_slot(str(n), slot, observed_utc=observed, empty_qualified=True, stale=stale)
+                for n, slot in zip(batch, slots, strict=True)
             ]
         return advisories_result(AdvisoryCoverage(tuple(outcomes)))
 
     def lookup(
         self, group: str, artifact: str, *, phase: Phase, grant: str | None = None, allow_prerelease: bool = False
     ) -> OperationResult:
-        """A publication list: ``listed`` for a public group, or a direct grant from the strict `/deps` command."""
+        """A publication list: ``listed`` for a public group, or a direct grant from the strict `/deps` command. A listed lookup
+        first registers every local module name, so a local-only artifact name never reaches Central (Codex CP2 2)."""
+        if grant is None and (reason := self._register_names()) is not None:
+            return lookup_result((group, artifact), Observed("not_looked_up", reason=reason), allow_prerelease=allow_prerelease)
         observed = self._publication(group, artifact, phase, grant)
         return lookup_result((group, artifact), observed, allow_prerelease=allow_prerelease)
+
+    def _register_names(self) -> str | None:
+        """Register the workspace's local descriptors with the run, without fetching a graph. None once every local module name is
+        known; otherwise the reason it is not, and nothing is looked up."""
+        if self._names is None:
+            selection = select_module(self._read_file, None)
+            if selection.reason == "root_missing":
+                self._names = "ok"  # no workspace POM: no local name to protect
+            elif selection.stops:
+                self._names = "dependency.workspace_names_unknown"  # a file that could not be used may hold a local-only name
+            else:
+                try:
+                    self.run.register_closure((), dict(selection.descriptors))
+                    self._names = "ok"
+                except DependencyStop as stop:
+                    self._names = stop.reason
+        return None if self._names == "ok" else self._names
 
     # --- refreshable facts ------------------------------------------------------------------------------------------
 
@@ -448,7 +471,7 @@ class DependencySession:
         Initializr gives none, the newest stable listed version of each official train for the Boot line (the fallback)."""
         listing = self._publication(CLOUD_GROUP, CLOUD_BOM, phase)
         verified: dict[str, Citation] = {}
-        wanted = _mapped_cloud(initializr, boot) or _fallback_versions(listing, support, boot)
+        wanted = _mapped_cloud(initializr, boot) or _fallback_versions(listing, support, boot, self._today)
         for version in wanted:
             identity = coordinate(CLOUD_GROUP, CLOUD_BOM, version)
             if identity not in self._reads.verified and identity not in self._reads.failed:
@@ -461,7 +484,7 @@ class DependencySession:
 
 
 def _mapped_cloud(initializr: Observed, boot: str | None) -> tuple[str, ...]:
-    if boot is None or initializr.status != "observed" or initializr.body is None:
+    if boot is None or initializr.status != "observed" or initializr.body is None or initializr.stale:
         return ()
     try:
         mapping = parse_boot_dependencies(initializr.body, boot)
@@ -471,14 +494,15 @@ def _mapped_cloud(initializr: Observed, boot: str | None) -> tuple[str, ...]:
     return (bom.version,) if bom is not None else ()
 
 
-def _fallback_versions(listing: Observed, support: tuple[SupportRow, ...], boot: str | None) -> tuple[str, ...]:
-    if boot is None or listing.status != "observed" or listing.body is None:
+def _fallback_versions(listing: Observed, support: tuple[SupportRow, ...], boot: str | None, today: date) -> tuple[str, ...]:
+    """Without a current Initializr mapping: the newest stable listed version of each still-current official train."""
+    if boot is None or listing.status != "observed" or listing.body is None or listing.stale:
         return ()
     try:
         versions = parse_publication(listing.body, CLOUD_GROUP, CLOUD_BOM)
     except EvidenceInvalid:
         return ()
-    trains = official_trains(support, boot)
+    trains = official_trains(support, boot, today)
     newest = {}
     for version in versions:  # newest first
         train = next((t for t in trains if version.startswith(t + ".")), None)

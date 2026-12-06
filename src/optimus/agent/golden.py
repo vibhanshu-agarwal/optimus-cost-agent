@@ -35,11 +35,18 @@ class AgentGoldenTaskHarness(GoldenTaskHarness):
             plan_cost = plan_result.total_cost_usd
             if plan_result.status is AgentRunStatus.TERMINATED:
                 return self._to_golden_result(task=task, result=plan_result, total_cost_usd=plan_cost)
+            # Plan 12.17 (Codex CP2 3): the plan's own final digest, record version and receipt, as the ACP host holds them, so a
+            # stored record that lost its dependency-era fields is refused rather than read as a legacy plan
             approval = AgentApproval(
                 approved=True,
                 approval_id=f"golden:{task.task_id}:approval",
                 plan_hash=plan_result.plan_hash,
+                record_version=plan_result.record_version,
+                dependency_receipt_id=plan_result.dependency_receipt_id,
             )
+            context_digest = plan_result.context_digest
+        else:
+            context_digest = None
         request = AgentRunRequest(
             run_id=run_id,
             session_id=None,
@@ -48,6 +55,7 @@ class AgentGoldenTaskHarness(GoldenTaskHarness):
             workspace_root=self._workspace_root,
             approval=approval,
             max_cost_usd=task.max_cost_usd,
+            context_digest=context_digest,
         )
         result = self._runner.run(request)
         return self._to_golden_result(task=task, result=result, total_cost_usd=plan_cost + result.total_cost_usd)

@@ -56,6 +56,23 @@ async def test_an_unbound_version_4_plan_is_approved_with_its_version_and_no_rec
     assert applied.context_digest == planning.context_digest is None
 
 
+async def test_a_binding_held_for_another_run_approves_nothing(tmp_path):
+    """Codex CP2 4: the held binding is handed off only for the run and session it was held for; otherwise the plan is
+    rejected unapplied and no approved request is made."""
+    runner = _BoundRunner(binding={"context_digest": FINAL, "record_version": 4, "dependency_receipt_id": RECEIPT, "run_id": "other"})
+    outbound = RecordingOutboundChannel()
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(runner), workspace_root=tmp_path, sessions=InMemoryAcpSpecSessionStore(), outbound=outbound
+    )
+    session_id = await new_session(adapter, tmp_path)
+    task = asyncio.create_task(rpc(adapter, prompt_request(session_id, "Bump the BOM", "p1")))
+    permission = await asyncio.wait_for(outbound.wait_for_request("session/request_permission"), timeout=5)
+    outbound.respond(permission["id"], {"outcome": {"outcome": "selected", "optionId": "approve"}})
+    response = await asyncio.wait_for(task, timeout=5)
+    assert [request.approval.approved for request in runner.requests] == [False]
+    assert response["result"]["stopReason"] == "cancelled"
+
+
 async def test_a_plan_with_no_record_version_is_approved_as_before(tmp_path):
     planning, applied = await _approve(tmp_path, _BoundRunner(binding=None))
     assert applied.approval.record_version is None and applied.approval.dependency_receipt_id is None

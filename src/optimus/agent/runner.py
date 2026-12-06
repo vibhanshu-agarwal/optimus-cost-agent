@@ -2625,7 +2625,9 @@ def _log_edit(run_id: str, path: str, outcome: str, *, base_sha256: str | None, 
 
 def _record_matches_request(record: AgentPlanRecord, request: AgentRunRequest) -> bool:
     return (
-        record.task == request.task
+        # Codex CP2 4: the approved hash names the text that executes, not only the storage key it was found under
+        hashlib.sha256(record.plan_text.encode("utf-8")).hexdigest() == request.approval.plan_hash
+        and record.task == request.task
         # Plan 12.2 Task 9: the admitted context the plan was made on (None for engine-absent turns).
         and record.context_digest == request.context_digest
         and record.execution_mode is request.execution_mode

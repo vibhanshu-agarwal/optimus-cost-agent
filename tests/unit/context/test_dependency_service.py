@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import SecretStr
@@ -352,6 +353,44 @@ def test_advisories_count_matched_no_match_and_incomplete_separately(online: Wor
     assert [c.source for c in result.citations] == ["https://osv.dev/vulnerability/GHSA-test-0001", "https://osv.dev (batch query)"]
     assert "evil.test" not in render(result, 8192)  # upstream references never reach the result
     assert result.coverage["failed"] == 1 and result.coverage["matched"] == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"), [({"stale": True}, "stale_answer"), ({"observed_utc": None}, "undated_answer")], ids=["stale", "undated"]
+)
+def test_a_stale_or_undated_osv_answer_is_never_current_coverage(
+    change: dict[str, Any], reason: str, online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex CP2 6: the Gateway's stale flag and a missing observation time reach the coverage and the host's notice."""
+    session = online.session(workspace(tmp_path))
+    real = session.run.call
+
+    def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
+        reply = real(route, action, fields, **kwargs)
+        return {**reply, **change} if action == "osv_batch" else reply
+
+    monkeypatch.setattr(session.run, "call", call)
+    result = session.advisories(phase="explicit")
+    assert f"org.x:b:1: failed {reason}" in result.rows and "INCOMPLETE" in result.rows[0]  # the notice the host appends
+    assert result.coverage["no_match"] == 0
+    if reason == "stale_answer":
+        assert result.rows[0].endswith("1 matched only in a stale answer.") and all(c.stale for c in result.citations), result.citations
+
+
+def test_a_standalone_lookup_never_sends_a_local_only_artifact_name(online: World, tmp_path: Path) -> None:
+    """Codex CP2 2: the first operation of a turn may be a lookup; it registers every local module name first, without
+    fetching a graph, so a local module under a listed group is never looked up. An unreadable module stops the lookup."""
+    files = {
+        "pom.xml": pom("com.acme:parent:1", packaging="pom", modules="<module>fork</module>"),
+        "fork/pom.xml": pom("org.x:fork:1"),
+    }
+    session = online.session(workspace(tmp_path, files))
+    result = session.lookup("org.x", "fork", phase="explicit")
+    assert result.status == "failed" and "dependency.origin_unknown" in (result.reason or "")
+    assert not any("org/x/fork" in sent for sent in online.sent())
+    unreadable = {"pom.xml": pom("com.acme:parent:1", packaging="pom", modules="<module>gone</module>")}
+    other = online.session(workspace(tmp_path / "other", unreadable))
+    assert "dependency.workspace_names_unknown" in (other.lookup("org.x", "a", phase="explicit").reason or "")
 
 
 def test_diff_reads_the_candidate_version_and_keeps_the_current_estimate(online: World, tmp_path: Path) -> None:

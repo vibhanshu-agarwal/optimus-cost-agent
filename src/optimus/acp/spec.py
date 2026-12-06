@@ -2763,7 +2763,12 @@ class AcpDuplexAdapter:
                         halted=turn.turn_control.halt_requested(),
                     ),
                 )
-            if turn.turn_control.halt_requested() or not _permission_approved(permission_result):
+            binding = turn.permission_binding
+            # Plan 12.17 (Codex CP2 4): a binding held for another run or session approves nothing; the plan is rejected unapplied
+            foreign = (
+                binding is not None and binding[3] is not None and (binding[4], binding[5]) != (planning_request.run_id, turn.session_id)
+            )
+            if turn.turn_control.halt_requested() or not _permission_approved(permission_result) or foreign:
                 await self._commit_turn(
                     conversation=conversation,
                     turn=turn,
@@ -2777,16 +2782,16 @@ class AcpDuplexAdapter:
                     ownership_slot,
                 )
 
-            binding = turn.permission_binding
             if binding is not None and binding[3] is not None:
-                # Plan 12.17 Task 4: the binding the host held for the permission call, never the pre-planning digest
+                # Plan 12.17 Task 4: the binding the host held for the permission call, never the pre-planning digest, with its own
+                # plan hash (Codex CP2 4)
                 approved_request = planning_request.model_copy(
                     update={
                         "context_digest": binding[0],
                         "approval": AgentApproval(
                             approved=True,
                             approval_id=new_approval_id(),
-                            plan_hash=planning_result.plan_hash or "",
+                            plan_hash=binding[2] or "",
                             record_version=binding[3],
                             dependency_receipt_id=binding[1],
                         ),
