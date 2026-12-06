@@ -130,8 +130,9 @@ class DependencyClient:
         run_deadline = min(started + RUN_SECONDS, outer_deadline if outer_deadline is not None else float("inf"))
         nonce = gateway_identity.new_nonce()
         identity_post = self._post_factory(self._settings, timeout=gateway_identity.READ_SECONDS, path=gateway_identity.PATH)
+        setup_deadline = min(run_deadline, started + AUTOMATIC_SECONDS)  # attestation and open together (Codex CP2 4th re-review 2)
         try:
-            status, reply = identity_post(build_request(nonce), deadline=run_deadline)
+            status, reply = identity_post(build_request(nonce), deadline=setup_deadline)
         except ReportTransportError as exc:
             raise DependencyStop(f"dependency.transport:{exc}") from None
         if status != 200:
@@ -189,7 +190,9 @@ class DependencyRun:
         return format_utc(wall + int((deadline - mono) * 1000))
 
     def open(self) -> None:
-        deadline = min(self._run_deadline, self._client._monotonic() + OPEN_SECONDS)
+        """Open the run within the setup allowance: the same five seconds from the run's start as the automatic phase, so
+        attestation and open together never hold the turn longer; later explicit work keeps the run's own lifetime."""
+        deadline = min(self._automatic_deadline, self._client._monotonic() + OPEN_SECONDS)
         fields = {"open_id": secrets.token_hex(16), "run_deadline_utc": self._wall(self._run_deadline)}
         self._send(MAVEN_ROUTE, "open", fields, deadline)
 
@@ -274,11 +277,16 @@ class DependencyRun:
                     spent = self._client._monotonic() - self._explicit_since
                     self._explicit_left = max(0.0, self._explicit_left - spent)
 
-    def register_closure(self, roots: tuple[Coordinate, ...], workspace: Mapping[Coordinate, bytes] | None = None) -> None:
+    def register_closure(
+        self, roots: tuple[Coordinate, ...], workspace: Mapping[Coordinate, bytes] | None = None, *, check: Callable[[], None] | None = None
+    ) -> None:
         """Register the roots this run resolves, with the host's own local workspace descriptors (never fetched). Only
-        what the walk from these roots needs next is ``verified_central``; a root itself never is."""
+        what the walk from these roots needs next is ``verified_central``; a root itself never is. ``check`` runs before each
+        descriptor is parsed, so charged work stops between parses (Codex CP2 4th re-review 3)."""
         local = {}
         for identity, data in (workspace or {}).items():
+            if check is not None:
+                check()
             try:
                 local[identity] = project_pom(data)
             except PomRejected:
@@ -483,18 +491,22 @@ class DependencyRun:
         if slotted and not self._slots.acquire(timeout=deadline - self._client._monotonic()):
             raise DependencyStop("dependency.deadline")
         try:
-            if ready is not None:
-                ready()  # after any wait for a slot: what the host checks here is what holds when the request leaves
-            if self._cancelled and not after_cancel:  # after `ready`, which may scan: a cancel during it still stops the post
-                raise DependencyStop("dependency.cancelled")
             body = {**fields, "action": action, "run_id": self.run_id, "deadline_utc": self._wall(deadline)}
             raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
             headers = {
                 INCARNATION_HEADER: self._incarnation,
                 PROOF_HEADER: self._binding.sign(incarnation=self._incarnation, route=route, raw_body=raw),
             }
+            post = self._post(route)  # it may wait for the run's lock: done before the last checks (Codex CP2 4th re-review 1)
+            # The last checks, after every wait: nothing between them and the transport can block.
+            if ready is not None:
+                ready()
+            if self._cancelled and not after_cancel:
+                raise DependencyStop("dependency.cancelled")
+            if not after_cancel and deadline - self._client._monotonic() <= 0:
+                raise DependencyStop("dependency.deadline")
             try:
-                status, reply = self._post(route)(raw, headers=headers, deadline=deadline)
+                status, reply = post(raw, headers=headers, deadline=deadline)
             except ReportTransportError as exc:
                 raise DependencyStop(f"dependency.transport:{exc}") from None
         finally:

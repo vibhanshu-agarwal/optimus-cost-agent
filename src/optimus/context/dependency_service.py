@@ -244,13 +244,17 @@ class DependencySession:
         if reason is not None:
             # another module's local parent may hold a local-only name (Codex CP2 re-review 2); the files are named
             return replace(failed("inventory", reason), frontier=tuple(f"workspace {path}: {why}" for path, why in self._name_stops))
-        if root not in self._registered:
-            try:
-                self.run.register_closure((root,), dict(selection.descriptors))
-            except DependencyStop as stop:
-                return failed("inventory", stop.reason)
-            self._registered.add(root)
-        local = {identity: project_pom(data) for identity, data in selection.descriptors.items()}
+        try:
+            with self.run.charged(phase) as check:  # the selected descriptors are parsed again: each parse is timed
+                if root not in self._registered:
+                    self.run.register_closure((root,), dict(selection.descriptors), check=check)
+                    self._registered.add(root)
+                local = {}
+                for identity, data in selection.descriptors.items():
+                    check()
+                    local[identity] = project_pom(data)
+        except DependencyStop as stop:
+            return failed("inventory", stop.reason)
         session, closure = self._walk(root, local, selection.reactor, phase, profiles)
         inventory = session.inventory(root, active_profiles=profiles)
         models = {
@@ -529,8 +533,7 @@ class DependencySession:
                         # a file that could not be used may hold a local-only name; a declared module with no POM holds none
                         self._names = "dependency.workspace_names_unknown"
                     else:
-                        check()  # the parse below costs as much as the reads: start it only inside the allowance
-                        self.run.register_closure((), descriptors)
+                        self.run.register_closure((), descriptors, check=check)  # each parse inside the allowance too
                         self._names = "ok"
         except DependencyStop as stop:
             if stop.reason == "dependency.deadline":

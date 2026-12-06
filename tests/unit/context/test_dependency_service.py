@@ -640,7 +640,7 @@ def test_a_request_queued_behind_a_full_wave_checks_the_names_when_it_leaves(
     root = workspace(tmp_path, files)
     session = online.session(root)
     real = session.run.call
-    changed = threading.Lock()
+    changed, written = threading.Lock(), threading.Event()
 
     def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
         try:
@@ -649,6 +649,9 @@ def test_a_request_queued_behind_a_full_wave_checks_the_names_when_it_leaves(
             if action == "model" and changed.acquire(blocking=False):  # the first request to return: before the ninth starts
                 (root / "b").mkdir()
                 (root / "b" / "pom.xml").write_bytes(pom("org.x:m9:1"))
+                written.set()
+            else:
+                assert written.wait(10)  # no worker frees itself for the ninth before the POM is on disk
 
     monkeypatch.setattr(session.run, "call", call)
     session.estimate("a", phase="explicit")
@@ -771,6 +774,121 @@ def test_a_cancel_while_the_names_are_checked_stops_the_request(online: World, t
     assert "dependency.cancelled" in (session.lookup("org.x", "b", phase="explicit").reason or "")
     assert posted == ["cancel"], posted  # the lookup never left the host, not even to the Gateway
     assert not any("org/x/b" in sent for sent in online.sent()), online.sent()
+
+
+def _post_hook(session: DependencySession, hook: Any) -> list[str]:
+    """Record the actions the client posts to the Gateway; ``hook`` runs once, when the transport is fetched for a
+    non-cancel request (where `_send` may wait for the run's lock)."""
+    posted: list[str] = []
+    real_post, fired = session.run._post, [False]
+
+    def post(route: str) -> Any:
+        send = real_post(route)
+        if not fired[0] and not session.run.cancelled:
+            fired[0] = True
+            hook()
+
+        def recorded(raw: bytes, **kwargs: Any) -> Any:
+            posted.append(json.loads(raw)["action"])
+            return send(raw, **kwargs)
+
+        return recorded
+
+    session.run._post = post  # type: ignore[method-assign]
+    return posted
+
+
+def test_a_workspace_change_while_the_transport_is_fetched_stops_the_request(online: World, tmp_path: Path) -> None:
+    """Codex CP2 fourth re-review 1: fetching the transport may wait for the run's lock, so it happens before the last name
+    check; a module that becomes local during that wait is never sent."""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1"),
+    }
+    root = workspace(tmp_path, files)
+    session = online.session(root)
+    session.lookup("org.x", "a", phase="explicit")  # the names are registered
+
+    def becomes_local() -> None:
+        (root / "b").mkdir()
+        (root / "b" / "pom.xml").write_bytes(pom("org.x:fresh:1"))
+
+    posted = _post_hook(session, becomes_local)
+    assert "dependency.workspace_changed" in (session.lookup("org.x", "fresh", phase="explicit").reason or "")
+    assert posted == [] and not any("org/x/fresh" in sent for sent in online.sent()), (posted, online.sent())
+
+
+def test_a_cancel_while_the_transport_is_fetched_stops_the_request(online: World, tmp_path: Path) -> None:
+    """Codex CP2 fourth re-review 1: the cancel check also follows every wait, so only the cancel itself leaves."""
+    session = online.session(workspace(tmp_path))
+    session.lookup("org.x", "a", phase="explicit")
+    posted = _post_hook(session, session.run.cancel)
+    assert "dependency.cancelled" in (session.lookup("org.x", "b", phase="explicit").reason or "")
+    assert posted == ["cancel"], posted
+
+
+def test_the_run_setup_fits_the_automatic_five_seconds(online: World, tmp_path: Path) -> None:
+    """Codex CP2 fourth re-review 2: attestation and open share one deadline, five seconds from the run's start, even when
+    attestation takes 2.5 of them."""
+    client = online.client
+    factory, deadlines, offset = client._post_factory, [], [0.0]
+    real = client._monotonic
+    client._monotonic = lambda: real() + offset[0]  # type: ignore[method-assign]
+
+    def recording(settings: Any, **options: Any) -> Any:
+        post = factory(settings, **options)
+
+        def recorded(raw: bytes, **kwargs: Any) -> Any:
+            deadlines.append(kwargs["deadline"])
+            reply = post(raw, **kwargs)
+            offset[0] += 2.5 if len(deadlines) == 1 else 0.0  # a slow attestation
+            return reply
+
+        return recorded
+
+    client._post_factory = recording  # type: ignore[method-assign]
+    start = client._monotonic()
+    online.session(workspace(tmp_path))
+    assert len(deadlines) == 2 and all(deadline <= start + 5.5 for deadline in deadlines), (start, deadlines)
+
+
+def test_an_estimate_stops_between_descriptor_parses_when_its_time_is_spent(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex CP2 fourth re-review 3: the selected descriptors are parsed again for each estimate; each parse is timed, so a
+    clock that runs out during the parses stops the estimate, which is not kept."""
+    files = {**THREE_POMS, "a/pom.xml": pom("com.acme:a:1", parent="com.acme:agg:1")}  # a and its local parent: two parses
+    session = online.session(workspace(tmp_path, files))
+    assert not isinstance(session.estimate("a", phase="explicit"), OperationResult)  # names and root registered
+    offset, real = _late_clock(session), dependency_service.project_pom
+
+    def slow(data: bytes) -> Any:
+        offset[0] += 6.0
+        return real(data)
+
+    monkeypatch.setattr(dependency_service, "project_pom", slow)
+    profiles = frozenset({"other"})  # another estimate key: parsed again
+    estimate = session.estimate("a", phase="automatic", profiles=profiles)
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline", estimate
+    assert offset[0] == 6.0  # one parse, then the time check stopped it
+    monkeypatch.setattr(dependency_service, "project_pom", real)
+    assert not isinstance(session.estimate("a", phase="explicit", profiles=profiles), OperationResult)
+
+
+def test_a_direct_request_past_its_deadline_after_the_transport_wait_never_leaves(online: World, tmp_path: Path) -> None:
+    """Codex CP2 fourth re-review 1: the deadline is checked after every wait too, for a direct grant (no name check)."""
+    session = online.session(workspace(tmp_path))
+    binding = session.run._binding
+    session.run._binding = replace(binding, policy=replace(binding.policy, allow_direct_coordinate=True))
+    grant = session.run.grant_direct("publication", {"group": "org.x", "artifact": "a"})
+    offset = _late_clock(session)
+
+    def late() -> None:
+        offset[0] += 4000.0  # past the run's one-hour lifetime
+
+    posted = _post_hook(session, late)
+    assert "dependency.deadline" in (session.lookup("org.x", "a", phase="explicit", grant=grant).reason or "")
+    assert posted == [], posted
 
 
 def test_a_selection_that_saw_another_workspace_than_the_names_is_refused(
