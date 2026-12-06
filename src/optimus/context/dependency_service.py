@@ -254,10 +254,11 @@ class DependencySession:
                 for identity, data in selection.descriptors.items():
                     check()
                     local[identity] = project_pom(data)
+                check()  # the walk is charged as `diff`'s is: none left, none started (Fable review of 5f2fae7, 1)
+                session, closure = self._walk(root, local, selection.reactor, phase, profiles)
+                inventory = session.inventory(root, active_profiles=profiles)
         except DependencyStop as stop:
             return failed("inventory", stop.reason)
-        session, closure = self._walk(root, local, selection.reactor, phase, profiles)
-        inventory = session.inventory(root, active_profiles=profiles)
         models = {
             identity: f"local:{hashlib.sha256(selection.descriptors[identity]).hexdigest()}"
             for identity in local

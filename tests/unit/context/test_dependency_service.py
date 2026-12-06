@@ -972,6 +972,48 @@ def test_a_diff_on_a_kept_estimate_parses_nothing_and_stops_when_the_allowance_i
     assert online.sent() == sent, online.sent()
 
 
+def test_a_candidate_read_out_of_time_leaves_a_partial_diff_and_the_next_diff_starts_nothing(online: World, tmp_path: Path) -> None:
+    """Fable review of 5f2fae7, 2 and 3: with the real walk and the real clock, a candidate read refused for time leaves a
+    partial diff whose frontier names the candidate; the walk spent the whole allowance, so the next diff starts nothing
+    and nothing is sent."""
+    session = online.session(workspace(tmp_path))
+    assert not isinstance(session.estimate(phase="explicit"), OperationResult)  # kept for the turn
+    offset, left = _late_clock(session), session.run._explicit_left
+
+    def late() -> None:
+        offset[0] += left + 1.0  # the candidate's read reaches its last check past the allowance
+
+    posted = _post_hook(session, late)
+    result = session.diff("org.x", "lib", "3", phase="explicit")
+    assert result.status == "partial" and any(line.startswith("candidate ") for line in result.frontier), result
+    assert session.run._explicit_left == 0.0
+    assert session.diff("org.x", "lib", "3", phase="explicit").reason == "dependency.deadline"
+    assert posted == [] and not any("org/x/lib/3" in sent for sent in online.sent()), online.sent()
+
+
+def test_an_estimate_whose_last_parse_spends_the_allowance_starts_no_walk(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fable review of 5f2fae7, 1: the estimate's own walk is charged as `diff`'s is, so an allowance spent by the last
+    parse starts no walk."""
+    session = online.session(workspace(tmp_path))
+    offset, parse, parses = _late_clock(session), dependency_service.project_pom, []
+
+    def late_parse(data: bytes) -> Any:
+        parses.append(data)
+        offset[0] += dependency_client.EXPLICIT_SECONDS + 1.0
+        return parse(data)
+
+    def walked(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the estimate started its walk with no allowance left")
+
+    monkeypatch.setattr(dependency_service, "project_pom", late_parse)
+    monkeypatch.setattr(session, "_walk", walked)
+    estimate = session.estimate(phase="explicit")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline"
+    assert len(parses) == 1  # the one descriptor was parsed, and its parse spent the allowance
+
+
 def test_a_reactor_sibling_is_a_stop_and_an_aggregator_needs_a_selector(online: World, tmp_path: Path) -> None:
     files = {
         "pom.xml": pom(
