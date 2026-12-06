@@ -7,9 +7,10 @@ import base64
 import hashlib
 import json
 import os
+import sys
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,7 +33,7 @@ from optimus.context.dependency_service import (
     _verified_model,
     workspace_reader,
 )
-from optimus.guardrails.file_policy import FilePolicy
+from optimus.guardrails.file_policy import FilePolicy, reachable_path
 from optimus.guardrails.permissions import ExecutionMode
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus_gateway import dependency_routes as dr
@@ -518,6 +519,57 @@ def test_a_path_the_platform_will_not_describe_is_never_absent(online: World, tm
     assert not any("org/x/secret" in sent for sent in online.sent()), online.sent()
 
 
+def _unusable_module_sends_nothing(online: World, root: Path, module: str) -> None:
+    session = online.session(root)
+    estimate = session.estimate("a", phase="explicit")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.workspace_names_unknown", estimate
+    assert any(module in stop for stop in estimate.frontier), estimate.frontier
+    assert "dependency.workspace_names_unknown" in (session.lookup("org.x", "secret", phase="explicit").reason or "")
+    assert not any("org/x/secret" in sent for sent in online.sent()), online.sent()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="MAX_PATH and mandatory byte-range locks are Windows behaviour")
+def test_a_locked_pom_on_a_long_windows_path_is_never_absent(online: World, tmp_path: Path) -> None:
+    """Fable review of 1f45a35, 1: the file policy opens a long path in its `\\\\?\\` form; a plain-path probe says not found
+    for a file that exists, so the probe uses the same form. A locked module POM over 260 characters sends nothing."""
+    import msvcrt
+
+    deep = "/".join(["d" * 40] * 6)
+    modules = f"<module>a</module><module>{deep}</module>"
+    root = workspace(
+        tmp_path,
+        {"pom.xml": pom("com.acme:agg:1", packaging="pom", modules=modules), "a/pom.xml": pom("com.acme:a:1", deps=dep("org.x:secret:1"))},
+    )
+    target = root / deep / "pom.xml"
+    assert len(str(target)) > 260
+    os.makedirs(reachable_path(target.parent))
+    with open(reachable_path(target), "wb") as out:
+        out.write(pom("org.x:secret:1"))
+    with open(reachable_path(target), "r+b") as held:
+        msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 10)
+        try:
+            _unusable_module_sends_nothing(online, root, deep)
+        finally:
+            msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, 10)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="POSIX search permission; root ignores it")
+def test_a_module_folder_that_cannot_be_searched_is_never_absent(online: World, tmp_path: Path) -> None:
+    """Fable review of 1f45a35, 3: the real POSIX boundary, not a faked lstat. A module folder without search permission
+    makes lstat raise EACCES, so its POM is unreadable and nothing is sent."""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1", deps=dep("org.x:secret:1")),
+        "b/pom.xml": pom("org.x:secret:1"),
+    }
+    root = workspace(tmp_path, files)
+    (root / "b").chmod(0)
+    try:
+        _unusable_module_sends_nothing(online, root, "b/pom.xml")
+    finally:
+        (root / "b").chmod(0o755)
+
+
 def test_a_name_that_becomes_local_during_the_turn_is_never_sent(online: World, tmp_path: Path) -> None:
     """Codex CP2 second re-review 2: the names are checked again before every non-direct egress. A module POM that appears
     after the first lookup makes the workspace changed for the rest of the turn, and its name is never sent."""
@@ -532,6 +584,12 @@ def test_a_name_that_becomes_local_during_the_turn_is_never_sent(online: World, 
     assert "dependency.workspace_changed" in (session.lookup("org.x", "fresh", phase="explicit").reason or "")
     assert session.estimate("a", phase="explicit").reason == "dependency.workspace_changed"  # type: ignore[union-attr]
     assert not any("org/x/fresh" in sent for sent in online.sent()), online.sent()
+    binding = session.run._binding  # a direct coordinate allowed on the client side only: the signed literal is unchanged
+    session.run._binding = replace(binding, policy=replace(binding.policy, allow_direct_coordinate=True))
+    grant = session.run.grant_direct("publication", {"group": "org.x", "artifact": "fresh"})
+    direct = session.lookup("org.x", "fresh", phase="explicit", grant=grant)  # the strict /deps command names it itself
+    assert "dependency.workspace_changed" not in (direct.reason or "")  # a direct grant is never stopped by the names
+    assert any("org/x/fresh" in sent for sent in online.sent()), online.sent()
 
 
 def test_a_workspace_change_after_the_estimate_stops_every_later_egress(online: World, tmp_path: Path) -> None:
@@ -582,6 +640,7 @@ def test_a_selection_that_saw_another_workspace_than_the_names_is_refused(
     session = online.session(workspace(tmp_path))
     estimate = session.estimate(phase="explicit")
     assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.workspace_changed"
+    assert "dependency.workspace_changed" in (session.lookup("org.x", "a", phase="explicit").reason or "")  # for the rest of the turn
     assert online.sent() == []
 
 

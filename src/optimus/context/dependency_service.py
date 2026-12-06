@@ -70,7 +70,7 @@ from context_engine.maven_model import (
 from context_engine.maven_workspace import WorkspaceSelection, WorkspaceUnavailable, select_module, workspace_names
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
 from optimus.context.dependency_turn import DependencyTurn, verify_receipt
-from optimus.guardrails.file_policy import FilePolicy, FilePurpose
+from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
 from optimus.guardrails.permissions import ExecutionMode
 from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE
 
@@ -91,13 +91,13 @@ def workspace_reader(policy: FilePolicy) -> Callable[[str], bytes]:
                 raise WorkspaceUnavailable(decision.reason)
             # the policy also says "not found" when a file that exists could not be opened (a lock, a permission error):
             # only an absent path is "missing", which can hold no name (CP2 Fable review of 4a3a9bb, 1)
-            raise WorkspaceUnavailable("missing" if _absent(policy.root / path) else "unreadable")
+            raise WorkspaceUnavailable("missing" if _absent(reachable_path(policy.root / path)) else "unreadable")
         return data
 
     return read
 
 
-def _absent(path: os.PathLike[str]) -> bool:
+def _absent(path: str | os.PathLike[str]) -> bool:
     """True only when the platform confirms nothing is there. `os.path.lexists` also says False when a folder on the way
     cannot be searched, so it cannot prove absence (Codex CP2 second re-review 1)."""
     try:
