@@ -103,7 +103,7 @@ class DepsRun:
             with self._lock:
                 self._session = started
                 cancelled = self._cancelled
-            if cancelled:  # the Gateway is told outside the lock: a run's transport claim reads this lock
+            if cancelled:  # told outside the lock, so a second `cancel` on the event loop never waits behind this POST
                 started.run.cancel()
                 return ""
             return render(self._operate(started), RESULT_MAX_BYTES)
