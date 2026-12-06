@@ -1,7 +1,7 @@
 {
   "controls": {
     "A1_automatic_section": [
-      "tests/unit/context/test_dependency_turn.py::test_the_automatic_section_fits_its_caps_once_and_a_tight_allowance_leaves_it_out (8 KiB, 2,048 tokens, allowance; rendered once)",
+      "tests/unit/context/test_dependency_turn.py::test_the_automatic_section_fits_its_caps_once_and_a_tight_allowance_leaves_it_out (8 KiB, 2,048 tokens, allowance; rendered once; measured and charged with its frame, Codex CP2 8)",
       "tests/unit/context/test_context_budget.py::test_the_automatic_dependency_section_is_charged_once_against_the_pack (budget, target and legacy all lose the charge)",
       "tests/unit/agent/test_dependency_approval.py::test_a_dispatched_automatic_section_is_bound_too (section reaches the planner request and its receipt)"
     ],
@@ -11,10 +11,10 @@
       "tests/unit/agent/test_dependency_approval.py::test_a_deps_line_over_its_byte_limit_is_not_a_tool_request (512 bytes; the whole reply stops being a request)",
       "tests/unit/context/test_dependency_turn.py::test_deps_lines_return_typed_blocks_and_a_refused_line_sends_nothing (operation, arity, flags, selector, coordinate and version grammar)",
       "tests/unit/context/test_dependency_turn.py::test_after_cancel_no_operation_starts",
-      "tests/unit/context/test_dependency_turn.py::test_a_failed_or_faulting_automatic_inventory_is_left_out_and_binds_nothing (CP2 Fable 4)"
+      "tests/unit/context/test_dependency_turn.py::test_a_failed_or_faulting_automatic_inventory_is_left_out_and_binds_nothing (CP2 Fable 4; a fault while the run starts, Codex CP2 8)"
     ],
     "A1_intent_gate": [
-      "tests/unit/context/test_dependency_turn.py::test_only_an_explicit_dependency_question_asks_for_metadata (dependency injection alone is not intent)",
+      "tests/unit/context/test_dependency_turn.py::test_only_an_explicit_dependency_question_asks_for_metadata (dependency injection alone is not intent; 'artifacts' and 'starters' only beside a library or Spring word, Codex CP2 8)",
       "tests/unit/context/test_dependency_turn.py::test_a_question_without_dependency_intent_opens_no_run_and_sends_nothing",
       "tests/unit/agent/test_dependency_approval.py::test_a_plan_with_no_dependency_evidence_is_version_4_unbound_and_applies (zero Gateway sends)"
     ],
@@ -39,12 +39,20 @@
     "ordinary_acp_wiring": [
       "tests/unit/acp/test_dependency_acp.py::test_an_unchanged_workspace_applies_the_bound_plan_through_ordinary_acp (adapter attaches the turn; /why facts in the same session)",
       "tests/unit/acp/test_dependency_acp.py::test_the_host_notice_follows_the_plan_and_a_dependency_question_gets_the_automatic_section"
+    ],
+    "task3_code_changed_at_cp2": [
+      "tests/unit/context_engine/test_dependency_evidence.py::test_cloud_advice_needs_the_java_baseline_and_current_evidence (Codex CP2 5: Java gate, stale train row, stale Initializr, current fallback)",
+      "tests/unit/context_engine/test_dependency_evidence.py::test_a_current_support_claim_expires_at_its_stated_end (Codex CP2 5)",
+      "tests/unit/context_engine/test_dependency_evidence.py::test_a_stale_or_undated_answer_is_never_current_coverage (Codex CP2 6)",
+      "tests/unit/context/test_dependency_service.py::test_a_stale_or_undated_osv_answer_is_never_current_coverage (Codex CP2 6: the Gateway's stale flag and a missing time reach the coverage and notice)",
+      "tests/unit/context/test_dependency_service.py::test_stale_initializr_or_listing_evidence_never_picks_or_fetches_a_cloud_bom (CP2 Fable 7: the service-side stale checks)",
+      "tests/unit/context_engine/test_dependency_evidence.py::test_one_source_cited_twice_keeps_its_earliest_stated_end (CP2 Fable 3)"
     ]
   },
   "plan": "12.17",
-  "revert_checks": "46 of 46 Task 4 controls caught on cfe5fe5 (runs 3 and 4; run 1-2 on 84947b5 33 of 33); logs and notes in sandbox-review-kit round-148-p1217-task4",
+  "revert_checks": "78 of 78 caught (revert-checks-6.log)",
   "schema": "optimus.plan12_memory.m5a.task4_evidence/1",
-  "source": "git:cfe5fe57ef0902bb3225ee03c0a72618ff3b9f35",
+  "source": "git:95b6bce7aa1c3a6dee7423814b0fc18d2da6a4ef",
   "task": 4,
-  "tests": "Plan Task 4 suite (tests/unit/agent, context, context_engine, acp) on cfe5fe5: 7817 passed, 50 skipped, 0 failed (24 min); ruff and mypy clean; exception-site report verified (394 dispositions)"
+  "tests": "7841 passed, 50 skipped (task4-suite-95b6bce.log)"
 }

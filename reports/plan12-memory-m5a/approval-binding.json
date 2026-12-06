@@ -4,6 +4,8 @@
       "tests/unit/context/test_dependency_turn.py::test_the_receipt_holds_only_dispatched_blocks_and_is_verified_offline",
       "tests/unit/context/test_dependency_turn.py::test_the_latch_holds_when_the_receipt_cannot_be_produced (unrecordable and unserializable blocks)",
       "tests/unit/context/test_dependency_turn.py::test_nothing_sent_leaves_the_turn_unbound",
+      "tests/unit/context/test_dependency_turn.py::test_identical_results_from_different_inputs_are_two_receipt_entries (Codex CP2 1 and 7: identity covers the inputs; scope and profiles)",
+      "tests/unit/acp/test_dependency_acp.py::test_identical_results_from_two_modules_bind_both_modules_inputs (Codex CP2 1, real adapter)",
       "tests/unit/agent/test_dependency_approval.py::test_a_receipt_that_could_not_be_produced_stops_application (Agent: refused before any permission call, CP2 Fable 3)"
     ],
     "A2_offline_verifier": [
@@ -19,26 +21,33 @@
       "tests/unit/context/test_dependency_turn.py::test_evidence_past_its_validity_limit_or_under_another_policy_needs_fresh_planning",
       "tests/unit/context/test_dependency_turn.py::test_a_damaged_receipt_needs_fresh_planning",
       "tests/unit/agent/test_dependency_approval.py::test_a_bound_plan_without_a_verifier_never_applies",
-      "tests/unit/agent/test_dependency_approval.py::test_the_bound_inputs_are_checked_again_at_mutation_admission"
+      "tests/unit/agent/test_dependency_approval.py::test_the_bound_inputs_are_checked_again_at_mutation_admission",
+      "tests/unit/agent/test_dependency_approval.py::test_a_stored_record_whose_plan_text_is_not_the_approved_text_never_applies (Codex CP2 4)"
     ],
     "A2_permission_binding": [
       "tests/unit/acp/test_dependency_permission_binding.py::test_the_approved_request_carries_the_binding_held_for_the_permission_call (client response fields ignored)",
       "tests/unit/acp/test_dependency_permission_binding.py::test_an_unbound_version_4_plan_is_approved_with_its_version_and_no_receipt",
       "tests/unit/acp/test_dependency_permission_binding.py::test_a_plan_with_no_record_version_is_approved_as_before",
       "tests/unit/agent/test_dependency_approval.py::test_an_approval_that_does_not_carry_the_held_binding_stops",
-      "tests/unit/agent/test_dependency_approval.py::test_the_pre_planning_digest_never_matches_a_bound_plan"
+      "tests/unit/agent/test_dependency_approval.py::test_the_pre_planning_digest_never_matches_a_bound_plan",
+      "tests/unit/acp/test_dependency_permission_binding.py::test_a_binding_held_for_another_run_approves_nothing (Codex CP2 4; the session case and a cancelled approval fact, CP2 Fable 2)"
     ],
     "A2_versioned_record": [
       "tests/unit/agent/test_dependency_approval.py::test_a_bound_plan_is_stored_as_version_4_with_its_receipt_and_final_digest (survives the Redis mapping)",
       "tests/unit/agent/test_dependency_approval.py::test_a_plan_with_no_dependency_evidence_is_version_4_unbound_and_applies",
-      "tests/unit/agent/test_dependency_approval.py::test_a_dependency_era_mapping_with_a_missing_or_malformed_version_or_flag_reads_as_version_0",
+      "tests/unit/agent/test_dependency_approval.py::test_a_dependency_era_mapping_with_a_missing_or_malformed_version_or_flag_reads_as_version_0 (a non-ASCII digit, Codex CP2 7; an overlong number, CP2 Fable 5)",
       "tests/unit/agent/test_dependency_approval.py::test_a_damaged_stored_record_stops_application",
-      "tests/unit/agent/test_dependency_approval.py::test_a_legacy_plan_still_applies"
+      "tests/unit/agent/test_dependency_approval.py::test_a_legacy_plan_still_applies",
+      "tests/unit/agent/test_dependency_approval.py::test_the_golden_harness_carries_the_plan_era_so_a_stripped_record_never_reads_as_legacy (Codex CP2 3)"
     ],
     "honest_limits": [
       "A stored record stripped of its version and both dependency fields reads as a legacy record; the ACP approval binding (record_version 4) still refuses it (proven through the real adapter), but an approval without a binding cannot tell it from a genuine legacy plan.",
       "A stale citation carries no validity limit (it is already marked stale and the notice says so).",
       "Bound without a receipt keeps the pre-receipt digest; application refuses on the missing receipt, not the digest."
+    ],
+    "lookup_name_protection": [
+      "tests/unit/context/test_dependency_service.py::test_a_standalone_lookup_never_sends_a_local_only_artifact_name (Codex CP2 2; an unusable workspace file stops the lookup; every module's local parents, CP2 Fable 1)",
+      "tests/unit/acp/test_dependency_acp.py::test_a_lookup_as_the_first_tool_request_never_sends_a_local_only_name (Codex CP2 2, real adapter)"
     ],
     "not_covered_here": [
       "acpx approval through a real ACP client (Task 7)",
@@ -46,9 +55,9 @@
     ]
   },
   "plan": "12.17",
-  "revert_checks": "46 of 46 Task 4 controls caught on cfe5fe5 (runs 3 and 4; run 1-2 on 84947b5 33 of 33); logs and notes in sandbox-review-kit round-148-p1217-task4",
+  "revert_checks": "78 of 78 caught (revert-checks-6.log)",
   "schema": "optimus.plan12_memory.m5a.task4_evidence/1",
-  "source": "git:cfe5fe57ef0902bb3225ee03c0a72618ff3b9f35",
+  "source": "git:95b6bce7aa1c3a6dee7423814b0fc18d2da6a4ef",
   "task": 4,
-  "tests": "Plan Task 4 suite (tests/unit/agent, context, context_engine, acp) on cfe5fe5: 7817 passed, 50 skipped, 0 failed (24 min); ruff and mypy clean; exception-site report verified (394 dispositions)"
+  "tests": "7841 passed, 50 skipped (task4-suite-95b6bce.log)"
 }
