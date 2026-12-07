@@ -353,3 +353,63 @@ def test_every_identity_read_comes_from_a_root_parent_import_or_edge() -> None:
     )
     result = walk(repo, "org.app:app:1")
     assert [str(identity) for identity in result.models_read] == ["org.app:app:1", "org.p:p:1", "org.bom:bom:1", "org.x:x:7"]
+
+
+def _scopes(result) -> dict[str, tuple[str, str | None]]:  # type: ignore[no-untyped-def]
+    return {f"{edge.source.artifact}->{edge.target.artifact}": (edge.scope, edge.declared_scope) for edge in result.edges}
+
+
+def test_declared_scope_takes_root_management_but_never_a_root_direct_declaration() -> None:
+    """Plan 12.17 Task 6 P1: an edge's declared scope is root management, else its own declaration, else its own management,
+    else compile; a root direct declaration changes only the effective scope (`Edge.scope`)."""
+    repo = Repo(
+        pom(
+            "org.app:app:1",
+            managed=dep("org.m:m:1", scope="runtime") + dep("org.d:d:1", scope="compile"),
+            deps=dep("org.a:a:1") + dep("org.b:b:1", scope="runtime") + dep("org.c:c:1", scope="runtime") + dep("org.p:p:1"),
+        ),
+        pom(
+            "org.a:a:1",
+            managed=dep("org.u:u:1", scope="runtime"),
+            deps=dep("org.m:m:1")
+            + dep("org.d:d:1", scope="runtime")
+            + dep("org.c:c:1")
+            + dep("org.p:p:1", scope="provided")
+            + dep("org.u:u:1")
+            + dep("org.s:s:1"),
+        ),
+        pom("org.b:b:1", deps=dep("org.s:s:1")),
+        pom("org.s:s:1", deps=dep("org.t:t:1")),
+        *(pom(f"org.{n}:{n}:1") for n in "mdcput"),
+    )
+    scopes = _scopes(walk(repo, "org.app:app:1"))
+    assert scopes["a->m"] == ("runtime", "runtime")  # root management sets both
+    assert scopes["a->d"] == ("compile", "compile")  # root management beats the edge's own `runtime`
+    assert scopes["a->c"] == ("runtime", "compile")  # H3: compile-declared, made runtime by a root direct declaration
+    assert scopes["a->p"] == ("compile", "provided")  # Codex v4.9 1: a provided edge kept by a root direct declaration
+    assert scopes["a->u"] == ("runtime", "runtime")  # the declaring model's own management sets both
+    # H3: s is expanded at compile (under a) before b reaches it at runtime; its edge keeps its own declaration
+    assert scopes["s->t"] == ("compile", "compile")
+    assert scopes["app->b"] == ("runtime", "runtime") and scopes["app->a"] == ("compile", "compile")
+
+
+def test_a_runtime_declared_edge_governed_to_compile_keeps_its_declared_runtime() -> None:
+    """Fable N2: the declared encoder emits `runtime` for an edge a root direct declaration governs to compile."""
+    repo = Repo(
+        pom("org.app:app:1", deps=dep("org.a:a:1") + dep("org.x:x:1", scope="compile")),
+        pom("org.a:a:1", deps=dep("org.x:x:1", scope="runtime")),
+        pom("org.x:x:1"),
+    )
+    assert _scopes(walk(repo, "org.app:app:1"))["a->x"] == ("compile", "runtime")
+
+
+def test_root_management_comes_first_in_declared_scope_on_root_and_transitive_edges_alike() -> None:
+    """Codex v4.11 2: the root declares x `compile` and manages it `runtime`; a transitive declaration of x names no scope.
+    Both edges are declared `runtime` (root management first) and effective `compile` (the direct declaration governs)."""
+    repo = Repo(
+        pom("org.app:app:1", managed=dep("org.x:x:1", scope="runtime"), deps=dep("org.a:a:1") + dep("org.x:x:1", scope="compile")),
+        pom("org.a:a:1", deps=dep("org.x:x:1")),
+        pom("org.x:x:1"),
+    )
+    scopes = _scopes(walk(repo, "org.app:app:1"))
+    assert scopes["app->x"] == ("compile", "runtime") and scopes["a->x"] == ("compile", "runtime")

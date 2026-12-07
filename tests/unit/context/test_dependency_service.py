@@ -383,6 +383,33 @@ def test_a_stale_or_undated_osv_answer_is_never_current_coverage(
         assert result.rows[0].endswith("1 matched only in a stale answer.") and all(c.stale for c in result.citations), result.citations
 
 
+def test_advisory_batches_are_sent_in_sorted_identity_order_and_each_slot_names_its_own_component(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan 12.17 Task 6 P2: the admitted components are sorted by (group, artifact, version) before batching, so the OSV
+    request is the same for any closure order, and every reply slot stays bound to the identity it was sent for."""
+    # closure order b, a-b, a; the joined strings would sort a-b before a ('-' < ':'), the tuple sorts a first (Codex v4.11 4)
+    files = {"pom.xml": pom("com.acme:app:1", deps=dep("org.x:b:1") + dep("org.x:a-b:1") + dep("org.x:a:1"))}
+    session = online.session(workspace(tmp_path, files))
+    sent: list[list[str]] = []
+
+    def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
+        if action != "osv_batch":
+            return real(route, action, fields, **kwargs)
+        names = [f"{i['group']}:{i['artifact']}:{i['version']}" for i in fields["identities"]]
+        sent.append(names)
+        slots = [{"ids": ["ID-" + name.replace(":", ".")]} for name in names]
+        return {"status": "observed", "results": slots, "observed_utc": "2026-12-05T00:00:00.000000Z"}
+
+    real = session.run.call
+    monkeypatch.setattr(session.run, "call", call)
+    monkeypatch.setattr(dependency_service, "OSV_BATCH", 3)  # the batch boundary falls inside the sorted list
+    result = session.advisories(phase="explicit")
+    assert sent == [["org.x:a:1", "org.x:a-b:1", "org.x:b:1"], ["org.x:lib:2", "org.y:named:1"]], sent
+    for name in ("org.x:a:1", "org.x:a-b:1", "org.x:b:1", "org.x:lib:2", "org.y:named:1"):
+        assert f"{name}: matched ID-{name.replace(':', '.')}" in result.rows, result.rows
+
+
 def test_a_standalone_lookup_never_sends_a_local_only_artifact_name(online: World, tmp_path: Path) -> None:
     """Codex CP2 2: the first operation of a turn may be a lookup; it registers every local module name first, without
     fetching a graph, so a local module under a listed group is never looked up. An unusable module stops the lookup; a

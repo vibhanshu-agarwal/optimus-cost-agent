@@ -461,7 +461,7 @@ class DependencySession:
         return out
 
     def advisories(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
-        """OSV coverage for the estimate's runtime components: admitted identities in batches of 24; every other
+        """OSV coverage for the estimate's runtime components: admitted identities, sorted, in batches of 24; every other
         component is counted as not queried, so the coverage gap stays visible."""
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
@@ -471,7 +471,10 @@ class DependencySession:
         items: list[Mapping[str, Any]] = [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in components]
         admitted = {(i["group"], i["artifact"], i["version"]) for i in self.run.osv_admissible(items)}
         outcomes: list[AdvisoryOutcome] = []
-        queue = [n for n in components if (n.group, n.artifact, n.version) in admitted]
+        # sorted, so the batch request is the same for any closure order (Plan 12.17 Task 6 P2)
+        queue = sorted(
+            (n for n in components if (n.group, n.artifact, n.version) in admitted), key=lambda n: (n.group, n.artifact, n.version)
+        )
         outcomes += [
             AdvisoryOutcome(str(n), "not_queried", reason=NOT_LOOKED_UP)
             for n in components

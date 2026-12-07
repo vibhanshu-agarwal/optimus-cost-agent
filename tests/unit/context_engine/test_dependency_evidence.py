@@ -414,7 +414,7 @@ def c(text: str) -> Coordinate:
 
 
 def edge(source: str, target: str, scope: str = "compile") -> Edge:
-    return Edge(c(source), c(target), scope, "jar", "", c(target).version)
+    return Edge(c(source), c(target), scope, "jar", "", c(target).version, scope)
 
 
 def closure(frontier: tuple[FrontierStop, ...] = (), conflicts: tuple[Conflict, ...] = ()) -> ClosureResult:

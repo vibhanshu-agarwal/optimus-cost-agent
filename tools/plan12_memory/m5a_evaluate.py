@@ -26,11 +26,12 @@ first, writes the opening record durably, then reads the gold once, verifies its
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import hashlib
 import json
 import subprocess
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -41,6 +42,7 @@ REHEARSAL_SCHEMA: Final = "plan12-memory-m5a.driver-rehearsal.v1"
 MANIFEST_SCHEMA: Final = "plan12-memory-m5a.evaluation-manifest.v1"
 MANIFEST: Final = Path("tests/fixtures/plan12_memory_m5a/evaluation-manifest.json")
 TWIN_SCHEMA: Final = "plan12-memory-m5a.gold.v1.twin"
+CONTROL_SCHEMA: Final = "plan12-memory-m5a.control.v1"
 ADDED_TWIN_KEYS: Final = ("mirrors", "inputs")  # a mirror's own keys; the shape and the comparison exclude them
 CENTRAL: Final = "https://repo1.maven.org/maven2/"
 
@@ -360,6 +362,151 @@ def project_graph(replay: GraphReplay, target: str | None, encoding: str) -> dic
             "multi_hop": next((p for p in found if len(p) > 2), []),
         }
     return record
+
+
+# --- effective-scope gate (design v4.10 Q1, v4.11 Q1') -----------------------------------------------------------------------
+
+# Maven's transitive-scope table (incoming edge's effective scope, governing scope), coded here, never imported from the walker.
+_MAVEN_TRANSITIVE: Final = {
+    ("compile", "compile"): "compile",
+    ("compile", "runtime"): "runtime",
+    ("runtime", "compile"): "runtime",
+    ("runtime", "runtime"): "runtime",
+}
+
+
+def scope_invariant(
+    edges: Sequence[Any], root: Any, root_pom: bytes, managed_by: Mapping[tuple[str, str, str, str], str | None]
+) -> list[str]:
+    """Failures for each retained edge declared `test` or `provided`: such an edge is kept only by a root direct declaration, so
+    its effective scope must be the table's result for that declaration's governing scope: its literal scope, else the root
+    descriptor's own literal management of the key, else `compile` when `managed_by` (the root inventory's `managed_by` per
+    key) shows that no other model manages it. A declaration missing from the root descriptor, a property in a scope, or a
+    scope managed outside the root descriptor fails closed; nothing guesses. When a source's incoming edges disagree, any of
+    them may give the result (named looseness: the typed result does not record which edge expanded the source)."""
+    from context_engine.maven_model import project_pom
+
+    def keyed(dependencies: Iterable[Any]) -> dict[tuple[str, str, str, str], str | None]:
+        return {(d.group, d.artifact, d.type or "jar", d.classifier or ""): d.scope for d in dependencies if d.scope != "import"}
+
+    model = project_pom(root_pom)
+    direct, managed = keyed(model.dependencies), keyed(model.dependency_management)
+    failures: list[str] = []
+    for edge in edges:
+        if edge.declared_scope not in ("test", "provided"):
+            continue
+        name = f"{edge.source}->{edge.target}"
+        key = (edge.target.group, edge.target.artifact, edge.type, edge.classifier)
+        if key in direct and direct[key] is None and key not in managed and managed_by.get(key) is not None:
+            failures.append(f"scope_invariant: governing scope managed outside the root descriptor: {name}")
+            continue
+        governing = (direct[key] or managed.get(key) or "compile") if key in direct else "${"
+        if "${" in governing:
+            failures.append(f"scope_invariant: governing scope unreadable: {name}")
+            continue
+        incoming = {e.scope for e in edges if e.target == edge.source}
+        if edge.source == root or not incoming:
+            failures.append(f"scope_invariant: no incoming edge: {name}")
+            continue
+        allowed = {_MAVEN_TRANSITIVE.get((scope, governing)) for scope in incoming} - {None}
+        if edge.scope not in allowed:
+            failures.append(f"scope_invariant: {name} is {edge.scope}, expected one of {sorted(allowed) or ['dropped']}")
+    return failures
+
+
+# --- mirror replay (design v4 R1) ---------------------------------------------------------------------------------------------
+
+
+def _control_path(loaded: Loaded, name: str) -> Path:
+    return loaded.kit.parent / loaded.manifest["controls"][name]["kit_path"]
+
+
+def _central_groups(urls: Iterable[str]) -> list[str]:
+    """The Maven groups a set of Central URLs serves (a synthetic control's are listed for its replay only: mechanism credit)."""
+    return sorted({".".join(url[len(CENTRAL) :].split("/")[:-3]) for url in urls if url.startswith(CENTRAL)})
+
+
+def mirror_controls(case: Mapping[str, Any]) -> list[str]:
+    """A synthetic mirror's controls; a mirror that also names corpus bodies is refused (its credit would be mixed)."""
+    inputs = case.get("inputs")
+    if not isinstance(inputs, dict) or inputs.get("corpus") or not inputs.get("controls"):
+        raise Unprojected("a mirror whose inputs are not synthetic controls only")
+    return list(inputs["controls"])
+
+
+@contextlib.contextmanager
+def mirror_session(loaded: Loaded, controls: Sequence[str]) -> Iterator[tuple[Any, list[str]]]:
+    """The host's dependency service (the `/deps` path) over a fresh workspace holding the named `reader` controls' files and
+    an in-process Gateway serving the named `transport` controls, each row with its own observed time (`load_control`, never
+    `FixtureTransport.controls`). Yields the open session and the replay record: the synthetic groups the replay policy lists
+    and that policy's projection digest (the served attestation differs from the approved policy's)."""
+    import tempfile
+    from datetime import date
+
+    from context_engine.dependency_evidence import load_support
+    from optimus.context.dependency_service import DependencyService, DependencySession
+    from optimus.guardrails.file_policy import FilePolicy
+    from optimus.guardrails.permissions import ExecutionMode
+    from optimus_gateway import dependency_routes as dr
+    from optimus_gateway.dependency_fetch import Reply
+    from optimus_gateway.dependency_fixture import FixtureTransport, _request_digest
+    from optimus_security.dependency_policy import parse_policy
+    from tests.support.gateway_dependency_fixture import load_control
+    from tools.plan12_memory import m5a_capacity as capacity
+
+    missing = [name for name in controls if name not in loaded.controls]
+    if missing:
+        raise Unprojected(f"a control that did not pass custody: {missing}")
+    exchanges: dict[tuple[str, str, str], Any] = {}
+    rows: list[Any] = []
+    files: dict[str, str] = {}
+    for name in controls:
+        if loaded.controls[name]["kind"] == "reader":
+            named_files = loaded.controls[name]["payload"]["files"]
+            if set(named_files) & set(files):
+                raise Unprojected(f"two reader controls write one workspace file: {sorted(set(named_files) & set(files))}")
+            files.update(named_files)
+            continue
+        named, _digest, parsed = load_control(_control_path(loaded, name))
+        if named != name:
+            raise Unprojected(f"control {name} names itself {named}")
+        rows += parsed
+        for row in parsed:
+            body = None if row.request is None else json.dumps(row.request, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            key = (row.method, row.url, _request_digest(body))
+            if key in exchanges:
+                raise Unprojected(f"two control rows answer one request: {row.method} {row.url}")
+            exchanges[key] = Reply(row.status, row.reply, row.observed_ms)
+    groups = _central_groups(row.url for row in rows)
+    captured = _central_groups(row["url"] for row in loaded.index["exchanges"] if isinstance(row, dict) and isinstance(row.get("url"), str))
+    if set(groups) & set(captured):
+        raise Unprojected(f"a synthetic group the corpus also serves: {sorted(set(groups) & set(captured))}")
+    environ = dict(_APPROVED_POLICY)
+    if groups:
+        environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "," + ",".join(groups)
+    support = load_support((Path(dr.__file__).parent / "dependency_sources" / "spring_support.json").read_bytes())
+    with tempfile.TemporaryDirectory() as tmp:
+        workspace = Path(tmp)
+        for rel, text in sorted(files.items()):
+            path = Path(rel)
+            if path.is_absolute() or ".." in path.parts:
+                raise Unprojected(f"a reader file outside its workspace: {rel}")
+            (workspace / path).parent.mkdir(parents=True, exist_ok=True)
+            (workspace / path).write_bytes(text.encode("utf-8"))
+        transport = FixtureTransport(exchanges=exchanges, label="m5a synthetic controls")
+        policy = parse_policy(environ)
+        record = {"synthetic_groups": groups, "policy_sha256": sha256(policy.projection().encode("utf-8"))}
+        with capacity._Replay(transport, policy).session() as (client, _scripts):
+            service = DependencyService(
+                client=client,
+                policy=FilePolicy(workspace),
+                support=support,
+                today=lambda: date.fromisoformat(loaded.contract["evaluation_date_utc"]),
+            )
+            session = service.start(session_id="m5a-evaluate-mirror", mode=ExecutionMode.AGENT)
+            if not isinstance(session, DependencySession):
+                raise Unprojected(f"the dependency service did not open: {session}")
+            yield session, record
 
 
 # --- comparison ---------------------------------------------------------------------------------------------------------------

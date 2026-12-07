@@ -702,6 +702,55 @@ def test_a_control_is_pinned_beside_the_kit_and_never_from_the_repository(tmp_pa
     assert custody({"kit_path": str(repo / "x.json"), "sha256": pin}) == "corpus_malformed: not a kit-pinned control"
 
 
+def _mirror_world(tmp: Path, *, corpus_urls: tuple[str, ...] = (), twice: bool = False) -> ev.Loaded:
+    """A synthetic mirror: one workspace POM declaring a model of an invented group, and a transport control serving that
+    model and its exact `.sha1`, each reply with its own observed time."""
+    pom = b"<project><modelVersion>4.0.0</modelVersion><groupId>dev.test.alpha</groupId><artifactId>gear</artifactId><version>1.0.0</version></project>"
+    url = f"{ev.CENTRAL}dev/test/alpha/gear/1.0.0/gear-1.0.0.pom"
+    row = {"method": "GET", "request": None, "status": 200, "observed_utc": "2026-12-05T09:00:00.123456Z"}
+    rows = [{**row, "url": url, "reply_body": pom.decode()}, {**row, "url": url + ".sha1", "reply_body": hashlib.sha1(pom).hexdigest()}]
+    workspace = (
+        "<project><modelVersion>4.0.0</modelVersion><groupId>dev.test.alpha.workspace</groupId><artifactId>root</artifactId>"
+        "<version>1.0.0</version><dependencies><dependency><groupId>dev.test.alpha</groupId><artifactId>gear</artifactId>"
+        "<version>1.0.0</version></dependency></dependencies></project>"
+    )
+    controls = {
+        "models": {"schema": ev.CONTROL_SCHEMA, "name": "models", "kind": "transport", "payload": rows + rows[:1] * twice},
+        "reader": {"schema": ev.CONTROL_SCHEMA, "name": "reader", "kind": "reader", "payload": {"files": {"pom.xml": workspace}}},
+    }
+    (tmp / "controls").mkdir(parents=True)
+    for name, value in controls.items():
+        (tmp / "controls" / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
+    manifest = {"controls": {name: {"kit_path": f"controls/{name}.json"} for name in controls}}
+    index = {"exchanges": [{"method": "GET", "url": u} for u in corpus_urls]}
+    contract = {"evaluation_date_utc": "2026-12-05"}
+    return ev.Loaded(manifest, contract, {}, None, {}, index, controls, tmp / "kit", {})
+
+
+def test_a_mirror_replays_its_controls_through_the_host_service_with_its_own_groups_listed(tmp_path: Path) -> None:
+    loaded = _mirror_world(tmp_path)
+    with ev.mirror_session(loaded, ["reader", "models"]) as (session, record):
+        closure = session.estimate(phase="explicit").closure
+    assert sorted(map(str, closure.nodes)) == ["dev.test.alpha.workspace:root:1.0.0", "dev.test.alpha:gear:1.0.0"]
+    assert not closure.frontier
+    assert record["synthetic_groups"] == ["dev.test.alpha"] and record["policy_sha256"].startswith("hex:")
+
+
+def test_a_mirror_replay_refuses_duplicate_rows_a_corpus_group_overlapping_readers_and_mixed_inputs(tmp_path: Path) -> None:
+    with pytest.raises(ev.Unprojected, match="two control rows"), ev.mirror_session(_mirror_world(tmp_path / "a", twice=True), ["models"]):
+        pass
+    shared = _mirror_world(tmp_path / "b", corpus_urls=(f"{ev.CENTRAL}dev/test/alpha/other/2/other-2.pom",))
+    with pytest.raises(ev.Unprojected, match="corpus also serves"), ev.mirror_session(shared, ["models"]):
+        pass
+    overlap = _mirror_world(tmp_path / "c")
+    overlap.controls["reader2"] = overlap.controls["reader"]  # case 8's static and native variants each get their own session
+    with pytest.raises(ev.Unprojected, match="write one workspace file"), ev.mirror_session(overlap, ["reader", "reader2"]):
+        pass
+    with pytest.raises(ev.Unprojected, match="not synthetic controls only"):
+        ev.mirror_controls({"inputs": {"corpus": ["hex:" + "a" * 64], "controls": ["models"]}})
+    assert ev.mirror_controls({"inputs": {"corpus": [], "controls": ["models"]}}) == ["models"]
+
+
 def _summaries() -> dict[str, dict[str, Any]]:
     """Product-output summaries shaped like summarize(): case 4 complete enough, case 6 stopped at one two-version conflict."""
     web = {"runtime_dependencies": 39, "frontier": [], "conflicts": [], "stops": [], "notes": 3, "coverage": "incomplete",
@@ -818,3 +867,66 @@ def test_evaluate_osv_requests_are_rebuilt_and_proven_through_the_pinned_probe_c
     (kit / ev.PROBE_RECORD).write_bytes(probe + b" ")
     with pytest.raises(ev.Refused, match="probe record"):
         ev.osv_requests(loaded, repo)
+
+
+def _scope_world(root_scope: str) -> tuple[Any, Any, bytes]:
+    """Codex v4.9 1: a compile parent declares c `provided`; the root's direct declaration of c governs it."""
+    from context_engine.dependency import walk_maven_closure
+    from context_engine.maven_model import project_pom
+
+    def model(gav: str, deps: str = "") -> bytes:
+        g, a, v = gav.split(":")
+        body = f"<project><modelVersion>4.0.0</modelVersion><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version>"
+        return (body + (f"<dependencies>{deps}</dependencies>" if deps else "") + "</project>").encode()
+
+    def dep(g: str, a: str, scope: str = "") -> str:
+        return (
+            f"<dependency><groupId>{g}</groupId><artifactId>{a}</artifactId><version>1</version>"
+            + (f"<scope>{scope}</scope>" if scope else "")
+            + "</dependency>"
+        )
+
+    root_pom = model("org.app:app:1", dep("org.a", "a") + dep("org.c", "c", root_scope))
+    models = {"org.app:app:1": root_pom, "org.a:a:1": model("org.a:a:1", dep("org.c", "c", "provided")), "org.c:c:1": model("org.c:c:1")}
+    result = walk_maven_closure((parse_coordinate("org.app:app:1"),), lambda identity: project_pom(models[str(identity)]))
+    return result, parse_coordinate("org.app:app:1"), root_pom
+
+
+def test_the_scope_gate_passes_a_governed_provided_edge_and_rejects_a_flipped_or_wrongly_kept_one() -> None:
+    import dataclasses
+
+    result, root, root_pom = _scope_world("")
+    edge = next(e for e in result.edges if e.target.artifact == "c" and e.source.artifact == "a")
+    assert (edge.scope, edge.declared_scope) == ("compile", "provided")
+    assert ev.scope_invariant(result.edges, root, root_pom, {}) == []  # positive control
+    flipped = [dataclasses.replace(e, scope="runtime") if e is edge else e for e in result.edges]
+    assert ev.scope_invariant(flipped, root, root_pom, {}) == [
+        "scope_invariant: org.a:a:1->org.c:c:1 is runtime, expected one of ['compile']"
+    ]  # case 4's declared comparison alone does not see this flip
+    _, _, test_pom = _scope_world("test")  # the root declares c `test`: the edge must be dropped, yet it is kept
+    assert ev.scope_invariant(result.edges, root, test_pom, {}) == [
+        "scope_invariant: org.a:a:1->org.c:c:1 is compile, expected one of ['dropped']"
+    ]
+    unreadable = root_pom.replace(
+        b"<artifactId>c</artifactId><version>1</version>", b"<artifactId>c</artifactId><version>1</version><scope>${s}</scope>"
+    )
+    assert ev.scope_invariant(result.edges, root, unreadable, {}) == ["scope_invariant: governing scope unreadable: org.a:a:1->org.c:c:1"]
+    assert ev.scope_invariant(result.edges, root, root_pom.replace(b"<artifactId>c</artifactId>", b"<artifactId>z</artifactId>"), {})[
+        0
+    ].startswith("scope_invariant: governing scope unreadable")  # the declaration came from elsewhere (a parent or a BOM): fail closed
+
+
+def test_the_scope_gate_reads_root_management_before_defaulting_an_omitted_scope() -> None:
+    """Codex v4.11 1: the root declares c with no scope and manages it `provided`, so a correct walk drops a->c; an edge kept
+    as `compile` is rejected. A scope managed outside the root descriptor fails closed."""
+    result, root, root_pom = _scope_world("")
+    head, tail = root_pom.split(b"<dependencies>", 1)
+    managed_pom = head + b"<dependencyManagement><dependencies><dependency><groupId>org.c</groupId><artifactId>c</artifactId>"
+    managed_pom += b"<version>1</version><scope>provided</scope></dependency></dependencies></dependencyManagement><dependencies>" + tail
+    assert ev.scope_invariant(result.edges, root, managed_pom, {}) == [
+        "scope_invariant: org.a:a:1->org.c:c:1 is compile, expected one of ['dropped']"
+    ]
+    elsewhere = {("org.c", "c", "jar", ""): "org.p:parent:1"}
+    assert ev.scope_invariant(result.edges, root, root_pom, elsewhere) == [
+        "scope_invariant: governing scope managed outside the root descriptor: org.a:a:1->org.c:c:1"
+    ]

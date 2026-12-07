@@ -91,6 +91,9 @@ class Edge:
     type: str
     classifier: str
     declared_version: str | None  # the interpolated version the declaring model asked for, before governance
+    # root management, else the declaration's own scope, else its model's management, else compile; a root direct declaration
+    # changes only `scope` (Plan 12.17 Task 6 P1)
+    declared_scope: str
 
 
 @dataclass(frozen=True)
@@ -358,10 +361,13 @@ class _Governor:
     version: str | None
     scope: str | None
     exclusions: tuple[Exclusion, ...]
+    managed_scope: str | None  # the root's management alone, without its direct declaration (P1)
 
 
 def _governors(walker: _Walker, root: EffectiveModel) -> dict[Key, _Governor]:
-    governing = {key: _Governor(managed.version, managed.scope, managed.exclusions) for key, managed in root.management.items()}
+    governing = {
+        key: _Governor(managed.version, managed.scope, managed.exclusions, managed.scope) for key, managed in root.management.items()
+    }
     for dependency in root.dependencies:  # a direct declaration is nearest: it governs version and scope for the whole walk
         try:
             key = walker._interpolated_key(dependency.management_key, root.properties)
@@ -374,7 +380,7 @@ def _governors(walker: _Walker, root: EffectiveModel) -> dict[Key, _Governor]:
             )
         except _Stop:
             continue  # the root's own edge stops with its reason when it is walked
-        governing[key] = _Governor(version, scope, managed.exclusions if managed else ())
+        governing[key] = _Governor(version, scope, managed.exclusions if managed else (), managed.scope if managed else None)
     return governing
 
 
@@ -638,6 +644,8 @@ def _resolve_edge(
         return None
     declared_scope = interpolate(dependency.scope, properties) if dependency.scope else None
     scope = (governor.scope if governor and governor.scope else None) or declared_scope or (local.scope if local else None) or "compile"
+    root_managed = (local.scope if local else None) if is_root else (governor.managed_scope if governor else None)
+    as_declared = root_managed or declared_scope or (local.scope if local else None) or "compile"
     if scope == "system" or dependency.has_system_path:
         raise _Stop("system_scope", f"{group}:{artifact}")
     if scope not in ("compile", "runtime", "test", "provided"):
@@ -654,7 +662,7 @@ def _resolve_edge(
     exclusions = dependency.exclusions + (local.exclusions if local and not dependency.exclusions else ())
     exclusions += governor.exclusions if governor else ()
     target = walker.coordinate(group, artifact, version)
-    return Edge(effective.identity, target, edge_scope, kind, classifier, declared), exclusions
+    return Edge(effective.identity, target, edge_scope, kind, classifier, declared, as_declared), exclusions
 
 
 def _prune_below(
