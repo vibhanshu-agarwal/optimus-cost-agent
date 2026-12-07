@@ -10,18 +10,20 @@ A spec is JSON:
 - `{"type": "tuple", "items": [spec, ...]}`: an array of exactly that length, one spec per position;
 - `{"any_of": [spec, ...]}`: alternatives of distinct base types, so a value matches at most one.
 
-Findings name spec paths (`$.a`, `$.a[]`, `$.a[0]`, `$.a{}`, `$.a|null`) and type names only, never a value, a data key or an
-array length: the qualification guard runs on the gold. Standard library only, so its blob stays fixed while the evaluator
+Field names are `[A-Za-z0-9_-]+`; data keys belong under a map. Findings name spec paths (`$.a`, `$.a[]`, `$.a[0]`, `$.a{}`,
+`$.a|null`) and type names only, as a sorted set, never a value, a data key or an array length: the qualification guard runs on the gold. Standard library only, so its blob stays fixed while the evaluator
 changes; the twin's parity verdict and the evaluation manifest pin that blob.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import Any
 
 _SCALARS = ("string", "integer", "number", "boolean", "null")
 _KINDS = (*_SCALARS, "object", "map", "array", "tuple")
+_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def _base(value: Any) -> str:
@@ -84,6 +86,8 @@ def check_spec(spec: Any, path: str = "$") -> list[str]:
         required, optional = spec.get("required", {}), spec.get("optional", {})
         if not isinstance(required, dict) or not isinstance(optional, dict) or set(required) & set(optional):
             return [f"{path}: required and optional are disjoint objects"]
+        if not all(_NAME.fullmatch(name) for name in (*required, *optional)):
+            return [f"{path}: a field name is not [A-Za-z0-9_-]+ (data keys belong under a map)"]
         return [p for name, sub in (*required.items(), *optional.items()) for p in check_spec(sub, f"{path}.{name}")]
     if kind == "map":
         return check_spec(spec.get("values"), f"{path}{{}}") if "values" in spec else [f"{path}: map needs values"]
@@ -106,12 +110,17 @@ def _alternative(value: Any, spec: dict[str, Any]) -> tuple[int, dict[str, Any]]
 
 
 def conforms(value: Any, spec: dict[str, Any], path: str = "$") -> list[str]:
-    """Every way `value` departs from `spec`: wrong type, missing required field, unknown field, wrong tuple length."""
+    """Every way `value` departs from `spec` (wrong type, missing required field, unknown field, wrong tuple length), as a
+    sorted set: a failure repeated across elements is one finding, so no finding counts elements."""
+    return sorted(set(_departures(value, spec, path)))
+
+
+def _departures(value: Any, spec: dict[str, Any], path: str) -> list[str]:
     if "any_of" in spec:
         hit = _alternative(value, spec)
         if hit is None:
             return [f"{path}: {_base(value)} matches no alternative"]
-        return conforms(value, hit[1], f"{path}|{_kind(hit[1])}")
+        return _departures(value, hit[1], f"{path}|{_kind(hit[1])}")
     kind, base = spec["type"], _base(value)
     if not _matches_base(kind, base):
         return [f"{path}: expected {kind}, found {base}"]
@@ -122,17 +131,17 @@ def conforms(value: Any, spec: dict[str, Any], path: str = "$") -> list[str]:
         for name in sorted(value):
             sub = required.get(name, optional.get(name))
             if sub is not None:
-                problems += conforms(value[name], sub, f"{path}.{name}")
+                problems += _departures(value[name], sub, f"{path}.{name}")
         return problems
     if kind == "map":
         problems = [f"{path}: a map key is not a string" for key in value if not isinstance(key, str)][:1]
-        return problems + [p for key in sorted(value) for p in conforms(value[key], spec["values"], f"{path}{{}}")]
+        return problems + [p for key in sorted(value) for p in _departures(value[key], spec["values"], f"{path}{{}}")]
     if kind == "array":
-        return [p for item in value for p in conforms(item, spec["items"], f"{path}[]")]
+        return [p for item in value for p in _departures(item, spec["items"], f"{path}[]")]
     if kind == "tuple":
         if len(value) != len(spec["items"]):
             return [f"{path}: tuple length differs"]
-        return [p for i, (item, sub) in enumerate(zip(value, spec["items"], strict=True)) for p in conforms(item, sub, f"{path}[{i}]")]
+        return [p for i, (item, sub) in enumerate(zip(value, spec["items"], strict=True)) for p in _departures(item, sub, f"{path}[{i}]")]
     return []
 
 
@@ -145,7 +154,7 @@ def _branches(spec: dict[str, Any], path: str = "$") -> set[str]:
     kind = spec["type"]
     if kind == "object":
         fields = {**spec.get("required", {}), **spec.get("optional", {})}
-        own = {f"{path}.{name}" for name in spec.get("optional", {})}
+        own = {f"{path}.{name}{mark}" for name in spec.get("optional", {}) for mark in ("", "!absent")}
         return own | {b for name, sub in fields.items() for b in _branches(sub, f"{path}.{name}")}
     if kind == "map":
         return {f"{path}{{}}"} | _branches(spec["values"], f"{path}{{}}")
@@ -172,6 +181,8 @@ def _hits(value: Any, spec: dict[str, Any], path: str, seen: set[str]) -> None:
                 if name in optional:
                     seen.add(f"{path}.{name}")
                 _hits(value[name], sub, f"{path}.{name}", seen)
+            elif name in optional:
+                seen.add(f"{path}.{name}!absent")
     elif kind == "map" and isinstance(value, dict) and value:
         seen.add(f"{path}{{}}")
         for item in value.values():
@@ -186,7 +197,8 @@ def _hits(value: Any, spec: dict[str, Any], path: str, seen: set[str]) -> None:
 
 
 def unexercised(values: Iterable[Any], spec: dict[str, Any]) -> list[str]:
-    """Branches (optional fields, non-empty arrays and maps, `any_of` alternatives) no value in `values` exercises."""
+    """Branches no value in `values` exercises: each optional field present and absent (`!absent`), each array and map
+    non-empty, each `any_of` alternative."""
     seen: set[str] = set()
     for value in values:
         _hits(value, spec, "$", seen)
