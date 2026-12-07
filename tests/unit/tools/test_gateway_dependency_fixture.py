@@ -23,6 +23,7 @@ import pytest
 from optimus_gateway import dependency_fixture
 from optimus_gateway.dependency_fetch import FetchStop, Reply
 from optimus_security.launch_manifest import APPROVAL_HMAC_KEY_ENTRY, APPROVAL_KEYRING_SERVICE
+from tests.support import child_keyring
 from tests.support import gateway_dependency_fixture as entry
 from tests.unit.acp.conftest import FakeKeyring
 
@@ -64,7 +65,7 @@ def _rows(path: Path) -> list[dict[str, Any]]:
 def test_the_gateway_entrypoint_never_imports_the_fixture_transport() -> None:
     code = "import sys, optimus_gateway.__main__; print('optimus_gateway.dependency_fixture' in sys.modules)"
     env = {"PYTHONPATH": str(REPO / "src"), "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")}
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=REPO)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=child_keyring.environment(env), cwd=REPO)
     assert (out.returncode, out.stdout.strip()) == (0, "False"), out.stderr[-2000:]
 
 
