@@ -4,7 +4,9 @@ A spec is JSON:
 
 - `{"type": "string" | "integer" | "number" | "boolean" | "null"}`; `integer` excludes booleans, `number` is any non-boolean
   number;
-- `{"type": "object", "required": {name: spec}, "optional": {name: spec}}`; no other field is allowed;
+- `{"type": "object", "required": {name: spec}, "optional": {name: spec}, "rest": spec}`; no other field is allowed. Without
+  `rest` an unnamed field is a departure; with it, every key that is not a named field is a data key whose value matches
+  `rest` (an object holding both format fields and data keys); its branch path is `{}` like a map's;
 - `{"type": "map", "values": spec}`: an object whose keys are data (never named in a finding);
 - `{"type": "array", "items": spec}`;
 - `{"type": "tuple", "items": [spec, ...]}`: an array of exactly that length, one spec per position;
@@ -79,7 +81,9 @@ def check_spec(spec: Any, path: str = "$") -> list[str]:
     kind = spec.get("type")
     if kind not in _KINDS:
         return [f"{path}: unknown type"]
-    allowed = {"type"} | {"object": {"required", "optional"}, "map": {"values"}, "array": {"items"}, "tuple": {"items"}}.get(kind, set())
+    allowed = {"type"} | {"object": {"required", "optional", "rest"}, "map": {"values"}, "array": {"items"}, "tuple": {"items"}}.get(
+        kind, set()
+    )
     if set(spec) - allowed:
         return [f"{path}: unexpected spec fields for {kind}"]
     if kind == "object":
@@ -88,7 +92,8 @@ def check_spec(spec: Any, path: str = "$") -> list[str]:
             return [f"{path}: required and optional are disjoint objects"]
         if not all(_NAME.fullmatch(name) for name in (*required, *optional)):
             return [f"{path}: a field name is not [A-Za-z0-9_-]+ (data keys belong under a map)"]
-        return [p for name, sub in (*required.items(), *optional.items()) for p in check_spec(sub, f"{path}.{name}")]
+        problems = [p for name, sub in (*required.items(), *optional.items()) for p in check_spec(sub, f"{path}.{name}")]
+        return problems + (check_spec(spec["rest"], f"{path}{{}}") if "rest" in spec else [])
     if kind == "map":
         return check_spec(spec.get("values"), f"{path}{{}}") if "values" in spec else [f"{path}: map needs values"]
     if kind == "array":
@@ -127,11 +132,15 @@ def _departures(value: Any, spec: dict[str, Any], path: str) -> list[str]:
     if kind == "object":
         required, optional = spec.get("required", {}), spec.get("optional", {})
         problems = [f"{path}.{name}: missing" for name in sorted(required) if name not in value]
-        problems += [f"{path}: unknown field" for name in value if name not in required and name not in optional][:1]
+        rest = spec.get("rest")
+        if rest is None:
+            problems += [f"{path}: unknown field" for name in value if name not in required and name not in optional][:1]
         for name in sorted(value):
             sub = required.get(name, optional.get(name))
             if sub is not None:
                 problems += _departures(value[name], sub, f"{path}.{name}")
+            elif rest is not None:
+                problems += _departures(value[name], rest, f"{path}{{}}")
         return problems
     if kind == "map":
         problems = [f"{path}: a map key is not a string" for key in value if not isinstance(key, str)][:1]
@@ -155,6 +164,8 @@ def _branches(spec: dict[str, Any], path: str = "$") -> set[str]:
     if kind == "object":
         fields = {**spec.get("required", {}), **spec.get("optional", {})}
         own = {f"{path}.{name}{mark}" for name in spec.get("optional", {}) for mark in ("", "!absent")}
+        if "rest" in spec:
+            own |= {f"{path}{{}}"} | _branches(spec["rest"], f"{path}{{}}")
         return own | {b for name, sub in fields.items() for b in _branches(sub, f"{path}.{name}")}
     if kind == "map":
         return {f"{path}{{}}"} | _branches(spec["values"], f"{path}{{}}")
@@ -183,6 +194,13 @@ def _hits(value: Any, spec: dict[str, Any], path: str, seen: set[str]) -> None:
                 _hits(value[name], sub, f"{path}.{name}", seen)
             elif name in optional:
                 seen.add(f"{path}.{name}!absent")
+        if "rest" in spec:
+            named = {**spec.get("required", {}), **optional}
+            data = [item for key, item in value.items() if key not in named]
+            if data:
+                seen.add(f"{path}{{}}")
+            for item in data:
+                _hits(item, spec["rest"], f"{path}{{}}", seen)
     elif kind == "map" and isinstance(value, dict) and value:
         seen.add(f"{path}{{}}")
         for item in value.values():

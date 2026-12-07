@@ -533,6 +533,24 @@ def test_shape_field_names_have_a_grammar() -> None:
     assert shape.check_spec({"type": "object", "required": {"ok_name-1": {"type": "string"}}}) == []
 
 
+MIXED = {"type": "object", "required": {"kind": {"type": "string"}}, "rest": {"type": "array", "items": {"type": "string"}}}
+
+
+def test_an_object_with_rest_holds_format_fields_and_data_keys_side_by_side() -> None:
+    # round 150 diagnosis 2 (mixed_keys): a gold object pairs named fields with data keys, which no other spec expresses
+    assert shape.check_spec(MIXED) == []
+    assert shape.check_spec({**MIXED, "rest": {"type": "decimal"}}) == ["${}: unknown type"]
+    assert shape.check_spec({"type": "map", "values": {"type": "string"}, "rest": {"type": "string"}}), "rest is for objects only"
+    assert shape.conforms({"kind": "k", "org.x:y:1": ["a"], "other/path": []}, MIXED) == []
+    problems = shape.conforms({"kind": 1, "org.x:y:1": "secret-value"}, MIXED)
+    assert problems == ["$.kind: expected string, found integer", "${}: expected array, found string"]
+    assert "org.x" not in " ".join(problems) and "secret" not in " ".join(problems), "data keys and values stay out of findings"
+    assert shape.conforms({"org.x:y:1": []}, MIXED) == ["$.kind: missing"], "rest never stands in for a required field"
+    assert shape.unexercised([{"kind": "k"}], MIXED) == ["${}", "${}[]"], "the data part must be seen populated"
+    assert shape.unexercised([{"kind": "k"}, {"kind": "j", "d": ["x"]}], MIXED) == []
+    assert shape.conforms({"kind": "k", "d": []}, {k: v for k, v in MIXED.items() if k != "rest"}) == ["$: unknown field"]
+
+
 # Task 6: the evaluator (control V1). The corpus lives in the round-145 kit, so these tests build a small kit of their own.
 
 TWIN = Path(__file__).resolve().parents[3] / "reports" / "plan12-memory-m5a" / "sealed-set" / "rehearsal-twin.json"

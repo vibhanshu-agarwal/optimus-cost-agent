@@ -14,7 +14,7 @@
   "sha256": "hex:af74165e85c2abd4dee948a58a2486f52039078013acb06e42fd125914cc8d42"
  },
  "schema": "plan12-memory-m5a.evaluation-manifest.v1",
- "shape_checker": "git:529b570a2894b64a29242fc7a70c48a94dcae370",
+ "shape_checker": "git:5543a26f265b5c9495006d431c6618e76669c407",
  "twin": {
   "path": "reports/plan12-memory-m5a/sealed-set/rehearsal-twin.json",
   "sha256": "hex:be7c95e031976d847ccb63c6043f8433d9937153c8f6a11985cc432da4fa4574"
