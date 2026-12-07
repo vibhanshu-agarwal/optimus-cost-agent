@@ -27,8 +27,12 @@ keyring entries the slot's memory-store.json and gateway-accounting.json name (o
 `redis-password-...`/`memory-store-...` credential and `acp-suite-ledger-...`); then remove both configuration folders and
 "features" from slot.json, and run approve.cmd again.
 
+`add-dependency` (Plan 12.17 Task 6) gives a slot the dependency policy and the fixture Gateway's inputs (see add_dependency);
+it writes no keyring entry and starts nothing. The context index ("context_index") is the operator's own step (memory-setup).
+
 Usage: python -m tests.support.acp_memory_slot add-memory <slot-dir>
        python -m tests.support.acp_memory_slot ledger up|down <slot-dir>
+       python -m tests.support.acp_memory_slot add-dependency <slot-dir> --policy F --corpus F --bodies DIR [--control F ...]
 """
 
 from __future__ import annotations
@@ -135,6 +139,51 @@ def add_memory(slot: Slot, *, keyring_backend: Any) -> dict[str, Any]:
     }
 
 
+DEPENDENCY_PREFIX = "OPTIMUS_GATEWAY_DEPENDENCY_"
+TOOL_REDIS = "OPTIMUS_GATEWAY_TOOL_REDIS_URL"
+
+
+def add_dependency(slot: Slot, *, policy: Path, corpus: Path, bodies: Path, controls: list[Path]) -> dict[str, Any]:
+    """Plan 12.17 Task 6: the slot's dependency policy and the fixture Gateway's inputs, once. The policy (only
+    OPTIMUS_GATEWAY_DEPENDENCY_* lines, and it must parse as on) and the tool-state Redis on the slot's own database go into
+    .env.gateway; slot.json records the corpus and each control by the digest of its bytes, which every run checks."""
+    import hashlib
+
+    from optimus_security.dependency_policy import DependencyPolicy, parse_policy
+    from tests.support.gateway_dependency_fixture import load_control
+
+    if "dependency_fixture" in slot.features:
+        raise SlotError(f"{slot.root} already has its dependency fixture")
+    env_file = slot.config_root / ".env.gateway"
+    existing = env_file.read_text(encoding="utf-8") if env_file.exists() else ""
+    if DEPENDENCY_PREFIX in existing or TOOL_REDIS in existing:
+        raise SlotError(f"{env_file} already names a dependency policy or a tool-state Redis; nothing was changed")
+    lines = [line.strip() for line in policy.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
+    values = dict(line.split("=", 1) for line in lines if "=" in line)
+    if len(values) != len(lines) or not all(name.startswith(DEPENDENCY_PREFIX) for name in values):
+        raise SlotError(f"{policy.name} must hold only {DEPENDENCY_PREFIX}*=value lines")
+    if not isinstance(parsed := parse_policy(values), DependencyPolicy):
+        raise SlotError(f"{policy.name} does not turn the dependency surface on: {parsed}")
+    if not bodies.is_dir():
+        raise SlotError(f"{bodies} is not a directory")
+
+    def bound(path: Path) -> dict[str, str]:
+        return {"path": str(path.resolve()), "sha256": "hex:" + hashlib.sha256(path.read_bytes()).hexdigest()}
+
+    named = {load_control(path)[0]: bound(path) for path in controls}  # refuses a control that is not transport input
+    if len(named) != len(controls):
+        raise SlotError("two controls share a name")
+    tool_redis = slot.launch_env()["OPTIMUS_REDIS_URL"]  # the slot's own database on the one Redis a launch accepts
+    env_file.parent.mkdir(parents=True, exist_ok=True)
+    with env_file.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(("" if not existing or existing.endswith("\n") else "\n") + "\n".join([*lines, f"{TOOL_REDIS}={tool_redis}"]) + "\n")
+    data = json.loads((slot.root / "slot.json").read_text(encoding="utf-8"))
+    data["dependency_fixture"] = {"corpus": bound(corpus), "bodies": str(bodies.resolve()), "controls": named}
+    data["features"] = sorted({*data.get("features", []), "dependency_fixture"})
+    (slot.root / "slot.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return {"env_gateway": str(env_file), "tool_redis": tool_redis, "controls": sorted(named)}
+
+
 def _ledger_state(slot: Slot, port: int) -> str:
     """One inspection decides the slot ledger's state (Codex CP3 resume #2, finding 1): "absent" only when Docker says no
     such object, "running" or "stopped" only for this slot's own container (its pinned image, one 127.0.0.1 port, its
@@ -239,10 +288,21 @@ def main(argv: list[str] | None = None) -> int:
     ledger = sub.add_parser("ledger", help="Start or stop the slot's Postgres.")
     ledger.add_argument("action", choices=("up", "down"))
     ledger.add_argument("root", type=Path)
+    dep = sub.add_parser("add-dependency", help="Give a slot its dependency policy and the fixture Gateway's inputs (no keyring).")
+    dep.add_argument("root", type=Path)
+    dep.add_argument("--policy", type=Path, required=True)
+    dep.add_argument("--corpus", type=Path, required=True)
+    dep.add_argument("--bodies", type=Path, required=True)
+    dep.add_argument("--control", type=Path, action="append", default=[])
     args = parser.parse_args(argv)
+    slot = Slot.load(args.root)
+    if args.command == "add-dependency":
+        result = add_dependency(slot, policy=args.policy, corpus=args.corpus, bodies=args.bodies, controls=args.control)
+        print(json.dumps(result, indent=2))
+        print(f"operator: run {slot.root / 'approve.cmd'} again in an interactive terminal (the approval binds .env.gateway)")
+        return 0
     import keyring
 
-    slot = Slot.load(args.root)
     if args.command == "add-memory":
         print(json.dumps(add_memory(slot, keyring_backend=keyring), indent=2))
         print(f"operator: run {slot.root / 'approve.cmd'} again in an interactive terminal (the approval binds both configurations)")
