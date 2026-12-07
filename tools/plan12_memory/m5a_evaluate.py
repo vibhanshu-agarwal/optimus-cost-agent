@@ -30,7 +30,7 @@ import copy
 import hashlib
 import json
 import subprocess
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -230,11 +230,13 @@ def _pom_url(identity: Any) -> str:
 class GraphReplay:
     result: Any  # context_engine.dependency.ClosureResult
     stops: tuple[str, ...]
-    provenance: Mapping[str, Mapping[str, Any]]  # model -> its corpus exchange (url, body digest, started_utc)
+    provenance: Mapping[str, Mapping[str, Any]]  # model -> its corpus exchange (url, body digest, started_utc) or workspace root
+    reads: tuple[str, ...] = ()  # every identity the host's reader was asked for, in order, over all waves (cache hits included)
 
 
-def replay_public_root(loaded: Loaded, root_text: str) -> GraphReplay:
-    """The walker over a public root, as the service runs it (waves until no newly nameable identity), through the corpus only."""
+def replay_root(loaded: Loaded, root_text: str) -> GraphReplay:
+    """The walker over a root, as the service runs it (waves until no newly nameable identity), through the corpus only. A root
+    the corpus index lists as a workspace root (a generated fixture) is read locally, as a workspace descriptor is."""
     from context_engine.dependency import ClosureSession
     from context_engine.maven_model import parse_coordinate
     from optimus.guardrails.permissions import ExecutionMode
@@ -245,12 +247,19 @@ def replay_public_root(loaded: Loaded, root_text: str) -> GraphReplay:
     policy = parse_policy({**_APPROVED_POLICY, "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "true"})  # the `/deps` lookup path
     transport = FixtureTransport.from_corpus(loaded.kit / "seal" / "corpus-index.json", loaded.kit)
     root = parse_coordinate(root_text)
+    workspace = capacity._workspace(loaded.index, loaded.kit) if root_text in loaded.index.get("workspace_roots", {}) else {}
     replay = capacity._Replay(transport, policy)
     stops: list[str] = []
+    reads: list[str] = []
+
+    def read(identity: Any) -> Any:
+        reads.append(str(identity))
+        return capacity._read(run, root, workspace, identity, stops, {})
+
     with replay.session() as (client, _scripts):
         run = client.open_run(session_id="m5a-evaluate", mode=ExecutionMode.AGENT)
-        run.register_closure((root,), {})
-        walker = ClosureSession(lambda identity: capacity._read(run, root, {}, identity, stops, {}))
+        run.register_closure((root,), workspace)
+        walker = ClosureSession(read)
         read_before = -1
         while True:
             stops.clear()
@@ -259,13 +268,32 @@ def replay_public_root(loaded: Loaded, root_text: str) -> GraphReplay:
                 break
             read_before = len(result.models_read)
     rows = {row["url"]: row for row in loaded.index["exchanges"] if row.get("method") == "GET" and row.get("body_path")}
+    local = {str(name): {"workspace_root_sha256": digest} for name, digest in loaded.index.get("workspace_roots", {}).items()}
     provenance = {}
     for model in result.models_read:
         row = rows.get(_pom_url(model))
+        if row is None and str(model) in local and model in workspace:
+            provenance[str(model)] = local[str(model)]
+            continue
         if row is None:
             raise Unprojected(f"a model read with no corpus exchange: {model}")
         provenance[str(model)] = {"url": row["url"], "body_sha256": row["body_sha256"], "started_utc": row["started_utc"]}
-    return GraphReplay(result, tuple(sorted(set(stops))), provenance)
+    return GraphReplay(result, tuple(sorted(set(stops))), provenance, tuple(reads))
+
+
+def summarize(replay: GraphReplay) -> dict[str, Any]:
+    """What the input-only predicates read: product output only, as plain values (a digest of it goes into the report)."""
+    result = replay.result
+    return {
+        "runtime_dependencies": len({node for node in result.nodes if node not in result.roots}),
+        "frontier": sorted([stop.reason, stop.subject] for stop in result.frontier),
+        "conflicts": sorted([":".join(c.key), sorted(c.versions)] for c in result.conflicts),
+        "stops": list(replay.stops),
+        "notes": len(result.notes),
+        "coverage": "incomplete" if result.notes or result.frontier else "complete",
+        "reads": sorted(set(replay.reads)),
+        "pruned": sorted(map(str, result.pruned)),
+    }
 
 
 _APPROVED_POLICY: Final = {  # .env.gateway.example's reviewed dependency policy, with the caps the operator approved at CP1
@@ -429,6 +457,7 @@ def fuzz(cases: Mapping[str, Mapping[str, Any]], gate_of: Mapping[str, str], spe
     else by the comparator through the gate its top-level field belongs to. A reorder the record defines as unordered (a graph's
     non-root coordinates with their edges re-indexed) is no mutation; a raw reorder of indices is. Classes with zero mutations fail."""
     counts: dict[str, dict[str, int]] = {}
+    gates: dict[str, dict[str, int]] = {}
     missed: list[str] = []
     for case_id, expected in sorted(cases.items()):
         base = {k: v for k, v in expected.items() if k not in ADDED_TWIN_KEYS}
@@ -446,8 +475,11 @@ def fuzz(cases: Mapping[str, Mapping[str, Any]], gate_of: Mapping[str, str], spe
             entry = counts.setdefault(label, {"mutations": 0, "detected": 0})
             entry["mutations"] += 1
             intended = gate_of.get(str(path[0]), f"unmapped:{path[0]}")
+            per_gate = gates.setdefault("parser" if parser else intended, {"mutations": 0, "detected": 0})
+            per_gate["mutations"] += 1
             if parser or intended in gates_tripped(base, mutated, gate_of):
                 entry["detected"] += 1
+                per_gate["detected"] += 1
             else:
                 missed.append(f"{case_id}:{kind}:{'/'.join(map(str, path))}")
     required = ("identity", "membership", "types", "order", "ties", "serialized")
@@ -456,12 +488,165 @@ def fuzz(cases: Mapping[str, Mapping[str, Any]], gate_of: Mapping[str, str], spe
     found = sum(entry["detected"] for entry in counts.values())
     return {
         "classes": dict(sorted(counts.items())),
+        "gates": dict(sorted(gates.items())),
         "mutations": total,
         "detected": found,
         "empty_classes": empty,
         "missed": missed,
         "all_detected": total == found and not missed and not empty,
     }
+
+
+# --- input-only predicates (design v3.1 D3) -----------------------------------------------------------------------------------
+# Each reads only product output (a summary) and contract facts, never the gold, so each runs in rehearsal on a gold case's public
+# input. Each has a targeted negative: a change to the summary that the predicate itself must reject.
+
+
+def _cut(stops: Sequence[str]) -> bool:
+    return any(stop.endswith("_cap") or stop == "limit" for stop in stops)
+
+
+def case4_predicates(summary: Mapping[str, Any], expected_label: str) -> dict[str, bool]:
+    """Case 4: at least 24 distinct runtime dependencies, an empty runtime frontier, no cap or deadline cut and the contract's
+    incompleteness label with its notes (the note rule's "incomplete, with notes")."""
+    label = expected_label.split(",", 1)[0].strip()
+    return {
+        "runtime_floor_24": summary["runtime_dependencies"] >= 24,
+        "runtime_frontier_empty": not summary["frontier"],
+        "no_cut": not _cut(summary["stops"]),
+        "coverage_label": summary["coverage"] == label and (summary["notes"] > 0 or "with notes" not in expected_label),
+    }
+
+
+def case6_predicates(summary: Mapping[str, Any], managed: Mapping[str, Any]) -> dict[str, bool]:
+    """Case 6: two unmanaged version requests that stop as a conflict, no winner (every conflicting version is a stopped subject,
+    none chosen), nothing read through the cut (no stopped subject and no pruned identity was ever asked of the host's reader) and
+    a managed counterpart with no conflict on the same key."""
+    keys = {key for key, _versions in summary["conflicts"]}
+    subjects = {subject for reason, subject in summary["frontier"] if reason == "unmanaged_conflict"}
+    asked = set(summary["reads"])
+    return {
+        "two_unmanaged_requests": any(len(versions) >= 2 for _key, versions in summary["conflicts"]) and bool(subjects),
+        "winner_unknown": bool(summary["conflicts"])
+        and all(f"{key}:{version}" in subjects for key, versions in summary["conflicts"] for version in versions),
+        "through_cut": not (subjects & asked) and not (set(summary["pruned"]) & asked),
+        "managed_counterpart": not keys & {key for key, _versions in managed["conflicts"]},
+    }
+
+
+def _without(rows: list[Any], drop: int) -> list[Any]:
+    return rows[:drop] + rows[drop + 1 :]
+
+
+# predicate -> the change to (case summary, managed summary) that must make it false
+PREDICATE_NEGATIVES: Final[Mapping[str, Callable[[dict[str, Any], dict[str, Any]], tuple[dict[str, Any], dict[str, Any]]]]] = {
+    "4/runtime_floor_24": lambda s, m: ({**s, "runtime_dependencies": 23}, m),
+    "4/runtime_frontier_empty": lambda s, m: ({**s, "frontier": [["unsupported", "g:a:1"]]}, m),
+    "4/no_cut": lambda s, m: ({**s, "stops": [*s["stops"], "operations_cap"]}, m),
+    "4/coverage_label": lambda s, m: ({**s, "notes": 0, "coverage": "complete"}, m),
+    "6/two_unmanaged_requests": lambda s, m: ({**s, "conflicts": [[k, v[:1]] for k, v in s["conflicts"]]}, m),
+    "6/winner_unknown": lambda s, m: ({**s, "frontier": _without(s["frontier"], 0)}, m),
+    "6/through_cut": lambda s, m: ({**s, "reads": [*s["reads"], s["frontier"][0][1] if s["frontier"] else "g:a:1"]}, m),
+    "6/managed_counterpart": lambda s, m: (s, {**m, "conflicts": [*m["conflicts"], *s["conflicts"][:1]]}),
+}
+
+
+def _gold_input_roots(contract: Mapping[str, Any], index: Mapping[str, Any]) -> dict[str, str]:
+    """Case 4's generated web fixture (the workspace root whose body the contract pins) and case 6's unmanaged input, the
+    standalone Web MVC starter at the fixed Boot version (the contract's capability mapping and selectors)."""
+    selectors = contract["selectors"]
+    web = [name for name, digest in index["workspace_roots"].items() if digest == selectors["workspace_input_body_sha256"]["web"]]
+    if len(web) != 1:
+        raise Refused("the contract's web fixture body is not exactly one workspace root of the corpus index")
+    starter = f"{selectors['web_capability_mapping']}:{selectors['boot']}"
+    if starter not in index["pinned_roots"]:
+        raise Refused("the contract's Web MVC starter is not a pinned root of the corpus index")
+    return {"4": web[0], "6": starter}
+
+
+def judge_predicates(summaries: Mapping[str, dict[str, Any]], expected_label: str) -> dict[str, Any]:
+    """Every predicate on the public inputs (must pass) and on its targeted negative (must be rejected)."""
+
+    def run(case4: Mapping[str, Any], case6: Mapping[str, Any], managed: Mapping[str, Any]) -> dict[str, bool]:
+        verdicts = {f"4/{k}": v for k, v in case4_predicates(case4, expected_label).items()}
+        return verdicts | {f"6/{k}": v for k, v in case6_predicates(case6, managed).items()}
+
+    clean = run(summaries["4"], summaries["6"], summaries["4"])
+    rejected = {}
+    for name, negative in PREDICATE_NEGATIVES.items():
+        case = name.split("/", 1)[0]
+        mutated, managed = negative(copy.deepcopy(summaries[case]), copy.deepcopy(summaries["4"]))
+        verdicts = run(mutated if case == "4" else summaries["4"], mutated if case == "6" else summaries["6"], managed)
+        rejected[name] = verdicts[name] is False
+    return {
+        "verdicts": {name: "PASS" if ok else "FAIL" for name, ok in sorted(clean.items())},
+        "targeted_rejection": {name: "PASS" if ok else "FAIL" for name, ok in sorted(rejected.items())},
+        "unrun": {"7/ordered_slots": "UNRUN: the OSV envelopes need the POST-aware corpus loader (K1)"},
+    }
+
+
+def input_only(loaded: Loaded) -> dict[str, Any]:
+    """Replay each gold case's public input and judge its input-only predicates. The report keeps a digest of each summary."""
+    roots = _gold_input_roots(loaded.contract, loaded.index)
+    summaries = {case: summarize(replay_root(loaded, root)) for case, root in sorted(roots.items())}
+    judged = judge_predicates(summaries, loaded.contract["note_rule"]["expected_result"])
+    return {"inputs": roots, "summary_sha256": {case: sha256(canonical(s)) for case, s in summaries.items()}, **judged}
+
+
+# --- gate coverage (design v3.1 D3): every gate needs a passing public control and a targeted rejection ----------------------------
+
+
+def gate_coverage(
+    cases: Mapping[str, Mapping[str, Any]],
+    expected_cases: Mapping[str, Mapping[str, Any]],
+    fuzzed: Mapping[str, Any],
+    custody: Mapping[str, str],
+    custody_rejection: Mapping[str, bool],
+) -> dict[str, dict[str, str]]:
+    """Per comparator gate: a mirror that passes with a populated field of that gate, and a fuzz mutation that the gate caught.
+    Custody gates: every custody check passes, and a tampered copy is rejected under that gate's own name."""
+    out: dict[str, dict[str, str]] = {}
+    for gate in sorted(set(GRAPH_GATES.values()) - {"substituted"}):
+        fields = [name for name, of in GRAPH_GATES.items() if of == gate]
+        controls = [
+            cid
+            for cid, result in cases.items()
+            if result.get("status") == "PASS" and any(expected_cases[cid].get(f) not in (None, [], {}, "") for f in fields)
+        ]
+        caught = fuzzed.get("gates", {}).get(gate, {}).get("detected", 0)
+        out[gate] = {
+            "control": "PASS" if controls else "FAIL: no passing mirror populates this gate",
+            "rejection": "PASS" if caught else "FAIL: no mutation tripped this gate",
+        }
+    clean = all(value == "PASS" for name, value in custody.items() if name != "case_shapes")
+    for gate in ("substituted", "corpus_malformed"):
+        out[gate] = {
+            "control": "PASS" if clean else "FAIL: a custody check fails",
+            "rejection": "PASS" if custody_rejection.get(gate) else "FAIL: a tampered copy was not rejected",
+        }
+    parser = fuzzed.get("classes", {}).get("parser", {})
+    out["parser"] = {
+        "control": "PASS" if custody.get("case_shapes") == "PASS" else "UNRUN: the case shapes are not pinned",
+        "rejection": "PASS" if parser.get("detected") else "UNRUN: no shape-breaking mutation without pinned shapes",
+    }
+    return out
+
+
+def custody_rejections(entry_data: bytes) -> dict[str, bool]:
+    """Tamper with a copy of a pinned input two ways and require each custody gate to name itself."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        path = root / "pinned.json"
+        found: dict[str, str] = {}
+        path.write_bytes(entry_data + b" ")
+        _pinned(root, {"path": "pinned.json", "sha256": sha256(entry_data)}, "x", found)
+        substituted = found["x"] == "substituted"
+        path.write_bytes(b"{,}")
+        _pinned(root, {"path": "pinned.json", "sha256": sha256(b"{,}")}, "x", found)
+        malformed = found["x"].startswith("corpus_malformed")
+    return {"substituted": substituted, "corpus_malformed": malformed}
 
 
 # --- phases -------------------------------------------------------------------------------------------------------------------
@@ -476,7 +661,7 @@ def replay_twin_case(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
     if "coordinates" in case and "root" in case:
         paths = case.get("paths")
         target = case["coordinates"][paths["direct"][-1]] if isinstance(paths, dict) and paths.get("direct") else None
-        return project_graph(replay_public_root(loaded, case["root"]), target, case["encoding"])
+        return project_graph(replay_root(loaded, case["root"]), target, case["encoding"])
     raise Unprojected("no replay for this case kind yet")
 
 
@@ -500,17 +685,26 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
         }
     specs = {cid: loaded.shapes["cases"][c["mirrors"]] for cid, c in loaded.twin["cases"].items() if loaded.shapes and c.get("mirrors")}
     fuzzed = fuzz(expected_cases, GRAPH_GATES, specs)
+    predicates = input_only(loaded)
+    coverage = gate_coverage(
+        results, expected_cases, fuzzed, loaded.custody, custody_rejections((repository / loaded.manifest["twin"]["path"]).read_bytes())
+    )
     required = {
         "custody": all(v == "PASS" for k, v in loaded.custody.items() if k != "case_shapes"),
         "case_shapes_pinned": loaded.custody.get("case_shapes") == "PASS",
         "twin_cases_match": all(r["status"] == "PASS" for r in results.values()),
         "fuzz_all_detected": fuzzed["all_detected"],
+        "input_only_predicates": all(v == "PASS" for part in ("verdicts", "targeted_rejection") for v in predicates[part].values())
+        and not predicates["unrun"],
+        "every_gate_controlled_and_rejected": all(set(gate.values()) == {"PASS"} for gate in coverage.values()),
     }
     return {
         "schema": REHEARSAL_SCHEMA,
         "custody": dict(sorted(loaded.custody.items())),
         "cases": results,
         "fuzz": fuzzed,
+        "input_only": predicates,
+        "gate_coverage": coverage,
         "required": required,
         "passed": all(required.values()),
         "gold_opened": False,

@@ -624,12 +624,20 @@ def _kit(tmp: Path, *, body: bytes = b"<project/>") -> tuple[Path, Path]:
 def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ev, "_git", lambda repository, *args: "f" * 40)
     monkeypatch.setattr(ev, "replay_twin_case", lambda loaded, case: ev._expected(case))  # the producers are tested elsewhere
+    monkeypatch.setattr(ev, "input_only", lambda loaded: ev.judge_predicates(_summaries(), "incomplete, with notes"))
     repo, kit = _kit(tmp_path)
     monkeypatch.chdir(repo)
     args = ["--phase", "rehearsal", "--contract", "contract.json", "--kit", str(kit), "--output", str(tmp_path / "out.json")]
     assert ev.main(args) == 1, "the case shapes are not pinned yet, so the rehearsal must not pass"
     report = json.loads((tmp_path / "out.json").read_bytes())
-    assert report["required"] == {"case_shapes_pinned": False, "custody": True, "fuzz_all_detected": True, "twin_cases_match": True}
+    assert report["required"] == {
+        "case_shapes_pinned": False,
+        "custody": True,
+        "every_gate_controlled_and_rejected": False,  # the frontier and parser gates wait on the round-150 mirrors and shapes
+        "fuzz_all_detected": True,
+        "input_only_predicates": False,  # case 7's ordered slots are UNRUN
+        "twin_cases_match": True,
+    }
     assert report["gold_opened"] is False
     with pytest.raises(ev.Refused):
         ev.main(args)  # the output must be fresh
@@ -640,3 +648,74 @@ def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tm
     (repo / "twin.json").write_bytes(b"{}\n")
     with pytest.raises(ev.Refused, match="substituted"):
         ev.load(Path("contract.json"), kit, repo)
+
+
+def _summaries() -> dict[str, dict[str, Any]]:
+    """Product-output summaries shaped like summarize(): case 4 complete enough, case 6 stopped at one two-version conflict."""
+    web = {"runtime_dependencies": 39, "frontier": [], "conflicts": [], "stops": [], "notes": 3, "coverage": "incomplete",
+           "reads": ["g:web:1", "g:a:1"], "pruned": []}  # fmt: skip
+    starter = {"runtime_dependencies": 39, "frontier": [["unmanaged_conflict", "g:s:1"], ["unmanaged_conflict", "g:s:2"]],
+               "conflicts": [["g:s", ["1", "2"]]], "stops": [], "notes": 2, "coverage": "incomplete",
+               "reads": ["g:starter:1", "g:a:1"], "pruned": []}  # fmt: skip
+    return {"4": web, "6": starter}
+
+
+def test_evaluate_input_only_predicates_pass_the_public_inputs_and_reject_each_targeted_negative() -> None:
+    judged = ev.judge_predicates(_summaries(), "incomplete, with notes")
+    assert set(judged["verdicts"].values()) == {"PASS"} and set(judged["targeted_rejection"].values()) == {"PASS"}
+    assert set(judged["verdicts"]) == set(ev.PREDICATE_NEGATIVES), "every predicate has its targeted negative"
+    assert judged["unrun"], "case 7's ordered slots stay UNRUN until the OSV envelopes replay"
+
+
+@pytest.mark.parametrize(
+    ("case", "change", "failing"),
+    [
+        pytest.param("4", {"runtime_dependencies": 24}, set(), id="24-is-enough"),
+        pytest.param("4", {"stops": ["sends_cap"]}, {"4/no_cut"}, id="a-cap-cut"),
+        pytest.param("4", {"notes": 0}, {"4/coverage_label"}, id="incomplete-without-notes"),
+        pytest.param("6", {"reads": ["g:s:2"]}, {"6/through_cut"}, id="read-a-stopped-subject"),
+        pytest.param("6", {"pruned": ["g:a:1"], "reads": ["g:a:1"]}, {"6/through_cut"}, id="read-a-pruned-identity"),
+        pytest.param("6", {"frontier": [["unmanaged_conflict", "g:s:1"]]}, {"6/winner_unknown"}, id="a-winner-chosen"),
+        pytest.param("6", {"conflicts": [], "frontier": []}, {"6/two_unmanaged_requests", "6/winner_unknown"}, id="no-conflict"),
+    ],
+)
+def test_evaluate_input_only_predicates_fail_exactly_on_what_they_guard(case: str, change: dict[str, Any], failing: set[str]) -> None:
+    summaries = _summaries()
+    summaries[case] = {**summaries[case], **change}
+    failed = {name for name, verdict in ev.judge_predicates(summaries, "incomplete, with notes")["verdicts"].items() if verdict != "PASS"}
+    assert failed == failing
+
+
+def test_evaluate_a_predicate_that_cannot_fail_loses_its_targeted_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Revert check: a case-6 guard that always passes is caught by the rehearsal, not by a reviewer."""
+    real = ev.case6_predicates
+    monkeypatch.setattr(ev, "case6_predicates", lambda summary, managed: {**real(summary, managed), "through_cut": True})
+    judged = ev.judge_predicates(_summaries(), "incomplete, with notes")
+    assert judged["targeted_rejection"]["6/through_cut"] == "FAIL"
+    assert {name for name, v in judged["targeted_rejection"].items() if v != "PASS"} == {"6/through_cut"}
+
+
+def test_evaluate_gate_coverage_needs_a_populated_passing_mirror_and_a_caught_mutation() -> None:
+    expected = {CONTROL_ID: ev._expected(_twin_control())}
+    fuzzed = ev.fuzz(expected, ev.GRAPH_GATES, {})
+    custody = {"contract": "PASS", "case_shapes": "UNRUN: not pinned yet"}
+    rejection = ev.custody_rejections(b'{"a": 1}\n')
+    assert rejection == {"substituted": True, "corpus_malformed": True}
+    coverage = ev.gate_coverage({CONTROL_ID: {"status": "PASS"}}, expected, fuzzed, custody, rejection)
+    assert coverage["edges"] == {"control": "PASS", "rejection": "PASS"}
+    assert coverage["frontier"]["control"].startswith("FAIL"), "an empty frontier is no control for the frontier gate"
+    assert coverage["parser"]["control"].startswith("UNRUN")
+    failed = ev.gate_coverage({CONTROL_ID: {"status": "FAIL"}}, expected, {"gates": {}}, {"contract": "substituted"}, {})
+    assert {gate: set(v.values()) for gate, v in failed.items() if gate != "parser"} == {
+        gate: {"FAIL: no passing mirror populates this gate", "FAIL: no mutation tripped this gate"} for gate in failed if gate != "parser"
+    } | {g: {"FAIL: a custody check fails", "FAIL: a tampered copy was not rejected"} for g in ("substituted", "corpus_malformed")}
+
+
+def test_evaluate_the_gold_cases_public_inputs_come_from_the_contract_and_the_index() -> None:
+    contract = {"selectors": {"workspace_input_body_sha256": {"web": "hex:w"}, "web_capability_mapping": "g:starter", "boot": "4"}}
+    index = {"workspace_roots": {"c:web:1": "hex:w", "c:cloud:1": "hex:c"}, "pinned_roots": ["g:starter:4"]}
+    assert ev._gold_input_roots(contract, index) == {"4": "c:web:1", "6": "g:starter:4"}
+    with pytest.raises(ev.Refused, match="web fixture"):
+        ev._gold_input_roots(contract, {**index, "workspace_roots": {}})
+    with pytest.raises(ev.Refused, match="Web MVC starter"):
+        ev._gold_input_roots(contract, {**index, "pinned_roots": []})
