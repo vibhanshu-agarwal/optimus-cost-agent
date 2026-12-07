@@ -4294,6 +4294,11 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
     if not service_committed:
         expected -= service_paths
     assert (service_paths <= closure) is service_committed
+    deps_command_path = "src/optimus/context/deps_command.py"  # Plan 12.17 Task 5: the /deps command, imported by the ACP host
+    deps_command_committed = b"deps_command" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/acp/spec.py")
+    if not deps_command_committed:
+        expected -= {deps_command_path}
+    assert (deps_command_path in closure) is deps_command_committed
     assert (file_lock_path in closure) is file_lock_committed
     assert (backups_path in closure) is backups_committed
     assert (import_path in closure) is import_committed
@@ -4400,6 +4405,7 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
         + (frozen_exception_committed)
         + (3 if dependency_committed else 0)
         + (2 if service_committed else 0)
+        + deps_command_committed
     )
 
 

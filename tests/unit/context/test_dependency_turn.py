@@ -420,3 +420,41 @@ async def test_an_agent_plan_on_dependency_evidence_is_followed_by_the_host_noti
     assert await emit(ExecutionMode.CHAT, AgentRunStatus.COMPLETED, notes) == []  # Chat carries them in its answer
     assert await emit(ExecutionMode.AGENT, AgentRunStatus.FAILED, notes) == []
     assert await emit(ExecutionMode.AGENT, AgentRunStatus.COMPLETED, ()) == []
+
+
+def test_the_run_dispatch_and_receipt_check_leave_body_free_trace_rows(online: World, tmp_path: Path) -> None:
+    """Plan 12.17 Task 6: the agent-run suite times A2's late approval from these rows, joined by run id and receipt id."""
+    from optimus.acp.debug_trace import configure_debug_trace
+    from optimus.context.dependency_turn import receipt_valid_until
+
+    log = tmp_path / "trace.ndjson"
+    root = workspace(tmp_path)
+    svc = service(online, root)
+    configure_debug_trace(enabled=True, log_path=log)
+    try:
+        turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+        _, why = turn.run("why org.x:a")
+        assert why is not None
+        turn.dispatched(planning_round=1, attempt=2, blocks=[why])
+        _, receipt, rid, _ = turn.seal(CONTEXT)
+        assert receipt is not None and svc.verify(receipt) is None
+        (root / "pom.xml").write_bytes(pom("com.acme:app:1", deps=dep("org.x:a:2")))
+        assert svc.verify(receipt) == "dependency.input_changed"
+    finally:
+        configure_debug_trace(enabled=False)
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    mine = [(row["message"], row["data"]) for row in rows if row["message"].startswith("dependency.")]
+    assert [message for message, _ in mine] == [
+        "dependency.run_opened",
+        "dependency.dispatch",
+        "dependency.receipt_checked",
+        "dependency.receipt_checked",
+    ]
+    opened, dispatch, ok, changed = (data for _, data in mine)
+    assert opened["run_id"] == turn._session.run.run_id and dispatch["run_id"] == opened["run_id"]
+    assert NOW_MS < opened["deadline_ms"] <= NOW_MS + 3_590_000  # the signed run deadline on the Gateway's wall clock
+    assert dispatch == {"run_id": opened["run_id"], "round": 1, "attempt": 2, "blocks": [why.digest]}
+    assert ok == {"receipt_id": rid, "reason": None} and changed == {"receipt_id": rid, "reason": "dependency.input_changed"}
+    assert receipt_valid_until(receipt) == min(
+        (s["valid_until"] for s in json.loads(receipt)["blocks"][why.digest]["sources"] if s["valid_until"] is not None), default=None
+    )

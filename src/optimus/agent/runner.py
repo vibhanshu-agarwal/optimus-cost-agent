@@ -1045,6 +1045,8 @@ class AgentRunner:
                     dependency_bound=bound,
                     dependency_receipt=receipt if bound else NO_DEPENDENCY_RECEIPT,
                 )
+                if bound and receipt is not None and dependencies is not None:
+                    dependencies.trace_plan_bound(plan_hash=plan_hash, receipt=receipt, expires_at_ms=record.expires_at_ms)
                 op_id = f"persist:{plan_hash}"
                 if operation_control is not None:
                     operation_control.register_operations([(DirectiveKind.PLAN_PERSISTENCE, op_id)])

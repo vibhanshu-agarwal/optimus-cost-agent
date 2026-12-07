@@ -87,6 +87,14 @@ def receipt_id(receipt: str) -> str:
     return hashlib.sha256(receipt.encode("utf-8")).hexdigest()
 
 
+def receipt_valid_until(receipt: str) -> str | None:
+    """The earliest validity limit among a receipt's bound sources, or None when none of them expires."""
+    data = json.loads(receipt)
+    bound = {digest for dispatch in data["dispatches"] for digest in dispatch["blocks"]}
+    limits = [s["valid_until"] for d in sorted(bound) for s in data["blocks"][d]["sources"] if s.get("valid_until") is not None]
+    return min(limits, key=lambda text: _utc(text) or datetime.fromtimestamp(0, tz=UTC)) if limits else None
+
+
 def _utc(text: str) -> datetime | None:
     try:
         value = datetime.fromisoformat(text.replace("Z", "+00:00"))
@@ -336,6 +344,20 @@ class DependencyTurn:
             self._latch.dispatches.append((planning_round, attempt, tuple(block.digest for block in sent)))
         except Exception:  # the latch already holds; a receipt cannot be produced, so application stops
             self._latch.producer_failed = True
+        from optimus.acp.debug_trace import acp_debug_log  # body-free rows the agent-run suite times A2 from (Plan 12.17 Task 6)
+
+        session = self._session
+        acp_debug_log(
+            location="dependency_turn.py:dispatched",
+            message="dependency.dispatch",
+            hypothesis_id="P1217",
+            data=lambda: {
+                "run_id": getattr(getattr(session, "run", None), "run_id", None),
+                "round": planning_round,
+                "attempt": attempt,
+                "blocks": [block.digest for block in sent],
+            },
+        )
 
     @property
     def bound(self) -> bool:
@@ -369,6 +391,22 @@ class DependencyTurn:
             return bound, None, None, context_digest
         rid = receipt_id(receipt)
         return True, receipt, rid, bind_dependency_digest(context_digest, rid)
+
+    def trace_plan_bound(self, *, plan_hash: str, receipt: str, expires_at_ms: int) -> None:
+        """The trace row of a bound plan as it is stored: its expiry and its evidence's earliest limit (Plan 12.17 Task 6)."""
+        from optimus.acp.debug_trace import acp_debug_log
+
+        acp_debug_log(
+            location="dependency_turn.py:trace_plan_bound",
+            message="dependency.plan_bound",
+            hypothesis_id="P1217",
+            data=lambda: {
+                "plan_hash": plan_hash,
+                "receipt_id": receipt_id(receipt),
+                "plan_expires_at_ms": expires_at_ms,
+                "evidence_valid_until": receipt_valid_until(receipt),
+            },
+        )
 
     # --- what the person is told -------------------------------------------------------------------------------------
 

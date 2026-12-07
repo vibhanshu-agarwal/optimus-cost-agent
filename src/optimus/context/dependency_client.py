@@ -231,6 +231,15 @@ class DependencyRun:
         deadline = min(self._automatic_deadline, self._client._monotonic() + OPEN_SECONDS)
         fields = {"open_id": secrets.token_hex(16), "run_deadline_utc": self._wall(self._run_deadline)}
         self._send(MAVEN_ROUTE, "open", fields, deadline)
+        from optimus.acp.debug_trace import acp_debug_log  # the signed deadline, for the agent-run suite's A2 timing (Plan 12.17 Task 6)
+
+        wall, mono = self._anchor
+        acp_debug_log(
+            location="dependency_client.py:open",
+            message="dependency.run_opened",
+            hypothesis_id="P1217",
+            data=lambda: {"run_id": self.run_id, "deadline_ms": wall + int((self._run_deadline - mono) * 1000)},
+        )
 
     def call(
         self,

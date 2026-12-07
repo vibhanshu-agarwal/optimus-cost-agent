@@ -70,7 +70,7 @@ from context_engine.maven_model import (
 )
 from context_engine.maven_workspace import WorkspaceSelection, WorkspaceUnavailable, select_module, workspace_names
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
-from optimus.context.dependency_turn import DependencyTurn, verify_receipt
+from optimus.context.dependency_turn import DependencyTurn, receipt_id, verify_receipt
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
 from optimus.guardrails.permissions import ExecutionMode
 from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE
@@ -192,7 +192,16 @@ class DependencyService:
 
     def verify(self, receipt: str) -> str | None:
         """The offline approval check of a stored plan's receipt: no Gateway call (Task 4, A2)."""
-        return verify_receipt(receipt, read=workspace_reader(self._policy), policy_digest=self.policy_digest, now=self._now())
+        reason = verify_receipt(receipt, read=workspace_reader(self._policy), policy_digest=self.policy_digest, now=self._now())
+        from optimus.acp.debug_trace import acp_debug_log  # for the agent-run suite's A2 evidence (Plan 12.17 Task 6)
+
+        acp_debug_log(
+            location="dependency_service.py:verify",
+            message="dependency.receipt_checked",
+            hypothesis_id="P1217",
+            data=lambda: {"receipt_id": receipt_id(receipt), "reason": reason},
+        )
+        return reason
 
 
 class DependencySession:

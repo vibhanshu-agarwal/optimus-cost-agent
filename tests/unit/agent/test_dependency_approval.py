@@ -310,3 +310,27 @@ def test_without_the_surface_neither_prompt_offers_deps(root: Path) -> None:
         request = AgentRunRequest(run_id="run-1", session_id="s", task="Which dependencies?", execution_mode=mode, workspace_root=root)
         AgentRunner(gateway_client=gateway, model="m").run(request, context_packer=mt._Packer(turn))
         assert "DEPS: " not in gateway.inputs[0]
+
+
+def test_a_bound_plan_leaves_a_trace_row_with_its_expiry_and_its_evidence_limit(online: World, root: Path, tmp_path: Path) -> None:
+    """Plan 12.17 Task 6: the agent-run suite releases A2's late approval inside the stored plan's and the evidence's lifetimes."""
+    from optimus.acp.debug_trace import configure_debug_trace
+    from optimus.context.dependency_turn import receipt_valid_until
+
+    log = tmp_path / "trace.ndjson"
+    configure_debug_trace(enabled=True, log_path=log)
+    try:
+        planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    finally:
+        configure_debug_trace(enabled=False)
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    bound = [row["data"] for row in rows if row["message"] == "dependency.plan_bound"]
+    record = planned.record()
+    assert bound == [
+        {
+            "plan_hash": record.plan_hash,
+            "receipt_id": planned.result.dependency_receipt_id,
+            "plan_expires_at_ms": record.expires_at_ms,
+            "evidence_valid_until": receipt_valid_until(record.dependency_receipt),
+        }
+    ]
